@@ -1,0 +1,2 @@
+[*] 192.168.78.130:61616 - The target appears to be vulnerable. Apache ActiveMQ OpenWire transport 5.18.2 matches CVE-2023-46604.
+[*] Checked 1 of 1 hosts (100% complete)

@@ -1,0 +1,2 @@
+{"template-id":"apache-activemq-panel","info":{"name":"Apache ActiveMQ Console Panel","severity":"info","classification":{"cve-id":[]}},"matched-at":"http://192.168.78.130:8161/"}
+{"template-id":"CVE-2023-46604","info":{"name":"Apache ActiveMQ RCE Check","severity":"high","classification":{"cve-id":["CVE-2023-46604"]}},"matched-at":"tcp://192.168.78.130:61616"}

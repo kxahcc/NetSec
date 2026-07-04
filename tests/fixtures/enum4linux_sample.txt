@@ -1,0 +1,11 @@
+ ==========================================
+|    NetBIOS computer name                |
+ ==========================================
+WIN-TARGET-01
+
+Anonymous login successful
+Sharename       Type      Comment
+---------       ----      -------
+ADMIN$          Disk      Remote Admin
+C$              Disk      Default share
+IPC$            IPC       Remote IPC

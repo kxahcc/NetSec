@@ -1,0 +1,5 @@
++ Target IP:          192.168.78.130
++ Target Hostname:    192.168.78.130
++ Server: Microsoft-IIS/10.0
++ The X-Content-Type-Options header is not set.
++ Allowed HTTP Methods: OPTIONS, TRACE, GET, HEAD, POST

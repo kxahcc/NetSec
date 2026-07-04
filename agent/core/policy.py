@@ -1,0 +1,517 @@
+from __future__ import annotations
+
+import re
+from ipaddress import ip_address, ip_network
+from typing import Any
+from urllib.parse import urlparse
+
+from agent.core.models import Decision, PolicyDecision, Scope, ToolCall, ToolSpec
+
+
+MODE_ORDER = {
+    "safe_recon": 0,
+    "standard_verify": 1,
+    "rce_confirm": 2,
+    "crash_confirm": 2,
+    "impact_confirm": 2,
+    "full_lab": 3,
+}
+
+RISK_ORDER = {
+    "low": 0,
+    "medium": 1,
+    "high": 2,
+    "critical": 3,
+}
+
+HIGH_RISK_TO_MODE = {
+    "low": "safe_recon",
+    "medium": "safe_recon",
+    "high": "standard_verify",
+    "critical": "rce_confirm",
+}
+
+MODE_DESCRIPTIONS = {
+    "safe_recon": (
+        "Low-risk reconnaissance only. High-risk validation and exploit/crash actions are blocked; "
+        "human confirmation cannot override the mode floor."
+    ),
+    "standard_verify": (
+        "Allows normal verification and higher-noise checks. High-risk validation requires a human gate; "
+        "RCE/crash/critical actions still require a dedicated mode."
+    ),
+    "rce_confirm": (
+        "Allows non-critical testing by default and asks for a human gate only before RCE/critical actions."
+    ),
+    "crash_confirm": (
+        "Allows non-critical testing by default and asks for a human gate only before crash/DoS/critical actions."
+    ),
+    "full_lab": (
+        "Owned-lab full-permission mode. Scope and denied-target guards still apply, but tool risk gates do not block."
+    ),
+}
+
+DEFAULT_TARGET_ARGUMENT_KEYS = ("target", "rhost", "rhosts", "targets")
+
+URL_TARGET_TOOLS = {
+    "curl_http_probe",
+    "whatweb_fingerprint",
+    "httpx_probe",
+    "nikto_web_scan",
+    "ffuf_content_discovery",
+    "gobuster_content_discovery",
+    "feroxbuster_content_discovery",
+    "sqlmap_safe_probe",
+    "wpscan_fingerprint",
+}
+
+URL_TEMPLATE_TARGET_TOOLS = {
+    "ffuf_content_discovery",
+}
+
+
+class PolicyEngine:
+    def __init__(
+        self,
+        scope: Scope,
+        mode: str,
+        require_human_gate_for: tuple[str, ...] = (),
+        confirmed: bool = False,
+    ) -> None:
+        self.scope = scope
+        self.mode = mode
+        self.require_human_gate_for = require_human_gate_for
+        self.confirmed = confirmed
+
+    def evaluate(self, tool: ToolSpec, tool_call: ToolCall) -> PolicyDecision:
+        reasons: list[str] = []
+        modified = dict(tool_call.arguments)
+
+        target_errors = self._validate_targets(tool, tool_call.arguments)
+        if target_errors:
+            return PolicyDecision(Decision.BLOCK, tuple(target_errors), tool_call)
+        command_target_errors = self._validate_command_targets(tool, tool_call.arguments)
+        if command_target_errors:
+            return PolicyDecision(Decision.BLOCK, tuple(command_target_errors), tool_call)
+
+        min_mode = tool_required_mode(tool)
+        if not mode_satisfies(self.mode, min_mode):
+            return PolicyDecision(
+                Decision.BLOCK,
+                (
+                    f"{tool.id} requires mode {min_mode}; current mode {self.mode} cannot run it. "
+                    "Human confirmation does not override the selected risk mode.",
+                ),
+                tool_call,
+            )
+
+        dynamic_decision = self._evaluate_dynamic_tool_risk(tool, tool_call, modified)
+        if dynamic_decision is not None:
+            return dynamic_decision
+
+        if self._needs_human_gate(tool) and not self.confirmed:
+            return PolicyDecision(
+                Decision.REQUIRE_CONFIRMATION,
+                (f"{tool.id} requires human confirmation for {tool.risk_level} activity.",),
+                tool_call,
+            )
+
+        if tool.id == "masscan_fast_ports":
+            modified, changed = self._constrain_masscan(modified)
+            if changed:
+                return PolicyDecision(
+                    Decision.MODIFY,
+                    ("Masscan request constrained to keep target and rate inside lab policy.",),
+                    tool_call,
+                    modified_arguments=modified,
+                )
+
+        reasons.append("Allowed by scope and current run mode.")
+        return PolicyDecision(Decision.ALLOW, tuple(reasons), tool_call)
+
+    def _validate_targets(self, tool: ToolSpec, arguments: dict[str, Any]) -> list[str]:
+        errors: list[str] = []
+        for key in _scope_target_argument_keys(tool.id):
+            if key not in arguments:
+                continue
+            values = arguments[key] if isinstance(arguments[key], list) else [arguments[key]]
+            for value in values:
+                host = _extract_host(str(value))
+                if not host:
+                    continue
+                if host in self.scope.denied_hosts:
+                    errors.append(f"Target {host} is explicitly denied.")
+                    continue
+                if not self._is_allowed_host(host):
+                    errors.append(f"Target {host} is outside allowed scope {self.scope.allowed_hosts}.")
+        return errors
+
+    def _validate_command_targets(self, tool: ToolSpec, arguments: dict[str, Any]) -> list[str]:
+        if tool.id not in {"target_shell_command", "kali_bash_exec"}:
+            return []
+        # target_shell_command may legitimately contain callback/listener IPs,
+        # proxies, or URLs in addition to the declared target. The declared
+        # target is already validated by _validate_targets; extra addresses are
+        # preserved in command/evidence audit instead of being treated as target
+        # expansion.
+        hosts: set[str] = set()
+        errors: list[str] = []
+        for host in hosts:
+            if host in self.scope.denied_hosts:
+                errors.append(f"Target {host} is explicitly denied.")
+                continue
+            if not self._is_allowed_host(host):
+                errors.append(f"Target {host} is outside allowed scope {self.scope.allowed_hosts}.")
+        return errors
+
+    def _is_allowed_host(self, host: str) -> bool:
+        for allowed in self.scope.allowed_hosts:
+            if host == allowed:
+                return True
+            if self.scope.allow_subnet_targets and "/" in allowed:
+                try:
+                    allowed_network = ip_network(allowed, strict=False)
+                    if "/" in host:
+                        if ip_network(host, strict=False).subnet_of(allowed_network):
+                            return True
+                    elif ip_address(host) in allowed_network:
+                        return True
+                except ValueError:
+                    pass
+        return False
+
+    def _needs_human_gate(self, tool: ToolSpec) -> bool:
+        if self.mode == "full_lab":
+            return False
+        if self.mode == "safe_recon":
+            return False
+        if self.mode == "standard_verify":
+            return tool.risk_level == "high" or tool.requires_policy_decision or tool.requires_review
+        if self.mode in {"rce_confirm", "crash_confirm", "impact_confirm"}:
+            return tool.requires_human_gate or tool.risk_level == "critical"
+        if tool.requires_human_gate or tool.risk_level in {"high", "critical"}:
+            return True
+        return False
+
+    def _evaluate_dynamic_tool_risk(
+        self,
+        tool: ToolSpec,
+        tool_call: ToolCall,
+        arguments: dict[str, Any],
+    ) -> PolicyDecision | None:
+        if tool.id == "nmap_scan":
+            profile = str(arguments.get("scan_profile") or "").strip().lower()
+            if profile in {"targeted_scripts", "udp_light"}:
+                if self.mode == "safe_recon":
+                    return PolicyDecision(
+                        Decision.BLOCK,
+                        (f"nmap_scan profile {profile} requires standard_verify or stronger mode.",),
+                        tool_call,
+                    )
+                if self.mode != "full_lab" and not self.confirmed:
+                    return PolicyDecision(
+                        Decision.REQUIRE_CONFIRMATION,
+                        (f"nmap_scan profile {profile} requires human confirmation in {self.mode}.",),
+                        tool_call,
+                    )
+        if tool.id == "metasploit_module_run":
+            run_action = str(arguments.get("run_action") or "check").strip().lower()
+            module = str(arguments.get("module") or "").strip().lower()
+            if run_action == "run" and module.startswith("exploit/"):
+                required = "rce_confirm"
+                if not mode_satisfies(self.mode, required):
+                    return PolicyDecision(
+                        Decision.BLOCK,
+                        (
+                            "metasploit_module_run with run_action=run on exploit modules requires "
+                            f"{required}; current mode {self.mode} cannot run it.",
+                        ),
+                        tool_call,
+                    )
+                if self.mode != "full_lab" and not self.confirmed:
+                    return PolicyDecision(
+                        Decision.REQUIRE_CONFIRMATION,
+                        ("metasploit_module_run exploit execution requires human confirmation.",),
+                        tool_call,
+                    )
+        if tool.id == "metasploit_console_rpc":
+            commands = arguments.get("commands")
+            command_text = " ".join(commands) if isinstance(commands, list) else str(commands or "")
+            if _looks_like_metasploit_impact_command(command_text):
+                required = "rce_confirm"
+                if not mode_satisfies(self.mode, required):
+                    return PolicyDecision(
+                        Decision.BLOCK,
+                        (
+                            "metasploit_console_rpc contains exploit/session impact commands and requires "
+                            f"{required}; current mode {self.mode} cannot run it.",
+                        ),
+                        tool_call,
+                    )
+                if self.mode != "full_lab" and not self.confirmed:
+                    return PolicyDecision(
+                        Decision.REQUIRE_CONFIRMATION,
+                        ("metasploit_console_rpc impact command requires human confirmation.",),
+                        tool_call,
+                    )
+        if tool.id in {"target_shell_command", "local_shell_command", "kali_bash_exec"}:
+            command_text = str(arguments.get("command") or "")
+            target_hint = str(arguments.get("target") or "").strip()
+            target_facing = tool.id == "target_shell_command" or _looks_like_target_facing_shell_command(command_text, target_hint=target_hint)
+            if target_facing and _looks_like_target_impact_command(command_text):
+                required = "crash_confirm"
+                if not mode_satisfies(self.mode, required):
+                    return PolicyDecision(
+                        Decision.BLOCK,
+                        (
+                            f"{tool.id} appears to request target impact/crash behavior and requires "
+                            f"{required}; current mode {self.mode} cannot run it.",
+                        ),
+                        tool_call,
+                    )
+                if self.mode != "full_lab" and not self.confirmed:
+                    return PolicyDecision(
+                        Decision.REQUIRE_CONFIRMATION,
+                        (f"{tool.id} impact behavior requires human confirmation.",),
+                        tool_call,
+                    )
+                return None
+            elif target_facing and _looks_like_target_remote_execution_command(command_text):
+                required = "rce_confirm"
+                if not mode_satisfies(self.mode, required):
+                    return PolicyDecision(
+                        Decision.BLOCK,
+                        (
+                            f"{tool.id} appears to request remote command execution/control evidence and requires "
+                            f"{required}; current mode {self.mode} cannot run it.",
+                        ),
+                        tool_call,
+                    )
+                if self.mode != "full_lab" and not self.confirmed:
+                    return PolicyDecision(
+                        Decision.REQUIRE_CONFIRMATION,
+                        (f"{tool.id} remote command execution requires human confirmation.",),
+                        tool_call,
+                    )
+            elif tool.id in {"local_shell_command", "kali_bash_exec"}:
+                return PolicyDecision(
+                    Decision.ALLOW,
+                    (
+                        f"{tool.id} is allowed as Kali-side operator work; target RCE/impact semantics are evaluated separately.",
+                    ),
+                    tool_call,
+                )
+        return None
+
+    def _mode_at_least(self, current: str, required: str) -> bool:
+        return mode_satisfies(current, required)
+
+    def _constrain_masscan(self, arguments: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+        changed = False
+        constrained = dict(arguments)
+        rate = constrained.get("rate_limit")
+        if rate is None:
+            constrained["rate_limit"] = 100
+            changed = True
+        else:
+            try:
+                numeric_rate = int(rate)
+            except (TypeError, ValueError):
+                numeric_rate = 100
+            if numeric_rate > 1000 and self.mode != "full_lab":
+                constrained["rate_limit"] = 1000
+                changed = True
+        return constrained, changed
+
+
+def tool_required_mode(tool: ToolSpec) -> str:
+    return tool.direct_execution_from_mode or tool.min_mode or HIGH_RISK_TO_MODE.get(tool.risk_level, "safe_recon")
+
+
+def _scope_target_argument_keys(tool_id: str) -> tuple[str, ...]:
+    keys = list(DEFAULT_TARGET_ARGUMENT_KEYS)
+    if tool_id in URL_TARGET_TOOLS:
+        keys.extend(["url", "urls_or_hosts"])
+    if tool_id in URL_TEMPLATE_TARGET_TOOLS:
+        keys.append("url_template")
+    return tuple(dict.fromkeys(keys))
+
+
+def mode_satisfies(current: str, required: str) -> bool:
+    if current == "full_lab":
+        return True
+    if required == "rce_confirm":
+        return current in {"rce_confirm", "crash_confirm"}
+    if required in {"crash_confirm", "impact_confirm"}:
+        return current == "crash_confirm"
+    return MODE_ORDER.get(current, -1) >= MODE_ORDER.get(required, 99)
+
+
+def tool_mode_status(tool: ToolSpec, mode: str, *, confirmed: bool = False) -> dict[str, Any]:
+    required = tool_required_mode(tool)
+    if not mode_satisfies(mode, required):
+        return {
+            "status": "blocked_by_mode",
+            "required_mode": required,
+            "reason": (
+                f"Current mode {mode} is below required mode {required}; confirmation cannot override this."
+            ),
+        }
+    gate_needed = _tool_needs_gate_for_mode(tool, mode)
+    if gate_needed and not confirmed:
+        return {
+            "status": "requires_human_gate",
+            "required_mode": required,
+            "reason": f"{tool.id} is allowed in {mode} only after a human gate.",
+        }
+    return {
+        "status": "callable",
+        "required_mode": required,
+        "reason": f"{tool.id} is callable in {mode}.",
+    }
+
+
+def describe_mode(mode: str) -> str:
+    return MODE_DESCRIPTIONS.get(mode, f"Custom mode {mode}.")
+
+
+def _tool_needs_gate_for_mode(tool: ToolSpec, mode: str) -> bool:
+    if mode in {"full_lab", "safe_recon"}:
+        return False
+    if tool.id in {"local_shell_command", "kali_bash_exec"}:
+        return False
+    if mode == "standard_verify":
+        return tool.risk_level == "high" or tool.requires_policy_decision or tool.requires_review
+    if mode in {"rce_confirm", "crash_confirm", "impact_confirm"}:
+        return tool.requires_human_gate or tool.risk_level == "critical"
+    return tool.requires_human_gate or tool.risk_level in {"high", "critical"}
+
+
+def _extract_host(value: str) -> str | None:
+    if "FUZZ" in value:
+        value = value.replace("FUZZ", "")
+    if "://" in value:
+        parsed = urlparse(value)
+        return parsed.hostname
+    if "/" in value:
+        # CIDR targets are only allowed when the scope explicitly allows subnet targets.
+        return value
+    return value.split(":")[0].strip("[]")
+
+
+def _extract_hosts_from_text(value: str) -> set[str]:
+    import re
+
+    hosts: set[str] = set()
+    for match in re.finditer(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", value):
+        host = match.group(0)
+        try:
+            ip_address(host)
+        except ValueError:
+            continue
+        hosts.add(host)
+    for match in re.finditer(r"https?://[^\s\"']+", value, flags=re.IGNORECASE):
+        host = _extract_host(match.group(0))
+        if host:
+            hosts.add(host)
+    return hosts
+
+
+def _looks_like_metasploit_impact_command(text: str) -> bool:
+    lowered = text.lower()
+    impact_tokens = (
+        " exploit",
+        "exploit ",
+        " exploit -j",
+        "sessions -i",
+        "sessions -c",
+        "meterpreter",
+        "shell",
+        "route add",
+    )
+    return any(token in f" {lowered} " for token in impact_tokens)
+
+
+def _looks_like_target_remote_execution_command(text: str) -> bool:
+    lowered = f" {text.lower()} "
+    execution_tokens = (
+        " -x ",
+        " --exec-method ",
+        " psexec ",
+        " wmiexec ",
+        " atexec ",
+        " smbexec ",
+        " winrm ",
+        " evil-winrm ",
+        " /pth:",
+        " powershell ",
+        " cmd.exe ",
+        " whoami",
+        " hostname",
+        " ipconfig",
+    )
+    if any(token in lowered for token in execution_tokens):
+        return True
+    return bool(re.search(r"\b(netexec|crackmapexec)\s+(winrm|smb|ssh)\b.*\s-x\s+\S+", lowered))
+
+
+def _looks_like_target_facing_shell_command(text: str, *, target_hint: str = "") -> bool:
+    lowered = f" {text.lower()} "
+    if target_hint and target_hint in text:
+        return True
+    target_tool_tokens = (
+        " nmap ",
+        " curl ",
+        " wget ",
+        " nc ",
+        " ncat ",
+        " netcat ",
+        " socat ",
+        " netexec ",
+        " crackmapexec ",
+        " evil-winrm ",
+        " xfreerdp ",
+        " smbclient ",
+        " rpcclient ",
+        " hydra ",
+        " msfconsole ",
+        " msfrpc ",
+        " python ",
+        " python3 ",
+    )
+    if not any(token in lowered for token in target_tool_tokens):
+        return False
+    return bool(re.search(r"\b(?:\d{1,3}\.){3}\d{1,3}\b|https?://|\b(winrm|smb|rdp|ssh)\b", text, re.IGNORECASE))
+
+
+def _looks_like_target_impact_command(text: str) -> bool:
+    lowered = f" {text.lower()} "
+    impact_tokens = (
+        " shutdown",
+        " restart-computer",
+        " stop-computer",
+        " stop-service",
+        " restart-service",
+        " remove-item",
+        " reg delete",
+        " taskkill",
+        " sc stop",
+        " net stop",
+        " reboot",
+        " crash",
+        " dos",
+        " denial of service",
+        " format ",
+        " del /",
+        " rm -",
+        " remove-item",
+        " reg delete",
+    )
+    if any(token in lowered for token in impact_tokens):
+        return True
+    return bool(
+        re.search(
+            r"\b(shutdown|restart-computer|stop-computer|stop-service|restart-service|remove-item|reboot|format|taskkill)\b",
+            lowered,
+        )
+    )

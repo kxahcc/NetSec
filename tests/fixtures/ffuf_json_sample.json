@@ -1,0 +1,15 @@
+{
+  "results": [
+    {
+      "input": {
+        "FUZZ": "admin"
+      },
+      "position": 1,
+      "status": 401,
+      "length": 366,
+      "words": 38,
+      "lines": 14,
+      "url": "http://192.168.78.130:8161/admin"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "netsec-agent"
+version = "0.1.0"
+description = "LLM-first NetSec Agent for local lab testing"
+requires-python = ">=3.13"
+
+[project.scripts]
+netsec-agent = "agent.cli:main"
+
+[tool.setuptools]
+packages = ["agent", "agent.core", "agent.integrations", "agent.llm", "agent.reports", "agent.storage", "agent.ui"]
