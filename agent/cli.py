@@ -1195,6 +1195,7 @@ def _override_runtime_env(args: argparse.Namespace) -> None:
 
 def _interactive_selector(candidates: list[Any]) -> str:
     print(format_candidate_table(candidates))
+    _print_target_selector_guidance(candidates)
     choice = input("Select target by number or IP: ").strip()
     if not choice:
         raise ValueError("No target selected.")
@@ -1209,6 +1210,7 @@ def _interactive_selector(candidates: list[Any]) -> str:
 def _rich_interactive_selector(candidates: list[Any]) -> str:
     if not print_candidate_selection(candidates):
         print(format_candidate_table(candidates))
+    _print_target_selector_guidance(candidates)
     choice = input("Select target by number or IP: ").strip()
     if not choice:
         raise ValueError("No target selected.")
@@ -1218,6 +1220,16 @@ def _rich_interactive_selector(candidates: list[Any]) -> str:
             raise ValueError("Target selection out of range.")
         return candidates[index].host
     return choice
+
+
+def _print_target_selector_guidance(candidates: list[Any]) -> None:
+    if candidates:
+        print("Enter a candidate number, or enter an IP inside the authorized scope manually.")
+        return
+    print(
+        "No target candidates were parsed. Discovery may have timed out or returned incomplete output; "
+        "enter an IP inside the authorized scope manually, or press Ctrl+C to stop."
+    )
 
 
 def _interactive_attack_surface_selector(candidates: list[dict[str, Any]]) -> str:

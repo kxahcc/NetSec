@@ -216,6 +216,13 @@ def run_start_wizard(config: AppConfig) -> StartOptions:
     print("")
     print(_text("范围确认：", "Scope confirmation:"))
     print(f"  allowed_hosts={list(config.scope.allowed_hosts)}")
+    if authorized_scope:
+        print(f"  authorized_scope={authorized_scope}")
+    if target:
+        print(f"  selected_target={target}")
+    if selected_target:
+        print(f"  preselected_target={selected_target}")
+    print(f"  effective_allowed_hosts={_effective_allowed_hosts(config, target=target, authorized_scope=authorized_scope)}")
     print(f"  denied_hosts={list(config.scope.denied_hosts)}")
     print(f"  mode={mode}")
     print(f"  mode_policy={describe_mode(mode)}")
@@ -352,6 +359,15 @@ def _confirm(prompt: str, *, default: bool) -> bool:
 
 def _first_allowed_host(config: AppConfig) -> str:
     return config.scope.allowed_hosts[0] if config.scope.allowed_hosts else ""
+
+
+def _effective_allowed_hosts(config: AppConfig, *, target: str | None, authorized_scope: str | None) -> list[str]:
+    allowed = list(config.scope.allowed_hosts)
+    if target and target not in allowed:
+        allowed.append(target)
+    if authorized_scope and authorized_scope not in allowed:
+        allowed.append(authorized_scope)
+    return allowed
 
 
 def _list_recent_runs(config: AppConfig) -> list[dict[str, Any]]:

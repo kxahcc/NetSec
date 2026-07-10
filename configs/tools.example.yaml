@@ -26,6 +26,9 @@ tools:
     timeout_seconds: 120
     input_schema:
       target: ip
+      timing: optional_enum_T0_T1_T2_T3_T4
+      max_retries: optional_integer
+      host_timeout: optional_duration
     output_parser: nmap_text_summary
     retry_strategies: [basic_ping_disabled_probe, reduce_timing]
 
@@ -57,6 +60,8 @@ tools:
       target: ip_or_cidr
       ports: optional_port_list
       timing: optional_enum_T0_T1_T2_T3_T4
+      max_retries: optional_integer
+      host_timeout: optional_duration
       top_ports: optional_integer
       scripts: optional_string_list
       extra_args: optional_string_list
@@ -74,6 +79,9 @@ tools:
     notes: Authorized subnet or host discovery using nmap -sn. CIDR use requires scope.allow_subnet_targets and an allowed CIDR.
     input_schema:
       target: ip_or_cidr
+      timing: optional_enum_T0_T1_T2_T3_T4
+      max_retries: optional_integer
+      host_timeout: optional_duration
     output_parser: nmap_text_summary
 
   - id: arp_scan_discovery

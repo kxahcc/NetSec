@@ -44,6 +44,17 @@ def test_parse_nmap_windows_services_fixture() -> None:
     assert activemq.version == "5.18.2"
 
 
+def test_nmap_host_discovery_text_output_emits_target_candidate() -> None:
+    findings = parse_tool_output(
+        "nmap_host_discovery",
+        "Starting Nmap 7.98\nNmap scan report for 10.134.87.142\nHost is up (0.00041s latency).\n",
+        "",
+    )
+
+    assert findings[0]["type"] == "target_candidate"
+    assert findings[0]["host"] == "10.134.87.142"
+
+
 def test_parse_nmap_service_scan_windows_realistic_fixture() -> None:
     text = Path("tests/fixtures/nmap_service_scan_windows.txt").read_text(encoding="utf-8")
     findings = parse_nmap_text(text)

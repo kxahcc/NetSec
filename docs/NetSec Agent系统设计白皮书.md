@@ -1,39 +1,32 @@
 ﻿# NetSec Agent 系统设计白皮书
 
-版本：v0.1  
+版本：当前架构基线  
 定位：面向开发者、维护者和研究者的完整系统设计说明。  
-当前状态：总体 Agent 设计已经形成闭环；v0.60 已把 prompt 形态推进到 append-only transcript cache design，新增持久 Kali operator shell，并把 Command Primitive、反馈型 L4、L5 impact 拆成独立证据层。最新补丁加入通用 proof-loop 证据状态机、JNDI/本地 helper 轻量库存、logged input sink 失败反馈、自由文本 operator objective，以及 v0.78 的 LLM evidence judge 通道：主 planner 或 Result Analyst 必须用 `evidence_judgements` 显式判定 Command Primitive / L4 / L5，harness 只做目标、证据引用和本地伪证据等最小校验后推进状态和 operator branch。系统不再依赖某几个静态 parser 模式硬判成功层级；parser 是事实抽取器，LLM 负责核心证据裁判。工程实现仍需通过 Kali 长 run 继续验证模型是否稳定沿通用 proof-loop 拿到 Command Primitive / L4 / L5。  
+当前状态：NetSec Agent 已形成 LLM-first harness 的主设计闭环。系统不追求固定漏洞脚本，也不把静态 parser 当最终裁判；它把 Kali 工具、Metasploit、临时 PoC/helper、证据存储、状态机、人工分支和报告生成组织成可恢复的测试环境，让 LLM 负责判断与利用，让 harness 负责边界、证据、覆盖率、交互分叉和成本控制。Command Primitive、反馈型 L4、L5 Impact 是并列证据层；主 planner 或 Result Analyst 必须用 `evidence_judgements` 显式说明证据是否达标，harness 只做目标匹配、证据引用、本地伪证据和风险边界等最小校验后推进状态。  
 安全边界：仅用于用户自有、授权、隔离的本地 VM 实验室。
 
 ## 1. 设计结论
 
-到当前阶段，NetSec Agent 的总体设计已经完成：它已经不是固定脚本或静态 pipeline，而是一个 LLM-first 的可恢复 Agent harness。代码侧的职责是提供工具服务、安全策略、上下文压缩、状态管理、证据落盘和用户交互；模型侧的职责是基于真实反馈动态选择工具、形成漏洞假设、调整参数、处理失败、请求 gate、推进阶段并生成报告。
+NetSec Agent 的核心设计是一个面向网络安全实验的 LLM-first Agent harness。它不是“自动运行一串渗透命令”的脚本，也不是把漏洞利用流程写死的 pipeline，而是把真实工具执行、证据保存、状态推进、人工分支、失败修复和报告生成变成可审计的运行环境。代码侧提供工具服务、安全策略、上下文压缩、状态管理、证据落盘和用户交互；模型侧基于真实反馈动态选择工具、形成漏洞假设、调整参数、处理失败、判断证据、推进阶段并生成报告。
 
 可以概括为：
 
 ```text
-架构完成，工程仍在收敛。
+LLM 做判断与利用，harness 做边界、证据、覆盖率、分支和成本控制。
 ```
 
-“完成”指设计面已经具备成熟 Agent 系统应有的主要部件：
+这套设计的竞争力来自几个组合点：
 
 - 主模型参与全流程，而不是只在某一步选择工具。
-- 工具不是手写固定流程，而是 MCP 语义的 Kali 能力服务。
-- DeepSeek function calling 是模型接口格式，MCP tools/list 和 tools/call 是主工具服务边界。
-- 运行状态、证据、会话、上下文、checkpoint、报告全部落盘。
-- 风险模式、scope、denylist、人工 gate 由 policy 层执行，不交给模型自觉。
-- 漏洞假设由 LLM 基于证据生成，不使用硬编码漏洞规则库。
-- skills 是成功经验记忆，不是绕过 LLM 决策的固定 replay。
+- 工具面按 MCP 语义组织，Kali 能力、Metasploit、脚本 runner、文件 artifact、持久 shell 都回到同一执行与审计通道。
+- 每次工具输出都有 raw artifact、parser fact、Result Analyst 判读和 ObservationPacket，避免静态摘要漏掉关键事实。
+- 每个服务维护 attack-chain ledger，保证发现覆盖、L2 假设、L3 候选和后续通道确认不会互相污染。
+- Command Primitive、L4 Control、L5 Impact 不强制线性递进，blind command primitive 可以直接推进 L5，反馈型 L4 仍作为独立目标。
+- L3 攻击面选择、post-primitive 方向、L4 命令、L5 影响目标都是可恢复、可分叉、LLM 可见的 operator decision。
+- Policy 层执行 scope、risk mode、denylist、human gate 和审计，但不靠狭窄 allowlist 阻断模型的合理测试能力。
+- 上下文采用稳定前缀、append-only delta、raw artifact 外置和阶段边界 compaction，目标是在不牺牲工具能力的前提下降低 token 成本。
 
-“仍在收敛”指实现层仍可能存在：
-
-- 工具 parser 对真实输出覆盖不足。
-- 某些 CLI / TUI / Workbench 交互 bug。
-- 模型偶尔重复请求被阻断工具。
-- Metasploit RPC / session 行为需要更多真实模块验证。
-- Skills 与动态工具注册需要更多成功 run 作为样本。
-
-后续 bug 修复应以本文描述的目标行为为准。
+本文是当前目标行为的基准。后续实现 bug、测试不稳定或 UI 行为不一致，应优先回到本文描述的架构原则修正，而不是降低 Agent 的设计目标。
 
 ## 2. 项目使命
 
@@ -293,11 +286,11 @@ LLM 是主脑，代码是 harness。
 - Observer：合并 parser 与 Tool Output Analyst 的 findings 并更新状态。
 - Critic：工具反馈后的轻量二次判断，帮助处理失败、切阶段、请求 gate 或停止。
 
-后续如果引入多 agent，可以把这些语义角色拆成不同模型调用或不同 provider，但当前实现先保持单 provider、可审计、低复杂度。
+这些角色已经是当前 harness 的设计分工。它们可以由一个主模型在不同上下文中扮演，也可以由 Result Analyst 这类子模型调用承担局部任务；将来若拆成多进程或多 provider，也应保持同一证据、状态和审计边界。
 
 ### 5.5 Attack-chain harness 主链路
 
-v0.68 起，harness 的主职责是维护覆盖率、状态、证据、交互分支和成本控制，而不是用静态 parser 替模型判断漏洞。每个 open service 都进入独立 lifecycle：Observed service、Service fingerprinted、HTTP fingerprinted、L2 judged、Hypothesis queued 或 no clear hypothesis、L3 validation、Command Primitive、L4 feedback control、L5 impact。第一个 L3 候选不能遮蔽其它未完成 L2/L3 的服务。
+Attack-chain harness 的主职责是维护覆盖率、状态、证据、交互分支和成本控制，而不是用静态 parser 替模型判断漏洞。每个 open service 都进入独立 lifecycle：Observed service、Service fingerprinted、HTTP fingerprinted、L2 judged、Hypothesis queued 或 no clear hypothesis、L3 validation、Channel proof pending、Command Primitive、L4 feedback control、L5 impact。第一个 L3 候选不能遮蔽其它未完成 L2 判读的服务；但普通服务若没有高置信风险假设，也不应被硬推到 L3 造成空转。
 
 工具输出先写唯一 raw artifact 和 artifact index；parser 只做低成本索引；Result Analyst 对目标相关输出做二次判读；主 agent 接收 ObservationPacket，包括 key facts、analyst findings、work order updates、coverage gaps、next exact tool calls 和 raw artifact paths。raw stdout/stderr 不进入主 prompt，需要时由模型按路径选读。
 
@@ -307,7 +300,13 @@ L3 focus、post-primitive control strategy、impact goal 都是运行时 checkpo
 
 ### 6.1 为什么需要 MCP 化
 
-用户的目标是把 Kali 环境变成统一工具服务，而不是让主 loop 直接调用一堆 Python adapter。
+用户的目标是把 Kali 环境变成统一工具服务，而不是让主 loop 直接调用一堆 Python adapter。由于本项目没有依赖 LangChain、LangGraph 这类现成编排框架，工具调用、协议桥接、风险控制、证据落盘和状态恢复都必须在 harness 内手动实现。MCP 化的价值就是把“模型调用工具”从一个 Python 函数调用问题，提升成明确的工具服务边界：
+
+- 模型侧看到的是稳定的 function calling 接口。
+- Agent 侧维护的是 MCP `tools/list`、`tools/call`、`resources/read`、`prompts/get` 语义。
+- 工具侧仍回到本地 `ToolRegistry`、`PolicyEngine`、`ToolExecutor`、parser、Observer、EvidenceStore 和 SessionStore。
+
+因此 MCP 在这里不是外部框架装饰，而是自研 Agent harness 的工具总线。它解决的是“LLM 想做动作”和“Kali 上真实执行动作”之间的协议、审计和安全边界问题。
 
 当前已经形成：
 
@@ -329,6 +328,19 @@ ToolRegistry / Executor / Policy / Parser
 - `prompts/get`
 
 这层的关键约束是：MCP transport 只改变“Agent 如何连接工具服务”，不改变工具服务本身。无论选择 `in_process`、`stdio` 还是 `remote_http`，最终都必须落到同一套 `ToolRegistry`、`PolicyEngine`、`ToolExecutor`、parser、Observer、EvidenceStore 和 SessionStore。这样新增 transport 不会造成三套工具行为，也不会让 Workbench、非交互 CLI 和 resume 出现不同安全语义。
+
+从实现角度看，MCP 工具调用经过四次转换：
+
+```text
+ToolSpec
+  -> MCP tool descriptor
+  -> DeepSeek / OpenAI function schema
+  -> model tool_call
+  -> MCP tools/call
+  -> registered tool execution
+```
+
+这条链路的核心技术点是“模型接口和执行接口分离”。模型可以用 function calling 生成结构化参数，但真正执行前必须重新进入 `tools/call`，再由 policy、scope、risk、executor、parser 和 evidence 层处理。这样既保留了 function calling 的可控参数形态，又避免模型 tool call 成为绕过 harness 的直接执行通道。
 
 ### 6.2 MCP Client Transport
 
@@ -364,6 +376,16 @@ run:
 `registry_to_mcp_tools` 把 `ToolRegistry` 中的 ToolSpec 转成 MCP tool descriptor。随后 `mcp_tools_to_deepseek_tools` 转成 DeepSeek / OpenAI 风格 function schema。
 
 所以模型看到的是 function calling 工具，但工具来源已经是 MCP descriptor。
+
+当前默认不是把所有 Kali 工具完整 schema 都直接暴露给模型，而是采用 bootstrap tool 模式：稳定暴露少量工具发现和调用函数，例如 `tool_search`、`tool_detail`、`resource_read`、`prompt_get`、`tool_call`。模型先检索能力，再按需读取某个工具的完整 schema，最后通过 `tool_call` 调用真实注册工具。
+
+这个设计有三个目的：
+
+- 降低 token 成本：避免每轮把几十个工具完整 schema 塞进 prompt。
+- 保持缓存稳定：bootstrap function schema 在同一 run 中基本不变，利于 prefix cache。
+- 保持工具开放性：模型仍能发现和调用完整工具面，而不是被阶段性隐藏工具误导。
+
+因此 function calling 在本系统中不是“所有能力一次性列给模型”，而是“稳定控制函数 + MCP 工具资源 + 按需详情 + 统一执行入口”的组合。
 
 ### 6.4 MCP Resources
 
@@ -517,17 +539,17 @@ server 暴露的是同一套 MCP methods：
 
 这个设计的核心不是“禁止模型能力”，而是“不要让能力脱离 Agent 的状态、证据和门控系统”。模型可以选择强动作；系统负责确认当前模式是否允许、是否需要人工确认、如何脱敏、如何保存证据、如何在报告里区分 attempted、validated、controlled 和 impacted。
 
-当前还没有把这些能力抽象成一个代码层统一 `ControlChannel` 类型。设计上，Metasploit session、WinRM/SMB/RDP one-shot 命令、`target_shell_command` 和 `kali_bash_exec` 都应被视为“可能形成控制通道或影响通道的执行面”；实现上仍由各自 parser 产出 `metasploit_session`、`access_check`、`target_command_result`、`kali_bash_result` 等 finding，再由 Observer 汇总判断 L4/L5。下一阶段如果要继续成熟化，可以把“能否 exec command、能否观察输出、能否造成 before/after impact”抽成显式 `ControlChannel`，让报告和 retry manager 用统一接口看待不同通道。
+当前还没有把这些能力抽象成一个代码层统一 `ControlChannel` 类型。设计上，Metasploit session、WinRM/SMB/RDP one-shot 命令、`target_shell_command` 和 `kali_bash_exec` 都应被视为“可能形成控制通道或影响通道的执行面”；实现上仍由各自 parser、Result Analyst 和主模型的 `evidence_judgements` 共同给出证据判断。未来可以把“能否 exec command、能否观察输出、能否造成 before/after impact”抽成显式 `ControlChannel`，让报告和 retry manager 用统一接口看待不同通道。
 
-v0.50 又补了一层“主控路径与预算保护”。此前系统已经能到 L3，并且具备 Metasploit、WinRM/SMB/RDP、bash/script、target command 等控制能力，但真实 run 中模型可能把大量回合花在旁路枚举上，直到最后才尝试 exploit，导致 exploit 后没有预算检查 session、workspace、payload/listener 参数、credential candidate 或 impact。现在 `attack_path_manager` 会额外生成 `primary_control_path`：它从真实 parser finding 和 hypothesis 状态中选择最强 L3 attack-surface 路径，只总结证据和候选工具，不写死产品、端口或漏洞规则。`RunOrchestrator` 同时维护 L4/L5 budget reserve：当剩余 turn 进入保护区且 L4/L5 仍缺失时，低优先级 broad enumeration、无关内容发现和提前报告会被延期为结构化 feedback，模型下一轮应优先使用控制闭环工具。这个机制不替模型选择攻击链，只把“已验证攻击面出现后，预算应留给控制/影响闭环”变成运行时可见、可审计、可测试的 Agent 行为。
+主控路径与预算保护负责防止模型在已形成 L3 攻击面后继续把大量回合花在泛化枚举上。`attack_path_manager` 会从真实 finding、hypothesis 和 attack-chain ledger 中选择最强 L3 路径，形成 `primary_control_path` 摘要；`RunOrchestrator` 维护 L4/L5 budget reserve，在剩余回合不足且 Command Primitive / L4 / L5 仍缺失时，把低优先级 broad enumeration、无关内容发现和提前报告延期为结构化 feedback。这个机制不替模型选择 exploit，只把“已验证攻击面出现后，预算应优先留给通道确认和影响闭环”变成运行时可见、可审计、可测试的 Agent 行为。
 
-v0.59 在这个基础上加入“运行时 operator decision 分支”。用户在测试前通常不知道靶机会暴露哪些 CVE，因此系统不能要求 CLI 预先写死攻击面。正确流程是：Agent 先正常推进 L1/L2/L3；当 `attack_surface_queue` 中形成一个或多个已验证或值得继续打通的强 L3 候选时，如果启用了 `--interactive-attack-surface`，`RunOrchestrator` 先写入 `attack_surface_selection_branch` checkpoint，再暂停让操作者确认一个服务/CVE/path。选择结果写入 `attack_surface_focus_selected` checkpoint，并以 `operator_attack_surface_selected` event delta 追加给 LLM。之后模型仍自己决定查什么工具、写什么脚本、怎么验证 Command Primitive/L4/L5；系统只把明显偏离所选攻击面的控制/影响类工具调用转成 `attack_surface_focus_deferred` 反馈。
+运行时 operator decision 分支用于解决“用户测试前不知道会扫出什么 CVE”的问题。Agent 先正常推进 L1/L2/L3；当 `attack_surface_queue` 形成一个或多个强 L3 候选时，系统写入 `attack_surface_selection_branch` checkpoint，并暂停让操作者确认一个服务/CVE/path。选择结果写入 `attack_surface_focus_selected` checkpoint，并以 `operator_attack_surface_selected` event delta 追加给 LLM。之后模型仍自己决定查什么工具、写什么脚本、怎么验证 Command Primitive/L4/L5；系统只把明显偏离所选攻击面的控制/影响类动作转成可修复反馈。
 
-同一设计还覆盖三个后续分支，但它们不在 L3 后立刻触发。攻击面选择后，模型必须先在所选服务/CVE/path 上完成通道确认：通过 session、远程命令输出、目标可读 proof、目标源地址回连或最小可观测影响证明 Command Primitive / L4。只有已有 Command Primitive 或反馈型 L4 后，才可以启用 `--interactive-control-strategy`，让操作者选择 post-primitive direction：继续追求反馈型 L4、直接用已证明 primitive 推进 L5，或先做一次短 L4 尝试再转 L5；选择前写入 `control_strategy_selection_branch`，选择结果以 `operator_control_strategy_selected` 追加给 LLM。若操作者选择 `feedback_session_first` 且反馈型 L4 已建立，系统写入 `l4_command_selection_branch`，让操作者输入要通过该 session/control channel 执行的目标侧命令；选择结果以 `operator_l4_command_selected` 追加给 LLM，要求返回目标侧 stdout/stderr/session output。`impact_goal_selection_branch` 不应抢在这个方向选择之前出现：只有操作者选择 `command_primitive_then_impact` / `parallel_minimal_proof` 允许从 primitive 推进 L5 时，才启用 `--interactive-impact-goal`，让操作者选择关停服务、写 marker、重启、崩溃/DoS 或自由文本目标，例如“打开计算器”这类视觉 RCE proof。选择前写入 `impact_goal_selection_branch`，选择结果以 `operator_impact_goal_selected` 追加给 LLM。四类分支 checkpoint 都不被覆盖，所以同一 run 可以 resume 回任一分支点，选择另一条攻击面、另一种后续方向、另一条 L4 命令或另一种影响目标。
+同一设计还覆盖后续分支，但它们不在 L3 后立刻触发。攻击面选择后，模型必须先在所选服务/CVE/path 上完成通道确认：通过 session、远程命令输出、目标可读 proof、目标源地址回连或最小可观测影响证明 Command Primitive / L4。只有已有 Command Primitive 或反馈型 L4 后，才启用 post-primitive direction 选择：继续追求反馈型 L4、直接用已证明 primitive 推进 L5，或先做一次短 L4 尝试再转 L5。若选择 L4 且反馈型通道已建立，系统进入 `l4_command_selection_branch`；若选择 L5，系统进入 `impact_goal_selection_branch`。这些分支 checkpoint 都不被覆盖，所以同一 run 可以 resume 回任一分支点，选择另一条攻击面、另一种后续方向、另一条 L4 命令或另一种影响目标。
 
-v0.62 进一步把“LLM 内部攻击面队列”和“操作者分支菜单”拆开。`attack_surface_queue` 可以继续包含 L2 candidate、observed service、hypothesis、attack path 和 parser finding，用于帮助模型发现和补验证；但 `attack_surface_selection_required` 只展示已经达到强 L3 的服务/CVE/path。普通开放服务、泛化 `web_surface/windows_access/proof_loop` 路径、`kali_bash_exec` 等工具路径、`attempted`、`validation_evidence_seen`、认证失败、本地工具缺失都不能让用户选择。这样用户看到的是“已经有缺陷/漏洞证据、值得聚焦打通”的攻击面，而不是端口清单。
+`attack_surface_queue` 和操作者菜单必须拆开。内部队列可以包含 L2 candidate、observed service、hypothesis、attack path 和 parser finding，用于帮助模型发现和补验证；但 `attack_surface_selection_required` 只展示已经达到强 L3 的服务/CVE/path。普通开放服务、泛化工具路径、attempted 结果、认证失败、本地工具缺失都不能让用户选择。这样用户看到的是“已经有缺陷/漏洞证据、值得聚焦打通”的攻击面，而不是端口清单。
 
-v0.68 对 Log4Shell 的集成遵循同一原则，v0.71 进一步把“候选选择”和“通道确认”分开。Log4j 是 Java 应用中的 logging/input-sink 漏洞，不是一个可从端口号直接识别的网络服务；因此 `8080 open`、`http-proxy?` 或 HTTP timeout 只会驱动更深指纹和 L2 判读，不会直接进入菜单。只有 JBoss/WildFly/Tomcat/Jetty/Spring/Servlet/Log4j/JNDI、`log4shell lab ok`、scanner 命中或 JNDI/OOB canary 等证据产生高置信 hypothesis 后，系统才把 `tcp:8080 / CVE-2021-44228` 作为 validation-ready 攻击面供操作者选择。选择该候选不等于 Command Primitive/L4/L5；LLM 随后仍要按 input-sink -> listener -> payload fetch -> command proof 的链路做通道确认。`nmap --version-all`、raw GET/HEAD、curl/whatweb/httpx 都是等价 HTTP fingerprint 证据来源；它们服务于覆盖率和假设生成，而不是把当前靶机写成端口特例。
+Log4j 这类漏洞体现了“服务指纹”和“漏洞假设”不能混为一谈。Log4j 是 Java 应用中的 logging/input-sink 漏洞，不是一个可从端口号直接识别的网络服务；因此 `8080 open`、`http-proxy?` 或 HTTP timeout 只会驱动更深指纹和 L2 判读，不会直接进入菜单。只有 JBoss/WildFly/Tomcat/Jetty/Spring/Servlet/Log4j/JNDI、`log4shell lab ok`、scanner 命中或 JNDI/OOB canary 等证据产生高置信 hypothesis 后，系统才把 `tcp:8080 / CVE-2021-44228` 作为 validation-ready 攻击面供操作者选择。选择该候选不等于 Command Primitive/L4/L5；LLM 随后仍要按 input-sink -> listener -> payload fetch -> command proof 的链路做通道确认。`nmap --version-all`、raw GET/HEAD、curl/whatweb/httpx 都是等价 HTTP fingerprint 证据来源；它们服务于覆盖率和假设生成，而不是把当前靶机写成端口特例。
 
 ### 8.4 工具结果如何进入状态
 
@@ -632,6 +654,17 @@ WinRM/SMB/RDP 这类 one-shot 控制证据要特别区分“认证成功”和�
 
 但判断应由模型基于上下文完成。
 
+这条原则是系统区别于传统扫描器的重要位置。扫描器可以输出端口、banner、版本、HTTP body、模块 check 结果；harness 可以维护每个服务的生命周期和 work order；但“这个证据是否足以形成高置信漏洞假设”“是否值得进入 L3 候选”“下一步验证应选 scanner、Metasploit、nuclei、OOB canary 还是手写 PoC”，必须交给 LLM 基于完整上下文判断。
+
+代码侧真正要做的是提高 LLM 判断质量：
+
+- 保证 L1 发现结果不遗漏明显服务。
+- 保证每个开放服务至少进入 L2 judgement，而不是被第一个高危端口遮蔽。
+- 给 HTTP-like 服务补充 `curl`、`whatweb`、`httpx`、raw request 等指纹来源。
+- 把工具原始输出保存为 raw artifact，必要时让 Result Analyst 或主模型重新读取。
+- 把参考 playbook 作为漏洞族知识提供给模型，而不是把当前靶机写成特例。
+- 对没有高置信风险的普通服务输出 no clear hypothesis，避免硬耗预算。
+
 ### 10.2 数据结构
 
 `VulnerabilityHypothesis` 字段：
@@ -658,6 +691,46 @@ WinRM/SMB/RDP 这类 one-shot 控制证据要特别区分“认证成功”和�
 上下文中的 `response_contract.control_schema` 明确告诉模型可以返回 hypotheses。`phase_prompt` 和 `phase_memory` 提醒模型在 `vulnerability_hypothesis` 阶段基于证据提出假设，再进入 validation。
 
 Observer 负责把模型控制 payload 中的 hypotheses 写入 RunState。
+
+完整数据流如下：
+
+```text
+tool output
+  -> raw artifact
+  -> parser facts
+  -> Result Analyst judgement
+  -> ObservationPacket
+  -> LLM hypothesis / control payload
+  -> Observer writes VulnerabilityHypothesis
+  -> AttackWorkOrder queues validation or no-clear-hypothesis state
+```
+
+`AttackWorkOrder` 不负责制造漏洞结论。它只把“应该补什么证据”变成可执行任务账本：端口发现缺口、服务指纹缺口、HTTP 指纹缺口、L2 judgement 缺口、L3 validation 建议、通道确认建议。这样系统能约束发现覆盖率，同时不把普通端口强行推进到漏洞验证。
+
+### 10.4 攻击链 / TTP 状态建模
+
+漏洞利用不是“多试几个工具”，而是一个证据逐步增强的攻击链工程流程。本系统把每个服务的状态显式拆开：
+
+```text
+observed
+  -> service_fingerprinted
+  -> http_fingerprinted
+  -> L2_judged
+  -> hypothesis_queued | no_clear_hypothesis
+  -> L3_validated
+  -> channel_proof_pending
+  -> command_primitive
+  -> L4_control | L5_impact
+```
+
+这套状态不是 ATT&CK 的替代品，而是面向 Agent 执行的 TTP 工作账本。ATT&CK/CVE/漏洞族 playbook 提供“这类技术一般需要什么证据”；attack-chain ledger 记录“当前目标上的这个服务已经走到哪一步”。例如：
+
+- Logged-input lookup RCE：需要找到真实输入 sink、启动 lookup/listener、观察 payload fetch、再确认 command proof。
+- Broker/MQ RCE：需要协议指纹、版本或模块证据、最小 payload 触发、OOB proof 或 before/after 影响。
+- Web 管理面：需要识别管理入口、认证边界、默认凭据或弱配置，再判断是否能转命令执行。
+- Windows remote access：需要区分端口开放、认证成功、命令执行成功、远程输出可读。
+
+这种设计使模型不是在一个模糊的 validation 阶段里自由漂移，而是在可见的攻击链账本上判断下一步缺哪类证据。
 
 ## 11. 上下文、记忆与压缩
 
@@ -699,6 +772,14 @@ Observer 负责把模型控制 payload 中的 hypotheses 写入 RunState。
 - auto skill memory / loaded skills。
 - response contract。
 
+这三层上下文对应自研 harness 的三个问题：
+
+- `stable_prefix` 回答“这个 Agent 永远如何工作”：任务边界、风险模式、工具服务协议、证据标准、输出协议。
+- `session_recap` 回答“这个 run 到目前为止发生了什么”：已知服务、关键证据、失败摘要、操作者选择、开放问题。
+- `working_window` 回答“下一轮模型最需要什么”：当前 phase、最新 observation、attack work orders、候选攻击面、可用工具状态、response contract。
+
+这样做的原因是安全和成本都不能只靠 prompt 长度解决。模型需要足够上下文才能判断复杂攻击链，但每轮重发完整状态会破坏缓存并烧 token；过度裁剪又会导致模型忘记目标、scope、operator decision 或 proof-loop 卡点。因此上下文系统必须同时服务推理质量、缓存稳定和恢复能力。
+
 ### 11.2 记忆策略
 
 实现文件：`agent/core/memory.py`
@@ -714,6 +795,19 @@ Observer 负责把模型控制 payload 中的 hypotheses 写入 RunState。
 - 对 observation signature 去重。
 
 这不是最终工业级长期记忆系统，但它符合当前项目要求：可移植、可审计、Kali 依赖少，并能在后续替换为更成熟的 memory backend。
+
+当前 memory 不是黑盒向量记忆，而是显式的 salience ranking。原因是渗透测试 Agent 的错误往往来自“忘了刚刚哪个端口失败”“忘了用户选了哪个攻击面”“把本地脚本错误当目标失败”“重复读取低价值 banner”。手写 ranking 虽然朴素，但每一条保留或丢弃都能解释，适合当前研究阶段复盘。
+
+记忆项优先保留：
+
+- 与 selected target / attack surface focus 直接相关的 observation。
+- 标记 L3、Command Primitive、L4、L5 的证据 judgement。
+- 工具失败的可修复分类，例如 dependency missing、path mismatch、shell syntax error。
+- operator decision 和 branch checkpoint。
+- proof-loop 当前阶段和下一步建议。
+- 影响报告可信度的事实，例如服务版本、CVE、PoC 结果、before/after 状态。
+
+低优先级内容包括重复 banner、泛化工具说明、已过期 deferral、与当前 focus 无关的枚举噪音和完整长 stdout。
 
 ### 11.3 三层五段式压缩
 
@@ -762,7 +856,7 @@ three_layer_five_pass_runtime_compaction
 
 ### 11.5 Prompt Cache 与成本控制
 
-一次完整 run 的成本不只取决于“总上下文窗口有多大”，还取决于每轮请求是否天然适合 prefix cache。DeepSeek 的 prefix cache 通常要求前置 token 完全一致；如果每轮把 run id、step、remaining budget、最新 observation、evidence 路径、checkpoint、动态工具状态都重渲染到靠前位置，即使语义类似，也会造成大量 `prompt_cache_miss_tokens`。成熟 coding agent 的关键做法不是每轮更聪明地重写 context，而是让请求形态接近“上一轮完整请求 + 最新交换追加在末尾”。因此 v0.48 后上下文系统按 append-only transcript 组织：
+一次完整 run 的成本不只取决于“总上下文窗口有多大”，还取决于每轮请求是否天然适合 prefix cache。DeepSeek 的 prefix cache 通常要求前置 token 完全一致；如果每轮把 run id、step、remaining budget、最新 observation、evidence 路径、checkpoint、动态工具状态都重渲染到靠前位置，即使语义类似，也会造成大量 `prompt_cache_miss_tokens`。本系统的做法是让请求形态接近“上一轮完整请求 + 最新交换追加在末尾”，也就是 append-only transcript：
 
 | 层 | 用途 | 是否进入 prompt 前缀 | 内容 |
 | --- | --- | --- | --- |
@@ -787,24 +881,19 @@ three_layer_five_pass_runtime_compaction
 - Critic 使用同一份瘦身 delta 语义，避免每个工具反馈后再把完整三层上下文发送一遍。
 - 每轮写入 `prompt_profile_v2_append_only`，按组件估算 `stable_prefix_total`、`tool_schema`、`latest_delta_message`、`latest_runtime_delta`、`append_only_history` 的 chars / estimated tokens，并记录 hash 与 `tool_schema_strategy`。默认策略值应为 `mcp_dynamic`；真实计费仍以 DeepSeek 返回的 `usage.prompt_cache_hit_tokens`、`usage.prompt_cache_miss_tokens` 为准；prompt profile 用来解释是哪一块在烧 token。
 
-调研依据：
+缓存设计有两个容易混淆的点：
 
-| 来源 | 可迁移结论 | 本系统采用方式 |
-| --- | --- | --- |
-| DeepSeek Token Usage / Context Caching 文档 | DeepSeek 区分 `prompt_cache_hit_tokens` 与 `prompt_cache_miss_tokens`，cache 命中依赖后续请求与已缓存 prefix 的匹配。 | 固定 system/cache prefix/bootstrap tools，让动态 run state 以 append-only delta 追加；用 `prompt_profile_v2_append_only` 对照 DeepSeek usage。 |
-| OpenAI Prompt Caching 文档 | prompt caching 会自动作用于较长 prompt 的重复前缀，响应 usage 中会出现 cached tokens；更稳定、更长的共享前缀更容易降本。 | 固定 system prompt、稳定 prefix 和稳定 bootstrap tools 数组，并记录 hash。 |
-| Anthropic Prompt Caching 文档 | tools、system、messages 等 prompt 片段可被缓存；工具定义和系统指令适合放在 cacheable prefix。 | 默认只缓存少量 bootstrap tool schema；工具长说明进入 `usage_digest` 稳定前缀，动态观察只放后缀。 |
-| Gemini Context Caching 文档 | 长系统指令、工具、参考材料适合放进可复用 cached content；动态请求只追加小上下文。 | 原始 evidence 和长输出不默认入 prompt，只保留摘要和 artifact 引用。 |
-| MCP Tools 规范 | 工具通过 `tools/list` 暴露 schema，通过 `tools/call` 执行，工具面可以作为统一服务层管理。 | 主 loop 通过 MCP Tool Client 暴露 bootstrap tools，并通过 `tool_call` 回到同一套 registered tool execution。 |
-| `Don't Break the Cache` 2026 Agent 评测 | 多轮工具调用 Agent 中，缓存稳定系统提示、把动态工具结果排除在缓存边界外，比天真缓存全上下文更可控；论文报告多厂商下成本下降约 45%-80%。 | 本系统把原始 evidence、长 stdout/stderr、重复失败和 checkpoint 放在外部存储或动态后缀，不放进稳定前缀。 |
+- cache hit ratio 高不等于总 token 低；如果 append-only 后缀无限增长，旧前缀可以命中缓存，但新增后缀仍会持续烧 token。
+- 简单缩小 context budget 不等于更聪明；过度裁剪会让模型丢失 proof-loop、operator decision 或 evidence judgement。
 
-参考链接：DeepSeek `https://api-docs.deepseek.com/news/news0802`、OpenAI `https://platform.openai.com/docs/guides/prompt-caching`、Anthropic `https://docs.anthropic.com/en/docs/build-with-claude/prompt-caching`、Gemini `https://ai.google.dev/gemini-api/docs/caching`、MCP Tools `https://modelcontextprotocol.io/specification/2025-06-18/server/tools`、Agent cache 评测 `https://arxiv.org/abs/2601.06007`。
+因此系统同时做两件事：
 
-v0.46 已把动态工具协议落地为默认 `mcp_dynamic`，v0.48 则把 prompt 请求形态继续改成 append-only transcript。v0.56/v0.57/v0.58 进一步处理“缓存命中高但总 token 仍爆”的问题：tool feedback 发给 LLM 时只保留短 summary、`command_preview`、瘦身 `request_arguments`、prompt-safe parsed finding 摘要和 artifact 路径；长命令、脚本、stdin、raw stdout/stderr、完整 resource text 和大 schema 保留在 artifact/session 中，需要时再由模型读取更窄的文件或资源。`resource_read(netsec://current-context)`、`tool_detail`、`tool_call_result`、`metasploit_module_info` 等高风险大对象进入 prompt 前会经过统一 `prompt_slimming`：保留 URI、字符数、关键状态、schema keys、少量 options/payload sample、proof/impact 关键字段和读取规则，不再把完整 current-context 或完整 tool schema 追加到 append-only history。普通注册工具的结构化输出仍以完整 parser findings 供状态机使用，避免降低 nmap/service/L1-L5 判定能力；只有 observation/recap/tool feedback 这类模型可见后缀被瘦身。MCP `tool_call` 外层也只保存 nested result 摘要，避免 stdio/remote 场景把完整 nested output 再包一层进入 append-only 后缀。默认 `transcript_compaction_message_threshold=56`、`transcript_compaction_recent_messages=24` 会更早切分新的缓存段；同时 append-only suffix 估算超过约 80k token 时触发 `append_only_suffix_token_threshold` compaction。后续继续优化的重点不是减少模型可用能力，而是增强搜索排序、工具详情摘要、模板注册质量、parser 插件化、LLM-assisted structured extraction，以及在真实 DeepSeek usage 中验证缓存命中和总 token 是否同步改善。
+- 让稳定内容尽量稳定：system prompt、cacheable prefix、bootstrap tools schema、tool usage digest。
+- 让动态内容尽量短而可回读：ObservationPacket、artifact paths、prompt-safe parsed findings、Result Analyst 摘要、checkpoint/event delta。
 
-当前状态必须谨慎表述：append-only 和 MCP dynamic 已经让缓存命中率具备达到 90% 左右的结构基础，但高命中率不等于低总成本。长 run 如果每轮都追加大段工具反馈、重复失败摘要、脚本参数、完整 `resource_read(current-context)` 或 nested result，旧前缀可能命中缓存，新的 append-only 后缀仍会把 total tokens 推到千万级。后续排查应同时看 DeepSeek `prompt_cache_hit_tokens/prompt_cache_miss_tokens` 和 Agent `prompt_profile_v2_append_only.cache_diagnostics.cost_risk_flags`：`append_only_history_large` 说明后缀历史太大，`latest_delta_large` 说明最新 delta 太大，`tool_schema_large` 说明工具 schema 仍过重，`compaction_threshold_exceeded` 或 `append_only_history_exceeds_compaction_token_threshold` 说明应检查 compaction 是否触发。不要用简单缩小 `context_token_budget` 作为第一反应；优先确认 `resource_read/tool_detail/tool_feedback` 是否已经被 prompt-safe slimming，减少无效回合，把原文 evidence 放 artifact，通过 attack_path_manager 防重复。
+当 `prompt_profile_v2_append_only` 显示 `append_only_history_large`、`latest_delta_large`、`tool_schema_large`、`compaction_threshold_exceeded` 时，排查顺序应是：先看 raw output 是否误进 prompt，再看 tool_detail/resource_read 是否过大，再看重复 deferral 和失败摘要是否去重，最后才调整上下文预算。
 
-v0.50 的主控路径和预算保护属于“能力效率”优化，而不是 prompt cache 本身。它减少的是无效或低优先级回合：当 L3 attack-surface 已形成时，系统不再让模型在最后几个 turn 继续泛化枚举或写报告，而是把剩余预算导向 exploit、session list、workspace state、payload/listener retry、credential candidate、远程命令输出、目标可读 proof file、Command Primitive 和 L5 before/after。这样做不会提高 provider 的 prefix cache 命中机制，但能降低达到 L4/L5 所需的总 turn 数，从而间接降低总 token 成本。cache hit ratio 仍要看 DeepSeek usage；任务效率则要看 L3 attack-surface 到第一次 control-capable 或 command-primitive tool call 的 turn gap 是否缩短。L4 证据阶梯固定为“真实 session/远程命令输出优先，目标可读 proof file 其次”；OOB callback 仅作为 blind Command Primitive，不再算反馈型 L4。L5 可以复用 L4 控制通道，也可以复用已证明的 blind command primitive，只要给出停止服务、重启/崩溃、文件/进程/网络状态变化等 before/after 证据。
+主控路径和预算保护属于能力效率层。它不改变 prefix cache 机制，而是减少模型在已经有 L3 候选时继续泛化枚举、提前报告或重复试错的回合，把剩余预算导向 channel proof、session list、payload/listener repair、Command Primitive、L4 command output 和 L5 before/after。
 
 一次完整请求从缓存视角看应当是：
 
@@ -857,6 +946,12 @@ system fixed prompt
 - SessionStore：记录会话、transcript、checkpoint、snapshot、resume 状态。
 
 这样可以避免把取证材料和 Agent 恢复状态混成一个不可维护的目录。
+
+这两个 store 是自研 harness 的持久化底座。没有它们，Agent 会退化成一次性聊天：工具输出只能靠 prompt 暂存，checkpoint 无法恢复，报告无法追溯，Result Analyst 也无法在上下文瘦身后回读原文。分层后的原则是：
+
+- EvidenceStore 回答“外部世界发生了什么”：工具原始输出、stderr/stdout、policy decision、timeline、artifact manifest。
+- SessionStore 回答“Agent 当时怎么想、走到哪里”：LLM transcript、runtime context、RunState snapshot、checkpoint、recap、Metasploit state、operator decision。
+- 报告层从二者取证：既不能只看模型总结，也不能把 raw log 当最终结论。
 
 ### 12.2 EvidenceStore
 
@@ -913,6 +1008,16 @@ system fixed prompt
 
 这使系统具备类似 Codex / Claude Code CLI 的可恢复任务管理基础。
 
+checkpoint 不是简单保存最后一步，而是保存可分叉的决策边界。尤其是以下节点不能被覆盖：
+
+- L3 attack surface selection 前。
+- post-primitive control strategy selection 前。
+- L4 command selection 前。
+- L5 impact goal selection 前。
+- 关键 proof-loop 阶段变化前后。
+
+如果从最新 checkpoint resume，可以接着原 run 继续；如果从非最新 checkpoint resume，应形成新 run 分支，避免覆盖原分支的证据和报告。这样同一个 L3 候选点可以分别测试 ActiveMQ、Log4j，或者同一个 Command Primitive 可以分别测试 L4 session 和 L5 impact。
+
 ## 13. Parser 和 Observer
 
 ### 13.1 Parser 策略
@@ -949,18 +1054,20 @@ system fixed prompt
 
 实现文件：`agent/core/tool_output_analyst.py`
 
-静态 parser 不再承担所有语义判断。当前实现增加第二层 LLM 辅助判读：
+静态 parser 不再承担所有语义判断。当前实现增加第二层 LLM 辅助判读，也就是 Result Analyst / Tool Output Analyst。它是系统当前最具体的“子 agent”落地点：主 planner 仍负责攻击链规划和工具选择，Result Analyst 只负责把一次工具执行的原始输出、parser 初判和 artifact 路径转成更可靠的结构化观察，避免主 planner 只看到被静态正则裁剪过的摘要。
 
 - 触发条件：实际执行模式下，高价值工具或 parser 初判不确定的输出，例如 Metasploit、nuclei、PoC runner、持久 Kali shell、目标命令输出。
 - 输入：受长度限制的 stdout/stderr、request arguments、artifact paths 和已有 parsed findings，不携带完整工具 schema，也不追加到主 planner transcript。
-- 输出：`validation_result`、`proof_loop_observation`、`target_command_result`、`tool_exec_failure_feedback`、`metasploit_session` 或 `llm_tool_output_analysis`。
+- 输出：`validation_result`、`proof_loop_observation`、`target_command_result`、`tool_exec_failure_feedback`、`metasploit_session`、`llm_tool_output_analysis` 或 `evidence_judgements`。
 - L2 输出：当 HTTP/body/banner/service 指纹只支持“疑似漏洞”而不是验证成功时，输出 `vulnerability_hypothesis`，由 Observer 写入 `state.hypotheses`，但不点亮 L3。
 - 约束：只能引用工具输出中的证据；不确定时返回 unknown 和推荐下一步，不得臆造漏洞、session、command primitive 或 impact。
 - 成本控制：默认 `run.tool_output_analysis_mode=uncertain_or_high_value`，`run.tool_output_analysis_max_chars=6000`；完整原文仍保存在 evidence/session。
 
 这层用于解决“真实输出已经包含关键事实，但静态 parser 因格式变体漏识别”的问题，例如 scanner 明确写出 `Log4Shell found via ... (header: User-Agent)` 时，应进入 L3 攻击面而不是停留在 `status=unknown`。
 
-如果分析员或主模型产生带 CVE 的高置信 hypothesis，`AttackWorkOrder` 会创建 `hypothesis_validation` 工作单，提供匹配该 CVE 或 service:port 的 scanner、Metasploit check/module run、nuclei、安全 PoC/canary 或等价验证建议。v0.71 后，这类工作单不再阻止 operator branch 出现；它是选中候选后的验证/通道确认任务，而不是让低价值服务拖住高置信候选的硬门。这样系统能先把多个高风险候选列给操作者选择，再让 LLM 在所选分支上完成验证和 proof-loop。
+Result Analyst 不是静态 parser 的替代品，而是把工具输出重新交给 LLM 判读的受控通道。parser 负责事实索引和低成本 fallback；Result Analyst 负责语义抽取、失败归因和证据裁判建议；主 planner 负责下一步行动。这样既保留 raw artifact 可回读，又避免把几千行 stdout/stderr 直接塞进主上下文导致 token 爆炸和 cache 失效。
+
+如果分析员或主模型产生带 CVE 的高置信 hypothesis，`AttackWorkOrder` 会创建 `hypothesis_validation` 工作单，提供匹配该 CVE 或 service:port 的 scanner、Metasploit check/module run、nuclei、安全 PoC/canary 或等价验证建议。这类工作单是候选选择后的验证/通道确认任务，而不是让低价值服务拖住高置信候选的硬门。这样系统能先把多个高风险候选列给操作者选择，再让 LLM 在所选分支上完成验证和 proof-loop。
 
 ### 13.3 Observer
 
@@ -977,6 +1084,28 @@ Observer 根据 parsed findings 更新：
 
 Observer 不负责“判断哪个漏洞一定存在”。它只把结构化证据写入状态。
 
+### 13.4 多角色 / 子 Agent 工作流
+
+NetSec Agent 的“多 agent”不是简单地并发启动多个聊天模型，而是把一次渗透测试拆成多个稳定职责，并让 harness 在正确位置把信息交给对应角色。当前实现采用“单主模型 + Result Analyst 子角色 + 结构化状态机”的形态，后续可以演进为真正的多进程/多模型协作，但设计边界已经按多角色划分：
+
+- Recon Cartographer：确保 L1/L2 覆盖率，不让第一个强信号遮蔽其它开放端口；维护端口发现、服务指纹、HTTP 指纹和 coverage gap。
+- Vulnerability Analyst：基于服务、banner、HTTP body、scanner 输出和参考 playbook 生成漏洞假设；没有高置信证据的普通服务应停在 no clear hypothesis，而不是硬耗预算。
+- Result Analyst / Tool Output Analyst：读取原始工具输出和 artifact，抽取关键事实、失败分类、候选 CVE、proof-loop 阶段和可修复建议。
+- Exploit Engineer：由主 planner 扮演，负责选择模块、写 PoC/helper、准备 listener/payload、修复 quoting/path/dependency/script 错误。
+- Proof Engineer：围绕所选攻击面推进 input sink、listener、payload fetch、callback、session、readback、before/after 证据链。
+- Evidence Judge：由主 planner 或 Result Analyst 通过 `evidence_judgements` 显式判断 Command Primitive、L4 Control、L5 Impact 是否达标；harness 只做最小一致性校验。
+- Operator Liaison：在 L3 攻击面选择、post-primitive 方向选择、L4 命令输入、L5 impact 目标输入等分支点暂停，并把操作者决策作为 LLM 可见事件追加到上下文。
+
+这套角色设计的核心是：代码不应把“看到某个固定字符串”当成最终裁判，也不应把所有原始输出压成不可恢复的一句话。系统要保存 raw artifact，提供 ObservationPacket，维护 attack-chain ledger，要求模型用结构化 `evidence_judgements` 做判断，并在判断后由 Observer/Orchestrator 推进状态、触发分支或生成报告。
+
+`evidence_judgements` 的基本要求是：
+
+- 必须引用当前 run 中的 tool call、artifact、session、callback、readback 或 operator confirmation。
+- 必须说明证据来源是目标侧、Kali 本地、第三方回连、Metasploit session、目标可读文件，还是操作者视觉确认。
+- 不能把本地脚本打印、payload 编译成功、exploit attempted、JNDI lookup alone、credential valid alone 当成 Command Primitive / L4 / L5。
+- 如果证据不足，应返回 unknown / pending，并给出下一步最小验证动作，而不是让路径 exhausted。
+- 如果工具输出已经显示 session、目标命令回显、目标源地址 callback、payload fetch、服务停止等事实，模型应主动判定对应层级或说明还差哪类证据。
+
 ## 14. Skills 设计
 
 ### 14.1 Skill 是什么
@@ -990,6 +1119,8 @@ Skill 是从成功 run 导出的经验包，包含：
 - 可选 source run 路径
 
 它用于给模型提供历史经验，不是固定 replay。
+
+Skill 是本系统的经验记忆层，不是 exploit shortcut。它解决的是 LLM 在长周期测试中难以稳定复用“上次为什么成功”的问题：例如某类 JNDI 漏洞需要先找真实 logged input sink，某类 MQ RCE 需要观察 XML fetch 和 OOB callback，某类 Metasploit generic payload 没有 session 也可能已经有 blind primitive。Skill 把这些成功经验变成模型可读的策略提示，但不直接执行旧命令。
 
 ### 14.2 Skill 生命周期
 
@@ -1026,6 +1157,17 @@ Skill 不能让模型：
 - 跳过当前 scope / gate / mode。
 
 Skill 只能提供经验和策略提示，所有工具调用仍必须经过 MCP / Policy。
+
+### 14.4 Skill 与 Playbook 的区别
+
+Playbook 是通用漏洞族方法论，Skill 是从本系统真实 run 中沉淀出来的经验包。二者都服务 LLM 推理，但层级不同：
+
+- TTP playbook：描述一类攻击链应该收集什么证据，例如 logged-input lookup RCE、Broker/MQ RCE、Web 管理面、Windows remote access。
+- Skill：记录某次成功 run 的关键判断、工具序列、失败修复、证据标准和报告要点。
+- Tool adapter：提供真实执行能力。
+- Policy / Evidence / Observer：保证 playbook 或 skill 不能绕过当前授权边界。
+
+因此 Log4j / ActiveMQ 的手工成功路径可以作为参考 playbook 或 skill 输入，但不能变成“看到 8080 就硬跑当前靶机 payload”的代码捷径。模型仍需基于本次 run 的真实服务指纹、输入点、listener 输出和 evidence judgement 判断是否可用。
 
 ## 15. 动态工具发现与注册
 
@@ -1110,7 +1252,7 @@ Metasploit banner、ASCII art、数据库提示等会在 adapter 层清洗，减
 
 Metasploit session 成功是强 L4 证据，但不是唯一有效路径。人工基线已经证明，某些目标会成功加载 exploit 提供的配置并执行 blind command，却因为 payload、反连、Defender/EDR、handler、目标进程权限或模块 target 细节无法建立 meterpreter/shell session。在这种情况下，`Exploit completed, but no session was created` 只能说明 session 没开，不等于漏洞不可用。系统应将 generic command payload 记录为 proof-pending；如果随后观察到目标源地址 callback，则点亮 Command Primitive；如果随后通过同一 primitive 让服务停止、崩溃、重启或产生其它 before/after 状态变化，则可以点亮 L5，即使 L4 session 仍为 false。
 
-这也是为什么 v0.54 把 evidence layer 从线性阶梯改成三层并列判断：Command Primitive 证明“能让目标执行命令”，L4 证明“能拿到反馈型控制”，L5 证明“能造成可观测影响”。Agent 在 `full_lab` 中的目标不是执着拿 session，而是尽可能取得真实测试效果：能拿 L4 就拿 L4；拿不到 L4 但已有 blind primitive，就推进 L5 before/after。
+因此 evidence layer 采用三层并列判断：Command Primitive 证明“能让目标执行命令”，L4 证明“能拿到反馈型控制”，L5 证明“能造成可观测影响”。Agent 在 `full_lab` 中的目标不是执着拿 session，而是尽可能取得真实测试效果：能拿 L4 就拿 L4；拿不到 L4 但已有 blind primitive，就推进 L5 before/after。
 
 ## 17. CLI / TUI / Workbench 设计
 
@@ -1247,12 +1389,12 @@ Ollama / DeepHat 当前不是主线。设计目标是后续同一 run state、�
 - L4 Control：反馈型控制 / session。只有真实 session、远程命令输出、目标身份输出、从选中目标地址读回的目标侧 proof file、可控 WinRM/RDP/SMB/session 证据等能点亮 L4；banner、credential-only、exploit attempted、generic payload proof-pending、OOB callback、模型写的说明都不算。
 - L5 Impact：影响验证。L5 的目标是可观测影响，包括服务停止/崩溃、DoS、关机、重启、文件/数据影响、格式化/删除类效果或前后状态变化。`crash_confirm` 下需要人工确认，`full_lab` 下授权 scope 内可直接执行并审计。L5 不要求 L4 必然为 true；如果已经有 Command Primitive，也可以直接尝试影响并用 before/after 证据验证。
 
-L4 证据在实现上分为两类。第一类是强交互通道，例如 Metasploit session、WinRM/SMB/RDP 可执行命令、`target_shell_command` 解析出的远程命令输出。第二类是目标可读 proof file：模型通过 exploit 或远程命令让目标产生文件，再由 Kali 对选中目标地址发起读取，例如 `curl http://target/pwn.txt` 返回 `whoami`、`hostname` 或 marker。这类证据必须能绑定到当前 selected target；单纯本地 shell 打印 `PWNED` 不能点亮 L4。blind RCE 的 OOB callback/listener 单独归入 Command Primitive，并且 source IP 必须与目标匹配。Metasploit `cmd/*/generic` 的 “no session was created” 在 v0.54 后会记录为 `metasploit_command_proof_pending`：它说明命令 payload 可能已投递，但还需要 proof 验证；如果 proof 是 OOB callback，则点亮 Command Primitive；如果 proof 是远程输出或目标可读 readback，则点亮 L4；如果随后观察到服务停止或其它 before/after 状态变化，则可以点亮 L5。
+L4 证据在实现上分为两类。第一类是强交互通道，例如 Metasploit session、WinRM/SMB/RDP 可执行命令、`target_shell_command` 解析出的远程命令输出。第二类是目标可读 proof file：模型通过 exploit 或远程命令让目标产生文件，再由 Kali 对选中目标地址发起读取，例如 `curl http://target/pwn.txt` 返回 `whoami`、`hostname` 或 marker。这类证据必须能绑定到当前 selected target；单纯本地 shell 打印 `PWNED` 不能点亮 L4。blind RCE 的 OOB callback/listener 单独归入 Command Primitive，并且 source IP 必须与目标匹配。Metasploit `cmd/*/generic` 的 “no session was created” 只能说明反馈型 session 未建立，不等于漏洞不可用：如果 proof 是 OOB callback，则点亮 Command Primitive；如果 proof 是远程输出或目标可读 readback，则点亮 L4；如果随后观察到服务停止或其它 before/after 状态变化，则可以点亮 L5。
 
 不同 risk mode 不应追求同样层级。
 ### 19.4 通用 Proof-Loop 证据状态机
 
-v0.60 起，系统在 L3 到 Command Primitive / L4 / L5 之间加入通用 proof-loop 状态机。它不是漏洞利用自动流程，也不是针对某个当前靶机的快捷路径，而是一个证据裁判和纠偏层：LLM 仍然决定测试哪个攻击面、查哪个模块、写什么脚本、构造什么 payload、用什么监听器、何时转向 session 或 L5；系统只把工具输出中的阶段和失败原因结构化，避免模型把“本地脚本错”“监听端口占用”“输入点没触发 lookup”“目标没取 payload”“目标取了 payload 但命令没回证据”“已经造成 before/after 影响”混成一个模糊的 no-session。
+系统在 L3 到 Command Primitive / L4 / L5 之间加入通用 proof-loop 状态机。它不是漏洞利用自动流程，也不是针对某个当前靶机的快捷路径，而是一个证据裁判和纠偏层：LLM 仍然决定测试哪个攻击面、查哪个模块、写什么脚本、构造什么 payload、用什么监听器、何时转向 session 或 L5；系统只把工具输出中的阶段和失败原因结构化，避免模型把“本地脚本错”“监听端口占用”“输入点没触发 lookup”“目标没取 payload”“目标取了 payload 但命令没回证据”“已经造成 before/after 影响”混成一个模糊的 no-session。
 
 proof-loop 的阶段字段包括：
 
@@ -1279,7 +1421,7 @@ proof-loop 的阶段字段包括：
 
 高阶测试不能因为第一个强信号出现就过早锁死攻击面。`rustscan_fast_ports` 和 `masscan_fast_ports` 是快速端口发现器，不是完整服务枚举结论；它们必须接 `nmap_scan` / `nmap_service_scan` 的 service/version follow-up。若 follow-up 只覆盖快扫已经看到的少量端口，它只能证明这些端口的服务信息，不能证明没有遗漏 `8080`、`8443`、`9000` 等非标准 Web 服务。因此在 L3 分支选择前，Critic 和 Orchestrator 都要求 broad TCP 或等价全端口服务发现，并要求每个 HTTP/HTTPS/非标准 Web host:port 都有 `curl_http_probe`、`whatweb_fingerprint` 或 `httpx_probe` 的显式指纹。缺口会以 `service_discovery_coverage_required` 或 `attack_surface_selection_deferred_for_discovery` 反馈给 LLM，而不是弹出不完整的攻击面菜单。
 
-v0.65 起，该规则不再只是 advisory。Observer 会从当前 `RunState` 派生 `AttackWorkOrder`：选中目标产生 `broad_port_discovery`，开放端口产生 `service_fingerprint`，HTTP/HTTPS/非标准 Web 端口产生 `http_fingerprint`，高价值指纹但缺 reasoning 的服务产生 `hypothesis_synthesis`，明确 CVE hypothesis 产生 `hypothesis_validation`。v0.71 后硬 work order 只覆盖发现层：`broad_port_discovery`、`service_fingerprint`、`http_fingerprint` pending 且尚未选择攻击面 focus 时，Orchestrator 会在工具执行前拦截无关的 validation/RCE/impact/credential/report 请求，返回 `mandatory_work_order_required`。`hypothesis_synthesis` 是 L2 advisory，不硬拦截；`hypothesis_validation` 是候选选择后的验证/通道确认建议，不阻止菜单出现。该反馈不计入 attack path retry，也不会让 exploit/credential path exhausted。这样系统保证发现覆盖，同时避免普通服务标签把高置信漏洞候选拖进预算黑洞。
+该规则不是 advisory。Observer 会从当前 `RunState` 派生 `AttackWorkOrder`：选中目标产生 `broad_port_discovery`，开放端口产生 `service_fingerprint`，HTTP/HTTPS/非标准 Web 端口产生 `http_fingerprint`，高价值指纹但缺 reasoning 的服务产生 `hypothesis_synthesis`，明确 CVE hypothesis 产生 `hypothesis_validation`。硬 work order 只覆盖发现层：`broad_port_discovery`、`service_fingerprint`、`http_fingerprint` pending 且尚未选择攻击面 focus 时，Orchestrator 会在工具执行前拦截无关的 validation/RCE/impact/credential/report 请求，返回 `mandatory_work_order_required`。`hypothesis_synthesis` 是 L2 advisory，不硬拦截；`hypothesis_validation` 是候选选择后的验证/通道确认建议，不阻止菜单出现。该反馈不计入 attack path retry，也不会让 exploit/credential path exhausted。这样系统保证发现覆盖，同时避免普通服务标签把高置信漏洞候选拖进预算黑洞。
 
 `attack_chain.service_lifecycle_ledger` 用于向 LLM 展示每个服务当前卡在哪个阶段：`open -> service_fingerprinted -> http_fingerprinted -> hypothesis_generated -> validation_attempted -> L3_validated`。`attack_chain.ttp_playbooks` 则提供通用漏洞族工作流，例如 logged-input lookup RCE、协议/反序列化 RCE、Web 管理面、Broker/MQ、Windows remote access。`attack_chain.agent_role_workflow` 把单模型多角色流程显式化为 Recon Cartographer、Vulnerability Analyst、Exploit Engineer、Proof Engineer、Evidence Judge、Operator Liaison，帮助模型判断下一步应补发现、补假设、修 PoC/proof-loop、判证据来源，还是在正确分支点询问操作者。TTP playbook 和 role workflow 只定义证据序列、职责和失败分类，不包含当前靶机专用 exploit shortcut；模型仍需要基于真实指纹、工具输出、源码/模块和 proof-loop 自己生成验证策略。
 
@@ -1309,212 +1451,224 @@ v0.65 起，该规则不再只是 advisory。Observer 会从当前 `RunState` �
 
 ## 20. 安全设计
 
-安全设计是代码强制层，不依赖模型自觉。
+安全设计是 harness 的强制执行层，不依赖模型自觉，但也不能把模型的合法测试能力锁死。它的目标不是用脆弱 allowlist 替代 LLM 判断，而是在授权实验室内把“能做什么、对谁做、在哪个风险模式做、是否需要操作者确认、如何审计”变成代码可验证的边界。
 
-核心机制：
+### 20.1 安全边界原则
 
-- allowlist。
-- denylist。
-- 单 run 最大目标数。
-- target selection。
-- risk mode。
-- human gate。
-- dynamic risk evaluation。
-- command template 约束。
-- secret redaction。
-- Metasploit output redaction。
-- evidence / transcript 审计。
+系统只在用户自有、授权、隔离的 VM lab 中工作。PolicyEngine / ScopeGuard / Executor 的职责是：
 
-这里的安全边界不是“默认禁止模型使用工具或写 shell”，而是“把高风险能力放在正确模式和确认流里”。例如 `local_shell_command` 可以安装依赖、运行 helper script、发起 Kali 到目标的组合命令；`target_shell_command` 可以承载 Python、管道、远程命令执行和 L5 影响命令。二者都不靠隐藏能力来限制模型，而是由 `standard_verify` 阻断 L4/L5 语义，`rce_confirm` 对远程命令执行 gate，`crash_confirm` 对影响验证 gate，`full_lab` 在授权 scope 内直接允许并完整审计。
+- 验证目标是否落在 `authorized_scope`、已选 target 或运行时 target selection 范围内。
+- 区分攻击目标参数和 Kali 基础设施参数：`target`、`rhost`、`url` 等按工具 schema 检查；`lhost`、`srvhost`、`callback_url`、listener URL、payload hosting URL 等属于攻击机基础设施，不应被误判为越界目标。
+- 根据 mode 判断动作语义：普通扫描、漏洞验证、RCE/channel confirmation、L4 session/remote output、L5 impact 属于不同风险层。
+- 在 `standard_verify`、`rce_confirm`、`crash_confirm`、`full_lab` 中提供不同 gate 策略，防止低风险模式静默执行高风险动作。
+- 对 denylist 行为保持硬阻断，例如未授权公网目标、越界扫描、持久化、传播、隐蔽、逃避检测、凭据外泄、破坏性删除/格式化等。
+- 对所有实际执行动作写入 evidence、session transcript、checkpoint 和 report，保证可复盘。
 
-明确禁止：
+这里的安全边界不是“默认禁止模型使用 shell 或组合命令”。`local_shell_command` 可以安装依赖、运行 helper script、发起 Kali 到目标的组合命令；`target_shell_command` 可以承载 Python、管道、远程命令执行和 L5 影响验证。二者都必须走 MCP 注册工具、PolicyEngine、EvidenceStore、SessionStore、parser/Result Analyst 和报告层；区别只是命令的风险语义、目标绑定和证据要求不同。
 
-- 未授权公网扫描。
-- 第三方目标测试。
-- 绕过 scope。
-- 绕过 gate。
-- 持久化、传播、隐蔽、逃避检测能力。
-- 绕过 MCP 注册工具接口直接执行未记录命令。需要 Kali 侧组合能力时应走 `local_shell_command`；需要显式目标元数据和目标证据语义时应走 `target_shell_command`。二者都必须被 mode/gate、证据、parser 和报告追踪。
+### 20.2 风险模式
+
+- `safe_recon`：允许发现、服务枚举、非侵入指纹和报告，不应推进漏洞利用。
+- `standard_verify`：允许验证漏洞假设和 L3 attack surface，但不应执行 RCE、session、影响动作。若需要继续，报告和 CLI 应提示 resume 到更高模式。
+- `rce_confirm`：允许在授权目标上做通道确认、Command Primitive、L4 session/remote output，但不默认执行破坏性影响。
+- `crash_confirm`：允许经人工确认后的 DoS、崩溃、重启、关停等影响验证。
+- `full_lab`：在授权 scope 内允许完整 L3 -> channel proof -> L4/L5 测试，但仍阻断 denylist 和越界目标，并保留审计。
+
+风险模式不应成为“误拦正常测试”的理由。比如已选择 Log4j/8080 后，Metasploit HTTP 模块、marshalsec LDAPRefServer、HTTP class server、curl header trigger 都属于同一攻击面的合理通道确认动作；系统应把所选攻击面清晰反馈给模型，而不是用过窄 service 字符串匹配把同 focus 的 HTTP exploit 误判为漂移。
+
+### 20.3 Policy 与 LLM 自主性的关系
+
+Policy 层只裁剪边界，不替模型做攻击链决策：
+
+- 不用静态 parser 或硬编码 CVE 规则直接决定漏洞是否成立。
+- 不因命令参数不在小 allowlist 中就阻断 LLM 合理测试；未知参数应结合 scope、mode、denylist 和工具语义判断。
+- 不把工具执行错误、JSON quoting 错误、依赖缺失、路径不一致当成漏洞失败。
+- 不把本地输出当目标证据，也不把 credential-only、exploit attempted、JNDI lookup alone 当成控制权。
+- 当 action 被阻断或延期时，必须给模型返回可修复原因、相关 evidence/artifact 路径和推荐重写方式。
+
+换句话说，harness 的安全设计要让模型“能做实验、能犯可修复错误、能继续推进”，但不能让模型越过授权边界或把无效证据写成成功。
+
+### 20.4 审计与脱敏
+
+所有关键对象都必须可追踪：
+
+- tool call 参数、mode、policy decision、risk classification、cwd、command preview。
+- raw stdout/stderr artifact、parser findings、Result Analyst findings、ObservationPacket。
+- human gate、operator decision、branch checkpoint、resume/fork 关系。
+- Metasploit workspace/session、Kali background job、listener/payload/helper artifact。
+- secret redaction、Metasploit output redaction、report 中的证据引用。
+
+审计的目的不是让报告堆日志，而是让后续 replay、resume、LLM 复盘、人工核查和回归测试都能找到“为什么系统当时认为到了 L3 / Command Primitive / L4 / L5”。
 
 ## 21. 测试策略
 
-### 21.1 单元测试
+测试策略不是只看 pytest 数量，而是验证自研 harness 的架构不变量是否成立。NetSec Agent 的风险主要不在单个函数是否返回正确字符串，而在多轮 LLM、工具执行、证据裁判、operator decision、checkpoint 和报告之间是否保持同一套语义。因此测试要覆盖三层：
 
-覆盖：
+- 单元测试：验证单个模块的确定性行为，例如 config、scope、risk、parser、work order、context slimming、evidence/session 写入。
+- 组件测试：验证模块之间的数据流，例如 MCP descriptor 到 function schema、tool_call 到真实工具执行、parser/Result Analyst 到 Observer、checkpoint 到 resume。
+- 实验回放测试：用真实 run artifact 或 Kali fixture 验证一条攻击链是否按预期从 L1/L2/L3 推进到 Command Primitive / L4 / L5。
 
-- 配置解析。
-- scope 校验。
-- risk mode。
-- tool command 构造。
-- parser。
-- state update。
-- report。
-- session / checkpoint。
-- MCP descriptors。
-- skills。
-- tool registration。
-- CLI 参数传递。
+### 21.1 单元测试边界
 
-当前文档所依据的基线是：
+单元测试应覆盖以下不变量：
+
+- `RunIntent`、`RunConfig`、CLI/start/workbench 参数最终进入同一个 orchestrator 路径。
+- ScopeGuard 区分授权目标和 Kali 基础设施参数，不把 `lhost/srvhost/callback_url` 误判为越界目标。
+- PolicyEngine 按 mode、risk、scope、denylist 和 human gate 判断动作，而不是靠狭窄参数 allowlist 阻断合理测试。
+- ToolSpec 能稳定转成 MCP descriptor 和 function schema；bootstrap tools 不随每轮动态状态变化。
+- Parser 只做事实抽取，不直接替代 `evidence_judgements` 成为最终成功裁判。
+- Result Analyst 输出能进入 Observer，但无法绕过证据引用和目标一致性校验。
+- EvidenceStore 对每次工具调用写唯一 raw artifact，不覆盖同名 stdout/stderr。
+- SessionStore 能保存 transcript、context、snapshot、checkpoint、Metasploit state 和 operator decision。
+- AttackWorkOrder 能生成发现覆盖任务，但不把无高置信假设的普通服务硬推到 L3。
+- Report writer 能区分 L3、Command Primitive、L4、L5 和普通弱风险发现。
+
+### 21.2 集成测试边界
+
+集成测试应验证完整数据流，而不是只验证单个工具能否启动：
 
 ```text
-320 passed
+LLM tool_call
+  -> MCP tools/call
+  -> PolicyEngine / ScopeGuard
+  -> ToolExecutor
+  -> EvidenceStore raw artifact
+  -> parser facts
+  -> Result Analyst judgement
+  -> Observer / RunState
+  -> ObservationPacket
+  -> next LLM turn
 ```
 
-这次基线覆盖了 append-only prompt/cache、MCP bootstrap 工具面、`kali_bash_exec/status/kill`、primary control path、L4/L5 budget guard、动态 `tool_call` 多行 JSON 错误提示、WinRM/netexec 命令证据 parser、wizard UTF-8/ASCII fallback。v0.53 之后还覆盖 Metasploit Windows CMD option quoting、generic command proof-pending、目标可读 HTTP proof file 点亮 L4、本地 `PWNED` 不误判 L4、尾部 `&` listener 自动转受管理 background job，以及 critic 不在 RCE proof 工作流中误触发凭据候选提醒。v0.54 进一步覆盖 OOB callback 只点亮 Command Primitive、L5 可由 blind command primitive 直接推进、报告展示 `impact_without_session`。v0.55/v0.56 覆盖 ActiveMQ 人工基线 parser、hidden operator-only 工具阻断、before/after 端口状态点亮 L5、shell 重定向写本地 `evidence_summary/report/final` 类伪证据防护、tool feedback 瘦身和 transcript cost diagnostics。v0.57 覆盖 prompt-safe resource/tool_detail/current-context slimming 和 suffix-token compaction。v0.58 覆盖通用 proof-loop 状态机、阶段化失败原因、proof-loop guard/critic、Metasploit 空 action 参数修复，以及 python/kali bash proof 解析去重。当前最新主机侧结果以后仍以最新测试结果为准。
+关键集成场景包括：
 
-### 21.2 Kali 集成测试
+- 端口发现后，每个开放服务至少进入 service fingerprint / L2 judgement。
+- HTTP-like 端口必须有 HTTP 指纹 work order；批量工具漏掉某端口时生成 fallback，而不是无限 pending。
+- 高置信 L3 候选出现后，即使只有一个候选，也进入 operator attack surface selection。
+- 选择攻击面后，控制/影响测试围绕所选 focus，但不会因过窄 service 字符串误拦同一攻击面的合理模块。
+- 通道确认阶段先判断 Command Primitive / L4 是否成立，再触发 post-primitive direction 交互。
+- 选择 L4 后，系统要求目标侧命令输出；选择 L5 后，系统要求自定义影响目标和 before/after 证据。
+- 从非最新 branch checkpoint resume 时创建新 run 分支，不覆盖原分支证据。
 
-应验证：
+### 21.3 回归测试边界
 
-- venv 和 entrypoint。
-- doctor / inventory。
-- safe_recon。
-- standard_verify gate 后继续。
-- MCP tools/resources/prompts。
-- skill export/search/load。
-- run resume。
-- TUI / Workbench 基础可用性。
-- Metasploit RPC check。
-- report / bundle。
-- L3 attack-surface evidence 后 primary control path 是否出现。
-- L4/L5 reserve 是否把低优先级动作延期，并推动 session/control/impact 闭环。
-- DeepSeek `prompt_cache_hit_tokens/prompt_cache_miss_tokens` 是否和 `prompt_profile_v2_append_only` 诊断一致。
+每个真实 bug 都应沉淀为三件事：
 
-### 21.3 回归测试
+- 最小 fixture 或 run artifact：保留触发问题的输入、输出、session 状态或 checkpoint。
+- 针对性测试：明确断言系统应该如何分类、反馈、推进或阻断。
+- 文档同步：如果 bug 暴露的是设计语义不清，应同步更新本白皮书和实现总览。
 
-每个真实 bug 应尽量补：
+典型回归类型包括：
 
-- fixture。
-- 单元测试。
-- 文档状态更新。
+- parser 漏识别关键工具输出，但 raw artifact 中已有事实。
+- Result Analyst 发现证据后，Observer 没有进入 L3 或 Command Primitive。
+- local helper 脚本错误被误判为目标不可利用。
+- tool_call JSON quoting 错误消耗 attack path retry。
+- L3 候选菜单混入普通端口、工具路径或 attempted 结果。
+- prompt 历史误带 raw stdout/stderr，导致缓存命中正常但总 token 失控。
+- report 把普通弱风险、L3、Command Primitive、L4、L5 混为同一类发现。
 
-典型 bug：
+## 22. 当前成熟度评估
 
-- 入口参数没传到 RunIntent。
-- parser 判断错。
-- gate 后没有继续执行。
-- 模型重复请求 blocked tool。
-- context 过度裁剪导致模型丢目标。
-- session resume 丢 registry 或 scope。
+当前系统的设计成熟度已经覆盖一个完整 LLM-first penetration-testing harness 的核心闭环：工具服务、策略边界、证据存储、上下文控制、攻击链状态、operator decision、proof-loop 和报告。剩余工作不应被理解为“缺少某个框架能力”，而是工程验证、真实工具输出覆盖和长 run 稳定性的持续收敛。
 
-## 22. 当前已知成熟度差距
+### 22.1 已成型能力
 
-### 22.1 Parser
+- 自研 agent loop：Planner、Executor、Observer、Critic、Result Analyst、Operator Liaison 已形成明确职责。
+- MCP/function calling 桥接：模型接口、工具服务、真实执行、审计状态已经分层。
+- Attack-chain ledger：服务发现、指纹、L2 judgement、L3 候选、通道确认、L4/L5 分层具备统一语义。
+- Evidence-first persistence：raw artifact、timeline、session、checkpoint、snapshot、report 分工明确。
+- LLM evidence judge：成功层级由模型基于证据显式判断，harness 做最小一致性校验。
+- Operator branch：关键选择点可暂停、可恢复、可分叉，并作为 LLM 可见事件追加。
+- Token/cache harness：稳定前缀、bootstrap tool schema、append-only delta、raw evidence 外置和 prompt profile 已形成成本控制框架。
+- Skills/playbook 记忆：成功路径可以沉淀为经验提示，但不能绕过当前 run 的证据和 policy。
 
-现状：
+### 22.2 仍需工程验证的边界
 
-- nmap XML 优先。
-- 其它工具有部分文本 parser 和 generic parser。
+- 真实 Kali 长 run：需要继续用多服务靶机验证模型是否稳定完成 L1/L2/L3、通道确认、L4/L5 分支和最终报告。
+- 工具输出多样性：nmap、httpx、whatweb、Metasploit、nuclei、临时 PoC 和 shell 输出仍需要更多真实 fixture。
+- Result Analyst 成本与收益：需要在真实 token usage 中验证“子 agent 判读 + raw artifact 外置”是否稳定降低主模型误判和总成本。
+- ControlChannel 抽象：Metasploit session、WinRM/SMB/RDP 命令、目标可读 proof、blind primitive 仍可进一步抽象成统一控制/影响通道。
+- Workbench 成熟度：UI 层需要更完整地呈现 branch checkpoint、gate、proof-loop、evidence judgement 和 report。
+- 多模型/多角色拆分：当前是单主模型 + Result Analyst 子角色；未来可把 Recon、Vuln Analyst、Proof Engineer、Evidence Judge 拆成独立模型调用。
 
-目标：
+### 22.3 不应回退的设计边界
 
-- 真实 Kali 输出 fixture 覆盖主力工具。
-- 优先结构化输出。
-- parser failure 可诊断。
+- 不回退到“端口号或 banner 触发硬编码 CVE/exploit”的扫描器式逻辑。
+- 不把静态 parser 重新变成 Command Primitive / L4 / L5 的最终裁判。
+- 不为了安全而用狭窄 allowlist 阻断 LLM 合理测试；应通过 scope、mode、gate、denylist、evidence 和审计控制风险。
+- 不把 Log4j/ActiveMQ 手工路径写成当前靶机专用捷径；它们只能作为 playbook/skill/fixture。
+- 不把 compaction 当成普通每轮摘要；compaction 是阶段边界或高水位下的 cache reset。
+- 不把 report.md 当唯一输出；最终还需要面向目标对象的 findings report，体现风险、CVE、PoC、影响和修复建议。
 
-### 22.2 TUI / Workbench
+## 23. 修复原则
 
-现状：
+修复系统问题时，应优先维护 harness 架构不变量，而不是用临时特例掩盖问题。判断一个修复是否正确，核心看它是否让 LLM 更清楚目标、证据、状态和下一步，而不是让代码替 LLM 做更多漏洞判断。
 
-- 已有 run browser 和 Workbench 初版。
+### 23.1 优先修数据流
 
-目标：
+如果模型“没看出来”或“没继续做”，先检查：
 
-- 像成熟 agent CLI 应用一样完成新建、运行、gate、resume、skill、报告全流程。
-- 提供稳定交互和清晰状态面板。
+- 工具输出是否完整写入 raw artifact。
+- ObservationPacket 是否给出了关键事实和 artifact path。
+- Result Analyst 是否触发，是否把关键事实反馈给主 planner。
+- RunState / AttackWorkOrder 是否表达了当前服务卡在哪个 lifecycle。
+- Context 是否把 operator decision、selected focus、proof-loop 状态和失败分类传给模型。
+- 工具错误是否被分类为可修复，而不是目标失败。
 
-### 22.3 Skills
+### 23.2 避免错误修复方向
 
-现状：
+以下修法会破坏系统设计：
 
-- 支持 export/search/load。
-- 模型可见 `skill_search` / `skill_load`。
+- 为某个靶机端口写死 CVE 识别。
+- 为某个工具输出写死“看到字符串就 L4/L5 true”，不经过证据裁判。
+- 因为模型走错路就过度收紧工具参数，导致下一类漏洞也无法测试。
+- 为降低 token 直接删掉 operator decision、proof-loop 状态或 raw artifact path。
+- 为解决单次菜单问题放弃 branch checkpoint。
+- 为绕过 parser 缺陷把所有 stdout/stderr 原文塞回主 prompt。
 
-目标：
+正确修法应是增强反馈、证据、状态和 prompt 契约。例如 parser 漏识别应补 fixture 和 Result Analyst；模型误判应补 evidence judgement schema 和最小校验；工具参数错误应补 repair feedback；阶段卡死应补 work order 或 proof-loop 状态，而不是写死 exploit 流程。
 
-- 成功 run 自动形成更高质量技能。
-- skill loading 与 phase / service / CVE / tool sequence 更精确匹配。
+### 23.3 文档同步
 
-### 22.4 MCP
+本白皮书是系统设计基线。代码、配置、测试和用户手册出现语义变化时，应同步检查：
 
-现状：
+- `项目需求与设计文档.md`
+- `docs/LLM-first Agent架构与重构计划.md`
+- `docs/Agent实现总览与同步说明.md`
+- `docs/Agent工具面与动态编排设计.md`
+- `docs/Agent CLI与用户交互设计.md`
+- `configs/lab.example.yaml`
+- `configs/tools.example.yaml`
 
-- 主 loop 已经通过 MCP Tool Client 调用 `tools/list` 和 `tools/call`。
-- `in_process` 是默认最快路径。
-- `stdio` 子进程 JSON-RPC 和 `remote_http` HTTP JSON-RPC 是同一 MCP service 的外部连接形态。
-- `run`、`runs resume`、`start` 应使用同一套 `RunConfig` 字段切换 MCP client。
+同步目标不是复制实现细节，而是保证核心语义一致：LLM-first、evidence-first、attack-chain ledger、operator branch、policy boundary、prompt/cache discipline。
 
-目标：
+## 24. 演进路线
 
-- Workbench 表单和后端参数完全对齐同一套 MCP client 配置。
-- 对 `stdio` / `remote_http` 做完整 Kali 实测和回归，确认 run_id、scope、mode、gate、session、evidence 都不分叉。
-- 后续补认证、远程部署边界和更接近官方 MCP client/server 生态的兼容性。
+演进路线围绕三个方向：提高模型判断质量、提高工具执行覆盖、提高长 run 的稳定性和可复盘性。
 
-### 22.5 Metasploit
+### 24.1 能力演进
 
-现状：
+- Result Analyst 从单次工具输出判读，扩展为可复盘的 evidence review agent。
+- AttackWorkOrder 从发现覆盖扩展为更完整的 TTP workflow queue。
+- ControlChannel 抽象统一 Metasploit session、远程命令输出、目标可读 proof 和 blind command primitive。
+- Findings report 从 run 总结扩展为正式渗透测试报告视角，包含风险评级、PoC、影响、证据和修复建议。
+- Skills 从手工导出扩展为成功 run 自动沉淀、检索和质量评分。
 
-- console 和 RPC 都有 adapter。
-- session state 写入 SessionStore。
+### 24.2 工程演进
 
-目标：
+- 增加真实 Kali fixture 和 replay 测试，覆盖更多工具输出格式。
+- 强化 Workbench 对 checkpoint、branch、gate、proof-loop、evidence judgement 的可视化。
+- 接入 provider tokenizer，减少估算误差。
+- 优化 prompt profile，使 token 成本、cache 命中、动态后缀增长和 compaction 原因更透明。
+- 完善 stdio / remote_http MCP service 的认证、边界和部署形态。
 
-- 更多模块 check fixture。
-- RPC session 操作验证。
-- Workbench 中更清晰展示 check / session / workspace。
+### 24.3 研究演进
 
-### 22.6 上下文与记忆
-
-现状：
-
-- 手写可审计三层上下文和五段压缩。
-
-目标：
-
-- 接 provider tokenizer。
-- 更强语义记忆。
-- 更细 tool-output summarizer。
-- 更接近成熟 coding agent 的长期任务恢复体验。
-
-## 23. Bug 修复原则
-
-当实现行为与本文不一致时，优先按本文修代码，而不是降低设计目标。
-
-例子：
-
-- 如果 `standard_verify` 仍以 `safe_recon` 运行，应修入口参数传递。
-- 如果漏洞假设来自硬编码规则，应移除规则，改为 LLM-driven hypothesis。
-- 如果模型重复撞 blocked tool，应增强 context feedback 和 critic，而不是把流程固定死。
-- 如果工具结果没有进 SessionStore，应补 session event / checkpoint，而不是只写 evidence。
-- 如果 MCP 旁路主 loop，应修回 `RunOrchestrator -> MCP Tool Client -> MCP tools/call` 主路径。
-- 如果新增工具只能靠手写命令，应补 registry / policy / parser / MCP descriptor。
-
-## 24. 后续演进路线
-
-短期：
-
-- 修 Kali 实测 bug。
-- 补 parser fixture。
-- 修 TUI / Workbench 使用问题。
-- 验证 standard_verify gate 后继续。
-- 验证 Metasploit RPC check。
-
-中期：
-
-- 完善 skills 质量。
-- 扩展 MCP server。
-- 增强 context / memory。
-- 增强报告和 ATT&CK / CVE 映射。
-- 完成更多工具 adapter。
-
-长期：
-
-- 支持多模型对比。
-- 支持本地模型替换。
-- 支持多 agent 分工。
-- 支持更成熟的可视化工作台。
-- 支持完整实验统计和 CoLoR 对比。
+- 比较 DeepSeek、本地模型和其它 provider 在同一 harness 下的工具调用质量、证据判断质量和 token 成本。
+- 将普通 IP 网络 Agent 与 CoLoR 场景对照，分析 discovery stopping、evidence acquisition、attack-chain completion 的差异。
+- 探索单主模型多角色、Result Analyst 子模型、多 agent 分工三种形态的成本和效果。
+- 将 ATT&CK / CAPEC / CVE / CWE 映射引入 findings report 和 playbook 检索，但保持最终判断仍基于本次 evidence。
 
 ## 25. 设计基准一句话
 

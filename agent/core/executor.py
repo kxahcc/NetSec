@@ -275,8 +275,8 @@ class ToolExecutor:
             returncode = completed.returncode
         except subprocess.TimeoutExpired as exc:
             status = "timeout"
-            stdout = redact_text(str(exc.stdout or ""))
-            stderr = redact_text(str(exc.stderr or f"Timed out after {tool.timeout_seconds}s"))
+            stdout = redact_text(_timeout_stream_to_text(exc.stdout))
+            stderr = redact_text(_timeout_stream_to_text(exc.stderr) or f"Timed out after {tool.timeout_seconds}s")
             returncode = None
         except (OSError, UnicodeError, ValueError, subprocess.SubprocessError) as exc:
             status = "failed"
@@ -364,8 +364,8 @@ class ToolExecutor:
         except subprocess.TimeoutExpired as exc:
             status = "timeout"
             returncode = None
-            stdout_sections.append(str(exc.stdout or ""))
-            stderr_sections.append(str(exc.stderr or f"Timed out after {tool.timeout_seconds}s"))
+            stdout_sections.append(_timeout_stream_to_text(exc.stdout))
+            stderr_sections.append(_timeout_stream_to_text(exc.stderr) or f"Timed out after {tool.timeout_seconds}s")
         except (OSError, UnicodeError, ValueError, subprocess.SubprocessError, ToolExecutionError) as exc:
             status = "failed"
             returncode = 1
@@ -674,8 +674,8 @@ class ToolExecutor:
                 raise ToolExecutionError(f"Unsupported local internal tool: {tool.id}")
         except subprocess.TimeoutExpired as exc:
             status = "timeout"
-            stdout = exc.stdout or ""
-            stderr = exc.stderr or f"Timed out after {tool.timeout_seconds}s"
+            stdout = _timeout_stream_to_text(exc.stdout)
+            stderr = _timeout_stream_to_text(exc.stderr) or f"Timed out after {tool.timeout_seconds}s"
             returncode = None
         except (OSError, UnicodeError, ValueError, RuntimeError, subprocess.SubprocessError, ToolExecutionError) as exc:
             status = "failed"
@@ -1172,7 +1172,13 @@ def _not_implemented_output(tool: ToolSpec, call: ToolCall) -> ToolOutput:
 
 
 def _build_nmap_host_discovery(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
-    return ["nmap", "-sn", "-oX", "-", _required(args, "target")]
+    timing = _safe_nmap_timing(args.get("timing"), default="T4")
+    return _nmap_host_discovery_command(
+        _required(args, "target"),
+        timing=timing,
+        max_retries=_bounded_int(args.get("max_retries"), default=1, minimum=1, maximum=5),
+        host_timeout=_safe_nmap_duration(args.get("host_timeout"), default="15s"),
+    )
 
 
 def _build_nmap_service_scan(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
@@ -1202,8 +1208,12 @@ def _build_nmap_scan(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
         command.append(f"-{timing}")
 
     if profile == "host_discovery":
-        command.extend(["-sn", "-oX", "-", target])
-        return command
+        return _nmap_host_discovery_command(
+            target,
+            timing=timing or "T4",
+            max_retries=_bounded_int(args.get("max_retries"), default=1, minimum=1, maximum=5),
+            host_timeout=_safe_nmap_duration(args.get("host_timeout"), default="15s"),
+        )
     if profile == "top_ports":
         top_ports = _bounded_int(args.get("top_ports"), default=100, minimum=1, maximum=1000)
         command.extend(["--top-ports", str(top_ports), "-sV", "--open"])
@@ -1244,7 +1254,33 @@ def _build_nmap_scan(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
 
 
 def _build_nmap_ping_sweep(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
-    return ["nmap", "-sn", "-oX", "-", _required(args, "target")]
+    timing = _safe_nmap_timing(args.get("timing"), default="T4")
+    return _nmap_host_discovery_command(
+        _required(args, "target"),
+        timing=timing,
+        max_retries=_bounded_int(args.get("max_retries"), default=1, minimum=1, maximum=5),
+        host_timeout=_safe_nmap_duration(args.get("host_timeout"), default="15s"),
+    )
+
+
+def _nmap_host_discovery_command(
+    target: str,
+    *,
+    timing: str = "T4",
+    max_retries: int = 1,
+    host_timeout: str = "15s",
+) -> list[str]:
+    return [
+        "nmap",
+        "-n",
+        "-sn",
+        f"-{timing}",
+        "--max-retries",
+        str(max_retries),
+        "--host-timeout",
+        host_timeout,
+        target,
+    ]
 
 
 def _build_arp_scan_discovery(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
@@ -2153,6 +2189,37 @@ def _safe_session_id(value: str) -> str:
 
 def _truthy(value: Any) -> bool:
     return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _safe_nmap_timing(value: Any, *, default: str) -> str:
+    text = str(value or default).strip().upper()
+    if text not in {"T0", "T1", "T2", "T3", "T4"}:
+        raise ToolExecutionError("timing must be one of T0, T1, T2, T3, T4")
+    return text
+
+
+def _safe_nmap_duration(value: Any, *, default: str) -> str:
+    text = str(value or default).strip().lower()
+    match = re.fullmatch(r"(?P<number>\d+)(?P<unit>ms|s|m)?", text)
+    if not match:
+        raise ToolExecutionError("nmap duration must look like 500ms, 15s, 45s, or 2m")
+    number = int(match.group("number"))
+    unit = match.group("unit") or "s"
+    if unit == "ms":
+        _bounded_int(number, default=1000, minimum=1, maximum=600000)
+    elif unit == "s":
+        _bounded_int(number, default=15, minimum=1, maximum=3600)
+    else:
+        _bounded_int(number, default=1, minimum=1, maximum=60)
+    return f"{number}{unit}"
+
+
+def _timeout_stream_to_text(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return str(value)
 
 
 def _safe_nmap_scripts(value: Any) -> str:

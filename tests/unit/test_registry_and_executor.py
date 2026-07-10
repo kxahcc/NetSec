@@ -634,6 +634,31 @@ def test_nmap_scan_builds_capability_profiles(tmp_path: Path) -> None:
         tool,
         PolicyDecision(Decision.ALLOW, ("test",), ToolCall(tool.id, {"scan_profile": "host_discovery", "target": "192.168.78.130"})),
     )
+    timed_host_discovery = executor.execute(
+        tool,
+        PolicyDecision(
+            Decision.ALLOW,
+            ("test",),
+            ToolCall(tool.id, {"scan_profile": "host_discovery", "target": "192.168.78.130", "timing": "T3"}),
+        ),
+    )
+    slow_host_discovery = executor.execute(
+        tool,
+        PolicyDecision(
+            Decision.ALLOW,
+            ("test",),
+            ToolCall(
+                tool.id,
+                {
+                    "scan_profile": "host_discovery",
+                    "target": "192.168.78.130",
+                    "timing": "T3",
+                    "max_retries": 2,
+                    "host_timeout": "45s",
+                },
+            ),
+        ),
+    )
     targeted = executor.execute(
         tool,
         PolicyDecision(
@@ -652,10 +677,74 @@ def test_nmap_scan_builds_capability_profiles(tmp_path: Path) -> None:
         ),
     )
 
-    assert host_discovery.command == ("nmap", "-sn", "-oX", "-", "192.168.78.130")
+    assert host_discovery.command == (
+        "nmap",
+        "-n",
+        "-sn",
+        "-T4",
+        "--max-retries",
+        "1",
+        "--host-timeout",
+        "15s",
+        "192.168.78.130",
+    )
+    assert timed_host_discovery.command == (
+        "nmap",
+        "-n",
+        "-sn",
+        "-T3",
+        "--max-retries",
+        "1",
+        "--host-timeout",
+        "15s",
+        "192.168.78.130",
+    )
+    assert slow_host_discovery.command == (
+        "nmap",
+        "-n",
+        "-sn",
+        "-T3",
+        "--max-retries",
+        "2",
+        "--host-timeout",
+        "45s",
+        "192.168.78.130",
+    )
     assert "--script" in targeted.command
     assert "banner" in targeted.command
     assert "-T3" in targeted.command
+
+
+def test_nmap_host_discovery_timeout_keeps_partial_text_findings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    registry = ToolRegistry.from_file("configs/tools.example.yaml")
+    store = EvidenceStore(tmp_path)
+    executor = ToolExecutor(store, dry_run=False, registry=registry)
+    tool = registry.get("nmap_host_discovery")
+
+    def fake_run(*args: Any, **kwargs: Any) -> Any:
+        exc = subprocess.TimeoutExpired(cmd=args[0], timeout=kwargs.get("timeout"))
+        exc.stdout = (
+            b"Starting Nmap 7.98\n"
+            b"Nmap scan report for 10.134.87.142\n"
+            b"Host is up (0.00041s latency).\n"
+        )
+        exc.stderr = b""
+        raise exc
+
+    monkeypatch.setattr("agent.core.executor.shutil.which", lambda _binary: "/usr/bin/nmap")
+    monkeypatch.setattr("agent.core.executor.subprocess.run", fake_run)
+
+    output = executor.execute(
+        tool,
+        PolicyDecision(Decision.ALLOW, ("test",), ToolCall(tool.id, {"target": "10.134.87.0/24"})),
+    )
+
+    assert output.status == "timeout"
+    assert "Nmap scan report for 10.134.87.142" in output.stdout
+    assert any(
+        item.get("type") == "target_candidate" and item.get("host") == "10.134.87.142"
+        for item in output.parsed_findings
+    )
 
 
 def test_nmap_scan_extra_args_allow_deep_version_fingerprinting(tmp_path: Path) -> None:

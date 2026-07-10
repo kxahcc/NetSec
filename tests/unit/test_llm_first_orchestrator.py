@@ -8,6 +8,7 @@ import urllib.error
 from pathlib import Path
 from typing import Any
 
+from agent.core.models import Scope, ToolOutput
 from agent.core.orchestrator import RunOrchestrator, _assistant_message_with_tool_calls, _attack_surface_branch_candidates
 from agent.core.run_state import AttackPathRecord, ControlProofAttempt, RunIntent, RunState, ServiceFinding, ToolObservation, VulnerabilityHypothesis
 from agent.reports.writer import write_run_reports
@@ -123,6 +124,104 @@ class FlakyConnectionProvider(FakeProvider):
             self.calls.append({"messages": messages, "tools": tools, "tool_choice": tool_choice, "failed": True})
             raise ConnectionResetError(104, "Connection reset by peer")
         return super().chat(messages, tools=tools, temperature=temperature, tool_choice=tool_choice)
+
+
+def test_bounded_discovery_falls_back_when_fast_sweep_finds_no_candidates(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = tmp_path / "lab.yaml"
+    config.write_text(
+        f"""
+lab:
+  name: test-lab
+  manifest: lab/target-manifest.yaml
+run:
+  mode: safe_recon
+  output_dir: {tmp_path.as_posix()}/runs
+  require_human_gate_for: [rce, crash]
+scope:
+  allowed_hosts: [192.168.78.130]
+  denied_hosts: [192.168.78.2]
+  allow_subnet_targets: false
+  max_hosts_per_run: 1
+llm:
+  provider: deepseek_official
+  base_url: https://api.deepseek.com
+  api_path: /chat/completions
+  model: deepseek-v4-pro
+  auth_env: DEEPSEEK_API_KEY
+""",
+        encoding="utf-8",
+    )
+    orchestrator = RunOrchestrator(
+        config_path=str(config),
+        tools_path="configs/tools.example.yaml",
+        execute=False,
+        planner="deepseek",
+        provider=FakeProvider(),
+    )
+    calls: list[dict[str, Any]] = []
+
+    def fake_execute_tool_safely(state: RunState, scope: Scope, tool_id: str, arguments: dict[str, Any]) -> ToolOutput:
+        calls.append({"tool_id": tool_id, "arguments": dict(arguments)})
+        if len(calls) == 1:
+            return ToolOutput(
+                tool_id=tool_id,
+                command=("nmap", "fast"),
+                status="success",
+                returncode=0,
+                stdout="Starting Nmap 7.98\n",
+                stderr="",
+                started_at="",
+                ended_at="",
+                parsed_findings=(),
+                summary="no hosts parsed",
+                request_arguments=dict(arguments),
+            )
+        return ToolOutput(
+            tool_id=tool_id,
+            command=("nmap", "fallback"),
+            status="success",
+            returncode=0,
+            stdout="Nmap scan report for 10.134.87.142\nHost is up (0.00041s latency).\n",
+            stderr="",
+            started_at="",
+            ended_at="",
+            parsed_findings=(
+                {
+                    "type": "target_candidate",
+                    "host": "10.134.87.142",
+                    "score": 10,
+                    "reasons": ["Host is up"],
+                    "open_ports": [],
+                    "services": [],
+                    "confirmed": False,
+                },
+            ),
+            summary="fallback found host",
+            request_arguments=dict(arguments),
+        )
+
+    monkeypatch.setattr(orchestrator, "_execute_tool_safely", fake_execute_tool_safely)
+    state = RunState(
+        run_id="run",
+        intent=RunIntent(mode="safe_recon", target_input_type="bounded_discovery", authorized_scope="10.134.87.0/24"),
+    )
+    scope = Scope(
+        allowed_hosts=("192.168.78.130", "10.134.87.0/24"),
+        denied_hosts=("192.168.78.2",),
+        allow_subnet_targets=True,
+    )
+
+    orchestrator._discover_candidates(state, scope)
+
+    assert [call["tool_id"] for call in calls] == ["nmap_host_discovery", "nmap_scan"]
+    assert calls[1]["arguments"]["scan_profile"] == "host_discovery"
+    assert calls[1]["arguments"]["timing"] == "T3"
+    assert calls[1]["arguments"]["max_retries"] == 2
+    assert calls[1]["arguments"]["host_timeout"] == "45s"
+    assert state.candidates[0].host == "10.134.87.142"
 
 
 def test_assistant_history_strips_reasoning_and_compacts_large_tool_arguments() -> None:

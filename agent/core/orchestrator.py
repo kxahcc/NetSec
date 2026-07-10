@@ -472,6 +472,40 @@ class RunOrchestrator:
             arguments={"target": state.intent.authorized_scope, "reason": "discover authorized target candidates"},
         )
         observe_tool_output(state, output)
+        if state.candidates or output.status == "missing_binary":
+            return
+        fallback_arguments = {
+            "target": state.intent.authorized_scope,
+            "scan_profile": "host_discovery",
+            "timing": "T3",
+            "max_retries": 2,
+            "host_timeout": "45s",
+            "reason": "fallback bounded discovery after fast sweep returned no target candidates",
+        }
+        self.store.record_event(
+            "target_discovery_fallback",
+            {
+                "reason": "fast_sweep_no_candidates",
+                "tool_id": "nmap_scan",
+                "arguments": fallback_arguments,
+                "previous_status": output.status,
+            },
+        )
+        self._emit(
+            "target_discovery_fallback",
+            {
+                "reason": "fast_sweep_no_candidates",
+                "tool_id": "nmap_scan",
+                "previous_status": output.status,
+            },
+        )
+        fallback_output = self._execute_tool_safely(
+            state,
+            scope,
+            tool_id="nmap_scan",
+            arguments=fallback_arguments,
+        )
+        observe_tool_output(state, fallback_output)
 
     def _service_scan(self, state: RunState, scope: Scope) -> None:
         if not state.selected_target:

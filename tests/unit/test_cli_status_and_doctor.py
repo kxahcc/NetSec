@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from agent.cli import main
+from agent.cli import _interactive_selector, main
 from agent.core.config import load_app_config
 from agent.core.orchestrator import RunOrchestrator
 from agent.core.run_state import RunIntent, RunState, ServiceFinding, ToolObservation, VulnerabilityHypothesis
@@ -230,6 +230,86 @@ llm:
     assert "Preselected impact goal" not in prompt_text
     assert "After L3" not in prompt_text
     assert "After L4" not in prompt_text
+
+
+def test_start_wizard_authorized_scope_confirmation_shows_effective_scope(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+) -> None:
+    monkeypatch.setenv("NETSEC_AGENT_LANG", "ascii")
+    config = tmp_path / "lab.yaml"
+    config.write_text(
+        f"""
+lab:
+  name: test-lab
+  manifest: lab/target-manifest.yaml
+run:
+  mode: safe_recon
+  output_dir: {tmp_path.as_posix()}/runs
+  require_human_gate_for: [rce, crash]
+scope:
+  allowed_hosts: [192.168.78.130]
+  denied_hosts: [192.168.78.2]
+  allow_subnet_targets: false
+  max_hosts_per_run: 1
+llm:
+  provider: deepseek_official
+  base_url: https://api.deepseek.com
+  api_path: /chat/completions
+  model: deepseek-v4-pro
+  auth_env: DEEPSEEK_API_KEY
+""",
+        encoding="utf-8",
+    )
+    responses = iter(
+        [
+            "",  # action new
+            "",  # provider keep
+            "",  # model
+            "",  # base_url
+            "",  # api_path
+            "",  # auth_env
+            "",  # mcp client mode in_process
+            "5",  # mode full_lab
+            "3",  # authorized scope target mode
+            "10.134.87.0/24",  # authorized CIDR
+            "",  # no preselected target
+            "",  # confirm scope yes
+            "n",  # dry run
+            "",  # msf adapter
+            "",  # msf host
+            "",  # msf port
+            "",  # msf user
+            "",  # msf pass
+            "",  # msf workspace
+            "1",  # max steps
+            "n",  # live
+            "n",  # rich
+        ]
+    )
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(responses))
+
+    options = wizard.run_start_wizard(load_app_config(str(config)))
+    out = capsys.readouterr().out
+
+    assert options.authorized_scope == "10.134.87.0/24"
+    assert "authorized_scope=10.134.87.0/24" in out
+    assert "effective_allowed_hosts=['192.168.78.130', '10.134.87.0/24']" in out
+
+
+def test_empty_target_selector_tells_operator_to_enter_authorized_ip(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+) -> None:
+    monkeypatch.setattr("builtins.input", lambda _prompt="": "10.134.87.142")
+
+    selected = _interactive_selector([])
+    out = capsys.readouterr().out
+
+    assert selected == "10.134.87.142"
+    assert "No target candidates were parsed" in out
+    assert "enter an IP inside the authorized scope" in out
 
 
 class _MetasploitCheckProvider:
