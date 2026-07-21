@@ -1,0 +1,13 @@
+# NetSec V2 Deploy
+
+This directory will hold local deployment assets:
+
+| Area | Planned content |
+| --- | --- |
+| Compose | Control plane, PostgreSQL/pgvector, Web Asset Agent, Host Agent adapter, optional observability |
+| Migrations | Versioned database migrations for assets, events, evidence refs, knowledge, skills, approvals, and runs |
+| Launcher | Local launcher that binds to `127.0.0.1` by default and injects secrets from system Keyring |
+| Security | Authentication defaults, non-loopback guard, secret redaction, SBOM and dependency scanning hooks |
+
+Generated database volumes, model caches, runtime evidence, logs, and secrets are ignored by git.
+

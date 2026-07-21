@@ -9,5 +9,20 @@ __pycache__/
 # Local research and intermediate development material
 /ref/
 
+# NetSec Agent V2 runtime/generated state
+/data/
+/runtime/
+/evidence/
+/logs/
+/model-cache/
+/models/
+*.db
+*.sqlite
+*.sqlite3
+*.pem
+*.key
+
 .env
+.env.*
+!.env.example
 *.local
