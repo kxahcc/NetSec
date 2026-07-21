@@ -123,6 +123,30 @@ export interface WebAssessmentResponse {
   updated_at?: string | null;
 }
 
+export interface AssetGraphNode {
+  node_id: string;
+  node_type: string;
+  label: string;
+  status?: string | null;
+  metadata: Record<string, unknown>;
+}
+
+export interface AssetGraphEdge {
+  edge_id: string;
+  source_id: string;
+  target_id: string;
+  relation_type: string;
+  confidence: number;
+  evidence_ids: string[];
+}
+
+export interface AssetGraphLayoutNode extends AssetGraphNode {
+  x: number;
+  y: number;
+  anchor: "left" | "center" | "right";
+  kind: "asset" | "service" | "external" | "other";
+}
+
 export interface FlowStateStep {
   step_id: string;
   title: string;

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { api } from "./api";
+import { AssetGraphViz, FlowRibbon } from "./visuals";
 import type {
   AgentEvent,
   Asset,
@@ -778,6 +779,7 @@ export default function App() {
         <Panel title="Flow State" eyebrow="Supervisor guidance" span="span-8">
           {flowState ? (
             <>
+              <FlowRibbon flowState={flowState} />
               <div className="summary-strip">
                 <Badge tone={flowState.ready_for_handoff ? "ok" : "warn"}>{flowState.current_phase}</Badge>
                 <span>{String(flowState.metrics.asset_count || 0)} assets</span>
@@ -1051,13 +1053,11 @@ export default function App() {
               <p className="muted">
                 {assetGraph?.nodes.length || 0} nodes / {assetGraph?.edges.length || 0} relation edges
               </p>
-              <ul className="compact-list">
-                {(assetGraph?.edges || []).slice(0, 5).map((edge) => (
-                  <li key={edge.edge_id}>
-                    {edge.relation_type} · {compact(edge.source_id, 28)} → {compact(edge.target_id, 28)}
-                  </li>
-                ))}
-              </ul>
+              <AssetGraphViz
+                graph={assetGraph}
+                selectedAssetIds={selectedAssetIds}
+                onToggleAsset={toggleAsset}
+              />
             </>
           ) : (
             <Empty>Run Web surface probe after asset approval to unlock Stage 2.</Empty>
