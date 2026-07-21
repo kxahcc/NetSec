@@ -20,7 +20,7 @@ First screen should be the operator console, not a landing page. Planned views:
 | Web Surface | Approved-only dry-run/executed safe probe commands, HTTP liveness, redirects, URL/path/API/admin/login/exposure classification, Web service observations, `hosts_service` relations, technology stack, WAF/CDN, safe findings; screenshots remain a planned worker |
 | Runs | Two-stage flow, Host Pentest run isolation, checkpoint and branch management |
 | Approvals | Scope, quota, target selection, high-risk action gates |
-| Evidence | Evidence Explorer with target-bound references and raw artifact pointers |
+| Evidence | Evidence Explorer with Stage 1 target-bound references, artifact URI/hash, confidence and raw artifact pointers; Host evidence sync remains planned |
 | Knowledge | Import, update, disable, rebuild index, compare, rollback |
 | Skills | Draft review, approve, reject, deprecate, version, import/export |
 | Reports | Unified asset discovery and Host attack-chain reports |

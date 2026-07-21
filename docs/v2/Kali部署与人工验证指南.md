@@ -174,9 +174,10 @@ curl http://127.0.0.1:8765/model-provider
 | 8 | 在运行 Web surface 前尝试 `Preview handoff` 或 `Prepare Host run` | 控制面返回缺少 Web assessment 的阻断信息，不产生 Host run |
 | 9 | 保持 `Dry-run Web surface commands first` 勾选，点击 `Run web surface probe` | Web Surface 面板显示 httpx/tlsx/wafw00f/cdncheck 等 planned commands；事件流出现 `web_surface.assessed`，assessment 记录实际覆盖资产、Web service observations 和 `hosts_service` relations |
 | 10 | 在授权 Kali 环境确认命令后，可取消 dry-run 再次点击 `Run web surface probe` | 控制面执行 allowlist 内安全工具，记录 command results、Web surface、URL/path/API/后台/登录/暴露面分类、service observations、relations、候选 findings 和 warnings；stdout/stderr artifact 写入 `runtime/evidence/web-surface/` |
-| 11 | Preview handoff | 事件流出现 `targets.selected` 与 `handoffs.previewed`，Handoff 面板显示 `PentestHandoff`、选中的 `skill_refs`、Web surface、模型配置元数据和 V1 `python -m agent run` invocation |
-| 12 | 点击 `Prepare Host run` | Host Runs 表出现 `prepared` run；事件流出现 `host_run.prepared` 和 `host_runs.prepared`；此时仍不会自动执行 V1 |
-| 13 | 检查命令、目标、Scope、风险模式和模型配置后点击 Host Runs 表内 `Start` | scheduler 启动 V1 Host Agent 进程；Host Runs 表显示 `running`、PID 和日志目录；事件流出现 `host_run.started` |
+| 11 | 检查 Evidence Explorer | 看到 Stage 1 evidence refs、target binding、artifact URI/hash 和 confidence；dry-run 可能为空，真实执行应有 artifact refs |
+| 12 | Preview handoff | 事件流出现 `targets.selected` 与 `handoffs.previewed`，Handoff 面板显示 `PentestHandoff`、选中的 `skill_refs`、Web surface、模型配置元数据和 V1 `python -m agent run` invocation |
+| 13 | 点击 `Prepare Host run` | Host Runs 表出现 `prepared` run；事件流出现 `host_run.prepared` 和 `host_runs.prepared`；此时仍不会自动执行 V1 |
+| 14 | 检查命令、目标、Scope、风险模式和模型配置后点击 Host Runs 表内 `Start` | scheduler 启动 V1 Host Agent 进程；Host Runs 表显示 `running`、PID 和日志目录；事件流出现 `host_run.started` |
 
 `Preview handoff` 与 `Prepare Host run` 都不会自动启动 V1。它们默认要求目标已批准且已被最新 Web surface assessment 覆盖；缺少覆盖的资产会被控制面阻断。只有操作者在 Host Runs 表中点击 `Start`，控制面才会启动进程。scheduler 不追加 `--execute` 或 `--confirmed`，高风险动作仍由 V1 原有门控决定。
 

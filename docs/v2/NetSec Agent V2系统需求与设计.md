@@ -141,7 +141,7 @@ Agent 间只通过版本化 handoff schema、event schema 和 evidence reference
 
 ## 10. Web 产品
 
-首发 UI 以操作台为第一屏，不做营销页。核心页面包括 Engagement 创建与 Scope 配置、资产表格、资产关系图、来源追踪、批量审批、配额调整、Web surface、技术栈、WAF/CDN、漏洞候选、两阶段流程图、实时事件、Host run、checkpoint、分支、高风险审批、Evidence Explorer、Knowledge 管理、Skill 审核、模型配置和统一报告。
+首发 UI 以操作台为第一屏，不做营销页。核心页面包括 Engagement 创建与 Scope 配置、资产表格、资产关系图、来源追踪、批量审批、配额调整、Web surface、技术栈、WAF/CDN、漏洞候选、两阶段流程图、实时事件、Host run、checkpoint、分支、高风险审批、Evidence Explorer、Knowledge 管理、Skill 审核、模型配置和统一报告。Alpha Evidence Explorer 先展示 Stage 1 Web assessment 的 target-bound evidence refs、artifact URI/hash、证据类型和可信度；Host Agent 证据回传后接入同一视图。
 
 默认只绑定 `127.0.0.1`。非回环访问必须启用认证。模型供应商配置可在 Web 中编辑；key 进入本地 ignored secret 文件或后续 Keyring/Vault，不返回前端、不进入普通数据库字段、不写入命令行。API、OSINT、模型凭据最终由本地启动器从系统 Keyring/Vault 注入容器；数据库与前端不保存明文。
 

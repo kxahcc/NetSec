@@ -19,6 +19,7 @@ from netsec_v2_contracts import (
     Asset,
     AssetAssessmentPackage,
     ContractViolation,
+    EvidenceReference,
     HostRunRecord,
     PentestHandoff,
     RiskMode,
@@ -114,6 +115,13 @@ class EventListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     events: tuple[AgentEvent, ...]
+
+
+class EvidenceListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    evidence_refs: tuple[EvidenceReference, ...]
 
 
 class PassiveToolAvailabilityResponse(BaseModel):
@@ -401,6 +409,15 @@ def create_app(
     @app.get("/engagements/{engagement_id}/events", response_model=EventListResponse)
     def list_events(engagement_id: str) -> EventListResponse:
         return EventListResponse(events=active_store.list_events(engagement_id))
+
+    @app.get("/engagements/{engagement_id}/evidence", response_model=EvidenceListResponse)
+    def list_evidence(engagement_id: str) -> EvidenceListResponse:
+        active_store.get_engagement(engagement_id)
+        assessment = active_store.get_web_assessment(engagement_id)
+        return EvidenceListResponse(
+            engagement_id=engagement_id,
+            evidence_refs=assessment.evidence_refs if assessment else (),
+        )
 
     @app.get("/web-intel/passive-discovery/tools", response_model=PassiveToolAvailabilityResponse)
     def inspect_passive_discovery_tools() -> PassiveToolAvailabilityResponse:

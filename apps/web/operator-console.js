@@ -136,6 +136,47 @@ async function refreshEvents() {
     .join("");
 }
 
+async function refreshEvidence() {
+  if (!state.engagementId) {
+    $("evidenceTable").innerHTML = "<p class=\"empty\">Create an engagement first.</p>";
+    return;
+  }
+  const payload = await api(`/engagements/${state.engagementId}/evidence`);
+  const rows = payload.evidence_refs
+    .map((ref) => {
+      const binding = ref.target_binding || {};
+      const target = binding.url || binding.domain || binding.ip || binding.service || binding.run_id || "-";
+      return `
+        <tr>
+          <td>${escapeHtml(ref.evidence_id)}</td>
+          <td>${escapeHtml(ref.stage)}</td>
+          <td>${escapeHtml(ref.evidence_type)}</td>
+          <td>${escapeHtml(target)}</td>
+          <td><code>${escapeHtml(ref.artifact_uri)}</code></td>
+          <td>${escapeHtml(ref.artifact_hash || "-")}</td>
+          <td>${escapeHtml(ref.confidence)}</td>
+        </tr>
+      `;
+    })
+    .join("");
+  $("evidenceTable").innerHTML = `
+    <table>
+      <thead>
+        <tr>
+          <th>Evidence ID</th>
+          <th>Stage</th>
+          <th>Type</th>
+          <th>Target</th>
+          <th>Artifact</th>
+          <th>Hash</th>
+          <th>Confidence</th>
+        </tr>
+      </thead>
+      <tbody>${rows || "<tr><td colspan=\"7\">No evidence refs yet.</td></tr>"}</tbody>
+    </table>
+  `;
+}
+
 async function refreshHostRuns() {
   if (!state.engagementId) {
     $("hostRunsTable").innerHTML = "<p class=\"empty\">Create an engagement first.</p>";
@@ -220,6 +261,7 @@ function renderSkillRecommendations(recommendations) {
 async function refreshAll() {
   await refreshAssets();
   await refreshHostRuns();
+  await refreshEvidence();
   await refreshEvents();
 }
 
@@ -416,6 +458,7 @@ $("probeWebSurface").addEventListener("click", async () => {
       planned_commands: payload.run.planned_commands,
       command_results: payload.run.command_results,
       candidate_findings: payload.run.candidate_findings,
+      evidence_refs: payload.run.evidence_refs,
       warnings: payload.run.warnings,
       dry_run: payload.run.dry_run,
     });

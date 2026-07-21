@@ -16,10 +16,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "web-i
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "skill-service"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
-from netsec_control_plane import ServerSettings, create_app, require_safe_bind  # noqa: E402
+from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore, ServerSettings, create_app, require_safe_bind  # noqa: E402
 from netsec_control_plane.model_config import LocalModelConfigStore, ModelProviderDefaults, ModelProviderUpdate  # noqa: E402
 from netsec_control_plane.host_scheduler import HostRunLaunch, HostRunLaunchResult  # noqa: E402
-from netsec_v2_contracts import HostRunRecord, HostRunStatus  # noqa: E402
+from netsec_v2_contracts import EvidenceReference, EvidenceStage, EvidenceType, HostRunRecord, HostRunStatus, TargetBinding, WebSurface  # noqa: E402
 
 
 class FakeHostRunExecutor:
@@ -161,6 +161,7 @@ def test_operator_console_static_entrypoint_is_served() -> None:
     assert "Run passive discovery" in response.text
     assert "Run web surface probe" in response.text
     assert "Web Surface" in response.text
+    assert "Evidence Explorer" in response.text
     assert "Skill Recommendations" in response.text
     assert "Model Provider" in response.text
     assert "Save model config" in response.text
@@ -257,6 +258,33 @@ def test_control_plane_api_reports_web_surface_tool_availability() -> None:
         "katana",
         "nuclei",
     ]
+
+
+def test_control_plane_api_lists_stage1_evidence_refs() -> None:
+    store = InMemoryControlPlaneStore()
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-evidence-api-1", root_domains=("example.test",))
+    )
+    evidence_ref = EvidenceReference(
+        evidence_id="evidence-web-1",
+        stage=EvidenceStage.WEB_ASSET,
+        target_binding=TargetBinding(domain="www.example.test"),
+        artifact_uri="runtime/evidence/web-surface/run/asset/httpx.json",
+        artifact_hash="sha256:abc123",
+        evidence_type=EvidenceType.RAW_OUTPUT,
+    )
+    store.record_web_assessment(
+        engagement.engagement_id,
+        web_surface=WebSurface(urls=("https://www.example.test",)),
+        evidence_refs=(evidence_ref,),
+    )
+    client = TestClient(create_app(store=store))
+
+    response = client.get("/engagements/eng-evidence-api-1/evidence")
+
+    assert response.status_code == 200
+    assert response.json()["evidence_refs"][0]["artifact_hash"] == "sha256:abc123"
+    assert response.json()["evidence_refs"][0]["target_binding"]["domain"] == "www.example.test"
 
 
 def test_control_plane_api_runs_web_surface_probe_for_approved_assets_and_enriches_handoff() -> None:
