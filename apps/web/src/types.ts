@@ -1,0 +1,305 @@
+export interface HealthStatus {
+  status: string;
+  host: string;
+  port: number;
+  auth_enabled: boolean;
+}
+
+export interface ModelProviderStatus {
+  configured: boolean;
+  provider: string;
+  model: string;
+  base_url: string | null;
+  api_path: string | null;
+  auth_env: string | null;
+  config_path: string | null;
+  secret_path: string | null;
+  source: string;
+  secret_configured_by?: string | null;
+}
+
+export interface ScopeSnapshotSummary {
+  snapshot_id: string;
+  engagement_id: string;
+  allowed_roots: string[];
+  denied_patterns: string[];
+  risk_mode: string;
+  quotas: Record<string, number>;
+  created_at: string;
+}
+
+export interface EngagementResponse {
+  engagement_id: string;
+  scope_snapshot: ScopeSnapshotSummary;
+  created_at: string;
+}
+
+export interface EngagementSummary extends EngagementResponse {
+  current_phase: string;
+  ready_for_handoff: boolean;
+  metrics: Record<string, string | number | boolean>;
+}
+
+export interface ToolAvailability {
+  binary: string;
+  available: boolean;
+  resolved_path?: string | null;
+}
+
+export interface SourceReference {
+  source_id: string;
+  source_type: string;
+  uri?: string | null;
+}
+
+export interface Asset {
+  asset_id: string;
+  asset_type: string;
+  value: string;
+  status: string;
+  ownership_confidence: string;
+  risk_flags: string[];
+  sources?: SourceReference[];
+  scope_snapshot_id?: string | null;
+  approved_at?: string | null;
+}
+
+export interface EvidenceReference {
+  evidence_id: string;
+  stage: string;
+  evidence_type: string;
+  target_binding: Record<string, string | number | null>;
+  artifact_uri: string;
+  artifact_hash?: string | null;
+  confidence: number;
+}
+
+export interface WebServiceObservation {
+  service_id: string;
+  host: string;
+  port?: number | null;
+  service: string;
+  scheme?: string | null;
+  url?: string | null;
+  status_code?: number | null;
+  title?: string | null;
+  technologies: string[];
+  source_tool?: string | null;
+  evidence_refs: EvidenceReference[];
+}
+
+export interface WebSurface {
+  urls: string[];
+  observed_paths: string[];
+  api_endpoints: string[];
+  admin_interfaces: string[];
+  login_interfaces: string[];
+  exposure_signals: string[];
+  technologies: string[];
+  waf?: string | null;
+  cdn?: string | null;
+  services: string[];
+  service_observations: WebServiceObservation[];
+  screenshots: EvidenceReference[];
+}
+
+export interface CandidateFinding {
+  finding_id: string;
+  title: string;
+  category: string;
+  severity_signal: string;
+  stage_cap: string;
+  evidence_refs: EvidenceReference[];
+}
+
+export interface WebAssessmentResponse {
+  engagement_id: string;
+  assessment_present: boolean;
+  asset_ids: string[];
+  web_surface: WebSurface;
+  relations: Record<string, unknown>[];
+  candidate_findings: CandidateFinding[];
+  evidence_refs: EvidenceReference[];
+  updated_at?: string | null;
+}
+
+export interface FlowStateStep {
+  step_id: string;
+  title: string;
+  status: string;
+  detail: string;
+  action_label?: string | null;
+}
+
+export interface FlowStateResponse {
+  engagement_id: string;
+  current_phase: string;
+  ready_for_handoff: boolean;
+  blockers: string[];
+  recommended_actions: string[];
+  metrics: Record<string, string | number | boolean>;
+  steps: FlowStateStep[];
+}
+
+export interface KnowledgeSource {
+  schema_version: string;
+  source_id: string;
+  title: string;
+  source_type: string;
+  status: string;
+  trust_level: string;
+  uri?: string | null;
+  version: string;
+  summary: string;
+  tags: string[];
+  path?: string | null;
+}
+
+export interface KnowledgeSearchHit {
+  source: KnowledgeSource;
+  chunk: {
+    chunk_id: string;
+    title: string;
+    text: string;
+  };
+  score: number;
+  reasons: string[];
+  citation: {
+    source_id: string;
+    chunk_id: string;
+    title: string;
+    uri?: string | null;
+    version: string;
+    trust_level: string;
+    ttl_state: string;
+    usage_policy: string;
+  };
+}
+
+export interface KnowledgeSearchResponse {
+  query: {
+    query: string;
+  };
+  hits: KnowledgeSearchHit[];
+}
+
+export interface KnowledgeCatalogEntry {
+  source: KnowledgeSource;
+  chunk_count: number;
+  markdown_path: string;
+  managed: boolean;
+  index_snapshot_path?: string | null;
+  reindexed_at?: string | null;
+}
+
+export interface KnowledgeCatalogResponse {
+  entries: KnowledgeCatalogEntry[];
+}
+
+export interface KnowledgeCatalogMutationResponse {
+  entry: KnowledgeCatalogEntry;
+}
+
+export interface SkillSummary {
+  name: string;
+  version: string;
+  status: string;
+  title?: string | null;
+  summary: string;
+  risk: string;
+  applies_to: Record<string, unknown>;
+  tags: string[];
+  path?: string | null;
+}
+
+export interface SkillRecommendation {
+  skill: SkillSummary;
+  score: number;
+  reasons: string[];
+}
+
+export interface SkillDraftSummary extends SkillSummary {
+  ready_for_review: boolean;
+  checks: Array<{
+    check_id: string;
+    passed: boolean;
+    severity: string;
+    detail: string;
+  }>;
+  duplicate_candidates: string[];
+  redacted_targets: string[];
+  manifest_path?: string | null;
+}
+
+export interface HostRunRecord {
+  run_id: string;
+  engagement_id: string;
+  status: string;
+  execution_requested: boolean;
+  process_id?: number | null;
+  log_artifact_uri?: string | null;
+  last_message?: string | null;
+  invocation_command: string[];
+  handoff: {
+    target: {
+      asset_id: string;
+      host?: string | null;
+      ip?: string | null;
+      url?: string | null;
+      port?: number | null;
+      service?: string | null;
+    };
+    skill_refs: string[];
+  };
+}
+
+export interface AgentEvent {
+  event_id: string;
+  engagement_id: string;
+  event_type: string;
+  actor: string;
+  run_id?: string | null;
+  payload: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface ReportResponse {
+  report_id: string;
+  markdown: string;
+  source_sha256: string;
+  markdown_sha256: string;
+  title: string;
+}
+
+export interface AssetGraphResponse {
+  nodes: Array<{
+    node_id: string;
+    node_type: string;
+    label: string;
+    status?: string | null;
+    metadata: Record<string, unknown>;
+  }>;
+  edges: Array<{
+    edge_id: string;
+    source_id: string;
+    target_id: string;
+    relation_type: string;
+    confidence: number;
+    evidence_ids: string[];
+  }>;
+}
+
+export interface HandoffPreviewResponse {
+  handoffs: Array<{
+    target: {
+      asset_id: string;
+      host?: string | null;
+      ip?: string | null;
+      url?: string | null;
+    };
+    skill_refs: string[];
+  }>;
+  invocations: Array<{
+    command: string[];
+  }>;
+}

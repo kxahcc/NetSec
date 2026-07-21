@@ -141,7 +141,7 @@ python -m netsec_control_plane \
 浏览器打开：
 
 ```text
-http://127.0.0.1:8765/console/operator-console.html
+先访问 `http://127.0.0.1:8765/app/`；如果还没有生成 React 构建，再退回 `http://127.0.0.1:8765/console/operator-console.html`
 ```
 
 可选：检查 Kali 内被动发现工具可用性：
@@ -193,7 +193,7 @@ curl http://127.0.0.1:8765/model-provider
 | 包 commit | `1c42baf` |
 | Kali Python | `python --version` |
 | bootstrap 结果 | V2 聚焦测试通过/失败 |
-| 控制面 URL | `http://127.0.0.1:8765/console/operator-console.html` |
+| 控制面 URL | `http://127.0.0.1:8765/app/`（无构建时回退到 `/console/operator-console.html`） |
 | 数据库模式 | in-memory 或 `sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3` |
 | 人工流程结果 | Engagement、candidate、approval、handoff preview 是否全部成功 |
 | Flow State 结果 | current_phase、metrics、blockers、recommended actions 是否随流程推进变化 |
@@ -212,4 +212,4 @@ curl http://127.0.0.1:8765/model-provider
 - Web Asset Agent 当前具备被动发现 dry-run 框架、受控本地 runner、归一化、去重、边界确认、多资产审批/拒绝、approved-only Web surface probe、assessment 覆盖 gate、真实执行 artifact 落盘、Nuclei safe policy、Web/API/后台/登录/暴露面基础分类、Web service observations、`hosts_service` relations、Web Security Candidates、Asset Graph alpha 和资产包构建；真实 OSINT connector 执行策略、截图、DNS/ASN/redirect 关系图、模板版本锁定和云暴露面仍在后续工作包。
 - Skill 当前具备 approved registry、上下文推荐和 Web 选择入口；自动草稿生成、脱敏评测、审核发布 UI 和 Knowledge/pgvector 语义检索仍在后续工作包。
 - 控制面已支持内存 store 和 SQLAlchemy SQL store；SQLite 用于 alpha 重启恢复验证，PostgreSQL/pgvector 生产部署和 Knowledge 向量库仍在 P6/P8 前置工作中。
-- Operator Console 是 alpha 静态入口；当前已具备 Flow State guidance，React/Vite 成熟 UI 会在该流程验证后继续实现。
+- Operator Console 现在优先使用 React/Vite 入口 `/app/`；旧静态 console 仅作为回退入口保留。

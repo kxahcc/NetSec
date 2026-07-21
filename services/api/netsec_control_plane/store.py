@@ -82,6 +82,8 @@ class WebAssessmentRecord:
 class ControlPlaneStore(Protocol):
     def create_engagement(self, request: EngagementCreateRequest) -> EngagementRecord: ...
 
+    def list_engagements(self) -> tuple[EngagementRecord, ...]: ...
+
     def get_engagement(self, engagement_id: str) -> EngagementRecord: ...
 
     def ingest_discovered_assets(
@@ -197,6 +199,14 @@ class InMemoryControlPlaneStore:
             payload={"scope_snapshot": scope_snapshot.model_dump(mode="json")},
         )
         return record
+
+    def list_engagements(self) -> tuple[EngagementRecord, ...]:
+        return tuple(
+            sorted(
+                self._engagements.values(),
+                key=lambda record: (record.created_at, record.engagement_id),
+            )
+        )
 
     def get_engagement(self, engagement_id: str) -> EngagementRecord:
         record = self._engagements.get(engagement_id)

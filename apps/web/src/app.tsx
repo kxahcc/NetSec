@@ -1,0 +1,1354 @@
+import { useEffect, useMemo, useState } from "react";
+
+import { api } from "./api";
+import type {
+  AgentEvent,
+  Asset,
+  AssetGraphResponse,
+  CandidateFinding,
+  EngagementResponse,
+  EngagementSummary,
+  EvidenceReference,
+  FlowStateResponse,
+  HealthStatus,
+  HandoffPreviewResponse,
+  HostRunRecord,
+  KnowledgeCatalogEntry,
+  KnowledgeCatalogMutationResponse,
+  KnowledgeSearchHit,
+  KnowledgeSearchResponse,
+  ModelProviderStatus,
+  ReportResponse,
+  SkillDraftSummary,
+  SkillRecommendation,
+  SkillSummary,
+  ToolAvailability,
+  WebAssessmentResponse,
+} from "./types";
+
+const STORAGE_KEY = "netsec.v2.currentEngagementId";
+const RISK_MODES = ["safe_recon", "standard_verify", "rce_confirm", "crash_confirm", "full_lab"];
+const KNOWLEDGE_STATUSES = ["active", "draft", "disabled", "deprecated", "rejected"];
+const SKILL_SUCCESS_LEVELS = ["stage1_candidate", "l3_candidate", "command_primitive", "l4_control", "l5_impact"];
+
+function readStoredEngagementId(): string {
+  if (typeof window === "undefined") {
+    return "";
+  }
+  return window.localStorage.getItem(STORAGE_KEY) || "";
+}
+
+function csv(value: string): string[] {
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function compact(value: unknown, maxLength = 120): string {
+  const text = String(value ?? "-");
+  return text.length > maxLength ? `${text.slice(0, maxLength - 3)}...` : text;
+}
+
+function targetLabel(binding: Record<string, string | number | null> = {}): string {
+  return String(binding.url || binding.domain || binding.ip || binding.service || binding.run_id || "-");
+}
+
+function json(value: unknown): string {
+  return JSON.stringify(value, null, 2);
+}
+
+async function safe<T>(promise: Promise<T>): Promise<T | null> {
+  try {
+    return await promise;
+  } catch {
+    return null;
+  }
+}
+
+function Badge({ children, tone = "neutral" }: { children: React.ReactNode; tone?: string }) {
+  return <span className={`badge ${tone}`}>{children}</span>;
+}
+
+function Panel({
+  title,
+  eyebrow,
+  span = "span-6",
+  children,
+}: {
+  title: string;
+  eyebrow?: string;
+  span?: "span-4" | "span-5" | "span-6" | "span-7" | "span-8" | "span-12";
+  children: React.ReactNode;
+}) {
+  return (
+    <section className={`panel ${span}`}>
+      <div className="panel-head">
+        <div>
+          <p className="eyebrow">{eyebrow}</p>
+          <h2>{title}</h2>
+        </div>
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function Empty({ children }: { children: React.ReactNode }) {
+  return <p className="empty">{children}</p>;
+}
+
+export default function App() {
+  const [health, setHealth] = useState<HealthStatus | null>(null);
+  const [modelProvider, setModelProvider] = useState<ModelProviderStatus | null>(null);
+  const [currentEngagementId, setCurrentEngagementId] = useState(readStoredEngagementId);
+  const [notice, setNotice] = useState("Ready.");
+  const [knowledgeNotice, setKnowledgeNotice] = useState("Import or refresh runtime knowledge sources to manage the catalog.");
+  const [skillNotice, setSkillNotice] = useState("Recommend approved Skills after a Web assessment is available.");
+  const [handoffPreview, setHandoffPreview] = useState<string>("Preview handoff after approving and assessing assets.");
+  const [busy, setBusy] = useState(false);
+
+  const [engagementForm, setEngagementForm] = useState({
+    engagementId: readStoredEngagementId() || "eng-v2-alpha",
+    rootDomains: "example.test",
+    cidrs: "",
+    asns: "",
+    riskMode: "standard_verify",
+  });
+  const [assetForm, setAssetForm] = useState({
+    assetType: "subdomain",
+    value: "www.example.test",
+    riskFlag: "",
+  });
+  const [passiveForm, setPassiveForm] = useState({
+    connectorNames: "scope_seed",
+    dryRun: true,
+    includeScopeSeeds: true,
+    ingestCandidates: true,
+  });
+  const [probeForm, setProbeForm] = useState({
+    dryRun: true,
+    maxAssets: "",
+    includeTlsx: true,
+    includeWafw00f: true,
+    includeCdncheck: true,
+    includeKatana: false,
+    includeNucleiSafe: false,
+    includeNaabu: false,
+    includeNmap: false,
+  });
+  const [modelForm, setModelForm] = useState({
+    provider: "deepseek_official",
+    model: "deepseek-chat",
+    baseUrl: "",
+    apiPath: "",
+    authEnv: "DEEPSEEK_API_KEY",
+    apiKey: "",
+  });
+  const [knowledgeForm, setKnowledgeForm] = useState({
+    query: "web asset intelligence",
+    sourceId: "operator-web-note",
+    title: "Operator Web Recon Note",
+    summary: "Operator-reviewed Web Asset Intelligence note.",
+    tags: "web,stage1,operator",
+    sourceType: "imported_file",
+    status: "active",
+    trustLevel: "operator_reviewed",
+    body:
+      "# Operator Web Recon Note\n\nUse approved Web surface evidence, ownership confidence, WAF/CDN signals, and target-bound artifacts before recommending a Host Agent handoff.",
+  });
+  const [skillForm, setSkillForm] = useState({
+    draftName: "",
+    draftTitle: "",
+    successLevel: "l3_candidate",
+  });
+
+  const [assets, setAssets] = useState<Asset[]>([]);
+  const [engagements, setEngagements] = useState<EngagementSummary[]>([]);
+  const [selectedAssetIds, setSelectedAssetIds] = useState<string[]>([]);
+  const [selectedSkillRefs, setSelectedSkillRefs] = useState<string[]>([]);
+  const [webAssessment, setWebAssessment] = useState<WebAssessmentResponse | null>(null);
+  const [assetGraph, setAssetGraph] = useState<AssetGraphResponse | null>(null);
+  const [flowState, setFlowState] = useState<FlowStateResponse | null>(null);
+  const [evidenceRefs, setEvidenceRefs] = useState<EvidenceReference[]>([]);
+  const [hostRuns, setHostRuns] = useState<HostRunRecord[]>([]);
+  const [events, setEvents] = useState<AgentEvent[]>([]);
+  const [report, setReport] = useState<ReportResponse | null>(null);
+  const [knowledgeHits, setKnowledgeHits] = useState<KnowledgeSearchHit[]>([]);
+  const [knowledgeCatalog, setKnowledgeCatalog] = useState<KnowledgeCatalogEntry[]>([]);
+  const [approvedSkills, setApprovedSkills] = useState<SkillSummary[]>([]);
+  const [skillRecommendations, setSkillRecommendations] = useState<SkillRecommendation[]>([]);
+  const [skillDrafts, setSkillDrafts] = useState<SkillDraftSummary[]>([]);
+  const [passiveTools, setPassiveTools] = useState<ToolAvailability[]>([]);
+  const [webTools, setWebTools] = useState<ToolAvailability[]>([]);
+
+  const selectedAssets = useMemo(
+    () => assets.filter((asset) => selectedAssetIds.includes(asset.asset_id)),
+    [assets, selectedAssetIds],
+  );
+  const activeEngagement = useMemo(
+    () => engagements.find((engagement) => engagement.engagement_id === currentEngagementId) || null,
+    [engagements, currentEngagementId],
+  );
+  const missingPassiveTools = useMemo(
+    () => passiveTools.filter((tool) => !tool.available).map((tool) => tool.binary),
+    [passiveTools],
+  );
+  const missingWebTools = useMemo(
+    () => webTools.filter((tool) => !tool.available).map((tool) => tool.binary),
+    [webTools],
+  );
+  const assessedAssetIds = useMemo(
+    () => new Set(webAssessment?.asset_ids || []),
+    [webAssessment],
+  );
+  const selectedPendingApproval = useMemo(
+    () => selectedAssets.filter((asset) => asset.status !== "approved"),
+    [selectedAssets],
+  );
+  const selectedMissingAssessment = useMemo(
+    () => selectedAssets.filter((asset) => asset.status === "approved" && !assessedAssetIds.has(asset.asset_id)),
+    [selectedAssets, assessedAssetIds],
+  );
+  const selectedReadyForHandoff = useMemo(
+    () => selectedAssets.filter((asset) => asset.status === "approved" && assessedAssetIds.has(asset.asset_id)),
+    [selectedAssets, assessedAssetIds],
+  );
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(STORAGE_KEY, currentEngagementId);
+    }
+  }, [currentEngagementId]);
+
+  useEffect(() => {
+    setSelectedAssetIds((current) => current.filter((assetId) => assets.some((asset) => asset.asset_id === assetId)));
+  }, [assets]);
+
+  useEffect(() => {
+    void refreshGlobal();
+  }, []);
+
+  useEffect(() => {
+    if (currentEngagementId) {
+      void refreshEngagement(currentEngagementId);
+    }
+  }, [currentEngagementId]);
+
+  useEffect(() => {
+    if (!modelProvider) {
+      return;
+    }
+    setModelForm((current) => ({
+      ...current,
+      provider: modelProvider.provider || current.provider,
+      model: modelProvider.model || current.model,
+      baseUrl: modelProvider.base_url || "",
+      apiPath: modelProvider.api_path || "",
+      authEnv: modelProvider.auth_env || current.authEnv,
+    }));
+  }, [modelProvider]);
+
+  async function refreshGlobal() {
+    const [
+      healthPayload,
+      modelPayload,
+      engagementPayload,
+      passiveToolPayload,
+      webToolPayload,
+      catalogPayload,
+      skillPayload,
+      draftPayload,
+    ] = await Promise.all([
+      safe(api.health() as Promise<HealthStatus>),
+      safe(api.modelProvider() as Promise<{ model_provider: ModelProviderStatus }>),
+      safe(api.listEngagements() as Promise<{ engagements: EngagementSummary[] }>),
+      safe(api.passiveDiscoveryTools() as Promise<{ tools: ToolAvailability[] }>),
+      safe(api.webSurfaceTools() as Promise<{ tools: ToolAvailability[] }>),
+      safe(api.knowledgeCatalog() as Promise<{ entries: KnowledgeCatalogEntry[] }>),
+      safe(api.skills() as Promise<{ skills: SkillSummary[] }>),
+      safe(api.skillDrafts() as Promise<{ drafts: SkillDraftSummary[] }>),
+    ]);
+    if (healthPayload) setHealth(healthPayload);
+    if (modelPayload) setModelProvider(modelPayload.model_provider);
+    if (engagementPayload) setEngagements(engagementPayload.engagements || []);
+    if (passiveToolPayload) setPassiveTools(passiveToolPayload.tools || []);
+    if (webToolPayload) setWebTools(webToolPayload.tools || []);
+    if (catalogPayload) setKnowledgeCatalog(catalogPayload.entries || []);
+    if (skillPayload) setApprovedSkills(skillPayload.skills || []);
+    if (draftPayload) setSkillDrafts(draftPayload.drafts || []);
+  }
+
+  async function refreshEngagement(engagementId = currentEngagementId) {
+    if (!engagementId) {
+      return;
+    }
+    setBusy(true);
+    const [
+      assetsPayload,
+      flowPayload,
+      assessmentPayload,
+      graphPayload,
+      evidencePayload,
+      hostRunPayload,
+      eventPayload,
+      reportPayload,
+    ] = await Promise.all([
+      safe(api.listAssets(engagementId) as Promise<{ assets: Asset[] }>),
+      safe(api.flowState(engagementId) as Promise<FlowStateResponse>),
+      safe(api.webAssessment(engagementId) as Promise<WebAssessmentResponse>),
+      safe(api.assetGraph(engagementId) as Promise<AssetGraphResponse>),
+      safe(api.evidence(engagementId) as Promise<{ evidence_refs: EvidenceReference[] }>),
+      safe(api.hostRuns(engagementId) as Promise<{ host_runs: HostRunRecord[] }>),
+      safe(api.events(engagementId) as Promise<{ events: AgentEvent[] }>),
+      safe(api.report(engagementId) as Promise<ReportResponse>),
+    ]);
+    if (assetsPayload) setAssets(assetsPayload.assets || []);
+    if (flowPayload) setFlowState(flowPayload);
+    if (assessmentPayload) setWebAssessment(assessmentPayload);
+    if (graphPayload) setAssetGraph(graphPayload);
+    if (evidencePayload) setEvidenceRefs(evidencePayload.evidence_refs || []);
+    if (hostRunPayload) setHostRuns(hostRunPayload.host_runs || []);
+    if (eventPayload) setEvents(eventPayload.events || []);
+    if (reportPayload) setReport(reportPayload);
+    setBusy(false);
+  }
+
+  async function afterMutation(message: string) {
+    setNotice(message);
+    await refreshGlobal();
+    if (currentEngagementId) {
+      await refreshEngagement(currentEngagementId);
+    }
+  }
+
+  async function createEngagement() {
+    const payload = (await api.createEngagement({
+      engagement_id: engagementForm.engagementId || undefined,
+      root_domains: csv(engagementForm.rootDomains),
+      cidrs: csv(engagementForm.cidrs),
+      asns: csv(engagementForm.asns),
+      risk_mode: engagementForm.riskMode,
+    })) as EngagementResponse;
+    setCurrentEngagementId(payload.engagement_id);
+    setNotice(`Created engagement ${payload.engagement_id}.`);
+    await refreshGlobal();
+    await refreshEngagement(payload.engagement_id);
+  }
+
+  async function selectExistingEngagement(engagementId: string) {
+    if (!engagementId) {
+      return;
+    }
+    const selected = engagements.find((engagement) => engagement.engagement_id === engagementId);
+    setCurrentEngagementId(engagementId);
+    setEngagementForm((current) => ({
+      ...current,
+      engagementId,
+      rootDomains: selected
+        ? selected.scope_snapshot.allowed_roots.filter((root) => !root.includes("/") && !root.toUpperCase().startsWith("AS")).join(", ")
+        : current.rootDomains,
+      cidrs: selected ? selected.scope_snapshot.allowed_roots.filter((root) => root.includes("/")).join(", ") : current.cidrs,
+      asns: selected
+        ? selected.scope_snapshot.allowed_roots.filter((root) => root.toUpperCase().startsWith("AS")).join(", ")
+        : current.asns,
+      riskMode: selected?.scope_snapshot.risk_mode || current.riskMode,
+    }));
+    setHandoffPreview("Preview handoff after approving and assessing assets.");
+    await refreshEngagement(engagementId);
+  }
+
+  async function saveModelProvider() {
+    const payload = (await api.updateModelProvider({
+      provider: modelForm.provider,
+      model: modelForm.model,
+      base_url: modelForm.baseUrl || null,
+      api_path: modelForm.apiPath || null,
+      auth_env: modelForm.authEnv || null,
+      api_key: modelForm.apiKey || null,
+      actor_id: "operator",
+    })) as { model_provider: ModelProviderStatus };
+    setModelProvider(payload.model_provider);
+    setModelForm((current) => ({ ...current, apiKey: "" }));
+    setNotice("Saved model provider metadata and runtime secret.");
+  }
+
+  async function ingestCandidateAsset() {
+    if (!currentEngagementId) throw new Error("Create or select an engagement first.");
+    await api.ingestAssets(currentEngagementId, {
+      discoveries: [
+        {
+          asset_type: assetForm.assetType,
+          value: assetForm.value,
+          source_id: "react-console-manual",
+          source_type: "operator_manual",
+          risk_flags: assetForm.riskFlag ? [assetForm.riskFlag] : [],
+        },
+      ],
+    });
+    await afterMutation(`Ingested candidate asset ${assetForm.value}.`);
+  }
+
+  async function approveSelectedAssets() {
+    if (!currentEngagementId || !selectedAssetIds.length) throw new Error("Select assets first.");
+    await api.approveAssets(currentEngagementId, {
+      asset_ids: selectedAssetIds,
+      actor_id: "operator",
+      reason: "React console approval.",
+    });
+    await afterMutation(`Approved ${selectedAssetIds.length} asset(s).`);
+  }
+
+  async function rejectSelectedAssets() {
+    if (!currentEngagementId || !selectedAssetIds.length) throw new Error("Select assets first.");
+    await api.rejectAssets(currentEngagementId, {
+      asset_ids: selectedAssetIds,
+      actor_id: "operator",
+      reason: "React console rejection.",
+    });
+    await afterMutation(`Rejected ${selectedAssetIds.length} asset(s).`);
+  }
+
+  async function runPassiveDiscovery() {
+    if (!currentEngagementId) throw new Error("Create or select an engagement first.");
+    await api.passiveDiscovery(currentEngagementId, {
+      actor_id: "web_asset_agent",
+      ingest_candidates: passiveForm.ingestCandidates,
+      profile: {
+        connector_names: csv(passiveForm.connectorNames),
+        dry_run: passiveForm.dryRun,
+        include_scope_seeds: passiveForm.includeScopeSeeds,
+      },
+    });
+    await afterMutation("Passive discovery completed and candidates were refreshed.");
+  }
+
+  async function runWebSurfaceProbe() {
+    if (!currentEngagementId || !selectedAssetIds.length) throw new Error("Select approved assets first.");
+    await api.probeWebSurface(currentEngagementId, {
+      actor_id: "web_asset_agent",
+      asset_ids: selectedAssetIds,
+      profile: {
+        dry_run: probeForm.dryRun,
+        max_assets: probeForm.maxAssets ? Number(probeForm.maxAssets) : null,
+        include_tlsx: probeForm.includeTlsx,
+        include_wafw00f: probeForm.includeWafw00f,
+        include_cdncheck: probeForm.includeCdncheck,
+        include_katana: probeForm.includeKatana,
+        include_nuclei_safe: probeForm.includeNucleiSafe,
+        include_naabu: probeForm.includeNaabu,
+        include_nmap: probeForm.includeNmap,
+      },
+    });
+    await afterMutation("Web surface probe completed.");
+  }
+
+  async function previewHandoff() {
+    if (!currentEngagementId || !selectedAssetIds.length) throw new Error("Select handoff-ready assets first.");
+    const payload = (await api.previewHandoff(currentEngagementId, {
+      asset_ids: selectedAssetIds,
+      actor_id: "operator",
+      reason: "React console handoff preview.",
+      skill_refs: selectedSkillRefs,
+      max_steps: 3,
+    })) as HandoffPreviewResponse;
+    setHandoffPreview(json(payload));
+    await refreshEngagement(currentEngagementId);
+  }
+
+  async function prepareHostRuns() {
+    if (!currentEngagementId || !selectedAssetIds.length) throw new Error("Select handoff-ready assets first.");
+    const payload = await api.prepareHostRuns(currentEngagementId, {
+      asset_ids: selectedAssetIds,
+      actor_id: "operator",
+      reason: "React console prepared isolated Host Pentest run.",
+      skill_refs: selectedSkillRefs,
+      max_steps: 3,
+    });
+    setHandoffPreview(json(payload));
+    await afterMutation("Prepared Host Agent run(s).");
+  }
+
+  async function startHostRun(runId: string) {
+    if (!currentEngagementId) throw new Error("Create or select an engagement first.");
+    await api.startHostRun(currentEngagementId, runId, { actor_id: "operator" });
+    await afterMutation(`Started Host run ${runId}.`);
+  }
+
+  function buildKnowledgeRequest(useContext: boolean) {
+    const selectedAssetType = selectedAssets[0]?.asset_type || assetForm.assetType || "subdomain";
+    const surface = webAssessment?.web_surface;
+    const observedServices = surface?.service_observations?.map((item) => item.service).filter(Boolean) || [];
+    const findingFamilies = webAssessment?.candidate_findings?.map((finding) => finding.category).filter(Boolean) || [];
+    const queryTerms = [
+      ...(surface?.technologies || []),
+      ...(surface?.services || []),
+      ...observedServices,
+      ...findingFamilies,
+    ].filter(Boolean);
+    return {
+      query: useContext ? knowledgeForm.query || queryTerms.join(" ") || "web asset intelligence" : knowledgeForm.query,
+      technologies: useContext && surface?.technologies?.length ? surface.technologies : ["generic-web"],
+      services: useContext && (surface?.services?.length || observedServices.length)
+        ? Array.from(new Set([...(surface?.services || []), ...observedServices]))
+        : ["http", "https"],
+      vulnerability_families: useContext && findingFamilies.length ? Array.from(new Set(findingFamilies)) : ["exposure"],
+      asset_types: [selectedAssetType],
+      stages: ["web_asset", "scope_confirmation", "reporting"],
+      tags: ["web"],
+      source_types: ["builtin", "upstream", "tool_doc", "imported_file", "web", "experiment"],
+      include_untrusted: true,
+      include_expired: false,
+      max_results: 8,
+    };
+  }
+
+  async function searchKnowledge(useContext = false) {
+    const payload = (await api.knowledgeSearch(buildKnowledgeRequest(useContext))) as KnowledgeSearchResponse;
+    setKnowledgeHits(payload.hits || []);
+    setKnowledgeNotice(`Knowledge search returned ${payload.hits?.length || 0} hit(s).`);
+  }
+
+  async function refreshKnowledgeCatalog() {
+    const payload = (await api.knowledgeCatalog()) as { entries: KnowledgeCatalogEntry[] };
+    setKnowledgeCatalog(payload.entries || []);
+    setKnowledgeNotice(`Knowledge catalog refreshed: ${payload.entries?.length || 0} source(s).`);
+  }
+
+  async function importKnowledgeSource() {
+    const payload = (await api.importKnowledgeSource({
+      actor_id: "operator",
+      source_id: knowledgeForm.sourceId,
+      title: knowledgeForm.title,
+      summary: knowledgeForm.summary,
+      body: knowledgeForm.body,
+      source_type: knowledgeForm.sourceType,
+      status: knowledgeForm.status,
+      trust_level: knowledgeForm.trustLevel,
+      tags: csv(knowledgeForm.tags),
+      applies_to: {
+        technologies: ["generic-web"],
+        services: ["http", "https"],
+        vulnerability_families: ["exposure"],
+        asset_types: ["subdomain", "url"],
+        stages: ["web_asset", "scope_confirmation", "reporting"],
+      },
+      metadata: {
+        imported_from: "react_console",
+      },
+      replace_existing: true,
+    })) as KnowledgeCatalogMutationResponse;
+    await refreshKnowledgeCatalog();
+    setKnowledgeNotice(`Imported/updated ${payload.entry.source.source_id}.`);
+  }
+
+  async function updateKnowledgeStatus(sourceId: string, status: string) {
+    await api.updateKnowledgeSourceStatus(sourceId, {
+      actor_id: "operator",
+      status,
+      reason: "React console catalog lifecycle update.",
+    });
+    await refreshKnowledgeCatalog();
+  }
+
+  async function reindexKnowledge() {
+    const payload = await api.reindexKnowledge({
+      actor_id: "operator",
+      reason: "React console reindex.",
+    });
+    await refreshKnowledgeCatalog();
+    setKnowledgeNotice(json(payload));
+  }
+
+  function buildSkillContext() {
+    const surface = webAssessment?.web_surface;
+    const observedServices = surface?.service_observations?.map((item) => item.service).filter(Boolean) || [];
+    const findingFamilies = webAssessment?.candidate_findings?.map((finding) => finding.category).filter(Boolean) || [];
+    return {
+      technologies: surface?.technologies?.length ? surface.technologies : ["generic-web"],
+      services: surface?.services?.length || observedServices.length
+        ? Array.from(new Set([...(surface?.services || []), ...observedServices]))
+        : ["http", "https"],
+      vulnerability_families: findingFamilies.length ? Array.from(new Set(findingFamilies)) : ["exposure"],
+      asset_type: selectedAssets[0]?.asset_type || assetForm.assetType || "subdomain",
+      risk_mode: engagementForm.riskMode,
+      max_results: 8,
+    };
+  }
+
+  async function recommendSkills() {
+    const payload = (await api.recommendSkills({ context: buildSkillContext() })) as { recommendations: SkillRecommendation[] };
+    setSkillRecommendations(payload.recommendations || []);
+    setSkillNotice(`Recommended ${payload.recommendations?.length || 0} approved Skill(s).`);
+  }
+
+  async function refreshSkillDrafts() {
+    const payload = (await api.skillDrafts()) as { drafts: SkillDraftSummary[] };
+    setSkillDrafts(payload.drafts || []);
+  }
+
+  async function generateSkillDraft() {
+    if (!currentEngagementId) throw new Error("Create or select an engagement first.");
+    const payload = await api.distillSkillDraft(currentEngagementId, {
+      actor_id: "operator",
+      name: skillForm.draftName || null,
+      title: skillForm.draftTitle || null,
+      source_run_id: currentEngagementId,
+      success_level: skillForm.successLevel,
+      include_host_runs: true,
+    });
+    setSkillNotice(json(payload));
+    await refreshGlobal();
+  }
+
+  async function approveSkillDraft(skillName: string) {
+    if (!currentEngagementId) throw new Error("Create or select an engagement first.");
+    await api.approveSkillDraft(currentEngagementId, skillName, {
+      actor_id: "operator",
+      notes: "Approved from React console alpha review.",
+    });
+    await refreshGlobal();
+    await refreshSkillDrafts();
+    setSkillNotice(`Approved Skill draft ${skillName}.`);
+  }
+
+  function toggleAsset(assetId: string) {
+    setSelectedAssetIds((current) =>
+      current.includes(assetId) ? current.filter((item) => item !== assetId) : [...current, assetId],
+    );
+  }
+
+  function toggleSkill(skillName: string) {
+    setSelectedSkillRefs((current) =>
+      current.includes(skillName) ? current.filter((item) => item !== skillName) : [...current, skillName],
+    );
+  }
+
+  async function runAction(action: () => Promise<void>, failurePrefix = "Action failed") {
+    setBusy(true);
+    try {
+      await action();
+    } catch (error) {
+      setNotice(`${failurePrefix}: ${(error as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="app-shell">
+      <header className="app-header">
+        <div>
+          <p className="eyebrow">NetSec Agent V2</p>
+          <h1>Mature ASM + Pentest Agent Console</h1>
+          <p className="header-copy">
+            Two-stage Web Asset Intelligence and Host Pentest orchestration with scope gates, evidence, knowledge,
+            Skills, model configuration and operator decisions.
+          </p>
+        </div>
+        <div className="status-grid">
+          <Badge tone={health?.status === "ok" ? "ok" : "warn"}>{health ? `${health.host}:${health.port}` : "API ..."}</Badge>
+          <Badge tone={modelProvider?.configured ? "ok" : "warn"}>
+            {modelProvider ? `${modelProvider.provider}/${modelProvider.model}` : "model ..."}
+          </Badge>
+          <Badge tone={flowState?.ready_for_handoff ? "ok" : "neutral"}>{flowState?.current_phase || "no engagement"}</Badge>
+          <Badge tone={busy ? "warn" : "ok"}>{busy ? "working" : "ready"}</Badge>
+        </div>
+      </header>
+
+      <main className="dashboard-grid">
+        <Panel title="Engagement & model" eyebrow="Scope + provider" span="span-4">
+          <div className="form-grid one-col">
+            <label>
+              Existing engagements
+              <select
+                value={currentEngagementId}
+                onChange={(event) => void runAction(() => selectExistingEngagement(event.target.value), "Load engagement failed")}
+              >
+                <option value="">Create or select...</option>
+                {engagements.map((engagement) => (
+                  <option key={engagement.engagement_id} value={engagement.engagement_id}>
+                    {engagement.engagement_id} / {engagement.current_phase}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Engagement ID
+              <input
+                value={engagementForm.engagementId}
+                onChange={(event) => setEngagementForm({ ...engagementForm, engagementId: event.target.value })}
+              />
+            </label>
+            <label>
+              Root domains
+              <input
+                value={engagementForm.rootDomains}
+                onChange={(event) => setEngagementForm({ ...engagementForm, rootDomains: event.target.value })}
+              />
+            </label>
+            <label>
+              CIDRs
+              <input
+                placeholder="192.0.2.0/24"
+                value={engagementForm.cidrs}
+                onChange={(event) => setEngagementForm({ ...engagementForm, cidrs: event.target.value })}
+              />
+            </label>
+            <label>
+              ASNs
+              <input
+                placeholder="AS64512"
+                value={engagementForm.asns}
+                onChange={(event) => setEngagementForm({ ...engagementForm, asns: event.target.value })}
+              />
+            </label>
+            <label>
+              Risk mode
+              <select
+                value={engagementForm.riskMode}
+                onChange={(event) => setEngagementForm({ ...engagementForm, riskMode: event.target.value })}
+              >
+                {RISK_MODES.map((mode) => (
+                  <option key={mode} value={mode}>
+                    {mode}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="button-row">
+            <button className="primary" onClick={() => runAction(createEngagement, "Create engagement failed")}>
+              Create engagement
+            </button>
+            <button onClick={() => currentEngagementId && runAction(() => refreshEngagement(currentEngagementId))}>
+              Refresh
+            </button>
+          </div>
+          <div className="callout">
+            <strong>Current:</strong> {currentEngagementId || "none"}
+            <br />
+            {activeEngagement && (
+              <>
+                <span>
+                  Scope roots: {activeEngagement.scope_snapshot.allowed_roots.join(", ")} · phase{" "}
+                  {activeEngagement.current_phase}
+                </span>
+                <br />
+              </>
+            )}
+            <span>{notice}</span>
+          </div>
+
+          <h3>Model provider</h3>
+          <div className="form-grid one-col">
+            <label>
+              Provider
+              <input value={modelForm.provider} onChange={(event) => setModelForm({ ...modelForm, provider: event.target.value })} />
+            </label>
+            <label>
+              Model
+              <input value={modelForm.model} onChange={(event) => setModelForm({ ...modelForm, model: event.target.value })} />
+            </label>
+            <label>
+              Base URL
+              <input value={modelForm.baseUrl} onChange={(event) => setModelForm({ ...modelForm, baseUrl: event.target.value })} />
+            </label>
+            <label>
+              API path
+              <input value={modelForm.apiPath} onChange={(event) => setModelForm({ ...modelForm, apiPath: event.target.value })} />
+            </label>
+            <label>
+              Auth env
+              <input value={modelForm.authEnv} onChange={(event) => setModelForm({ ...modelForm, authEnv: event.target.value })} />
+            </label>
+            <label>
+              API key
+              <input
+                type="password"
+                placeholder="stored in ignored runtime secret file"
+                value={modelForm.apiKey}
+                onChange={(event) => setModelForm({ ...modelForm, apiKey: event.target.value })}
+              />
+            </label>
+          </div>
+          <button onClick={() => runAction(saveModelProvider, "Save model provider failed")}>Save model config</button>
+        </Panel>
+
+        <Panel title="Flow State" eyebrow="Supervisor guidance" span="span-8">
+          {flowState ? (
+            <>
+              <div className="summary-strip">
+                <Badge tone={flowState.ready_for_handoff ? "ok" : "warn"}>{flowState.current_phase}</Badge>
+                <span>{String(flowState.metrics.asset_count || 0)} assets</span>
+                <span>{String(flowState.metrics.handoff_ready_asset_count || 0)} handoff-ready</span>
+                <span>{String(flowState.metrics.host_run_count || 0)} host runs</span>
+              </div>
+              {flowState.blockers.length > 0 && (
+                <div className="warning-box">
+                  {flowState.blockers.map((blocker) => (
+                    <p key={blocker}>{blocker}</p>
+                  ))}
+                </div>
+              )}
+              <div className="flow-layout">
+                <ol className="flow-steps">
+                  {flowState.steps.map((step) => (
+                    <li key={step.step_id}>
+                      <Badge tone={step.status}>{step.status}</Badge>
+                      <strong>{step.title}</strong>
+                      <span>{step.detail}</span>
+                    </li>
+                  ))}
+                </ol>
+                <div className="recommendations">
+                  <h3>Next safe actions</h3>
+                  {flowState.recommended_actions.length ? (
+                    <ul>
+                      {flowState.recommended_actions.map((action) => (
+                        <li key={action}>{action}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <Empty>No recommendation yet.</Empty>
+                  )}
+                </div>
+              </div>
+            </>
+          ) : (
+            <Empty>Create an engagement to see stage gates and recommended actions.</Empty>
+          )}
+        </Panel>
+
+        <Panel title="Assets & Web surface" eyebrow="Stage 1" span="span-8">
+          <div className="form-grid three-col">
+            <label>
+              Asset type
+              <select value={assetForm.assetType} onChange={(event) => setAssetForm({ ...assetForm, assetType: event.target.value })}>
+                {["subdomain", "url", "ip"].map((type) => (
+                  <option key={type} value={type}>
+                    {type}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Value
+              <input value={assetForm.value} onChange={(event) => setAssetForm({ ...assetForm, value: event.target.value })} />
+            </label>
+            <label>
+              Risk flag
+              <select value={assetForm.riskFlag} onChange={(event) => setAssetForm({ ...assetForm, riskFlag: event.target.value })}>
+                {["", "cdn", "shared_ip", "cross_domain_redirect", "third_party_saas"].map((flag) => (
+                  <option key={flag || "none"} value={flag}>
+                    {flag || "none"}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="button-row">
+            <button onClick={() => runAction(ingestCandidateAsset, "Asset ingest failed")}>Ingest candidate</button>
+            <button disabled={!selectedAssetIds.length} onClick={() => runAction(approveSelectedAssets, "Approve failed")}>
+              Approve selected
+            </button>
+            <button disabled={!selectedAssetIds.length} onClick={() => runAction(rejectSelectedAssets, "Reject failed")}>
+              Reject selected
+            </button>
+            <button onClick={() => setSelectedAssetIds(assets.map((asset) => asset.asset_id))}>Select all</button>
+            <button onClick={() => setSelectedAssetIds([])}>Clear</button>
+          </div>
+          <div className="table-shell">
+            <table>
+              <thead>
+                <tr>
+                  <th></th>
+                  <th>Type</th>
+                  <th>Value</th>
+                  <th>Status</th>
+                  <th>Ownership</th>
+                  <th>Flags</th>
+                </tr>
+              </thead>
+              <tbody>
+                {assets.length ? (
+                  assets.map((asset) => (
+                    <tr key={asset.asset_id}>
+                      <td>
+                        <input
+                          type="checkbox"
+                          checked={selectedAssetIds.includes(asset.asset_id)}
+                          onChange={() => toggleAsset(asset.asset_id)}
+                        />
+                      </td>
+                      <td>{asset.asset_type}</td>
+                      <td>{asset.value}</td>
+                      <td>
+                        <Badge tone={asset.status}>{asset.status}</Badge>
+                      </td>
+                      <td>{asset.ownership_confidence}</td>
+                      <td>{asset.risk_flags?.join(", ") || "-"}</td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan={6}>No assets yet.</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+          <div className="gate-grid">
+            <div className="gate-card">
+              <strong>Selected assets</strong>
+              <span>{selectedAssets.length}</span>
+              <small>Operator-picked candidates for approval, probing or handoff.</small>
+            </div>
+            <div className="gate-card">
+              <strong>Need approval</strong>
+              <span>{selectedPendingApproval.length}</span>
+              <small>Candidate/rejected assets cannot enter active Web probing.</small>
+            </div>
+            <div className="gate-card">
+              <strong>Need Web assessment</strong>
+              <span>{selectedMissingAssessment.length}</span>
+              <small>Stage 2 handoff is blocked until Web surface coverage exists.</small>
+            </div>
+            <div className="gate-card">
+              <strong>Handoff-ready</strong>
+              <span>{selectedReadyForHandoff.length}</span>
+              <small>Approved and covered assets can prepare isolated Host runs.</small>
+            </div>
+          </div>
+
+          <h3>Discovery and safe probes</h3>
+          <div className="tool-health">
+            <div>
+              <strong>Passive recon tools</strong>
+              <div className="tool-badges">
+                {passiveTools.map((tool) => (
+                  <Badge key={tool.binary} tone={tool.available ? "ok" : "warn"}>
+                    {tool.binary}
+                  </Badge>
+                ))}
+                {!passiveTools.length && <span className="muted">not inspected</span>}
+              </div>
+            </div>
+            <div>
+              <strong>Web surface tools</strong>
+              <div className="tool-badges">
+                {webTools.map((tool) => (
+                  <Badge key={tool.binary} tone={tool.available ? "ok" : "warn"}>
+                    {tool.binary}
+                  </Badge>
+                ))}
+                {!webTools.length && <span className="muted">not inspected</span>}
+              </div>
+            </div>
+            <button onClick={() => runAction(refreshGlobal, "Tool inspection failed")}>Refresh tool status</button>
+          </div>
+          {(missingPassiveTools.length > 0 || missingWebTools.length > 0) && (
+            <p className="muted">
+              Missing tools are allowed during dry-run, but real Kali execution should install/configure:{" "}
+              {[...missingPassiveTools, ...missingWebTools].join(", ")}.
+            </p>
+          )}
+          <div className="form-grid three-col">
+            <label>
+              Passive connectors
+              <input
+                value={passiveForm.connectorNames}
+                onChange={(event) => setPassiveForm({ ...passiveForm, connectorNames: event.target.value })}
+              />
+            </label>
+            <label>
+              Max probe assets
+              <input value={probeForm.maxAssets} onChange={(event) => setProbeForm({ ...probeForm, maxAssets: event.target.value })} />
+            </label>
+            <label>
+              Selection
+              <input readOnly value={`${selectedAssetIds.length} selected`} />
+            </label>
+          </div>
+          <div className="toggle-grid">
+            {[
+              ["Passive dry-run", passiveForm.dryRun, (value: boolean) => setPassiveForm({ ...passiveForm, dryRun: value })],
+              ["Ingest candidates", passiveForm.ingestCandidates, (value: boolean) => setPassiveForm({ ...passiveForm, ingestCandidates: value })],
+              ["Web dry-run", probeForm.dryRun, (value: boolean) => setProbeForm({ ...probeForm, dryRun: value })],
+              ["tlsx", probeForm.includeTlsx, (value: boolean) => setProbeForm({ ...probeForm, includeTlsx: value })],
+              ["wafw00f", probeForm.includeWafw00f, (value: boolean) => setProbeForm({ ...probeForm, includeWafw00f: value })],
+              ["cdncheck", probeForm.includeCdncheck, (value: boolean) => setProbeForm({ ...probeForm, includeCdncheck: value })],
+              ["katana", probeForm.includeKatana, (value: boolean) => setProbeForm({ ...probeForm, includeKatana: value })],
+              ["Nuclei safe", probeForm.includeNucleiSafe, (value: boolean) => setProbeForm({ ...probeForm, includeNucleiSafe: value })],
+              ["naabu", probeForm.includeNaabu, (value: boolean) => setProbeForm({ ...probeForm, includeNaabu: value })],
+              ["Nmap light", probeForm.includeNmap, (value: boolean) => setProbeForm({ ...probeForm, includeNmap: value })],
+            ].map(([label, checked, onChange]) => (
+              <label className="inline-toggle" key={String(label)}>
+                <input
+                  type="checkbox"
+                  checked={Boolean(checked)}
+                  onChange={(event) => (onChange as (value: boolean) => void)(event.target.checked)}
+                />
+                {String(label)}
+              </label>
+            ))}
+          </div>
+          <div className="button-row">
+            <button onClick={() => runAction(runPassiveDiscovery, "Passive discovery failed")}>Run passive discovery</button>
+            <button
+              className="primary"
+              disabled={!selectedAssets.length || selectedPendingApproval.length > 0}
+              onClick={() => runAction(runWebSurfaceProbe, "Web probe failed")}
+            >
+              Run Web surface probe
+            </button>
+            <button disabled={!selectedReadyForHandoff.length} onClick={() => runAction(previewHandoff, "Handoff preview failed")}>
+              Preview handoff
+            </button>
+            <button disabled={!selectedReadyForHandoff.length} onClick={() => runAction(prepareHostRuns, "Prepare Host run failed")}>
+              Prepare Host run
+            </button>
+          </div>
+        </Panel>
+
+        <Panel title="Web Assessment" eyebrow="Surface + findings" span="span-4">
+          {webAssessment?.assessment_present ? (
+            <>
+              <div className="metric-grid">
+                <span>{webAssessment.asset_ids.length} assessed assets</span>
+                <span>{webAssessment.web_surface.urls.length} URLs</span>
+                <span>{webAssessment.candidate_findings.length} candidates</span>
+                <span>{webAssessment.evidence_refs.length} evidence refs</span>
+              </div>
+              <h3>Technologies</h3>
+              <p className="muted">{webAssessment.web_surface.technologies.join(", ") || "-"}</p>
+              <h3>Attack surface</h3>
+              <div className="surface-grid">
+                <span>API {webAssessment.web_surface.api_endpoints.length}</span>
+                <span>Admin {webAssessment.web_surface.admin_interfaces.length}</span>
+                <span>Login {webAssessment.web_surface.login_interfaces.length}</span>
+                <span>Exposure {webAssessment.web_surface.exposure_signals.length}</span>
+              </div>
+              <ul className="compact-list">
+                {[
+                  ...webAssessment.web_surface.api_endpoints.slice(0, 2),
+                  ...webAssessment.web_surface.admin_interfaces.slice(0, 2),
+                  ...webAssessment.web_surface.login_interfaces.slice(0, 2),
+                  ...webAssessment.web_surface.exposure_signals.slice(0, 2),
+                ].map((item) => (
+                  <li key={item}>{compact(item, 90)}</li>
+                ))}
+              </ul>
+              <h3>Findings</h3>
+              <ul className="compact-list">
+                {webAssessment.candidate_findings.map((finding: CandidateFinding) => (
+                  <li key={finding.finding_id}>
+                    <strong>{finding.category}</strong> / {finding.severity_signal}: {finding.title}
+                  </li>
+                ))}
+              </ul>
+              <h3>Asset graph</h3>
+              <p className="muted">
+                {assetGraph?.nodes.length || 0} nodes / {assetGraph?.edges.length || 0} relation edges
+              </p>
+              <ul className="compact-list">
+                {(assetGraph?.edges || []).slice(0, 5).map((edge) => (
+                  <li key={edge.edge_id}>
+                    {edge.relation_type} · {compact(edge.source_id, 28)} → {compact(edge.target_id, 28)}
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : (
+            <Empty>Run Web surface probe after asset approval to unlock Stage 2.</Empty>
+          )}
+        </Panel>
+
+        <Panel title="Knowledge Gateway" eyebrow="RAG context" span="span-6">
+          <label>
+            Search query
+            <input
+              value={knowledgeForm.query}
+              onChange={(event) => setKnowledgeForm({ ...knowledgeForm, query: event.target.value })}
+            />
+          </label>
+          <div className="button-row">
+            <button className="primary" onClick={() => runAction(() => searchKnowledge(false), "Knowledge search failed")}>
+              Search
+            </button>
+            <button onClick={() => runAction(() => searchKnowledge(true), "Context search failed")}>Use current context</button>
+          </div>
+          <p className="muted">{knowledgeNotice}</p>
+          <div className="table-shell compact-table">
+            <table>
+              <thead>
+                <tr>
+                  <th>Source</th>
+                  <th>Chunk</th>
+                  <th>Trust</th>
+                  <th>Score</th>
+                </tr>
+              </thead>
+              <tbody>
+                {knowledgeHits.length ? (
+                  knowledgeHits.map((hit) => (
+                    <tr key={`${hit.source.source_id}:${hit.chunk.chunk_id}`}>
+                      <td>{hit.source.title}</td>
+                      <td>{compact(hit.chunk.text, 120)}</td>
+                      <td>{hit.citation.trust_level} / {hit.citation.ttl_state}</td>
+                      <td>{hit.score}</td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan={4}>No search hit yet.</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </Panel>
+
+        <Panel title="Knowledge Catalog" eyebrow="Runtime knowledge" span="span-6">
+          <div className="form-grid two-col">
+            <label>
+              Source ID
+              <input value={knowledgeForm.sourceId} onChange={(event) => setKnowledgeForm({ ...knowledgeForm, sourceId: event.target.value })} />
+            </label>
+            <label>
+              Title
+              <input value={knowledgeForm.title} onChange={(event) => setKnowledgeForm({ ...knowledgeForm, title: event.target.value })} />
+            </label>
+            <label>
+              Tags
+              <input value={knowledgeForm.tags} onChange={(event) => setKnowledgeForm({ ...knowledgeForm, tags: event.target.value })} />
+            </label>
+            <label>
+              Status
+              <select value={knowledgeForm.status} onChange={(event) => setKnowledgeForm({ ...knowledgeForm, status: event.target.value })}>
+                {KNOWLEDGE_STATUSES.map((status) => (
+                  <option key={status} value={status}>{status}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <label>
+            Summary
+            <input value={knowledgeForm.summary} onChange={(event) => setKnowledgeForm({ ...knowledgeForm, summary: event.target.value })} />
+          </label>
+          <label>
+            Body
+            <textarea value={knowledgeForm.body} onChange={(event) => setKnowledgeForm({ ...knowledgeForm, body: event.target.value })} />
+          </label>
+          <div className="button-row">
+            <button className="primary" onClick={() => runAction(importKnowledgeSource, "Import knowledge failed")}>
+              Import/update source
+            </button>
+            <button onClick={() => runAction(refreshKnowledgeCatalog, "Catalog refresh failed")}>Refresh catalog</button>
+            <button onClick={() => runAction(reindexKnowledge, "Reindex failed")}>Rebuild index</button>
+          </div>
+          <div className="table-shell compact-table">
+            <table>
+              <thead>
+                <tr>
+                  <th>Source</th>
+                  <th>Status</th>
+                  <th>Chunks</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {knowledgeCatalog.length ? (
+                  knowledgeCatalog.map((entry) => (
+                    <tr key={entry.source.source_id}>
+                      <td>{entry.source.source_id}<br /><small>{entry.source.title}</small></td>
+                      <td><Badge tone={entry.source.status}>{entry.source.status}</Badge></td>
+                      <td>{entry.chunk_count}</td>
+                      <td>
+                        {["active", "disabled", "deprecated"].map((status) => (
+                          <button
+                            className="mini"
+                            key={status}
+                            disabled={entry.source.status === status}
+                            onClick={() => runAction(() => updateKnowledgeStatus(entry.source.source_id, status))}
+                          >
+                            {status}
+                          </button>
+                        ))}
+                      </td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan={4}>No catalog entry yet.</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </Panel>
+
+        <Panel title="Skills" eyebrow="Reusable experience" span="span-6">
+          <div className="button-row">
+            <button className="primary" onClick={() => runAction(recommendSkills, "Skill recommendation failed")}>
+              Recommend skills
+            </button>
+            <button onClick={() => runAction(refreshSkillDrafts, "Draft refresh failed")}>Refresh drafts</button>
+          </div>
+          <p className="muted">{skillNotice}</p>
+          <h3>Recommendations</h3>
+          <div className="card-list">
+            {skillRecommendations.length ? (
+              skillRecommendations.map((item) => (
+                <label className="skill-pick" key={item.skill.name}>
+                  <input
+                    type="checkbox"
+                    checked={selectedSkillRefs.includes(item.skill.name)}
+                    onChange={() => toggleSkill(item.skill.name)}
+                  />
+                  <span>
+                    <strong>{item.skill.title || item.skill.name}</strong>
+                    <small>{item.skill.summary}</small>
+                    <em>{item.reasons.join(", ")}</em>
+                  </span>
+                  <Badge tone="ok">{item.score}</Badge>
+                </label>
+              ))
+            ) : (
+              <Empty>No recommended Skill yet.</Empty>
+            )}
+          </div>
+          <h3>Distill draft</h3>
+          <div className="form-grid two-col">
+            <label>
+              Draft name
+              <input value={skillForm.draftName} onChange={(event) => setSkillForm({ ...skillForm, draftName: event.target.value })} />
+            </label>
+            <label>
+              Success level
+              <select
+                value={skillForm.successLevel}
+                onChange={(event) => setSkillForm({ ...skillForm, successLevel: event.target.value })}
+              >
+                {SKILL_SUCCESS_LEVELS.map((level) => (
+                  <option key={level} value={level}>{level}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <button onClick={() => runAction(generateSkillDraft, "Generate Skill draft failed")}>Generate Skill draft</button>
+          <h3>Drafts</h3>
+          <div className="card-list">
+            {skillDrafts.length ? (
+              skillDrafts.map((draft) => (
+                <div className="skill-card" key={draft.name}>
+                  <div>
+                    <strong>{draft.title || draft.name}</strong>
+                    <small>{draft.summary}</small>
+                    <em>{draft.checks.map((check) => `${check.passed ? "OK" : "FAIL"} ${check.check_id}`).join(" / ")}</em>
+                  </div>
+                  <button
+                    disabled={!draft.ready_for_review}
+                    onClick={() => runAction(() => approveSkillDraft(draft.name), "Approve Skill draft failed")}
+                  >
+                    Approve
+                  </button>
+                </div>
+              ))
+            ) : (
+              <Empty>No draft yet.</Empty>
+            )}
+          </div>
+          <h3>Approved Skills</h3>
+          <p className="muted">{approvedSkills.map((skill) => skill.name).join(", ") || "-"}</p>
+        </Panel>
+
+        <Panel title="Evidence & Host runs" eyebrow="Stage 2" span="span-6">
+          {!modelProvider?.configured && (
+            <div className="warning-box">
+              Configure the model provider before starting real Host Agent runs. Prepared runs remain reviewable.
+            </div>
+          )}
+          {selectedSkillRefs.length > 0 && (
+            <p className="muted">Selected Skill refs for next handoff: {selectedSkillRefs.join(", ")}</p>
+          )}
+          <pre className="json-view">{handoffPreview}</pre>
+          <h3>Host runs</h3>
+          <div className="table-shell compact-table">
+            <table>
+              <thead>
+                <tr>
+                  <th>Run</th>
+                  <th>Status</th>
+                  <th>Target</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {hostRuns.length ? (
+                  hostRuns.map((run) => (
+                    <tr key={run.run_id}>
+                      <td>{run.run_id}</td>
+                      <td><Badge tone={run.status}>{run.status}</Badge></td>
+                      <td>{run.handoff?.target?.host || run.handoff?.target?.ip || run.handoff?.target?.url || "-"}</td>
+                      <td>
+                        <button
+                          className="mini"
+                          disabled={run.status !== "prepared" || !modelProvider?.configured}
+                          onClick={() => runAction(() => startHostRun(run.run_id), "Start Host run failed")}
+                        >
+                          Start
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan={4}>No Host run prepared.</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+          <h3>Evidence refs</h3>
+          <div className="compact-list">
+            {evidenceRefs.slice(0, 6).map((ref) => (
+              <p key={ref.evidence_id}>
+                <strong>{ref.evidence_id}</strong> {ref.stage}/{ref.evidence_type} on {targetLabel(ref.target_binding)}
+              </p>
+            ))}
+            {!evidenceRefs.length && <Empty>No evidence refs yet.</Empty>}
+          </div>
+        </Panel>
+
+        <Panel title="Report" eyebrow="Unified output" span="span-8">
+          {report ? (
+            <>
+              <div className="summary-strip">
+                <span>{report.report_id}</span>
+                <span>source {compact(report.source_sha256, 16)}</span>
+                <span>markdown {compact(report.markdown_sha256, 16)}</span>
+              </div>
+              <pre className="report-view">{report.markdown}</pre>
+            </>
+          ) : (
+            <Empty>Create an engagement to preview a report.</Empty>
+          )}
+        </Panel>
+
+        <Panel title="Audit events" eyebrow="Append-only trail" span="span-4">
+          <ol className="event-list">
+            {events.slice(-12).reverse().map((event) => (
+              <li key={event.event_id}>
+                <strong>{event.event_type}</strong>
+                <span>{event.actor}</span>
+                <code>{event.event_id}</code>
+              </li>
+            ))}
+          </ol>
+          {!events.length && <Empty>No event yet.</Empty>}
+        </Panel>
+      </main>
+    </div>
+  );
+}

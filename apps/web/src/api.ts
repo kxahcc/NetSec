@@ -1,0 +1,126 @@
+export async function requestJson<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const response = await fetch(path, {
+    headers: {
+      "Content-Type": "application/json",
+      ...(options.headers || {}),
+    },
+    ...options,
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(payload.detail || `HTTP ${response.status}`);
+  }
+  return payload as T;
+}
+
+export const api = {
+  health: () => requestJson("/health"),
+  modelProvider: () => requestJson("/model-provider"),
+  updateModelProvider: (body: unknown) =>
+    requestJson("/model-provider", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  createEngagement: (body: unknown) =>
+    requestJson("/engagements", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  listEngagements: () => requestJson("/engagements"),
+  listAssets: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/assets`),
+  ingestAssets: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/assets:ingest`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  approveAssets: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/assets:approve`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  rejectAssets: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/assets:reject`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  selectTargets: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/targets:select`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  assetGraph: (engagementId: string) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/asset-graph`),
+  webAssessment: (engagementId: string) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/web-assessment`),
+  passiveDiscovery: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/passive-discovery:run`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  passiveDiscoveryTools: () => requestJson("/web-intel/passive-discovery/tools"),
+  webSurfaceTools: () => requestJson("/web-intel/web-surface/tools"),
+  probeWebSurface: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/web-surface:probe`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  flowState: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/flow-state`),
+  events: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/events`),
+  evidence: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/evidence`),
+  report: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/report`),
+  hostRuns: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/host-runs`),
+  previewHandoff: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/handoffs:preview`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  prepareHostRuns: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/host-runs:prepare`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  startHostRun: (engagementId: string, runId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/host-runs/${encodeURIComponent(runId)}:start`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  knowledgeSearch: (body: unknown) =>
+    requestJson("/knowledge:search", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  knowledgeSources: () => requestJson("/knowledge/sources"),
+  knowledgeCatalog: () => requestJson("/knowledge/catalog?include_non_production=true&include_expired=true"),
+  importKnowledgeSource: (body: unknown) =>
+    requestJson("/knowledge/sources:upsert", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateKnowledgeSourceStatus: (sourceId: string, body: unknown) =>
+    requestJson(`/knowledge/sources/${encodeURIComponent(sourceId)}:status`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  reindexKnowledge: (body: unknown) =>
+    requestJson("/knowledge:reindex", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  skills: () => requestJson("/skills"),
+  recommendSkills: (body: unknown) =>
+    requestJson("/skills:recommend", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  skillDrafts: () => requestJson("/skills/drafts"),
+  distillSkillDraft: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/skills:draft`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  approveSkillDraft: (engagementId: string, skillName: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/skills/drafts/${encodeURIComponent(skillName)}:approve`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+};

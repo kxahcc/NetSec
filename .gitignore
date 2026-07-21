@@ -28,3 +28,7 @@ __pycache__/
 .env.*
 !.env.example
 *.local
+
+# Frontend build artifacts
+apps/web/node_modules/
+apps/web/dist/

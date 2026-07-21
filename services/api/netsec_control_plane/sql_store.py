@@ -206,6 +206,18 @@ class SqlControlPlaneStore:
             )
         return record
 
+    def list_engagements(self) -> tuple[EngagementRecord, ...]:
+        with self.engine.begin() as conn:
+            rows = conn.execute(select(engagements).order_by(engagements.c.created_at, engagements.c.engagement_id)).mappings()
+            return tuple(
+                EngagementRecord(
+                    engagement_id=row["engagement_id"],
+                    scope_snapshot=ScopePolicySnapshot.model_validate(row["scope_snapshot"]),
+                    created_at=_coerce_datetime(row["created_at"]),
+                )
+                for row in rows
+            )
+
     def get_engagement(self, engagement_id: str) -> EngagementRecord:
         with self.engine.begin() as conn:
             return self._get_engagement(conn, engagement_id)

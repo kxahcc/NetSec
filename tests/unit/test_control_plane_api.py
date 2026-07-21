@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib
 import shutil
 import sys
 from collections.abc import Iterator
@@ -198,6 +199,71 @@ def test_operator_console_static_entrypoint_is_served() -> None:
     assert "Save model config" in response.text
     assert "Prepare Host run" in response.text
     assert "Host Runs" in response.text
+
+
+def test_operator_console_root_prefers_react_build_and_keeps_legacy_fallback(monkeypatch, tmp_path: Path) -> None:
+    control_plane_app = importlib.import_module("netsec_control_plane.app")
+    missing_dist = tmp_path / "missing-dist"
+    monkeypatch.setattr(control_plane_app, "_react_console_dist", lambda: missing_dist)
+    monkeypatch.setattr(control_plane_app, "_react_console_index", lambda: missing_dist / "index.html")
+
+    fallback_client = TestClient(create_app())
+    fallback_root = fallback_client.get("/", follow_redirects=False)
+
+    assert fallback_root.status_code == 307
+    assert fallback_root.headers["location"] == "/console/operator-console.html"
+
+    dist = tmp_path / "react-dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<!doctype html><title>React Operator Console</title>", encoding="utf-8")
+    monkeypatch.setattr(control_plane_app, "_react_console_dist", lambda: dist)
+    monkeypatch.setattr(control_plane_app, "_react_console_index", lambda: dist / "index.html")
+
+    react_client = TestClient(create_app())
+    react_root = react_client.get("/", follow_redirects=False)
+    react_app = react_client.get("/app/")
+
+    assert react_root.status_code == 307
+    assert react_root.headers["location"] == "/app/"
+    assert react_app.status_code == 200
+    assert "React Operator Console" in react_app.text
+
+
+def test_control_plane_api_lists_engagement_summaries_with_flow_metrics() -> None:
+    client = TestClient(create_app())
+    client.post(
+        "/engagements",
+        json={
+            "engagement_id": "eng-list-api-1",
+            "root_domains": ["example.test"],
+            "risk_mode": "standard_verify",
+        },
+    )
+    ingested = client.post(
+        "/engagements/eng-list-api-1/assets:ingest",
+        json={
+            "discoveries": [
+                {
+                    "asset_type": "subdomain",
+                    "value": "www.example.test",
+                    "source_id": "manual-1",
+                    "source_type": "operator_manual",
+                }
+            ]
+        },
+    )
+    asset_id = ingested.json()["assets"][0]["asset_id"]
+    client.post("/engagements/eng-list-api-1/assets:approve", json={"asset_ids": [asset_id], "actor_id": "operator"})
+
+    response = client.get("/engagements")
+
+    assert response.status_code == 200
+    summary = response.json()["engagements"][0]
+    assert summary["engagement_id"] == "eng-list-api-1"
+    assert summary["scope_snapshot"]["allowed_roots"] == ["example.test"]
+    assert summary["current_phase"] == "web_surface_assessment"
+    assert summary["ready_for_handoff"] is False
+    assert summary["metrics"]["approved_asset_count"] == 1
 
 
 def test_control_plane_api_reports_passive_discovery_tool_availability() -> None:

@@ -86,7 +86,7 @@ from .model_config import (
 from .reporting import EngagementReportResponse, build_engagement_report, markdown_report_filename
 from .server import ServerSettings, require_safe_bind
 from .sql_store import create_control_plane_store
-from .store import ControlPlaneStore, WebAssessmentRecord
+from .store import ControlPlaneStore, EngagementRecord, WebAssessmentRecord
 
 
 class EngagementResponse(BaseModel):
@@ -95,6 +95,23 @@ class EngagementResponse(BaseModel):
     engagement_id: str
     scope_snapshot: ScopePolicySnapshot
     created_at: datetime
+
+
+class EngagementSummary(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    scope_snapshot: ScopePolicySnapshot
+    created_at: datetime
+    current_phase: str
+    ready_for_handoff: bool
+    metrics: dict[str, int | bool | str] = Field(default_factory=dict)
+
+
+class EngagementListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagements: tuple[EngagementSummary, ...]
 
 
 class IngestAssetsRequest(BaseModel):
@@ -525,7 +542,27 @@ def create_app(
 
     @app.get("/", include_in_schema=False)
     def operator_console_root() -> RedirectResponse:
-        return RedirectResponse(url="/console/operator-console.html")
+        return RedirectResponse(
+            url="/app/" if _react_console_index().exists() else "/console/operator-console.html"
+        )
+
+    @app.get("/engagements", response_model=EngagementListResponse)
+    def list_engagements() -> EngagementListResponse:
+        try:
+            model_provider = active_model_config_store.get_status()
+        except ValueError:
+            model_provider = None
+        summaries = tuple(
+            _engagement_summary(
+                record,
+                assets=active_store.list_assets(record.engagement_id),
+                assessment=active_store.get_web_assessment(record.engagement_id),
+                host_runs=active_store.list_host_runs(record.engagement_id),
+                model_provider=model_provider,
+            )
+            for record in active_store.list_engagements()
+        )
+        return EngagementListResponse(engagements=summaries)
 
     @app.post("/engagements", response_model=EngagementResponse)
     def create_engagement(request: EngagementCreateRequest) -> EngagementResponse:
@@ -987,8 +1024,19 @@ def create_app(
 
 def _mount_operator_console(app: FastAPI) -> None:
     web_root = Path(__file__).resolve().parents[3] / "apps" / "web"
+    react_dist = _react_console_dist()
+    if _react_console_index().exists():
+        app.mount("/app", StaticFiles(directory=react_dist, html=True), name="react_operator_console")
     if web_root.exists():
-        app.mount("/console", StaticFiles(directory=web_root, html=True), name="operator_console")
+        app.mount("/console", StaticFiles(directory=web_root, html=True), name="legacy_operator_console")
+
+
+def _react_console_dist() -> Path:
+    return Path(__file__).resolve().parents[3] / "apps" / "web" / "dist"
+
+
+def _react_console_index() -> Path:
+    return _react_console_dist() / "index.html"
 
 
 def _skill_summary(skill: NetSecSkill) -> SkillSummary:
@@ -1032,6 +1080,31 @@ def _web_assessment_response(
         candidate_findings=assessment.candidate_findings,
         evidence_refs=assessment.evidence_refs,
         updated_at=assessment.updated_at,
+    )
+
+
+def _engagement_summary(
+    record: EngagementRecord,
+    *,
+    assets: tuple[Asset, ...],
+    assessment: WebAssessmentRecord | None,
+    host_runs: tuple[HostRunRecord, ...],
+    model_provider: ModelProviderStatus | None,
+) -> EngagementSummary:
+    flow_state = _build_flow_state(
+        record.engagement_id,
+        assets=assets,
+        assessment=assessment,
+        host_runs=host_runs,
+        model_provider=model_provider,
+    )
+    return EngagementSummary(
+        engagement_id=record.engagement_id,
+        scope_snapshot=record.scope_snapshot,
+        created_at=record.created_at,
+        current_phase=flow_state.current_phase,
+        ready_for_handoff=flow_state.ready_for_handoff,
+        metrics=flow_state.metrics,
     )
 
 
