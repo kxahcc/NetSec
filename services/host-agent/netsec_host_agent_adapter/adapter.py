@@ -43,6 +43,11 @@ def build_v1_run_invocation(
     confirmed: bool = False,
     max_steps: int | None = None,
     planner: str = "deepseek",
+    provider: str | None = None,
+    model: str | None = None,
+    base_url: str | None = None,
+    api_path: str | None = None,
+    auth_env: str | None = None,
     live: bool = False,
     rich: bool = False,
 ) -> V1RunInvocation:
@@ -64,6 +69,16 @@ def build_v1_run_invocation(
         "--planner",
         planner,
     ]
+    if provider:
+        command.extend(["--provider", provider])
+    if model:
+        command.extend(["--model", model])
+    if base_url:
+        command.extend(["--base-url", base_url])
+    if api_path:
+        command.extend(["--api-path", api_path])
+    if auth_env:
+        command.extend(["--auth-env", auth_env])
     if execute:
         command.append("--execute")
     if confirmed:

@@ -35,12 +35,47 @@ function setOutput(id, value) {
   $(id).textContent = typeof value === "string" ? value : pretty(value);
 }
 
+function optionalInput(id) {
+  const value = $(id).value.trim();
+  return value || null;
+}
+
+function currentModelOverrides() {
+  return {
+    provider: optionalInput("modelProvider"),
+    model: optionalInput("modelName"),
+    base_url: optionalInput("modelBaseUrl"),
+    api_path: optionalInput("modelApiPath"),
+    auth_env: optionalInput("modelAuthEnv"),
+  };
+}
+
 async function refreshHealth() {
   try {
     const health = await api("/health");
     $("apiStatus").textContent = `${health.status} on ${health.host}:${health.port}`;
   } catch (error) {
     $("apiStatus").textContent = `API error: ${error.message}`;
+  }
+}
+
+function applyModelProviderStatus(status) {
+  $("modelStatus").textContent = `${status.provider}/${status.model} · ${status.configured ? "key ready" : "key missing"}`;
+  $("modelStatus").className = status.configured ? "status-pill" : "status-pill muted";
+  $("modelProvider").value = status.provider || "";
+  $("modelName").value = status.model || "";
+  $("modelBaseUrl").value = status.base_url || "";
+  $("modelApiPath").value = status.api_path || "";
+  $("modelAuthEnv").value = status.auth_env || "";
+  $("modelConfigPath").textContent = `Config: ${status.config_path || "-"} · Secret: ${status.secret_path || "-"} · Source: ${status.source}`;
+}
+
+async function refreshModelProvider() {
+  try {
+    const payload = await api("/model-provider");
+    applyModelProviderStatus(payload.model_provider);
+  } catch (error) {
+    $("modelStatus").textContent = `Model error: ${error.message}`;
   }
 }
 
@@ -111,13 +146,20 @@ async function refreshHostRuns() {
     .map((run) => {
       const command = (run.invocation_command || []).join(" ");
       const skillRefs = run.handoff?.skill_refs || [];
+      const canStart = run.status === "prepared";
+      const startButton = canStart
+        ? `<button data-run-start="${escapeHtml(run.run_id)}" class="primary">Start</button>`
+        : "-";
       return `
         <tr>
           <td>${escapeHtml(run.run_id)}</td>
           <td><span class="tag ${escapeHtml(run.status)}">${escapeHtml(run.status)}</span></td>
           <td>${escapeHtml(run.handoff?.target?.host || run.handoff?.target?.ip || run.handoff?.target?.url || "-")}</td>
           <td>${escapeHtml(skillRefs.join(", ") || "-")}</td>
+          <td>${escapeHtml(run.process_id || "-")}</td>
+          <td>${escapeHtml(run.log_artifact_uri || "-")}</td>
           <td><code>${escapeHtml(command)}</code></td>
+          <td>${startButton}</td>
         </tr>
       `;
     })
@@ -130,12 +172,18 @@ async function refreshHostRuns() {
           <th>Status</th>
           <th>Target</th>
           <th>Skills</th>
+          <th>PID</th>
+          <th>Log</th>
           <th>Invocation</th>
+          <th>Action</th>
         </tr>
       </thead>
-      <tbody>${rows || "<tr><td colspan=\"5\">No Host runs prepared yet.</td></tr>"}</tbody>
+      <tbody>${rows || "<tr><td colspan=\"8\">No Host runs prepared yet.</td></tr>"}</tbody>
     </table>
   `;
+  document.querySelectorAll("button[data-run-start]").forEach((button) => {
+    button.addEventListener("click", () => startHostRun(button.dataset.runStart));
+  });
 }
 
 function renderSkillRecommendations(recommendations) {
@@ -174,6 +222,44 @@ async function refreshAll() {
   await refreshHostRuns();
   await refreshEvents();
 }
+
+$("refreshModelProvider").addEventListener("click", refreshModelProvider);
+
+$("saveModelProvider").addEventListener("click", async () => {
+  try {
+    const payload = await api("/model-provider", {
+      method: "PUT",
+      body: JSON.stringify({
+        ...currentModelOverrides(),
+        api_key: optionalInput("modelApiKey"),
+        clear_api_key: false,
+        actor_id: "operator",
+      }),
+    });
+    $("modelApiKey").value = "";
+    applyModelProviderStatus(payload.model_provider);
+  } catch (error) {
+    $("modelConfigPath").textContent = error.message;
+  }
+});
+
+$("clearModelKey").addEventListener("click", async () => {
+  try {
+    const payload = await api("/model-provider", {
+      method: "PUT",
+      body: JSON.stringify({
+        ...currentModelOverrides(),
+        api_key: null,
+        clear_api_key: true,
+        actor_id: "operator",
+      }),
+    });
+    $("modelApiKey").value = "";
+    applyModelProviderStatus(payload.model_provider);
+  } catch (error) {
+    $("modelConfigPath").textContent = error.message;
+  }
+});
 
 $("createEngagement").addEventListener("click", async () => {
   try {
@@ -315,6 +401,7 @@ $("previewHandoff").addEventListener("click", async () => {
         reason: "operator selected target for Host Pentest preview",
         skill_refs: state.selectedSkillRefs,
         max_steps: 3,
+        model_overrides: currentModelOverrides(),
       }),
     });
     setOutput("handoffPreview", {
@@ -341,6 +428,7 @@ $("prepareHostRun").addEventListener("click", async () => {
         reason: "operator prepared isolated Host Pentest run",
         skill_refs: state.selectedSkillRefs,
         max_steps: 3,
+        model_overrides: currentModelOverrides(),
       }),
     });
     setOutput("handoffPreview", {
@@ -353,6 +441,30 @@ $("prepareHostRun").addEventListener("click", async () => {
   }
 });
 
+async function startHostRun(runId) {
+  if (!state.engagementId || !runId) {
+    setOutput("handoffPreview", "Prepare a Host run first.");
+    return;
+  }
+  try {
+    const payload = await api(`/engagements/${state.engagementId}/host-runs/${encodeURIComponent(runId)}:start`, {
+      method: "POST",
+      body: JSON.stringify({
+        actor_id: "operator",
+      }),
+    });
+    setOutput("handoffPreview", {
+      host_run: payload.host_run,
+      message: "Host Agent start requested. Follow logs from the listed runtime path.",
+    });
+    await refreshAll();
+  } catch (error) {
+    setOutput("handoffPreview", error.message);
+    await refreshAll();
+  }
+}
+
 refreshHealth();
+refreshModelProvider();
 renderSkillRecommendations([]);
 refreshAll();

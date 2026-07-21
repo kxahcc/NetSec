@@ -1,0 +1,191 @@
+from __future__ import annotations
+
+import shutil
+import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "web-intel-agent"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "skill-service"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+
+from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore  # noqa: E402
+from netsec_control_plane.host_scheduler import (  # noqa: E402
+    HostRunExecutionPolicy,
+    HostRunLaunch,
+    HostRunLaunchResult,
+    HostRunScheduler,
+    LocalHostRunExecutor,
+)
+from netsec_v2_contracts import (  # noqa: E402
+    ContractViolation,
+    HostRunRecord,
+    HostRunStatus,
+    PentestHandoff,
+    PentestTarget,
+    RunIsolation,
+)
+
+
+class FakeExecutor:
+    def __init__(self, result: HostRunLaunchResult) -> None:
+        self.result = result
+        self.started: list[HostRunRecord] = []
+
+    def start(self, record: HostRunRecord) -> HostRunLaunch:
+        self.started.append(record)
+        return HostRunLaunch(result=self.result)
+
+
+@contextmanager
+def workspace_temp_dir(prefix: str) -> Iterator[Path]:
+    root = Path(__file__).resolve().parents[2] / "artifacts" / "test-temp" / f"{prefix}-{uuid4().hex}"
+    root.mkdir(parents=True, exist_ok=False)
+    try:
+        yield root
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def prepared_store() -> tuple[InMemoryControlPlaneStore, str, str]:
+    store = InMemoryControlPlaneStore()
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-scheduler-1", root_domains=("example.test",))
+    )
+    handoff = PentestHandoff(
+        handoff_id="handoff-scheduler-1",
+        source_package_id="pkg-scheduler-1",
+        target=PentestTarget(asset_id="asset-1", host="www.example.test"),
+        approved_asset_ids=("asset-1",),
+        scope_snapshot=engagement.scope_snapshot,
+        run_isolation=RunIsolation(
+            run_namespace="host-scheduler-1",
+            evidence_namespace="evidence-scheduler-1",
+            approval_queue_id="approval-scheduler-1",
+        ),
+    )
+    record = HostRunRecord(
+        run_id="host-scheduler-1",
+        engagement_id=engagement.engagement_id,
+        handoff=handoff,
+        invocation_command=("python", "-m", "agent", "run", "--target", "www.example.test"),
+    )
+    store.create_host_run(record, actor="operator")
+    return store, engagement.engagement_id, record.run_id
+
+
+def test_scheduler_starts_prepared_run_and_records_running_state() -> None:
+    store, engagement_id, run_id = prepared_store()
+    executor = FakeExecutor(
+        HostRunLaunchResult(
+            status=HostRunStatus.RUNNING,
+            process_id=4321,
+            log_artifact_uri="runtime/host-runs/host-scheduler-1",
+            message="started",
+        )
+    )
+
+    updated = HostRunScheduler(store, executor=executor).start_host_run(engagement_id, run_id, actor="operator")
+
+    assert updated.status is HostRunStatus.RUNNING
+    assert updated.execution_requested is True
+    assert updated.process_id == 4321
+    assert updated.started_at is not None
+    assert updated.completed_at is None
+    assert executor.started[0].run_id == run_id
+    assert store.list_events(engagement_id)[-1].event_type == "host_run.started"
+
+
+def test_scheduler_records_immediate_executor_failure_as_terminal_event() -> None:
+    store, engagement_id, run_id = prepared_store()
+    executor = FakeExecutor(
+        HostRunLaunchResult(
+            status=HostRunStatus.FAILED,
+            exit_code=127,
+            log_artifact_uri="runtime/host-runs/host-scheduler-1",
+            message="missing binary",
+        )
+    )
+
+    updated = HostRunScheduler(store, executor=executor).start_host_run(engagement_id, run_id, actor="operator")
+
+    assert updated.status is HostRunStatus.FAILED
+    assert updated.execution_requested is True
+    assert updated.exit_code == 127
+    assert updated.completed_at is not None
+    assert updated.last_message == "missing binary"
+    assert store.list_events(engagement_id)[-1].event_type == "host_run.completed"
+
+
+def test_scheduler_rejects_non_prepared_runs() -> None:
+    store, engagement_id, run_id = prepared_store()
+    current = store.get_host_run(engagement_id, run_id)
+    store.update_host_run(current.model_copy(update={"status": HostRunStatus.RUNNING}), actor="operator")
+
+    with pytest.raises(ContractViolation):
+        HostRunScheduler(
+            store,
+            executor=FakeExecutor(HostRunLaunchResult(status=HostRunStatus.RUNNING, process_id=111)),
+        ).start_host_run(engagement_id, run_id, actor="operator")
+
+
+def test_local_executor_blocks_high_risk_flags_until_human_gate_allows_them() -> None:
+    store, engagement_id, run_id = prepared_store()
+    current = store.get_host_run(engagement_id, run_id)
+    risky = current.model_copy(
+        update={"invocation_command": ("python", "-m", "agent", "run", "--target", "www.example.test", "--execute")}
+    )
+    with workspace_temp_dir("host-scheduler-risk") as temp_dir:
+        executor = LocalHostRunExecutor(
+            HostRunExecutionPolicy(
+                repo_root=temp_dir,
+                runtime_root=temp_dir / "runtime" / "host-runs",
+                allowed_binaries=("python",),
+            )
+        )
+
+        launch = executor.start(risky)
+
+        assert launch.result.status is HostRunStatus.FAILED
+        assert launch.result.exit_code == 126
+        assert "Human Gate" in (launch.result.message or "")
+        assert (temp_dir / "runtime" / "host-runs" / run_id / "scheduler.log").exists()
+
+
+def test_local_executor_injects_runtime_secret_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    store, engagement_id, run_id = prepared_store()
+    captured: dict[str, dict[str, str]] = {}
+
+    class FakePopen:
+        pid = 9876
+
+        def __init__(self, *_args, **kwargs) -> None:  # type: ignore[no-untyped-def]
+            captured["env"] = kwargs["env"]
+
+        def wait(self) -> int:
+            return 0
+
+    import netsec_control_plane.host_scheduler as host_scheduler
+
+    monkeypatch.setattr(host_scheduler.subprocess, "Popen", FakePopen)
+    current = store.get_host_run(engagement_id, run_id)
+    with workspace_temp_dir("host-scheduler-env") as temp_dir:
+        executor = LocalHostRunExecutor(
+            HostRunExecutionPolicy(
+                repo_root=temp_dir,
+                runtime_root=temp_dir / "runtime" / "host-runs",
+                allowed_binaries=("python",),
+            ),
+            env_provider=lambda: {"DEEPSEEK_API_KEY": "test-secret"},
+        )
+
+        launch = executor.start(current)
+
+        assert launch.result.status is HostRunStatus.RUNNING
+        assert launch.result.process_id == 9876
+        assert captured["env"]["DEEPSEEK_API_KEY"] == "test-secret"

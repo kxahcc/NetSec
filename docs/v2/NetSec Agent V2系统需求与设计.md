@@ -46,6 +46,9 @@ AI 负责资产分析、路径规划、工具编排、失败归因和修复；�
 | R-V2-012 | 保持 V1 与 `present` 兼容 | `present` 调用冻结 legacy runtime；V1 行为与输出不因 V2 默认入口变化而漂移 |
 | R-V2-013 | 统一证据与报告 | Stage 1 和 Stage 2 证据都通过 Evidence Judge 绑定目标、来源和成功层级 |
 | R-V2-014 | 完整开发治理 | SDD、计划、状态、ADR、upstream manifest、NOTICE、验收矩阵随实现同步更新 |
+| R-V2-015 | Web 可配置模型供应商与本地 key | Operator Console 能配置 provider/model/base URL/API path/auth env/API key；key 不进入前端响应、命令、普通事件或 git |
+| R-V2-016 | Kali 工具链可迁移可预检 | 部署文档列出 Web 安全与 Host 渗透所需工具、安装方式、验证命令和缺失影响 |
+| R-V2-017 | 智能基础设施要提升 Agent 有效性 | Knowledge、Skill、状态、多 Agent、上下文和工具调用管理必须降低噪声、减少无用功、提高推进效率 |
 
 ## 4. 控制面架构
 
@@ -94,6 +97,10 @@ Host Pentest Agent 是 V1 的稳定服务适配层。它接收 `PentestHandoff`�
 
 V1 继续负责端口/服务复核、漏洞假设、Metasploit/PoC、proof-loop、Command Primitive、L4/L5 和报告证据。V2 首发硬验收终点为可验证 Command Primitive；反馈型 L4 与 L5 保持现有能力并保留原有人机门控。
 
+Host run 在控制面中分为 `prepared` 与 `start` 两个显式用户动作。`prepared` 只生成 `PentestHandoff`、V1 invocation、隔离 namespace 和审计事件；`start` 才由 scheduler 启动 V1 进程。V2 scheduler 不追加 `--execute` 或 `--confirmed`，也不允许从 V2 启动 `present` legacy path。高风险执行仍由 V1 的 Risk Mode、PolicyEngine、ScopeGuard 和 Human Gate 决定。
+
+模型 provider 元数据由 Web/API 配置并映射到 V1 CLI 的 `--provider`、`--model`、`--base-url`、`--api-path`、`--auth-env` 参数；API key 作为本地 runtime secret 注入 Host Agent 子进程环境，不写入 invocation 命令。
+
 `present` 始终调用冻结的 V1 legacy runtime，行为与输出保持不变。
 
 ## 7. Knowledge 与联网
@@ -118,11 +125,19 @@ checkpoint 用于恢复同一任务；Skill 用于全新任务复用经验。二
 
 Agent 间只通过版本化 handoff schema、event schema 和 evidence references 交流。禁止共享无限制原始上下文、工具密钥或未脱敏运行证据。
 
+上下文与工具调用管理必须服务于有效推进，而不是把所有资料堆给模型。V2 后续实现需要具备：
+
+- 状态图驱动的任务焦点：明确当前处于资产发现、归属确认、Web surface、候选验证、Host handoff、proof-loop 或报告阶段。
+- 工具上下文裁剪：只向模型暴露当前阶段可用、已授权、配额允许且与目标相关的工具能力。
+- 知识与 Skill 检索边界：按技术栈、服务、漏洞族、风险模式、证据要求和新鲜度过滤，并携带来源引用。
+- 失败归因与修复闭环：区分工具缺失、参数错误、网络失败、依赖缺失、目标不适用、证据不足和策略阻断。
+- 多 Agent 交互约束：worker 输出结构化事实、候选、证据引用和不确定性，Supervisor 决策是否进入下一阶段或请求用户确认。
+
 ## 10. Web 产品
 
-首发 UI 以操作台为第一屏，不做营销页。核心页面包括 Engagement 创建与 Scope 配置、资产表格、资产关系图、来源追踪、批量审批、配额调整、Web surface、技术栈、WAF/CDN、漏洞候选、两阶段流程图、实时事件、Host run、checkpoint、分支、高风险审批、Evidence Explorer、Knowledge 管理、Skill 审核和统一报告。
+首发 UI 以操作台为第一屏，不做营销页。核心页面包括 Engagement 创建与 Scope 配置、资产表格、资产关系图、来源追踪、批量审批、配额调整、Web surface、技术栈、WAF/CDN、漏洞候选、两阶段流程图、实时事件、Host run、checkpoint、分支、高风险审批、Evidence Explorer、Knowledge 管理、Skill 审核、模型配置和统一报告。
 
-默认只绑定 `127.0.0.1`。非回环访问必须启用认证。API、OSINT、模型凭据由本地启动器从系统 Keyring 注入容器；数据库与前端不保存明文。
+默认只绑定 `127.0.0.1`。非回环访问必须启用认证。模型供应商配置可在 Web 中编辑；key 进入本地 ignored secret 文件或后续 Keyring/Vault，不返回前端、不进入普通数据库字段、不写入命令行。API、OSINT、模型凭据最终由本地启动器从系统 Keyring/Vault 注入容器；数据库与前端不保存明文。
 
 ## 11. 开源复用规则
 
@@ -145,4 +160,3 @@ V2 只面向用户拥有、授权、隔离的实验室或明确授权资产。�
 ## 13. 版本与发布
 
 `v1.0.0` 和 `codex/v1-maintenance` 保持稳定。V2 在 `codex/v2-development` 集成，使用 alpha、beta、rc 标签。V2 Beta 先作为独立入口运行；验收通过后再设为默认入口。
-

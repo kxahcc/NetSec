@@ -148,6 +148,12 @@ class SqlControlPlaneStore:
                 conn.execute(
                     control_plane_metadata.insert().values(key="schema_version", value=SCHEMA_VERSION)
                 )
+            elif current_version == "netsec-control-plane/1":
+                conn.execute(
+                    update(control_plane_metadata)
+                    .where(control_plane_metadata.c.key == "schema_version")
+                    .values(value=SCHEMA_VERSION)
+                )
             elif current_version != SCHEMA_VERSION:
                 raise RuntimeError(
                     f"unsupported control-plane schema version {current_version!r}; expected {SCHEMA_VERSION!r}"
@@ -415,6 +421,46 @@ class SqlControlPlaneStore:
         with self.engine.begin() as conn:
             self._get_engagement(conn, engagement_id)
             return self._get_host_run(conn, engagement_id, run_id)
+
+    def update_host_run(
+        self,
+        record: HostRunRecord,
+        *,
+        actor: str = "control_plane",
+        event_type: str = "host_run.updated",
+        payload: dict[str, Any] | None = None,
+    ) -> HostRunRecord:
+        with self.engine.begin() as conn:
+            self._get_engagement(conn, record.engagement_id)
+            if not self._host_run_exists(conn, record.engagement_id, record.run_id):
+                raise ContractViolation(f"unknown host run {record.run_id}")
+            conn.execute(
+                update(host_runs)
+                .where(host_runs.c.engagement_id == record.engagement_id, host_runs.c.run_id == record.run_id)
+                .values(
+                    status=record.status.value,
+                    host_run=record.model_dump(mode="json"),
+                    updated_at=record.updated_at,
+                )
+            )
+            self._append_event(
+                conn,
+                record.engagement_id,
+                event_type=event_type,
+                actor=actor,
+                run_id=record.run_id,
+                payload={
+                    "run_id": record.run_id,
+                    "handoff_id": record.handoff.handoff_id,
+                    "status": record.status.value,
+                    "execution_requested": record.execution_requested,
+                    "process_id": record.process_id,
+                    "exit_code": record.exit_code,
+                    "message": record.last_message,
+                    **(payload or {}),
+                },
+            )
+        return record
 
     def list_host_runs(self, engagement_id: str) -> tuple[HostRunRecord, ...]:
         with self.engine.begin() as conn:

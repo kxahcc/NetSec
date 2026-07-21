@@ -125,6 +125,15 @@ class ControlPlaneStore(Protocol):
 
     def create_host_run(self, record: HostRunRecord, *, actor: str = "control_plane") -> HostRunRecord: ...
 
+    def update_host_run(
+        self,
+        record: HostRunRecord,
+        *,
+        actor: str = "control_plane",
+        event_type: str = "host_run.updated",
+        payload: dict | None = None,
+    ) -> HostRunRecord: ...
+
     def get_host_run(self, engagement_id: str, run_id: str) -> HostRunRecord: ...
 
     def list_host_runs(self, engagement_id: str) -> tuple[HostRunRecord, ...]: ...
@@ -389,6 +398,36 @@ class InMemoryControlPlaneStore:
         record = self._host_runs[engagement_id].get(run_id)
         if record is None:
             raise ContractViolation(f"unknown host run {run_id}")
+        return record
+
+    def update_host_run(
+        self,
+        record: HostRunRecord,
+        *,
+        actor: str = "control_plane",
+        event_type: str = "host_run.updated",
+        payload: dict | None = None,
+    ) -> HostRunRecord:
+        self.get_engagement(record.engagement_id)
+        if record.run_id not in self._host_runs[record.engagement_id]:
+            raise ContractViolation(f"unknown host run {record.run_id}")
+        self._host_runs[record.engagement_id][record.run_id] = record
+        self.append_event(
+            record.engagement_id,
+            event_type=event_type,
+            actor=actor,
+            run_id=record.run_id,
+            payload={
+                "run_id": record.run_id,
+                "handoff_id": record.handoff.handoff_id,
+                "status": record.status.value,
+                "execution_requested": record.execution_requested,
+                "process_id": record.process_id,
+                "exit_code": record.exit_code,
+                "message": record.last_message,
+                **(payload or {}),
+            },
+        )
         return record
 
     def list_host_runs(self, engagement_id: str) -> tuple[HostRunRecord, ...]:

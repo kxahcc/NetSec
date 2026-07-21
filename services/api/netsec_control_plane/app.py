@@ -34,6 +34,13 @@ from netsec_web_intel_agent import (
 
 from .engagements import EngagementCreateRequest
 from .handoff import build_pentest_handoff
+from .host_scheduler import HostRunExecutor, HostRunScheduler, LocalHostRunExecutor
+from .model_config import (
+    LocalModelConfigStore,
+    ModelProviderOverrides,
+    ModelProviderStatus,
+    ModelProviderUpdate,
+)
 from .server import ServerSettings, require_safe_bind
 from .sql_store import create_control_plane_store
 from .store import ControlPlaneStore
@@ -149,6 +156,7 @@ class HandoffPreviewRequest(BaseModel):
     max_steps: int | None = Field(default=None, ge=1)
     config_path: str = "configs/lab.example.yaml"
     tools_path: str = "configs/tools.example.yaml"
+    model_overrides: ModelProviderOverrides = Field(default_factory=ModelProviderOverrides)
 
 
 class PassiveDiscoveryRequest(BaseModel):
@@ -176,6 +184,7 @@ class HandoffPreviewResponse(BaseModel):
     package: AssetAssessmentPackage
     handoffs: tuple[PentestHandoff, ...]
     invocations: tuple[V1RunInvocation, ...]
+    model_provider: ModelProviderStatus
     event: AgentEvent
 
 
@@ -187,6 +196,7 @@ class HostRunPrepareResponse(BaseModel):
     package: AssetAssessmentPackage
     handoffs: tuple[PentestHandoff, ...]
     invocations: tuple[V1RunInvocation, ...]
+    model_provider: ModelProviderStatus
     host_runs: tuple[HostRunRecord, ...]
     event: AgentEvent
 
@@ -197,12 +207,36 @@ class HostRunListResponse(BaseModel):
     host_runs: tuple[HostRunRecord, ...]
 
 
+class HostRunStartRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="operator", min_length=1)
+
+
+class HostRunStartResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    host_run: HostRunRecord
+
+
+class ModelProviderStatusResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    model_provider: ModelProviderStatus
+
+
+class ModelProviderUpdateRequest(ModelProviderUpdate):
+    pass
+
+
 @dataclass(frozen=True)
 class Stage2HandoffBuild:
     target_selection: TargetSelectionResponse
     package: AssetAssessmentPackage
     handoffs: tuple[PentestHandoff, ...]
     invocations: tuple[V1RunInvocation, ...]
+    model_provider: ModelProviderStatus
 
 
 def create_app(
@@ -210,15 +244,24 @@ def create_app(
     store: ControlPlaneStore | None = None,
     settings: ServerSettings | None = None,
     skill_registry: SkillRegistry | None = None,
+    host_run_executor: HostRunExecutor | None = None,
+    model_config_store: LocalModelConfigStore | None = None,
 ) -> FastAPI:
     active_settings = settings or ServerSettings()
     require_safe_bind(active_settings)
     active_store = store or create_control_plane_store(active_settings.database_url)
     active_skill_registry = skill_registry or SkillRegistry()
+    active_model_config_store = model_config_store or LocalModelConfigStore(active_settings.model_defaults)
+    active_host_executor = host_run_executor or LocalHostRunExecutor(
+        env_provider=active_model_config_store.secret_environment
+    )
+    active_host_scheduler = HostRunScheduler(active_store, executor=active_host_executor)
     app = FastAPI(title="NetSec Control Plane", version="2.0.0-alpha")
     app.state.store = active_store
     app.state.settings = active_settings
     app.state.skill_registry = active_skill_registry
+    app.state.model_config_store = active_model_config_store
+    app.state.host_run_scheduler = active_host_scheduler
     _mount_operator_console(app)
 
     @app.exception_handler(ContractViolation)
@@ -233,6 +276,22 @@ def create_app(
             "port": active_settings.port,
             "auth_enabled": active_settings.auth_enabled,
         }
+
+    @app.get("/model-provider", response_model=ModelProviderStatusResponse)
+    def model_provider_status() -> ModelProviderStatusResponse:
+        try:
+            status = active_model_config_store.get_status()
+        except ValueError as exc:
+            raise ContractViolation(str(exc)) from exc
+        return ModelProviderStatusResponse(model_provider=status)
+
+    @app.put("/model-provider", response_model=ModelProviderStatusResponse)
+    def update_model_provider(request: ModelProviderUpdateRequest) -> ModelProviderStatusResponse:
+        try:
+            status = active_model_config_store.update(ModelProviderUpdate.model_validate(request.model_dump()))
+        except ValueError as exc:
+            raise ContractViolation(str(exc)) from exc
+        return ModelProviderStatusResponse(model_provider=status)
 
     @app.get("/", include_in_schema=False)
     def operator_console_root() -> RedirectResponse:
@@ -365,7 +424,7 @@ def create_app(
 
     @app.post("/engagements/{engagement_id}/handoffs:preview", response_model=HandoffPreviewResponse)
     def preview_handoffs(engagement_id: str, request: HandoffPreviewRequest) -> HandoffPreviewResponse:
-        built = _build_stage2_handoffs(active_store, engagement_id, request)
+        built = _build_stage2_handoffs(active_store, engagement_id, request, model_config_store=active_model_config_store)
         event = active_store.append_event(
             engagement_id,
             event_type="handoffs.previewed",
@@ -374,6 +433,7 @@ def create_app(
                 "asset_ids": list(request.asset_ids),
                 "handoff_ids": [handoff.handoff_id for handoff in built.handoffs],
                 "invocation_targets": [invocation.target for invocation in built.invocations],
+                "model_provider": built.model_provider.model_dump(mode="json"),
             },
         )
         return HandoffPreviewResponse(
@@ -382,12 +442,13 @@ def create_app(
             package=built.package,
             handoffs=built.handoffs,
             invocations=built.invocations,
+            model_provider=built.model_provider,
             event=event,
         )
 
     @app.post("/engagements/{engagement_id}/host-runs:prepare", response_model=HostRunPrepareResponse)
     def prepare_host_runs(engagement_id: str, request: HandoffPreviewRequest) -> HostRunPrepareResponse:
-        built = _build_stage2_handoffs(active_store, engagement_id, request)
+        built = _build_stage2_handoffs(active_store, engagement_id, request, model_config_store=active_model_config_store)
         host_runs = tuple(
             active_store.create_host_run(
                 HostRunRecord(
@@ -409,6 +470,7 @@ def create_app(
                 "run_ids": [record.run_id for record in host_runs],
                 "handoff_ids": [record.handoff.handoff_id for record in host_runs],
                 "execution_requested": False,
+                "model_provider": built.model_provider.model_dump(mode="json"),
             },
         )
         return HostRunPrepareResponse(
@@ -417,6 +479,7 @@ def create_app(
             package=built.package,
             handoffs=built.handoffs,
             invocations=built.invocations,
+            model_provider=built.model_provider,
             host_runs=host_runs,
             event=event,
         )
@@ -424,6 +487,19 @@ def create_app(
     @app.get("/engagements/{engagement_id}/host-runs", response_model=HostRunListResponse)
     def list_host_runs(engagement_id: str) -> HostRunListResponse:
         return HostRunListResponse(host_runs=active_store.list_host_runs(engagement_id))
+
+    @app.post("/engagements/{engagement_id}/host-runs/{run_id}:start", response_model=HostRunStartResponse)
+    def start_host_run(
+        engagement_id: str,
+        run_id: str,
+        request: HostRunStartRequest,
+    ) -> HostRunStartResponse:
+        record = active_host_scheduler.start_host_run(
+            engagement_id,
+            run_id,
+            actor=request.actor_id,
+        )
+        return HostRunStartResponse(engagement_id=engagement_id, host_run=record)
 
     return app
 
@@ -452,6 +528,8 @@ def _build_stage2_handoffs(
     store: ControlPlaneStore,
     engagement_id: str,
     request: HandoffPreviewRequest,
+    *,
+    model_config_store: LocalModelConfigStore,
 ) -> Stage2HandoffBuild:
     selection = store.select_targets(
         engagement_id,
@@ -476,12 +554,21 @@ def _build_stage2_handoffs(
         )
         for asset in selection.selected_assets
     )
+    try:
+        model_provider = model_config_store.get_status(request.model_overrides)
+    except ValueError as exc:
+        raise ContractViolation(str(exc)) from exc
     invocations = tuple(
         build_v1_run_invocation(
             handoff,
             config_path=request.config_path,
             tools_path=request.tools_path,
             max_steps=request.max_steps,
+            provider=model_provider.provider,
+            model=model_provider.model,
+            base_url=model_provider.base_url,
+            api_path=model_provider.api_path,
+            auth_env=model_provider.auth_env,
         )
         for handoff in handoffs
     )
@@ -495,4 +582,5 @@ def _build_stage2_handoffs(
         package=package,
         handoffs=handoffs,
         invocations=invocations,
+        model_provider=model_provider,
     )

@@ -24,3 +24,26 @@ bash scripts/kali/bootstrap-v2-control-plane.sh
 where.exe bash
 ```
 
+## 2026-07-21：Windows 默认 pytest 临时目录权限异常
+
+影响：
+
+- 在 Windows 主机运行新增 V2 聚焦测试时，pytest 默认使用 `C:\Users\kxahc\AppData\Local\Temp\pytest-of-kxahc`。
+- 当前该目录出现 `PermissionError: [WinError 5] 拒绝访问`，导致依赖 `tmp_path` 的测试在 setup 阶段失败。
+- 该问题不是业务逻辑失败；使用仓库内 ignored 临时目录后测试通过。
+
+修复：
+
+- 在 Windows 主机运行 V2 聚焦测试时显式指定 basetemp：
+
+```powershell
+python -m pytest --basetemp artifacts\pytest-tmp <test files>
+```
+
+- 新增 V2 model/scheduler 测试已尽量使用 `artifacts/test-temp/` 下的临时目录，避免依赖系统 Temp。
+
+验证命令：
+
+```powershell
+python -m pytest --basetemp artifacts\pytest-tmp tests\unit\test_model_config.py tests\unit\test_host_run_scheduler.py
+```

@@ -45,12 +45,65 @@ bash scripts/kali/bootstrap-v2-control-plane.sh
 - 安装 `requirements.txt`
 - 安装当前仓库为 editable 包
 - 运行 V2 聚焦测试
+- 检查常用 Kali/Web 安全工具是否在 PATH 中
 - 打印控制面启动命令
 
 也可以先只做语法检查：
 
 ```bash
 bash -n scripts/kali/bootstrap-v2-control-plane.sh
+```
+
+### 3.1 Kali 工具链安装清单
+
+V2 alpha 目前已经接入被动发现 dry-run、Host handoff、Host run 启动和 V1 invocation。后续 Web Asset Agent 的真实执行会逐步用到更多工具；建议在 Kali 中按需准备：
+
+| 阶段 | 工具 | 用途 | 安装提示 | 验证命令 |
+| --- | --- | --- | --- | --- |
+| 被动发现 | `subfinder` | 子域枚举 | ProjectDiscovery go install 或 release 包 | `subfinder -version` |
+| 被动发现 | `amass` | 子域/ASN/OSINT | `sudo apt install amass` 或 OWASP release | `amass -version` |
+| DNS/HTTP | `httpx` | HTTP/HTTPS 存活与标题/技术栈探测 | ProjectDiscovery go install，注意不要混淆 Python `httpx` 包 | `httpx -version` |
+| DNS/TLS | `tlsx` | TLS 证书与握手信息 | ProjectDiscovery go install | `tlsx -version` |
+| 边界识别 | `wafw00f` | WAF 识别 | `sudo apt install wafw00f` 或 pipx | `wafw00f --version` |
+| 边界识别 | `cdncheck` | CDN/云边界判断 | ProjectDiscovery go install | `cdncheck -version` |
+| 端口/服务 | `naabu` | 快速端口探测 | ProjectDiscovery go install | `naabu -version` |
+| 端口/服务 | `nmap` | 服务复核与版本指纹 | Kali 默认或 `sudo apt install nmap` | `nmap --version` |
+| Web surface | `katana` | 爬取 URL、路径与入口 | ProjectDiscovery go install | `katana -version` |
+| 安全验证 | `nuclei` | safe templates、暴露面、弱配置候选验证 | ProjectDiscovery go install | `nuclei -version` |
+| Web 指纹 | `whatweb` | Web 技术栈辅助识别 | Kali 默认或 `sudo apt install whatweb` | `whatweb --version` |
+| Stage 2 | `msfconsole`/`msfrpcd` | V1 Host Agent 的 Metasploit 能力 | Kali 默认或 `sudo apt install metasploit-framework` | `msfconsole --version` |
+| 可选截图 | Chromium/Playwright | 页面截图、可视化证据 | 后续 Web Surface worker 接入时安装 | `chromium --version` |
+
+ProjectDiscovery Go 工具可采用类似方式安装（以实际版本和 GOPATH 为准；若 Kali apt 的 Go 版本偏旧，优先使用官方 Go tarball、ProjectDiscovery release binary 或 Docker 镜像）：
+
+```bash
+sudo apt install -y golang-go
+go install github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest
+go install github.com/projectdiscovery/httpx/cmd/httpx@latest
+go install github.com/projectdiscovery/tlsx/cmd/tlsx@latest
+go install github.com/projectdiscovery/cdncheck/cmd/cdncheck@latest
+go install github.com/projectdiscovery/naabu/v2/cmd/naabu@latest
+go install github.com/projectdiscovery/katana/cmd/katana@latest
+go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest
+export PATH="$PATH:$HOME/go/bin"
+```
+
+常用 API/OSINT/model key 建议先通过 Web 界面配置模型 key；OSINT key 后续会接入 Knowledge/Connector 配置。当前可先用环境变量准备：
+
+```bash
+export DEEPSEEK_API_KEY="..."
+export NETSEC_V2_LLM_PROVIDER=deepseek_official
+export NETSEC_V2_LLM_MODEL=deepseek-v4-pro
+export NETSEC_V2_LLM_BASE_URL=https://api.deepseek.com
+export NETSEC_V2_LLM_API_PATH=/chat/completions
+export NETSEC_V2_LLM_AUTH_ENV=DEEPSEEK_API_KEY
+```
+
+V1/Host Agent 预检：
+
+```bash
+python -m agent doctor --json
+python -m agent list-tools
 ```
 
 ## 4. 启动 V2 控制面
@@ -72,6 +125,19 @@ python -m netsec_control_plane \
   --database-url sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3
 ```
 
+如果希望启动时指定默认模型配置：
+
+```bash
+python -m netsec_control_plane \
+  --host 127.0.0.1 \
+  --port 8765 \
+  --model-provider deepseek_official \
+  --model-name deepseek-v4-pro \
+  --model-base-url https://api.deepseek.com \
+  --model-api-path /chat/completions \
+  --model-auth-env DEEPSEEK_API_KEY
+```
+
 浏览器打开：
 
 ```text
@@ -84,6 +150,12 @@ http://127.0.0.1:8765/console/operator-console.html
 curl http://127.0.0.1:8765/web-intel/passive-discovery/tools
 ```
 
+可选：检查模型配置状态。响应只会显示 env 名称和 configured 状态，不会返回 key：
+
+```bash
+curl http://127.0.0.1:8765/model-provider
+```
+
 如果需要从 Kali VM 外部访问控制面，不要直接绑定 `0.0.0.0`。当前 alpha 只允许在显式 `--auth-enabled` 时解除非回环绑定保护；正式认证还在后续 P8 硬化阶段。
 
 ## 5. 人工验证流程
@@ -93,15 +165,17 @@ curl http://127.0.0.1:8765/web-intel/passive-discovery/tools
 | 步骤 | 操作 | 预期结果 |
 | --- | --- | --- |
 | 1 | 创建 Engagement，输入授权 root domain | 页面显示 `ScopePolicySnapshot`，事件流出现 `engagement.created` |
-| 2 | 点击 `Run passive discovery` | Handoff 面板显示 dry-run planned commands；资产表出现 scope seed candidates；事件流出现 `passive_discovery.completed` 和 `assets.ingested` |
-| 3 | 点击 `Recommend skills` | Skill 面板展示 approved Skill 推荐，例如 `web-safe-recon`，用户可勾选 |
-| 4 | 可选：手工导入额外候选资产，例如 `www.example.test` | 资产表出现 `candidate`，事件流出现新的 `assets.ingested` |
-| 5 | 对 CDN/shared IP/cross-domain 等风险资产检查提示 | Handoff 面板显示 boundary assessment |
-| 6 | 批准选中资产 | 资产状态变为 `approved`，事件流出现 `assets.approved` |
-| 7 | Preview handoff | 事件流出现 `targets.selected` 与 `handoffs.previewed`，Handoff 面板显示 `PentestHandoff`、选中的 `skill_refs` 和 V1 `python -m agent run` invocation |
-| 8 | 点击 `Prepare Host run` | Host Runs 表出现 `prepared` run；事件流出现 `host_run.prepared` 和 `host_runs.prepared`；当前不会自动执行 V1 |
+| 2 | 在 `Model Provider` 面板配置 provider/model/base URL/API path/auth env/key | 页面显示 `key ready` 或 `key missing`；key 不出现在响应、事件或命令中 |
+| 3 | 点击 `Run passive discovery` | Handoff 面板显示 dry-run planned commands；资产表出现 scope seed candidates；事件流出现 `passive_discovery.completed` 和 `assets.ingested` |
+| 4 | 点击 `Recommend skills` | Skill 面板展示 approved Skill 推荐，例如 `web-safe-recon`，用户可勾选 |
+| 5 | 可选：手工导入额外候选资产，例如 `www.example.test` | 资产表出现 `candidate`，事件流出现新的 `assets.ingested` |
+| 6 | 对 CDN/shared IP/cross-domain 等风险资产检查提示 | Handoff 面板显示 boundary assessment |
+| 7 | 批准选中资产 | 资产状态变为 `approved`，事件流出现 `assets.approved` |
+| 8 | Preview handoff | 事件流出现 `targets.selected` 与 `handoffs.previewed`，Handoff 面板显示 `PentestHandoff`、选中的 `skill_refs`、模型配置元数据和 V1 `python -m agent run` invocation |
+| 9 | 点击 `Prepare Host run` | Host Runs 表出现 `prepared` run；事件流出现 `host_run.prepared` 和 `host_runs.prepared`；此时仍不会自动执行 V1 |
+| 10 | 检查命令、目标、Scope、风险模式和模型配置后点击 Host Runs 表内 `Start` | scheduler 启动 V1 Host Agent 进程；Host Runs 表显示 `running`、PID 和日志目录；事件流出现 `host_run.started` |
 
-当前 preview 不直接启动 V1 Host Pentest run。这样操作者可以先确认 Scope、资产、目标和命令，再进入后续 scheduler/Host Agent 执行阶段。
+`Preview handoff` 与 `Prepare Host run` 都不会自动启动 V1。只有操作者在 Host Runs 表中点击 `Start`，控制面才会启动进程。scheduler 不追加 `--execute` 或 `--confirmed`，高风险动作仍由 V1 原有门控决定。
 
 ## 6. 验证结果回填
 
@@ -115,12 +189,14 @@ curl http://127.0.0.1:8765/web-intel/passive-discovery/tools
 | 控制面 URL | `http://127.0.0.1:8765/console/operator-console.html` |
 | 数据库模式 | in-memory 或 `sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3` |
 | 人工流程结果 | Engagement、candidate、approval、handoff preview 是否全部成功 |
-| 证据 | 终端输出、页面截图、事件列表、handoff invocation |
+| Host run 结果 | 是否进入 prepared/running/succeeded/failed，PID、exit code、日志目录 |
+| 模型配置 | provider/model/base URL/API path/auth env、configured 状态；不要记录 key 值 |
+| 证据 | 终端输出、页面截图、事件列表、handoff invocation、Host run 日志 |
 
 ## 7. 当前边界
 
 - V1 runtime 与 `present` legacy 未改动。
-- Host run 当前可从 Web 准备和持久化记录；实际启动 V1 进程、回传 checkpoint/证据和高危审批队列属于后续 scheduler 工作包。
+- Host run 当前可从 Web 准备、显式启动、记录 PID/日志路径并持久化状态；V1 checkpoint/证据回传、高危审批队列统一视图和取消/重试属于后续工作包。
 - Web Asset Agent 当前具备被动发现 dry-run 框架、受控本地 runner、归一化、去重、边界确认和资产包构建；真实 OSINT connector 执行策略、主动探测、Nuclei safe templates 仍在后续工作包。
 - Skill 当前具备 approved registry、上下文推荐和 Web 选择入口；自动草稿生成、脱敏评测、审核发布 UI 和 Knowledge/pgvector 语义检索仍在后续工作包。
 - 控制面已支持内存 store 和 SQLAlchemy SQL store；SQLite 用于 alpha 重启恢复验证，PostgreSQL/pgvector 生产部署和 Knowledge 向量库仍在 P6/P8 前置工作中。

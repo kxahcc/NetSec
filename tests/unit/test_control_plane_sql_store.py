@@ -15,8 +15,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "skill
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
 from netsec_control_plane import EngagementCreateRequest, ServerSettings, SqlControlPlaneStore, create_app  # noqa: E402
-from netsec_v2_contracts import AssetStatus, AssetType  # noqa: E402
+from netsec_control_plane.host_scheduler import HostRunLaunch, HostRunLaunchResult  # noqa: E402
+from netsec_v2_contracts import AssetStatus, AssetType, HostRunRecord, HostRunStatus  # noqa: E402
 from netsec_web_intel_agent import DiscoveredAsset  # noqa: E402
+
+
+class FakeHostRunExecutor:
+    def start(self, record: HostRunRecord) -> HostRunLaunch:
+        return HostRunLaunch(
+            result=HostRunLaunchResult(
+                status=HostRunStatus.RUNNING,
+                process_id=1357,
+                log_artifact_uri="runtime/host-runs/sql-fake",
+                message="fake host run started",
+            )
+        )
 
 
 def sqlite_url(path: Path) -> str:
@@ -228,5 +241,63 @@ def test_control_plane_api_persists_prepared_host_runs_with_sql_store() -> None:
             "host_run.prepared",
             "host_runs.prepared",
         ]
+        restarted_client.app.state.store.engine.dispose()
+        client.app.state.store.engine.dispose()
+
+
+def test_control_plane_api_persists_started_host_run_state_with_sql_store() -> None:
+    with disposable_sqlite_path() as database_path:
+        database_url = sqlite_url(database_path)
+        settings = ServerSettings(database_url=database_url)
+        client = TestClient(create_app(settings=settings, host_run_executor=FakeHostRunExecutor()))
+        client.post(
+            "/engagements",
+            json={
+                "engagement_id": "eng-api-hostrun-start-sql-1",
+                "root_domains": ["example.test"],
+            },
+        )
+        ingested = client.post(
+            "/engagements/eng-api-hostrun-start-sql-1/assets:ingest",
+            json={
+                "discoveries": [
+                    {
+                        "asset_type": "subdomain",
+                        "value": "www.example.test",
+                        "source_id": "manual-1",
+                        "source_type": "operator_manual",
+                    }
+                ]
+            },
+        )
+        asset_id = ingested.json()["assets"][0]["asset_id"]
+        client.post(
+            "/engagements/eng-api-hostrun-start-sql-1/assets:approve",
+            json={"asset_ids": [asset_id], "actor_id": "operator"},
+        )
+        prepared = client.post(
+            "/engagements/eng-api-hostrun-start-sql-1/host-runs:prepare",
+            json={
+                "asset_ids": [asset_id],
+                "actor_id": "operator",
+                "max_steps": 3,
+            },
+        )
+        run_id = prepared.json()["host_runs"][0]["run_id"]
+
+        started = client.post(
+            f"/engagements/eng-api-hostrun-start-sql-1/host-runs/{run_id}:start",
+            json={"actor_id": "operator"},
+        )
+
+        restarted_client = TestClient(create_app(settings=settings, host_run_executor=FakeHostRunExecutor()))
+        host_runs = restarted_client.get("/engagements/eng-api-hostrun-start-sql-1/host-runs")
+        events_response = restarted_client.get("/engagements/eng-api-hostrun-start-sql-1/events")
+
+        assert started.status_code == 200
+        assert host_runs.status_code == 200
+        assert host_runs.json()["host_runs"][0]["status"] == "running"
+        assert host_runs.json()["host_runs"][0]["process_id"] == 1357
+        assert events_response.json()["events"][-1]["event_type"] == "host_run.started"
         restarted_client.app.state.store.engine.dispose()
         client.app.state.store.engine.dispose()

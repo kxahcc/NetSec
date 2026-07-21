@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import shutil
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -13,6 +17,35 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "skill
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
 from netsec_control_plane import ServerSettings, create_app, require_safe_bind  # noqa: E402
+from netsec_control_plane.model_config import LocalModelConfigStore, ModelProviderDefaults, ModelProviderUpdate  # noqa: E402
+from netsec_control_plane.host_scheduler import HostRunLaunch, HostRunLaunchResult  # noqa: E402
+from netsec_v2_contracts import HostRunRecord, HostRunStatus  # noqa: E402
+
+
+class FakeHostRunExecutor:
+    def __init__(self) -> None:
+        self.started: list[HostRunRecord] = []
+
+    def start(self, record: HostRunRecord) -> HostRunLaunch:
+        self.started.append(record)
+        return HostRunLaunch(
+            result=HostRunLaunchResult(
+                status=HostRunStatus.RUNNING,
+                process_id=2468,
+                log_artifact_uri="runtime/host-runs/fake",
+                message="fake host run started",
+            )
+        )
+
+
+@contextmanager
+def workspace_temp_dir(prefix: str) -> Iterator[Path]:
+    root = Path(__file__).resolve().parents[2] / "artifacts" / "test-temp" / f"{prefix}-{uuid4().hex}"
+    root.mkdir(parents=True, exist_ok=False)
+    try:
+        yield root
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
 
 
 def test_control_plane_api_runs_engagement_asset_approval_and_selection_flow() -> None:
@@ -104,6 +137,8 @@ def test_operator_console_static_entrypoint_is_served() -> None:
     assert "NetSec V2 Operator Console" in response.text
     assert "Run passive discovery" in response.text
     assert "Skill Recommendations" in response.text
+    assert "Model Provider" in response.text
+    assert "Save model config" in response.text
     assert "Prepare Host run" in response.text
     assert "Host Runs" in response.text
 
@@ -230,3 +265,177 @@ def test_control_plane_api_prepares_host_runs_from_approved_assets() -> None:
     assert prepared.json()["host_runs"][0]["handoff"]["skill_refs"] == ["web-safe-recon"]
     assert "present" not in prepared.json()["host_runs"][0]["invocation_command"]
     assert listed.json()["host_runs"][0]["run_id"] == prepared.json()["host_runs"][0]["run_id"]
+
+
+def test_control_plane_api_starts_prepared_host_run_with_explicit_operator_action() -> None:
+    executor = FakeHostRunExecutor()
+    client = TestClient(create_app(host_run_executor=executor))
+    client.post(
+        "/engagements",
+        json={
+            "engagement_id": "eng-hostrun-start-api-1",
+            "root_domains": ["example.test"],
+            "risk_mode": "standard_verify",
+        },
+    )
+    ingested = client.post(
+        "/engagements/eng-hostrun-start-api-1/assets:ingest",
+        json={
+            "discoveries": [
+                {
+                    "asset_type": "subdomain",
+                    "value": "www.example.test",
+                    "source_id": "manual-1",
+                    "source_type": "operator_manual",
+                }
+            ]
+        },
+    )
+    asset_id = ingested.json()["assets"][0]["asset_id"]
+    client.post(
+        "/engagements/eng-hostrun-start-api-1/assets:approve",
+        json={"asset_ids": [asset_id], "actor_id": "operator"},
+    )
+    prepared = client.post(
+        "/engagements/eng-hostrun-start-api-1/host-runs:prepare",
+        json={"asset_ids": [asset_id], "actor_id": "operator", "max_steps": 3},
+    )
+    run_id = prepared.json()["host_runs"][0]["run_id"]
+
+    started = client.post(
+        f"/engagements/eng-hostrun-start-api-1/host-runs/{run_id}:start",
+        json={"actor_id": "operator"},
+    )
+    duplicate = client.post(
+        f"/engagements/eng-hostrun-start-api-1/host-runs/{run_id}:start",
+        json={"actor_id": "operator"},
+    )
+    events = client.get("/engagements/eng-hostrun-start-api-1/events")
+
+    assert started.status_code == 200
+    assert started.json()["host_run"]["status"] == "running"
+    assert started.json()["host_run"]["execution_requested"] is True
+    assert started.json()["host_run"]["process_id"] == 2468
+    assert executor.started[0].run_id == run_id
+    assert duplicate.status_code == 400
+    assert events.json()["events"][-1]["event_type"] == "host_run.started"
+
+
+def test_control_plane_api_updates_model_provider_without_returning_secret() -> None:
+    with workspace_temp_dir("api-model-provider") as temp_dir:
+        model_store = LocalModelConfigStore(
+            ModelProviderDefaults(),
+            config_path=temp_dir / "config" / "model-provider.json",
+            secret_path=temp_dir / "secrets" / "model-provider.env",
+            environ={},
+        )
+        client = TestClient(create_app(model_config_store=model_store))
+
+        updated = client.put(
+            "/model-provider",
+            json={
+                "provider": "openai_compatible",
+                "model": "compatible-model",
+                "base_url": "https://models.example.test",
+                "api_path": "/v1/chat/completions",
+                "auth_env": "MODEL_API_KEY",
+                "api_key": "secret-from-web",
+                "actor_id": "operator",
+            },
+        )
+        body_text = updated.text
+
+        assert updated.status_code == 200
+        assert updated.json()["model_provider"]["configured"] is True
+        assert updated.json()["model_provider"]["secret_configured_by"] == "runtime_secret_file"
+        assert "secret-from-web" not in body_text
+        assert "secret-from-web" not in model_store.config_path.read_text(encoding="utf-8")
+        assert model_store.effective_environment()["MODEL_API_KEY"] == "secret-from-web"
+
+
+def test_control_plane_api_passes_configured_model_provider_to_host_invocation() -> None:
+    with workspace_temp_dir("api-host-model") as temp_dir:
+        model_store = LocalModelConfigStore(
+            ModelProviderDefaults(),
+            config_path=temp_dir / "config" / "model-provider.json",
+            secret_path=temp_dir / "secrets" / "model-provider.env",
+            environ={},
+        )
+        model_store.update(
+            ModelProviderUpdate(
+                provider="openai_compatible",
+                model="compatible-model",
+                base_url="https://models.example.test",
+                api_path="/v1/chat/completions",
+                auth_env="MODEL_API_KEY",
+                api_key="secret-from-web",
+                actor_id="operator",
+            )
+        )
+        client = TestClient(create_app(model_config_store=model_store))
+        client.post(
+            "/engagements",
+            json={
+                "engagement_id": "eng-hostrun-model-api-1",
+                "root_domains": ["example.test"],
+            },
+        )
+        ingested = client.post(
+            "/engagements/eng-hostrun-model-api-1/assets:ingest",
+            json={
+                "discoveries": [
+                    {
+                        "asset_type": "subdomain",
+                        "value": "www.example.test",
+                        "source_id": "manual-1",
+                        "source_type": "operator_manual",
+                    }
+                ]
+            },
+        )
+        asset_id = ingested.json()["assets"][0]["asset_id"]
+        client.post(
+            "/engagements/eng-hostrun-model-api-1/assets:approve",
+            json={"asset_ids": [asset_id], "actor_id": "operator"},
+        )
+
+        prepared = client.post(
+            "/engagements/eng-hostrun-model-api-1/host-runs:prepare",
+            json={"asset_ids": [asset_id], "actor_id": "operator", "max_steps": 3},
+        )
+        command = prepared.json()["host_runs"][0]["invocation_command"]
+
+        assert prepared.status_code == 200
+        assert "--provider" in command
+        assert "openai_compatible" in command
+        assert "--model" in command
+        assert "compatible-model" in command
+        assert "--base-url" in command
+        assert "https://models.example.test" in command
+        assert "--api-path" in command
+        assert "/v1/chat/completions" in command
+        assert "--auth-env" in command
+        assert "MODEL_API_KEY" in command
+        assert "secret-from-web" not in command
+
+
+def test_control_plane_api_reports_invalid_local_model_config_as_contract_error() -> None:
+    with workspace_temp_dir("api-model-provider-invalid") as temp_dir:
+        config_path = temp_dir / "config" / "model-provider.json"
+        config_path.parent.mkdir(parents=True)
+        config_path.write_text(
+            '{"schema_version": "unsupported", "provider": "deepseek_official", "model": "deepseek-v4-pro"}\n',
+            encoding="utf-8",
+        )
+        model_store = LocalModelConfigStore(
+            ModelProviderDefaults(),
+            config_path=config_path,
+            secret_path=temp_dir / "secrets" / "model-provider.env",
+            environ={},
+        )
+        client = TestClient(create_app(model_config_store=model_store))
+
+        response = client.get("/model-provider")
+
+        assert response.status_code == 400
+        assert "unsupported model provider config schema" in response.json()["detail"]

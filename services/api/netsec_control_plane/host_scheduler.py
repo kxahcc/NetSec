@@ -1,0 +1,224 @@
+from __future__ import annotations
+
+import re
+import os
+import subprocess
+import sys
+import threading
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Callable, Mapping, Protocol
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from netsec_v2_contracts import ContractViolation, HostRunRecord, HostRunStatus
+
+from .store import ControlPlaneStore
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class HostRunExecutionPolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    repo_root: Path = Field(default_factory=lambda: Path(__file__).resolve().parents[3])
+    runtime_root: Path = Field(default_factory=lambda: Path(__file__).resolve().parents[3] / "runtime" / "host-runs")
+    allowed_binaries: tuple[str, ...] = Field(default_factory=lambda: ("python", "python3", Path(sys.executable).name))
+    allow_execute_flags: bool = False
+
+
+class HostRunLaunchResult(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    status: HostRunStatus
+    process_id: int | None = Field(default=None, ge=1)
+    exit_code: int | None = None
+    log_artifact_uri: str | None = None
+    message: str | None = None
+
+
+@dataclass(frozen=True)
+class HostRunLaunch:
+    result: HostRunLaunchResult
+    process: subprocess.Popen | None = None
+
+
+class HostRunExecutor(Protocol):
+    def start(self, record: HostRunRecord) -> HostRunLaunch: ...
+
+
+class LocalHostRunExecutor:
+    """Start prepared V1 Host Agent commands without invoking a shell."""
+
+    def __init__(
+        self,
+        policy: HostRunExecutionPolicy | None = None,
+        *,
+        env_provider: Callable[[], Mapping[str, str]] | None = None,
+    ) -> None:
+        self.policy = policy or HostRunExecutionPolicy()
+        self.env_provider = env_provider
+
+    def start(self, record: HostRunRecord) -> HostRunLaunch:
+        violation = self._validate_command(record.invocation_command)
+        log_dir = self._log_dir(record.run_id)
+        log_uri = str(log_dir)
+        if violation:
+            self._write_scheduler_log(log_dir, violation)
+            return HostRunLaunch(
+                result=HostRunLaunchResult(
+                    status=HostRunStatus.FAILED,
+                    exit_code=126,
+                    log_artifact_uri=log_uri,
+                    message=violation,
+                )
+            )
+        log_dir.mkdir(parents=True, exist_ok=True)
+        stdout_path = log_dir / "stdout.log"
+        stderr_path = log_dir / "stderr.log"
+        with stdout_path.open("a", encoding="utf-8") as stdout_file, stderr_path.open("a", encoding="utf-8") as stderr_file:
+            try:
+                process = subprocess.Popen(
+                    list(record.invocation_command),
+                    cwd=self.policy.repo_root,
+                    stdout=stdout_file,
+                    stderr=stderr_file,
+                    env=self._environment(),
+                    shell=False,
+                )
+            except FileNotFoundError as exc:
+                return HostRunLaunch(
+                    result=HostRunLaunchResult(
+                        status=HostRunStatus.FAILED,
+                        exit_code=127,
+                        log_artifact_uri=log_uri,
+                        message=str(exc),
+                    )
+                )
+        return HostRunLaunch(
+            result=HostRunLaunchResult(
+                status=HostRunStatus.RUNNING,
+                process_id=process.pid,
+                log_artifact_uri=log_uri,
+                message="Host Agent process started",
+            ),
+            process=process,
+        )
+
+    def _validate_command(self, command: tuple[str, ...]) -> str | None:
+        if not command:
+            return "host run command is empty"
+        binary = Path(command[0]).name
+        if command[0] not in self.policy.allowed_binaries and binary not in self.policy.allowed_binaries:
+            return f"binary {command[0]!r} is not allowed for Host run execution"
+        if "present" in command:
+            return "legacy present entrypoint cannot be started from V2 Host scheduler"
+        if "run" not in command:
+            return "Host scheduler can only start the V1 run entrypoint"
+        forbidden_flags = {"--execute", "--confirmed"}
+        matched_flags = sorted(forbidden_flags & set(command))
+        if matched_flags and not self.policy.allow_execute_flags:
+            return f"high-risk execution flags require a dedicated Human Gate: {', '.join(matched_flags)}"
+        return None
+
+    def _log_dir(self, run_id: str) -> Path:
+        safe_run_id = re.sub(r"[^A-Za-z0-9_.-]+", "-", run_id).strip("-") or "host-run"
+        return self.policy.runtime_root / safe_run_id
+
+    def _environment(self) -> Mapping[str, str] | None:
+        if self.env_provider is None:
+            return None
+        env = dict(os.environ)
+        env.update(self.env_provider())
+        return env
+
+    def _write_scheduler_log(self, log_dir: Path, message: str) -> None:
+        log_dir.mkdir(parents=True, exist_ok=True)
+        scheduler_log = log_dir / "scheduler.log"
+        scheduler_log.write_text(message + "\n", encoding="utf-8")
+
+
+class HostRunScheduler:
+    def __init__(self, store: ControlPlaneStore, *, executor: HostRunExecutor | None = None) -> None:
+        self.store = store
+        self.executor = executor or LocalHostRunExecutor()
+
+    def start_host_run(self, engagement_id: str, run_id: str, *, actor: str = "operator") -> HostRunRecord:
+        record = self.store.get_host_run(engagement_id, run_id)
+        if record.status is not HostRunStatus.PREPARED:
+            raise ContractViolation(f"host run {run_id} cannot be started from status {record.status.value}")
+        launch = self.executor.start(record)
+        now = utc_now()
+        updated = record.model_copy(
+            update={
+                "status": launch.result.status,
+                "execution_requested": True,
+                "process_id": launch.result.process_id,
+                "log_artifact_uri": launch.result.log_artifact_uri,
+                "last_message": launch.result.message,
+                "exit_code": launch.result.exit_code,
+                "started_at": now if launch.result.status is HostRunStatus.RUNNING else None,
+                "completed_at": now if _is_terminal(launch.result.status) else None,
+                "updated_at": now,
+            }
+        )
+        event_type = "host_run.started" if launch.result.status is HostRunStatus.RUNNING else "host_run.completed"
+        saved = self.store.update_host_run(
+            updated,
+            actor=actor,
+            event_type=event_type,
+            payload={"log_artifact_uri": launch.result.log_artifact_uri},
+        )
+        if launch.process is not None:
+            self._watch_process(saved.engagement_id, saved.run_id, launch.process, actor=actor)
+        return saved
+
+    def _watch_process(
+        self,
+        engagement_id: str,
+        run_id: str,
+        process: subprocess.Popen,
+        *,
+        actor: str,
+    ) -> None:
+        thread = threading.Thread(
+            target=self._wait_and_record_completion,
+            args=(engagement_id, run_id, process, actor),
+            daemon=True,
+            name=f"netsec-host-run-{run_id}",
+        )
+        thread.start()
+
+    def _wait_and_record_completion(
+        self,
+        engagement_id: str,
+        run_id: str,
+        process: subprocess.Popen,
+        actor: str,
+    ) -> None:
+        exit_code = process.wait()
+        now = utc_now()
+        status = HostRunStatus.SUCCEEDED if exit_code == 0 else HostRunStatus.FAILED
+        current = self.store.get_host_run(engagement_id, run_id)
+        updated = current.model_copy(
+            update={
+                "status": status,
+                "exit_code": exit_code,
+                "last_message": f"Host Agent process exited with {exit_code}",
+                "completed_at": now,
+                "updated_at": now,
+            }
+        )
+        self.store.update_host_run(
+            updated,
+            actor=actor,
+            event_type="host_run.completed",
+            payload={"exit_code": exit_code},
+        )
+
+
+def _is_terminal(status: HostRunStatus) -> bool:
+    return status in {HostRunStatus.SUCCEEDED, HostRunStatus.FAILED, HostRunStatus.CANCELLED}

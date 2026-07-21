@@ -49,3 +49,29 @@ def test_control_plane_cli_accepts_database_url() -> None:
     )
 
     assert settings.database_url == "sqlite+pysqlite:///artifacts/dev-control-plane.sqlite3"
+
+
+def test_control_plane_cli_accepts_default_model_provider_overrides() -> None:
+    parser = build_parser()
+    settings = settings_from_args(
+        parser.parse_args(
+            [
+                "--model-provider",
+                "openai_compatible",
+                "--model-name",
+                "compatible-model",
+                "--model-base-url",
+                "https://models.example.test",
+                "--model-api-path",
+                "/v1/chat/completions",
+                "--model-auth-env",
+                "MODEL_API_KEY",
+            ]
+        )
+    )
+
+    assert settings.model_defaults.provider == "openai_compatible"
+    assert settings.model_defaults.model == "compatible-model"
+    assert settings.model_defaults.base_url == "https://models.example.test"
+    assert settings.model_defaults.api_path == "/v1/chat/completions"
+    assert settings.model_defaults.auth_env == "MODEL_API_KEY"

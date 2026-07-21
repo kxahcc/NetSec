@@ -15,6 +15,7 @@
       <div class="status-strip">
         <span id="apiStatus" class="status-pill">API unknown</span>
         <span id="activeEngagement" class="status-pill muted">No engagement</span>
+        <span id="modelStatus" class="status-pill muted">Model unknown</span>
       </div>
     </header>
 
@@ -39,6 +40,46 @@
         </label>
         <button id="createEngagement" class="primary">Create engagement</button>
         <pre id="scopePreview" class="output"></pre>
+      </section>
+
+      <section class="panel model-panel">
+        <div class="panel-heading">
+          <h2>Model Provider</h2>
+          <span>Host Agent runtime</span>
+        </div>
+        <p class="hint">Provider metadata is operator-visible; API keys stay in Kali environment variables.</p>
+        <div class="model-inputs">
+          <label>
+            Provider
+            <input id="modelProvider" placeholder="deepseek_official" autocomplete="off" />
+          </label>
+          <label>
+            Model
+            <input id="modelName" placeholder="deepseek-v4-pro" autocomplete="off" />
+          </label>
+          <label>
+            Base URL
+            <input id="modelBaseUrl" placeholder="https://api.deepseek.com" autocomplete="off" />
+          </label>
+          <label>
+            API path
+            <input id="modelApiPath" placeholder="/chat/completions" autocomplete="off" />
+          </label>
+          <label>
+            Auth env
+            <input id="modelAuthEnv" placeholder="DEEPSEEK_API_KEY" autocomplete="off" />
+          </label>
+          <label>
+            API key
+            <input id="modelApiKey" type="password" placeholder="Leave blank to keep existing secret" autocomplete="off" />
+          </label>
+        </div>
+        <div class="button-row">
+          <button id="refreshModelProvider">Refresh model status</button>
+          <button id="saveModelProvider" class="primary">Save model config</button>
+          <button id="clearModelKey">Clear saved key</button>
+        </div>
+        <p id="modelConfigPath" class="hint"></p>
       </section>
 
       <section class="panel skills-panel">

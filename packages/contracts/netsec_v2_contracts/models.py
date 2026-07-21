@@ -319,6 +319,9 @@ class HostRunRecord(ContractModel):
     invocation_command: tuple[str, ...] = Field(min_length=1)
     status: HostRunStatus = HostRunStatus.PREPARED
     execution_requested: bool = False
+    process_id: int | None = Field(default=None, ge=1)
+    log_artifact_uri: str | None = None
+    last_message: str | None = None
     exit_code: int | None = None
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)

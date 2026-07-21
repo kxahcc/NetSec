@@ -5,6 +5,7 @@ import os
 import sys
 
 from .app import create_app
+from .model_config import ModelProviderDefaults, model_defaults_from_env
 from .server import ServerSettings, require_safe_bind
 
 
@@ -18,15 +19,49 @@ def build_parser() -> argparse.ArgumentParser:
         default=os.getenv("NETSEC_V2_DATABASE_URL"),
         help="Optional SQLAlchemy database URL. Uses in-memory alpha store when omitted.",
     )
+    parser.add_argument(
+        "--model-provider",
+        default=os.getenv("NETSEC_V2_LLM_PROVIDER"),
+        help="Default LLM provider passed to Host Agent runs, e.g. deepseek_official or ollama.",
+    )
+    parser.add_argument(
+        "--model-name",
+        default=os.getenv("NETSEC_V2_LLM_MODEL"),
+        help="Default model name passed to Host Agent runs.",
+    )
+    parser.add_argument(
+        "--model-base-url",
+        default=os.getenv("NETSEC_V2_LLM_BASE_URL"),
+        help="Default provider base URL passed to Host Agent runs.",
+    )
+    parser.add_argument(
+        "--model-api-path",
+        default=os.getenv("NETSEC_V2_LLM_API_PATH"),
+        help="Default provider API path passed to Host Agent runs.",
+    )
+    parser.add_argument(
+        "--model-auth-env",
+        default=os.getenv("NETSEC_V2_LLM_AUTH_ENV"),
+        help="Environment variable name that contains the provider API key. The key value is never exposed.",
+    )
     return parser
 
 
 def settings_from_args(args: argparse.Namespace) -> ServerSettings:
+    env_defaults = model_defaults_from_env()
+    model_defaults = ModelProviderDefaults(
+        provider=args.model_provider or env_defaults.provider,
+        model=args.model_name or env_defaults.model,
+        base_url=args.model_base_url or env_defaults.base_url,
+        api_path=args.model_api_path or env_defaults.api_path,
+        auth_env=args.model_auth_env or env_defaults.auth_env,
+    )
     return ServerSettings(
         host=args.host,
         port=args.port,
         auth_enabled=args.auth_enabled,
         database_url=args.database_url,
+        model_defaults=model_defaults,
     )
 
 
@@ -52,6 +87,7 @@ def main(argv: list[str] | None = None) -> int:
         print("Control-plane store: SQL database")
     else:
         print("Control-plane store: in-memory alpha store")
+    print(f"Default Host Agent model: {settings.model_defaults.provider}/{settings.model_defaults.model}")
     uvicorn.run(
         app,
         host=settings.host,

@@ -18,7 +18,7 @@ python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 python -m pip install -e .
 
-python -m pytest \
+python -m pytest --basetemp artifacts/pytest-tmp \
   tests/unit/test_v2_contracts.py \
   tests/unit/test_host_agent_adapter.py \
   tests/unit/test_web_intel_normalization.py \
@@ -26,12 +26,24 @@ python -m pytest \
   tests/unit/test_web_intel_passive_discovery.py \
   tests/unit/test_web_intel_passive_runner.py \
   tests/unit/test_skill_service_registry.py \
+  tests/unit/test_model_config.py \
+  tests/unit/test_host_run_scheduler.py \
   tests/unit/test_control_plane_engagements.py \
   tests/unit/test_control_plane_store.py \
   tests/unit/test_control_plane_api.py \
   tests/unit/test_control_plane_cli.py \
   tests/unit/test_control_plane_sql_store.py \
   tests/unit/test_stage_handoff_builder.py
+
+echo
+echo "Kali tool availability quick check:"
+for tool in subfinder amass httpx tlsx wafw00f cdncheck naabu nmap katana nuclei whatweb msfconsole; do
+  if command -v "$tool" >/dev/null 2>&1; then
+    echo "  [ok] $tool"
+  else
+    echo "  [missing] $tool"
+  fi
+done
 
 cat <<EOF
 
