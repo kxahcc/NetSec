@@ -162,6 +162,7 @@ def test_operator_console_static_entrypoint_is_served() -> None:
     assert "Run web surface probe" in response.text
     assert "Web Surface" in response.text
     assert "Evidence Explorer" in response.text
+    assert "Asset Graph" in response.text
     assert "Skill Recommendations" in response.text
     assert "Model Provider" in response.text
     assert "Save model config" in response.text
@@ -285,6 +286,64 @@ def test_control_plane_api_lists_stage1_evidence_refs() -> None:
     assert response.status_code == 200
     assert response.json()["evidence_refs"][0]["artifact_hash"] == "sha256:abc123"
     assert response.json()["evidence_refs"][0]["target_binding"]["domain"] == "www.example.test"
+
+
+def test_control_plane_api_returns_asset_graph_for_stage1_assessment() -> None:
+    client = TestClient(create_app())
+    client.post(
+        "/engagements",
+        json={
+            "engagement_id": "eng-asset-graph-api-1",
+            "root_domains": ["example.test"],
+        },
+    )
+    ingested = client.post(
+        "/engagements/eng-asset-graph-api-1/assets:ingest",
+        json={
+            "discoveries": [
+                {
+                    "asset_type": "subdomain",
+                    "value": "www.example.test",
+                    "source_id": "manual-1",
+                    "source_type": "operator_manual",
+                }
+            ]
+        },
+    )
+    asset_id = ingested.json()["assets"][0]["asset_id"]
+
+    graph_before_assessment = client.get("/engagements/eng-asset-graph-api-1/asset-graph")
+    client.post(
+        "/engagements/eng-asset-graph-api-1/assets:approve",
+        json={"asset_ids": [asset_id], "actor_id": "operator"},
+    )
+    client.post(
+        "/engagements/eng-asset-graph-api-1/web-surface:probe",
+        json={
+            "asset_ids": [asset_id],
+            "actor_id": "operator",
+            "profile": {
+                "dry_run": True,
+                "include_tlsx": False,
+                "include_wafw00f": False,
+                "include_cdncheck": False,
+            },
+        },
+    )
+    graph_after_assessment = client.get("/engagements/eng-asset-graph-api-1/asset-graph")
+
+    assert graph_before_assessment.status_code == 200
+    assert graph_before_assessment.json()["nodes"][0]["node_id"] == asset_id
+    assert graph_before_assessment.json()["nodes"][0]["status"] == "candidate"
+    assert graph_before_assessment.json()["edges"] == []
+
+    assert graph_after_assessment.status_code == 200
+    node_types = {node["node_type"] for node in graph_after_assessment.json()["nodes"]}
+    assert {"subdomain", "web_service"}.issubset(node_types)
+    assert any(node["node_id"].startswith("websvc_") for node in graph_after_assessment.json()["nodes"])
+    assert graph_after_assessment.json()["edges"][0]["source_id"] == asset_id
+    assert graph_after_assessment.json()["edges"][0]["relation_type"] == "hosts_service"
+    assert "evidence_ids" in graph_after_assessment.json()["edges"][0]
 
 
 def test_control_plane_api_runs_web_surface_probe_for_approved_assets_and_enriches_handoff() -> None:

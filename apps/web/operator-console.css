@@ -94,6 +94,7 @@ h2 {
 
 .assets-panel,
 .web-surface-panel,
+.asset-graph-panel,
 .handoff-panel,
 .host-runs-panel,
 .events-panel {
@@ -240,10 +241,22 @@ button.primary:hover {
   border-radius: 8px;
 }
 
+.graph-summary {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  background: #fbfcfd;
+  font-size: 13px;
+}
+
 table {
   width: 100%;
   border-collapse: collapse;
   font-size: 13px;
+}
+
+.spaced-table {
+  border-top: 1px solid var(--line);
 }
 
 th,

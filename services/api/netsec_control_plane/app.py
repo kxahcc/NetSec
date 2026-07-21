@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
@@ -53,7 +54,7 @@ from .model_config import (
 )
 from .server import ServerSettings, require_safe_bind
 from .sql_store import create_control_plane_store
-from .store import ControlPlaneStore
+from .store import ControlPlaneStore, WebAssessmentRecord
 
 
 class EngagementResponse(BaseModel):
@@ -83,6 +84,35 @@ class AssetListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     assets: tuple[Asset, ...]
+
+
+class AssetGraphNode(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    node_id: str
+    node_type: str
+    label: str
+    status: str | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class AssetGraphEdge(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    edge_id: str
+    source_id: str
+    target_id: str
+    relation_type: str
+    confidence: float
+    evidence_ids: tuple[str, ...] = Field(default_factory=tuple)
+
+
+class AssetGraphResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    nodes: tuple[AssetGraphNode, ...]
+    edges: tuple[AssetGraphEdge, ...]
 
 
 class AssetIdsRequest(BaseModel):
@@ -361,6 +391,15 @@ def create_app(
     def list_assets(engagement_id: str) -> AssetListResponse:
         return AssetListResponse(assets=active_store.list_assets(engagement_id))
 
+    @app.get("/engagements/{engagement_id}/asset-graph", response_model=AssetGraphResponse)
+    def get_asset_graph(engagement_id: str) -> AssetGraphResponse:
+        active_store.get_engagement(engagement_id)
+        return _build_asset_graph(
+            engagement_id,
+            assets=active_store.list_assets(engagement_id),
+            assessment=active_store.get_web_assessment(engagement_id),
+        )
+
     @app.post("/engagements/{engagement_id}/assets:approve", response_model=AssetApprovalResponse)
     def approve_assets(engagement_id: str, request: AssetIdsRequest) -> AssetApprovalResponse:
         result = active_store.approve_assets(
@@ -615,6 +654,92 @@ def _skill_summary(skill: NetSecSkill) -> SkillSummary:
         applies_to=skill.applies_to.model_dump(mode="json"),
         tags=skill.tags,
         path=skill.path,
+    )
+
+
+def _build_asset_graph(
+    engagement_id: str,
+    *,
+    assets: tuple[Asset, ...],
+    assessment: WebAssessmentRecord | None,
+) -> AssetGraphResponse:
+    nodes_by_id: dict[str, AssetGraphNode] = {}
+    for asset in assets:
+        nodes_by_id[asset.asset_id] = AssetGraphNode(
+            node_id=asset.asset_id,
+            node_type=asset.asset_type.value,
+            label=asset.value,
+            status=asset.status.value,
+            metadata={
+                "ownership_confidence": asset.ownership_confidence.value,
+                "risk_flags": list(asset.risk_flags),
+                "source_count": len(asset.sources),
+                "source_types": sorted({source.source_type for source in asset.sources}),
+                "scope_snapshot_id": asset.scope_snapshot_id,
+                "approved_at": asset.approved_at.isoformat() if asset.approved_at else None,
+            },
+        )
+
+    edges: list[AssetGraphEdge] = []
+    if assessment is not None:
+        for observation in assessment.web_surface.service_observations:
+            nodes_by_id[observation.service_id] = AssetGraphNode(
+                node_id=observation.service_id,
+                node_type="web_service",
+                label=_web_service_label(observation.model_dump(mode="json")),
+                status=None,
+                metadata={
+                    "host": observation.host,
+                    "port": observation.port,
+                    "service": observation.service,
+                    "scheme": observation.scheme,
+                    "url": observation.url,
+                    "status_code": observation.status_code,
+                    "title": observation.title,
+                    "technologies": list(observation.technologies),
+                    "source_tool": observation.source_tool,
+                    "evidence_ids": [ref.evidence_id for ref in observation.evidence_refs],
+                },
+            )
+
+        for relation in assessment.relations:
+            if relation.from_asset_id not in nodes_by_id:
+                nodes_by_id[relation.from_asset_id] = _external_ref_node(relation.from_asset_id)
+            if relation.to_asset_id not in nodes_by_id:
+                nodes_by_id[relation.to_asset_id] = _external_ref_node(relation.to_asset_id)
+            edges.append(
+                AssetGraphEdge(
+                    edge_id=relation.relation_id,
+                    source_id=relation.from_asset_id,
+                    target_id=relation.to_asset_id,
+                    relation_type=relation.relation_type.value,
+                    confidence=relation.confidence,
+                    evidence_ids=tuple(ref.evidence_id for ref in relation.evidence_refs),
+                )
+            )
+
+    return AssetGraphResponse(
+        engagement_id=engagement_id,
+        nodes=tuple(sorted(nodes_by_id.values(), key=lambda node: (node.node_type, node.label, node.node_id))),
+        edges=tuple(sorted(edges, key=lambda edge: (edge.relation_type, edge.source_id, edge.target_id, edge.edge_id))),
+    )
+
+
+def _web_service_label(observation: dict[str, Any]) -> str:
+    if observation.get("url"):
+        return str(observation["url"])
+    scheme = observation.get("scheme") or observation.get("service") or "service"
+    host = observation.get("host") or "unknown-host"
+    port = observation.get("port")
+    return f"{scheme}://{host}:{port}" if port else f"{scheme}://{host}"
+
+
+def _external_ref_node(node_id: str) -> AssetGraphNode:
+    return AssetGraphNode(
+        node_id=node_id,
+        node_type="external_ref",
+        label=node_id,
+        metadata={"inferred_from_relation": True},
     )
 
 

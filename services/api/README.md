@@ -11,7 +11,7 @@ Current implementation:
 | `netsec_control_plane.sql_store` | SQLAlchemy-backed durable store for SQLite alpha recovery and PostgreSQL production wiring |
 | `netsec_control_plane.model_config` | Web-editable model provider metadata and local ignored secret-file injection for Host Agent subprocesses |
 | `netsec_control_plane.host_scheduler` | Explicit Host run starter that launches prepared V1 runs without a shell, records logs/status, and blocks legacy `present` or high-risk bypass flags |
-| `netsec_control_plane.app` | FastAPI app exposing Engagement, passive discovery, Web surface probe, asset approval/rejection, target selection, Evidence refs, Skill recommendation, model configuration, Web-assessment-gated Host run preparation/start, events, and health routes |
+| `netsec_control_plane.app` | FastAPI app exposing Engagement, passive discovery, Web surface probe, asset approval/rejection, asset graph, target selection, Evidence refs, Skill recommendation, model configuration, Web-assessment-gated Host run preparation/start, events, and health routes |
 | `netsec_control_plane.handoff` | Builds versioned `PentestHandoff` objects from approved `AssetAssessmentPackage` targets after Stage 1 coverage has been checked |
 | `netsec_control_plane.server` | Enforces loopback-by-default binding unless authentication is enabled |
 | Operator Console | Static console mounted at `/console/operator-console.html` for manual Engagement, asset approval, target selection, event review, and handoff preview |
@@ -23,7 +23,7 @@ Responsibilities:
 | --- | --- |
 | Engagement | Create tasks from root domains, CIDRs, ASNs, risk mode, time window, credentials refs, and quotas |
 | Scope | Produce immutable `ScopePolicySnapshot` and enforce candidate-to-approved transitions |
-| Assets | Store normalized assets, relations, ownership confidence, sources, and approval state |
+| Assets | Store normalized assets, expose Asset Graph nodes/edges, relations, ownership confidence, sources, and approval state |
 | Web surface | Run approved-only non-destructive probe profiles, persist real command output artifacts with hashes, store latest Web assessment with assessed asset IDs and relations, classify Web/API/admin/login/exposure surface, aggregate Web service observations, and enrich Stage 2 handoffs |
 | Events | Append-only `AgentEvent` stream for UI, audit, restore, and reports |
 | Runs | Manage Web Asset Agent runs and isolated Host Pentest Agent runs |

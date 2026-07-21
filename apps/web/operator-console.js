@@ -35,6 +35,37 @@ function setOutput(id, value) {
   $(id).textContent = typeof value === "string" ? value : pretty(value);
 }
 
+function compact(value, maxLength = 96) {
+  const text = String(value);
+  return text.length > maxLength ? `${text.slice(0, maxLength - 1)}…` : text;
+}
+
+function summarizeMetadata(metadata = {}) {
+  const entries = Object.entries(metadata).filter(([, value]) => {
+    if (value === null || value === undefined || value === "") {
+      return false;
+    }
+    if (Array.isArray(value)) {
+      return value.length > 0;
+    }
+    return true;
+  });
+  if (!entries.length) {
+    return "-";
+  }
+  return entries
+    .slice(0, 6)
+    .map(([key, value]) => {
+      const rendered = Array.isArray(value)
+        ? value.join(", ")
+        : typeof value === "object"
+          ? JSON.stringify(value)
+          : value;
+      return `${key}: ${compact(rendered)}`;
+    })
+    .join("; ");
+}
+
 function optionalInput(id) {
   const value = $(id).value.trim();
   return value || null;
@@ -177,6 +208,67 @@ async function refreshEvidence() {
   `;
 }
 
+async function refreshAssetGraph() {
+  if (!state.engagementId) {
+    $("assetGraphTable").innerHTML = "<p class=\"empty\">Create an engagement first.</p>";
+    return;
+  }
+  const payload = await api(`/engagements/${state.engagementId}/asset-graph`);
+  const labelById = Object.fromEntries(payload.nodes.map((node) => [node.node_id, node.label]));
+  const nodeRows = payload.nodes
+    .map(
+      (node) => `
+        <tr>
+          <td>${escapeHtml(node.node_type)}</td>
+          <td>${escapeHtml(node.label)}</td>
+          <td>${node.status ? `<span class="tag ${escapeHtml(node.status)}">${escapeHtml(node.status)}</span>` : "-"}</td>
+          <td>${escapeHtml(summarizeMetadata(node.metadata))}</td>
+        </tr>
+      `,
+    )
+    .join("");
+  const edgeRows = payload.edges
+    .map((edge) => {
+      const evidenceIds = edge.evidence_ids || [];
+      return `
+        <tr>
+          <td>${escapeHtml(edge.relation_type)}</td>
+          <td>${escapeHtml(labelById[edge.source_id] || edge.source_id)}</td>
+          <td>${escapeHtml(labelById[edge.target_id] || edge.target_id)}</td>
+          <td>${escapeHtml(edge.confidence)}</td>
+          <td>${escapeHtml(evidenceIds.join(", ") || "-")}</td>
+        </tr>
+      `;
+    })
+    .join("");
+  $("assetGraphTable").innerHTML = `
+    <div class="graph-summary">${escapeHtml(payload.nodes.length)} nodes / ${escapeHtml(payload.edges.length)} edges</div>
+    <table>
+      <thead>
+        <tr>
+          <th>Node type</th>
+          <th>Label</th>
+          <th>Status</th>
+          <th>Signals</th>
+        </tr>
+      </thead>
+      <tbody>${nodeRows || "<tr><td colspan=\"4\">No graph nodes yet.</td></tr>"}</tbody>
+    </table>
+    <table class="spaced-table">
+      <thead>
+        <tr>
+          <th>Relation</th>
+          <th>From</th>
+          <th>To</th>
+          <th>Confidence</th>
+          <th>Evidence</th>
+        </tr>
+      </thead>
+      <tbody>${edgeRows || "<tr><td colspan=\"5\">No relation edges yet.</td></tr>"}</tbody>
+    </table>
+  `;
+}
+
 async function refreshHostRuns() {
   if (!state.engagementId) {
     $("hostRunsTable").innerHTML = "<p class=\"empty\">Create an engagement first.</p>";
@@ -260,6 +352,7 @@ function renderSkillRecommendations(recommendations) {
 
 async function refreshAll() {
   await refreshAssets();
+  await refreshAssetGraph();
   await refreshHostRuns();
   await refreshEvidence();
   await refreshEvents();
