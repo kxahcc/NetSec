@@ -99,12 +99,26 @@ h2 {
 .asset-graph-panel,
 .handoff-panel,
 .host-runs-panel,
+.report-panel,
 .events-panel {
   grid-column: 2;
 }
 
+.report-panel,
 .events-panel {
   grid-column: 1 / -1;
+}
+
+.report-meta {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0.75rem 0;
+  color: #9fb3c8;
+  font-size: 0.85rem;
+}
+
+.report-meta code {
+  color: #d5e7fb;
 }
 
 .flow-panel {
@@ -195,6 +209,17 @@ button.primary:hover {
   align-items: center;
   gap: 8px;
   margin: 0 0 12px;
+}
+
+.probe-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 6px 12px;
+  margin-bottom: 12px;
+}
+
+.probe-options .inline-check {
+  margin-bottom: 0;
 }
 
 .hint {

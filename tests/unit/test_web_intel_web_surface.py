@@ -18,6 +18,8 @@ from netsec_web_intel_agent import (  # noqa: E402
     WebSurfaceProbeWorker,
     parse_httpx_jsonl,
     parse_katana_jsonl,
+    parse_naabu_jsonl,
+    parse_nmap_xml,
     parse_nuclei_jsonl,
     web_probe_target,
 )
@@ -65,6 +67,26 @@ def test_web_surface_probe_dry_run_plans_safe_commands_without_execution() -> No
     assert all(command.safe_only for command in result.planned_commands)
     assert all(command.argv[0] in {"httpx", "tlsx", "wafw00f", "cdncheck"} for command in result.planned_commands)
     assert result.command_results == ()
+
+
+def test_web_surface_probe_can_plan_explicit_port_service_tools() -> None:
+    result = WebSurfaceProbeWorker().run(
+        (approved_asset(),),
+        profile=WebSurfaceProbeProfile(
+            dry_run=True,
+            include_httpx=False,
+            include_tlsx=False,
+            include_wafw00f=False,
+            include_cdncheck=False,
+            include_naabu=True,
+            include_nmap=True,
+        ),
+    )
+
+    assert {command.tool_name for command in result.planned_commands} == {"naabu", "nmap"}
+    assert all(command.safe_only for command in result.planned_commands)
+    assert ("-top-ports", "100") in tuple(zip(result.planned_commands[0].argv, result.planned_commands[0].argv[1:]))
+    assert "-oX" in result.planned_commands[1].argv
 
 
 def test_nuclei_safe_policy_rejects_high_risk_severities_and_shapes_command() -> None:
@@ -179,3 +201,41 @@ def test_nuclei_jsonl_parser_creates_l3_candidate_findings() -> None:
     assert parsed.candidate_findings[0].category == "exposed-panel"
     assert parsed.candidate_findings[0].severity_signal == "medium"
     assert parsed.candidate_findings[0].evidence_refs[0].artifact_uri == "web-surface://test/nuclei"
+
+
+def test_naabu_and_nmap_parsers_create_service_observations() -> None:
+    naabu = parse_naabu_jsonl(
+        "\n".join(
+            [
+                '{"host":"www.example.test","port":443}',
+                '{"ip":"192.0.2.10","port":"22"}',
+            ]
+        )
+    )
+    assert {"https", "ssh"} <= set(naabu.web_surface.services)
+    assert any(observation.url == "https://www.example.test" for observation in naabu.web_surface.service_observations)
+    assert any(observation.service == "ssh" for observation in naabu.web_surface.service_observations)
+
+    nmap = parse_nmap_xml(
+        """
+        <nmaprun>
+          <host>
+            <address addr="192.0.2.20" addrtype="ipv4"/>
+            <ports>
+              <port protocol="tcp" portid="8080">
+                <state state="open"/>
+                <service name="http" product="nginx" version="1.24"/>
+              </port>
+              <port protocol="tcp" portid="25">
+                <state state="closed"/>
+                <service name="smtp"/>
+              </port>
+            </ports>
+          </host>
+        </nmaprun>
+        """
+    )
+
+    assert nmap.web_surface.services == ("http",)
+    assert nmap.web_surface.service_observations[0].url == "http://192.0.2.20:8080"
+    assert "nmap-product:nginx" in nmap.web_surface.technologies

@@ -4,6 +4,7 @@ import json
 import hashlib
 import shutil
 import subprocess
+import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any, Protocol
@@ -87,6 +88,8 @@ class WebSurfaceProbeProfile(BaseModel):
     include_cdncheck: bool = True
     include_katana: bool = False
     include_nuclei_safe: bool = False
+    include_naabu: bool = False
+    include_nmap: bool = False
     nuclei_safe_policy: NucleiSafeTemplatePolicy = Field(default_factory=NucleiSafeTemplatePolicy)
 
 
@@ -214,6 +217,8 @@ class WebSurfaceToolExecutionPolicy(BaseModel):
         "cdncheck",
         "katana",
         "nuclei",
+        "naabu",
+        "nmap",
     )
     timeout_seconds: float = Field(default=120.0, gt=0)
     max_stdout_bytes: int = Field(default=2_000_000, ge=1024)
@@ -454,6 +459,10 @@ def parse_web_surface_command_result(
         return parse_tlsx_jsonl(result.stdout)
     if result.command.tool_name == "katana":
         return parse_katana_jsonl(result.stdout)
+    if result.command.tool_name == "naabu":
+        return parse_naabu_jsonl(result.stdout)
+    if result.command.tool_name == "nmap":
+        return parse_nmap_xml(result.stdout)
     return ParsedWebSurfaceResult()
 
 
@@ -639,6 +648,87 @@ def parse_katana_jsonl(stdout: str) -> ParsedWebSurfaceResult:
     )
 
 
+def parse_naabu_jsonl(stdout: str) -> ParsedWebSurfaceResult:
+    services: list[str] = []
+    service_observations: list[WebServiceObservation] = []
+    warnings: list[str] = []
+    for line_number, document in _iter_jsonl(stdout, "naabu", warnings):
+        if not isinstance(document, dict):
+            warnings.append(f"naabu JSONL line {line_number} was not an object")
+            continue
+        host = _first_string(document, ("host", "ip", "hostname"))
+        port = _coerce_port(document.get("port"))
+        if not host or port is None:
+            warnings.append(f"naabu JSONL line {line_number} missing host or port")
+            continue
+        service = _service_name_for_port(port)
+        scheme = _scheme_for_service(service, port)
+        services.append(service)
+        service_observations.append(
+            _service_observation_from_network(
+                host=host,
+                port=port,
+                service=service,
+                scheme=scheme,
+                source_tool="naabu",
+            )
+        )
+    return ParsedWebSurfaceResult(
+        web_surface=WebSurface(
+            services=tuple(_dedupe(services)),
+            service_observations=tuple(_dedupe_service_observations(service_observations)),
+        ),
+        warnings=tuple(warnings),
+    )
+
+
+def parse_nmap_xml(stdout: str) -> ParsedWebSurfaceResult:
+    if not stdout.strip():
+        return ParsedWebSurfaceResult()
+    try:
+        root = ET.fromstring(stdout)
+    except ET.ParseError as exc:
+        return ParsedWebSurfaceResult(warnings=(f"nmap XML parse failed: {exc}",))
+    services: list[str] = []
+    technologies: list[str] = []
+    service_observations: list[WebServiceObservation] = []
+    for host_node in root.findall("host"):
+        host = _nmap_host_label(host_node)
+        if not host:
+            continue
+        for port_node in host_node.findall("./ports/port"):
+            state_node = port_node.find("state")
+            if state_node is not None and state_node.attrib.get("state") != "open":
+                continue
+            port = _coerce_port(port_node.attrib.get("portid"))
+            if port is None:
+                continue
+            service_node = port_node.find("service")
+            service = (
+                _coerce_str(service_node.attrib.get("name")) if service_node is not None else None
+            ) or _service_name_for_port(port)
+            scheme = _scheme_for_service(service, port)
+            technologies.extend(_nmap_technology_tokens(service_node))
+            services.append(service)
+            service_observations.append(
+                _service_observation_from_network(
+                    host=host,
+                    port=port,
+                    service=service,
+                    scheme=scheme,
+                    source_tool="nmap",
+                    technologies=_nmap_technology_tokens(service_node),
+                )
+            )
+    return ParsedWebSurfaceResult(
+        web_surface=WebSurface(
+            services=tuple(_dedupe(services)),
+            technologies=tuple(_dedupe(technologies)),
+            service_observations=tuple(_dedupe_service_observations(service_observations)),
+        )
+    )
+
+
 def _commands_for_asset(
     asset: Asset,
     target: str,
@@ -678,6 +768,20 @@ def _commands_for_asset(
             asset_id=asset.asset_id,
             argv=("cdncheck", "-i", host, "-json"),
             evidence_hint=f"web-surface://{asset.asset_id}/cdncheck/{host}",
+        )
+    if profile.include_naabu and host and _tool_enabled("naabu", selected):
+        yield WebSurfaceProbeCommand(
+            tool_name="naabu",
+            asset_id=asset.asset_id,
+            argv=("naabu", "-host", host, "-json", "-silent", "-top-ports", "100"),
+            evidence_hint=f"web-surface://{asset.asset_id}/naabu/{host}",
+        )
+    if profile.include_nmap and host and _tool_enabled("nmap", selected):
+        yield WebSurfaceProbeCommand(
+            tool_name="nmap",
+            asset_id=asset.asset_id,
+            argv=("nmap", "-Pn", "-sV", "--version-light", "--top-ports", "100", "-oX", "-", host),
+            evidence_hint=f"web-surface://{asset.asset_id}/nmap/{host}",
         )
     if profile.include_katana and _tool_enabled("katana", selected):
         for url in urls[:1]:
@@ -784,6 +888,30 @@ def _service_observation_from_url(
     )
 
 
+def _service_observation_from_network(
+    *,
+    host: str,
+    port: int,
+    service: str,
+    scheme: str | None,
+    source_tool: str,
+    technologies: tuple[str, ...] = (),
+    evidence_refs: tuple[EvidenceReference, ...] = (),
+) -> WebServiceObservation:
+    service_id = _service_id(host=host, port=port, service=service)
+    return WebServiceObservation(
+        service_id=service_id,
+        host=host,
+        port=port,
+        service=service,
+        scheme=scheme,
+        url=_url_for_network_service(host=host, port=port, scheme=scheme),
+        technologies=tuple(_dedupe(technologies)),
+        source_tool=source_tool,
+        evidence_refs=evidence_refs,
+    )
+
+
 def _service_id(*, host: str, port: int | None, service: str) -> str:
     value = f"{host.lower()}:{port or 'unknown'}:{service.lower()}"
     digest = hashlib.sha256(value.encode("utf-8")).hexdigest()[:20]
@@ -796,6 +924,81 @@ def _default_port_for_scheme(scheme: str) -> int | None:
     if scheme == "https":
         return 443
     return None
+
+
+def _url_for_network_service(*, host: str, port: int, scheme: str | None) -> str | None:
+    if scheme is None:
+        return None
+    default_port = _default_port_for_scheme(scheme)
+    suffix = "" if default_port == port else f":{port}"
+    return f"{scheme}://{host}{suffix}"
+
+
+def _scheme_for_service(service: str, port: int) -> str | None:
+    normalized = service.lower()
+    if normalized in {"https", "ssl/http", "https-alt"} or port in {443, 8443, 9443}:
+        return "https"
+    if normalized in {"http", "http-proxy", "http-alt"} or port in {80, 8080, 8000, 8888}:
+        return "http"
+    return None
+
+
+def _service_name_for_port(port: int) -> str:
+    if port in {443, 8443, 9443}:
+        return "https"
+    if port in {80, 8080, 8000, 8888}:
+        return "http"
+    if port == 22:
+        return "ssh"
+    if port == 25:
+        return "smtp"
+    if port in {53, 853}:
+        return "dns"
+    if port in {110, 995}:
+        return "pop3"
+    if port in {143, 993}:
+        return "imap"
+    if port == 445:
+        return "smb"
+    if port == 3389:
+        return "rdp"
+    return f"tcp/{port}"
+
+
+def _coerce_port(value: object) -> int | None:
+    if isinstance(value, int):
+        return value if 1 <= value <= 65535 else None
+    if isinstance(value, str) and value.isdigit():
+        parsed = int(value)
+        return parsed if 1 <= parsed <= 65535 else None
+    return None
+
+
+def _nmap_host_label(host_node: ET.Element) -> str | None:
+    for address_node in host_node.findall("address"):
+        address = _coerce_str(address_node.attrib.get("addr"))
+        if address:
+            return address
+    hostname_node = host_node.find("./hostnames/hostname")
+    if hostname_node is not None:
+        return _coerce_str(hostname_node.attrib.get("name"))
+    return None
+
+
+def _nmap_technology_tokens(service_node: ET.Element | None) -> tuple[str, ...]:
+    if service_node is None:
+        return ()
+    tokens: list[str] = []
+    for key, prefix in (
+        ("product", "product"),
+        ("version", "version"),
+        ("extrainfo", "extrainfo"),
+        ("ostype", "ostype"),
+    ):
+        value = _coerce_str(service_node.attrib.get(key))
+        if value:
+            tokens.append(f"nmap-{prefix}:{value}")
+    return tuple(_dedupe(tokens))
 
 
 def _coerce_status_code(document: dict[str, Any]) -> int | None:

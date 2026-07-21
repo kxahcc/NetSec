@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import shutil
 import sys
 from collections.abc import Iterator
@@ -175,6 +176,9 @@ def test_operator_console_static_entrypoint_is_served() -> None:
     assert "Asset Graph" in response.text
     assert "Select visible" in response.text
     assert "Reject selected" in response.text
+    assert "Report Preview" in response.text
+    assert "Download Markdown" in response.text
+    assert "Include Nmap version-light" in response.text
     assert "Skill Recommendations" in response.text
     assert "Model Provider" in response.text
     assert "Flow State" in response.text
@@ -272,6 +276,8 @@ def test_control_plane_api_reports_web_surface_tool_availability() -> None:
         "cdncheck",
         "katana",
         "nuclei",
+        "naabu",
+        "nmap",
     ]
 
 
@@ -477,6 +483,97 @@ def test_control_plane_api_returns_asset_graph_for_stage1_assessment() -> None:
     assert graph_after_assessment.json()["edges"][0]["source_id"] == asset_id
     assert graph_after_assessment.json()["edges"][0]["relation_type"] == "hosts_service"
     assert "evidence_ids" in graph_after_assessment.json()["edges"][0]
+
+
+def test_control_plane_api_returns_unified_report_preview_without_secret_leakage() -> None:
+    with workspace_temp_dir("api-report-preview") as temp_dir:
+        model_store = LocalModelConfigStore(
+            ModelProviderDefaults(),
+            config_path=temp_dir / "config" / "model-provider.json",
+            secret_path=temp_dir / "secrets" / "model-provider.env",
+            environ={},
+        )
+        model_store.update(
+            ModelProviderUpdate(
+                provider="openai_compatible",
+                model="report-model",
+                base_url="https://models.example.test",
+                api_path="/v1/chat/completions",
+                auth_env="MODEL_API_KEY",
+                api_key="secret-from-web",
+                actor_id="operator",
+            )
+        )
+        client = TestClient(create_app(model_config_store=model_store))
+        client.post(
+            "/engagements",
+            json={
+                "engagement_id": "eng-report-api-1",
+                "root_domains": ["example.test"],
+                "risk_mode": "standard_verify",
+            },
+        )
+        ingested = client.post(
+            "/engagements/eng-report-api-1/assets:ingest",
+            json={
+                "discoveries": [
+                    {
+                        "asset_type": "subdomain",
+                        "value": "www.example.test",
+                        "source_id": "manual-1",
+                        "source_type": "operator_manual",
+                    }
+                ]
+            },
+        )
+        asset_id = ingested.json()["assets"][0]["asset_id"]
+        client.post(
+            "/engagements/eng-report-api-1/assets:approve",
+            json={"asset_ids": [asset_id], "actor_id": "operator"},
+        )
+        client.post(
+            "/engagements/eng-report-api-1/web-surface:probe",
+            json={
+                "asset_ids": [asset_id],
+                "actor_id": "operator",
+                "profile": {
+                    "dry_run": True,
+                    "include_tlsx": False,
+                    "include_wafw00f": False,
+                    "include_cdncheck": False,
+                },
+            },
+        )
+        client.post(
+            "/engagements/eng-report-api-1/host-runs:prepare",
+            json={"asset_ids": [asset_id], "actor_id": "operator", "max_steps": 3},
+        )
+
+        response = client.get("/engagements/eng-report-api-1/report")
+
+        assert response.status_code == 200
+        assert response.json()["title"] == "NetSec Agent V2 Engagement Report: eng-report-api-1"
+        assert response.json()["schema_version"] == "netsec.report/1"
+        assert response.json()["report_id"].startswith("rpt_")
+        assert len(response.json()["source_sha256"]) == 64
+        assert response.json()["markdown_sha256"] == hashlib.sha256(response.json()["markdown"].encode("utf-8")).hexdigest()
+        assert "## Executive summary" in response.json()["markdown"]
+        assert "## Safety boundary" in response.json()["markdown"]
+        assert "## Web attack surface" in response.json()["markdown"]
+        assert "## Host Pentest handoff and runs" in response.json()["markdown"]
+        assert "## Remediation and next actions" in response.json()["markdown"]
+        assert "## Flow state and gate guidance" in response.json()["markdown"]
+        assert "secret-from-web" not in response.text
+        assert "report-model" in response.json()["markdown"]
+
+        markdown = client.get("/engagements/eng-report-api-1/report.md")
+
+        assert markdown.status_code == 200
+        assert markdown.headers["content-type"].startswith("text/markdown")
+        assert markdown.headers["x-netsec-report-id"] == response.json()["report_id"]
+        assert markdown.headers["x-netsec-report-source-sha256"] == response.json()["source_sha256"]
+        assert "attachment; filename=\"netsec-v2-eng-report-api-1-" in markdown.headers["content-disposition"]
+        assert "secret-from-web" not in markdown.text
 
 
 def test_control_plane_api_runs_web_surface_probe_for_approved_assets_and_enriches_handoff() -> None:

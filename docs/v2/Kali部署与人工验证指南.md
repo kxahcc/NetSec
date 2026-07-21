@@ -173,8 +173,8 @@ curl http://127.0.0.1:8765/model-provider
 | 7 | 对 CDN/shared IP/cross-domain 等风险资产检查提示 | Handoff 面板显示 boundary assessment |
 | 8 | 使用 `Select visible` 或逐项勾选多个资产，再点击 `Approve selected` | 选中资产状态变为 `approved`，事件流出现 `assets.approved`；明显越界资产可用 `Reject selected` 批量拒绝；Flow State 显示待 Web assessment 覆盖 |
 | 9 | 在运行 Web surface 前尝试 `Preview handoff` 或 `Prepare Host run` | 控制面返回缺少 Web assessment 的阻断信息，不产生 Host run |
-| 10 | 保持 `Dry-run Web surface commands first` 勾选，点击 `Run web surface probe` | Web Surface 面板显示 httpx/tlsx/wafw00f/cdncheck 等 planned commands；事件流出现 `web_surface.assessed`，assessment 记录实际覆盖资产、Web service observations 和 `hosts_service` relations；Flow State 显示可进入 Stage 2 handoff |
-| 11 | 在授权 Kali 环境确认命令后，可取消 dry-run 再次点击 `Run web surface probe` | 控制面执行 allowlist 内安全工具，记录 command results、Web surface、URL/path/API/后台/登录/暴露面分类、service observations、relations、候选 findings 和 warnings；stdout/stderr artifact 写入 `runtime/evidence/web-surface/` |
+| 10 | 保持 `Dry-run Web surface commands first` 勾选，点击 `Run web surface probe` | Web Surface 面板显示 httpx/tlsx/wafw00f/cdncheck 等 planned commands；若显式勾选 katana、Nuclei safe、naabu 或 Nmap，也会显示对应安全命令；事件流出现 `web_surface.assessed`，assessment 记录实际覆盖资产、Web service observations 和 `hosts_service` relations；Flow State 显示可进入 Stage 2 handoff |
+| 11 | 在授权 Kali 环境确认命令后，可取消 dry-run 再次点击 `Run web surface probe` | 控制面执行 allowlist 内安全工具，记录 command results、Web surface、URL/path/API/后台/登录/暴露面分类、service observations、relations、候选 findings 和 warnings；启用 naabu/Nmap 时还会进行 `port_scan` 配额检查；stdout/stderr artifact 写入 `runtime/evidence/web-surface/` |
 | 12 | 检查 Web Security Candidates | 看到最新 Stage 1 assessment 的 assessed assets、URL/API/后台/登录/暴露面摘要、候选 findings、stage cap 和 evidence IDs |
 | 13 | 检查 Asset Graph | 看到 candidate/approved asset 节点、Web service 节点、`hosts_service` 关系边、confidence 和 relation evidence IDs；dry-run 关系边可无 evidence IDs |
 | 14 | 检查 Evidence Explorer | 看到 Stage 1 evidence refs、target binding、artifact URI/hash 和 confidence；dry-run 可能为空，真实执行应有 artifact refs |
@@ -200,6 +200,7 @@ curl http://127.0.0.1:8765/model-provider
 | Web surface 结果 | assessed asset ids、planned commands、command results、artifact_uri/artifact_hash、URL/path/API/后台/登录/暴露面分类、service observations、relations、技术栈/CDN/WAF、候选 findings、warnings |
 | Web Security Candidates | assessment_present、assessed asset ids、surface summary、candidate findings、stage cap、evidence IDs |
 | Asset Graph 结果 | asset nodes、web_service nodes、relation edges、confidence、relation evidence IDs |
+| Report Preview | `report_id`、source/markdown hash、safety boundary、Web surface、Host runs、修复建议、audit trail 和 Markdown 下载是否可用 |
 | Host run 结果 | 是否进入 prepared/running/succeeded/failed，PID、exit code、日志目录 |
 | 模型配置 | provider/model/base URL/API path/auth env、configured 状态；不要记录 key 值 |
 | 证据 | 终端输出、页面截图、事件列表、handoff invocation、Host run 日志 |

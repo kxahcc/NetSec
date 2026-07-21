@@ -23,8 +23,8 @@ Current implementation:
 | `netsec_web_intel_agent.normalization` | Candidate asset normalization, stable asset IDs, source merge, deduplication |
 | `netsec_web_intel_agent.boundary` | Manual-confirmation checks for CDN/WAF/shared IP/wildcard DNS/cross-domain redirect/low ownership confidence |
 | `netsec_web_intel_agent.assessment` | Builds `AssetAssessmentPackage` from approved assets, Web surface, evidence, findings, and recommended paths |
-| `netsec_web_intel_agent.web_surface` | Approved-only Web probing plan/execution, Nuclei safe template policy, safe parser layer, stdout/stderr evidence artifact persistence, URL/path/API/admin/login/exposure surface classification, Web service observations, and `hosts_service` relation generation |
-| Passive discovery | Planned |
+| `netsec_web_intel_agent.web_surface` | Approved-only Web probing plan/execution, Nuclei safe template policy, optional katana/naabu/Nmap planning and parser layer, stdout/stderr evidence artifact persistence, URL/path/API/admin/login/exposure surface classification, Web service observations, and `hosts_service` relation generation |
+| Passive discovery | Started with scope seed/subfinder/amass dry-run planning and parser layer |
 | Active probing | Started and approval-gated |
 
 Worker roles planned:

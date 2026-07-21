@@ -1,0 +1,556 @@
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import datetime, timezone
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from netsec_v2_contracts import AgentEvent, Asset, EvidenceReference, HostRunRecord, ScopePolicySnapshot
+
+from .store import EngagementRecord, WebAssessmentRecord
+
+MAX_REPORT_ITEMS = 100
+REPORT_SCHEMA_VERSION = "netsec.report/1"
+
+
+class ReportSection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    section_id: str
+    title: str
+    summary: str
+    items: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
+
+
+class EngagementReportResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: str = Field(default=REPORT_SCHEMA_VERSION)
+    engagement_id: str
+    report_id: str
+    generated_at: datetime
+    title: str
+    executive_summary: str
+    safety_boundary: tuple[str, ...]
+    source_sha256: str
+    markdown_sha256: str
+    metrics: dict[str, int | bool | str]
+    sections: tuple[ReportSection, ...]
+    markdown: str
+
+
+def build_engagement_report(
+    *,
+    engagement: EngagementRecord,
+    assets: tuple[Asset, ...],
+    assessment: WebAssessmentRecord | None,
+    host_runs: tuple[HostRunRecord, ...],
+    events: tuple[AgentEvent, ...],
+    flow_state: Any,
+) -> EngagementReportResponse:
+    flow = flow_state.model_dump(mode="json")
+    generated_at = datetime.now(timezone.utc)
+    evidence_refs = assessment.evidence_refs if assessment else ()
+    candidate_findings = assessment.candidate_findings if assessment else ()
+    sections = (
+        _scope_section(engagement.scope_snapshot),
+        _asset_section(assets),
+        _web_surface_section(assessment),
+        _finding_section(candidate_findings),
+        _evidence_section(evidence_refs),
+        _host_run_section(host_runs),
+        _remediation_section(assessment, flow),
+        _flow_section(flow),
+        _audit_section(events),
+    )
+    metrics = {
+        **{key: value for key, value in flow.get("metrics", {}).items() if isinstance(value, (int, bool, str))},
+        "event_count": len(events),
+        "report_section_count": len(sections),
+    }
+    executive_summary = _executive_summary(
+        assets=assets,
+        assessment=assessment,
+        host_runs=host_runs,
+        flow=flow,
+    )
+    safety_boundary = (
+        "Stage 1 Web Asset Intelligence remains non-destructive and records candidate findings only.",
+        "Stage 2 handoff requires approved assets covered by the latest Web surface assessment.",
+        "Host Agent RCE, L4 and L5 actions remain under the V1 ScopeGuard, PolicyEngine and Human Gate.",
+        "The report references target-bound evidence artifacts and does not embed raw tool output or secrets.",
+    )
+    source_sha256 = _sha256_json(
+        {
+            "schema_version": REPORT_SCHEMA_VERSION,
+            "engagement_id": engagement.engagement_id,
+            "scope_snapshot_id": engagement.scope_snapshot.snapshot_id,
+            "executive_summary": executive_summary,
+            "safety_boundary": list(safety_boundary),
+            "metrics": metrics,
+            "sections": [section.model_dump(mode="json") for section in sections],
+        }
+    )
+    title = f"NetSec Agent V2 Engagement Report: {engagement.engagement_id}"
+    response = EngagementReportResponse(
+        engagement_id=engagement.engagement_id,
+        report_id=f"rpt_{source_sha256[:16]}",
+        generated_at=generated_at,
+        title=title,
+        executive_summary=executive_summary,
+        safety_boundary=safety_boundary,
+        source_sha256=source_sha256,
+        markdown_sha256="",
+        metrics=metrics,
+        sections=sections,
+        markdown="",
+    )
+    markdown = _markdown_report(response)
+    return response.model_copy(
+        update={
+            "markdown": markdown,
+            "markdown_sha256": hashlib.sha256(markdown.encode("utf-8")).hexdigest(),
+        }
+    )
+
+
+def markdown_report_filename(report: EngagementReportResponse) -> str:
+    engagement_token = _filename_token(report.engagement_id)
+    return f"netsec-v2-{engagement_token}-{report.report_id}.md"
+
+
+def _executive_summary(
+    *,
+    assets: tuple[Asset, ...],
+    assessment: WebAssessmentRecord | None,
+    host_runs: tuple[HostRunRecord, ...],
+    flow: dict[str, Any],
+) -> str:
+    approved_count = sum(1 for asset in assets if asset.status.value == "approved")
+    url_count = len(assessment.web_surface.urls) if assessment else 0
+    finding_count = len(assessment.candidate_findings) if assessment else 0
+    return (
+        f"Current phase is {flow.get('current_phase', 'unknown')}. "
+        f"The engagement contains {len(assets)} asset(s), {approved_count} approved asset(s), "
+        f"{url_count} observed Web URL(s), {finding_count} non-destructive Web candidate finding(s), "
+        f"and {len(host_runs)} Host Agent run record(s)."
+    )
+
+
+def _scope_section(scope: ScopePolicySnapshot) -> ReportSection:
+    return ReportSection(
+        section_id="scope",
+        title="Scope and authorization",
+        summary="Immutable authorization snapshot used by Stage 1 and Stage 2.",
+        items=(
+            {
+                "snapshot_id": scope.snapshot_id,
+                "allowed_roots": list(scope.allowed_roots),
+                "risk_mode": scope.risk_mode.value,
+                "denied_patterns": list(scope.denied_patterns),
+                "quotas": scope.quotas.model_dump(mode="json"),
+                "credential_ref_count": len(scope.credential_refs),
+                "created_at": scope.created_at.isoformat(),
+            },
+        ),
+    )
+
+
+def _asset_section(assets: tuple[Asset, ...]) -> ReportSection:
+    items = [
+        {
+            "asset_id": asset.asset_id,
+            "type": asset.asset_type.value,
+            "value": asset.value,
+            "status": asset.status.value,
+            "ownership_confidence": asset.ownership_confidence.value,
+            "risk_flags": list(asset.risk_flags),
+            "source_count": len(asset.sources),
+        }
+        for asset in assets
+    ]
+    return ReportSection(
+        section_id="assets",
+        title="Assets and operator decisions",
+        summary="Normalized assets with approval state and boundary hints.",
+        items=_bounded_items(items),
+    )
+
+
+def _web_surface_section(assessment: WebAssessmentRecord | None) -> ReportSection:
+    if assessment is None:
+        return ReportSection(
+            section_id="web_surface",
+            title="Web attack surface",
+            summary="No Web surface assessment has been recorded yet.",
+        )
+    surface = assessment.web_surface
+    items: list[dict[str, Any]] = [
+        {
+            "assessed_asset_ids": list(assessment.asset_ids),
+            "urls": list(surface.urls),
+            "observed_paths": list(surface.observed_paths),
+            "api_endpoints": list(surface.api_endpoints),
+            "admin_interfaces": list(surface.admin_interfaces),
+            "login_interfaces": list(surface.login_interfaces),
+            "exposure_signals": list(surface.exposure_signals),
+            "technologies": list(surface.technologies),
+            "waf": surface.waf,
+            "cdn": surface.cdn,
+            "services": list(surface.services),
+            "service_observation_count": len(surface.service_observations),
+            "relation_count": len(assessment.relations),
+        }
+    ]
+    items.extend(
+        {
+            "service_id": observation.service_id,
+            "host": observation.host,
+            "port": observation.port,
+            "service": observation.service,
+            "url": observation.url,
+            "status_code": observation.status_code,
+            "title": observation.title,
+            "technologies": list(observation.technologies),
+            "evidence_ids": [ref.evidence_id for ref in observation.evidence_refs],
+        }
+        for observation in surface.service_observations
+    )
+    return ReportSection(
+        section_id="web_surface",
+        title="Web attack surface",
+        summary="Approved Stage 1 Web surface observations and asset-service relations.",
+        items=_bounded_items(items),
+    )
+
+
+def _finding_section(findings: tuple[Any, ...]) -> ReportSection:
+    return ReportSection(
+        section_id="web_findings",
+        title="Web security candidates",
+        summary="Non-destructive candidate findings. These are not Host compromise proof.",
+        items=_bounded_items(
+            [
+                {
+                    "finding_id": finding.finding_id,
+                    "title": finding.title,
+                    "category": finding.category,
+                    "severity_signal": finding.severity_signal,
+                    "stage_cap": finding.stage_cap,
+                    "evidence_ids": [ref.evidence_id for ref in finding.evidence_refs],
+                }
+                for finding in findings
+            ]
+        ),
+    )
+
+
+def _evidence_section(evidence_refs: tuple[EvidenceReference, ...]) -> ReportSection:
+    return ReportSection(
+        section_id="evidence",
+        title="Evidence references",
+        summary="Target-bound evidence references used by the report. Raw artifact content is not embedded.",
+        items=_bounded_items(
+            [
+                {
+                    "evidence_id": ref.evidence_id,
+                    "stage": ref.stage.value,
+                    "type": ref.evidence_type.value,
+                    "target": _target_label(ref),
+                    "artifact_uri": ref.artifact_uri,
+                    "artifact_hash": ref.artifact_hash,
+                    "confidence": ref.confidence,
+                }
+                for ref in evidence_refs
+            ]
+        ),
+    )
+
+
+def _host_run_section(host_runs: tuple[HostRunRecord, ...]) -> ReportSection:
+    return ReportSection(
+        section_id="host_runs",
+        title="Host Pentest handoff and runs",
+        summary="Stage 2 jobs prepared or started from approved and assessed assets.",
+        items=_bounded_items(
+            [
+                {
+                    "run_id": run.run_id,
+                    "status": run.status.value,
+                    "target": _host_run_target(run),
+                    "execution_requested": run.execution_requested,
+                    "skill_refs": list(run.handoff.skill_refs),
+                    "process_id": run.process_id,
+                    "log_artifact_uri": run.log_artifact_uri,
+                }
+                for run in host_runs
+            ]
+        ),
+    )
+
+
+def _remediation_section(assessment: WebAssessmentRecord | None, flow: dict[str, Any]) -> ReportSection:
+    items: list[dict[str, Any]] = []
+    if assessment is None:
+        items.append(
+            {
+                "priority": "workflow",
+                "driver": "stage1_missing",
+                "recommendation": "Complete approved-asset Web surface assessment before producing remediation or Stage 2 handoff decisions.",
+                "evidence_ids": [],
+            }
+        )
+    else:
+        for finding in assessment.candidate_findings:
+            items.append(
+                {
+                    "priority": _finding_priority(finding.severity_signal),
+                    "driver": finding.category,
+                    "recommendation": _finding_remediation(finding),
+                    "evidence_ids": [ref.evidence_id for ref in finding.evidence_refs],
+                }
+            )
+        surface = assessment.web_surface
+        if surface.exposure_signals:
+            items.append(
+                {
+                    "priority": "high",
+                    "driver": "exposure_signals",
+                    "recommendation": "Remove public debug/config/backup endpoints, validate that no secrets were exposed, and keep artifact refs for owner follow-up.",
+                    "sample": list(surface.exposure_signals[:5]),
+                }
+            )
+        if surface.admin_interfaces:
+            items.append(
+                {
+                    "priority": "medium",
+                    "driver": "admin_interfaces",
+                    "recommendation": "Require authentication, MFA where applicable, source restrictions, and explicit owner approval before deeper testing.",
+                    "sample": list(surface.admin_interfaces[:5]),
+                }
+            )
+        if surface.login_interfaces:
+            items.append(
+                {
+                    "priority": "medium",
+                    "driver": "login_interfaces",
+                    "recommendation": "Review auth flow, rate limiting, lockout, session cookie settings, and credential-testing policy before any active validation.",
+                    "sample": list(surface.login_interfaces[:5]),
+                }
+            )
+        if surface.api_endpoints:
+            items.append(
+                {
+                    "priority": "medium",
+                    "driver": "api_endpoints",
+                    "recommendation": "Inventory API schemas and authorization boundaries; prefer safe contract checks before vulnerability-specific tests.",
+                    "sample": list(surface.api_endpoints[:5]),
+                }
+            )
+        if surface.cdn or surface.waf:
+            items.append(
+                {
+                    "priority": "boundary",
+                    "driver": "cdn_waf_origin",
+                    "recommendation": "Confirm origin ownership and avoid direct shared-IP Host handoff unless the exact host/service is approved.",
+                    "cdn": surface.cdn,
+                    "waf": surface.waf,
+                }
+            )
+    for action in flow.get("recommended_actions", [])[:5]:
+        items.append(
+            {
+                "priority": "workflow",
+                "driver": "flow_state",
+                "recommendation": action,
+                "evidence_ids": [],
+            }
+        )
+    return ReportSection(
+        section_id="remediation",
+        title="Remediation and next actions",
+        summary="Defensive remediation guidance and operator workflow actions derived from bounded evidence.",
+        items=_bounded_items(items),
+    )
+
+
+def _flow_section(flow: dict[str, Any]) -> ReportSection:
+    return ReportSection(
+        section_id="flow_state",
+        title="Flow state and gate guidance",
+        summary="Supervisor read-only summary of phase, gates, blockers and recommended next actions.",
+        items=(
+            {
+                "current_phase": flow.get("current_phase"),
+                "ready_for_handoff": flow.get("ready_for_handoff"),
+                "model_provider": flow.get("metrics", {}).get("model_provider"),
+                "model": flow.get("metrics", {}).get("model"),
+                "blockers": flow.get("blockers", []),
+                "recommended_actions": flow.get("recommended_actions", []),
+                "metrics": flow.get("metrics", {}),
+            },
+        ),
+    )
+
+
+def _audit_section(events: tuple[AgentEvent, ...]) -> ReportSection:
+    tail = events[-20:]
+    return ReportSection(
+        section_id="audit",
+        title="Audit event trail",
+        summary=f"{len(events)} append-only event(s) recorded. Showing the latest {len(tail)}.",
+        items=tuple(
+            {
+                "event_id": event.event_id,
+                "event_type": event.event_type,
+                "actor": event.actor,
+                "run_id": event.run_id,
+                "created_at": event.created_at.isoformat(),
+            }
+            for event in tail
+        ),
+    )
+
+
+def _finding_priority(severity: str) -> str:
+    normalized = severity.lower().strip()
+    if normalized in {"critical", "high"}:
+        return "high"
+    if normalized in {"medium", "moderate"}:
+        return "medium"
+    if normalized in {"low", "info", "informational"}:
+        return "low"
+    return "review"
+
+
+def _finding_remediation(finding: Any) -> str:
+    haystack = f"{finding.category} {finding.title}".lower()
+    if any(token in haystack for token in ("env", "secret", "credential", "token", "key")):
+        return "Remove public secret/config exposure, rotate potentially exposed credentials, and add automated checks for future deployments."
+    if any(token in haystack for token in ("git", "svn", "backup", "dump", "sql", "bak")):
+        return "Block source/archive/database dump exposure at the web tier and verify deployment packaging excludes sensitive files."
+    if any(token in haystack for token in ("debug", "actuator", "phpinfo", "server-status", "trace")):
+        return "Disable debug/status endpoints in production or restrict them to trusted administrative networks."
+    if any(token in haystack for token in ("admin", "panel", "console", "dashboard", "manager")):
+        return "Protect management interfaces with strong authentication, MFA and source restrictions; log owner approval before deeper tests."
+    if any(token in haystack for token in ("swagger", "openapi", "graphql", "api")):
+        return "Review API authentication and object-level authorization, then run safe schema-aware checks before exploit-level validation."
+    if any(token in haystack for token in ("cors", "header", "hsts", "tls", "ssl")):
+        return "Harden web/TLS security headers and verify the fix with a repeat safe-template assessment."
+    return "Triage the candidate with its evidence refs, assign an owner, and require higher-grade proof before treating it as compromise."
+
+
+def _target_label(ref: EvidenceReference) -> str:
+    binding = ref.target_binding
+    for value in (binding.url, binding.domain, binding.ip, binding.service, binding.run_id, binding.asset_id):
+        if value:
+            return str(value)
+    return "-"
+
+
+def _host_run_target(run: HostRunRecord) -> str:
+    target = run.handoff.target
+    for value in (target.url, target.host, target.ip, target.service):
+        if value:
+            return str(value)
+    return target.asset_id
+
+
+def _bounded_items(items: list[dict[str, Any]]) -> tuple[dict[str, Any], ...]:
+    if len(items) <= MAX_REPORT_ITEMS:
+        return tuple(items)
+    return tuple(
+        [
+            *items[:MAX_REPORT_ITEMS],
+            {
+                "truncated": True,
+                "omitted_item_count": len(items) - MAX_REPORT_ITEMS,
+            },
+        ]
+    )
+
+
+def _sha256_json(payload: dict[str, Any]) -> str:
+    data = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(data).hexdigest()
+
+
+def _filename_token(value: str) -> str:
+    token = "".join(char if char.isalnum() or char in {"-", "_", "."} else "-" for char in value)
+    token = token.strip(".-_")
+    return token[:80] or "engagement"
+
+
+def _markdown_report(report: EngagementReportResponse) -> str:
+    lines = [
+        f"# {report.title}",
+        "",
+        f"Report ID: `{report.report_id}`",
+        "",
+        f"Generated at: `{report.generated_at.isoformat()}`",
+        "",
+        f"Source SHA-256: `{report.source_sha256}`",
+        "",
+        "## Executive summary",
+        "",
+        report.executive_summary,
+        "",
+        "## Safety boundary",
+        "",
+        *[f"- {item}" for item in report.safety_boundary],
+        "",
+    ]
+    for section in report.sections:
+        lines.extend(_markdown_section(section))
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def _markdown_section(section: ReportSection) -> list[str]:
+    lines = [
+        f"## {section.title}",
+        "",
+        section.summary,
+        "",
+    ]
+    if not section.items:
+        lines.extend(["No items recorded.", ""])
+        return lines
+    keys = _section_keys(section.items)
+    lines.append(_markdown_table(keys, section.items))
+    lines.append("")
+    return lines
+
+
+def _section_keys(items: tuple[dict[str, Any], ...]) -> list[str]:
+    keys: list[str] = []
+    for item in items:
+        for key in item:
+            if key not in keys:
+                keys.append(key)
+        if len(keys) >= 8:
+            break
+    return keys[:8]
+
+
+def _markdown_table(headers: list[str], rows: tuple[dict[str, Any], ...]) -> str:
+    header = "| " + " | ".join(_md_cell(item) for item in headers) + " |"
+    divider = "| " + " | ".join("---" for _ in headers) + " |"
+    body = [
+        "| " + " | ".join(_md_cell(row.get(header_name, "-")) for header_name in headers) + " |"
+        for row in rows
+    ]
+    return "\n".join([header, divider, *body])
+
+
+def _md_cell(value: Any) -> str:
+    if isinstance(value, (list, tuple)):
+        text = ", ".join(str(item) for item in value) or "-"
+    elif isinstance(value, dict):
+        text = ", ".join(f"{key}={val}" for key, val in value.items()) or "-"
+    elif value is None:
+        text = "-"
+    else:
+        text = str(value)
+    return text.replace("|", "\\|").replace("\n", " ")[:240]

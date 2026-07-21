@@ -269,6 +269,31 @@ async function refreshEvidence() {
   `;
 }
 
+async function refreshReport() {
+  if (!state.engagementId) {
+    $("reportMeta").innerHTML = "";
+    setOutput("reportPreview", "Create an engagement first.");
+    return;
+  }
+  const engagementId = encodeURIComponent(state.engagementId);
+  const payload = await api(`/engagements/${engagementId}/report`);
+  $("reportMeta").innerHTML = `
+    <span>Report ID: <code>${escapeHtml(payload.report_id)}</code></span>
+    <span>Source SHA-256: <code>${escapeHtml(payload.source_sha256)}</code></span>
+    <span>Markdown SHA-256: <code>${escapeHtml(payload.markdown_sha256)}</code></span>
+  `;
+  setOutput("reportPreview", payload.markdown);
+}
+
+function downloadReport() {
+  if (!state.engagementId) {
+    $("reportMeta").innerHTML = "";
+    setOutput("reportPreview", "Create an engagement first.");
+    return;
+  }
+  window.location.href = `/engagements/${encodeURIComponent(state.engagementId)}/report.md`;
+}
+
 async function refreshFlowState() {
   if (!state.engagementId) {
     $("flowStateTable").innerHTML = "<p class=\"empty\">Create an engagement first.</p>";
@@ -551,10 +576,13 @@ async function refreshAll() {
   await refreshHostRuns();
   await refreshEvidence();
   await refreshFlowState();
+  await refreshReport();
   await refreshEvents();
 }
 
 $("refreshModelProvider").addEventListener("click", refreshModelProvider);
+$("refreshReport").addEventListener("click", refreshReport);
+$("downloadReport").addEventListener("click", downloadReport);
 
 $("saveModelProvider").addEventListener("click", async () => {
   try {
@@ -766,8 +794,10 @@ $("probeWebSurface").addEventListener("click", async () => {
           include_tlsx: true,
           include_wafw00f: true,
           include_cdncheck: true,
-          include_katana: false,
-          include_nuclei_safe: false,
+          include_katana: $("webSurfaceKatana").checked,
+          include_nuclei_safe: $("webSurfaceNucleiSafe").checked,
+          include_naabu: $("webSurfaceNaabu").checked,
+          include_nmap: $("webSurfaceNmap").checked,
         },
       }),
     });

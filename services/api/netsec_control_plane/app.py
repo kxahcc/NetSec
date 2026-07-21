@@ -7,6 +7,7 @@ from typing import Any
 
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
+from fastapi.responses import PlainTextResponse
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
@@ -53,6 +54,7 @@ from .model_config import (
     ModelProviderStatus,
     ModelProviderUpdate,
 )
+from .reporting import EngagementReportResponse, build_engagement_report, markdown_report_filename
 from .server import ServerSettings, require_safe_bind
 from .sql_store import create_control_plane_store
 from .store import ControlPlaneStore, WebAssessmentRecord
@@ -371,6 +373,32 @@ def create_app(
     app.state.host_run_scheduler = active_host_scheduler
     _mount_operator_console(app)
 
+    def current_engagement_report(engagement_id: str) -> EngagementReportResponse:
+        engagement = active_store.get_engagement(engagement_id)
+        assets = active_store.list_assets(engagement_id)
+        assessment = active_store.get_web_assessment(engagement_id)
+        host_runs = active_store.list_host_runs(engagement_id)
+        events = active_store.list_events(engagement_id)
+        try:
+            model_provider = active_model_config_store.get_status()
+        except ValueError:
+            model_provider = None
+        flow_state = _build_flow_state(
+            engagement_id,
+            assets=assets,
+            assessment=assessment,
+            host_runs=host_runs,
+            model_provider=model_provider,
+        )
+        return build_engagement_report(
+            engagement=engagement,
+            assets=assets,
+            assessment=assessment,
+            host_runs=host_runs,
+            events=events,
+            flow_state=flow_state,
+        )
+
     @app.exception_handler(ContractViolation)
     async def contract_violation_handler(_, exc: ContractViolation):  # type: ignore[no-untyped-def]
         return JSONResponse(status_code=400, content={"detail": str(exc)})
@@ -514,6 +542,24 @@ def create_app(
             model_provider=model_provider,
         )
 
+    @app.get("/engagements/{engagement_id}/report", response_model=EngagementReportResponse)
+    def get_engagement_report(engagement_id: str) -> EngagementReportResponse:
+        return current_engagement_report(engagement_id)
+
+    @app.get("/engagements/{engagement_id}/report.md", response_class=PlainTextResponse)
+    def download_engagement_report_markdown(engagement_id: str) -> PlainTextResponse:
+        report = current_engagement_report(engagement_id)
+        return PlainTextResponse(
+            report.markdown,
+            media_type="text/markdown; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="{markdown_report_filename(report)}"',
+                "X-NetSec-Report-Id": report.report_id,
+                "X-NetSec-Report-Source-Sha256": report.source_sha256,
+                "X-NetSec-Report-Markdown-Sha256": report.markdown_sha256,
+            },
+        )
+
     @app.get("/web-intel/passive-discovery/tools", response_model=PassiveToolAvailabilityResponse)
     def inspect_passive_discovery_tools() -> PassiveToolAvailabilityResponse:
         return PassiveToolAvailabilityResponse(tools=LocalPassiveCommandRunner().inspect_tools())
@@ -575,6 +621,11 @@ def create_app(
     def run_web_surface_probe(engagement_id: str, request: WebSurfaceProbeRequest) -> WebSurfaceProbeResponse:
         record = active_store.get_engagement(engagement_id)
         require_quota_available(record.scope_snapshot.quotas, "http_probe", requested=len(request.asset_ids))
+        selected_tools = set(request.profile.tool_names)
+        naabu_selected = request.profile.include_naabu and (not selected_tools or "naabu" in selected_tools)
+        nmap_selected = request.profile.include_nmap and (not selected_tools or "nmap" in selected_tools)
+        if naabu_selected or nmap_selected:
+            require_quota_available(record.scope_snapshot.quotas, "port_scan", requested=len(request.asset_ids))
         assets = tuple(active_store.get_asset(engagement_id, asset_id) for asset_id in request.asset_ids)
         runner = None if request.profile.dry_run else LocalWebSurfaceCommandRunner()
         artifact_store = None if request.profile.dry_run else WebSurfaceArtifactStore()
@@ -804,6 +855,7 @@ def _build_flow_state(
             "completed_host_run_count": len(completed_runs),
             "model_provider_configured": model_configured,
             "model_provider": model_provider.provider if model_provider else "invalid",
+            "model": model_provider.model if model_provider else "invalid",
         },
         steps=tuple(
             _flow_steps(

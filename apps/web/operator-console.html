@@ -146,6 +146,24 @@
           <input id="webSurfaceDryRun" type="checkbox" checked />
           Dry-run Web surface commands first
         </label>
+        <div class="probe-options">
+          <label class="inline-check">
+            <input id="webSurfaceKatana" type="checkbox" />
+            Include katana crawl
+          </label>
+          <label class="inline-check">
+            <input id="webSurfaceNucleiSafe" type="checkbox" />
+            Include Nuclei safe templates
+          </label>
+          <label class="inline-check">
+            <input id="webSurfaceNaabu" type="checkbox" />
+            Include naabu top ports
+          </label>
+          <label class="inline-check">
+            <input id="webSurfaceNmap" type="checkbox" />
+            Include Nmap version-light
+          </label>
+        </div>
         <div id="assetsTable" class="table-shell"></div>
       </section>
 
@@ -200,6 +218,20 @@
         </div>
         <p class="hint">Stage 1 evidence refs show artifact URI/hash and target binding. Host evidence will join this view after V1 sync lands.</p>
         <div id="evidenceTable" class="table-shell"></div>
+      </section>
+
+      <section class="panel report-panel">
+        <div class="panel-heading">
+          <h2>Report Preview</h2>
+          <span>Unified engagement report</span>
+        </div>
+        <p class="hint">Read-only Markdown report generated from scope, assets, Web assessment, evidence refs, Host runs and Flow State. Raw tool output and secrets are not embedded.</p>
+        <div class="button-row">
+          <button id="refreshReport">Refresh report</button>
+          <button id="downloadReport">Download Markdown</button>
+        </div>
+        <div id="reportMeta" class="report-meta"></div>
+        <pre id="reportPreview" class="output tall"></pre>
       </section>
 
       <section class="panel events-panel">
