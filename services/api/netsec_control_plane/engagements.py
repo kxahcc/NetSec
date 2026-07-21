@@ -1,0 +1,48 @@
+from __future__ import annotations
+
+from uuid import uuid4
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from netsec_v2_contracts import LayeredQuotas, RiskMode, ScopePolicySnapshot
+from netsec_web_intel_agent import normalize_asset_value
+from netsec_v2_contracts import AssetType
+
+
+class EngagementCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    engagement_id: str = Field(default_factory=lambda: f"eng_{uuid4().hex}", min_length=1)
+    root_domains: tuple[str, ...] = Field(default_factory=tuple)
+    cidrs: tuple[str, ...] = Field(default_factory=tuple)
+    asns: tuple[str, ...] = Field(default_factory=tuple)
+    denied_patterns: tuple[str, ...] = Field(default_factory=tuple)
+    risk_mode: RiskMode = RiskMode.SAFE_RECON
+    quotas: LayeredQuotas = Field(default_factory=LayeredQuotas)
+
+    @field_validator("root_domains", "cidrs", "asns", "denied_patterns")
+    @classmethod
+    def strip_items(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        return tuple(item.strip() for item in value if item.strip())
+
+
+def create_scope_policy_snapshot(request: EngagementCreateRequest) -> ScopePolicySnapshot:
+    allowed_roots = _normalized_allowed_roots(request)
+    if not allowed_roots:
+        raise ValueError("engagement requires at least one root_domain, cidr, or asn")
+    return ScopePolicySnapshot(
+        snapshot_id=f"scope_{uuid4().hex}",
+        engagement_id=request.engagement_id,
+        allowed_roots=allowed_roots,
+        denied_patterns=tuple(sorted(set(request.denied_patterns))),
+        risk_mode=request.risk_mode,
+        quotas=request.quotas,
+    )
+
+
+def _normalized_allowed_roots(request: EngagementCreateRequest) -> tuple[str, ...]:
+    roots: list[str] = []
+    roots.extend(normalize_asset_value(AssetType.ROOT_DOMAIN, value) for value in request.root_domains)
+    roots.extend(normalize_asset_value(AssetType.CIDR, value) for value in request.cidrs)
+    roots.extend(normalize_asset_value(AssetType.ASN, value) for value in request.asns)
+    return tuple(sorted(set(roots)))

@@ -2,6 +2,14 @@
 
 Planned stack: FastAPI + Pydantic v2 + SQLAlchemy/Alembic + PostgreSQL/pgvector.
 
+Current implementation:
+
+| Component | Status |
+| --- | --- |
+| `netsec_control_plane.engagements` | Creates immutable `ScopePolicySnapshot` from Engagement input |
+| FastAPI app | Planned; local environment currently needs FastAPI/Uvicorn dependency installation |
+| Database persistence | Planned |
+
 Responsibilities:
 
 | Area | Responsibility |
@@ -17,4 +25,3 @@ Responsibilities:
 | Approvals | Queue and record human decisions for assets, quotas, targets, branches, and high-risk actions |
 
 The API owns product state. Agent services own execution and report through versioned contracts.
-
