@@ -7,11 +7,21 @@ from .normalization import (
     merge_assets,
     normalize_asset_value,
 )
+from .boundary import (
+    BoundaryAssessment,
+    assess_asset_boundary,
+    require_boundary_confirmation_before_active_testing,
+    require_redirect_destination_approved,
+)
 
 __all__ = [
     "DiscoveredAsset",
+    "BoundaryAssessment",
     "asset_id_for",
+    "assess_asset_boundary",
     "candidate_asset_from_discovery",
     "merge_assets",
     "normalize_asset_value",
+    "require_boundary_confirmation_before_active_testing",
+    "require_redirect_destination_approved",
 ]

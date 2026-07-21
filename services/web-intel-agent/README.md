@@ -20,6 +20,7 @@ Current implementation:
 | Component | Status |
 | --- | --- |
 | `netsec_web_intel_agent.normalization` | Candidate asset normalization, stable asset IDs, source merge, deduplication |
+| `netsec_web_intel_agent.boundary` | Manual-confirmation checks for CDN/WAF/shared IP/wildcard DNS/cross-domain redirect/low ownership confidence |
 | Passive discovery | Planned |
 | Active probing | Planned and approval-gated |
 
