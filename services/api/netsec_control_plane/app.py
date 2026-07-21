@@ -33,6 +33,7 @@ from netsec_web_intel_agent import (
     PassiveDiscoveryWorker,
     PassiveToolAvailability,
     LocalWebSurfaceCommandRunner,
+    WebSurfaceArtifactStore,
     WebSurfaceProbeProfile,
     WebSurfaceProbeRunResult,
     WebSurfaceProbeWorker,
@@ -462,7 +463,11 @@ def create_app(
         require_quota_available(record.scope_snapshot.quotas, "http_probe", requested=len(request.asset_ids))
         assets = tuple(active_store.get_asset(engagement_id, asset_id) for asset_id in request.asset_ids)
         runner = None if request.profile.dry_run else LocalWebSurfaceCommandRunner()
-        probe_run = WebSurfaceProbeWorker(runner=runner).run(assets, profile=request.profile)
+        artifact_store = None if request.profile.dry_run else WebSurfaceArtifactStore()
+        probe_run = WebSurfaceProbeWorker(runner=runner, artifact_store=artifact_store).run(
+            assets,
+            profile=request.profile,
+        )
         assessed_asset_ids = tuple(result.asset_id for result in probe_run.asset_results)
         assessment = active_store.record_web_assessment(
             engagement_id,

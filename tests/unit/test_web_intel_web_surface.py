@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "web-i
 
 from netsec_v2_contracts import Asset, AssetStatus, AssetType, ContractViolation  # noqa: E402
 from netsec_web_intel_agent import (  # noqa: E402
+    WebSurfaceArtifactStore,
     WebSurfaceProbeCommand,
     WebSurfaceProbeCommandResult,
     WebSurfaceProbeProfile,
@@ -65,7 +66,9 @@ def test_web_surface_probe_dry_run_plans_safe_commands_without_execution() -> No
     assert result.command_results == ()
 
 
-def test_web_surface_probe_executes_runner_and_merges_surface_and_findings() -> None:
+def test_web_surface_probe_executes_runner_persists_artifacts_and_merges_surface_and_findings(
+    tmp_path: Path,
+) -> None:
     runner = FakeWebSurfaceRunner(
         {
             "httpx": '{"url":"https://www.example.test","status_code":200,"tech":["nginx","Next.js"],"title":"Portal"}\n',
@@ -73,7 +76,7 @@ def test_web_surface_probe_executes_runner_and_merges_surface_and_findings() -> 
         }
     )
 
-    result = WebSurfaceProbeWorker(runner=runner).run(
+    result = WebSurfaceProbeWorker(runner=runner, artifact_store=WebSurfaceArtifactStore(tmp_path)).run(
         (approved_asset(),),
         profile=WebSurfaceProbeProfile(
             dry_run=False,
@@ -90,6 +93,9 @@ def test_web_surface_probe_executes_runner_and_merges_surface_and_findings() -> 
     assert result.candidate_findings[0].title == "Missing security headers"
     assert result.candidate_findings[0].stage_cap == "l3_candidate"
     assert result.evidence_refs
+    assert result.evidence_refs[0].artifact_hash.startswith("sha256:")
+    assert Path(result.evidence_refs[0].artifact_uri).exists()
+    assert result.candidate_findings[0].evidence_refs[0].artifact_hash.startswith("sha256:")
 
 
 def test_httpx_jsonl_parser_extracts_urls_services_and_technologies() -> None:

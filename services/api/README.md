@@ -24,7 +24,7 @@ Responsibilities:
 | Engagement | Create tasks from root domains, CIDRs, ASNs, risk mode, time window, credentials refs, and quotas |
 | Scope | Produce immutable `ScopePolicySnapshot` and enforce candidate-to-approved transitions |
 | Assets | Store normalized assets, relations, ownership confidence, sources, and approval state |
-| Web surface | Run approved-only non-destructive probe profiles, store latest Web assessment with assessed asset IDs, classify Web/API/admin/login/exposure surface, and enrich Stage 2 handoffs |
+| Web surface | Run approved-only non-destructive probe profiles, persist real command output artifacts with hashes, store latest Web assessment with assessed asset IDs, classify Web/API/admin/login/exposure surface, and enrich Stage 2 handoffs |
 | Events | Append-only `AgentEvent` stream for UI, audit, restore, and reports |
 | Runs | Manage Web Asset Agent runs and isolated Host Pentest Agent runs |
 | Model config | Store non-secret provider metadata, accept local key updates, and inject secrets into Host Agent runtime environment |

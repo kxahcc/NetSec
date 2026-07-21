@@ -102,8 +102,56 @@ class WebSurfaceProbeRunResult(BaseModel):
     truncated: bool = False
 
 
+class WebSurfaceArtifact(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    artifact_uri: str = Field(min_length=1)
+    artifact_hash: str = Field(min_length=1)
+    byte_count: int = Field(ge=0)
+
+
 class WebSurfaceCommandRunner(Protocol):
     def run(self, command: WebSurfaceProbeCommand) -> WebSurfaceProbeCommandResult: ...
+
+
+class WebSurfaceArtifactStore:
+    """Writes Web surface command output artifacts for later evidence review."""
+
+    def __init__(self, root: str | Path = "runtime/evidence/web-surface") -> None:
+        self.root = Path(root)
+
+    def write_command_result(
+        self,
+        *,
+        run_id: str,
+        asset: Asset,
+        command: WebSurfaceProbeCommand,
+        result: WebSurfaceProbeCommandResult,
+    ) -> WebSurfaceArtifact:
+        document = {
+            "schema_version": "netsec.web_surface_artifact/1",
+            "run_id": run_id,
+            "asset_id": asset.asset_id,
+            "asset_type": asset.asset_type.value,
+            "asset_value": asset.value,
+            "command": command.model_dump(mode="json"),
+            "result": result.model_dump(mode="json"),
+        }
+        payload = json.dumps(document, ensure_ascii=False, sort_keys=True, indent=2).encode("utf-8")
+        digest = hashlib.sha256(payload).hexdigest()
+        artifact_path = (
+            self.root
+            / _safe_path_part(run_id)
+            / _safe_path_part(asset.asset_id)
+            / f"{_safe_path_part(command.tool_name)}-{digest[:12]}.json"
+        )
+        artifact_path.parent.mkdir(parents=True, exist_ok=True)
+        artifact_path.write_bytes(payload)
+        return WebSurfaceArtifact(
+            artifact_uri=artifact_path.as_posix(),
+            artifact_hash=f"sha256:{digest}",
+            byte_count=len(payload),
+        )
 
 
 class WebSurfaceToolExecutionPolicy(BaseModel):
@@ -199,8 +247,10 @@ class WebSurfaceProbeWorker:
         self,
         *,
         runner: WebSurfaceCommandRunner | None = None,
+        artifact_store: WebSurfaceArtifactStore | None = None,
     ) -> None:
         self.runner = runner
+        self.artifact_store = artifact_store
 
     def run(
         self,
@@ -272,9 +322,23 @@ class WebSurfaceProbeWorker:
             results.append(result)
             if result.exit_code != 0:
                 warnings.append(f"{command.tool_name} exited {result.exit_code} for {target}: {result.stderr.strip()}")
+            artifact: WebSurfaceArtifact | None = None
             if result.stdout or result.stderr:
-                evidence_refs.append(_evidence_ref(run_id, asset, command, result))
-            parsed = parse_web_surface_command_result(result, run_id=run_id, asset=asset)
+                if self.artifact_store is not None:
+                    artifact = self.artifact_store.write_command_result(
+                        run_id=run_id,
+                        asset=asset,
+                        command=command,
+                        result=result,
+                    )
+                evidence_refs.append(_evidence_ref(run_id, asset, command, result, artifact=artifact))
+            parsed = parse_web_surface_command_result(
+                result,
+                run_id=run_id,
+                asset=asset,
+                evidence_hint=(artifact.artifact_uri if artifact else None),
+                artifact_hash=(artifact.artifact_hash if artifact else None),
+            )
             surface_fragments.append(parsed.web_surface)
             findings.extend(parsed.candidate_findings)
             warnings.extend(parsed.warnings)
@@ -312,11 +376,19 @@ def parse_web_surface_command_result(
     *,
     run_id: str,
     asset: Asset,
+    evidence_hint: str | None = None,
+    artifact_hash: str | None = None,
 ) -> ParsedWebSurfaceResult:
     if result.command.tool_name == "httpx":
         return parse_httpx_jsonl(result.stdout)
     if result.command.tool_name == "nuclei_safe":
-        return parse_nuclei_jsonl(result.stdout, run_id=run_id, asset=asset, evidence_hint=result.command.evidence_hint)
+        return parse_nuclei_jsonl(
+            result.stdout,
+            run_id=run_id,
+            asset=asset,
+            evidence_hint=evidence_hint or result.command.evidence_hint,
+            artifact_hash=artifact_hash,
+        )
     if result.command.tool_name == "wafw00f":
         return parse_wafw00f_output(result.stdout)
     if result.command.tool_name == "cdncheck":
@@ -383,6 +455,7 @@ def parse_nuclei_jsonl(
     run_id: str,
     asset: Asset,
     evidence_hint: str | None,
+    artifact_hash: str | None = None,
 ) -> ParsedWebSurfaceResult:
     findings: list[CandidateFinding] = []
     warnings: list[str] = []
@@ -407,6 +480,7 @@ def parse_nuclei_jsonl(
                         stage=EvidenceStage.WEB_ASSET,
                         target_binding=_target_binding(asset),
                         artifact_uri=evidence_hint or f"web-surface://{run_id}/{asset.asset_id}/nuclei",
+                        artifact_hash=artifact_hash,
                         evidence_type=EvidenceType.RAW_OUTPUT,
                     ),
                 ),
@@ -611,13 +685,18 @@ def _evidence_ref(
     asset: Asset,
     command: WebSurfaceProbeCommand,
     result: WebSurfaceProbeCommandResult,
+    *,
+    artifact: WebSurfaceArtifact | None = None,
 ) -> EvidenceReference:
     digest = hashlib.sha256("\x00".join(command.argv).encode("utf-8")).hexdigest()[:12]
     return EvidenceReference(
         evidence_id=f"evidence_{run_id}_{asset.asset_id}_{command.tool_name}_{digest}",
         stage=EvidenceStage.WEB_ASSET,
         target_binding=_target_binding(asset),
-        artifact_uri=command.evidence_hint or f"web-surface://{run_id}/{asset.asset_id}/{command.tool_name}",
+        artifact_uri=artifact.artifact_uri
+        if artifact
+        else command.evidence_hint or f"web-surface://{run_id}/{asset.asset_id}/{command.tool_name}",
+        artifact_hash=artifact.artifact_hash if artifact else None,
         evidence_type=EvidenceType.RAW_OUTPUT,
         confidence=1.0 if result.exit_code == 0 else 0.5,
     )
@@ -746,6 +825,11 @@ def _classify_web_url(url: str) -> dict[str, list[str]]:
 
 def _matches_any(value: str, needles: tuple[str, ...]) -> bool:
     return any(needle in value for needle in needles)
+
+
+def _safe_path_part(value: str) -> str:
+    cleaned = "".join(char if char.isalnum() or char in {"-", "_", "."} else "_" for char in value)
+    return cleaned[:160] or "artifact"
 
 
 def _iter_jsonl(stdout: str, tool_name: str, warnings: list[str]) -> Iterable[tuple[int, Any]]:
