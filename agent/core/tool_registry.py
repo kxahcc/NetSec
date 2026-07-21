@@ -404,7 +404,7 @@ def _is_adapter_repairable_field(tool_id: str, name: str) -> bool:
         "credential_candidate_query": {"target", "service", "include_defaults", "include_configured", "max_candidates"},
         "smbclient_enum": {"auth_mode", "username", "password_ref", "credential_id"},
         "enum4linux_ng": {"auth_mode", "username", "password_ref", "credential_id"},
-        "netexec_protocol_enum": {"auth_mode", "username", "password_ref", "credential_id", "enumerate"},
+        "netexec_protocol_enum": {"auth_mode", "username", "password_ref", "credential_id", "enumerate", "command"},
         "xfreerdp_connect_check": {"username", "password_ref", "credential_id"},
         "evil_winrm_connect_check": {"username", "password_ref", "credential_id"},
         "hydra_configured_credential_check": {"username", "password_ref", "credential_id"},

@@ -4,7 +4,10 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 
-artifacts/runs/
+/artifacts/
+
+# Local research and intermediate development material
+/ref/
 
 .env
 *.local

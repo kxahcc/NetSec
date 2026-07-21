@@ -69,6 +69,8 @@ def load_app_config(path: str | Path) -> AppConfig:
             tool_output_analysis_enabled=bool(run_raw.get("tool_output_analysis_enabled", True)),
             tool_output_analysis_mode=str(run_raw.get("tool_output_analysis_mode", "target_facing")),
             tool_output_analysis_max_chars=int(run_raw.get("tool_output_analysis_max_chars", 6000)),
+            flow_judge_enabled=bool(run_raw.get("flow_judge_enabled", True)),
+            flow_judge_max_chars=int(run_raw.get("flow_judge_max_chars", 5000)),
         ),
         scope=Scope(
             allowed_hosts=tuple(str(v) for v in _tuple(scope_raw.get("allowed_hosts"))),

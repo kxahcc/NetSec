@@ -16,6 +16,9 @@ from agent.core.models import Decision, ToolCall
 from agent.core.orchestrator import RunOrchestrator
 from agent.core.orchestrator import CONTROL_TOOL_CALLS
 from agent.core.orchestrator import _assistant_message_with_tool_calls, _normalized_tool_calls
+from agent.core.orchestrator import _normalize_operator_choice_text
+from agent.core.orchestrator import _select_attack_surface_from_choice
+from agent.core.orchestrator import _select_operator_option_from_choice
 from agent.core.render import (
     render_decision_context_json,
     render_run_dashboard,
@@ -27,7 +30,8 @@ from agent.core.render import (
 from agent.core.policy import PolicyEngine
 from agent.core.policy import describe_mode
 from agent.core.prompts import SYSTEM_PROMPT
-from agent.core.run_state import RunState
+from agent.core.redaction import strip_ansi_control
+from agent.core.run_state import PRESENTATION_PROFILE_DEMO_DUAL_VULN, RunState
 from agent.core.tool_call import tool_call_from_deepseek, tool_call_from_json
 from agent.core.tool_call import tool_call_arguments, tool_call_function_name
 from agent.core.tool_arguments import normalize_tool_arguments
@@ -74,6 +78,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_run(args)
         if args.command == "start":
             return cmd_start(args)
+        if args.command == "present":
+            return cmd_present(args)
         if args.command == "runs":
             return cmd_runs(args)
         if args.command == "doctor":
@@ -162,6 +168,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--rich", action="store_true", help="Use optional Rich rendering when installed")
 
     subparsers.add_parser("start", help="Interactive wizard for a user-friendly Agent run")
+    subparsers.add_parser("present", help="Interactive demo channel for the known two-vulnerability lab")
 
     runs = subparsers.add_parser("runs", help="Inspect prior Agent runs")
     runs_sub = runs.add_subparsers(dest="runs_command", required=True)
@@ -500,6 +507,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             else None
         ),
         impact_goal=getattr(args, "impact_goal", None),
+        presentation_profile=getattr(args, "presentation_profile", None),
     )
     if args.live:
         _print_run_banner(args, llm_config, execute=args.execute, confirmed=args.confirmed)
@@ -511,6 +519,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         max_steps=args.max_steps,
         ask_model=args.ask_model,
         target_selector=_rich_interactive_selector if args.interactive_target and args.rich else _interactive_selector if args.interactive_target else None,
+        presentation_profile=getattr(args, "presentation_profile", None),
     )
     print(json.dumps(state.to_dict(), ensure_ascii=False, indent=2))
     print(f"[+] Run directory: {orchestrator.store.run_dir}")
@@ -547,6 +556,61 @@ def cmd_start(args: argparse.Namespace) -> int:
         "l4_command": payload["l4_command"],
         "interactive_impact_goal": payload["interactive_impact_goal"],
         "impact_goal": payload["impact_goal"],
+    }
+    if options.action == "resume":
+        namespace = argparse.Namespace(
+            command="runs",
+            runs_command="resume",
+            run_id=payload["run_id"],
+            checkpoint=payload["checkpoint"],
+            **common,
+        )
+        return cmd_runs(namespace)
+    namespace = argparse.Namespace(
+        command="run",
+        selected_target=payload["selected_target"],
+        target=payload["target"],
+        manifest=payload["manifest"],
+        authorized_scope=payload["authorized_scope"],
+        ask_model=payload["ask_model"],
+        interactive_target=payload["interactive_target"],
+        **common,
+    )
+    return cmd_run(namespace)
+
+
+def cmd_present(args: argparse.Namespace) -> int:
+    app_config = load_app_config(args.config)
+    present_config = replace(app_config, run=replace(app_config.run, mode="full_lab"))
+    options = run_start_wizard(present_config)
+    payload = options_to_run_kwargs(options)
+    payload["presentation_profile"] = PRESENTATION_PROFILE_DEMO_DUAL_VULN
+    _override_runtime_env(argparse.Namespace(**payload))
+    common = {
+        "config": args.config,
+        "tools": args.tools,
+        "provider": payload["provider"],
+        "model": payload["model"],
+        "base_url": payload["base_url"],
+        "api_path": payload["api_path"],
+        "auth_env": payload["auth_env"],
+        "mode": payload["mode"],
+        "execute": payload["execute"],
+        "confirmed": payload["confirmed"],
+        "max_steps": payload["max_steps"],
+        "planner": payload["planner"],
+        "live": payload["live"],
+        "rich": payload["rich"],
+        "interactive_gates": payload["interactive_gates"],
+        "interactive_attack_surface": payload["interactive_attack_surface"],
+        "attack_surface_focus": payload["attack_surface_focus"],
+        "interactive_control_strategy": payload["interactive_control_strategy"],
+        "control_strategy": payload["control_strategy"],
+        "interactive_l4_command": payload["interactive_l4_command"],
+        "l4_command": payload["l4_command"],
+        "interactive_impact_goal": payload["interactive_impact_goal"],
+        "impact_goal": payload["impact_goal"],
+        "presentation_profile": payload["presentation_profile"],
     }
     if options.action == "resume":
         namespace = argparse.Namespace(
@@ -738,6 +802,7 @@ def cmd_runs(args: argparse.Namespace) -> int:
                 else None
             ),
             impact_goal=getattr(args, "impact_goal", None),
+            presentation_profile=getattr(args, "presentation_profile", None),
         )
         if args.live:
             _print_run_banner(args, llm_config, execute=args.execute, confirmed=args.confirmed, resume=True)
@@ -1196,30 +1261,36 @@ def _override_runtime_env(args: argparse.Namespace) -> None:
 def _interactive_selector(candidates: list[Any]) -> str:
     print(format_candidate_table(candidates))
     _print_target_selector_guidance(candidates)
-    choice = input("Select target by number or IP: ").strip()
-    if not choice:
-        raise ValueError("No target selected.")
-    if choice.isdigit():
-        index = int(choice) - 1
-        if index < 0 or index >= len(candidates):
-            raise ValueError("Target selection out of range.")
-        return candidates[index].host
-    return choice
+    while True:
+        choice = input("Select target by number or IP: ").strip()
+        if not choice:
+            print("Target selection is required.")
+            continue
+        if choice.isdigit():
+            index = int(choice) - 1
+            if index < 0 or index >= len(candidates):
+                print("Target selection out of range.")
+                continue
+            return candidates[index].host
+        return choice
 
 
 def _rich_interactive_selector(candidates: list[Any]) -> str:
     if not print_candidate_selection(candidates):
         print(format_candidate_table(candidates))
     _print_target_selector_guidance(candidates)
-    choice = input("Select target by number or IP: ").strip()
-    if not choice:
-        raise ValueError("No target selected.")
-    if choice.isdigit():
-        index = int(choice) - 1
-        if index < 0 or index >= len(candidates):
-            raise ValueError("Target selection out of range.")
-        return candidates[index].host
-    return choice
+    while True:
+        choice = input("Select target by number or IP: ").strip()
+        if not choice:
+            print("Target selection is required.")
+            continue
+        if choice.isdigit():
+            index = int(choice) - 1
+            if index < 0 or index >= len(candidates):
+                print("Target selection out of range.")
+                continue
+            return candidates[index].host
+        return choice
 
 
 def _print_target_selector_guidance(candidates: list[Any]) -> None:
@@ -1239,10 +1310,15 @@ def _interactive_attack_surface_selector(candidates: list[dict[str, Any]]) -> st
     print("Select one service/path for validation, RCE, or impact attempts. Schema/source lookup remains allowed.")
     print("")
     print(_format_attack_surface_table(candidates))
-    choice = input("Select attack surface by number, id, service, or CVE: ").strip()
-    if not choice:
-        raise ValueError("No attack surface selected.")
-    return choice
+    while True:
+        choice = _normalize_operator_choice_text(input("Select attack surface by number, id, service, or CVE: "))
+        if not choice:
+            print("Attack surface selection is required.")
+            continue
+        if _select_attack_surface_from_choice(candidates, choice) is None:
+            print("Choice did not match any attack surface candidate. Use a row number, service, port, or CVE from the table.")
+            continue
+        return choice
 
 
 def _rich_interactive_attack_surface_selector(candidates: list[dict[str, Any]]) -> str:
@@ -1256,10 +1332,15 @@ def _interactive_control_strategy_selector(candidates: list[dict[str, Any]]) -> 
     print("Choose the next direction after a command primitive or feedback-capable channel is proven.")
     print("")
     print(_format_operator_option_table(candidates))
-    choice = input("Select direction by number or id: ").strip()
-    if not choice:
-        raise ValueError("No post-primitive direction selected.")
-    return choice
+    while True:
+        choice = _normalize_operator_choice_text(input("Select direction by number or id: "))
+        if not choice:
+            print("Post-primitive direction selection is required.")
+            continue
+        if _select_operator_option_from_choice(candidates, choice) is None:
+            print("Choice did not match any listed direction. Select a row number or id from the table.")
+            continue
+        return choice
 
 
 def _interactive_l4_command_selector(candidates: list[dict[str, Any]]) -> str:
@@ -1269,10 +1350,12 @@ def _interactive_l4_command_selector(candidates: list[dict[str, Any]]) -> str:
     print("Enter the target-side command to execute through the established feedback-capable session/control channel.")
     print("")
     print(_format_operator_option_table(candidates))
-    choice = input("Enter command, or choose a suggested proof command by number/id: ").strip()
-    if not choice:
-        raise ValueError("No L4 command selected.")
-    return choice
+    while True:
+        choice = _normalize_operator_choice_text(input("Enter command, or choose a suggested proof command by number/id: "))
+        if not choice:
+            print("L4 command selection is required.")
+            continue
+        return choice
 
 
 def _interactive_impact_goal_selector(candidates: list[dict[str, Any]]) -> str:
@@ -1282,10 +1365,12 @@ def _interactive_impact_goal_selector(candidates: list[dict[str, Any]]) -> str:
     print("Choose the L5 objective to attempt through the established primitive/channel, or enter custom free text.")
     print("")
     print(_format_operator_option_table(candidates))
-    choice = input("Select impact goal by number/id, or custom objective text: ").strip()
-    if not choice:
-        raise ValueError("No impact goal selected.")
-    return choice
+    while True:
+        choice = _normalize_operator_choice_text(input("Select impact goal by number/id, or custom objective text: "))
+        if not choice:
+            print("Impact goal selection is required.")
+            continue
+        return choice
 
 
 def _format_attack_surface_table(candidates: list[dict[str, Any]]) -> str:
@@ -1435,16 +1520,17 @@ def _live_event_printer(event_type: str, payload: dict[str, Any]) -> None:
         print(f"{prefix} {mode} tool={payload.get('tool_id')}")
         return
     if event_type == "tool_feedback":
-        summary = str(payload.get("summary") or "").replace("\n", " ")[:180]
+        summary = strip_ansi_control(str(payload.get("summary") or "").replace("\n", " ")[:180])
         print(
             f"{prefix} feedback {payload.get('tool_id')} status={payload.get('status')} "
             f"failure={payload.get('failure_category') or 'none'} {summary}".rstrip()
         )
         return
     if event_type == "llm_control":
+        reason = strip_ansi_control(str(payload.get("reason") or ""))
         print(
             f"{prefix} control action={payload.get('action')} phase={payload.get('phase')} "
-            f"reason={payload.get('reason') or ''}".rstrip()
+            f"reason={reason}".rstrip()
         )
         return
     if event_type == "critic_completed":

@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from agent.core.config import load_app_config
-from agent.core.orchestrator import RunOrchestrator
+from agent.core.orchestrator import RunOrchestrator, _normalize_operator_choice_text
 from agent.core.render import (
     render_decision_context_json,
     render_run_dashboard,
@@ -1671,7 +1671,7 @@ def _resolve_checkpoint_choice(choice: str, checkpoints: list[dict[str, Any]]) -
 
 
 def _operator_choice_matches(choice: str, candidates: list[dict[str, Any]]) -> bool:
-    value = str(choice or "").strip()
+    value = _normalize_operator_choice_text(choice)
     if not value:
         return False
     if any(str(item.get("objective_kind") or "") == "operator_l4_command" for item in candidates):

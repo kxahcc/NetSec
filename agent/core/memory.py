@@ -26,8 +26,8 @@ PHASE_TOOL_HINTS: dict[str, set[str]] = {
     "web_enumeration": {"curl_http_probe", "whatweb_fingerprint", "httpx_probe", "nikto_web_scan", "ffuf_content_discovery", "gobuster_content_discovery"},
     "vulnerability_hypothesis": {"searchsploit_lookup", "nuclei_safe_templates", "metasploit_module_search", "metasploit_module_options", "metasploit_workspace_state", "skill_search", "skill_load"},
     "validation": {"nuclei_safe_templates", "metasploit_check", "metasploit_module_run", "metasploit_console_rpc", "python_probe_runner", "kali_bash_exec", "target_shell_command"},
-    "rce_confirmation": {"metasploit_exploit", "metasploit_session_list", "metasploit_session_action", "python_probe_runner", "kali_bash_exec", "target_shell_command", "netexec_protocol_enum", "evil_winrm_connect_check"},
-    "impact_validation": {"metasploit_exploit", "metasploit_session_list", "metasploit_session_action", "python_probe_runner", "kali_bash_exec", "target_shell_command"},
+    "rce_confirmation": {"metasploit_exploit", "metasploit_session_list", "metasploit_session_action", "metasploit_workspace_state", "python_probe_runner", "kali_bash_exec", "target_shell_command", "netexec_protocol_enum", "evil_winrm_connect_check"},
+    "impact_validation": {"metasploit_exploit", "metasploit_session_list", "metasploit_session_action", "metasploit_workspace_state", "python_probe_runner", "kali_bash_exec", "target_shell_command"},
 }
 
 FAILURE_WEIGHTS: dict[str, int] = {
@@ -49,7 +49,9 @@ IMPORTANT_TOOL_BONUS = {
     "nuclei_safe_templates": 12,
     "metasploit_check": 12,
     "metasploit_module_run": 12,
-    "metasploit_workspace_state": 8,
+    "metasploit_workspace_state": 16,
+    "metasploit_session_list": 18,
+    "metasploit_session_action": 18,
     "metasploit_module_options": 8,
     "metasploit_exploit": 16,
     "kali_bash_exec": 14,
@@ -194,6 +196,7 @@ def _score_observation(
         "metasploit_exploit",
         "metasploit_session_list",
         "metasploit_session_action",
+        "metasploit_workspace_state",
         "kali_bash_exec",
         "target_shell_command",
         "netexec_protocol_enum",

@@ -19,7 +19,7 @@ LLM 做判断与利用，harness 做边界、证据、覆盖率、分支和成�
 
 - 主模型参与全流程，而不是只在某一步选择工具。
 - 工具面按 MCP 语义组织，Kali 能力、Metasploit、脚本 runner、文件 artifact、持久 shell 都回到同一执行与审计通道。
-- 每次工具输出都有 raw artifact、parser fact、Result Analyst 判读和 ObservationPacket，避免静态摘要漏掉关键事实。
+- 每次工具输出都有 raw artifact、parser fact 和 ObservationPacket；目标相关、高价值或 parser 不确定的输出再进入 Result Analyst 判读，避免静态摘要漏掉关键事实，同时不破坏 prompt cache。
 - 每个服务维护 attack-chain ledger，保证发现覆盖、L2 假设、L3 候选和后续通道确认不会互相污染。
 - Command Primitive、L4 Control、L5 Impact 不强制线性递进，blind command primitive 可以直接推进 L5，反馈型 L4 仍作为独立目标。
 - L3 攻击面选择、post-primitive 方向、L4 命令、L5 影响目标都是可恢复、可分叉、LLM 可见的 operator decision。
@@ -56,6 +56,8 @@ flowchart TD
     E --> F["DeepSeek function schemas"]
     B --> G["DeepSeek LLMProvider"]
     G --> H["tool_calls or control JSON"]
+    H -. "candidate defer / transition review" .-> U["Flow Judge"]
+    U -. "allow / defer / evidence judgement" .-> B
     H --> D
     D --> I["MCP tools/call"]
     I --> J["ToolRegistry"]
@@ -84,7 +86,7 @@ CLI / start / Workbench
   -> ToolRegistry / Scope / Policy / ToolExecutor / Parser
   -> Tool Output Analyst
   -> Observer / RunState
-  -> Critic
+  -> Critic / Flow Judge
   -> SessionStore / EvidenceStore
   -> Report / Replay / Resume
 ```
@@ -131,6 +133,9 @@ CLI / start / Workbench
 
 - `agent/core/tool_output_analyst.py`
   - 对高价值或 parser 不确定工具输出执行 LLM 辅助二次判读，返回 Observer 可消费的结构化 findings。
+
+- `agent/core/flow_judge.py`
+  - 作为流程语义子 agent，审查 candidate defer、control transition 和 evidence judgement；只有语义判断确认为跑偏、重复无进展或跳过必要分支时才建议 defer。
 
 - `agent/core/policy.py`
   - scope、denylist、risk mode、gate、动态风险规则。
@@ -282,7 +287,8 @@ LLM 是主脑，代码是 harness。
 
 - Planner：DeepSeek 根据上下文选择下一步工具或 control action。
 - Executor：`ToolExecutor` 执行工具。
-- Tool Output Analyst：在高价值/不确定输出上读取受限长度的原始 stdout/stderr 和 parser 初判，产出结构化证据；它不执行工具、不替 Planner 规划攻击链。
+- Tool Output Analyst：在目标相关、高价值或不确定输出上读取受限长度的原始 stdout/stderr 和 parser 初判，产出结构化证据；它不执行工具、不替 Planner 规划攻击链，也不把分析调用追加进主 planner transcript。
+- Flow Judge：在系统准备 defer 工具调用、处理 control transition 或合并证据 judgement 时做语义判断；它用于减少静态 focus/budget 规则误伤，而不是每轮替主模型重新规划。
 - Observer：合并 parser 与 Tool Output Analyst 的 findings 并更新状态。
 - Critic：工具反馈后的轻量二次判断，帮助处理失败、切阶段、请求 gate 或停止。
 
@@ -294,7 +300,7 @@ Attack-chain harness 的主职责是维护覆盖率、状态、证据、交互�
 
 工具输出先写唯一 raw artifact 和 artifact index；parser 只做低成本索引；Result Analyst 对目标相关输出做二次判读；主 agent 接收 ObservationPacket，包括 key facts、analyst findings、work order updates、coverage gaps、next exact tool calls 和 raw artifact paths。raw stdout/stderr 不进入主 prompt，需要时由模型按路径选读。
 
-L3 focus、post-primitive control strategy、impact goal 都是运行时 checkpoint 分支。L4 与 L5 不强制递进：blind command primitive/OOB proof 可以进入直接 L5 impact 分支，反馈型 L4 仍作为 session 或远程输出目标。
+L3 focus、post-primitive control strategy、L4 command 和 impact goal 都是运行时 checkpoint 分支。L4 与 L5 不强制递进：blind command primitive/OOB proof 可以进入直接 L5 impact 分支，反馈型 L4 仍作为 session 或远程输出目标；若操作者选择 L4 then L5，则先完成 L4 命令输出交互，再进入 L5 影响目标交互。
 
 ## 6. MCP 工具服务设计
 
@@ -501,7 +507,7 @@ server 暴露的是同一套 MCP methods：
 | Windows 连接检查 | `xfreerdp_connect_check`, `evil_winrm_connect_check` | `validation`, `rce_confirmation` | high 到 critical | 用于实验室授权凭据或会话验证。`evil-winrm` 被视为 session / RCE 类能力，不应在低模式中出现实际连接。 |
 | 知识查询 | `searchsploit_lookup`, `metasploit_module_search`, `metasploit_module_info`, `metasploit_module_options` | `vulnerability_hypothesis`, `validation` | low | 帮助模型把服务版本和已知漏洞知识连接起来。它们不直接证明漏洞存在，只提供候选路径和模块信息。 |
 | 验证与 exploit 框架 | `metasploit_check`, `metasploit_module_run`, `metasploit_console_rpc`, `metasploit_exploit` | `validation`, `rce_confirmation`, `impact_validation` | high 到 critical | `check` 与 `info` 分离，`run/exploit/session` 根据参数动态升风险。RPC 输出清洗后进入上下文，状态写入 SessionStore。 |
-| Metasploit 状态 | `msfrpcd_status_check`, `metasploit_workspace_state`, `metasploit_session_list`, `metasploit_session_action` | `vulnerability_hypothesis`, `validation`, `rce_confirmation`, `report` | low 到 critical | workspace、job、session 不是旁路状态，必须进入 run session。session action 属于 critical，不能被普通验证模式绕过。 |
+| Metasploit 状态 | `msfrpcd_status_check`, `metasploit_workspace_state`, `metasploit_session_list`, `metasploit_session_action` | `vulnerability_hypothesis`, `validation`, `rce_confirmation`, `impact_validation`, `report` | low 到 critical | workspace、job、session 不是旁路状态，必须进入 run session。session/workspace 是通道确认、L4/L5 判断和报告的重要证据载体，在 proof/impact 阶段会被 salience ranking 优先保留。session action 属于 critical，不能被普通验证模式绕过。 |
 | Skills 记忆 | `skill_search`, `skill_load` | `service_enumeration`, `web_enumeration`, `vulnerability_hypothesis`, `validation` | low | 让模型显式检索和加载过往成功经验。Skill 只提供上下文建议，不能绕过当前 mode、scope 或 gate。 |
 | 工具发现 / 注册 | `tool_inventory_query`, `tool_registration_propose`, `tool_registration_enable` | 全阶段或枚举/验证阶段 | low | 让模型知道 Kali 装了什么，并启用已审核模板。库存会轻量暴露 Java/Maven/JNDI helper 等 specialized helpers，例如常见路径下的 marshalsec/Rogue-JNDI/JNDIExploit jar；这些不是漏洞专用 adapter，仍需通过受控 Kali 执行面启动。未知工具只能 proposal，不能自动变成任意目标测试命令。 |
 | 本地辅助 / Kali 执行面 | `local_shell_command`, `local_file_read`, `local_file_list`, `local_file_write_artifact` | 全阶段或 report | low 到 critical 动态判定 | `local_shell_command` 是 Kali 侧通用执行面，可用于环境检查、依赖安装、helper script、pipeline，以及从 Kali 发起的目标相关命令。它不是绕过 harness 的裸 shell，仍通过 MCP、Policy、EvidenceStore 和 SessionStore；命令语义如果构成 RCE/control 或 L5 impact，会按当前 mode/gate 动态升级风险。`local_file_write_artifact` 可写 helper artifact 或运行材料，但写文件本身不参与 L4/L5 成就判定。 |
@@ -543,9 +549,9 @@ server 暴露的是同一套 MCP methods：
 
 主控路径与预算保护负责防止模型在已形成 L3 攻击面后继续把大量回合花在泛化枚举上。`attack_path_manager` 会从真实 finding、hypothesis 和 attack-chain ledger 中选择最强 L3 路径，形成 `primary_control_path` 摘要；`RunOrchestrator` 维护 L4/L5 budget reserve，在剩余回合不足且 Command Primitive / L4 / L5 仍缺失时，把低优先级 broad enumeration、无关内容发现和提前报告延期为结构化 feedback。这个机制不替模型选择 exploit，只把“已验证攻击面出现后，预算应优先留给通道确认和影响闭环”变成运行时可见、可审计、可测试的 Agent 行为。
 
-运行时 operator decision 分支用于解决“用户测试前不知道会扫出什么 CVE”的问题。Agent 先正常推进 L1/L2/L3；当 `attack_surface_queue` 形成一个或多个强 L3 候选时，系统写入 `attack_surface_selection_branch` checkpoint，并暂停让操作者确认一个服务/CVE/path。选择结果写入 `attack_surface_focus_selected` checkpoint，并以 `operator_attack_surface_selected` event delta 追加给 LLM。之后模型仍自己决定查什么工具、写什么脚本、怎么验证 Command Primitive/L4/L5；系统只把明显偏离所选攻击面的控制/影响类动作转成可修复反馈。
+运行时 operator decision 分支用于解决“用户测试前不知道会扫出什么 CVE”的问题。Agent 先正常推进 L1/L2/L3；当 `attack_surface_queue` 形成一个或多个强 L3 候选时，系统写入 `attack_surface_selection_branch` checkpoint，并暂停让操作者确认一个服务/CVE/path。选择结果写入 `attack_surface_focus_selected` checkpoint，并以 `operator_attack_surface_selected` event delta 追加给 LLM。之后模型仍自己决定查什么工具、写什么脚本、怎么验证 Command Primitive/L4/L5；系统把疑似偏离所选攻击面的控制/影响类动作整理成 candidate defer，由 Flow Judge 语义判断是否真需要延期。
 
-同一设计还覆盖后续分支，但它们不在 L3 后立刻触发。攻击面选择后，模型必须先在所选服务/CVE/path 上完成通道确认：通过 session、远程命令输出、目标可读 proof、目标源地址回连或最小可观测影响证明 Command Primitive / L4。只有已有 Command Primitive 或反馈型 L4 后，才启用 post-primitive direction 选择：继续追求反馈型 L4、直接用已证明 primitive 推进 L5，或先做一次短 L4 尝试再转 L5。若选择 L4 且反馈型通道已建立，系统进入 `l4_command_selection_branch`；若选择 L5，系统进入 `impact_goal_selection_branch`。这些分支 checkpoint 都不被覆盖，所以同一 run 可以 resume 回任一分支点，选择另一条攻击面、另一种后续方向、另一条 L4 命令或另一种影响目标。
+同一设计还覆盖后续分支，但它们不在 L3 后立刻触发。攻击面选择后，模型必须先在所选服务/CVE/path 上完成通道确认：通过 session、远程命令输出、目标可读 proof、目标源地址回连或最小可观测影响证明 Command Primitive / L4。只有已有 Command Primitive 或反馈型 L4 后，才启用 post-primitive direction 选择：只走反馈型 L4、直接用已证明 primitive 推进 L5，或 L4 then L5。若选择 L4 且反馈型通道已建立，系统进入 `l4_command_selection_branch`；若选择直接 L5，系统进入 `impact_goal_selection_branch`；若选择 L4 then L5，系统先完成 L4 命令分支，再进入 L5 影响目标分支。若 L4-first 尝试不可用，必须由 Flow Judge 语义释放后才转入 L5 目标选择。这些分支 checkpoint 都不被覆盖，所以同一 run 可以 resume 回任一分支点，选择另一条攻击面、另一种后续方向、另一条 L4 命令或另一种影响目标。
 
 `attack_surface_queue` 和操作者菜单必须拆开。内部队列可以包含 L2 candidate、observed service、hypothesis、attack path 和 parser finding，用于帮助模型发现和补验证；但 `attack_surface_selection_required` 只展示已经达到强 L3 的服务/CVE/path。普通开放服务、泛化工具路径、attempted 结果、认证失败、本地工具缺失都不能让用户选择。这样用户看到的是“已经有缺陷/漏洞证据、值得聚焦打通”的攻击面，而不是端口清单。
 
@@ -553,7 +559,7 @@ Log4j 这类漏洞体现了“服务指纹”和“漏洞假设”不能混为�
 
 ### 8.4 工具结果如何进入状态
 
-每个工具执行后都会形成 `ToolOutput`，先通过 parser 得到第一层 `parsed_findings`；如果输出高价值或 parser 不确定，Tool Output Analyst 会补充第二层 LLM 判读 finding。Observer 根据合并后的 finding 类型更新状态：
+每个工具执行后都会形成 `ToolOutput`，先通过 parser 得到第一层 `parsed_findings`；如果输出目标相关、高价值、存在正向/假设信号或 parser 不确定，Tool Output Analyst 会补充第二层 LLM 判读 finding。Observer 根据合并后的 finding 类型更新状态：
 
 | Finding 类型 | 更新内容 | 示例来源 |
 | --- | --- | --- |
@@ -805,6 +811,7 @@ observed
 - 工具失败的可修复分类，例如 dependency missing、path mismatch、shell syntax error。
 - operator decision 和 branch checkpoint。
 - proof-loop 当前阶段和下一步建议。
+- proof/impact 阶段的 Metasploit session、workspace、session action 和目标命令输出证据。
 - 影响报告可信度的事实，例如服务版本、CVE、PoC 结果、before/after 状态。
 
 低优先级内容包括重复 banner、泛化工具说明、已过期 deferral、与当前 focus 无关的枚举噪音和完整长 stdout。
@@ -1056,12 +1063,12 @@ checkpoint 不是简单保存最后一步，而是保存可分叉的决策边界
 
 静态 parser 不再承担所有语义判断。当前实现增加第二层 LLM 辅助判读，也就是 Result Analyst / Tool Output Analyst。它是系统当前最具体的“子 agent”落地点：主 planner 仍负责攻击链规划和工具选择，Result Analyst 只负责把一次工具执行的原始输出、parser 初判和 artifact 路径转成更可靠的结构化观察，避免主 planner 只看到被静态正则裁剪过的摘要。
 
-- 触发条件：实际执行模式下，高价值工具或 parser 初判不确定的输出，例如 Metasploit、nuclei、PoC runner、持久 Kali shell、目标命令输出。
+- 触发条件：实际执行模式下，目标相关、高价值、存在正向/假设信号，或 parser 初判不确定的输出，例如 Metasploit、nuclei、PoC runner、持久 Kali shell、目标命令输出，以及目标相关扫描/HTTP 指纹输出。
 - 输入：受长度限制的 stdout/stderr、request arguments、artifact paths 和已有 parsed findings，不携带完整工具 schema，也不追加到主 planner transcript。
 - 输出：`validation_result`、`proof_loop_observation`、`target_command_result`、`tool_exec_failure_feedback`、`metasploit_session`、`llm_tool_output_analysis` 或 `evidence_judgements`。
 - L2 输出：当 HTTP/body/banner/service 指纹只支持“疑似漏洞”而不是验证成功时，输出 `vulnerability_hypothesis`，由 Observer 写入 `state.hypotheses`，但不点亮 L3。
 - 约束：只能引用工具输出中的证据；不确定时返回 unknown 和推荐下一步，不得臆造漏洞、session、command primitive 或 impact。
-- 成本控制：默认 `run.tool_output_analysis_mode=uncertain_or_high_value`，`run.tool_output_analysis_max_chars=6000`；完整原文仍保存在 evidence/session。
+- 成本控制：默认 `run.tool_output_analysis_mode=target_facing`，`run.tool_output_analysis_max_chars=6000`；完整原文仍保存在 evidence/session。Analyst 调用不进入主 planner transcript，主 prompt 只接收 ObservationPacket、关键事实和 artifact path。
 
 这层用于解决“真实输出已经包含关键事实，但静态 parser 因格式变体漏识别”的问题，例如 scanner 明确写出 `Log4Shell found via ... (header: User-Agent)` 时，应进入 L3 攻击面而不是停留在 `status=unknown`。
 
@@ -1415,7 +1422,7 @@ proof-loop 的阶段字段包括：
 - `no_payload_fetch_or_callback`：监听和触发后没有目标 fetch/callback，应调试触发包、payload URL、listener 可达性或参考可靠源码。
 - `payload_fetch_without_command_callback`：目标取了 payload 但没有 command proof，应简化命令、修 quoting/environment 或改 proof 方法。
 
-这些 finding 进入 Observer、AttackPathRecord、Critic 和 Orchestrator 后，会产生 `primary_proof_loop_required` 或 proof-loop follow-up 反馈：在 L3 已有候选路径且 Command Primitive / L4 未达时，系统会阻止无关 broad enumeration、凭据漂移或提前报告，但允许 `tool_search/tool_detail/resource_read`、`local_file_write_artifact/read`、`python_probe_runner`、`kali_bash_exec/status/kill`、Metasploit session/workspace、目标命令输出和 materially changed command proof。这样系统不替 LLM 写 exploit，但能像 coding agent 的测试 harness 一样告诉模型“这次失败是脚本错、监听错、触发错、payload 内容错，还是已经拿到命令 primitive 应该推进 L5”。
+这些 finding 进入 Observer、AttackPathRecord、Critic 和 Orchestrator 后，会产生 `primary_proof_loop_required` 或 proof-loop follow-up 反馈：在 L3 已有候选路径且 Command Primitive / L4 未达时，系统会把无关 broad enumeration、凭据漂移或提前报告转成 candidate defer，并交给 Flow Judge 做语义判断；发现覆盖类硬 work order 仍可直接延期。`tool_search/tool_detail/resource_read`、`local_file_write_artifact/read`、`python_probe_runner`、`kali_bash_exec/status/kill`、Metasploit session/workspace、目标命令输出和 materially changed command proof 属于允许继续推进 proof-loop 的高价值动作。这样系统不替 LLM 写 exploit，也不靠静态 service 字符串误拦同一攻击面的替代路径，而是像 coding agent 的测试 harness 一样告诉模型“这次失败是脚本错、监听错、触发错、payload 内容错，还是已经拿到命令 primitive 应该推进 L5”。
 
 ### 19.4.1 发现覆盖与失败修复反馈
 
@@ -1439,13 +1446,13 @@ proof-loop 的阶段字段包括：
 - `attack_surface_selection_required` 事件：CLI/start 展示候选列表，操作者按编号、service、CVE、title 或 id 选择。
 - `operator_attack_surface_selected` event delta：操作者选择被追加到 LLM conversation 尾部，模型下一轮能显式看到“接下来聚焦这个服务/CVE/path”。
 
-选择后，`attack_surface_focus` 会进入 context 和报告。它只约束控制/RCE/影响类动作的方向；工具搜索、schema/detail/source、资源读取、session/workspace 状态查询、bash job 状态读取仍然允许。若模型请求明显偏离所选攻击面的控制类工具，系统返回 `attack_surface_focus_deferred`，让模型重新规划。非交互场景可以用 `--attack-surface-focus` 在候选出现时自动匹配，但这是自动化/回放能力，不是主交互设计。
+选择后，`attack_surface_focus` 会进入 context 和报告。它只约束控制/RCE/影响类动作的方向；工具搜索、schema/detail/source、资源读取、session/workspace 状态查询、bash job 状态读取仍然允许。若静态检查怀疑某个控制类工具偏离所选攻击面，系统只生成 candidate defer，并把 focus、工具参数、近期证据和候选原因交给 Flow Judge；Flow Judge 语义判断为 off-focus、重复无进展或跳过必要分支时才返回 `attack_surface_focus_deferred` / `flow_judge_deferred`，否则工具继续执行。非交互场景可以用 `--attack-surface-focus` 在候选出现时自动匹配，但这是自动化/回放能力，不是主交互设计。
 
 攻击面选择不是唯一的人工分支。系统还支持两个后续 operator decision：
 
-- `control_strategy_selection_branch` checkpoint：已有 Command Primitive 或反馈型 L4 后的可恢复点。操作者可以选择 `feedback_session_first`、`command_primitive_then_impact` 或 `parallel_minimal_proof`。选择结果以 `operator_control_strategy_selected` 追加给 LLM，告诉模型接下来是优先追求 session/远程命令输出，还是接受已证明 primitive 后推进 L5，或两者并行尝试。
-- `l4_command_selection_branch` checkpoint：操作者选择 `feedback_session_first` 且反馈型 L4 已建立后的可恢复点。操作者输入目标侧命令，例如 `whoami`、`hostname`、`ipconfig` 或其它授权命令。选择结果以 `operator_l4_command_selected` 追加给 LLM，告诉模型通过当前 L4/session/control channel 执行原始命令并返回靶机侧输出；该分支不是 L5 impact。
-- `impact_goal_selection_branch` checkpoint：已有 Command Primitive 且操作者已在 post-primitive direction 中选择/允许推进 L5 时的可恢复点。若操作者选择 `feedback_session_first`，该分支不会提前出现。操作者可以选择 `stop_selected_service`、`write_marker_file`、`restart_or_reboot`、`crash_or_dos`，也可以输入自由文本目标，例如 `custom: open calc.exe on target desktop` 或中文描述。选择结果以 `operator_impact_goal_selected` 追加给 LLM，告诉模型本次影响验证要围绕哪个目标收集 before/after、机器日志或 operator visual confirmation 证据。
+- `control_strategy_selection_branch` checkpoint：已有 Command Primitive 或反馈型 L4 后的可恢复点。操作者可以选择 `feedback_session_first`、`command_primitive_then_impact` 或 `parallel_minimal_proof`。选择结果以 `operator_control_strategy_selected` 追加给 LLM，告诉模型接下来是只走反馈型 L4、直接接受已证明 primitive 推进 L5，还是先完成 L4 再推进 L5。
+- `l4_command_selection_branch` checkpoint：操作者选择 `feedback_session_first`，或选择 `parallel_minimal_proof` 且反馈型 L4 已建立后的可恢复点。操作者输入目标侧命令，例如 `whoami`、`hostname`、`ipconfig` 或其它授权命令。选择结果以 `operator_l4_command_selected` 追加给 LLM，告诉模型通过当前 L4/session/control channel 执行原始命令并返回靶机侧输出；该分支不是 L5 impact。
+- `impact_goal_selection_branch` checkpoint：已有 Command Primitive 且操作者已在 post-primitive direction 中选择/允许推进 L5 时的可恢复点。若操作者选择 `feedback_session_first`，该分支不会提前出现；若选择 `parallel_minimal_proof` 且 L4 已建立，则 L4 命令分支完成后才出现。操作者可以选择 `stop_selected_service`、`write_marker_file`、`restart_or_reboot`、`crash_or_dos`，也可以输入自由文本目标，例如 `custom: open calc.exe on target desktop` 或中文描述。选择结果以 `operator_impact_goal_selected` 追加给 LLM，告诉模型本次影响验证要围绕哪个目标收集 before/after、机器日志或 operator visual confirmation 证据。
 
 这些选择都不是 hidden state。`RunState`、`runtime_delta`、`attack_path_manager`、report 和 transcript 都会携带瘦身后的 operator decision。LLM 在下一轮会直接看到“操作者选择了什么、为什么、如何继续”，而不是只看到一个内部布尔标记。CLI/start、配置文件和 Workbench 都应能表达这三类选择；非交互字段用于自动化/回放，交互字段用于在运行时暂停、显示候选、等待操作者确认。
 
@@ -1574,7 +1581,7 @@ LLM tool_call
 
 ### 22.1 已成型能力
 
-- 自研 agent loop：Planner、Executor、Observer、Critic、Result Analyst、Operator Liaison 已形成明确职责。
+- 自研 agent loop：Planner、Executor、Observer、Critic、Result Analyst、Flow Judge、Operator Liaison 已形成明确职责。
 - MCP/function calling 桥接：模型接口、工具服务、真实执行、审计状态已经分层。
 - Attack-chain ledger：服务发现、指纹、L2 judgement、L3 候选、通道确认、L4/L5 分层具备统一语义。
 - Evidence-first persistence：raw artifact、timeline、session、checkpoint、snapshot、report 分工明确。

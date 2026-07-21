@@ -112,7 +112,38 @@ def _fact_from_finding(finding: dict[str, Any]) -> dict[str, Any] | None:
             finding,
             keys=("type", "target", "host", "service", "port", "protocol", "status", "rationale", "summary", "recommended_next_goal"),
         )
-    if finding_type in {"target_command_result", "proof_loop_observation", "metasploit_session", "access_check"}:
+    if finding_type == "metasploit_session":
+        return _project(
+            finding,
+            keys=(
+                "type",
+                "target",
+                "host",
+                "service",
+                "port",
+                "status",
+                "session_id",
+                "session_type",
+                "info",
+                "tunnel",
+                "via",
+                "workspace",
+                "counts",
+                "sessions",
+                "jobs",
+                "control_evidence",
+                "impact_observed",
+                "credential_valid",
+                "command_evidence",
+                "summary",
+            ),
+        )
+    if finding_type == "metasploit_workspace_state":
+        return _project(
+            finding,
+            keys=("type", "status", "workspace", "counts", "sessions", "jobs", "summary"),
+        )
+    if finding_type in {"target_command_result", "proof_loop_observation", "access_check"}:
         return _project(
             finding,
             keys=("type", "target", "host", "service", "port", "status", "control_evidence", "impact_observed", "credential_valid", "command_evidence", "summary"),

@@ -48,6 +48,8 @@ class RunConfig:
     tool_output_analysis_enabled: bool = True
     tool_output_analysis_mode: str = "target_facing"
     tool_output_analysis_max_chars: int = 6000
+    flow_judge_enabled: bool = True
+    flow_judge_max_chars: int = 5000
 
 
 @dataclass(frozen=True)

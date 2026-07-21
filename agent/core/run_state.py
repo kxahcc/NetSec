@@ -5,6 +5,14 @@ from pathlib import Path
 from typing import Any
 
 
+PRESENTATION_PROFILE_DEMO_DUAL_VULN = "present_demo_dual_vuln_v1"
+PRESENTATION_DEMO_PORTS = (8080, 61616)
+
+
+def is_presentation_demo_profile(profile: str | None) -> bool:
+    return str(profile or "").strip() == PRESENTATION_PROFILE_DEMO_DUAL_VULN
+
+
 @dataclass
 class RunIntent:
     mode: str
@@ -15,6 +23,7 @@ class RunIntent:
     selected_target: str | None = None
     model: str | None = None
     planner: str = "deepseek"
+    presentation_profile: str | None = None
 
 
 @dataclass
@@ -86,6 +95,28 @@ class ModelEvidenceJudgement:
     source: str = ""
     accepted: bool = True
     rejection_reason: str = ""
+    created_step: int = 0
+
+
+@dataclass
+class FlowJudgement:
+    id: str
+    decision_kind: str = ""
+    decision: str = ""
+    status: str = ""
+    phase: str = ""
+    next_phase: str = ""
+    target: str = ""
+    service: str = ""
+    cve: str = ""
+    focus_alignment: str = ""
+    reason: str = ""
+    required_next_step: str = ""
+    level: str = ""
+    evidence: list[str] = field(default_factory=list)
+    evidence_refs: list[str] = field(default_factory=list)
+    confidence: str = "medium"
+    source: str = ""
     created_step: int = 0
 
 
@@ -221,6 +252,7 @@ class RunState:
     hypotheses: list[VulnerabilityHypothesis] = field(default_factory=list)
     service_judgements: list[ServiceJudgement] = field(default_factory=list)
     model_evidence_judgements: list[ModelEvidenceJudgement] = field(default_factory=list)
+    flow_judgements: list[FlowJudgement] = field(default_factory=list)
     observations: list[ToolObservation] = field(default_factory=list)
     gates: list[HumanGateRecord] = field(default_factory=list)
     attack_paths: list[AttackPathRecord] = field(default_factory=list)
@@ -269,6 +301,7 @@ class RunState:
         state.model_evidence_judgements = [
             ModelEvidenceJudgement(**item) for item in data.get("model_evidence_judgements", [])
         ]
+        state.flow_judgements = [FlowJudgement(**item) for item in data.get("flow_judgements", [])]
         state.observations = [ToolObservation(**item) for item in data.get("observations", [])]
         state.gates = [HumanGateRecord(**item) for item in data.get("gates", [])]
         state.attack_paths = [AttackPathRecord(**item) for item in data.get("attack_paths", [])]

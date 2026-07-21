@@ -56,6 +56,15 @@ CRITICAL_FINDING_KEYS = (
     "command_evidence",
     "service_states",
     "state_changes",
+    "session_type",
+    "info",
+    "tunnel",
+    "via",
+    "workspace",
+    "counts",
+    "sessions",
+    "jobs",
+    "local_handler_lifecycle",
 )
 
 
@@ -91,6 +100,10 @@ def compact_finding_for_prompt(finding: dict[str, Any]) -> dict[str, Any]:
         return _compact_kali_bash_result(finding)
     if finding_type == "kali_bash_listener_state":
         return _compact_kali_listener_state(finding)
+    if finding_type == "metasploit_session":
+        return _compact_metasploit_session(finding)
+    if finding_type == "metasploit_workspace_state":
+        return _compact_metasploit_workspace_state(finding)
     if finding_type == "resource_read_result":
         return _compact_resource_read_result(finding)
     if finding_type == "tool_detail_result":
@@ -140,6 +153,48 @@ def _compact_kali_listener_state(finding: dict[str, Any]) -> dict[str, Any]:
         "reason": _compact_text(finding.get("reason") or "", limit=240, preserve_lines=True),
         "raw_preview": _compact_text(finding.get("raw_preview") or "", limit=500, preserve_lines=True),
         "raw_chars": finding.get("raw_chars"),
+    }
+
+
+def _compact_metasploit_session(finding: dict[str, Any]) -> dict[str, Any]:
+    row = {
+        "type": "metasploit_session",
+        "status": finding.get("status"),
+        "target": finding.get("target"),
+        "host": finding.get("host"),
+        "service": finding.get("service"),
+        "port": finding.get("port"),
+        "session_id": finding.get("session_id"),
+        "session_type": finding.get("session_type"),
+        "info": _compact_text(finding.get("info") or "", limit=220, preserve_lines=True),
+        "tunnel": _compact_text(finding.get("tunnel") or "", limit=240, preserve_lines=True),
+        "via": _compact_text(finding.get("via") or "", limit=180, preserve_lines=True),
+        "workspace": finding.get("workspace"),
+        "counts": _compact_value(finding.get("counts") or {}, limit=220),
+        "sessions": _compact_value(finding.get("sessions") or {}, limit=260),
+        "jobs": _compact_value(finding.get("jobs") or {}, limit=260),
+        "local_handler_lifecycle": finding.get("local_handler_lifecycle"),
+        "impact_observed": finding.get("impact_observed"),
+        "control_evidence": finding.get("control_evidence"),
+        "credential_valid": finding.get("credential_valid"),
+        "summary": _compact_text(finding.get("summary") or finding.get("raw") or "", limit=360, preserve_lines=True),
+        "raw_chars": len(str(finding.get("raw") or "")),
+    }
+    if isinstance(finding.get("command_evidence"), dict):
+        row["command_evidence"] = _compact_value(finding.get("command_evidence"), limit=240)
+    return row
+
+
+def _compact_metasploit_workspace_state(finding: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "type": "metasploit_workspace_state",
+        "status": finding.get("status"),
+        "workspace": finding.get("workspace"),
+        "counts": _compact_value(finding.get("counts") or {}, limit=220),
+        "sessions": _compact_value(finding.get("sessions") or {}, limit=260),
+        "jobs": _compact_value(finding.get("jobs") or {}, limit=260),
+        "summary": _compact_text(finding.get("summary") or finding.get("raw") or "", limit=360, preserve_lines=True),
+        "raw_chars": len(str(finding.get("raw") or "")),
     }
 
 
@@ -400,7 +455,7 @@ def _select_prompt_findings(findings: list[dict[str, Any]], *, limit: int) -> li
             value += 80
         if bool(item.get("control_evidence")):
             value += 70
-        if finding_type in {"metasploit_session", "access_check"}:
+        if finding_type in {"metasploit_session", "metasploit_workspace_state", "access_check"}:
             value += 55
         if finding_type in {"metasploit_payload_delivery", "metasploit_command_proof_pending"}:
             value += 50

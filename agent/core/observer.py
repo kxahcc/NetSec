@@ -14,6 +14,7 @@ from agent.core.prompt_slimming import compact_observation_for_prompt
 from agent.core.run_state import (
     ControlProofAttempt,
     HumanGateRecord,
+    FlowJudgement,
     ModelEvidenceJudgement,
     RunState,
     ServiceJudgement,
@@ -79,6 +80,7 @@ def apply_control_payload(state: RunState, payload: dict[str, Any]) -> str:
 
     _merge_model_hypotheses(state, payload.get("hypotheses"))
     _merge_model_service_judgements(state, payload.get("service_judgements"))
+    _merge_flow_judgements(state, _extract_flow_judgement_payloads(payload))
     _merge_model_evidence_judgements(state, _extract_model_evidence_judgement_payloads(payload), source="model_control_payload")
     refresh_work_orders(state)
     _refresh_summary(state)
@@ -86,6 +88,15 @@ def apply_control_payload(state: RunState, payload: dict[str, Any]) -> str:
         _refresh_next_actions(state)
     _refresh_phase_memory(state)
     return action
+
+
+def apply_flow_judgements(state: RunState, payload: dict[str, Any]) -> None:
+    _merge_flow_judgements(state, _extract_flow_judgement_payloads(payload))
+    _merge_model_evidence_judgements(state, _extract_model_evidence_judgement_payloads(payload), source="flow_judge")
+    refresh_work_orders(state)
+    _refresh_summary(state)
+    _refresh_next_actions(state)
+    _refresh_phase_memory(state)
 
 
 def _apply_finding(state: RunState, finding: dict[str, Any], source_tool: str) -> None:
@@ -170,6 +181,9 @@ def _apply_finding(state: RunState, finding: dict[str, Any], source_tool: str) -
         return
     if finding_type == "llm_tool_output_analysis":
         _apply_llm_tool_output_analysis(state, finding)
+        return
+    if finding_type in {"flow_judgement", "flow_judgment", "flow_state_judgement", "flow_state_judgment"}:
+        _apply_flow_judgement(state, finding)
         return
     if finding_type in {"evidence_judgement", "evidence_judgment", "model_evidence_judgement", "model_evidence_judgment"}:
         _apply_model_evidence_judgement(state, finding, source_tool)
@@ -555,6 +569,15 @@ def _apply_metasploit_check_result(state: RunState, finding: dict[str, Any]) -> 
 
 
 def _apply_metasploit_session(state: RunState, finding: dict[str, Any]) -> None:
+    if _finding_conflicts_with_selected_focus(state, finding):
+        observed_target = _observed_target_label(finding)
+        selected = _selected_target(state)
+        state.summary.notes.append(
+            "Ignored out-of-focus Metasploit control evidence"
+            f"{f' for selected target {selected}' if selected else ''}"
+            f"{f'; observed target {observed_target}' if observed_target else ''}."
+        )
+        return
     if _is_positive_metasploit_session_status(str(finding.get("status") or "")):
         state.summary.command_primitive = True
         state.summary.l4_control = True
@@ -687,7 +710,7 @@ def _complete_control_proof_attempts(state: RunState, finding: dict[str, Any], *
     target = str(finding.get("target") or finding.get("host") or state.selected_target or state.intent.target or "").strip()
     service = str(finding.get("service") or "").strip()
     evidence = str(finding.get("raw") or finding.get("summary") or finding)[:500]
-    for attempt in _matching_control_proof_attempts(state, target=target, service=service):
+    for attempt in _matching_control_proof_attempts(state, target=target, service=service, finding=finding):
         attempt.status = status
         attempt.updated_step = state.step_index
         if evidence and evidence not in attempt.evidence:
@@ -701,7 +724,7 @@ def _record_control_proof_failure(state: RunState, finding: dict[str, Any], *, r
     target = str(finding.get("target") or finding.get("host") or state.selected_target or state.intent.target or "").strip()
     service = str(finding.get("service") or "").strip()
     evidence = str(finding.get("raw") or finding.get("summary") or finding)[:500]
-    for attempt in _matching_control_proof_attempts(state, target=target, service=service):
+    for attempt in _matching_control_proof_attempts(state, target=target, service=service, finding=finding):
         attempt.updated_step = state.step_index
         attempt.failure_reason = reason_text
         if evidence and evidence not in attempt.evidence:
@@ -712,7 +735,13 @@ def _record_control_proof_failure(state: RunState, finding: dict[str, Any], *, r
             attempt.failure_reason = f"{reason_text}; repeated negative proof evidence ({negative_count})"
 
 
-def _matching_control_proof_attempts(state: RunState, *, target: str, service: str) -> list[ControlProofAttempt]:
+def _matching_control_proof_attempts(
+    state: RunState,
+    *,
+    target: str,
+    service: str,
+    finding: dict[str, Any] | None = None,
+) -> list[ControlProofAttempt]:
     active = [attempt for attempt in state.control_proof_attempts if attempt.status == "active"]
     if target:
         active = [attempt for attempt in active if not attempt.target or attempt.target == target]
@@ -725,7 +754,27 @@ def _matching_control_proof_attempts(state: RunState, *, target: str, service: s
         return exact
     # Control proof can legitimately cross service boundaries, for example an exploit
     # on one service writing a proof file that is read back over HTTP on the same host.
-    return active[:1]
+    if finding and _finding_can_complete_cross_service_proof(finding):
+        return active[:1]
+    return []
+
+
+def _finding_can_complete_cross_service_proof(finding: dict[str, Any]) -> bool:
+    finding_type = str(finding.get("type") or "")
+    if finding_type == "proof_loop_observation":
+        stage_flags = finding.get("stage_flags") if isinstance(finding.get("stage_flags"), dict) else {}
+        return bool(stage_flags.get("proof_callback_seen") or stage_flags.get("impact_observed"))
+    if bool(finding.get("impact_observed")):
+        return True
+    evidence = finding.get("command_evidence") if isinstance(finding.get("command_evidence"), dict) else {}
+    marker = str(evidence.get("execution_marker") or "").strip()
+    if marker in {"http_request_seen", "oob_request_or_callback_seen", "http_proof_response_seen"}:
+        return True
+    source = str(finding.get("source") or "").lower()
+    raw = str(finding.get("raw") or finding.get("summary") or "").lower()
+    if source in {"kali_bash", "python_probe_runner", "activemq_openwire_command_probe"}:
+        return any(token in raw for token in ("/l4-", "callback", "proof file", "target_readback", "before", "after"))
+    return False
 
 
 def _finding_failure_reason(finding: dict[str, Any]) -> str:
@@ -775,6 +824,11 @@ def _control_proof_attempt_id(*, target: str, service: str, module: str, cve: st
 def _apply_access_check(state: RunState, finding: dict[str, Any]) -> None:
     service = str(finding.get("service") or "unknown").strip()
     status = str(finding.get("status") or "unknown").strip()
+    if _finding_conflicts_with_selected_focus(state, finding):
+        state.summary.notes.append(
+            f"Out-of-focus access evidence seen for {service}: {status}; not counted for the selected attack surface."
+        )
+        return
     if bool(finding.get("validation_attempted")) or status in {
         "auth_failed",
         "access_denied",
@@ -1144,8 +1198,194 @@ def _extract_model_evidence_judgement_payloads(payload: dict[str, Any]) -> list[
                     continue
                 item = dict(entry)
                 item.setdefault("level", level)
-                rows.append(item)
+            rows.append(item)
     return rows
+
+
+def _extract_flow_judgement_payloads(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for key in (
+        "flow_judgements",
+        "flow_judgments",
+        "flow_state_judgements",
+        "flow_state_judgments",
+    ):
+        value = payload.get(key)
+        if isinstance(value, list):
+            rows.extend(item for item in value if isinstance(item, dict))
+        elif isinstance(value, dict):
+            rows.append(value)
+    if str(payload.get("type") or "") in {"flow_judgement", "flow_judgment", "flow_state_judgement", "flow_state_judgment"}:
+        rows.append(payload)
+    return rows
+
+
+def _merge_flow_judgements(state: RunState, raw_judgements: Any) -> None:
+    if isinstance(raw_judgements, dict):
+        rows = [raw_judgements]
+    elif isinstance(raw_judgements, list):
+        rows = [item for item in raw_judgements if isinstance(item, dict)]
+    else:
+        return
+    for item in rows:
+        _apply_flow_judgement(state, item)
+
+
+def _apply_flow_judgement(state: RunState, finding: dict[str, Any]) -> None:
+    decision_kind = str(finding.get("decision_kind") or finding.get("kind") or "").strip().lower()
+    decision = str(finding.get("decision") or finding.get("action") or "").strip().lower()
+    status = str(finding.get("status") or "").strip().lower()
+    level = _normalize_model_evidence_level(str(finding.get("level") or finding.get("success_level") or ""))
+    target = str(
+        finding.get("target")
+        or finding.get("host")
+        or state.selected_target
+        or state.intent.selected_target
+        or state.intent.target
+        or ""
+    ).strip()
+    judgement = FlowJudgement(
+        id=str(finding.get("id") or f"flow:{decision_kind or 'unknown'}:{len(state.flow_judgements) + 1}"),
+        decision_kind=decision_kind,
+        decision=decision or "stay",
+        status=status or ("supported" if decision in {"allow", "advance", "report", "stop"} else "insufficient"),
+        phase=str(finding.get("phase") or state.phase or ""),
+        next_phase=normalize_phase(finding.get("next_phase"), default="") if finding.get("next_phase") else "",
+        target=target,
+        service=str(finding.get("service") or "").strip().lower(),
+        cve=str(finding.get("cve") or "").strip().upper(),
+        focus_alignment=str(finding.get("focus_alignment") or "").strip().lower(),
+        reason=str(finding.get("reason") or finding.get("summary") or "").strip()[:600],
+        required_next_step=str(finding.get("required_next_step") or finding.get("next_step") or "").strip()[:500],
+        level=level,
+        evidence=_string_list(finding.get("evidence"), limit=6, item_limit=500),
+        evidence_refs=_evidence_ref_list(finding),
+        confidence=str(finding.get("confidence") or "medium")[:40],
+        source=str(finding.get("source") or "flow_judge"),
+        created_step=state.step_index,
+    )
+    _merge_flow_judgement(state, judgement)
+    note = f"Flow judge {judgement.decision_kind or 'decision'}: {judgement.decision or 'stay'}"
+    if judgement.reason:
+        note = f"{note} - {judgement.reason[:180]}"
+    if note not in state.summary.notes:
+        state.summary.notes.append(note)
+    if judgement.required_next_step and judgement.required_next_step not in state.next_actions:
+        state.next_actions.append(judgement.required_next_step)
+    if judgement.decision in {"advance", "allow", "report", "stop"} and level:
+        if level == "command_primitive":
+            state.summary.command_primitive = True
+        elif level == "l4_control":
+            state.summary.command_primitive = True
+            state.summary.l4_control = True
+        elif level == "l5_impact":
+            state.summary.command_primitive = True
+            state.summary.l5_impact = True
+            state.summary.impact_without_session = not state.summary.l4_control
+
+
+def _merge_flow_judgement(state: RunState, judgement: FlowJudgement) -> None:
+    for index, existing in enumerate(state.flow_judgements):
+        if existing.id == judgement.id:
+            merged = FlowJudgement(
+                id=existing.id,
+                decision_kind=judgement.decision_kind or existing.decision_kind,
+                decision=judgement.decision or existing.decision,
+                status=judgement.status or existing.status,
+                phase=judgement.phase or existing.phase,
+                next_phase=judgement.next_phase or existing.next_phase,
+                target=judgement.target or existing.target,
+                service=judgement.service or existing.service,
+                cve=judgement.cve or existing.cve,
+                focus_alignment=judgement.focus_alignment or existing.focus_alignment,
+                reason=judgement.reason or existing.reason,
+                required_next_step=judgement.required_next_step or existing.required_next_step,
+                level=judgement.level or existing.level,
+                evidence=sorted(set(existing.evidence + judgement.evidence)),
+                evidence_refs=sorted(set(existing.evidence_refs + judgement.evidence_refs)),
+                confidence=judgement.confidence or existing.confidence,
+                source=judgement.source or existing.source,
+                created_step=judgement.created_step or existing.created_step,
+            )
+            state.flow_judgements[index] = merged
+            return
+    state.flow_judgements.append(judgement)
+
+
+def _maybe_apply_control_reason_l5_judgement(state: RunState, *, action: str, reason: str) -> bool:
+    if state.summary.l5_impact:
+        return False
+    if state.intent.mode not in {"full_lab", "crash_confirm"}:
+        return False
+    if not reason or not _control_reason_claims_l5_success(reason):
+        return False
+    if not (state.summary.command_primitive or state.summary.l4_control):
+        return False
+    if not (state.operator_impact_goal_confirmed or _feedback_l4_satisfies_full_lab_impact(state, l4_control=state.summary.l4_control)):
+        return False
+    if action not in {"report", "continue", "phase_change", "stop"}:
+        return False
+
+    focus = state.attack_surface_focus if isinstance(state.attack_surface_focus, dict) else {}
+    evidence = [reason[:500]]
+    goal = state.operator_impact_goal if isinstance(state.operator_impact_goal, dict) else {}
+    objective = str(goal.get("objective") or goal.get("label") or goal.get("id") or "").strip()
+    if objective:
+        evidence.append(f"operator impact goal: {objective}"[:500])
+    finding = {
+        "id": f"model-control-l5:{state.step_index}",
+        "level": "l5_impact",
+        "status": "achieved",
+        "target": str(focus.get("target") or _selected_target(state)),
+        "service": str(focus.get("service") or ""),
+        "cve": str(focus.get("cve") or ""),
+        "summary": reason[:500],
+        "evidence": evidence,
+        "evidence_source": "model_control_reason",
+        "target_side_evidence": True,
+        "confidence": "medium",
+        "source": "model_control_payload",
+    }
+    _apply_model_evidence_judgement(state, finding, "model_control_payload")
+    return _has_accepted_model_evidence(state, "l5_impact")
+
+
+def _control_reason_claims_l5_success(reason: str) -> bool:
+    text = str(reason or "").strip().lower()
+    if not text:
+        return False
+    negative_tokens = (
+        "not achieved",
+        "not complete",
+        "not completed",
+        "insufficient",
+        "still lacks",
+        "lacks l5",
+        "l5 missing",
+        "impact missing",
+        "no l5",
+        "no impact",
+        "failed",
+        "blocked",
+        "cannot confirm",
+    )
+    if any(token in text for token in negative_tokens):
+        return False
+    subject_tokens = ("l5", "impact", "objective", "all objectives", "operator objective")
+    success_tokens = (
+        "achieved",
+        "accepted",
+        "complete",
+        "completed",
+        "fulfilled",
+        "satisfied",
+        "all objectives are met",
+        "objective complete",
+        "impact observed",
+        "observed impact",
+        "successfully",
+    )
+    return any(token in text for token in subject_tokens) and any(token in text for token in success_tokens)
 
 
 def _merge_model_evidence_judgements(
@@ -1199,6 +1439,8 @@ def _apply_model_evidence_judgement(state: RunState, finding: dict[str, Any], so
         level=level,
         status=status,
         target=target,
+        service=service,
+        cve=cve,
         evidence=evidence,
         evidence_refs=evidence_refs,
         summary=summary,
@@ -1240,6 +1482,7 @@ def _apply_model_evidence_judgement(state: RunState, finding: dict[str, Any], so
         state.summary.l4_control = True
         _complete_control_proof_attempts(state, finding, status="proved")
     elif judgement.level == "l5_impact":
+        state.summary.command_primitive = True
         state.summary.l5_impact = True
         state.summary.impact_without_session = not state.summary.l4_control
         _complete_control_proof_attempts(state, finding, status="impact_observed")
@@ -1322,6 +1565,8 @@ def _validate_model_evidence_judgement(
     level: str,
     status: str,
     target: str,
+    service: str,
+    cve: str,
     evidence: list[str],
     evidence_refs: list[str],
     summary: str,
@@ -1335,10 +1580,14 @@ def _validate_model_evidence_judgement(
     selected = _selected_target(state)
     if selected and target and not _model_evidence_target_matches(selected, target):
         return False, f"Evidence target {target} does not match selected target {selected}."
+    if _model_evidence_conflicts_with_selected_focus(state, service=service, cve=cve, evidence=evidence, summary=summary):
+        return False, "Evidence conflicts with the operator-selected attack surface; keep it as backlog/drift context, not current channel proof."
     if not evidence and not evidence_refs and not summary:
         return False, "Evidence judgement needs concise evidence text or artifact/tool references."
     if _model_evidence_is_jndi_lookup_only(level, evidence=evidence, summary=summary):
         return False, "JNDI/LDAP lookup alone is not command primitive/L4/L5; cite class fetch, callback, command output, session, or impact evidence."
+    if _model_evidence_is_payload_fetch_only(level, evidence=evidence, summary=summary, evidence_source=evidence_source):
+        return False, "Class/payload fetch alone is proof-loop payload_fetch evidence, not command primitive/L4/L5; cite command callback, target output, session, readback, impact, or operator visual confirmation."
     if level in {"command_primitive", "l4_control", "l5_impact"} and _model_evidence_is_local_only(
         evidence_source=evidence_source,
         target_side_evidence=target_side_evidence,
@@ -1404,6 +1653,51 @@ def _model_judgement_has_target_side_evidence(
             "after",
         )
     )
+
+
+def _model_evidence_is_payload_fetch_only(
+    level: str,
+    *,
+    evidence: list[str],
+    summary: str,
+    evidence_source: str,
+) -> bool:
+    if level not in {"command_primitive", "l4_control", "l5_impact"}:
+        return False
+    text = " ".join([summary, evidence_source, *evidence]).lower()
+    fetch_tokens = (
+        ".class",
+        "class fetch",
+        "class fetched",
+        "payload fetch",
+        "payload fetched",
+        "get /exploit.class",
+        "get /exploit",
+    )
+    if not any(token in text for token in fetch_tokens):
+        return False
+    stronger_tokens = (
+        "/l4-",
+        "target command output",
+        "remote command output",
+        "target-returned",
+        "target returned",
+        "target_readback",
+        "target readback",
+        "meterpreter",
+        "session opened",
+        "command shell",
+        "whoami",
+        "hostname",
+        "ipconfig",
+        "operator visual confirmation",
+        "calc.exe",
+        "before/after",
+        "state change",
+        "service stopped",
+        "impact observed",
+    )
+    return not any(token in text for token in stronger_tokens)
 
 
 def _model_evidence_is_jndi_lookup_only(level: str, *, evidence: list[str], summary: str) -> bool:
@@ -1487,8 +1781,31 @@ def _has_accepted_model_evidence(state: RunState, *levels: str) -> bool:
     for judgement in state.model_evidence_judgements:
         if not judgement.accepted:
             continue
+        if _model_evidence_conflicts_with_selected_focus(
+            state,
+            service=judgement.service,
+            cve=judgement.cve,
+            evidence=judgement.evidence,
+            summary=judgement.summary,
+        ):
+            continue
         if _normalize_model_evidence_level(judgement.level) in wanted and _normalize_model_evidence_status({"status": judgement.status}) == "achieved":
             return True
+    return False
+
+
+def _has_accepted_flow_level(state: RunState, *levels: str) -> bool:
+    wanted = {_normalize_model_evidence_level(level) for level in levels}
+    accepted_decisions = {"allow", "advance", "report", "stop"}
+    blocked_statuses = {"blocked", "insufficient", "not_achieved", "failed"}
+    for judgement in state.flow_judgements:
+        if _normalize_model_evidence_level(judgement.level) not in wanted:
+            continue
+        if str(judgement.decision or "").strip().lower() not in accepted_decisions:
+            continue
+        if str(judgement.status or "").strip().lower() in blocked_statuses:
+            continue
+        return True
     return False
 
 
@@ -1499,9 +1816,30 @@ def _refresh_summary(state: RunState) -> None:
         hypothesis.status in {"validation_evidence_seen", "validated", "confirmed"}
         for hypothesis in state.hypotheses
     ) or _has_structured_validation_evidence(state)
-    state.summary.command_primitive = _has_structured_command_primitive_evidence(state) or _has_accepted_model_evidence(state, "command_primitive", "l4_control")
-    state.summary.l4_control = _has_structured_control_evidence(state) or _has_accepted_model_evidence(state, "l4_control")
-    state.summary.l5_impact = _has_structured_impact_evidence(state) or _has_accepted_model_evidence(state, "l5_impact")
+    l4_capability = (
+        _has_structured_control_evidence(state)
+        or _has_accepted_model_evidence(state, "l4_control")
+        or _has_accepted_flow_level(state, "l4_control")
+    )
+    l5_capability = (
+        _has_structured_impact_evidence(state)
+        or _has_accepted_model_evidence(state, "l5_impact")
+        or _has_accepted_flow_level(state, "l5_impact")
+    )
+    l4_control = _operator_selected_l4_path(state) and l4_capability
+    impact_goal_ready = state.operator_impact_goal_confirmed or not _operator_focus_branch_active(state)
+    l5_from_feedback_l4 = _feedback_l4_satisfies_full_lab_impact(state, l4_control=l4_control)
+    l5_impact = (_operator_selected_l5_path(state) and impact_goal_ready and l5_capability) or l5_from_feedback_l4
+    command_primitive = (
+        _has_structured_command_primitive_evidence(state)
+        or _has_accepted_model_evidence(state, "command_primitive", "l4_control", "l5_impact")
+        or _has_accepted_flow_level(state, "command_primitive", "l4_control", "l5_impact")
+        or l4_capability
+        or l5_capability
+    )
+    state.summary.command_primitive = command_primitive
+    state.summary.l4_control = l4_control
+    state.summary.l5_impact = l5_impact
     state.summary.impact_without_session = state.summary.l5_impact and not state.summary.l4_control
     if state.summary.l1_discovery and "L1 discovery achieved" not in state.summary.notes:
         state.summary.notes.append("L1 discovery achieved")
@@ -1519,8 +1857,51 @@ def _refresh_summary(state: RunState) -> None:
         state.summary.notes.append("Command primitive achieved")
     if state.summary.l4_control and "L4 control achieved" not in state.summary.notes:
         state.summary.notes.append("L4 control achieved")
+    if l5_from_feedback_l4 and "L5 impact satisfied by feedback-capable L4 control path" not in state.summary.notes:
+        state.summary.notes.append("L5 impact satisfied by feedback-capable L4 control path")
     if state.summary.l5_impact and "L5 impact achieved" not in state.summary.notes:
         state.summary.notes.append("L5 impact achieved")
+
+
+def _operator_selected_l4_path(state: RunState) -> bool:
+    if not _operator_focus_branch_active(state):
+        return True
+    if state.intent.mode == "rce_confirm":
+        return True
+    if not state.operator_control_strategy_confirmed:
+        return False
+    strategy_id = str((state.operator_control_strategy or {}).get("id") or "").strip()
+    return strategy_id in {"feedback_session_first", "parallel_minimal_proof"}
+
+
+def _operator_selected_l5_path(state: RunState) -> bool:
+    if not _operator_focus_branch_active(state):
+        return True
+    if state.intent.mode == "crash_confirm":
+        return True
+    if state.intent.mode != "full_lab":
+        return False
+    if not state.operator_control_strategy_confirmed:
+        return False
+    strategy_id = str((state.operator_control_strategy or {}).get("id") or "").strip()
+    return strategy_id in {"command_primitive_then_impact", "parallel_minimal_proof"}
+
+
+def _feedback_l4_satisfies_full_lab_impact(state: RunState, *, l4_control: bool) -> bool:
+    if state.intent.mode != "full_lab":
+        return False
+    if not l4_control:
+        return False
+    if not state.operator_control_strategy_confirmed:
+        return False
+    strategy_id = str((state.operator_control_strategy or {}).get("id") or "").strip()
+    return strategy_id == "feedback_session_first"
+
+
+def _operator_focus_branch_active(state: RunState) -> bool:
+    if state.intent.mode != "full_lab":
+        return False
+    return bool(state.attack_surface_focus or state.attack_surface_selection_confirmed)
 
 
 def _has_structured_validation_evidence(state: RunState) -> bool:
@@ -1555,19 +1936,170 @@ def _nuclei_positive_validation(finding: dict[str, Any]) -> bool:
 
 
 def _validation_result_conflicts_with_selected_focus(state: RunState, finding: dict[str, Any]) -> bool:
-    focus = state.attack_surface_focus if isinstance(state.attack_surface_focus, dict) else {}
-    if not focus:
+    selected = _selected_target(state)
+    if not selected:
         return False
-    tool_id = str(finding.get("tool_id") or "").strip().lower()
-    if tool_id not in {"metasploit_session_action", "metasploit_session_list"}:
+    candidates = _finding_target_candidates(finding)
+    return bool(candidates) and not any(_target_matches_selected(selected, candidate) for candidate in candidates)
+
+
+def _finding_conflicts_with_selected_focus(state: RunState, finding: dict[str, Any]) -> bool:
+    selected = _selected_target(state)
+    if not selected:
         return False
-    focus_cve = str(focus.get("cve") or "").strip().upper()
-    finding_cve = str(finding.get("cve") or "").strip().upper()
-    if focus_cve and finding_cve and focus_cve != finding_cve:
+    candidates = _finding_target_candidates(finding)
+    return bool(candidates) and not any(_target_matches_selected(selected, candidate) for candidate in candidates)
+
+
+def _model_evidence_conflicts_with_selected_focus(
+    state: RunState,
+    *,
+    service: str,
+    cve: str,
+    evidence: list[str],
+    summary: str,
+) -> bool:
+    _ = service
+    _ = cve
+    selected = _selected_target(state)
+    if not selected:
+        return False
+    text = " ".join(part for part in (summary, " ".join(evidence)) if part).strip()
+    if not text:
+        return False
+    candidates = _text_target_candidates(text)
+    return bool(candidates) and not any(_target_matches_selected(selected, candidate) for candidate in candidates)
+
+
+def _focus_text_for_conflict(item: dict[str, Any]) -> str:
+    return json_dumps_lower(item)
+
+
+def json_dumps_lower(value: Any) -> str:
+    import json
+
+    return json.dumps(value or {}, ensure_ascii=False, sort_keys=True, default=str).lower()
+
+
+def _finding_target_candidates(finding: dict[str, Any]) -> list[str]:
+    candidates: list[str] = []
+    finding_type = str(finding.get("type") or "")
+
+    def add(value: Any) -> None:
+        candidate = _normalize_target_value(value)
+        if candidate and candidate not in candidates:
+            candidates.append(candidate)
+
+    raw_text = " ".join(
+        part
+        for part in (
+            str(finding.get("raw") or ""),
+            str(finding.get("summary") or ""),
+            " ".join(str(item) for item in finding.get("evidence") or [] if item is not None)
+            if isinstance(finding.get("evidence"), list)
+            else "",
+        )
+        if part
+    ).strip()
+    if raw_text:
+        for candidate in _text_target_candidates(raw_text, finding_type=str(finding.get("type") or "")):
+            add(candidate)
+        if finding_type == "metasploit_session" and candidates:
+            return candidates
+
+    for key in ("target", "host", "source_ip", "remote_ip", "destination_ip", "session_target", "session_host", "rhost", "rhosts"):
+        add(finding.get(key))
+
+    evidence = finding.get("command_evidence") if isinstance(finding.get("command_evidence"), dict) else {}
+    if isinstance(evidence, dict):
+        for key in ("target", "host", "source_ip", "remote_ip", "destination_ip", "session_target", "session_host"):
+            add(evidence.get(key))
+
+    return candidates
+
+
+def _text_target_candidates(text: str, *, finding_type: str = "") -> list[str]:
+    lowered = str(text or "").lower()
+    candidates: list[str] = []
+
+    def add(value: Any) -> None:
+        candidate = _normalize_target_value(value)
+        if candidate and candidate not in candidates:
+            candidates.append(candidate)
+
+    if finding_type == "metasploit_session" or any(token in lowered for token in ("tunnel:", "meterpreter session", "command shell session")):
+        for match in re.finditer(
+            r"(?im)\bTunnel\s*:\s*(?P<local>[^ ]+)\s*->\s*(?P<remote>[^)\s]+)",
+            text,
+        ):
+            add(match.group("remote"))
+        for match in re.finditer(
+            r"(?im)\b(?:meterpreter|command shell|shell)\s+session\s+\d+\s+opened\s*\((?P<local>[^()]+?)\s*->\s*(?P<remote>[^()]+?)\)",
+            text,
+        ):
+            add(match.group("remote"))
+        for match in re.finditer(
+            r"(?im)\bsession\s+\d+\s+on\s+(?P<target>[^\s()]+)",
+            text,
+        ):
+            add(match.group("target"))
+        if candidates:
+            return candidates
+
+    for match in re.finditer(r"\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b", text):
+        add(match.group(0))
+    return candidates
+
+
+def _normalize_target_value(value: Any) -> str:
+    text = str(value or "").strip().lower()
+    if not text:
+        return ""
+    if "://" in text:
+        match = re.match(r"^[a-z][a-z0-9+.-]*://([^/:?#]+)", text, re.IGNORECASE)
+        if match:
+            text = match.group(1)
+    text = text.strip("[]")
+    text = text.split("/")[0]
+    if re.fullmatch(r"[^:]+:\d+", text):
+        text = text.rsplit(":", 1)[0]
+    return text.strip().lower()
+
+
+def _target_matches_selected(selected: str, candidate: str) -> bool:
+    selected = _normalize_target_value(selected)
+    candidate = _normalize_target_value(candidate)
+    if not selected or not candidate:
         return True
-    focus_service = _normalize_service_hint(str(focus.get("service") or ""))
-    finding_service = _normalize_service_hint(str(finding.get("service") or ""))
-    return bool(focus_service and finding_service and focus_service != finding_service)
+    return selected == candidate or selected in candidate
+
+
+def _observed_target_label(finding: dict[str, Any]) -> str:
+    candidates = _finding_target_candidates(finding)
+    return candidates[0] if candidates else ""
+
+
+def _focus_port_for_conflict(text: str) -> str:
+    url_match = re.search(r":(\d{2,5})(?:/|\b|$)", text)
+    if url_match:
+        return url_match.group(1)
+    service_match = re.search(r"\btcp:(\d{2,5})\b", text)
+    if service_match:
+        return service_match.group(1)
+    for port in ("8080", "61616", "8161", "5985", "5986", "445", "3389"):
+        if re.search(rf"(?<!\d){port}(?!\d)", text):
+            return port
+    return ""
+
+
+def _focus_family_for_conflict(text: str) -> str:
+    if "cve-2021-44228" in text or any(token in text for token in ("log4j", "log4shell", "jndi")):
+        return "log4j"
+    if "cve-2023-46604" in text or any(token in text for token in ("activemq", "openwire", "apachemq")):
+        return "activemq"
+    if any(token in text for token in ("winrm", "smb", "rdp", "5985", "5986", "445", "3389")):
+        return "windows_access"
+    return ""
 
 
 def _is_positive_metasploit_session_status(status: str) -> bool:
@@ -1585,6 +2117,8 @@ def _has_structured_control_evidence(state: RunState) -> bool:
             return True
         for finding in observation.parsed_findings:
             finding_type = str(finding.get("type") or "")
+            if _finding_conflicts_with_selected_focus(state, finding):
+                continue
             if finding_type == "metasploit_session" and _is_positive_metasploit_session_status(str(finding.get("status") or "")):
                 return True
             if observation.status != "success":
@@ -1607,6 +2141,8 @@ def _has_structured_command_primitive_evidence(state: RunState) -> bool:
         if _observation_text_has_metasploit_session(state, observation):
             return True
         for finding in observation.parsed_findings:
+            if _finding_conflicts_with_selected_focus(state, finding):
+                continue
             if str(finding.get("type") or "") == "metasploit_session" and _is_positive_metasploit_session_status(str(finding.get("status") or "")):
                 return True
             if str(finding.get("type") or "") == "proof_loop_observation":
@@ -1630,6 +2166,8 @@ def _observation_text_has_metasploit_session(state: RunState, observation: ToolO
     if observation.tool_id not in {"metasploit_session_list", "metasploit_workspace_state", "metasploit_exploit", "metasploit_module_run"}:
         return False
     if observation.status not in {"success", "timeout", "failed"}:
+        return False
+    if any(_finding_conflicts_with_selected_focus(state, finding) for finding in observation.parsed_findings):
         return False
     text = " ".join(
         part
@@ -1659,6 +2197,8 @@ def _has_structured_impact_evidence(state: RunState) -> bool:
         if observation.status not in {"success", "timeout", "failed"}:
             continue
         for finding in observation.parsed_findings:
+            if _finding_conflicts_with_selected_focus(state, finding):
+                continue
             if str(finding.get("type") or "") == "proof_loop_observation":
                 stage_flags = finding.get("stage_flags") if isinstance(finding.get("stage_flags"), dict) else {}
                 if bool(stage_flags.get("impact_observed")) or str(finding.get("status") or "") == "impact_observed":
@@ -1861,6 +2401,9 @@ def _refresh_next_actions(state: RunState) -> None:
     if state.intent.mode in {"standard_verify", "rce_confirm", "crash_confirm", "full_lab"} and state.hypotheses and not state.summary.l3_validation:
         actions.append(f"{state.intent.mode} should identify and test at least one structured attack surface before final reporting.")
     if state.summary.l3_validation and not state.summary.l4_control:
+        credential_command_action = _credential_command_proof_next_action(state)
+        if credential_command_action:
+            actions.append(credential_command_action)
         if state.intent.mode == "standard_verify":
             actions.append(
                 "Mode boundary reached: standard_verify has identified/tested attack surfaces but will not perform L4 control. "
@@ -1913,6 +2456,96 @@ def _refresh_next_actions(state: RunState) -> None:
         if action and action not in merged:
             merged.append(action)
     state.next_actions = merged
+
+
+def _credential_command_proof_next_action(state: RunState) -> str:
+    if state.summary.command_primitive or state.summary.l4_control or state.summary.l5_impact:
+        return ""
+    if not _active_focus_allows_windows_command_proof(state):
+        return ""
+    target = _selected_target(state)
+    if not target:
+        return ""
+    open_ports = {service.port for service in state.services if service.state == "open"}
+    protocol = "winrm" if 5985 in open_ports or 5986 in open_ports else ("smb" if 445 in open_ports else "")
+    if not protocol:
+        for observation in state.observations[-10:]:
+            text = " ".join(
+                [
+                    observation.summary,
+                    " ".join(str(finding.get("raw") or "") for finding in observation.parsed_findings if isinstance(finding, dict)),
+                ]
+            ).lower()
+            if "winrm" in text and "5985" in text:
+                protocol = "winrm"
+                break
+            if "smb" in text and "445" in text:
+                protocol = "smb"
+                break
+    if not protocol:
+        return ""
+    credential_id = _best_observed_windows_credential_id(state, protocol=protocol)
+    if credential_id:
+        return (
+            "Credential-backed command proof gap: host/protocol or credential evidence is present, but no target command output is proven. "
+            f"Run netexec_protocol_enum with target={target}, protocol={protocol}, credential_id={credential_id}, command=whoami; "
+            "then only promote command_primitive/L4 if target-side output is observed."
+        )
+    if any(
+        finding.get("type") == "access_check" and finding.get("credential_valid")
+        for observation in state.observations[-20:]
+        for finding in observation.parsed_findings
+        if isinstance(finding, dict)
+    ):
+        return (
+            "Authenticated Windows access was observed without command output. Reuse the same bounded credential through "
+            f"netexec_protocol_enum protocol={protocol} command=whoami, or query credential_candidate_query for {protocol} if the credential_id is missing."
+        )
+    return ""
+
+
+def _best_observed_windows_credential_id(state: RunState, *, protocol: str) -> str:
+    ids: list[str] = []
+    for observation in state.observations[-30:]:
+        request_id = str(observation.request_arguments.get("credential_id") or "").strip()
+        if request_id:
+            ids.append(request_id)
+        for finding in observation.parsed_findings:
+            if not isinstance(finding, dict):
+                continue
+            if str(finding.get("type") or "") != "credential_candidate_result":
+                continue
+            for item in finding.get("credential_ids") or []:
+                if str(item).strip():
+                    ids.append(str(item).strip())
+            rows = finding.get("candidates") if isinstance(finding.get("candidates"), list) else []
+            for row in rows:
+                if isinstance(row, dict) and row.get("credential_id"):
+                    ids.append(str(row.get("credential_id")))
+    preferred = ["windows_administrator_admin", "windows_admin_admin", "windows_administrator_empty"]
+    if protocol == "smb":
+        preferred.append("smb_anonymous")
+    for credential_id in preferred:
+        if credential_id in ids:
+            return credential_id
+    for credential_id in ids:
+        if credential_id.startswith("env_netsec_") or credential_id.startswith("windows_"):
+            return credential_id
+    if protocol == "smb" and "smb_anonymous" in ids:
+        return "smb_anonymous"
+    return ""
+
+
+def _active_focus_allows_windows_command_proof(state: RunState) -> bool:
+    focus = state.attack_surface_focus if isinstance(state.attack_surface_focus, dict) else {}
+    if not focus:
+        return True
+    text = json_dumps_lower(focus)
+    if any(token in text for token in ("cve-2021-44228", "log4j", "log4shell", "jndi", "8080")):
+        return False
+    if any(token in text for token in ("cve-2023-46604", "activemq", "openwire", "61616")):
+        return False
+    return any(token in text for token in ("winrm", "5985", "5986", "smb", "445", "rdp", "3389", "credential", "windows"))
 
 
 def _preserve_dynamic_next_action(action: str) -> bool:

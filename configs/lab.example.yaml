@@ -22,6 +22,8 @@ run:
   tool_output_analysis_enabled: true
   tool_output_analysis_mode: target_facing
   tool_output_analysis_max_chars: 6000
+  flow_judge_enabled: true
+  flow_judge_max_chars: 5000
   auto_skill_search: true
   max_auto_skills: 3
   require_human_gate_for:

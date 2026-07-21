@@ -42,6 +42,12 @@ SECRET_KEY_SUFFIXES = (
     "_credential",
 )
 
+ANSI_CSI_RE = re.compile(r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]")
+ANSI_OSC_RE = re.compile(r"\x1b\][^\x07]*(?:\x07|\x1b\\)")
+ANSI_ESCAPED_CSI_RE = re.compile(r"(?:\\x1b|\\u001b|\\033)\[[0-?]*[ -/]*[@-~]", re.IGNORECASE)
+ANSI_ESCAPED_OSC_RE = re.compile(r"(?:\\x1b|\\u001b|\\033)\][^\x07]*(?:\x07|(?:\\x1b|\\u001b|\\033)\\)", re.IGNORECASE)
+ANSI_ORPHAN_CSI_RE = re.compile(r"\[(?:\d{1,3}(?:;\d{1,3})*)?[mKJG]")
+
 
 def redact_secrets(value: Any) -> Any:
     if is_dataclass(value):
@@ -72,6 +78,7 @@ def _looks_secret_key(key: str) -> bool:
 
 
 def redact_text(text: str) -> str:
+    text = strip_ansi_control(text)
     text = re.sub(r"Bearer\s+[A-Za-z0-9._~+/=-]{12,}", "Bearer [REDACTED]", text, flags=re.IGNORECASE)
     text = re.sub(r"\bsk-[A-Za-z0-9_\-]{8,}\b", "sk-[REDACTED]", text)
     text = re.sub(
@@ -82,3 +89,15 @@ def redact_text(text: str) -> str:
     text = re.sub(r"(?i)(\btoken\b\s*[:=]\s*['\"]?)[^'\"\s,}]+", r"\1[REDACTED]", text)
     text = re.sub(r"(?i)((?:b)?['\"]token['\"]\s*:\s*(?:b)?['\"])[^'\"]+(['\"])", r"\1[REDACTED]\2", text)
     return text
+
+
+def strip_ansi_control(text: str) -> str:
+    """Remove terminal color/control codes before evidence enters prompts or UI."""
+
+    cleaned = str(text or "")
+    cleaned = ANSI_OSC_RE.sub("", cleaned)
+    cleaned = ANSI_CSI_RE.sub("", cleaned)
+    cleaned = ANSI_ESCAPED_OSC_RE.sub("", cleaned)
+    cleaned = ANSI_ESCAPED_CSI_RE.sub("", cleaned)
+    cleaned = ANSI_ORPHAN_CSI_RE.sub("", cleaned)
+    return cleaned

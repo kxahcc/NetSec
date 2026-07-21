@@ -190,8 +190,8 @@ netsec-agent --help
 - `run.l4_command`：非交互 L4 命令字符串，例如 `whoami`、`hostname`、`ipconfig` 或其它授权实验室内命令。它用于返回目标侧输出，不等于 L5 影响目标。
 - `run.interactive_impact_goal_selection`：已有反馈型 L4，或已有 Command Primitive 且 post-primitive direction 已选择/允许推进 L5 时，是否询问本次要造成哪类影响。选择前会写入 `impact_goal_selection_branch` checkpoint；如果你选择继续追求反馈型 L4，则不会提前询问 L5 影响目标。
 - `run.impact_goal`：非交互影响目标字符串，例如 `stop_selected_service`、`write_marker_file`、`restart_or_reboot`、`crash_or_dos`，也可以是自由文本，例如 `custom: open calc.exe on target desktop` 或 `打开计算器`。自由文本会保存为 `custom_operator_objective` 并追加给 LLM。
-- `run.tool_output_analysis_enabled`：是否启用 Tool Output Analyst。开启后，高价值或 parser 判定不确定的工具输出会由独立 LLM 角色二次判读，再回灌 Observer。v0.78 起，Tool Output Analyst 也可以输出 `evidence_judgements`，但仍必须引用目标侧证据或 raw artifact；系统不会因为单纯本地输出或某个 parser 关键字就硬判 Command Primitive/L4/L5。
-- `run.tool_output_analysis_mode`：默认 `uncertain_or_high_value`，只分析 Metasploit、nuclei、PoC runner、持久 shell 等高价值/不确定输出；不会把所有扫描输出都送入额外 LLM。
+- `run.tool_output_analysis_enabled`：是否启用 Tool Output Analyst。开启后，目标相关、高价值、存在正向/假设信号或 parser 判定不确定的工具输出会由独立 LLM 角色二次判读，再回灌 Observer。v0.78 起，Tool Output Analyst 也可以输出 `evidence_judgements`，但仍必须引用目标侧证据或 raw artifact；系统不会因为单纯本地输出或某个 parser 关键字就硬判 Command Primitive/L4/L5。
+- `run.tool_output_analysis_mode`：默认 `target_facing`，分析目标相关扫描、HTTP 指纹、验证、PoC、proof-loop、持久 shell、session/workspace 和目标命令输出；不会把所有低价值噪音都送入额外 LLM。
 - `run.tool_output_analysis_max_chars`：发送给 Tool Output Analyst 的 stdout/stderr 总预览上限。原始完整输出仍保存在 evidence/session 中。
 - `run.auto_skill_search`：是否自动推荐 skills。
 - `run.max_auto_skills`：自动加载 skill 摘要数量上限。
@@ -608,7 +608,7 @@ python -m agent run \
 
 这个菜单不是“扫到的所有服务列表”。它只展示高置信漏洞候选：正向 CVE/漏洞检查、`validated` / `confirmed` / `vulnerable`、proof-pending exploit delivery、有效凭据或控制邻近证据，以及由明确产品/版本/应用 marker 支撑的 validation-ready 候选。普通开放端口、banner、IIS/SMB/RDP/WinRM 服务发现、`surface_seen`、`path_active`、`attempted`、本地工具路径和本地依赖缺失不会出现在这里；像 445/1883/5672 这类只有普通协议标签且没有漏洞证据的服务，不应为了“凑 L3”继续烧预算。如果还没完成可靠发现，系统会先让模型补 full TCP 或 rustscan/masscan + nmap service_version，并对每个 HTTP/HTTPS/非标准 Web 端口做 `httpx_probe` / `whatweb_fingerprint` / `curl_http_probe`。批量 HTTP 探测如果请求了某个端口但没有输出，系统会给出单目标 fallback，例如对 `:8080` 补 `curl_http_probe`。
 
-后续还有三个 operator decision 点，但它们不会在 L3 后立刻出现。已有 Command Primitive 或反馈型 L4 后，系统可写入 `control_strategy_selection_branch`，让你选择 post-primitive direction：继续追求/使用 session 与远程命令输出、直接用已证明 primitive 推进 L5，或先做一次短 L4 尝试再转 L5。如果你选择 `feedback_session_first`，系统会继续把预算导向 session/远程输出/目标可读 proof；一旦已经取得反馈型 L4，系统再写入 `l4_command_selection_branch`，让你输入要通过该通道执行的命令，并把 `operator_l4_command_selected` 追加给 LLM，要求它返回目标侧 stdout/stderr/session output。`impact_goal_selection_branch` 不会抢在这个方向选择之前出现：只有你选择 `command_primitive_then_impact` / `parallel_minimal_proof` 允许从 primitive 推进 L5，系统才会让你选择关停服务、写 marker、重启、崩溃/DoS、弹计算器或其它自由文本影响目标。选择结果分别以 `operator_control_strategy_selected`、`operator_l4_command_selected`、`operator_impact_goal_selected` 追加给 LLM，不是 hidden state。
+后续还有三个 operator decision 点，但它们不会在 L3 后立刻出现。已有 Command Primitive 或反馈型 L4 后，系统可写入 `control_strategy_selection_branch`，让你选择 post-primitive direction：只走反馈型 L4、直接用已证明 primitive 推进 L5，或先完成 L4 再推进 L5。如果你选择 `feedback_session_first`，系统会继续把预算导向 session/远程输出/目标可读 proof；一旦已经取得反馈型 L4，系统再写入 `l4_command_selection_branch`，让你输入要通过该通道执行的命令，并把 `operator_l4_command_selected` 追加给 LLM，要求它返回目标侧 stdout/stderr/session output。如果你选择 `command_primitive_then_impact`，系统跳过 L4 命令输入，直接写入 `impact_goal_selection_branch` 让你选择关停服务、写 marker、重启、崩溃/DoS、弹计算器或其它自由文本影响目标。如果你选择 `parallel_minimal_proof`，系统按 L4 then L5 处理：已有 L4 时先出现 L4 命令输入，完成后才出现 L5 影响目标；若 L4-first 尝试不可用，需要 Flow Judge/模型明确推进到 impact_validation 后才询问 L5。选择结果分别以 `operator_control_strategy_selected`、`operator_l4_command_selected`、`operator_impact_goal_selected` 追加给 LLM，不是 hidden state。
 
 `impact_goal` 不限于固定枚举。你可以输入 `custom: open calc.exe on target desktop`、`打开计算器`、`停止指定实验服务` 或其它授权实验室内的目标。系统会把它保存为 `custom_operator_objective`，并明确告诉 LLM：如果这是视觉证明，应尽量收集机器证据，例如 LDAP/HTTP/class fetch 日志、目标源地址 callback、before/after 扫描、进程/服务状态或目标可读 marker；只有纯视觉结果时，需要记录 operator visual confirmation，不能伪装成机器观测到的 L5。
 
@@ -646,7 +646,7 @@ python -m agent run \
   --max-steps 48
 ```
 
-聚焦不是写死漏洞流程。LLM 仍需自己根据扫描、版本、header/log 行为、工具源码和 proof-loop 反馈决定怎么验证；系统只会把明显偏离所选服务/CVE 的控制类工具调用转成结构化 `attack_surface_focus_deferred` 反馈，避免预算在多个攻击面之间分散。`tool_search`、`tool_detail`、`resource_read`、Metasploit options/source 查询、session/workspace 状态查询、`kali_bash_status` 等上下文/状态动作不会被聚焦机制误拦。
+聚焦不是写死漏洞流程。LLM 仍需自己根据扫描、版本、header/log 行为、工具源码和 proof-loop 反馈决定怎么验证；系统会把疑似偏离所选服务/CVE 的控制类工具调用整理成 candidate defer，再交给 Flow Judge 结合 focus、工具参数和近期证据判断是否真的 off-focus、重复无进展或跳过必要分支。只有 Flow Judge 确认为应延期时，才会产生结构化 `attack_surface_focus_deferred` / `flow_judge_deferred` 反馈，避免预算在多个攻击面之间分散，同时不误伤同一攻击面的替代验证/利用路径。`tool_search`、`tool_detail`、`resource_read`、Metasploit options/source 查询、session/workspace 状态查询、`kali_bash_status` 等上下文/状态动作不会被聚焦机制误拦。
 
 ## 10. Run 管理
 
@@ -708,7 +708,7 @@ python -m agent runs trace <run_id> | grep -E 'primary_control_path|control_budg
 
 如果 `primary_control_path.active=true`，说明系统已经识别到“验证已正向但控制未完成”的主路径。若剩余预算紧张，`budget_guard.active=true` 或 trace 中出现 `control_budget_guard_deferred`，表示系统把低优先级动作延期，要求模型优先做 exploit/session/workspace、payload/listener retry、远程命令输出、目标可读 proof file、credential candidate 或 `kali_bash_exec` PoC 迭代。这不是失败，而是预算保护。
 
-如果 `attack_surface_queue` 出现一个或多个高价值 L3 / validation-ready 候选，例如 `tcp:61616` ActiveMQ OpenWire 5.18.x / CVE-2023-46604 或 `tcp:8080` Log4j2 / CVE-2021-44228，并且本轮开启了 `--interactive-attack-surface`，live log 应出现 `attack_surface_selection_branch`、`attack_surface_selection_required` 和 `attack_surface_focus_selected`。报告中的 `Attack Surface Focus` 区块会记录本轮聚焦对象；trace 中的 `attack_surface_focus_deferred` 表示模型请求了明显偏离该对象的控制类动作，系统已把它反馈回模型重新规划。非交互 run 可用 `--attack-surface-focus CVE-2021-44228` 在候选出现时自动匹配。注意 Log4j 是 Java 应用内的 logging/input-sink 漏洞，不是 8080 端口本身；菜单中出现 `CVE-2021-44228` 可以来自明确的 Log4j/JNDI/lab marker、scanner/nuclei 阳性或 JNDI/OOB canary 证据。选择菜单项后，LLM 才在该攻击面上继续做 input-sink、listener、payload fetch、command primitive、L4/L5 的通道确认。
+如果 `attack_surface_queue` 出现一个或多个高价值 L3 / validation-ready 候选，例如 `tcp:61616` ActiveMQ OpenWire 5.18.x / CVE-2023-46604 或 `tcp:8080` Log4j2 / CVE-2021-44228，并且本轮开启了 `--interactive-attack-surface`，live log 应出现 `attack_surface_selection_branch`、`attack_surface_selection_required` 和 `attack_surface_focus_selected`。报告中的 `Attack Surface Focus` 区块会记录本轮聚焦对象；trace 中的 `attack_surface_focus_deferred` / `flow_judge_tool_deferred` 表示 Flow Judge 认为该控制类动作确实偏离聚焦对象、重复无进展或跳过必要分支，系统已把它反馈回模型重新规划。非交互 run 可用 `--attack-surface-focus CVE-2021-44228` 在候选出现时自动匹配。注意 Log4j 是 Java 应用内的 logging/input-sink 漏洞，不是 8080 端口本身；菜单中出现 `CVE-2021-44228` 可以来自明确的 Log4j/JNDI/lab marker、scanner/nuclei 阳性或 JNDI/OOB canary 证据。选择菜单项后，LLM 才在该攻击面上继续做 input-sink、listener、payload fetch、command primitive、L4/L5 的通道确认。
 
 如果同时开启了 `--interactive-control-strategy`、`--interactive-l4-command` 和 `--interactive-impact-goal`，应关注三条事件链：`control_strategy_selection_branch -> control_strategy_selection_required -> control_strategy_selected`、选择反馈型 L4 且 L4 已建立后的 `l4_command_selection_branch -> l4_command_selection_required -> l4_command_selected`，以及在方向允许 L5 后才出现的 `impact_goal_selection_branch -> impact_goal_selection_required -> impact_goal_selected`。它们分别对应“先追 L4 session/反馈还是先拿 Command Primitive/L5”、“通过已建立 L4 执行什么命令并返回目标侧结果”和“已有执行能力后造成什么影响”。下一轮 transcript 应分别包含 `operator_control_strategy_selected`、`operator_l4_command_selected` 或 `operator_impact_goal_selected`；如果你选择了 `feedback_session_first` 且尚未取得反馈型 L4，则不应出现 L4 command 或 impact goal 分支。
 

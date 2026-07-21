@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from agent.core.redaction import strip_ansi_control
 from agent.core.targets import format_candidate_table
 
 
@@ -52,10 +53,14 @@ def print_candidate_selection(candidates: list[Any]) -> bool:
 def print_live_event(event_type: str, payload: dict[str, Any]) -> bool:
     try:
         from rich.console import Console
+        from rich.markup import escape
     except ImportError:
         return False
 
     console = Console()
+    def clean(value: Any, *, limit: int = 180) -> str:
+        return escape(strip_ansi_control(str(value or "").replace("\n", " ")[:limit]))
+
     if event_type == "llm_step_started":
         budget_turn = payload.get("budget_turn_count") or payload.get("llm_turn_count")
         total_turn = payload.get("total_llm_turn_count") or payload.get("llm_turn_count")
@@ -77,14 +82,14 @@ def print_live_event(event_type: str, payload: dict[str, Any]) -> bool:
     if event_type == "tool_feedback":
         status = str(payload.get("status") or "")
         style = "green" if status in {"success", "dry_run"} else "red"
-        summary = str(payload.get("summary") or "").replace("\n", " ")[:180]
+        summary = clean(payload.get("summary"))
         console.print(
             f"[bold cyan]feedback[/bold cyan] {payload.get('tool_id')} "
             f"[{style}]{status or 'unknown'}[/{style}] {summary}".rstrip()
         )
         return True
     if event_type == "human_gate_required":
-        console.print(f"[bold yellow]human gate[/bold yellow] {payload.get('tool_id')} {payload.get('reasons')}")
+        console.print(f"[bold yellow]human gate[/bold yellow] {payload.get('tool_id')} {clean(payload.get('reasons'))}")
         return True
     if event_type == "human_gate_recorded":
         console.print(
@@ -108,7 +113,7 @@ def print_live_event(event_type: str, payload: dict[str, Any]) -> bool:
     if event_type == "llm_control":
         console.print(
             f"[bold cyan]control[/bold cyan] {payload.get('action')} "
-            f"phase={payload.get('phase')} reason={str(payload.get('reason') or '')[:180]}"
+            f"phase={payload.get('phase')} reason={clean(payload.get('reason'))}"
         )
         return True
     if event_type == "critic_completed":

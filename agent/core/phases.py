@@ -14,6 +14,12 @@ PHASE_ORDER: tuple[str, ...] = (
 )
 
 PHASE_ALIASES: dict[str, str] = {
+    "attack_surface_confirmation": "validation",
+    "attack_surface_confirmation_waiting": "validation",
+    "attack_surface_focus": "validation",
+    "attack_surface_focus_waiting": "validation",
+    "attack_surface_selection": "validation",
+    "attack_surface_selection_waiting": "validation",
     "vulnerability_validation": "validation",
     "vuln_validation": "validation",
     "safe_validation": "validation",
@@ -22,6 +28,10 @@ PHASE_ALIASES: dict[str, str] = {
     "rce_validation": "rce_confirmation",
     "control": "rce_confirmation",
     "control_validation": "rce_confirmation",
+    "post_primitive_direction": "rce_confirmation",
+    "post_primitive_direction_waiting": "rce_confirmation",
+    "post_primitive_operator_direction": "rce_confirmation",
+    "post_primitive_operator_direction_waiting": "rce_confirmation",
     "impact": "impact_validation",
     "crash_validation": "impact_validation",
 }
@@ -33,7 +43,9 @@ def normalize_phase(value: object, *, default: str = "") -> str:
     phase = str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
     if not phase:
         return default
-    return PHASE_ALIASES.get(phase, phase)
+    if phase in PHASE_ORDER:
+        return phase
+    return PHASE_ALIASES.get(phase, default)
 
 
 def phase_index(value: object) -> int:

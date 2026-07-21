@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 import json
+import re
 from typing import Any
 
 from agent.core.budget import fit_context_to_budget, resolve_context_token_budget
@@ -50,6 +51,44 @@ def assess_latest_feedback(state: RunState, feedback: dict[str, Any]) -> Harness
             warnings=("credential_candidates_not_exhausted",),
         )
 
+    credential_command_gap = _credential_command_proof_gap(state)
+    if credential_command_gap:
+        protocol = str(credential_command_gap.get("protocol") or "winrm")
+        credential_id = str(credential_command_gap.get("credential_id") or "")
+        target = str(credential_command_gap.get("target") or state.selected_target or state.intent.target or "")
+        tool_call = {
+            "tool_id": "netexec_protocol_enum",
+            "arguments": {
+                "target": target,
+                "protocol": protocol,
+                "credential_id": credential_id,
+                "command": "whoami",
+            },
+        }
+        if not credential_id:
+            tool_call["arguments"] = {
+                "target": target,
+                "service": protocol,
+                "include_defaults": True,
+                "include_configured": True,
+                "max_candidates": 8,
+            }
+            tool_call["tool_id"] = "credential_candidate_query"
+        return HarnessCriticAssessment(
+            status="credential_command_proof_required",
+            reason=(
+                "Windows credential/access evidence is available, but only host/protocol enumeration has been observed; "
+                "that is L3/access evidence, not command primitive or L4. Do not let an older generic proof-loop blocker "
+                "or a repairable invalid-argument attempt override this concrete command-proof opportunity. Run a minimal "
+                "target command proof next and judge only target-side command output as command_primitive/L4. Exact next tool call: "
+                f"{json.dumps(tool_call, ensure_ascii=False, sort_keys=True)}. "
+                "Expected proof is output such as whoami/hostname/ipconfig from the selected target, not just SMB/WinRM banners."
+            ),
+            suggested_action="phase_change",
+            suggested_next_phase="rce_confirmation",
+            warnings=("credential_command_output_missing",),
+        )
+
     if status in {"blocked", "invalid_arguments"}:
         return HarnessCriticAssessment(
             status="needs_replan",
@@ -88,7 +127,47 @@ def assess_latest_feedback(state: RunState, feedback: dict[str, Any]) -> Harness
             warnings=("high_risk_boundary",),
         )
 
+    discovery_gap = _service_discovery_gap(state)
+    if (
+        discovery_gap
+        and not state.attack_surface_focus
+        and not state.attack_surface_selection_confirmed
+        and state.phase in {"service_enumeration", "web_enumeration", "vulnerability_hypothesis", "validation"}
+    ):
+        return HarnessCriticAssessment(
+            status="service_discovery_coverage_required",
+            reason=(
+                "Do not advance to RCE/control yet: at least one L3 candidate exists, but target discovery/fingerprinting "
+                f"is still partial. Missing coverage: {', '.join(discovery_gap)}. Complete broad TCP discovery or equivalent "
+                "follow-up and fingerprint every HTTP/HTTPS/non-standard web host:port before offering the durable L3 attack-surface branch."
+            ),
+            suggested_action="continue",
+            warnings=tuple(discovery_gap[:6]),
+        )
+
     possible_evidence = _latest_feedback_possible_success_evidence(feedback)
+
+    if (
+        state.summary.l3_validation
+        and state.intent.mode in {"rce_confirm", "crash_confirm", "full_lab"}
+        and not state.attack_surface_focus
+        and not state.attack_surface_selection_confirmed
+        and not (state.summary.command_primitive or state.summary.l4_control or state.summary.l5_impact)
+        and unresolved_surface_count(state) > 0
+        and not possible_evidence
+    ):
+        return HarnessCriticAssessment(
+            status="attack_surface_selection_required",
+            reason=(
+                "L3 attack-surface evidence exists, but the operator has not selected the active service/CVE/path yet. "
+                "Stay in validation/L3 branch selection and present the selectable attack surfaces before starting "
+                "channel confirmation, L4, or L5 work."
+            ),
+            suggested_action="phase_change",
+            suggested_next_phase="validation",
+            warnings=("operator_focus_required_before_rce_confirmation",),
+        )
+
     if (
         possible_evidence
         and state.summary.l3_validation
@@ -112,7 +191,49 @@ def assess_latest_feedback(state: RunState, feedback: dict[str, Any]) -> Harness
         state.summary.l3_validation
         and state.intent.mode == "full_lab"
         and state.summary.command_primitive
+        and not state.operator_control_strategy_confirmed
+    ):
+        return HarnessCriticAssessment(
+            status="post_primitive_operator_direction_required",
+            reason=(
+                "A command primitive is proven, but the operator has not chosen whether to prioritize feedback-capable L4 "
+                "or direct L5 impact. Stay on the post-primitive branch and request/follow that operator direction before "
+                "changing to impact validation."
+            ),
+            suggested_action="phase_change",
+            suggested_next_phase=state.phase,
+            warnings=("operator_direction_required_after_command_primitive",),
+        )
+
+    strategy_id = str((state.operator_control_strategy or {}).get("id") or "").strip()
+    if (
+        state.summary.l3_validation
+        and state.intent.mode == "full_lab"
+        and state.summary.command_primitive
+        and state.operator_control_strategy_confirmed
+        and not state.operator_impact_goal_confirmed
+        and (
+            strategy_id == "command_primitive_then_impact"
+            or (strategy_id == "parallel_minimal_proof" and _parallel_l4_command_objective_completed(state))
+        )
+    ):
+        return HarnessCriticAssessment(
+            status="operator_impact_goal_required",
+            reason=(
+                "A command primitive/control path exists and the operator chose an L5-capable strategy, but the "
+                "operator has not selected the concrete impact objective. Do not treat incidental or earlier L5-looking "
+                "evidence as the requested final impact; present the impact-goal branch first, then verify the chosen goal."
+            ),
+            suggested_action="phase_change",
+            suggested_next_phase="impact_validation",
+            warnings=("operator_impact_goal_required",),
+        )
+    if (
+        state.summary.l3_validation
+        and state.intent.mode == "full_lab"
+        and state.summary.command_primitive
         and not state.summary.l5_impact
+        and state.operator_control_strategy_confirmed
     ):
         return HarnessCriticAssessment(
             status="impact_path_required_from_command_primitive",
@@ -201,7 +322,6 @@ def assess_latest_feedback(state: RunState, feedback: dict[str, Any]) -> Harness
             suggested_next_phase="service_enumeration",
         )
 
-    discovery_gap = _service_discovery_gap(state)
     if discovery_gap and state.phase in {"service_enumeration", "web_enumeration"}:
         return HarnessCriticAssessment(
             status="service_discovery_coverage_required",
@@ -231,22 +351,92 @@ def assess_latest_feedback(state: RunState, feedback: dict[str, Any]) -> Harness
     )
 
 
+def _parallel_l4_command_objective_completed(state: RunState) -> bool:
+    command = state.operator_l4_command if isinstance(state.operator_l4_command, dict) else {}
+    if not state.operator_l4_command_confirmed or not command:
+        return False
+    try:
+        selected_at_step = int(command.get("selected_at_step") or 0)
+    except (TypeError, ValueError):
+        selected_at_step = 0
+    for judgement in state.model_evidence_judgements:
+        if not judgement.accepted or judgement.level != "l4_control":
+            continue
+        if selected_at_step and judgement.created_step < selected_at_step:
+            continue
+        return True
+    accepted_decisions = {"allow", "advance", "report", "stop"}
+    blocked_statuses = {"blocked", "insufficient", "not_achieved", "failed"}
+    for judgement in state.flow_judgements:
+        if judgement.level != "l4_control":
+            continue
+        if judgement.decision not in accepted_decisions or judgement.status in blocked_statuses:
+            continue
+        if selected_at_step and judgement.created_step < selected_at_step:
+            continue
+        return True
+    return False
+
+
 def _latest_proof_loop_observation(state: RunState) -> dict[str, Any]:
+    merged_flags: dict[str, bool] = {}
+    failure_reasons: list[str] = []
+    required_next_steps: list[str] = []
+    latest: dict[str, Any] = {}
+    latest_tool_id = ""
+    seen = 0
     for observation in reversed(state.observations):
         for finding in reversed(observation.parsed_findings):
             if str(finding.get("type") or "") != "proof_loop_observation":
                 continue
             stage_flags = finding.get("stage_flags") if isinstance(finding.get("stage_flags"), dict) else {}
-            failure_reasons = finding.get("failure_reasons") if isinstance(finding.get("failure_reasons"), list) else []
-            required_next_steps = finding.get("required_next_steps") if isinstance(finding.get("required_next_steps"), list) else []
-            return {
-                "tool_id": observation.tool_id,
-                "status": str(finding.get("status") or ""),
-                "stage_flags": {str(key): bool(value) for key, value in stage_flags.items()},
-                "failure_reasons": [str(item) for item in failure_reasons[:4]],
-                "required_next_steps": [str(item) for item in required_next_steps[:4]],
-            }
-    return {}
+            for key, value in stage_flags.items():
+                if value:
+                    merged_flags[str(key)] = True
+            for item in finding.get("failure_reasons") if isinstance(finding.get("failure_reasons"), list) else []:
+                text = str(item)
+                if text and text not in failure_reasons:
+                    failure_reasons.append(text)
+            for item in finding.get("required_next_steps") if isinstance(finding.get("required_next_steps"), list) else []:
+                text = str(item)
+                if text and text not in required_next_steps:
+                    required_next_steps.append(text)
+            if not latest:
+                latest = finding
+                latest_tool_id = observation.tool_id
+            seen += 1
+            if seen >= 12:
+                break
+        if seen >= 12:
+            break
+    if not latest:
+        return {}
+    status = _proof_loop_status_from_flags(merged_flags) or str(latest.get("status") or "")
+    return {
+        "tool_id": latest_tool_id,
+        "status": status,
+        "latest_status": str(latest.get("status") or ""),
+        "stage_flags": merged_flags,
+        "failure_reasons": failure_reasons[:6],
+        "required_next_steps": required_next_steps[:6],
+        "observation_count": seen,
+    }
+
+
+def _proof_loop_status_from_flags(stage_flags: dict[str, bool]) -> str:
+    if stage_flags.get("impact_observed"):
+        return "impact_observed"
+    if stage_flags.get("proof_callback_seen"):
+        return "command_primitive_observed"
+    if stage_flags.get("payload_fetch_seen"):
+        return "payload_fetch_seen"
+    if stage_flags.get("jndi_lookup_seen"):
+        return "jndi_lookup_seen"
+    if stage_flags.get("trigger_sent"):
+        return "trigger_sent"
+    if stage_flags.get("listener_ready"):
+        return "listener_ready"
+    return ""
 
 
 def _has_versioned_service_evidence(state: RunState) -> bool:
@@ -482,6 +672,149 @@ def _credential_candidate_gap(state: RunState) -> list[str]:
             continue
         missing.append(service)
     return missing
+
+
+def _credential_command_proof_gap(state: RunState) -> dict[str, str] | None:
+    if not state.summary.l3_validation:
+        return None
+    if state.intent.mode not in {"rce_confirm", "full_lab"}:
+        return None
+    if not _active_focus_allows_windows_command_proof(state):
+        return None
+    if state.summary.command_primitive or state.summary.l4_control or state.summary.l5_impact:
+        return None
+    target = (state.selected_target or state.intent.selected_target or state.intent.target or "").strip()
+    if not target:
+        return None
+    protocol = _preferred_command_proof_protocol(state)
+    if not protocol:
+        return None
+    has_access_signal = _has_windows_access_signal(state, target=target, protocol=protocol)
+    credential_id = _best_windows_credential_id(state, protocol=protocol)
+    if not has_access_signal and not credential_id:
+        return None
+    return {"target": target, "protocol": protocol, "credential_id": credential_id}
+
+
+def _active_focus_allows_windows_command_proof(state: RunState) -> bool:
+    focus = state.attack_surface_focus if isinstance(state.attack_surface_focus, dict) else {}
+    if not focus:
+        return True
+    text = json.dumps(focus, ensure_ascii=False, sort_keys=True, default=str).lower()
+    if any(token in text for token in ("cve-2021-44228", "log4j", "log4shell", "jndi", "8080")):
+        return False
+    if any(token in text for token in ("cve-2023-46604", "activemq", "openwire", "61616")):
+        return False
+    return any(token in text for token in ("winrm", "5985", "5986", "smb", "445", "rdp", "3389", "credential", "windows"))
+
+
+def _preferred_command_proof_protocol(state: RunState) -> str:
+    open_ports = {service.port for service in state.services if service.state == "open"}
+    observation_text = _state_observation_text(state).lower()
+    if 5985 in open_ports or 5986 in open_ports or re.search(r"(?im)^winrm\s+\d+\.\d+\.\d+\.\d+\s+598[56]\b", observation_text):
+        return "winrm"
+    if 445 in open_ports or re.search(r"(?im)^smb\s+\d+\.\d+\.\d+\.\d+\s+445\b", observation_text):
+        return "smb"
+    return ""
+
+
+def _has_windows_access_signal(state: RunState, *, target: str, protocol: str) -> bool:
+    for observation in state.observations:
+        text = " ".join(
+            part
+            for part in (
+                observation.summary,
+                json.dumps(observation.request_arguments, ensure_ascii=False, sort_keys=True, default=str)
+                if observation.request_arguments
+                else "",
+            )
+            if part
+        ).lower()
+        if target.lower() not in text and target:
+            # Parsed findings may carry the target even when the compact summary omits it.
+            pass
+        for finding in observation.parsed_findings:
+            finding_type = str(finding.get("type") or "")
+            service = str(finding.get("service") or finding.get("protocol") or "").strip().lower()
+            host = str(finding.get("host") or finding.get("target") or "").strip()
+            raw = str(finding.get("raw") or "").lower()
+            if host and target and host != target:
+                continue
+            if finding_type == "access_check" and bool(finding.get("credential_valid")):
+                if not service or service == protocol or service in {"windows", "smb"}:
+                    return True
+            if finding_type == "windows_enum" and protocol in {service, raw.split(" ", 1)[0].lower()}:
+                if "pwn3d!" in raw or "[+]" in raw:
+                    return True
+        if observation.tool_id == "netexec_protocol_enum" and protocol in text and ("pwn3d!" in text or "[+]" in text):
+            return True
+    return False
+
+
+def _best_windows_credential_id(state: RunState, *, protocol: str) -> str:
+    candidates: list[tuple[int, str]] = []
+    preferred_by_protocol = {
+        "winrm": ("windows_administrator_admin", "windows_admin_admin", "env_netsec_winrm_password"),
+        "smb": ("windows_administrator_admin", "windows_admin_admin", "smb_anonymous", "env_netsec_smb_password"),
+    }
+    preferred = preferred_by_protocol.get(protocol, ())
+    for observation in state.observations:
+        for finding in observation.parsed_findings:
+            if str(finding.get("type") or "") == "credential_candidate_result":
+                service = str(finding.get("service") or "").strip().lower()
+                ids = [str(item) for item in finding.get("credential_ids") or [] if str(item).strip()]
+                rows = finding.get("candidates") if isinstance(finding.get("candidates"), list) else []
+                for row in rows:
+                    if isinstance(row, dict) and row.get("credential_id"):
+                        ids.append(str(row.get("credential_id")))
+                for credential_id in ids:
+                    score = _credential_id_score(credential_id, protocol=protocol, service=service, preferred=preferred)
+                    if score >= 0:
+                        candidates.append((score, credential_id))
+            request_credential = str(observation.request_arguments.get("credential_id") or "").strip()
+            if request_credential:
+                score = _credential_id_score(request_credential, protocol=protocol, service="", preferred=preferred)
+                if score >= 0:
+                    candidates.append((score + 5, request_credential))
+    text = _state_observation_text(state)
+    for credential_id in sorted(set(re.findall(r"\b(?:windows_administrator_admin|windows_admin_admin|windows_administrator_empty|smb_anonymous|env_netsec_[a-z0-9_]+)\b", text))):
+        score = _credential_id_score(credential_id, protocol=protocol, service="", preferred=preferred)
+        if score >= 0:
+            candidates.append((score, credential_id))
+    if not candidates:
+        return ""
+    candidates.sort(key=lambda item: (-item[0], item[1]))
+    return candidates[0][1]
+
+
+def _credential_id_score(credential_id: str, *, protocol: str, service: str, preferred: tuple[str, ...]) -> int:
+    credential_id = credential_id.strip()
+    if not credential_id:
+        return -1
+    if protocol != "smb" and credential_id == "smb_anonymous":
+        return -1
+    if service and service not in {protocol, "windows", "smb", "generic", "lab"}:
+        return -1
+    if credential_id in preferred:
+        return 100 - preferred.index(credential_id)
+    if credential_id.startswith("env_netsec_"):
+        return 80
+    if credential_id.startswith("windows_"):
+        return 70
+    if protocol == "smb" and credential_id == "smb_anonymous":
+        return 10
+    return 0
+
+
+def _state_observation_text(state: RunState) -> str:
+    pieces: list[str] = []
+    for observation in state.observations[-30:]:
+        pieces.append(str(observation.summary or ""))
+        if observation.request_arguments:
+            pieces.append(json.dumps(observation.request_arguments, ensure_ascii=False, sort_keys=True, default=str))
+        for finding in observation.parsed_findings:
+            pieces.append(json.dumps(finding, ensure_ascii=False, sort_keys=True, default=str))
+    return "\n".join(piece for piece in pieces if piece)
 
 
 def _last_control_mentions_service(state: RunState, service: str) -> bool:

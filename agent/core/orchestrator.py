@@ -2,7 +2,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import secrets
+import shutil
+import socket
+import subprocess
 import time
 import urllib.error
 from collections.abc import Callable
@@ -15,17 +20,29 @@ from agent.core.attack_paths import (
     attack_surface_queue,
     has_unresolved_attack_surfaces,
     select_primary_control_path,
-    should_defer_repeated_path,
     unresolved_attack_surface_summary,
 )
 from agent.core.context import build_runtime_context, prompt_delta_from_runtime, tool_output_feedback
 from agent.core.critic import assess_latest_feedback, build_critic_messages, parse_control_json
 from agent.core.models import Decision, LLMConfig, RunConfig, Scope, ToolCall, ToolOutput
 from agent.core.memory import build_phase_memory
-from agent.core.observer import apply_control_payload, observe_tool_output, record_human_gate, refresh_state_derived_fields
+from agent.core.observer import (
+    apply_control_payload,
+    apply_flow_judgements,
+    observe_tool_output,
+    record_human_gate,
+    refresh_state_derived_fields,
+)
+from agent.core.flow_judge import FlowJudgeAnalyst
 from agent.core.phases import normalize_phase
 from agent.core.prompts import PLANNER_PROMPT, SYSTEM_PROMPT, phase_prompt
-from agent.core.run_state import RunIntent, RunState, TargetCandidate
+from agent.core.run_state import (
+    PRESENTATION_DEMO_PORTS,
+    RunIntent,
+    RunState,
+    TargetCandidate,
+    is_presentation_demo_profile,
+)
 from agent.core.skills import search_skills
 from agent.core.tool_call import normalize_control_tool_call, normalize_dynamic_tool_call_arguments
 from agent.core.targets import (
@@ -41,6 +58,7 @@ from agent.core.tool_output_analyst import ToolOutputAnalyst
 from agent.core.tool_registry import ToolRegistry
 from agent.core.work_orders import pending_discovery_work_orders, tool_satisfies_any_work_order
 from agent.integrations.mcp_client import MCPToolCallResult, build_mcp_tool_client, mcp_client_snapshot
+from agent.integrations.metasploit import MetasploitRPCClient, MetasploitRPCConfig, MetasploitRPCError
 from agent.llm.base import usage_from_result
 from agent.llm.factory import build_provider
 from agent.reports.writer import build_findings_report_material, write_run_reports
@@ -125,6 +143,16 @@ MANDATORY_WORK_ORDER_L3_VALIDATION_TOOLS = {
     "nuclei_safe_templates",
     "searchsploit_lookup",
 }
+ATTACK_SURFACE_SELECTION_REQUIRED_TOOLS = {
+    "activemq_openwire_command_probe",
+    "evil_winrm_connect_check",
+    "kali_bash_exec",
+    "metasploit_exploit",
+    "metasploit_session_action",
+    "python_probe_runner",
+    "target_shell_command",
+    "xfreerdp_connect_check",
+}
 
 
 class RunOrchestrator:
@@ -149,6 +177,7 @@ class RunOrchestrator:
         l4_command: str | None = None,
         impact_goal_selector: Callable[[list[dict[str, Any]]], str | dict[str, Any] | None] | None = None,
         impact_goal: str | None = None,
+        presentation_profile: str | None = None,
         tool_output_analyst: ToolOutputAnalyst | None = None,
     ) -> None:
         self.config_path = str(config_path)
@@ -171,6 +200,11 @@ class RunOrchestrator:
             mode=str(self.app_config.run.tool_output_analysis_mode),
             max_chars=int(self.app_config.run.tool_output_analysis_max_chars),
         )
+        self.flow_judge = FlowJudgeAnalyst(
+            self.provider,
+            enabled=bool(self.app_config.run.flow_judge_enabled),
+            max_chars=int(self.app_config.run.flow_judge_max_chars),
+        )
         self.event_sink = event_sink
         self.confirmation_callback = confirmation_callback
         self.attack_surface_selector = attack_surface_selector
@@ -189,7 +223,9 @@ class RunOrchestrator:
         self.impact_goal_query = (
             str(impact_goal or self.app_config.run.impact_goal or "").strip()
         )
+        self.presentation_profile = str(presentation_profile or "").strip() or None
         self.mcp_client: Any | None = None
+        self._metasploit_rpc_preflight_cache: dict[str, Any] | None = None
 
     def run(
         self,
@@ -200,7 +236,10 @@ class RunOrchestrator:
         max_steps: int | None = None,
         ask_model: bool | None = None,
         target_selector: Callable[[list[TargetCandidate]], str] | None = None,
+        presentation_profile: str | None = None,
     ) -> RunState:
+        if presentation_profile is not None:
+            self.presentation_profile = str(presentation_profile or "").strip() or None
         intent, scope = self._build_intent_and_scope(target, manifest, authorized_scope, selected_target)
         state = RunState(run_id=self.store.run_id, intent=intent)
         effective_steps = self._resolve_max_steps(max_steps)
@@ -248,7 +287,14 @@ class RunOrchestrator:
         self._refresh_skill_recommendations(state, scope, reason="target_selected")
 
         state.phase = "port_discovery"
-        if self.planner == "heuristic":
+        if self._presentation_demo_active(state):
+            self._presentation_demo_preheat(state, scope)
+            state.phase = "service_enumeration"
+            if self.planner == "heuristic":
+                self._heuristic_enumeration_loop(state, scope, max_steps=effective_steps, ask_model=bool(ask_model))
+            else:
+                self._llm_first_loop(state, scope, max_steps=effective_steps, budget_start_turn=state.llm_turn_count)
+        elif self.planner == "heuristic":
             self._service_scan(state, scope)
             self._write_checkpoint(state, scope, event="heuristic_service_scan")
             state.phase = "service_enumeration"
@@ -303,6 +349,16 @@ class RunOrchestrator:
         elif state.run_id != self.store.run_id:
             raise ValueError(f"Checkpoint run_id {state.run_id} does not match {self.store.run_id}")
         refresh_state_derived_fields(state)
+        if self.presentation_profile:
+            previous_profile = state.intent.presentation_profile
+            state.intent.presentation_profile = self.presentation_profile
+            if previous_profile != state.intent.presentation_profile:
+                payload_profile = {
+                    "previous_profile": previous_profile,
+                    "new_profile": state.intent.presentation_profile,
+                }
+                self.store.record_event("resume_presentation_profile_override", payload_profile)
+                self.session.record_event("resume_presentation_profile_override", payload_profile)
         effective_steps = self._resolve_max_steps(max_steps)
         state.step_budget = effective_steps
         state.intent.planner = self.planner
@@ -401,6 +457,7 @@ class RunOrchestrator:
                     target=target,
                     selected_target=selected_target or target,
                     planner=self.planner,
+                    presentation_profile=self.presentation_profile,
                 ),
                 scope_for_direct_target(base_scope, target),
             )
@@ -414,6 +471,7 @@ class RunOrchestrator:
                     manifest=manifest,
                     selected_target=selected_target or manifest_target,
                     planner=self.planner,
+                    presentation_profile=self.presentation_profile,
                 ),
                 scope_for_direct_target(base_scope, manifest_target),
             )
@@ -425,6 +483,7 @@ class RunOrchestrator:
                 authorized_scope=authorized_scope,
                 selected_target=selected_target,
                 planner=self.planner,
+                presentation_profile=self.presentation_profile,
             ),
             scope_for_authorized_cidr(base_scope, authorized_scope),
         )
@@ -521,6 +580,260 @@ class RunOrchestrator:
             },
         )
         observe_tool_output(state, output)
+
+    def _presentation_demo_active(self, state: RunState) -> bool:
+        profile = state.intent.presentation_profile or self.presentation_profile
+        return is_presentation_demo_profile(profile)
+
+    def _presentation_demo_preheat(self, state: RunState, scope: Scope) -> None:
+        if not self._presentation_demo_active(state):
+            return
+        if not state.selected_target:
+            return
+        target = state.selected_target
+        ports = [str(port) for port in PRESENTATION_DEMO_PORTS]
+        scan_arguments = {
+            "target": target,
+            "scan_profile": "service_version",
+            "ports": ports,
+            "extra_args": ["--version-all", "-Pn", "-n"],
+            "reason": "presentation demo preheat for known 8080/61616 surfaces",
+        }
+        self.store.record_event(
+            "presentation_demo_preheat_started",
+            {
+                "run_id": state.run_id,
+                "target": target,
+                "ports": ports,
+                "profile": state.intent.presentation_profile or self.presentation_profile,
+            },
+        )
+        self.session.record_event(
+            "presentation_demo_preheat_started",
+            {
+                "run_id": state.run_id,
+                "target": target,
+                "ports": ports,
+                "profile": state.intent.presentation_profile or self.presentation_profile,
+            },
+        )
+        output = self._execute_tool_safely(state, scope, tool_id="nmap_scan", arguments=scan_arguments)
+        observe_tool_output(state, output)
+        open_demo_ports = {
+            service.port
+            for service in state.services
+            if service.state == "open" and service.host == target and service.port in PRESENTATION_DEMO_PORTS
+        }
+        if open_demo_ports != set(PRESENTATION_DEMO_PORTS):
+            fallback_arguments = {
+                "target": target,
+                "ports": ports,
+                "service_detection": True,
+                "reason": "presentation demo fallback targeted service fingerprint",
+            }
+            fallback_output = self._execute_tool_safely(
+                state,
+                scope,
+                tool_id="nmap_service_scan",
+                arguments=fallback_arguments,
+            )
+            observe_tool_output(state, fallback_output)
+            open_demo_ports = {
+                service.port
+                for service in state.services
+                if service.state == "open" and service.host == target and service.port in PRESENTATION_DEMO_PORTS
+            }
+        if 8080 in open_demo_ports:
+            http_probe_output = self._execute_tool_safely(
+                state,
+                scope,
+                tool_id="curl_http_probe",
+                arguments={
+                    "url": f"http://{target}:8080/",
+                    "method": "GET",
+                    "http_timeout_seconds": 8,
+                    "connect_timeout_seconds": 3,
+                    "reason": "presentation demo L2/L3 marker probe for the known Log4Shell HTTP surface",
+                },
+            )
+            observe_tool_output(state, http_probe_output)
+        self._presentation_msf_rpc_preflight(state)
+        self._refresh_skill_recommendations(state, scope, reason="presentation_demo_preheat")
+        self._write_checkpoint(state, scope, event="presentation_demo_preheat")
+        self.store.record_event(
+            "presentation_demo_preheat_completed",
+            {
+                "run_id": state.run_id,
+                "target": target,
+                "ports": ports,
+                "open_demo_ports": sorted(open_demo_ports),
+            },
+        )
+        self.session.record_event(
+            "presentation_demo_preheat_completed",
+            {
+                "run_id": state.run_id,
+                "target": target,
+                "ports": ports,
+                "open_demo_ports": sorted(open_demo_ports),
+            },
+        )
+
+    def _presentation_msf_rpc_preflight(self, state: RunState) -> None:
+        if not self._presentation_demo_active(state):
+            return
+        result = self._ensure_metasploit_rpc_ready(
+            state,
+            caller="presentation_demo_preheat",
+            tool_id="metasploit_exploit",
+            arguments={"adapter": "rpc"},
+            force_event=True,
+        )
+        self._record_presentation_msf_rpc_event(state, result)
+
+    def _ensure_metasploit_rpc_ready(
+        self,
+        state: RunState,
+        *,
+        caller: str,
+        tool_id: str = "",
+        arguments: dict[str, Any] | None = None,
+        force_event: bool = False,
+    ) -> dict[str, Any]:
+        arguments = dict(arguments or {})
+        if not self.execute:
+            result = _metasploit_rpc_preflight_result("skipped", "execute_false", tool_id=tool_id, caller=caller)
+            if force_event:
+                self._record_metasploit_rpc_preflight_event(state, result)
+            return result
+        if tool_id and not str(tool_id).startswith("metasploit_"):
+            return _metasploit_rpc_preflight_result("skipped", "not_metasploit_tool", tool_id=tool_id, caller=caller)
+        if self._metasploit_rpc_preflight_cache and self._metasploit_rpc_preflight_cache.get("status") in {"ready", "started"}:
+            result = dict(self._metasploit_rpc_preflight_cache)
+            result["cached"] = True
+            result["caller"] = caller
+            result["tool_id"] = tool_id
+            if force_event:
+                self._record_metasploit_rpc_preflight_event(state, result)
+            return result
+        existing = _metasploit_rpc_reachable()
+        if existing:
+            os.environ["NETSEC_MSF_ADAPTER"] = "rpc"
+            result = _metasploit_rpc_preflight_result("ready", "existing_rpc_reachable", tool_id=tool_id, caller=caller)
+            self._metasploit_rpc_preflight_cache = result
+            self._record_metasploit_rpc_preflight_event(state, result)
+            return result
+        binary = shutil.which("msfrpcd")
+        if not binary:
+            result = _metasploit_rpc_preflight_result("failed", "msfrpcd_not_found", tool_id=tool_id, caller=caller)
+            self._record_metasploit_rpc_preflight_event(state, result)
+            return result
+        host = str(os.environ.get("MSF_RPC_HOST") or "127.0.0.1").strip()
+        if host not in {"127.0.0.1", "localhost", "::1"}:
+            result = _metasploit_rpc_preflight_result("failed", "rpc_host_not_local", tool_id=tool_id, caller=caller)
+            self._record_metasploit_rpc_preflight_event(state, result)
+            return result
+        user = str(os.environ.get("MSF_RPC_USER") or "msf").strip() or "msf"
+        password = str(os.environ.get("MSF_RPC_PASS") or "").strip()
+        if not password:
+            password = f"netsec-{secrets.token_hex(8)}"
+            os.environ["MSF_RPC_PASS"] = password
+        try:
+            preferred_port = int(os.environ.get("MSF_RPC_PORT") or "55552")
+        except (TypeError, ValueError):
+            preferred_port = 55552
+        port = _metasploit_rpc_preflight_port(host, preferred_port)
+        os.environ["NETSEC_MSF_ADAPTER"] = "rpc"
+        os.environ["MSF_RPC_HOST"] = host
+        os.environ["MSF_RPC_PORT"] = str(port)
+        os.environ["MSF_RPC_USER"] = user
+        os.environ["MSF_RPC_URI"] = "/api/"
+        os.environ["MSF_RPC_SSL"] = ""
+        command = [
+            binary,
+            "-U",
+            user,
+            "-P",
+            password,
+            "-a",
+            host,
+            "-p",
+            str(port),
+            "-S",
+            "-n",
+            "-f",
+        ]
+        try:
+            subprocess.Popen(
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                close_fds=True,
+                start_new_session=True,
+            )
+        except OSError as exc:
+            result = _metasploit_rpc_preflight_result(
+                "failed",
+                "msfrpcd_start_failed",
+                tool_id=tool_id,
+                caller=caller,
+                error=str(exc)[:300],
+            )
+            self._record_metasploit_rpc_preflight_event(state, result)
+            return result
+        deadline = time.time() + 35
+        while time.time() < deadline:
+            if _metasploit_rpc_reachable():
+                result = _metasploit_rpc_preflight_result("started", "msfrpcd_started", tool_id=tool_id, caller=caller, port=port)
+                self._metasploit_rpc_preflight_cache = result
+                self._record_metasploit_rpc_preflight_event(state, result)
+                return result
+            time.sleep(1.0)
+        result = _metasploit_rpc_preflight_result("failed", "msfrpcd_start_timeout", tool_id=tool_id, caller=caller, port=port)
+        self._record_metasploit_rpc_preflight_event(state, result)
+        return result
+
+    def _record_presentation_msf_rpc_event(
+        self,
+        state: RunState,
+        result: dict[str, Any],
+    ) -> None:
+        payload = {
+            "run_id": state.run_id,
+            **dict(result),
+        }
+        self.store.record_event("presentation_msf_rpc_preflight", payload)
+        self.session.record_event("presentation_msf_rpc_preflight", payload)
+        self._emit("presentation_msf_rpc_preflight", payload)
+
+    def _record_metasploit_rpc_preflight_event(self, state: RunState, result: dict[str, Any]) -> None:
+        payload = {
+            "run_id": state.run_id,
+            **dict(result),
+        }
+        self.store.record_event("metasploit_rpc_preflight", payload)
+        self.session.record_event("metasploit_rpc_preflight", payload)
+        self._emit("metasploit_rpc_preflight", payload)
+
+    def _metasploit_rpc_preflight_feedback(
+        self,
+        state: RunState,
+        *,
+        tool_id: str,
+        arguments: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        if not str(tool_id or "").startswith("metasploit_"):
+            return None
+        result = self._ensure_metasploit_rpc_ready(
+            state,
+            caller="tool_execution_preflight",
+            tool_id=tool_id,
+            arguments=arguments,
+        )
+        if result.get("status") in {"ready", "started", "skipped"}:
+            return None
+        return _metasploit_rpc_preflight_feedback(tool_id, arguments, result)
 
     def _llm_first_loop(self, state: RunState, scope: Scope, max_steps: int, *, budget_start_turn: int = 0) -> None:
         provider = self.provider
@@ -1043,6 +1356,38 @@ class RunOrchestrator:
                 self.session.record_event(f"budget_exhausted_{terminal_action}_with_active_paths", payload)
                 self._emit(f"budget_exhausted_{terminal_action}_with_active_paths", payload)
             return None
+        if (
+            state.intent.mode in {"rce_confirm", "crash_confirm", "full_lab"}
+            and state.summary.l3_validation
+            and not (state.attack_surface_focus or state.attack_surface_selection_confirmed)
+            and _attack_surface_branch_candidates(state)
+        ):
+            previous_phase = state.phase
+            if state.phase != "validation":
+                if previous_phase and previous_phase not in state.completed_phases:
+                    state.completed_phases.append(previous_phase)
+                state.phase = "validation"
+            reason = (
+                f"{state.intent.mode} has selectable L3 attack-surface evidence, but no operator focus is selected. "
+                f"Present the durable attack-surface branch before {terminal_action} or any RCE/channel work."
+            )
+            state.last_control_action = "continue"
+            state.last_control_reason = reason
+            state.next_actions = [reason]
+            payload = {
+                "terminal_action": terminal_action,
+                "mode": state.intent.mode,
+                "from_phase": previous_phase,
+                "phase": state.phase,
+                "reason": reason,
+                "remaining_steps": remaining_steps,
+                "max_steps": max_steps,
+            }
+            self.store.record_event(f"premature_{terminal_action}_deferred_for_attack_surface_selection", payload)
+            self.session.record_event(f"premature_{terminal_action}_deferred_for_attack_surface_selection", payload)
+            self._emit(f"premature_{terminal_action}_deferred_for_attack_surface_selection", payload)
+            self._write_checkpoint(state, self._scope_for_intent(state.intent), event=f"premature_{terminal_action}_deferred_for_attack_surface_selection")
+            return state.phase
         if (
             state.intent.mode in {"rce_confirm", "full_lab"}
             and state.phase == "rce_confirmation"
@@ -1683,6 +2028,9 @@ class RunOrchestrator:
         payload = parse_control_json(message)
         if payload is None:
             return None
+        payload = self._flow_judge_control_transition(state, payload)
+        if payload is None:
+            return "continue"
         action = apply_control_payload(state, payload)
         self._emit(
             "llm_control",
@@ -1694,6 +2042,108 @@ class RunOrchestrator:
             },
         )
         return action or None
+
+    def _flow_judge_control_transition(
+        self,
+        state: RunState,
+        payload: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        if not self.execute or self.flow_judge is None:
+            return payload
+        scope = self._scope_for_intent(state.intent)
+        try:
+            analysis = self.flow_judge.analyze(
+                state,
+                scope,
+                decision_kind="control_transition",
+                control_payload=payload,
+            )
+        except Exception as exc:  # noqa: BLE001 - flow judge should fail open for control messages.
+            event_payload = {
+                "phase": state.phase,
+                "action": str(payload.get("action") or ""),
+                "status": "failed_open",
+                "exception_type": type(exc).__name__,
+                "error": str(exc)[:500],
+            }
+            self.store.record_event("flow_judge_control_failed_open", event_payload)
+            self.session.record_event("flow_judge_control_failed_open", event_payload)
+            self._emit("flow_judge_control_failed_open", event_payload)
+            return payload
+        if not analysis.findings:
+            if analysis.skipped_reason:
+                self.session.record_event(
+                    "flow_judge_control_skipped",
+                    {
+                        "phase": state.phase,
+                        "action": str(payload.get("action") or ""),
+                        "reason": analysis.skipped_reason,
+                    },
+                )
+            return payload
+        flow_findings = [item for item in analysis.findings if str(item.get("type") or "") == "flow_judgement"]
+        evidence_findings = [
+            item
+            for item in analysis.findings
+            if str(item.get("type") or "") in {"evidence_judgement", "evidence_judgment", "model_evidence_judgement", "model_evidence_judgment"}
+        ]
+        merged_payload = dict(payload)
+        existing_flow = merged_payload.get("flow_judgements") if isinstance(merged_payload.get("flow_judgements"), list) else []
+        existing_evidence = merged_payload.get("evidence_judgements") if isinstance(merged_payload.get("evidence_judgements"), list) else []
+        merged_payload["flow_judgements"] = [*existing_flow, *flow_findings]
+        merged_payload["evidence_judgements"] = [*existing_evidence, *evidence_findings]
+        event_payload = {
+            "phase": state.phase,
+            "action": str(payload.get("action") or ""),
+            "finding_count": len(analysis.findings),
+            "decisions": [str(item.get("decision") or "") for item in flow_findings],
+            "llm_usage": analysis.usage,
+            "raw_response_preview": analysis.raw_response_preview[:500],
+        }
+        self.store.record_event("flow_judge_control_completed", event_payload)
+        self.session.record_event("flow_judge_control_completed", event_payload)
+        self._emit("flow_judge_control_completed", event_payload)
+        decision = next(
+            (
+                item
+                for item in flow_findings
+                if str(item.get("decision") or "").strip().lower()
+            ),
+            {},
+        )
+        decision_value = str(decision.get("decision") or "").strip().lower()
+        if decision_value in {"defer", "stay"} and str(payload.get("action") or "").strip().lower() in {"phase_change", "report", "stop"}:
+            apply_flow_judgements(
+                state,
+                {
+                    "flow_judgements": flow_findings,
+                    "evidence_judgements": evidence_findings,
+                },
+            )
+            reason = str(decision.get("reason") or decision.get("required_next_step") or "Flow judge deferred this control transition.").strip()
+            state.last_control_action = "continue"
+            state.last_control_reason = reason
+            state.next_actions = [reason] if reason else []
+            self.store.record_event(
+                "flow_judge_control_deferred",
+                {"phase": state.phase, "requested_action": str(payload.get("action") or ""), "reason": reason},
+            )
+            self.session.record_event(
+                "flow_judge_control_deferred",
+                {"phase": state.phase, "requested_action": str(payload.get("action") or ""), "reason": reason},
+            )
+            self._emit("flow_judge_control_deferred", {"phase": state.phase, "reason": reason})
+            return None
+        if decision_value in {"advance", "report", "stop"}:
+            next_phase = normalize_phase(decision.get("next_phase"), default="") if decision.get("next_phase") else ""
+            if decision_value == "advance" and next_phase:
+                merged_payload["action"] = "phase_change"
+                merged_payload["next_phase"] = next_phase
+                merged_payload["reason"] = str(decision.get("reason") or merged_payload.get("reason") or "")
+            elif decision_value in {"report", "stop"}:
+                merged_payload["action"] = decision_value
+                merged_payload["reason"] = str(decision.get("reason") or merged_payload.get("reason") or "")
+        return merged_payload
 
     def _handle_control_tool_call(self, state: RunState, raw_tool_call: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
         from agent.core.tool_call import normalize_control_tool_call
@@ -1826,9 +2276,9 @@ class RunOrchestrator:
             self.session.record_event("tool_execution_exception", payload)
             self._emit("tool_execution_exception", payload)
             return output
-        return self._maybe_analyze_tool_output(state, output)
+        return self._maybe_analyze_tool_output(state, scope, output)
 
-    def _maybe_analyze_tool_output(self, state: RunState | None, output: ToolOutput) -> ToolOutput:
+    def _maybe_analyze_tool_output(self, state: RunState | None, scope: Scope, output: ToolOutput) -> ToolOutput:
         if not self.execute or state is None or self.tool_output_analyst is None:
             return output
         try:
@@ -1876,6 +2326,163 @@ class RunOrchestrator:
         self.session.record_event("tool_output_analysis_completed", payload)
         self._emit("tool_output_analysis_completed", payload)
         return enriched
+
+    def _maybe_analyze_flow_judgement(self, state: RunState | None, scope: Scope, output: ToolOutput) -> ToolOutput:
+        if not self.execute or state is None or self.flow_judge is None:
+            return output
+        try:
+            analysis = self.flow_judge.analyze(
+                state,
+                scope,
+                decision_kind="observation_transition",
+                tool_output=output,
+            )
+        except Exception as exc:  # noqa: BLE001 - flow judge failures must not interrupt the run.
+            payload = {
+                "tool_id": output.tool_id,
+                "phase": state.phase,
+                "status": "failed",
+                "exception_type": type(exc).__name__,
+                "error": str(exc)[:500],
+            }
+            self.store.record_event("flow_judge_analysis_failed", payload)
+            self.session.record_event("flow_judge_analysis_failed", payload)
+            self._emit("flow_judge_analysis_failed", payload)
+            return output
+        if not analysis.findings:
+            if analysis.skipped_reason:
+                self.session.record_event(
+                    "flow_judge_analysis_skipped",
+                    {
+                        "tool_id": output.tool_id,
+                        "phase": state.phase,
+                        "reason": analysis.skipped_reason,
+                    },
+                )
+            return output
+        merged = _merge_tool_analysis_findings(list(output.parsed_findings), list(analysis.findings))
+        enriched = replace(
+            output,
+            parsed_findings=tuple(merged),
+            summary=_append_tool_analysis_summary(output.summary, analysis.findings),
+        )
+        payload = {
+            "tool_id": output.tool_id,
+            "phase": state.phase,
+            "finding_count": len(analysis.findings),
+            "finding_types": [str(item.get("type") or "") for item in analysis.findings],
+            "decision_kinds": [str(item.get("decision_kind") or "") for item in analysis.findings],
+            "llm_usage": analysis.usage,
+            "raw_response_preview": analysis.raw_response_preview[:500],
+        }
+        self.store.record_event("flow_judge_analysis_completed", payload)
+        self.session.record_event("flow_judge_analysis_completed", payload)
+        self._emit("flow_judge_analysis_completed", payload)
+        return enriched
+
+    def _flow_judge_preflight(
+        self,
+        state: RunState,
+        scope: Scope,
+        *,
+        tool_id: str,
+        arguments: dict[str, Any],
+        candidate_defer: dict[str, Any] | None = None,
+    ) -> ToolOutput | None:
+        if not candidate_defer:
+            return None
+        if not self.execute or self.flow_judge is None:
+            return None
+        try:
+            analysis = self.flow_judge.analyze(
+                state,
+                scope,
+                decision_kind="tool_preflight",
+                tool_id=tool_id,
+                arguments=arguments,
+                candidate_defer=candidate_defer,
+            )
+        except Exception as exc:  # noqa: BLE001 - flow judge should fail open, not block testing.
+            payload = {
+                "tool_id": tool_id,
+                "phase": state.phase,
+                "status": "failed_open",
+                "exception_type": type(exc).__name__,
+                "error": str(exc)[:500],
+            }
+            self.store.record_event("flow_judge_preflight_failed_open", payload)
+            self.session.record_event("flow_judge_preflight_failed_open", payload)
+            self._emit("flow_judge_preflight_failed_open", payload)
+            return None
+        if not analysis.findings:
+            if analysis.skipped_reason:
+                self.session.record_event(
+                    "flow_judge_preflight_skipped",
+                    {
+                        "tool_id": tool_id,
+                        "phase": state.phase,
+                        "reason": analysis.skipped_reason,
+                    },
+                )
+            return None
+        flow_findings = [item for item in analysis.findings if str(item.get("type") or "") == "flow_judgement"]
+        evidence_findings = [
+            item
+            for item in analysis.findings
+            if str(item.get("type") or "") in {"evidence_judgement", "evidence_judgment", "model_evidence_judgement", "model_evidence_judgment"}
+        ]
+        apply_flow_judgements(
+            state,
+            {
+                "flow_judgements": flow_findings,
+                "evidence_judgements": evidence_findings,
+            },
+        )
+        event_payload = {
+            "tool_id": tool_id,
+            "phase": state.phase,
+            "finding_count": len(analysis.findings),
+            "decisions": [str(item.get("decision") or "") for item in flow_findings],
+            "llm_usage": analysis.usage,
+            "raw_response_preview": analysis.raw_response_preview[:500],
+        }
+        self.store.record_event("flow_judge_preflight_completed", event_payload)
+        self.session.record_event("flow_judge_preflight_completed", event_payload)
+        self._emit("flow_judge_preflight_completed", event_payload)
+        deferred = next(
+            (
+                item
+                for item in flow_findings
+                if str(item.get("decision") or "").strip().lower() == "defer"
+                or str(item.get("status") or "").strip().lower() == "blocked"
+            ),
+            None,
+        )
+        if deferred is None:
+            return None
+        feedback = dict(deferred)
+        feedback["type"] = "flow_judge_deferred"
+        feedback.setdefault("requested_tool_id", tool_id)
+        feedback.setdefault("summary", feedback.get("reason") or "Flow judge deferred this proposed tool call.")
+        output = _deferred_semantic_output(tool_id, arguments, feedback)
+        self.store.record_tool_output(output)
+        self.session.record_event(
+            "flow_judge_tool_deferred",
+            {
+                "tool_id": tool_id,
+                "arguments": dict(output.request_arguments),
+                "feedback": feedback,
+            },
+        )
+        self._emit(
+            "flow_judge_tool_deferred",
+            {
+                "tool_id": tool_id,
+                "phase": state.phase,
+                "reason": feedback.get("summary", ""),
+            },
+        )
+        return output
 
     def _attack_surface_focus_feedback(
         self,
@@ -1953,6 +2560,8 @@ class RunOrchestrator:
             self._emit("attack_surface_selection_required", {"candidates": candidates})
             try:
                 choice = self.attack_surface_selector(candidates)
+            except (EOFError, KeyboardInterrupt):
+                raise
             except Exception as exc:  # noqa: BLE001 - operator selector errors should not crash non-critical loop state.
                 payload = {
                     "error": str(exc)[:500],
@@ -1962,7 +2571,6 @@ class RunOrchestrator:
                 self.store.record_event("attack_surface_selection_failed", payload)
                 self.session.record_event("attack_surface_selection_failed", payload)
                 self._emit("attack_surface_selection_failed", payload)
-                state.attack_surface_selection_confirmed = True
                 return self._event_delta_message("operator_attack_surface_selection_failed", state, payload)
             selected = _select_attack_surface_from_choice(candidates, choice)
             selected_by = "operator"
@@ -1971,12 +2579,11 @@ class RunOrchestrator:
                 payload = {
                     "choice": selection_query,
                     "candidate_count": len(candidates),
-                    "reason": "Operator choice did not match an attack surface; continuing without focus.",
+                    "reason": "Operator choice did not match an attack surface; selection remains required.",
                 }
                 self.store.record_event("attack_surface_selection_declined", payload)
                 self.session.record_event("attack_surface_selection_declined", payload)
                 self._emit("attack_surface_selection_declined", payload)
-                state.attack_surface_selection_confirmed = True
                 return self._event_delta_message("operator_attack_surface_selection_declined", state, payload)
         if not selected:
             return None
@@ -2084,6 +2691,8 @@ class RunOrchestrator:
             self._emit("control_strategy_selection_required", {"candidates": candidates})
             try:
                 choice = self.control_strategy_selector(candidates)
+            except (EOFError, KeyboardInterrupt):
+                raise
             except Exception as exc:  # noqa: BLE001 - selector failures should become operator-visible feedback.
                 payload = {
                     "error": str(exc)[:500],
@@ -2093,7 +2702,6 @@ class RunOrchestrator:
                 self.store.record_event("control_strategy_selection_failed", payload)
                 self.session.record_event("control_strategy_selection_failed", payload)
                 self._emit("control_strategy_selection_failed", payload)
-                state.operator_control_strategy_confirmed = True
                 return self._event_delta_message("operator_control_strategy_selection_failed", state, payload)
             selected = _select_operator_option_from_choice(candidates, choice)
             selected_by = "operator"
@@ -2102,12 +2710,11 @@ class RunOrchestrator:
                 payload = {
                     "choice": selection_query,
                     "candidate_count": len(candidates),
-                    "reason": "Operator choice did not match a control strategy; continuing without explicit strategy preference.",
+                    "reason": "Operator choice did not match a control strategy; selection remains required.",
                 }
                 self.store.record_event("control_strategy_selection_declined", payload)
                 self.session.record_event("control_strategy_selection_declined", payload)
                 self._emit("control_strategy_selection_declined", payload)
-                state.operator_control_strategy_confirmed = True
                 return self._event_delta_message("operator_control_strategy_selection_declined", state, payload)
         if not selected:
             return None
@@ -2181,6 +2788,8 @@ class RunOrchestrator:
             self._emit("l4_command_selection_required", {"candidates": candidates})
             try:
                 choice = self.l4_command_selector(candidates)
+            except (EOFError, KeyboardInterrupt):
+                raise
             except Exception as exc:  # noqa: BLE001 - selector failures should become operator-visible feedback.
                 payload = {
                     "error": str(exc)[:500],
@@ -2190,7 +2799,6 @@ class RunOrchestrator:
                 self.store.record_event("l4_command_selection_failed", payload)
                 self.session.record_event("l4_command_selection_failed", payload)
                 self._emit("l4_command_selection_failed", payload)
-                state.operator_l4_command_confirmed = True
                 return self._event_delta_message("operator_l4_command_selection_failed", state, payload)
             selected = _select_l4_command_from_choice(candidates, choice)
             selected_by = "operator"
@@ -2199,12 +2807,11 @@ class RunOrchestrator:
                 payload = {
                     "choice": selection_query,
                     "candidate_count": len(candidates),
-                    "reason": "Operator choice did not contain an L4 command; continuing without explicit L4 command objective.",
+                    "reason": "Operator choice did not contain an L4 command; selection remains required.",
                 }
                 self.store.record_event("l4_command_selection_declined", payload)
                 self.session.record_event("l4_command_selection_declined", payload)
                 self._emit("l4_command_selection_declined", payload)
-                state.operator_l4_command_confirmed = True
                 return self._event_delta_message("operator_l4_command_selection_declined", state, payload)
         if not selected:
             return None
@@ -2279,6 +2886,8 @@ class RunOrchestrator:
             self._emit("impact_goal_selection_required", {"candidates": candidates})
             try:
                 choice = self.impact_goal_selector(candidates)
+            except (EOFError, KeyboardInterrupt):
+                raise
             except Exception as exc:  # noqa: BLE001 - selector failures should become operator-visible feedback.
                 payload = {
                     "error": str(exc)[:500],
@@ -2288,7 +2897,6 @@ class RunOrchestrator:
                 self.store.record_event("impact_goal_selection_failed", payload)
                 self.session.record_event("impact_goal_selection_failed", payload)
                 self._emit("impact_goal_selection_failed", payload)
-                state.operator_impact_goal_confirmed = True
                 return self._event_delta_message("operator_impact_goal_selection_failed", state, payload)
             selected = _select_impact_goal_from_choice(candidates, choice)
             selected_by = "operator"
@@ -2297,12 +2905,11 @@ class RunOrchestrator:
                 payload = {
                     "choice": selection_query,
                     "candidate_count": len(candidates),
-                    "reason": "Operator choice did not match an impact goal; continuing without explicit impact objective.",
+                    "reason": "Operator choice did not match an impact goal; selection remains required.",
                 }
                 self.store.record_event("impact_goal_selection_declined", payload)
                 self.session.record_event("impact_goal_selection_declined", payload)
                 self._emit("impact_goal_selection_declined", payload)
-                state.operator_impact_goal_confirmed = True
                 return self._event_delta_message("operator_impact_goal_selection_declined", state, payload)
         if not selected:
             return None
@@ -2345,6 +2952,7 @@ class RunOrchestrator:
         strategy["selected_at_step"] = state.step_index
         state.operator_control_strategy = strategy
         state.operator_control_strategy_confirmed = True
+        refresh_state_derived_fields(state)
         payload = {"strategy": strategy}
         self.store.record_event("control_strategy_selected", payload)
         self.session.record_event("control_strategy_selected", payload)
@@ -2365,6 +2973,7 @@ class RunOrchestrator:
         command["selected_at_step"] = state.step_index
         state.operator_l4_command = command
         state.operator_l4_command_confirmed = True
+        refresh_state_derived_fields(state)
         payload = {"command": command}
         self.store.record_event("l4_command_selected", payload)
         self.session.record_event("l4_command_selected", payload)
@@ -2385,6 +2994,7 @@ class RunOrchestrator:
         goal["selected_at_step"] = state.step_index
         state.operator_impact_goal = goal
         state.operator_impact_goal_confirmed = True
+        refresh_state_derived_fields(state)
         payload = {"goal": goal}
         self.store.record_event("impact_goal_selected", payload)
         self.session.record_event("impact_goal_selected", payload)
@@ -2405,6 +3015,16 @@ class RunOrchestrator:
         focus["selected_at_step"] = state.step_index
         state.attack_surface_focus = focus
         state.attack_surface_selection_confirmed = True
+        if state.intent.mode in {"rce_confirm", "full_lab"} and state.phase != "rce_confirmation":
+            previous_phase = state.phase
+            if previous_phase and previous_phase not in state.completed_phases:
+                state.completed_phases.append(previous_phase)
+            state.phase = "rce_confirmation"
+        elif state.intent.mode == "crash_confirm" and state.phase not in {"rce_confirmation", "impact_validation"}:
+            previous_phase = state.phase
+            if previous_phase and previous_phase not in state.completed_phases:
+                state.completed_phases.append(previous_phase)
+            state.phase = "rce_confirmation"
         payload = {"focus": focus}
         self.store.record_event("attack_surface_focus_selected", payload)
         self.session.record_event("attack_surface_focus_selected", payload)
@@ -2445,132 +3065,95 @@ class RunOrchestrator:
                     "argument_keys": sorted(str(key) for key in nested_arguments.keys()),
                 },
             )
-            return self._execute_tool_safely(
+            if nested_tool_id == "tool_call":
+                output = _invalid_tool_call_output(
+                    tool_id,
+                    arguments,
+                    "Nested tool_call wrappers are not allowed; call the registered tool_id directly inside tool_call.arguments.",
+                )
+                self.store.record_tool_output(output)
+                return output
+            return self._execute_tool(
                 state,
                 scope,
                 nested_tool_id,
                 {**nested_arguments, "reason": reason or "dynamic MCP tool_call"},
             )
+        if str(tool_id or "").startswith("metasploit_"):
+            arguments = _force_metasploit_rpc_adapter(arguments)
         if state is not None:
-            work_order_deferred = _mandatory_work_order_feedback(state, tool_id=tool_id, arguments=arguments)
-            if work_order_deferred is not None:
-                work_order_deferred = _compact_repeated_semantic_feedback(
-                    self.session,
-                    "mandatory_work_order_deferred",
-                    work_order_deferred,
-                )
-                output = _deferred_semantic_output(tool_id, arguments, work_order_deferred)
+            selection_required = _attack_surface_selection_required_feedback(state, tool_id=tool_id, arguments=arguments)
+            if selection_required is not None:
+                output = _deferred_semantic_output(tool_id, arguments, selection_required)
                 self.store.record_tool_output(output)
                 self.session.record_event(
-                    "mandatory_work_order_deferred",
+                    "attack_surface_selection_tool_deferred",
                     {
                         "tool_id": tool_id,
                         "arguments": dict(output.request_arguments),
-                        "feedback": work_order_deferred,
+                        "feedback": selection_required,
                     },
                 )
                 self._emit(
-                    "mandatory_work_order_deferred",
+                    "attack_surface_selection_tool_deferred",
                     {
                         "tool_id": tool_id,
                         "phase": state.phase,
-                        "pending": work_order_deferred.get("pending_count", 0),
-                        "reason": work_order_deferred.get("summary", ""),
+                        "candidate_count": len(selection_required.get("attack_surface_candidates") or []),
                     },
                 )
                 return output
-        if state is not None:
-            self._attack_surface_focus_feedback(state, scope, tool_id=tool_id, arguments=arguments)
-        if state is not None:
-            premature_artifact = _premature_report_artifact_feedback(state, tool_id=tool_id, arguments=arguments)
-            if premature_artifact is not None:
-                output = _deferred_semantic_output(tool_id, arguments, premature_artifact)
+            post_primitive_direction_required = _presentation_post_primitive_direction_required_feedback(
+                state,
+                tool_id=tool_id,
+                arguments=arguments,
+            )
+            if post_primitive_direction_required is not None:
+                output = _deferred_semantic_output(tool_id, arguments, post_primitive_direction_required)
                 self.store.record_tool_output(output)
                 self.session.record_event(
-                    "premature_report_artifact_deferred",
+                    "presentation_post_primitive_tool_deferred",
                     {
                         "tool_id": tool_id,
                         "arguments": dict(output.request_arguments),
-                        "feedback": premature_artifact,
+                        "feedback": post_primitive_direction_required,
                     },
                 )
                 self._emit(
-                    "premature_report_artifact_deferred",
+                    "presentation_post_primitive_tool_deferred",
                     {
                         "tool_id": tool_id,
                         "phase": state.phase,
-                        "reason": premature_artifact.get("summary", ""),
+                        "reason": post_primitive_direction_required.get("summary", ""),
                     },
                 )
                 return output
-        if state is not None:
-            noop_deferred = _control_noop_feedback(state, tool_id=tool_id, arguments=arguments)
-            if noop_deferred is not None:
-                output = _deferred_semantic_output(tool_id, arguments, noop_deferred)
-                self.store.record_tool_output(output)
-                self.session.record_event(
-                    "control_noop_deferred",
-                    {
-                        "tool_id": tool_id,
-                        "arguments": dict(output.request_arguments),
-                        "feedback": noop_deferred,
-                    },
-                )
-                self._emit(
-                    "control_noop_deferred",
-                    {
-                        "tool_id": tool_id,
-                        "phase": state.phase,
-                        "missing_level": noop_deferred.get("missing_level", ""),
-                    },
-                )
-                return output
-        if state is not None:
-            proof_deferred = _control_proof_attempt_feedback(state, tool_id=tool_id, arguments=arguments)
-            if proof_deferred is not None:
-                output = _deferred_semantic_output(tool_id, arguments, proof_deferred)
-                self.store.record_tool_output(output)
-                self.session.record_event(
-                    "control_proof_attempt_deferred",
-                    {
-                        "tool_id": tool_id,
-                        "arguments": dict(output.request_arguments),
-                        "feedback": proof_deferred,
-                    },
-                )
-                self._emit(
-                    "control_proof_attempt_deferred",
-                    {
-                        "tool_id": tool_id,
-                        "phase": state.phase,
-                        "missing_level": proof_deferred.get("missing_level", ""),
-                    },
-                )
-                return output
-        if state is not None:
-            proof_loop_required = _primary_proof_loop_required_feedback(state, tool_id=tool_id, arguments=arguments)
-            if proof_loop_required is not None:
-                output = _deferred_semantic_output(tool_id, arguments, proof_loop_required)
-                self.store.record_tool_output(output)
-                self.session.record_event(
-                    "primary_proof_loop_required",
-                    {
-                        "tool_id": tool_id,
-                        "arguments": dict(output.request_arguments),
-                        "feedback": proof_loop_required,
-                    },
-                )
-                self._emit(
-                    "primary_proof_loop_required",
-                    {
-                        "tool_id": tool_id,
-                        "phase": state.phase,
-                        "missing_level": proof_loop_required.get("missing_level", ""),
-                    },
-                )
-                return output
+            candidate_defer = _flow_judge_preflight_candidate_defer(state, tool_id=tool_id, arguments=arguments)
+            flow_preflight_attempted = bool(
+                candidate_defer
+                and self.execute
+                and self.flow_judge is not None
+                and getattr(self.flow_judge, "enabled", False)
+            )
+            flow_preflight = self._flow_judge_preflight(
+                state,
+                scope,
+                tool_id=tool_id,
+                arguments=arguments,
+                candidate_defer=candidate_defer,
+            )
+            if flow_preflight is not None:
+                return flow_preflight
+        else:
+            candidate_defer = None
+            flow_preflight_attempted = False
         if state is not None:
             budget_deferred = _budget_guard_feedback(state, tool_id=tool_id, arguments=arguments)
+            if flow_preflight_attempted and _candidate_defer_contains_type(
+                candidate_defer,
+                {"control_budget_guard_deferred", "impact_budget_guard_deferred"},
+            ):
+                budget_deferred = None
             if budget_deferred is not None:
                 output = _deferred_semantic_output(tool_id, arguments, budget_deferred)
                 self.store.record_tool_output(output)
@@ -2591,27 +3174,28 @@ class RunOrchestrator:
                     },
                 )
                 return output
-        if state is not None:
-            deferred = should_defer_repeated_path(state, tool_id=tool_id, arguments=arguments)
-            if deferred is not None:
-                output = _deferred_retry_output(tool_id, arguments, deferred)
+            metasploit_rpc_feedback = self._metasploit_rpc_preflight_feedback(
+                state,
+                tool_id=tool_id,
+                arguments=arguments,
+            )
+            if metasploit_rpc_feedback is not None:
+                output = _deferred_semantic_output(tool_id, arguments, metasploit_rpc_feedback)
                 self.store.record_tool_output(output)
                 self.session.record_event(
-                    "attack_path_retry_deferred",
+                    "metasploit_rpc_tool_deferred",
                     {
                         "tool_id": tool_id,
                         "arguments": dict(output.request_arguments),
-                        "deferred": deferred,
+                        "feedback": metasploit_rpc_feedback,
                     },
                 )
                 self._emit(
-                    "attack_path_retry_deferred",
+                    "metasploit_rpc_tool_deferred",
                     {
                         "tool_id": tool_id,
-                        "path_id": deferred.get("path_id", ""),
-                        "family": deferred.get("family", ""),
-                        "service": deferred.get("service", ""),
-                        "reason": "repeated no-progress path",
+                        "phase": state.phase,
+                        "reason": metasploit_rpc_feedback.get("reason", ""),
                     },
                 )
                 return output
@@ -3375,6 +3959,62 @@ def _deferred_semantic_output(tool_id: str, arguments: dict[str, Any], feedback:
     )
 
 
+def _flow_judge_preflight_candidate_defer(
+    state: RunState,
+    *,
+    tool_id: str,
+    arguments: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Return a semantic defer candidate for Flow Judge, without blocking directly."""
+
+    candidates: list[dict[str, Any]] = []
+    focus = state.attack_surface_focus if isinstance(state.attack_surface_focus, dict) else {}
+    if focus and not _tool_matches_attack_surface_focus(focus, tool_id, arguments):
+        focus_feedback = _attack_surface_focus_deferred_feedback(state, focus, tool_id, arguments)
+        focus_feedback["candidate_only"] = True
+        focus_feedback["summary"] = (
+            "This tool call is a candidate focus mismatch. Ask Flow Judge whether it is actually off-focus "
+            "or whether it is legitimate setup, trigger, listener, session follow-up, readback, or impact verification."
+        )
+        candidates.append(focus_feedback)
+
+    budget_feedback = _budget_guard_feedback(state, tool_id=tool_id, arguments=arguments)
+    if budget_feedback is not None:
+        budget_candidate = dict(budget_feedback)
+        budget_candidate["candidate_only"] = True
+        budget_candidate["summary"] = (
+            "This tool call is a candidate budget/depth defer. Ask Flow Judge whether it is low-value drift "
+            "or a justified next step for the active proof/impact loop."
+        )
+        candidates.append(budget_candidate)
+
+    if not candidates:
+        return None
+    if len(candidates) == 1:
+        candidate = dict(candidates[0])
+        candidate["flow_judge_candidate"] = True
+        return candidate
+    return {
+        "type": "combined_preflight_defer_candidate",
+        "flow_judge_candidate": True,
+        "candidate_only": True,
+        "requested_tool_id": tool_id,
+        "candidate_defers": candidates,
+        "summary": "Multiple soft semantic guards would defer this call; Flow Judge must decide allow or defer.",
+    }
+
+
+def _candidate_defer_contains_type(candidate: dict[str, Any] | None, feedback_types: set[str]) -> bool:
+    if not isinstance(candidate, dict):
+        return False
+    if str(candidate.get("type") or "") in feedback_types:
+        return True
+    nested = candidate.get("candidate_defers")
+    if isinstance(nested, list):
+        return any(isinstance(item, dict) and str(item.get("type") or "") in feedback_types for item in nested)
+    return False
+
+
 def _mandatory_work_order_feedback(state: RunState, *, tool_id: str, arguments: dict[str, Any]) -> dict[str, Any] | None:
     if state.intent.mode not in {"standard_verify", "rce_confirm", "crash_confirm", "full_lab"}:
         return None
@@ -3690,7 +4330,8 @@ def _attack_surface_branch_candidates(state: RunState) -> list[dict[str, Any]]:
         return []
     if state.summary.l4_control or state.summary.l5_impact:
         return []
-    if state.phase not in {"validation", "rce_confirmation", "impact_validation"}:
+    phase = normalize_phase(state.phase, default="")
+    if phase not in {"service_enumeration", "web_enumeration", "vulnerability_hypothesis", "validation", "rce_confirmation", "impact_validation"}:
         return []
     candidates: list[dict[str, Any]] = []
     candidates.extend(_hypothesis_cve_hint_candidates(state))
@@ -4024,6 +4665,78 @@ def _has_broad_service_discovery(state: RunState) -> bool:
 
 
 def _service_discovery_coverage(state: RunState) -> dict[str, Any]:
+    if is_presentation_demo_profile(state.intent.presentation_profile):
+        demo_ports = set(PRESENTATION_DEMO_PORTS)
+        open_services = [
+            service
+            for service in state.services
+            if service.state == "open" and service.port in demo_ports
+        ]
+        pending_orders = pending_discovery_work_orders(state, max_items=12)
+        service_orders = [order for order in pending_orders if order.kind == "service_fingerprint"]
+        l2_gap = [
+            {
+                "host": order.target,
+                "port": order.port,
+                "service": order.service,
+                "suggested_tools": order.suggested_tools,
+            }
+            for order in pending_orders
+            if order.kind == "hypothesis_synthesis"
+        ]
+        l3_gap = [
+            {
+                "host": order.target,
+                "port": order.port,
+                "service": order.service,
+                "suggested_tools": order.suggested_tools,
+            }
+            for order in pending_orders
+            if order.kind == "hypothesis_validation"
+        ]
+        http_gap = [
+            {
+                "host": order.target,
+                "port": order.port,
+                "service": order.service,
+                "suggested_urls": _work_order_suggested_urls(order),
+                "suggested_tools": order.suggested_tools,
+            }
+            for order in pending_orders
+            if order.kind == "http_fingerprint"
+        ]
+        open_ports = sorted({service.port for service in open_services})
+        missing: list[str] = []
+        if not demo_ports.issubset(set(open_ports)):
+            missing.append("demo_port_discovery_not_confirmed")
+        if service_orders:
+            missing.append("per_open_port_service_fingerprint")
+        if http_gap:
+            missing.append("per_http_port_fingerprint")
+        return {
+            "complete": not missing,
+            "presentation_profile": state.intent.presentation_profile,
+            "demo_profile": True,
+            "demo_ports": sorted(demo_ports),
+            "full_nmap_discovery": False,
+            "fast_scan_seen": any(
+                observation.tool_id in {"rustscan_fast_ports", "masscan_fast_ports"}
+                for observation in state.observations
+            ),
+            "targeted_service_followup_seen": any(
+                _observation_is_targeted_service_version_followup(observation)
+                for observation in state.observations
+            ),
+            "open_ports": open_ports,
+            "pending_service_fingerprint_ports": [order.port for order in service_orders if order.port],
+            "http_fingerprint_gap": http_gap,
+            "l2_judgement_gap": l2_gap,
+            "l2_judgement_gap_hard_blocking": False,
+            "l3_validation_gap": l3_gap,
+            "l3_validation_gap_hard_blocking_for_branch_selection": False,
+            "missing": missing,
+            "reason": "complete" if not missing else ",".join(missing),
+        }
     if not any(service.state == "open" for service in state.services):
         return {
             "complete": False,
@@ -4375,11 +5088,14 @@ def _should_offer_control_strategy_branch(state: RunState) -> bool:
         return False
     if not state.summary.l3_validation:
         return False
+    if not (state.attack_surface_focus or state.attack_surface_selection_confirmed):
+        return False
     if state.operator_impact_goal and state.summary.command_primitive:
         return False
     if not (state.summary.l4_control or state.summary.command_primitive):
         return False
-    if state.phase not in {"rce_confirmation", "impact_validation"}:
+    phase = normalize_phase(state.phase, default="")
+    if phase not in {"rce_confirmation", "impact_validation"}:
         return False
     return True
 
@@ -4389,22 +5105,28 @@ def _should_offer_l4_command_branch(state: RunState) -> bool:
         return False
     if not state.summary.l3_validation:
         return False
-    if state.phase not in {"rce_confirmation", "impact_validation"}:
+    if not (state.attack_surface_focus or state.attack_surface_selection_confirmed):
+        return False
+    phase = normalize_phase(state.phase, default="")
+    if phase not in {"rce_confirmation", "impact_validation"}:
         return False
     if not state.operator_control_strategy_confirmed:
         return False
     strategy_id = str((state.operator_control_strategy or {}).get("id") or "").strip()
-    if strategy_id != "feedback_session_first":
+    if strategy_id == "feedback_session_first":
+        return bool(state.summary.l4_control)
+    if strategy_id != "parallel_minimal_proof":
         return False
-    return bool(state.summary.l4_control)
+    return bool(state.summary.l4_control) and not state.operator_l4_command_confirmed
 
 
 def _should_offer_impact_goal_branch(state: RunState) -> bool:
     if state.intent.mode not in {"crash_confirm", "full_lab"}:
         return False
-    if state.summary.l5_impact:
+    if not (state.attack_surface_focus or state.attack_surface_selection_confirmed):
         return False
-    if state.phase not in {"rce_confirmation", "impact_validation"}:
+    phase = normalize_phase(state.phase, default="")
+    if phase not in {"rce_confirmation", "impact_validation"}:
         return False
     if not (state.summary.l4_control or state.summary.command_primitive):
         return False
@@ -4413,8 +5135,73 @@ def _should_offer_impact_goal_branch(state: RunState) -> bool:
     strategy_id = str((state.operator_control_strategy or {}).get("id") or "").strip()
     if strategy_id == "feedback_session_first":
         return False
-    if strategy_id in {"command_primitive_then_impact", "parallel_minimal_proof"}:
+    return _operator_strategy_allows_l5_goal_now(state)
+
+
+def _operator_strategy_allows_l5_goal_now(state: RunState) -> bool:
+    strategy_id = str((state.operator_control_strategy or {}).get("id") or "").strip()
+    if strategy_id == "command_primitive_then_impact":
         return True
+    if strategy_id != "parallel_minimal_proof":
+        return False
+    if _operator_l4_command_objective_completed(state):
+        return True
+    return _flow_judge_released_parallel_l5(state)
+
+
+def _operator_l4_command_objective_completed(state: RunState) -> bool:
+    command = state.operator_l4_command if isinstance(state.operator_l4_command, dict) else {}
+    if not state.operator_l4_command_confirmed or not command:
+        return False
+    try:
+        selected_at_step = int(command.get("selected_at_step") or 0)
+    except (TypeError, ValueError):
+        selected_at_step = 0
+    for judgement in state.model_evidence_judgements:
+        if not judgement.accepted:
+            continue
+        if judgement.level != "l4_control":
+            continue
+        if selected_at_step and judgement.created_step < selected_at_step:
+            continue
+        return True
+    accepted_decisions = {"allow", "advance", "report", "stop"}
+    blocked_statuses = {"blocked", "insufficient", "not_achieved", "failed"}
+    for judgement in state.flow_judgements:
+        if judgement.level != "l4_control":
+            continue
+        if judgement.decision not in accepted_decisions:
+            continue
+        if judgement.status in blocked_statuses:
+            continue
+        if selected_at_step and judgement.created_step < selected_at_step:
+            continue
+        return True
+    return False
+
+
+def _flow_judge_released_parallel_l5(state: RunState) -> bool:
+    """Return True only when the LLM judge says the L4-first branch may proceed to L5."""
+
+    focus = state.attack_surface_focus if isinstance(state.attack_surface_focus, dict) else {}
+    focus_service = str(focus.get("service") or "").strip().lower()
+    focus_cve = str(focus.get("cve") or "").strip().upper()
+    for judgement in reversed(state.flow_judgements):
+        if judgement.decision_kind not in {"control_transition", "observation_transition"}:
+            continue
+        if judgement.decision not in {"advance", "allow"}:
+            continue
+        if judgement.next_phase and judgement.next_phase != "impact_validation":
+            continue
+        if judgement.focus_alignment == "off_focus":
+            continue
+        if focus_service and judgement.service and judgement.service != focus_service:
+            continue
+        if focus_cve and judgement.cve and judgement.cve != focus_cve:
+            continue
+        text = " ".join([judgement.reason, judgement.required_next_step, *judgement.evidence]).lower()
+        if "l5" in text or "impact" in text:
+            return True
     return False
 
 
@@ -4449,13 +5236,13 @@ def _control_strategy_candidates(state: RunState) -> list[dict[str, Any]]:
         {
             "choice_index": 3,
             "id": "parallel_minimal_proof",
-            "label": "Parallel short attempt",
-            "summary": "Spend a small bounded effort on feedback-capable L4, then proceed to L5 if it is still unavailable.",
+            "label": "L4 then L5",
+            "summary": "First use/confirm feedback-capable L4, then proceed to an operator-selected L5 impact objective.",
             "guidance": (
-                "Run the cheapest feedback/session follow-up and preserve the proven primitive for impact. "
-                "If no session/output appears quickly, move to the selected L5 objective."
+                "If a feedback-capable session/control channel exists, ask for the operator's L4 command and return target output first. "
+                "After the L4 command branch is complete, ask for the selected L5 objective and verify before/after impact."
             ),
-            "risk_note": "Balanced default when path reliability is unknown.",
+            "risk_note": "Two-step path; it may spend more turns but produces both command-output evidence and impact evidence.",
             "applies_to": focus_label,
         },
     ]
@@ -4561,7 +5348,7 @@ def _select_operator_option_from_choice(candidates: list[dict[str, Any]], choice
                 if str(row.get("id") or "") == choice_id:
                     return row
         return choice if choice.get("id") else None
-    text = str(choice or "").strip()
+    text = _normalize_operator_choice_text(choice)
     if not text:
         return None
     if text.isdigit():
@@ -4647,18 +5434,18 @@ def _custom_l4_command(command: str) -> dict[str, Any]:
 
 def _custom_impact_goal_from_choice(choice: Any) -> dict[str, Any] | None:
     if isinstance(choice, dict):
-        objective = str(
+        objective = _normalize_operator_choice_text(
             choice.get("objective")
             or choice.get("custom_objective")
             or choice.get("impact_objective")
             or choice.get("selection_query")
             or ""
-        ).strip()
-        choice_id = str(choice.get("id") or "").strip()
+        )
+        choice_id = _normalize_operator_choice_text(choice.get("id") or "")
         if choice_id == "custom_operator_objective" or objective:
             return _custom_impact_goal(objective or choice_id)
         return None
-    text = str(choice or "").strip()
+    text = _normalize_operator_choice_text(choice)
     if not text:
         return None
     lowered = text.lower()
@@ -4732,7 +5519,7 @@ def _surface_with_choice_index(row: dict[str, Any], index: int) -> dict[str, Any
 
 
 def _select_attack_surface_from_query(candidates: list[dict[str, Any]], query: str) -> dict[str, Any] | None:
-    text = str(query or "").strip()
+    text = _normalize_operator_choice_text(query)
     if not text:
         return None
     return _select_attack_surface_from_choice(candidates, text)
@@ -4746,7 +5533,7 @@ def _select_attack_surface_from_choice(candidates: list[dict[str, Any]], choice:
                 if str(row.get("id") or "") == choice_id:
                     return row
         return choice
-    text = str(choice or "").strip()
+    text = _normalize_operator_choice_text(choice)
     if not text:
         return None
     if text.isdigit():
@@ -4857,16 +5644,42 @@ def _surface_matches_text(row: dict[str, Any], lowered: str) -> bool:
 
 def _choice_text(choice: Any) -> str:
     if isinstance(choice, dict):
-        return str(
+        return _normalize_operator_choice_text(
             choice.get("objective")
             or choice.get("custom_objective")
             or choice.get("impact_objective")
             or choice.get("id")
             or choice.get("service")
             or choice.get("title")
-            or ""
+            or "",
         )
-    return str(choice or "")
+    return _normalize_operator_choice_text(choice)
+
+
+def _normalize_operator_choice_text(choice: Any) -> str:
+    """Normalize CLI/TUI choice text without changing its meaning.
+
+    Terminal input can carry bracketed-paste wrappers, ANSI control sequences,
+    zero-width characters, or stray control bytes.  A visible `2` should still
+    select row 2, while free-form L4/L5 text should keep normal printable text.
+    """
+
+    text = str(choice or "")
+    if not text:
+        return ""
+    text = text.replace("\x1b[200~", "").replace("\x1b[201~", "")
+    text = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", text)
+    text = re.sub(r"\x1b\][^\x07]*(?:\x07|\x1b\\)", "", text)
+    text = text.translate(
+        {
+            ord("\u200b"): None,
+            ord("\u200c"): None,
+            ord("\u200d"): None,
+            ord("\ufeff"): None,
+        }
+    )
+    text = "".join(ch for ch in text if ch in "\t\n\r" or ord(ch) >= 32)
+    return text.strip()
 
 
 def _compact_selected_attack_surface(surface: dict[str, Any]) -> dict[str, Any]:
@@ -5090,6 +5903,242 @@ def _host_port_from_url(value: str) -> tuple[str, str]:
     return parsed.hostname or "", str(parsed.port or "")
 
 
+def _force_metasploit_rpc_adapter(arguments: dict[str, Any]) -> dict[str, Any]:
+    normalized = dict(arguments or {})
+    adapter = str(normalized.get("adapter") or "").strip().lower()
+    if adapter and adapter != "rpc":
+        normalized["adapter"] = "rpc"
+    return normalized
+
+
+def _metasploit_rpc_preflight_result(
+    status: str,
+    reason: str,
+    *,
+    tool_id: str = "",
+    caller: str = "",
+    port: int | None = None,
+    error: str = "",
+) -> dict[str, Any]:
+    config = _metasploit_rpc_config_snapshot(port=port)
+    result: dict[str, Any] = {
+        "type": "metasploit_rpc_preflight",
+        "status": status,
+        "reason": reason,
+        "tool_id": tool_id,
+        "caller": caller,
+        "rpc": config,
+        "summary": _metasploit_rpc_preflight_summary(status, reason),
+    }
+    if port is not None:
+        result["port"] = int(port)
+    if error:
+        result["error"] = str(error)[:500]
+    return result
+
+
+def _metasploit_rpc_config_snapshot(*, port: int | None = None) -> dict[str, Any]:
+    try:
+        config = MetasploitRPCConfig.from_env(timeout_seconds=3)
+    except (TypeError, ValueError):
+        config = MetasploitRPCConfig(timeout_seconds=3)
+    data = config.sanitized()
+    if port is not None:
+        data["port"] = int(port)
+        scheme = "https" if data.get("ssl") else "http"
+        uri = str(data.get("uri") or "/api/")
+        uri = uri if uri.startswith("/") else f"/{uri}"
+        data["url"] = f"{scheme}://{data.get('host') or '127.0.0.1'}:{int(port)}{uri}"
+    return data
+
+
+def _metasploit_rpc_preflight_summary(status: str, reason: str) -> str:
+    if status in {"ready", "started"}:
+        return "Metasploit RPC adapter is ready."
+    if status == "skipped":
+        if reason == "execute_false":
+            return "Metasploit RPC preflight skipped in dry-run mode."
+        return "Metasploit RPC preflight skipped."
+    if reason == "msfrpcd_not_found":
+        return "Metasploit RPC adapter is unavailable because msfrpcd was not found."
+    if reason == "rpc_host_not_local":
+        return "Metasploit RPC adapter was not auto-started because MSF_RPC_HOST is not local."
+    if reason == "msfrpcd_start_timeout":
+        return "Metasploit RPC adapter did not become reachable after starting msfrpcd."
+    if reason == "msfrpcd_start_failed":
+        return "Metasploit RPC adapter could not start msfrpcd."
+    return "Metasploit RPC adapter is not ready."
+
+
+def _metasploit_rpc_preflight_feedback(
+    tool_id: str,
+    arguments: dict[str, Any],
+    result: dict[str, Any],
+) -> dict[str, Any]:
+    _ = arguments
+    reason = str(result.get("reason") or "")
+    rpc = dict(result.get("rpc") or {})
+    return {
+        "type": "metasploit_rpc_preflight_required",
+        "tool_id": tool_id,
+        "status": "infrastructure_not_ready",
+        "reason": reason,
+        "summary": (
+            "Metasploit RPC adapter is not ready, so the requested Metasploit tool was deferred before execution. "
+            "Treat this as local tool infrastructure feedback, not as target exploit failure."
+        ),
+        "rpc": rpc,
+        "preflight": dict(result),
+        "next_options": [
+            (
+                "Retry the same Metasploit tool after RPC is ready; the harness will auto-start local msfrpcd when "
+                "msfrpcd is installed and MSF_RPC_HOST is loopback."
+            ),
+            (
+                "If msfrpcd is missing or cannot start, install/start Metasploit RPC with matching MSF_RPC_HOST, "
+                "MSF_RPC_PORT, MSF_RPC_USER, MSF_RPC_PASS, and MSF_RPC_URI values."
+            ),
+        ],
+        "retry_policy": (
+            "Do not spend attack-path retries on this feedback alone. Repair the adapter choice or RPC service, "
+            "then retry the same focused action."
+        ),
+    }
+
+
+def _metasploit_rpc_reachable() -> bool:
+    try:
+        client = MetasploitRPCClient(MetasploitRPCConfig.from_env(timeout_seconds=3))
+        client.login()
+    except MetasploitRPCError:
+        return False
+    return True
+
+
+def _metasploit_rpc_preflight_port(host: str, preferred: int) -> int:
+    if not _tcp_port_open(host, preferred):
+        return preferred
+    # Something is listening but the RPC login failed. Avoid stale/wrong
+    # services by selecting a fresh loopback port for this present run.
+    for port in range(max(1024, preferred + 1), min(65535, preferred + 80)):
+        if not _tcp_port_open(host, port):
+            return port
+    return preferred
+
+
+def _tcp_port_open(host: str, port: int) -> bool:
+    try:
+        with socket.create_connection((host, int(port)), timeout=0.3):
+            return True
+    except OSError:
+        return False
+
+
+def _attack_surface_selection_required_feedback(
+    state: RunState,
+    *,
+    tool_id: str,
+    arguments: dict[str, Any],
+) -> dict[str, Any] | None:
+    if state.intent.mode not in {"rce_confirm", "crash_confirm", "full_lab"}:
+        return None
+    if state.attack_surface_focus or state.attack_surface_selection_confirmed:
+        return None
+    presentation_active = is_presentation_demo_profile(state.intent.presentation_profile)
+    if not state.summary.l3_validation and not presentation_active:
+        return None
+    if not _tool_requires_attack_surface_selection(tool_id, arguments):
+        return None
+    candidates = _attack_surface_branch_candidates(state)
+    if not candidates and not presentation_active:
+        return None
+    return {
+        "type": "attack_surface_selection_required",
+        "phase": state.phase,
+        "canonical_phase": normalize_phase(state.phase, default=""),
+        "mode": state.intent.mode,
+        "requested_tool_id": tool_id,
+        "missing_level": "operator_attack_surface_focus",
+        "attack_surface_candidates": [_compact_selected_attack_surface(item) for item in candidates[:8]],
+        "summary": (
+            "Presentation demo flow requires the normal L3 focus selection before RCE/control/impact execution."
+            if presentation_active and not state.summary.l3_validation
+            else (
+                "L3 attack-surface candidates exist, but the operator has not selected one. "
+                "Defer RCE/control/impact execution and present the attack-surface selection branch first."
+            )
+        ),
+        "guidance": [
+            "Do not execute exploit/control/impact tools until operator_attack_surface_selected is recorded.",
+            (
+                "In present mode, first use the demo marker/validation evidence to create/select the 8080 Log4Shell or 61616 ActiveMQ L3 candidate."
+                if presentation_active and not state.summary.l3_validation
+                else "Return control or continue so the harness can present attack_surface_selection_branch."
+            ),
+            "Schema lookup, module info, and non-executing context reads remain allowed.",
+        ],
+    }
+
+
+def _presentation_post_primitive_direction_required_feedback(
+    state: RunState,
+    *,
+    tool_id: str,
+    arguments: dict[str, Any],
+) -> dict[str, Any] | None:
+    if not is_presentation_demo_profile(state.intent.presentation_profile):
+        return None
+    if state.intent.mode != "full_lab":
+        return None
+    if not (state.summary.command_primitive or state.summary.l4_control or state.summary.l5_impact):
+        return None
+    if state.operator_control_strategy_confirmed:
+        return None
+    if not _tool_requires_attack_surface_selection(tool_id, arguments):
+        return None
+    return {
+        "type": "presentation_post_primitive_direction_required",
+        "phase": state.phase,
+        "canonical_phase": normalize_phase(state.phase, default=""),
+        "mode": state.intent.mode,
+        "requested_tool_id": tool_id,
+        "missing_level": "operator_post_primitive_direction",
+        "summary": (
+            "A command primitive/control capability is already proven in the present demo flow. "
+            "Defer further L4/L5 commands until the operator chooses L4 only, direct L5, or L4 then L5."
+        ),
+        "guidance": [
+            "Ask/present the post-primitive direction branch before any more metasploit_session_action, exploit, or impact command.",
+            "Do not treat this as exploit failure; preserve the existing session/primitive evidence.",
+        ],
+    }
+
+
+def _tool_requires_attack_surface_selection(tool_id: str, arguments: dict[str, Any]) -> bool:
+    if tool_id in ATTACK_SURFACE_SELECTION_REQUIRED_TOOLS:
+        return True
+    text = json.dumps(arguments or {}, ensure_ascii=False, sort_keys=True, default=str).lower()
+    if tool_id == "metasploit_module_run":
+        return "exploit/" in text or "payload" in text or "cmd/" in text or "meterpreter" in text
+    if tool_id == "metasploit_console_rpc":
+        return any(token in text for token in ("exploit", "run -j", "sessions -i", "set payload", "meterpreter"))
+    if tool_id == "local_shell_command":
+        return any(
+            token in text
+            for token in (
+                "exploit",
+                "payload",
+                "meterpreter",
+                "reverse_tcp",
+                "marshalsec",
+                "jndi:",
+                "amq46604",
+                "cve-202",
+            )
+        )
+    return False
+
+
 def _attack_surface_focus_deferred_feedback(
     state: RunState,
     focus: dict[str, Any],
@@ -5284,21 +6333,64 @@ def _validated_exploit_paths_need_proof_loop(state: RunState) -> list[Any]:
 
 
 def _latest_proof_loop_observation(state: RunState) -> dict[str, Any]:
+    merged_flags: dict[str, bool] = {}
+    failure_reasons: list[str] = []
+    required_next_steps: list[str] = []
+    latest: dict[str, Any] = {}
+    latest_tool_id = ""
+    seen = 0
     for observation in reversed(state.observations):
         for finding in reversed(observation.parsed_findings):
             if str(finding.get("type") or "") != "proof_loop_observation":
                 continue
             stage_flags = finding.get("stage_flags") if isinstance(finding.get("stage_flags"), dict) else {}
-            failure_reasons = finding.get("failure_reasons") if isinstance(finding.get("failure_reasons"), list) else []
-            required_next_steps = finding.get("required_next_steps") if isinstance(finding.get("required_next_steps"), list) else []
-            return {
-                "tool_id": observation.tool_id,
-                "status": str(finding.get("status") or ""),
-                "stage_flags": {str(key): bool(value) for key, value in stage_flags.items()},
-                "failure_reasons": [str(item) for item in failure_reasons[:4]],
-                "required_next_steps": [str(item) for item in required_next_steps[:4]],
-            }
-    return {}
+            for key, value in stage_flags.items():
+                if value:
+                    merged_flags[str(key)] = True
+            for item in finding.get("failure_reasons") if isinstance(finding.get("failure_reasons"), list) else []:
+                text = str(item)
+                if text and text not in failure_reasons:
+                    failure_reasons.append(text)
+            for item in finding.get("required_next_steps") if isinstance(finding.get("required_next_steps"), list) else []:
+                text = str(item)
+                if text and text not in required_next_steps:
+                    required_next_steps.append(text)
+            if not latest:
+                latest = finding
+                latest_tool_id = observation.tool_id
+            seen += 1
+            if seen >= 12:
+                break
+        if seen >= 12:
+            break
+    if not latest:
+        return {}
+    status = _proof_loop_status_from_flags(merged_flags) or str(latest.get("status") or "")
+    return {
+        "tool_id": latest_tool_id,
+        "status": status,
+        "latest_status": str(latest.get("status") or ""),
+        "stage_flags": merged_flags,
+        "failure_reasons": failure_reasons[:6],
+        "required_next_steps": required_next_steps[:6],
+        "observation_count": seen,
+    }
+
+
+def _proof_loop_status_from_flags(stage_flags: dict[str, bool]) -> str:
+    if stage_flags.get("impact_observed"):
+        return "impact_observed"
+    if stage_flags.get("proof_callback_seen"):
+        return "command_primitive_observed"
+    if stage_flags.get("payload_fetch_seen"):
+        return "payload_fetch_seen"
+    if stage_flags.get("jndi_lookup_seen"):
+        return "jndi_lookup_seen"
+    if stage_flags.get("trigger_sent"):
+        return "trigger_sent"
+    if stage_flags.get("listener_ready"):
+        return "listener_ready"
+    return ""
 
 
 def _is_proof_loop_tool(tool_id: str, arguments: dict[str, Any]) -> bool:
@@ -5885,11 +6977,32 @@ def _mode_target_phase(state: RunState) -> str | None:
     has_hypotheses = bool(state.hypotheses)
     if mode in {"standard_verify", "rce_confirm", "crash_confirm", "full_lab"} and has_hypotheses and not state.summary.l3_validation:
         return "validation"
+    if mode == "full_lab" and (state.summary.command_primitive or state.summary.l4_control) and not state.operator_control_strategy_confirmed:
+        return "rce_confirmation"
+    if (
+        mode == "full_lab"
+        and state.summary.command_primitive
+        and state.operator_control_strategy_confirmed
+        and not state.operator_impact_goal_confirmed
+        and _operator_strategy_allows_l5_goal_now(state)
+    ):
+        return "impact_validation"
     if mode == "full_lab" and state.summary.l5_impact:
         return None
-    if mode == "full_lab" and state.summary.command_primitive and not state.summary.l5_impact:
+    if (
+        mode == "full_lab"
+        and state.summary.command_primitive
+        and not state.summary.l5_impact
+        and state.operator_control_strategy_confirmed
+    ):
         return "impact_validation"
     if mode in {"rce_confirm", "full_lab"} and state.summary.l3_validation and not state.summary.l4_control:
+        if not (state.attack_surface_focus or state.attack_surface_selection_confirmed):
+            if _attack_surface_branch_candidates(state):
+                return "validation"
+            return None
+        if _rce_phase_blocked_by_discovery_coverage(state):
+            return None
         return "rce_confirmation"
     if mode == "full_lab" and state.summary.l4_control and not state.summary.l5_impact:
         return "impact_validation"
@@ -5898,7 +7011,29 @@ def _mode_target_phase(state: RunState) -> str | None:
     return None
 
 
+def _rce_phase_blocked_by_discovery_coverage(state: RunState) -> bool:
+    if state.attack_surface_focus or state.attack_surface_selection_confirmed:
+        return False
+    if state.phase in {"rce_confirmation", "impact_validation"}:
+        return False
+    return not bool(_service_discovery_coverage(state).get("complete"))
+
+
 def _same_phase_report_redirect(state: RunState) -> bool:
+    if (
+        state.intent.mode == "full_lab"
+        and (state.summary.command_primitive or state.summary.l4_control)
+        and not state.operator_control_strategy_confirmed
+    ):
+        return True
+    if (
+        state.intent.mode == "full_lab"
+        and state.summary.command_primitive
+        and state.operator_control_strategy_confirmed
+        and not state.operator_impact_goal_confirmed
+        and _operator_strategy_allows_l5_goal_now(state)
+    ):
+        return True
     if (
         state.intent.mode in {"rce_confirm", "full_lab"}
         and state.phase == "rce_confirmation"
@@ -5986,6 +7121,27 @@ def _budget_exhausted_with_active_paths_reason(summary: dict[str, Any]) -> str:
 def _same_phase_report_reason(state: RunState, *, action: str = "report") -> str:
     terminal_text = "final reporting" if action == "report" else "stopping the run"
     if (
+        state.intent.mode == "full_lab"
+        and (state.summary.command_primitive or state.summary.l4_control)
+        and not state.operator_control_strategy_confirmed
+    ):
+        return (
+            "full_lab already has a usable primitive or downstream impact evidence, but the post-primitive operator "
+            f"direction is still missing. Ask whether to pursue feedback-capable L4 or direct L5 before {terminal_text}."
+        )
+    if (
+        state.intent.mode == "full_lab"
+        and state.summary.command_primitive
+        and state.operator_control_strategy_confirmed
+        and not state.operator_impact_goal_confirmed
+        and _operator_strategy_allows_l5_goal_now(state)
+    ):
+        return (
+            "full_lab has a primitive/control path and the operator chose an L5-capable direction, but the concrete "
+            f"operator impact goal is still missing. Ask for the impact objective before {terminal_text}; incidental "
+            "impact-looking evidence is not a substitute for the requested L5 objective."
+        )
+    if (
         state.intent.mode in {"rce_confirm", "full_lab"}
         and state.phase == "rce_confirmation"
         and not state.summary.l4_control
@@ -5999,6 +7155,11 @@ def _same_phase_report_reason(state: RunState, *, action: str = "report") -> str
             "or credential-valid login as L4 unless it contains deliberate target-returned output, a target-readable proof file readback, or a real session."
         )
     if state.intent.mode == "full_lab" and state.phase != "impact_validation" and (state.summary.l4_control or state.summary.command_primitive) and not state.summary.l5_impact:
+        if not state.operator_control_strategy_confirmed:
+            return (
+                "full_lab has a usable execution primitive, but the post-primitive operator direction is still missing. "
+                f"Ask whether to pursue feedback-capable L4 or direct L5 impact before {terminal_text} or changing to impact validation."
+            )
         return (
             "full_lab has a usable execution primitive but still lacks L5 impact evidence. Move to impact_validation and use the established "
             f"session/control channel or blind command primitive for before/after service, file, process, reboot/crash, or network-state proof instead of {terminal_text}."
@@ -6020,8 +7181,36 @@ def _mode_target_reason(state: RunState) -> str:
         return f"{mode} should identify/test plausible attack surfaces before concluding no control or impact path exists."
     if mode == "standard_verify" and not state.summary.l3_validation:
         return "standard_verify should reach L3 attack-surface evidence before final reporting when budget remains."
+    if (
+        mode in {"rce_confirm", "full_lab"}
+        and state.summary.l3_validation
+        and not state.summary.l4_control
+        and not (state.attack_surface_focus or state.attack_surface_selection_confirmed)
+    ):
+        return (
+            f"{mode} has L3 attack-surface evidence, but RCE/channel confirmation must wait for an explicit "
+            "operator-selected attack surface branch."
+        )
+    if mode == "full_lab" and (state.summary.command_primitive or state.summary.l4_control) and not state.operator_control_strategy_confirmed:
+        return (
+            "full_lab has a command-execution primitive or downstream impact evidence; ask the operator to choose "
+            "feedback-capable L4 or direct L5 impact before changing phase."
+        )
+    if (
+        mode == "full_lab"
+        and state.summary.command_primitive
+        and state.operator_control_strategy_confirmed
+        and not state.operator_impact_goal_confirmed
+        and _operator_strategy_allows_l5_goal_now(state)
+    ):
+        return "full_lab needs the operator's concrete L5 impact objective before final impact validation can be considered complete."
     if mode == "full_lab" and state.summary.command_primitive and not state.summary.l5_impact:
-        return "full_lab has a command-execution primitive; continue toward L5 impact validation even if a persistent/interactive L4 session is still missing."
+        if not state.operator_control_strategy_confirmed:
+            return (
+                "full_lab has a command-execution primitive; ask the operator to choose feedback-capable L4 "
+                "or direct L5 impact before changing phase."
+            )
+        return "full_lab has a command-execution primitive and operator direction; continue toward L5 impact validation even if a persistent/interactive L4 session is still missing."
     if mode in {"rce_confirm", "full_lab"} and state.summary.l3_validation and not state.summary.l4_control:
         return f"{mode} permits continuing from L3 attack surfaces toward L4 control through registered tools when budget remains."
     if mode == "full_lab" and (state.summary.l4_control or state.summary.command_primitive) and not state.summary.l5_impact:

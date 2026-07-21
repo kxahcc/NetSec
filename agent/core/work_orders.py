@@ -5,7 +5,15 @@ import re
 from dataclasses import asdict
 from typing import Any
 
-from agent.core.run_state import AttackWorkOrder, RunState, ServiceFinding, ToolObservation, VulnerabilityHypothesis
+from agent.core.run_state import (
+    PRESENTATION_DEMO_PORTS,
+    AttackWorkOrder,
+    RunState,
+    ServiceFinding,
+    ToolObservation,
+    VulnerabilityHypothesis,
+    is_presentation_demo_profile,
+)
 
 
 DISCOVERY_WORK_ORDER_KINDS = {
@@ -184,7 +192,11 @@ def _broad_port_discovery_order(state: RunState, existing: AttackWorkOrder | Non
     target = str(state.selected_target or state.intent.target or "").strip()
     if not target:
         return None
-    satisfied = _has_full_service_discovery_observation(state, target)
+    satisfied = (
+        _presentation_demo_broad_discovery_complete(state, target)
+        if is_presentation_demo_profile(state.intent.presentation_profile)
+        else _has_full_service_discovery_observation(state, target)
+    )
     return _make_order(
         state,
         existing,
@@ -213,6 +225,16 @@ def _broad_port_discovery_order(state: RunState, existing: AttackWorkOrder | Non
         ],
         evidence=_broad_discovery_evidence(state),
     )
+
+
+def _presentation_demo_broad_discovery_complete(state: RunState, target: str) -> bool:
+    demo_ports = set(PRESENTATION_DEMO_PORTS)
+    seen_ports = {
+        service.port
+        for service in _open_services(state)
+        if (not target or service.host == target) and service.port in demo_ports
+    }
+    return demo_ports.issubset(seen_ports)
 
 
 def _service_fingerprint_order(
@@ -635,10 +657,11 @@ def _make_order(
 
 
 def _open_services(state: RunState) -> list[ServiceFinding]:
-    return sorted(
-        [service for service in state.services if service.state == "open"],
-        key=lambda service: (service.host, service.port, service.protocol),
-    )
+    services = [service for service in state.services if service.state == "open"]
+    if is_presentation_demo_profile(state.intent.presentation_profile):
+        demo_ports = set(PRESENTATION_DEMO_PORTS)
+        services = [service for service in services if service.port in demo_ports]
+    return sorted(services, key=lambda service: (service.host, service.port, service.protocol))
 
 
 def _service_order_id(service: ServiceFinding) -> str:

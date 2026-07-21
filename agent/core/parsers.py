@@ -1987,6 +1987,9 @@ def _jndi_lookup_seen(text: str) -> bool:
         "no jndi lookup",
         "no lookup received",
         "ldap listener received 0",
+        "ldap listener received no connections",
+        "no incoming connection",
+        "no incoming connections",
         "0 ldap request",
         "0 ldap requests",
     )
@@ -2077,6 +2080,9 @@ def _proof_loop_observation(text: str, *, source: str) -> dict[str, Any] | None:
             "no jndi lookup",
             "no lookup received",
             "ldap listener received 0",
+            "ldap listener received no connections",
+            "no incoming connection",
+            "no incoming connections",
             "query trigger failed",
             "header trigger failed",
             "body trigger failed",
@@ -2097,6 +2103,8 @@ def _proof_loop_observation(text: str, *, source: str) -> dict[str, Any] | None:
             "no callback received",
             "no http callback",
             "no requests received",
+            "no incoming connection",
+            "no incoming connections",
             "without callback",
         )
     )
