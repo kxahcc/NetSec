@@ -21,7 +21,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore, ServerSettings, create_app, require_safe_bind  # noqa: E402
 from netsec_control_plane.model_config import LocalModelConfigStore, ModelProviderDefaults, ModelProviderUpdate  # noqa: E402
 from netsec_control_plane.host_scheduler import HostRunLaunch, HostRunLaunchResult  # noqa: E402
+from netsec_skill_service import SkillDraftStore, SkillRegistry  # noqa: E402
 from netsec_v2_contracts import (  # noqa: E402
+    AssetStatus,
+    AssetType,
     CandidateFinding,
     EvidenceReference,
     EvidenceStage,
@@ -178,6 +181,8 @@ def test_operator_console_static_entrypoint_is_served() -> None:
     assert "Select visible" in response.text
     assert "Reject selected" in response.text
     assert "Knowledge Gateway" in response.text
+    assert "Generate Skill draft" in response.text
+    assert "Skill Drafts" in response.text
     assert "Report Preview" in response.text
     assert "Download Markdown" in response.text
     assert "Include Nmap version-light" in response.text
@@ -369,6 +374,130 @@ def test_control_plane_api_returns_latest_web_assessment_status() -> None:
     assert response.json()["web_surface"]["technologies"] == ["nginx"]
     assert response.json()["candidate_findings"][0]["category"] == "exposed-panel"
     assert response.json()["candidate_findings"][0]["evidence_refs"][0]["evidence_id"] == "evidence-finding-1"
+
+
+def test_control_plane_api_distills_approves_and_lists_runtime_skill() -> None:
+    with workspace_temp_dir("api-skill-distiller") as temp_dir:
+        store = InMemoryControlPlaneStore()
+        store.create_engagement(
+            EngagementCreateRequest(engagement_id="eng-skill-distill-api-1", root_domains=("example.test",))
+        )
+        approved_root = temp_dir / "approved-skills"
+        client = TestClient(
+            create_app(
+                store=store,
+                skill_registry=SkillRegistry(root=temp_dir / "builtin-skills", extra_roots=(approved_root,)),
+                skill_draft_store=SkillDraftStore(draft_root=temp_dir / "drafts", approved_root=approved_root),
+            )
+        )
+        ingested = client.post(
+            "/engagements/eng-skill-distill-api-1/assets:ingest",
+            json={
+                "discoveries": [
+                    {
+                        "asset_type": "subdomain",
+                        "value": "app.example.test",
+                        "source_id": "manual-1",
+                        "source_type": "operator_manual",
+                    }
+                ]
+            },
+        )
+        asset_id = ingested.json()["assets"][0]["asset_id"]
+        client.post(
+            "/engagements/eng-skill-distill-api-1/assets:approve",
+            json={"asset_ids": [asset_id], "actor_id": "operator"},
+        )
+        evidence_ref = EvidenceReference(
+            evidence_id="evidence-skill-1",
+            stage=EvidenceStage.WEB_ASSET,
+            target_binding=TargetBinding(domain="app.example.test"),
+            artifact_uri="runtime/evidence/web-surface/run/asset/httpx.json",
+            artifact_hash="sha256:skill123",
+            evidence_type=EvidenceType.RAW_OUTPUT,
+        )
+        store.record_web_assessment(
+            "eng-skill-distill-api-1",
+            asset_ids=(asset_id,),
+            web_surface=WebSurface(
+                urls=("https://app.example.test",),
+                technologies=("nginx",),
+                services=("https",),
+                admin_interfaces=("https://app.example.test/admin",),
+            ),
+            candidate_findings=(
+                CandidateFinding(
+                    finding_id="finding-skill-1",
+                    title="Exposed admin panel",
+                    category="exposed-panel",
+                    severity_signal="medium",
+                    evidence_refs=(evidence_ref,),
+                ),
+            ),
+            evidence_refs=(evidence_ref,),
+        )
+
+        draft = client.post(
+            "/engagements/eng-skill-distill-api-1/skills:draft",
+            json={"actor_id": "operator", "name": "distilled-web-admin-panel"},
+        )
+        drafts = client.get("/skills/drafts")
+        approved = client.post(
+            "/engagements/eng-skill-distill-api-1/skills/drafts/distilled-web-admin-panel:approve",
+            json={"actor_id": "operator", "notes": "pytest approval"},
+        )
+        skills = client.get("/skills")
+
+        assert draft.status_code == 200
+        assert draft.json()["result"]["ready_for_review"] is True
+        assert draft.json()["draft_path"]
+        assert "app.example.test" not in draft.json()["result"]["skill"]["body"]
+        assert drafts.json()["drafts"][0]["name"] == "distilled-web-admin-panel"
+        assert drafts.json()["drafts"][0]["ready_for_review"] is True
+        assert drafts.json()["drafts"][0]["checks"][2]["check_id"] == "evidence_refs"
+        assert approved.status_code == 200
+        assert approved.json()["skill"]["status"] == "approved"
+        assert any(skill["name"] == "distilled-web-admin-panel" for skill in skills.json()["skills"])
+
+
+def test_control_plane_api_blocks_skill_distillation_without_assessed_approved_assets() -> None:
+    store = InMemoryControlPlaneStore()
+    store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-skill-distill-block-1", root_domains=("example.test",))
+    )
+    store.record_web_assessment(
+        "eng-skill-distill-block-1",
+        web_surface=WebSurface(urls=("https://assessment.example.test",), services=("https",)),
+        asset_ids=(),
+        evidence_refs=(),
+    )
+    client = TestClient(create_app(store=store))
+    ingested = client.post(
+        "/engagements/eng-skill-distill-block-1/assets:ingest",
+        json={
+            "discoveries": [
+                {
+                    "asset_type": "subdomain",
+                    "value": "app.example.test",
+                    "source_id": "manual-1",
+                    "source_type": "operator_manual",
+                }
+            ]
+        },
+    )
+    asset_id = ingested.json()["assets"][0]["asset_id"]
+    client.post(
+        "/engagements/eng-skill-distill-block-1/assets:approve",
+        json={"asset_ids": [asset_id], "actor_id": "operator"},
+    )
+
+    response = client.post(
+        "/engagements/eng-skill-distill-block-1/skills:draft",
+        json={"actor_id": "operator", "name": "blocked-skill"},
+    )
+
+    assert response.status_code == 400
+    assert "approved assets covered by the latest Web assessment" in response.json()["detail"]
 
 
 def test_control_plane_api_reports_flow_state_next_actions_and_stage_gates() -> None:

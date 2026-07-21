@@ -3,6 +3,7 @@ const state = {
   assets: [],
   selectedAssetIds: [],
   selectedSkillRefs: [],
+  skillDraftNotice: "",
 };
 
 const $ = (id) => document.getElementById(id);
@@ -665,6 +666,54 @@ function renderSkillRecommendations(recommendations) {
   });
 }
 
+function renderSkillDrafts(drafts) {
+  const notice = state.skillDraftNotice ? `<pre class="output">${escapeHtml(state.skillDraftNotice)}</pre>` : "";
+  if (!drafts.length) {
+    $("skillDraftList").innerHTML = `${notice}<p class=\"empty\">No distilled Skill draft yet.</p>`;
+    return;
+  }
+  $("skillDraftList").innerHTML = notice + drafts
+    .map(
+      (draft) => {
+        const checks = (draft.checks || [])
+          .map((check) => {
+            const status = check.passed ? "OK" : "FAIL";
+            return `${status} ${check.check_id} (${check.severity}): ${check.detail}`;
+          })
+          .join("\n");
+        const readyLabel = draft.ready_for_review ? "ready for review" : "blocked";
+        return `
+        <div class="skill-card">
+          <span>
+            <h3>${escapeHtml(draft.title || draft.name)}</h3>
+            <p>${escapeHtml(draft.summary)}</p>
+            <p>Status: ${escapeHtml(draft.status)} / Review: ${escapeHtml(readyLabel)} / Risk: ${escapeHtml(draft.risk)}</p>
+            <p>Tags: ${escapeHtml((draft.tags || []).join(", ") || "-")}</p>
+            <p>Duplicate candidates: ${escapeHtml((draft.duplicate_candidates || []).join(", ") || "-")}</p>
+            <p>Redacted targets: ${escapeHtml((draft.redacted_targets || []).join(", ") || "-")}</p>
+            <p><code>${escapeHtml(draft.path || "-")}</code></p>
+            <pre class="output">${escapeHtml(checks || "No distillation checks were persisted.")}</pre>
+          </span>
+          <button data-skill-approve="${escapeHtml(draft.name)}" class="primary" ${draft.ready_for_review ? "" : "disabled"}>Approve</button>
+        </div>
+      `;
+      },
+    )
+    .join("");
+  document.querySelectorAll("button[data-skill-approve]").forEach((button) => {
+    button.addEventListener("click", () => approveSkillDraft(button.dataset.skillApprove));
+  });
+}
+
+async function refreshSkillDrafts() {
+  try {
+    const payload = await api("/skills/drafts");
+    renderSkillDrafts(payload.drafts || []);
+  } catch (error) {
+    $("skillDraftList").innerHTML = `<p class="empty">${escapeHtml(error.message)}</p>`;
+  }
+}
+
 async function refreshAll() {
   await refreshAssets();
   await refreshWebAssessment();
@@ -672,6 +721,7 @@ async function refreshAll() {
   await refreshHostRuns();
   await refreshEvidence();
   await refreshKnowledge();
+  await refreshSkillDrafts();
   await refreshFlowState();
   await refreshReport();
   await refreshEvents();
@@ -741,6 +791,7 @@ $("createEngagement").addEventListener("click", async () => {
     setOutput("handoffPreview", "Approve an asset, run Web surface assessment, then preview a handoff.");
     setOutput("webSurfaceOutput", "Approve an asset, then run a Web surface probe.");
     renderSkillRecommendations([]);
+    renderSkillDrafts([]);
     await refreshAll();
   } catch (error) {
     setOutput("scopePreview", error.message);
@@ -823,6 +874,56 @@ $("recommendSkills").addEventListener("click", async () => {
     $("skillList").innerHTML = `<p class="empty">${escapeHtml(error.message)}</p>`;
   }
 });
+
+$("generateSkillDraft").addEventListener("click", async () => {
+  if (!state.engagementId) {
+    $("skillDraftList").innerHTML = "<p class=\"empty\">Create an engagement first.</p>";
+    return;
+  }
+  try {
+    const payload = await api(`/engagements/${state.engagementId}/skills:draft`, {
+      method: "POST",
+      body: JSON.stringify({
+        actor_id: "operator",
+        success_level: "l3_candidate",
+        include_host_runs: true,
+      }),
+    });
+    const checks = (payload.result.checks || [])
+      .map((check) => `${check.passed ? "OK" : "FAIL"} ${check.check_id}: ${check.detail}`)
+      .join("\n");
+    state.skillDraftNotice = `${checks || "No checks returned."}\n${
+      payload.draft_path ? `Draft saved: ${payload.draft_path}` : "Draft was not saved because one or more blocker checks failed."
+    }`;
+    await refreshSkillDrafts();
+    await refreshEvents();
+  } catch (error) {
+    $("skillDraftList").innerHTML = `<p class="empty">${escapeHtml(error.message)}</p>`;
+  }
+});
+
+$("refreshSkillDrafts").addEventListener("click", refreshSkillDrafts);
+
+async function approveSkillDraft(skillName) {
+  if (!state.engagementId || !skillName) {
+    $("skillDraftList").innerHTML = "<p class=\"empty\">Create an engagement and choose a draft first.</p>";
+    return;
+  }
+  try {
+    await api(`/engagements/${state.engagementId}/skills/drafts/${encodeURIComponent(skillName)}:approve`, {
+      method: "POST",
+      body: JSON.stringify({
+        actor_id: "operator",
+        notes: "Approved from Operator Console alpha review.",
+      }),
+    });
+    state.skillDraftNotice = `Approved Skill draft: ${skillName}`;
+    await refreshSkillDrafts();
+    await refreshEvents();
+  } catch (error) {
+    $("skillDraftList").innerHTML = `<p class="empty">${escapeHtml(error.message)}</p>`;
+  }
+}
 
 $("selectVisibleAssets").addEventListener("click", async () => {
   setSelectedAssetIds(state.assets.map((asset) => asset.asset_id));
@@ -1003,5 +1104,6 @@ async function startHostRun(runId) {
 refreshHealth();
 refreshModelProvider();
 renderSkillRecommendations([]);
+renderSkillDrafts([]);
 setOutput("webSurfaceOutput", "Create an engagement, approve an asset, then run a Web surface probe before Host handoff.");
 refreshAll();

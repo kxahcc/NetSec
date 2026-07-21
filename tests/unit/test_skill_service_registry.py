@@ -6,6 +6,7 @@ from pathlib import Path
 from uuid import uuid4
 import shutil
 import sys
+import importlib
 
 import pytest
 
@@ -47,6 +48,33 @@ name: {name}
 version: 1.0.0
 status: {status}
 summary: Safe reusable Web discovery pattern.
+applies_to:
+  technologies:
+    - generic-web
+  services:
+    - https
+  vulnerability_families:
+    - exposure
+  asset_types:
+    - subdomain
+  risk_modes:
+    - safe_recon
+risk: safe_recon
+evidence_requirements:
+  - Keep source evidence.
+review:
+  sanitized: true
+  reviewed_by: pytest
+"""
+
+
+def approved_skill_frontmatter_with_summary(name: str, summary: str) -> str:
+    return f"""
+schema_version: v2.skill/1
+name: {name}
+version: 1.0.0
+status: approved
+summary: {summary}
 applies_to:
   technologies:
     - generic-web
@@ -125,3 +153,20 @@ def test_skill_registry_recommends_approved_skills_by_context() -> None:
             "asset_type:subdomain",
             "risk_mode:safe_recon",
         }
+
+
+def test_runtime_approved_skills_override_builtin_duplicates(monkeypatch: pytest.MonkeyPatch) -> None:
+    registry_module = importlib.import_module("netsec_skill_service.registry")
+    with disposable_skills_root() as builtin_root, disposable_skills_root() as runtime_root:
+        write_skill(builtin_root, "web-safe-recon", approved_skill_frontmatter_with_summary("web-safe-recon", "Builtin copy"))
+        write_skill(runtime_root, "web-safe-recon", approved_skill_frontmatter_with_summary("web-safe-recon", "Runtime copy"))
+        monkeypatch.setattr(registry_module, "default_skills_root", lambda: builtin_root)
+        monkeypatch.setattr(registry_module, "default_runtime_approved_skills_root", lambda: runtime_root)
+
+        registry = SkillRegistry()
+        skills = registry.list_skills()
+
+        assert len(skills) == 1
+        assert skills[0].path is not None
+        assert str(runtime_root) in skills[0].path
+        assert skills[0].summary == "Runtime copy"

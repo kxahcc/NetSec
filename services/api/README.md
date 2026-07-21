@@ -11,7 +11,7 @@ Current implementation:
 | `netsec_control_plane.sql_store` | SQLAlchemy-backed durable store for SQLite alpha recovery and PostgreSQL production wiring |
 | `netsec_control_plane.model_config` | Web-editable model provider metadata and local ignored secret-file injection for Host Agent subprocesses |
 | `netsec_control_plane.host_scheduler` | Explicit Host run starter that launches prepared V1 runs without a shell, records logs/status, and blocks legacy `present` or high-risk bypass flags |
-| `netsec_control_plane.app` | FastAPI app exposing Engagement, flow state, passive discovery, latest Web assessment, Web surface probe, asset approval/rejection, asset graph, target selection, Evidence refs, Skill recommendation, Knowledge Gateway search/source listing, model configuration, Web-assessment-gated Host run preparation/start, unified report preview/Markdown download, events, and health routes |
+| `netsec_control_plane.app` | FastAPI app exposing Engagement, flow state, passive discovery, latest Web assessment, Web surface probe, asset approval/rejection, asset graph, target selection, Evidence refs, Skill recommendation, Skill draft generation/approval, Knowledge Gateway search/source listing, model configuration, Web-assessment-gated Host run preparation/start, unified report preview/Markdown download, events, and health routes |
 | `netsec_control_plane.handoff` | Builds versioned `PentestHandoff` objects from approved `AssetAssessmentPackage` targets after Stage 1 coverage has been checked |
 | `netsec_control_plane.server` | Enforces loopback-by-default binding unless authentication is enabled |
 | Operator Console | Static console mounted at `/console/operator-console.html` for manual Engagement, asset approval, target selection, event review, and handoff preview |
@@ -32,7 +32,7 @@ Responsibilities:
 | Evidence | Store and query target-bound `EvidenceReference` objects, currently from Stage 1 Web assessments and later from Host Agent sync |
 | Reports | Build read-only unified Engagement reports with safety boundary, Web surface, Host runs, evidence refs, remediation/next actions, audit trail, stable source hash, markdown hash, and downloadable Markdown |
 | Knowledge | Read-only gateway alpha with citations, TTL, trust level, source listing, and contextual search; pgvector-backed management follows later |
-| Skills | Manage draft/approved/deprecated/rejected Skill lifecycle |
+| Skills | Manage draft/approved/deprecated/rejected Skill lifecycle, runtime Skill Distiller drafts and publication gating |
 | Approvals | Queue and record human decisions for assets, quotas, targets, branches, and high-risk actions |
 
 The API owns product state. Agent services own execution and report through versioned contracts.

@@ -9,21 +9,30 @@ from .models import NetSecSkill, SkillRecommendation, SkillRecommendationContext
 
 
 class SkillRegistry:
-    def __init__(self, root: str | Path | None = None) -> None:
-        self.root = Path(root) if root is not None else default_skills_root()
+    def __init__(self, root: str | Path | None = None, *, extra_roots: tuple[str | Path, ...] = ()) -> None:
+        if root is None:
+            roots = (default_runtime_approved_skills_root(), default_skills_root(), *tuple(Path(item) for item in extra_roots))
+        else:
+            roots = (Path(root), *tuple(Path(item) for item in extra_roots))
+        self.roots = tuple(dict.fromkeys(roots))
+        self.root = self.roots[0]
 
     def list_skills(
         self,
         *,
         statuses: tuple[SkillStatus, ...] = (SkillStatus.APPROVED,),
     ) -> tuple[NetSecSkill, ...]:
-        if not self.root.exists():
-            return ()
         loaded: list[NetSecSkill] = []
-        for skill_path in sorted(self.root.glob("**/SKILL.md")):
-            skill = load_skill_file(skill_path)
-            if skill.status in statuses:
-                loaded.append(skill)
+        seen: set[tuple[str, str, str]] = set()
+        for root in self.roots:
+            if not root.exists():
+                continue
+            for skill_path in sorted(root.glob("**/SKILL.md")):
+                skill = load_skill_file(skill_path)
+                key = (skill.name, skill.version, skill.status.value)
+                if skill.status in statuses and key not in seen:
+                    loaded.append(skill)
+                    seen.add(key)
         return tuple(sorted(loaded, key=lambda item: (item.name, item.version)))
 
     def recommend(self, context: SkillRecommendationContext) -> tuple[SkillRecommendation, ...]:
@@ -41,6 +50,10 @@ class SkillRegistry:
 
 def default_skills_root() -> Path:
     return Path(__file__).resolve().parents[3] / "skills"
+
+
+def default_runtime_approved_skills_root() -> Path:
+    return Path("runtime/approved-skills")
 
 
 def load_skill_file(path: str | Path) -> NetSecSkill:

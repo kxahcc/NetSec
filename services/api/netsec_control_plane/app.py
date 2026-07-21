@@ -18,6 +18,15 @@ if str(_KNOWLEDGE_SERVICE_ROOT) not in sys.path:
     sys.path.insert(0, str(_KNOWLEDGE_SERVICE_ROOT))
 
 from netsec_skill_service import NetSecSkill, SkillRecommendation, SkillRecommendationContext, SkillRegistry, SkillStatus
+from netsec_skill_service import (
+    SkillDistillationCheck,
+    SkillDistillationInput,
+    SkillDistillationRequest,
+    SkillDistillationResult,
+    SkillDistiller,
+    SkillDraftRecord,
+    SkillDraftStore,
+)
 from netsec_knowledge_service import (
     KnowledgeQuery,
     KnowledgeRegistry,
@@ -32,6 +41,7 @@ from netsec_v2_contracts import (
     AssetRelation,
     Asset,
     AssetAssessmentPackage,
+    AssetStatus,
     CandidateFinding,
     ContractViolation,
     EvidenceReference,
@@ -248,6 +258,49 @@ class SkillRecommendationResponse(BaseModel):
     recommendations: tuple[SkillRecommendation, ...]
 
 
+class SkillDraftSummary(SkillSummary):
+    ready_for_review: bool = False
+    checks: tuple[SkillDistillationCheck, ...] = Field(default_factory=tuple)
+    duplicate_candidates: tuple[str, ...] = Field(default_factory=tuple)
+    redacted_targets: tuple[str, ...] = Field(default_factory=tuple)
+    manifest_path: str | None = None
+
+
+class SkillDraftListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    drafts: tuple[SkillDraftSummary, ...]
+
+
+class SkillDraftDistillationRequest(SkillDistillationRequest):
+    pass
+
+
+class SkillDraftDistillationResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    result: SkillDistillationResult
+    draft_path: str | None = None
+    event: AgentEvent
+
+
+class SkillDraftApprovalRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="operator", min_length=1)
+    notes: str | None = None
+
+
+class SkillDraftApprovalResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    skill: NetSecSkill
+    approved_path: str
+    event: AgentEvent
+
+
 class KnowledgeSourceListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -371,6 +424,7 @@ def create_app(
     store: ControlPlaneStore | None = None,
     settings: ServerSettings | None = None,
     skill_registry: SkillRegistry | None = None,
+    skill_draft_store: SkillDraftStore | None = None,
     knowledge_registry: KnowledgeRegistry | None = None,
     host_run_executor: HostRunExecutor | None = None,
     model_config_store: LocalModelConfigStore | None = None,
@@ -379,6 +433,7 @@ def create_app(
     require_safe_bind(active_settings)
     active_store = store or create_control_plane_store(active_settings.database_url)
     active_skill_registry = skill_registry or SkillRegistry()
+    active_skill_draft_store = skill_draft_store or SkillDraftStore()
     active_knowledge_registry = knowledge_registry or KnowledgeRegistry()
     active_model_config_store = model_config_store or LocalModelConfigStore(active_settings.model_defaults)
     active_host_executor = host_run_executor or LocalHostRunExecutor(
@@ -389,6 +444,7 @@ def create_app(
     app.state.store = active_store
     app.state.settings = active_settings
     app.state.skill_registry = active_skill_registry
+    app.state.skill_draft_store = active_skill_draft_store
     app.state.knowledge_registry = active_knowledge_registry
     app.state.model_config_store = active_model_config_store
     app.state.host_run_scheduler = active_host_scheduler
@@ -599,6 +655,104 @@ def create_app(
     def recommend_skills(request: SkillRecommendationRequest) -> SkillRecommendationResponse:
         return SkillRecommendationResponse(recommendations=active_skill_registry.recommend(request.context))
 
+    @app.get("/skills/drafts", response_model=SkillDraftListResponse)
+    def list_skill_drafts() -> SkillDraftListResponse:
+        return SkillDraftListResponse(
+            drafts=tuple(_skill_draft_summary(record) for record in active_skill_draft_store.list_draft_records())
+        )
+
+    @app.post("/engagements/{engagement_id}/skills:draft", response_model=SkillDraftDistillationResponse)
+    def distill_skill_draft(
+        engagement_id: str,
+        request: SkillDraftDistillationRequest,
+    ) -> SkillDraftDistillationResponse:
+        record = active_store.get_engagement(engagement_id)
+        assessment = active_store.get_web_assessment(engagement_id)
+        if assessment is None:
+            raise ContractViolation("Skill Distiller requires a Web assessment with target-bound evidence context")
+        all_assets = active_store.list_assets(engagement_id)
+        assessed_asset_ids = set(assessment.asset_ids)
+        approved_assessed_assets = tuple(
+            asset
+            for asset in all_assets
+            if asset.status is AssetStatus.APPROVED
+            and asset.asset_id in assessed_asset_ids
+        )
+        if not approved_assessed_assets:
+            raise ContractViolation("Skill Distiller requires approved assets covered by the latest Web assessment")
+        host_runs = active_store.list_host_runs(engagement_id)
+        existing_skills = (
+            *active_skill_registry.list_skills(statuses=tuple(SkillStatus)),
+            *active_skill_draft_store.list_drafts(),
+        )
+        result = SkillDistiller().distill(
+            SkillDistillationInput(
+                engagement_id=engagement_id,
+                risk_mode=record.scope_snapshot.risk_mode,
+                assets=approved_assessed_assets,
+                web_surface=assessment.web_surface,
+                candidate_findings=assessment.candidate_findings,
+                evidence_refs=assessment.evidence_refs,
+                host_runs=host_runs,
+                existing_skills=existing_skills,
+            ),
+            request,
+        )
+        draft_path = str(active_skill_draft_store.save_draft(result)) if result.ready_for_review else None
+        event = active_store.append_event(
+            engagement_id,
+            event_type="skill.draft_created" if draft_path else "skill.draft_blocked",
+            actor=request.actor_id,
+            payload={
+                "skill_name": result.skill.name,
+                "ready_for_review": result.ready_for_review,
+                "draft_path": draft_path,
+                "checks": [check.model_dump(mode="json") for check in result.checks],
+                "duplicate_candidates": list(result.duplicate_candidates),
+            },
+        )
+        return SkillDraftDistillationResponse(
+            engagement_id=engagement_id,
+            result=result,
+            draft_path=draft_path,
+            event=event,
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/skills/drafts/{skill_name}:approve",
+        response_model=SkillDraftApprovalResponse,
+    )
+    def approve_skill_draft(
+        engagement_id: str,
+        skill_name: str,
+        request: SkillDraftApprovalRequest,
+    ) -> SkillDraftApprovalResponse:
+        active_store.get_engagement(engagement_id)
+        try:
+            skill, approved_path = active_skill_draft_store.approve_draft(
+                skill_name,
+                actor_id=request.actor_id,
+                notes=request.notes,
+            )
+        except (FileNotFoundError, ValueError) as exc:
+            raise ContractViolation(str(exc)) from exc
+        event = active_store.append_event(
+            engagement_id,
+            event_type="skill.approved",
+            actor=request.actor_id,
+            payload={
+                "skill_name": skill.name,
+                "skill_version": skill.version,
+                "approved_path": str(approved_path),
+            },
+        )
+        return SkillDraftApprovalResponse(
+            engagement_id=engagement_id,
+            skill=skill,
+            approved_path=str(approved_path),
+            event=event,
+        )
+
     @app.get("/knowledge/sources", response_model=KnowledgeSourceListResponse)
     def list_knowledge_sources(include_non_production: bool = False, include_expired: bool = False) -> KnowledgeSourceListResponse:
         statuses = tuple(KnowledgeStatus) if include_non_production else (KnowledgeStatus.ACTIVE,)
@@ -793,6 +947,18 @@ def _skill_summary(skill: NetSecSkill) -> SkillSummary:
         applies_to=skill.applies_to.model_dump(mode="json"),
         tags=skill.tags,
         path=skill.path,
+    )
+
+
+def _skill_draft_summary(record: SkillDraftRecord) -> SkillDraftSummary:
+    summary = _skill_summary(record.skill)
+    return SkillDraftSummary(
+        **summary.model_dump(mode="python"),
+        ready_for_review=record.ready_for_review,
+        checks=record.checks,
+        duplicate_candidates=record.duplicate_candidates,
+        redacted_targets=record.redacted_targets,
+        manifest_path=record.manifest_path,
     )
 
 

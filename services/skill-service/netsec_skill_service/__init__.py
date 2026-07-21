@@ -9,10 +9,27 @@ from .models import (
     SkillStatus,
 )
 from .registry import SkillRegistry, default_skills_root, load_skill_file
+from .distiller import (
+    SkillDistillationCheck,
+    SkillDistillationInput,
+    SkillDistillationRequest,
+    SkillDistillationResult,
+    SkillDistiller,
+    SkillDraftRecord,
+    SkillDraftStore,
+    skill_to_markdown,
+)
 
 __all__ = [
     "NetSecSkill",
     "SkillApplicability",
+    "SkillDistillationCheck",
+    "SkillDistillationInput",
+    "SkillDistillationRequest",
+    "SkillDistillationResult",
+    "SkillDistiller",
+    "SkillDraftRecord",
+    "SkillDraftStore",
     "SkillRecommendation",
     "SkillRecommendationContext",
     "SkillRegistry",
@@ -20,5 +37,5 @@ __all__ = [
     "SkillStatus",
     "default_skills_root",
     "load_skill_file",
+    "skill_to_markdown",
 ]
-
