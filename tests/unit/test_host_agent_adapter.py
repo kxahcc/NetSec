@@ -6,7 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "host-agent"))
 
-from netsec_host_agent_adapter import build_v1_run_invocation, select_v1_direct_target  # noqa: E402
+from netsec_host_agent_adapter import build_v1_resume_invocation, build_v1_run_invocation, select_v1_direct_target  # noqa: E402
 from netsec_v2_contracts import (  # noqa: E402
     CandidateFinding,
     PentestHandoff,
@@ -60,6 +60,25 @@ def test_adapter_builds_v1_run_command_without_present_path() -> None:
     assert "--mode" in invocation.command
     assert "rce_confirm" in invocation.command
     assert invocation.handoff_context["scope_snapshot_id"] == "scope-1"
+
+
+def test_adapter_builds_v1_resume_command_from_existing_run_context() -> None:
+    original = build_v1_run_invocation(
+        handoff(PentestTarget(asset_id="asset-1", ip="192.0.2.10", host="www.example.test", port=443, service="https")),
+        max_steps=3,
+    )
+    resumed = build_v1_resume_invocation(
+        handoff(PentestTarget(asset_id="asset-1", ip="192.0.2.10", host="www.example.test", port=443, service="https")),
+        checkpoint="checkpoint-0002",
+        base_command=original.command,
+    )
+
+    assert resumed.command[:5] == ("python", "-m", "agent", "--config", "configs/lab.example.yaml")
+    assert "runs" in resumed.command
+    assert "resume" in resumed.command
+    assert "checkpoint-0002" in resumed.command
+    assert "--target" not in resumed.command
+    assert resumed.handoff_context["resume"]["checkpoint"] == "checkpoint-0002"
 
 
 def test_adapter_uses_url_hostname_when_no_ip_or_host_exists() -> None:

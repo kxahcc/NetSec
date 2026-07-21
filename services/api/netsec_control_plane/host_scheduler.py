@@ -12,7 +12,9 @@ from typing import Callable, Mapping, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from agent.storage.session import SessionStore
 from netsec_v2_contracts import ContractViolation, HostRunRecord, HostRunStatus
+from netsec_host_agent_adapter import build_v1_resume_invocation
 
 from .store import ControlPlaneStore
 
@@ -116,8 +118,8 @@ class LocalHostRunExecutor:
             return f"binary {command[0]!r} is not allowed for Host run execution"
         if "present" in command:
             return "legacy present entrypoint cannot be started from V2 Host scheduler"
-        if "run" not in command:
-            return "Host scheduler can only start the V1 run entrypoint"
+        if "run" not in command and not ("runs" in command and "resume" in command):
+            return "Host scheduler can only start the V1 run or resume entrypoint"
         forbidden_flags = {"--execute", "--confirmed"}
         matched_flags = sorted(forbidden_flags & set(command))
         if matched_flags and not self.policy.allow_execute_flags:
@@ -145,6 +147,52 @@ class HostRunScheduler:
     def __init__(self, store: ControlPlaneStore, *, executor: HostRunExecutor | None = None) -> None:
         self.store = store
         self.executor = executor or LocalHostRunExecutor()
+
+    def prepare_resume_host_run(
+        self,
+        engagement_id: str,
+        run_id: str,
+        *,
+        checkpoint: str | None = None,
+        actor: str = "operator",
+    ) -> HostRunRecord:
+        record = self.store.get_host_run(engagement_id, run_id)
+        if record.status is HostRunStatus.RUNNING:
+            raise ContractViolation(f"host run {run_id} is currently running and cannot be resumed yet")
+        session = self._session_for(record.run_id, record.log_artifact_uri)
+        selected_checkpoint = self._select_checkpoint(session, checkpoint)
+        invocation = build_v1_resume_invocation(
+            record.handoff,
+            checkpoint=selected_checkpoint,
+            base_command=record.invocation_command,
+        )
+        now = utc_now()
+        updated = record.model_copy(
+            update={
+                "status": HostRunStatus.PREPARED,
+                "execution_requested": False,
+                "process_id": None,
+                "log_artifact_uri": self._log_uri(record.run_id, record.log_artifact_uri),
+                "last_message": f"Resume prepared from {selected_checkpoint or 'latest checkpoint'}",
+                "exit_code": None,
+                "started_at": None,
+                "completed_at": None,
+                "updated_at": now,
+                "invocation_command": invocation.command,
+            }
+        )
+        return self.store.update_host_run(
+            updated,
+            actor=actor,
+            event_type="host_run.resume_prepared",
+            payload={
+                "checkpoint": selected_checkpoint or "latest",
+                "resume_ready": True,
+                "previous_status": record.status.value,
+                "previous_exit_code": record.exit_code,
+                "invocation_command": list(invocation.command),
+            },
+        )
 
     def start_host_run(self, engagement_id: str, run_id: str, *, actor: str = "operator") -> HostRunRecord:
         record = self.store.get_host_run(engagement_id, run_id)
@@ -175,6 +223,34 @@ class HostRunScheduler:
         if launch.process is not None:
             self._watch_process(saved.engagement_id, saved.run_id, launch.process, actor=actor)
         return saved
+
+    def _session_for(self, run_id: str, log_artifact_uri: str | None = None) -> SessionStore:
+        if log_artifact_uri:
+            run_dir = Path(log_artifact_uri)
+            if run_dir.is_file():
+                run_dir = run_dir.parent
+        else:
+            run_dir = self.policy_runtime_root() / run_id
+        return SessionStore.open_existing(run_dir, run_id)
+
+    def _select_checkpoint(self, session: SessionStore, checkpoint: str | None) -> str | None:
+        if checkpoint in (None, ""):
+            latest = session.load_latest_checkpoint()
+            if latest is None:
+                raise ContractViolation("no checkpoint is available to resume from")
+            return str(latest.get("checkpoint_id") or latest.get("checkpoint_path") or "latest.json")
+        selected = session.load_checkpoint(checkpoint)
+        if selected is None:
+            raise ContractViolation(f"unknown checkpoint {checkpoint}")
+        return str(selected.get("checkpoint_id") or selected.get("checkpoint_path") or checkpoint)
+
+    def _log_uri(self, run_id: str, existing: str | None = None) -> str:
+        return existing or str(self.policy_runtime_root() / run_id)
+
+    def policy_runtime_root(self) -> Path:
+        if isinstance(self.executor, LocalHostRunExecutor):
+            return self.executor.policy.runtime_root
+        return HostRunExecutionPolicy().runtime_root
 
     def _watch_process(
         self,

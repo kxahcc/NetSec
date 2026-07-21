@@ -6,6 +6,7 @@ import shutil
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -22,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore, ServerSettings, create_app, require_safe_bind  # noqa: E402
 from netsec_control_plane.model_config import LocalModelConfigStore, ModelProviderDefaults, ModelProviderUpdate  # noqa: E402
 from netsec_control_plane.host_scheduler import HostRunLaunch, HostRunLaunchResult  # noqa: E402
+from agent.storage.session import SessionStore  # noqa: E402
 from netsec_knowledge_service import KnowledgeCatalogStore, KnowledgeRegistry  # noqa: E402
 from netsec_skill_service import SkillDraftStore, SkillRegistry  # noqa: E402
 from netsec_v2_contracts import (  # noqa: E402
@@ -201,32 +203,33 @@ def test_operator_console_static_entrypoint_is_served() -> None:
     assert "Host Runs" in response.text
 
 
-def test_operator_console_root_prefers_react_build_and_keeps_legacy_fallback(monkeypatch, tmp_path: Path) -> None:
+def test_operator_console_root_prefers_react_build_and_keeps_legacy_fallback(monkeypatch) -> None:
     control_plane_app = importlib.import_module("netsec_control_plane.app")
-    missing_dist = tmp_path / "missing-dist"
-    monkeypatch.setattr(control_plane_app, "_react_console_dist", lambda: missing_dist)
-    monkeypatch.setattr(control_plane_app, "_react_console_index", lambda: missing_dist / "index.html")
+    with workspace_temp_dir("console-root") as temp_dir:
+        missing_dist = temp_dir / "missing-dist"
+        monkeypatch.setattr(control_plane_app, "_react_console_dist", lambda: missing_dist)
+        monkeypatch.setattr(control_plane_app, "_react_console_index", lambda: missing_dist / "index.html")
 
-    fallback_client = TestClient(create_app())
-    fallback_root = fallback_client.get("/", follow_redirects=False)
+        fallback_client = TestClient(create_app())
+        fallback_root = fallback_client.get("/", follow_redirects=False)
 
-    assert fallback_root.status_code == 307
-    assert fallback_root.headers["location"] == "/console/operator-console.html"
+        assert fallback_root.status_code == 307
+        assert fallback_root.headers["location"] == "/console/operator-console.html"
 
-    dist = tmp_path / "react-dist"
-    dist.mkdir()
-    (dist / "index.html").write_text("<!doctype html><title>React Operator Console</title>", encoding="utf-8")
-    monkeypatch.setattr(control_plane_app, "_react_console_dist", lambda: dist)
-    monkeypatch.setattr(control_plane_app, "_react_console_index", lambda: dist / "index.html")
+        dist = temp_dir / "react-dist"
+        dist.mkdir()
+        (dist / "index.html").write_text("<!doctype html><title>React Operator Console</title>", encoding="utf-8")
+        monkeypatch.setattr(control_plane_app, "_react_console_dist", lambda: dist)
+        monkeypatch.setattr(control_plane_app, "_react_console_index", lambda: dist / "index.html")
 
-    react_client = TestClient(create_app())
-    react_root = react_client.get("/", follow_redirects=False)
-    react_app = react_client.get("/app/")
+        react_client = TestClient(create_app())
+        react_root = react_client.get("/", follow_redirects=False)
+        react_app = react_client.get("/app/")
 
-    assert react_root.status_code == 307
-    assert react_root.headers["location"] == "/app/"
-    assert react_app.status_code == 200
-    assert "React Operator Console" in react_app.text
+        assert react_root.status_code == 307
+        assert react_root.headers["location"] == "/app/"
+        assert react_app.status_code == 200
+        assert "React Operator Console" in react_app.text
 
 
 def test_control_plane_api_lists_engagement_summaries_with_flow_metrics() -> None:
@@ -1170,6 +1173,163 @@ def test_control_plane_api_starts_prepared_host_run_with_explicit_operator_actio
     assert executor.started[0].run_id == run_id
     assert duplicate.status_code == 400
     assert events.json()["events"][-1]["event_type"] == "host_run.started"
+
+
+def test_control_plane_api_exposes_host_run_recovery_state() -> None:
+    with workspace_temp_dir("api-hostrun-recovery") as temp_dir:
+        store = InMemoryControlPlaneStore()
+        executor = FakeHostRunExecutor()
+        client = TestClient(create_app(store=store, host_run_executor=executor))
+        engagement_id = "eng-hostrun-recovery-api-1"
+
+        client.post(
+            "/engagements",
+            json={
+                "engagement_id": engagement_id,
+                "root_domains": ["example.test"],
+                "risk_mode": "standard_verify",
+            },
+        )
+        ingested = client.post(
+            f"/engagements/{engagement_id}/assets:ingest",
+            json={
+                "discoveries": [
+                    {
+                        "asset_type": "subdomain",
+                        "value": "www.example.test",
+                        "source_id": "manual-1",
+                        "source_type": "operator_manual",
+                    }
+                ]
+            },
+        )
+        asset_id = ingested.json()["assets"][0]["asset_id"]
+        client.post(
+            f"/engagements/{engagement_id}/assets:approve",
+            json={"asset_ids": [asset_id], "actor_id": "operator"},
+        )
+        client.post(
+            f"/engagements/{engagement_id}/web-surface:probe",
+            json={
+                "asset_ids": [asset_id],
+                "actor_id": "operator",
+                "profile": {
+                    "dry_run": True,
+                    "include_tlsx": False,
+                    "include_wafw00f": False,
+                    "include_cdncheck": False,
+                },
+            },
+        )
+        prepared = client.post(
+            f"/engagements/{engagement_id}/host-runs:prepare",
+            json={"asset_ids": [asset_id], "actor_id": "operator", "max_steps": 3},
+        )
+        run_id = prepared.json()["host_runs"][0]["run_id"]
+        run_dir = temp_dir / "runtime" / "host-runs" / run_id
+        session = SessionStore(run_dir, run_id)
+        session.record_start(
+            config={
+                "llm": {
+                    "provider": "deepseek_official",
+                    "model": "deepseek-chat",
+                    "base_url": "https://api.example.test",
+                    "api_path": "/chat/completions",
+                    "auth_env": "DEEPSEEK_API_KEY",
+                }
+            },
+            intent={
+                "mode": "resume",
+                "planner": "llm_first",
+                "target_input_type": "host",
+                "selected_target": "www.example.test",
+            },
+            scope={
+                "allowed_hosts": ["example.test"],
+                "denied_hosts": [],
+                "allow_subnet_targets": False,
+                "max_hosts_per_run": 1,
+            },
+            tools=[{"tool_id": "nmap", "available": True}],
+            system_prompt="NetSec V2 operator prompt",
+        )
+        checkpoint_payload = {
+            "phase": "web_surface_assessment",
+            "step_index": 4,
+            "event": "checkpoint.recovery",
+            "pending_actions": ["resume"],
+            "last_control_action": "resume",
+            "last_control_reason": "operator approved branch",
+            "recommended_skills": [{"name": "web-safe-recon"}],
+            "loaded_skills": [{"name": "web-safe-recon"}],
+        }
+        session.write_checkpoint(checkpoint_payload)
+        latest_checkpoint = session.load_latest_checkpoint()
+        assert latest_checkpoint is not None
+        session.record_resume(latest_checkpoint)
+        session.record_resume_fork(
+            source_run_id="source-run-1",
+            source_checkpoint=latest_checkpoint,
+            reason="manual_branch_for_recovery",
+        )
+        session.write_recap(
+            {"kind": "structured_session_recap_v1", "headline": "Recovered branch ready"},
+            phase="web_surface_assessment",
+            step_index=4,
+        )
+
+        record = store.get_host_run(engagement_id, run_id)
+        updated = record.model_copy(
+            update={
+                "log_artifact_uri": str(run_dir),
+                "status": HostRunStatus.FAILED,
+                "execution_requested": True,
+                "process_id": None,
+                "last_message": "failed after checkpoint",
+                "exit_code": 1,
+                "started_at": datetime.now(timezone.utc),
+                "completed_at": datetime.now(timezone.utc),
+                "updated_at": datetime.now(timezone.utc),
+            }
+        )
+        store.update_host_run(updated, actor="operator")
+
+        response = client.get(f"/engagements/{engagement_id}/host-runs/{run_id}/recovery")
+
+        assert response.status_code == 200
+        recovery = response.json()["recovery"]
+        assert recovery["session_available"] is True
+        assert recovery["session_index"]["resume_ready"] is True
+        assert recovery["session_index"]["source_run_id"] == "source-run-1"
+        assert recovery["session_index"]["source_checkpoint_id"] == latest_checkpoint["checkpoint_id"]
+        assert recovery["snapshot_check"]["ok"] is True
+        assert recovery["flow"]["checkpoint_count"] == 1
+        assert recovery["latest_checkpoint"]["is_latest"] is True
+        assert recovery["transcript_tail"][-1]["event_type"] == "session_recap"
+        assert recovery["latest_recap"]["recap"]["headline"] == "Recovered branch ready"
+
+        resume = client.post(
+            f"/engagements/{engagement_id}/host-runs/{run_id}:prepare-resume",
+            json={"actor_id": "operator", "checkpoint": latest_checkpoint["checkpoint_id"]},
+        )
+        resumed_command = resume.json()["host_run"]["invocation_command"]
+
+        assert resume.status_code == 200
+        assert resume.json()["host_run"]["status"] == "prepared"
+        assert "runs" in resumed_command
+        assert "resume" in resumed_command
+        assert latest_checkpoint["checkpoint_id"] in resumed_command
+        assert "--target" not in resumed_command
+        assert resume.json()["recovery"]["session_available"] is True
+
+        started = client.post(
+            f"/engagements/{engagement_id}/host-runs/{run_id}:start",
+            json={"actor_id": "operator"},
+        )
+
+        assert started.status_code == 200
+        assert started.json()["host_run"]["status"] == "running"
+        assert executor.started[-1].invocation_command == tuple(resumed_command)
 
 
 def test_control_plane_api_updates_model_provider_without_returning_secret() -> None:

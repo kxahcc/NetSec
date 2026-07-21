@@ -798,6 +798,16 @@ tr:last-child td {
   font-size: 0.75rem;
 }
 
+.compact-list p span {
+  display: block;
+  color: var(--muted);
+  margin-top: 0.22rem;
+}
+
+tr.row-selected td {
+  background: #f3f8ff;
+}
+
 @media (max-width: 1180px) {
   .span-4,
   .span-5,

@@ -83,6 +83,7 @@ from .model_config import (
     ModelProviderStatus,
     ModelProviderUpdate,
 )
+from .recovery import HostRunRecoveryResponse, build_host_run_recovery_response
 from .reporting import EngagementReportResponse, build_engagement_report, markdown_report_filename
 from .server import ServerSettings, require_safe_bind
 from .sql_store import create_control_plane_store
@@ -428,6 +429,28 @@ class HostRunStartResponse(BaseModel):
 
     engagement_id: str
     host_run: HostRunRecord
+
+
+class HostRunResumeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="operator", min_length=1)
+    checkpoint: str | None = None
+
+
+class HostRunResumeResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    host_run: HostRunRecord
+    recovery: HostRunRecoveryResponse
+
+
+class HostRunRecoveryApiResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    recovery: HostRunRecoveryResponse
 
 
 class ModelProviderStatusResponse(BaseModel):
@@ -1018,6 +1041,27 @@ def create_app(
             actor=request.actor_id,
         )
         return HostRunStartResponse(engagement_id=engagement_id, host_run=record)
+
+    @app.post("/engagements/{engagement_id}/host-runs/{run_id}:prepare-resume", response_model=HostRunResumeResponse)
+    def prepare_resume_host_run(
+        engagement_id: str,
+        run_id: str,
+        request: HostRunResumeRequest,
+    ) -> HostRunResumeResponse:
+        record = active_host_scheduler.prepare_resume_host_run(
+            engagement_id,
+            run_id,
+            checkpoint=request.checkpoint,
+            actor=request.actor_id,
+        )
+        recovery = build_host_run_recovery_response(engagement_id, record)
+        return HostRunResumeResponse(engagement_id=engagement_id, host_run=record, recovery=recovery)
+
+    @app.get("/engagements/{engagement_id}/host-runs/{run_id}/recovery", response_model=HostRunRecoveryApiResponse)
+    def get_host_run_recovery(engagement_id: str, run_id: str) -> HostRunRecoveryApiResponse:
+        record = active_store.get_host_run(engagement_id, run_id)
+        recovery = build_host_run_recovery_response(engagement_id, record)
+        return HostRunRecoveryApiResponse(engagement_id=engagement_id, recovery=recovery)
 
     return app
 

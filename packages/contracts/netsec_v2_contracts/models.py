@@ -353,8 +353,8 @@ class HostRunRecord(ContractModel):
         command = tuple(part.strip() for part in self.invocation_command if part.strip())
         if "present" in command:
             raise ValueError("HostRunRecord must not use the legacy present path")
-        if "run" not in command:
-            raise ValueError("HostRunRecord invocation must target the V1 run entrypoint")
+        if "run" not in command and not ("runs" in command and "resume" in command):
+            raise ValueError("HostRunRecord invocation must target the V1 run or resume entrypoint")
         if self.engagement_id != self.handoff.scope_snapshot.engagement_id:
             raise ValueError("HostRunRecord engagement_id must match handoff scope snapshot")
         if self.run_id != self.handoff.run_isolation.run_namespace:

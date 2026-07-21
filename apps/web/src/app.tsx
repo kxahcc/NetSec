@@ -13,7 +13,9 @@ import type {
   FlowStateResponse,
   HealthStatus,
   HandoffPreviewResponse,
+  HostRunRecoveryResponse,
   HostRunRecord,
+  HostRunResumeResponse,
   KnowledgeCatalogEntry,
   KnowledgeCatalogMutationResponse,
   KnowledgeSearchHit,
@@ -53,6 +55,28 @@ function compact(value: unknown, maxLength = 120): string {
 
 function targetLabel(binding: Record<string, string | number | null> = {}): string {
   return String(binding.url || binding.domain || binding.ip || binding.service || binding.run_id || "-");
+}
+
+function hostRunTargetLabel(run?: HostRunRecord | null): string {
+  const target = run?.handoff?.target;
+  return String(target?.host || target?.ip || target?.url || target?.service || target?.asset_id || "-");
+}
+
+function skillNames(rows: Array<Record<string, unknown>> = []): string {
+  return rows
+    .map((row) => String(row.name || row.skill_name || ""))
+    .filter(Boolean)
+    .join(", ");
+}
+
+function objectValue(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+function latestRecapHeadline(recovery: HostRunRecoveryResponse | null): string {
+  const latest = objectValue(recovery?.latest_recap);
+  const recap = objectValue(latest?.recap);
+  return String(recap?.headline || latest?.headline || "");
 }
 
 function json(value: unknown): string {
@@ -173,6 +197,10 @@ export default function App() {
   const [flowState, setFlowState] = useState<FlowStateResponse | null>(null);
   const [evidenceRefs, setEvidenceRefs] = useState<EvidenceReference[]>([]);
   const [hostRuns, setHostRuns] = useState<HostRunRecord[]>([]);
+  const [selectedHostRunId, setSelectedHostRunId] = useState("");
+  const [hostRunRecovery, setHostRunRecovery] = useState<HostRunRecoveryResponse | null>(null);
+  const [recoveryCheckpointInput, setRecoveryCheckpointInput] = useState("latest");
+  const [recoveryNotice, setRecoveryNotice] = useState("Select a Host run to inspect recovery state.");
   const [events, setEvents] = useState<AgentEvent[]>([]);
   const [report, setReport] = useState<ReportResponse | null>(null);
   const [knowledgeHits, setKnowledgeHits] = useState<KnowledgeSearchHit[]>([]);
@@ -190,6 +218,10 @@ export default function App() {
   const activeEngagement = useMemo(
     () => engagements.find((engagement) => engagement.engagement_id === currentEngagementId) || null,
     [engagements, currentEngagementId],
+  );
+  const selectedHostRun = useMemo(
+    () => hostRuns.find((run) => run.run_id === selectedHostRunId) || null,
+    [hostRuns, selectedHostRunId],
   );
   const missingPassiveTools = useMemo(
     () => passiveTools.filter((tool) => !tool.available).map((tool) => tool.binary),
@@ -227,6 +259,21 @@ export default function App() {
   }, [assets]);
 
   useEffect(() => {
+    if (!hostRuns.length) {
+      setSelectedHostRunId("");
+      setHostRunRecovery(null);
+      setRecoveryNotice("Prepare a Host run to inspect recovery state.");
+      return;
+    }
+    setSelectedHostRunId((current) => {
+      if (current && hostRuns.some((run) => run.run_id === current)) {
+        return current;
+      }
+      return hostRuns[hostRuns.length - 1]?.run_id || "";
+    });
+  }, [hostRuns]);
+
+  useEffect(() => {
     void refreshGlobal();
   }, []);
 
@@ -235,6 +282,12 @@ export default function App() {
       void refreshEngagement(currentEngagementId);
     }
   }, [currentEngagementId]);
+
+  useEffect(() => {
+    if (currentEngagementId && selectedHostRunId) {
+      void loadHostRunRecovery(currentEngagementId, selectedHostRunId);
+    }
+  }, [currentEngagementId, selectedHostRunId]);
 
   useEffect(() => {
     if (!modelProvider) {
@@ -315,11 +368,58 @@ export default function App() {
     setBusy(false);
   }
 
+  async function loadHostRunRecovery(engagementId = currentEngagementId, runId = selectedHostRunId) {
+    if (!engagementId || !runId) {
+      setHostRunRecovery(null);
+      setRecoveryNotice("Select a Host run to inspect recovery state.");
+      return;
+    }
+    setHostRunRecovery(null);
+    setRecoveryNotice(`Loading recovery state for ${runId}...`);
+    const payload = await safe(api.hostRunRecovery(engagementId, runId) as Promise<{ recovery: HostRunRecoveryResponse }>);
+    if (!payload?.recovery) {
+      setHostRunRecovery(null);
+      setRecoveryNotice(`Recovery state is not available for ${runId}.`);
+      return;
+    }
+    setHostRunRecovery(payload.recovery);
+    setRecoveryNotice(
+      payload.recovery.session_available
+        ? `Recovery loaded for ${runId}.`
+        : `No SessionStore artifacts found yet for ${runId}.`,
+    );
+  }
+
+  async function prepareResumeHostRun() {
+    if (!currentEngagementId || !selectedHostRunId) {
+      throw new Error("Select a Host run first.");
+    }
+    const checkpoint = recoveryCheckpointInput.trim();
+    const checkpointArg = checkpoint && checkpoint !== "latest" ? checkpoint : null;
+    const payload = (await api.prepareResumeHostRun(currentEngagementId, selectedHostRunId, {
+      actor_id: "operator",
+      checkpoint: checkpointArg,
+    })) as HostRunResumeResponse;
+    setHostRuns((current) => current.map((run) => (run.run_id === payload.host_run.run_id ? payload.host_run : run)));
+    setHostRunRecovery(payload.recovery);
+    setRecoveryNotice(
+      checkpointArg
+        ? `Prepared resume for ${payload.host_run.run_id} from ${checkpointArg}.`
+        : `Prepared resume for ${payload.host_run.run_id} from latest checkpoint.`,
+    );
+    setNotice(`Prepared resume for ${payload.host_run.run_id}.`);
+    await refreshGlobal();
+    await refreshEngagement(currentEngagementId);
+  }
+
   async function afterMutation(message: string) {
     setNotice(message);
     await refreshGlobal();
     if (currentEngagementId) {
       await refreshEngagement(currentEngagementId);
+      if (selectedHostRunId) {
+        await loadHostRunRecovery(currentEngagementId, selectedHostRunId);
+      }
     }
   }
 
@@ -356,6 +456,9 @@ export default function App() {
       riskMode: selected?.scope_snapshot.risk_mode || current.riskMode,
     }));
     setHandoffPreview("Preview handoff after approving and assessing assets.");
+    setSelectedHostRunId("");
+    setHostRunRecovery(null);
+    setRecoveryNotice("Loading Host run recovery state...");
     await refreshEngagement(engagementId);
   }
 
@@ -1272,6 +1375,9 @@ export default function App() {
           {selectedSkillRefs.length > 0 && (
             <p className="muted">Selected Skill refs for next handoff: {selectedSkillRefs.join(", ")}</p>
           )}
+          <p className="muted">
+            Recovery focus: {selectedHostRun ? `${selectedHostRun.run_id} · ${hostRunTargetLabel(selectedHostRun)}` : recoveryNotice}
+          </p>
           <pre className="json-view">{handoffPreview}</pre>
           <h3>Host runs</h3>
           <div className="table-shell compact-table">
@@ -1281,16 +1387,22 @@ export default function App() {
                   <th>Run</th>
                   <th>Status</th>
                   <th>Target</th>
+                  <th>Inspect</th>
                   <th>Action</th>
                 </tr>
               </thead>
               <tbody>
                 {hostRuns.length ? (
                   hostRuns.map((run) => (
-                    <tr key={run.run_id}>
+                    <tr key={run.run_id} className={run.run_id === selectedHostRunId ? "row-selected" : ""}>
                       <td>{run.run_id}</td>
                       <td><Badge tone={run.status}>{run.status}</Badge></td>
                       <td>{run.handoff?.target?.host || run.handoff?.target?.ip || run.handoff?.target?.url || "-"}</td>
+                      <td>
+                        <button className="mini" onClick={() => setSelectedHostRunId(run.run_id)}>
+                          {run.run_id === selectedHostRunId ? "Selected" : "Inspect"}
+                        </button>
+                      </td>
                       <td>
                         <button
                           className="mini"
@@ -1304,7 +1416,7 @@ export default function App() {
                   ))
                 ) : (
                   <tr>
-                    <td colSpan={4}>No Host run prepared.</td>
+                    <td colSpan={5}>No Host run prepared.</td>
                   </tr>
                 )}
               </tbody>
@@ -1319,6 +1431,112 @@ export default function App() {
             ))}
             {!evidenceRefs.length && <Empty>No evidence refs yet.</Empty>}
           </div>
+        </Panel>
+
+        <Panel title="Run Recovery" eyebrow="Checkpoint and fork view" span="span-6">
+          {hostRunRecovery ? (
+            <>
+              <div className="summary-strip">
+                <span>{hostRunRecovery.session_index.latest_phase || hostRunRecovery.flow.latest_phase || "idle"}</span>
+                <span>step {hostRunRecovery.session_index.latest_step_index || hostRunRecovery.flow.latest_step_index || 0}</span>
+                <span>{hostRunRecovery.session_index.checkpoint_count || hostRunRecovery.flow.checkpoint_count || 0} checkpoint(s)</span>
+                <span>{hostRunRecovery.flow.resume_count || 0} resume(s)</span>
+                <span>{hostRunRecovery.session_index.resume_ready ? "resume ready" : "not ready"}</span>
+                <span>{hostRunRecovery.session_index.source_run_id ? `fork ${compact(hostRunRecovery.session_index.source_run_id, 18)}` : "no fork"}</span>
+              </div>
+              <div className="callout">
+                <p>
+                  <strong>{hostRunRecovery.host_run.run_id}</strong> · {hostRunTargetLabel(hostRunRecovery.host_run)}
+                </p>
+                <p>
+                  Model {hostRunRecovery.session_index.llm_provider || "-"} / {hostRunRecovery.session_index.llm_model || "-"} ·{" "}
+                  {hostRunRecovery.session_index.last_control_action || "no control action"}{" "}
+                  {hostRunRecovery.session_index.last_control_reason ? `— ${hostRunRecovery.session_index.last_control_reason}` : ""}
+                </p>
+                <p>
+                  Snapshot {hostRunRecovery.snapshot_check?.ok ? "ok" : "pending"}
+                  {hostRunRecovery.snapshot_check?.reason ? ` · ${hostRunRecovery.snapshot_check.reason}` : ""}
+                  {hostRunRecovery.latest_recap ? ` · recap ${compact(latestRecapHeadline(hostRunRecovery), 48) || "available"}` : ""}
+                </p>
+                <p>
+                  Skills {hostRunRecovery.session_index.recommended_skills.length} recommended /{" "}
+                  {hostRunRecovery.session_index.loaded_skills.length} loaded
+                  {hostRunRecovery.session_index.loaded_skills.length
+                    ? ` · ${skillNames(hostRunRecovery.session_index.loaded_skills.slice(0, 2))}`
+                    : ""}
+                </p>
+                <div className="button-row">
+                  <input
+                    value={recoveryCheckpointInput}
+                    onChange={(event) => setRecoveryCheckpointInput(event.target.value)}
+                    placeholder="latest or checkpoint-0001"
+                    aria-label="Checkpoint"
+                  />
+                  <button className="primary" onClick={() => runAction(prepareResumeHostRun, "Prepare resume failed")}>
+                    Prepare resume
+                  </button>
+                </div>
+                <p className="muted">Use “latest” to resume from the most recent checkpoint, or pick one from the trail below.</p>
+              </div>
+
+              <h3>Checkpoint trail</h3>
+              <div className="table-shell compact-table">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Checkpoint</th>
+                      <th>Phase / step</th>
+                      <th>Pending</th>
+                      <th>Created</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {hostRunRecovery.checkpoint_summaries.length ? (
+                      hostRunRecovery.checkpoint_summaries.slice(-6).map((checkpoint) => (
+                        <tr key={checkpoint.checkpoint_id} className={checkpoint.is_latest ? "row-selected" : ""}>
+                          <td>
+                            <strong>{checkpoint.checkpoint_id}</strong>
+                            {checkpoint.is_latest && <Badge tone="ready">latest</Badge>}
+                            <div>
+                              <button className="mini" onClick={() => setRecoveryCheckpointInput(checkpoint.checkpoint_id)}>
+                                Use
+                              </button>
+                            </div>
+                          </td>
+                          <td>
+                            {checkpoint.phase || "-"} / step {checkpoint.step_index}
+                            <div className="muted">{checkpoint.event || "checkpoint"}</div>
+                          </td>
+                          <td>{checkpoint.pending_actions.join(", ") || "-"}</td>
+                          <td>{compact(checkpoint.created_at, 18)}</td>
+                        </tr>
+                      ))
+                    ) : (
+                      <tr>
+                        <td colSpan={4}>No checkpoints captured yet.</td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              <h3>Transcript tail</h3>
+              <div className="compact-list">
+                {hostRunRecovery.transcript_tail.length ? (
+                  hostRunRecovery.transcript_tail.slice(-6).reverse().map((entry) => (
+                    <p key={`${entry.timestamp}-${entry.event_type}`}>
+                      <strong>{entry.event_type}</strong> {entry.phase || "phase?"} / step {entry.step_index ?? "?"}
+                      <span>{compact(entry.summary, 132)}</span>
+                    </p>
+                  ))
+                ) : (
+                  <Empty>No transcript tail yet.</Empty>
+                )}
+              </div>
+            </>
+          ) : (
+            <Empty>{recoveryNotice}</Empty>
+          )}
         </Panel>
 
         <Panel title="Report" eyebrow="Unified output" span="span-8">

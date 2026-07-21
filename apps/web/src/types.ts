@@ -263,6 +263,7 @@ export interface HostRunRecord {
   process_id?: number | null;
   log_artifact_uri?: string | null;
   last_message?: string | null;
+  exit_code?: number | null;
   invocation_command: string[];
   handoff: {
     target: {
@@ -275,6 +276,115 @@ export interface HostRunRecord {
     };
     skill_refs: string[];
   };
+  created_at?: string | null;
+  updated_at?: string | null;
+  started_at?: string | null;
+  completed_at?: string | null;
+}
+
+export interface HostRunRecoverySessionIndex {
+  run_id: string;
+  created_at: string;
+  updated_at: string;
+  turn_count: number;
+  checkpoint_count: number;
+  latest_checkpoint: string;
+  latest_checkpoint_at: string;
+  latest_phase: string;
+  latest_step_index: number;
+  mode: string;
+  planner: string;
+  target_input_type: string;
+  selected_target: string;
+  pending_actions: string[];
+  last_control_action: string;
+  last_control_reason: string;
+  recommended_skills: Array<Record<string, unknown>>;
+  loaded_skills: Array<Record<string, unknown>>;
+  llm_provider: string;
+  llm_model: string;
+  llm_base_url: string;
+  llm_api_path: string;
+  llm_auth_env: string;
+  recap_path: string;
+  latest_recap_at: string;
+  latest_recap_phase: string;
+  latest_recap_step_index: number;
+  metasploit_path: string;
+  latest_metasploit_at: string;
+  latest_metasploit_kind: string;
+  source_run_id: string;
+  source_checkpoint_id: string;
+  source_checkpoint_path: string;
+  source_checkpoint_at: string;
+  resume_fork_reason: string;
+  resume_ready: boolean;
+}
+
+export interface HostRunRecoveryFlowSummary {
+  turn_count: number;
+  checkpoint_count: number;
+  human_gate_count: number;
+  tool_feedback_count: number;
+  resume_count: number;
+  phase_sequence: string[];
+  selected_target: string;
+  latest_phase: string;
+  latest_step_index: number;
+  last_control_action: string;
+  last_control_reason: string;
+  latest_checkpoint: string;
+  resume_ready: boolean;
+  pending_actions: string[];
+}
+
+export interface HostRunRecoveryCheckpointSummary {
+  checkpoint_id: string;
+  checkpoint_path: string;
+  event: string;
+  phase: string;
+  step_index: number;
+  llm_turn_count: number;
+  created_at: string;
+  pending_actions: string[];
+  is_latest: boolean;
+}
+
+export interface HostRunRecoveryTranscriptEntry {
+  timestamp: string;
+  event_type: string;
+  step_index?: number | null;
+  phase?: string | null;
+  summary: string;
+}
+
+export interface HostRunSnapshotCheck {
+  ok: boolean;
+  reason?: string | null;
+  manifest_path?: string | null;
+  files: Array<Record<string, unknown>>;
+}
+
+export interface HostRunRecoveryResponse {
+  engagement_id: string;
+  run_id: string;
+  host_run: HostRunRecord;
+  run_dir?: string | null;
+  session_dir?: string | null;
+  session_available: boolean;
+  snapshot_check?: HostRunSnapshotCheck | null;
+  session_index: HostRunRecoverySessionIndex;
+  flow: HostRunRecoveryFlowSummary;
+  checkpoint_summaries: HostRunRecoveryCheckpointSummary[];
+  transcript_tail: HostRunRecoveryTranscriptEntry[];
+  latest_checkpoint?: HostRunRecoveryCheckpointSummary | null;
+  latest_recap?: Record<string, unknown> | null;
+}
+
+export interface HostRunResumeResponse {
+  engagement_id: string;
+  host_run: HostRunRecord;
+  recovery: HostRunRecoveryResponse;
 }
 
 export interface AgentEvent {

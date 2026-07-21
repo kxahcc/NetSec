@@ -1,0 +1,207 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from agent.storage.session import SessionStore
+from netsec_v2_contracts import HostRunRecord
+
+
+class HostRunRecoveryCheckpointSummary(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    checkpoint_id: str
+    checkpoint_path: str
+    event: str = ""
+    phase: str = ""
+    step_index: int = 0
+    llm_turn_count: int = 0
+    created_at: str = ""
+    pending_actions: list[str] = Field(default_factory=list)
+    is_latest: bool = False
+
+
+class HostRunRecoveryTranscriptEntry(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    timestamp: str
+    event_type: str
+    step_index: int | None = None
+    phase: str | None = None
+    summary: str
+
+
+class HostRunRecoveryFlowSummary(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    turn_count: int = 0
+    checkpoint_count: int = 0
+    human_gate_count: int = 0
+    tool_feedback_count: int = 0
+    resume_count: int = 0
+    phase_sequence: list[str] = Field(default_factory=list)
+    selected_target: str = ""
+    latest_phase: str = ""
+    latest_step_index: int = 0
+    last_control_action: str = ""
+    last_control_reason: str = ""
+    latest_checkpoint: str = ""
+    resume_ready: bool = False
+    pending_actions: list[str] = Field(default_factory=list)
+
+
+class HostRunRecoverySessionIndex(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    run_id: str = ""
+    created_at: str = ""
+    updated_at: str = ""
+    turn_count: int = 0
+    checkpoint_count: int = 0
+    latest_checkpoint: str = ""
+    latest_checkpoint_at: str = ""
+    latest_phase: str = ""
+    latest_step_index: int = 0
+    mode: str = ""
+    planner: str = ""
+    target_input_type: str = ""
+    selected_target: str = ""
+    pending_actions: list[str] = Field(default_factory=list)
+    last_control_action: str = ""
+    last_control_reason: str = ""
+    recommended_skills: list[dict[str, Any]] = Field(default_factory=list)
+    loaded_skills: list[dict[str, Any]] = Field(default_factory=list)
+    llm_provider: str = ""
+    llm_model: str = ""
+    llm_base_url: str = ""
+    llm_api_path: str = ""
+    llm_auth_env: str = ""
+    recap_path: str = ""
+    latest_recap_at: str = ""
+    latest_recap_phase: str = ""
+    latest_recap_step_index: int = 0
+    metasploit_path: str = ""
+    latest_metasploit_at: str = ""
+    latest_metasploit_kind: str = ""
+    source_run_id: str = ""
+    source_checkpoint_id: str = ""
+    source_checkpoint_path: str = ""
+    source_checkpoint_at: str = ""
+    resume_fork_reason: str = ""
+    resume_ready: bool = False
+
+
+class HostRunSnapshotCheck(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    ok: bool = False
+    reason: str | None = None
+    manifest_path: str | None = None
+    files: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class HostRunRecoveryResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    run_id: str
+    host_run: HostRunRecord
+    run_dir: str | None = None
+    session_dir: str | None = None
+    session_available: bool = False
+    snapshot_check: HostRunSnapshotCheck | None = None
+    session_index: HostRunRecoverySessionIndex = Field(default_factory=HostRunRecoverySessionIndex)
+    flow: HostRunRecoveryFlowSummary = Field(default_factory=HostRunRecoveryFlowSummary)
+    checkpoint_summaries: tuple[HostRunRecoveryCheckpointSummary, ...] = Field(default_factory=tuple)
+    transcript_tail: tuple[HostRunRecoveryTranscriptEntry, ...] = Field(default_factory=tuple)
+    latest_checkpoint: HostRunRecoveryCheckpointSummary | None = None
+    latest_recap: dict[str, Any] | None = None
+
+
+def build_host_run_recovery_response(
+    engagement_id: str,
+    host_run: HostRunRecord,
+    *,
+    limit: int = 12,
+) -> HostRunRecoveryResponse:
+    run_dir = _resolve_run_dir(host_run)
+    if run_dir is None:
+        return HostRunRecoveryResponse(
+            engagement_id=engagement_id,
+            run_id=host_run.run_id,
+            host_run=host_run,
+        )
+
+    session = SessionStore.open_existing(run_dir, host_run.run_id)
+    session_index = HostRunRecoverySessionIndex.model_validate(session.load_session_index())
+    session_available = session.has_session_data()
+    session_dir = str(session.session_dir)
+
+    if not session_available:
+        return HostRunRecoveryResponse(
+            engagement_id=engagement_id,
+            run_id=host_run.run_id,
+            host_run=host_run,
+            run_dir=str(run_dir),
+            session_dir=session_dir,
+            session_available=False,
+            session_index=session_index,
+        )
+
+    replay_summary = session.build_replay_summary(limit=limit)
+    flow = HostRunRecoveryFlowSummary.model_validate(replay_summary.get("flow", {}))
+    checkpoint_summaries = tuple(
+        _mark_latest_checkpoint(
+            HostRunRecoveryCheckpointSummary.model_validate(item),
+            latest_checkpoint_path=str(session_index.latest_checkpoint or ""),
+        )
+        for item in session.list_checkpoint_summaries()
+    )
+    latest_checkpoint = checkpoint_summaries[-1] if checkpoint_summaries else None
+    transcript_tail = tuple(
+        HostRunRecoveryTranscriptEntry.model_validate(item)
+        for item in replay_summary.get("recent_events", [])
+        if isinstance(item, dict)
+    )
+    snapshot_check = HostRunSnapshotCheck.model_validate(session.verify_snapshots())
+    latest_recap = replay_summary.get("runtime_recap", {}).get("latest") if isinstance(replay_summary.get("runtime_recap"), dict) else None
+
+    return HostRunRecoveryResponse(
+        engagement_id=engagement_id,
+        run_id=host_run.run_id,
+        host_run=host_run,
+        run_dir=str(run_dir),
+        session_dir=session_dir,
+        session_available=True,
+        snapshot_check=snapshot_check,
+        session_index=session_index,
+        flow=flow,
+        checkpoint_summaries=checkpoint_summaries,
+        transcript_tail=transcript_tail,
+        latest_checkpoint=latest_checkpoint,
+        latest_recap=latest_recap if isinstance(latest_recap, dict) else None,
+    )
+
+
+def _resolve_run_dir(host_run: HostRunRecord) -> Path | None:
+    uri = str(host_run.log_artifact_uri or "").strip()
+    if not uri:
+        return None
+    path = Path(uri)
+    if path.is_file():
+        path = path.parent
+    while path.name in {"session", "checkpoints", "snapshots"}:
+        path = path.parent
+    return path
+
+
+def _mark_latest_checkpoint(
+    checkpoint: HostRunRecoveryCheckpointSummary,
+    *,
+    latest_checkpoint_path: str,
+) -> HostRunRecoveryCheckpointSummary:
+    if latest_checkpoint_path and checkpoint.checkpoint_path == latest_checkpoint_path:
+        return checkpoint.model_copy(update={"is_latest": True})
+    return checkpoint

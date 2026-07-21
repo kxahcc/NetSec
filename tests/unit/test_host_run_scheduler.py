@@ -190,3 +190,48 @@ def test_local_executor_injects_runtime_secret_environment(monkeypatch: pytest.M
         assert launch.result.status is HostRunStatus.RUNNING
         assert launch.result.process_id == 9876
         assert captured["env"]["DEEPSEEK_API_KEY"] == "test-secret"
+
+
+def test_local_executor_accepts_v1_resume_entrypoint(monkeypatch: pytest.MonkeyPatch) -> None:
+    store, engagement_id, run_id = prepared_store()
+
+    class FakePopen:
+        pid = 24680
+
+        def __init__(self, *_args, **_kwargs) -> None:  # type: ignore[no-untyped-def]
+            pass
+
+        def wait(self) -> int:
+            return 0
+
+    import netsec_control_plane.host_scheduler as host_scheduler
+
+    monkeypatch.setattr(host_scheduler.subprocess, "Popen", FakePopen)
+    current = store.get_host_run(engagement_id, run_id)
+    resumed = current.model_copy(
+        update={
+            "invocation_command": (
+                "python",
+                "-m",
+                "agent",
+                "runs",
+                "resume",
+                run_id,
+                "--checkpoint",
+                "checkpoint-0001",
+            )
+        }
+    )
+    with workspace_temp_dir("host-scheduler-resume") as temp_dir:
+        executor = LocalHostRunExecutor(
+            HostRunExecutionPolicy(
+                repo_root=temp_dir,
+                runtime_root=temp_dir / "runtime" / "host-runs",
+                allowed_binaries=("python",),
+            )
+        )
+
+        launch = executor.start(resumed)
+
+        assert launch.result.status is HostRunStatus.RUNNING
+        assert launch.result.process_id == 24680

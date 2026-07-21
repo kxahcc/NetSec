@@ -153,8 +153,15 @@ def test_host_run_record_binds_to_handoff_and_blocks_present_path() -> None:
         handoff=handoff,
         invocation_command=("python", "-m", "agent", "run", "--target", "www.example.test"),
     )
+    resumed = HostRunRecord(
+        run_id="host-asset-1",
+        engagement_id="eng-1",
+        handoff=handoff,
+        invocation_command=("python", "-m", "agent", "runs", "resume", "host-asset-1", "--checkpoint", "checkpoint-0001"),
+    )
 
     assert record.status is HostRunStatus.PREPARED
+    assert resumed.status is HostRunStatus.PREPARED
 
     with pytest.raises(ValidationError):
         HostRunRecord(

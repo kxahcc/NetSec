@@ -84,6 +84,13 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  prepareResumeHostRun: (engagementId: string, runId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/host-runs/${encodeURIComponent(runId)}:prepare-resume`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  hostRunRecovery: (engagementId: string, runId: string) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/host-runs/${encodeURIComponent(runId)}/recovery`),
   knowledgeSearch: (body: unknown) =>
     requestJson("/knowledge:search", {
       method: "POST",
