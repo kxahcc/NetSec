@@ -19,7 +19,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore, ServerSettings, create_app, require_safe_bind  # noqa: E402
 from netsec_control_plane.model_config import LocalModelConfigStore, ModelProviderDefaults, ModelProviderUpdate  # noqa: E402
 from netsec_control_plane.host_scheduler import HostRunLaunch, HostRunLaunchResult  # noqa: E402
-from netsec_v2_contracts import EvidenceReference, EvidenceStage, EvidenceType, HostRunRecord, HostRunStatus, TargetBinding, WebSurface  # noqa: E402
+from netsec_v2_contracts import (  # noqa: E402
+    CandidateFinding,
+    EvidenceReference,
+    EvidenceStage,
+    EvidenceType,
+    HostRunRecord,
+    HostRunStatus,
+    TargetBinding,
+    WebSurface,
+)
 
 
 class FakeHostRunExecutor:
@@ -161,8 +170,11 @@ def test_operator_console_static_entrypoint_is_served() -> None:
     assert "Run passive discovery" in response.text
     assert "Run web surface probe" in response.text
     assert "Web Surface" in response.text
+    assert "Web Security Candidates" in response.text
     assert "Evidence Explorer" in response.text
     assert "Asset Graph" in response.text
+    assert "Select visible" in response.text
+    assert "Reject selected" in response.text
     assert "Skill Recommendations" in response.text
     assert "Model Provider" in response.text
     assert "Save model config" in response.text
@@ -286,6 +298,54 @@ def test_control_plane_api_lists_stage1_evidence_refs() -> None:
     assert response.status_code == 200
     assert response.json()["evidence_refs"][0]["artifact_hash"] == "sha256:abc123"
     assert response.json()["evidence_refs"][0]["target_binding"]["domain"] == "www.example.test"
+
+
+def test_control_plane_api_returns_latest_web_assessment_status() -> None:
+    store = InMemoryControlPlaneStore()
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-web-assessment-api-1", root_domains=("example.test",))
+    )
+    client = TestClient(create_app(store=store))
+    empty = client.get("/engagements/eng-web-assessment-api-1/web-assessment")
+    assert empty.status_code == 200
+    assert empty.json()["assessment_present"] is False
+
+    evidence_ref = EvidenceReference(
+        evidence_id="evidence-finding-1",
+        stage=EvidenceStage.WEB_ASSET,
+        target_binding=TargetBinding(domain="www.example.test"),
+        artifact_uri="runtime/evidence/web-surface/run/asset/nuclei.json",
+        artifact_hash="sha256:def456",
+        evidence_type=EvidenceType.RAW_OUTPUT,
+    )
+    finding = CandidateFinding(
+        finding_id="finding-admin-1",
+        title="Exposed admin panel",
+        category="exposed-panel",
+        severity_signal="medium",
+        evidence_refs=(evidence_ref,),
+    )
+    store.record_web_assessment(
+        engagement.engagement_id,
+        asset_ids=("asset_www_example_test",),
+        web_surface=WebSurface(
+            urls=("https://www.example.test",),
+            technologies=("nginx",),
+            services=("https",),
+            admin_interfaces=("https://www.example.test/admin",),
+        ),
+        candidate_findings=(finding,),
+        evidence_refs=(evidence_ref,),
+    )
+
+    response = client.get("/engagements/eng-web-assessment-api-1/web-assessment")
+
+    assert response.status_code == 200
+    assert response.json()["assessment_present"] is True
+    assert response.json()["asset_ids"] == ["asset_www_example_test"]
+    assert response.json()["web_surface"]["technologies"] == ["nginx"]
+    assert response.json()["candidate_findings"][0]["category"] == "exposed-panel"
+    assert response.json()["candidate_findings"][0]["evidence_refs"][0]["evidence_id"] == "evidence-finding-1"
 
 
 def test_control_plane_api_returns_asset_graph_for_stage1_assessment() -> None:
@@ -540,6 +600,76 @@ def test_control_plane_api_prepares_host_runs_from_approved_assets() -> None:
     assert prepared.json()["host_runs"][0]["handoff"]["skill_refs"] == ["web-safe-recon"]
     assert "present" not in prepared.json()["host_runs"][0]["invocation_command"]
     assert listed.json()["host_runs"][0]["run_id"] == prepared.json()["host_runs"][0]["run_id"]
+
+
+def test_control_plane_api_prepares_isolated_host_runs_for_multiple_assets() -> None:
+    client = TestClient(create_app())
+    client.post(
+        "/engagements",
+        json={
+            "engagement_id": "eng-hostrun-multi-api-1",
+            "root_domains": ["example.test"],
+            "risk_mode": "standard_verify",
+        },
+    )
+    ingested = client.post(
+        "/engagements/eng-hostrun-multi-api-1/assets:ingest",
+        json={
+            "discoveries": [
+                {
+                    "asset_type": "subdomain",
+                    "value": "one.example.test",
+                    "source_id": "manual-1",
+                    "source_type": "operator_manual",
+                },
+                {
+                    "asset_type": "subdomain",
+                    "value": "two.example.test",
+                    "source_id": "manual-2",
+                    "source_type": "operator_manual",
+                },
+            ]
+        },
+    )
+    asset_ids = [asset["asset_id"] for asset in ingested.json()["assets"]]
+    client.post(
+        "/engagements/eng-hostrun-multi-api-1/assets:approve",
+        json={"asset_ids": asset_ids, "actor_id": "operator"},
+    )
+    client.post(
+        "/engagements/eng-hostrun-multi-api-1/web-surface:probe",
+        json={
+            "asset_ids": asset_ids,
+            "actor_id": "operator",
+            "profile": {
+                "dry_run": True,
+                "include_tlsx": False,
+                "include_wafw00f": False,
+                "include_cdncheck": False,
+            },
+        },
+    )
+
+    prepared = client.post(
+        "/engagements/eng-hostrun-multi-api-1/host-runs:prepare",
+        json={
+            "asset_ids": asset_ids,
+            "actor_id": "operator",
+            "reason": "operator staged multiple host runs",
+            "max_steps": 3,
+        },
+    )
+    listed = client.get("/engagements/eng-hostrun-multi-api-1/host-runs")
+
+    assert prepared.status_code == 200
+    assert len(prepared.json()["host_runs"]) == 2
+    assert len({run["run_id"] for run in prepared.json()["host_runs"]}) == 2
+    assert {run["handoff"]["target"]["host"] for run in prepared.json()["host_runs"]} == {
+        "one.example.test",
+        "two.example.test",
+    }
+    assert all(run["status"] == "prepared" for run in prepared.json()["host_runs"])
+    assert len(listed.json()["host_runs"]) == 2
 
 
 def test_control_plane_api_starts_prepared_host_run_with_explicit_operator_action() -> None:

@@ -124,12 +124,15 @@
         <div class="button-row">
           <button id="runPassiveDiscovery">Run passive discovery</button>
           <button id="ingestAsset">Ingest candidate</button>
+          <button id="selectVisibleAssets">Select visible</button>
+          <button id="clearAssetSelection">Clear selection</button>
           <button id="approveSelected">Approve selected</button>
+          <button id="rejectSelected">Reject selected</button>
           <button id="probeWebSurface">Run web surface probe</button>
           <button id="previewHandoff">Preview handoff</button>
           <button id="prepareHostRun" class="primary">Prepare Host run</button>
         </div>
-        <p class="hint">V2 default flow requires asset approval and Web surface assessment before Host handoff.</p>
+        <p class="hint">V2 default flow requires asset approval and Web surface assessment before Host handoff. <span id="selectedAssetCount">0 selected</span>.</p>
         <label class="inline-check">
           <input id="webSurfaceDryRun" type="checkbox" checked />
           Dry-run Web surface commands first
@@ -144,6 +147,15 @@
         </div>
         <p class="hint">Only approved assets can be probed. Default dry-run shows the exact safe commands before execution. Results classify URLs, paths, API, admin, login, exposure, technology, WAF and CDN signals.</p>
         <pre id="webSurfaceOutput" class="output tall"></pre>
+      </section>
+
+      <section class="panel web-assessment-panel">
+        <div class="panel-heading">
+          <h2>Web Security Candidates</h2>
+          <span>Latest Stage 1 assessment</span>
+        </div>
+        <p class="hint">Summarizes durable Web surface signals and non-destructive candidate findings before Stage 2 handoff.</p>
+        <div id="webAssessmentTable" class="table-shell"></div>
       </section>
 
       <section class="panel asset-graph-panel">

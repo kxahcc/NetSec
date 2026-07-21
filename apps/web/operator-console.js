@@ -1,6 +1,7 @@
 const state = {
   engagementId: "",
-  selectedAssetId: "",
+  assets: [],
+  selectedAssetIds: [],
   selectedSkillRefs: [],
 };
 
@@ -71,6 +72,22 @@ function optionalInput(id) {
   return value || null;
 }
 
+function setSelectedAssetIds(assetIds) {
+  state.selectedAssetIds = Array.from(new Set(assetIds.filter(Boolean)));
+  updateSelectedAssetCount();
+}
+
+function selectedAssetIds() {
+  return [...state.selectedAssetIds];
+}
+
+function updateSelectedAssetCount() {
+  const element = $("selectedAssetCount");
+  if (element) {
+    element.textContent = `${state.selectedAssetIds.length} selected`;
+  }
+}
+
 function currentModelOverrides() {
   return {
     provider: optionalInput("modelProvider"),
@@ -79,6 +96,39 @@ function currentModelOverrides() {
     api_path: optionalInput("modelApiPath"),
     auth_env: optionalInput("modelAuthEnv"),
   };
+}
+
+async function currentSkillRecommendationContext() {
+  const selectedAssets = state.assets.filter((asset) => state.selectedAssetIds.includes(asset.asset_id));
+  const context = {
+    technologies: ["generic-web"],
+    services: ["http", "https"],
+    vulnerability_families: ["exposure"],
+    asset_type: selectedAssets[0]?.asset_type || $("assetType").value || "subdomain",
+    risk_mode: $("riskMode").value,
+    max_results: 5,
+  };
+  if (!state.engagementId) {
+    return context;
+  }
+  try {
+    const assessment = await api(`/engagements/${state.engagementId}/web-assessment`);
+    if (!assessment.assessment_present) {
+      return context;
+    }
+    const surface = assessment.web_surface || {};
+    const observedServices = (surface.service_observations || []).map((item) => item.service).filter(Boolean);
+    const findingFamilies = (assessment.candidate_findings || []).map((finding) => finding.category).filter(Boolean);
+    context.technologies = (surface.technologies || []).length ? surface.technologies : context.technologies;
+    context.services = [...new Set([...(surface.services || []), ...observedServices])].filter(Boolean);
+    if (!context.services.length) {
+      context.services = ["http", "https"];
+    }
+    context.vulnerability_families = findingFamilies.length ? [...new Set(findingFamilies)] : context.vulnerability_families;
+  } catch {
+    return context;
+  }
+  return context;
 }
 
 async function refreshHealth() {
@@ -113,15 +163,20 @@ async function refreshModelProvider() {
 async function refreshAssets() {
   if (!state.engagementId) {
     $("assetsTable").innerHTML = "<p class=\"empty\">Create an engagement first.</p>";
+    state.assets = [];
+    setSelectedAssetIds([]);
     return;
   }
   const payload = await api(`/engagements/${state.engagementId}/assets`);
+  state.assets = payload.assets || [];
+  const visibleAssetIds = new Set(state.assets.map((asset) => asset.asset_id));
+  setSelectedAssetIds(state.selectedAssetIds.filter((assetId) => visibleAssetIds.has(assetId)));
   const rows = payload.assets
     .map((asset) => {
-      const selected = state.selectedAssetId === asset.asset_id ? "checked" : "";
+      const selected = state.selectedAssetIds.includes(asset.asset_id) ? "checked" : "";
       return `
         <tr>
-          <td><input type="radio" name="assetPick" value="${escapeHtml(asset.asset_id)}" ${selected} /></td>
+          <td><input type="checkbox" name="assetPick" value="${escapeHtml(asset.asset_id)}" ${selected} /></td>
           <td>${escapeHtml(asset.asset_type)}</td>
           <td>${escapeHtml(asset.value)}</td>
           <td><span class="tag ${escapeHtml(asset.status)}">${escapeHtml(asset.status)}</span></td>
@@ -148,9 +203,15 @@ async function refreshAssets() {
   `;
   document.querySelectorAll("input[name='assetPick']").forEach((input) => {
     input.addEventListener("change", (event) => {
-      state.selectedAssetId = event.target.value;
+      const assetId = event.target.value;
+      if (event.target.checked) {
+        setSelectedAssetIds([...state.selectedAssetIds, assetId]);
+      } else {
+        setSelectedAssetIds(state.selectedAssetIds.filter((item) => item !== assetId));
+      }
     });
   });
+  updateSelectedAssetCount();
 }
 
 async function refreshEvents() {
@@ -204,6 +265,80 @@ async function refreshEvidence() {
         </tr>
       </thead>
       <tbody>${rows || "<tr><td colspan=\"7\">No evidence refs yet.</td></tr>"}</tbody>
+    </table>
+  `;
+}
+
+async function refreshWebAssessment() {
+  if (!state.engagementId) {
+    $("webAssessmentTable").innerHTML = "<p class=\"empty\">Create an engagement first.</p>";
+    return;
+  }
+  const payload = await api(`/engagements/${state.engagementId}/web-assessment`);
+  if (!payload.assessment_present) {
+    $("webAssessmentTable").innerHTML =
+      "<p class=\"empty\">Run a Web surface probe after approving assets to populate security candidates.</p>";
+    return;
+  }
+  const surface = payload.web_surface || {};
+  const findings = payload.candidate_findings || [];
+  const surfaceRows = [
+    ["Assessed assets", (payload.asset_ids || []).join(", ") || "-"],
+    ["URLs", (surface.urls || []).join(", ") || "-"],
+    ["Technologies", (surface.technologies || []).join(", ") || "-"],
+    ["Services", (surface.services || []).join(", ") || "-"],
+    ["API endpoints", (surface.api_endpoints || []).join(", ") || "-"],
+    ["Admin/Login", [...(surface.admin_interfaces || []), ...(surface.login_interfaces || [])].join(", ") || "-"],
+    ["Exposure signals", (surface.exposure_signals || []).join(", ") || "-"],
+    ["WAF/CDN", [surface.waf, surface.cdn].filter(Boolean).join(" / ") || "-"],
+  ]
+    .map(
+      ([label, value]) => `
+        <tr>
+          <td>${escapeHtml(label)}</td>
+          <td>${escapeHtml(compact(value, 180))}</td>
+        </tr>
+      `,
+    )
+    .join("");
+  const findingRows = findings
+    .map((finding) => {
+      const evidenceIds = (finding.evidence_refs || []).map((ref) => ref.evidence_id);
+      return `
+        <tr>
+          <td>${escapeHtml(finding.title)}</td>
+          <td>${escapeHtml(finding.category)}</td>
+          <td>${escapeHtml(finding.severity_signal)}</td>
+          <td>${escapeHtml(finding.stage_cap)}</td>
+          <td>${escapeHtml(evidenceIds.join(", ") || "-")}</td>
+        </tr>
+      `;
+    })
+    .join("");
+  $("webAssessmentTable").innerHTML = `
+    <div class="graph-summary">
+      ${escapeHtml(payload.asset_ids.length)} assessed assets / ${escapeHtml(findings.length)} security candidates / ${escapeHtml(payload.evidence_refs.length)} evidence refs
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>Surface</th>
+          <th>Observed signal</th>
+        </tr>
+      </thead>
+      <tbody>${surfaceRows}</tbody>
+    </table>
+    <table class="spaced-table">
+      <thead>
+        <tr>
+          <th>Candidate</th>
+          <th>Category</th>
+          <th>Severity signal</th>
+          <th>Stage cap</th>
+          <th>Evidence</th>
+        </tr>
+      </thead>
+      <tbody>${findingRows || "<tr><td colspan=\"5\">No Web security candidates yet.</td></tr>"}</tbody>
     </table>
   `;
 }
@@ -352,6 +487,7 @@ function renderSkillRecommendations(recommendations) {
 
 async function refreshAll() {
   await refreshAssets();
+  await refreshWebAssessment();
   await refreshAssetGraph();
   await refreshHostRuns();
   await refreshEvidence();
@@ -406,7 +542,8 @@ $("createEngagement").addEventListener("click", async () => {
       }),
     });
     state.engagementId = payload.engagement_id;
-    state.selectedAssetId = "";
+    state.assets = [];
+    setSelectedAssetIds([]);
     state.selectedSkillRefs = [];
     $("activeEngagement").textContent = payload.engagement_id;
     setOutput("scopePreview", payload.scope_snapshot);
@@ -440,7 +577,7 @@ $("ingestAsset").addEventListener("click", async () => {
         ],
       }),
     });
-    state.selectedAssetId = payload.assets[0].asset_id;
+    setSelectedAssetIds([...state.selectedAssetIds, payload.assets[0].asset_id]);
     setOutput("handoffPreview", payload.boundary_assessments);
     await refreshAll();
   } catch (error) {
@@ -467,7 +604,7 @@ $("runPassiveDiscovery").addEventListener("click", async () => {
     });
     const ingestedAssets = payload.ingestion?.assets || [];
     if (ingestedAssets.length > 0) {
-      state.selectedAssetId = ingestedAssets[0].asset_id;
+      setSelectedAssetIds(ingestedAssets.map((asset) => asset.asset_id));
     }
     setOutput("handoffPreview", {
       discoveries: payload.run.discoveries,
@@ -483,17 +620,11 @@ $("runPassiveDiscovery").addEventListener("click", async () => {
 
 $("recommendSkills").addEventListener("click", async () => {
   try {
+    const context = await currentSkillRecommendationContext();
     const payload = await api("/skills:recommend", {
       method: "POST",
       body: JSON.stringify({
-        context: {
-          technologies: ["generic-web"],
-          services: ["http", "https"],
-          vulnerability_families: ["exposure"],
-          asset_type: $("assetType").value || "subdomain",
-          risk_mode: $("riskMode").value,
-          max_results: 5,
-        },
+        context,
       }),
     });
     renderSkillRecommendations(payload.recommendations || []);
@@ -502,18 +633,29 @@ $("recommendSkills").addEventListener("click", async () => {
   }
 });
 
+$("selectVisibleAssets").addEventListener("click", async () => {
+  setSelectedAssetIds(state.assets.map((asset) => asset.asset_id));
+  await refreshAssets();
+});
+
+$("clearAssetSelection").addEventListener("click", async () => {
+  setSelectedAssetIds([]);
+  await refreshAssets();
+});
+
 $("approveSelected").addEventListener("click", async () => {
-  if (!state.engagementId || !state.selectedAssetId) {
-    setOutput("handoffPreview", "Select an asset first.");
+  const assetIds = selectedAssetIds();
+  if (!state.engagementId || assetIds.length === 0) {
+    setOutput("handoffPreview", "Select one or more assets first.");
     return;
   }
   try {
     const payload = await api(`/engagements/${state.engagementId}/assets:approve`, {
       method: "POST",
       body: JSON.stringify({
-        asset_ids: [state.selectedAssetId],
+        asset_ids: assetIds,
         actor_id: "operator",
-        reason: "operator approved scope",
+        reason: "operator approved scope in batch",
       }),
     });
     setOutput("handoffPreview", payload);
@@ -523,16 +665,40 @@ $("approveSelected").addEventListener("click", async () => {
   }
 });
 
+$("rejectSelected").addEventListener("click", async () => {
+  const assetIds = selectedAssetIds();
+  if (!state.engagementId || assetIds.length === 0) {
+    setOutput("handoffPreview", "Select one or more assets first.");
+    return;
+  }
+  try {
+    const payload = await api(`/engagements/${state.engagementId}/assets:reject`, {
+      method: "POST",
+      body: JSON.stringify({
+        asset_ids: assetIds,
+        actor_id: "operator",
+        reason: "operator rejected out-of-scope assets in batch",
+      }),
+    });
+    setOutput("handoffPreview", payload);
+    setSelectedAssetIds([]);
+    await refreshAll();
+  } catch (error) {
+    setOutput("handoffPreview", error.message);
+  }
+});
+
 $("probeWebSurface").addEventListener("click", async () => {
-  if (!state.engagementId || !state.selectedAssetId) {
-    setOutput("webSurfaceOutput", "Select and approve an asset first.");
+  const assetIds = selectedAssetIds();
+  if (!state.engagementId || assetIds.length === 0) {
+    setOutput("webSurfaceOutput", "Select and approve one or more assets first.");
     return;
   }
   try {
     const payload = await api(`/engagements/${state.engagementId}/web-surface:probe`, {
       method: "POST",
       body: JSON.stringify({
-        asset_ids: [state.selectedAssetId],
+        asset_ids: assetIds,
         actor_id: "operator",
         profile: {
           dry_run: $("webSurfaceDryRun").checked,
@@ -563,15 +729,16 @@ $("probeWebSurface").addEventListener("click", async () => {
 });
 
 $("previewHandoff").addEventListener("click", async () => {
-  if (!state.engagementId || !state.selectedAssetId) {
-    setOutput("handoffPreview", "Select and approve an asset first.");
+  const assetIds = selectedAssetIds();
+  if (!state.engagementId || assetIds.length === 0) {
+    setOutput("handoffPreview", "Select and approve one or more assets first.");
     return;
   }
   try {
     const payload = await api(`/engagements/${state.engagementId}/handoffs:preview`, {
       method: "POST",
       body: JSON.stringify({
-        asset_ids: [state.selectedAssetId],
+        asset_ids: assetIds,
         actor_id: "operator",
         reason: "operator selected target for Host Pentest preview",
         skill_refs: state.selectedSkillRefs,
@@ -590,15 +757,16 @@ $("previewHandoff").addEventListener("click", async () => {
 });
 
 $("prepareHostRun").addEventListener("click", async () => {
-  if (!state.engagementId || !state.selectedAssetId) {
-    setOutput("handoffPreview", "Select and approve an asset first.");
+  const assetIds = selectedAssetIds();
+  if (!state.engagementId || assetIds.length === 0) {
+    setOutput("handoffPreview", "Select and approve one or more assets first.");
     return;
   }
   try {
     const payload = await api(`/engagements/${state.engagementId}/host-runs:prepare`, {
       method: "POST",
       body: JSON.stringify({
-        asset_ids: [state.selectedAssetId],
+        asset_ids: assetIds,
         actor_id: "operator",
         reason: "operator prepared isolated Host Pentest run",
         skill_refs: state.selectedSkillRefs,

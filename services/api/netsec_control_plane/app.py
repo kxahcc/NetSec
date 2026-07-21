@@ -19,6 +19,7 @@ from netsec_v2_contracts import (
     AssetRelation,
     Asset,
     AssetAssessmentPackage,
+    CandidateFinding,
     ContractViolation,
     EvidenceReference,
     HostRunRecord,
@@ -152,6 +153,19 @@ class EvidenceListResponse(BaseModel):
 
     engagement_id: str
     evidence_refs: tuple[EvidenceReference, ...]
+
+
+class WebAssessmentResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    assessment_present: bool = False
+    asset_ids: tuple[str, ...] = Field(default_factory=tuple)
+    web_surface: WebSurface = Field(default_factory=WebSurface)
+    relations: tuple[AssetRelation, ...] = Field(default_factory=tuple)
+    candidate_findings: tuple[CandidateFinding, ...] = Field(default_factory=tuple)
+    evidence_refs: tuple[EvidenceReference, ...] = Field(default_factory=tuple)
+    updated_at: datetime | None = None
 
 
 class PassiveToolAvailabilityResponse(BaseModel):
@@ -458,6 +472,11 @@ def create_app(
             evidence_refs=assessment.evidence_refs if assessment else (),
         )
 
+    @app.get("/engagements/{engagement_id}/web-assessment", response_model=WebAssessmentResponse)
+    def get_web_assessment(engagement_id: str) -> WebAssessmentResponse:
+        active_store.get_engagement(engagement_id)
+        return _web_assessment_response(engagement_id, active_store.get_web_assessment(engagement_id))
+
     @app.get("/web-intel/passive-discovery/tools", response_model=PassiveToolAvailabilityResponse)
     def inspect_passive_discovery_tools() -> PassiveToolAvailabilityResponse:
         return PassiveToolAvailabilityResponse(tools=LocalPassiveCommandRunner().inspect_tools())
@@ -654,6 +673,24 @@ def _skill_summary(skill: NetSecSkill) -> SkillSummary:
         applies_to=skill.applies_to.model_dump(mode="json"),
         tags=skill.tags,
         path=skill.path,
+    )
+
+
+def _web_assessment_response(
+    engagement_id: str,
+    assessment: WebAssessmentRecord | None,
+) -> WebAssessmentResponse:
+    if assessment is None:
+        return WebAssessmentResponse(engagement_id=engagement_id)
+    return WebAssessmentResponse(
+        engagement_id=engagement_id,
+        assessment_present=True,
+        asset_ids=assessment.asset_ids,
+        web_surface=assessment.web_surface,
+        relations=assessment.relations,
+        candidate_findings=assessment.candidate_findings,
+        evidence_refs=assessment.evidence_refs,
+        updated_at=assessment.updated_at,
     )
 
 
