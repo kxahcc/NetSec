@@ -69,7 +69,7 @@ V2 alpha 目前已经接入被动发现 dry-run、Host handoff、Host run 启动
 | 端口/服务 | `naabu` | 快速端口探测 | ProjectDiscovery go install | `naabu -version` |
 | 端口/服务 | `nmap` | 服务复核与版本指纹 | Kali 默认或 `sudo apt install nmap` | `nmap --version` |
 | Web surface | `katana` | 爬取 URL、路径与入口 | ProjectDiscovery go install | `katana -version` |
-| 安全验证 | `nuclei` | safe templates、暴露面、弱配置候选验证 | ProjectDiscovery go install | `nuclei -version` |
+| 安全验证 | `nuclei` | safe templates、暴露面、弱配置候选验证；V2 Stage 1 默认限制 info/low/medium、exposure/misconfig/tech，并排除高危/侵入性标签 | ProjectDiscovery go install | `nuclei -version` |
 | Web 指纹 | `whatweb` | Web 技术栈辅助识别 | Kali 默认或 `sudo apt install whatweb` | `whatweb --version` |
 | Stage 2 | `msfconsole`/`msfrpcd` | V1 Host Agent 的 Metasploit 能力 | Kali 默认或 `sudo apt install metasploit-framework` | `msfconsole --version` |
 | 可选截图 | Chromium/Playwright | 页面截图、可视化证据 | 后续 Web Surface worker 接入时安装 | `chromium --version` |
@@ -201,7 +201,7 @@ curl http://127.0.0.1:8765/model-provider
 
 - V1 runtime 与 `present` legacy 未改动。
 - Host run 当前可从 Web 准备、显式启动、记录 PID/日志路径并持久化状态；V1 checkpoint/证据回传、高危审批队列统一视图和取消/重试属于后续工作包。
-- Web Asset Agent 当前具备被动发现 dry-run 框架、受控本地 runner、归一化、去重、边界确认、approved-only Web surface probe、assessment 覆盖 gate、真实执行 artifact 落盘、Web/API/后台/登录/暴露面基础分类和资产包构建；真实 OSINT connector 执行策略、截图、服务关系图、Nuclei safe policy 和云暴露面仍在后续工作包。
+- Web Asset Agent 当前具备被动发现 dry-run 框架、受控本地 runner、归一化、去重、边界确认、approved-only Web surface probe、assessment 覆盖 gate、真实执行 artifact 落盘、Nuclei safe policy、Web/API/后台/登录/暴露面基础分类和资产包构建；真实 OSINT connector 执行策略、截图、服务关系图、模板版本锁定和云暴露面仍在后续工作包。
 - Skill 当前具备 approved registry、上下文推荐和 Web 选择入口；自动草稿生成、脱敏评测、审核发布 UI 和 Knowledge/pgvector 语义检索仍在后续工作包。
 - 控制面已支持内存 store 和 SQLAlchemy SQL store；SQLite 用于 alpha 重启恢复验证，PostgreSQL/pgvector 生产部署和 Knowledge 向量库仍在 P6/P8 前置工作中。
 - Operator Console 是 alpha 静态入口；React/Vite 成熟 UI 会在该流程验证后继续实现。

@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "web-i
 
 from netsec_v2_contracts import Asset, AssetStatus, AssetType, ContractViolation  # noqa: E402
 from netsec_web_intel_agent import (  # noqa: E402
+    NucleiSafeTemplatePolicy,
     WebSurfaceArtifactStore,
     WebSurfaceProbeCommand,
     WebSurfaceProbeCommandResult,
@@ -64,6 +65,30 @@ def test_web_surface_probe_dry_run_plans_safe_commands_without_execution() -> No
     assert all(command.safe_only for command in result.planned_commands)
     assert all(command.argv[0] in {"httpx", "tlsx", "wafw00f", "cdncheck"} for command in result.planned_commands)
     assert result.command_results == ()
+
+
+def test_nuclei_safe_policy_rejects_high_risk_severities_and_shapes_command() -> None:
+    with pytest.raises(ValueError):
+        NucleiSafeTemplatePolicy(allowed_severities=("low", "high"))
+
+    result = WebSurfaceProbeWorker().run(
+        (approved_asset(),),
+        profile=WebSurfaceProbeProfile(
+            dry_run=True,
+            include_httpx=False,
+            include_tlsx=False,
+            include_wafw00f=False,
+            include_cdncheck=False,
+            include_nuclei_safe=True,
+        ),
+    )
+    command = result.planned_commands[0]
+
+    assert command.tool_name == "nuclei_safe"
+    assert "-severity" in command.argv
+    assert "info,low,medium" in command.argv
+    assert "-exclude-tags" in command.argv
+    assert "rce" in command.argv[command.argv.index("-exclude-tags") + 1]
 
 
 def test_web_surface_probe_executes_runner_persists_artifacts_and_merges_surface_and_findings(

@@ -95,7 +95,7 @@ docs/v2/                  # SDD、计划、ADR、状态与验收
 
 输出为 `AssetAssessmentPackage`，包含资产快照、批准 Scope、解析快照、Web surface、技术栈、证据引用、漏洞候选和建议测试路径。
 
-主动 Web 探测必须由已批准资产触发，并按 `http_probe` 配额执行。首发实现采用可审计的 probe profile：默认 dry-run 展示 httpx/tlsx/wafw00f/cdncheck 等安全命令；操作者显式确认后才由本地 runner 执行。Probe 结果汇总为最新 Web assessment，记录实际覆盖的资产 ID，供 Web UI 展示和 Stage 2 handoff 使用。真实执行产生的 stdout/stderr、命令元数据和退出状态会写入 ignored runtime evidence artifact，并通过 `EvidenceReference.artifact_uri` 与 `artifact_hash` 引用。Nuclei 只允许 safe profile 输出候选/L3 前置证据，不产生 Host 控制结论。被配额或 profile 截断、未实际纳入 assessment 的资产不能进入默认 Host handoff。
+主动 Web 探测必须由已批准资产触发，并按 `http_probe` 配额执行。首发实现采用可审计的 probe profile：默认 dry-run 展示 httpx/tlsx/wafw00f/cdncheck 等安全命令；操作者显式确认后才由本地 runner 执行。Probe 结果汇总为最新 Web assessment，记录实际覆盖的资产 ID，供 Web UI 展示和 Stage 2 handoff 使用。真实执行产生的 stdout/stderr、命令元数据和退出状态会写入 ignored runtime evidence artifact，并通过 `EvidenceReference.artifact_uri` 与 `artifact_hash` 引用。Nuclei 只允许 `NucleiSafeTemplatePolicy` 控制的 safe profile：默认 severity 限定在 info/low/medium，包含 exposure/misconfig/tech，排除 rce/dos/intrusive/exploit/bruteforce/fuzz/oast 等标签；输出只作为候选/L3 前置证据，不产生 Host 控制结论。被配额或 profile 截断、未实际纳入 assessment 的资产不能进入默认 Host handoff。
 
 ## 6. Host Pentest Agent
 

@@ -34,6 +34,7 @@ from .passive_discovery import (
 from .passive_runner import LocalPassiveCommandRunner, PassiveToolAvailability, PassiveToolExecutionPolicy
 from .web_surface import (
     LocalWebSurfaceCommandRunner,
+    NucleiSafeTemplatePolicy,
     WebSurfaceArtifact,
     WebSurfaceArtifactStore,
     WebSurfaceProbeAssetResult,
@@ -59,6 +60,7 @@ __all__ = [
     "BoundaryAssessment",
     "LocalPassiveCommandRunner",
     "LocalWebSurfaceCommandRunner",
+    "NucleiSafeTemplatePolicy",
     "WebSurfaceArtifact",
     "WebSurfaceArtifactStore",
     "PassiveDiscoveryCommand",

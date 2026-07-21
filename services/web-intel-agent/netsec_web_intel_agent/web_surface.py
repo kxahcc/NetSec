@@ -10,7 +10,7 @@ from typing import Any, Protocol
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from netsec_v2_contracts import (
     Asset,
@@ -28,6 +28,50 @@ from netsec_v2_contracts import (
 )
 
 
+class NucleiSafeTemplatePolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    allowed_severities: tuple[str, ...] = ("info", "low", "medium")
+    include_tags: tuple[str, ...] = ("exposure", "misconfig", "tech")
+    exclude_tags: tuple[str, ...] = (
+        "rce",
+        "intrusive",
+        "dos",
+        "exploit",
+        "exploitation",
+        "bruteforce",
+        "fuzz",
+        "oast",
+        "credential-stuffing",
+    )
+
+    @field_validator("allowed_severities", "include_tags", "exclude_tags")
+    @classmethod
+    def normalize_values(cls, values: tuple[str, ...]) -> tuple[str, ...]:
+        return tuple(_dedupe(str(value).strip().lower() for value in values))
+
+    @model_validator(mode="after")
+    def require_stage1_safe_bounds(self) -> NucleiSafeTemplatePolicy:
+        unsafe_severities = {"high", "critical"}
+        requested_unsafe = unsafe_severities & set(self.allowed_severities)
+        if requested_unsafe:
+            raise ValueError(f"Stage 1 nuclei safe policy cannot allow severities: {sorted(requested_unsafe)}")
+        if not self.include_tags:
+            raise ValueError("Stage 1 nuclei safe policy requires at least one include tag")
+        return self
+
+    def command_args(self) -> tuple[str, ...]:
+        args = [
+            "-severity",
+            ",".join(self.allowed_severities),
+            "-tags",
+            ",".join(self.include_tags),
+        ]
+        if self.exclude_tags:
+            args.extend(["-exclude-tags", ",".join(self.exclude_tags)])
+        return tuple(args)
+
+
 class WebSurfaceProbeProfile(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -40,6 +84,7 @@ class WebSurfaceProbeProfile(BaseModel):
     include_cdncheck: bool = True
     include_katana: bool = False
     include_nuclei_safe: bool = False
+    nuclei_safe_policy: NucleiSafeTemplatePolicy = Field(default_factory=NucleiSafeTemplatePolicy)
 
 
 class WebSurfaceProbeCommand(BaseModel):
@@ -623,10 +668,7 @@ def _commands_for_asset(
                     url,
                     "-jsonl",
                     "-silent",
-                    "-severity",
-                    "info,low,medium",
-                    "-tags",
-                    "exposure,misconfig,tech",
+                    *profile.nuclei_safe_policy.command_args(),
                 ),
                 evidence_hint=f"web-surface://{asset.asset_id}/nuclei-safe/{url}",
             )
