@@ -93,6 +93,7 @@ h2 {
 }
 
 .assets-panel,
+.flow-panel,
 .web-surface-panel,
 .web-assessment-panel,
 .asset-graph-panel,
@@ -103,6 +104,10 @@ h2 {
 }
 
 .events-panel {
+  grid-column: 1 / -1;
+}
+
+.flow-panel {
   grid-column: 1 / -1;
 }
 
@@ -250,6 +255,30 @@ button.primary:hover {
   font-size: 13px;
 }
 
+.flow-guidance {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(240px, 1fr));
+  gap: 12px;
+  padding: 12px;
+  border-top: 1px solid var(--line);
+  background: #fbfcfd;
+}
+
+.flow-guidance h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+
+.flow-guidance ol {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
 table {
   width: 100%;
   border-collapse: collapse;
@@ -335,11 +364,33 @@ tr:last-child td {
   color: var(--danger);
 }
 
+.tag.done {
+  background: #eefbf3;
+  color: var(--ok);
+}
+
+.tag.active,
+.tag.ready {
+  background: #e9fbf8;
+  color: var(--accent);
+}
+
+.tag.pending {
+  background: #eef2f7;
+  color: var(--muted);
+}
+
+.tag.blocked {
+  background: #fff7ed;
+  color: var(--warning);
+}
+
 @media (max-width: 960px) {
   .topbar,
   .workspace,
   .asset-inputs,
-  .model-inputs {
+  .model-inputs,
+  .flow-guidance {
     display: block;
   }
 

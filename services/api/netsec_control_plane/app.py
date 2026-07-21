@@ -168,6 +168,28 @@ class WebAssessmentResponse(BaseModel):
     updated_at: datetime | None = None
 
 
+class FlowStateStep(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    step_id: str
+    title: str
+    status: str
+    detail: str
+    action_label: str | None = None
+
+
+class FlowStateResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    current_phase: str
+    ready_for_handoff: bool
+    blockers: tuple[str, ...] = Field(default_factory=tuple)
+    recommended_actions: tuple[str, ...] = Field(default_factory=tuple)
+    metrics: dict[str, int | bool | str] = Field(default_factory=dict)
+    steps: tuple[FlowStateStep, ...] = Field(default_factory=tuple)
+
+
 class PassiveToolAvailabilityResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -477,6 +499,21 @@ def create_app(
         active_store.get_engagement(engagement_id)
         return _web_assessment_response(engagement_id, active_store.get_web_assessment(engagement_id))
 
+    @app.get("/engagements/{engagement_id}/flow-state", response_model=FlowStateResponse)
+    def get_flow_state(engagement_id: str) -> FlowStateResponse:
+        active_store.get_engagement(engagement_id)
+        try:
+            model_provider = active_model_config_store.get_status()
+        except ValueError:
+            model_provider = None
+        return _build_flow_state(
+            engagement_id,
+            assets=active_store.list_assets(engagement_id),
+            assessment=active_store.get_web_assessment(engagement_id),
+            host_runs=active_store.list_host_runs(engagement_id),
+            model_provider=model_provider,
+        )
+
     @app.get("/web-intel/passive-discovery/tools", response_model=PassiveToolAvailabilityResponse)
     def inspect_passive_discovery_tools() -> PassiveToolAvailabilityResponse:
         return PassiveToolAvailabilityResponse(tools=LocalPassiveCommandRunner().inspect_tools())
@@ -692,6 +729,233 @@ def _web_assessment_response(
         evidence_refs=assessment.evidence_refs,
         updated_at=assessment.updated_at,
     )
+
+
+def _build_flow_state(
+    engagement_id: str,
+    *,
+    assets: tuple[Asset, ...],
+    assessment: WebAssessmentRecord | None,
+    host_runs: tuple[HostRunRecord, ...],
+    model_provider: ModelProviderStatus | None,
+) -> FlowStateResponse:
+    candidate_assets = tuple(asset for asset in assets if asset.status.value == "candidate")
+    approved_assets = tuple(asset for asset in assets if asset.status.value == "approved")
+    rejected_assets = tuple(asset for asset in assets if asset.status.value == "rejected")
+    assessed_ids = set(assessment.asset_ids) if assessment else set()
+    approved_assessed = tuple(asset for asset in approved_assets if asset.asset_id in assessed_ids)
+    approved_unassessed = tuple(asset for asset in approved_assets if asset.asset_id not in assessed_ids)
+    prepared_runs = tuple(run for run in host_runs if run.status.value == "prepared")
+    running_runs = tuple(run for run in host_runs if run.status.value == "running")
+    completed_runs = tuple(run for run in host_runs if run.status.value in {"succeeded", "failed", "cancelled"})
+    candidate_findings = assessment.candidate_findings if assessment else ()
+    evidence_refs = assessment.evidence_refs if assessment else ()
+    model_configured = bool(model_provider.configured) if model_provider else False
+
+    blockers: list[str] = []
+    if approved_unassessed:
+        blockers.append(
+            f"{len(approved_unassessed)} approved asset(s) still need Web surface assessment coverage before Stage 2"
+        )
+    if not model_configured:
+        blockers.append("model provider key is not configured; real Host Agent runs may fail until a key is provided")
+
+    recommended_actions = _flow_recommendations(
+        assets=assets,
+        candidate_assets=candidate_assets,
+        approved_assets=approved_assets,
+        approved_assessed=approved_assessed,
+        approved_unassessed=approved_unassessed,
+        assessment=assessment,
+        host_runs=host_runs,
+        prepared_runs=prepared_runs,
+        running_runs=running_runs,
+        model_configured=model_configured,
+    )
+    current_phase = _current_flow_phase(
+        assets=assets,
+        candidate_assets=candidate_assets,
+        approved_assets=approved_assets,
+        approved_assessed=approved_assessed,
+        assessment=assessment,
+        host_runs=host_runs,
+        prepared_runs=prepared_runs,
+        running_runs=running_runs,
+    )
+    return FlowStateResponse(
+        engagement_id=engagement_id,
+        current_phase=current_phase,
+        ready_for_handoff=bool(approved_assessed),
+        blockers=tuple(blockers),
+        recommended_actions=tuple(recommended_actions),
+        metrics={
+            "asset_count": len(assets),
+            "candidate_asset_count": len(candidate_assets),
+            "approved_asset_count": len(approved_assets),
+            "rejected_asset_count": len(rejected_assets),
+            "assessed_asset_count": len(assessed_ids),
+            "handoff_ready_asset_count": len(approved_assessed),
+            "approved_unassessed_asset_count": len(approved_unassessed),
+            "candidate_finding_count": len(candidate_findings),
+            "evidence_ref_count": len(evidence_refs),
+            "host_run_count": len(host_runs),
+            "prepared_host_run_count": len(prepared_runs),
+            "running_host_run_count": len(running_runs),
+            "completed_host_run_count": len(completed_runs),
+            "model_provider_configured": model_configured,
+            "model_provider": model_provider.provider if model_provider else "invalid",
+        },
+        steps=tuple(
+            _flow_steps(
+                assets=assets,
+                candidate_assets=candidate_assets,
+                approved_assets=approved_assets,
+                approved_assessed=approved_assessed,
+                approved_unassessed=approved_unassessed,
+                assessment=assessment,
+                candidate_findings=candidate_findings,
+                host_runs=host_runs,
+                prepared_runs=prepared_runs,
+                running_runs=running_runs,
+                completed_runs=completed_runs,
+            )
+        ),
+    )
+
+
+def _current_flow_phase(
+    *,
+    assets: tuple[Asset, ...],
+    candidate_assets: tuple[Asset, ...],
+    approved_assets: tuple[Asset, ...],
+    approved_assessed: tuple[Asset, ...],
+    assessment: WebAssessmentRecord | None,
+    host_runs: tuple[HostRunRecord, ...],
+    prepared_runs: tuple[HostRunRecord, ...],
+    running_runs: tuple[HostRunRecord, ...],
+) -> str:
+    if running_runs:
+        return "host_pentest_running"
+    if prepared_runs:
+        return "host_run_start"
+    if host_runs:
+        return "host_run_review"
+    if approved_assessed:
+        return "stage2_handoff"
+    if approved_assets and assessment is None:
+        return "web_surface_assessment"
+    if approved_assets and assessment is not None:
+        return "web_surface_coverage"
+    if candidate_assets:
+        return "scope_confirmation"
+    if assets:
+        return "asset_review"
+    return "asset_discovery"
+
+
+def _flow_recommendations(
+    *,
+    assets: tuple[Asset, ...],
+    candidate_assets: tuple[Asset, ...],
+    approved_assets: tuple[Asset, ...],
+    approved_assessed: tuple[Asset, ...],
+    approved_unassessed: tuple[Asset, ...],
+    assessment: WebAssessmentRecord | None,
+    host_runs: tuple[HostRunRecord, ...],
+    prepared_runs: tuple[HostRunRecord, ...],
+    running_runs: tuple[HostRunRecord, ...],
+    model_configured: bool,
+) -> list[str]:
+    recommendations: list[str] = []
+    if not assets:
+        recommendations.append("Run passive discovery or ingest candidate assets from the authorized root scope.")
+    if candidate_assets:
+        recommendations.append("Review ownership/risk flags, then approve in-scope assets or reject out-of-scope assets.")
+    if approved_unassessed:
+        recommendations.append("Run Web surface probe for approved assets that are not covered by the latest assessment.")
+    if assessment and assessment.candidate_findings:
+        recommendations.append("Review Web Security Candidates and select Skills that match the observed technologies and finding families.")
+    if approved_assessed and not host_runs:
+        recommendations.append("Preview handoff, verify scope/model/commands, then prepare isolated Host Agent runs.")
+    if prepared_runs:
+        recommendations.append("Start prepared Host runs only after checking target, scope, model provider and risk mode.")
+    if running_runs:
+        recommendations.append("Monitor Host Runs, Audit Events and Evidence Explorer for target-bound proof.")
+    if approved_assets and not model_configured:
+        recommendations.append("Configure the model provider key before starting real Host Agent runs.")
+    return recommendations
+
+
+def _flow_steps(
+    *,
+    assets: tuple[Asset, ...],
+    candidate_assets: tuple[Asset, ...],
+    approved_assets: tuple[Asset, ...],
+    approved_assessed: tuple[Asset, ...],
+    approved_unassessed: tuple[Asset, ...],
+    assessment: WebAssessmentRecord | None,
+    candidate_findings: tuple[CandidateFinding, ...],
+    host_runs: tuple[HostRunRecord, ...],
+    prepared_runs: tuple[HostRunRecord, ...],
+    running_runs: tuple[HostRunRecord, ...],
+    completed_runs: tuple[HostRunRecord, ...],
+) -> list[FlowStateStep]:
+    return [
+        FlowStateStep(
+            step_id="engagement_scope",
+            title="Engagement scope",
+            status="done",
+            detail="Immutable ScopePolicySnapshot exists for this engagement.",
+        ),
+        FlowStateStep(
+            step_id="asset_discovery",
+            title="Asset discovery",
+            status="done" if assets else "active",
+            detail=f"{len(assets)} normalized asset(s) are currently known.",
+            action_label=None if assets else "Run passive discovery",
+        ),
+        FlowStateStep(
+            step_id="scope_confirmation",
+            title="Scope confirmation",
+            status="done" if approved_assets else ("active" if candidate_assets else "pending"),
+            detail=f"{len(approved_assets)} approved, {len(candidate_assets)} candidate, {len(approved_unassessed)} approved but unassessed.",
+            action_label="Approve/reject selected assets" if candidate_assets else None,
+        ),
+        FlowStateStep(
+            step_id="web_surface",
+            title="Web surface assessment",
+            status="done" if assessment and not approved_unassessed else ("active" if approved_assets else "pending"),
+            detail=(
+                f"{len(assessment.asset_ids) if assessment else 0} asset(s) covered by latest Web assessment; "
+                f"{len(approved_unassessed)} approved asset(s) still need coverage."
+            ),
+            action_label="Run web surface probe" if approved_unassessed or (approved_assets and assessment is None) else None,
+        ),
+        FlowStateStep(
+            step_id="web_candidates",
+            title="Web security candidates",
+            status="done" if candidate_findings else ("ready" if assessment else "pending"),
+            detail=f"{len(candidate_findings)} non-destructive candidate finding(s) are available for review.",
+            action_label="Review Web Security Candidates" if assessment else None,
+        ),
+        FlowStateStep(
+            step_id="stage2_handoff",
+            title="Stage 2 handoff",
+            status="done" if host_runs else ("ready" if approved_assessed else ("blocked" if approved_assets else "pending")),
+            detail=f"{len(approved_assessed)} approved assessed asset(s) can enter Host Pentest handoff.",
+            action_label="Preview handoff / Prepare Host run" if approved_assessed and not host_runs else None,
+        ),
+        FlowStateStep(
+            step_id="host_runs",
+            title="Host Agent runs",
+            status="active" if running_runs else ("ready" if prepared_runs else ("done" if completed_runs else "pending")),
+            detail=(
+                f"{len(host_runs)} Host run(s): {len(prepared_runs)} prepared, "
+                f"{len(running_runs)} running, {len(completed_runs)} completed."
+            ),
+            action_label="Start prepared Host runs" if prepared_runs else None,
+        ),
+    ]
 
 
 def _build_asset_graph(

@@ -7,7 +7,7 @@ Current bootstrap:
 | Component | Status |
 | --- | --- |
 | `operator-console.html` | Static first-party console mounted by the FastAPI control plane at `/console/operator-console.html` |
-| `operator-console.js` | Drives Engagement creation, model provider/key configuration, candidate asset ingestion, multi-asset approval/rejection, Asset Graph review, Web Security Candidates review, approved-only Web surface probe, Web-assessment-gated handoff preview, Host run prepare/start, and event refresh through the API |
+| `operator-console.js` | Drives Engagement creation, Flow State guidance, model provider/key configuration, candidate asset ingestion, multi-asset approval/rejection, Asset Graph review, Web Security Candidates review, approved-only Web surface probe, Web-assessment-gated handoff preview, Host run prepare/start, and event refresh through the API |
 | React/Vite app | Planned next step; this static console keeps the human-in-the-loop flow testable before the full frontend build pipeline lands |
 
 First screen should be the operator console, not a landing page. Planned views:
@@ -15,6 +15,7 @@ First screen should be the operator console, not a landing page. Planned views:
 | View | Purpose |
 | --- | --- |
 | Engagement | Create authorized root domain/CIDR/ASN tasks and scope policy snapshots |
+| Flow State | Supervisor guidance with current phase, stage gates, blockers, metrics and recommended next actions |
 | Model Provider | Configure provider/model/base URL/API path/auth env/key for Host Agent runs without returning secrets to the browser |
 | Assets | Table, multi-select approval/rejection, Asset Graph alpha, source trace, ownership confidence |
 | Web Surface | Approved-only dry-run/executed safe probe commands, HTTP liveness, redirects, URL/path/API/admin/login/exposure classification, Web service observations, `hosts_service` relations, technology stack, WAF/CDN, Web Security Candidates, safe findings; screenshots remain a planned worker |

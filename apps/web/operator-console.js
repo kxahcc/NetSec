@@ -38,7 +38,7 @@ function setOutput(id, value) {
 
 function compact(value, maxLength = 96) {
   const text = String(value);
-  return text.length > maxLength ? `${text.slice(0, maxLength - 1)}…` : text;
+  return text.length > maxLength ? `${text.slice(0, maxLength - 3)}...` : text;
 }
 
 function summarizeMetadata(metadata = {}) {
@@ -269,6 +269,65 @@ async function refreshEvidence() {
   `;
 }
 
+async function refreshFlowState() {
+  if (!state.engagementId) {
+    $("flowStateTable").innerHTML = "<p class=\"empty\">Create an engagement first.</p>";
+    return;
+  }
+  const payload = await api(`/engagements/${state.engagementId}/flow-state`);
+  const metrics = payload.metrics || {};
+  const metricSummary = [
+    `${metrics.asset_count || 0} assets`,
+    `${metrics.approved_asset_count || 0} approved`,
+    `${metrics.handoff_ready_asset_count || 0} handoff-ready`,
+    `${metrics.candidate_finding_count || 0} candidates`,
+    `${metrics.host_run_count || 0} host runs`,
+    metrics.model_provider_configured ? "model key ready" : "model key missing",
+  ].join(" / ");
+  const stepRows = (payload.steps || [])
+    .map(
+      (step) => `
+        <tr>
+          <td><span class="tag ${escapeHtml(step.status)}">${escapeHtml(step.status)}</span></td>
+          <td>${escapeHtml(step.title)}</td>
+          <td>${escapeHtml(step.detail)}</td>
+          <td>${escapeHtml(step.action_label || "-")}</td>
+        </tr>
+      `,
+    )
+    .join("");
+  const actions = (payload.recommended_actions || [])
+    .map((action) => `<li>${escapeHtml(action)}</li>`)
+    .join("");
+  const blockers = (payload.blockers || []).map((blocker) => `<li>${escapeHtml(blocker)}</li>`).join("");
+  $("flowStateTable").innerHTML = `
+    <div class="graph-summary">
+      Phase: ${escapeHtml(payload.current_phase)} / ${escapeHtml(metricSummary)}
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>Status</th>
+          <th>Step</th>
+          <th>Detail</th>
+          <th>Next UI action</th>
+        </tr>
+      </thead>
+      <tbody>${stepRows}</tbody>
+    </table>
+    <div class="flow-guidance">
+      <div>
+        <h3>Recommended next actions</h3>
+        <ol>${actions || "<li>No action required yet.</li>"}</ol>
+      </div>
+      <div>
+        <h3>Blockers</h3>
+        <ol>${blockers || "<li>No blocking condition detected.</li>"}</ol>
+      </div>
+    </div>
+  `;
+}
+
 async function refreshWebAssessment() {
   if (!state.engagementId) {
     $("webAssessmentTable").innerHTML = "<p class=\"empty\">Create an engagement first.</p>";
@@ -491,6 +550,7 @@ async function refreshAll() {
   await refreshAssetGraph();
   await refreshHostRuns();
   await refreshEvidence();
+  await refreshFlowState();
   await refreshEvents();
 }
 

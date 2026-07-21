@@ -177,6 +177,8 @@ def test_operator_console_static_entrypoint_is_served() -> None:
     assert "Reject selected" in response.text
     assert "Skill Recommendations" in response.text
     assert "Model Provider" in response.text
+    assert "Flow State" in response.text
+    assert "Supervisor guidance" in response.text
     assert "Save model config" in response.text
     assert "Prepare Host run" in response.text
     assert "Host Runs" in response.text
@@ -346,6 +348,77 @@ def test_control_plane_api_returns_latest_web_assessment_status() -> None:
     assert response.json()["web_surface"]["technologies"] == ["nginx"]
     assert response.json()["candidate_findings"][0]["category"] == "exposed-panel"
     assert response.json()["candidate_findings"][0]["evidence_refs"][0]["evidence_id"] == "evidence-finding-1"
+
+
+def test_control_plane_api_reports_flow_state_next_actions_and_stage_gates() -> None:
+    client = TestClient(create_app())
+    client.post(
+        "/engagements",
+        json={
+            "engagement_id": "eng-flow-state-api-1",
+            "root_domains": ["example.test"],
+        },
+    )
+
+    empty = client.get("/engagements/eng-flow-state-api-1/flow-state")
+    assert empty.status_code == 200
+    assert empty.json()["current_phase"] == "asset_discovery"
+    assert empty.json()["metrics"]["asset_count"] == 0
+    assert "Run passive discovery" in empty.json()["recommended_actions"][0]
+
+    ingested = client.post(
+        "/engagements/eng-flow-state-api-1/assets:ingest",
+        json={
+            "discoveries": [
+                {
+                    "asset_type": "subdomain",
+                    "value": "www.example.test",
+                    "source_id": "manual-1",
+                    "source_type": "operator_manual",
+                }
+            ]
+        },
+    )
+    asset_id = ingested.json()["assets"][0]["asset_id"]
+    candidate = client.get("/engagements/eng-flow-state-api-1/flow-state")
+    assert candidate.json()["current_phase"] == "scope_confirmation"
+    assert candidate.json()["metrics"]["candidate_asset_count"] == 1
+
+    client.post(
+        "/engagements/eng-flow-state-api-1/assets:approve",
+        json={"asset_ids": [asset_id], "actor_id": "operator"},
+    )
+    approved = client.get("/engagements/eng-flow-state-api-1/flow-state")
+    assert approved.json()["current_phase"] == "web_surface_assessment"
+    assert approved.json()["metrics"]["approved_unassessed_asset_count"] == 1
+    assert any("Web surface assessment" in blocker for blocker in approved.json()["blockers"])
+
+    client.post(
+        "/engagements/eng-flow-state-api-1/web-surface:probe",
+        json={
+            "asset_ids": [asset_id],
+            "actor_id": "operator",
+            "profile": {
+                "dry_run": True,
+                "include_tlsx": False,
+                "include_wafw00f": False,
+                "include_cdncheck": False,
+            },
+        },
+    )
+    assessed = client.get("/engagements/eng-flow-state-api-1/flow-state")
+    assert assessed.json()["current_phase"] == "stage2_handoff"
+    assert assessed.json()["ready_for_handoff"] is True
+    assert assessed.json()["metrics"]["handoff_ready_asset_count"] == 1
+
+    client.post(
+        "/engagements/eng-flow-state-api-1/host-runs:prepare",
+        json={"asset_ids": [asset_id], "actor_id": "operator", "max_steps": 3},
+    )
+    prepared = client.get("/engagements/eng-flow-state-api-1/flow-state")
+    assert prepared.json()["current_phase"] == "host_run_start"
+    assert prepared.json()["metrics"]["prepared_host_run_count"] == 1
+    assert any(step["step_id"] == "host_runs" and step["status"] == "ready" for step in prepared.json()["steps"])
 
 
 def test_control_plane_api_returns_asset_graph_for_stage1_assessment() -> None:
