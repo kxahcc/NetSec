@@ -22,6 +22,8 @@ from netsec_v2_contracts import (
     PentestHandoff,
     RiskMode,
     ScopePolicySnapshot,
+    WebSurface,
+    require_quota_available,
 )
 from netsec_web_intel_agent import DiscoveredAsset, build_asset_assessment_package
 from netsec_web_intel_agent import (
@@ -30,6 +32,11 @@ from netsec_web_intel_agent import (
     PassiveDiscoveryRunResult,
     PassiveDiscoveryWorker,
     PassiveToolAvailability,
+    LocalWebSurfaceCommandRunner,
+    WebSurfaceProbeProfile,
+    WebSurfaceProbeRunResult,
+    WebSurfaceProbeWorker,
+    WebSurfaceToolAvailability,
 )
 
 from .engagements import EngagementCreateRequest
@@ -113,6 +120,12 @@ class PassiveToolAvailabilityResponse(BaseModel):
     tools: tuple[PassiveToolAvailability, ...]
 
 
+class WebSurfaceToolAvailabilityResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    tools: tuple[WebSurfaceToolAvailability, ...]
+
+
 class SkillSummary(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -173,6 +186,23 @@ class PassiveDiscoveryResponse(BaseModel):
     engagement_id: str
     run: PassiveDiscoveryRunResult
     ingestion: AssetIngestionResponse | None = None
+    event: AgentEvent
+
+
+class WebSurfaceProbeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    asset_ids: tuple[str, ...] = Field(min_length=1)
+    profile: WebSurfaceProbeProfile = Field(default_factory=WebSurfaceProbeProfile)
+    actor_id: str = Field(default="web_asset_agent", min_length=1)
+
+
+class WebSurfaceProbeResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    run: WebSurfaceProbeRunResult
+    web_surface: WebSurface
     event: AgentEvent
 
 
@@ -373,6 +403,10 @@ def create_app(
     def inspect_passive_discovery_tools() -> PassiveToolAvailabilityResponse:
         return PassiveToolAvailabilityResponse(tools=LocalPassiveCommandRunner().inspect_tools())
 
+    @app.get("/web-intel/web-surface/tools", response_model=WebSurfaceToolAvailabilityResponse)
+    def inspect_web_surface_tools() -> WebSurfaceToolAvailabilityResponse:
+        return WebSurfaceToolAvailabilityResponse(tools=LocalWebSurfaceCommandRunner().inspect_tools())
+
     @app.get("/skills", response_model=SkillListResponse)
     def list_skills(include_non_production: bool = False) -> SkillListResponse:
         statuses = tuple(SkillStatus) if include_non_production else (SkillStatus.APPROVED,)
@@ -419,6 +453,40 @@ def create_app(
             engagement_id=engagement_id,
             run=discovery_run,
             ingestion=ingestion,
+            event=event,
+        )
+
+    @app.post("/engagements/{engagement_id}/web-surface:probe", response_model=WebSurfaceProbeResponse)
+    def run_web_surface_probe(engagement_id: str, request: WebSurfaceProbeRequest) -> WebSurfaceProbeResponse:
+        record = active_store.get_engagement(engagement_id)
+        require_quota_available(record.scope_snapshot.quotas, "http_probe", requested=len(request.asset_ids))
+        assets = tuple(active_store.get_asset(engagement_id, asset_id) for asset_id in request.asset_ids)
+        runner = None if request.profile.dry_run else LocalWebSurfaceCommandRunner()
+        probe_run = WebSurfaceProbeWorker(runner=runner).run(assets, profile=request.profile)
+        assessed_asset_ids = tuple(result.asset_id for result in probe_run.asset_results)
+        assessment = active_store.record_web_assessment(
+            engagement_id,
+            web_surface=probe_run.web_surface,
+            asset_ids=assessed_asset_ids,
+            candidate_findings=probe_run.candidate_findings,
+            evidence_refs=probe_run.evidence_refs,
+            actor=request.actor_id,
+            payload={
+                "run_id": probe_run.run_id,
+                "requested_asset_ids": list(request.asset_ids),
+                "assessed_asset_ids": list(assessed_asset_ids),
+                "dry_run": probe_run.dry_run,
+                "planned_command_count": len(probe_run.planned_commands),
+                "command_result_count": len(probe_run.command_results),
+                "warnings": list(probe_run.warnings),
+                "truncated": probe_run.truncated,
+            },
+        )
+        event = active_store.list_events(engagement_id)[-1]
+        return WebSurfaceProbeResponse(
+            engagement_id=engagement_id,
+            run=probe_run,
+            web_surface=assessment.web_surface,
             event=event,
         )
 
@@ -531,6 +599,7 @@ def _build_stage2_handoffs(
     *,
     model_config_store: LocalModelConfigStore,
 ) -> Stage2HandoffBuild:
+    assessment = _require_stage1_web_assessment(store, engagement_id, request.asset_ids)
     selection = store.select_targets(
         engagement_id,
         request.asset_ids,
@@ -543,6 +612,9 @@ def _build_stage2_handoffs(
         engagement_id=engagement_id,
         scope_snapshot=record.scope_snapshot,
         approved_assets=selection.selected_assets,
+        web_surface=assessment.web_surface,
+        candidate_findings=assessment.candidate_findings,
+        evidence_refs=assessment.evidence_refs,
     )
     handoffs = tuple(
         build_pentest_handoff(
@@ -584,3 +656,22 @@ def _build_stage2_handoffs(
         invocations=invocations,
         model_provider=model_provider,
     )
+
+
+def _require_stage1_web_assessment(
+    store: ControlPlaneStore,
+    engagement_id: str,
+    asset_ids: tuple[str, ...],
+):
+    assessment = store.get_web_assessment(engagement_id)
+    if assessment is None:
+        raise ContractViolation(
+            "Stage 2 handoff requires a completed Web surface assessment; approve assets and run web-surface:probe first"
+        )
+    assessed_ids = set(assessment.asset_ids)
+    missing = tuple(asset_id for asset_id in asset_ids if asset_id not in assessed_ids)
+    if missing:
+        raise ContractViolation(
+            "Stage 2 handoff requires Web surface assessment coverage for selected assets: " + ", ".join(missing)
+        )
+    return assessment

@@ -186,6 +186,60 @@ def test_control_plane_api_persists_passive_discovery_results_with_sql_store() -
         client.app.state.store.engine.dispose()
 
 
+def test_control_plane_api_persists_web_surface_assessment_with_sql_store() -> None:
+    with disposable_sqlite_path() as database_path:
+        database_url = sqlite_url(database_path)
+        settings = ServerSettings(database_url=database_url)
+        client = TestClient(create_app(settings=settings))
+        client.post(
+            "/engagements",
+            json={
+                "engagement_id": "eng-api-web-surface-sql-1",
+                "root_domains": ["example.test"],
+            },
+        )
+        ingested = client.post(
+            "/engagements/eng-api-web-surface-sql-1/assets:ingest",
+            json={
+                "discoveries": [
+                    {
+                        "asset_type": "subdomain",
+                        "value": "www.example.test",
+                        "source_id": "manual-1",
+                        "source_type": "operator_manual",
+                    }
+                ]
+            },
+        )
+        asset_id = ingested.json()["assets"][0]["asset_id"]
+        client.post(
+            "/engagements/eng-api-web-surface-sql-1/assets:approve",
+            json={"asset_ids": [asset_id], "actor_id": "operator"},
+        )
+        probed = client.post(
+            "/engagements/eng-api-web-surface-sql-1/web-surface:probe",
+            json={
+                "asset_ids": [asset_id],
+                "actor_id": "operator",
+                "profile": {"dry_run": True, "include_tlsx": False, "include_wafw00f": False, "include_cdncheck": False},
+            },
+        )
+        assert probed.status_code == 200
+
+        restarted_client = TestClient(create_app(settings=settings))
+        preview = restarted_client.post(
+            "/engagements/eng-api-web-surface-sql-1/handoffs:preview",
+            json={"asset_ids": [asset_id], "actor_id": "operator", "max_steps": 3},
+        )
+        events_response = restarted_client.get("/engagements/eng-api-web-surface-sql-1/events")
+
+        assert preview.status_code == 200
+        assert "https://www.example.test" in preview.json()["package"]["web_surface"]["urls"]
+        assert "web_surface.assessed" in [event["event_type"] for event in events_response.json()["events"]]
+        restarted_client.app.state.store.engine.dispose()
+        client.app.state.store.engine.dispose()
+
+
 def test_control_plane_api_persists_prepared_host_runs_with_sql_store() -> None:
     with disposable_sqlite_path() as database_path:
         database_url = sqlite_url(database_path)
@@ -217,6 +271,15 @@ def test_control_plane_api_persists_prepared_host_runs_with_sql_store() -> None:
             json={"asset_ids": [asset_id], "actor_id": "operator"},
         )
         assert approved.status_code == 200
+        probed = client.post(
+            "/engagements/eng-api-hostrun-sql-1/web-surface:probe",
+            json={
+                "asset_ids": [asset_id],
+                "actor_id": "operator",
+                "profile": {"dry_run": True, "include_tlsx": False, "include_wafw00f": False, "include_cdncheck": False},
+            },
+        )
+        assert probed.status_code == 200
         prepared = client.post(
             "/engagements/eng-api-hostrun-sql-1/host-runs:prepare",
             json={
@@ -274,6 +337,14 @@ def test_control_plane_api_persists_started_host_run_state_with_sql_store() -> N
         client.post(
             "/engagements/eng-api-hostrun-start-sql-1/assets:approve",
             json={"asset_ids": [asset_id], "actor_id": "operator"},
+        )
+        client.post(
+            "/engagements/eng-api-hostrun-start-sql-1/web-surface:probe",
+            json={
+                "asset_ids": [asset_id],
+                "actor_id": "operator",
+                "profile": {"dry_run": True, "include_tlsx": False, "include_wafw00f": False, "include_cdncheck": False},
+            },
         )
         prepared = client.post(
             "/engagements/eng-api-hostrun-start-sql-1/host-runs:prepare",

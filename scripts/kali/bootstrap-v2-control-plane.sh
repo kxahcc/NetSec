@@ -25,6 +25,7 @@ python -m pytest --basetemp artifacts/pytest-tmp \
   tests/unit/test_web_intel_boundary.py \
   tests/unit/test_web_intel_passive_discovery.py \
   tests/unit/test_web_intel_passive_runner.py \
+  tests/unit/test_web_intel_web_surface.py \
   tests/unit/test_skill_service_registry.py \
   tests/unit/test_model_config.py \
   tests/unit/test_host_run_scheduler.py \

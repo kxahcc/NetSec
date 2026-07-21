@@ -11,10 +11,13 @@ from netsec_v2_contracts import (
     ApprovalDecisionType,
     Asset,
     AssetStatus,
+    CandidateFinding,
     ContractViolation,
+    EvidenceReference,
     HostRunRecord,
     LayeredQuotas,
     ScopePolicySnapshot,
+    WebSurface,
     require_asset_approved,
     require_quota_available,
 )
@@ -62,6 +65,16 @@ class TargetSelectionResult:
     decision: ApprovalDecision
     selected_assets: tuple[Asset, ...]
     event: AgentEvent
+
+
+@dataclass(frozen=True)
+class WebAssessmentRecord:
+    engagement_id: str
+    asset_ids: tuple[str, ...] = field(default_factory=tuple)
+    web_surface: WebSurface = field(default_factory=WebSurface)
+    candidate_findings: tuple[CandidateFinding, ...] = field(default_factory=tuple)
+    evidence_refs: tuple[EvidenceReference, ...] = field(default_factory=tuple)
+    updated_at: datetime = field(default_factory=_utc_now)
 
 
 class ControlPlaneStore(Protocol):
@@ -113,6 +126,20 @@ class ControlPlaneStore(Protocol):
 
     def list_approvals(self, engagement_id: str) -> tuple[ApprovalDecision, ...]: ...
 
+    def record_web_assessment(
+        self,
+        engagement_id: str,
+        *,
+        web_surface: WebSurface,
+        asset_ids: tuple[str, ...] = (),
+        candidate_findings: tuple[CandidateFinding, ...] = (),
+        evidence_refs: tuple[EvidenceReference, ...] = (),
+        actor: str = "web_asset_agent",
+        payload: dict | None = None,
+    ) -> WebAssessmentRecord: ...
+
+    def get_web_assessment(self, engagement_id: str) -> WebAssessmentRecord | None: ...
+
     def append_event(
         self,
         engagement_id: str,
@@ -148,6 +175,7 @@ class InMemoryControlPlaneStore:
         self._events: dict[str, list[AgentEvent]] = {}
         self._approvals: dict[str, list[ApprovalDecision]] = {}
         self._host_runs: dict[str, dict[str, HostRunRecord]] = {}
+        self._web_assessments: dict[str, WebAssessmentRecord] = {}
 
     def create_engagement(self, request: EngagementCreateRequest) -> EngagementRecord:
         if request.engagement_id in self._engagements:
@@ -329,6 +357,45 @@ class InMemoryControlPlaneStore:
     def list_approvals(self, engagement_id: str) -> tuple[ApprovalDecision, ...]:
         self.get_engagement(engagement_id)
         return tuple(self._approvals[engagement_id])
+
+    def record_web_assessment(
+        self,
+        engagement_id: str,
+        *,
+        web_surface: WebSurface,
+        asset_ids: tuple[str, ...] = (),
+        candidate_findings: tuple[CandidateFinding, ...] = (),
+        evidence_refs: tuple[EvidenceReference, ...] = (),
+        actor: str = "web_asset_agent",
+        payload: dict | None = None,
+    ) -> WebAssessmentRecord:
+        self.get_engagement(engagement_id)
+        record = WebAssessmentRecord(
+            engagement_id=engagement_id,
+            asset_ids=tuple(asset_ids),
+            web_surface=web_surface,
+            candidate_findings=candidate_findings,
+            evidence_refs=evidence_refs,
+        )
+        self._web_assessments[engagement_id] = record
+        self.append_event(
+            engagement_id,
+            event_type="web_surface.assessed",
+            actor=actor,
+            payload={
+                "url_count": len(web_surface.urls),
+                "asset_ids": list(asset_ids),
+                "technology_count": len(web_surface.technologies),
+                "finding_count": len(candidate_findings),
+                "evidence_count": len(evidence_refs),
+                **(payload or {}),
+            },
+        )
+        return record
+
+    def get_web_assessment(self, engagement_id: str) -> WebAssessmentRecord | None:
+        self.get_engagement(engagement_id)
+        return self._web_assessments.get(engagement_id)
 
     def append_event(
         self,

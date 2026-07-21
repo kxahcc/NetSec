@@ -7,9 +7,11 @@
 
 ## 1. 产品定位
 
-NetSec Agent V2 是面向授权安全测试的智能渗透测试平台。V1 已具备面向单 IP/单目标的 L1/L2/L3、PoC、Command Primitive、L4/L5、EvidenceStore、SessionStore、checkpoint、ScopeGuard、PolicyEngine、Human Gate 和 `present` 支线；V2 在其前面增加 Web 资产发现与分析智能体，并把知识库、Skill、多 Agent、联网检索、Web 控制面和统一证据体系升级为平台能力。
+NetSec Agent V2 是面向授权安全测试的智能渗透测试平台，产品定位更接近成熟红队/ASM + Pentest Agent，而不是简单的 IP 扫描渗透 harness。V1 已具备面向单 IP/单目标的 L1/L2/L3、PoC、Command Primitive、L4/L5、EvidenceStore、SessionStore、checkpoint、ScopeGuard、PolicyEngine、Human Gate 和 `present` 支线；V2 补齐真实外部入口阶段，重点覆盖 Web/API/管理入口/云暴露面发现、归属边界判断、非破坏性 Web 安全候选验证，再把批准后的目标交给 Host Pentest Agent 深测，并把知识库、Skill、多 Agent、联网检索、Web 控制面和统一证据体系升级为平台能力。
 
 V2 的目标不是把几个开源项目直接拼接成新外壳，而是形成 NetSec 自己的系统：参考 PentAGI、Strix、PentestAgent 的成熟实现，选择性复用代码、接口模式和产品经验，最终落到可维护、可审计、可扩展的一方平台。
+
+V2 默认入口不得从识别到的 IP/Host 直接跳到端口扫描或深度利用。资产必须先完成归属、CDN/WAF、共享 IP、第三方 SaaS、跨域跳转等边界判断，由用户确认 scope，再由 Web Agent 形成 Web surface、安全候选和推荐路径。Host Agent 只消费已批准且已被 Web assessment 覆盖的目标 handoff。
 
 ## 2. 总体流程
 
@@ -49,6 +51,7 @@ AI 负责资产分析、路径规划、工具编排、失败归因和修复；�
 | R-V2-015 | Web 可配置模型供应商与本地 key | Operator Console 能配置 provider/model/base URL/API path/auth env/API key；key 不进入前端响应、命令、普通事件或 git |
 | R-V2-016 | Kali 工具链可迁移可预检 | 部署文档列出 Web 安全与 Host 渗透所需工具、安装方式、验证命令和缺失影响 |
 | R-V2-017 | 智能基础设施要提升 Agent 有效性 | Knowledge、Skill、状态、多 Agent、上下文和工具调用管理必须降低噪声、减少无用功、提高推进效率 |
+| R-V2-018 | V2 默认路径必须体现 ASM/Web 入口先行 | Web UI/API 默认流程为域名输入、资产发现、Web 攻击面、用户确认、Web 安全候选、目标选择、Host 深测；Host handoff 阻断未完成 Web assessment 覆盖的资产 |
 
 ## 4. 控制面架构
 
@@ -83,13 +86,16 @@ docs/v2/                  # SDD、计划、ADR、状态与验收
 | 关系建图 | `resolves_to`、`cname_to`、`belongs_to_asn`、`certificate_names`、`redirects_to`、`hosts_service` | 资产关系图 |
 | 归属判断 | CDN/WAF/云厂商、共享 IP、跨域跳转、通配 DNS、第三方 SaaS | 所有权置信度与边界风险 |
 | 第一次门控 | Web UI 批量审批资产、调整配额 | 已批准 Scope 与主动探测预算 |
-| 主动探测 | httpx、tlsx、wafw00f、cdncheck、naabu/Nmap、katana、截图、header/TLS/技术栈识别 | Web surface 与技术栈 |
-| 安全验证 | Nuclei safe templates、暴露面、管理入口、公开文件、弱配置、Web 漏洞信号 | 候选漏洞与 L3 前置证据 |
+| 主动探测 | httpx、tlsx、wafw00f、cdncheck、naabu/Nmap、katana、截图、header/TLS/技术栈识别 | Web surface、技术栈、存活入口 |
+| 攻击面识别 | 路径爬取、登录页、后台、API、GraphQL/OpenAPI、管理入口、云暴露面、公开文件和弱配置入口 | Web/API surface、入口分类、暴露面信号 |
+| 安全验证 | Nuclei safe templates、暴露面、管理入口、公开文件、弱配置、常见 Web 漏洞族信号 | 候选漏洞与 L3 前置证据 |
 | 推荐 | 基于技术栈、WAF、服务与漏洞族调用 Skill/RAG | 推荐 Skill 与知识引用 |
 
 默认分层配额：被动候选 10,000；DNS 验证 5,000；HTTP 探测 500；端口扫描 100；深度测试目标 5。调高必须经过用户确认。
 
 输出为 `AssetAssessmentPackage`，包含资产快照、批准 Scope、解析快照、Web surface、技术栈、证据引用、漏洞候选和建议测试路径。
+
+主动 Web 探测必须由已批准资产触发，并按 `http_probe` 配额执行。首发实现采用可审计的 probe profile：默认 dry-run 展示 httpx/tlsx/wafw00f/cdncheck 等安全命令；操作者显式确认后才由本地 runner 执行。Probe 结果汇总为最新 Web assessment，记录实际覆盖的资产 ID，供 Web UI 展示和 Stage 2 handoff 使用。Nuclei 只允许 safe profile 输出候选/L3 前置证据，不产生 Host 控制结论。被配额或 profile 截断、未实际纳入 assessment 的资产不能进入默认 Host handoff。
 
 ## 6. Host Pentest Agent
 
@@ -97,7 +103,7 @@ Host Pentest Agent 是 V1 的稳定服务适配层。它接收 `PentestHandoff`�
 
 V1 继续负责端口/服务复核、漏洞假设、Metasploit/PoC、proof-loop、Command Primitive、L4/L5 和报告证据。V2 首发硬验收终点为可验证 Command Primitive；反馈型 L4 与 L5 保持现有能力并保留原有人机门控。
 
-Host run 在控制面中分为 `prepared` 与 `start` 两个显式用户动作。`prepared` 只生成 `PentestHandoff`、V1 invocation、隔离 namespace 和审计事件；`start` 才由 scheduler 启动 V1 进程。V2 scheduler 不追加 `--execute` 或 `--confirmed`，也不允许从 V2 启动 `present` legacy path。高风险执行仍由 V1 的 Risk Mode、PolicyEngine、ScopeGuard 和 Human Gate 决定。
+Host run 在控制面中分为 `prepared` 与 `start` 两个显式用户动作。`prepared` 只生成 `PentestHandoff`、V1 invocation、隔离 namespace 和审计事件；`start` 才由 scheduler 启动 V1 进程。V2 默认 `handoffs:preview` 与 `host-runs:prepare` 要求目标资产已批准且已被 Web surface assessment 覆盖。V2 scheduler 不追加 `--execute` 或 `--confirmed`，也不允许从 V2 启动 `present` legacy path。高风险执行仍由 V1 的 Risk Mode、PolicyEngine、ScopeGuard 和 Human Gate 决定。
 
 模型 provider 元数据由 Web/API 配置并映射到 V1 CLI 的 `--provider`、`--model`、`--base-url`、`--api-path`、`--auth-env` 参数；API key 作为本地 runtime secret 注入 Host Agent 子进程环境，不写入 invocation 命令。
 

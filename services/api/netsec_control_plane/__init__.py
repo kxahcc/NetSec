@@ -22,6 +22,7 @@ from .store import (
     EngagementRecord,
     InMemoryControlPlaneStore,
     TargetSelectionResult,
+    WebAssessmentRecord,
 )
 
 __all__ = [
@@ -36,6 +37,7 @@ __all__ = [
     "HostRunScheduler",
     "LocalModelConfigStore",
     "TargetSelectionResult",
+    "WebAssessmentRecord",
     "LocalHostRunExecutor",
     "LOOPBACK_HOSTS",
     "ModelProviderDefaults",

@@ -15,7 +15,9 @@ from sqlalchemy import (
     Table,
     UniqueConstraint,
     create_engine,
+    inspect,
     select,
+    text,
     update,
 )
 from sqlalchemy.engine import Connection, Engine
@@ -26,10 +28,13 @@ from netsec_v2_contracts import (
     ApprovalDecisionType,
     Asset,
     AssetStatus,
+    CandidateFinding,
     ContractViolation,
+    EvidenceReference,
     HostRunRecord,
     LayeredQuotas,
     ScopePolicySnapshot,
+    WebSurface,
     require_asset_approved,
     require_quota_available,
 )
@@ -49,10 +54,11 @@ from .store import (
     EngagementRecord,
     InMemoryControlPlaneStore,
     TargetSelectionResult,
+    WebAssessmentRecord,
     _utc_now,
 )
 
-SCHEMA_VERSION = "netsec-control-plane/2"
+SCHEMA_VERSION = "netsec-control-plane/4"
 
 metadata = MetaData()
 
@@ -125,6 +131,17 @@ host_runs = Table(
     PrimaryKeyConstraint("engagement_id", "run_id"),
 )
 
+web_assessments = Table(
+    "control_plane_web_assessments",
+    metadata,
+    Column("engagement_id", String(128), primary_key=True),
+    Column("asset_ids", JSON, nullable=False),
+    Column("web_surface", JSON, nullable=False),
+    Column("candidate_findings", JSON, nullable=False),
+    Column("evidence_refs", JSON, nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+)
+
 
 class SqlControlPlaneStore:
     """Durable control-plane store for SQLite development and PostgreSQL production URLs."""
@@ -148,7 +165,8 @@ class SqlControlPlaneStore:
                 conn.execute(
                     control_plane_metadata.insert().values(key="schema_version", value=SCHEMA_VERSION)
                 )
-            elif current_version == "netsec-control-plane/1":
+            elif current_version in {"netsec-control-plane/1", "netsec-control-plane/2", "netsec-control-plane/3"}:
+                _migrate_schema(conn, current_version)
                 conn.execute(
                     update(control_plane_metadata)
                     .where(control_plane_metadata.c.key == "schema_version")
@@ -363,6 +381,85 @@ class SqlControlPlaneStore:
                 .order_by(approval_decisions.c.sequence_id)
             ).scalars()
             return tuple(ApprovalDecision.model_validate(row) for row in rows)
+
+    def record_web_assessment(
+        self,
+        engagement_id: str,
+        *,
+        web_surface: WebSurface,
+        asset_ids: tuple[str, ...] = (),
+        candidate_findings: tuple[CandidateFinding, ...] = (),
+        evidence_refs: tuple[EvidenceReference, ...] = (),
+        actor: str = "web_asset_agent",
+        payload: dict[str, Any] | None = None,
+    ) -> WebAssessmentRecord:
+        record = WebAssessmentRecord(
+            engagement_id=engagement_id,
+            asset_ids=tuple(asset_ids),
+            web_surface=web_surface,
+            candidate_findings=candidate_findings,
+            evidence_refs=evidence_refs,
+        )
+        with self.engine.begin() as conn:
+            self._get_engagement(conn, engagement_id)
+            exists = (
+                conn.execute(
+                    select(web_assessments.c.engagement_id).where(web_assessments.c.engagement_id == engagement_id)
+                ).scalar_one_or_none()
+                is not None
+            )
+            values = {
+                "engagement_id": engagement_id,
+                "asset_ids": list(asset_ids),
+                "web_surface": web_surface.model_dump(mode="json"),
+                "candidate_findings": [finding.model_dump(mode="json") for finding in candidate_findings],
+                "evidence_refs": [ref.model_dump(mode="json") for ref in evidence_refs],
+                "updated_at": record.updated_at,
+            }
+            if exists:
+                conn.execute(
+                    update(web_assessments)
+                    .where(web_assessments.c.engagement_id == engagement_id)
+                    .values(**values)
+                )
+            else:
+                conn.execute(web_assessments.insert().values(**values))
+            self._append_event(
+                conn,
+                engagement_id,
+                event_type="web_surface.assessed",
+                actor=actor,
+                payload={
+                    "url_count": len(web_surface.urls),
+                    "asset_ids": list(asset_ids),
+                    "technology_count": len(web_surface.technologies),
+                    "finding_count": len(candidate_findings),
+                    "evidence_count": len(evidence_refs),
+                    **(payload or {}),
+                },
+            )
+        return record
+
+    def get_web_assessment(self, engagement_id: str) -> WebAssessmentRecord | None:
+        with self.engine.begin() as conn:
+            self._get_engagement(conn, engagement_id)
+            row = (
+                conn.execute(select(web_assessments).where(web_assessments.c.engagement_id == engagement_id))
+                .mappings()
+                .one_or_none()
+            )
+            if row is None:
+                return None
+            return WebAssessmentRecord(
+                engagement_id=engagement_id,
+                asset_ids=tuple(row["asset_ids"] or ()),
+                web_surface=WebSurface.model_validate(row["web_surface"]),
+                candidate_findings=tuple(
+                    CandidateFinding.model_validate(item) for item in row["candidate_findings"]
+                ),
+                evidence_refs=tuple(EvidenceReference.model_validate(item) for item in row["evidence_refs"]),
+                updated_at=_coerce_datetime(row["updated_at"]),
+            )
 
     def append_event(
         self,
@@ -632,6 +729,20 @@ class SqlControlPlaneStore:
             )
         )
         return event
+
+
+def _migrate_schema(conn: Connection, current_version: str) -> None:
+    if current_version not in {"netsec-control-plane/1", "netsec-control-plane/2", "netsec-control-plane/3"}:
+        return
+    columns = {column["name"] for column in inspect(conn).get_columns("control_plane_web_assessments")}
+    if "asset_ids" in columns:
+        return
+    if conn.dialect.name == "postgresql":
+        conn.execute(
+            text("ALTER TABLE control_plane_web_assessments ADD COLUMN asset_ids JSON NOT NULL DEFAULT '[]'::json")
+        )
+        return
+    conn.execute(text("ALTER TABLE control_plane_web_assessments ADD COLUMN asset_ids JSON NOT NULL DEFAULT '[]'"))
 
 
 def create_control_plane_store(database_url: str | None = None) -> ControlPlaneStore:

@@ -101,10 +101,32 @@ def test_control_plane_api_runs_engagement_asset_approval_and_selection_flow() -
     assert selected.status_code == 200
     assert selected.json()["selected_assets"][0]["asset_id"] == asset_id
 
+    blocked_handoff = client.post(
+        "/engagements/eng-1/handoffs:preview",
+        json={"asset_ids": [asset_id], "actor_id": "operator", "max_steps": 3},
+    )
+
+    assert blocked_handoff.status_code == 400
+    assert "web-surface:probe" in blocked_handoff.json()["detail"]
+
+    probed = client.post(
+        "/engagements/eng-1/web-surface:probe",
+        json={
+            "asset_ids": [asset_id],
+            "actor_id": "operator",
+            "profile": {
+                "dry_run": True,
+                "include_tlsx": False,
+                "include_wafw00f": False,
+                "include_cdncheck": False,
+            },
+        },
+    )
     handoff = client.post(
         "/engagements/eng-1/handoffs:preview",
         json={"asset_ids": [asset_id], "actor_id": "operator", "max_steps": 3},
     )
+    assert probed.status_code == 200
     assert handoff.status_code == 200
     assert handoff.json()["handoffs"][0]["target"]["host"] == "www.example.test"
     assert "present" not in handoff.json()["invocations"][0]["command"]
@@ -116,6 +138,7 @@ def test_control_plane_api_runs_engagement_asset_approval_and_selection_flow() -
         "assets.ingested",
         "assets.approved",
         "targets.selected",
+        "web_surface.assessed",
         "targets.selected",
         "handoffs.previewed",
     ]
@@ -136,6 +159,8 @@ def test_operator_console_static_entrypoint_is_served() -> None:
     assert response.status_code == 200
     assert "NetSec V2 Operator Console" in response.text
     assert "Run passive discovery" in response.text
+    assert "Run web surface probe" in response.text
+    assert "Web Surface" in response.text
     assert "Skill Recommendations" in response.text
     assert "Model Provider" in response.text
     assert "Save model config" in response.text
@@ -218,6 +243,142 @@ def test_control_plane_api_runs_passive_discovery_and_ingests_candidates() -> No
     ]
 
 
+def test_control_plane_api_reports_web_surface_tool_availability() -> None:
+    client = TestClient(create_app())
+
+    response = client.get("/web-intel/web-surface/tools")
+
+    assert response.status_code == 200
+    assert [tool["binary"] for tool in response.json()["tools"]] == [
+        "httpx",
+        "tlsx",
+        "wafw00f",
+        "cdncheck",
+        "katana",
+        "nuclei",
+    ]
+
+
+def test_control_plane_api_runs_web_surface_probe_for_approved_assets_and_enriches_handoff() -> None:
+    client = TestClient(create_app())
+    client.post(
+        "/engagements",
+        json={
+            "engagement_id": "eng-web-surface-api-1",
+            "root_domains": ["example.test"],
+        },
+    )
+    ingested = client.post(
+        "/engagements/eng-web-surface-api-1/assets:ingest",
+        json={
+            "discoveries": [
+                {
+                    "asset_type": "subdomain",
+                    "value": "www.example.test",
+                    "source_id": "manual-1",
+                    "source_type": "operator_manual",
+                }
+            ]
+        },
+    )
+    asset_id = ingested.json()["assets"][0]["asset_id"]
+
+    blocked = client.post(
+        "/engagements/eng-web-surface-api-1/web-surface:probe",
+        json={"asset_ids": [asset_id], "actor_id": "operator"},
+    )
+    assert blocked.status_code == 400
+
+    client.post(
+        "/engagements/eng-web-surface-api-1/assets:approve",
+        json={"asset_ids": [asset_id], "actor_id": "operator"},
+    )
+    probed = client.post(
+        "/engagements/eng-web-surface-api-1/web-surface:probe",
+        json={
+            "asset_ids": [asset_id],
+            "actor_id": "operator",
+            "profile": {
+                "dry_run": True,
+                "include_tlsx": False,
+                "include_wafw00f": False,
+                "include_cdncheck": False,
+            },
+        },
+    )
+    preview = client.post(
+        "/engagements/eng-web-surface-api-1/handoffs:preview",
+        json={"asset_ids": [asset_id], "actor_id": "operator", "max_steps": 3},
+    )
+    events = client.get("/engagements/eng-web-surface-api-1/events")
+
+    assert probed.status_code == 200
+    assert probed.json()["run"]["dry_run"] is True
+    assert [command["tool_name"] for command in probed.json()["run"]["planned_commands"]] == ["httpx", "httpx"]
+    assert "https://www.example.test" in probed.json()["web_surface"]["urls"]
+    assert preview.status_code == 200
+    assert "https://www.example.test" in preview.json()["package"]["web_surface"]["urls"]
+    assert "web_surface.assessed" in [event["event_type"] for event in events.json()["events"]]
+
+
+def test_control_plane_api_blocks_handoff_for_assets_missing_web_assessment_coverage() -> None:
+    client = TestClient(create_app())
+    client.post(
+        "/engagements",
+        json={
+            "engagement_id": "eng-web-coverage-api-1",
+            "root_domains": ["example.test"],
+        },
+    )
+    ingested = client.post(
+        "/engagements/eng-web-coverage-api-1/assets:ingest",
+        json={
+            "discoveries": [
+                {
+                    "asset_type": "subdomain",
+                    "value": "one.example.test",
+                    "source_id": "manual-1",
+                    "source_type": "operator_manual",
+                },
+                {
+                    "asset_type": "subdomain",
+                    "value": "two.example.test",
+                    "source_id": "manual-2",
+                    "source_type": "operator_manual",
+                },
+            ]
+        },
+    )
+    asset_ids = [asset["asset_id"] for asset in ingested.json()["assets"]]
+    client.post(
+        "/engagements/eng-web-coverage-api-1/assets:approve",
+        json={"asset_ids": asset_ids, "actor_id": "operator"},
+    )
+    probed = client.post(
+        "/engagements/eng-web-coverage-api-1/web-surface:probe",
+        json={
+            "asset_ids": asset_ids,
+            "actor_id": "operator",
+            "profile": {
+                "dry_run": True,
+                "max_assets": 1,
+                "include_tlsx": False,
+                "include_wafw00f": False,
+                "include_cdncheck": False,
+            },
+        },
+    )
+    blocked = client.post(
+        "/engagements/eng-web-coverage-api-1/handoffs:preview",
+        json={"asset_ids": [asset_ids[1]], "actor_id": "operator", "max_steps": 3},
+    )
+
+    assert probed.status_code == 200
+    assert probed.json()["run"]["truncated"] is True
+    assert blocked.status_code == 400
+    assert "Web surface assessment coverage" in blocked.json()["detail"]
+
+
 def test_control_plane_api_prepares_host_runs_from_approved_assets() -> None:
     client = TestClient(create_app())
     client.post(
@@ -246,6 +407,29 @@ def test_control_plane_api_prepares_host_runs_from_approved_assets() -> None:
         "/engagements/eng-hostrun-api-1/assets:approve",
         json={"asset_ids": [asset_id], "actor_id": "operator"},
     )
+    blocked_prepare = client.post(
+        "/engagements/eng-hostrun-api-1/host-runs:prepare",
+        json={
+            "asset_ids": [asset_id],
+            "actor_id": "operator",
+            "reason": "operator staged host run",
+            "skill_refs": ["web-safe-recon"],
+            "max_steps": 3,
+        },
+    )
+    client.post(
+        "/engagements/eng-hostrun-api-1/web-surface:probe",
+        json={
+            "asset_ids": [asset_id],
+            "actor_id": "operator",
+            "profile": {
+                "dry_run": True,
+                "include_tlsx": False,
+                "include_wafw00f": False,
+                "include_cdncheck": False,
+            },
+        },
+    )
 
     prepared = client.post(
         "/engagements/eng-hostrun-api-1/host-runs:prepare",
@@ -259,6 +443,7 @@ def test_control_plane_api_prepares_host_runs_from_approved_assets() -> None:
     )
     listed = client.get("/engagements/eng-hostrun-api-1/host-runs")
 
+    assert blocked_prepare.status_code == 400
     assert prepared.status_code == 200
     assert prepared.json()["host_runs"][0]["status"] == "prepared"
     assert prepared.json()["host_runs"][0]["execution_requested"] is False
@@ -295,6 +480,19 @@ def test_control_plane_api_starts_prepared_host_run_with_explicit_operator_actio
     client.post(
         "/engagements/eng-hostrun-start-api-1/assets:approve",
         json={"asset_ids": [asset_id], "actor_id": "operator"},
+    )
+    client.post(
+        "/engagements/eng-hostrun-start-api-1/web-surface:probe",
+        json={
+            "asset_ids": [asset_id],
+            "actor_id": "operator",
+            "profile": {
+                "dry_run": True,
+                "include_tlsx": False,
+                "include_wafw00f": False,
+                "include_cdncheck": False,
+            },
+        },
     )
     prepared = client.post(
         "/engagements/eng-hostrun-start-api-1/host-runs:prepare",
@@ -397,6 +595,19 @@ def test_control_plane_api_passes_configured_model_provider_to_host_invocation()
         client.post(
             "/engagements/eng-hostrun-model-api-1/assets:approve",
             json={"asset_ids": [asset_id], "actor_id": "operator"},
+        )
+        client.post(
+            "/engagements/eng-hostrun-model-api-1/web-surface:probe",
+            json={
+                "asset_ids": [asset_id],
+                "actor_id": "operator",
+                "profile": {
+                    "dry_run": True,
+                    "include_tlsx": False,
+                    "include_wafw00f": False,
+                    "include_cdncheck": False,
+                },
+            },
         )
 
         prepared = client.post(

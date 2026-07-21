@@ -10,6 +10,7 @@ Initial contract set:
 | `Asset` | Domain, subdomain, IP, CIDR, ASN, URL, certificate, service, and Web endpoint identity |
 | `AssetRelation` | Graph edges such as `resolves_to`, `cname_to`, `belongs_to_asn`, `redirects_to`, and `hosts_service` |
 | `EvidenceReference` | Target-bound pointer to raw artifact, callback, readback, session, screenshot, report fragment, or tool output |
+| `WebSurface` | Stage 1 Web/API surface summary: URLs, observed paths, API endpoints, admin/login interfaces, exposure signals, technologies, WAF/CDN, services, and screenshots |
 | `AssetAssessmentPackage` | Stage 1 output consumed by target selection and handoff generation |
 | `PentestHandoff` | Versioned handoff from Web Asset Agent/control plane into isolated V1 Host Pentest runs |
 | `HostRunRecord` | Prepared or executing Host Pentest run state with handoff, invocation command, status, and timing |
@@ -20,4 +21,5 @@ Rules:
 
 - Contracts are versioned before implementation code depends on them.
 - Contract tests must cover candidate-to-approved transitions, quota enforcement, cross-domain redirects, evidence target binding, and Host run isolation.
+- Default V2 Stage 2 handoff requires approved targets to be covered by a Web surface assessment; V1 legacy paths remain separate.
 - Agent-to-Agent exchange uses these schemas and evidence references, not unlimited raw context.

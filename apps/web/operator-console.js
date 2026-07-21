@@ -275,7 +275,8 @@ $("createEngagement").addEventListener("click", async () => {
     state.selectedSkillRefs = [];
     $("activeEngagement").textContent = payload.engagement_id;
     setOutput("scopePreview", payload.scope_snapshot);
-    setOutput("handoffPreview", "Approve an asset and preview a handoff.");
+    setOutput("handoffPreview", "Approve an asset, run Web surface assessment, then preview a handoff.");
+    setOutput("webSurfaceOutput", "Approve an asset, then run a Web surface probe.");
     renderSkillRecommendations([]);
     await refreshAll();
   } catch (error) {
@@ -387,6 +388,43 @@ $("approveSelected").addEventListener("click", async () => {
   }
 });
 
+$("probeWebSurface").addEventListener("click", async () => {
+  if (!state.engagementId || !state.selectedAssetId) {
+    setOutput("webSurfaceOutput", "Select and approve an asset first.");
+    return;
+  }
+  try {
+    const payload = await api(`/engagements/${state.engagementId}/web-surface:probe`, {
+      method: "POST",
+      body: JSON.stringify({
+        asset_ids: [state.selectedAssetId],
+        actor_id: "operator",
+        profile: {
+          dry_run: $("webSurfaceDryRun").checked,
+          include_httpx: true,
+          include_tlsx: true,
+          include_wafw00f: true,
+          include_cdncheck: true,
+          include_katana: false,
+          include_nuclei_safe: false,
+        },
+      }),
+    });
+    setOutput("webSurfaceOutput", {
+      web_surface: payload.web_surface,
+      planned_commands: payload.run.planned_commands,
+      command_results: payload.run.command_results,
+      candidate_findings: payload.run.candidate_findings,
+      warnings: payload.run.warnings,
+      dry_run: payload.run.dry_run,
+    });
+    await refreshAll();
+  } catch (error) {
+    setOutput("webSurfaceOutput", error.message);
+    await refreshAll();
+  }
+});
+
 $("previewHandoff").addEventListener("click", async () => {
   if (!state.engagementId || !state.selectedAssetId) {
     setOutput("handoffPreview", "Select and approve an asset first.");
@@ -467,4 +505,5 @@ async function startHostRun(runId) {
 refreshHealth();
 refreshModelProvider();
 renderSkillRecommendations([]);
+setOutput("webSurfaceOutput", "Create an engagement, approve an asset, then run a Web surface probe before Host handoff.");
 refreshAll();

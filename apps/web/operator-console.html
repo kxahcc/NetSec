@@ -125,10 +125,25 @@
           <button id="runPassiveDiscovery">Run passive discovery</button>
           <button id="ingestAsset">Ingest candidate</button>
           <button id="approveSelected">Approve selected</button>
+          <button id="probeWebSurface">Run web surface probe</button>
           <button id="previewHandoff">Preview handoff</button>
           <button id="prepareHostRun" class="primary">Prepare Host run</button>
         </div>
+        <p class="hint">V2 default flow requires asset approval and Web surface assessment before Host handoff.</p>
+        <label class="inline-check">
+          <input id="webSurfaceDryRun" type="checkbox" checked />
+          Dry-run Web surface commands first
+        </label>
         <div id="assetsTable" class="table-shell"></div>
+      </section>
+
+      <section class="panel web-surface-panel">
+        <div class="panel-heading">
+          <h2>Web Surface</h2>
+          <span>Approved active probe</span>
+        </div>
+        <p class="hint">Only approved assets can be probed. Default dry-run shows the exact safe commands before execution. Results classify URLs, paths, API, admin, login, exposure, technology, WAF and CDN signals.</p>
+        <pre id="webSurfaceOutput" class="output tall"></pre>
       </section>
 
       <section class="panel handoff-panel">
@@ -136,6 +151,7 @@
           <h2>Handoff Preview</h2>
           <span>Stage 2 boundary</span>
         </div>
+        <p class="hint">Preview and prepare are blocked until the selected asset is covered by Web surface assessment.</p>
         <pre id="handoffPreview" class="output tall"></pre>
       </section>
 

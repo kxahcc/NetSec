@@ -1,0 +1,824 @@
+from __future__ import annotations
+
+import json
+import hashlib
+import shutil
+import subprocess
+from collections.abc import Iterable, Sequence
+from pathlib import Path
+from typing import Any, Protocol
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from netsec_v2_contracts import (
+    Asset,
+    AssetStatus,
+    AssetType,
+    CandidateFinding,
+    ContractViolation,
+    EvidenceReference,
+    EvidenceStage,
+    EvidenceType,
+    TargetBinding,
+    WebSurface,
+    require_asset_approved,
+    require_stage1_action_allowed,
+)
+
+
+class WebSurfaceProbeProfile(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    tool_names: tuple[str, ...] = Field(default_factory=tuple)
+    dry_run: bool = True
+    max_assets: int | None = Field(default=None, ge=0)
+    include_httpx: bool = True
+    include_tlsx: bool = True
+    include_wafw00f: bool = True
+    include_cdncheck: bool = True
+    include_katana: bool = False
+    include_nuclei_safe: bool = False
+
+
+class WebSurfaceProbeCommand(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    tool_name: str = Field(min_length=1)
+    asset_id: str = Field(min_length=1)
+    argv: tuple[str, ...] = Field(min_length=1)
+    stdin: str | None = None
+    env_keys: tuple[str, ...] = Field(default_factory=tuple)
+    safe_only: bool = True
+    evidence_hint: str | None = None
+
+
+class WebSurfaceProbeCommandResult(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    command: WebSurfaceProbeCommand
+    exit_code: int
+    stdout: str = ""
+    stderr: str = ""
+    timed_out: bool = False
+    stdout_truncated: bool = False
+    stderr_truncated: bool = False
+
+
+class WebSurfaceToolAvailability(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    binary: str
+    available: bool
+    resolved_path: str | None = None
+
+
+class WebSurfaceProbeAssetResult(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    asset_id: str
+    target: str
+    planned_commands: tuple[WebSurfaceProbeCommand, ...] = Field(default_factory=tuple)
+    command_results: tuple[WebSurfaceProbeCommandResult, ...] = Field(default_factory=tuple)
+    web_surface: WebSurface = Field(default_factory=WebSurface)
+    candidate_findings: tuple[CandidateFinding, ...] = Field(default_factory=tuple)
+    evidence_refs: tuple[EvidenceReference, ...] = Field(default_factory=tuple)
+    warnings: tuple[str, ...] = Field(default_factory=tuple)
+
+
+class WebSurfaceProbeRunResult(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    run_id: str = Field(min_length=1)
+    dry_run: bool
+    asset_results: tuple[WebSurfaceProbeAssetResult, ...] = Field(default_factory=tuple)
+    planned_commands: tuple[WebSurfaceProbeCommand, ...] = Field(default_factory=tuple)
+    command_results: tuple[WebSurfaceProbeCommandResult, ...] = Field(default_factory=tuple)
+    web_surface: WebSurface = Field(default_factory=WebSurface)
+    candidate_findings: tuple[CandidateFinding, ...] = Field(default_factory=tuple)
+    evidence_refs: tuple[EvidenceReference, ...] = Field(default_factory=tuple)
+    warnings: tuple[str, ...] = Field(default_factory=tuple)
+    truncated: bool = False
+
+
+class WebSurfaceCommandRunner(Protocol):
+    def run(self, command: WebSurfaceProbeCommand) -> WebSurfaceProbeCommandResult: ...
+
+
+class WebSurfaceToolExecutionPolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    allowed_binaries: tuple[str, ...] = (
+        "httpx",
+        "tlsx",
+        "wafw00f",
+        "cdncheck",
+        "katana",
+        "nuclei",
+    )
+    timeout_seconds: float = Field(default=120.0, gt=0)
+    max_stdout_bytes: int = Field(default=2_000_000, ge=1024)
+    max_stderr_bytes: int = Field(default=200_000, ge=1024)
+
+
+class LocalWebSurfaceCommandRunner:
+    """Local subprocess runner for non-destructive Web surface tooling."""
+
+    def __init__(self, policy: WebSurfaceToolExecutionPolicy | None = None) -> None:
+        self.policy = policy or WebSurfaceToolExecutionPolicy()
+
+    def run(self, command: WebSurfaceProbeCommand) -> WebSurfaceProbeCommandResult:
+        if not command.safe_only:
+            return WebSurfaceProbeCommandResult(
+                command=command,
+                exit_code=126,
+                stderr="command is not marked safe_only",
+            )
+        if not self._is_allowed(command.argv[0]):
+            return WebSurfaceProbeCommandResult(
+                command=command,
+                exit_code=126,
+                stderr=f"binary {command.argv[0]!r} is not allowed for Web surface probing",
+            )
+        try:
+            completed = subprocess.run(
+                list(command.argv),
+                check=False,
+                capture_output=True,
+                text=True,
+                input=command.stdin,
+                timeout=self.policy.timeout_seconds,
+            )
+        except FileNotFoundError:
+            return WebSurfaceProbeCommandResult(
+                command=command,
+                exit_code=127,
+                stderr=f"binary {command.argv[0]!r} was not found",
+            )
+        except subprocess.TimeoutExpired as exc:
+            stdout = _coerce_output(exc.stdout)
+            stderr = _coerce_output(exc.stderr) or "command timed out"
+            return WebSurfaceProbeCommandResult(
+                command=command,
+                exit_code=124,
+                stdout=_truncate_text(stdout, self.policy.max_stdout_bytes),
+                stderr=_truncate_text(stderr, self.policy.max_stderr_bytes),
+                timed_out=True,
+                stdout_truncated=_is_truncated(stdout, self.policy.max_stdout_bytes),
+                stderr_truncated=_is_truncated(stderr, self.policy.max_stderr_bytes),
+            )
+        stdout = completed.stdout or ""
+        stderr = completed.stderr or ""
+        return WebSurfaceProbeCommandResult(
+            command=command,
+            exit_code=completed.returncode,
+            stdout=_truncate_text(stdout, self.policy.max_stdout_bytes),
+            stderr=_truncate_text(stderr, self.policy.max_stderr_bytes),
+            stdout_truncated=_is_truncated(stdout, self.policy.max_stdout_bytes),
+            stderr_truncated=_is_truncated(stderr, self.policy.max_stderr_bytes),
+        )
+
+    def inspect_tools(self) -> tuple[WebSurfaceToolAvailability, ...]:
+        return tuple(
+            WebSurfaceToolAvailability(
+                binary=binary,
+                available=(resolved := shutil.which(binary)) is not None,
+                resolved_path=resolved,
+            )
+            for binary in self.policy.allowed_binaries
+        )
+
+    def _is_allowed(self, binary: str) -> bool:
+        requested = {binary, Path(binary).name}
+        return bool(requested & set(self.policy.allowed_binaries))
+
+
+class WebSurfaceProbeWorker:
+    def __init__(
+        self,
+        *,
+        runner: WebSurfaceCommandRunner | None = None,
+    ) -> None:
+        self.runner = runner
+
+    def run(
+        self,
+        assets: Sequence[Asset],
+        *,
+        profile: WebSurfaceProbeProfile | None = None,
+    ) -> WebSurfaceProbeRunResult:
+        active_profile = profile or WebSurfaceProbeProfile()
+        require_stage1_action_allowed("web_surface_probe")
+        run_id = f"web_surface_{uuid4().hex}"
+        approved_assets = _approved_assets(assets)
+        max_assets = active_profile.max_assets if active_profile.max_assets is not None else len(approved_assets)
+        truncated = len(approved_assets) > max_assets
+        selected_assets = approved_assets[:max_assets]
+        warnings = []
+        if truncated:
+            warnings.append(f"web surface asset quota truncated {len(approved_assets)} assets to {max_assets}")
+
+        asset_results = tuple(
+            self._probe_asset(asset, profile=active_profile, run_id=run_id) for asset in selected_assets
+        )
+        return WebSurfaceProbeRunResult(
+            run_id=run_id,
+            dry_run=active_profile.dry_run,
+            asset_results=asset_results,
+            planned_commands=tuple(command for result in asset_results for command in result.planned_commands),
+            command_results=tuple(command for result in asset_results for command in result.command_results),
+            web_surface=_merge_web_surfaces(result.web_surface for result in asset_results),
+            candidate_findings=tuple(finding for result in asset_results for finding in result.candidate_findings),
+            evidence_refs=tuple(ref for result in asset_results for ref in result.evidence_refs),
+            warnings=tuple([*warnings, *(warning for result in asset_results for warning in result.warnings)]),
+            truncated=truncated,
+        )
+
+    def _probe_asset(
+        self,
+        asset: Asset,
+        *,
+        profile: WebSurfaceProbeProfile,
+        run_id: str,
+    ) -> WebSurfaceProbeAssetResult:
+        try:
+            target = web_probe_target(asset)
+        except ContractViolation as exc:
+            return WebSurfaceProbeAssetResult(asset_id=asset.asset_id, target=asset.value, warnings=(str(exc),))
+        commands = tuple(_commands_for_asset(asset, target, profile=profile))
+        if profile.dry_run:
+            return WebSurfaceProbeAssetResult(
+                asset_id=asset.asset_id,
+                target=target,
+                planned_commands=commands,
+                web_surface=_surface_from_target(target),
+            )
+        if self.runner is None:
+            return WebSurfaceProbeAssetResult(
+                asset_id=asset.asset_id,
+                target=target,
+                planned_commands=commands,
+                warnings=("web surface runner is required when dry_run is false",),
+                web_surface=_surface_from_target(target),
+            )
+        results: list[WebSurfaceProbeCommandResult] = []
+        warnings: list[str] = []
+        evidence_refs: list[EvidenceReference] = []
+        surface_fragments: list[WebSurface] = [_surface_from_target(target)]
+        findings: list[CandidateFinding] = []
+        for command in commands:
+            result = self.runner.run(command)
+            results.append(result)
+            if result.exit_code != 0:
+                warnings.append(f"{command.tool_name} exited {result.exit_code} for {target}: {result.stderr.strip()}")
+            if result.stdout or result.stderr:
+                evidence_refs.append(_evidence_ref(run_id, asset, command, result))
+            parsed = parse_web_surface_command_result(result, run_id=run_id, asset=asset)
+            surface_fragments.append(parsed.web_surface)
+            findings.extend(parsed.candidate_findings)
+            warnings.extend(parsed.warnings)
+        return WebSurfaceProbeAssetResult(
+            asset_id=asset.asset_id,
+            target=target,
+            planned_commands=commands,
+            command_results=tuple(results),
+            web_surface=_merge_web_surfaces(surface_fragments),
+            candidate_findings=tuple(findings),
+            evidence_refs=tuple(evidence_refs),
+            warnings=tuple(warnings),
+        )
+
+
+class ParsedWebSurfaceResult(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    web_surface: WebSurface = Field(default_factory=WebSurface)
+    candidate_findings: tuple[CandidateFinding, ...] = Field(default_factory=tuple)
+    warnings: tuple[str, ...] = Field(default_factory=tuple)
+
+
+def web_probe_target(asset: Asset) -> str:
+    require_asset_approved(asset)
+    if asset.asset_type is AssetType.URL:
+        return asset.value
+    if asset.asset_type in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN, AssetType.IP}:
+        return asset.value
+    raise ContractViolation(f"asset type {asset.asset_type.value} cannot be used for Web surface probing")
+
+
+def parse_web_surface_command_result(
+    result: WebSurfaceProbeCommandResult,
+    *,
+    run_id: str,
+    asset: Asset,
+) -> ParsedWebSurfaceResult:
+    if result.command.tool_name == "httpx":
+        return parse_httpx_jsonl(result.stdout)
+    if result.command.tool_name == "nuclei_safe":
+        return parse_nuclei_jsonl(result.stdout, run_id=run_id, asset=asset, evidence_hint=result.command.evidence_hint)
+    if result.command.tool_name == "wafw00f":
+        return parse_wafw00f_output(result.stdout)
+    if result.command.tool_name == "cdncheck":
+        return parse_cdncheck_output(result.stdout)
+    if result.command.tool_name == "tlsx":
+        return parse_tlsx_jsonl(result.stdout)
+    if result.command.tool_name == "katana":
+        return parse_katana_jsonl(result.stdout)
+    return ParsedWebSurfaceResult()
+
+
+def parse_httpx_jsonl(stdout: str) -> ParsedWebSurfaceResult:
+    urls: list[str] = []
+    observed_paths: list[str] = []
+    api_endpoints: list[str] = []
+    admin_interfaces: list[str] = []
+    login_interfaces: list[str] = []
+    exposure_signals: list[str] = []
+    technologies: list[str] = []
+    services: list[str] = []
+    warnings: list[str] = []
+    for line_number, document in _iter_jsonl(stdout, "httpx", warnings):
+        if not isinstance(document, dict):
+            warnings.append(f"httpx JSONL line {line_number} was not an object")
+            continue
+        url = _first_string(document, ("url", "input", "host"))
+        if url:
+            normalized_url = _url_with_scheme(url, document)
+            urls.append(normalized_url)
+            classification = _classify_web_url(normalized_url)
+            observed_paths.extend(classification["observed_paths"])
+            api_endpoints.extend(classification["api_endpoints"])
+            admin_interfaces.extend(classification["admin_interfaces"])
+            login_interfaces.extend(classification["login_interfaces"])
+            exposure_signals.extend(classification["exposure_signals"])
+            services.append(_service_from_url(normalized_url))
+        tech_values = document.get("tech")
+        if isinstance(tech_values, list):
+            technologies.extend(str(item) for item in tech_values if str(item).strip())
+        webserver = document.get("webserver")
+        if isinstance(webserver, str) and webserver.strip():
+            technologies.append(webserver.strip())
+        title = document.get("title")
+        if isinstance(title, str) and title.strip():
+            technologies.append(f"title:{title.strip()[:80]}")
+    return ParsedWebSurfaceResult(
+        web_surface=WebSurface(
+            urls=tuple(_dedupe(urls)),
+            observed_paths=tuple(_dedupe(observed_paths)),
+            api_endpoints=tuple(_dedupe(api_endpoints)),
+            admin_interfaces=tuple(_dedupe(admin_interfaces)),
+            login_interfaces=tuple(_dedupe(login_interfaces)),
+            exposure_signals=tuple(_dedupe(exposure_signals)),
+            technologies=tuple(_dedupe(technologies)),
+            services=tuple(_dedupe(services)),
+        ),
+        warnings=tuple(warnings),
+    )
+
+
+def parse_nuclei_jsonl(
+    stdout: str,
+    *,
+    run_id: str,
+    asset: Asset,
+    evidence_hint: str | None,
+) -> ParsedWebSurfaceResult:
+    findings: list[CandidateFinding] = []
+    warnings: list[str] = []
+    for _, document in _iter_jsonl(stdout, "nuclei", warnings):
+        if not isinstance(document, dict):
+            continue
+        info = document.get("info") if isinstance(document.get("info"), dict) else {}
+        title = _coerce_str(info.get("name")) or _coerce_str(document.get("template-id")) or "Nuclei safe finding"
+        category = _coerce_str(document.get("template-id")) or "nuclei_safe"
+        severity = _coerce_str(info.get("severity")) or "unknown"
+        evidence_id = f"evidence_{run_id}_{asset.asset_id}_nuclei"
+        findings.append(
+            CandidateFinding(
+                finding_id=f"finding_{run_id}_{len(findings) + 1}",
+                title=title,
+                category=category,
+                severity_signal=severity,
+                stage_cap="l3_candidate",
+                evidence_refs=(
+                    EvidenceReference(
+                        evidence_id=evidence_id,
+                        stage=EvidenceStage.WEB_ASSET,
+                        target_binding=_target_binding(asset),
+                        artifact_uri=evidence_hint or f"web-surface://{run_id}/{asset.asset_id}/nuclei",
+                        evidence_type=EvidenceType.RAW_OUTPUT,
+                    ),
+                ),
+            )
+        )
+    return ParsedWebSurfaceResult(candidate_findings=tuple(findings), warnings=tuple(warnings))
+
+
+def parse_wafw00f_output(stdout: str) -> ParsedWebSurfaceResult:
+    if not stdout.strip():
+        return ParsedWebSurfaceResult()
+    try:
+        document = json.loads(stdout)
+    except json.JSONDecodeError:
+        detected = _best_effort_keyword(stdout, ("cloudflare", "akamai", "imperva", "sucuri", "aws", "azure"))
+        return ParsedWebSurfaceResult(web_surface=WebSurface(waf=detected))
+    waf = _extract_named_value(document, ("waf", "firewall", "detected_by", "manufacturer"))
+    return ParsedWebSurfaceResult(web_surface=WebSurface(waf=waf))
+
+
+def parse_cdncheck_output(stdout: str) -> ParsedWebSurfaceResult:
+    if not stdout.strip():
+        return ParsedWebSurfaceResult()
+    warnings: list[str] = []
+    cdn_values: list[str] = []
+    for _, document in _iter_jsonl(stdout, "cdncheck", warnings):
+        cdn = _extract_named_value(document, ("cdn", "provider", "matched"))
+        if cdn:
+            cdn_values.append(cdn)
+    if not cdn_values:
+        detected = _best_effort_keyword(stdout, ("cloudflare", "akamai", "fastly", "cloudfront", "azure", "google"))
+        if detected:
+            cdn_values.append(detected)
+    return ParsedWebSurfaceResult(
+        web_surface=WebSurface(cdn=", ".join(_dedupe(cdn_values)) or None),
+        warnings=tuple(warnings),
+    )
+
+
+def parse_tlsx_jsonl(stdout: str) -> ParsedWebSurfaceResult:
+    technologies: list[str] = []
+    warnings: list[str] = []
+    for _, document in _iter_jsonl(stdout, "tlsx", warnings):
+        issuer = _extract_named_value(document, ("issuer_cn", "issuer", "issuer_org"))
+        subject = _extract_named_value(document, ("subject_cn", "subject"))
+        if issuer:
+            technologies.append(f"tls-issuer:{issuer}")
+        if subject:
+            technologies.append(f"tls-subject:{subject}")
+    return ParsedWebSurfaceResult(web_surface=WebSurface(technologies=tuple(_dedupe(technologies))), warnings=tuple(warnings))
+
+
+def parse_katana_jsonl(stdout: str) -> ParsedWebSurfaceResult:
+    urls: list[str] = []
+    observed_paths: list[str] = []
+    api_endpoints: list[str] = []
+    admin_interfaces: list[str] = []
+    login_interfaces: list[str] = []
+    exposure_signals: list[str] = []
+    warnings: list[str] = []
+    for _, document in _iter_jsonl(stdout, "katana", warnings):
+        url = _first_string(document, ("request", "url", "endpoint"))
+        if url:
+            urls.append(url)
+            classification = _classify_web_url(url)
+            observed_paths.extend(classification["observed_paths"])
+            api_endpoints.extend(classification["api_endpoints"])
+            admin_interfaces.extend(classification["admin_interfaces"])
+            login_interfaces.extend(classification["login_interfaces"])
+            exposure_signals.extend(classification["exposure_signals"])
+    return ParsedWebSurfaceResult(
+        web_surface=WebSurface(
+            urls=tuple(_dedupe(urls)),
+            observed_paths=tuple(_dedupe(observed_paths)),
+            api_endpoints=tuple(_dedupe(api_endpoints)),
+            admin_interfaces=tuple(_dedupe(admin_interfaces)),
+            login_interfaces=tuple(_dedupe(login_interfaces)),
+            exposure_signals=tuple(_dedupe(exposure_signals)),
+        ),
+        warnings=tuple(warnings),
+    )
+
+
+def _commands_for_asset(
+    asset: Asset,
+    target: str,
+    *,
+    profile: WebSurfaceProbeProfile,
+) -> Iterable[WebSurfaceProbeCommand]:
+    selected = set(profile.tool_names)
+    urls = _candidate_urls(target)
+    host = _host_for_tools(target)
+    if profile.include_httpx and _tool_enabled("httpx", selected):
+        for url in urls:
+            yield WebSurfaceProbeCommand(
+                tool_name="httpx",
+                asset_id=asset.asset_id,
+                argv=("httpx", "-u", url, "-json", "-silent", "-title", "-tech-detect", "-status-code", "-location"),
+                evidence_hint=f"web-surface://{asset.asset_id}/httpx/{url}",
+            )
+    if profile.include_tlsx and host and _tool_enabled("tlsx", selected):
+        yield WebSurfaceProbeCommand(
+            tool_name="tlsx",
+            asset_id=asset.asset_id,
+            argv=("tlsx", "-json", "-silent"),
+            stdin=f"{host}\n",
+            evidence_hint=f"web-surface://{asset.asset_id}/tlsx/{host}",
+        )
+    if profile.include_wafw00f and _tool_enabled("wafw00f", selected):
+        for url in urls[:1]:
+            yield WebSurfaceProbeCommand(
+                tool_name="wafw00f",
+                asset_id=asset.asset_id,
+                argv=("wafw00f", url, "-o", "-", "-f", "json"),
+                evidence_hint=f"web-surface://{asset.asset_id}/wafw00f/{url}",
+            )
+    if profile.include_cdncheck and host and _tool_enabled("cdncheck", selected):
+        yield WebSurfaceProbeCommand(
+            tool_name="cdncheck",
+            asset_id=asset.asset_id,
+            argv=("cdncheck", "-i", host, "-json"),
+            evidence_hint=f"web-surface://{asset.asset_id}/cdncheck/{host}",
+        )
+    if profile.include_katana and _tool_enabled("katana", selected):
+        for url in urls[:1]:
+            yield WebSurfaceProbeCommand(
+                tool_name="katana",
+                asset_id=asset.asset_id,
+                argv=("katana", "-u", url, "-json", "-silent"),
+                evidence_hint=f"web-surface://{asset.asset_id}/katana/{url}",
+            )
+    if profile.include_nuclei_safe and _tool_enabled("nuclei_safe", selected):
+        for url in urls:
+            yield WebSurfaceProbeCommand(
+                tool_name="nuclei_safe",
+                asset_id=asset.asset_id,
+                argv=(
+                    "nuclei",
+                    "-u",
+                    url,
+                    "-jsonl",
+                    "-silent",
+                    "-severity",
+                    "info,low,medium",
+                    "-tags",
+                    "exposure,misconfig,tech",
+                ),
+                evidence_hint=f"web-surface://{asset.asset_id}/nuclei-safe/{url}",
+            )
+
+
+def _approved_assets(assets: Sequence[Asset]) -> list[Asset]:
+    approved: list[Asset] = []
+    for asset in assets:
+        require_asset_approved(asset)
+        if asset.status is not AssetStatus.APPROVED:
+            raise ContractViolation(f"asset {asset.asset_id} must be approved")
+        approved.append(asset)
+    return approved
+
+
+def _surface_from_target(target: str) -> WebSurface:
+    urls = _candidate_urls(target)
+    services = tuple(_dedupe(_service_from_url(url) for url in urls))
+    return WebSurface(urls=urls, services=services)
+
+
+def _candidate_urls(target: str) -> tuple[str, ...]:
+    if _looks_like_url(target):
+        return (target,)
+    return (f"https://{target}", f"http://{target}")
+
+
+def _host_for_tools(target: str) -> str | None:
+    if _looks_like_url(target):
+        return urlsplit(target).hostname
+    return target
+
+
+def _looks_like_url(value: str) -> bool:
+    return "://" in value
+
+
+def _url_with_scheme(value: str, document: dict[str, Any]) -> str:
+    if _looks_like_url(value):
+        return value
+    scheme = _coerce_str(document.get("scheme")) or "https"
+    return f"{scheme}://{value}"
+
+
+def _service_from_url(url: str) -> str:
+    parsed = urlsplit(url if "://" in url else f"https://{url}")
+    return parsed.scheme or "https"
+
+
+def _tool_enabled(tool_name: str, selected: set[str]) -> bool:
+    return not selected or tool_name in selected
+
+
+def _evidence_ref(
+    run_id: str,
+    asset: Asset,
+    command: WebSurfaceProbeCommand,
+    result: WebSurfaceProbeCommandResult,
+) -> EvidenceReference:
+    digest = hashlib.sha256("\x00".join(command.argv).encode("utf-8")).hexdigest()[:12]
+    return EvidenceReference(
+        evidence_id=f"evidence_{run_id}_{asset.asset_id}_{command.tool_name}_{digest}",
+        stage=EvidenceStage.WEB_ASSET,
+        target_binding=_target_binding(asset),
+        artifact_uri=command.evidence_hint or f"web-surface://{run_id}/{asset.asset_id}/{command.tool_name}",
+        evidence_type=EvidenceType.RAW_OUTPUT,
+        confidence=1.0 if result.exit_code == 0 else 0.5,
+    )
+
+
+def _target_binding(asset: Asset) -> TargetBinding:
+    if asset.asset_type is AssetType.URL:
+        return TargetBinding(asset_id=asset.asset_id, url=asset.value)
+    if asset.asset_type is AssetType.IP:
+        return TargetBinding(asset_id=asset.asset_id, ip=asset.value)
+    return TargetBinding(asset_id=asset.asset_id, domain=asset.value)
+
+
+def _merge_web_surfaces(surfaces: Iterable[WebSurface]) -> WebSurface:
+    urls: list[str] = []
+    observed_paths: list[str] = []
+    api_endpoints: list[str] = []
+    admin_interfaces: list[str] = []
+    login_interfaces: list[str] = []
+    exposure_signals: list[str] = []
+    technologies: list[str] = []
+    services: list[str] = []
+    screenshots: list[EvidenceReference] = []
+    waf_values: list[str] = []
+    cdn_values: list[str] = []
+    for surface in surfaces:
+        urls.extend(surface.urls)
+        observed_paths.extend(surface.observed_paths)
+        api_endpoints.extend(surface.api_endpoints)
+        admin_interfaces.extend(surface.admin_interfaces)
+        login_interfaces.extend(surface.login_interfaces)
+        exposure_signals.extend(surface.exposure_signals)
+        technologies.extend(surface.technologies)
+        services.extend(surface.services)
+        screenshots.extend(surface.screenshots)
+        if surface.waf:
+            waf_values.append(surface.waf)
+        if surface.cdn:
+            cdn_values.append(surface.cdn)
+    return WebSurface(
+        urls=tuple(_dedupe(urls)),
+        observed_paths=tuple(_dedupe(observed_paths)),
+        api_endpoints=tuple(_dedupe(api_endpoints)),
+        admin_interfaces=tuple(_dedupe(admin_interfaces)),
+        login_interfaces=tuple(_dedupe(login_interfaces)),
+        exposure_signals=tuple(_dedupe(exposure_signals)),
+        technologies=tuple(_dedupe(technologies)),
+        waf=", ".join(_dedupe(waf_values)) or None,
+        cdn=", ".join(_dedupe(cdn_values)) or None,
+        services=tuple(_dedupe(services)),
+        screenshots=tuple(screenshots),
+    )
+
+
+def _classify_web_url(url: str) -> dict[str, list[str]]:
+    parsed = urlsplit(url if "://" in url else f"https://placeholder.local{url if url.startswith('/') else '/' + url}")
+    path = parsed.path or "/"
+    query = f"?{parsed.query}" if parsed.query else ""
+    observed = f"{path}{query}"
+    lowered = observed.lower()
+    classification: dict[str, list[str]] = {
+        "observed_paths": [observed],
+        "api_endpoints": [],
+        "admin_interfaces": [],
+        "login_interfaces": [],
+        "exposure_signals": [],
+    }
+    if _matches_any(
+        lowered,
+        (
+            "/api",
+            "/graphql",
+            "/swagger",
+            "/openapi",
+            "/v1/",
+            "/v2/",
+            "/rest/",
+            "/rpc/",
+        ),
+    ):
+        classification["api_endpoints"].append(url)
+    if _matches_any(
+        lowered,
+        (
+            "/admin",
+            "/administrator",
+            "/wp-admin",
+            "/console",
+            "/manager",
+            "/dashboard",
+            "/backend",
+        ),
+    ):
+        classification["admin_interfaces"].append(url)
+    if _matches_any(
+        lowered,
+        (
+            "/login",
+            "/signin",
+            "/sign-in",
+            "/auth",
+            "/sso",
+            "/oauth",
+            "/session",
+        ),
+    ):
+        classification["login_interfaces"].append(url)
+    if _matches_any(
+        lowered,
+        (
+            "/.env",
+            "/.git",
+            "/config",
+            "/backup",
+            ".bak",
+            ".sql",
+            "/debug",
+            "/actuator",
+            "/server-status",
+            "/phpinfo",
+        ),
+    ):
+        classification["exposure_signals"].append(url)
+    return classification
+
+
+def _matches_any(value: str, needles: tuple[str, ...]) -> bool:
+    return any(needle in value for needle in needles)
+
+
+def _iter_jsonl(stdout: str, tool_name: str, warnings: list[str]) -> Iterable[tuple[int, Any]]:
+    for line_number, raw_line in enumerate(stdout.splitlines(), start=1):
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            yield line_number, json.loads(line)
+        except json.JSONDecodeError as exc:
+            warnings.append(f"{tool_name} JSONL line {line_number} could not be parsed: {exc.msg}")
+
+
+def _first_string(document: object, keys: tuple[str, ...]) -> str | None:
+    if not isinstance(document, dict):
+        return None
+    for key in keys:
+        value = document.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
+def _extract_named_value(document: object, keys: tuple[str, ...]) -> str | None:
+    if isinstance(document, dict):
+        value = _first_string(document, keys)
+        if value:
+            return value
+        for nested in document.values():
+            value = _extract_named_value(nested, keys)
+            if value:
+                return value
+    if isinstance(document, list):
+        for item in document:
+            value = _extract_named_value(item, keys)
+            if value:
+                return value
+    return None
+
+
+def _best_effort_keyword(value: str, keywords: tuple[str, ...]) -> str | None:
+    lowered = value.lower()
+    for keyword in keywords:
+        if keyword.lower() in lowered:
+            return keyword
+    return None
+
+
+def _coerce_str(value: object) -> str | None:
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
+def _truncate_text(value: str, max_bytes: int) -> str:
+    encoded = value.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return value
+    truncated = encoded[:max_bytes].decode("utf-8", errors="ignore")
+    return f"{truncated}\n[truncated to {max_bytes} bytes]"
+
+
+def _is_truncated(value: str, max_bytes: int) -> bool:
+    return len(value.encode("utf-8")) > max_bytes
+
+
+def _coerce_output(value: str | bytes | None) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return value
+
+
+def _dedupe(values: Iterable[str]) -> list[str]:
+    return sorted({value.strip() for value in values if value and value.strip()})

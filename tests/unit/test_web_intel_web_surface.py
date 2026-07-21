@@ -1,0 +1,135 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "web-intel-agent"))
+
+from netsec_v2_contracts import Asset, AssetStatus, AssetType, ContractViolation  # noqa: E402
+from netsec_web_intel_agent import (  # noqa: E402
+    WebSurfaceProbeCommand,
+    WebSurfaceProbeCommandResult,
+    WebSurfaceProbeProfile,
+    WebSurfaceProbeWorker,
+    parse_httpx_jsonl,
+    parse_katana_jsonl,
+    parse_nuclei_jsonl,
+    web_probe_target,
+)
+
+
+class FakeWebSurfaceRunner:
+    def __init__(self, outputs: dict[str, str]) -> None:
+        self.outputs = outputs
+        self.commands: list[WebSurfaceProbeCommand] = []
+
+    def run(self, command: WebSurfaceProbeCommand) -> WebSurfaceProbeCommandResult:
+        self.commands.append(command)
+        return WebSurfaceProbeCommandResult(
+            command=command,
+            exit_code=0,
+            stdout=self.outputs.get(command.tool_name, ""),
+        )
+
+
+def approved_asset(asset_type: AssetType = AssetType.SUBDOMAIN, value: str = "www.example.test") -> Asset:
+    return Asset(
+        asset_id="asset-web-1",
+        asset_type=asset_type,
+        value=value,
+        status=AssetStatus.APPROVED,
+        scope_snapshot_id="scope-1",
+    )
+
+
+def test_web_probe_target_requires_approved_asset() -> None:
+    candidate = Asset(asset_id="asset-candidate", asset_type=AssetType.SUBDOMAIN, value="www.example.test")
+
+    with pytest.raises(ContractViolation):
+        web_probe_target(candidate)
+
+
+def test_web_surface_probe_dry_run_plans_safe_commands_without_execution() -> None:
+    result = WebSurfaceProbeWorker().run(
+        (approved_asset(),),
+        profile=WebSurfaceProbeProfile(dry_run=True),
+    )
+
+    assert result.dry_run is True
+    assert {command.tool_name for command in result.planned_commands} == {"httpx", "tlsx", "wafw00f", "cdncheck"}
+    assert all(command.safe_only for command in result.planned_commands)
+    assert all(command.argv[0] in {"httpx", "tlsx", "wafw00f", "cdncheck"} for command in result.planned_commands)
+    assert result.command_results == ()
+
+
+def test_web_surface_probe_executes_runner_and_merges_surface_and_findings() -> None:
+    runner = FakeWebSurfaceRunner(
+        {
+            "httpx": '{"url":"https://www.example.test","status_code":200,"tech":["nginx","Next.js"],"title":"Portal"}\n',
+            "nuclei_safe": '{"template-id":"http-missing-security-headers","info":{"name":"Missing security headers","severity":"low"},"matched-at":"https://www.example.test"}\n',
+        }
+    )
+
+    result = WebSurfaceProbeWorker(runner=runner).run(
+        (approved_asset(),),
+        profile=WebSurfaceProbeProfile(
+            dry_run=False,
+            include_tlsx=False,
+            include_wafw00f=False,
+            include_cdncheck=False,
+            include_nuclei_safe=True,
+        ),
+    )
+
+    assert {command.tool_name for command in runner.commands} == {"httpx", "nuclei_safe"}
+    assert "https://www.example.test" in result.web_surface.urls
+    assert "nginx" in result.web_surface.technologies
+    assert result.candidate_findings[0].title == "Missing security headers"
+    assert result.candidate_findings[0].stage_cap == "l3_candidate"
+    assert result.evidence_refs
+
+
+def test_httpx_jsonl_parser_extracts_urls_services_and_technologies() -> None:
+    parsed = parse_httpx_jsonl(
+        '{"url":"https://app.example.test","tech":["React"],"webserver":"nginx","title":"Admin"}\n'
+    )
+
+    assert parsed.web_surface.urls == ("https://app.example.test",)
+    assert parsed.web_surface.services == ("https",)
+    assert "React" in parsed.web_surface.technologies
+    assert "nginx" in parsed.web_surface.technologies
+
+
+def test_katana_jsonl_parser_classifies_web_api_admin_login_and_exposure_surface() -> None:
+    parsed = parse_katana_jsonl(
+        "\n".join(
+            [
+                '{"url":"https://app.example.test/api/v1/users"}',
+                '{"url":"https://app.example.test/admin"}',
+                '{"url":"https://app.example.test/login"}',
+                '{"url":"https://app.example.test/.env"}',
+            ]
+        )
+    )
+
+    assert "https://app.example.test/api/v1/users" in parsed.web_surface.api_endpoints
+    assert "https://app.example.test/admin" in parsed.web_surface.admin_interfaces
+    assert "https://app.example.test/login" in parsed.web_surface.login_interfaces
+    assert "https://app.example.test/.env" in parsed.web_surface.exposure_signals
+    assert "/api/v1/users" in parsed.web_surface.observed_paths
+
+
+def test_nuclei_jsonl_parser_creates_l3_candidate_findings() -> None:
+    parsed = parse_nuclei_jsonl(
+        '{"template-id":"exposed-panel","info":{"name":"Exposed admin panel","severity":"medium"}}\n',
+        run_id="web_surface_test",
+        asset=approved_asset(),
+        evidence_hint="web-surface://test/nuclei",
+    )
+
+    assert parsed.candidate_findings[0].category == "exposed-panel"
+    assert parsed.candidate_findings[0].severity_signal == "medium"
+    assert parsed.candidate_findings[0].evidence_refs[0].artifact_uri == "web-surface://test/nuclei"

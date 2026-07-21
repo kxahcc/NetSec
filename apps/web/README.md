@@ -7,7 +7,7 @@ Current bootstrap:
 | Component | Status |
 | --- | --- |
 | `operator-console.html` | Static first-party console mounted by the FastAPI control plane at `/console/operator-console.html` |
-| `operator-console.js` | Drives Engagement creation, model provider/key configuration, candidate asset ingestion, approval, handoff preview, Host run prepare/start, and event refresh through the API |
+| `operator-console.js` | Drives Engagement creation, model provider/key configuration, candidate asset ingestion, approval, approved-only Web surface probe, Web-assessment-gated handoff preview, Host run prepare/start, and event refresh through the API |
 | React/Vite app | Planned next step; this static console keeps the human-in-the-loop flow testable before the full frontend build pipeline lands |
 
 First screen should be the operator console, not a landing page. Planned views:
@@ -17,7 +17,7 @@ First screen should be the operator console, not a landing page. Planned views:
 | Engagement | Create authorized root domain/CIDR/ASN tasks and scope policy snapshots |
 | Model Provider | Configure provider/model/base URL/API path/auth env/key for Host Agent runs without returning secrets to the browser |
 | Assets | Table, relationship graph, source trace, ownership confidence, approval |
-| Web Surface | HTTP liveness, redirects, screenshots, technology stack, WAF/CDN, safe findings |
+| Web Surface | Approved-only dry-run/executed safe probe commands, HTTP liveness, redirects, URL/path/API/admin/login/exposure classification, technology stack, WAF/CDN, safe findings; screenshots remain a planned worker |
 | Runs | Two-stage flow, Host Pentest run isolation, checkpoint and branch management |
 | Approvals | Scope, quota, target selection, high-risk action gates |
 | Evidence | Evidence Explorer with target-bound references and raw artifact pointers |
@@ -26,3 +26,5 @@ First screen should be the operator console, not a landing page. Planned views:
 | Reports | Unified asset discovery and Host attack-chain reports |
 
 Default deployment must bind to `127.0.0.1`; non-loopback access requires authentication.
+
+The V2 UI should preserve the two-stage product flow: assets become Host Agent targets only after operator approval and Web surface assessment coverage. The console should show blocking errors as useful next-step guidance rather than treating them as generic failures.

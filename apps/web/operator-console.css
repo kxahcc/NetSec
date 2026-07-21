@@ -93,6 +93,7 @@ h2 {
 }
 
 .assets-panel,
+.web-surface-panel,
 .handoff-panel,
 .host-runs-panel,
 .events-panel {
@@ -136,6 +137,12 @@ select {
   font: inherit;
 }
 
+input[type="checkbox"],
+input[type="radio"] {
+  width: auto;
+  min-height: auto;
+}
+
 button {
   min-height: 36px;
   padding: 7px 12px;
@@ -174,6 +181,13 @@ button.primary:hover {
   flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 12px;
+}
+
+.inline-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
 }
 
 .hint {

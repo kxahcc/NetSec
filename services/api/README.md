@@ -7,12 +7,12 @@ Current implementation:
 | Component | Status |
 | --- | --- |
 | `netsec_control_plane.engagements` | Creates immutable `ScopePolicySnapshot` from Engagement input |
-| `netsec_control_plane.store` | Store protocol plus in-memory alpha repository with Engagement, candidate asset ingestion, asset approval/rejection, target selection, approval decisions, and append-only events |
+| `netsec_control_plane.store` | Store protocol plus in-memory alpha repository with Engagement, candidate asset ingestion, asset approval/rejection, target selection, Web assessment coverage, approval decisions, and append-only events |
 | `netsec_control_plane.sql_store` | SQLAlchemy-backed durable store for SQLite alpha recovery and PostgreSQL production wiring |
 | `netsec_control_plane.model_config` | Web-editable model provider metadata and local ignored secret-file injection for Host Agent subprocesses |
 | `netsec_control_plane.host_scheduler` | Explicit Host run starter that launches prepared V1 runs without a shell, records logs/status, and blocks legacy `present` or high-risk bypass flags |
-| `netsec_control_plane.app` | FastAPI app exposing Engagement, passive discovery, asset approval/rejection, target selection, Skill recommendation, model configuration, Host run preparation/start, events, and health routes |
-| `netsec_control_plane.handoff` | Builds versioned `PentestHandoff` objects from approved `AssetAssessmentPackage` targets |
+| `netsec_control_plane.app` | FastAPI app exposing Engagement, passive discovery, Web surface probe, asset approval/rejection, target selection, Skill recommendation, model configuration, Web-assessment-gated Host run preparation/start, events, and health routes |
+| `netsec_control_plane.handoff` | Builds versioned `PentestHandoff` objects from approved `AssetAssessmentPackage` targets after Stage 1 coverage has been checked |
 | `netsec_control_plane.server` | Enforces loopback-by-default binding unless authentication is enabled |
 | Operator Console | Static console mounted at `/console/operator-console.html` for manual Engagement, asset approval, target selection, event review, and handoff preview |
 | Database persistence | SQL store implemented; PostgreSQL compose/migrations pending |
@@ -24,6 +24,7 @@ Responsibilities:
 | Engagement | Create tasks from root domains, CIDRs, ASNs, risk mode, time window, credentials refs, and quotas |
 | Scope | Produce immutable `ScopePolicySnapshot` and enforce candidate-to-approved transitions |
 | Assets | Store normalized assets, relations, ownership confidence, sources, and approval state |
+| Web surface | Run approved-only non-destructive probe profiles, store latest Web assessment with assessed asset IDs, classify Web/API/admin/login/exposure surface, and enrich Stage 2 handoffs |
 | Events | Append-only `AgentEvent` stream for UI, audit, restore, and reports |
 | Runs | Manage Web Asset Agent runs and isolated Host Pentest Agent runs |
 | Model config | Store non-secret provider metadata, accept local key updates, and inject secrets into Host Agent runtime environment |
@@ -33,3 +34,5 @@ Responsibilities:
 | Approvals | Queue and record human decisions for assets, quotas, targets, branches, and high-risk actions |
 
 The API owns product state. Agent services own execution and report through versioned contracts.
+
+Default Stage 2 behavior is intentionally gated: `handoffs:preview` and `host-runs:prepare` require selected assets to be approved and covered by the latest Web surface assessment. Pure V1/IP control-group runs should stay on the V1 legacy path or a future explicit override, not the default V2 ASM/Web entry flow.
