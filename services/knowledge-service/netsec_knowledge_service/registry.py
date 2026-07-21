@@ -31,8 +31,13 @@ class KnowledgeRegistry:
     replace the scoring backend without changing the Agent/UI contract.
     """
 
-    def __init__(self, root: str | Path | None = None) -> None:
-        self.root = Path(root) if root is not None else default_knowledge_root()
+    def __init__(self, root: str | Path | None = None, *, extra_roots: tuple[str | Path, ...] = ()) -> None:
+        if root is None:
+            roots = (default_runtime_knowledge_root(), default_knowledge_root(), *tuple(Path(item) for item in extra_roots))
+        else:
+            roots = (Path(root), *tuple(Path(item) for item in extra_roots))
+        self.roots = tuple(dict.fromkeys(roots))
+        self.root = self.roots[0]
 
     def list_sources(
         self,
@@ -42,7 +47,7 @@ class KnowledgeRegistry:
     ) -> tuple[KnowledgeSource, ...]:
         loaded = []
         now = _utc_now()
-        for source, _ in self._load_all():
+        for source, _ in self.iter_documents():
             if source.status not in statuses:
                 continue
             if not include_expired and source.ttl_state(as_of=now) == "expired":
@@ -53,7 +58,7 @@ class KnowledgeRegistry:
     def search(self, query: KnowledgeQuery) -> KnowledgeSearchResponse:
         hits: list[KnowledgeSearchHit] = []
         now = _utc_now()
-        for source, chunks in self._load_all():
+        for source, chunks in self.iter_documents():
             if source.status is not KnowledgeStatus.ACTIVE:
                 continue
             if query.source_types and source.source_type not in query.source_types:
@@ -90,19 +95,44 @@ class KnowledgeRegistry:
             ),
         )
 
-    def _load_all(self) -> tuple[tuple[KnowledgeSource, tuple[KnowledgeChunk, ...]], ...]:
-        if not self.root.exists():
-            return ()
+    def find_source(
+        self,
+        source_id: str,
+        *,
+        statuses: tuple[KnowledgeStatus, ...] = tuple(KnowledgeStatus),
+    ) -> tuple[KnowledgeSource, tuple[KnowledgeChunk, ...]]:
+        normalized = source_id.strip().lower()
+        for source, chunks in self.iter_documents():
+            if source.source_id == normalized and source.status in statuses:
+                return source, chunks
+        raise FileNotFoundError(f"unknown knowledge source {source_id}")
+
+    def iter_documents(self) -> tuple[tuple[KnowledgeSource, tuple[KnowledgeChunk, ...]], ...]:
         loaded: list[tuple[KnowledgeSource, tuple[KnowledgeChunk, ...]]] = []
-        for path in sorted(self.root.glob("**/*.md")):
-            if path.name.upper() == "README.MD":
+        seen_source_ids: set[str] = set()
+        for root in self.roots:
+            if not root.exists():
                 continue
-            loaded.append(load_knowledge_file(path))
+            for path in sorted(root.glob("**/*.md")):
+                if path.name.upper() == "README.MD":
+                    continue
+                source, chunks = load_knowledge_file(path)
+                if source.source_id in seen_source_ids:
+                    continue
+                loaded.append((source, chunks))
+                seen_source_ids.add(source.source_id)
         return tuple(loaded)
+
+    def _load_all(self) -> tuple[tuple[KnowledgeSource, tuple[KnowledgeChunk, ...]], ...]:
+        return self.iter_documents()
 
 
 def default_knowledge_root() -> Path:
     return Path(__file__).resolve().parents[3] / "knowledge"
+
+
+def default_runtime_knowledge_root() -> Path:
+    return Path("runtime/knowledge-sources")
 
 
 def load_knowledge_file(path: str | Path) -> tuple[KnowledgeSource, tuple[KnowledgeChunk, ...]]:
@@ -268,7 +298,11 @@ def _score_overlap(
 
 
 def _query_tokens(value: str) -> set[str]:
-    return {match.group(0).lower() for match in TOKEN_PATTERN.finditer(value)}
+    return {
+        match.group(0).lower().strip(".,;:!?()[]{}\"'`")
+        for match in TOKEN_PATTERN.finditer(value)
+        if match.group(0).strip(".,;:!?()[]{}\"'`")
+    }
 
 
 def _query_has_filters(query: KnowledgeQuery) -> bool:

@@ -73,6 +73,13 @@ function optionalInput(id) {
   return value || null;
 }
 
+function commaList(value) {
+  return String(value || "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
 function setSelectedAssetIds(assetIds) {
   state.selectedAssetIds = Array.from(new Set(assetIds.filter(Boolean)));
   updateSelectedAssetCount();
@@ -363,6 +370,139 @@ async function refreshKnowledge({ useContext = true } = {}) {
     `;
   } catch (error) {
     $("knowledgeResults").innerHTML = `<p class="empty">${escapeHtml(error.message)}</p>`;
+  }
+}
+
+function knowledgeSourcePayload() {
+  return {
+    actor_id: "operator",
+    source_id: optionalInput("knowledgeSourceId"),
+    title: optionalInput("knowledgeTitle"),
+    summary: optionalInput("knowledgeSummary") || "",
+    body: optionalInput("knowledgeBody"),
+    source_type: $("knowledgeSourceType").value,
+    status: $("knowledgeStatus").value,
+    trust_level: $("knowledgeTrustLevel").value,
+    tags: commaList($("knowledgeTags").value),
+    applies_to: {
+      technologies: ["generic-web"],
+      services: ["http", "https"],
+      vulnerability_families: ["exposure"],
+      asset_types: ["subdomain", "url"],
+      stages: ["web_asset", "scope_confirmation", "reporting"],
+    },
+    metadata: {
+      imported_from: "operator_console",
+    },
+    replace_existing: true,
+  };
+}
+
+async function refreshKnowledgeCatalog() {
+  try {
+    const payload = await api("/knowledge/catalog?include_non_production=true&include_expired=true");
+    const entries = payload.entries || [];
+    const rows = entries
+      .map((entry) => {
+        const source = entry.source || {};
+        const status = source.status || "-";
+        const actionButtons = ["active", "disabled", "deprecated", "rejected"]
+          .filter((item) => item !== status)
+          .map(
+            (targetStatus) =>
+              `<button data-knowledge-source="${escapeHtml(source.source_id)}" data-knowledge-status="${escapeHtml(targetStatus)}">${escapeHtml(targetStatus)}</button>`,
+          )
+          .join(" ");
+        return `
+          <tr>
+            <td>${escapeHtml(source.title || source.source_id || "-")}<br /><small>${escapeHtml(source.source_id || "-")}</small></td>
+            <td><span class="tag ${escapeHtml(status)}">${escapeHtml(status)}</span><br /><small>${escapeHtml(source.trust_level || "-")}</small></td>
+            <td>${escapeHtml(source.source_type || "-")}<br /><small>${escapeHtml((source.tags || []).join(", ") || "-")}</small></td>
+            <td>${escapeHtml(entry.chunk_count || 0)}<br /><small>${entry.managed ? "runtime" : "builtin/upstream"}</small></td>
+            <td><code>${escapeHtml(entry.markdown_path || source.path || "-")}</code></td>
+            <td>${actionButtons || "-"}</td>
+          </tr>
+        `;
+      })
+      .join("");
+    $("knowledgeCatalog").innerHTML = `
+      <table>
+        <thead>
+          <tr>
+            <th>Source</th>
+            <th>Status / trust</th>
+            <th>Type / tags</th>
+            <th>Chunks</th>
+            <th>Path</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>${rows || "<tr><td colspan=\"6\">No knowledge source yet.</td></tr>"}</tbody>
+      </table>
+    `;
+    document.querySelectorAll("button[data-knowledge-source]").forEach((button) => {
+      button.addEventListener("click", () =>
+        updateKnowledgeSourceStatus(button.dataset.knowledgeSource, button.dataset.knowledgeStatus),
+      );
+    });
+  } catch (error) {
+    $("knowledgeCatalog").innerHTML = `<p class="empty">${escapeHtml(error.message)}</p>`;
+  }
+}
+
+async function importKnowledgeSource() {
+  try {
+    const payload = await api("/knowledge/sources:upsert", {
+      method: "POST",
+      body: JSON.stringify(knowledgeSourcePayload()),
+    });
+    const source = payload.entry?.source || {};
+    setOutput(
+      "knowledgeCatalogNotice",
+      `Imported/updated ${source.source_id || "knowledge source"} (${source.status || "unknown"}).`,
+    );
+    await refreshKnowledgeCatalog();
+    await refreshKnowledge({ useContext: true });
+  } catch (error) {
+    setOutput("knowledgeCatalogNotice", error.message);
+  }
+}
+
+async function updateKnowledgeSourceStatus(sourceId, status) {
+  if (!sourceId || !status) {
+    setOutput("knowledgeCatalogNotice", "Choose a knowledge source and status first.");
+    return;
+  }
+  try {
+    await api(`/knowledge/sources/${encodeURIComponent(sourceId)}:status`, {
+      method: "POST",
+      body: JSON.stringify({
+        actor_id: "operator",
+        status,
+        reason: "Operator Console catalog lifecycle update.",
+      }),
+    });
+    setOutput("knowledgeCatalogNotice", `Updated ${sourceId} status to ${status}.`);
+    await refreshKnowledgeCatalog();
+    await refreshKnowledge({ useContext: true });
+  } catch (error) {
+    setOutput("knowledgeCatalogNotice", error.message);
+  }
+}
+
+async function reindexKnowledgeCatalog() {
+  try {
+    const payload = await api("/knowledge:reindex", {
+      method: "POST",
+      body: JSON.stringify({
+        actor_id: "operator",
+        reason: "Operator Console rebuild.",
+      }),
+    });
+    setOutput("knowledgeCatalogNotice", payload);
+    await refreshKnowledgeCatalog();
+  } catch (error) {
+    setOutput("knowledgeCatalogNotice", error.message);
   }
 }
 
@@ -721,6 +861,7 @@ async function refreshAll() {
   await refreshHostRuns();
   await refreshEvidence();
   await refreshKnowledge();
+  await refreshKnowledgeCatalog();
   await refreshSkillDrafts();
   await refreshFlowState();
   await refreshReport();
@@ -736,6 +877,9 @@ $("searchKnowledge").addEventListener("click", async () => {
 $("searchKnowledgeContext").addEventListener("click", async () => {
   await refreshKnowledge({ useContext: true });
 });
+$("importKnowledgeSource").addEventListener("click", importKnowledgeSource);
+$("refreshKnowledgeCatalog").addEventListener("click", refreshKnowledgeCatalog);
+$("reindexKnowledgeCatalog").addEventListener("click", reindexKnowledgeCatalog);
 
 $("saveModelProvider").addEventListener("click", async () => {
   try {
@@ -1105,5 +1249,6 @@ refreshHealth();
 refreshModelProvider();
 renderSkillRecommendations([]);
 renderSkillDrafts([]);
+setOutput("knowledgeCatalogNotice", "Import or refresh runtime knowledge sources to manage the catalog.");
 setOutput("webSurfaceOutput", "Create an engagement, approve an asset, then run a Web surface probe before Host handoff.");
 refreshAll();

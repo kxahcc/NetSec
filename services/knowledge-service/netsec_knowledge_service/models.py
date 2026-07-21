@@ -181,3 +181,65 @@ class KnowledgeSearchResponse(BaseModel):
 
     query: KnowledgeQuery
     hits: tuple[KnowledgeSearchHit, ...] = Field(default_factory=tuple)
+
+
+class KnowledgeCatalogEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    source: KnowledgeSource
+    chunk_count: int = Field(ge=0)
+    markdown_path: str
+    managed: bool = False
+    index_snapshot_path: str | None = None
+    reindexed_at: datetime | None = None
+
+
+class KnowledgeCatalogResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    entries: tuple[KnowledgeCatalogEntry, ...] = Field(default_factory=tuple)
+
+
+class KnowledgeSourceUpsertRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="operator", min_length=1)
+    source_id: str = Field(min_length=2, max_length=160)
+    title: str = Field(min_length=1)
+    body: str = Field(min_length=1)
+    source_type: KnowledgeSourceType = KnowledgeSourceType.IMPORTED_FILE
+    status: KnowledgeStatus = KnowledgeStatus.DRAFT
+    trust_level: KnowledgeTrustLevel | None = None
+    uri: str | None = None
+    version: str = Field(default="0.1.0", min_length=1)
+    retrieved_at: datetime | None = None
+    ttl_seconds: int | None = Field(default=None, ge=1)
+    summary: str = ""
+    tags: tuple[str, ...] = Field(default_factory=tuple)
+    applies_to: KnowledgeApplicability = Field(default_factory=KnowledgeApplicability)
+    metadata: dict[str, str | int | float | bool] = Field(default_factory=dict)
+    replace_existing: bool = True
+
+
+class KnowledgeSourceStatusUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="operator", min_length=1)
+    status: KnowledgeStatus
+    reason: str | None = None
+
+
+class KnowledgeReindexRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="operator", min_length=1)
+    reason: str | None = None
+
+
+class KnowledgeReindexResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    reindexed_at: datetime
+    index_snapshot_path: str
+    source_count: int = Field(ge=0)
+    chunk_count: int = Field(ge=0)

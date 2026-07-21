@@ -148,7 +148,8 @@ label {
 }
 
 input,
-select {
+select,
+textarea {
   width: 100%;
   min-height: 36px;
   padding: 7px 9px;
@@ -157,6 +158,11 @@ select {
   background: #fff;
   color: var(--ink);
   font: inherit;
+}
+
+textarea {
+  min-height: 130px;
+  resize: vertical;
 }
 
 input[type="checkbox"],

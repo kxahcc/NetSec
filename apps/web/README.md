@@ -7,7 +7,7 @@ Current bootstrap:
 | Component | Status |
 | --- | --- |
 | `operator-console.html` | Static first-party console mounted by the FastAPI control plane at `/console/operator-console.html` |
-| `operator-console.js` | Drives Engagement creation, Flow State guidance, model provider/key configuration, candidate asset ingestion, multi-asset approval/rejection, Asset Graph review, Knowledge Gateway search, Web Security Candidates review, approved-only Web surface probe with optional katana/Nuclei safe/naabu/Nmap switches, Skill recommendation/draft review/approval, Web-assessment-gated handoff preview, Host run prepare/start, Report Preview/Markdown download, and event refresh through the API |
+| `operator-console.js` | Drives Engagement creation, Flow State guidance, model provider/key configuration, candidate asset ingestion, multi-asset approval/rejection, Asset Graph review, Knowledge Gateway search and runtime catalog management, Web Security Candidates review, approved-only Web surface probe with optional katana/Nuclei safe/naabu/Nmap switches, Skill recommendation/draft review/approval, Web-assessment-gated handoff preview, Host run prepare/start, Report Preview/Markdown download, and event refresh through the API |
 | React/Vite app | Planned next step; this static console keeps the human-in-the-loop flow testable before the full frontend build pipeline lands |
 
 First screen should be the operator console, not a landing page. Planned views:
@@ -22,7 +22,7 @@ First screen should be the operator console, not a landing page. Planned views:
 | Runs | Two-stage flow, Host Pentest run isolation, checkpoint and branch management |
 | Approvals | Scope, quota, target selection, high-risk action gates |
 | Evidence | Evidence Explorer with Stage 1 target-bound references, artifact URI/hash, confidence and raw artifact pointers; Host evidence sync remains planned |
-| Knowledge | Reviewed source browsing and contextual search with citations, TTL and trust level; writable pgvector-backed import UI remains planned |
+| Knowledge | Reviewed source browsing, contextual search, runtime catalog import/update/status changes, and reindex snapshots with citations, TTL and trust level; writable pgvector-backed semantic import UI remains planned |
 | Skills | Skill recommendation, draft generation, draft review, approve, reject, deprecate, version, import/export |
 | Reports | Unified asset discovery and Host attack-chain report preview with report ID, source/markdown hashes, remediation guidance, audit trail, and Markdown download |
 

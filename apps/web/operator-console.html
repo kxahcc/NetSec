@@ -113,6 +113,68 @@
           <button id="searchKnowledgeContext">Use current context</button>
         </div>
         <div id="knowledgeResults" class="table-shell"></div>
+        <h3>Knowledge Catalog</h3>
+        <p class="hint">Import operator-reviewed notes into runtime knowledge, change lifecycle status, and rebuild the searchable index snapshot without touching git-tracked built-ins.</p>
+        <div class="model-inputs">
+          <label>
+            Source ID
+            <input id="knowledgeSourceId" value="operator-web-note" autocomplete="off" />
+          </label>
+          <label>
+            Title
+            <input id="knowledgeTitle" value="Operator Web Recon Note" autocomplete="off" />
+          </label>
+          <label>
+            Summary
+            <input id="knowledgeSummary" value="Operator-reviewed Web Asset Intelligence note." autocomplete="off" />
+          </label>
+          <label>
+            Tags
+            <input id="knowledgeTags" value="web,stage1,operator" autocomplete="off" />
+          </label>
+          <label>
+            Source type
+            <select id="knowledgeSourceType">
+              <option value="imported_file">imported_file</option>
+              <option value="tool_doc">tool_doc</option>
+              <option value="upstream">upstream</option>
+              <option value="web">web</option>
+              <option value="experiment">experiment</option>
+            </select>
+          </label>
+          <label>
+            Status
+            <select id="knowledgeStatus">
+              <option value="active">active</option>
+              <option value="draft">draft</option>
+              <option value="disabled">disabled</option>
+              <option value="deprecated">deprecated</option>
+              <option value="rejected">rejected</option>
+            </select>
+          </label>
+          <label>
+            Trust level
+            <select id="knowledgeTrustLevel">
+              <option value="operator_reviewed">operator_reviewed</option>
+              <option value="upstream_reviewed">upstream_reviewed</option>
+              <option value="network_untrusted">network_untrusted</option>
+              <option value="builtin_reviewed">builtin_reviewed</option>
+            </select>
+          </label>
+          <label>
+            Markdown body
+            <textarea id="knowledgeBody"># Operator Web Recon Note
+
+Use approved Web surface evidence, ownership confidence, WAF/CDN signals, and target-bound artifacts before recommending a Host Agent handoff.</textarea>
+          </label>
+        </div>
+        <div class="button-row">
+          <button id="importKnowledgeSource" class="primary">Import/update source</button>
+          <button id="refreshKnowledgeCatalog">Refresh catalog</button>
+          <button id="reindexKnowledgeCatalog">Rebuild index</button>
+        </div>
+        <pre id="knowledgeCatalogNotice" class="output"></pre>
+        <div id="knowledgeCatalog" class="table-shell"></div>
       </section>
 
       <section class="panel flow-panel">

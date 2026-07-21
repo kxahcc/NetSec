@@ -28,10 +28,17 @@ from netsec_skill_service import (
     SkillDraftStore,
 )
 from netsec_knowledge_service import (
+    KnowledgeCatalogEntry,
+    KnowledgeCatalogResponse,
+    KnowledgeCatalogStore,
     KnowledgeQuery,
+    KnowledgeReindexRequest,
+    KnowledgeReindexResponse,
     KnowledgeRegistry,
     KnowledgeSearchResponse,
     KnowledgeSource,
+    KnowledgeSourceStatusUpdateRequest,
+    KnowledgeSourceUpsertRequest,
     KnowledgeStatus,
 )
 from netsec_host_agent_adapter import V1RunInvocation, build_v1_run_invocation
@@ -307,6 +314,12 @@ class KnowledgeSourceListResponse(BaseModel):
     sources: tuple[KnowledgeSource, ...]
 
 
+class KnowledgeCatalogMutationResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    entry: KnowledgeCatalogEntry
+
+
 class HandoffPreviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -426,6 +439,7 @@ def create_app(
     skill_registry: SkillRegistry | None = None,
     skill_draft_store: SkillDraftStore | None = None,
     knowledge_registry: KnowledgeRegistry | None = None,
+    knowledge_catalog_store: KnowledgeCatalogStore | None = None,
     host_run_executor: HostRunExecutor | None = None,
     model_config_store: LocalModelConfigStore | None = None,
 ) -> FastAPI:
@@ -435,6 +449,9 @@ def create_app(
     active_skill_registry = skill_registry or SkillRegistry()
     active_skill_draft_store = skill_draft_store or SkillDraftStore()
     active_knowledge_registry = knowledge_registry or KnowledgeRegistry()
+    active_knowledge_catalog_store = knowledge_catalog_store or KnowledgeCatalogStore(
+        registry=active_knowledge_registry
+    )
     active_model_config_store = model_config_store or LocalModelConfigStore(active_settings.model_defaults)
     active_host_executor = host_run_executor or LocalHostRunExecutor(
         env_provider=active_model_config_store.secret_environment
@@ -446,6 +463,7 @@ def create_app(
     app.state.skill_registry = active_skill_registry
     app.state.skill_draft_store = active_skill_draft_store
     app.state.knowledge_registry = active_knowledge_registry
+    app.state.knowledge_catalog_store = active_knowledge_catalog_store
     app.state.model_config_store = active_model_config_store
     app.state.host_run_scheduler = active_host_scheduler
     _mount_operator_console(app)
@@ -760,9 +778,46 @@ def create_app(
             sources=active_knowledge_registry.list_sources(statuses=statuses, include_expired=include_expired)
         )
 
+    @app.get("/knowledge/catalog", response_model=KnowledgeCatalogResponse)
+    def list_knowledge_catalog(
+        include_non_production: bool = True,
+        include_expired: bool = True,
+    ) -> KnowledgeCatalogResponse:
+        statuses = tuple(KnowledgeStatus) if include_non_production else (KnowledgeStatus.ACTIVE,)
+        return KnowledgeCatalogResponse(
+            entries=active_knowledge_catalog_store.list_catalog(
+                statuses=statuses,
+                include_expired=include_expired,
+            )
+        )
+
     @app.post("/knowledge:search", response_model=KnowledgeSearchResponse)
     def search_knowledge(request: KnowledgeQuery) -> KnowledgeSearchResponse:
         return active_knowledge_registry.search(request)
+
+    @app.post("/knowledge/sources:upsert", response_model=KnowledgeCatalogMutationResponse)
+    def upsert_knowledge_source(request: KnowledgeSourceUpsertRequest) -> KnowledgeCatalogMutationResponse:
+        try:
+            entry = active_knowledge_catalog_store.upsert_source(request)
+        except ValueError as exc:
+            raise ContractViolation(str(exc)) from exc
+        return KnowledgeCatalogMutationResponse(entry=entry)
+
+    @app.post("/knowledge/sources/{source_id}:status", response_model=KnowledgeCatalogMutationResponse)
+    def update_knowledge_source_status(
+        source_id: str,
+        request: KnowledgeSourceStatusUpdateRequest,
+    ) -> KnowledgeCatalogMutationResponse:
+        try:
+            entry = active_knowledge_catalog_store.update_source_status(source_id, request)
+        except (FileNotFoundError, ValueError) as exc:
+            raise ContractViolation(str(exc)) from exc
+        return KnowledgeCatalogMutationResponse(entry=entry)
+
+    @app.post("/knowledge:reindex", response_model=KnowledgeReindexResponse)
+    def reindex_knowledge(request: KnowledgeReindexRequest) -> KnowledgeReindexResponse:
+        _ = request
+        return active_knowledge_catalog_store.reindex()
 
     @app.post("/engagements/{engagement_id}/passive-discovery:run", response_model=PassiveDiscoveryResponse)
     def run_passive_discovery(engagement_id: str, request: PassiveDiscoveryRequest) -> PassiveDiscoveryResponse:

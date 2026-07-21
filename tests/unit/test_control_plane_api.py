@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore, ServerSettings, create_app, require_safe_bind  # noqa: E402
 from netsec_control_plane.model_config import LocalModelConfigStore, ModelProviderDefaults, ModelProviderUpdate  # noqa: E402
 from netsec_control_plane.host_scheduler import HostRunLaunch, HostRunLaunchResult  # noqa: E402
+from netsec_knowledge_service import KnowledgeCatalogStore, KnowledgeRegistry  # noqa: E402
 from netsec_skill_service import SkillDraftStore, SkillRegistry  # noqa: E402
 from netsec_v2_contracts import (  # noqa: E402
     AssetStatus,
@@ -181,6 +182,10 @@ def test_operator_console_static_entrypoint_is_served() -> None:
     assert "Select visible" in response.text
     assert "Reject selected" in response.text
     assert "Knowledge Gateway" in response.text
+    assert "Knowledge Catalog" in response.text
+    assert "Import/update source" in response.text
+    assert "Refresh catalog" in response.text
+    assert "Rebuild index" in response.text
     assert "Generate Skill draft" in response.text
     assert "Skill Drafts" in response.text
     assert "Report Preview" in response.text
@@ -299,6 +304,54 @@ def test_control_plane_api_exposes_knowledge_sources_and_search() -> None:
     assert search.status_code == 200
     assert search.json()["hits"]
     assert search.json()["hits"][0]["citation"]["usage_policy"]
+
+
+def test_control_plane_api_manages_runtime_knowledge_catalog() -> None:
+    with workspace_temp_dir("api-knowledge-catalog") as temp_dir:
+        runtime_root = temp_dir / "runtime-knowledge"
+        registry = KnowledgeRegistry(root=temp_dir / "builtin-knowledge", extra_roots=(runtime_root,))
+        client = TestClient(
+            create_app(
+                knowledge_registry=registry,
+                knowledge_catalog_store=KnowledgeCatalogStore(runtime_root=runtime_root, registry=registry),
+            )
+        )
+        imported = client.post(
+            "/knowledge/sources:upsert",
+            json={
+                "actor_id": "operator",
+                "source_id": "operator-web-note",
+                "title": "Operator Web Note",
+                "body": "# Operator Web Note\n\nUse approved Web surface evidence and keep sources target-bound.\n",
+                "source_type": "imported_file",
+                "status": "draft",
+                "trust_level": "operator_reviewed",
+                "summary": "Operator-reviewed Web note.",
+                "tags": ["web", "stage1"],
+                "replace_existing": True,
+            },
+        )
+        catalog = client.get("/knowledge/catalog")
+        updated = client.post(
+            "/knowledge/sources/operator-web-note:status",
+            json={"actor_id": "operator", "status": "active", "reason": "publish"},
+        )
+        reindexed = client.post("/knowledge:reindex", json={"actor_id": "operator", "reason": "refresh"})
+        sources = client.get("/knowledge/sources")
+        search = client.post("/knowledge:search", json={"query": "target-bound", "max_results": 3})
+
+        assert imported.status_code == 200
+        assert imported.json()["entry"]["source"]["status"] == "draft"
+        assert catalog.status_code == 200
+        assert catalog.json()["entries"][0]["source"]["source_id"] == "operator-web-note"
+        assert updated.status_code == 200
+        assert updated.json()["entry"]["source"]["status"] == "active"
+        assert reindexed.status_code == 200
+        assert reindexed.json()["chunk_count"] >= 1
+        assert sources.status_code == 200
+        assert sources.json()["sources"][0]["source_id"] == "operator-web-note"
+        assert search.status_code == 200
+        assert search.json()["hits"][0]["source"]["source_id"] == "operator-web-note"
 
 
 def test_control_plane_api_lists_stage1_evidence_refs() -> None:
