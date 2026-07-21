@@ -90,6 +90,15 @@ class ApprovalDecisionType(StrEnum):
     FORK_BRANCH = "fork_branch"
 
 
+class HostRunStatus(StrEnum):
+    PREPARED = "prepared"
+    QUEUED = "queued"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
 class LayeredQuotas(ContractModel):
     passive_candidates: int = Field(default=10_000, ge=0)
     dns_verification: int = Field(default=5_000, ge=0)
@@ -299,6 +308,34 @@ class PentestHandoff(ContractModel):
     def validate_target_approval(self) -> PentestHandoff:
         if self.target.asset_id not in self.approved_asset_ids:
             raise ValueError("handoff target asset_id must be in approved_asset_ids")
+        return self
+
+
+class HostRunRecord(ContractModel):
+    schema_version: Literal["v2.contracts/1"] = SCHEMA_VERSION
+    run_id: str = Field(min_length=1)
+    engagement_id: str = Field(min_length=1)
+    handoff: PentestHandoff
+    invocation_command: tuple[str, ...] = Field(min_length=1)
+    status: HostRunStatus = HostRunStatus.PREPARED
+    execution_requested: bool = False
+    exit_code: int | None = None
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def validate_host_run_invocation(self) -> HostRunRecord:
+        command = tuple(part.strip() for part in self.invocation_command if part.strip())
+        if "present" in command:
+            raise ValueError("HostRunRecord must not use the legacy present path")
+        if "run" not in command:
+            raise ValueError("HostRunRecord invocation must target the V1 run entrypoint")
+        if self.engagement_id != self.handoff.scope_snapshot.engagement_id:
+            raise ValueError("HostRunRecord engagement_id must match handoff scope snapshot")
+        if self.run_id != self.handoff.run_isolation.run_namespace:
+            raise ValueError("HostRunRecord run_id must match handoff run namespace")
         return self
 
 

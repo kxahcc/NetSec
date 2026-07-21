@@ -11,7 +11,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "skill
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
 from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore  # noqa: E402
-from netsec_v2_contracts import AssetStatus, AssetType, ContractViolation, LayeredQuotas  # noqa: E402
+from netsec_v2_contracts import (  # noqa: E402
+    AssetStatus,
+    AssetType,
+    ContractViolation,
+    HostRunRecord,
+    LayeredQuotas,
+    PentestHandoff,
+    PentestTarget,
+    RunIsolation,
+)
 from netsec_web_intel_agent import DiscoveredAsset  # noqa: E402
 
 
@@ -92,3 +101,34 @@ def test_target_selection_blocks_candidates_and_over_quota() -> None:
             actor_id="operator",
             quotas=LayeredQuotas(deep_test_targets=0),
         )
+
+
+def test_store_records_host_runs_and_append_only_events() -> None:
+    store, engagement_id, asset_id = populated_store()
+    store.approve_assets(engagement_id, (asset_id,), actor_id="operator")
+    record = store.get_engagement(engagement_id)
+    handoff = PentestHandoff(
+        handoff_id="handoff-store-1",
+        source_package_id="pkg-store-1",
+        target=PentestTarget(asset_id=asset_id, host="www.example.test"),
+        approved_asset_ids=(asset_id,),
+        scope_snapshot=record.scope_snapshot,
+        run_isolation=RunIsolation(
+            run_namespace="host-store-1",
+            evidence_namespace="evidence-store-1",
+            approval_queue_id="approval-store-1",
+        ),
+    )
+    host_run = HostRunRecord(
+        run_id="host-store-1",
+        engagement_id=engagement_id,
+        handoff=handoff,
+        invocation_command=("python", "-m", "agent", "run", "--target", "www.example.test"),
+    )
+
+    created = store.create_host_run(host_run, actor="operator")
+
+    assert created.run_id == "host-store-1"
+    assert store.get_host_run(engagement_id, "host-store-1").handoff.handoff_id == "handoff-store-1"
+    assert [run.run_id for run in store.list_host_runs(engagement_id)] == ["host-store-1"]
+    assert store.list_events(engagement_id)[-1].event_type == "host_run.prepared"

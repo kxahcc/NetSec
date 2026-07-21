@@ -12,6 +12,7 @@ from netsec_v2_contracts import (
     Asset,
     AssetStatus,
     ContractViolation,
+    HostRunRecord,
     LayeredQuotas,
     ScopePolicySnapshot,
     require_asset_approved,
@@ -122,6 +123,12 @@ class ControlPlaneStore(Protocol):
         run_id: str | None = None,
     ) -> AgentEvent: ...
 
+    def create_host_run(self, record: HostRunRecord, *, actor: str = "control_plane") -> HostRunRecord: ...
+
+    def get_host_run(self, engagement_id: str, run_id: str) -> HostRunRecord: ...
+
+    def list_host_runs(self, engagement_id: str) -> tuple[HostRunRecord, ...]: ...
+
 
 class InMemoryControlPlaneStore:
     """Append-only control-plane state store used before PostgreSQL persistence lands."""
@@ -131,6 +138,7 @@ class InMemoryControlPlaneStore:
         self._assets: dict[str, dict[str, Asset]] = {}
         self._events: dict[str, list[AgentEvent]] = {}
         self._approvals: dict[str, list[ApprovalDecision]] = {}
+        self._host_runs: dict[str, dict[str, HostRunRecord]] = {}
 
     def create_engagement(self, request: EngagementCreateRequest) -> EngagementRecord:
         if request.engagement_id in self._engagements:
@@ -141,6 +149,7 @@ class InMemoryControlPlaneStore:
         self._assets[record.engagement_id] = {}
         self._events[record.engagement_id] = []
         self._approvals[record.engagement_id] = []
+        self._host_runs[record.engagement_id] = {}
         self.append_event(
             record.engagement_id,
             event_type="engagement.created",
@@ -354,3 +363,34 @@ class InMemoryControlPlaneStore:
         )
         self._approvals[engagement_id].append(decision)
         return decision
+
+    def create_host_run(self, record: HostRunRecord, *, actor: str = "control_plane") -> HostRunRecord:
+        self.get_engagement(record.engagement_id)
+        if record.run_id in self._host_runs[record.engagement_id]:
+            raise ContractViolation(f"host run {record.run_id} already exists")
+        self._host_runs[record.engagement_id][record.run_id] = record
+        self.append_event(
+            record.engagement_id,
+            event_type="host_run.prepared",
+            actor=actor,
+            run_id=record.run_id,
+            payload={
+                "run_id": record.run_id,
+                "handoff_id": record.handoff.handoff_id,
+                "target": record.handoff.target.model_dump(mode="json"),
+                "status": record.status.value,
+                "execution_requested": record.execution_requested,
+            },
+        )
+        return record
+
+    def get_host_run(self, engagement_id: str, run_id: str) -> HostRunRecord:
+        self.get_engagement(engagement_id)
+        record = self._host_runs[engagement_id].get(run_id)
+        if record is None:
+            raise ContractViolation(f"unknown host run {run_id}")
+        return record
+
+    def list_host_runs(self, engagement_id: str) -> tuple[HostRunRecord, ...]:
+        self.get_engagement(engagement_id)
+        return tuple(sorted(self._host_runs[engagement_id].values(), key=lambda record: record.created_at))

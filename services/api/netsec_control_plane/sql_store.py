@@ -27,6 +27,7 @@ from netsec_v2_contracts import (
     Asset,
     AssetStatus,
     ContractViolation,
+    HostRunRecord,
     LayeredQuotas,
     ScopePolicySnapshot,
     require_asset_approved,
@@ -51,7 +52,7 @@ from .store import (
     _utc_now,
 )
 
-SCHEMA_VERSION = "netsec-control-plane/1"
+SCHEMA_VERSION = "netsec-control-plane/2"
 
 metadata = MetaData()
 
@@ -109,6 +110,19 @@ events = Table(
     Column("event", JSON, nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
     UniqueConstraint("event_id"),
+)
+
+host_runs = Table(
+    "control_plane_host_runs",
+    metadata,
+    Column("engagement_id", String(128), nullable=False),
+    Column("run_id", String(180), nullable=False),
+    Column("handoff_id", String(160), nullable=False),
+    Column("status", String(64), nullable=False),
+    Column("host_run", JSON, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    PrimaryKeyConstraint("engagement_id", "run_id"),
 )
 
 
@@ -364,6 +378,54 @@ class SqlControlPlaneStore:
                 run_id=run_id,
             )
 
+    def create_host_run(self, record: HostRunRecord, *, actor: str = "control_plane") -> HostRunRecord:
+        with self.engine.begin() as conn:
+            self._get_engagement(conn, record.engagement_id)
+            if self._host_run_exists(conn, record.engagement_id, record.run_id):
+                raise ContractViolation(f"host run {record.run_id} already exists")
+            document = record.model_dump(mode="json")
+            conn.execute(
+                host_runs.insert().values(
+                    engagement_id=record.engagement_id,
+                    run_id=record.run_id,
+                    handoff_id=record.handoff.handoff_id,
+                    status=record.status.value,
+                    host_run=document,
+                    created_at=record.created_at,
+                    updated_at=record.updated_at,
+                )
+            )
+            self._append_event(
+                conn,
+                record.engagement_id,
+                event_type="host_run.prepared",
+                actor=actor,
+                run_id=record.run_id,
+                payload={
+                    "run_id": record.run_id,
+                    "handoff_id": record.handoff.handoff_id,
+                    "target": record.handoff.target.model_dump(mode="json"),
+                    "status": record.status.value,
+                    "execution_requested": record.execution_requested,
+                },
+            )
+        return record
+
+    def get_host_run(self, engagement_id: str, run_id: str) -> HostRunRecord:
+        with self.engine.begin() as conn:
+            self._get_engagement(conn, engagement_id)
+            return self._get_host_run(conn, engagement_id, run_id)
+
+    def list_host_runs(self, engagement_id: str) -> tuple[HostRunRecord, ...]:
+        with self.engine.begin() as conn:
+            self._get_engagement(conn, engagement_id)
+            rows = conn.execute(
+                select(host_runs.c.host_run)
+                .where(host_runs.c.engagement_id == engagement_id)
+                .order_by(host_runs.c.created_at, host_runs.c.run_id)
+            ).scalars()
+            return tuple(HostRunRecord.model_validate(row) for row in rows)
+
     def _engagement_exists(self, conn: Connection, engagement_id: str) -> bool:
         return (
             conn.execute(select(engagements.c.engagement_id).where(engagements.c.engagement_id == engagement_id))
@@ -400,6 +462,28 @@ class SqlControlPlaneStore:
         if row is None:
             raise ContractViolation(f"unknown asset {asset_id}")
         return Asset.model_validate(row)
+
+    def _host_run_exists(self, conn: Connection, engagement_id: str, run_id: str) -> bool:
+        return (
+            conn.execute(
+                select(host_runs.c.run_id).where(
+                    host_runs.c.engagement_id == engagement_id,
+                    host_runs.c.run_id == run_id,
+                )
+            ).scalar_one_or_none()
+            is not None
+        )
+
+    def _get_host_run(self, conn: Connection, engagement_id: str, run_id: str) -> HostRunRecord:
+        row = conn.execute(
+            select(host_runs.c.host_run).where(
+                host_runs.c.engagement_id == engagement_id,
+                host_runs.c.run_id == run_id,
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            raise ContractViolation(f"unknown host run {run_id}")
+        return HostRunRecord.model_validate(row)
 
     def _upsert_asset(self, conn: Connection, engagement_id: str, asset: Asset) -> None:
         now = _utc_now()

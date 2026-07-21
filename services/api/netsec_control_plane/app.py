@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -17,6 +18,7 @@ from netsec_v2_contracts import (
     Asset,
     AssetAssessmentPackage,
     ContractViolation,
+    HostRunRecord,
     PentestHandoff,
     RiskMode,
     ScopePolicySnapshot,
@@ -175,6 +177,32 @@ class HandoffPreviewResponse(BaseModel):
     handoffs: tuple[PentestHandoff, ...]
     invocations: tuple[V1RunInvocation, ...]
     event: AgentEvent
+
+
+class HostRunPrepareResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    target_selection: TargetSelectionResponse
+    package: AssetAssessmentPackage
+    handoffs: tuple[PentestHandoff, ...]
+    invocations: tuple[V1RunInvocation, ...]
+    host_runs: tuple[HostRunRecord, ...]
+    event: AgentEvent
+
+
+class HostRunListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    host_runs: tuple[HostRunRecord, ...]
+
+
+@dataclass(frozen=True)
+class Stage2HandoffBuild:
+    target_selection: TargetSelectionResponse
+    package: AssetAssessmentPackage
+    handoffs: tuple[PentestHandoff, ...]
+    invocations: tuple[V1RunInvocation, ...]
 
 
 def create_app(
@@ -337,61 +365,65 @@ def create_app(
 
     @app.post("/engagements/{engagement_id}/handoffs:preview", response_model=HandoffPreviewResponse)
     def preview_handoffs(engagement_id: str, request: HandoffPreviewRequest) -> HandoffPreviewResponse:
-        selection = active_store.select_targets(
-            engagement_id,
-            request.asset_ids,
-            actor_id=request.actor_id,
-            reason=request.reason,
-        )
-        record = active_store.get_engagement(engagement_id)
-        package = build_asset_assessment_package(
-            package_id=f"pkg_{selection.decision.decision_id}",
-            engagement_id=engagement_id,
-            scope_snapshot=record.scope_snapshot,
-            approved_assets=selection.selected_assets,
-        )
-        handoffs = tuple(
-            build_pentest_handoff(
-                package=package,
-                scope_snapshot=record.scope_snapshot,
-                target_asset_id=asset.asset_id,
-                risk_mode=request.risk_mode,
-                extra_skill_refs=request.skill_refs,
-            )
-            for asset in selection.selected_assets
-        )
-        invocations = tuple(
-            build_v1_run_invocation(
-                handoff,
-                config_path=request.config_path,
-                tools_path=request.tools_path,
-                max_steps=request.max_steps,
-            )
-            for handoff in handoffs
-        )
+        built = _build_stage2_handoffs(active_store, engagement_id, request)
         event = active_store.append_event(
             engagement_id,
             event_type="handoffs.previewed",
             actor=request.actor_id,
             payload={
                 "asset_ids": list(request.asset_ids),
-                "handoff_ids": [handoff.handoff_id for handoff in handoffs],
-                "invocation_targets": [invocation.target for invocation in invocations],
+                "handoff_ids": [handoff.handoff_id for handoff in built.handoffs],
+                "invocation_targets": [invocation.target for invocation in built.invocations],
             },
         )
         return HandoffPreviewResponse(
             engagement_id=engagement_id,
-            target_selection=TargetSelectionResponse(
-                engagement_id=selection.engagement_id,
-                decision=selection.decision,
-                selected_assets=selection.selected_assets,
-                event=selection.event,
-            ),
-            package=package,
-            handoffs=handoffs,
-            invocations=invocations,
+            target_selection=built.target_selection,
+            package=built.package,
+            handoffs=built.handoffs,
+            invocations=built.invocations,
             event=event,
         )
+
+    @app.post("/engagements/{engagement_id}/host-runs:prepare", response_model=HostRunPrepareResponse)
+    def prepare_host_runs(engagement_id: str, request: HandoffPreviewRequest) -> HostRunPrepareResponse:
+        built = _build_stage2_handoffs(active_store, engagement_id, request)
+        host_runs = tuple(
+            active_store.create_host_run(
+                HostRunRecord(
+                    run_id=handoff.run_isolation.run_namespace,
+                    engagement_id=engagement_id,
+                    handoff=handoff,
+                    invocation_command=invocation.command,
+                    execution_requested=False,
+                ),
+                actor=request.actor_id,
+            )
+            for handoff, invocation in zip(built.handoffs, built.invocations, strict=True)
+        )
+        event = active_store.append_event(
+            engagement_id,
+            event_type="host_runs.prepared",
+            actor=request.actor_id,
+            payload={
+                "run_ids": [record.run_id for record in host_runs],
+                "handoff_ids": [record.handoff.handoff_id for record in host_runs],
+                "execution_requested": False,
+            },
+        )
+        return HostRunPrepareResponse(
+            engagement_id=engagement_id,
+            target_selection=built.target_selection,
+            package=built.package,
+            handoffs=built.handoffs,
+            invocations=built.invocations,
+            host_runs=host_runs,
+            event=event,
+        )
+
+    @app.get("/engagements/{engagement_id}/host-runs", response_model=HostRunListResponse)
+    def list_host_runs(engagement_id: str) -> HostRunListResponse:
+        return HostRunListResponse(host_runs=active_store.list_host_runs(engagement_id))
 
     return app
 
@@ -413,4 +445,54 @@ def _skill_summary(skill: NetSecSkill) -> SkillSummary:
         applies_to=skill.applies_to.model_dump(mode="json"),
         tags=skill.tags,
         path=skill.path,
+    )
+
+
+def _build_stage2_handoffs(
+    store: ControlPlaneStore,
+    engagement_id: str,
+    request: HandoffPreviewRequest,
+) -> Stage2HandoffBuild:
+    selection = store.select_targets(
+        engagement_id,
+        request.asset_ids,
+        actor_id=request.actor_id,
+        reason=request.reason,
+    )
+    record = store.get_engagement(engagement_id)
+    package = build_asset_assessment_package(
+        package_id=f"pkg_{selection.decision.decision_id}",
+        engagement_id=engagement_id,
+        scope_snapshot=record.scope_snapshot,
+        approved_assets=selection.selected_assets,
+    )
+    handoffs = tuple(
+        build_pentest_handoff(
+            package=package,
+            scope_snapshot=record.scope_snapshot,
+            target_asset_id=asset.asset_id,
+            risk_mode=request.risk_mode,
+            extra_skill_refs=request.skill_refs,
+        )
+        for asset in selection.selected_assets
+    )
+    invocations = tuple(
+        build_v1_run_invocation(
+            handoff,
+            config_path=request.config_path,
+            tools_path=request.tools_path,
+            max_steps=request.max_steps,
+        )
+        for handoff in handoffs
+    )
+    return Stage2HandoffBuild(
+        target_selection=TargetSelectionResponse(
+            engagement_id=selection.engagement_id,
+            decision=selection.decision,
+            selected_assets=selection.selected_assets,
+            event=selection.event,
+        ),
+        package=package,
+        handoffs=handoffs,
+        invocations=invocations,
     )

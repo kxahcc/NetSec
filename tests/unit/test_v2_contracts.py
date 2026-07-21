@@ -14,6 +14,8 @@ from netsec_v2_contracts import (  # noqa: E402
     AssetStatus,
     AssetType,
     ContractViolation,
+    HostRunRecord,
+    HostRunStatus,
     LayeredQuotas,
     PentestHandoff,
     PentestTarget,
@@ -132,9 +134,41 @@ def test_handoff_requires_approved_target_and_serial_high_risk_actions() -> None
         )
 
 
+def test_host_run_record_binds_to_handoff_and_blocks_present_path() -> None:
+    handoff = PentestHandoff(
+        handoff_id="handoff-1",
+        source_package_id="pkg-1",
+        target=PentestTarget(asset_id="asset-1", host="www.example.test", port=443),
+        approved_asset_ids=("asset-1",),
+        scope_snapshot=scope(),
+        run_isolation=RunIsolation(
+            run_namespace="host-asset-1",
+            evidence_namespace="evidence-asset-1",
+            approval_queue_id="approval-asset-1",
+        ),
+    )
+    record = HostRunRecord(
+        run_id="host-asset-1",
+        engagement_id="eng-1",
+        handoff=handoff,
+        invocation_command=("python", "-m", "agent", "run", "--target", "www.example.test"),
+    )
+
+    assert record.status is HostRunStatus.PREPARED
+
+    with pytest.raises(ValidationError):
+        HostRunRecord(
+            run_id="host-asset-1",
+            engagement_id="eng-1",
+            handoff=handoff,
+            invocation_command=("python", "-m", "agent", "present"),
+        )
+
+
 def test_contract_json_schema_export_includes_core_models() -> None:
     schemas = contract_json_schemas()
 
     assert "ScopePolicySnapshot" in schemas
     assert "PentestHandoff" in schemas
+    assert "HostRunRecord" in schemas
     assert schemas["ScopePolicySnapshot"]["properties"]["schema_version"]["const"] == "v2.contracts/1"

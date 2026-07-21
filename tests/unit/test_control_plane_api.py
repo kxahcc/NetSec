@@ -104,6 +104,8 @@ def test_operator_console_static_entrypoint_is_served() -> None:
     assert "NetSec V2 Operator Console" in response.text
     assert "Run passive discovery" in response.text
     assert "Skill Recommendations" in response.text
+    assert "Prepare Host run" in response.text
+    assert "Host Runs" in response.text
 
 
 def test_control_plane_api_reports_passive_discovery_tool_availability() -> None:
@@ -179,3 +181,52 @@ def test_control_plane_api_runs_passive_discovery_and_ingests_candidates() -> No
         "passive_discovery.completed",
         "assets.ingested",
     ]
+
+
+def test_control_plane_api_prepares_host_runs_from_approved_assets() -> None:
+    client = TestClient(create_app())
+    client.post(
+        "/engagements",
+        json={
+            "engagement_id": "eng-hostrun-api-1",
+            "root_domains": ["example.test"],
+            "risk_mode": "standard_verify",
+        },
+    )
+    ingested = client.post(
+        "/engagements/eng-hostrun-api-1/assets:ingest",
+        json={
+            "discoveries": [
+                {
+                    "asset_type": "subdomain",
+                    "value": "www.example.test",
+                    "source_id": "manual-1",
+                    "source_type": "operator_manual",
+                }
+            ]
+        },
+    )
+    asset_id = ingested.json()["assets"][0]["asset_id"]
+    client.post(
+        "/engagements/eng-hostrun-api-1/assets:approve",
+        json={"asset_ids": [asset_id], "actor_id": "operator"},
+    )
+
+    prepared = client.post(
+        "/engagements/eng-hostrun-api-1/host-runs:prepare",
+        json={
+            "asset_ids": [asset_id],
+            "actor_id": "operator",
+            "reason": "operator staged host run",
+            "skill_refs": ["web-safe-recon"],
+            "max_steps": 3,
+        },
+    )
+    listed = client.get("/engagements/eng-hostrun-api-1/host-runs")
+
+    assert prepared.status_code == 200
+    assert prepared.json()["host_runs"][0]["status"] == "prepared"
+    assert prepared.json()["host_runs"][0]["execution_requested"] is False
+    assert prepared.json()["host_runs"][0]["handoff"]["skill_refs"] == ["web-safe-recon"]
+    assert "present" not in prepared.json()["host_runs"][0]["invocation_command"]
+    assert listed.json()["host_runs"][0]["run_id"] == prepared.json()["host_runs"][0]["run_id"]

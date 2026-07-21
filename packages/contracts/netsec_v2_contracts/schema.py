@@ -11,6 +11,7 @@ from .models import (
     AssetAssessmentPackage,
     AssetRelation,
     EvidenceReference,
+    HostRunRecord,
     LayeredQuotas,
     PentestHandoff,
     PentestTarget,
@@ -34,6 +35,7 @@ CONTRACT_MODELS: tuple[ContractModelType, ...] = (
     PentestTarget,
     RunIsolation,
     PentestHandoff,
+    HostRunRecord,
     ApprovalDecision,
     AgentEvent,
 )

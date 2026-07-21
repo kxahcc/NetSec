@@ -94,6 +94,7 @@ h2 {
 
 .assets-panel,
 .handoff-panel,
+.host-runs-panel,
 .events-panel {
   grid-column: 2;
 }

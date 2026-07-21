@@ -99,6 +99,7 @@ curl http://127.0.0.1:8765/web-intel/passive-discovery/tools
 | 5 | 对 CDN/shared IP/cross-domain 等风险资产检查提示 | Handoff 面板显示 boundary assessment |
 | 6 | 批准选中资产 | 资产状态变为 `approved`，事件流出现 `assets.approved` |
 | 7 | Preview handoff | 事件流出现 `targets.selected` 与 `handoffs.previewed`，Handoff 面板显示 `PentestHandoff`、选中的 `skill_refs` 和 V1 `python -m agent run` invocation |
+| 8 | 点击 `Prepare Host run` | Host Runs 表出现 `prepared` run；事件流出现 `host_run.prepared` 和 `host_runs.prepared`；当前不会自动执行 V1 |
 
 当前 preview 不直接启动 V1 Host Pentest run。这样操作者可以先确认 Scope、资产、目标和命令，再进入后续 scheduler/Host Agent 执行阶段。
 
@@ -119,6 +120,7 @@ curl http://127.0.0.1:8765/web-intel/passive-discovery/tools
 ## 7. 当前边界
 
 - V1 runtime 与 `present` legacy 未改动。
+- Host run 当前可从 Web 准备和持久化记录；实际启动 V1 进程、回传 checkpoint/证据和高危审批队列属于后续 scheduler 工作包。
 - Web Asset Agent 当前具备被动发现 dry-run 框架、受控本地 runner、归一化、去重、边界确认和资产包构建；真实 OSINT connector 执行策略、主动探测、Nuclei safe templates 仍在后续工作包。
 - Skill 当前具备 approved registry、上下文推荐和 Web 选择入口；自动草稿生成、脱敏评测、审核发布 UI 和 Knowledge/pgvector 语义检索仍在后续工作包。
 - 控制面已支持内存 store 和 SQLAlchemy SQL store；SQLite 用于 alpha 重启恢复验证，PostgreSQL/pgvector 生产部署和 Knowledge 向量库仍在 P6/P8 前置工作中。

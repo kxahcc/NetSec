@@ -171,3 +171,62 @@ def test_control_plane_api_persists_passive_discovery_results_with_sql_store() -
         ]
         restarted_client.app.state.store.engine.dispose()
         client.app.state.store.engine.dispose()
+
+
+def test_control_plane_api_persists_prepared_host_runs_with_sql_store() -> None:
+    with disposable_sqlite_path() as database_path:
+        database_url = sqlite_url(database_path)
+        settings = ServerSettings(database_url=database_url)
+        client = TestClient(create_app(settings=settings))
+        client.post(
+            "/engagements",
+            json={
+                "engagement_id": "eng-api-hostrun-sql-1",
+                "root_domains": ["example.test"],
+            },
+        )
+        ingested = client.post(
+            "/engagements/eng-api-hostrun-sql-1/assets:ingest",
+            json={
+                "discoveries": [
+                    {
+                        "asset_type": "subdomain",
+                        "value": "www.example.test",
+                        "source_id": "manual-1",
+                        "source_type": "operator_manual",
+                    }
+                ]
+            },
+        )
+        asset_id = ingested.json()["assets"][0]["asset_id"]
+        approved = client.post(
+            "/engagements/eng-api-hostrun-sql-1/assets:approve",
+            json={"asset_ids": [asset_id], "actor_id": "operator"},
+        )
+        assert approved.status_code == 200
+        prepared = client.post(
+            "/engagements/eng-api-hostrun-sql-1/host-runs:prepare",
+            json={
+                "asset_ids": [asset_id],
+                "actor_id": "operator",
+                "skill_refs": ["web-safe-recon"],
+                "max_steps": 3,
+            },
+        )
+        assert prepared.status_code == 200
+        run_id = prepared.json()["host_runs"][0]["run_id"]
+        assert prepared.json()["host_runs"][0]["status"] == "prepared"
+        assert prepared.json()["host_runs"][0]["handoff"]["skill_refs"] == ["web-safe-recon"]
+
+        restarted_client = TestClient(create_app(settings=settings))
+        host_runs = restarted_client.get("/engagements/eng-api-hostrun-sql-1/host-runs")
+        events_response = restarted_client.get("/engagements/eng-api-hostrun-sql-1/events")
+
+        assert host_runs.status_code == 200
+        assert host_runs.json()["host_runs"][0]["run_id"] == run_id
+        assert [event["event_type"] for event in events_response.json()["events"]][-2:] == [
+            "host_run.prepared",
+            "host_runs.prepared",
+        ]
+        restarted_client.app.state.store.engine.dispose()
+        client.app.state.store.engine.dispose()

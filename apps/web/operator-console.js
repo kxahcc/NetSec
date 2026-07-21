@@ -101,6 +101,43 @@ async function refreshEvents() {
     .join("");
 }
 
+async function refreshHostRuns() {
+  if (!state.engagementId) {
+    $("hostRunsTable").innerHTML = "<p class=\"empty\">Create an engagement first.</p>";
+    return;
+  }
+  const payload = await api(`/engagements/${state.engagementId}/host-runs`);
+  const rows = payload.host_runs
+    .map((run) => {
+      const command = (run.invocation_command || []).join(" ");
+      const skillRefs = run.handoff?.skill_refs || [];
+      return `
+        <tr>
+          <td>${escapeHtml(run.run_id)}</td>
+          <td><span class="tag ${escapeHtml(run.status)}">${escapeHtml(run.status)}</span></td>
+          <td>${escapeHtml(run.handoff?.target?.host || run.handoff?.target?.ip || run.handoff?.target?.url || "-")}</td>
+          <td>${escapeHtml(skillRefs.join(", ") || "-")}</td>
+          <td><code>${escapeHtml(command)}</code></td>
+        </tr>
+      `;
+    })
+    .join("");
+  $("hostRunsTable").innerHTML = `
+    <table>
+      <thead>
+        <tr>
+          <th>Run ID</th>
+          <th>Status</th>
+          <th>Target</th>
+          <th>Skills</th>
+          <th>Invocation</th>
+        </tr>
+      </thead>
+      <tbody>${rows || "<tr><td colspan=\"5\">No Host runs prepared yet.</td></tr>"}</tbody>
+    </table>
+  `;
+}
+
 function renderSkillRecommendations(recommendations) {
   if (!recommendations.length) {
     $("skillList").innerHTML = "<p class=\"empty\">No approved skill matched the current context.</p>";
@@ -134,6 +171,7 @@ function renderSkillRecommendations(recommendations) {
 
 async function refreshAll() {
   await refreshAssets();
+  await refreshHostRuns();
   await refreshEvents();
 }
 
@@ -284,6 +322,32 @@ $("previewHandoff").addEventListener("click", async () => {
       invocations: payload.invocations,
     });
     await refreshEvents();
+  } catch (error) {
+    setOutput("handoffPreview", error.message);
+  }
+});
+
+$("prepareHostRun").addEventListener("click", async () => {
+  if (!state.engagementId || !state.selectedAssetId) {
+    setOutput("handoffPreview", "Select and approve an asset first.");
+    return;
+  }
+  try {
+    const payload = await api(`/engagements/${state.engagementId}/host-runs:prepare`, {
+      method: "POST",
+      body: JSON.stringify({
+        asset_ids: [state.selectedAssetId],
+        actor_id: "operator",
+        reason: "operator prepared isolated Host Pentest run",
+        skill_refs: state.selectedSkillRefs,
+        max_steps: 3,
+      }),
+    });
+    setOutput("handoffPreview", {
+      host_runs: payload.host_runs,
+      invocations: payload.invocations,
+    });
+    await refreshAll();
   } catch (error) {
     setOutput("handoffPreview", error.message);
   }
