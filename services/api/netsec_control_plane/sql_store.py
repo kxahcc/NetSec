@@ -1,0 +1,518 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+from uuid import uuid4
+
+from sqlalchemy import (
+    JSON,
+    Column,
+    DateTime,
+    Integer,
+    MetaData,
+    PrimaryKeyConstraint,
+    String,
+    Table,
+    UniqueConstraint,
+    create_engine,
+    select,
+    update,
+)
+from sqlalchemy.engine import Connection, Engine
+
+from netsec_v2_contracts import (
+    AgentEvent,
+    ApprovalDecision,
+    ApprovalDecisionType,
+    Asset,
+    AssetStatus,
+    ContractViolation,
+    LayeredQuotas,
+    ScopePolicySnapshot,
+    require_asset_approved,
+    require_quota_available,
+)
+from netsec_web_intel_agent import (
+    BoundaryAssessment,
+    DiscoveredAsset,
+    assess_asset_boundary,
+    candidate_asset_from_discovery,
+    merge_assets,
+)
+
+from .engagements import EngagementCreateRequest, create_scope_policy_snapshot
+from .store import (
+    AssetApprovalResult,
+    AssetIngestionResult,
+    ControlPlaneStore,
+    EngagementRecord,
+    InMemoryControlPlaneStore,
+    TargetSelectionResult,
+    _utc_now,
+)
+
+SCHEMA_VERSION = "netsec-control-plane/1"
+
+metadata = MetaData()
+
+control_plane_metadata = Table(
+    "control_plane_metadata",
+    metadata,
+    Column("key", String(128), primary_key=True),
+    Column("value", String(512), nullable=False),
+)
+
+engagements = Table(
+    "control_plane_engagements",
+    metadata,
+    Column("engagement_id", String(128), primary_key=True),
+    Column("scope_snapshot", JSON, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+)
+
+assets = Table(
+    "control_plane_assets",
+    metadata,
+    Column("engagement_id", String(128), nullable=False),
+    Column("asset_id", String(160), nullable=False),
+    Column("asset_type", String(64), nullable=False),
+    Column("value", String(1024), nullable=False),
+    Column("status", String(64), nullable=False),
+    Column("asset", JSON, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    PrimaryKeyConstraint("engagement_id", "asset_id"),
+)
+
+approval_decisions = Table(
+    "control_plane_approval_decisions",
+    metadata,
+    Column("sequence_id", Integer, primary_key=True, autoincrement=True),
+    Column("decision_id", String(160), nullable=False),
+    Column("engagement_id", String(128), nullable=False),
+    Column("decision_type", String(96), nullable=False),
+    Column("actor_id", String(160), nullable=False),
+    Column("decision", JSON, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    UniqueConstraint("decision_id"),
+)
+
+events = Table(
+    "control_plane_events",
+    metadata,
+    Column("sequence_id", Integer, primary_key=True, autoincrement=True),
+    Column("event_id", String(160), nullable=False),
+    Column("engagement_id", String(128), nullable=False),
+    Column("run_id", String(160), nullable=True),
+    Column("event_type", String(160), nullable=False),
+    Column("actor", String(160), nullable=False),
+    Column("event", JSON, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    UniqueConstraint("event_id"),
+)
+
+
+class SqlControlPlaneStore:
+    """Durable control-plane store for SQLite development and PostgreSQL production URLs."""
+
+    def __init__(self, database_url: str, *, create_schema: bool = True) -> None:
+        if not database_url.strip():
+            raise ValueError("database_url must not be empty")
+        self.database_url = database_url
+        self.engine = create_engine(database_url, future=True)
+        if create_schema:
+            self.initialize_schema(self.engine)
+
+    @staticmethod
+    def initialize_schema(engine: Engine) -> None:
+        metadata.create_all(engine)
+        with engine.begin() as conn:
+            current_version = conn.execute(
+                select(control_plane_metadata.c.value).where(control_plane_metadata.c.key == "schema_version")
+            ).scalar_one_or_none()
+            if current_version is None:
+                conn.execute(
+                    control_plane_metadata.insert().values(key="schema_version", value=SCHEMA_VERSION)
+                )
+            elif current_version != SCHEMA_VERSION:
+                raise RuntimeError(
+                    f"unsupported control-plane schema version {current_version!r}; expected {SCHEMA_VERSION!r}"
+                )
+
+    def create_engagement(self, request: EngagementCreateRequest) -> EngagementRecord:
+        scope_snapshot = create_scope_policy_snapshot(request)
+        record = EngagementRecord(engagement_id=request.engagement_id, scope_snapshot=scope_snapshot)
+        with self.engine.begin() as conn:
+            if self._engagement_exists(conn, request.engagement_id):
+                raise ContractViolation(f"engagement {request.engagement_id} already exists")
+            conn.execute(
+                engagements.insert().values(
+                    engagement_id=record.engagement_id,
+                    scope_snapshot=scope_snapshot.model_dump(mode="json"),
+                    created_at=record.created_at,
+                )
+            )
+            self._append_event(
+                conn,
+                record.engagement_id,
+                event_type="engagement.created",
+                actor="control_plane",
+                payload={"scope_snapshot": scope_snapshot.model_dump(mode="json")},
+            )
+        return record
+
+    def get_engagement(self, engagement_id: str) -> EngagementRecord:
+        with self.engine.begin() as conn:
+            return self._get_engagement(conn, engagement_id)
+
+    def ingest_discovered_assets(
+        self,
+        engagement_id: str,
+        discoveries: tuple[DiscoveredAsset, ...],
+        *,
+        actor: str = "web_asset_agent",
+    ) -> AssetIngestionResult:
+        if not discoveries:
+            raise ContractViolation("asset ingestion requires at least one discovery")
+        with self.engine.begin() as conn:
+            self._get_engagement(conn, engagement_id)
+            current_assets = self._list_assets(conn, engagement_id)
+            candidate_assets = [candidate_asset_from_discovery(discovery) for discovery in discoveries]
+            merged_assets = merge_assets([*current_assets, *candidate_assets])
+            for asset in merged_assets:
+                self._upsert_asset(conn, engagement_id, asset)
+            assessments = tuple(assess_asset_boundary(asset) for asset in candidate_assets)
+            event = self._append_event(
+                conn,
+                engagement_id,
+                event_type="assets.ingested",
+                actor=actor,
+                payload={
+                    "asset_ids": [asset.asset_id for asset in candidate_assets],
+                    "boundary_assessments": [assessment.model_dump(mode="json") for assessment in assessments],
+                },
+            )
+        return AssetIngestionResult(
+            engagement_id=engagement_id,
+            assets=tuple(candidate_assets),
+            boundary_assessments=assessments,
+            event=event,
+        )
+
+    def list_assets(self, engagement_id: str) -> tuple[Asset, ...]:
+        with self.engine.begin() as conn:
+            self._get_engagement(conn, engagement_id)
+            return self._list_assets(conn, engagement_id)
+
+    def get_asset(self, engagement_id: str, asset_id: str) -> Asset:
+        with self.engine.begin() as conn:
+            self._get_engagement(conn, engagement_id)
+            return self._get_asset(conn, engagement_id, asset_id)
+
+    def approve_assets(
+        self,
+        engagement_id: str,
+        asset_ids: tuple[str, ...],
+        *,
+        actor_id: str,
+        reason: str | None = None,
+    ) -> AssetApprovalResult:
+        if not asset_ids:
+            raise ContractViolation("approval requires at least one asset")
+        with self.engine.begin() as conn:
+            record = self._get_engagement(conn, engagement_id)
+            approved_at = _utc_now()
+            approved_assets: list[Asset] = []
+            for asset_id in asset_ids:
+                asset = self._get_asset(conn, engagement_id, asset_id)
+                updated = asset.model_copy(
+                    update={
+                        "status": AssetStatus.APPROVED,
+                        "scope_snapshot_id": record.scope_snapshot.snapshot_id,
+                        "approved_at": approved_at,
+                    }
+                )
+                self._upsert_asset(conn, engagement_id, updated)
+                approved_assets.append(updated)
+            decision = self._record_approval(
+                conn,
+                engagement_id,
+                decision_type=ApprovalDecisionType.APPROVE_ASSETS,
+                actor_id=actor_id,
+                payload={"asset_ids": list(asset_ids)},
+                reason=reason,
+            )
+            event = self._append_event(
+                conn,
+                engagement_id,
+                event_type="assets.approved",
+                actor=actor_id,
+                payload={"decision_id": decision.decision_id, "asset_ids": list(asset_ids)},
+            )
+        return AssetApprovalResult(engagement_id=engagement_id, decision=decision, assets=tuple(approved_assets), event=event)
+
+    def reject_assets(
+        self,
+        engagement_id: str,
+        asset_ids: tuple[str, ...],
+        *,
+        actor_id: str,
+        reason: str | None = None,
+    ) -> AssetApprovalResult:
+        if not asset_ids:
+            raise ContractViolation("rejection requires at least one asset")
+        with self.engine.begin() as conn:
+            self._get_engagement(conn, engagement_id)
+            rejected_assets: list[Asset] = []
+            for asset_id in asset_ids:
+                asset = self._get_asset(conn, engagement_id, asset_id)
+                updated = asset.model_copy(update={"status": AssetStatus.REJECTED})
+                self._upsert_asset(conn, engagement_id, updated)
+                rejected_assets.append(updated)
+            decision = self._record_approval(
+                conn,
+                engagement_id,
+                decision_type=ApprovalDecisionType.REJECT_ASSETS,
+                actor_id=actor_id,
+                payload={"asset_ids": list(asset_ids)},
+                reason=reason,
+            )
+            event = self._append_event(
+                conn,
+                engagement_id,
+                event_type="assets.rejected",
+                actor=actor_id,
+                payload={"decision_id": decision.decision_id, "asset_ids": list(asset_ids)},
+            )
+        return AssetApprovalResult(engagement_id=engagement_id, decision=decision, assets=tuple(rejected_assets), event=event)
+
+    def select_targets(
+        self,
+        engagement_id: str,
+        asset_ids: tuple[str, ...],
+        *,
+        actor_id: str,
+        quotas: LayeredQuotas | None = None,
+        reason: str | None = None,
+    ) -> TargetSelectionResult:
+        if not asset_ids:
+            raise ContractViolation("target selection requires at least one asset")
+        with self.engine.begin() as conn:
+            record = self._get_engagement(conn, engagement_id)
+            effective_quotas = quotas or record.scope_snapshot.quotas
+            require_quota_available(effective_quotas, "deep_test_targets", requested=len(asset_ids))
+            selected_assets = tuple(self._get_asset(conn, engagement_id, asset_id) for asset_id in asset_ids)
+            for asset in selected_assets:
+                require_asset_approved(asset)
+            decision = self._record_approval(
+                conn,
+                engagement_id,
+                decision_type=ApprovalDecisionType.SELECT_TARGETS,
+                actor_id=actor_id,
+                payload={"asset_ids": list(asset_ids), "quota": "deep_test_targets"},
+                reason=reason,
+            )
+            event = self._append_event(
+                conn,
+                engagement_id,
+                event_type="targets.selected",
+                actor=actor_id,
+                payload={"decision_id": decision.decision_id, "asset_ids": list(asset_ids)},
+            )
+        return TargetSelectionResult(
+            engagement_id=engagement_id,
+            decision=decision,
+            selected_assets=selected_assets,
+            event=event,
+        )
+
+    def list_events(self, engagement_id: str) -> tuple[AgentEvent, ...]:
+        with self.engine.begin() as conn:
+            self._get_engagement(conn, engagement_id)
+            rows = conn.execute(
+                select(events.c.event).where(events.c.engagement_id == engagement_id).order_by(events.c.sequence_id)
+            ).scalars()
+            return tuple(AgentEvent.model_validate(row) for row in rows)
+
+    def list_approvals(self, engagement_id: str) -> tuple[ApprovalDecision, ...]:
+        with self.engine.begin() as conn:
+            self._get_engagement(conn, engagement_id)
+            rows = conn.execute(
+                select(approval_decisions.c.decision)
+                .where(approval_decisions.c.engagement_id == engagement_id)
+                .order_by(approval_decisions.c.sequence_id)
+            ).scalars()
+            return tuple(ApprovalDecision.model_validate(row) for row in rows)
+
+    def append_event(
+        self,
+        engagement_id: str,
+        *,
+        event_type: str,
+        actor: str,
+        payload: dict[str, Any],
+        run_id: str | None = None,
+    ) -> AgentEvent:
+        with self.engine.begin() as conn:
+            self._get_engagement(conn, engagement_id)
+            return self._append_event(
+                conn,
+                engagement_id,
+                event_type=event_type,
+                actor=actor,
+                payload=payload,
+                run_id=run_id,
+            )
+
+    def _engagement_exists(self, conn: Connection, engagement_id: str) -> bool:
+        return (
+            conn.execute(select(engagements.c.engagement_id).where(engagements.c.engagement_id == engagement_id))
+            .scalar_one_or_none()
+            is not None
+        )
+
+    def _get_engagement(self, conn: Connection, engagement_id: str) -> EngagementRecord:
+        row = (
+            conn.execute(select(engagements).where(engagements.c.engagement_id == engagement_id))
+            .mappings()
+            .one_or_none()
+        )
+        if row is None:
+            raise ContractViolation(f"unknown engagement {engagement_id}")
+        return EngagementRecord(
+            engagement_id=row["engagement_id"],
+            scope_snapshot=ScopePolicySnapshot.model_validate(row["scope_snapshot"]),
+            created_at=_coerce_datetime(row["created_at"]),
+        )
+
+    def _list_assets(self, conn: Connection, engagement_id: str) -> tuple[Asset, ...]:
+        rows = conn.execute(
+            select(assets.c.asset)
+            .where(assets.c.engagement_id == engagement_id)
+            .order_by(assets.c.asset_type, assets.c.value)
+        ).scalars()
+        return tuple(Asset.model_validate(row) for row in rows)
+
+    def _get_asset(self, conn: Connection, engagement_id: str, asset_id: str) -> Asset:
+        row = conn.execute(
+            select(assets.c.asset).where(assets.c.engagement_id == engagement_id, assets.c.asset_id == asset_id)
+        ).scalar_one_or_none()
+        if row is None:
+            raise ContractViolation(f"unknown asset {asset_id}")
+        return Asset.model_validate(row)
+
+    def _upsert_asset(self, conn: Connection, engagement_id: str, asset: Asset) -> None:
+        now = _utc_now()
+        document = asset.model_dump(mode="json")
+        exists = (
+            conn.execute(
+                select(assets.c.asset_id).where(
+                    assets.c.engagement_id == engagement_id,
+                    assets.c.asset_id == asset.asset_id,
+                )
+            ).scalar_one_or_none()
+            is not None
+        )
+        if exists:
+            conn.execute(
+                update(assets)
+                .where(assets.c.engagement_id == engagement_id, assets.c.asset_id == asset.asset_id)
+                .values(
+                    asset_type=asset.asset_type.value,
+                    value=asset.value,
+                    status=asset.status.value,
+                    asset=document,
+                    updated_at=now,
+                )
+            )
+            return
+        conn.execute(
+            assets.insert().values(
+                engagement_id=engagement_id,
+                asset_id=asset.asset_id,
+                asset_type=asset.asset_type.value,
+                value=asset.value,
+                status=asset.status.value,
+                asset=document,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+
+    def _record_approval(
+        self,
+        conn: Connection,
+        engagement_id: str,
+        *,
+        decision_type: ApprovalDecisionType,
+        actor_id: str,
+        payload: dict[str, Any],
+        reason: str | None,
+    ) -> ApprovalDecision:
+        self._get_engagement(conn, engagement_id)
+        decision = ApprovalDecision(
+            decision_id=f"approval_{uuid4().hex}",
+            engagement_id=engagement_id,
+            decision_type=decision_type,
+            actor_id=actor_id,
+            payload=payload,
+            reason=reason,
+        )
+        conn.execute(
+            approval_decisions.insert().values(
+                decision_id=decision.decision_id,
+                engagement_id=engagement_id,
+                decision_type=decision_type.value,
+                actor_id=actor_id,
+                decision=decision.model_dump(mode="json"),
+                created_at=decision.created_at,
+            )
+        )
+        return decision
+
+    def _append_event(
+        self,
+        conn: Connection,
+        engagement_id: str,
+        *,
+        event_type: str,
+        actor: str,
+        payload: dict[str, Any],
+        run_id: str | None = None,
+    ) -> AgentEvent:
+        if not self._engagement_exists(conn, engagement_id):
+            raise ContractViolation(f"unknown engagement {engagement_id}")
+        event = AgentEvent(
+            event_id=f"evt_{uuid4().hex}",
+            engagement_id=engagement_id,
+            run_id=run_id,
+            actor=actor,
+            event_type=event_type,
+            payload=payload,
+        )
+        conn.execute(
+            events.insert().values(
+                event_id=event.event_id,
+                engagement_id=engagement_id,
+                run_id=run_id,
+                event_type=event_type,
+                actor=actor,
+                event=event.model_dump(mode="json"),
+                created_at=event.created_at,
+            )
+        )
+        return event
+
+
+def create_control_plane_store(database_url: str | None = None) -> ControlPlaneStore:
+    if database_url:
+        return SqlControlPlaneStore(database_url)
+    return InMemoryControlPlaneStore()
+
+
+def _coerce_datetime(value: Any) -> datetime:
+    if isinstance(value, datetime):
+        return value
+    if isinstance(value, str):
+        return datetime.fromisoformat(value)
+    raise TypeError(f"expected datetime-compatible value, got {type(value)!r}")

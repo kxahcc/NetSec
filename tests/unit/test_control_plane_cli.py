@@ -21,6 +21,7 @@ def test_control_plane_cli_defaults_to_loopback() -> None:
     assert settings.host == "127.0.0.1"
     assert settings.port == 8765
     require_safe_bind(settings)
+    assert settings.database_url is None
 
 
 def test_control_plane_cli_blocks_external_bind_without_auth() -> None:
@@ -38,3 +39,12 @@ def test_control_plane_cli_allows_external_bind_when_auth_declared() -> None:
     settings = settings_from_args(parser.parse_args(["--host", "0.0.0.0", "--auth-enabled"]))
 
     require_safe_bind(settings)
+
+
+def test_control_plane_cli_accepts_database_url() -> None:
+    parser = build_parser()
+    settings = settings_from_args(
+        parser.parse_args(["--database-url", "sqlite+pysqlite:///artifacts/dev-control-plane.sqlite3"])
+    )
+
+    assert settings.database_url == "sqlite+pysqlite:///artifacts/dev-control-plane.sqlite3"

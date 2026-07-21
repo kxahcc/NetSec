@@ -55,11 +55,21 @@ bash -n scripts/kali/bootstrap-v2-control-plane.sh
 
 ## 4. 启动 V2 控制面
 
-默认只绑定本机回环地址：
+默认只绑定本机回环地址。快速验证可以使用内存 alpha store：
 
 ```bash
 source .venv/bin/activate
 python -m netsec_control_plane --host 127.0.0.1 --port 8765
+```
+
+如果要验证重启恢复，使用本地 SQLite 开发库：
+
+```bash
+mkdir -p artifacts/dev
+python -m netsec_control_plane \
+  --host 127.0.0.1 \
+  --port 8765 \
+  --database-url sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3
 ```
 
 浏览器打开：
@@ -94,6 +104,7 @@ http://127.0.0.1:8765/console/operator-console.html
 | Kali Python | `python --version` |
 | bootstrap 结果 | V2 聚焦测试通过/失败 |
 | 控制面 URL | `http://127.0.0.1:8765/console/operator-console.html` |
+| 数据库模式 | in-memory 或 `sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3` |
 | 人工流程结果 | Engagement、candidate、approval、handoff preview 是否全部成功 |
 | 证据 | 终端输出、页面截图、事件列表、handoff invocation |
 
@@ -101,5 +112,5 @@ http://127.0.0.1:8765/console/operator-console.html
 
 - V1 runtime 与 `present` legacy 未改动。
 - Web Asset Agent 当前具备归一化、去重、边界确认和资产包构建；被动发现、主动探测、Nuclei safe templates 仍在后续工作包。
-- 控制面当前使用 in-memory store；PostgreSQL/pgvector 持久化仍在 P6/P8 前置工作中。
+- 控制面已支持内存 store 和 SQLAlchemy SQL store；SQLite 用于 alpha 重启恢复验证，PostgreSQL/pgvector 生产部署和 Knowledge 向量库仍在 P6/P8 前置工作中。
 - Operator Console 是 alpha 静态入口；React/Vite 成熟 UI 会在该流程验证后继续实现。

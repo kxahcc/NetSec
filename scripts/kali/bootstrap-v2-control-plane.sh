@@ -27,6 +27,7 @@ python -m pytest \
   tests/unit/test_control_plane_store.py \
   tests/unit/test_control_plane_api.py \
   tests/unit/test_control_plane_cli.py \
+  tests/unit/test_control_plane_sql_store.py \
   tests/unit/test_stage_handoff_builder.py
 
 cat <<EOF
@@ -36,6 +37,10 @@ NetSec Agent V2 control plane is ready.
 Start it with:
   source .venv/bin/activate
   python -m netsec_control_plane --host ${HOST} --port ${PORT}
+
+For restart-recovery validation:
+  mkdir -p artifacts/dev
+  python -m netsec_control_plane --host ${HOST} --port ${PORT} --database-url sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3
 
 Open on the Kali VM:
   http://${HOST}:${PORT}/console/operator-console.html

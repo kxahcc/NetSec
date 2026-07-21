@@ -25,7 +25,8 @@ from netsec_web_intel_agent import DiscoveredAsset, build_asset_assessment_packa
 from .engagements import EngagementCreateRequest
 from .handoff import build_pentest_handoff
 from .server import ServerSettings, require_safe_bind
-from .store import InMemoryControlPlaneStore
+from .sql_store import create_control_plane_store
+from .store import ControlPlaneStore
 
 
 class EngagementResponse(BaseModel):
@@ -115,12 +116,12 @@ class HandoffPreviewResponse(BaseModel):
 
 def create_app(
     *,
-    store: InMemoryControlPlaneStore | None = None,
+    store: ControlPlaneStore | None = None,
     settings: ServerSettings | None = None,
 ) -> FastAPI:
     active_settings = settings or ServerSettings()
     require_safe_bind(active_settings)
-    active_store = store or InMemoryControlPlaneStore()
+    active_store = store or create_control_plane_store(active_settings.database_url)
     app = FastAPI(title="NetSec Control Plane", version="2.0.0-alpha")
     app.state.store = active_store
     app.state.settings = active_settings

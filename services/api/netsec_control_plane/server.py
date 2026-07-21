@@ -11,6 +11,7 @@ class ServerSettings(BaseModel):
     host: str = "127.0.0.1"
     port: int = Field(default=8765, ge=1, le=65535)
     auth_enabled: bool = False
+    database_url: str | None = None
 
 
 def require_safe_bind(settings: ServerSettings) -> None:

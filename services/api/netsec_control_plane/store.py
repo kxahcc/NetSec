@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from typing import Protocol
 from uuid import uuid4
 
 from netsec_v2_contracts import (
@@ -60,6 +61,66 @@ class TargetSelectionResult:
     decision: ApprovalDecision
     selected_assets: tuple[Asset, ...]
     event: AgentEvent
+
+
+class ControlPlaneStore(Protocol):
+    def create_engagement(self, request: EngagementCreateRequest) -> EngagementRecord: ...
+
+    def get_engagement(self, engagement_id: str) -> EngagementRecord: ...
+
+    def ingest_discovered_assets(
+        self,
+        engagement_id: str,
+        discoveries: tuple[DiscoveredAsset, ...],
+        *,
+        actor: str = "web_asset_agent",
+    ) -> AssetIngestionResult: ...
+
+    def list_assets(self, engagement_id: str) -> tuple[Asset, ...]: ...
+
+    def get_asset(self, engagement_id: str, asset_id: str) -> Asset: ...
+
+    def approve_assets(
+        self,
+        engagement_id: str,
+        asset_ids: tuple[str, ...],
+        *,
+        actor_id: str,
+        reason: str | None = None,
+    ) -> AssetApprovalResult: ...
+
+    def reject_assets(
+        self,
+        engagement_id: str,
+        asset_ids: tuple[str, ...],
+        *,
+        actor_id: str,
+        reason: str | None = None,
+    ) -> AssetApprovalResult: ...
+
+    def select_targets(
+        self,
+        engagement_id: str,
+        asset_ids: tuple[str, ...],
+        *,
+        actor_id: str,
+        quotas: LayeredQuotas | None = None,
+        reason: str | None = None,
+    ) -> TargetSelectionResult: ...
+
+    def list_events(self, engagement_id: str) -> tuple[AgentEvent, ...]: ...
+
+    def list_approvals(self, engagement_id: str) -> tuple[ApprovalDecision, ...]: ...
+
+    def append_event(
+        self,
+        engagement_id: str,
+        *,
+        event_type: str,
+        actor: str,
+        payload: dict,
+        run_id: str | None = None,
+    ) -> AgentEvent: ...
 
 
 class InMemoryControlPlaneStore:

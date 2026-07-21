@@ -1,0 +1,132 @@
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from uuid import uuid4
+import sys
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "host-agent"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "web-intel-agent"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+
+from netsec_control_plane import EngagementCreateRequest, ServerSettings, SqlControlPlaneStore, create_app  # noqa: E402
+from netsec_v2_contracts import AssetStatus, AssetType  # noqa: E402
+from netsec_web_intel_agent import DiscoveredAsset  # noqa: E402
+
+
+def sqlite_url(path: Path) -> str:
+    return f"sqlite+pysqlite:///{path.as_posix()}"
+
+
+@contextmanager
+def disposable_sqlite_path() -> Iterator[Path]:
+    root = Path(__file__).resolve().parents[2] / "artifacts" / "test-dbs"
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / f"{uuid4().hex}.sqlite3"
+    try:
+        yield path
+    finally:
+        for candidate in (path, path.with_suffix(".sqlite3-shm"), path.with_suffix(".sqlite3-wal")):
+            if candidate.exists():
+                try:
+                    candidate.unlink()
+                except PermissionError:
+                    pass
+
+
+def test_sql_store_persists_assets_approvals_and_events() -> None:
+    with disposable_sqlite_path() as database_path:
+        database_url = sqlite_url(database_path)
+        store = SqlControlPlaneStore(database_url)
+        engagement = store.create_engagement(
+            EngagementCreateRequest(engagement_id="eng-sql-1", root_domains=("example.test",))
+        )
+        ingested = store.ingest_discovered_assets(
+            engagement.engagement_id,
+            (
+                DiscoveredAsset(
+                    asset_type=AssetType.SUBDOMAIN,
+                    value="WWW.Example.Test",
+                    source_id="ct-1",
+                    source_type="ct",
+                ),
+            ),
+        )
+        asset_id = ingested.assets[0].asset_id
+
+        store.approve_assets(engagement.engagement_id, (asset_id,), actor_id="operator", reason="owned lab")
+        store.select_targets(engagement.engagement_id, (asset_id,), actor_id="operator")
+
+        restored = SqlControlPlaneStore(database_url)
+        restored_asset = restored.get_asset(engagement.engagement_id, asset_id)
+
+        assert restored.get_engagement(engagement.engagement_id).scope_snapshot.allowed_roots == ("example.test",)
+        assert restored_asset.status is AssetStatus.APPROVED
+        assert restored_asset.scope_snapshot_id == engagement.scope_snapshot.snapshot_id
+        assert [decision.decision_type.value for decision in restored.list_approvals(engagement.engagement_id)] == [
+            "approve_assets",
+            "select_targets",
+        ]
+        assert [event.event_type for event in restored.list_events(engagement.engagement_id)] == [
+            "engagement.created",
+            "assets.ingested",
+            "assets.approved",
+            "targets.selected",
+        ]
+        restored.engine.dispose()
+        store.engine.dispose()
+
+
+def test_control_plane_api_uses_sql_store_when_database_url_is_configured() -> None:
+    with disposable_sqlite_path() as database_path:
+        database_url = sqlite_url(database_path)
+        settings = ServerSettings(database_url=database_url)
+        client = TestClient(create_app(settings=settings))
+
+        created = client.post(
+            "/engagements",
+            json={
+                "engagement_id": "eng-api-sql-1",
+                "root_domains": ["example.test"],
+            },
+        )
+        assert created.status_code == 200
+        ingested = client.post(
+            "/engagements/eng-api-sql-1/assets:ingest",
+            json={
+                "discoveries": [
+                    {
+                        "asset_type": "subdomain",
+                        "value": "app.example.test",
+                        "source_id": "passive-1",
+                        "source_type": "passive_dns",
+                    }
+                ]
+            },
+        )
+        assert ingested.status_code == 200
+        asset_id = ingested.json()["assets"][0]["asset_id"]
+        approved = client.post(
+            "/engagements/eng-api-sql-1/assets:approve",
+            json={"asset_ids": [asset_id], "actor_id": "operator"},
+        )
+        assert approved.status_code == 200
+
+        restarted_client = TestClient(create_app(settings=settings))
+        assets_response = restarted_client.get("/engagements/eng-api-sql-1/assets")
+        events_response = restarted_client.get("/engagements/eng-api-sql-1/events")
+
+        assert assets_response.status_code == 200
+        assert assets_response.json()["assets"][0]["status"] == "approved"
+        assert events_response.status_code == 200
+        assert [event["event_type"] for event in events_response.json()["events"]] == [
+            "engagement.created",
+            "assets.ingested",
+            "assets.approved",
+        ]
+        restarted_client.app.state.store.engine.dispose()
+        client.app.state.store.engine.dispose()
