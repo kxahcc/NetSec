@@ -7,12 +7,13 @@ Current implementation:
 | Component | Status |
 | --- | --- |
 | `netsec_control_plane.engagements` | Creates immutable `ScopePolicySnapshot` from Engagement input |
-| `netsec_control_plane.store` | In-memory control-plane repository with Engagement, candidate asset ingestion, asset approval/rejection, target selection, approval decisions, and append-only events |
-| `netsec_control_plane.app` | FastAPI app exposing Engagement, asset ingestion, approval/rejection, target selection, events, and health routes |
+| `netsec_control_plane.store` | Store protocol plus in-memory alpha repository with Engagement, candidate asset ingestion, asset approval/rejection, target selection, approval decisions, and append-only events |
+| `netsec_control_plane.sql_store` | SQLAlchemy-backed durable store for SQLite alpha recovery and PostgreSQL production wiring |
+| `netsec_control_plane.app` | FastAPI app exposing Engagement, passive discovery, asset approval/rejection, target selection, Skill recommendation, events, and health routes |
 | `netsec_control_plane.handoff` | Builds versioned `PentestHandoff` objects from approved `AssetAssessmentPackage` targets |
 | `netsec_control_plane.server` | Enforces loopback-by-default binding unless authentication is enabled |
 | Operator Console | Static console mounted at `/console/operator-console.html` for manual Engagement, asset approval, target selection, event review, and handoff preview |
-| Database persistence | Planned |
+| Database persistence | SQL store implemented; PostgreSQL compose/migrations pending |
 
 Responsibilities:
 

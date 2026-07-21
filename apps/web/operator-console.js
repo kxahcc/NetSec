@@ -1,12 +1,22 @@
 const state = {
   engagementId: "",
   selectedAssetId: "",
+  selectedSkillRefs: [],
 };
 
 const $ = (id) => document.getElementById(id);
 
 function pretty(value) {
   return JSON.stringify(value, null, 2);
+}
+
+function escapeHtml(value) {
+  return String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#039;");
 }
 
 async function api(path, options = {}) {
@@ -45,12 +55,12 @@ async function refreshAssets() {
       const selected = state.selectedAssetId === asset.asset_id ? "checked" : "";
       return `
         <tr>
-          <td><input type="radio" name="assetPick" value="${asset.asset_id}" ${selected} /></td>
-          <td>${asset.asset_type}</td>
-          <td>${asset.value}</td>
-          <td><span class="tag ${asset.status}">${asset.status}</span></td>
-          <td>${asset.ownership_confidence}</td>
-          <td>${(asset.risk_flags || []).join(", ") || "-"}</td>
+          <td><input type="radio" name="assetPick" value="${escapeHtml(asset.asset_id)}" ${selected} /></td>
+          <td>${escapeHtml(asset.asset_type)}</td>
+          <td>${escapeHtml(asset.value)}</td>
+          <td><span class="tag ${escapeHtml(asset.status)}">${escapeHtml(asset.status)}</span></td>
+          <td>${escapeHtml(asset.ownership_confidence)}</td>
+          <td>${escapeHtml((asset.risk_flags || []).join(", ") || "-")}</td>
         </tr>
       `;
     })
@@ -84,8 +94,42 @@ async function refreshEvents() {
   }
   const payload = await api(`/engagements/${state.engagementId}/events`);
   $("eventList").innerHTML = payload.events
-    .map((event) => `<li><strong>${event.event_type}</strong> <span>${event.actor}</span><br /><code>${event.event_id}</code></li>`)
+    .map(
+      (event) =>
+        `<li><strong>${escapeHtml(event.event_type)}</strong> <span>${escapeHtml(event.actor)}</span><br /><code>${escapeHtml(event.event_id)}</code></li>`,
+    )
     .join("");
+}
+
+function renderSkillRecommendations(recommendations) {
+  if (!recommendations.length) {
+    $("skillList").innerHTML = "<p class=\"empty\">No approved skill matched the current context.</p>";
+    return;
+  }
+  $("skillList").innerHTML = recommendations
+    .map((item) => {
+      const skill = item.skill;
+      const checked = state.selectedSkillRefs.includes(skill.name) ? "checked" : "";
+      return `
+        <label class="skill-card">
+          <input type="checkbox" name="skillPick" value="${escapeHtml(skill.name)}" ${checked} />
+          <span>
+            <h3>${escapeHtml(skill.title || skill.name)}</h3>
+            <p>${escapeHtml(skill.summary)}</p>
+            <p>${escapeHtml((item.reasons || []).join(", "))}</p>
+          </span>
+          <span class="score">${escapeHtml(item.score)}</span>
+        </label>
+      `;
+    })
+    .join("");
+  document.querySelectorAll("input[name='skillPick']").forEach((input) => {
+    input.addEventListener("change", () => {
+      state.selectedSkillRefs = Array.from(document.querySelectorAll("input[name='skillPick']:checked")).map(
+        (item) => item.value,
+      );
+    });
+  });
 }
 
 async function refreshAll() {
@@ -104,9 +148,11 @@ $("createEngagement").addEventListener("click", async () => {
     });
     state.engagementId = payload.engagement_id;
     state.selectedAssetId = "";
+    state.selectedSkillRefs = [];
     $("activeEngagement").textContent = payload.engagement_id;
     setOutput("scopePreview", payload.scope_snapshot);
     setOutput("handoffPreview", "Approve an asset and preview a handoff.");
+    renderSkillRecommendations([]);
     await refreshAll();
   } catch (error) {
     setOutput("scopePreview", error.message);
@@ -175,6 +221,27 @@ $("runPassiveDiscovery").addEventListener("click", async () => {
   }
 });
 
+$("recommendSkills").addEventListener("click", async () => {
+  try {
+    const payload = await api("/skills:recommend", {
+      method: "POST",
+      body: JSON.stringify({
+        context: {
+          technologies: ["generic-web"],
+          services: ["http", "https"],
+          vulnerability_families: ["exposure"],
+          asset_type: $("assetType").value || "subdomain",
+          risk_mode: $("riskMode").value,
+          max_results: 5,
+        },
+      }),
+    });
+    renderSkillRecommendations(payload.recommendations || []);
+  } catch (error) {
+    $("skillList").innerHTML = `<p class="empty">${escapeHtml(error.message)}</p>`;
+  }
+});
+
 $("approveSelected").addEventListener("click", async () => {
   if (!state.engagementId || !state.selectedAssetId) {
     setOutput("handoffPreview", "Select an asset first.");
@@ -208,6 +275,7 @@ $("previewHandoff").addEventListener("click", async () => {
         asset_ids: [state.selectedAssetId],
         actor_id: "operator",
         reason: "operator selected target for Host Pentest preview",
+        skill_refs: state.selectedSkillRefs,
         max_steps: 3,
       }),
     });
@@ -222,4 +290,5 @@ $("previewHandoff").addEventListener("click", async () => {
 });
 
 refreshHealth();
+renderSkillRecommendations([]);
 refreshAll();

@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "host-agent"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "web-intel-agent"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "skill-service"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
 from netsec_control_plane import ServerSettings, create_app, require_safe_bind  # noqa: E402
@@ -102,6 +103,7 @@ def test_operator_console_static_entrypoint_is_served() -> None:
     assert response.status_code == 200
     assert "NetSec V2 Operator Console" in response.text
     assert "Run passive discovery" in response.text
+    assert "Skill Recommendations" in response.text
 
 
 def test_control_plane_api_reports_passive_discovery_tool_availability() -> None:
@@ -111,6 +113,30 @@ def test_control_plane_api_reports_passive_discovery_tool_availability() -> None
 
     assert response.status_code == 200
     assert [tool["binary"] for tool in response.json()["tools"]] == ["subfinder", "amass"]
+
+
+def test_control_plane_api_lists_and_recommends_approved_skills() -> None:
+    client = TestClient(create_app())
+
+    listed = client.get("/skills")
+    recommended = client.post(
+        "/skills:recommend",
+        json={
+            "context": {
+                "technologies": ["generic-web"],
+                "services": ["https"],
+                "vulnerability_families": ["exposure"],
+                "asset_type": "subdomain",
+                "risk_mode": "safe_recon",
+            }
+        },
+    )
+
+    assert listed.status_code == 200
+    assert "web-safe-recon" in [skill["name"] for skill in listed.json()["skills"]]
+    assert recommended.status_code == 200
+    assert recommended.json()["recommendations"][0]["skill"]["name"] == "web-safe-recon"
+    assert "service:https" in recommended.json()["recommendations"][0]["reasons"]
 
 
 def test_control_plane_api_runs_passive_discovery_and_ingests_candidates() -> None:

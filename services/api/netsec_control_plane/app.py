@@ -9,6 +9,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
+from netsec_skill_service import NetSecSkill, SkillRecommendation, SkillRecommendationContext, SkillRegistry, SkillStatus
 from netsec_host_agent_adapter import V1RunInvocation, build_v1_run_invocation
 from netsec_v2_contracts import (
     AgentEvent,
@@ -103,6 +104,38 @@ class PassiveToolAvailabilityResponse(BaseModel):
     tools: tuple[PassiveToolAvailability, ...]
 
 
+class SkillSummary(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    version: str
+    status: str
+    title: str | None = None
+    summary: str
+    risk: str
+    applies_to: dict
+    tags: tuple[str, ...] = Field(default_factory=tuple)
+    path: str | None = None
+
+
+class SkillListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    skills: tuple[SkillSummary, ...]
+
+
+class SkillRecommendationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    context: SkillRecommendationContext
+
+
+class SkillRecommendationResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    recommendations: tuple[SkillRecommendation, ...]
+
+
 class HandoffPreviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -148,13 +181,16 @@ def create_app(
     *,
     store: ControlPlaneStore | None = None,
     settings: ServerSettings | None = None,
+    skill_registry: SkillRegistry | None = None,
 ) -> FastAPI:
     active_settings = settings or ServerSettings()
     require_safe_bind(active_settings)
     active_store = store or create_control_plane_store(active_settings.database_url)
+    active_skill_registry = skill_registry or SkillRegistry()
     app = FastAPI(title="NetSec Control Plane", version="2.0.0-alpha")
     app.state.store = active_store
     app.state.settings = active_settings
+    app.state.skill_registry = active_skill_registry
     _mount_operator_console(app)
 
     @app.exception_handler(ContractViolation)
@@ -249,6 +285,16 @@ def create_app(
     @app.get("/web-intel/passive-discovery/tools", response_model=PassiveToolAvailabilityResponse)
     def inspect_passive_discovery_tools() -> PassiveToolAvailabilityResponse:
         return PassiveToolAvailabilityResponse(tools=LocalPassiveCommandRunner().inspect_tools())
+
+    @app.get("/skills", response_model=SkillListResponse)
+    def list_skills(include_non_production: bool = False) -> SkillListResponse:
+        statuses = tuple(SkillStatus) if include_non_production else (SkillStatus.APPROVED,)
+        skills = active_skill_registry.list_skills(statuses=statuses)
+        return SkillListResponse(skills=tuple(_skill_summary(skill) for skill in skills))
+
+    @app.post("/skills:recommend", response_model=SkillRecommendationResponse)
+    def recommend_skills(request: SkillRecommendationRequest) -> SkillRecommendationResponse:
+        return SkillRecommendationResponse(recommendations=active_skill_registry.recommend(request.context))
 
     @app.post("/engagements/{engagement_id}/passive-discovery:run", response_model=PassiveDiscoveryResponse)
     def run_passive_discovery(engagement_id: str, request: PassiveDiscoveryRequest) -> PassiveDiscoveryResponse:
@@ -354,3 +400,17 @@ def _mount_operator_console(app: FastAPI) -> None:
     web_root = Path(__file__).resolve().parents[3] / "apps" / "web"
     if web_root.exists():
         app.mount("/console", StaticFiles(directory=web_root, html=True), name="operator_console")
+
+
+def _skill_summary(skill: NetSecSkill) -> SkillSummary:
+    return SkillSummary(
+        name=skill.name,
+        version=skill.version,
+        status=skill.status.value,
+        title=skill.title,
+        summary=skill.summary,
+        risk=skill.risk.value,
+        applies_to=skill.applies_to.model_dump(mode="json"),
+        tags=skill.tags,
+        path=skill.path,
+    )
