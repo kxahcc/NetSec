@@ -87,10 +87,11 @@ http://127.0.0.1:8765/console/operator-console.html
 | 步骤 | 操作 | 预期结果 |
 | --- | --- | --- |
 | 1 | 创建 Engagement，输入授权 root domain | 页面显示 `ScopePolicySnapshot`，事件流出现 `engagement.created` |
-| 2 | 导入候选资产，例如 `www.example.test` | 资产表出现 `candidate`，事件流出现 `assets.ingested` |
-| 3 | 对 CDN/shared IP/cross-domain 等风险资产检查提示 | Handoff 面板显示 boundary assessment |
-| 4 | 批准选中资产 | 资产状态变为 `approved`，事件流出现 `assets.approved` |
-| 5 | Preview handoff | 事件流出现 `targets.selected` 与 `handoffs.previewed`，Handoff 面板显示 `PentestHandoff` 和 V1 `python -m agent run` invocation |
+| 2 | 点击 `Run passive discovery` | Handoff 面板显示 dry-run planned commands；资产表出现 scope seed candidates；事件流出现 `passive_discovery.completed` 和 `assets.ingested` |
+| 3 | 可选：手工导入额外候选资产，例如 `www.example.test` | 资产表出现 `candidate`，事件流出现新的 `assets.ingested` |
+| 4 | 对 CDN/shared IP/cross-domain 等风险资产检查提示 | Handoff 面板显示 boundary assessment |
+| 5 | 批准选中资产 | 资产状态变为 `approved`，事件流出现 `assets.approved` |
+| 6 | Preview handoff | 事件流出现 `targets.selected` 与 `handoffs.previewed`，Handoff 面板显示 `PentestHandoff` 和 V1 `python -m agent run` invocation |
 
 当前 preview 不直接启动 V1 Host Pentest run。这样操作者可以先确认 Scope、资产、目标和命令，再进入后续 scheduler/Host Agent 执行阶段。
 
@@ -111,6 +112,6 @@ http://127.0.0.1:8765/console/operator-console.html
 ## 7. 当前边界
 
 - V1 runtime 与 `present` legacy 未改动。
-- Web Asset Agent 当前具备归一化、去重、边界确认和资产包构建；被动发现、主动探测、Nuclei safe templates 仍在后续工作包。
+- Web Asset Agent 当前具备被动发现 dry-run 框架、归一化、去重、边界确认和资产包构建；真实 OSINT connector 执行、主动探测、Nuclei safe templates 仍在后续工作包。
 - 控制面已支持内存 store 和 SQLAlchemy SQL store；SQLite 用于 alpha 重启恢复验证，PostgreSQL/pgvector 生产部署和 Knowledge 向量库仍在 P6/P8 前置工作中。
 - Operator Console 是 alpha 静态入口；React/Vite 成熟 UI 会在该流程验证后继续实现。

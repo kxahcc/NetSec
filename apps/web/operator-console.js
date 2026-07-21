@@ -142,6 +142,39 @@ $("ingestAsset").addEventListener("click", async () => {
   }
 });
 
+$("runPassiveDiscovery").addEventListener("click", async () => {
+  if (!state.engagementId) {
+    setOutput("scopePreview", "Create an engagement first.");
+    return;
+  }
+  try {
+    const payload = await api(`/engagements/${state.engagementId}/passive-discovery:run`, {
+      method: "POST",
+      body: JSON.stringify({
+        profile: {
+          dry_run: true,
+          include_scope_seeds: true,
+        },
+        ingest_candidates: true,
+        actor_id: "operator",
+      }),
+    });
+    const ingestedAssets = payload.ingestion?.assets || [];
+    if (ingestedAssets.length > 0) {
+      state.selectedAssetId = ingestedAssets[0].asset_id;
+    }
+    setOutput("handoffPreview", {
+      discoveries: payload.run.discoveries,
+      planned_commands: payload.run.planned_commands,
+      warnings: payload.run.warnings,
+      ingestion: payload.ingestion,
+    });
+    await refreshAll();
+  } catch (error) {
+    setOutput("handoffPreview", error.message);
+  }
+});
+
 $("approveSelected").addEventListener("click", async () => {
   if (!state.engagementId || !state.selectedAssetId) {
     setOutput("handoffPreview", "Select an asset first.");

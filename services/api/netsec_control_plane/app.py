@@ -21,6 +21,7 @@ from netsec_v2_contracts import (
     ScopePolicySnapshot,
 )
 from netsec_web_intel_agent import DiscoveredAsset, build_asset_assessment_package
+from netsec_web_intel_agent import PassiveDiscoveryProfile, PassiveDiscoveryRunResult, PassiveDiscoveryWorker
 
 from .engagements import EngagementCreateRequest
 from .handoff import build_pentest_handoff
@@ -101,6 +102,23 @@ class HandoffPreviewRequest(BaseModel):
     max_steps: int | None = Field(default=None, ge=1)
     config_path: str = "configs/lab.example.yaml"
     tools_path: str = "configs/tools.example.yaml"
+
+
+class PassiveDiscoveryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    profile: PassiveDiscoveryProfile = Field(default_factory=PassiveDiscoveryProfile)
+    ingest_candidates: bool = False
+    actor_id: str = Field(default="web_asset_agent", min_length=1)
+
+
+class PassiveDiscoveryResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    run: PassiveDiscoveryRunResult
+    ingestion: AssetIngestionResponse | None = None
+    event: AgentEvent
 
 
 class HandoffPreviewResponse(BaseModel):
@@ -215,6 +233,45 @@ def create_app(
     @app.get("/engagements/{engagement_id}/events", response_model=EventListResponse)
     def list_events(engagement_id: str) -> EventListResponse:
         return EventListResponse(events=active_store.list_events(engagement_id))
+
+    @app.post("/engagements/{engagement_id}/passive-discovery:run", response_model=PassiveDiscoveryResponse)
+    def run_passive_discovery(engagement_id: str, request: PassiveDiscoveryRequest) -> PassiveDiscoveryResponse:
+        record = active_store.get_engagement(engagement_id)
+        discovery_run = PassiveDiscoveryWorker().run(record.scope_snapshot, profile=request.profile)
+        event = active_store.append_event(
+            engagement_id,
+            event_type="passive_discovery.completed",
+            actor=request.actor_id,
+            payload={
+                "discovery_count": len(discovery_run.discoveries),
+                "connector_names": [result.connector_name for result in discovery_run.connector_results],
+                "planned_commands": [command.model_dump(mode="json") for command in discovery_run.planned_commands],
+                "warnings": list(discovery_run.warnings),
+                "truncated": discovery_run.truncated,
+                "dry_run": request.profile.dry_run,
+            },
+        )
+        ingestion: AssetIngestionResponse | None = None
+        if request.ingest_candidates and discovery_run.discoveries:
+            ingestion_result = active_store.ingest_discovered_assets(
+                engagement_id,
+                discovery_run.discoveries,
+                actor=request.actor_id,
+            )
+            ingestion = AssetIngestionResponse(
+                engagement_id=ingestion_result.engagement_id,
+                assets=ingestion_result.assets,
+                boundary_assessments=tuple(
+                    item.model_dump(mode="json") for item in ingestion_result.boundary_assessments
+                ),
+                event=ingestion_result.event,
+            )
+        return PassiveDiscoveryResponse(
+            engagement_id=engagement_id,
+            run=discovery_run,
+            ingestion=ingestion,
+            event=event,
+        )
 
     @app.post("/engagements/{engagement_id}/handoffs:preview", response_model=HandoffPreviewResponse)
     def preview_handoffs(engagement_id: str, request: HandoffPreviewRequest) -> HandoffPreviewResponse:

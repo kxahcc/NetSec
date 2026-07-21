@@ -101,3 +101,46 @@ def test_operator_console_static_entrypoint_is_served() -> None:
 
     assert response.status_code == 200
     assert "NetSec V2 Operator Console" in response.text
+    assert "Run passive discovery" in response.text
+
+
+def test_control_plane_api_runs_passive_discovery_and_ingests_candidates() -> None:
+    client = TestClient(create_app())
+    created = client.post(
+        "/engagements",
+        json={
+            "engagement_id": "eng-passive-api-1",
+            "root_domains": ["example.test"],
+            "cidrs": ["192.0.2.0/24"],
+            "asns": ["AS64512"],
+        },
+    )
+    assert created.status_code == 200
+
+    discovery = client.post(
+        "/engagements/eng-passive-api-1/passive-discovery:run",
+        json={
+            "profile": {
+                "connector_names": ["scope_seed"],
+                "dry_run": True,
+                "include_scope_seeds": True,
+            },
+            "ingest_candidates": True,
+            "actor_id": "operator",
+        },
+    )
+
+    assert discovery.status_code == 200
+    assert [item["value"] for item in discovery.json()["run"]["discoveries"]] == [
+        "AS64512",
+        "192.0.2.0/24",
+        "example.test",
+    ]
+    assert discovery.json()["ingestion"]["assets"][0]["status"] == "candidate"
+
+    events = client.get("/engagements/eng-passive-api-1/events")
+    assert [event["event_type"] for event in events.json()["events"]] == [
+        "engagement.created",
+        "passive_discovery.completed",
+        "assets.ingested",
+    ]

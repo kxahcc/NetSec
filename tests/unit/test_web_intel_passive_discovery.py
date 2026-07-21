@@ -1,0 +1,137 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "web-intel-agent"))
+
+from netsec_v2_contracts import AssetType, LayeredQuotas, ScopePolicySnapshot  # noqa: E402
+from netsec_web_intel_agent import (  # noqa: E402
+    DiscoveredAsset,
+    PassiveDiscoveryCommand,
+    PassiveDiscoveryCommandResult,
+    PassiveDiscoveryProfile,
+    PassiveDiscoveryWorker,
+    ScopeSeedConnector,
+    StaticDiscoveryConnector,
+    SubfinderConnector,
+    parse_amass_jsonl,
+    parse_subfinder_jsonl,
+    passive_seed_from_scope,
+)
+
+
+def scope_snapshot(*, passive_candidates: int = 10_000) -> ScopePolicySnapshot:
+    return ScopePolicySnapshot(
+        snapshot_id="scope-passive-1",
+        engagement_id="eng-passive-1",
+        allowed_roots=("Example.Test", "192.0.2.0/24", "AS64512"),
+        quotas=LayeredQuotas(passive_candidates=passive_candidates),
+    )
+
+
+def test_passive_seed_from_scope_splits_domain_cidr_and_asn() -> None:
+    seed = passive_seed_from_scope(scope_snapshot())
+
+    assert seed.root_domains == ("example.test",)
+    assert seed.cidrs == ("192.0.2.0/24",)
+    assert seed.asns == ("AS64512",)
+
+
+def test_parse_subfinder_jsonl_collects_hosts_and_warnings() -> None:
+    parsed = parse_subfinder_jsonl(
+        "\n".join(
+            (
+                '{"host":"WWW.Example.Test","source":"crtsh"}',
+                '{"domain":"api.example.test","sources":["alienvault","crtsh"]}',
+                '{"not_host":"missing"}',
+                "not-json",
+            )
+        ),
+        source_uri="subfinder -d example.test -json",
+    )
+
+    assert [discovery.value for discovery in parsed.discoveries] == ["WWW.Example.Test", "api.example.test"]
+    assert parsed.discoveries[0].source_id == "subfinder:crtsh"
+    assert parsed.discoveries[1].source_id == "subfinder:alienvault,crtsh"
+    assert len(parsed.warnings) == 2
+
+
+def test_parse_amass_jsonl_uses_name_field() -> None:
+    parsed = parse_amass_jsonl('{"name":"dev.example.test","source":"dns"}')
+
+    assert len(parsed.discoveries) == 1
+    assert parsed.discoveries[0].value == "dev.example.test"
+    assert parsed.discoveries[0].source_type == "amass_passive"
+
+
+def test_passive_discovery_worker_deduplicates_and_enforces_passive_quota() -> None:
+    worker = PassiveDiscoveryWorker(
+        connectors=(
+            ScopeSeedConnector(),
+            StaticDiscoveryConnector(
+                (
+                    DiscoveredAsset(
+                        asset_type=AssetType.SUBDOMAIN,
+                        value="A.Example.Test",
+                        source_id="fixture-1",
+                        source_type="fixture",
+                    ),
+                    DiscoveredAsset(
+                        asset_type=AssetType.SUBDOMAIN,
+                        value="a.example.test",
+                        source_id="fixture-1",
+                        source_type="fixture",
+                    ),
+                )
+            ),
+        )
+    )
+
+    result = worker.run(scope_snapshot(passive_candidates=1))
+
+    assert result.truncated is True
+    assert len(result.discoveries) == 1
+    assert "passive candidate quota truncated" in result.warnings[-1]
+
+
+def test_passive_discovery_worker_dry_run_plans_tool_commands_without_runner() -> None:
+    worker = PassiveDiscoveryWorker(connectors=(SubfinderConnector(),))
+
+    result = worker.run(scope_snapshot(), profile=PassiveDiscoveryProfile(dry_run=True))
+
+    assert len(result.discoveries) == 0
+    assert result.planned_commands[0].argv == ("subfinder", "-d", "example.test", "-silent", "-json")
+
+
+class FakeRunner:
+    def run(self, command: PassiveDiscoveryCommand) -> PassiveDiscoveryCommandResult:
+        return PassiveDiscoveryCommandResult(
+            command=command,
+            exit_code=0,
+            stdout='{"host":"runner.example.test","source":"fixture"}',
+        )
+
+
+class FailingRunner:
+    def run(self, command: PassiveDiscoveryCommand) -> PassiveDiscoveryCommandResult:
+        return PassiveDiscoveryCommandResult(command=command, exit_code=1, stderr="rate limited")
+
+
+def test_passive_discovery_worker_can_execute_with_injected_runner() -> None:
+    worker = PassiveDiscoveryWorker(connectors=(SubfinderConnector(),), runner=FakeRunner())
+
+    result = worker.run(scope_snapshot(), profile=PassiveDiscoveryProfile(dry_run=False))
+
+    assert [discovery.value for discovery in result.discoveries] == ["runner.example.test"]
+    assert result.planned_commands[0].connector_name == "subfinder"
+
+
+def test_passive_discovery_tool_failure_warning_mentions_domain() -> None:
+    worker = PassiveDiscoveryWorker(connectors=(SubfinderConnector(),), runner=FailingRunner())
+
+    result = worker.run(scope_snapshot(), profile=PassiveDiscoveryProfile(dry_run=False))
+
+    assert result.discoveries == ()
+    assert result.warnings == ("subfinder exited 1 for example.test: rate limited",)
