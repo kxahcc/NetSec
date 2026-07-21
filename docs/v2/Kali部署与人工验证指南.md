@@ -88,7 +88,7 @@ go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest
 export PATH="$PATH:$HOME/go/bin"
 ```
 
-常用 API/OSINT/model key 建议先通过 Web 界面配置模型 key；OSINT key 后续会接入 Knowledge/Connector 配置。当前可先用环境变量准备：
+常用 API/OSINT/model key 建议先通过 Web 界面配置模型 key；Knowledge Gateway 当前以只读检索为主，OSINT key 后续仍会接入 Knowledge/Connector 配置。当前可先用环境变量准备：
 
 ```bash
 export DEEPSEEK_API_KEY="..."

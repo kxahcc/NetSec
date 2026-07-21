@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+import sys
 from typing import Any
 
 from fastapi import FastAPI
@@ -12,7 +13,18 @@ from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
+_KNOWLEDGE_SERVICE_ROOT = Path(__file__).resolve().parents[2] / "knowledge-service"
+if str(_KNOWLEDGE_SERVICE_ROOT) not in sys.path:
+    sys.path.insert(0, str(_KNOWLEDGE_SERVICE_ROOT))
+
 from netsec_skill_service import NetSecSkill, SkillRecommendation, SkillRecommendationContext, SkillRegistry, SkillStatus
+from netsec_knowledge_service import (
+    KnowledgeQuery,
+    KnowledgeRegistry,
+    KnowledgeSearchResponse,
+    KnowledgeSource,
+    KnowledgeStatus,
+)
 from netsec_host_agent_adapter import V1RunInvocation, build_v1_run_invocation
 from netsec_v2_contracts import (
     AgentEvent,
@@ -236,6 +248,12 @@ class SkillRecommendationResponse(BaseModel):
     recommendations: tuple[SkillRecommendation, ...]
 
 
+class KnowledgeSourceListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    sources: tuple[KnowledgeSource, ...]
+
+
 class HandoffPreviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -353,6 +371,7 @@ def create_app(
     store: ControlPlaneStore | None = None,
     settings: ServerSettings | None = None,
     skill_registry: SkillRegistry | None = None,
+    knowledge_registry: KnowledgeRegistry | None = None,
     host_run_executor: HostRunExecutor | None = None,
     model_config_store: LocalModelConfigStore | None = None,
 ) -> FastAPI:
@@ -360,6 +379,7 @@ def create_app(
     require_safe_bind(active_settings)
     active_store = store or create_control_plane_store(active_settings.database_url)
     active_skill_registry = skill_registry or SkillRegistry()
+    active_knowledge_registry = knowledge_registry or KnowledgeRegistry()
     active_model_config_store = model_config_store or LocalModelConfigStore(active_settings.model_defaults)
     active_host_executor = host_run_executor or LocalHostRunExecutor(
         env_provider=active_model_config_store.secret_environment
@@ -369,6 +389,7 @@ def create_app(
     app.state.store = active_store
     app.state.settings = active_settings
     app.state.skill_registry = active_skill_registry
+    app.state.knowledge_registry = active_knowledge_registry
     app.state.model_config_store = active_model_config_store
     app.state.host_run_scheduler = active_host_scheduler
     _mount_operator_console(app)
@@ -577,6 +598,17 @@ def create_app(
     @app.post("/skills:recommend", response_model=SkillRecommendationResponse)
     def recommend_skills(request: SkillRecommendationRequest) -> SkillRecommendationResponse:
         return SkillRecommendationResponse(recommendations=active_skill_registry.recommend(request.context))
+
+    @app.get("/knowledge/sources", response_model=KnowledgeSourceListResponse)
+    def list_knowledge_sources(include_non_production: bool = False, include_expired: bool = False) -> KnowledgeSourceListResponse:
+        statuses = tuple(KnowledgeStatus) if include_non_production else (KnowledgeStatus.ACTIVE,)
+        return KnowledgeSourceListResponse(
+            sources=active_knowledge_registry.list_sources(statuses=statuses, include_expired=include_expired)
+        )
+
+    @app.post("/knowledge:search", response_model=KnowledgeSearchResponse)
+    def search_knowledge(request: KnowledgeQuery) -> KnowledgeSearchResponse:
+        return active_knowledge_registry.search(request)
 
     @app.post("/engagements/{engagement_id}/passive-discovery:run", response_model=PassiveDiscoveryResponse)
     def run_passive_discovery(engagement_id: str, request: PassiveDiscoveryRequest) -> PassiveDiscoveryResponse:

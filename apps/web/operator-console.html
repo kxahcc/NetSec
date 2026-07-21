@@ -92,6 +92,23 @@
         <div id="skillList" class="skill-list"></div>
       </section>
 
+      <section class="panel knowledge-panel">
+        <div class="panel-heading">
+          <h2>Knowledge Gateway</h2>
+          <span>Reviewed + referenced context</span>
+        </div>
+        <p class="hint">Search reviewed knowledge and untrusted web references with citations, TTL state and usage policy. Results can guide the next model step but never auto-authorize tools.</p>
+        <label>
+          Search query
+          <input id="knowledgeQuery" placeholder="web asset intelligence" autocomplete="off" />
+        </label>
+        <div class="button-row">
+          <button id="searchKnowledge" class="primary">Search knowledge</button>
+          <button id="searchKnowledgeContext">Use current context</button>
+        </div>
+        <div id="knowledgeResults" class="table-shell"></div>
+      </section>
+
       <section class="panel flow-panel">
         <div class="panel-heading">
           <h2>Flow State</h2>

@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contr
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "host-agent"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "web-intel-agent"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "skill-service"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowledge-service"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
 from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore, ServerSettings, create_app, require_safe_bind  # noqa: E402
@@ -176,6 +177,7 @@ def test_operator_console_static_entrypoint_is_served() -> None:
     assert "Asset Graph" in response.text
     assert "Select visible" in response.text
     assert "Reject selected" in response.text
+    assert "Knowledge Gateway" in response.text
     assert "Report Preview" in response.text
     assert "Download Markdown" in response.text
     assert "Include Nmap version-light" in response.text
@@ -279,6 +281,19 @@ def test_control_plane_api_reports_web_surface_tool_availability() -> None:
         "naabu",
         "nmap",
     ]
+
+
+def test_control_plane_api_exposes_knowledge_sources_and_search() -> None:
+    client = TestClient(create_app())
+
+    sources = client.get("/knowledge/sources")
+    search = client.post("/knowledge:search", json={"query": "web asset intelligence evidence", "max_results": 3})
+
+    assert sources.status_code == 200
+    assert any(source["source_id"] == "web-asset-intelligence-operating-principles" for source in sources.json()["sources"])
+    assert search.status_code == 200
+    assert search.json()["hits"]
+    assert search.json()["hits"][0]["citation"]["usage_policy"]
 
 
 def test_control_plane_api_lists_stage1_evidence_refs() -> None:

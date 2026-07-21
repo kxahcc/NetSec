@@ -131,6 +131,53 @@ async function currentSkillRecommendationContext() {
   return context;
 }
 
+async function currentKnowledgeSearchRequest({ useContext = false } = {}) {
+  const selectedAssets = state.assets.filter((asset) => state.selectedAssetIds.includes(asset.asset_id));
+  const selectedAssetType = selectedAssets[0]?.asset_type || $("assetType").value || "subdomain";
+  const manualQuery = optionalInput("knowledgeQuery");
+  const request = {
+    query: manualQuery || "web asset intelligence",
+    technologies: ["generic-web"],
+    services: ["http", "https"],
+    vulnerability_families: ["exposure"],
+    asset_types: [selectedAssetType],
+    stages: ["web_asset", "scope_confirmation", "reporting"],
+    tags: ["web"],
+    source_types: ["builtin", "upstream", "tool_doc", "imported_file", "web"],
+    include_untrusted: true,
+    include_expired: false,
+    max_results: 6,
+  };
+  if (!state.engagementId || !useContext) {
+    return request;
+  }
+  try {
+    const assessment = await api(`/engagements/${state.engagementId}/web-assessment`);
+    if (!assessment.assessment_present) {
+      return request;
+    }
+    const surface = assessment.web_surface || {};
+    const observedServices = (surface.service_observations || []).map((item) => item.service).filter(Boolean);
+    const findingFamilies = (assessment.candidate_findings || []).map((finding) => finding.category).filter(Boolean);
+    const queryTerms = [
+      ...(surface.technologies || []),
+      ...(surface.services || []),
+      ...observedServices,
+      ...findingFamilies,
+    ].filter(Boolean);
+    request.query = manualQuery || queryTerms.join(" ") || request.query;
+    request.technologies = (surface.technologies || []).length ? surface.technologies : request.technologies;
+    request.services = [...new Set([...(surface.services || []), ...observedServices])].filter(Boolean);
+    if (!request.services.length) {
+      request.services = ["http", "https"];
+    }
+    request.vulnerability_families = findingFamilies.length ? [...new Set(findingFamilies)] : request.vulnerability_families;
+    return request;
+  } catch {
+    return request;
+  }
+}
+
 async function refreshHealth() {
   try {
     const health = await api("/health");
@@ -267,6 +314,55 @@ async function refreshEvidence() {
       <tbody>${rows || "<tr><td colspan=\"7\">No evidence refs yet.</td></tr>"}</tbody>
     </table>
   `;
+}
+
+async function refreshKnowledge({ useContext = true } = {}) {
+  try {
+    const request = await currentKnowledgeSearchRequest({ useContext });
+    const payload = await api("/knowledge:search", {
+      method: "POST",
+      body: JSON.stringify(request),
+    });
+    const hits = payload.hits || [];
+    const rows = hits
+      .map((hit) => {
+        const source = hit.source || {};
+        const chunk = hit.chunk || {};
+        const citation = hit.citation || {};
+        const reasons = (hit.reasons || []).join(", ");
+        const trust = [source.trust_level, citation.ttl_state].filter(Boolean).join(" / ");
+        const policy = citation.usage_policy || "-";
+        return `
+          <tr>
+            <td>${escapeHtml(source.title || source.source_id || "-")}<br /><small>${escapeHtml(source.source_id || "-")}</small></td>
+            <td>${escapeHtml(chunk.title || "-")}<br /><small>${escapeHtml(compact(chunk.text || "-", 150))}</small></td>
+            <td>${escapeHtml(hit.score)}</td>
+            <td>${escapeHtml(trust || "-")}</td>
+            <td>${escapeHtml(reasons || "-")}<br /><small>${escapeHtml(policy)}</small></td>
+            <td><code>${escapeHtml(citation.uri || source.path || "-")}</code></td>
+          </tr>
+        `;
+      })
+      .join("");
+    $("knowledgeResults").innerHTML = `
+      <div class="graph-summary">Query: ${escapeHtml(payload.query?.query || request.query)} / ${escapeHtml(hits.length)} hit(s)</div>
+      <table>
+        <thead>
+          <tr>
+            <th>Source</th>
+            <th>Chunk</th>
+            <th>Score</th>
+            <th>Trust / TTL</th>
+            <th>Reasons / policy</th>
+            <th>Citation</th>
+          </tr>
+        </thead>
+        <tbody>${rows || "<tr><td colspan=\"6\">No knowledge hit yet.</td></tr>"}</tbody>
+      </table>
+    `;
+  } catch (error) {
+    $("knowledgeResults").innerHTML = `<p class="empty">${escapeHtml(error.message)}</p>`;
+  }
 }
 
 async function refreshReport() {
@@ -575,6 +671,7 @@ async function refreshAll() {
   await refreshAssetGraph();
   await refreshHostRuns();
   await refreshEvidence();
+  await refreshKnowledge();
   await refreshFlowState();
   await refreshReport();
   await refreshEvents();
@@ -583,6 +680,12 @@ async function refreshAll() {
 $("refreshModelProvider").addEventListener("click", refreshModelProvider);
 $("refreshReport").addEventListener("click", refreshReport);
 $("downloadReport").addEventListener("click", downloadReport);
+$("searchKnowledge").addEventListener("click", async () => {
+  await refreshKnowledge({ useContext: false });
+});
+$("searchKnowledgeContext").addEventListener("click", async () => {
+  await refreshKnowledge({ useContext: true });
+});
 
 $("saveModelProvider").addEventListener("click", async () => {
   try {
