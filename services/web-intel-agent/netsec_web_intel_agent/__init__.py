@@ -31,11 +31,13 @@ from .passive_discovery import (
     parse_subfinder_jsonl,
     passive_seed_from_scope,
 )
+from .passive_runner import LocalPassiveCommandRunner, PassiveToolAvailability, PassiveToolExecutionPolicy
 
 __all__ = [
     "AmassPassiveConnector",
     "DiscoveredAsset",
     "BoundaryAssessment",
+    "LocalPassiveCommandRunner",
     "PassiveDiscoveryCommand",
     "PassiveDiscoveryCommandResult",
     "PassiveDiscoveryConnectorResult",
@@ -43,6 +45,8 @@ __all__ = [
     "PassiveDiscoveryRunResult",
     "PassiveDiscoverySeed",
     "PassiveDiscoveryWorker",
+    "PassiveToolAvailability",
+    "PassiveToolExecutionPolicy",
     "ScopeSeedConnector",
     "StaticDiscoveryConnector",
     "SubfinderConnector",

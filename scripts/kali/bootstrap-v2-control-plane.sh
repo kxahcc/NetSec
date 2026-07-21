@@ -24,6 +24,7 @@ python -m pytest \
   tests/unit/test_web_intel_normalization.py \
   tests/unit/test_web_intel_boundary.py \
   tests/unit/test_web_intel_passive_discovery.py \
+  tests/unit/test_web_intel_passive_runner.py \
   tests/unit/test_control_plane_engagements.py \
   tests/unit/test_control_plane_store.py \
   tests/unit/test_control_plane_api.py \

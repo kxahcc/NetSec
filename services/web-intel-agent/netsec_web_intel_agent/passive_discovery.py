@@ -46,6 +46,9 @@ class PassiveDiscoveryCommandResult(BaseModel):
     exit_code: int
     stdout: str = ""
     stderr: str = ""
+    timed_out: bool = False
+    stdout_truncated: bool = False
+    stderr_truncated: bool = False
 
 
 class PassiveDiscoveryConnectorResult(BaseModel):

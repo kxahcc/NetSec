@@ -104,6 +104,15 @@ def test_operator_console_static_entrypoint_is_served() -> None:
     assert "Run passive discovery" in response.text
 
 
+def test_control_plane_api_reports_passive_discovery_tool_availability() -> None:
+    client = TestClient(create_app())
+
+    response = client.get("/web-intel/passive-discovery/tools")
+
+    assert response.status_code == 200
+    assert [tool["binary"] for tool in response.json()["tools"]] == ["subfinder", "amass"]
+
+
 def test_control_plane_api_runs_passive_discovery_and_ingests_candidates() -> None:
     client = TestClient(create_app())
     created = client.post(

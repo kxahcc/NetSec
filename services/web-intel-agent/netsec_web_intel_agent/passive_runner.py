@@ -1,0 +1,121 @@
+from __future__ import annotations
+
+import shutil
+import subprocess
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from .passive_discovery import PassiveDiscoveryCommand, PassiveDiscoveryCommandResult
+
+
+class PassiveToolExecutionPolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    allowed_binaries: tuple[str, ...] = ("subfinder", "amass")
+    timeout_seconds: float = Field(default=120.0, gt=0)
+    max_stdout_bytes: int = Field(default=2_000_000, ge=1024)
+    max_stderr_bytes: int = Field(default=200_000, ge=1024)
+
+
+class PassiveToolAvailability(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    binary: str
+    available: bool
+    resolved_path: str | None = None
+
+
+class LocalPassiveCommandRunner:
+    """Local subprocess runner for passive OSINT tools.
+
+    The runner never invokes a shell, enforces a binary allowlist, applies a timeout,
+    and truncates captured output before it enters the Agent state.
+    """
+
+    def __init__(self, policy: PassiveToolExecutionPolicy | None = None) -> None:
+        self.policy = policy or PassiveToolExecutionPolicy()
+
+    def run(self, command: PassiveDiscoveryCommand) -> PassiveDiscoveryCommandResult:
+        if not command.passive_only:
+            return PassiveDiscoveryCommandResult(
+                command=command,
+                exit_code=126,
+                stderr="command is not marked passive_only",
+            )
+        if not self._is_allowed(command.argv[0]):
+            return PassiveDiscoveryCommandResult(
+                command=command,
+                exit_code=126,
+                stderr=f"binary {command.argv[0]!r} is not allowed for passive discovery",
+            )
+        try:
+            completed = subprocess.run(
+                list(command.argv),
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=self.policy.timeout_seconds,
+            )
+        except FileNotFoundError:
+            return PassiveDiscoveryCommandResult(
+                command=command,
+                exit_code=127,
+                stderr=f"binary {command.argv[0]!r} was not found",
+            )
+        except subprocess.TimeoutExpired as exc:
+            stdout = _coerce_output(exc.stdout)
+            stderr = _coerce_output(exc.stderr)
+            return PassiveDiscoveryCommandResult(
+                command=command,
+                exit_code=124,
+                stdout=_truncate_text(stdout, self.policy.max_stdout_bytes),
+                stderr=_truncate_text(stderr or "command timed out", self.policy.max_stderr_bytes),
+                timed_out=True,
+                stdout_truncated=_is_truncated(stdout, self.policy.max_stdout_bytes),
+                stderr_truncated=_is_truncated(stderr or "command timed out", self.policy.max_stderr_bytes),
+            )
+        stdout = completed.stdout or ""
+        stderr = completed.stderr or ""
+        return PassiveDiscoveryCommandResult(
+            command=command,
+            exit_code=completed.returncode,
+            stdout=_truncate_text(stdout, self.policy.max_stdout_bytes),
+            stderr=_truncate_text(stderr, self.policy.max_stderr_bytes),
+            stdout_truncated=_is_truncated(stdout, self.policy.max_stdout_bytes),
+            stderr_truncated=_is_truncated(stderr, self.policy.max_stderr_bytes),
+        )
+
+    def inspect_tools(self) -> tuple[PassiveToolAvailability, ...]:
+        return tuple(
+            PassiveToolAvailability(
+                binary=binary,
+                available=(resolved := shutil.which(binary)) is not None,
+                resolved_path=resolved,
+            )
+            for binary in self.policy.allowed_binaries
+        )
+
+    def _is_allowed(self, binary: str) -> bool:
+        requested = {binary, Path(binary).name}
+        return bool(requested & set(self.policy.allowed_binaries))
+
+
+def _truncate_text(value: str, max_bytes: int) -> str:
+    encoded = value.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return value
+    truncated = encoded[:max_bytes].decode("utf-8", errors="ignore")
+    return f"{truncated}\n[truncated to {max_bytes} bytes]"
+
+
+def _is_truncated(value: str, max_bytes: int) -> bool:
+    return len(value.encode("utf-8")) > max_bytes
+
+
+def _coerce_output(value: str | bytes | None) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return value

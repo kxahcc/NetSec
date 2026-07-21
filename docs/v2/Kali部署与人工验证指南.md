@@ -78,6 +78,12 @@ python -m netsec_control_plane \
 http://127.0.0.1:8765/console/operator-console.html
 ```
 
+可选：检查 Kali 内被动发现工具可用性：
+
+```bash
+curl http://127.0.0.1:8765/web-intel/passive-discovery/tools
+```
+
 如果需要从 Kali VM 外部访问控制面，不要直接绑定 `0.0.0.0`。当前 alpha 只允许在显式 `--auth-enabled` 时解除非回环绑定保护；正式认证还在后续 P8 硬化阶段。
 
 ## 5. 人工验证流程
@@ -112,6 +118,6 @@ http://127.0.0.1:8765/console/operator-console.html
 ## 7. 当前边界
 
 - V1 runtime 与 `present` legacy 未改动。
-- Web Asset Agent 当前具备被动发现 dry-run 框架、归一化、去重、边界确认和资产包构建；真实 OSINT connector 执行、主动探测、Nuclei safe templates 仍在后续工作包。
+- Web Asset Agent 当前具备被动发现 dry-run 框架、受控本地 runner、归一化、去重、边界确认和资产包构建；真实 OSINT connector 执行策略、主动探测、Nuclei safe templates 仍在后续工作包。
 - 控制面已支持内存 store 和 SQLAlchemy SQL store；SQLite 用于 alpha 重启恢复验证，PostgreSQL/pgvector 生产部署和 Knowledge 向量库仍在 P6/P8 前置工作中。
 - Operator Console 是 alpha 静态入口；React/Vite 成熟 UI 会在该流程验证后继续实现。

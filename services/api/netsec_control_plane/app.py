@@ -21,7 +21,13 @@ from netsec_v2_contracts import (
     ScopePolicySnapshot,
 )
 from netsec_web_intel_agent import DiscoveredAsset, build_asset_assessment_package
-from netsec_web_intel_agent import PassiveDiscoveryProfile, PassiveDiscoveryRunResult, PassiveDiscoveryWorker
+from netsec_web_intel_agent import (
+    LocalPassiveCommandRunner,
+    PassiveDiscoveryProfile,
+    PassiveDiscoveryRunResult,
+    PassiveDiscoveryWorker,
+    PassiveToolAvailability,
+)
 
 from .engagements import EngagementCreateRequest
 from .handoff import build_pentest_handoff
@@ -89,6 +95,12 @@ class EventListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     events: tuple[AgentEvent, ...]
+
+
+class PassiveToolAvailabilityResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    tools: tuple[PassiveToolAvailability, ...]
 
 
 class HandoffPreviewRequest(BaseModel):
@@ -233,6 +245,10 @@ def create_app(
     @app.get("/engagements/{engagement_id}/events", response_model=EventListResponse)
     def list_events(engagement_id: str) -> EventListResponse:
         return EventListResponse(events=active_store.list_events(engagement_id))
+
+    @app.get("/web-intel/passive-discovery/tools", response_model=PassiveToolAvailabilityResponse)
+    def inspect_passive_discovery_tools() -> PassiveToolAvailabilityResponse:
+        return PassiveToolAvailabilityResponse(tools=LocalPassiveCommandRunner().inspect_tools())
 
     @app.post("/engagements/{engagement_id}/passive-discovery:run", response_model=PassiveDiscoveryResponse)
     def run_passive_discovery(engagement_id: str, request: PassiveDiscoveryRequest) -> PassiveDiscoveryResponse:
