@@ -13,12 +13,14 @@ from .boundary import (
     require_boundary_confirmation_before_active_testing,
     require_redirect_destination_approved,
 )
+from .assessment import build_asset_assessment_package
 
 __all__ = [
     "DiscoveredAsset",
     "BoundaryAssessment",
     "asset_id_for",
     "assess_asset_boundary",
+    "build_asset_assessment_package",
     "candidate_asset_from_discovery",
     "merge_assets",
     "normalize_asset_value",

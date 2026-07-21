@@ -7,7 +7,10 @@ Current implementation:
 | Component | Status |
 | --- | --- |
 | `netsec_control_plane.engagements` | Creates immutable `ScopePolicySnapshot` from Engagement input |
-| FastAPI app | Planned; local environment currently needs FastAPI/Uvicorn dependency installation |
+| `netsec_control_plane.store` | In-memory control-plane repository with Engagement, candidate asset ingestion, asset approval/rejection, target selection, approval decisions, and append-only events |
+| `netsec_control_plane.app` | FastAPI app exposing Engagement, asset ingestion, approval/rejection, target selection, events, and health routes |
+| `netsec_control_plane.handoff` | Builds versioned `PentestHandoff` objects from approved `AssetAssessmentPackage` targets |
+| `netsec_control_plane.server` | Enforces loopback-by-default binding unless authentication is enabled |
 | Database persistence | Planned |
 
 Responsibilities:
