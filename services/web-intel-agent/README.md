@@ -15,6 +15,14 @@ Domain / CIDR / ASN
 
 Hard boundary: this agent does not execute RCE, destructive tests, host control, persistence, credential exfiltration, or L4/L5 impact actions. It produces asset intelligence, Web attack surface, technology evidence, and safe vulnerability candidates for later Host Pentest handoff.
 
+Current implementation:
+
+| Component | Status |
+| --- | --- |
+| `netsec_web_intel_agent.normalization` | Candidate asset normalization, stable asset IDs, source merge, deduplication |
+| Passive discovery | Planned |
+| Active probing | Planned and approval-gated |
+
 Worker roles planned:
 
 | Worker | Responsibility |
@@ -24,4 +32,3 @@ Worker roles planned:
 | Web Surface | HTTP liveness, redirects, screenshots, crawling, headers, TLS, technologies |
 | Technology/WAF | Stack fingerprinting, framework inference, WAF/CDN behavior |
 | Safe Validation | Nuclei safe templates, exposed files, weak configuration, management surfaces |
-

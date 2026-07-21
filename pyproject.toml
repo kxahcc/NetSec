@@ -12,5 +12,5 @@ requires-python = ">=3.13"
 netsec-agent = "agent.cli:main"
 
 [tool.setuptools]
-packages = ["agent", "agent.core", "agent.integrations", "agent.llm", "agent.reports", "agent.storage", "agent.ui", "netsec_v2_contracts", "netsec_host_agent_adapter"]
-package-dir = { "netsec_v2_contracts" = "packages/contracts/netsec_v2_contracts", "netsec_host_agent_adapter" = "services/host-agent/netsec_host_agent_adapter" }
+packages = ["agent", "agent.core", "agent.integrations", "agent.llm", "agent.reports", "agent.storage", "agent.ui", "netsec_v2_contracts", "netsec_host_agent_adapter", "netsec_web_intel_agent"]
+package-dir = { "netsec_v2_contracts" = "packages/contracts/netsec_v2_contracts", "netsec_host_agent_adapter" = "services/host-agent/netsec_host_agent_adapter", "netsec_web_intel_agent" = "services/web-intel-agent/netsec_web_intel_agent" }
