@@ -20,6 +20,7 @@ from netsec_v2_contracts import (  # noqa: E402
     RiskMode,
     RunIsolation,
     ScopePolicySnapshot,
+    contract_json_schemas,
     require_asset_approved,
     require_handoff_target_approved,
     require_quota_available,
@@ -129,3 +130,11 @@ def test_handoff_requires_approved_target_and_serial_high_risk_actions() -> None
             approval_queue_id="approval-asset-1",
             max_parallel_high_risk_actions=2,
         )
+
+
+def test_contract_json_schema_export_includes_core_models() -> None:
+    schemas = contract_json_schemas()
+
+    assert "ScopePolicySnapshot" in schemas
+    assert "PentestHandoff" in schemas
+    assert schemas["ScopePolicySnapshot"]["properties"]["schema_version"]["const"] == "v2.contracts/1"

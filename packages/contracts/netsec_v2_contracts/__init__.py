@@ -36,6 +36,7 @@ from .validation import (
     require_quota_available,
     require_stage1_action_allowed,
 )
+from .schema import CONTRACT_MODELS, contract_json_schemas, contract_model_map
 
 __all__ = [
     "SCHEMA_VERSION",
@@ -66,6 +67,9 @@ __all__ = [
     "TargetBinding",
     "TimeWindow",
     "WebSurface",
+    "CONTRACT_MODELS",
+    "contract_json_schemas",
+    "contract_model_map",
     "require_asset_approved",
     "require_handoff_target_approved",
     "require_quota_available",
