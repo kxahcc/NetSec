@@ -1,15 +1,29 @@
 from __future__ import annotations
 
 from datetime import datetime
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
+from fastapi.responses import RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
-from netsec_v2_contracts import AgentEvent, ApprovalDecision, Asset, ContractViolation, ScopePolicySnapshot
-from netsec_web_intel_agent import DiscoveredAsset
+from netsec_host_agent_adapter import V1RunInvocation, build_v1_run_invocation
+from netsec_v2_contracts import (
+    AgentEvent,
+    ApprovalDecision,
+    Asset,
+    AssetAssessmentPackage,
+    ContractViolation,
+    PentestHandoff,
+    RiskMode,
+    ScopePolicySnapshot,
+)
+from netsec_web_intel_agent import DiscoveredAsset, build_asset_assessment_package
 
 from .engagements import EngagementCreateRequest
+from .handoff import build_pentest_handoff
 from .server import ServerSettings, require_safe_bind
 from .store import InMemoryControlPlaneStore
 
@@ -75,6 +89,30 @@ class EventListResponse(BaseModel):
     events: tuple[AgentEvent, ...]
 
 
+class HandoffPreviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    asset_ids: tuple[str, ...] = Field(min_length=1)
+    actor_id: str = Field(default="operator", min_length=1)
+    reason: str | None = None
+    risk_mode: RiskMode | None = None
+    skill_refs: tuple[str, ...] = Field(default_factory=tuple)
+    max_steps: int | None = Field(default=None, ge=1)
+    config_path: str = "configs/lab.example.yaml"
+    tools_path: str = "configs/tools.example.yaml"
+
+
+class HandoffPreviewResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    target_selection: TargetSelectionResponse
+    package: AssetAssessmentPackage
+    handoffs: tuple[PentestHandoff, ...]
+    invocations: tuple[V1RunInvocation, ...]
+    event: AgentEvent
+
+
 def create_app(
     *,
     store: InMemoryControlPlaneStore | None = None,
@@ -86,6 +124,7 @@ def create_app(
     app = FastAPI(title="NetSec Control Plane", version="2.0.0-alpha")
     app.state.store = active_store
     app.state.settings = active_settings
+    _mount_operator_console(app)
 
     @app.exception_handler(ContractViolation)
     async def contract_violation_handler(_, exc: ContractViolation):  # type: ignore[no-untyped-def]
@@ -99,6 +138,10 @@ def create_app(
             "port": active_settings.port,
             "auth_enabled": active_settings.auth_enabled,
         }
+
+    @app.get("/", include_in_schema=False)
+    def operator_console_root() -> RedirectResponse:
+        return RedirectResponse(url="/console/operator-console.html")
 
     @app.post("/engagements", response_model=EngagementResponse)
     def create_engagement(request: EngagementCreateRequest) -> EngagementResponse:
@@ -172,4 +215,68 @@ def create_app(
     def list_events(engagement_id: str) -> EventListResponse:
         return EventListResponse(events=active_store.list_events(engagement_id))
 
+    @app.post("/engagements/{engagement_id}/handoffs:preview", response_model=HandoffPreviewResponse)
+    def preview_handoffs(engagement_id: str, request: HandoffPreviewRequest) -> HandoffPreviewResponse:
+        selection = active_store.select_targets(
+            engagement_id,
+            request.asset_ids,
+            actor_id=request.actor_id,
+            reason=request.reason,
+        )
+        record = active_store.get_engagement(engagement_id)
+        package = build_asset_assessment_package(
+            package_id=f"pkg_{selection.decision.decision_id}",
+            engagement_id=engagement_id,
+            scope_snapshot=record.scope_snapshot,
+            approved_assets=selection.selected_assets,
+        )
+        handoffs = tuple(
+            build_pentest_handoff(
+                package=package,
+                scope_snapshot=record.scope_snapshot,
+                target_asset_id=asset.asset_id,
+                risk_mode=request.risk_mode,
+                extra_skill_refs=request.skill_refs,
+            )
+            for asset in selection.selected_assets
+        )
+        invocations = tuple(
+            build_v1_run_invocation(
+                handoff,
+                config_path=request.config_path,
+                tools_path=request.tools_path,
+                max_steps=request.max_steps,
+            )
+            for handoff in handoffs
+        )
+        event = active_store.append_event(
+            engagement_id,
+            event_type="handoffs.previewed",
+            actor=request.actor_id,
+            payload={
+                "asset_ids": list(request.asset_ids),
+                "handoff_ids": [handoff.handoff_id for handoff in handoffs],
+                "invocation_targets": [invocation.target for invocation in invocations],
+            },
+        )
+        return HandoffPreviewResponse(
+            engagement_id=engagement_id,
+            target_selection=TargetSelectionResponse(
+                engagement_id=selection.engagement_id,
+                decision=selection.decision,
+                selected_assets=selection.selected_assets,
+                event=selection.event,
+            ),
+            package=package,
+            handoffs=handoffs,
+            invocations=invocations,
+            event=event,
+        )
+
     return app
+
+
+def _mount_operator_console(app: FastAPI) -> None:
+    web_root = Path(__file__).resolve().parents[3] / "apps" / "web"
+    if web_root.exists():
+        app.mount("/console", StaticFiles(directory=web_root, html=True), name="operator_console")

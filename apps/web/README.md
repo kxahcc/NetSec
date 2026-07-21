@@ -2,6 +2,14 @@
 
 Planned stack: React + Vite + TypeScript + TanStack Query, using shared contracts generated from `packages/contracts`.
 
+Current bootstrap:
+
+| Component | Status |
+| --- | --- |
+| `operator-console.html` | Static first-party console mounted by the FastAPI control plane at `/console/operator-console.html` |
+| `operator-console.js` | Drives Engagement creation, candidate asset ingestion, approval, handoff preview, and event refresh through the API |
+| React/Vite app | Planned next step; this static console keeps the human-in-the-loop flow testable before the full frontend build pipeline lands |
+
 First screen should be the operator console, not a landing page. Planned views:
 
 | View | Purpose |
@@ -17,4 +25,3 @@ First screen should be the operator console, not a landing page. Planned views:
 | Reports | Unified asset discovery and Host attack-chain reports |
 
 Default deployment must bind to `127.0.0.1`; non-loopback access requires authentication.
-

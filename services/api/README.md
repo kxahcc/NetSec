@@ -11,6 +11,7 @@ Current implementation:
 | `netsec_control_plane.app` | FastAPI app exposing Engagement, asset ingestion, approval/rejection, target selection, events, and health routes |
 | `netsec_control_plane.handoff` | Builds versioned `PentestHandoff` objects from approved `AssetAssessmentPackage` targets |
 | `netsec_control_plane.server` | Enforces loopback-by-default binding unless authentication is enabled |
+| Operator Console | Static console mounted at `/console/operator-console.html` for manual Engagement, asset approval, target selection, event review, and handoff preview |
 | Database persistence | Planned |
 
 Responsibilities:

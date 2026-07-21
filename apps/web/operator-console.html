@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>NetSec V2 Operator Console</title>
+    <link rel="stylesheet" href="./operator-console.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">NetSec Agent V2</p>
+        <h1>Operator Console</h1>
+      </div>
+      <div class="status-strip">
+        <span id="apiStatus" class="status-pill">API unknown</span>
+        <span id="activeEngagement" class="status-pill muted">No engagement</span>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <section class="panel setup-panel">
+        <div class="panel-heading">
+          <h2>Engagement</h2>
+          <span>Scope snapshot</span>
+        </div>
+        <label>
+          Root domain
+          <input id="rootDomain" value="example.test" autocomplete="off" />
+        </label>
+        <label>
+          Risk mode
+          <select id="riskMode">
+            <option value="safe_recon">safe_recon</option>
+            <option value="standard_verify" selected>standard_verify</option>
+            <option value="rce_confirm">rce_confirm</option>
+            <option value="full_lab">full_lab</option>
+          </select>
+        </label>
+        <button id="createEngagement" class="primary">Create engagement</button>
+        <pre id="scopePreview" class="output"></pre>
+      </section>
+
+      <section class="panel assets-panel">
+        <div class="panel-heading">
+          <h2>Candidate Assets</h2>
+          <span>Approval gate</span>
+        </div>
+        <div class="asset-inputs">
+          <label>
+            Asset type
+            <select id="assetType">
+              <option value="subdomain">subdomain</option>
+              <option value="url">url</option>
+              <option value="ip">ip</option>
+            </select>
+          </label>
+          <label>
+            Value
+            <input id="assetValue" value="www.example.test" autocomplete="off" />
+          </label>
+          <label>
+            Risk flag
+            <select id="riskFlag">
+              <option value="">none</option>
+              <option value="cdn">cdn</option>
+              <option value="shared_ip">shared_ip</option>
+              <option value="cross_domain_redirect">cross_domain_redirect</option>
+              <option value="third_party_saas">third_party_saas</option>
+            </select>
+          </label>
+        </div>
+        <div class="button-row">
+          <button id="ingestAsset">Ingest candidate</button>
+          <button id="approveSelected">Approve selected</button>
+          <button id="previewHandoff" class="primary">Preview handoff</button>
+        </div>
+        <div id="assetsTable" class="table-shell"></div>
+      </section>
+
+      <section class="panel handoff-panel">
+        <div class="panel-heading">
+          <h2>Handoff Preview</h2>
+          <span>Stage 2 boundary</span>
+        </div>
+        <pre id="handoffPreview" class="output tall"></pre>
+      </section>
+
+      <section class="panel events-panel">
+        <div class="panel-heading">
+          <h2>Audit Events</h2>
+          <span>Append-only trace</span>
+        </div>
+        <ol id="eventList" class="events"></ol>
+      </section>
+    </main>
+
+    <script src="./operator-console.js"></script>
+  </body>
+</html>
