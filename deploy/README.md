@@ -11,3 +11,10 @@ This directory will hold local deployment assets:
 
 Generated database volumes, model caches, runtime evidence, logs, and secrets are ignored by git.
 
+Current alpha deployment path:
+
+| File | Purpose |
+| --- | --- |
+| `scripts/host/package-v2-for-kali.ps1` | Create a tracked-source zip for transfer to Kali VM |
+| `scripts/kali/bootstrap-v2-control-plane.sh` | Create venv, install dependencies, run V2 focused tests, and print startup command |
+| `docs/v2/Kali部署与人工验证指南.md` | Operator-facing deployment and manual validation guide |

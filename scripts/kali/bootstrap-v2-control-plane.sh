@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_DIR="${1:-$(pwd)}"
+HOST="${NETSEC_V2_HOST:-127.0.0.1}"
+PORT="${NETSEC_V2_PORT:-8765}"
+
+cd "$REPO_DIR"
+
+if [[ ! -f "pyproject.toml" || ! -d "services/api/netsec_control_plane" ]]; then
+  echo "Run this script from the NetSec Agent V2 repository root, or pass the repo path as the first argument." >&2
+  exit 2
+fi
+
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+python -m pip install -e .
+
+python -m pytest \
+  tests/unit/test_v2_contracts.py \
+  tests/unit/test_host_agent_adapter.py \
+  tests/unit/test_web_intel_normalization.py \
+  tests/unit/test_web_intel_boundary.py \
+  tests/unit/test_control_plane_engagements.py \
+  tests/unit/test_control_plane_store.py \
+  tests/unit/test_control_plane_api.py \
+  tests/unit/test_control_plane_cli.py \
+  tests/unit/test_stage_handoff_builder.py
+
+cat <<EOF
+
+NetSec Agent V2 control plane is ready.
+
+Start it with:
+  source .venv/bin/activate
+  python -m netsec_control_plane --host ${HOST} --port ${PORT}
+
+Open on the Kali VM:
+  http://${HOST}:${PORT}/console/operator-console.html
+
+Keep HOST at 127.0.0.1 unless authentication is enabled.
+EOF
