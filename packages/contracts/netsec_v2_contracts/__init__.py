@@ -29,6 +29,7 @@ from .models import (
     SourceReference,
     TargetBinding,
     TimeWindow,
+    WebServiceObservation,
     WebSurface,
 )
 from .validation import (
@@ -70,6 +71,7 @@ __all__ = [
     "SourceReference",
     "TargetBinding",
     "TimeWindow",
+    "WebServiceObservation",
     "WebSurface",
     "CONTRACT_MODELS",
     "contract_json_schemas",

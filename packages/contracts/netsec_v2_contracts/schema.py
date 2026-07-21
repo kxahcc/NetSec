@@ -18,6 +18,7 @@ from .models import (
     RunIsolation,
     ScopePolicySnapshot,
     TargetBinding,
+    WebServiceObservation,
     WebSurface,
 )
 
@@ -30,6 +31,7 @@ CONTRACT_MODELS: tuple[ContractModelType, ...] = (
     AssetRelation,
     TargetBinding,
     EvidenceReference,
+    WebServiceObservation,
     WebSurface,
     AssetAssessmentPackage,
     PentestTarget,

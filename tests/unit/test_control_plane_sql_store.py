@@ -235,6 +235,7 @@ def test_control_plane_api_persists_web_surface_assessment_with_sql_store() -> N
 
         assert preview.status_code == 200
         assert "https://www.example.test" in preview.json()["package"]["web_surface"]["urls"]
+        assert preview.json()["package"]["relations"][0]["relation_type"] == "hosts_service"
         assert "web_surface.assessed" in [event["event_type"] for event in events_response.json()["events"]]
         restarted_client.app.state.store.engine.dispose()
         client.app.state.store.engine.dispose()

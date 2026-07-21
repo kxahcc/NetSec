@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from netsec_v2_contracts import (
     Asset,
+    AssetRelation,
     AssetStatus,
     AssetType,
     CandidateFinding,
@@ -21,7 +22,9 @@ from netsec_v2_contracts import (
     EvidenceReference,
     EvidenceStage,
     EvidenceType,
+    RelationType,
     TargetBinding,
+    WebServiceObservation,
     WebSurface,
     require_asset_approved,
     require_stage1_action_allowed,
@@ -127,6 +130,7 @@ class WebSurfaceProbeAssetResult(BaseModel):
     planned_commands: tuple[WebSurfaceProbeCommand, ...] = Field(default_factory=tuple)
     command_results: tuple[WebSurfaceProbeCommandResult, ...] = Field(default_factory=tuple)
     web_surface: WebSurface = Field(default_factory=WebSurface)
+    relations: tuple[AssetRelation, ...] = Field(default_factory=tuple)
     candidate_findings: tuple[CandidateFinding, ...] = Field(default_factory=tuple)
     evidence_refs: tuple[EvidenceReference, ...] = Field(default_factory=tuple)
     warnings: tuple[str, ...] = Field(default_factory=tuple)
@@ -141,6 +145,7 @@ class WebSurfaceProbeRunResult(BaseModel):
     planned_commands: tuple[WebSurfaceProbeCommand, ...] = Field(default_factory=tuple)
     command_results: tuple[WebSurfaceProbeCommandResult, ...] = Field(default_factory=tuple)
     web_surface: WebSurface = Field(default_factory=WebSurface)
+    relations: tuple[AssetRelation, ...] = Field(default_factory=tuple)
     candidate_findings: tuple[CandidateFinding, ...] = Field(default_factory=tuple)
     evidence_refs: tuple[EvidenceReference, ...] = Field(default_factory=tuple)
     warnings: tuple[str, ...] = Field(default_factory=tuple)
@@ -324,6 +329,7 @@ class WebSurfaceProbeWorker:
             planned_commands=tuple(command for result in asset_results for command in result.planned_commands),
             command_results=tuple(command for result in asset_results for command in result.command_results),
             web_surface=_merge_web_surfaces(result.web_surface for result in asset_results),
+            relations=tuple(relation for result in asset_results for relation in result.relations),
             candidate_findings=tuple(finding for result in asset_results for finding in result.candidate_findings),
             evidence_refs=tuple(ref for result in asset_results for ref in result.evidence_refs),
             warnings=tuple([*warnings, *(warning for result in asset_results for warning in result.warnings)]),
@@ -348,6 +354,7 @@ class WebSurfaceProbeWorker:
                 target=target,
                 planned_commands=commands,
                 web_surface=_surface_from_target(target),
+                relations=_relations_for_asset_surface(asset, _surface_from_target(target)),
             )
         if self.runner is None:
             return WebSurfaceProbeAssetResult(
@@ -356,6 +363,7 @@ class WebSurfaceProbeWorker:
                 planned_commands=commands,
                 warnings=("web surface runner is required when dry_run is false",),
                 web_surface=_surface_from_target(target),
+                relations=_relations_for_asset_surface(asset, _surface_from_target(target)),
             )
         results: list[WebSurfaceProbeCommandResult] = []
         warnings: list[str] = []
@@ -368,6 +376,7 @@ class WebSurfaceProbeWorker:
             if result.exit_code != 0:
                 warnings.append(f"{command.tool_name} exited {result.exit_code} for {target}: {result.stderr.strip()}")
             artifact: WebSurfaceArtifact | None = None
+            command_evidence_ref: EvidenceReference | None = None
             if result.stdout or result.stderr:
                 if self.artifact_store is not None:
                     artifact = self.artifact_store.write_command_result(
@@ -376,7 +385,8 @@ class WebSurfaceProbeWorker:
                         command=command,
                         result=result,
                     )
-                evidence_refs.append(_evidence_ref(run_id, asset, command, result, artifact=artifact))
+                command_evidence_ref = _evidence_ref(run_id, asset, command, result, artifact=artifact)
+                evidence_refs.append(command_evidence_ref)
             parsed = parse_web_surface_command_result(
                 result,
                 run_id=run_id,
@@ -384,15 +394,17 @@ class WebSurfaceProbeWorker:
                 evidence_hint=(artifact.artifact_uri if artifact else None),
                 artifact_hash=(artifact.artifact_hash if artifact else None),
             )
-            surface_fragments.append(parsed.web_surface)
+            surface_fragments.append(_attach_evidence_to_service_observations(parsed.web_surface, command_evidence_ref))
             findings.extend(parsed.candidate_findings)
             warnings.extend(parsed.warnings)
+        web_surface = _merge_web_surfaces(surface_fragments)
         return WebSurfaceProbeAssetResult(
             asset_id=asset.asset_id,
             target=target,
             planned_commands=commands,
             command_results=tuple(results),
-            web_surface=_merge_web_surfaces(surface_fragments),
+            web_surface=web_surface,
+            relations=_relations_for_asset_surface(asset, web_surface),
             candidate_findings=tuple(findings),
             evidence_refs=tuple(evidence_refs),
             warnings=tuple(warnings),
@@ -454,6 +466,7 @@ def parse_httpx_jsonl(stdout: str) -> ParsedWebSurfaceResult:
     exposure_signals: list[str] = []
     technologies: list[str] = []
     services: list[str] = []
+    service_observations: list[WebServiceObservation] = []
     warnings: list[str] = []
     for line_number, document in _iter_jsonl(stdout, "httpx", warnings):
         if not isinstance(document, dict):
@@ -479,6 +492,16 @@ def parse_httpx_jsonl(stdout: str) -> ParsedWebSurfaceResult:
         title = document.get("title")
         if isinstance(title, str) and title.strip():
             technologies.append(f"title:{title.strip()[:80]}")
+        if url:
+            service_observations.append(
+                _service_observation_from_url(
+                    normalized_url,
+                    source_tool="httpx",
+                    status_code=_coerce_status_code(document),
+                    title=_coerce_str(document.get("title")),
+                    technologies=_coerce_technology_tuple(tech_values),
+                )
+            )
     return ParsedWebSurfaceResult(
         web_surface=WebSurface(
             urls=tuple(_dedupe(urls)),
@@ -489,6 +512,7 @@ def parse_httpx_jsonl(stdout: str) -> ParsedWebSurfaceResult:
             exposure_signals=tuple(_dedupe(exposure_signals)),
             technologies=tuple(_dedupe(technologies)),
             services=tuple(_dedupe(services)),
+            service_observations=tuple(_dedupe_service_observations(service_observations)),
         ),
         warnings=tuple(warnings),
     )
@@ -585,11 +609,15 @@ def parse_katana_jsonl(stdout: str) -> ParsedWebSurfaceResult:
     admin_interfaces: list[str] = []
     login_interfaces: list[str] = []
     exposure_signals: list[str] = []
+    services: list[str] = []
+    service_observations: list[WebServiceObservation] = []
     warnings: list[str] = []
     for _, document in _iter_jsonl(stdout, "katana", warnings):
         url = _first_string(document, ("request", "url", "endpoint"))
         if url:
             urls.append(url)
+            services.append(_service_from_url(url))
+            service_observations.append(_service_observation_from_url(url, source_tool="katana"))
             classification = _classify_web_url(url)
             observed_paths.extend(classification["observed_paths"])
             api_endpoints.extend(classification["api_endpoints"])
@@ -604,6 +632,8 @@ def parse_katana_jsonl(stdout: str) -> ParsedWebSurfaceResult:
             admin_interfaces=tuple(_dedupe(admin_interfaces)),
             login_interfaces=tuple(_dedupe(login_interfaces)),
             exposure_signals=tuple(_dedupe(exposure_signals)),
+            services=tuple(_dedupe(services)),
+            service_observations=tuple(_dedupe_service_observations(service_observations)),
         ),
         warnings=tuple(warnings),
     )
@@ -687,7 +717,13 @@ def _approved_assets(assets: Sequence[Asset]) -> list[Asset]:
 def _surface_from_target(target: str) -> WebSurface:
     urls = _candidate_urls(target)
     services = tuple(_dedupe(_service_from_url(url) for url in urls))
-    return WebSurface(urls=urls, services=services)
+    return WebSurface(
+        urls=urls,
+        services=services,
+        service_observations=tuple(
+            _service_observation_from_url(url, source_tool="target_seed") for url in urls
+        ),
+    )
 
 
 def _candidate_urls(target: str) -> tuple[str, ...]:
@@ -716,6 +752,99 @@ def _url_with_scheme(value: str, document: dict[str, Any]) -> str:
 def _service_from_url(url: str) -> str:
     parsed = urlsplit(url if "://" in url else f"https://{url}")
     return parsed.scheme or "https"
+
+
+def _service_observation_from_url(
+    url: str,
+    *,
+    source_tool: str,
+    status_code: int | None = None,
+    title: str | None = None,
+    technologies: tuple[str, ...] = (),
+    evidence_refs: tuple[EvidenceReference, ...] = (),
+) -> WebServiceObservation:
+    parsed = urlsplit(url if "://" in url else f"https://{url}")
+    scheme = parsed.scheme or "https"
+    host = parsed.hostname or parsed.netloc or parsed.path
+    port = parsed.port or _default_port_for_scheme(scheme)
+    service = scheme
+    service_id = _service_id(host=host, port=port, service=service)
+    return WebServiceObservation(
+        service_id=service_id,
+        host=host,
+        port=port,
+        service=service,
+        scheme=scheme,
+        url=url,
+        status_code=status_code,
+        title=title,
+        technologies=tuple(_dedupe(technologies)),
+        source_tool=source_tool,
+        evidence_refs=evidence_refs,
+    )
+
+
+def _service_id(*, host: str, port: int | None, service: str) -> str:
+    value = f"{host.lower()}:{port or 'unknown'}:{service.lower()}"
+    digest = hashlib.sha256(value.encode("utf-8")).hexdigest()[:20]
+    return f"websvc_{digest}"
+
+
+def _default_port_for_scheme(scheme: str) -> int | None:
+    if scheme == "http":
+        return 80
+    if scheme == "https":
+        return 443
+    return None
+
+
+def _coerce_status_code(document: dict[str, Any]) -> int | None:
+    for key in ("status_code", "status-code", "status"):
+        value = document.get(key)
+        if isinstance(value, int):
+            return value
+        if isinstance(value, str) and value.isdigit():
+            return int(value)
+    return None
+
+
+def _coerce_technology_tuple(value: object) -> tuple[str, ...]:
+    if not isinstance(value, list):
+        return ()
+    return tuple(_dedupe(str(item) for item in value if str(item).strip()))
+
+
+def _attach_evidence_to_service_observations(
+    surface: WebSurface,
+    evidence_ref: EvidenceReference | None,
+) -> WebSurface:
+    if evidence_ref is None or not surface.service_observations:
+        return surface
+    observations = tuple(
+        observation.model_copy(
+            update={"evidence_refs": tuple(_dedupe_evidence_refs((*observation.evidence_refs, evidence_ref)))}
+        )
+        for observation in surface.service_observations
+    )
+    return surface.model_copy(update={"service_observations": observations})
+
+
+def _relations_for_asset_surface(asset: Asset, surface: WebSurface) -> tuple[AssetRelation, ...]:
+    relations: list[AssetRelation] = []
+    for observation in surface.service_observations:
+        relation_key = f"{asset.asset_id}:{observation.service_id}:hosts_service"
+        digest = hashlib.sha256(relation_key.encode("utf-8")).hexdigest()[:20]
+        relations.append(
+            AssetRelation(
+                relation_id=f"rel_{digest}",
+                from_asset_id=asset.asset_id,
+                to_asset_id=observation.service_id,
+                relation_type=RelationType.HOSTS_SERVICE,
+                confidence=0.6 if not observation.evidence_refs else 0.95,
+                evidence_refs=observation.evidence_refs,
+            )
+        )
+    return tuple(_dedupe_relations(relations))
 
 
 def _tool_enabled(tool_name: str, selected: set[str]) -> bool:
@@ -761,6 +890,7 @@ def _merge_web_surfaces(surfaces: Iterable[WebSurface]) -> WebSurface:
     exposure_signals: list[str] = []
     technologies: list[str] = []
     services: list[str] = []
+    service_observations: list[WebServiceObservation] = []
     screenshots: list[EvidenceReference] = []
     waf_values: list[str] = []
     cdn_values: list[str] = []
@@ -773,6 +903,7 @@ def _merge_web_surfaces(surfaces: Iterable[WebSurface]) -> WebSurface:
         exposure_signals.extend(surface.exposure_signals)
         technologies.extend(surface.technologies)
         services.extend(surface.services)
+        service_observations.extend(surface.service_observations)
         screenshots.extend(surface.screenshots)
         if surface.waf:
             waf_values.append(surface.waf)
@@ -789,6 +920,7 @@ def _merge_web_surfaces(surfaces: Iterable[WebSurface]) -> WebSurface:
         waf=", ".join(_dedupe(waf_values)) or None,
         cdn=", ".join(_dedupe(cdn_values)) or None,
         services=tuple(_dedupe(services)),
+        service_observations=tuple(_dedupe_service_observations(service_observations)),
         screenshots=tuple(screenshots),
     )
 
@@ -948,3 +1080,33 @@ def _coerce_output(value: str | bytes | None) -> str:
 
 def _dedupe(values: Iterable[str]) -> list[str]:
     return sorted({value.strip() for value in values if value and value.strip()})
+
+
+def _dedupe_evidence_refs(values: Iterable[EvidenceReference]) -> list[EvidenceReference]:
+    by_id = {value.evidence_id: value for value in values}
+    return [by_id[key] for key in sorted(by_id)]
+
+
+def _dedupe_relations(values: Iterable[AssetRelation]) -> list[AssetRelation]:
+    by_id = {value.relation_id: value for value in values}
+    return [by_id[key] for key in sorted(by_id)]
+
+
+def _dedupe_service_observations(values: Iterable[WebServiceObservation]) -> list[WebServiceObservation]:
+    by_id: dict[str, WebServiceObservation] = {}
+    for observation in values:
+        current = by_id.get(observation.service_id)
+        if current is None:
+            by_id[observation.service_id] = observation
+            continue
+        by_id[observation.service_id] = current.model_copy(
+            update={
+                "url": current.url or observation.url,
+                "status_code": current.status_code or observation.status_code,
+                "title": current.title or observation.title,
+                "technologies": tuple(_dedupe((*current.technologies, *observation.technologies))),
+                "source_tool": current.source_tool or observation.source_tool,
+                "evidence_refs": tuple(_dedupe_evidence_refs((*current.evidence_refs, *observation.evidence_refs))),
+            }
+        )
+    return [by_id[key] for key in sorted(by_id)]

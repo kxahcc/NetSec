@@ -125,13 +125,28 @@ def test_web_surface_probe_executes_runner_persists_artifacts_and_merges_surface
 
 def test_httpx_jsonl_parser_extracts_urls_services_and_technologies() -> None:
     parsed = parse_httpx_jsonl(
-        '{"url":"https://app.example.test","tech":["React"],"webserver":"nginx","title":"Admin"}\n'
+        '{"url":"https://app.example.test","status_code":200,"tech":["React"],"webserver":"nginx","title":"Admin"}\n'
     )
 
     assert parsed.web_surface.urls == ("https://app.example.test",)
     assert parsed.web_surface.services == ("https",)
     assert "React" in parsed.web_surface.technologies
     assert "nginx" in parsed.web_surface.technologies
+    assert parsed.web_surface.service_observations[0].host == "app.example.test"
+    assert parsed.web_surface.service_observations[0].port == 443
+    assert parsed.web_surface.service_observations[0].status_code == 200
+
+
+def test_web_surface_probe_builds_hosts_service_relations() -> None:
+    result = WebSurfaceProbeWorker().run(
+        (approved_asset(),),
+        profile=WebSurfaceProbeProfile(dry_run=True),
+    )
+
+    assert result.relations
+    assert {relation.relation_type.value for relation in result.relations} == {"hosts_service"}
+    assert result.relations[0].from_asset_id == "asset-web-1"
+    assert result.relations[0].to_asset_id.startswith("websvc_")
 
 
 def test_katana_jsonl_parser_classifies_web_api_admin_login_and_exposure_surface() -> None:

@@ -169,6 +169,7 @@ def test_contract_json_schema_export_includes_core_models() -> None:
     schemas = contract_json_schemas()
 
     assert "ScopePolicySnapshot" in schemas
+    assert "WebServiceObservation" in schemas
     assert "PentestHandoff" in schemas
     assert "HostRunRecord" in schemas
     assert schemas["ScopePolicySnapshot"]["properties"]["schema_version"]["const"] == "v2.contracts/1"

@@ -39,7 +39,7 @@ def build_pentest_handoff(
         target=target,
         approved_asset_ids=tuple(asset.asset_id for asset in package.approved_assets),
         scope_snapshot=scope_snapshot,
-        service_findings=tuple({"service": service} for service in package.web_surface.services),
+        service_findings=_service_findings_from_web_surface(package),
         hypotheses=hypotheses,
         evidence_refs=package.evidence_refs,
         skill_refs=skill_refs,
@@ -86,6 +86,26 @@ def _default_port(scheme: str) -> int | None:
     if scheme == "https":
         return 443
     return None
+
+
+def _service_findings_from_web_surface(package: AssetAssessmentPackage) -> tuple[dict, ...]:
+    if package.web_surface.service_observations:
+        return tuple(
+            {
+                "service_id": observation.service_id,
+                "host": observation.host,
+                "port": observation.port,
+                "service": observation.service,
+                "scheme": observation.scheme,
+                "url": observation.url,
+                "status_code": observation.status_code,
+                "title": observation.title,
+                "technologies": list(observation.technologies),
+                "evidence_ids": [ref.evidence_id for ref in observation.evidence_refs],
+            }
+            for observation in package.web_surface.service_observations
+        )
+    return tuple({"service": service} for service in package.web_surface.services)
 
 
 def _finding_applies_to_asset(finding: CandidateFinding, asset_id: str) -> bool:

@@ -227,6 +227,20 @@ class RecommendedPath(ContractModel):
     evidence_refs: tuple[EvidenceReference, ...] = Field(default_factory=tuple)
 
 
+class WebServiceObservation(ContractModel):
+    service_id: str = Field(min_length=1)
+    host: str = Field(min_length=1)
+    port: int | None = Field(default=None, ge=1, le=65535)
+    service: str = Field(min_length=1)
+    scheme: str | None = None
+    url: str | None = None
+    status_code: int | None = Field(default=None, ge=100, le=999)
+    title: str | None = None
+    technologies: tuple[str, ...] = Field(default_factory=tuple)
+    source_tool: str | None = None
+    evidence_refs: tuple[EvidenceReference, ...] = Field(default_factory=tuple)
+
+
 class WebSurface(ContractModel):
     urls: tuple[str, ...] = Field(default_factory=tuple)
     observed_paths: tuple[str, ...] = Field(default_factory=tuple)
@@ -238,6 +252,7 @@ class WebSurface(ContractModel):
     waf: str | None = None
     cdn: str | None = None
     services: tuple[str, ...] = Field(default_factory=tuple)
+    service_observations: tuple[WebServiceObservation, ...] = Field(default_factory=tuple)
     screenshots: tuple[EvidenceReference, ...] = Field(default_factory=tuple)
 
 

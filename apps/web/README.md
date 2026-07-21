@@ -17,7 +17,7 @@ First screen should be the operator console, not a landing page. Planned views:
 | Engagement | Create authorized root domain/CIDR/ASN tasks and scope policy snapshots |
 | Model Provider | Configure provider/model/base URL/API path/auth env/key for Host Agent runs without returning secrets to the browser |
 | Assets | Table, relationship graph, source trace, ownership confidence, approval |
-| Web Surface | Approved-only dry-run/executed safe probe commands, HTTP liveness, redirects, URL/path/API/admin/login/exposure classification, technology stack, WAF/CDN, safe findings; screenshots remain a planned worker |
+| Web Surface | Approved-only dry-run/executed safe probe commands, HTTP liveness, redirects, URL/path/API/admin/login/exposure classification, Web service observations, `hosts_service` relations, technology stack, WAF/CDN, safe findings; screenshots remain a planned worker |
 | Runs | Two-stage flow, Host Pentest run isolation, checkpoint and branch management |
 | Approvals | Scope, quota, target selection, high-risk action gates |
 | Evidence | Evidence Explorer with target-bound references and raw artifact pointers |

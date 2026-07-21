@@ -27,6 +27,7 @@ from netsec_v2_contracts import (
     ApprovalDecision,
     ApprovalDecisionType,
     Asset,
+    AssetRelation,
     AssetStatus,
     CandidateFinding,
     ContractViolation,
@@ -58,7 +59,7 @@ from .store import (
     _utc_now,
 )
 
-SCHEMA_VERSION = "netsec-control-plane/4"
+SCHEMA_VERSION = "netsec-control-plane/5"
 
 metadata = MetaData()
 
@@ -137,6 +138,7 @@ web_assessments = Table(
     Column("engagement_id", String(128), primary_key=True),
     Column("asset_ids", JSON, nullable=False),
     Column("web_surface", JSON, nullable=False),
+    Column("relations", JSON, nullable=False),
     Column("candidate_findings", JSON, nullable=False),
     Column("evidence_refs", JSON, nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
@@ -165,7 +167,12 @@ class SqlControlPlaneStore:
                 conn.execute(
                     control_plane_metadata.insert().values(key="schema_version", value=SCHEMA_VERSION)
                 )
-            elif current_version in {"netsec-control-plane/1", "netsec-control-plane/2", "netsec-control-plane/3"}:
+            elif current_version in {
+                "netsec-control-plane/1",
+                "netsec-control-plane/2",
+                "netsec-control-plane/3",
+                "netsec-control-plane/4",
+            }:
                 _migrate_schema(conn, current_version)
                 conn.execute(
                     update(control_plane_metadata)
@@ -388,6 +395,7 @@ class SqlControlPlaneStore:
         *,
         web_surface: WebSurface,
         asset_ids: tuple[str, ...] = (),
+        relations: tuple[AssetRelation, ...] = (),
         candidate_findings: tuple[CandidateFinding, ...] = (),
         evidence_refs: tuple[EvidenceReference, ...] = (),
         actor: str = "web_asset_agent",
@@ -397,6 +405,7 @@ class SqlControlPlaneStore:
             engagement_id=engagement_id,
             asset_ids=tuple(asset_ids),
             web_surface=web_surface,
+            relations=relations,
             candidate_findings=candidate_findings,
             evidence_refs=evidence_refs,
         )
@@ -412,6 +421,7 @@ class SqlControlPlaneStore:
                 "engagement_id": engagement_id,
                 "asset_ids": list(asset_ids),
                 "web_surface": web_surface.model_dump(mode="json"),
+                "relations": [relation.model_dump(mode="json") for relation in relations],
                 "candidate_findings": [finding.model_dump(mode="json") for finding in candidate_findings],
                 "evidence_refs": [ref.model_dump(mode="json") for ref in evidence_refs],
                 "updated_at": record.updated_at,
@@ -433,6 +443,7 @@ class SqlControlPlaneStore:
                     "url_count": len(web_surface.urls),
                     "asset_ids": list(asset_ids),
                     "technology_count": len(web_surface.technologies),
+                    "relation_count": len(relations),
                     "finding_count": len(candidate_findings),
                     "evidence_count": len(evidence_refs),
                     **(payload or {}),
@@ -454,6 +465,7 @@ class SqlControlPlaneStore:
                 engagement_id=engagement_id,
                 asset_ids=tuple(row["asset_ids"] or ()),
                 web_surface=WebSurface.model_validate(row["web_surface"]),
+                relations=tuple(AssetRelation.model_validate(item) for item in row["relations"]),
                 candidate_findings=tuple(
                     CandidateFinding.model_validate(item) for item in row["candidate_findings"]
                 ),
@@ -732,17 +744,27 @@ class SqlControlPlaneStore:
 
 
 def _migrate_schema(conn: Connection, current_version: str) -> None:
-    if current_version not in {"netsec-control-plane/1", "netsec-control-plane/2", "netsec-control-plane/3"}:
+    if current_version not in {
+        "netsec-control-plane/1",
+        "netsec-control-plane/2",
+        "netsec-control-plane/3",
+        "netsec-control-plane/4",
+    }:
         return
     columns = {column["name"] for column in inspect(conn).get_columns("control_plane_web_assessments")}
-    if "asset_ids" in columns:
+    _add_json_column_if_missing(conn, columns, "asset_ids")
+    _add_json_column_if_missing(conn, columns, "relations")
+
+
+def _add_json_column_if_missing(conn: Connection, columns: set[str], column_name: str) -> None:
+    if column_name in columns:
         return
     if conn.dialect.name == "postgresql":
         conn.execute(
-            text("ALTER TABLE control_plane_web_assessments ADD COLUMN asset_ids JSON NOT NULL DEFAULT '[]'::json")
+            text(f"ALTER TABLE control_plane_web_assessments ADD COLUMN {column_name} JSON NOT NULL DEFAULT '[]'::json")
         )
         return
-    conn.execute(text("ALTER TABLE control_plane_web_assessments ADD COLUMN asset_ids JSON NOT NULL DEFAULT '[]'"))
+    conn.execute(text(f"ALTER TABLE control_plane_web_assessments ADD COLUMN {column_name} JSON NOT NULL DEFAULT '[]'"))
 
 
 def create_control_plane_store(database_url: str | None = None) -> ControlPlaneStore:

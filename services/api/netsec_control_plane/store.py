@@ -10,6 +10,7 @@ from netsec_v2_contracts import (
     ApprovalDecision,
     ApprovalDecisionType,
     Asset,
+    AssetRelation,
     AssetStatus,
     CandidateFinding,
     ContractViolation,
@@ -72,6 +73,7 @@ class WebAssessmentRecord:
     engagement_id: str
     asset_ids: tuple[str, ...] = field(default_factory=tuple)
     web_surface: WebSurface = field(default_factory=WebSurface)
+    relations: tuple[AssetRelation, ...] = field(default_factory=tuple)
     candidate_findings: tuple[CandidateFinding, ...] = field(default_factory=tuple)
     evidence_refs: tuple[EvidenceReference, ...] = field(default_factory=tuple)
     updated_at: datetime = field(default_factory=_utc_now)
@@ -132,6 +134,7 @@ class ControlPlaneStore(Protocol):
         *,
         web_surface: WebSurface,
         asset_ids: tuple[str, ...] = (),
+        relations: tuple[AssetRelation, ...] = (),
         candidate_findings: tuple[CandidateFinding, ...] = (),
         evidence_refs: tuple[EvidenceReference, ...] = (),
         actor: str = "web_asset_agent",
@@ -364,6 +367,7 @@ class InMemoryControlPlaneStore:
         *,
         web_surface: WebSurface,
         asset_ids: tuple[str, ...] = (),
+        relations: tuple[AssetRelation, ...] = (),
         candidate_findings: tuple[CandidateFinding, ...] = (),
         evidence_refs: tuple[EvidenceReference, ...] = (),
         actor: str = "web_asset_agent",
@@ -374,6 +378,7 @@ class InMemoryControlPlaneStore:
             engagement_id=engagement_id,
             asset_ids=tuple(asset_ids),
             web_surface=web_surface,
+            relations=relations,
             candidate_findings=candidate_findings,
             evidence_refs=evidence_refs,
         )
@@ -386,6 +391,7 @@ class InMemoryControlPlaneStore:
                 "url_count": len(web_surface.urls),
                 "asset_ids": list(asset_ids),
                 "technology_count": len(web_surface.technologies),
+                "relation_count": len(relations),
                 "finding_count": len(candidate_findings),
                 "evidence_count": len(evidence_refs),
                 **(payload or {}),

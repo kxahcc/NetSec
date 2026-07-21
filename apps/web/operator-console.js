@@ -412,6 +412,7 @@ $("probeWebSurface").addEventListener("click", async () => {
     });
     setOutput("webSurfaceOutput", {
       web_surface: payload.web_surface,
+      relations: payload.relations,
       planned_commands: payload.run.planned_commands,
       command_results: payload.run.command_results,
       candidate_findings: payload.run.candidate_findings,

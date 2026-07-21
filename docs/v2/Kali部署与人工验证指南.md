@@ -172,8 +172,8 @@ curl http://127.0.0.1:8765/model-provider
 | 6 | 对 CDN/shared IP/cross-domain 等风险资产检查提示 | Handoff 面板显示 boundary assessment |
 | 7 | 批准选中资产 | 资产状态变为 `approved`，事件流出现 `assets.approved` |
 | 8 | 在运行 Web surface 前尝试 `Preview handoff` 或 `Prepare Host run` | 控制面返回缺少 Web assessment 的阻断信息，不产生 Host run |
-| 9 | 保持 `Dry-run Web surface commands first` 勾选，点击 `Run web surface probe` | Web Surface 面板显示 httpx/tlsx/wafw00f/cdncheck 等 planned commands；事件流出现 `web_surface.assessed`，assessment 记录实际覆盖资产 |
-| 10 | 在授权 Kali 环境确认命令后，可取消 dry-run 再次点击 `Run web surface probe` | 控制面执行 allowlist 内安全工具，记录 command results、Web surface、URL/path/API/后台/登录/暴露面分类、候选 findings 和 warnings；stdout/stderr artifact 写入 `runtime/evidence/web-surface/` |
+| 9 | 保持 `Dry-run Web surface commands first` 勾选，点击 `Run web surface probe` | Web Surface 面板显示 httpx/tlsx/wafw00f/cdncheck 等 planned commands；事件流出现 `web_surface.assessed`，assessment 记录实际覆盖资产、Web service observations 和 `hosts_service` relations |
+| 10 | 在授权 Kali 环境确认命令后，可取消 dry-run 再次点击 `Run web surface probe` | 控制面执行 allowlist 内安全工具，记录 command results、Web surface、URL/path/API/后台/登录/暴露面分类、service observations、relations、候选 findings 和 warnings；stdout/stderr artifact 写入 `runtime/evidence/web-surface/` |
 | 11 | Preview handoff | 事件流出现 `targets.selected` 与 `handoffs.previewed`，Handoff 面板显示 `PentestHandoff`、选中的 `skill_refs`、Web surface、模型配置元数据和 V1 `python -m agent run` invocation |
 | 12 | 点击 `Prepare Host run` | Host Runs 表出现 `prepared` run；事件流出现 `host_run.prepared` 和 `host_runs.prepared`；此时仍不会自动执行 V1 |
 | 13 | 检查命令、目标、Scope、风险模式和模型配置后点击 Host Runs 表内 `Start` | scheduler 启动 V1 Host Agent 进程；Host Runs 表显示 `running`、PID 和日志目录；事件流出现 `host_run.started` |
@@ -192,7 +192,7 @@ curl http://127.0.0.1:8765/model-provider
 | 控制面 URL | `http://127.0.0.1:8765/console/operator-console.html` |
 | 数据库模式 | in-memory 或 `sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3` |
 | 人工流程结果 | Engagement、candidate、approval、handoff preview 是否全部成功 |
-| Web surface 结果 | assessed asset ids、planned commands、command results、artifact_uri/artifact_hash、URL/path/API/后台/登录/暴露面分类、技术栈/CDN/WAF、候选 findings、warnings |
+| Web surface 结果 | assessed asset ids、planned commands、command results、artifact_uri/artifact_hash、URL/path/API/后台/登录/暴露面分类、service observations、relations、技术栈/CDN/WAF、候选 findings、warnings |
 | Host run 结果 | 是否进入 prepared/running/succeeded/failed，PID、exit code、日志目录 |
 | 模型配置 | provider/model/base URL/API path/auth env、configured 状态；不要记录 key 值 |
 | 证据 | 终端输出、页面截图、事件列表、handoff invocation、Host run 日志 |
@@ -201,7 +201,7 @@ curl http://127.0.0.1:8765/model-provider
 
 - V1 runtime 与 `present` legacy 未改动。
 - Host run 当前可从 Web 准备、显式启动、记录 PID/日志路径并持久化状态；V1 checkpoint/证据回传、高危审批队列统一视图和取消/重试属于后续工作包。
-- Web Asset Agent 当前具备被动发现 dry-run 框架、受控本地 runner、归一化、去重、边界确认、approved-only Web surface probe、assessment 覆盖 gate、真实执行 artifact 落盘、Nuclei safe policy、Web/API/后台/登录/暴露面基础分类和资产包构建；真实 OSINT connector 执行策略、截图、服务关系图、模板版本锁定和云暴露面仍在后续工作包。
+- Web Asset Agent 当前具备被动发现 dry-run 框架、受控本地 runner、归一化、去重、边界确认、approved-only Web surface probe、assessment 覆盖 gate、真实执行 artifact 落盘、Nuclei safe policy、Web/API/后台/登录/暴露面基础分类、Web service observations、`hosts_service` relations 和资产包构建；真实 OSINT connector 执行策略、截图、DNS/ASN/redirect 关系图、模板版本锁定和云暴露面仍在后续工作包。
 - Skill 当前具备 approved registry、上下文推荐和 Web 选择入口；自动草稿生成、脱敏评测、审核发布 UI 和 Knowledge/pgvector 语义检索仍在后续工作包。
 - 控制面已支持内存 store 和 SQLAlchemy SQL store；SQLite 用于 alpha 重启恢复验证，PostgreSQL/pgvector 生产部署和 Knowledge 向量库仍在 P6/P8 前置工作中。
 - Operator Console 是 alpha 静态入口；React/Vite 成熟 UI 会在该流程验证后继续实现。

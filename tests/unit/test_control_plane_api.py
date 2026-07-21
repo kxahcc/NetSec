@@ -316,8 +316,11 @@ def test_control_plane_api_runs_web_surface_probe_for_approved_assets_and_enrich
     assert probed.json()["run"]["dry_run"] is True
     assert [command["tool_name"] for command in probed.json()["run"]["planned_commands"]] == ["httpx", "httpx"]
     assert "https://www.example.test" in probed.json()["web_surface"]["urls"]
+    assert probed.json()["relations"][0]["relation_type"] == "hosts_service"
     assert preview.status_code == 200
     assert "https://www.example.test" in preview.json()["package"]["web_surface"]["urls"]
+    assert preview.json()["package"]["relations"][0]["relation_type"] == "hosts_service"
+    assert preview.json()["handoffs"][0]["service_findings"][0]["service_id"].startswith("websvc_")
     assert "web_surface.assessed" in [event["event_type"] for event in events.json()["events"]]
 
 

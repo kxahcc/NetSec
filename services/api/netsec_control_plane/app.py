@@ -15,6 +15,7 @@ from netsec_host_agent_adapter import V1RunInvocation, build_v1_run_invocation
 from netsec_v2_contracts import (
     AgentEvent,
     ApprovalDecision,
+    AssetRelation,
     Asset,
     AssetAssessmentPackage,
     ContractViolation,
@@ -204,6 +205,7 @@ class WebSurfaceProbeResponse(BaseModel):
     engagement_id: str
     run: WebSurfaceProbeRunResult
     web_surface: WebSurface
+    relations: tuple[AssetRelation, ...]
     event: AgentEvent
 
 
@@ -473,6 +475,7 @@ def create_app(
             engagement_id,
             web_surface=probe_run.web_surface,
             asset_ids=assessed_asset_ids,
+            relations=probe_run.relations,
             candidate_findings=probe_run.candidate_findings,
             evidence_refs=probe_run.evidence_refs,
             actor=request.actor_id,
@@ -492,6 +495,7 @@ def create_app(
             engagement_id=engagement_id,
             run=probe_run,
             web_surface=assessment.web_surface,
+            relations=assessment.relations,
             event=event,
         )
 
@@ -617,6 +621,7 @@ def _build_stage2_handoffs(
         engagement_id=engagement_id,
         scope_snapshot=record.scope_snapshot,
         approved_assets=selection.selected_assets,
+        relations=assessment.relations,
         web_surface=assessment.web_surface,
         candidate_findings=assessment.candidate_findings,
         evidence_refs=assessment.evidence_refs,
