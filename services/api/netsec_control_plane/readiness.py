@@ -138,6 +138,7 @@ def build_readiness_summary(
     open_runtime_worker_actions = tuple(
         action for action in runtime_worker_actions if action.status.value in {"proposed", "awaiting_user", "ready_for_retry"}
     )
+    worker_pool_runners = _worker_pool_runner_status(events)
 
     categories = (
         _category(
@@ -421,6 +422,54 @@ def build_readiness_summary(
             ),
         ),
         _category(
+            "worker_pool_runners",
+            "Worker pool runners",
+            (
+                _check(
+                    "runner_heartbeat_visibility",
+                    "External runner heartbeat visibility",
+                    "ok" if worker_pool_runners["runner_count"] else "pending",
+                    (
+                        f"{worker_pool_runners['runner_count']} worker-pool runner(s) have reported heartbeat events."
+                        if worker_pool_runners["runner_count"]
+                        else "No external worker-pool runner heartbeat has been observed yet."
+                    ),
+                    remediation=(
+                        "Start python -m netsec_control_plane --worker-pool-run <ENGAGEMENT_ID> from Kali and verify External runners in the Web console."
+                    ),
+                    metadata=worker_pool_runners,
+                ),
+                _check(
+                    "runner_online_state",
+                    "Online runner state",
+                    "ok"
+                    if worker_pool_runners["online_runner_count"]
+                    else ("warn" if worker_pool_runners["runner_count"] else "pending"),
+                    (
+                        f"{worker_pool_runners['online_runner_count']} online runner(s), "
+                        f"{worker_pool_runners['stale_runner_count']} stale/stopped runner(s)."
+                    ),
+                    remediation="If all runners are stale or stopped, restart the Kali worker-pool runner or unpause Worker Pool Control.",
+                    metadata={
+                        "online_runner_ids": worker_pool_runners["online_runner_ids"],
+                        "stale_runner_ids": worker_pool_runners["stale_runner_ids"],
+                    },
+                ),
+                _check(
+                    "runner_error_state",
+                    "Runner error state",
+                    "warn" if worker_pool_runners["error_runner_count"] else "ok",
+                    (
+                        f"{worker_pool_runners['error_runner_count']} runner(s) reported error status."
+                        if worker_pool_runners["error_runner_count"]
+                        else "No runner heartbeat currently reports error status."
+                    ),
+                    remediation="Inspect the runner terminal/systemd journal and the latest worker-pool tick event before retrying.",
+                    metadata={"error_runner_ids": worker_pool_runners["error_runner_ids"]},
+                ),
+            ),
+        ),
+        _category(
             "evidence_recovery",
             "Evidence, recovery and reporting",
             (
@@ -510,6 +559,9 @@ def build_readiness_summary(
             "agent_action_ready_for_retry_count": len(ready_retry_actions),
             "runtime_worker_action_count": len(runtime_worker_actions),
             "open_runtime_worker_action_count": len(open_runtime_worker_actions),
+            "worker_pool_runner_count": int(worker_pool_runners["runner_count"]),
+            "online_worker_pool_runner_count": int(worker_pool_runners["online_runner_count"]),
+            "error_worker_pool_runner_count": int(worker_pool_runners["error_runner_count"]),
             "model_provider_configured": model_configured,
             "role_model_profile_count": role_count,
             "role_model_configured_count": role_ready_count,
@@ -521,6 +573,55 @@ def build_readiness_summary(
         categories=categories,
         install_hints=install_hints,
     )
+
+
+def _worker_pool_runner_status(events: tuple[AgentEvent, ...], *, stale_after_seconds: int = 120) -> dict[str, Any]:
+    latest_by_runner: dict[str, AgentEvent] = {}
+    for event in events:
+        if event.event_type != "agent_runtime.worker_pool_runner_heartbeat":
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        runner_id = str(payload.get("runner_id") or "").strip()
+        if runner_id:
+            latest_by_runner[runner_id] = event
+    now = datetime.now(timezone.utc)
+    rows: list[dict[str, Any]] = []
+    for runner_id, event in latest_by_runner.items():
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        status = str(payload.get("status") or "running")
+        age = max(0.0, (now - event.created_at).total_seconds())
+        online = age <= stale_after_seconds and status not in {"stopped", "error"}
+        rows.append(
+            {
+                "runner_id": runner_id,
+                "status": status,
+                "online": online,
+                "heartbeat_age_seconds": round(age, 3),
+                "hostname": str(payload.get("hostname") or ""),
+                "process_id": payload.get("process_id"),
+                "tick_count": int(payload.get("tick_count") or 0),
+                "executed_count": int(payload.get("executed_count") or 0),
+                "skipped_count": int(payload.get("skipped_count") or 0),
+                "last_tick_id": str(payload.get("last_tick_id") or ""),
+                "last_loop_id": str(payload.get("last_loop_id") or ""),
+                "message": str(payload.get("message") or ""),
+                "last_seen_at": event.created_at.isoformat(),
+            }
+        )
+    online_ids = [row["runner_id"] for row in rows if row["online"]]
+    stale_ids = [row["runner_id"] for row in rows if not row["online"]]
+    error_ids = [row["runner_id"] for row in rows if row["status"] == "error"]
+    return {
+        "runner_count": len(rows),
+        "online_runner_count": len(online_ids),
+        "stale_runner_count": len(stale_ids),
+        "error_runner_count": len(error_ids),
+        "online_runner_ids": online_ids[:8],
+        "stale_runner_ids": stale_ids[:8],
+        "error_runner_ids": error_ids[:8],
+        "runners": sorted(rows, key=lambda row: str(row["last_seen_at"]), reverse=True)[:8],
+        "stale_after_seconds": stale_after_seconds,
+    }
 
 
 def _agent_tool_catalog_status(catalogs: tuple[Any, ...]) -> dict[str, Any]:

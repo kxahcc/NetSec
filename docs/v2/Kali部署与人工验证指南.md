@@ -225,6 +225,8 @@ python -m netsec_control_plane \
 
 runner 默认会上报 heartbeat；Web 会从 `agent_runtime.worker_pool_runner_heartbeat` 审计事件派生在线状态。如果需要兼容调试，可加 `--worker-pool-disable-heartbeat`。如果 policy 处于 disabled 或 paused，runner 默认会在第一次 skipped tick 后停止。确实需要人工强制验证控制链路时，可以加 `--worker-pool-force-tick`；该动作仍然只会走 safe worker dispatcher，并会在审计事件中留痕。
 
+人工按 `Ctrl+C` 停止 runner 时，CLI 会先上报 `stopping`，再上报 `stopped: operator_interrupt`，并返回退出码 `130`。因此 Web 的 `External runners`、`Readiness` 和报告会把它显示为已停止，而不是误判为未知崩溃。
+
 可选：用 API 更新某个角色模型 Profile。示例会让 Host Pentest Agent 使用独立 auth env，并保留一个 Ollama fallback；`api_key` 仍是 write-only：
 
 ```bash
@@ -299,7 +301,7 @@ curl http://127.0.0.1:8765/engagements/<engagement_id>/readiness
 | Web surface 结果 | assessed asset ids、planned commands、command results、artifact_uri/artifact_hash、URL/path/API/后台/登录/暴露面分类、service observations、relations、技术栈/CDN/WAF、候选 findings、warnings |
 | Web Security Candidates | assessment_present、assessed asset ids、surface summary、candidate findings、stage cap、evidence IDs |
 | Asset Graph 结果 | asset nodes、web_service nodes、relation edges、confidence、relation evidence IDs |
-| Report Preview | `report_id`、source/markdown hash、safety boundary、Web surface、Host runs、Readiness/Kali validation、修复建议、audit trail 和 Markdown 下载是否可用 |
+| Report Preview | `report_id`、source/markdown hash、safety boundary、Web surface、Host runs、Worker Pool runner 状态、Readiness/Kali validation、修复建议、audit trail 和 Markdown 下载是否可用 |
 | Host run 结果 | 是否进入 prepared/running/succeeded/failed，PID、exit code、日志目录 |
 | 模型配置 | provider/model/base URL/API path/auth env、configured 状态；不要记录 key 值 |
 | 证据 | 终端输出、页面截图、事件列表、handoff invocation、Host run 日志 |

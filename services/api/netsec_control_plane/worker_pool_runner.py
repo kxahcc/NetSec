@@ -42,6 +42,8 @@ class WorkerPoolRunnerSummary:
     executed_count: int
     skipped_count: int
     heartbeat_count: int
+    interrupted: bool
+    stop_reason: str
     last_tick_id: str
     last_skipped_reason: str
     last_desired_state: str
@@ -56,6 +58,8 @@ class WorkerPoolRunnerSummary:
             "executed_count": self.executed_count,
             "skipped_count": self.skipped_count,
             "heartbeat_count": self.heartbeat_count,
+            "interrupted": self.interrupted,
+            "stop_reason": self.stop_reason,
             "last_tick_id": self.last_tick_id,
             "last_skipped_reason": self.last_skipped_reason,
             "last_desired_state": self.last_desired_state,
@@ -90,6 +94,7 @@ def run_worker_pool_runner(
     *,
     client: JsonHttpClient | None = None,
     sleeper: Any = time.sleep,
+    stop_requested: Any = lambda: False,
 ) -> WorkerPoolRunnerSummary:
     if not config.engagement_id.strip():
         raise ValueError("engagement_id is required")
@@ -114,49 +119,9 @@ def run_worker_pool_runner(
     last_skipped_reason = ""
     last_desired_state = ""
     last_loop_id = ""
-    if config.heartbeat_enabled:
-        _post_runner_heartbeat(
-            http,
-            heartbeat_path,
-            config,
-            runner_id=runner_id,
-            hostname=hostname,
-            process_id=process_id,
-            started_at=started_at,
-            status="starting",
-            tick_count=tick_count,
-            executed_count=executed_count,
-            skipped_count=skipped_count,
-            last_tick_id=last_tick_id,
-            last_loop_id=last_loop_id,
-            last_skipped_reason=last_skipped_reason,
-            message="worker-pool runner starting",
-        )
-        heartbeat_count += 1
-    while config.max_ticks == 0 or tick_count < config.max_ticks:
-        tick = http.post_json(
-            tick_path,
-            {
-                "actor_id": config.actor_id,
-                "force": config.force,
-                "reason": config.reason,
-            },
-        )
-        tick_count += 1
-        last_tick_id = str(tick.get("tick_id") or "")
-        if bool(tick.get("executed")):
-            executed_count += 1
-            loop = tick.get("loop") if isinstance(tick.get("loop"), dict) else {}
-            last_loop_id = str(loop.get("loop_id") or "")
-        else:
-            skipped_count += 1
-            last_skipped_reason = str(tick.get("skipped_reason") or "")
-            if config.stop_on_skipped:
-                status = tick.get("status") if isinstance(tick.get("status"), dict) else {}
-                last_desired_state = str(status.get("desired_state") or "")
-                break
-        status = tick.get("status") if isinstance(tick.get("status"), dict) else {}
-        last_desired_state = str(status.get("desired_state") or "")
+    interrupted = False
+    stop_reason = ""
+    try:
         if config.heartbeat_enabled:
             _post_runner_heartbeat(
                 http,
@@ -166,23 +131,95 @@ def run_worker_pool_runner(
                 hostname=hostname,
                 process_id=process_id,
                 started_at=started_at,
-                status="running",
+                status="starting",
                 tick_count=tick_count,
                 executed_count=executed_count,
                 skipped_count=skipped_count,
                 last_tick_id=last_tick_id,
                 last_loop_id=last_loop_id,
                 last_skipped_reason=last_skipped_reason,
-                message="worker-pool runner tick completed",
+                message="worker-pool runner starting",
             )
             heartbeat_count += 1
-        if config.max_ticks != 0 and tick_count >= config.max_ticks:
-            break
-        if config.interval_seconds:
-            sleeper(config.interval_seconds)
+        while config.max_ticks == 0 or tick_count < config.max_ticks:
+            if stop_requested():
+                stop_reason = "stop_requested"
+                break
+            tick = http.post_json(
+                tick_path,
+                {
+                    "actor_id": config.actor_id,
+                    "force": config.force,
+                    "reason": config.reason,
+                },
+            )
+            tick_count += 1
+            last_tick_id = str(tick.get("tick_id") or "")
+            if bool(tick.get("executed")):
+                executed_count += 1
+                loop = tick.get("loop") if isinstance(tick.get("loop"), dict) else {}
+                last_loop_id = str(loop.get("loop_id") or "")
+            else:
+                skipped_count += 1
+                last_skipped_reason = str(tick.get("skipped_reason") or "")
+                if config.stop_on_skipped:
+                    status = tick.get("status") if isinstance(tick.get("status"), dict) else {}
+                    last_desired_state = str(status.get("desired_state") or "")
+                    stop_reason = last_skipped_reason or "tick_skipped"
+                    break
+            status = tick.get("status") if isinstance(tick.get("status"), dict) else {}
+            last_desired_state = str(status.get("desired_state") or "")
+            if config.heartbeat_enabled:
+                _post_runner_heartbeat(
+                    http,
+                    heartbeat_path,
+                    config,
+                    runner_id=runner_id,
+                    hostname=hostname,
+                    process_id=process_id,
+                    started_at=started_at,
+                    status="running",
+                    tick_count=tick_count,
+                    executed_count=executed_count,
+                    skipped_count=skipped_count,
+                    last_tick_id=last_tick_id,
+                    last_loop_id=last_loop_id,
+                    last_skipped_reason=last_skipped_reason,
+                    message="worker-pool runner tick completed",
+                )
+                heartbeat_count += 1
+            if config.max_ticks != 0 and tick_count >= config.max_ticks:
+                stop_reason = "max_ticks_reached"
+                break
+            if config.interval_seconds:
+                sleeper(config.interval_seconds)
+    except KeyboardInterrupt:
+        interrupted = True
+        stop_reason = "operator_interrupt"
+        if config.heartbeat_enabled:
+            _post_runner_heartbeat(
+                http,
+                heartbeat_path,
+                config,
+                runner_id=runner_id,
+                hostname=hostname,
+                process_id=process_id,
+                started_at=started_at,
+                status="stopping",
+                tick_count=tick_count,
+                executed_count=executed_count,
+                skipped_count=skipped_count,
+                last_tick_id=last_tick_id,
+                last_loop_id=last_loop_id,
+                last_skipped_reason=last_skipped_reason,
+                message="worker-pool runner stopping after operator interrupt",
+            )
+            heartbeat_count += 1
     if not last_desired_state:
         status = http.get_json(status_path)
         last_desired_state = str(status.get("desired_state") or "")
+    if not stop_reason:
+        stop_reason = "max_ticks_reached" if config.max_ticks != 0 else "stop_requested"
     if config.heartbeat_enabled:
         _post_runner_heartbeat(
             http,
@@ -199,7 +236,7 @@ def run_worker_pool_runner(
             last_tick_id=last_tick_id,
             last_loop_id=last_loop_id,
             last_skipped_reason=last_skipped_reason,
-            message="worker-pool runner stopped",
+            message=f"worker-pool runner stopped: {stop_reason}",
         )
         heartbeat_count += 1
     return WorkerPoolRunnerSummary(
@@ -210,6 +247,8 @@ def run_worker_pool_runner(
         executed_count=executed_count,
         skipped_count=skipped_count,
         heartbeat_count=heartbeat_count,
+        interrupted=interrupted,
+        stop_reason=stop_reason,
         last_tick_id=last_tick_id,
         last_skipped_reason=last_skipped_reason,
         last_desired_state=last_desired_state,

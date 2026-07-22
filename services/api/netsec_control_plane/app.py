@@ -5051,6 +5051,11 @@ def _operator_event_summary(event: AgentEvent) -> str:
         return f"Agent runtime task leased: {payload.get('task_id')}; holder={payload.get('holder_id')}; claim_next={payload.get('claim_next', False)}."
     if event_type == "agent_runtime.worker_reported":
         return f"Agent runtime worker report: task={payload.get('task_id')}; status={payload.get('status')}; summary={_compact_event_text(payload.get('summary'), 160)}."
+    if event_type == "agent_runtime.worker_pool_runner_heartbeat":
+        return (
+            f"Worker-pool runner heartbeat: runner={payload.get('runner_id')}; status={payload.get('status')}; "
+            f"ticks={payload.get('tick_count', 0)}; host={payload.get('hostname') or 'unknown'}."
+        )
     if event_type == "agent_runtime.scheduler_tick":
         return (
             f"Agent runtime scheduler tick: assigned={payload.get('assignment_count', len(_payload_list(payload, 'claimed_task_ids')))}; "

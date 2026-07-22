@@ -1462,6 +1462,53 @@ def test_control_plane_api_tracks_worker_pool_runner_heartbeats() -> None:
     assert any(event["event_type"] == "agent_runtime.worker_pool_runner_heartbeat" for event in events)
 
 
+def test_control_plane_api_readiness_and_report_include_worker_pool_runner_state() -> None:
+    client = TestClient(create_app())
+    client.post(
+        "/engagements",
+        json={"engagement_id": "eng-worker-runner-readiness-1", "root_domains": ["example.test"]},
+    )
+    heartbeat = client.post(
+        "/engagements/eng-worker-runner-readiness-1/agent-runtime/worker-pool/runner-heartbeat",
+        json={
+            "runner_id": "kali-readiness-runner-1",
+            "actor_id": "worker_pool_runner",
+            "status": "running",
+            "hostname": "kali",
+            "process_id": 5151,
+            "tick_count": 4,
+            "executed_count": 3,
+            "skipped_count": 1,
+            "last_tick_id": "tick-4",
+            "last_loop_id": "loop-4",
+            "interval_seconds": 10,
+            "max_ticks": 0,
+            "message": "runner visible in readiness",
+        },
+    )
+
+    readiness = client.get("/engagements/eng-worker-runner-readiness-1/readiness")
+    report = client.get("/engagements/eng-worker-runner-readiness-1/report")
+    events = client.get("/engagements/eng-worker-runner-readiness-1/events").json()["events"]
+    heartbeat_event = next(
+        event for event in events if event["event_type"] == "agent_runtime.worker_pool_runner_heartbeat"
+    )
+
+    assert heartbeat.status_code == 200
+    assert readiness.status_code == 200
+    payload = readiness.json()
+    runner_category = next(category for category in payload["categories"] if category["category_id"] == "worker_pool_runners")
+    runner_online_check = next(check for check in runner_category["checks"] if check["check_id"] == "runner_online_state")
+
+    assert payload["metrics"]["worker_pool_runner_count"] == 1
+    assert payload["metrics"]["online_worker_pool_runner_count"] == 1
+    assert runner_category["status"] == "ok"
+    assert runner_online_check["metadata"]["online_runner_ids"] == ["kali-readiness-runner-1"]
+    assert heartbeat_event["payload"]["runner_id"] == "kali-readiness-runner-1"
+    assert report.status_code == 200
+    assert "Worker pool runners" in report.json()["markdown"]
+
+
 def test_control_plane_api_creates_agent_action_from_blocked_runtime_worker_report() -> None:
     client = TestClient(create_app())
     client.post(
@@ -3913,6 +3960,7 @@ def test_control_plane_api_reports_engagement_readiness_without_returning_secret
             "engagement_flow",
             "evidence_recovery",
             "knowledge_skills",
+            "worker_pool_runners",
         }
         knowledge_category = next(category for category in payload["categories"] if category["category_id"] == "knowledge_skills")
         assert {check["check_id"] for check in knowledge_category["checks"]} >= {
@@ -3929,6 +3977,8 @@ def test_control_plane_api_reports_engagement_readiness_without_returning_secret
         }
         assert payload["metrics"]["role_model_profile_count"] >= 6
         assert payload["metrics"]["role_model_configured_count"] >= 6
+        assert payload["metrics"]["worker_pool_runner_count"] == 0
+        assert payload["metrics"]["online_worker_pool_runner_count"] == 0
         assert any(hint["tool"] == "httpx" for hint in payload["install_hints"])
         assert "secret-from-web" not in readiness.text
 

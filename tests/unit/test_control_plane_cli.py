@@ -165,13 +165,56 @@ def test_worker_pool_runner_ticks_until_skip() -> None:
     assert summary.skipped_count == 1
     assert summary.runner_id == "unit-runner-1"
     assert summary.heartbeat_count == 3
+    assert summary.interrupted is False
+    assert summary.stop_reason == "worker_pool_paused"
     assert summary.last_loop_id == "loop-1"
     assert summary.last_desired_state == "paused"
     assert [payload["status"] for _, payload in client.heartbeats] == ["starting", "running", "stopped"]
     assert client.heartbeats[-1][1]["skipped_count"] == 1
+    assert client.heartbeats[-1][1]["message"] == "worker-pool runner stopped: worker_pool_paused"
     tick_posts = [post for post in client.posted if post[0].endswith("/agent-runtime/worker-pool:tick")]
     assert tick_posts[0][0] == "/engagements/eng%20runner%201/agent-runtime/worker-pool:tick"
     assert tick_posts[0][1]["actor_id"] == "worker_pool_runner"
+
+
+def test_worker_pool_runner_records_operator_interrupt_before_exit() -> None:
+    client = _FakeWorkerPoolClient(
+        [
+            {
+                "tick_id": "tick-interrupt-1",
+                "executed": True,
+                "loop": {"loop_id": "loop-interrupt-1"},
+                "status": {"desired_state": "running"},
+            },
+        ]
+    )
+
+    def interrupt_sleep(_seconds: float) -> None:
+        raise KeyboardInterrupt()
+
+    summary = run_worker_pool_runner(
+        WorkerPoolRunnerConfig(
+            control_plane_url="http://127.0.0.1:8765",
+            engagement_id="eng runner interrupt",
+            runner_id="interrupt-runner-1",
+            interval_seconds=1,
+            max_ticks=0,
+        ),
+        client=client,
+        sleeper=interrupt_sleep,
+    )
+
+    assert summary.interrupted is True
+    assert summary.stop_reason == "operator_interrupt"
+    assert summary.tick_count == 1
+    assert [payload["status"] for _, payload in client.heartbeats] == [
+        "starting",
+        "running",
+        "stopping",
+        "stopped",
+    ]
+    assert client.heartbeats[-2][1]["message"] == "worker-pool runner stopping after operator interrupt"
+    assert client.heartbeats[-1][1]["message"] == "worker-pool runner stopped: operator_interrupt"
 
 
 def test_control_plane_cli_accepts_worker_pool_runner_mode(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -212,3 +255,29 @@ def test_control_plane_cli_accepts_worker_pool_runner_mode(monkeypatch: pytest.M
     assert calls[0].runner_id == "cli-runner-1"
     assert calls[0].heartbeat_enabled is True
     assert '"tick_count": 2' in output
+
+
+def test_control_plane_cli_returns_130_when_worker_pool_runner_is_interrupted(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def fake_runner(config: WorkerPoolRunnerConfig):
+        class _Summary:
+            interrupted = True
+
+            def as_dict(self) -> dict[str, object]:
+                return {
+                    "engagement_id": config.engagement_id,
+                    "interrupted": True,
+                    "stop_reason": "operator_interrupt",
+                }
+
+        return _Summary()
+
+    monkeypatch.setattr("netsec_control_plane.cli.run_worker_pool_runner", fake_runner)
+
+    exit_code = main(["--worker-pool-run", "eng-cli-worker-pool-interrupt-1"])
+    output = capsys.readouterr().out
+
+    assert exit_code == 130
+    assert '"stop_reason": "operator_interrupt"' in output

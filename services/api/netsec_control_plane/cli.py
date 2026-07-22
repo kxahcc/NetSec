@@ -229,7 +229,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Worker-pool runner failed: {exc}", file=sys.stderr)
             return 1
         print(json.dumps(summary.as_dict(), ensure_ascii=False, indent=2))
-        return 0
+        return 130 if getattr(summary, "interrupted", False) else 0
 
     settings = settings_from_args(args)
     try:
