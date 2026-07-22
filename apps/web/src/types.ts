@@ -111,6 +111,73 @@ export interface EngagementSummary extends EngagementResponse {
   metrics: Record<string, string | number | boolean>;
 }
 
+export interface OperatorIntakeTarget {
+  target_type: string;
+  value: string;
+  host?: string | null;
+  port?: number | null;
+  scheme?: string | null;
+  path?: string | null;
+  confidence: number;
+  reason: string;
+}
+
+export interface OperatorRuntimeConfigPlan {
+  model_roles: RoleModelProviderStatus[];
+  selected_entry_role: ModelAgentRole;
+  knowledge_default: string;
+  online_search_default: string;
+  skill_loading_default: string;
+  use_context_cache: boolean;
+  cache_policy: Record<string, unknown>;
+  token_policy: Record<string, unknown>;
+}
+
+export interface OperatorInteractionCard {
+  card_id: string;
+  title: string;
+  summary: string;
+  action_type: string;
+  required: boolean;
+  options: string[];
+}
+
+export interface OperatorIntakePlan {
+  schema_version: string;
+  plan_id: string;
+  message_hash: string;
+  normalized_goal: string;
+  start_phase: string;
+  inferred_intent: string;
+  targets: OperatorIntakeTarget[];
+  extracted_ports: number[];
+  engagement_request: Record<string, unknown>;
+  initial_discoveries: Array<Record<string, unknown>>;
+  passive_profile: Record<string, unknown>;
+  web_probe_profile: Record<string, unknown>;
+  agent_context_defaults: Record<string, unknown>;
+  runtime_config: OperatorRuntimeConfigPlan;
+  confirmation_cards: OperatorInteractionCard[];
+  next_actions: string[];
+  warnings: string[];
+  blockers: string[];
+}
+
+export interface OperatorIntakeCommitResponse {
+  schema_version: string;
+  plan: OperatorIntakePlan;
+  engagement: EngagementResponse;
+  ingestion?: {
+    engagement_id: string;
+    assets: Asset[];
+    boundary_assessments: Array<Record<string, unknown>>;
+    event: AgentEvent;
+  } | null;
+  flow_state: FlowStateResponse;
+  event: AgentEvent;
+  run_initial_discovery_requested: boolean;
+}
+
 export interface FlowEvalAssertion {
   assertion_id: string;
   status: string;

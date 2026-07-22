@@ -39,6 +39,8 @@ import type {
   ModelProviderRoute,
   ModelRoleProfileStatusResponse,
   ModelRoleProfileUpdateRequest,
+  OperatorIntakeCommitResponse,
+  OperatorIntakePlan,
   ReadinessResponse,
   ReportResponse,
   RoleModelProviderStatus,
@@ -307,6 +309,24 @@ export default function App() {
   const [skillNotice, setSkillNotice] = useState("Recommend approved Skills after a Web assessment is available.");
   const [handoffPreview, setHandoffPreview] = useState<string>("Preview handoff after approving and assessing assets.");
   const [busy, setBusy] = useState(false);
+
+  const [intakeForm, setIntakeForm] = useState({
+    message:
+      "对 example.com 做授权外部入口测试，先做子域和 Web/API 攻击面识别，再由我确认目标后进入 Host 深测。",
+    engagementId: "",
+    preferredStartPhase: "auto",
+    riskMode: "auto",
+    autonomyMode: "auto",
+    onlineSearch: "auto",
+    skillMode: "auto",
+    knowledgeEnabled: true,
+    useContextCache: true,
+    seedCandidateAssets: true,
+  });
+  const [operatorIntakePlan, setOperatorIntakePlan] = useState<OperatorIntakePlan | null>(null);
+  const [operatorIntakeNotice, setOperatorIntakeNotice] = useState(
+    "Describe a domain, CIDR, ASN, URL, IP, or host:port. The planner will create a reviewable starting point.",
+  );
 
   const [engagementForm, setEngagementForm] = useState({
     engagementId: readStoredEngagementId() || "eng-v2-alpha",
@@ -912,6 +932,76 @@ export default function App() {
     }
   }
 
+  function operatorIntakePayload() {
+    return {
+      message: intakeForm.message,
+      actor_id: "operator",
+      engagement_id: blankToNull(intakeForm.engagementId),
+      preferred_start_phase: intakeForm.preferredStartPhase,
+      risk_mode: intakeForm.riskMode === "auto" ? null : intakeForm.riskMode,
+      autonomy_mode: intakeForm.autonomyMode,
+      knowledge_enabled: intakeForm.knowledgeEnabled,
+      online_search: intakeForm.onlineSearch,
+      skill_mode: intakeForm.skillMode,
+      use_context_cache: intakeForm.useContextCache,
+      max_knowledge_hits: 6,
+      max_skill_recommendations: 6,
+    };
+  }
+
+  function applyIntakePlanToManualForm(plan: OperatorIntakePlan) {
+    const request = plan.engagement_request as Record<string, unknown>;
+    setEngagementForm((current) => ({
+      ...current,
+      engagementId: String(request.engagement_id || current.engagementId || ""),
+      rootDomains: Array.isArray(request.root_domains) ? request.root_domains.join(", ") : current.rootDomains,
+      cidrs: Array.isArray(request.cidrs) ? request.cidrs.join(", ") : current.cidrs,
+      asns: Array.isArray(request.asns) ? request.asns.join(", ") : current.asns,
+      riskMode: String(request.risk_mode || current.riskMode),
+    }));
+    const firstUrl = plan.initial_discoveries.find((item) => item.asset_type === "url");
+    const firstService = plan.initial_discoveries.find((item) => item.asset_type === "service");
+    const firstIp = plan.initial_discoveries.find((item) => item.asset_type === "ip");
+    const firstManual = firstUrl || firstService || firstIp || plan.initial_discoveries[0];
+    if (firstManual) {
+      setAssetForm((current) => ({
+        ...current,
+        assetType: String(firstManual.asset_type || current.assetType),
+        value: String(firstManual.value || current.value),
+        riskFlag: Array.isArray(firstManual.risk_flags) ? firstManual.risk_flags.join(",") : current.riskFlag,
+      }));
+    }
+  }
+
+  async function planOperatorIntake() {
+    const payload = (await api.planOperatorIntake(operatorIntakePayload())) as OperatorIntakePlan;
+    setOperatorIntakePlan(payload);
+    applyIntakePlanToManualForm(payload);
+    setOperatorIntakeNotice(
+      `Planned ${payload.start_phase} for ${payload.targets.length} target hint(s), ${payload.initial_discoveries.length} seed candidate(s).`,
+    );
+  }
+
+  async function commitOperatorIntake() {
+    const payload = (await api.commitOperatorIntake({
+      ...operatorIntakePayload(),
+      seed_candidate_assets: intakeForm.seedCandidateAssets,
+      run_initial_discovery: false,
+    })) as OperatorIntakeCommitResponse;
+    setOperatorIntakePlan(payload.plan);
+    setCurrentEngagementId(payload.engagement.engagement_id);
+    setSelectedAssetIds(payload.ingestion?.assets?.map((asset) => asset.asset_id) || []);
+    applyIntakePlanToManualForm(payload.plan);
+    setOperatorIntakeNotice(
+      `Committed ${payload.engagement.engagement_id}: ${payload.plan.start_phase}, ${
+        payload.ingestion?.assets?.length || 0
+      } candidate asset(s) seeded.`,
+    );
+    setNotice(`Created engagement ${payload.engagement.engagement_id} from Agent Cockpit intake.`);
+    await refreshGlobal();
+    await refreshEngagement(payload.engagement.engagement_id);
+  }
+
   async function createEngagement() {
     const payload = (await api.createEngagement({
       engagement_id: engagementForm.engagementId || undefined,
@@ -1392,6 +1482,234 @@ export default function App() {
       </header>
 
       <main className="dashboard-grid">
+        <Panel title="Agent Cockpit" eyebrow="Natural-language start" span="span-12">
+          <div className="cockpit-layout">
+            <div className="cockpit-main">
+              <label>
+                Tell NetSec Agent what to test
+                <textarea
+                  className="cockpit-prompt"
+                  value={intakeForm.message}
+                  onChange={(event) => setIntakeForm({ ...intakeForm, message: event.target.value })}
+                  placeholder="e.g. 对 example.com 做授权外部入口测试；或测试 10.10.10.5:8080；或从 192.168.1.0/24 发现 Web 攻击面"
+                />
+              </label>
+              <div className="button-row">
+                <button className="primary" onClick={() => runAction(planOperatorIntake, "Plan intake failed")}>
+                  Plan with Agent
+                </button>
+                <button
+                  onClick={() => runAction(commitOperatorIntake, "Commit intake failed")}
+                  disabled={Boolean(operatorIntakePlan?.blockers?.length)}
+                >
+                  Confirm and create engagement
+                </button>
+                <button
+                  onClick={() =>
+                    setIntakeForm({
+                      ...intakeForm,
+                      message: "测试 http://example.test:8080/admin，先识别 Web 技术栈和后台/API，再由我决定是否进入 Host 深测。",
+                    })
+                  }
+                >
+                  Use URL example
+                </button>
+              </div>
+              <p className="muted">{operatorIntakeNotice}</p>
+              {operatorIntakePlan ? (
+                <div className="intake-summary">
+                  <div className="summary-strip">
+                    <span>{operatorIntakePlan.start_phase}</span>
+                    <span>{operatorIntakePlan.inferred_intent}</span>
+                    <span>{String((operatorIntakePlan.engagement_request as Record<string, unknown>).risk_mode || "-")}</span>
+                    <span>{operatorIntakePlan.runtime_config.selected_entry_role}</span>
+                    <span>{operatorIntakePlan.runtime_config.knowledge_default} knowledge</span>
+                    <span>{operatorIntakePlan.runtime_config.online_search_default} search</span>
+                    <span>{operatorIntakePlan.runtime_config.skill_loading_default} skills</span>
+                    <span>{operatorIntakePlan.runtime_config.use_context_cache ? "cache on" : "cache off"}</span>
+                  </div>
+                  <div className="intake-grid">
+                    <div>
+                      <h3>Inferred targets</h3>
+                      <div className="compact-list">
+                        {operatorIntakePlan.targets.slice(0, 6).map((target) => (
+                          <p key={`${target.target_type}-${target.value}-${target.port || ""}`}>
+                            <strong>{target.target_type}</strong> {target.value}
+                            <span>
+                              {target.port ? `port ${target.port} / ` : ""}
+                              confidence {target.confidence.toFixed(2)} / {target.reason}
+                            </span>
+                          </p>
+                        ))}
+                        {!operatorIntakePlan.targets.length && <Empty>No target hint extracted.</Empty>}
+                      </div>
+                    </div>
+                    <div>
+                      <h3>Operator decisions</h3>
+                      <div className="card-list">
+                        {operatorIntakePlan.confirmation_cards.slice(0, 5).map((card) => (
+                          <div className="decision-card" key={card.card_id}>
+                            <div>
+                              <strong>{card.title}</strong>
+                              {card.required && <Badge tone="warn">required</Badge>}
+                            </div>
+                            <p>{card.summary}</p>
+                            <small>{card.options.join(" / ")}</small>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                    <div>
+                      <h3>Next actions</h3>
+                      <div className="compact-list">
+                        {operatorIntakePlan.next_actions.map((action) => (
+                          <p key={action}>
+                            <strong>{action}</strong>
+                            <span>
+                              This is a planned control-plane action, not automatic target-facing execution.
+                            </span>
+                          </p>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                  {(operatorIntakePlan.warnings.length > 0 || operatorIntakePlan.blockers.length > 0) && (
+                    <div className={operatorIntakePlan.blockers.length ? "warning-box" : "callout"}>
+                      {operatorIntakePlan.blockers.length > 0 && (
+                        <p>
+                          <strong>Blockers:</strong> {operatorIntakePlan.blockers.join(" / ")}
+                        </p>
+                      )}
+                      {operatorIntakePlan.warnings.length > 0 && (
+                        <p>
+                          <strong>Warnings:</strong> {operatorIntakePlan.warnings.join(" / ")}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="callout">
+                  The Cockpit is the preferred V2 entry point: it maps natural language to ScopePolicySnapshot,
+                  Web Asset Agent or Host Agent start phase, Knowledge/Skill/search defaults, and confirmation cards.
+                </div>
+              )}
+            </div>
+            <aside className="cockpit-side">
+              <div className="form-grid one-col">
+                <label>
+                  Optional engagement ID
+                  <input
+                    value={intakeForm.engagementId}
+                    onChange={(event) => setIntakeForm({ ...intakeForm, engagementId: event.target.value })}
+                    placeholder="blank = deterministic generated ID"
+                  />
+                </label>
+                <label>
+                  Start phase
+                  <select
+                    value={intakeForm.preferredStartPhase}
+                    onChange={(event) => setIntakeForm({ ...intakeForm, preferredStartPhase: event.target.value })}
+                  >
+                    <option value="auto">Auto</option>
+                    <option value="asset_discovery">Asset discovery</option>
+                    <option value="scope_confirmation">Scope confirmation</option>
+                    <option value="web_surface_assessment">Web surface assessment</option>
+                    <option value="host_pentest_direct_review">Host pentest direct review</option>
+                  </select>
+                </label>
+                <label>
+                  Risk mode
+                  <select
+                    value={intakeForm.riskMode}
+                    onChange={(event) => setIntakeForm({ ...intakeForm, riskMode: event.target.value })}
+                  >
+                    <option value="auto">Auto</option>
+                    {RISK_MODES.map((mode) => (
+                      <option key={mode} value={mode}>
+                        {mode}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Autonomy
+                  <select
+                    value={intakeForm.autonomyMode}
+                    onChange={(event) => setIntakeForm({ ...intakeForm, autonomyMode: event.target.value })}
+                  >
+                    {AUTONOMY_MODES.map((mode) => (
+                      <option key={mode} value={mode}>
+                        {mode}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Online search
+                  <select
+                    value={intakeForm.onlineSearch}
+                    onChange={(event) => setIntakeForm({ ...intakeForm, onlineSearch: event.target.value })}
+                  >
+                    <option value="auto">Auto</option>
+                    <option value="enabled">Enabled</option>
+                    <option value="disabled">Disabled</option>
+                  </select>
+                </label>
+                <label>
+                  Skill loading
+                  <select
+                    value={intakeForm.skillMode}
+                    onChange={(event) => setIntakeForm({ ...intakeForm, skillMode: event.target.value })}
+                  >
+                    <option value="auto">Auto recommend</option>
+                    <option value="manual">Manual select</option>
+                    <option value="disabled">Disabled</option>
+                  </select>
+                </label>
+              </div>
+              <div className="checkbox-row">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={intakeForm.knowledgeEnabled}
+                    onChange={(event) => setIntakeForm({ ...intakeForm, knowledgeEnabled: event.target.checked })}
+                  />
+                  Knowledge on
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={intakeForm.useContextCache}
+                    onChange={(event) => setIntakeForm({ ...intakeForm, useContextCache: event.target.checked })}
+                  />
+                  Context cache
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={intakeForm.seedCandidateAssets}
+                    onChange={(event) => setIntakeForm({ ...intakeForm, seedCandidateAssets: event.target.checked })}
+                  />
+                  Seed candidates
+                </label>
+              </div>
+              {operatorIntakePlan && (
+                <pre className="json-view intake-json">
+                  {json({
+                    plan_id: operatorIntakePlan.plan_id,
+                    engagement_request: operatorIntakePlan.engagement_request,
+                    passive_profile: operatorIntakePlan.passive_profile,
+                    web_probe_profile: operatorIntakePlan.web_probe_profile,
+                    agent_context_defaults: operatorIntakePlan.agent_context_defaults,
+                    token_policy: operatorIntakePlan.runtime_config.token_policy,
+                  })}
+                </pre>
+              )}
+            </aside>
+          </div>
+        </Panel>
+
         <Panel title="Engagement & model" eyebrow="Scope + provider" span="span-4">
           <div className="form-grid one-col">
             <label>

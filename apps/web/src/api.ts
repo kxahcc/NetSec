@@ -16,6 +16,16 @@ export async function requestJson<T>(path: string, options: RequestInit = {}): P
 export const api = {
   health: () => requestJson("/health"),
   modelProvider: () => requestJson("/model-provider"),
+  planOperatorIntake: (body: unknown) =>
+    requestJson("/operator-intake:plan", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  commitOperatorIntake: (body: unknown) =>
+    requestJson("/operator-intake:commit", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   runFlowEval: (body: unknown) =>
     requestJson("/flow-evals:run", {
       method: "POST",

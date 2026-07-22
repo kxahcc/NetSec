@@ -23,6 +23,12 @@ from .model_config import (
     resolve_role_model_provider_status,
     resolve_model_provider_status,
 )
+from .operator_intake import (
+    OperatorIntakeCommitRequest,
+    OperatorIntakePlan,
+    OperatorIntakeRequest,
+    build_operator_intake_plan,
+)
 from .server import LOOPBACK_HOSTS, ServerSettings, require_safe_bind
 from .sql_store import SqlControlPlaneStore, create_control_plane_store
 from .store import (
@@ -63,6 +69,9 @@ __all__ = [
     "ModelProviderUpdate",
     "ModelRoleProfileDocument",
     "ModelRoleProfileUpdate",
+    "OperatorIntakeCommitRequest",
+    "OperatorIntakePlan",
+    "OperatorIntakeRequest",
     "RoleModelProviderStatus",
     "ServerSettings",
     "SqlControlPlaneStore",
@@ -73,6 +82,7 @@ __all__ = [
     "create_scope_policy_snapshot",
     "default_role_profile",
     "model_defaults_from_env",
+    "build_operator_intake_plan",
     "require_safe_bind",
     "resolve_role_model_provider_status",
     "resolve_model_provider_status",

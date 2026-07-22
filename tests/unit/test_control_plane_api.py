@@ -249,6 +249,64 @@ def test_control_plane_api_runs_engagement_asset_approval_and_selection_flow() -
     ]
 
 
+def test_control_plane_api_plans_operator_intake_from_natural_language() -> None:
+    client = TestClient(create_app())
+
+    planned = client.post(
+        "/operator-intake:plan",
+        json={
+            "message": "对 example.com 和 http://app.example.com:8080/admin 做授权 Web/API 攻击面识别，再由我确认是否进入 Host 深测。",
+            "online_search": "auto",
+            "skill_mode": "auto",
+            "knowledge_enabled": True,
+        },
+    )
+
+    payload = planned.json()
+    assert planned.status_code == 200
+    assert payload["schema_version"] == "netsec.operator_intake/1"
+    assert payload["start_phase"] == "web_surface_assessment"
+    assert payload["runtime_config"]["selected_entry_role"] == "web_asset_intelligence"
+    assert payload["runtime_config"]["knowledge_default"] == "enabled"
+    assert payload["runtime_config"]["use_context_cache"] is True
+    assert "example.com" in payload["engagement_request"]["root_domains"]
+    assert any(target["target_type"] == "url" and target["port"] == 8080 for target in payload["targets"])
+    assert any(item["asset_type"] == "url" for item in payload["initial_discoveries"])
+    assert any(card["action_type"] == "confirm_scope" and card["required"] for card in payload["confirmation_cards"])
+    assert "operator_intake:commit" in payload["next_actions"]
+
+
+def test_control_plane_api_commits_direct_ip_intake_as_candidate_assets_only() -> None:
+    client = TestClient(create_app())
+
+    committed = client.post(
+        "/operator-intake:commit",
+        json={
+            "message": "授权测试 10.10.10.5:22，先确认端口和服务，再决定是否进入 Host Pentest。",
+            "engagement_id": "eng-intake-ip",
+            "seed_candidate_assets": True,
+            "online_search": "disabled",
+        },
+    )
+
+    payload = committed.json()
+    assert committed.status_code == 200
+    assert payload["engagement"]["engagement_id"] == "eng-intake-ip"
+    assert payload["plan"]["start_phase"] == "host_pentest_direct_review"
+    assert payload["engagement"]["scope_snapshot"]["allowed_roots"] == ["10.10.10.5/32"]
+    assert payload["ingestion"]["assets"]
+    assert {asset["status"] for asset in payload["ingestion"]["assets"]} == {"candidate"}
+    assert {asset["asset_type"] for asset in payload["ingestion"]["assets"]} >= {"ip", "service"}
+    assert payload["flow_state"]["current_phase"] in {"scope_confirmation", "asset_review"}
+
+    events = client.get("/engagements/eng-intake-ip/events").json()["events"]
+    assert [event["event_type"] for event in events] == [
+        "engagement.created",
+        "assets.ingested",
+        "operator_intake.committed",
+    ]
+
+
 def test_non_loopback_bind_requires_authentication() -> None:
     with pytest.raises(ValueError):
         require_safe_bind(ServerSettings(host="0.0.0.0", auth_enabled=False))

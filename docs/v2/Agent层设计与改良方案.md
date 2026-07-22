@@ -350,3 +350,39 @@ sequenceDiagram
 - 后半段负责“验证和深测”
 
 这就是 V2 要达成的成熟 agent 架构。
+## 12. Agent Cockpit：自然语言启动与确认式推进
+
+V2 的默认入口应是对话式 Agent Cockpit，而不是让操作者先填写一组内部字段。操作者可以输入：
+
+- 根域名、组织授权域名；
+- CIDR / ASN；
+- URL、后台路径、API 入口；
+- 直接 IP 或 host:port；
+- “先做资产发现”“先看 Web 攻击面”“已确认目标，进入 Host 深测”等自然语言意图。
+
+Cockpit 的职责是把自然语言转换成一个可审查的 `OperatorIntakePlan`：
+
+- `start_phase`：`asset_discovery`、`web_surface_assessment` 或 `host_pentest_direct_review`；
+- `engagement_request`：将授权根、风险模式和配额转换成 `ScopePolicySnapshot` 输入；
+- `initial_discoveries`：把显式 URL/IP/service 作为 candidate assets；
+- `runtime_config`：记录模型角色、Knowledge 默认状态、Skill 加载策略、联网搜索模式、上下文缓存与 token 策略；
+- `confirmation_cards`：列出用户需要确认的 Scope、模型、Skill、联网、主动探测或 handoff 决策；
+- `next_actions`：给 UI/Supervisor 展示下一步，但不自动执行目标侧动作。
+
+当前实现采用 rule-first planner，后续可将 planner backend 替换为 LLM/LangGraph Supervisor。外部 API 契约保持稳定，避免未来替换框架时影响 Web UI、CLI 或 MCP。
+
+该设计解决两个问题：
+
+1. 用户不需要理解内部阶段，也能从一句话进入正确流程。
+2. LLM 不会因为“自由对话”绕过状态机；自然语言只生成计划，commit 后仍然进入 candidate asset、Scope approval、Web safe probe、Host handoff 等既有门控。
+
+Agent runtime 后续应消费 Intake 计划中的：
+
+- `start_phase_hint`
+- `autonomy_mode_override`
+- `cache_policy`
+- `token_policy`
+- `port_hints`
+- `knowledge/search/skill defaults`
+
+这样前半段 Web Agent 和后半段 Host Agent 都能保持统一入口、统一上下文和统一审计语义。

@@ -1,0 +1,902 @@
+from __future__ import annotations
+
+import hashlib
+import ipaddress
+import re
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any, Literal
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from netsec_v2_contracts import AssetType, LayeredQuotas, RiskMode
+from netsec_web_intel_agent import DiscoveredAsset, PassiveDiscoveryProfile, WebSurfaceProbeProfile
+
+from .engagements import EngagementCreateRequest
+from .model_config import ModelAgentRole, RoleModelProviderStatus
+
+
+OperatorStartPhase = Literal[
+    "asset_discovery",
+    "scope_confirmation",
+    "web_surface_assessment",
+    "host_pentest_direct_review",
+]
+OperatorOnlineSearchMode = Literal["auto", "enabled", "disabled"]
+OperatorSkillMode = Literal["auto", "manual", "disabled"]
+
+
+class OperatorIntakeRequest(BaseModel):
+    """Natural-language operator request used to plan a V2 engagement entry point.
+
+    The planner is intentionally side-effect free. It extracts likely targets,
+    start phase, model/knowledge/skill defaults, and confirmation cards. The
+    operator must call the commit endpoint before any engagement state is
+    created, and active tool execution remains behind the existing stage APIs.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    message: str = Field(min_length=1, max_length=8000)
+    actor_id: str = Field(default="operator", min_length=1)
+    engagement_id: str | None = Field(default=None, min_length=1, max_length=128)
+    risk_mode: RiskMode | None = None
+    preferred_start_phase: OperatorStartPhase | Literal["auto"] = "auto"
+    autonomy_mode: Literal[
+        "auto",
+        "bounded_exploration",
+        "balanced_verification",
+        "lab_expansive",
+        "operator_gated",
+    ] = "auto"
+    knowledge_enabled: bool = True
+    online_search: OperatorOnlineSearchMode = "auto"
+    skill_mode: OperatorSkillMode = "auto"
+    use_context_cache: bool = True
+    max_knowledge_hits: int = Field(default=6, ge=1, le=12)
+    max_skill_recommendations: int = Field(default=6, ge=1, le=12)
+    max_context_tokens: int | None = Field(default=None, ge=4096)
+    deep_test_target_budget: int | None = Field(default=None, ge=0, le=100)
+
+    @field_validator("message")
+    @classmethod
+    def strip_message(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("message must not be empty")
+        return stripped
+
+
+class OperatorIntakeCommitRequest(OperatorIntakeRequest):
+    model_config = ConfigDict(extra="forbid")
+
+    seed_candidate_assets: bool = True
+    run_initial_discovery: bool = False
+
+
+class OperatorIntakeTarget(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    target_type: Literal["root_domain", "cidr", "asn", "ip", "url", "service"]
+    value: str
+    host: str | None = None
+    port: int | None = Field(default=None, ge=1, le=65535)
+    scheme: str | None = None
+    path: str | None = None
+    confidence: float = Field(default=0.75, ge=0.0, le=1.0)
+    reason: str = ""
+
+
+class OperatorRuntimeConfigPlan(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    model_roles: tuple[RoleModelProviderStatus, ...] = Field(default_factory=tuple)
+    selected_entry_role: ModelAgentRole
+    knowledge_default: Literal["enabled", "disabled"]
+    online_search_default: OperatorOnlineSearchMode
+    skill_loading_default: OperatorSkillMode
+    use_context_cache: bool
+    cache_policy: dict[str, Any] = Field(default_factory=dict)
+    token_policy: dict[str, Any] = Field(default_factory=dict)
+
+
+class OperatorInteractionCard(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    card_id: str
+    title: str
+    summary: str
+    action_type: Literal[
+        "confirm_scope",
+        "configure_model",
+        "select_skills",
+        "enable_online_search",
+        "run_passive_discovery",
+        "approve_assets",
+        "run_web_surface_probe",
+        "prepare_host_handoff",
+    ]
+    required: bool = False
+    options: tuple[str, ...] = Field(default_factory=tuple)
+
+
+class OperatorIntakePlan(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    schema_version: Literal["netsec.operator_intake/1"] = "netsec.operator_intake/1"
+    plan_id: str = Field(min_length=1)
+    message_hash: str
+    normalized_goal: str
+    start_phase: OperatorStartPhase
+    inferred_intent: Literal[
+        "external_asset_discovery",
+        "web_surface_assessment",
+        "direct_host_pentest_review",
+        "mixed_or_unclear",
+    ]
+    targets: tuple[OperatorIntakeTarget, ...] = Field(default_factory=tuple)
+    extracted_ports: tuple[int, ...] = Field(default_factory=tuple)
+    engagement_request: EngagementCreateRequest
+    initial_discoveries: tuple[DiscoveredAsset, ...] = Field(default_factory=tuple)
+    passive_profile: PassiveDiscoveryProfile
+    web_probe_profile: WebSurfaceProbeProfile
+    agent_context_defaults: dict[str, Any] = Field(default_factory=dict)
+    runtime_config: OperatorRuntimeConfigPlan
+    confirmation_cards: tuple[OperatorInteractionCard, ...] = Field(default_factory=tuple)
+    next_actions: tuple[str, ...] = Field(default_factory=tuple)
+    warnings: tuple[str, ...] = Field(default_factory=tuple)
+    blockers: tuple[str, ...] = Field(default_factory=tuple)
+
+
+def build_operator_intake_plan(
+    request: OperatorIntakeRequest,
+    *,
+    model_roles: Sequence[RoleModelProviderStatus] = (),
+    approved_skill_names: Sequence[str] = (),
+    knowledge_source_count: int = 0,
+    online_search_configured: bool = False,
+) -> OperatorIntakePlan:
+    targets = _extract_targets(request.message)
+    roots = _allowed_roots_from_targets(targets)
+    if not roots:
+        roots = _fallback_roots_from_message(request.message)
+    blockers: list[str] = []
+    warnings: list[str] = []
+    if not roots:
+        blockers.append("No root domain, CIDR, ASN, URL host, or IP could be extracted from the request.")
+        roots = ("example.invalid",)
+    if any(target.target_type == "ip" for target in targets):
+        warnings.append("Direct IP input is converted to /32 scope and must still pass user confirmation before active testing.")
+    if any(target.target_type == "url" and target.path not in (None, "", "/") for target in targets):
+        warnings.append("URL paths are treated as Web surface hints, not as proof of vulnerability or authorization expansion.")
+
+    risk_mode = _risk_mode_for_request(request, targets)
+    quotas = LayeredQuotas()
+    if request.deep_test_target_budget is not None:
+        quotas = quotas.model_copy(update={"deep_test_targets": request.deep_test_target_budget})
+    root_domains, cidrs, asns = _split_allowed_roots(roots)
+    engagement_request = EngagementCreateRequest(
+        engagement_id=request.engagement_id or _engagement_id_for_message(request.message),
+        root_domains=root_domains,
+        cidrs=cidrs,
+        asns=asns,
+        risk_mode=risk_mode,
+        quotas=quotas,
+    )
+    start_phase = _start_phase_for_request(request, targets)
+    inferred_intent = _intent_for_start_phase(start_phase)
+    initial_discoveries = _initial_discoveries(targets)
+    extracted_ports = tuple(_dedupe_ints(target.port for target in targets if target.port))
+    selected_entry_role = _entry_role_for_start_phase(start_phase)
+    runtime_config = _runtime_config_plan(
+        request,
+        model_roles=model_roles,
+        selected_entry_role=selected_entry_role,
+        knowledge_source_count=knowledge_source_count,
+        online_search_configured=online_search_configured,
+    )
+    passive_profile = _passive_profile_for_plan(start_phase, targets)
+    web_probe_profile = _web_probe_profile_for_plan(start_phase, targets)
+    agent_context_defaults = _agent_context_defaults(
+        request,
+        start_phase=start_phase,
+        selected_entry_role=selected_entry_role,
+        extracted_ports=extracted_ports,
+    )
+    confirmation_cards = _confirmation_cards(
+        request,
+        start_phase=start_phase,
+        roots=roots,
+        targets=targets,
+        model_roles=model_roles,
+        approved_skill_names=approved_skill_names,
+        knowledge_source_count=knowledge_source_count,
+        online_search_configured=online_search_configured,
+    )
+    next_actions = _next_actions_for_start_phase(start_phase)
+    if request.online_search == "enabled" and not online_search_configured:
+        warnings.append("Online search was requested but no configured search connector was detected; Knowledge remains enabled.")
+    if request.knowledge_enabled and knowledge_source_count == 0:
+        warnings.append("Knowledge is enabled, but the runtime catalog currently has no indexed source count from the control plane.")
+    if request.skill_mode != "disabled" and not approved_skill_names:
+        warnings.append("Skill loading is enabled, but no approved Skill was reported by the registry snapshot.")
+    return OperatorIntakePlan(
+        plan_id=f"intake_plan_{uuid4().hex}",
+        message_hash=_sha256(request.message),
+        normalized_goal=_normalized_goal(request.message),
+        start_phase=start_phase,
+        inferred_intent=inferred_intent,
+        targets=targets,
+        extracted_ports=extracted_ports,
+        engagement_request=engagement_request,
+        initial_discoveries=initial_discoveries,
+        passive_profile=passive_profile,
+        web_probe_profile=web_probe_profile,
+        agent_context_defaults=agent_context_defaults,
+        runtime_config=runtime_config,
+        confirmation_cards=confirmation_cards,
+        next_actions=next_actions,
+        warnings=tuple(_dedupe(warnings)),
+        blockers=tuple(blockers),
+    )
+
+
+def _extract_targets(message: str) -> tuple[OperatorIntakeTarget, ...]:
+    targets: list[OperatorIntakeTarget] = []
+    consumed_hosts: set[str] = set()
+    for raw_url in _extract_urls(message):
+        parsed = urlsplit(raw_url)
+        host = (parsed.hostname or "").strip().lower().rstrip(".")
+        if not host:
+            continue
+        port = _safe_port(parsed.port)
+        consumed_hosts.add(host)
+        targets.append(
+            OperatorIntakeTarget(
+                target_type="url",
+                value=_normalize_url_for_intake(raw_url),
+                host=host,
+                port=port,
+                scheme=(parsed.scheme or "https").lower(),
+                path=parsed.path or "/",
+                confidence=0.95,
+                reason="URL was explicitly supplied by the operator.",
+            )
+        )
+        if port:
+            targets.append(
+                OperatorIntakeTarget(
+                    target_type="service",
+                    value=f"{host}:{port}",
+                    host=host,
+                    port=port,
+                    scheme=(parsed.scheme or "").lower() or None,
+                    confidence=0.85,
+                    reason="Port was supplied as part of a URL.",
+                )
+            )
+    for cidr in _extract_cidrs(message):
+        targets.append(
+            OperatorIntakeTarget(
+                target_type="cidr",
+                value=cidr,
+                confidence=0.95,
+                reason="CIDR notation was explicitly supplied.",
+            )
+        )
+    for asn in _extract_asns(message):
+        targets.append(
+            OperatorIntakeTarget(
+                target_type="asn",
+                value=asn,
+                confidence=0.95,
+                reason="ASN notation was explicitly supplied.",
+            )
+        )
+    ports = _extract_ports(message)
+    for ip in _extract_ips(message):
+        if any(ipaddress.ip_address(ip) in ipaddress.ip_network(cidr, strict=False) for cidr in _extract_cidrs(message)):
+            continue
+        targets.append(
+            OperatorIntakeTarget(
+                target_type="ip",
+                value=ip,
+                host=ip,
+                port=ports[0] if len(ports) == 1 else None,
+                confidence=0.9,
+                reason="IP address was explicitly supplied.",
+            )
+        )
+    for domain in _extract_domains(message):
+        if domain in consumed_hosts or _is_ipv4(domain):
+            continue
+        targets.append(
+            OperatorIntakeTarget(
+                target_type="root_domain",
+                value=domain,
+                host=domain,
+                port=ports[0] if len(ports) == 1 and ":" in message and domain in message else None,
+                confidence=0.82,
+                reason="Domain-like token was extracted from the request.",
+            )
+        )
+    for port in ports:
+        for target in tuple(targets):
+            if target.target_type in {"ip", "root_domain"} and target.port is None and _target_port_adjacent(message, target.value, port):
+                targets.append(
+                    OperatorIntakeTarget(
+                        target_type="service",
+                        value=f"{target.value}:{port}",
+                        host=target.value,
+                        port=port,
+                        confidence=0.8,
+                        reason="Port was supplied near a host/IP target.",
+                    )
+                )
+    return tuple(_dedupe_targets(targets))
+
+
+def _allowed_roots_from_targets(targets: Sequence[OperatorIntakeTarget]) -> tuple[str, ...]:
+    roots: list[str] = []
+    for target in targets:
+        if target.target_type == "cidr":
+            roots.append(target.value)
+        elif target.target_type == "asn":
+            roots.append(target.value)
+        elif target.target_type == "ip":
+            roots.append(f"{target.value}/32")
+        elif target.target_type == "url" and target.host:
+            roots.append(target.host)
+        elif target.target_type == "root_domain":
+            roots.append(target.value)
+    return tuple(_dedupe(roots))
+
+
+def _fallback_roots_from_message(message: str) -> tuple[str, ...]:
+    domains = _extract_domains(message)
+    return tuple(domains[:1])
+
+
+def _split_allowed_roots(roots: Sequence[str]) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+    root_domains: list[str] = []
+    cidrs: list[str] = []
+    asns: list[str] = []
+    for root in roots:
+        normalized = root.strip()
+        if _looks_like_asn(normalized):
+            asns.append(_normalize_asn(normalized))
+            continue
+        if _looks_like_cidr(normalized):
+            cidrs.append(str(ipaddress.ip_network(normalized, strict=False)))
+            continue
+        root_domains.append(normalized.rstrip(".").lower())
+    return tuple(_dedupe(root_domains)), tuple(_dedupe(cidrs)), tuple(_dedupe(asns))
+
+
+def _initial_discoveries(targets: Sequence[OperatorIntakeTarget]) -> tuple[DiscoveredAsset, ...]:
+    discoveries: list[DiscoveredAsset] = []
+    source_id = "operator_intake"
+    for target in targets:
+        if target.target_type == "url":
+            discoveries.append(
+                DiscoveredAsset(
+                    asset_type=AssetType.URL,
+                    value=target.value,
+                    source_id=source_id,
+                    source_type="operator_natural_language",
+                    risk_flags=("url_path_hint",) if target.path not in {None, "", "/"} else (),
+                )
+            )
+        elif target.target_type == "ip":
+            discoveries.append(
+                DiscoveredAsset(
+                    asset_type=AssetType.IP,
+                    value=target.value,
+                    source_id=source_id,
+                    source_type="operator_natural_language",
+                    risk_flags=("direct_ip_scope",),
+                )
+            )
+        elif target.target_type == "service":
+            discoveries.append(
+                DiscoveredAsset(
+                    asset_type=AssetType.SERVICE,
+                    value=target.value,
+                    source_id=source_id,
+                    source_type="operator_natural_language",
+                    risk_flags=("port_hint",),
+                )
+            )
+        elif target.target_type == "root_domain":
+            discoveries.append(
+                DiscoveredAsset(
+                    asset_type=AssetType.ROOT_DOMAIN,
+                    value=target.value,
+                    source_id=source_id,
+                    source_type="operator_natural_language",
+                )
+            )
+    return tuple(_dedupe_discoveries(discoveries))
+
+
+def _risk_mode_for_request(request: OperatorIntakeRequest, targets: Sequence[OperatorIntakeTarget]) -> RiskMode:
+    if request.risk_mode is not None:
+        return request.risk_mode
+    lowered = request.message.lower()
+    if any(word in lowered for word in ("full_lab", "l5", "impact", "打到shell", "拿到shell", "getshell")):
+        return RiskMode.FULL_LAB
+    if any(word in lowered for word in ("rce", "shell", "exploit", "利用", "getshell")):
+        return RiskMode.RCE_CONFIRM
+    if any(target.target_type in {"cidr", "asn"} for target in targets):
+        return RiskMode.SAFE_RECON
+    return RiskMode.STANDARD_VERIFY
+
+
+def _start_phase_for_request(request: OperatorIntakeRequest, targets: Sequence[OperatorIntakeTarget]) -> OperatorStartPhase:
+    if request.preferred_start_phase != "auto":
+        return request.preferred_start_phase
+    lowered = request.message.lower()
+    if any(word in lowered for word in ("子域", "资产", "asm", "发现", "收集", "枚举", "attack surface", "外部入口")):
+        return "asset_discovery"
+    if any(word in lowered for word in ("后台", "登录", "api", "路径", "web", "目录", "爬取", "nuclei")):
+        return "web_surface_assessment"
+    if any(word in lowered for word in ("metasploit", "poc", "rce", "shell", "主机", "端口", "服务", "利用", "渗透")):
+        if any(target.target_type in {"ip", "service"} for target in targets):
+            return "host_pentest_direct_review"
+        return "web_surface_assessment"
+    if any(target.target_type in {"cidr", "asn"} for target in targets):
+        return "asset_discovery"
+    if any(target.target_type == "url" for target in targets):
+        return "web_surface_assessment"
+    if any(target.target_type == "ip" for target in targets):
+        return "host_pentest_direct_review"
+    return "asset_discovery"
+
+
+def _intent_for_start_phase(start_phase: OperatorStartPhase) -> Literal[
+    "external_asset_discovery",
+    "web_surface_assessment",
+    "direct_host_pentest_review",
+    "mixed_or_unclear",
+]:
+    if start_phase == "asset_discovery":
+        return "external_asset_discovery"
+    if start_phase == "web_surface_assessment":
+        return "web_surface_assessment"
+    if start_phase == "host_pentest_direct_review":
+        return "direct_host_pentest_review"
+    return "mixed_or_unclear"
+
+
+def _entry_role_for_start_phase(start_phase: OperatorStartPhase) -> ModelAgentRole:
+    if start_phase == "host_pentest_direct_review":
+        return "host_pentest"
+    if start_phase in {"asset_discovery", "scope_confirmation", "web_surface_assessment"}:
+        return "web_asset_intelligence"
+    return "supervisor"
+
+
+def _runtime_config_plan(
+    request: OperatorIntakeRequest,
+    *,
+    model_roles: Sequence[RoleModelProviderStatus],
+    selected_entry_role: ModelAgentRole,
+    knowledge_source_count: int,
+    online_search_configured: bool,
+) -> OperatorRuntimeConfigPlan:
+    return OperatorRuntimeConfigPlan(
+        model_roles=tuple(model_roles),
+        selected_entry_role=selected_entry_role,
+        knowledge_default="enabled" if request.knowledge_enabled else "disabled",
+        online_search_default=(
+            "enabled"
+            if request.online_search == "enabled" or (request.online_search == "auto" and online_search_configured)
+            else request.online_search
+        ),
+        skill_loading_default=request.skill_mode,
+        use_context_cache=request.use_context_cache,
+        cache_policy={
+            "context_cache_key": _cache_key(request.message, selected_entry_role),
+            "cache_reads_enabled": request.use_context_cache,
+            "cache_writes_enabled": request.use_context_cache,
+            "cache_scope": "engagement_intake_and_agent_context",
+            "knowledge_source_count_at_plan": knowledge_source_count,
+        },
+        token_policy={
+            "max_knowledge_hits": request.max_knowledge_hits,
+            "max_skill_recommendations": request.max_skill_recommendations,
+            "max_context_tokens": request.max_context_tokens,
+            "prompt_slimming": "phase_scoped_context_pack",
+            "raw_tool_output_policy": "artifact_reference_only",
+        },
+    )
+
+
+def _passive_profile_for_plan(
+    start_phase: OperatorStartPhase,
+    targets: Sequence[OperatorIntakeTarget],
+) -> PassiveDiscoveryProfile:
+    connector_names = ("scope_seed", "subfinder", "amass_passive") if _has_domain_scope(targets) else ("scope_seed",)
+    return PassiveDiscoveryProfile(
+        connector_names=connector_names,
+        dry_run=True,
+        include_scope_seeds=True,
+    )
+
+
+def _web_probe_profile_for_plan(
+    start_phase: OperatorStartPhase,
+    targets: Sequence[OperatorIntakeTarget],
+) -> WebSurfaceProbeProfile:
+    include_katana = start_phase == "web_surface_assessment" and any(target.target_type == "url" for target in targets)
+    include_nuclei_safe = start_phase == "web_surface_assessment"
+    include_naabu = start_phase == "host_pentest_direct_review"
+    include_nmap = start_phase == "host_pentest_direct_review"
+    return WebSurfaceProbeProfile(
+        dry_run=True,
+        include_httpx=True,
+        include_tlsx=True,
+        include_wafw00f=True,
+        include_cdncheck=True,
+        include_katana=include_katana,
+        include_nuclei_safe=include_nuclei_safe,
+        include_naabu=include_naabu,
+        include_nmap=include_nmap,
+    )
+
+
+def _agent_context_defaults(
+    request: OperatorIntakeRequest,
+    *,
+    start_phase: OperatorStartPhase,
+    selected_entry_role: ModelAgentRole,
+    extracted_ports: Sequence[int],
+) -> dict[str, Any]:
+    autonomy_mode = request.autonomy_mode
+    if autonomy_mode == "auto":
+        autonomy_mode = "lab_expansive" if _looks_like_lab_request(request.message) else "bounded_exploration"
+    return {
+        "agent_role": selected_entry_role,
+        "explicit_goal": _normalized_goal(request.message),
+        "autonomy_mode_override": autonomy_mode,
+        "max_knowledge_hits": request.max_knowledge_hits,
+        "max_skill_recommendations": request.max_skill_recommendations,
+        "include_untrusted_knowledge": request.online_search != "disabled",
+        "include_expired_knowledge": False,
+        "start_phase_hint": start_phase,
+        "port_hints": list(extracted_ports),
+    }
+
+
+def _confirmation_cards(
+    request: OperatorIntakeRequest,
+    *,
+    start_phase: OperatorStartPhase,
+    roots: Sequence[str],
+    targets: Sequence[OperatorIntakeTarget],
+    model_roles: Sequence[RoleModelProviderStatus],
+    approved_skill_names: Sequence[str],
+    knowledge_source_count: int,
+    online_search_configured: bool,
+) -> tuple[OperatorInteractionCard, ...]:
+    cards: list[OperatorInteractionCard] = [
+        OperatorInteractionCard(
+            card_id="confirm_scope",
+            title="Confirm authorized scope",
+            summary=f"Authorized roots inferred: {', '.join(roots[:8])}. Candidate assets remain unapproved until reviewed.",
+            action_type="confirm_scope",
+            required=True,
+            options=("create_engagement", "edit_scope", "cancel"),
+        )
+    ]
+    if not any(role.configured for role in model_roles if role.role in {"supervisor", "web_asset_intelligence", "host_pentest"}):
+        cards.append(
+            OperatorInteractionCard(
+                card_id="configure_model",
+                title="Configure model route",
+                summary="No configured Supervisor/Web/Host model route was detected. Configure provider/key before real LLM execution.",
+                action_type="configure_model",
+                required=True,
+                options=("open_model_config", "continue_dry_run_only"),
+            )
+        )
+    if request.skill_mode != "disabled":
+        cards.append(
+            OperatorInteractionCard(
+                card_id="select_skills",
+                title="Select or defer Skills",
+                summary=(
+                    f"{len(tuple(approved_skill_names))} approved Skill(s) are available. "
+                    "The first run can use recommendations, then later successful paths can become drafts."
+                ),
+                action_type="select_skills",
+                required=False,
+                options=("auto_recommend", "manual_select", "skip"),
+            )
+        )
+    if request.knowledge_enabled:
+        cards.append(
+            OperatorInteractionCard(
+                card_id="knowledge_gateway",
+                title="Connect Knowledge Gateway",
+                summary=f"Knowledge is enabled by default; current catalog snapshot reports {knowledge_source_count} source(s).",
+                action_type="enable_online_search" if request.online_search != "disabled" else "select_skills",
+                required=False,
+                options=("use_current_catalog", "import_more_knowledge", "reindex"),
+            )
+        )
+    if request.online_search != "disabled":
+        cards.append(
+            OperatorInteractionCard(
+                card_id="online_search",
+                title="Online search mode",
+                summary=(
+                    "Online search is planned as untrusted cited context. "
+                    + ("A connector appears configured." if online_search_configured else "No configured connector was detected yet.")
+                ),
+                action_type="enable_online_search",
+                required=False,
+                options=("auto", "disable_for_this_run", "configure_connector"),
+            )
+        )
+    if start_phase == "asset_discovery":
+        cards.append(
+            OperatorInteractionCard(
+                card_id="run_passive_discovery",
+                title="Run passive discovery first",
+                summary="Recommended first execution step is passive asset discovery; discovered assets stay candidate until approved.",
+                action_type="run_passive_discovery",
+                required=False,
+                options=("dry_run_plan", "run_passive_connectors", "skip_to_manual_assets"),
+            )
+        )
+    elif start_phase == "web_surface_assessment":
+        cards.append(
+            OperatorInteractionCard(
+                card_id="run_web_surface_probe",
+                title="Probe approved Web surface",
+                summary="Recommended active step is safe Web probing after approving the URL/host candidate.",
+                action_type="run_web_surface_probe",
+                required=False,
+                options=("approve_then_dry_run_probe", "approve_then_run_safe_probe", "edit_assets"),
+            )
+        )
+    else:
+        cards.append(
+            OperatorInteractionCard(
+                card_id="prepare_host_handoff",
+                title="Review direct Host handoff",
+                summary="Direct IP/service input must be confirmed and normalized before Host Pentest run preparation.",
+                action_type="prepare_host_handoff",
+                required=True,
+                options=("create_candidate_and_review", "send_through_web_surface_first", "cancel"),
+            )
+        )
+    if any(target.target_type == "service" for target in targets):
+        cards.append(
+            OperatorInteractionCard(
+                card_id="port_hint",
+                title="Port hints captured",
+                summary="Port hints will be carried as service candidates and Agent context hints; they do not bypass scope approval.",
+                action_type="approve_assets",
+                required=False,
+                options=("keep_port_hints", "remove_port_hints"),
+            )
+        )
+    return tuple(cards)
+
+
+def _next_actions_for_start_phase(start_phase: OperatorStartPhase) -> tuple[str, ...]:
+    if start_phase == "asset_discovery":
+        return (
+            "operator_intake:commit",
+            "passive-discovery:run",
+            "assets:approve_or_reject",
+            "web-surface:probe",
+            "handoffs:preview",
+        )
+    if start_phase == "web_surface_assessment":
+        return (
+            "operator_intake:commit",
+            "assets:approve_or_reject",
+            "web-surface:probe",
+            "skills:recommend",
+            "handoffs:preview",
+        )
+    if start_phase == "host_pentest_direct_review":
+        return (
+            "operator_intake:commit",
+            "assets:approve_or_reject",
+            "web-surface:probe_or_attach_existing_evidence",
+            "host-runs:prepare",
+        )
+    return ("operator_intake:commit", "assets:approve_or_reject")
+
+
+def _extract_urls(message: str) -> tuple[str, ...]:
+    urls = []
+    for match in re.finditer(r"https?://[^\s,，;；)）<>\"]+", message, flags=re.IGNORECASE):
+        urls.append(match.group(0).rstrip("。.,，;；)）]】>"))
+    return tuple(_dedupe(urls))
+
+
+def _extract_cidrs(message: str) -> tuple[str, ...]:
+    cidrs: list[str] = []
+    for token in _candidate_tokens(message):
+        if "/" not in token:
+            continue
+        try:
+            network = ipaddress.ip_network(token, strict=False)
+        except ValueError:
+            continue
+        cidrs.append(str(network))
+    return tuple(_dedupe(cidrs))
+
+
+def _extract_asns(message: str) -> tuple[str, ...]:
+    values = []
+    for match in re.finditer(r"\bAS\s*\d+\b", message, flags=re.IGNORECASE):
+        values.append(_normalize_asn(match.group(0)))
+    return tuple(_dedupe(values))
+
+
+def _extract_ips(message: str) -> tuple[str, ...]:
+    values: list[str] = []
+    for match in re.finditer(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])", message):
+        try:
+            values.append(str(ipaddress.ip_address(match.group(0))))
+        except ValueError:
+            continue
+    return tuple(_dedupe(values))
+
+
+def _extract_domains(message: str) -> tuple[str, ...]:
+    domains: list[str] = []
+    scrubbed = re.sub(r"https?://[^\s]+", " ", message, flags=re.IGNORECASE)
+    for token in _candidate_tokens(scrubbed):
+        cleaned = token.strip(".。,:：;；()（）[]【】<>\"'")
+        if "." not in cleaned or "/" in cleaned or "@" in cleaned:
+            continue
+        if _is_ipv4(cleaned) or _looks_like_cidr(cleaned):
+            continue
+        if not re.fullmatch(r"[A-Za-z0-9_*.-]+\.[A-Za-z][A-Za-z0-9.-]{1,62}", cleaned):
+            continue
+        domains.append(cleaned.lstrip("*.").rstrip(".").lower())
+    return tuple(_dedupe(domains))
+
+
+def _extract_ports(message: str) -> tuple[int, ...]:
+    ports: list[int] = []
+    for match in re.finditer(r":(\d{1,5})(?!\d)", message):
+        port = int(match.group(1))
+        if 1 <= port <= 65535:
+            ports.append(port)
+    for match in re.finditer(r"(?:端口|ports?|端口号)\s*[:：]?\s*([0-9,\s/、，]+)", message, flags=re.IGNORECASE):
+        for part in re.split(r"[,，/、\s]+", match.group(1)):
+            if part.isdigit():
+                port = int(part)
+                if 1 <= port <= 65535:
+                    ports.append(port)
+    for match in re.finditer(r"\b(\d{1,5})/(?:tcp|udp)\b", message, flags=re.IGNORECASE):
+        port = int(match.group(1))
+        if 1 <= port <= 65535:
+            ports.append(port)
+    return tuple(_dedupe_ints(ports))
+
+
+def _candidate_tokens(message: str) -> tuple[str, ...]:
+    return tuple(token.strip().strip("`") for token in re.split(r"[\s,，;；]+", message) if token.strip())
+
+
+def _target_port_adjacent(message: str, target_value: str, port: int) -> bool:
+    target_index = message.find(target_value)
+    port_index = message.find(str(port))
+    if target_index < 0 or port_index < 0:
+        return False
+    return abs(target_index - port_index) <= len(target_value) + 24
+
+
+def _normalize_url_for_intake(raw_url: str) -> str:
+    parsed = urlsplit(raw_url)
+    scheme = (parsed.scheme or "https").lower()
+    host = (parsed.hostname or "").lower().rstrip(".")
+    port = _safe_port(parsed.port)
+    netloc = host
+    if port and not ((scheme == "http" and port == 80) or (scheme == "https" and port == 443)):
+        netloc = f"{host}:{port}"
+    return f"{scheme}://{netloc}{parsed.path or '/'}" + (f"?{parsed.query}" if parsed.query else "")
+
+
+def _safe_port(port: int | None) -> int | None:
+    if port is None:
+        return None
+    return port if 1 <= port <= 65535 else None
+
+
+def _looks_like_asn(value: str) -> bool:
+    return bool(re.fullmatch(r"AS\s*\d+", value.strip(), flags=re.IGNORECASE))
+
+
+def _normalize_asn(value: str) -> str:
+    digits = re.sub(r"\D", "", value)
+    return f"AS{int(digits)}"
+
+
+def _looks_like_cidr(value: str) -> bool:
+    try:
+        ipaddress.ip_network(value, strict=False)
+        return "/" in value
+    except ValueError:
+        return False
+
+
+def _is_ipv4(value: str) -> bool:
+    try:
+        return isinstance(ipaddress.ip_address(value), ipaddress.IPv4Address)
+    except ValueError:
+        return False
+
+
+def _has_domain_scope(targets: Sequence[OperatorIntakeTarget]) -> bool:
+    return any(target.target_type in {"root_domain", "url"} for target in targets)
+
+
+def _looks_like_lab_request(message: str) -> bool:
+    lowered = message.lower()
+    return any(word in lowered for word in ("lab", "靶场", "本地", "内网", "授权实验", "full_lab"))
+
+
+def _engagement_id_for_message(message: str) -> str:
+    return f"eng_{hashlib.sha256(_normalized_goal(message).encode('utf-8')).hexdigest()[:16]}"
+
+
+def _normalized_goal(message: str) -> str:
+    return " ".join(message.split())
+
+
+def _cache_key(message: str, role: str) -> str:
+    return f"intake:{role}:{_sha256(_normalized_goal(message))[:20]}"
+
+
+def _sha256(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _dedupe(values: Iterable[str]) -> list[str]:
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for raw in values:
+        value = str(raw).strip()
+        if not value or value in seen:
+            continue
+        seen.add(value)
+        ordered.append(value)
+    return ordered
+
+
+def _dedupe_ints(values: Iterable[int | None]) -> list[int]:
+    seen: set[int] = set()
+    ordered: list[int] = []
+    for raw in values:
+        if raw is None or raw in seen:
+            continue
+        seen.add(raw)
+        ordered.append(raw)
+    return ordered
+
+
+def _dedupe_targets(targets: Iterable[OperatorIntakeTarget]) -> list[OperatorIntakeTarget]:
+    by_key: dict[tuple[str, str, int | None], OperatorIntakeTarget] = {}
+    for target in targets:
+        key = (target.target_type, target.value, target.port)
+        by_key.setdefault(key, target)
+    return list(by_key.values())
+
+
+def _dedupe_discoveries(discoveries: Iterable[DiscoveredAsset]) -> list[DiscoveredAsset]:
+    by_key: dict[tuple[str, str], DiscoveredAsset] = {}
+    for discovery in discoveries:
+        by_key.setdefault((discovery.asset_type.value, discovery.value.lower()), discovery)
+    return list(by_key.values())
+

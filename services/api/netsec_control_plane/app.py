@@ -113,6 +113,8 @@ from .model_config import (
     ModelRoleProfileUpdate,
     RoleModelProviderStatus,
 )
+from .operator_intake import OperatorIntakeCommitRequest, OperatorIntakePlan, OperatorIntakeRequest
+from .operator_intake import build_operator_intake_plan
 from .readiness import ReadinessResponse, build_readiness_summary
 from .recovery import HostRunRecoveryResponse, build_host_run_recovery_response
 from .reporting import EngagementReportResponse, build_engagement_report, markdown_report_filename
@@ -333,6 +335,18 @@ class FlowStateResponse(BaseModel):
     recommended_actions: tuple[str, ...] = Field(default_factory=tuple)
     metrics: dict[str, int | bool | str] = Field(default_factory=dict)
     steps: tuple[FlowStateStep, ...] = Field(default_factory=tuple)
+
+
+class OperatorIntakeCommitResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal["netsec.operator_intake_commit/1"] = "netsec.operator_intake_commit/1"
+    plan: OperatorIntakePlan
+    engagement: EngagementResponse
+    ingestion: AssetIngestionResponse | None = None
+    flow_state: FlowStateResponse
+    event: AgentEvent
+    run_initial_discovery_requested: bool = False
 
 
 class PassiveToolAvailabilityResponse(BaseModel):
@@ -760,6 +774,58 @@ HOST_AGENT_INTEGRATION_ENV_KEYS = (
 )
 
 
+def _build_operator_intake_plan_for_control_plane(
+    request: OperatorIntakeRequest,
+    *,
+    model_config_store: LocalModelConfigStore,
+    skill_registry: SkillRegistry,
+    knowledge_catalog_store: KnowledgeCatalogStore,
+) -> OperatorIntakePlan:
+    try:
+        role_profiles = model_config_store.list_role_statuses()
+    except ValueError:
+        role_profiles = ()
+    approved_skills = skill_registry.list_skills(statuses=(SkillStatus.APPROVED,))
+    try:
+        knowledge_entries = knowledge_catalog_store.list_catalog(
+            statuses=(KnowledgeStatus.ACTIVE,),
+            include_expired=False,
+        )
+    except ValueError:
+        knowledge_entries = ()
+    return build_operator_intake_plan(
+        request,
+        model_roles=role_profiles,
+        approved_skill_names=tuple(skill.name for skill in approved_skills),
+        knowledge_source_count=len(knowledge_entries),
+        online_search_configured=_online_search_configured(model_config_store.effective_environment()),
+    )
+
+
+def _online_search_configured(environ: dict[str, str]) -> bool:
+    """Best-effort control-plane check for optional internet search connectors.
+
+    Real online retrieval is implemented behind the Knowledge Gateway. The intake
+    planner only needs to know whether the operator has configured at least one
+    connector, so it can ask for confirmation instead of pretending web search is
+    ready.
+    """
+
+    configured_keys = (
+        "NETSEC_SEARCH_PROVIDER",
+        "NETSEC_SEARXNG_URL",
+        "SEARXNG_URL",
+        "TAVILY_API_KEY",
+        "PERPLEXITY_API_KEY",
+        "GOOGLE_API_KEY",
+        "GOOGLE_CSE_ID",
+        "DUCKDUCKGO_ENABLED",
+        "SPLITUS_API_KEY",
+        "SPLOITUS_API_KEY",
+    )
+    return any(bool(environ.get(key)) for key in configured_keys)
+
+
 def _host_agent_environment(model_config_store: LocalModelConfigStore, *, runtime_config_path: str) -> dict[str, str]:
     env: dict[str, str] = {}
     try:
@@ -972,6 +1038,81 @@ def create_app(
     def operator_console_root() -> RedirectResponse:
         return RedirectResponse(
             url="/app/" if _react_console_index().exists() else "/console/operator-console.html"
+        )
+
+    @app.post("/operator-intake:plan", response_model=OperatorIntakePlan)
+    def plan_operator_intake(request: OperatorIntakeRequest) -> OperatorIntakePlan:
+        return _build_operator_intake_plan_for_control_plane(
+            request,
+            model_config_store=active_model_config_store,
+            skill_registry=active_skill_registry,
+            knowledge_catalog_store=active_knowledge_catalog_store,
+        )
+
+    @app.post("/operator-intake:commit", response_model=OperatorIntakeCommitResponse)
+    def commit_operator_intake(request: OperatorIntakeCommitRequest) -> OperatorIntakeCommitResponse:
+        plan = _build_operator_intake_plan_for_control_plane(
+            request,
+            model_config_store=active_model_config_store,
+            skill_registry=active_skill_registry,
+            knowledge_catalog_store=active_knowledge_catalog_store,
+        )
+        if plan.blockers:
+            raise ContractViolation("operator intake cannot be committed: " + "; ".join(plan.blockers))
+        record = active_store.create_engagement(plan.engagement_request)
+        ingestion_response: AssetIngestionResponse | None = None
+        if request.seed_candidate_assets and plan.initial_discoveries:
+            ingestion = active_store.ingest_discovered_assets(
+                record.engagement_id,
+                plan.initial_discoveries,
+                actor=request.actor_id,
+            )
+            ingestion_response = AssetIngestionResponse(
+                engagement_id=ingestion.engagement_id,
+                assets=ingestion.assets,
+                boundary_assessments=tuple(item.model_dump(mode="json") for item in ingestion.boundary_assessments),
+                event=ingestion.event,
+            )
+        event = active_store.append_event(
+            record.engagement_id,
+            event_type="operator_intake.committed",
+            actor=request.actor_id,
+            payload={
+                "schema_version": plan.schema_version,
+                "plan_id": plan.plan_id,
+                "message_hash": plan.message_hash,
+                "start_phase": plan.start_phase,
+                "inferred_intent": plan.inferred_intent,
+                "target_count": len(plan.targets),
+                "seed_candidate_assets": request.seed_candidate_assets,
+                "seeded_candidate_count": len(ingestion_response.assets) if ingestion_response else 0,
+                "run_initial_discovery_requested": request.run_initial_discovery,
+                "next_actions": list(plan.next_actions),
+                "warnings": list(plan.warnings),
+            },
+        )
+        try:
+            model_provider = active_model_config_store.get_role_status("host_pentest")
+        except ValueError:
+            model_provider = None
+        flow_state = _build_flow_state(
+            record.engagement_id,
+            assets=active_store.list_assets(record.engagement_id),
+            assessment=active_store.get_web_assessment(record.engagement_id),
+            host_runs=active_store.list_host_runs(record.engagement_id),
+            model_provider=model_provider,
+        )
+        return OperatorIntakeCommitResponse(
+            plan=plan,
+            engagement=EngagementResponse(
+                engagement_id=record.engagement_id,
+                scope_snapshot=record.scope_snapshot,
+                created_at=record.created_at,
+            ),
+            ingestion=ingestion_response,
+            flow_state=flow_state,
+            event=event,
+            run_initial_discovery_requested=request.run_initial_discovery,
         )
 
     @app.get("/engagements", response_model=EngagementListResponse)
