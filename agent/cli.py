@@ -10,7 +10,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from agent.core.config import load_app_config
+from agent.core.config import apply_runtime_environment, load_app_config
 from agent.core.executor import ToolExecutor
 from agent.core.models import Decision, ToolCall
 from agent.core.orchestrator import RunOrchestrator
@@ -382,11 +382,13 @@ def cmd_run_tool(args: argparse.Namespace) -> int:
 
 def cmd_ask_once(args: argparse.Namespace) -> int:
     app_config = load_app_config(args.config)
+    apply_runtime_environment(app_config)
     app_config = type(app_config)(
         lab=app_config.lab,
         run=app_config.run,
         scope=app_config.scope,
         llm=_override_llm_config(app_config.llm, args),
+        integrations=app_config.integrations,
     )
     registry = ToolRegistry.from_file(args.tools)
     store = EvidenceStore(app_config.run.output_dir)
@@ -468,6 +470,7 @@ def cmd_ask_once(args: argparse.Namespace) -> int:
 
 def cmd_run(args: argparse.Namespace) -> int:
     base_config = load_app_config(args.config)
+    apply_runtime_environment(base_config)
     llm_config = _override_llm_config(base_config.llm, args)
     run_config = _override_run_config(base_config.run, args)
     _override_runtime_env(args)
@@ -531,6 +534,7 @@ def cmd_start(args: argparse.Namespace) -> int:
     app_config = load_app_config(args.config)
     options = run_start_wizard(app_config)
     payload = options_to_run_kwargs(options)
+    apply_runtime_environment(app_config)
     _override_runtime_env(argparse.Namespace(**payload))
     common = {
         "config": args.config,
@@ -585,6 +589,7 @@ def cmd_present(args: argparse.Namespace) -> int:
     options = run_start_wizard(present_config)
     payload = options_to_run_kwargs(options)
     payload["presentation_profile"] = PRESENTATION_PROFILE_DEMO_DUAL_VULN
+    apply_runtime_environment(app_config)
     _override_runtime_env(argparse.Namespace(**payload))
     common = {
         "config": args.config,
@@ -762,6 +767,7 @@ def cmd_runs(args: argparse.Namespace) -> int:
         return 0
     if args.runs_command == "resume":
         base_config = load_app_config(args.config)
+        apply_runtime_environment(base_config)
         llm_config = _override_llm_config(base_config.llm, args)
         run_config = _override_run_config(base_config.run, args)
         _override_runtime_env(args)
@@ -816,6 +822,7 @@ def cmd_runs(args: argparse.Namespace) -> int:
 
 def cmd_doctor(args: argparse.Namespace) -> int:
     app_config = load_app_config(args.config)
+    runtime_env = apply_runtime_environment(app_config)
     registry = ToolRegistry.from_file(args.tools)
     tools = registry.list(phase=args.phase, include_hidden=True)
     tool_rows = []
@@ -846,6 +853,10 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             "llm_base_url": app_config.llm.base_url,
             "llm_api_path": app_config.llm.api_path,
             "llm_auth_env": app_config.llm.auth_env,
+            "integrations": {
+                "metasploit": asdict(app_config.integrations.metasploit),
+                "applied_env": runtime_env,
+            },
         },
         "tools": tool_rows,
         "summary": {
@@ -864,6 +875,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     print(f"Output: {app_config.run.output_dir}")
     print(f"LLM: {app_config.llm.provider} / {app_config.llm.model} (env: {app_config.llm.auth_env})")
     print(f"Base URL: {app_config.llm.base_url}{app_config.llm.api_path}")
+    print(f"Metasploit: adapter={runtime_env.get('NETSEC_MSF_ADAPTER', '<unset>')} rpc={runtime_env.get('MSF_RPC_HOST', '<unset>')}:{runtime_env.get('MSF_RPC_PORT', '<unset>')} workspace={runtime_env.get('MSF_WORKSPACE', '<unset>')}")
     print("")
     print("Tools:")
     for row in tool_rows:
@@ -879,11 +891,16 @@ def cmd_config(args: argparse.Namespace) -> int:
     if args.config_command != "validate":
         raise ValueError(f"Unknown config command: {args.config_command}")
     app_config = load_app_config(args.config)
+    runtime_env = apply_runtime_environment(app_config)
     registry = ToolRegistry.from_file(args.tools)
     print(
         json.dumps(
             {
                 "lab": asdict(app_config.lab),
+                "integrations": {
+                    "metasploit": asdict(app_config.integrations.metasploit),
+                    "applied_env": runtime_env,
+                },
                 "mode": app_config.run.mode,
                 "allowed_hosts": app_config.scope.allowed_hosts,
                 "denied_hosts": app_config.scope.denied_hosts,
@@ -1075,7 +1092,7 @@ def cmd_profiles(args: argparse.Namespace) -> int:
         payload = {
             "lab": {
                 "name": app_config.lab.name,
-                "manifest": str(app_config.lab.manifest),
+                "manifest": str(app_config.lab.manifest or ""),
             },
             "run": {
                 "mode": app_config.run.mode,
@@ -1183,6 +1200,7 @@ def cmd_tools(args: argparse.Namespace) -> int:
 
 def _runtime(args: argparse.Namespace, execute: bool, confirmed: bool) -> tuple[Any, ToolRegistry, EvidenceStore, PolicyEngine, ToolExecutor]:
     app_config = load_app_config(args.config)
+    apply_runtime_environment(app_config)
     registry = ToolRegistry.from_file(args.tools)
     store = EvidenceStore(app_config.run.output_dir)
     policy = PolicyEngine(

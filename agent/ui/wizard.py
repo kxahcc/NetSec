@@ -204,7 +204,7 @@ def run_start_wizard(config: AppConfig) -> StartOptions:
         if target_mode == "target":
             target = _prompt(_text("目标 IP/host", "Target IP/host"), default=_first_allowed_host(config))
         elif target_mode == "manifest":
-            manifest = _prompt(_text("Manifest 路径", "Manifest path"), default=str(config.lab.manifest))
+            manifest = _prompt(_text("Manifest 路径", "Manifest path"), default=str(config.lab.manifest or ""))
         else:
             authorized_scope = _prompt(_text("授权 CIDR", "Authorized CIDR"), default=_first_allowed_host(config))
             selected_target = _prompt(

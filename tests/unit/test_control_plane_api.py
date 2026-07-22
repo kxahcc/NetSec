@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowl
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
 from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore, ServerSettings, create_app, require_safe_bind  # noqa: E402
+from netsec_control_plane.app import _host_agent_environment  # noqa: E402
 from netsec_control_plane.model_config import LocalModelConfigStore, ModelProviderDefaults, ModelProviderUpdate  # noqa: E402
 from netsec_control_plane.host_scheduler import HostRunLaunch, HostRunLaunchResult  # noqa: E402
 from agent.storage.evidence import EvidenceStore  # noqa: E402
@@ -75,6 +76,70 @@ def workspace_temp_dir(prefix: str) -> Iterator[Path]:
         yield root
     finally:
         shutil.rmtree(root, ignore_errors=True)
+
+
+def test_control_plane_host_agent_environment_uses_runtime_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for key in (
+        "NETSEC_MSF_ADAPTER",
+        "NETSEC_MSF_AUTO_START",
+        "MSF_RPC_HOST",
+        "MSF_RPC_PORT",
+        "MSF_RPC_SSL",
+        "MSF_RPC_URI",
+        "MSF_RPC_USER",
+        "MSF_RPC_PASS",
+        "MSF_RPC_TIMEOUT",
+        "MSF_WORKSPACE",
+        "DEEPSEEK_API_KEY",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("NETSEC_TEST_MSF_PASS", "msf-secret")
+    config_path = tmp_path / "runtime.yaml"
+    secret_path = tmp_path / "model-provider.env"
+    secret_path.write_text("DEEPSEEK_API_KEY=model-secret\n", encoding="utf-8")
+    config_path.write_text(
+        f"""
+lab:
+  name: web-controlled-host
+run:
+  mode: safe_recon
+  output_dir: {tmp_path.as_posix()}/runs
+scope:
+  allowed_hosts: []
+llm:
+  provider: deepseek_official
+  base_url: https://api.deepseek.com
+  api_path: /chat/completions
+  model: deepseek-v4-pro
+  auth_env: DEEPSEEK_API_KEY
+integrations:
+  metasploit:
+    enabled: true
+    adapter: rpc
+    auto_start_rpc: false
+    host: 127.0.0.1
+    port: 55554
+    username: web-msf
+    password_env: NETSEC_TEST_MSF_PASS
+    workspace: web-host-run
+    timeout_seconds: 91
+""",
+        encoding="utf-8",
+    )
+
+    env = _host_agent_environment(
+        LocalModelConfigStore(ModelProviderDefaults(), secret_path=secret_path),
+        runtime_config_path=str(config_path),
+    )
+
+    assert env["NETSEC_MSF_ADAPTER"] == "rpc"
+    assert env["NETSEC_MSF_AUTO_START"] == "0"
+    assert env["MSF_RPC_PORT"] == "55554"
+    assert env["MSF_RPC_USER"] == "web-msf"
+    assert env["MSF_RPC_PASS"] == "msf-secret"
+    assert env["MSF_WORKSPACE"] == "web-host-run"
+    assert env["MSF_RPC_TIMEOUT"] == "91"
+    assert env["DEEPSEEK_API_KEY"] == "model-secret"
 
 
 def test_control_plane_api_runs_engagement_asset_approval_and_selection_flow() -> None:

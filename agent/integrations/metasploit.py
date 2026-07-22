@@ -41,6 +41,12 @@ class MetasploitRPCConfig:
 
     @classmethod
     def from_env(cls, *, timeout_seconds: int = 120) -> "MetasploitRPCConfig":
+        configured_timeout = os.environ.get("MSF_RPC_TIMEOUT")
+        if configured_timeout:
+            try:
+                timeout_seconds = int(configured_timeout)
+            except (TypeError, ValueError):
+                pass
         return cls(
             host=os.environ.get("MSF_RPC_HOST", "127.0.0.1"),
             port=int(os.environ.get("MSF_RPC_PORT", "55552")),

@@ -26,6 +26,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional SQLAlchemy database URL. Uses in-memory alpha store when omitted.",
     )
     parser.add_argument(
+        "--runtime-config",
+        default=os.getenv("NETSEC_V2_RUNTIME_CONFIG", "configs/lab.example.yaml"),
+        help="Target-agnostic NetSec runtime config passed to Host Agent integration setup.",
+    )
+    parser.add_argument(
         "--model-provider",
         default=os.getenv("NETSEC_V2_LLM_PROVIDER"),
         help="Default LLM provider passed to Host Agent runs, e.g. deepseek_official or ollama.",
@@ -105,6 +110,7 @@ def settings_from_args(args: argparse.Namespace) -> ServerSettings:
         port=args.port,
         auth_enabled=args.auth_enabled,
         database_url=args.database_url,
+        runtime_config_path=args.runtime_config,
         model_defaults=model_defaults,
         knowledge_embedding=KnowledgeEmbeddingConfig(
             provider=args.knowledge_embedding_provider,

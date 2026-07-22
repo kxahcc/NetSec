@@ -1,0 +1,47 @@
+# NetSec Agent
+
+NetSec Agent V2 is a first-party ASM + Pentest Agent platform for authorized local security research. The product flow is:
+
+```text
+Domain / CIDR / ASN
+  -> Web Asset Intelligence Agent
+  -> user-approved scope, assets, and quotas
+  -> Web/API attack-surface assessment
+  -> selected target handoff
+  -> Host Pentest Agent
+  -> evidence, recovery, report, and Skill distillation
+```
+
+## Repository map
+
+| Path | Role | Git policy |
+| --- | --- | --- |
+| `agent/` | Existing Host Pentest Agent runtime. V2 may improve brittle V1 internals, but `present` compatibility is protected. | Tracked source |
+| `apps/web/` | NetSec Operator Console / Web UI. | Tracked source; build output ignored |
+| `services/api/` | Control Plane API for engagements, assets, approvals, readiness, reports, Knowledge, Skills, and Host runs. | Tracked source |
+| `services/web-intel-agent/` | Web Asset Intelligence Agent implementation: passive discovery, normalization, boundary analysis, Web surface, safe validation. | Tracked source |
+| `services/host-agent/` | Adapter that turns approved `PentestHandoff` contracts into isolated Host Agent invocations. | Tracked source |
+| `services/knowledge-service/` | Knowledge Gateway, catalog, retrieval, embedding, and SQL/pgvector storage abstractions. | Tracked source |
+| `services/skill-service/` | Skill registry, recommendation, distillation draft checks, and approval/publishing flow. | Tracked source |
+| `packages/contracts/` | Versioned schemas shared by Web Agent, Control Plane, Host adapter, Knowledge, Skill, Evidence, and UI. | Tracked source |
+| `configs/` | Target-agnostic runtime templates: scope defaults, model provider, tool registry, Metasploit RPC, and integration settings. Copy locally for real labs. | Templates tracked; real secrets/scope not tracked |
+| `deploy/` | Deployment material, migrations, compose/local launcher plans, and `deploy/scripts/` for host/Kali bootstrap helpers. | Tracked source only |
+| `knowledge/` | Reviewed built-in seed knowledge that is safe to ship. Runtime imports, embeddings, and web pages live in DB/runtime storage. | Approved seed material tracked |
+| `skills/` | Built-in approved Skills. Runtime drafts and generated Skills stay under ignored runtime storage until reviewed. | Approved Skills tracked |
+| `tests/` | Unit tests and sanitized fixtures. Legacy fixed-lab data, when needed for tests, lives under `tests/fixtures/legacy-lab/`. | Tracked source and sanitized fixtures |
+| `docs/v2/` | V2 SDD, implementation ledger, status, ADRs, contracts, threat model, and acceptance matrix. | Tracked source of truth |
+| `runtime/` | Generated runtime state, knowledge cache, approved runtime Skills, DB scratch files, evidence staging. | Ignored |
+| `artifacts/` | Run outputs, reports, evidence artifacts, bundles, debug material. | Ignored |
+| `ref/` | External references and intermediate development material. | Ignored |
+
+Top-level `lab/` and `scripts/` are intentionally not product roots. Fixed target inventories must be passed through runtime configuration, Web-approved scope, Knowledge/Evidence records, or sanitized test fixtures.
+
+For real labs, copy `configs/lab.example.yaml` to an ignored local file such as `configs/lab.local.yaml` and pass it with `--runtime-config`.
+
+## Primary docs
+
+- `docs/v2/NetSec Agent V2系统需求与设计.md` — V2 source-of-truth SDD.
+- `docs/v2/实施计划.md` — implementation ledger and progress tracker.
+- `docs/v2/实现状态.md` — current implementation dashboard.
+- `docs/v2/文档地图与维护约定.md` — how the docs are divided.
+- `.agents/agent.md` — AI contributor entrypoint for this repository.

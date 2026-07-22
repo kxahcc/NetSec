@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import json
 from pathlib import Path
@@ -85,7 +85,7 @@ def _write_config(tmp_path: Path, *, mode: str = "safe_recon") -> Path:
         f"""
 lab:
   name: test-lab
-  manifest: lab/target-manifest.yaml
+  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
 run:
   mode: {mode}
   output_dir: {tmp_path.as_posix()}/runs
@@ -501,6 +501,7 @@ def test_mcp_prompts_expose_run_skill_and_metasploit_briefs(tmp_path: Path) -> N
         "netsec-run-brief",
         "netsec-skill-brief",
         "netsec-metasploit-brief",
+        "netsec-knowledge-brief",
         "netsec-trace-brief",
         "netsec-tool-service-brief",
     }

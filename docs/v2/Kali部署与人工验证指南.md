@@ -1,4 +1,4 @@
-# NetSec Agent V2 Kali 部署与人工验证指南
+﻿# NetSec Agent V2 Kali 部署与人工验证指南
 
 状态：alpha 验证入口  
 目标：让操作者可以把当前 V2 项目移动到 Kali VM，启动控制面，在浏览器里验证“域名输入 → 资产发现 → Web 攻击面 → 用户确认 → Web 安全候选 → 选择目标 → Host Agent 深测”的两阶段流程。
@@ -8,7 +8,7 @@
 在 Windows 仓库根目录运行：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\host\package-v2-for-kali.ps1
+powershell -ExecutionPolicy Bypass -File ./deploy/scripts/host/package-v2-for-kali.ps1
 ```
 
 脚本使用 `git archive HEAD` 生成 zip 包，只包含已提交源码，不包含 `ref/`、`artifacts/`、运行证据、模型缓存、数据库卷或 secrets。
@@ -36,7 +36,7 @@ cd ~/netsec-v2
 运行：
 
 ```bash
-bash scripts/kali/bootstrap-v2-control-plane.sh
+bash deploy/scripts/kali/bootstrap-v2-control-plane.sh
 ```
 
 该脚本会：
@@ -51,8 +51,25 @@ bash scripts/kali/bootstrap-v2-control-plane.sh
 也可以先只做语法检查：
 
 ```bash
-bash -n scripts/kali/bootstrap-v2-control-plane.sh
+bash -n deploy/scripts/kali/bootstrap-v2-control-plane.sh
 ```
+
+### 3.0 本地 runtime 配置
+
+仓库默认 `configs/lab.example.yaml` 保持目标无关。真实授权范围、Metasploit RPC、模型/OSINT/API 凭据等应写入本地复制文件或 Web runtime secret，不要提交到 git：
+
+```bash
+cp configs/lab.example.yaml configs/lab.local.yaml
+```
+
+在 `configs/lab.local.yaml` 中维护 `scope` 和 `integrations.metasploit`。Metasploit 密码建议放在环境变量或后续 Keyring/Vault：
+
+```bash
+export MSF_RPC_PASS='<local-msf-rpc-password>'
+python -m netsec_control_plane --host 127.0.0.1 --port 8765 --runtime-config configs/lab.local.yaml
+```
+
+如果 `integrations.metasploit.auto_start_rpc: true`，Host Agent 执行 Metasploit 工具前会在本机 loopback 上尝试启动 `msfrpcd`；如设为 `false`，系统只连接已有 RPC 服务并在未就绪时给出明确阻断原因。
 
 ### 3.1 Kali 工具链安装清单
 

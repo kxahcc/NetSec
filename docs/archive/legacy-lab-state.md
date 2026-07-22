@@ -1,7 +1,8 @@
 # Current Lab State
 
-> Legacy V1 snapshot. The active manifest is `lab/target-manifest.yaml`. This file is kept only as a historical
-> reference for the existing control-group lab and should not be treated as V2 source of truth.
+> Legacy V1 snapshot. This file is kept only as historical reference for the existing control-group lab and must not
+> drive new V2 runs. Fixed target inventories now belong in local copied configs, Web-approved scope snapshots,
+> Knowledge/Evidence records, or sanitized test fixtures.
 
 Updated: 2026-06-24 after Windows target service deployment verification
 

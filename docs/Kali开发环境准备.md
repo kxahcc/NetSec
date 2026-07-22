@@ -1,4 +1,4 @@
-# Kali 开发环境准备
+﻿# Kali 开发环境准备
 
 版本：v0.1  
 日期：2026-06-23  
@@ -68,8 +68,8 @@ python -m pip install --upgrade pip wheel setuptools
 在 Kali 中复制并执行：
 
 ```bash
-chmod +x scripts/kali/bootstrap-kali-dev.sh
-./scripts/kali/bootstrap-kali-dev.sh
+chmod +x deploy/scripts/kali/bootstrap-kali-dev.sh
+./deploy/scripts/kali/bootstrap-kali-dev.sh
 ```
 
 如果脚本不在 Kali 本地，需要先从宿主机把仓库复制到 Kali，或者手动复制脚本内容。建议后续开启 Kali SSH，便于从宿主机同步代码。
@@ -92,8 +92,8 @@ configs/tools.example.yaml
 安装或同步仓库后，在 Kali 中运行只读检测脚本：
 
 ```bash
-chmod +x scripts/kali/check-tooling.sh
-./scripts/kali/check-tooling.sh
+chmod +x deploy/scripts/kali/check-tooling.sh
+./deploy/scripts/kali/check-tooling.sh
 ```
 
 该脚本只检查本地命令和版本，不扫描靶机。缺失工具按影响程度处理：required 必须补齐，recommended 会降低 Agent 能力，optional 可在具体阶段再补。
@@ -125,7 +125,7 @@ export DEEPSEEK_API_KEY="sk-xxx"
 export DEEPSEEK_BASE_URL="https://api.deepseek.com"
 export DEEPSEEK_API_PATH="/chat/completions"
 export DEEPSEEK_MODEL="deepseek-v4-pro"
-python3 scripts/kali/test_deepseek.py
+python3 deploy/scripts/kali/test_deepseek.py
 ```
 
 DeepSeek 按官方 API 作为独立 Provider 接入，不走 Anthropic 或 OpenAI 的兼容路径。当前目标是先确认网络、认证和基本响应链路，并将其作为第一阶段唯一主力模型。
@@ -153,7 +153,7 @@ curl http://127.0.0.1:11435/api/tags
 
 ```bash
 curl http://192.168.78.1:11435/api/tags
-python3 scripts/kali/test_ollama.py
+python3 deploy/scripts/kali/test_ollama.py
 ```
 
 如 Kali 无法访问，检查 Windows 防火墙是否允许 `11435/tcp` 入站，且独立 Ollama 容器端口映射是否正常。
@@ -163,7 +163,7 @@ python3 scripts/kali/test_ollama.py
 1. Kali 执行 `bootstrap-kali-dev.sh`。
 2. 验证 Docker。
 3. 创建并激活 `.venv`。
-4. 运行 `scripts/kali/check-tooling.sh`，确认完整工具面。
+4. 运行 `deploy/scripts/kali/check-tooling.sh`，确认完整工具面。
 5. Kali 测试 DeepSeek API。
 6. 更新 `configs/lab.example.yaml` 和 `configs/tools.example.yaml`。
 7. 开始 Agent 项目骨架开发。
@@ -182,13 +182,13 @@ python3 scripts/kali/test_ollama.py
 
 ```bash
 source .venv/bin/activate
-./scripts/kali/check-tooling.sh
+./deploy/scripts/kali/check-tooling.sh
 python -m pytest tests/unit
 python -m agent list-tools --phase service_enumeration
 python -m agent list-tools --phase service_enumeration --json | grep -A 5 pd-httpx
 ```
 
-把输出发回后，更新 `lab/current-lab-state.md`。
+把输出发回后，记录到本地运行证据、Knowledge 条目或脱敏测试 fixture；仓库不再维护固定 `lab/current-lab-state.md`。
 
 ## 11. 修复步骤
 
@@ -366,4 +366,3 @@ python -m agent doctor
 python -m agent tools inventory | grep feroxbuster
 python -m agent dry-run-tool --tool-id feroxbuster_content_discovery --arguments '{"url":"http://192.168.78.130/","wordlist":"/usr/share/wordlists/dirb/common.txt","depth":1,"reason":"feroxbuster install verification"}'
 ```
-

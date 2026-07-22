@@ -142,17 +142,17 @@ def load_skill_by_name(
         try:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
-                continue
-            summary = _summarize_skill(path, manifest, markdown_path, state)
-            markdown = ""
-            if markdown_path.exists():
-                markdown = markdown_path.read_text(encoding="utf-8")
-            return {
-                **summary,
-                "kind": "agent_loaded_skill_v1",
-                "manifest": manifest,
-                "guidance": markdown[:max_chars],
-            }
+            continue
+        summary = _summarize_skill(path, manifest, markdown_path, state)
+        markdown = ""
+        if markdown_path.exists():
+            markdown = markdown_path.read_text(encoding="utf-8")
+        return {
+            **summary,
+            "kind": "agent_loaded_skill_v1",
+            "manifest": manifest,
+            "guidance": markdown[:max_chars],
+        }
     if include_registry_skills:
         for skill in _candidate_registry_skills(name, registry=registry):
             summary = _summarize_registry_skill(skill, state)

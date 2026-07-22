@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
@@ -15,6 +16,8 @@ from fastapi.responses import PlainTextResponse
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
+
+from agent.core.config import apply_runtime_environment, load_app_config
 
 _KNOWLEDGE_SERVICE_ROOT = Path(__file__).resolve().parents[2] / "knowledge-service"
 if str(_KNOWLEDGE_SERVICE_ROOT) not in sys.path:
@@ -568,6 +571,35 @@ class Stage2HandoffBuild:
     model_provider: ModelProviderStatus
 
 
+HOST_AGENT_INTEGRATION_ENV_KEYS = (
+    "NETSEC_MSF_ADAPTER",
+    "NETSEC_MSF_AUTO_START",
+    "MSF_RPC_HOST",
+    "MSF_RPC_PORT",
+    "MSF_RPC_SSL",
+    "MSF_RPC_URI",
+    "MSF_RPC_USER",
+    "MSF_RPC_PASS",
+    "MSF_RPC_TIMEOUT",
+    "MSF_WORKSPACE",
+)
+
+
+def _host_agent_environment(model_config_store: LocalModelConfigStore, *, runtime_config_path: str) -> dict[str, str]:
+    env: dict[str, str] = {}
+    try:
+        config = load_app_config(runtime_config_path)
+        apply_runtime_environment(config)
+    except (FileNotFoundError, ValueError):
+        pass
+    for key in HOST_AGENT_INTEGRATION_ENV_KEYS:
+        value = os.environ.get(key)
+        if value not in (None, ""):
+            env[key] = value
+    env.update(model_config_store.secret_environment())
+    return env
+
+
 def create_app(
     *,
     store: ControlPlaneStore | None = None,
@@ -600,7 +632,10 @@ def create_app(
         embedding_batch_size=active_settings.knowledge_embedding.batch_size,
     )
     active_host_executor = host_run_executor or LocalHostRunExecutor(
-        env_provider=active_model_config_store.secret_environment
+        env_provider=lambda: _host_agent_environment(
+            active_model_config_store,
+            runtime_config_path=active_settings.runtime_config_path,
+        )
     )
     active_host_scheduler = HostRunScheduler(active_store, executor=active_host_executor)
     app = FastAPI(title="NetSec Control Plane", version="2.0.0-alpha")

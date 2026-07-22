@@ -2,11 +2,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from agent.core.config import apply_runtime_environment, load_app_config
 from agent.core.executor import ToolExecutor
 from agent.core.executor import _build_metasploit_exploit
 from agent.core.models import Decision, PolicyDecision, ToolCall
 from agent.core.tool_registry import ToolRegistry
 from agent.integrations.metasploit import (
+    MetasploitRPCConfig,
     MetasploitRPCResult,
     clean_metasploit_output,
     normalize_console_script,
@@ -27,6 +29,68 @@ def test_metasploit_script_helpers_normalize_and_redact() -> None:
     assert "exit" not in normalized
     assert "set PASSWORD ***" in redacted
     assert "secret" not in redacted
+
+
+def test_config_driven_metasploit_runtime_environment(tmp_path: Path, monkeypatch) -> None:
+    for key in (
+        "NETSEC_MSF_ADAPTER",
+        "NETSEC_MSF_AUTO_START",
+        "MSF_RPC_HOST",
+        "MSF_RPC_PORT",
+        "MSF_RPC_SSL",
+        "MSF_RPC_URI",
+        "MSF_RPC_USER",
+        "MSF_RPC_PASS",
+        "MSF_RPC_TIMEOUT",
+        "MSF_WORKSPACE",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("NETSEC_TEST_MSF_PASS", "configured-secret")
+    config_path = tmp_path / "lab.yaml"
+    config_path.write_text(
+        f"""
+lab:
+  name: config-driven
+run:
+  mode: safe_recon
+  output_dir: {tmp_path.as_posix()}/runs
+scope:
+  allowed_hosts: []
+llm:
+  provider: deepseek_official
+  base_url: https://api.deepseek.com
+  api_path: /chat/completions
+  model: deepseek-v4-pro
+  auth_env: DEEPSEEK_API_KEY
+integrations:
+  metasploit:
+    enabled: true
+    adapter: rpc
+    auto_start_rpc: false
+    host: 127.0.0.1
+    port: 55553
+    ssl: false
+    uri: /api/
+    username: netsec
+    password_env: NETSEC_TEST_MSF_PASS
+    workspace: netsec-test
+    timeout_seconds: 77
+""",
+        encoding="utf-8",
+    )
+
+    applied = apply_runtime_environment(load_app_config(config_path))
+    rpc = MetasploitRPCConfig.from_env()
+
+    assert applied["NETSEC_MSF_ADAPTER"] == "rpc"
+    assert applied["NETSEC_MSF_AUTO_START"] == "0"
+    assert applied["MSF_RPC_PASS"] == "***"
+    assert rpc.host == "127.0.0.1"
+    assert rpc.port == 55553
+    assert rpc.username == "netsec"
+    assert rpc.workspace == "netsec-test"
+    assert rpc.timeout_seconds == 77
+    assert rpc.password == "configured-secret"
 
 
 def test_metasploit_exploit_quotes_windows_cmd_option_and_uses_line_script() -> None:
@@ -127,6 +191,7 @@ def test_clean_metasploit_output_preserves_rpc_json() -> None:
 
 def test_executor_rpc_failure_persists_metasploit_state(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("NETSEC_MSF_ADAPTER", "rpc")
+    monkeypatch.setenv("MSF_WORKSPACE", "netsec-agent")
     monkeypatch.delenv("MSF_RPC_PASS", raising=False)
 
     registry = ToolRegistry.from_file("configs/tools.example.yaml")

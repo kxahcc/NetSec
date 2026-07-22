@@ -23,6 +23,7 @@ class ServerSettings(BaseModel):
     port: int = Field(default=8765, ge=1, le=65535)
     auth_enabled: bool = False
     database_url: str | None = None
+    runtime_config_path: str = "configs/lab.example.yaml"
     model_defaults: ModelProviderDefaults = Field(default_factory=ModelProviderDefaults)
     knowledge_embedding: KnowledgeEmbeddingConfig = Field(default_factory=KnowledgeEmbeddingConfig)
 

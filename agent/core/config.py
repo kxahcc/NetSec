@@ -2,10 +2,11 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
+import os
 
 import yaml
 
-from agent.core.models import AppConfig, LabConfig, LLMConfig, RunConfig, Scope
+from agent.core.models import AppConfig, IntegrationsConfig, LabConfig, LLMConfig, MetasploitRuntimeConfig, RunConfig, Scope
 
 
 def _tuple(value: Any) -> tuple[Any, ...]:
@@ -18,6 +19,20 @@ def _tuple(value: Any) -> tuple[Any, ...]:
 
 def _string_tuple(value: Any) -> tuple[str, ...]:
     return tuple(str(item) for item in _tuple(value) if str(item).strip())
+
+
+def _bool(value: Any, default: bool = False) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _optional_path(value: Any) -> Path | None:
+    if value in (None, ""):
+        return None
+    return Path(str(value))
 
 
 def load_yaml(path: str | Path) -> dict[str, Any]:
@@ -35,11 +50,13 @@ def load_app_config(path: str | Path) -> AppConfig:
     run_raw = raw.get("run", {})
     scope_raw = raw.get("scope", {})
     llm_raw = raw.get("llm", {})
+    integrations_raw = raw.get("integrations", {})
+    metasploit_raw = integrations_raw.get("metasploit", {}) if isinstance(integrations_raw, dict) else {}
 
     return AppConfig(
         lab=LabConfig(
             name=str(lab_raw.get("name", "lab")),
-            manifest=Path(lab_raw.get("manifest", "lab/target-manifest.yaml")),
+            manifest=_optional_path(lab_raw.get("manifest")),
         ),
         run=RunConfig(
             mode=str(run_raw.get("mode", "safe_recon")),
@@ -88,4 +105,56 @@ def load_app_config(path: str | Path) -> AppConfig:
             auth_env=str(llm_raw.get("auth_env", "DEEPSEEK_API_KEY")),
             local_fallback=dict(llm_raw.get("local_fallback", {})),
         ),
+        integrations=IntegrationsConfig(
+            metasploit=MetasploitRuntimeConfig(
+                enabled=_bool(metasploit_raw.get("enabled"), True),
+                adapter=str(metasploit_raw.get("adapter", "rpc")),
+                auto_start_rpc=_bool(metasploit_raw.get("auto_start_rpc"), True),
+                host=str(metasploit_raw.get("host", "127.0.0.1")),
+                port=int(metasploit_raw.get("port", 55552)),
+                ssl=_bool(metasploit_raw.get("ssl"), False),
+                uri=str(metasploit_raw.get("uri", "/api/")),
+                username=str(metasploit_raw.get("username", "msf")),
+                password_env=str(metasploit_raw.get("password_env", "MSF_RPC_PASS")),
+                password=str(metasploit_raw.get("password", "")),
+                workspace=str(metasploit_raw.get("workspace", "netsec-agent")),
+                timeout_seconds=int(metasploit_raw.get("timeout_seconds", 120)),
+            )
+        ),
     )
+
+
+def apply_runtime_environment(app_config: AppConfig, *, overwrite: bool = True) -> dict[str, str]:
+    """Apply config-driven integration environment for local tool adapters.
+
+    CLI flags and Web/launcher injected secrets can still override these values after
+    this function runs. Secret values are deliberately not returned in the snapshot.
+    """
+
+    msf = app_config.integrations.metasploit
+    applied: dict[str, str] = {}
+
+    def set_env(name: str, value: Any, *, secret: bool = False) -> None:
+        if value in (None, ""):
+            return
+        if not overwrite and os.environ.get(name):
+            return
+        os.environ[name] = str(value)
+        applied[name] = "***" if secret else str(value)
+
+    if msf.enabled:
+        set_env("NETSEC_MSF_ADAPTER", msf.adapter)
+        set_env("NETSEC_MSF_AUTO_START", "1" if msf.auto_start_rpc else "0")
+        set_env("MSF_RPC_HOST", msf.host)
+        set_env("MSF_RPC_PORT", msf.port)
+        set_env("MSF_RPC_SSL", "1" if msf.ssl else "0")
+        set_env("MSF_RPC_URI", msf.uri)
+        set_env("MSF_RPC_USER", msf.username)
+        set_env("MSF_WORKSPACE", msf.workspace)
+        set_env("MSF_RPC_TIMEOUT", msf.timeout_seconds)
+        if msf.password:
+            set_env("MSF_RPC_PASS", msf.password, secret=True)
+        elif msf.password_env and os.environ.get(msf.password_env):
+            set_env("MSF_RPC_PASS", os.environ[msf.password_env], secret=True)
+
+    return applied

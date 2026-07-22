@@ -52,6 +52,8 @@ AI 负责资产分析、路径规划、工具编排、失败归因和修复；�
 | R-V2-016 | Kali 工具链可迁移可预检 | 部署文档列出 Web 安全与 Host 渗透所需工具、安装方式、验证命令和缺失影响 |
 | R-V2-017 | 智能基础设施要提升 Agent 有效性 | Knowledge、Skill、状态、多 Agent、上下文和工具调用管理必须降低噪声、减少无用功、提高推进效率 |
 | R-V2-018 | V2 默认路径必须体现 ASM/Web 入口先行 | Web UI/API 默认流程为域名输入、资产发现、Web 攻击面、用户确认、Web 安全候选、目标选择、Host 深测；Host handoff 阻断未完成 Web assessment 覆盖的资产 |
+| R-V2-019 | 仓库拓扑必须清晰且目标无关 | `deploy/knowledge/packages/runtime` 等目录职责明确；固定 lab 清单不作为产品默认输入；生成物、运行物、参考资料和真实 scope/secrets 不进 git |
+| R-V2-020 | Host/V1 运行环境必须配置驱动 | Metasploit RPC、模型、OSINT 和集成参数从 `configs/`/Web runtime 配置下发，CLI/MCP/Web Host scheduler 行为一致，避免反复手工 `export` |
 
 ## 4. 控制面架构
 
@@ -71,7 +73,9 @@ deploy/                   # compose、migration、本地启动器
 docs/v2/                  # SDD、计划、ADR、状态与验收
 ```
 
-当前仓库可逐步演进到该结构；V1 `agent/` 保持原语义。
+当前仓库可逐步演进到该结构；V1 `agent/` 保持 Host Pentest Agent 原语义，但内部不合理的硬编码、手工环境依赖和不成熟 Agent 设计可以在 V2 分支中改良。`present` 是兼容保护边界，必须单独回归。
+
+仓库拓扑保持目标无关：固定靶机清单不再放在顶层 `lab/` 作为默认运行来源；历史或测试需要的旧实验数据进入 `tests/fixtures/legacy-lab/` 或 `docs/archive/`，真实授权范围进入本地复制配置、Web Scope 配置、Knowledge/Evidence 记录或运行态数据库。部署脚本归属于 `deploy/scripts/`，运行态 DB、证据、缓存、Skill 草稿、联网页面和模型缓存归属于 ignored `runtime/`、`artifacts/` 或外部存储。
 
 ## 5. Web Asset Intelligence Agent
 
@@ -106,6 +110,8 @@ V1 继续负责端口/服务复核、漏洞假设、Metasploit/PoC、proof-loop�
 Host run 在控制面中分为 `prepared` 与 `start` 两个显式用户动作。`prepared` 只生成 `PentestHandoff`、V1 invocation、隔离 namespace 和审计事件；`start` 才由 scheduler 启动 V1 进程。V2 默认 `handoffs:preview` 与 `host-runs:prepare` 要求目标资产已批准且已被 Web surface assessment 覆盖。V2 scheduler 不追加 `--execute` 或 `--confirmed`，也不允许从 V2 启动 `present` legacy path。高风险执行仍由 V1 的 Risk Mode、PolicyEngine、ScopeGuard 和 Human Gate 决定。
 
 模型 provider 元数据由 Web/API 配置并映射到 V1 CLI 的 `--provider`、`--model`、`--base-url`、`--api-path`、`--auth-env` 参数；API key 作为本地 runtime secret 注入 Host Agent 子进程环境，不写入 invocation 命令。
+
+Host Agent 的成熟化改良包括配置驱动的 integration 环境。Metasploit RPC 默认通过 `configs/lab.example.yaml` 的 `integrations.metasploit` 声明 adapter、host、port、uri、ssl、username、workspace、timeout、auto-start 和 password env；控制面可通过 `--runtime-config <path>` 读取本地复制配置。CLI、MCP 和 Web Host scheduler 都先应用该配置，再允许临时参数或 Web secret 覆盖。这样操作者可以在本地配置或 Web/launcher secret 注入中维护 Metasploit、模型与后续 OSINT 凭据，避免每次手工 export，同时保留 ScopeGuard、PolicyEngine、Risk Mode 和 Human Gate。
 
 `present` 始终调用冻结的 V1 legacy runtime，行为与输出保持不变。
 

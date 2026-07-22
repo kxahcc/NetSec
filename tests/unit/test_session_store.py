@@ -1,4 +1,4 @@
-from pathlib import Path
+﻿from pathlib import Path
 
 from agent.core.models import AppConfig, LabConfig, LLMConfig, RunConfig, Scope
 from agent.core.run_state import RunIntent
@@ -116,7 +116,7 @@ def test_session_store_operator_branch_checkpoints_are_append_only(tmp_path: Pat
 def test_session_store_records_llm_metadata_and_hashes(tmp_path: Path) -> None:
     store = SessionStore(tmp_path / "run-2", "run-2")
     config = AppConfig(
-        lab=LabConfig(name="lab", manifest=Path("lab/target-manifest.yaml")),
+        lab=LabConfig(name="lab", manifest=Path("tests/fixtures/legacy-lab/target-manifest.yaml")),
         run=RunConfig(mode="safe_recon", output_dir=Path(tmp_path / "runs"), require_human_gate_for=("rce",)),
         scope=Scope(("192.168.78.130",)),
         llm=LLMConfig(

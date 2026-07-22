@@ -67,7 +67,28 @@ class LLMConfig:
 @dataclass(frozen=True)
 class LabConfig:
     name: str
-    manifest: Path
+    manifest: Path | None = None
+
+
+@dataclass(frozen=True)
+class MetasploitRuntimeConfig:
+    enabled: bool = True
+    adapter: str = "rpc"
+    auto_start_rpc: bool = True
+    host: str = "127.0.0.1"
+    port: int = 55552
+    ssl: bool = False
+    uri: str = "/api/"
+    username: str = "msf"
+    password_env: str = "MSF_RPC_PASS"
+    password: str = ""
+    workspace: str = "netsec-agent"
+    timeout_seconds: int = 120
+
+
+@dataclass(frozen=True)
+class IntegrationsConfig:
+    metasploit: MetasploitRuntimeConfig = field(default_factory=MetasploitRuntimeConfig)
 
 
 @dataclass(frozen=True)
@@ -76,6 +97,7 @@ class AppConfig:
     run: RunConfig
     scope: Scope
     llm: LLMConfig
+    integrations: IntegrationsConfig = field(default_factory=IntegrationsConfig)
 
 
 @dataclass(frozen=True)

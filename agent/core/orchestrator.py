@@ -724,6 +724,11 @@ class RunOrchestrator:
             self._metasploit_rpc_preflight_cache = result
             self._record_metasploit_rpc_preflight_event(state, result)
             return result
+        auto_start = str(os.environ.get("NETSEC_MSF_AUTO_START") or "1").strip().lower()
+        if auto_start in {"0", "false", "no", "off"}:
+            result = _metasploit_rpc_preflight_result("failed", "rpc_auto_start_disabled", tool_id=tool_id, caller=caller)
+            self._record_metasploit_rpc_preflight_event(state, result)
+            return result
         binary = shutil.which("msfrpcd")
         if not binary:
             result = _metasploit_rpc_preflight_result("failed", "msfrpcd_not_found", tool_id=tool_id, caller=caller)
@@ -748,8 +753,8 @@ class RunOrchestrator:
         os.environ["MSF_RPC_HOST"] = host
         os.environ["MSF_RPC_PORT"] = str(port)
         os.environ["MSF_RPC_USER"] = user
-        os.environ["MSF_RPC_URI"] = "/api/"
-        os.environ["MSF_RPC_SSL"] = ""
+        os.environ["MSF_RPC_URI"] = str(os.environ.get("MSF_RPC_URI") or "/api/")
+        os.environ["MSF_RPC_SSL"] = str(os.environ.get("MSF_RPC_SSL") or "0")
         command = [
             binary,
             "-U",
@@ -5982,6 +5987,12 @@ def _metasploit_rpc_config_snapshot(*, port: int | None = None) -> dict[str, Any
     except (TypeError, ValueError):
         config = MetasploitRPCConfig(timeout_seconds=3)
     data = config.sanitized()
+    data["auto_start_rpc"] = str(os.environ.get("NETSEC_MSF_AUTO_START") or "1").strip().lower() not in {
+        "0",
+        "false",
+        "no",
+        "off",
+    }
     if port is not None:
         data["port"] = int(port)
         scheme = "https" if data.get("ssl") else "http"
@@ -6002,6 +6013,8 @@ def _metasploit_rpc_preflight_summary(status: str, reason: str) -> str:
         return "Metasploit RPC adapter is unavailable because msfrpcd was not found."
     if reason == "rpc_host_not_local":
         return "Metasploit RPC adapter was not auto-started because MSF_RPC_HOST is not local."
+    if reason == "rpc_auto_start_disabled":
+        return "Metasploit RPC adapter did not find an existing service and auto-start is disabled in runtime config."
     if reason == "msfrpcd_start_timeout":
         return "Metasploit RPC adapter did not become reachable after starting msfrpcd."
     if reason == "msfrpcd_start_failed":

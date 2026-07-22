@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from agent.core.config import load_app_config
+from agent.core.config import apply_runtime_environment, load_app_config
 from agent.core.executor import ToolExecutor
 from agent.core.models import Decision, PolicyDecision, Scope, ToolCall, ToolOutput
 from agent.core.policy import PolicyEngine
@@ -166,6 +166,7 @@ def call_registered_tool(
     """Execute a registry tool through the MCP tool service path."""
 
     config = load_app_config(config_path)
+    apply_runtime_environment(config)
     registry = registry or ToolRegistry.from_file(tools_path)
     if tool_id in BOOTSTRAP_TOOL_IDS:
         return call_bootstrap_tool(

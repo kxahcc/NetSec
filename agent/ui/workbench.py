@@ -8,7 +8,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from agent.core.config import load_app_config
+from agent.core.config import apply_runtime_environment, load_app_config
 from agent.core.orchestrator import RunOrchestrator, _normalize_operator_choice_text
 from agent.core.render import (
     render_decision_context_json,
@@ -232,7 +232,7 @@ def run_textual_workbench(config_path: str | Path, tools_path: str | Path, outpu
                 auth_env=config.llm.auth_env,
                 mode=config.run.mode,
                 target=_first_allowed_host(config),
-                manifest=str(config.lab.manifest),
+                manifest=str(config.lab.manifest or ""),
                 authorized_scope=_first_allowed_host(config),
                 attack_surface_focus=config.run.attack_surface_focus or "",
                 interactive_attack_surface=config.run.interactive_attack_surface_selection,
@@ -1161,6 +1161,7 @@ def run_textual_workbench(config_path: str | Path, tools_path: str | Path, outpu
             def worker() -> None:
                 try:
                     app_config = load_app_config(config_path)
+                    apply_runtime_environment(app_config)
                     llm_config = _apply_llm_overrides(app_config, spec)
                     run_config = _apply_run_overrides(app_config, spec)
                     _override_runtime_env(spec)

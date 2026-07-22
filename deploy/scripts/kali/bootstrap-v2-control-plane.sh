@@ -52,15 +52,19 @@ NetSec Agent V2 control plane is ready.
 
 Start it with:
   source .venv/bin/activate
-  python -m netsec_control_plane --host ${HOST} --port ${PORT}
+  cp configs/lab.example.yaml configs/lab.local.yaml
+  python -m netsec_control_plane --host ${HOST} --port ${PORT} --runtime-config configs/lab.local.yaml
 
 For restart-recovery validation:
   mkdir -p artifacts/dev
-  python -m netsec_control_plane --host ${HOST} --port ${PORT} --database-url sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3
+  python -m netsec_control_plane --host ${HOST} --port ${PORT} \
+    --runtime-config configs/lab.local.yaml \
+    --database-url sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3
 
 For local Knowledge embedding indexing with Ollama/bge-m3:
   ollama pull bge-m3
   python -m netsec_control_plane --host ${HOST} --port ${PORT} \
+    --runtime-config configs/lab.local.yaml \
     --database-url sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3 \
     --knowledge-embedding-provider ollama \
     --knowledge-embedding-model bge-m3 \

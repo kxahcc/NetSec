@@ -1,6 +1,10 @@
 lab:
-  name: nat-dev-lab
-  manifest: lab/target-manifest.yaml
+  name: netsec-local-authorized-lab
+  # Optional compatibility input for `agent run --manifest <path>`.
+  # V2 and normal V1 direct-target runs should receive targets from CLI,
+  # Web-approved handoff, or an explicit authorized scope instead of a fixed
+  # repository lab file.
+  manifest:
 
 run:
   mode: safe_recon
@@ -34,18 +38,14 @@ run:
     - high_risk_script
 
 scope:
-  allowed_hosts:
-    - 192.168.78.130
-  denied_hosts:
-    - 192.168.78.2
-    - 192.168.78.129
-    - 192.168.78.254
+  allowed_hosts: []
+  denied_hosts: []
   allow_subnet_targets: false
   max_hosts_per_run: 1
   notes:
-    - "This example config represents direct-target mode for the current Windows target instance."
-    - "Final Agent design must also support bounded discovery over an explicitly authorized scope, then present candidate targets for user selection."
-    - "Do not scan broad ranges by default until the discovery and target-selection node is implemented."
+    - "Keep this template target-agnostic. Add authorized hosts/CIDRs in a local copied config or through the V2 Web scope workflow."
+    - "V2 assets discovered from root domains, CIDRs, or ASNs remain candidate until approved against a ScopePolicySnapshot."
+    - "Do not commit real target inventories, credentials, runtime evidence, or customer scope data."
 
 llm:
   provider: deepseek_official
@@ -68,6 +68,24 @@ tools:
   custom_scripts:
     enabled: false
     enable_after: "rce_confirm"
+
+integrations:
+  metasploit:
+    enabled: true
+    adapter: rpc
+    auto_start_rpc: true
+    host: 127.0.0.1
+    port: 55552
+    ssl: false
+    uri: /api/
+    username: msf
+    # Keep real passwords in the local environment, system Keyring, or ignored
+    # runtime secret file. If this env var is set, NetSec copies it into
+    # MSF_RPC_PASS before launching Host Agent tools.
+    password_env: MSF_RPC_PASS
+    password: netsec-pass
+    workspace: netsec-agent
+    timeout_seconds: 120
 
 reporting:
   formats:

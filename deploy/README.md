@@ -1,4 +1,4 @@
-# NetSec V2 Deploy
+﻿# NetSec V2 Deploy
 
 This directory will hold local deployment assets:
 
@@ -15,10 +15,15 @@ Current alpha deployment path:
 
 | File | Purpose |
 | --- | --- |
-| `scripts/host/package-v2-for-kali.ps1` | Create a tracked-source zip for transfer to Kali VM |
-| `scripts/kali/bootstrap-v2-control-plane.sh` | Create venv, install dependencies, run V2 focused tests, and print startup command |
+| `deploy/scripts/host/package-v2-for-kali.ps1` | Create a tracked-source zip for transfer to Kali VM |
+| `deploy/scripts/kali/bootstrap-v2-control-plane.sh` | Create venv, install dependencies, run V2 focused tests, and print startup command |
 | `docs/v2/Kali部署与人工验证指南.md` | Operator-facing deployment and manual validation guide |
 
 The alpha control plane can run with the default in-memory store or a SQLAlchemy database URL, for example
 `sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3` for local restart-recovery validation. PostgreSQL/pgvector
 compose wiring remains a later V2 work package.
+
+Runtime integration settings are read from `configs/lab.example.yaml` by default, or from a copied local file passed
+with `python -m netsec_control_plane --runtime-config <path>`. Use that config (plus ignored local secret files or
+environment variables) for Metasploit RPC, model, OSINT, and future integration defaults instead of repeated manual
+`export` commands.

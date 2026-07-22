@@ -17,7 +17,7 @@ from agent.integrations.mcp import (
     mcp_server_capabilities,
     registry_to_mcp_tools,
 )
-from agent.core.config import load_app_config
+from agent.core.config import apply_runtime_environment, load_app_config
 from agent.core.models import Scope
 from agent.core.tool_registry import ToolRegistry
 from agent.storage.evidence import EvidenceStore
@@ -195,6 +195,7 @@ def handle_request(
         if not name:
             return _error_response(request_id, code=-32602, message="Missing tool name")
         config = load_app_config(config_path)
+        apply_runtime_environment(config)
         run_id = str(params.get("run_id") or "").strip() or None
         store = EvidenceStore(config.run.output_dir, run_id=run_id)
         session = SessionStore(store.run_dir, store.run_id)

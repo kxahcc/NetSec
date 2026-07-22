@@ -129,7 +129,7 @@ export NETSEC_AGENT_LANG=zh
 进入项目根目录并激活 venv 后：
 
 ```bash
-./scripts/kali/check-tooling.sh
+./deploy/scripts/kali/check-tooling.sh
 python -m pytest tests/unit -q
 python -m agent list-tools --phase service_enumeration
 python -m agent doctor
@@ -405,7 +405,7 @@ netsec-agent start
 | 选项 | 你需要输入什么 | 适用情况 |
 | --- | --- | --- |
 | Direct target IP/host | 例如 `192.168.78.130` | 已经知道测试哪个目标 |
-| Read manifest | 例如 `lab/target-manifest.yaml` | 目标记录在清单文件里 |
+| Read manifest | 例如 `tests/fixtures/legacy-lab/target-manifest.yaml` 或本地自建 manifest | 兼容旧式目标清单输入；V2 推荐通过 Web Scope/资产审批产生 handoff |
 | Scan authorized scope and choose target | 例如 `192.168.78.0/24` | 先发现候选目标，再由你确认 |
 
 之后向导会显示当前 allowed hosts、denied hosts 和 mode policy，让你确认 scope 与风险模式。这个确认只是确认“本次任务配置正确”，不会绕过 policy。
@@ -485,7 +485,7 @@ python -m agent run --target 192.168.78.130 --mode safe_recon --execute --live -
 ### 8.2 Manifest 目标
 
 ```bash
-python -m agent run --manifest lab/target-manifest.yaml --mode safe_recon --execute --live --rich
+python -m agent run --manifest tests/fixtures/legacy-lab/target-manifest.yaml --mode safe_recon --execute --live --rich
 ```
 
 适合把靶机和服务信息记录在结构化文件中。

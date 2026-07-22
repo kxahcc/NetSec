@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import json
 from pathlib import Path
@@ -161,7 +161,7 @@ def test_start_wizard_enables_runtime_operator_branches_without_preselection_pro
         f"""
 lab:
   name: test-lab
-  manifest: lab/target-manifest.yaml
+  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
 run:
   mode: safe_recon
   output_dir: {tmp_path.as_posix()}/runs
@@ -243,7 +243,7 @@ def test_start_wizard_authorized_scope_confirmation_shows_effective_scope(
         f"""
 lab:
   name: test-lab
-  manifest: lab/target-manifest.yaml
+  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
 run:
   mode: safe_recon
   output_dir: {tmp_path.as_posix()}/runs
@@ -368,7 +368,7 @@ def test_runs_status_and_verify_and_doctor(tmp_path: Path, monkeypatch) -> None:
         f"""
 lab:
   name: test-lab
-  manifest: lab/target-manifest.yaml
+  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
 run:
   mode: safe_recon
   output_dir: {tmp_path.as_posix()}/runs
@@ -411,7 +411,7 @@ def test_doctor_treats_internal_tools_as_built_in(tmp_path: Path, capsys) -> Non
         f"""
 lab:
   name: test-lab
-  manifest: lab/target-manifest.yaml
+  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
 run:
   mode: safe_recon
   output_dir: {tmp_path.as_posix()}/runs
@@ -459,7 +459,7 @@ def test_start_wizard_launches_run_with_selected_options(tmp_path: Path, monkeyp
         f"""
 lab:
   name: test-lab
-  manifest: lab/target-manifest.yaml
+  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
 run:
   mode: safe_recon
   output_dir: {tmp_path.as_posix()}/runs
@@ -525,7 +525,7 @@ def test_start_wizard_selected_mode_reaches_orchestrator(tmp_path: Path, monkeyp
         f"""
 lab:
   name: test-lab
-  manifest: lab/target-manifest.yaml
+  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
 run:
   mode: safe_recon
   output_dir: {tmp_path.as_posix()}/runs
@@ -588,7 +588,7 @@ def test_ask_once_routes_control_tool_call_without_registry_lookup(tmp_path: Pat
         f"""
 lab:
   name: test-lab
-  manifest: lab/target-manifest.yaml
+  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
 run:
   mode: safe_recon
   output_dir: {tmp_path.as_posix()}/runs
@@ -627,7 +627,7 @@ def test_interactive_gate_can_confirm_when_mode_allows(tmp_path: Path) -> None:
         f"""
 lab:
   name: test-lab
-  manifest: lab/target-manifest.yaml
+  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
 run:
   mode: rce_confirm
   output_dir: {tmp_path.as_posix()}/runs
@@ -697,7 +697,7 @@ def test_standard_verify_gate_confirmation_continues_tool_execution(tmp_path: Pa
         f"""
 lab:
   name: test-lab
-  manifest: lab/target-manifest.yaml
+  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
 run:
   mode: standard_verify
   output_dir: {tmp_path.as_posix()}/runs
@@ -918,7 +918,7 @@ def test_runs_status_reports_provider_metadata(tmp_path: Path, capsys) -> None:
         f"""
 lab:
   name: test-lab
-  manifest: lab/target-manifest.yaml
+  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
 run:
   mode: safe_recon
   output_dir: {tmp_path.as_posix()}/runs
@@ -965,7 +965,7 @@ def test_runs_replay_renders_summary(tmp_path: Path, capsys) -> None:
         f"""
 lab:
   name: test-lab
-  manifest: lab/target-manifest.yaml
+  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
 run:
   mode: safe_recon
   output_dir: {tmp_path.as_posix()}/runs
@@ -1009,7 +1009,7 @@ def test_runs_trace_renders_compact_operator_trace(tmp_path: Path, capsys) -> No
         f"""
 lab:
   name: test-lab
-  manifest: lab/target-manifest.yaml
+  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
 run:
   mode: safe_recon
   output_dir: {tmp_path.as_posix()}/runs
@@ -1051,7 +1051,7 @@ def test_runs_watch_renders_latest_snapshot(tmp_path: Path, capsys, monkeypatch)
         f"""
 lab:
   name: test-lab
-  manifest: lab/target-manifest.yaml
+  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
 run:
   mode: safe_recon
   output_dir: {tmp_path.as_posix()}/runs
@@ -1101,7 +1101,7 @@ def test_runs_trace_includes_latest_turn_and_checkpoint_details(tmp_path: Path, 
         f"""
 lab:
   name: test-lab
-  manifest: lab/target-manifest.yaml
+  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
 run:
   mode: safe_recon
   output_dir: {tmp_path.as_posix()}/runs
@@ -1144,7 +1144,7 @@ def test_runs_metasploit_prints_persisted_state(tmp_path: Path, capsys) -> None:
         f"""
 lab:
   name: test-lab
-  manifest: lab/target-manifest.yaml
+  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
 run:
   mode: safe_recon
   output_dir: {tmp_path.as_posix()}/runs
@@ -1192,7 +1192,7 @@ def test_runs_recap_renders_latest_runtime_memory(tmp_path: Path, capsys) -> Non
         f"""
 lab:
   name: test-lab
-  manifest: lab/target-manifest.yaml
+  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
 run:
   mode: safe_recon
   output_dir: {tmp_path.as_posix()}/runs
@@ -1233,7 +1233,7 @@ def test_run_live_prints_agent_event_stream(tmp_path: Path, monkeypatch, capsys)
         f"""
 lab:
   name: test-lab
-  manifest: lab/target-manifest.yaml
+  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
 run:
   mode: safe_recon
   output_dir: {tmp_path.as_posix()}/runs
@@ -1288,7 +1288,7 @@ def test_runs_context_outputs_three_layer_runtime_context(tmp_path: Path, capsys
         f"""
 lab:
   name: test-lab
-  manifest: lab/target-manifest.yaml
+  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
 run:
   mode: safe_recon
   output_dir: {tmp_path.as_posix()}/runs
@@ -1330,7 +1330,7 @@ def test_tui_command_handles_missing_textual(tmp_path: Path, monkeypatch, capsys
         f"""
 lab:
   name: test-lab
-  manifest: lab/target-manifest.yaml
+  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
 run:
   mode: safe_recon
   output_dir: {tmp_path.as_posix()}/runs
@@ -1368,7 +1368,7 @@ def test_workbench_command_handles_missing_textual(tmp_path: Path, monkeypatch, 
         f"""
 lab:
   name: test-lab
-  manifest: lab/target-manifest.yaml
+  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
 run:
   mode: safe_recon
   output_dir: {tmp_path.as_posix()}/runs
@@ -1406,7 +1406,7 @@ def test_workbench_command_dispatches_to_textual_workbench(tmp_path: Path, monke
         f"""
 lab:
   name: test-lab
-  manifest: lab/target-manifest.yaml
+  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
 run:
   mode: safe_recon
   output_dir: {tmp_path.as_posix()}/runs
@@ -1591,7 +1591,7 @@ def test_workbench_export_skill_button_path_is_available(tmp_path: Path, monkeyp
         f"""
 lab:
   name: test-lab
-  manifest: lab/target-manifest.yaml
+  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
 run:
   mode: safe_recon
   output_dir: {tmp_path.as_posix()}/runs
@@ -1645,7 +1645,7 @@ def test_tools_inventory_and_skills_commands(tmp_path: Path, capsys) -> None:
         f"""
 lab:
   name: test-lab
-  manifest: lab/target-manifest.yaml
+  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
 run:
   mode: safe_recon
   output_dir: {tmp_path.as_posix()}/runs

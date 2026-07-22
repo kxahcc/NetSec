@@ -36,7 +36,7 @@ Get-ComputerInfo | Select-Object WindowsProductName,WindowsVersion,OsBuildNumber
 Get-NetFirewallProfile | Select-Object Name,Enabled
 ```
 
-当前 `192.168.78.130` 是本轮直接目标模式的样例目标，不是 Agent 的固定目标。后续 Agent 还会支持授权范围发现、候选评分和用户确认。若本轮 Windows IP 变化，先更新 `configs/lab.example.yaml` 与 `lab/target-manifest.yaml`，保证当前靶机实例仍能被配置或参数准确引用。
+当前 `192.168.78.130` 是本轮直接目标模式的样例目标，不是 Agent 的固定目标。后续 Agent 还会支持授权范围发现、候选评分和用户确认。若本轮 Windows IP 变化，请在本地复制的配置文件、Web Scope 配置或运行时 Knowledge/Evidence 记录中维护，不要把固定靶机清单写回仓库默认配置。
 
 ## 3. 安装 IIS
 
@@ -393,7 +393,7 @@ curl -i http://192.168.78.130:8161/
 
 - Windows：`windows-services-installed`
 
-之后把实际版本、开放端口和验证输出更新到 `lab/target-manifest.yaml` 与 `lab/current-lab-state.md`。
+之后把实际版本、开放端口和验证输出记录到本地运行证据、Knowledge 条目或脱敏测试 fixture；仓库不再维护固定靶机清单。
 
 ## 10. 安全与边界
 
@@ -660,7 +660,7 @@ nmap -Pn -p 8080 -sV 192.168.78.130
 
 - Windows：`windows-log4shell-lab-ready`
 
-并更新 `lab/target-manifest.yaml` 与 `lab/current-lab-state.md`，记录 `8080/tcp` 是 Log4j2 `2.14.1` 实验 Web 服务。
+并在本地运行证据、Knowledge 条目或脱敏测试 fixture 中记录 `8080/tcp` 是 Log4j2 `2.14.1` 实验 Web 服务；仓库默认配置保持目标无关。
 
 ### 11.6 手工复现漏洞
 
