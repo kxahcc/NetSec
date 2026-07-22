@@ -505,6 +505,12 @@ def _event_summary(event: AgentEvent, payload: dict[str, Any]) -> str:
             f"Runtime worker plan materialized: plan={payload.get('plan_id')}; "
             f"created={len(_payload_list(payload, 'created_task_ids'))}; skipped={len(_payload_list(payload, 'skipped_task_ids'))}."
         )
+    if event_type == "agent_runtime.scheduler_tick":
+        return (
+            f"Runtime scheduler tick: tick={payload.get('tick_id')}; "
+            f"assigned={payload.get('assignment_count', len(_payload_list(payload, 'claimed_task_ids')))}; "
+            f"materialized={len(_payload_list(payload, 'materialized_task_ids'))}."
+        )
     if event_type == "agent_action.candidates_created":
         return f"Agent action candidates created: {payload.get('candidate_count', len(_payload_list(payload, 'candidates')))}."
     if event_type.startswith("agent_action."):

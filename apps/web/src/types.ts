@@ -684,6 +684,49 @@ export interface AgentRuntimeTaskClaimResponse {
   snapshot: AgentRuntimeSnapshot;
 }
 
+export interface AgentRuntimeSchedulerTickRequest {
+  actor_id?: string;
+  ensure_plan_materialized?: boolean;
+  include_supervisor?: boolean;
+  include_completed?: boolean;
+  include_planned?: boolean;
+  include_waiting_user?: boolean;
+  agent_roles?: string[];
+  worker_kinds?: string[];
+  target_asset_ids?: string[];
+  host_run_id?: string | null;
+  max_claims?: number;
+  max_active_leases?: number;
+  per_role_limit?: Record<string, number>;
+  ttl_seconds?: number;
+  holder_prefix?: string;
+  worker_id_prefix?: string;
+  reason?: string;
+}
+
+export interface AgentRuntimeSchedulerAssignment {
+  task_id: string;
+  agent_role: string;
+  worker_kind: string;
+  holder_id: string;
+  worker_id: string;
+  lease_id: string;
+  target_asset_ids: string[];
+  host_run_id?: string | null;
+}
+
+export interface AgentRuntimeSchedulerTickResponse {
+  engagement_id: string;
+  tick_id: string;
+  materialized_task_ids: string[];
+  claimed_task_ids: string[];
+  skipped_task_ids: string[];
+  assignments: AgentRuntimeSchedulerAssignment[];
+  events: AgentEvent[];
+  reason: string;
+  snapshot: AgentRuntimeSnapshot;
+}
+
 export interface AgentRuntimeTaskReleaseRequest {
   lease_id?: string;
   status?: string;

@@ -19,6 +19,8 @@ import type {
   AgentRuntimeTaskLeaseRequest,
   AgentRuntimePlanRequest,
   AgentRuntimePlanResponse,
+  AgentRuntimeSchedulerTickRequest,
+  AgentRuntimeSchedulerTickResponse,
   AgentRuntimeTaskReleaseRequest,
   AgentRuntimeTaskRetryRequest,
   AgentRuntimeTaskUpdateRequest,
@@ -250,6 +252,29 @@ function parseFallbackRoutes(value: string): ModelProviderRoute[] {
       reason: typeof route.reason === "string" ? route.reason : "",
     };
   });
+}
+
+function parseNumberRecord(value: string): Record<string, number> {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return {};
+  }
+  const parsed = JSON.parse(trimmed) as unknown;
+  const record = objectValue(parsed);
+  if (!record) {
+    throw new Error("Expected a JSON object with numeric values.");
+  }
+  return Object.fromEntries(
+    Object.entries(record)
+      .filter(([key]) => key.trim())
+      .map(([key, item]) => {
+        const number = numberValue(item, Number.NaN);
+        if (!Number.isFinite(number)) {
+          throw new Error(`Expected numeric limit for ${key}.`);
+        }
+        return [key, number];
+      }),
+  );
 }
 
 function targetLabel(binding: Record<string, string | number | null> = {}): string {
@@ -601,6 +626,24 @@ export default function App() {
     includePlanned: true,
     includeWaitingUser: false,
     note: "claim next runtime task",
+  });
+  const [runtimeSchedulerForm, setRuntimeSchedulerForm] = useState({
+    ensurePlanMaterialized: true,
+    includeSupervisor: false,
+    includeCompleted: false,
+    includePlanned: true,
+    includeWaitingUser: false,
+    agentRoles: "",
+    workerKinds: "",
+    targetAssetIds: "",
+    hostRunId: "",
+    maxClaims: "4",
+    maxActiveLeases: "8",
+    perRoleLimitJson: "{}",
+    ttlSeconds: "1800",
+    holderPrefix: "worker",
+    workerIdPrefix: "worker",
+    reason: "scheduler tick",
   });
   const [agentContextNotice, setAgentContextNotice] = useState("Load guidance to inspect the current autonomy envelope.");
   const [runtimeNotice, setRuntimeNotice] = useState("Create or select a runtime task to edit it from the web console.");
@@ -1217,6 +1260,30 @@ export default function App() {
     };
   }
 
+  function runtimeSchedulerTickRequest(): AgentRuntimeSchedulerTickRequest {
+    return {
+      actor_id: "runtime_scheduler",
+      ensure_plan_materialized: runtimeSchedulerForm.ensurePlanMaterialized,
+      include_supervisor: runtimeSchedulerForm.includeSupervisor,
+      include_completed: runtimeSchedulerForm.includeCompleted,
+      include_planned: runtimeSchedulerForm.includePlanned,
+      include_waiting_user: runtimeSchedulerForm.includeWaitingUser,
+      agent_roles: splitListText(runtimeSchedulerForm.agentRoles),
+      worker_kinds: splitListText(runtimeSchedulerForm.workerKinds),
+      target_asset_ids: runtimeSchedulerForm.targetAssetIds.trim()
+        ? splitListText(runtimeSchedulerForm.targetAssetIds)
+        : selectedAssetIds,
+      host_run_id: runtimeSchedulerForm.hostRunId.trim() || selectedHostRunId || null,
+      max_claims: optionalInt(runtimeSchedulerForm.maxClaims) ?? 4,
+      max_active_leases: optionalInt(runtimeSchedulerForm.maxActiveLeases) ?? 8,
+      per_role_limit: parseNumberRecord(runtimeSchedulerForm.perRoleLimitJson),
+      ttl_seconds: optionalInt(runtimeSchedulerForm.ttlSeconds) ?? 1800,
+      holder_prefix: runtimeSchedulerForm.holderPrefix.trim() || "worker",
+      worker_id_prefix: runtimeSchedulerForm.workerIdPrefix.trim() || "worker",
+      reason: runtimeSchedulerForm.reason.trim() || "scheduler tick",
+    };
+  }
+
   async function materializeAgentRuntimePlan() {
     if (!currentEngagementId) {
       throw new Error("Create or select an engagement first.");
@@ -1233,6 +1300,25 @@ export default function App() {
       setSelectedRuntimeTaskId(payload.created_task_ids[0]);
     }
     setNotice(`Runtime worker plan materialized for ${currentEngagementId}.`);
+    await refreshEngagement(currentEngagementId);
+  }
+
+  async function tickAgentRuntimeScheduler() {
+    if (!currentEngagementId) {
+      throw new Error("Create or select an engagement first.");
+    }
+    const payload = (await api.tickAgentRuntimeScheduler(
+      currentEngagementId,
+      runtimeSchedulerTickRequest(),
+    )) as AgentRuntimeSchedulerTickResponse;
+    setAgentRuntime(payload.snapshot);
+    if (payload.assignments.length) {
+      setSelectedRuntimeTaskId(payload.assignments[0].task_id);
+    }
+    setRuntimeNotice(
+      `Scheduler ${compact(payload.tick_id, 24)} assigned ${payload.assignments.length} task(s), materialized ${payload.materialized_task_ids.length}.`,
+    );
+    setNotice(`Runtime scheduler tick assigned ${payload.assignments.length} task(s).`);
     await refreshEngagement(currentEngagementId);
   }
 
@@ -3341,6 +3427,158 @@ export default function App() {
                   <div className="button-row">
                     <button className="primary" onClick={() => runAction(materializeAgentRuntimePlan, "Materialize runtime plan failed")}>
                       Materialize plan
+                    </button>
+                  </div>
+                </div>
+              </details>
+              <details open>
+                <summary>Scheduler tick</summary>
+                <div className="callout">
+                  <p className="muted">
+                    Run a bounded scheduler loop: optionally materialize the worker plan, then lease multiple matching tasks up
+                    to global and role-specific concurrency limits.
+                  </p>
+                  <div className="form-grid three-col">
+                    <label>
+                      Agent roles
+                      <input
+                        placeholder="blank = any, or web_asset_intelligence,host_pentest"
+                        value={runtimeSchedulerForm.agentRoles}
+                        onChange={(event) => setRuntimeSchedulerForm({ ...runtimeSchedulerForm, agentRoles: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Worker kinds
+                      <input
+                        placeholder="blank = any, or web_surface,safe_validation"
+                        value={runtimeSchedulerForm.workerKinds}
+                        onChange={(event) => setRuntimeSchedulerForm({ ...runtimeSchedulerForm, workerKinds: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Max claims
+                      <input
+                        type="number"
+                        min="1"
+                        max="64"
+                        value={runtimeSchedulerForm.maxClaims}
+                        onChange={(event) => setRuntimeSchedulerForm({ ...runtimeSchedulerForm, maxClaims: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Max active leases
+                      <input
+                        type="number"
+                        min="1"
+                        max="256"
+                        value={runtimeSchedulerForm.maxActiveLeases}
+                        onChange={(event) => setRuntimeSchedulerForm({ ...runtimeSchedulerForm, maxActiveLeases: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Per-role limit JSON
+                      <input
+                        placeholder='{"web_asset_intelligence":2,"host_pentest":1}'
+                        value={runtimeSchedulerForm.perRoleLimitJson}
+                        onChange={(event) => setRuntimeSchedulerForm({ ...runtimeSchedulerForm, perRoleLimitJson: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      TTL seconds
+                      <input
+                        type="number"
+                        min="30"
+                        value={runtimeSchedulerForm.ttlSeconds}
+                        onChange={(event) => setRuntimeSchedulerForm({ ...runtimeSchedulerForm, ttlSeconds: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Target assets
+                      <input
+                        placeholder={selectedAssetIds.length ? selectedAssetIds.join(", ") : "blank = selected assets / any"}
+                        value={runtimeSchedulerForm.targetAssetIds}
+                        onChange={(event) => setRuntimeSchedulerForm({ ...runtimeSchedulerForm, targetAssetIds: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Host run
+                      <input
+                        placeholder={selectedHostRunId || "optional host run filter"}
+                        value={runtimeSchedulerForm.hostRunId}
+                        onChange={(event) => setRuntimeSchedulerForm({ ...runtimeSchedulerForm, hostRunId: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Holder prefix
+                      <input
+                        value={runtimeSchedulerForm.holderPrefix}
+                        onChange={(event) => setRuntimeSchedulerForm({ ...runtimeSchedulerForm, holderPrefix: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Worker ID prefix
+                      <input
+                        value={runtimeSchedulerForm.workerIdPrefix}
+                        onChange={(event) => setRuntimeSchedulerForm({ ...runtimeSchedulerForm, workerIdPrefix: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Tick reason
+                      <input
+                        value={runtimeSchedulerForm.reason}
+                        onChange={(event) => setRuntimeSchedulerForm({ ...runtimeSchedulerForm, reason: event.target.value })}
+                      />
+                    </label>
+                  </div>
+                  <div className="checkbox-row">
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={runtimeSchedulerForm.ensurePlanMaterialized}
+                        onChange={(event) =>
+                          setRuntimeSchedulerForm({ ...runtimeSchedulerForm, ensurePlanMaterialized: event.target.checked })
+                        }
+                      />
+                      Ensure plan materialized
+                    </label>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={runtimeSchedulerForm.includeSupervisor}
+                        onChange={(event) => setRuntimeSchedulerForm({ ...runtimeSchedulerForm, includeSupervisor: event.target.checked })}
+                      />
+                      Include Supervisor
+                    </label>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={runtimeSchedulerForm.includeCompleted}
+                        onChange={(event) => setRuntimeSchedulerForm({ ...runtimeSchedulerForm, includeCompleted: event.target.checked })}
+                      />
+                      Include completed workers
+                    </label>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={runtimeSchedulerForm.includePlanned}
+                        onChange={(event) => setRuntimeSchedulerForm({ ...runtimeSchedulerForm, includePlanned: event.target.checked })}
+                      />
+                      Include planned tasks
+                    </label>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={runtimeSchedulerForm.includeWaitingUser}
+                        onChange={(event) =>
+                          setRuntimeSchedulerForm({ ...runtimeSchedulerForm, includeWaitingUser: event.target.checked })
+                        }
+                      />
+                      Include waiting-user tasks
+                    </label>
+                  </div>
+                  <div className="button-row">
+                    <button className="primary" onClick={() => runAction(tickAgentRuntimeScheduler, "Scheduler tick failed")}>
+                      Run scheduler tick
                     </button>
                   </div>
                 </div>

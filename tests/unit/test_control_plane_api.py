@@ -1043,6 +1043,57 @@ def test_control_plane_api_materializes_runtime_worker_plan_idempotently() -> No
     assert missed.json()["claimed"] is False
 
 
+def test_control_plane_api_scheduler_tick_materializes_and_claims_with_limits() -> None:
+    client = TestClient(create_app())
+    client.post(
+        "/engagements",
+        json={"engagement_id": "eng-agent-runtime-tick-1", "root_domains": ["example.test"]},
+    )
+
+    ticked = client.post(
+        "/engagements/eng-agent-runtime-tick-1/agent-runtime:scheduler-tick",
+        json={
+            "actor_id": "runtime_scheduler",
+            "ensure_plan_materialized": True,
+            "include_supervisor": False,
+            "include_planned": True,
+            "agent_roles": ["web_asset_intelligence"],
+            "worker_kinds": ["passive_recon", "dns_ownership", "web_surface"],
+            "max_claims": 2,
+            "max_active_leases": 2,
+            "per_role_limit": {"web_asset_intelligence": 2},
+            "ttl_seconds": 900,
+            "holder_prefix": "pool",
+            "worker_id_prefix": "pool",
+            "reason": "unit scheduler tick",
+        },
+    )
+
+    payload = ticked.json()
+    assert ticked.status_code == 200
+    assert payload["materialized_task_ids"]
+    assert len(payload["assignments"]) == 2
+    assert set(payload["claimed_task_ids"]) == {assignment["task_id"] for assignment in payload["assignments"]}
+    assert all(assignment["lease_id"] for assignment in payload["assignments"])
+    assert payload["snapshot"]["metrics"]["active_lease_count"] == 2
+
+    blocked_by_capacity = client.post(
+        "/engagements/eng-agent-runtime-tick-1/agent-runtime:scheduler-tick",
+        json={
+            "ensure_plan_materialized": True,
+            "include_planned": True,
+            "agent_roles": ["web_asset_intelligence"],
+            "max_claims": 2,
+            "max_active_leases": 2,
+        },
+    )
+    assert blocked_by_capacity.status_code == 200
+    assert blocked_by_capacity.json()["assignments"] == []
+    assert "active lease limit" in blocked_by_capacity.json()["reason"]
+    events = client.get("/engagements/eng-agent-runtime-tick-1/events").json()["events"]
+    assert any(event["event_type"] == "agent_runtime.scheduler_tick" for event in events)
+
+
 def test_control_plane_api_supports_runtime_task_lease_heartbeat_release_and_retry() -> None:
     client = TestClient(create_app())
     client.post(

@@ -278,6 +278,55 @@ class AgentRuntimeTaskClaimResponse(BaseModel):
     snapshot: AgentRuntimeSnapshot
 
 
+class AgentRuntimeSchedulerTickRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="runtime_scheduler", min_length=1, max_length=120)
+    ensure_plan_materialized: bool = True
+    include_supervisor: bool = False
+    include_completed: bool = False
+    include_planned: bool = True
+    include_waiting_user: bool = False
+    agent_roles: tuple[AgentRuntimeRole, ...] = Field(default_factory=tuple)
+    worker_kinds: tuple[AgentRuntimeWorkerKind, ...] = Field(default_factory=tuple)
+    target_asset_ids: tuple[str, ...] = Field(default_factory=tuple)
+    host_run_id: str | None = Field(default=None, max_length=180)
+    max_claims: int = Field(default=4, ge=1, le=64)
+    max_active_leases: int = Field(default=8, ge=1, le=256)
+    per_role_limit: dict[AgentRuntimeRole, int] = Field(default_factory=dict)
+    ttl_seconds: int = Field(default=1800, ge=30, le=86400)
+    holder_prefix: str = Field(default="worker", min_length=1, max_length=80)
+    worker_id_prefix: str = Field(default="worker", min_length=1, max_length=80)
+    reason: str = Field(default="scheduler tick", max_length=800)
+
+
+class AgentRuntimeSchedulerAssignment(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    task_id: str
+    agent_role: AgentRuntimeRole
+    worker_kind: AgentRuntimeWorkerKind
+    holder_id: str
+    worker_id: str
+    lease_id: str
+    target_asset_ids: tuple[str, ...] = Field(default_factory=tuple)
+    host_run_id: str | None = None
+
+
+class AgentRuntimeSchedulerTickResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    tick_id: str
+    materialized_task_ids: tuple[str, ...] = Field(default_factory=tuple)
+    claimed_task_ids: tuple[str, ...] = Field(default_factory=tuple)
+    skipped_task_ids: tuple[str, ...] = Field(default_factory=tuple)
+    assignments: tuple[AgentRuntimeSchedulerAssignment, ...] = Field(default_factory=tuple)
+    events: tuple[AgentEvent, ...] = Field(default_factory=tuple)
+    reason: str = ""
+    snapshot: AgentRuntimeSnapshot
+
+
 class AgentRuntimeTaskReleaseRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -772,6 +821,56 @@ def claimable_task_from_snapshot(
             continue
         return task, tuple(dict.fromkeys(skipped)), "claimed highest-priority matching runtime task"
     return None, tuple(dict.fromkeys(skipped)), "no ready runtime task matched the claim criteria"
+
+
+def claimable_task_for_scheduler_tick(
+    snapshot: AgentRuntimeSnapshot,
+    request: AgentRuntimeSchedulerTickRequest,
+) -> tuple[AgentRuntimeTask | None, tuple[str, ...], str]:
+    active_lease_count = sum(1 for task in snapshot.tasks if task.lease is not None and task.lease.status == "active")
+    if active_lease_count >= request.max_active_leases:
+        return None, (), f"active lease limit reached: {active_lease_count}/{request.max_active_leases}"
+    allowed_statuses: set[str] = {"ready"}
+    if request.include_planned:
+        allowed_statuses.add("planned")
+    if request.include_waiting_user:
+        allowed_statuses.add("waiting_user")
+    allowed_roles = set(request.agent_roles)
+    allowed_kinds = set(request.worker_kinds)
+    requested_assets = set(request.target_asset_ids)
+    active_by_role: dict[str, int] = {}
+    for task in snapshot.tasks:
+        if task.lease is not None and task.lease.status == "active":
+            active_by_role[task.agent_role] = active_by_role.get(task.agent_role, 0) + 1
+    skipped: list[str] = []
+    for task in sorted(snapshot.tasks, key=lambda item: (-item.priority, item.created_at, item.task_id)):
+        if task.status not in allowed_statuses:
+            skipped.append(task.task_id)
+            continue
+        if task.lease is not None and task.lease.status == "active":
+            skipped.append(task.task_id)
+            continue
+        if task.worker_kind == "supervisor" and not request.include_supervisor:
+            skipped.append(task.task_id)
+            continue
+        if allowed_roles and task.agent_role not in allowed_roles:
+            skipped.append(task.task_id)
+            continue
+        if allowed_kinds and task.worker_kind not in allowed_kinds:
+            skipped.append(task.task_id)
+            continue
+        if request.host_run_id is not None and task.host_run_id != request.host_run_id:
+            skipped.append(task.task_id)
+            continue
+        if requested_assets and not requested_assets.intersection(set(task.target_asset_ids)):
+            skipped.append(task.task_id)
+            continue
+        role_limit = request.per_role_limit.get(task.agent_role)
+        if role_limit is not None and active_by_role.get(task.agent_role, 0) >= role_limit:
+            skipped.append(task.task_id)
+            continue
+        return task, tuple(dict.fromkeys(skipped)), "scheduler selected highest-priority matching runtime task"
+    return None, tuple(dict.fromkeys(skipped)), "no claimable runtime task matched scheduler policy"
 
 
 MappingLike = dict[str, Any]
