@@ -6,6 +6,8 @@ import type {
   AgentEvent,
   AgentContextResponse,
   AgentProposalEvaluationResponse,
+  AgentToolCapabilityCatalog,
+  AgentRuntimeSnapshot,
   AgentActionCandidate,
   AgentActionCandidateListResponse,
   AgentActionRetryPreviewResponse,
@@ -425,6 +427,8 @@ export default function App() {
   const [flowEval, setFlowEval] = useState<FlowEvalResponse | null>(null);
   const [conformance, setConformance] = useState<ConformanceReportResponse | null>(null);
   const [agentContext, setAgentContext] = useState<AgentContextResponse | null>(null);
+  const [agentToolCatalog, setAgentToolCatalog] = useState<AgentToolCapabilityCatalog | null>(null);
+  const [agentRuntime, setAgentRuntime] = useState<AgentRuntimeSnapshot | null>(null);
   const [agentContextNotice, setAgentContextNotice] = useState("Load guidance to inspect the current autonomy envelope.");
   const [agentAutonomyOverride, setAgentAutonomyOverride] = useState("auto");
   const [proposalEvaluation, setProposalEvaluation] = useState<AgentProposalEvaluationResponse | null>(null);
@@ -559,6 +563,10 @@ export default function App() {
     () => selectedAssets.filter((asset) => asset.status === "approved" && assessedAssetIds.has(asset.asset_id)),
     [selectedAssets, assessedAssetIds],
   );
+  const activeAgentToolCatalog = useMemo(
+    () => agentToolCatalog || agentContext?.tool_catalog || null,
+    [agentToolCatalog, agentContext],
+  );
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -614,6 +622,8 @@ export default function App() {
       setLastWebProbe(null);
       setAgentActionRetryPreview(null);
       setAgentContext(null);
+      setAgentToolCatalog(null);
+      setAgentRuntime(null);
       setProposalEvaluation(null);
       setAgentContextNotice("Load guidance to inspect the current autonomy envelope.");
       void refreshEngagement(currentEngagementId);
@@ -711,6 +721,7 @@ export default function App() {
       graphPayload,
       evidencePayload,
       readinessPayload,
+      runtimePayload,
       conformancePayload,
       hostEvidenceSyncPayload,
       hostRunPayload,
@@ -725,6 +736,7 @@ export default function App() {
       safe(api.assetGraph(engagementId) as Promise<AssetGraphResponse>),
       safe(api.evidence(engagementId) as Promise<{ evidence_refs: EvidenceReference[] }>),
       safe(api.readiness(engagementId) as Promise<ReadinessResponse>),
+      safe(api.agentRuntime(engagementId) as Promise<AgentRuntimeSnapshot>),
       safe(api.conformance(engagementId) as Promise<ConformanceReportResponse>),
       safe(api.hostEvidenceSyncs(engagementId) as Promise<HostRunEvidenceSyncListResponse>),
       safe(api.hostRuns(engagementId) as Promise<{ host_runs: HostRunRecord[] }>),
@@ -739,6 +751,7 @@ export default function App() {
     if (graphPayload) setAssetGraph(graphPayload);
     if (evidencePayload) setEvidenceRefs(evidencePayload.evidence_refs || []);
     if (readinessPayload) setReadiness(readinessPayload);
+    if (runtimePayload) setAgentRuntime(runtimePayload);
     if (conformancePayload) setConformance(conformancePayload);
     if (hostEvidenceSyncPayload) setHostEvidenceSyncs(hostEvidenceSyncPayload.syncs || []);
     if (hostRunPayload) setHostRuns(hostRunPayload.host_runs || []);
@@ -798,8 +811,31 @@ export default function App() {
       max_skill_recommendations: 5,
     })) as AgentContextResponse;
     setAgentContext(payload);
+    setAgentToolCatalog(payload.tool_catalog);
     setAgentContextNotice(
       `Loaded ${payload.agent_role} guidance: ${payload.guidance_policy.autonomy_mode} / ${compact(payload.context_fingerprint, 16)}.`,
+    );
+  }
+
+  async function inspectAgentToolCatalog() {
+    const request = {
+      agent_role: selectedHostRunId ? "host_pentest" : "auto",
+      asset_ids: selectedAssetIds,
+      host_run_id: selectedHostRunId || null,
+      autonomy_mode_override: agentAutonomyOverride === "auto" ? null : agentAutonomyOverride,
+      max_tools: 32,
+      include_hidden: false,
+      include_unregistered: true,
+    };
+    const payload = currentEngagementId
+      ? ((await api.inspectEngagementAgentTools(currentEngagementId, request)) as AgentToolCapabilityCatalog)
+      : ((await api.inspectAgentTools({
+          ...request,
+          current_phase: flowState?.current_phase || "report",
+        })) as AgentToolCapabilityCatalog);
+    setAgentToolCatalog(payload);
+    setAgentContextNotice(
+      `Tool catalog refreshed: ${payload.callable_tools.length} callable / ${payload.unavailable_tools.length} missing.`,
     );
   }
 
@@ -2115,7 +2151,92 @@ export default function App() {
                   <button onClick={() => runAction(loadAgentGuidanceContext, "Load Agent guidance failed")}>
                     Load Agent guidance
                   </button>
+                  <button onClick={() => runAction(inspectAgentToolCatalog, "Inspect Agent tools failed")}>
+                    Refresh tool catalog
+                  </button>
                 </div>
+                {activeAgentToolCatalog ? (
+                  <div className="callout">
+                    <div className="worker-report-head">
+                      <strong>Tool capability catalog</strong>
+                      <Badge tone={activeAgentToolCatalog.unavailable_tools.length ? "warn" : "ok"}>
+                        {activeAgentToolCatalog.callable_tools.length} callable
+                      </Badge>
+                    </div>
+                    <div className="summary-strip">
+                      <span>{activeAgentToolCatalog.agent_role}</span>
+                      <span>{activeAgentToolCatalog.current_phase}</span>
+                      <span>MCP bootstrap {activeAgentToolCatalog.bootstrap_tools.length}</span>
+                      <span>missing {activeAgentToolCatalog.unavailable_tools.length}</span>
+                      <span>unregistered {activeAgentToolCatalog.available_unregistered.length}</span>
+                    </div>
+                    <p className="muted">{compact(activeAgentToolCatalog.discovery_strategy, 260)}</p>
+                    <div className="two-column-list">
+                      <div>
+                        <h4>Callable now</h4>
+                        <ul className="compact-list">
+                          {activeAgentToolCatalog.callable_tools.slice(0, 6).map((tool) => (
+                            <li key={tool.tool_id}>
+                              <strong>{tool.tool_id}</strong>{" "}
+                              <Badge tone={tool.risk_level === "high" ? "warn" : "ready"}>{tool.tool_group}</Badge>
+                              <br />
+                              <span className="muted">
+                                {tool.binary} / {tool.source}
+                                {tool.requires_human_gate ? " / human gate" : ""}
+                              </span>
+                            </li>
+                          ))}
+                          {!activeAgentToolCatalog.callable_tools.length ? <li>No callable target tools in this envelope.</li> : null}
+                        </ul>
+                      </div>
+                      <div>
+                        <h4>Missing or blocked</h4>
+                        <ul className="compact-list">
+                          {activeAgentToolCatalog.unavailable_tools.slice(0, 5).map((tool) => (
+                            <li key={tool.tool_id}>
+                              <strong>{tool.tool_id}</strong>{" "}
+                              <Badge tone="warn">{tool.availability}</Badge>
+                              <br />
+                              <span className="muted">{compact(tool.repair_hint || tool.missing_reason || "-", 150)}</span>
+                            </li>
+                          ))}
+                          {!activeAgentToolCatalog.unavailable_tools.length ? <li>No missing registered tools detected.</li> : null}
+                        </ul>
+                      </div>
+                    </div>
+                    <details>
+                      <summary>Tool groups and prompt instructions</summary>
+                      <div className="two-column-list">
+                        <div>
+                          <h4>Groups</h4>
+                          <ul className="compact-list">
+                            {activeAgentToolCatalog.group_summaries.slice(0, 8).map((group) => (
+                              <li key={group.tool_group}>
+                                <strong>{group.tool_group}</strong> {group.callable}/{group.total} callable
+                                {group.missing ? ` / ${group.missing} missing` : ""}
+                                <br />
+                                <span className="muted">{group.examples.slice(0, 4).join(", ") || "-"}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                        <div>
+                          <h4>Instructions</h4>
+                          <ul className="compact-list">
+                            {activeAgentToolCatalog.prompt_instructions.slice(0, 4).map((item) => (
+                              <li key={item}>{compact(item, 180)}</li>
+                            ))}
+                            {activeAgentToolCatalog.warnings.slice(0, 3).map((item) => (
+                              <li key={item}>
+                                <Badge tone="warn">warning</Badge> {compact(item, 160)}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      </div>
+                    </details>
+                  </div>
+                ) : null}
                 {agentContext ? (
                   <>
                     <div className="summary-strip">
@@ -2150,6 +2271,41 @@ export default function App() {
                         </ul>
                       </div>
                     )}
+                    {agentContext.runtime_context ? (
+                      <div className="callout">
+                        <strong>Runtime graph</strong>
+                        <p className="muted">
+                          task {compact(agentContext.runtime_context.current_task_id, 24)} · session{" "}
+                          {compact(agentContext.runtime_context.session_id, 24)} · worker{" "}
+                          {agentContext.runtime_context.worker_kind} · window{" "}
+                          {agentContext.runtime_context.context_window.overflow_state} · retained{" "}
+                          {agentContext.runtime_context.context_window.retained_tokens}/
+                          {agentContext.runtime_context.context_window.max_context_tokens}
+                        </p>
+                        <div className="two-column-list">
+                          <div>
+                            <h4>Worker plan</h4>
+                            <ul className="compact-list">
+                              {agentContext.runtime_context.worker_plan.slice(0, 4).map((worker) => (
+                                <li key={worker.worker_id}>
+                                  <strong>{worker.worker_kind}</strong> <Badge tone={worker.status}>{worker.status}</Badge>
+                                  <br />
+                                  <span className="muted">{compact(worker.next_action, 130)}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                          <div>
+                            <h4>Compression hints</h4>
+                            <ul className="compact-list">
+                              {agentContext.runtime_context.context_window.deferred_resource_hints.slice(0, 3).map((hint) => (
+                                <li key={hint}>{compact(hint, 150)}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        </div>
+                      </div>
+                    ) : null}
                     <div className="two-column-list">
                       <div>
                         <h4>Hard boundaries</h4>
@@ -2320,6 +2476,17 @@ export default function App() {
                   </button>
                   {proposalEvaluation ? (
                     <div className="retry-preview">
+                      {proposalEvaluation.resolved_tool ? (
+                        <div className="summary-strip">
+                          <span>tool={proposalEvaluation.resolved_tool.tool_id}</span>
+                          <span>{proposalEvaluation.resolved_tool.source}</span>
+                          <span>{proposalEvaluation.resolved_tool.binary}</span>
+                          <span>{proposalEvaluation.resolved_tool.tool_group}</span>
+                          <span>{proposalEvaluation.resolved_tool.availability}</span>
+                        </div>
+                      ) : proposalForm.toolName.trim() ? (
+                        <p className="muted">No exact catalog tool matched this proposal name.</p>
+                      ) : null}
                       <p>
                         <strong>{proposalEvaluation.action_cue}</strong> · {proposalEvaluation.prompt_hint}
                       </p>
@@ -2380,6 +2547,119 @@ export default function App() {
             </>
           ) : (
             <Empty>Create an engagement to see stage gates and recommended actions.</Empty>
+          )}
+        </Panel>
+
+        <Panel title="Agent Runtime Board" eyebrow="Tasks + sessions + context window" span="span-8">
+          {agentRuntime ? (
+            <>
+              <div className="summary-strip">
+                <Badge tone={agentRuntime.context_window.overflow_state === "ok" ? "ok" : "warn"}>
+                  {agentRuntime.context_window.overflow_state}
+                </Badge>
+                <span>{agentRuntime.current_phase}</span>
+                <span>{agentRuntime.tasks.length} tasks</span>
+                <span>{agentRuntime.sessions.length} sessions</span>
+                <span>{agentRuntime.workers.length} workers</span>
+                <span>{compact(agentRuntime.current_task_id, 18)}</span>
+              </div>
+              <div className="callout">
+                <div className="worker-report-head">
+                  <strong>Context window</strong>
+                  <Badge tone={agentRuntime.context_window.overflow_state === "ok" ? "ok" : "warn"}>
+                    {agentRuntime.context_window.retained_tokens}/{agentRuntime.context_window.max_context_tokens}
+                  </Badge>
+                </div>
+                <p className="muted">
+                  {agentRuntime.context_window.strategy} · raw {agentRuntime.context_window.estimated_input_tokens} · retained{" "}
+                  {agentRuntime.context_window.retained_tokens} · compressed {agentRuntime.context_window.compressed_tokens}
+                </p>
+                <div className="two-column-list">
+                  <div>
+                    <h4>Pinned / hot / retrieved</h4>
+                    <ul className="compact-list">
+                      {agentRuntime.context_window.sections.slice(0, 6).map((section) => (
+                        <li key={section.section_id}>
+                          <strong>{section.title}</strong>{" "}
+                          <Badge tone={section.priority === "pinned" ? "ok" : section.priority === "hot" ? "ready" : "neutral"}>
+                            {section.priority}
+                          </Badge>
+                          <br />
+                          <span className="muted">
+                            {compact(section.reason, 150)} · {section.estimated_tokens} tokens
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                  <div>
+                    <h4>Deferred loaders</h4>
+                    <ul className="compact-list">
+                      {agentRuntime.context_window.deferred_resource_hints.slice(0, 4).map((hint) => (
+                        <li key={hint}>{compact(hint, 150)}</li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              </div>
+              <div className="two-column-list">
+                <div>
+                  <h4>Active tasks</h4>
+                  <ul className="compact-list">
+                    {agentRuntime.tasks.slice(0, 6).map((task) => (
+                      <li key={task.task_id}>
+                        <strong>{task.title}</strong> <Badge tone={task.status}>{task.status}</Badge>
+                        <br />
+                        <span className="muted">
+                          {compact(task.objective, 130)} / {task.worker_kind} / {compact(task.next_action, 120)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                <div>
+                  <h4>Worker plan</h4>
+                  <ul className="compact-list">
+                    {agentRuntime.workers.slice(0, 6).map((worker) => (
+                      <li key={worker.worker_id}>
+                        <strong>{worker.worker_kind}</strong> <Badge tone={worker.status}>{worker.status}</Badge>
+                        <br />
+                        <span className="muted">
+                          {worker.agent_role} / {worker.input_contract}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+              <details>
+                <summary>Session summaries</summary>
+                <ul className="compact-list">
+                  {agentRuntime.sessions.slice(0, 5).map((session) => (
+                    <li key={session.session_id}>
+                      <strong>{session.agent_role}</strong> <Badge tone={session.status}>{session.status}</Badge>{" "}
+                      {compact(session.session_id, 20)} / route {compact(session.model_route, 24)} / task{" "}
+                      {compact(session.root_task_id, 20)}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+              <details>
+                <summary>Runtime notes</summary>
+                <ul className="compact-list">
+                  {agentRuntime.warnings.slice(0, 4).map((warning) => (
+                    <li key={warning}>
+                      <Badge tone="warn">warning</Badge> {compact(warning, 160)}
+                    </li>
+                  ))}
+                  {agentRuntime.recommended_actions.slice(0, 4).map((action) => (
+                    <li key={action}>{compact(action, 160)}</li>
+                  ))}
+                </ul>
+              </details>
+            </>
+          ) : (
+            <Empty>Load an engagement to inspect task, session, and context window state.</Empty>
           )}
         </Panel>
 
@@ -2772,6 +3052,14 @@ export default function App() {
                       {lastWebProbe.run.run_id} · context{" "}
                       {compact(lastWebProbe.run.agent_context?.context_fingerprint || "-", 18)}
                     </p>
+                    {lastWebProbe.run.agent_context ? (
+                      <div className="summary-strip">
+                        <span>{lastWebProbe.run.agent_context.autonomy_mode || "autonomy n/a"}</span>
+                        <span>tools {lastWebProbe.run.agent_context.callable_tool_ids.length}</span>
+                        <span>missing {lastWebProbe.run.agent_context.missing_tool_ids.length}</span>
+                        <span>{lastWebProbe.run.agent_context.current_phase || "phase n/a"}</span>
+                      </div>
+                    ) : null}
                   </div>
                   <div className="worker-report-grid">
                     {lastWebProbe.run.worker_reports.slice(0, 4).map((report, index) => (

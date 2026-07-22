@@ -62,6 +62,8 @@ def summarize_v2_agent_context(payload: dict[str, Any] | None) -> dict[str, Any]
     operator_intake = _operator_intake_summary(payload.get("operator_intake"))
     conversation_tail = _operator_conversation_tail(payload.get("conversation_tail"))
     context_cache = _context_cache_summary(payload.get("context_cache"))
+    runtime_context = _runtime_context_summary(payload.get("runtime_context"))
+    tool_catalog = _tool_catalog_summary(payload.get("tool_catalog"))
     return {
         "kind": AGENT_CONTEXT_SUMMARY_KIND,
         "schema_version": str(payload.get("schema_version") or ""),
@@ -75,6 +77,8 @@ def summarize_v2_agent_context(payload: dict[str, Any] | None) -> dict[str, Any]
         "operator_intake": operator_intake,
         "conversation_tail": conversation_tail,
         "context_cache": context_cache,
+        "runtime_context": runtime_context,
+        "tool_catalog": tool_catalog,
         "target_assets": _target_assets(payload.get("target_assets")),
         "host_run": {
             "run_id": str(host_run.get("run_id") or ""),
@@ -160,6 +164,9 @@ def compose_v2_system_context(summary: dict[str, Any] | None) -> str:
     runtime_policy = _dict(summary.get("runtime_policy"))
     operator_intake = _dict(summary.get("operator_intake"))
     context_cache = _dict(summary.get("context_cache"))
+    runtime_context = _dict(summary.get("runtime_context"))
+    runtime_window = _dict(runtime_context.get("context_window"))
+    tool_catalog = _dict(summary.get("tool_catalog"))
     conversation_tail = _list(summary.get("conversation_tail"))
     role_budget = _dict(runtime_policy.get("role_budget"))
     hard_boundaries = "; ".join(_strings(guidance_policy.get("hard_boundaries"), limit=3, chars=220))
@@ -173,6 +180,10 @@ def compose_v2_system_context(summary: dict[str, Any] | None) -> str:
         f"- operator_intake plan={operator_intake.get('plan_id') or 'none'} start={operator_intake.get('start_phase') or 'unknown'} intent={operator_intake.get('inferred_intent') or 'unknown'} goal={operator_intake.get('normalized_goal') or summary.get('requested_goal') or ''}",
         f"- context_cache key={context_cache.get('cache_key') or 'none'} enabled={context_cache.get('enabled')} start_hint={context_cache.get('start_phase_hint') or 'unknown'} invalidation={'; '.join(_strings(context_cache.get('invalidation_signals'), limit=3, chars=180))}",
         f"- recent_state={' | '.join(str(item.get('summary') or '') for item in conversation_tail[-3:] if isinstance(item, dict))}",
+        f"- runtime task={runtime_context.get('current_task_id') or 'none'} session={runtime_context.get('session_id') or 'none'} worker={runtime_context.get('worker_kind') or 'unknown'} window={runtime_window.get('overflow_state') or 'unknown'} retained={runtime_window.get('retained_tokens') or 0}/{runtime_window.get('max_context_tokens') or 'default'}",
+        f"- runtime_workers={', '.join(_runtime_worker_labels(runtime_context.get('worker_plan'), limit=6))}",
+        f"- tool_catalog callable={tool_catalog.get('callable_tool_count') or 0} missing={tool_catalog.get('missing_tool_count') or 0} top={', '.join(_strings(tool_catalog.get('top_callable_tools'), limit=8, chars=80))}",
+        f"- tool_strategy={tool_catalog.get('discovery_strategy') or ''}",
         f"- autonomy_mode={guidance_policy.get('autonomy_mode') or 'unknown'}; explore inside the envelope, use drift/stall signals to change tactics, and reserve hard stops for scope, evidence, or gated high-risk execution.",
         f"- role_model={model_provider.get('provider') or 'unknown'}/{model_provider.get('model') or 'unknown'} route={model_provider.get('selected_route') or 'primary'} context_tokens={role_budget.get('max_context_tokens') or 'default'} output_tokens={role_budget.get('max_output_tokens') or 'default'} run_token_budget={role_budget.get('per_run_token_budget') or 'default'} max_tool_calls={role_budget.get('max_tool_calls') or 'default'} fallback={model_provider.get('fallback_configured_count') or 0}/{model_provider.get('fallback_count') or 0}",
         f"- hard_boundaries={hard_boundaries}",
@@ -325,6 +336,149 @@ def _context_cache_summary(value: Any) -> dict[str, Any]:
         "cache_policy": _dict(cache.get("cache_policy")),
         "reusable_summaries": _strings(cache.get("reusable_summaries"), limit=8, chars=260),
         "invalidation_signals": _strings(cache.get("invalidation_signals"), limit=8, chars=220),
+    }
+
+
+def _runtime_context_summary(value: Any) -> dict[str, Any]:
+    runtime = _dict(value)
+    context_window = _runtime_context_window_summary(runtime.get("context_window"))
+    worker_plan = [_runtime_worker_summary(item) for item in _list(runtime.get("worker_plan"))[:10]]
+    return {
+        "schema_version": str(runtime.get("schema_version") or ""),
+        "engagement_id": str(runtime.get("engagement_id") or ""),
+        "agent_role": str(runtime.get("agent_role") or ""),
+        "current_phase": str(runtime.get("current_phase") or ""),
+        "session_id": str(runtime.get("session_id") or ""),
+        "current_task_id": str(runtime.get("current_task_id") or ""),
+        "parent_task_id": str(runtime.get("parent_task_id") or ""),
+        "worker_kind": str(runtime.get("worker_kind") or ""),
+        "context_fingerprint": str(runtime.get("context_fingerprint") or ""),
+        "context_window": context_window,
+        "worker_plan": worker_plan,
+        "task_refs": _strings(runtime.get("task_refs"), limit=12, chars=180),
+        "session_refs": _strings(runtime.get("session_refs"), limit=12, chars=180),
+        "orchestration_policy": _strings(runtime.get("orchestration_policy"), limit=6, chars=260),
+    }
+
+
+def _runtime_context_window_summary(value: Any) -> dict[str, Any]:
+    window = _dict(value)
+    sections = [_runtime_context_section_summary(item) for item in _list(window.get("sections"))[:8]]
+    return {
+        "schema_version": str(window.get("schema_version") or ""),
+        "strategy": str(window.get("strategy") or ""),
+        "max_context_tokens": _int_or_none(window.get("max_context_tokens")) or 0,
+        "estimated_input_tokens": _int_or_none(window.get("estimated_input_tokens")) or 0,
+        "retained_tokens": _int_or_none(window.get("retained_tokens")) or 0,
+        "compressed_tokens": _int_or_none(window.get("compressed_tokens")) or 0,
+        "raw_item_count": _int_or_none(window.get("raw_item_count")) or len(sections),
+        "retained_item_count": _int_or_none(window.get("retained_item_count")) or 0,
+        "compressed_item_count": _int_or_none(window.get("compressed_item_count")) or 0,
+        "overflow_state": str(window.get("overflow_state") or ""),
+        "pinned_refs": _strings(window.get("pinned_refs"), limit=12, chars=180),
+        "sections": sections,
+        "compression_notes": _strings(window.get("compression_notes"), limit=4, chars=260),
+        "deferred_resource_hints": _strings(window.get("deferred_resource_hints"), limit=5, chars=260),
+    }
+
+
+def _runtime_context_section_summary(value: Any) -> dict[str, Any]:
+    section = _dict(value)
+    return {
+        "section_id": str(section.get("section_id") or ""),
+        "title": _clip(section.get("title"), 180),
+        "source": _clip(section.get("source"), 160),
+        "priority": str(section.get("priority") or ""),
+        "estimated_tokens": _int_or_none(section.get("estimated_tokens")) or 0,
+        "retained": bool(section.get("retained")) if "retained" in section else False,
+        "reason": _clip(section.get("reason"), 240),
+        "refs": _strings(section.get("refs"), limit=8, chars=160),
+    }
+
+
+def _runtime_worker_summary(value: Any) -> dict[str, Any]:
+    worker = _dict(value)
+    return {
+        "worker_id": str(worker.get("worker_id") or ""),
+        "worker_kind": str(worker.get("worker_kind") or ""),
+        "agent_role": str(worker.get("agent_role") or ""),
+        "status": str(worker.get("status") or ""),
+        "owns_tools": bool(worker.get("owns_tools")) if "owns_tools" in worker else False,
+        "owns_attack_tools": bool(worker.get("owns_attack_tools")) if "owns_attack_tools" in worker else False,
+        "target_asset_ids": _strings(worker.get("target_asset_ids"), limit=8, chars=120),
+        "host_run_id": str(worker.get("host_run_id") or ""),
+        "input_contract": _clip(worker.get("input_contract"), 220),
+        "output_contract": _clip(worker.get("output_contract"), 220),
+        "next_action": _clip(worker.get("next_action"), 260),
+    }
+
+
+def _runtime_worker_labels(value: Any, *, limit: int) -> list[str]:
+    labels: list[str] = []
+    for item in _list(value)[:limit]:
+        worker = _dict(item)
+        label = f"{worker.get('worker_kind') or 'worker'}:{worker.get('status') or 'unknown'}"
+        labels.append(_clip(label, 120))
+    return labels
+
+
+def _tool_catalog_summary(value: Any) -> dict[str, Any]:
+    catalog = _dict(value)
+    callable_tools = [_tool_capability_summary(item) for item in _list(catalog.get("callable_tools"))[:12]]
+    unavailable_tools = [_tool_capability_summary(item) for item in _list(catalog.get("unavailable_tools"))[:8]]
+    unregistered_tools = [_tool_capability_summary(item) for item in _list(catalog.get("available_unregistered"))[:8]]
+    group_summaries = [_tool_group_summary(item) for item in _list(catalog.get("group_summaries"))[:10]]
+    return {
+        "schema_version": str(catalog.get("schema_version") or ""),
+        "agent_role": str(catalog.get("agent_role") or ""),
+        "current_phase": str(catalog.get("current_phase") or ""),
+        "tools_path": _clip(catalog.get("tools_path"), 260),
+        "phase_filters": _strings(catalog.get("phase_filters"), limit=12, chars=120),
+        "discovery_strategy": _clip(catalog.get("discovery_strategy"), 500),
+        "top_callable_tools": [tool["tool_id"] for tool in callable_tools[:8] if tool.get("tool_id")],
+        "missing_tools": [tool["tool_id"] for tool in unavailable_tools[:8] if tool.get("tool_id")],
+        "callable_tool_count": len(callable_tools),
+        "missing_tool_count": len(unavailable_tools),
+        "available_unregistered_count": len(unregistered_tools),
+        "callable_tools": callable_tools,
+        "unavailable_tools": unavailable_tools,
+        "available_unregistered": unregistered_tools,
+        "group_summaries": group_summaries,
+        "prompt_instructions": _strings(catalog.get("prompt_instructions"), limit=6, chars=260),
+        "warnings": _strings(catalog.get("warnings"), limit=6, chars=260),
+    }
+
+
+def _tool_capability_summary(value: Any) -> dict[str, Any]:
+    tool = _dict(value)
+    return {
+        "tool_id": str(tool.get("tool_id") or ""),
+        "source": str(tool.get("source") or ""),
+        "binary": str(tool.get("binary") or ""),
+        "category": str(tool.get("category") or ""),
+        "tool_group": str(tool.get("tool_group") or ""),
+        "risk_level": str(tool.get("risk_level") or ""),
+        "availability": str(tool.get("availability") or ""),
+        "callable": bool(tool.get("callable")) if "callable" in tool else False,
+        "requires_human_gate": bool(tool.get("requires_human_gate")) if "requires_human_gate" in tool else False,
+        "input_keys": _strings(tool.get("input_keys"), limit=10, chars=80),
+        "retry_strategies": _strings(tool.get("retry_strategies"), limit=5, chars=120),
+        "repair_hint": _clip(tool.get("repair_hint"), 220),
+        "usage_hint": _clip(tool.get("usage_hint"), 260),
+        "mcp_name": str(tool.get("mcp_name") or ""),
+    }
+
+
+def _tool_group_summary(value: Any) -> dict[str, Any]:
+    group = _dict(value)
+    return {
+        "tool_group": str(group.get("tool_group") or ""),
+        "total": _int_or_none(group.get("total")) or 0,
+        "callable": _int_or_none(group.get("callable")) or 0,
+        "available": _int_or_none(group.get("available")) or 0,
+        "missing": _int_or_none(group.get("missing")) or 0,
+        "risk_levels": _strings(group.get("risk_levels"), limit=6, chars=80),
+        "examples": _strings(group.get("examples"), limit=6, chars=80),
     }
 
 

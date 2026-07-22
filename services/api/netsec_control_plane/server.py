@@ -24,6 +24,7 @@ class ServerSettings(BaseModel):
     auth_enabled: bool = False
     database_url: str | None = None
     runtime_config_path: str = "configs/lab.example.yaml"
+    tools_path: str = "configs/tools.example.yaml"
     model_defaults: ModelProviderDefaults = Field(default_factory=ModelProviderDefaults)
     knowledge_embedding: KnowledgeEmbeddingConfig = Field(default_factory=KnowledgeEmbeddingConfig)
 

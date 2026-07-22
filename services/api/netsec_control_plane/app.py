@@ -90,6 +90,16 @@ from netsec_web_intel_agent import (
 )
 
 from .agent_actions import collect_agent_action_candidates
+from .agent_runtime import (
+    AgentRuntimeContext,
+    AgentRuntimeMutationResponse,
+    AgentRuntimeSnapshot,
+    AgentRuntimeTaskCreateRequest,
+    AgentRuntimeTaskUpdateRequest,
+    build_agent_runtime_context_from_payload,
+    build_agent_runtime_snapshot,
+    task_from_create_request,
+)
 from .conformance import ConformanceReportResponse, build_conformance_report
 from .engagements import EngagementCreateRequest
 from .flow_eval import FlowEvalRequest, FlowEvalResponse, run_flow_eval_scenario
@@ -121,6 +131,12 @@ from .reporting import EngagementReportResponse, build_engagement_report, markdo
 from .server import ServerSettings, require_safe_bind
 from .sql_store import create_control_plane_store
 from .store import ControlPlaneStore, EngagementRecord, WebAssessmentRecord
+from .tool_capabilities import (
+    AgentToolCapability,
+    AgentToolCapabilityCatalog,
+    AgentToolCatalogRequest,
+    build_agent_tool_catalog,
+)
 
 
 class EngagementResponse(BaseModel):
@@ -576,6 +592,8 @@ class AgentContextResponse(BaseModel):
     conversation_tail: tuple[OperatorConversationTurn, ...] = Field(default_factory=tuple)
     context_cache: AgentContextCacheSnapshot
     model_provider: RoleModelProviderStatus | None = None
+    runtime_context: AgentRuntimeContext
+    tool_catalog: AgentToolCapabilityCatalog
     skill_context: SkillRecommendationContext
     skill_recommendations: tuple[SkillRecommendation, ...] = Field(default_factory=tuple)
     knowledge_query: KnowledgeQuery
@@ -630,6 +648,7 @@ class AgentProposalEvaluationResponse(BaseModel):
     agent_context_fingerprint: str
     agent_role: Literal["supervisor", "web_asset_intelligence", "host_pentest"]
     autonomy_mode: str
+    resolved_tool: AgentToolCapability | None = None
     decision: Literal["allow", "allow_with_cautions", "needs_evidence", "needs_user_gate", "drift_repair", "block"]
     action_cue: Literal["continue", "continue_carefully", "collect_evidence", "ask_operator", "repair_plan", "stop"]
     reasons: tuple[str, ...] = Field(default_factory=tuple)
@@ -962,6 +981,38 @@ def create_app(
             if active_knowledge_sql_store is not None
             else None
         )
+        web_tool_safety = _build_agent_safety_policy(
+            agent_role="web_asset_intelligence",
+            flow_state=flow_state,
+            host_run=None,
+            scope_snapshot=engagement.scope_snapshot,
+        )
+        host_tool_safety = _build_agent_safety_policy(
+            agent_role="host_pentest",
+            flow_state=flow_state,
+            host_run=host_runs[-1] if host_runs else None,
+            scope_snapshot=engagement.scope_snapshot,
+        )
+        agent_tool_catalogs = (
+            build_agent_tool_catalog(
+                agent_role="web_asset_intelligence",
+                current_phase=flow_state.current_phase,
+                tools_path=active_settings.tools_path,
+                allowed_tool_groups=web_tool_safety.allowed_tool_groups,
+                blocked_tool_groups=web_tool_safety.blocked_tool_groups,
+                include_hidden=False,
+                include_unregistered=True,
+            ),
+            build_agent_tool_catalog(
+                agent_role="host_pentest",
+                current_phase=flow_state.current_phase,
+                tools_path=active_settings.tools_path,
+                allowed_tool_groups=host_tool_safety.allowed_tool_groups,
+                blocked_tool_groups=host_tool_safety.blocked_tool_groups,
+                include_hidden=False,
+                include_unregistered=True,
+            ),
+        )
         return build_readiness_summary(
             settings=active_settings,
             engagement=engagement,
@@ -979,6 +1030,7 @@ def create_app(
             skill_draft_count=len(active_skill_draft_store.list_draft_records()),
             knowledge_source_count=len(knowledge_entries),
             knowledge_schema_status=knowledge_schema,
+            agent_tool_catalogs=agent_tool_catalogs,
         )
 
     def current_engagement_report(engagement_id: str) -> EngagementReportResponse:
@@ -1018,6 +1070,116 @@ def create_app(
             flow_state=flow_state,
             readiness=readiness,
             conformance=conformance,
+        )
+
+    def current_engagement_agent_runtime(engagement_id: str) -> AgentRuntimeSnapshot:
+        engagement = active_store.get_engagement(engagement_id)
+        assets = active_store.list_assets(engagement_id)
+        assessment = active_store.get_web_assessment(engagement_id)
+        host_runs = active_store.list_host_runs(engagement_id)
+        events = active_store.list_events(engagement_id)
+        flow_state = _build_flow_state(
+            engagement_id,
+            assets=assets,
+            assessment=assessment,
+            host_runs=host_runs,
+            model_provider=None,
+        )
+        try:
+            role_profiles = active_model_config_store.list_role_statuses()
+        except ValueError:
+            role_profiles = ()
+        return build_agent_runtime_snapshot(
+            engagement=engagement,
+            assets=assets,
+            assessment=assessment,
+            host_runs=host_runs,
+            events=events,
+            flow_state=flow_state,
+            role_profiles=role_profiles,
+        )
+
+    @app.get("/engagements/{engagement_id}/agent-runtime", response_model=AgentRuntimeSnapshot)
+    def get_engagement_agent_runtime(engagement_id: str) -> AgentRuntimeSnapshot:
+        return current_engagement_agent_runtime(engagement_id)
+
+    @app.post("/engagements/{engagement_id}/agent-runtime/tasks", response_model=AgentRuntimeMutationResponse)
+    def create_engagement_agent_runtime_task(
+        engagement_id: str,
+        request: AgentRuntimeTaskCreateRequest,
+    ) -> AgentRuntimeMutationResponse:
+        engagement = active_store.get_engagement(engagement_id)
+        flow_state = _build_flow_state(
+            engagement_id,
+            assets=active_store.list_assets(engagement_id),
+            assessment=active_store.get_web_assessment(engagement_id),
+            host_runs=active_store.list_host_runs(engagement_id),
+            model_provider=None,
+        )
+        task = task_from_create_request(
+            engagement_id=engagement_id,
+            current_phase=flow_state.current_phase,
+            request=request,
+        )
+        event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.task_created",
+            actor=request.actor_id,
+            payload={"task": task.model_dump(mode="json")},
+        )
+        return AgentRuntimeMutationResponse(
+            engagement_id=engagement.engagement_id,
+            task=task,
+            event=event,
+            snapshot=current_engagement_agent_runtime(engagement_id),
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:update",
+        response_model=AgentRuntimeMutationResponse,
+    )
+    def update_engagement_agent_runtime_task(
+        engagement_id: str,
+        task_id: str,
+        request: AgentRuntimeTaskUpdateRequest,
+    ) -> AgentRuntimeMutationResponse:
+        snapshot = current_engagement_agent_runtime(engagement_id)
+        task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
+        if task is None:
+            raise ContractViolation(f"unknown agent runtime task {task_id}")
+        updated_task = task.model_copy(
+            update={
+                "status": request.status or task.status,
+                "next_action": request.next_action or task.next_action,
+                "blockers": tuple(request.blockers or task.blockers),
+                "evidence_refs": tuple(request.evidence_refs or task.evidence_refs),
+                "context_fingerprint": request.context_fingerprint or task.context_fingerprint,
+                "updated_at": datetime.now(timezone.utc),
+                "metadata": {**task.metadata, **request.metadata, "summary": request.summary},
+            }
+        )
+        event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.task_updated",
+            actor=request.actor_id,
+            payload={
+                "task_id": task_id,
+                "update": {
+                    "status": updated_task.status,
+                    "next_action": updated_task.next_action,
+                    "blockers": list(updated_task.blockers),
+                    "evidence_refs": list(updated_task.evidence_refs),
+                    "context_fingerprint": updated_task.context_fingerprint,
+                    "summary": request.summary,
+                    "metadata": request.metadata,
+                },
+            },
+        )
+        return AgentRuntimeMutationResponse(
+            engagement_id=engagement_id,
+            task=updated_task,
+            event=event,
+            snapshot=current_engagement_agent_runtime(engagement_id),
         )
 
     @app.exception_handler(ContractViolation)
@@ -1376,6 +1538,7 @@ def create_app(
             knowledge_registry=active_knowledge_registry,
             knowledge_sql_store=active_knowledge_sql_store,
             knowledge_embedding_provider=active_knowledge_embedding_provider,
+            tools_path=active_settings.tools_path,
         )
         probe_run = WebSurfaceProbeWorker(
             runner=LocalWebSurfaceCommandRunner(),
@@ -1783,6 +1946,50 @@ def create_app(
             )
         return active_knowledge_registry.search(request)
 
+    @app.post("/agent-tools:inspect", response_model=AgentToolCapabilityCatalog)
+    def inspect_agent_tools(request: AgentToolCatalogRequest) -> AgentToolCapabilityCatalog:
+        agent_role = "supervisor" if request.agent_role == "auto" else request.agent_role
+        if agent_role not in {"supervisor", "web_asset_intelligence", "host_pentest"}:
+            agent_role = "supervisor"
+        return build_agent_tool_catalog(
+            agent_role=agent_role,
+            current_phase=request.current_phase or "report",
+            tools_path=request.tools_path or active_settings.tools_path,
+            allowed_tool_groups=request.allowed_tool_groups,
+            blocked_tool_groups=request.blocked_tool_groups,
+            max_tools=request.max_tools,
+            include_hidden=request.include_hidden,
+            include_unregistered=request.include_unregistered,
+        )
+
+    @app.post("/engagements/{engagement_id}/agent-tools:inspect", response_model=AgentToolCapabilityCatalog)
+    def inspect_engagement_agent_tools(
+        engagement_id: str,
+        request: AgentToolCatalogRequest,
+    ) -> AgentToolCapabilityCatalog:
+        context = _build_agent_context_response(
+            engagement_id,
+            AgentContextRequest(
+                agent_role=request.agent_role,
+                asset_ids=request.asset_ids,
+                host_run_id=request.host_run_id,
+                explicit_goal="Inspect current Agent-visible tool capabilities.",
+                autonomy_mode_override=request.autonomy_mode_override,
+                max_knowledge_hits=1,
+                max_skill_recommendations=1,
+                include_untrusted_knowledge=True,
+                include_expired_knowledge=False,
+            ),
+            store=active_store,
+            model_config_store=active_model_config_store,
+            skill_registry=active_skill_registry,
+            knowledge_registry=active_knowledge_registry,
+            knowledge_sql_store=active_knowledge_sql_store,
+            knowledge_embedding_provider=active_knowledge_embedding_provider,
+            tools_path=request.tools_path or active_settings.tools_path,
+        )
+        return context.tool_catalog
+
     @app.post("/engagements/{engagement_id}/agent-context", response_model=AgentContextResponse)
     def build_agent_context(engagement_id: str, request: AgentContextRequest) -> AgentContextResponse:
         return _build_agent_context_response(
@@ -1794,6 +2001,7 @@ def create_app(
             knowledge_registry=active_knowledge_registry,
             knowledge_sql_store=active_knowledge_sql_store,
             knowledge_embedding_provider=active_knowledge_embedding_provider,
+            tools_path=active_settings.tools_path,
         )
 
     @app.post(
@@ -1823,6 +2031,7 @@ def create_app(
             knowledge_registry=active_knowledge_registry,
             knowledge_sql_store=active_knowledge_sql_store,
             knowledge_embedding_provider=active_knowledge_embedding_provider,
+            tools_path=active_settings.tools_path,
         )
         return _evaluate_agent_proposal(
             engagement_id=engagement_id,
@@ -1918,6 +2127,7 @@ def create_app(
             knowledge_registry=active_knowledge_registry,
             knowledge_sql_store=active_knowledge_sql_store,
             knowledge_embedding_provider=active_knowledge_embedding_provider,
+            tools_path=active_settings.tools_path,
         )
         runner = None if request.profile.dry_run else LocalWebSurfaceCommandRunner()
         artifact_store = None if request.profile.dry_run else WebSurfaceArtifactStore()
@@ -2035,6 +2245,7 @@ def create_app(
                 knowledge_registry=active_knowledge_registry,
                 knowledge_sql_store=active_knowledge_sql_store,
                 knowledge_embedding_provider=active_knowledge_embedding_provider,
+                tools_path=request.tools_path,
             )
             _write_host_agent_context_file(context_file, context)
             invocation = build_v1_run_invocation(
@@ -2900,6 +3111,7 @@ def _build_agent_context_response(
     knowledge_registry: KnowledgeRegistry,
     knowledge_sql_store: KnowledgeSqlCatalogStore | None,
     knowledge_embedding_provider: Any | None,
+    tools_path: str = "configs/tools.example.yaml",
 ) -> AgentContextResponse:
     engagement = store.get_engagement(engagement_id)
     events = store.list_events(engagement_id)
@@ -2973,6 +3185,15 @@ def _build_agent_context_response(
         assessment=assessment,
         autonomy_mode_override=effective_request.autonomy_mode_override,
     )
+    tool_catalog = build_agent_tool_catalog(
+        agent_role=agent_role,
+        current_phase=flow_state.current_phase,
+        tools_path=tools_path,
+        allowed_tool_groups=safety_policy.allowed_tool_groups,
+        blocked_tool_groups=safety_policy.blocked_tool_groups,
+        include_hidden=False,
+        include_unregistered=True,
+    )
     prompt_brief = _build_agent_prompt_brief(
         engagement_id=engagement_id,
         request=effective_request,
@@ -2988,6 +3209,32 @@ def _build_agent_context_response(
         operator_intake=intake_history.latest_plan,
         conversation_tail=intake_history.conversation_tail,
         context_cache=intake_history.context_cache,
+        tool_catalog=tool_catalog,
+    )
+    runtime_context = build_agent_runtime_context_from_payload(
+        {
+            "engagement_id": engagement_id,
+            "agent_role": agent_role,
+            "requested_goal": effective_request.explicit_goal,
+            "current_phase": flow_state.current_phase,
+            "scope_snapshot": engagement.scope_snapshot.model_dump(mode="json"),
+            "target_asset_ids": [asset.asset_id for asset in target_assets],
+            "target_assets": [asset.model_dump(mode="json") for asset in target_assets],
+            "host_run": host_run.model_dump(mode="json") if host_run else None,
+            "flow_state": flow_state.model_dump(mode="json"),
+            "web_assessment": web_assessment.model_dump(mode="json"),
+            "operator_intake": intake_history.latest_plan.model_dump(mode="json") if intake_history.latest_plan else None,
+            "conversation_tail": [turn.model_dump(mode="json") for turn in intake_history.conversation_tail],
+            "context_cache": intake_history.context_cache.model_dump(mode="json"),
+            "skill_recommendations": [rec.model_dump(mode="json") for rec in skill_recommendations],
+            "knowledge_hits": [hit.model_dump(mode="json") for hit in knowledge_hits],
+            "model_provider": model_provider.model_dump(mode="json") if model_provider else None,
+            "tool_catalog": tool_catalog.model_dump(mode="json"),
+            "safety_policy": safety_policy.model_dump(mode="json"),
+            "guidance_policy": guidance_policy.model_dump(mode="json"),
+            "prompt_brief": prompt_brief.model_dump(mode="json"),
+        },
+        events=events,
     )
     payload_for_hash = {
         "schema_version": "netsec.agent_context/1",
@@ -3005,10 +3252,14 @@ def _build_agent_context_response(
         "skill_recommendations": [rec.model_dump(mode="json") for rec in skill_recommendations],
         "knowledge_hits": [hit.model_dump(mode="json") for hit in knowledge_hits],
         "model_provider": model_provider.model_dump(mode="json") if model_provider else None,
+        "tool_catalog": tool_catalog.model_dump(mode="json"),
         "safety_policy": safety_policy.model_dump(mode="json"),
         "guidance_policy": guidance_policy.model_dump(mode="json"),
         "prompt_brief": prompt_brief.model_dump(mode="json"),
+        "runtime_context": runtime_context.model_dump(mode="json"),
     }
+    context_fingerprint = _agent_context_fingerprint(payload_for_hash)
+    runtime_context = runtime_context.model_copy(update={"context_fingerprint": context_fingerprint})
     return AgentContextResponse(
         engagement_id=engagement_id,
         agent_role=agent_role,
@@ -3024,6 +3275,8 @@ def _build_agent_context_response(
         conversation_tail=intake_history.conversation_tail,
         context_cache=intake_history.context_cache,
         model_provider=model_provider,
+        runtime_context=runtime_context,
+        tool_catalog=tool_catalog,
         skill_context=skill_context,
         skill_recommendations=skill_recommendations,
         knowledge_query=knowledge_query,
@@ -3031,7 +3284,7 @@ def _build_agent_context_response(
         safety_policy=safety_policy,
         guidance_policy=guidance_policy,
         prompt_brief=prompt_brief,
-        context_fingerprint=_agent_context_fingerprint(payload_for_hash),
+        context_fingerprint=context_fingerprint,
     )
 
 
@@ -3327,6 +3580,7 @@ def _build_agent_safety_policy(
                 "command_primitive_validation",
                 "session_management",
                 "impact_proposal",
+                "custom_probe",
                 "knowledge_lookup",
                 "skill_lookup",
             ),
@@ -3344,7 +3598,15 @@ def _build_agent_safety_policy(
             ),
         )
     return AgentSafetyPolicy(
-        allowed_tool_groups=("service_recheck", "safe_validation", "poc_validation", "session_management", "knowledge_lookup", "skill_lookup"),
+        allowed_tool_groups=(
+            "service_recheck",
+            "safe_validation",
+            "poc_validation",
+            "session_management",
+            "custom_probe",
+            "knowledge_lookup",
+            "skill_lookup",
+        ),
         blocked_tool_groups=("mass_spray", "credential_attack", "impact_test", "destructive_action"),
         human_gate_points=("stage2_handoff", "high_risk_action_approval", "checkpoint_resume"),
         evidence_requirements=(
@@ -3474,7 +3736,11 @@ def _evaluate_agent_proposal(
     repair_actions: list[str] = []
     cautions: list[str] = []
 
-    tool_group = request.tool_group.strip()
+    requested_tool_name = (request.tool_name or "").strip()
+    tool_match = _find_agent_tool_capability(agent_context.tool_catalog, requested_tool_name)
+    tool_group = request.tool_group.strip() or (
+        tool_match.tool_group if tool_match is not None and tool_match.source != "mcp_bootstrap" else ""
+    )
     risk_tags = {tag.strip().lower() for tag in request.risk_tags if tag.strip()}
     claim_level = request.claim_level
     target_asset_ids = set(agent_context.target_asset_ids)
@@ -3498,6 +3764,35 @@ def _evaluate_agent_proposal(
     if request.scope_expansion_requested:
         drift_matches.append("Scope expansion is never implicit in an Agent tool proposal.")
         escalations.append("Operator must approve scope or asset expansion against the ScopePolicySnapshot.")
+
+    if requested_tool_name:
+        if tool_match is None:
+            if guidance.exploration_budget.get("allow_tool_substitution") is True:
+                cautions.append(
+                    f"Tool {requested_tool_name!r} is not in the current Agent-visible catalog; substitution or MCP discovery is permitted inside this autonomy envelope."
+                )
+                repair_actions.append("Use tool_search/tool_detail to find an approved equivalent, or create an AgentActionCandidate to register the missing adapter.")
+            else:
+                drift_matches.append(f"Tool {requested_tool_name!r} is not in the current Agent-visible catalog.")
+                repair_actions.append("Use a catalog-visible tool or refresh the Agent Context/tool registry before execution.")
+        else:
+            if not tool_match.callable:
+                if tool_match.availability == "missing":
+                    drift_matches.append(f"Tool {tool_match.tool_id!r} is registered for this phase but missing on the local Kali PATH.")
+                    repair_actions.append(tool_match.repair_hint or tool_match.missing_reason or "Install/configure the missing tool, then refresh tool readiness.")
+                elif not tool_match.visible_to_llm:
+                    hard_matches.append(f"Tool {tool_match.tool_id!r} is registered but hidden from direct LLM use.")
+                else:
+                    drift_matches.append(f"Tool {tool_match.tool_id!r} is not callable in the current phase or safety envelope.")
+                    repair_actions.append(tool_match.repair_hint or tool_match.usage_hint or "Switch to a callable tool from the current catalog.")
+            if tool_match.requires_human_gate and request.requires_target_facing_execution:
+                escalations.append(f"Tool {tool_match.tool_id!r} requires a Human Gate before target-facing execution.")
+            if tool_match.requires_policy_decision and request.requires_target_facing_execution:
+                cautions.append(f"Tool {tool_match.tool_id!r} requires PolicyEngine preflight and exact evidence objective.")
+            if tool_match.risk_level in {"high", "critical"} and request.requires_target_facing_execution:
+                cautions.append(
+                    f"Tool {tool_match.tool_id!r} is marked {tool_match.risk_level}; keep execution separated from success claims and preserve proof artifacts."
+                )
 
     if tool_group and tool_group in safety.blocked_tool_groups:
         hard_matches.append(f"Tool group {tool_group!r} is blocked by the current safety policy.")
@@ -3591,6 +3886,7 @@ def _evaluate_agent_proposal(
         agent_context_fingerprint=agent_context.context_fingerprint,
         agent_role=agent_context.agent_role,
         autonomy_mode=guidance.autonomy_mode,
+        resolved_tool=tool_match,
         decision=decision,
         action_cue=action_cue,
         reasons=tuple(_dedupe_strings(reasons)),
@@ -3604,6 +3900,46 @@ def _evaluate_agent_proposal(
         exploration_budget=guidance.exploration_budget,
         prompt_hint=prompt_hint,
     )
+
+
+def _find_agent_tool_capability(
+    catalog: AgentToolCapabilityCatalog,
+    requested_tool_name: str,
+) -> AgentToolCapability | None:
+    requested = _normalize_tool_lookup_name(requested_tool_name)
+    if not requested:
+        return None
+    candidates = (
+        *catalog.callable_tools,
+        *catalog.unavailable_tools,
+        *catalog.bootstrap_tools,
+        *catalog.available_unregistered,
+    )
+    for capability in candidates:
+        keys = {
+            capability.tool_id,
+            capability.binary,
+            capability.mcp_name or "",
+            capability.title,
+        }
+        normalized_keys = {_normalize_tool_lookup_name(key) for key in keys if key}
+        if requested in normalized_keys:
+            return capability
+    for capability in candidates:
+        normalized_tool_id = _normalize_tool_lookup_name(capability.tool_id)
+        normalized_binary = _normalize_tool_lookup_name(capability.binary)
+        if requested and (
+            requested in normalized_tool_id
+            or requested in normalized_binary
+            or normalized_tool_id in requested
+            or normalized_binary in requested
+        ):
+            return capability
+    return None
+
+
+def _normalize_tool_lookup_name(value: str) -> str:
+    return "".join(char for char in str(value or "").strip().lower() if char.isalnum() or char in {"_", "-", "."})
 
 
 def _proposal_transition_requires_gate(transition: str) -> bool:
@@ -3735,10 +4071,14 @@ def _build_agent_prompt_brief(
     operator_intake: OperatorIntakePlan | None = None,
     conversation_tail: tuple[OperatorConversationTurn, ...] = (),
     context_cache: AgentContextCacheSnapshot | None = None,
+    tool_catalog: AgentToolCapabilityCatalog | None = None,
 ) -> AgentPromptBrief:
     target_summary = ", ".join(f"{asset.asset_type.value}:{asset.value}" for asset in target_assets[:4]) or "no explicit target"
     top_skill_names = ", ".join(rec.skill.name for rec in skill_recommendations[:3]) or "none"
     top_knowledge_sources = ", ".join(hit.source.source_id for hit in knowledge_hits[:3]) or "none"
+    top_tool_names = (
+        ", ".join(tool.tool_id for tool in (tool_catalog.callable_tools[:6] if tool_catalog else ())) or "none"
+    )
     system_prompt = (
         f"You are NetSec Agent acting as {agent_role} for engagement {engagement_id}. "
         f"Use autonomy mode {guidance_policy.autonomy_mode}: explore freely inside the envelope, "
@@ -3753,6 +4093,7 @@ def _build_agent_prompt_brief(
         f"Target assets: {target_summary}.",
         f"Recommended skills: {top_skill_names}.",
         f"Relevant knowledge: {top_knowledge_sources}.",
+        f"Visible callable tools: {top_tool_names}.",
         f"Autonomy envelope: {guidance_policy.autonomy_mode}.",
         f"Allowed transitions: {'; '.join(guidance_policy.allowed_state_transitions[:3])}.",
     ]
@@ -3776,6 +4117,15 @@ def _build_agent_prompt_brief(
     if conversation_tail:
         recent_turns = " | ".join(_compact_event_text(turn.summary, 140) for turn in conversation_tail[-3:])
         task_prompt_parts.append(f"Recent conversation/state tail: {recent_turns}.")
+    if tool_catalog is not None:
+        tool_groups = ", ".join(
+            f"{group.tool_group}:{group.callable}/{group.total}" for group in tool_catalog.group_summaries[:6]
+        ) or "none"
+        missing_tools = ", ".join(tool.tool_id for tool in tool_catalog.unavailable_tools[:6]) or "none"
+        task_prompt_parts.append(
+            f"Tool catalog: strategy={tool_catalog.discovery_strategy}; groups={tool_groups}; missing={missing_tools}."
+        )
+        task_prompt_parts.extend(tool_catalog.prompt_instructions[:3])
     if assessment and assessment.web_surface.urls:
         task_prompt_parts.append(f"Latest Web surface URLs: {', '.join(assessment.web_surface.urls[:4])}.")
     if host_run is not None:

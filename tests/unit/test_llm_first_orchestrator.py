@@ -3751,6 +3751,99 @@ llm:
             "max_tool_calls": 256,
             "notes": "Host proof-loop specialist.",
         },
+        "runtime_context": {
+            "schema_version": "netsec.agent_runtime_context/1",
+            "engagement_id": "eng-v2-host-context",
+            "agent_role": "host_pentest",
+            "current_phase": "host_pentest",
+            "session_id": "session.eng-v2-host-context.host_pentest.host-run-001",
+            "current_task_id": "runtime.host_pentest.host_pentest.host-run-001",
+            "parent_task_id": "derived.supervisor.root.eng-v2-host-context",
+            "worker_kind": "host_pentest",
+            "context_fingerprint": "ctx-fingerprint-001",
+            "context_window": {
+                "schema_version": "netsec.agent_context_window/1",
+                "strategy": "pinned_hot_retrieved_deferred_window",
+                "max_context_tokens": 32768,
+                "estimated_input_tokens": 4200,
+                "retained_tokens": 3300,
+                "compressed_tokens": 900,
+                "raw_item_count": 8,
+                "retained_item_count": 7,
+                "compressed_item_count": 1,
+                "overflow_state": "ok",
+                "pinned_refs": ["asset-web-1", "eng-v2-host-context"],
+                "sections": [
+                    {
+                        "section_id": "scope_policy",
+                        "title": "Scope snapshot and risk mode",
+                        "source": "ScopePolicySnapshot",
+                        "priority": "pinned",
+                        "estimated_tokens": 320,
+                        "retained": True,
+                        "reason": "Authorization and scope cannot be compressed away.",
+                        "refs": ["eng-v2-host-context"],
+                    },
+                    {
+                        "section_id": "host_runs",
+                        "title": "Host run state and recovery anchors",
+                        "source": "HostRunRecord",
+                        "priority": "hot",
+                        "estimated_tokens": 480,
+                        "retained": True,
+                        "reason": "Host proof loop needs isolated run and checkpoint anchors.",
+                        "refs": ["host-run-001"],
+                    },
+                    {
+                        "section_id": "deferred_raw_context",
+                        "title": "Deferred raw artifacts and long state",
+                        "source": "resource_read/tool_detail/knowledge_load",
+                        "priority": "deferred",
+                        "estimated_tokens": 900,
+                        "retained": False,
+                        "reason": "Raw artifacts stay fetchable on demand.",
+                        "refs": ["netsec://current-context"],
+                    },
+                ],
+                "compression_notes": ["Pinned scope and target state is retained before each LLM turn."],
+                "deferred_resource_hints": ["Use resource_read(netsec://current-context) for full state."],
+            },
+            "worker_plan": [
+                {
+                    "worker_id": "context_worker.host.host-run-001.eng-v2-host-context",
+                    "worker_kind": "host_pentest",
+                    "agent_role": "host_pentest",
+                    "status": "ready",
+                    "owns_tools": True,
+                    "owns_attack_tools": True,
+                    "target_asset_ids": ["asset-web-1"],
+                    "host_run_id": "host-run-001",
+                    "input_contract": "PentestHandoff + V2 context + V1 MCP tool registry",
+                    "output_contract": "V1 session/checkpoint/evidence sync + proof-layer transitions",
+                    "next_action": "Continue evidence-driven proof loop with Skills, Knowledge and budget controls.",
+                },
+                {
+                    "worker_id": "context_worker.evidence.judge.eng-v2-host-context",
+                    "worker_kind": "evidence_judge",
+                    "agent_role": "evidence_judge",
+                    "status": "ready",
+                    "owns_tools": False,
+                    "owns_attack_tools": False,
+                    "target_asset_ids": ["asset-web-1"],
+                    "host_run_id": "host-run-001",
+                    "input_contract": "evidence refs + claimed level",
+                    "output_contract": "stage/confidence judgement",
+                    "next_action": "Keep attempted, command primitive, L4, and L5 claims distinct.",
+                },
+            ],
+            "task_refs": ["runtime.host_pentest.host_pentest.host-run-001"],
+            "session_refs": ["session.eng-v2-host-context.host_pentest.host-run-001"],
+            "orchestration_policy": [
+                "Supervisor owns task routing, user interruption points, and resource budgets.",
+                "Agent-to-Agent exchange uses task ids, session ids, handoff schema, and evidence refs.",
+                "Context is compressed by pinned/hot/retrieved/deferred sections before each LLM turn.",
+            ],
+        },
         "safety_policy": {
             "allowed_tool_groups": ["recon", "fingerprint", "safe_validation"],
             "blocked_tool_groups": ["rce", "impact"],
@@ -3802,18 +3895,26 @@ llm:
     assert "autonomy_mode=lab_expansive" in first_system_prompt
     assert "role_model=deepseek_official/deepseek-v4-pro" in first_system_prompt
     assert "context_tokens=32768" in first_system_prompt
+    assert "runtime task=runtime.host_pentest.host_pentest.host-run-001" in first_system_prompt
+    assert "runtime_workers=host_pentest:ready, evidence_judge:ready" in first_system_prompt
     session_context = orchestrator.session.load_v2_agent_context_snapshot()
     assert session_context is not None
     assert session_context["context_fingerprint"] == "ctx-fingerprint-001"
+    assert session_context["runtime_context"]["current_task_id"] == "runtime.host_pentest.host_pentest.host-run-001"
     runtime_context = orchestrator.session.load_context_snapshot()["decision_context"]
     bridge = runtime_context["stable_prefix"]["v2_agent_context_bridge"]
     assert bridge["context_fingerprint"] == "ctx-fingerprint-001"
     assert bridge["host_run"]["target"]["host"] == "www.example.test"
+    assert bridge["runtime_context"]["current_task_id"] == "runtime.host_pentest.host_pentest.host-run-001"
+    assert bridge["runtime_context"]["worker_plan"][0]["worker_kind"] == "host_pentest"
+    assert bridge["runtime_context"]["context_window"]["overflow_state"] == "ok"
     assert bridge["guidance_policy"]["autonomy_mode"] == "lab_expansive"
     assert bridge["guidance_policy"]["exploration_budget"]["allow_high_risk_proposals"] is True
     assert bridge["model_provider"]["role"] == "host_pentest"
     assert bridge["runtime_policy"]["role_budget"]["max_context_tokens"] == 32768
     working_context = runtime_context["working_window"]["v2_agent_context"]
+    assert working_context["runtime_context"]["current_task_id"] == "runtime.host_pentest.host_pentest.host-run-001"
+    assert working_context["runtime_context"]["context_window"]["deferred_resource_hints"]
     assert working_context["web_surface"]["admin_interfaces"] == ["/admin"]
     assert working_context["skills"][0]["name"] == "web-safe-recon"
     assert runtime_context["context_budget"]["token_budget"] == 32768

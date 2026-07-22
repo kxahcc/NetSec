@@ -572,8 +572,16 @@ def test_control_plane_api_builds_stage1_agent_context_pack() -> None:
         assert payload["guidance_policy"]["exploration_budget"]["allow_tool_substitution"] is True
         assert any("ScopePolicySnapshot" in item for item in payload["guidance_policy"]["hard_boundaries"])
         assert any("competing hypotheses" in item for item in payload["guidance_policy"]["soft_constraints"])
+        assert payload["runtime_context"]["schema_version"] == "netsec.agent_runtime_context/1"
+        assert payload["runtime_context"]["worker_kind"] == "web_surface"
+        assert payload["runtime_context"]["context_window"]["sections"]
+        assert payload["tool_catalog"]["schema_version"] == "netsec.agent_tool_catalog/1"
+        assert payload["tool_catalog"]["agent_role"] == "web_asset_intelligence"
+        assert any(tool["tool_id"] == "tool_search" for tool in payload["tool_catalog"]["bootstrap_tools"])
+        assert payload["tool_catalog"]["group_summaries"]
         assert "Build the Stage1 Web attack-surface plan." in payload["prompt_brief"]["task_prompt"]
         assert "bounded_exploration" in payload["prompt_brief"]["task_prompt"]
+        assert "Tool catalog:" in payload["prompt_brief"]["task_prompt"]
         assert payload["context_fingerprint"]
 
 
@@ -665,8 +673,73 @@ def test_control_plane_api_builds_host_agent_context_pack_for_prepared_run() -> 
         assert payload["guidance_policy"]["exploration_budget"]["allow_high_risk_proposals"] is True
         assert payload["guidance_policy"]["exploration_budget"]["max_parallel_hypotheses"] >= 6
         assert any("High-risk ideas may be proposed" in item for item in payload["guidance_policy"]["soft_constraints"])
+        assert payload["runtime_context"]["worker_kind"] == "host_pentest"
+        assert payload["runtime_context"]["context_window"]["overflow_state"] in {"ok", "watch", "compress", "blocked"}
+        assert payload["tool_catalog"]["agent_role"] == "host_pentest"
+        assert any(tool["tool_id"] == "kali_bash_exec" for tool in payload["tool_catalog"]["callable_tools"])
         assert "Host run" in payload["prompt_brief"]["task_prompt"]
         assert "lab_expansive" in payload["prompt_brief"]["system_prompt"]
+
+
+def test_control_plane_api_exposes_agent_runtime_board_and_task_updates() -> None:
+    client = TestClient(create_app())
+    client.post(
+        "/engagements",
+        json={"engagement_id": "eng-agent-runtime-1", "root_domains": ["example.test"], "risk_mode": "full_lab"},
+    )
+    ingested = client.post(
+        "/engagements/eng-agent-runtime-1/assets:ingest",
+        json={
+            "discoveries": [
+                {
+                    "asset_type": "subdomain",
+                    "value": "www.example.test",
+                    "source_id": "manual-1",
+                    "source_type": "operator_manual",
+                }
+            ]
+        },
+    )
+    asset_id = ingested.json()["assets"][0]["asset_id"]
+    client.post("/engagements/eng-agent-runtime-1/assets:approve", json={"asset_ids": [asset_id], "actor_id": "operator"})
+    client.post("/engagements/eng-agent-runtime-1/web-surface:probe", json={"asset_ids": [asset_id], "actor_id": "operator", "profile": {"dry_run": True}})
+
+    runtime = client.get("/engagements/eng-agent-runtime-1/agent-runtime")
+    assert runtime.status_code == 200
+    payload = runtime.json()
+    assert payload["schema_version"] == "netsec.agent_runtime_snapshot/1"
+    assert payload["workers"]
+    assert payload["tasks"]
+    assert payload["context_window"]["schema_version"] == "netsec.agent_context_window/1"
+    assert payload["metrics"]["task_count"] >= 1
+
+    created = client.post(
+        "/engagements/eng-agent-runtime-1/agent-runtime/tasks",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "title": "Review new Web surface",
+            "objective": "Turn the latest Web surface into a task board entry.",
+            "target_asset_ids": [asset_id],
+            "priority": 75,
+            "actor_id": "operator",
+        },
+    )
+    assert created.status_code == 200
+    task_id = created.json()["task"]["task_id"]
+    assert created.json()["snapshot"]["tasks"]
+
+    updated = client.post(
+        f"/engagements/eng-agent-runtime-1/agent-runtime/tasks/{task_id}:update",
+        json={
+            "status": "running",
+            "summary": "Task opened from the control plane.",
+            "next_action": "Continue the runtime board flow.",
+            "actor_id": "operator",
+        },
+    )
+    assert updated.status_code == 200
+    assert updated.json()["task"]["status"] == "running"
+    assert any(event["event_type"] == "agent_runtime.task_updated" for event in client.get("/engagements/eng-agent-runtime-1/events").json()["events"])
 
 
 def test_control_plane_api_evaluates_agent_proposals_against_autonomy_envelope() -> None:
@@ -736,6 +809,7 @@ def test_control_plane_api_evaluates_agent_proposals_against_autonomy_envelope()
     )
     assert evidence_claim.status_code == 200
     assert evidence_claim.json()["decision"] == "needs_evidence"
+    assert evidence_claim.json()["resolved_tool"]["tool_id"] == "v2_httpx_probe"
     assert any("evidence" in item.lower() for item in evidence_claim.json()["required_evidence"])
 
     drifted_target = client.post(
@@ -814,6 +888,29 @@ def test_control_plane_api_reports_web_surface_tool_availability() -> None:
         "naabu",
         "nmap",
     ]
+
+
+def test_control_plane_api_exposes_agent_tool_capability_catalog() -> None:
+    client = TestClient(create_app())
+
+    response = client.post(
+        "/agent-tools:inspect",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "current_phase": "web_surface_assessment",
+            "max_tools": 16,
+            "include_unregistered": True,
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["schema_version"] == "netsec.agent_tool_catalog/1"
+    assert payload["agent_role"] == "web_asset_intelligence"
+    assert any(tool["tool_id"] == "tool_call" for tool in payload["bootstrap_tools"])
+    assert any(tool["tool_id"] == "v2_httpx_probe" for tool in payload["callable_tools"] + payload["unavailable_tools"])
+    assert payload["discovery_strategy"]
+    assert payload["prompt_instructions"]
 
 
 def test_control_plane_api_exposes_knowledge_sources_and_search() -> None:

@@ -394,3 +394,50 @@ Agent runtime 当前 alpha 已消费 Intake 计划中的：
 - `AgentContextResponse` 携带 `operator_intake`、`conversation_tail` 与 `context_cache`，并在请求没有显式覆盖时应用 intake 默认值。
 - Web Asset probe 通过既有 Agent Context summary 获得这些字段；Host Pentest 通过隔离的 `v2-agent-context.json`、system bridge、stable prefix 和 runtime delta 获得同一份摘要。
 - `context_cache.invalidation_signals` 会标记 intake 之后发生的资产审批、Web assessment、handoff、Host run 或 Agent action 变化，后续可接入真实 prompt cache、长短期记忆压缩和跨 run 复用评测。
+
+## 13. Agent Runtime：任务、会话、上下文窗口与 worker plan
+
+成熟 Agent 系统不能只依靠一段长 prompt 维持状态。V2 的 Agent Runtime 基础层负责把“当前由谁做、在做什么、上下文保留什么、哪些内容按需读取、下一步由谁接手”结构化。
+
+当前运行时对象：
+
+- `AgentRuntimeSnapshot`：控制面视角的运行时总览，包含当前阶段、当前任务、sessions、tasks、workers、context window、warnings 和 recommended actions。
+- `AgentRuntimeContext`：单次 agent context pack 里的模型可见运行时摘要，携带 session id、current task id、worker kind、worker plan、task refs、session refs 和 orchestration policy。
+- `AgentRuntimeTask`：可审计任务单元，用于表达 Supervisor、Web workers、Host Pentest、Knowledge、Skill Distiller、Evidence Judge 的当前目标、状态、依赖、资产绑定和下一步。
+- `AgentRuntimeSession`：角色级会话边界，用于记录模型 route、预算、事件数、checkpoint refs、evidence refs 和 context fingerprint。
+- `AgentRuntimeContextWindow`：上下文压缩窗口，按 `pinned / hot / retrieved / deferred` 管理 prompt 输入。
+
+上下文压缩策略：
+
+```text
+pinned    = scope / target / evidence policy，永远保留
+hot       = recent events / Web surface / Host run state，限量保留
+retrieved = Knowledge / Skills / tool catalog，保留摘要和引用
+deferred  = raw evidence / full event log / full tool schema / long chunks，按需读取
+```
+
+LLM 看到的是可行动摘要，而不是无限长历史：
+
+- stable prefix 放长期不变的任务边界、scope、工具目录摘要和 runtime policy；
+- append-only delta 放当前 phase、recent observations、current task、active worker、context window overflow、deferred loaders；
+- 原始输出、完整 schema、长知识片段通过 `resource_read`、`tool_detail`、`knowledge_load` 再取。
+
+多 worker 设计：
+
+- Supervisor：阶段调度、用户中断、预算和 handoff。
+- Web Asset workers：Passive Recon、DNS/Ownership、Web Surface、Technology/WAF、Safe Validation。
+- Host Pentest：承接 V1/V2 handoff，执行端口/服务/PoC/Command Primitive/L4/L5 proof loop。
+- Knowledge / Skill / Evidence Judge：作为共享服务型 worker，不直接拥有攻击工具。
+
+当前实现已经让 Runtime 进入三条链路：
+
+1. Control Plane API：`GET /engagements/{id}/agent-runtime` 与 task create/update API。
+2. Host bridge：`runtime_context` 进入 `v2-agent-context.json`、system prompt、stable prefix 与 runtime delta。
+3. Web UI：`Agent Runtime Board` 与 Agent Guidance 的 `Runtime graph` 显示任务、会话、worker plan 和压缩窗口。
+
+后续增强方向：
+
+- 将 event-sourced alpha task board 升级为有 lease、retry、resume、branch 元数据的真实 worker scheduler。
+- 将 conversation tail 升级为可检索、可标注、可裁剪的一等 memory store。
+- 将 Knowledge/Skill retrieval、tool catalog、runtime budget 与真实 LLM prompt cache 合并为统一 token 策略。
+- 在 Kali + 真实 LLM + MCP 工具调用下校准 worker 输出 schema、失败归因和工具修复闭环。

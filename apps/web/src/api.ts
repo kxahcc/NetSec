@@ -93,6 +93,27 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  agentRuntime: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime`),
+  createAgentRuntimeTask: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/tasks`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateAgentRuntimeTask: (engagementId: string, taskId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/tasks/${encodeURIComponent(taskId)}:update`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  inspectAgentTools: (body: unknown) =>
+    requestJson("/agent-tools:inspect", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  inspectEngagementAgentTools: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-tools:inspect`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   evaluateAgentProposal: (engagementId: string, body: unknown) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-proposals:evaluate`, {
       method: "POST",

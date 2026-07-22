@@ -1,0 +1,1381 @@
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import datetime, timezone
+from typing import Any, Literal
+from uuid import uuid4
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from netsec_v2_contracts import AgentEvent
+
+
+AgentRuntimeRole = Literal[
+    "supervisor",
+    "web_asset_intelligence",
+    "host_pentest",
+    "knowledge",
+    "skill_distiller",
+    "evidence_judge",
+]
+AgentRuntimeTaskStatus = Literal[
+    "planned",
+    "ready",
+    "running",
+    "waiting_user",
+    "blocked",
+    "deferred",
+    "completed",
+    "failed",
+]
+AgentRuntimeWorkerKind = Literal[
+    "supervisor",
+    "passive_recon",
+    "dns_ownership",
+    "web_surface",
+    "technology_waf",
+    "safe_validation",
+    "host_pentest",
+    "knowledge_retriever",
+    "skill_loader",
+    "skill_distiller",
+    "evidence_judge",
+]
+
+
+class AgentRuntimeContextSection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    section_id: str
+    title: str
+    source: str
+    priority: Literal["pinned", "hot", "retrieved", "deferred"]
+    estimated_tokens: int = Field(default=0, ge=0)
+    retained: bool = True
+    reason: str = ""
+    refs: tuple[str, ...] = Field(default_factory=tuple)
+
+
+class AgentRuntimeContextWindow(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal["netsec.agent_context_window/1"] = "netsec.agent_context_window/1"
+    strategy: str
+    max_context_tokens: int = Field(default=32000, ge=1)
+    estimated_input_tokens: int = Field(default=0, ge=0)
+    retained_tokens: int = Field(default=0, ge=0)
+    compressed_tokens: int = Field(default=0, ge=0)
+    raw_item_count: int = Field(default=0, ge=0)
+    retained_item_count: int = Field(default=0, ge=0)
+    compressed_item_count: int = Field(default=0, ge=0)
+    overflow_state: Literal["ok", "watch", "compress", "blocked"] = "ok"
+    pinned_refs: tuple[str, ...] = Field(default_factory=tuple)
+    sections: tuple[AgentRuntimeContextSection, ...] = Field(default_factory=tuple)
+    compression_notes: tuple[str, ...] = Field(default_factory=tuple)
+    deferred_resource_hints: tuple[str, ...] = Field(default_factory=tuple)
+
+
+class AgentRuntimeSession(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    session_id: str
+    engagement_id: str
+    agent_role: AgentRuntimeRole
+    status: Literal["planned", "active", "paused", "completed", "failed"] = "planned"
+    root_task_id: str
+    host_run_id: str | None = None
+    model_route: str = ""
+    context_fingerprint: str = ""
+    context_window: AgentRuntimeContextWindow
+    conversation_turn_count: int = Field(default=0, ge=0)
+    event_count: int = Field(default=0, ge=0)
+    checkpoint_refs: tuple[str, ...] = Field(default_factory=tuple)
+    evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
+    budget: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class AgentRuntimeWorkerDescriptor(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    worker_id: str
+    worker_kind: AgentRuntimeWorkerKind
+    agent_role: AgentRuntimeRole
+    status: AgentRuntimeTaskStatus
+    owns_tools: bool = False
+    owns_attack_tools: bool = False
+    target_asset_ids: tuple[str, ...] = Field(default_factory=tuple)
+    host_run_id: str | None = None
+    input_contract: str
+    output_contract: str
+    next_action: str = ""
+    notes: tuple[str, ...] = Field(default_factory=tuple)
+
+
+class AgentRuntimeTask(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    task_id: str
+    engagement_id: str
+    agent_role: AgentRuntimeRole
+    title: str
+    objective: str
+    status: AgentRuntimeTaskStatus
+    phase: str
+    worker_kind: AgentRuntimeWorkerKind
+    parent_task_id: str | None = None
+    child_task_ids: tuple[str, ...] = Field(default_factory=tuple)
+    depends_on_task_ids: tuple[str, ...] = Field(default_factory=tuple)
+    target_asset_ids: tuple[str, ...] = Field(default_factory=tuple)
+    host_run_id: str | None = None
+    context_fingerprint: str = ""
+    session_id: str = ""
+    priority: int = Field(default=50, ge=0, le=100)
+    next_action: str = ""
+    blockers: tuple[str, ...] = Field(default_factory=tuple)
+    evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class AgentRuntimeContext(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal["netsec.agent_runtime_context/1"] = "netsec.agent_runtime_context/1"
+    engagement_id: str
+    agent_role: AgentRuntimeRole
+    current_phase: str
+    session_id: str
+    current_task_id: str
+    parent_task_id: str | None = None
+    worker_kind: AgentRuntimeWorkerKind
+    context_fingerprint: str = ""
+    context_window: AgentRuntimeContextWindow
+    worker_plan: tuple[AgentRuntimeWorkerDescriptor, ...] = Field(default_factory=tuple)
+    task_refs: tuple[str, ...] = Field(default_factory=tuple)
+    session_refs: tuple[str, ...] = Field(default_factory=tuple)
+    orchestration_policy: tuple[str, ...] = Field(default_factory=tuple)
+
+
+class AgentRuntimeSnapshot(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal["netsec.agent_runtime_snapshot/1"] = "netsec.agent_runtime_snapshot/1"
+    engagement_id: str
+    generated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    current_phase: str
+    current_task_id: str
+    sessions: tuple[AgentRuntimeSession, ...] = Field(default_factory=tuple)
+    tasks: tuple[AgentRuntimeTask, ...] = Field(default_factory=tuple)
+    workers: tuple[AgentRuntimeWorkerDescriptor, ...] = Field(default_factory=tuple)
+    context_window: AgentRuntimeContextWindow
+    metrics: dict[str, int | str | bool] = Field(default_factory=dict)
+    warnings: tuple[str, ...] = Field(default_factory=tuple)
+    recommended_actions: tuple[str, ...] = Field(default_factory=tuple)
+
+
+class AgentRuntimeTaskCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    agent_role: AgentRuntimeRole
+    title: str = Field(min_length=1, max_length=180)
+    objective: str = Field(min_length=1, max_length=1200)
+    phase: str | None = None
+    worker_kind: AgentRuntimeWorkerKind | None = None
+    parent_task_id: str | None = Field(default=None, max_length=160)
+    depends_on_task_ids: tuple[str, ...] = Field(default_factory=tuple)
+    target_asset_ids: tuple[str, ...] = Field(default_factory=tuple)
+    host_run_id: str | None = Field(default=None, max_length=180)
+    context_fingerprint: str = Field(default="", max_length=160)
+    priority: int = Field(default=50, ge=0, le=100)
+    actor_id: str = Field(default="operator", min_length=1, max_length=120)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class AgentRuntimeTaskUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    status: AgentRuntimeTaskStatus | None = None
+    summary: str = Field(default="", max_length=1200)
+    next_action: str = Field(default="", max_length=1200)
+    blockers: tuple[str, ...] = Field(default_factory=tuple)
+    evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
+    context_fingerprint: str = Field(default="", max_length=160)
+    actor_id: str = Field(default="operator", min_length=1, max_length=120)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class AgentRuntimeMutationResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    task: AgentRuntimeTask
+    event: AgentEvent
+    snapshot: AgentRuntimeSnapshot
+
+
+def build_agent_runtime_snapshot(
+    *,
+    engagement: Any,
+    assets: tuple[Any, ...],
+    assessment: Any | None,
+    host_runs: tuple[Any, ...],
+    events: tuple[AgentEvent, ...],
+    flow_state: Any,
+    role_profiles: tuple[Any, ...] = (),
+    latest_context: MappingLike | None = None,
+) -> AgentRuntimeSnapshot:
+    engagement_id = str(getattr(engagement, "engagement_id", ""))
+    flow = _dump(flow_state)
+    current_phase = str(flow.get("current_phase") or "unknown")
+    context_window = build_agent_runtime_context_window(
+        engagement_id=engagement_id,
+        agent_role="supervisor",
+        current_phase=current_phase,
+        assets=assets,
+        assessment=assessment,
+        host_runs=host_runs,
+        events=events,
+        role_profile=_role_profile(role_profiles, "supervisor"),
+        latest_context=latest_context,
+    )
+    workers = _default_workers(
+        engagement_id=engagement_id,
+        current_phase=current_phase,
+        assets=assets,
+        assessment=assessment,
+        host_runs=host_runs,
+    )
+    derived_tasks = _derived_tasks(
+        engagement_id=engagement_id,
+        current_phase=current_phase,
+        workers=workers,
+        assets=assets,
+        assessment=assessment,
+        host_runs=host_runs,
+        flow=flow,
+        context_window=context_window,
+    )
+    explicit_tasks = _explicit_tasks_from_events(
+        engagement_id=engagement_id,
+        events=events,
+        current_phase=current_phase,
+        context_window=context_window,
+    )
+    tasks = _link_child_tasks((*derived_tasks, *explicit_tasks))
+    sessions = _sessions_from_tasks(
+        engagement_id=engagement_id,
+        tasks=tasks,
+        host_runs=host_runs,
+        events=events,
+        role_profiles=role_profiles,
+        context_window=context_window,
+    )
+    current_task_id = _current_task_id(tasks, current_phase)
+    warnings = _runtime_warnings(
+        tasks=tasks,
+        workers=workers,
+        context_window=context_window,
+        flow=flow,
+    )
+    recommended_actions = _runtime_recommended_actions(
+        tasks=tasks,
+        workers=workers,
+        context_window=context_window,
+        flow=flow,
+    )
+    return AgentRuntimeSnapshot(
+        engagement_id=engagement_id,
+        current_phase=current_phase,
+        current_task_id=current_task_id,
+        sessions=sessions,
+        tasks=tasks,
+        workers=workers,
+        context_window=context_window,
+        metrics={
+            "task_count": len(tasks),
+            "active_task_count": sum(1 for task in tasks if task.status in {"ready", "running", "waiting_user"}),
+            "session_count": len(sessions),
+            "worker_count": len(workers),
+            "host_run_count": len(host_runs),
+            "context_estimated_input_tokens": context_window.estimated_input_tokens,
+            "context_overflow_state": context_window.overflow_state,
+        },
+        warnings=warnings,
+        recommended_actions=recommended_actions,
+    )
+
+
+def build_agent_runtime_context_from_payload(
+    payload: dict[str, Any],
+    *,
+    events: tuple[AgentEvent, ...] = (),
+) -> AgentRuntimeContext:
+    agent_role = _agent_role(str(payload.get("agent_role") or "supervisor"))
+    engagement_id = str(payload.get("engagement_id") or "")
+    current_phase = str(payload.get("current_phase") or "unknown")
+    target_asset_ids = tuple(str(item) for item in payload.get("target_asset_ids") or ())
+    host_run = _dict(payload.get("host_run"))
+    host_run_id = str(host_run.get("run_id") or "") or None
+    role_profile = _dict(payload.get("model_provider"))
+    target_assets = tuple(payload.get("target_assets") or ())
+    assessment = payload.get("web_assessment")
+    host_runs = tuple([host_run] if host_run else ())
+    context_window = build_agent_runtime_context_window(
+        engagement_id=engagement_id,
+        agent_role=agent_role,
+        current_phase=current_phase,
+        assets=target_assets,
+        assessment=assessment,
+        host_runs=host_runs,
+        events=events,
+        role_profile=role_profile,
+        latest_context=payload,
+    )
+    worker_kind = _worker_kind_for_role(agent_role, current_phase=current_phase)
+    task_id = _task_id("runtime", agent_role, current_phase, host_run_id or ",".join(target_asset_ids) or engagement_id)
+    session_id = _session_id(engagement_id, agent_role, host_run_id)
+    worker_plan = _context_worker_plan(
+        engagement_id=engagement_id,
+        agent_role=agent_role,
+        current_phase=current_phase,
+        target_asset_ids=target_asset_ids,
+        host_run_id=host_run_id,
+    )
+    return AgentRuntimeContext(
+        engagement_id=engagement_id,
+        agent_role=agent_role,
+        current_phase=current_phase,
+        session_id=session_id,
+        current_task_id=task_id,
+        parent_task_id=_task_id("derived", "supervisor", "root", engagement_id)
+        if agent_role != "supervisor"
+        else None,
+        worker_kind=worker_kind,
+        context_window=context_window,
+        worker_plan=worker_plan,
+        task_refs=tuple(worker.worker_id for worker in worker_plan),
+        session_refs=tuple(_session_id(engagement_id, worker.agent_role, host_run_id) for worker in worker_plan),
+        orchestration_policy=(
+            "Supervisor owns task routing, user interruption points, and resource budgets.",
+            "Workers return bounded structured facts, candidates, repair actions, and evidence refs.",
+            "Agent-to-Agent exchange uses task ids, session ids, handoff schema, and evidence refs; raw unlimited context is deferred.",
+            "Context is compressed by pinned/hot/retrieved/deferred sections before each LLM turn.",
+        ),
+    )
+
+
+def task_from_create_request(
+    *,
+    engagement_id: str,
+    current_phase: str,
+    request: AgentRuntimeTaskCreateRequest,
+) -> AgentRuntimeTask:
+    role = _agent_role(request.agent_role)
+    worker_kind = request.worker_kind or _worker_kind_for_role(role, current_phase=request.phase or current_phase)
+    task_id = _task_id("operator", role, worker_kind, request.title, uuid4().hex[:8])
+    return AgentRuntimeTask(
+        task_id=task_id,
+        engagement_id=engagement_id,
+        agent_role=role,
+        title=request.title,
+        objective=request.objective,
+        status="planned",
+        phase=request.phase or current_phase,
+        worker_kind=worker_kind,
+        parent_task_id=request.parent_task_id,
+        depends_on_task_ids=request.depends_on_task_ids,
+        target_asset_ids=request.target_asset_ids,
+        host_run_id=request.host_run_id,
+        context_fingerprint=request.context_fingerprint,
+        session_id=_session_id(engagement_id, role, request.host_run_id),
+        priority=request.priority,
+        next_action="Schedule this task when dependencies, scope, and resource budget are ready.",
+        metadata=request.metadata,
+    )
+
+
+MappingLike = dict[str, Any]
+
+
+def build_agent_runtime_context_window(
+    *,
+    engagement_id: str,
+    agent_role: AgentRuntimeRole,
+    current_phase: str,
+    assets: tuple[Any, ...],
+    assessment: Any | None,
+    host_runs: tuple[Any, ...],
+    events: tuple[AgentEvent, ...],
+    role_profile: Any | None,
+    latest_context: MappingLike | None = None,
+) -> AgentRuntimeContextWindow:
+    role = _dict(role_profile)
+    max_context_tokens = _int(role.get("max_context_tokens"), default=32000)
+    if max_context_tokens <= 0:
+        max_context_tokens = 32000
+    latest = _dict(latest_context)
+    safety = _dict(latest.get("safety_policy"))
+    guidance = _dict(latest.get("guidance_policy"))
+    prompt_brief = _dict(latest.get("prompt_brief"))
+    tool_catalog = _dict(latest.get("tool_catalog"))
+    context_cache = _dict(latest.get("context_cache"))
+    sections = (
+        _section(
+            "scope_policy",
+            "Scope snapshot and risk mode",
+            "ScopePolicySnapshot",
+            "pinned",
+            _dump(getattr(getattr(latest.get("scope_snapshot"), "model_dump", None), "__call__", lambda **_: latest.get("scope_snapshot"))())
+            or _dict(latest.get("scope_snapshot")),
+            refs=_strings((_dict(latest.get("scope_snapshot")).get("snapshot_id"), engagement_id), limit=2),
+            reason="Authorization and scope cannot be compressed away.",
+        ),
+        _section(
+            "target_assets",
+            "Approved targets and selected assets",
+            "AgentContext.target_assets",
+            "pinned",
+            tuple(_dump(asset) for asset in assets),
+            refs=_asset_ids(assets),
+            reason="Target identity and approval binding must stay visible.",
+        ),
+        _section(
+            "evidence_policy",
+            "Evidence and transition requirements",
+            "Guidance/Safety Policy",
+            "pinned",
+            {
+                "hard_boundaries": guidance.get("hard_boundaries"),
+                "transition_evidence": guidance.get("transition_evidence"),
+                "evidence_requirements": safety.get("evidence_requirements"),
+            },
+            refs=_strings(safety.get("human_gate_points"), limit=8),
+            reason="Evidence discipline controls state advancement.",
+        ),
+        _section(
+            "recent_events",
+            "Conversation and event tail",
+            "engagement event stream",
+            "hot",
+            [_event_summary(event) for event in events[-12:]],
+            refs=tuple(event.event_id for event in events[-6:]),
+            reason="Recent operator and tool events steer the next turn.",
+        ),
+        _section(
+            "web_surface",
+            "Web surface and candidate findings",
+            "WebAssessment",
+            "hot",
+            _web_assessment_payload(assessment),
+            refs=_web_assessment_refs(assessment),
+            reason="Stage 1 surface facts guide Web/Host next actions.",
+        ),
+        _section(
+            "host_runs",
+            "Host run state and recovery anchors",
+            "HostRunRecord",
+            "hot",
+            [_host_run_summary(run) for run in host_runs],
+            refs=tuple(str(_field(run, "run_id")) for run in host_runs if _field(run, "run_id")),
+            reason="Each Host run has isolated state, budget, checkpoint, and evidence sync.",
+        ),
+        _section(
+            "knowledge_skill",
+            "Retrieved Knowledge and selected Skills",
+            "Knowledge/Skill Gateway",
+            "retrieved",
+            {
+                "knowledge_hits": latest.get("knowledge_hits"),
+                "skill_recommendations": latest.get("skill_recommendations"),
+            },
+            refs=tuple(
+                _strings(
+                    [
+                        *(_knowledge_source_ids(latest.get("knowledge_hits"))),
+                        *(_skill_names(latest.get("skill_recommendations"))),
+                    ],
+                    limit=16,
+                )
+            ),
+            reason="RAG/Skill context is curated and citation-bound.",
+        ),
+        _section(
+            "tool_catalog",
+            "Phase-scoped tool catalog",
+            "AgentToolCapabilityCatalog",
+            "retrieved",
+            {
+                "callable_tools": [tool.get("tool_id") for tool in _list(tool_catalog.get("callable_tools"))[:16] if isinstance(tool, dict)],
+                "unavailable_tools": [tool.get("tool_id") for tool in _list(tool_catalog.get("unavailable_tools"))[:12] if isinstance(tool, dict)],
+                "group_summaries": tool_catalog.get("group_summaries"),
+                "prompt_instructions": tool_catalog.get("prompt_instructions"),
+            },
+            refs=tuple(
+                str(tool.get("tool_id"))
+                for tool in _list(tool_catalog.get("callable_tools"))[:12]
+                if isinstance(tool, dict) and tool.get("tool_id")
+            ),
+            reason="Tool discovery and schema loading should be explicit instead of memorized.",
+        ),
+        _section(
+            "deferred_raw_context",
+            "Deferred raw artifacts and long state",
+            "resource_read/tool_detail/knowledge_load",
+            "deferred",
+            {
+                "full_events": len(events),
+                "full_tool_schemas": "tool_detail",
+                "raw_evidence": "Evidence Explorer / artifact_uri",
+                "checkpoints": "Host recovery APIs",
+                "context_cache": context_cache,
+            },
+            refs=_strings(
+                [
+                    "netsec://current-context",
+                    "netsec://current-session",
+                    "tool_detail",
+                    "knowledge_load",
+                ],
+                limit=8,
+            ),
+            retained=False,
+            reason="Large raw data stays fetchable on demand to protect model context budget.",
+        ),
+    )
+    raw_tokens = sum(section.estimated_tokens for section in sections)
+    retained_tokens = sum(section.estimated_tokens for section in sections if section.retained)
+    compressed_tokens = max(0, raw_tokens - retained_tokens)
+    ratio = retained_tokens / max_context_tokens if max_context_tokens else 0
+    overflow_state: Literal["ok", "watch", "compress", "blocked"]
+    if ratio >= 1.0:
+        overflow_state = "blocked"
+    elif ratio >= 0.8:
+        overflow_state = "compress"
+    elif ratio >= 0.6:
+        overflow_state = "watch"
+    else:
+        overflow_state = "ok"
+    return AgentRuntimeContextWindow(
+        strategy="pinned_hot_retrieved_deferred_window",
+        max_context_tokens=max_context_tokens,
+        estimated_input_tokens=raw_tokens,
+        retained_tokens=retained_tokens,
+        compressed_tokens=compressed_tokens,
+        raw_item_count=_raw_item_count(sections),
+        retained_item_count=sum(1 for section in sections if section.retained),
+        compressed_item_count=sum(1 for section in sections if not section.retained),
+        overflow_state=overflow_state,
+        pinned_refs=tuple(ref for section in sections if section.priority == "pinned" for ref in section.refs),
+        sections=sections,
+        compression_notes=(
+            "Pinned scope/target/evidence policy is always retained.",
+            "Recent events, Web surface, Host run state, Knowledge/Skills and tool catalog are capped before LLM injection.",
+            "Raw artifacts, full event logs, full tool schemas and long knowledge chunks are deferred behind resource/tool loaders.",
+        ),
+        deferred_resource_hints=(
+            "Use resource_read(netsec://current-context) for full state.",
+            "Use tool_detail before unfamiliar or schema-sensitive tool_call execution.",
+            "Use Evidence Explorer artifact_uri/hash for raw proof instead of pasting large output into the prompt.",
+            "Use Knowledge citations/source ids instead of uncited web snippets.",
+        ),
+    )
+
+
+def _default_workers(
+    *,
+    engagement_id: str,
+    current_phase: str,
+    assets: tuple[Any, ...],
+    assessment: Any | None,
+    host_runs: tuple[Any, ...],
+) -> tuple[AgentRuntimeWorkerDescriptor, ...]:
+    approved_ids = tuple(asset_id for asset_id, status in _asset_status_pairs(assets) if status == "approved")
+    candidate_ids = tuple(asset_id for asset_id, status in _asset_status_pairs(assets) if status == "candidate")
+    assessed_ids = tuple(str(item) for item in _field(assessment, "asset_ids", ()) or ())
+    web_ready = bool(approved_ids and not set(approved_ids).issubset(set(assessed_ids)))
+    host_ready_ids = tuple(asset_id for asset_id in approved_ids if asset_id in set(assessed_ids))
+    return (
+        AgentRuntimeWorkerDescriptor(
+            worker_id=_task_id("worker", "supervisor", "root", engagement_id),
+            worker_kind="supervisor",
+            agent_role="supervisor",
+            status="running",
+            owns_tools=False,
+            owns_attack_tools=False,
+            input_contract="Operator intent + FlowState + RuntimeSnapshot",
+            output_contract="AgentRuntimeTask routing + user confirmation requests",
+            next_action="Route the engagement through Web/ASM, approval, Host handoff, and evidence/report convergence.",
+        ),
+        AgentRuntimeWorkerDescriptor(
+            worker_id=_task_id("worker", "web", "passive", engagement_id),
+            worker_kind="passive_recon",
+            agent_role="web_asset_intelligence",
+            status="ready" if not assets else "completed",
+            owns_tools=True,
+            owns_attack_tools=False,
+            target_asset_ids=candidate_ids,
+            input_contract="Domain/CIDR/ASN roots + ScopePolicySnapshot",
+            output_contract="candidate Asset records + source references + boundary hints",
+            next_action="Run or refresh passive discovery when candidate coverage is thin.",
+        ),
+        AgentRuntimeWorkerDescriptor(
+            worker_id=_task_id("worker", "web", "dns_ownership", engagement_id),
+            worker_kind="dns_ownership",
+            agent_role="web_asset_intelligence",
+            status="waiting_user" if candidate_ids else ("completed" if approved_ids else "planned"),
+            owns_tools=True,
+            owns_attack_tools=False,
+            target_asset_ids=(*candidate_ids, *approved_ids),
+            input_contract="candidate assets + DNS/cert/CDN/WAF/cloud signals",
+            output_contract="ownership confidence + scope confirmation cards",
+            next_action="Present ownership/scope confidence before active target-facing probes.",
+        ),
+        AgentRuntimeWorkerDescriptor(
+            worker_id=_task_id("worker", "web", "surface", engagement_id),
+            worker_kind="web_surface",
+            agent_role="web_asset_intelligence",
+            status="ready" if web_ready else ("completed" if assessed_ids else "planned"),
+            owns_tools=True,
+            owns_attack_tools=False,
+            target_asset_ids=approved_ids,
+            input_contract="approved assets + quotas + tool catalog",
+            output_contract="WebSurface + service observations + evidence refs",
+            next_action="Probe approved assets for HTTP/Web/API/admin/login/exposure surface.",
+        ),
+        AgentRuntimeWorkerDescriptor(
+            worker_id=_task_id("worker", "web", "safe_validation", engagement_id),
+            worker_kind="safe_validation",
+            agent_role="web_asset_intelligence",
+            status="ready" if assessed_ids else "planned",
+            owns_tools=True,
+            owns_attack_tools=False,
+            target_asset_ids=assessed_ids,
+            input_contract="WebSurface + technology/WAF context + safe template policy",
+            output_contract="candidate findings capped at Stage 1/L3-pre evidence",
+            next_action="Keep Web findings as candidates until Host handoff or stronger target-bound proof.",
+        ),
+        *(
+            AgentRuntimeWorkerDescriptor(
+                worker_id=_task_id("worker", "host", _field(run, "run_id"), engagement_id),
+                worker_kind="host_pentest",
+                agent_role="host_pentest",
+                status=_host_worker_status(run),
+                owns_tools=True,
+                owns_attack_tools=True,
+                target_asset_ids=tuple(_handoff_asset_ids(run)),
+                host_run_id=str(_field(run, "run_id") or ""),
+                input_contract="PentestHandoff + V2 Agent Context + V1 runtime config",
+                output_contract="Host evidence sync + checkpoint + Command Primitive/L4/L5 proof events",
+                next_action=_host_worker_next_action(run),
+            )
+            for run in host_runs
+        ),
+        AgentRuntimeWorkerDescriptor(
+            worker_id=_task_id("worker", "knowledge", "retriever", engagement_id),
+            worker_kind="knowledge_retriever",
+            agent_role="knowledge",
+            status="ready",
+            owns_tools=False,
+            owns_attack_tools=False,
+            input_contract="query metadata + scope-safe online/knowledge policy",
+            output_contract="cited KnowledgeSearchHit records",
+            next_action="Retrieve cited knowledge and avoid injecting uncited raw web content into executable commands.",
+        ),
+        AgentRuntimeWorkerDescriptor(
+            worker_id=_task_id("worker", "skill", "loader", engagement_id),
+            worker_kind="skill_loader",
+            agent_role="skill_distiller",
+            status="ready",
+            owns_tools=False,
+            owns_attack_tools=False,
+            input_contract="technology/service/vulnerability context + success level",
+            output_contract="approved Skill recommendations or reviewed draft",
+            next_action="Recommend approved Skills before execution; distill successful evidence-backed paths after runs.",
+        ),
+        AgentRuntimeWorkerDescriptor(
+            worker_id=_task_id("worker", "evidence", "judge", engagement_id),
+            worker_kind="evidence_judge",
+            agent_role="evidence_judge",
+            status="ready" if assessment or host_runs else "planned",
+            owns_tools=False,
+            owns_attack_tools=False,
+            input_contract="evidence refs + raw artifact pointers + claimed level",
+            output_contract="stage/confidence judgement + report-ready evidence binding",
+            next_action="Keep attempted, candidate, vulnerability, command primitive, L4 and L5 claims distinct.",
+        ),
+    )
+
+
+def _derived_tasks(
+    *,
+    engagement_id: str,
+    current_phase: str,
+    workers: tuple[AgentRuntimeWorkerDescriptor, ...],
+    assets: tuple[Any, ...],
+    assessment: Any | None,
+    host_runs: tuple[Any, ...],
+    flow: dict[str, Any],
+    context_window: AgentRuntimeContextWindow,
+) -> tuple[AgentRuntimeTask, ...]:
+    root_id = _task_id("derived", "supervisor", "root", engagement_id)
+    tasks: list[AgentRuntimeTask] = [
+        AgentRuntimeTask(
+            task_id=root_id,
+            engagement_id=engagement_id,
+            agent_role="supervisor",
+            title="Supervisor runtime orchestration",
+            objective="Track the two-stage engagement, route worker tasks, maintain user decision points, and keep context bounded.",
+            status="running",
+            phase=current_phase,
+            worker_kind="supervisor",
+            session_id=_session_id(engagement_id, "supervisor", None),
+            context_fingerprint=_context_hash(context_window),
+            priority=100,
+            next_action=str((flow.get("recommended_actions") or ["Continue according to current phase."])[0]),
+        )
+    ]
+    for worker in workers:
+        if worker.worker_kind == "supervisor":
+            continue
+        task_id = worker.worker_id.replace("worker.", "task.")
+        tasks.append(
+            AgentRuntimeTask(
+                task_id=task_id,
+                engagement_id=engagement_id,
+                agent_role=worker.agent_role,
+                title=_title(worker.worker_kind),
+                objective=worker.next_action or worker.output_contract,
+                status=worker.status,
+                phase=current_phase,
+                worker_kind=worker.worker_kind,
+                parent_task_id=root_id,
+                target_asset_ids=worker.target_asset_ids,
+                host_run_id=worker.host_run_id,
+                context_fingerprint=_context_hash(context_window),
+                session_id=_session_id(engagement_id, worker.agent_role, worker.host_run_id),
+                priority=_worker_priority(worker.worker_kind, status=worker.status),
+                next_action=worker.next_action,
+                blockers=tuple(flow.get("blockers") or ()) if worker.worker_kind == "supervisor" else (),
+                metadata={
+                    "input_contract": worker.input_contract,
+                    "output_contract": worker.output_contract,
+                    "owns_attack_tools": worker.owns_attack_tools,
+                    "asset_count": len(assets),
+                    "assessment_present": bool(assessment),
+                    "host_run_count": len(host_runs),
+                },
+            )
+        )
+    return tuple(tasks)
+
+
+def _explicit_tasks_from_events(
+    *,
+    engagement_id: str,
+    events: tuple[AgentEvent, ...],
+    current_phase: str,
+    context_window: AgentRuntimeContextWindow,
+) -> tuple[AgentRuntimeTask, ...]:
+    by_id: dict[str, AgentRuntimeTask] = {}
+    for event in events:
+        if event.event_type == "agent_runtime.task_created":
+            task = _task_from_event_payload(engagement_id, event.payload.get("task"), current_phase, context_window)
+            if task is not None:
+                by_id[task.task_id] = task
+        elif event.event_type == "agent_runtime.task_updated":
+            task_id = str(event.payload.get("task_id") or "")
+            current = by_id.get(task_id)
+            if current is None:
+                continue
+            update = _dict(event.payload.get("update"))
+            by_id[task_id] = current.model_copy(
+                update={
+                    "status": update.get("status") or current.status,
+                    "next_action": update.get("next_action") or current.next_action,
+                    "blockers": tuple(update.get("blockers") or current.blockers),
+                    "evidence_refs": tuple(update.get("evidence_refs") or current.evidence_refs),
+                    "context_fingerprint": update.get("context_fingerprint") or current.context_fingerprint,
+                    "updated_at": event.created_at,
+                    "metadata": {**current.metadata, **_dict(update.get("metadata")), "last_summary": update.get("summary") or ""},
+                }
+            )
+    return tuple(sorted(by_id.values(), key=lambda task: (task.priority * -1, task.created_at, task.task_id)))
+
+
+def _task_from_event_payload(
+    engagement_id: str,
+    value: Any,
+    current_phase: str,
+    context_window: AgentRuntimeContextWindow,
+) -> AgentRuntimeTask | None:
+    try:
+        task = AgentRuntimeTask.model_validate(value)
+    except Exception:
+        return None
+    if task.engagement_id != engagement_id:
+        return None
+    if not task.context_fingerprint:
+        task = task.model_copy(update={"context_fingerprint": _context_hash(context_window)})
+    if not task.phase:
+        task = task.model_copy(update={"phase": current_phase})
+    return task
+
+
+def _sessions_from_tasks(
+    *,
+    engagement_id: str,
+    tasks: tuple[AgentRuntimeTask, ...],
+    host_runs: tuple[Any, ...],
+    events: tuple[AgentEvent, ...],
+    role_profiles: tuple[Any, ...],
+    context_window: AgentRuntimeContextWindow,
+) -> tuple[AgentRuntimeSession, ...]:
+    by_session: dict[str, list[AgentRuntimeTask]] = {}
+    for task in tasks:
+        by_session.setdefault(task.session_id or _session_id(engagement_id, task.agent_role, task.host_run_id), []).append(task)
+    evidence_refs = _evidence_refs_from_events(events)
+    checkpoint_refs = _checkpoint_refs_from_events(events)
+    sessions: list[AgentRuntimeSession] = []
+    for session_id, session_tasks in sorted(by_session.items()):
+        root_task = sorted(session_tasks, key=lambda task: (task.parent_task_id is not None, -task.priority, task.created_at))[0]
+        role_profile = _role_profile(role_profiles, root_task.agent_role)
+        statuses = {task.status for task in session_tasks}
+        if "running" in statuses or "ready" in statuses:
+            status: Literal["planned", "active", "paused", "completed", "failed"] = "active"
+        elif "waiting_user" in statuses or "deferred" in statuses or "blocked" in statuses:
+            status = "paused"
+        elif statuses and statuses <= {"completed"}:
+            status = "completed"
+        elif "failed" in statuses:
+            status = "failed"
+        else:
+            status = "planned"
+        sessions.append(
+            AgentRuntimeSession(
+                session_id=session_id,
+                engagement_id=engagement_id,
+                agent_role=root_task.agent_role,
+                status=status,
+                root_task_id=root_task.task_id,
+                host_run_id=root_task.host_run_id,
+                model_route=_model_route(role_profile),
+                context_fingerprint=root_task.context_fingerprint or _context_hash(context_window),
+                context_window=context_window,
+                conversation_turn_count=sum(1 for event in events if _is_conversation_event(event)),
+                event_count=len(events),
+                checkpoint_refs=checkpoint_refs,
+                evidence_refs=evidence_refs,
+                budget=_budget(role_profile),
+                created_at=min(task.created_at for task in session_tasks),
+                updated_at=max(task.updated_at for task in session_tasks),
+            )
+        )
+    return tuple(sessions)
+
+
+def _link_child_tasks(tasks: tuple[AgentRuntimeTask, ...]) -> tuple[AgentRuntimeTask, ...]:
+    child_ids: dict[str, list[str]] = {}
+    for task in tasks:
+        if task.parent_task_id:
+            child_ids.setdefault(task.parent_task_id, []).append(task.task_id)
+    return tuple(
+        task.model_copy(update={"child_task_ids": tuple(sorted(child_ids.get(task.task_id, ())))})
+        for task in sorted(tasks, key=lambda item: (-item.priority, item.created_at, item.task_id))
+    )
+
+
+def _context_worker_plan(
+    *,
+    engagement_id: str,
+    agent_role: AgentRuntimeRole,
+    current_phase: str,
+    target_asset_ids: tuple[str, ...],
+    host_run_id: str | None,
+) -> tuple[AgentRuntimeWorkerDescriptor, ...]:
+    if agent_role == "web_asset_intelligence":
+        return (
+            AgentRuntimeWorkerDescriptor(
+                worker_id=_task_id("context_worker", "web", "surface", engagement_id),
+                worker_kind="web_surface",
+                agent_role="web_asset_intelligence",
+                status="ready",
+                owns_tools=True,
+                owns_attack_tools=False,
+                target_asset_ids=target_asset_ids,
+                input_contract="approved assets + context pack + safe probe profile",
+                output_contract="WebSurface + CandidateFinding + EvidenceReference",
+                next_action="Probe and classify Web/API/admin/login/exposure surface without destructive validation.",
+            ),
+            AgentRuntimeWorkerDescriptor(
+                worker_id=_task_id("context_worker", "web", "validation", engagement_id),
+                worker_kind="safe_validation",
+                agent_role="web_asset_intelligence",
+                status="planned",
+                owns_tools=True,
+                owns_attack_tools=False,
+                target_asset_ids=target_asset_ids,
+                input_contract="WebSurface + technology/WAF hints + safe templates",
+                output_contract="candidate Web findings only",
+                next_action="Use safe templates and evidence refs; hand off high-risk ideas to Host.",
+            ),
+        )
+    if agent_role == "host_pentest":
+        return (
+            AgentRuntimeWorkerDescriptor(
+                worker_id=_task_id("context_worker", "host", host_run_id or "pending", engagement_id),
+                worker_kind="host_pentest",
+                agent_role="host_pentest",
+                status="ready",
+                owns_tools=True,
+                owns_attack_tools=True,
+                target_asset_ids=target_asset_ids,
+                host_run_id=host_run_id,
+                input_contract="PentestHandoff + V2 context + V1 MCP tool registry",
+                output_contract="V1 session/checkpoint/evidence sync + proof-layer transitions",
+                next_action="Continue evidence-driven proof loop with tool catalog, Skills, Knowledge and budget controls.",
+            ),
+        )
+    return (
+        AgentRuntimeWorkerDescriptor(
+            worker_id=_task_id("context_worker", "supervisor", current_phase, engagement_id),
+            worker_kind="supervisor",
+            agent_role="supervisor",
+            status="running",
+            owns_tools=False,
+            owns_attack_tools=False,
+            target_asset_ids=target_asset_ids,
+            input_contract="operator goal + flow state + runtime board",
+            output_contract="task routing + user confirmations + handoff decisions",
+            next_action="Route the next phase and ask for user choice only at material gates.",
+        ),
+    )
+
+
+def _runtime_warnings(
+    *,
+    tasks: tuple[AgentRuntimeTask, ...],
+    workers: tuple[AgentRuntimeWorkerDescriptor, ...],
+    context_window: AgentRuntimeContextWindow,
+    flow: dict[str, Any],
+) -> tuple[str, ...]:
+    warnings: list[str] = []
+    if context_window.overflow_state in {"compress", "blocked"}:
+        warnings.append(f"context window is {context_window.overflow_state}; defer raw artifacts and load details on demand")
+    if any(task.status == "blocked" for task in tasks):
+        warnings.append("one or more Agent runtime tasks are blocked")
+    if any(worker.owns_attack_tools and worker.status == "running" for worker in workers):
+        warnings.append("an attack-tool owning worker is running; keep high-risk target-facing actions serial")
+    warnings.extend(str(item) for item in flow.get("blockers") or ())
+    return tuple(_dedupe(warnings))
+
+
+def _runtime_recommended_actions(
+    *,
+    tasks: tuple[AgentRuntimeTask, ...],
+    workers: tuple[AgentRuntimeWorkerDescriptor, ...],
+    context_window: AgentRuntimeContextWindow,
+    flow: dict[str, Any],
+) -> tuple[str, ...]:
+    actions = [
+        *(str(item) for item in flow.get("recommended_actions") or ()),
+        *(task.next_action for task in tasks if task.status in {"ready", "waiting_user", "blocked"} and task.next_action),
+    ]
+    if context_window.overflow_state in {"watch", "compress", "blocked"}:
+        actions.append("Use resource_read/tool_detail/knowledge_load instead of injecting raw logs or full schemas into the next prompt.")
+    if any(worker.worker_kind == "host_pentest" and worker.status == "ready" for worker in workers):
+        actions.append("Start selected Host run only after reviewing handoff, tool catalog, model budget, and Human Gate posture.")
+    return tuple(_dedupe(actions)[:12])
+
+
+def _current_task_id(tasks: tuple[AgentRuntimeTask, ...], current_phase: str) -> str:
+    active = [task for task in tasks if task.status in {"running", "ready", "waiting_user"}]
+    if active:
+        return sorted(active, key=lambda task: (-task.priority, task.created_at, task.task_id))[0].task_id
+    return tasks[0].task_id if tasks else _task_id("derived", "supervisor", current_phase, "none")
+
+
+def _section(
+    section_id: str,
+    title: str,
+    source: str,
+    priority: Literal["pinned", "hot", "retrieved", "deferred"],
+    payload: Any,
+    *,
+    refs: tuple[str, ...] = (),
+    retained: bool = True,
+    reason: str = "",
+) -> AgentRuntimeContextSection:
+    estimated = _estimate_tokens(payload)
+    return AgentRuntimeContextSection(
+        section_id=section_id,
+        title=title,
+        source=source,
+        priority=priority,
+        estimated_tokens=estimated,
+        retained=retained,
+        reason=reason,
+        refs=tuple(_dedupe(refs)),
+    )
+
+
+def _raw_item_count(sections: tuple[AgentRuntimeContextSection, ...]) -> int:
+    return len(sections)
+
+
+def _estimate_tokens(value: Any) -> int:
+    text = json.dumps(_safe_json(value), ensure_ascii=False, sort_keys=True, default=str)
+    return max(1, len(text) // 4)
+
+
+def _safe_json(value: Any) -> Any:
+    if hasattr(value, "model_dump"):
+        return value.model_dump(mode="json")
+    if isinstance(value, dict):
+        return {str(key): _safe_json(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_safe_json(item) for item in value]
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    return str(value)
+
+
+def _dump(value: Any) -> dict[str, Any]:
+    if value is None:
+        return {}
+    if hasattr(value, "model_dump"):
+        return value.model_dump(mode="json")
+    if isinstance(value, dict):
+        return dict(value)
+    return {}
+
+
+def _dict(value: Any) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _list(value: Any) -> list[Any]:
+    if isinstance(value, list):
+        return list(value)
+    if isinstance(value, tuple):
+        return list(value)
+    return []
+
+
+def _field(value: Any, name: str, default: Any = None) -> Any:
+    if isinstance(value, dict):
+        return value.get(name, default)
+    return getattr(value, name, default)
+
+
+def _asset_ids(assets: tuple[Any, ...]) -> tuple[str, ...]:
+    return tuple(str(_field(asset, "asset_id")) for asset in assets if _field(asset, "asset_id"))
+
+
+def _asset_status_pairs(assets: tuple[Any, ...]) -> tuple[tuple[str, str], ...]:
+    rows: list[tuple[str, str]] = []
+    for asset in assets:
+        asset_id = str(_field(asset, "asset_id") or "")
+        status = _field(asset, "status")
+        status_value = str(getattr(status, "value", status) or "")
+        if asset_id:
+            rows.append((asset_id, status_value))
+    return tuple(rows)
+
+
+def _web_assessment_payload(assessment: Any | None) -> dict[str, Any]:
+    if assessment is None:
+        return {}
+    surface = _field(assessment, "web_surface", {})
+    return {
+        "asset_ids": tuple(_field(assessment, "asset_ids", ()) or ()),
+        "url_count": len(_field(surface, "urls", ()) or ()),
+        "observed_path_count": len(_field(surface, "observed_paths", ()) or ()),
+        "api_endpoint_count": len(_field(surface, "api_endpoints", ()) or ()),
+        "admin_count": len(_field(surface, "admin_interfaces", ()) or ()),
+        "login_count": len(_field(surface, "login_interfaces", ()) or ()),
+        "technology_count": len(_field(surface, "technologies", ()) or ()),
+        "candidate_finding_count": len(_field(assessment, "candidate_findings", ()) or ()),
+        "evidence_ref_count": len(_field(assessment, "evidence_refs", ()) or ()),
+    }
+
+
+def _web_assessment_refs(assessment: Any | None) -> tuple[str, ...]:
+    if assessment is None:
+        return ()
+    refs: list[str] = []
+    refs.extend(str(item) for item in _field(assessment, "asset_ids", ()) or () if item)
+    for evidence in _field(assessment, "evidence_refs", ()) or ():
+        evidence_id = _field(evidence, "evidence_id")
+        if evidence_id:
+            refs.append(str(evidence_id))
+    return tuple(_dedupe(refs))
+
+
+def _host_run_summary(run: Any) -> dict[str, Any]:
+    handoff = _field(run, "handoff", {})
+    target = _field(handoff, "target", {})
+    return {
+        "run_id": _field(run, "run_id"),
+        "status": str(getattr(_field(run, "status"), "value", _field(run, "status", "")) or ""),
+        "execution_requested": bool(_field(run, "execution_requested", False)),
+        "target": _safe_json(target),
+        "process_id": _field(run, "process_id"),
+        "exit_code": _field(run, "exit_code"),
+        "last_message": _field(run, "last_message"),
+    }
+
+
+def _handoff_asset_ids(run: Any) -> tuple[str, ...]:
+    handoff = _field(run, "handoff", {})
+    target = _field(handoff, "target", {})
+    asset_id = str(_field(target, "asset_id") or "")
+    return (asset_id,) if asset_id else ()
+
+
+def _host_worker_status(run: Any) -> AgentRuntimeTaskStatus:
+    status = str(getattr(_field(run, "status"), "value", _field(run, "status", "")) or "")
+    if status == "prepared":
+        return "ready"
+    if status == "running":
+        return "running"
+    if status == "succeeded":
+        return "completed"
+    if status in {"failed", "cancelled"}:
+        return "deferred"
+    return "planned"
+
+
+def _host_worker_next_action(run: Any) -> str:
+    status = str(getattr(_field(run, "status"), "value", _field(run, "status", "")) or "")
+    run_id = str(_field(run, "run_id") or "")
+    if status == "prepared":
+        return f"Review runtime context, model budget and tool catalog, then explicitly start Host run {run_id}."
+    if status == "running":
+        return f"Monitor Host run {run_id}, sync evidence, and keep high-risk gates serial."
+    if status == "succeeded":
+        return f"Sync and judge evidence from Host run {run_id}; distill approved Skills if the path succeeded."
+    if status in {"failed", "cancelled"}:
+        return f"Inspect recovery/checkpoints for Host run {run_id} and create a resume branch if useful."
+    return f"Prepare or refresh Host run {run_id}."
+
+
+def _role_profile(role_profiles: tuple[Any, ...], role: str) -> Any | None:
+    for profile in role_profiles:
+        if str(_field(profile, "role") or "") == role:
+            return profile
+    return None
+
+
+def _budget(role_profile: Any | None) -> dict[str, Any]:
+    profile = _dump(role_profile)
+    return {
+        "max_context_tokens": profile.get("max_context_tokens"),
+        "max_output_tokens": profile.get("max_output_tokens"),
+        "per_run_token_budget": profile.get("per_run_token_budget"),
+        "max_tool_calls": profile.get("max_tool_calls"),
+        "selected_route": profile.get("selected_route"),
+    }
+
+
+def _model_route(role_profile: Any | None) -> str:
+    profile = _dump(role_profile)
+    provider = str(profile.get("provider") or "unknown")
+    model = str(profile.get("model") or "unknown")
+    route = str(profile.get("selected_route") or "primary")
+    return f"{provider}/{model}:{route}"
+
+
+def _event_summary(event: AgentEvent) -> dict[str, Any]:
+    payload = event.payload if isinstance(event.payload, dict) else {}
+    return {
+        "event_id": event.event_id,
+        "event_type": event.event_type,
+        "actor": event.actor,
+        "run_id": event.run_id,
+        "summary": _clip(
+            payload.get("summary")
+            or payload.get("message")
+            or payload.get("reason")
+            or payload.get("status")
+            or payload.get("action_type")
+            or event.event_type,
+            260,
+        ),
+        "created_at": event.created_at.isoformat(),
+    }
+
+
+def _evidence_refs_from_events(events: tuple[AgentEvent, ...]) -> tuple[str, ...]:
+    refs: list[str] = []
+    for event in events:
+        for evidence in event.evidence_refs:
+            refs.append(evidence.evidence_id)
+        payload_refs = event.payload.get("evidence_refs") if isinstance(event.payload, dict) else ()
+        for item in payload_refs or ():
+            if isinstance(item, dict) and item.get("evidence_id"):
+                refs.append(str(item["evidence_id"]))
+            elif isinstance(item, str):
+                refs.append(item)
+    return tuple(_dedupe(refs)[:64])
+
+
+def _checkpoint_refs_from_events(events: tuple[AgentEvent, ...]) -> tuple[str, ...]:
+    refs: list[str] = []
+    for event in events:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        for key in ("checkpoint_path", "latest_checkpoint", "checkpoint"):
+            value = payload.get(key)
+            if value:
+                refs.append(str(value))
+    return tuple(_dedupe(refs)[:32])
+
+
+def _is_conversation_event(event: AgentEvent) -> bool:
+    return event.event_type.startswith("operator.") or event.event_type in {
+        "operator_intake.planned",
+        "operator_intake.committed",
+        "llm_turn",
+        "agent_message",
+        "tool_feedback",
+    }
+
+
+def _knowledge_source_ids(value: Any) -> tuple[str, ...]:
+    rows: list[str] = []
+    for item in _list(value):
+        hit = _dict(item)
+        source = _dict(hit.get("source"))
+        source_id = str(source.get("source_id") or hit.get("source_id") or "")
+        if source_id:
+            rows.append(source_id)
+    return tuple(_dedupe(rows))
+
+
+def _skill_names(value: Any) -> tuple[str, ...]:
+    rows: list[str] = []
+    for item in _list(value):
+        rec = _dict(item)
+        skill = _dict(rec.get("skill"))
+        name = str(skill.get("name") or rec.get("name") or "")
+        if name:
+            rows.append(name)
+    return tuple(_dedupe(rows))
+
+
+def _strings(value: Any, *, limit: int) -> tuple[str, ...]:
+    if isinstance(value, str):
+        items = [value]
+    elif isinstance(value, (list, tuple, set)):
+        items = list(value)
+    else:
+        items = []
+    return tuple(_dedupe(_clip(item, 220) for item in items if str(item).strip())[:limit])
+
+
+def _int(value: Any, *, default: int) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _agent_role(value: str) -> AgentRuntimeRole:
+    if value in {"web_asset_intelligence", "host_pentest", "knowledge", "skill_distiller", "evidence_judge"}:
+        return value  # type: ignore[return-value]
+    return "supervisor"
+
+
+def _worker_kind_for_role(role: AgentRuntimeRole, *, current_phase: str) -> AgentRuntimeWorkerKind:
+    if role == "web_asset_intelligence":
+        if current_phase in {"asset_discovery", "scope_confirmation", "asset_review"}:
+            return "passive_recon"
+        return "web_surface"
+    if role == "host_pentest":
+        return "host_pentest"
+    if role == "knowledge":
+        return "knowledge_retriever"
+    if role == "skill_distiller":
+        return "skill_distiller"
+    if role == "evidence_judge":
+        return "evidence_judge"
+    return "supervisor"
+
+
+def _worker_priority(worker_kind: AgentRuntimeWorkerKind, *, status: AgentRuntimeTaskStatus) -> int:
+    base = {
+        "supervisor": 100,
+        "dns_ownership": 92,
+        "web_surface": 88,
+        "safe_validation": 82,
+        "host_pentest": 86,
+        "passive_recon": 78,
+        "evidence_judge": 76,
+        "knowledge_retriever": 72,
+        "skill_loader": 70,
+        "skill_distiller": 68,
+        "technology_waf": 66,
+    }.get(worker_kind, 50)
+    if status in {"ready", "running", "waiting_user"}:
+        return base
+    if status == "completed":
+        return max(10, base - 45)
+    return max(20, base - 25)
+
+
+def _task_id(*parts: Any) -> str:
+    raw = ".".join(_safe_part(str(part)) for part in parts if str(part or "").strip())
+    if len(raw) <= 150:
+        return raw
+    digest = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:10]
+    return f"{raw[:139]}.{digest}"
+
+
+def _session_id(engagement_id: str, role: str, host_run_id: str | None) -> str:
+    suffix = host_run_id or "main"
+    return _task_id("session", engagement_id, role, suffix)
+
+
+def _safe_part(value: str) -> str:
+    cleaned = "".join(char if char.isalnum() or char in {"-", "_", "."} else "_" for char in value.strip())
+    return cleaned[:80] or "x"
+
+
+def _context_hash(window: AgentRuntimeContextWindow) -> str:
+    encoded = json.dumps(
+        {
+            "strategy": window.strategy,
+            "sections": [section.model_dump(mode="json") for section in window.sections],
+            "retained_tokens": window.retained_tokens,
+        },
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _clip(value: Any, limit: int) -> str:
+    text = " ".join(str(value or "").split())
+    if len(text) <= limit:
+        return text
+    return text[: max(0, limit - 15)].rstrip() + " ...[truncated]"
+
+
+def _dedupe(values: Any) -> list[str]:
+    seen: set[str] = set()
+    rows: list[str] = []
+    for value in values or ():
+        text = str(value or "").strip()
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        rows.append(text)
+    return rows
+
+
+def _title(value: str) -> str:
+    return " ".join(part.capitalize() for part in str(value).replace("-", "_").split("_") if part)

@@ -369,9 +369,236 @@ export interface WebAgentContextSummary {
   drift_signals: string[];
   stall_recovery_actions: string[];
   operator_override: string;
+  tool_discovery_strategy: string;
+  callable_tool_ids: string[];
+  missing_tool_ids: string[];
+  tool_group_summaries: string[];
+  tool_prompt_instructions: string[];
+  tool_warnings: string[];
   recommended_actions: string[];
   task_prompt: string;
   warnings: string[];
+}
+
+export interface AgentToolCapability {
+  tool_id: string;
+  title: string;
+  source: string;
+  binary: string;
+  category: string;
+  tool_group: string;
+  phases: string[];
+  risk_level: string;
+  availability: string;
+  callable: boolean;
+  visible_to_llm: boolean;
+  resolved_path?: string | null;
+  missing_reason?: string | null;
+  repair_hint?: string | null;
+  requires_human_gate: boolean;
+  requires_policy_decision: boolean;
+  requires_adapter: boolean;
+  requires_review: boolean;
+  input_keys: string[];
+  output_parser?: string | null;
+  retry_strategies: string[];
+  notes: string;
+  usage_hint: string;
+  mcp_name?: string | null;
+}
+
+export interface AgentToolGroupSummary {
+  tool_group: string;
+  total: number;
+  callable: number;
+  available: number;
+  missing: number;
+  risk_levels: string[];
+  examples: string[];
+}
+
+export interface AgentToolCapabilityCatalog {
+  schema_version: string;
+  agent_role: string;
+  current_phase: string;
+  tools_path: string;
+  phase_filters: string[];
+  discovery_strategy: string;
+  bootstrap_tools: AgentToolCapability[];
+  callable_tools: AgentToolCapability[];
+  unavailable_tools: AgentToolCapability[];
+  available_unregistered: AgentToolCapability[];
+  group_summaries: AgentToolGroupSummary[];
+  prompt_instructions: string[];
+  warnings: string[];
+  metrics: Record<string, string | number | boolean>;
+}
+
+export interface AgentToolCatalogRequest {
+  agent_role?: "auto" | "supervisor" | "web_asset_intelligence" | "host_pentest";
+  current_phase?: string | null;
+  asset_ids?: string[];
+  host_run_id?: string | null;
+  autonomy_mode_override?: "bounded_exploration" | "balanced_verification" | "lab_expansive" | "operator_gated" | null;
+  tools_path?: string | null;
+  allowed_tool_groups?: string[];
+  blocked_tool_groups?: string[];
+  max_tools?: number;
+  include_hidden?: boolean;
+  include_unregistered?: boolean;
+}
+
+export interface AgentRuntimeContextSection {
+  section_id: string;
+  title: string;
+  source: string;
+  priority: "pinned" | "hot" | "retrieved" | "deferred";
+  estimated_tokens: number;
+  retained: boolean;
+  reason: string;
+  refs: string[];
+}
+
+export interface AgentRuntimeContextWindow {
+  schema_version: string;
+  strategy: string;
+  max_context_tokens: number;
+  estimated_input_tokens: number;
+  retained_tokens: number;
+  compressed_tokens: number;
+  raw_item_count: number;
+  retained_item_count: number;
+  compressed_item_count: number;
+  overflow_state: "ok" | "watch" | "compress" | "blocked";
+  pinned_refs: string[];
+  sections: AgentRuntimeContextSection[];
+  compression_notes: string[];
+  deferred_resource_hints: string[];
+}
+
+export interface AgentRuntimeWorkerDescriptor {
+  worker_id: string;
+  worker_kind: string;
+  agent_role: string;
+  status: string;
+  owns_tools: boolean;
+  owns_attack_tools: boolean;
+  target_asset_ids: string[];
+  host_run_id?: string | null;
+  input_contract: string;
+  output_contract: string;
+  next_action: string;
+  notes: string[];
+}
+
+export interface AgentRuntimeTask {
+  task_id: string;
+  engagement_id: string;
+  agent_role: string;
+  title: string;
+  objective: string;
+  status: string;
+  phase: string;
+  worker_kind: string;
+  parent_task_id?: string | null;
+  child_task_ids: string[];
+  depends_on_task_ids: string[];
+  target_asset_ids: string[];
+  host_run_id?: string | null;
+  context_fingerprint: string;
+  session_id: string;
+  priority: number;
+  next_action: string;
+  blockers: string[];
+  evidence_refs: string[];
+  created_at: string;
+  updated_at: string;
+  metadata: Record<string, unknown>;
+}
+
+export interface AgentRuntimeSession {
+  session_id: string;
+  engagement_id: string;
+  agent_role: string;
+  status: string;
+  root_task_id: string;
+  host_run_id?: string | null;
+  model_route: string;
+  context_fingerprint: string;
+  context_window: AgentRuntimeContextWindow;
+  conversation_turn_count: number;
+  event_count: number;
+  checkpoint_refs: string[];
+  evidence_refs: string[];
+  budget: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AgentRuntimeContext {
+  schema_version: string;
+  engagement_id: string;
+  agent_role: string;
+  current_phase: string;
+  session_id: string;
+  current_task_id: string;
+  parent_task_id?: string | null;
+  worker_kind: string;
+  context_fingerprint: string;
+  context_window: AgentRuntimeContextWindow;
+  worker_plan: AgentRuntimeWorkerDescriptor[];
+  task_refs: string[];
+  session_refs: string[];
+  orchestration_policy: string[];
+}
+
+export interface AgentRuntimeSnapshot {
+  schema_version: string;
+  engagement_id: string;
+  generated_at: string;
+  current_phase: string;
+  current_task_id: string;
+  sessions: AgentRuntimeSession[];
+  tasks: AgentRuntimeTask[];
+  workers: AgentRuntimeWorkerDescriptor[];
+  context_window: AgentRuntimeContextWindow;
+  metrics: Record<string, string | number | boolean>;
+  warnings: string[];
+  recommended_actions: string[];
+}
+
+export interface AgentRuntimeTaskCreateRequest {
+  agent_role: "supervisor" | "web_asset_intelligence" | "host_pentest" | "knowledge" | "skill_distiller" | "evidence_judge";
+  title: string;
+  objective: string;
+  phase?: string | null;
+  worker_kind?: string | null;
+  parent_task_id?: string | null;
+  depends_on_task_ids?: string[];
+  target_asset_ids?: string[];
+  host_run_id?: string | null;
+  context_fingerprint?: string;
+  priority?: number;
+  actor_id?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface AgentRuntimeTaskUpdateRequest {
+  status?: string | null;
+  summary?: string;
+  next_action?: string;
+  blockers?: string[];
+  evidence_refs?: string[];
+  context_fingerprint?: string;
+  actor_id?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface AgentRuntimeMutationResponse {
+  engagement_id: string;
+  task: AgentRuntimeTask;
+  event: AgentEvent;
+  snapshot: AgentRuntimeSnapshot;
 }
 
 export interface AgentGuidancePolicy {
@@ -405,6 +632,7 @@ export interface AgentContextResponse {
   conversation_tail: OperatorConversationTurn[];
   context_cache: AgentContextCacheSnapshot;
   model_provider?: RoleModelProviderStatus | null;
+  runtime_context: AgentRuntimeContext;
   skill_context: Record<string, unknown>;
   skill_recommendations: SkillRecommendation[];
   knowledge_query: Record<string, unknown>;
@@ -417,6 +645,7 @@ export interface AgentContextResponse {
     usage_policy: string;
   };
   guidance_policy: AgentGuidancePolicy;
+  tool_catalog: AgentToolCapabilityCatalog;
   prompt_brief: {
     system_prompt: string;
     task_prompt: string;
@@ -433,6 +662,7 @@ export interface AgentProposalEvaluationResponse {
   agent_context_fingerprint: string;
   agent_role: string;
   autonomy_mode: string;
+  resolved_tool?: AgentToolCapability | null;
   decision: string;
   action_cue: string;
   reasons: string[];

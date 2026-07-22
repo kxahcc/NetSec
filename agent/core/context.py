@@ -1997,6 +1997,16 @@ def _stable_v2_agent_context(v2_agent_context: dict[str, Any] | None) -> dict[st
         if isinstance(v2_agent_context.get("context_cache"), dict)
         else {}
     )
+    runtime_context = (
+        v2_agent_context.get("runtime_context")
+        if isinstance(v2_agent_context.get("runtime_context"), dict)
+        else {}
+    )
+    tool_catalog = (
+        v2_agent_context.get("tool_catalog")
+        if isinstance(v2_agent_context.get("tool_catalog"), dict)
+        else {}
+    )
     role_budget = runtime_policy.get("role_budget") if isinstance(runtime_policy.get("role_budget"), dict) else {}
     return {
         "kind": v2_agent_context.get("kind"),
@@ -2020,6 +2030,13 @@ def _stable_v2_agent_context(v2_agent_context: dict[str, Any] | None) -> dict[st
             "start_phase_hint": context_cache.get("start_phase_hint"),
             "invalidation_signals": list(context_cache.get("invalidation_signals") or [])[:5],
         },
+        "runtime_context": _compact_v2_runtime_context(
+            runtime_context,
+            worker_limit=8,
+            section_limit=8,
+            policy_limit=5,
+        ),
+        "tool_catalog": _compact_v2_tool_catalog(tool_catalog, tool_limit=10, group_limit=8),
         "host_run": {
             "run_id": host_run.get("run_id"),
             "status": host_run.get("status"),
@@ -2109,6 +2126,16 @@ def _slim_v2_agent_context_for_delta(v2_agent_context: dict[str, Any]) -> dict[s
         if isinstance(v2_agent_context.get("context_cache"), dict)
         else {}
     )
+    runtime_context = (
+        v2_agent_context.get("runtime_context")
+        if isinstance(v2_agent_context.get("runtime_context"), dict)
+        else {}
+    )
+    tool_catalog = (
+        v2_agent_context.get("tool_catalog")
+        if isinstance(v2_agent_context.get("tool_catalog"), dict)
+        else {}
+    )
     role_budget = runtime_policy.get("role_budget") if isinstance(runtime_policy.get("role_budget"), dict) else {}
     return {
         "kind": v2_agent_context.get("kind"),
@@ -2130,6 +2157,13 @@ def _slim_v2_agent_context_for_delta(v2_agent_context: dict[str, Any]) -> dict[s
             "source_plan_id": context_cache.get("source_plan_id"),
             "start_phase_hint": context_cache.get("start_phase_hint"),
         },
+        "runtime_context": _compact_v2_runtime_context(
+            runtime_context,
+            worker_limit=5,
+            section_limit=6,
+            policy_limit=3,
+        ),
+        "tool_catalog": _compact_v2_tool_catalog(tool_catalog, tool_limit=8, group_limit=6),
         "conversation_tail": list(v2_agent_context.get("conversation_tail") or [])[-5:],
         "target_assets": list(v2_agent_context.get("target_assets") or [])[:4],
         "host_run": {
@@ -2204,6 +2238,204 @@ def _slim_v2_agent_context_for_delta(v2_agent_context: dict[str, Any]) -> dict[s
             "Use this V2 context as evidence-backed planning memory; verify target/service facts before PoC/control "
             "and keep all high-risk actions behind the existing gates."
         ),
+    }
+
+
+def _compact_v2_runtime_context(
+    runtime_context: dict[str, Any],
+    *,
+    worker_limit: int,
+    section_limit: int,
+    policy_limit: int,
+) -> dict[str, Any]:
+    if not runtime_context:
+        return {}
+    context_window = (
+        runtime_context.get("context_window")
+        if isinstance(runtime_context.get("context_window"), dict)
+        else {}
+    )
+    return {
+        "schema_version": runtime_context.get("schema_version"),
+        "agent_role": runtime_context.get("agent_role"),
+        "current_phase": runtime_context.get("current_phase"),
+        "session_id": runtime_context.get("session_id"),
+        "current_task_id": runtime_context.get("current_task_id"),
+        "parent_task_id": runtime_context.get("parent_task_id"),
+        "worker_kind": runtime_context.get("worker_kind"),
+        "context_fingerprint": runtime_context.get("context_fingerprint"),
+        "context_window": _compact_v2_context_window(context_window, section_limit=section_limit),
+        "worker_plan": [
+            _compact_v2_runtime_worker(item)
+            for item in list(runtime_context.get("worker_plan") or [])[:worker_limit]
+            if isinstance(item, dict)
+        ],
+        "task_refs": list(runtime_context.get("task_refs") or [])[:worker_limit],
+        "session_refs": list(runtime_context.get("session_refs") or [])[:worker_limit],
+        "orchestration_policy": [
+            _compact_prompt_text(item, limit=260)
+            for item in list(runtime_context.get("orchestration_policy") or [])[:policy_limit]
+            if str(item).strip()
+        ],
+    }
+
+
+def _compact_v2_context_window(
+    context_window: dict[str, Any],
+    *,
+    section_limit: int,
+) -> dict[str, Any]:
+    if not context_window:
+        return {}
+    return {
+        "schema_version": context_window.get("schema_version"),
+        "strategy": context_window.get("strategy"),
+        "max_context_tokens": context_window.get("max_context_tokens"),
+        "estimated_input_tokens": context_window.get("estimated_input_tokens"),
+        "retained_tokens": context_window.get("retained_tokens"),
+        "compressed_tokens": context_window.get("compressed_tokens"),
+        "raw_item_count": context_window.get("raw_item_count"),
+        "retained_item_count": context_window.get("retained_item_count"),
+        "compressed_item_count": context_window.get("compressed_item_count"),
+        "overflow_state": context_window.get("overflow_state"),
+        "pinned_refs": list(context_window.get("pinned_refs") or [])[:12],
+        "sections": [
+            _compact_v2_context_section(item)
+            for item in list(context_window.get("sections") or [])[:section_limit]
+            if isinstance(item, dict)
+        ],
+        "compression_notes": [
+            _compact_prompt_text(item, limit=260)
+            for item in list(context_window.get("compression_notes") or [])[:4]
+            if str(item).strip()
+        ],
+        "deferred_resource_hints": [
+            _compact_prompt_text(item, limit=260)
+            for item in list(context_window.get("deferred_resource_hints") or [])[:5]
+            if str(item).strip()
+        ],
+    }
+
+
+def _compact_v2_context_section(section: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "section_id": section.get("section_id"),
+        "title": section.get("title"),
+        "source": section.get("source"),
+        "priority": section.get("priority"),
+        "estimated_tokens": section.get("estimated_tokens"),
+        "retained": section.get("retained"),
+        "reason": _compact_prompt_text(section.get("reason"), limit=240),
+        "refs": list(section.get("refs") or [])[:8],
+    }
+
+
+def _compact_v2_runtime_worker(worker: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "worker_id": worker.get("worker_id"),
+        "worker_kind": worker.get("worker_kind"),
+        "agent_role": worker.get("agent_role"),
+        "status": worker.get("status"),
+        "owns_tools": worker.get("owns_tools"),
+        "owns_attack_tools": worker.get("owns_attack_tools"),
+        "target_asset_ids": list(worker.get("target_asset_ids") or [])[:8],
+        "host_run_id": worker.get("host_run_id"),
+        "input_contract": _compact_prompt_text(worker.get("input_contract"), limit=220),
+        "output_contract": _compact_prompt_text(worker.get("output_contract"), limit=220),
+        "next_action": _compact_prompt_text(worker.get("next_action"), limit=260),
+    }
+
+
+def _compact_v2_tool_catalog(
+    tool_catalog: dict[str, Any],
+    *,
+    tool_limit: int,
+    group_limit: int,
+) -> dict[str, Any]:
+    if not tool_catalog:
+        return {}
+    callable_tools = [
+        _compact_v2_tool_capability(item)
+        for item in list(tool_catalog.get("callable_tools") or [])[:tool_limit]
+        if isinstance(item, dict)
+    ]
+    unavailable_tools = [
+        _compact_v2_tool_capability(item)
+        for item in list(tool_catalog.get("unavailable_tools") or [])[:tool_limit]
+        if isinstance(item, dict)
+    ]
+    available_unregistered = [
+        _compact_v2_tool_capability(item)
+        for item in list(tool_catalog.get("available_unregistered") or [])[: max(3, tool_limit // 2)]
+        if isinstance(item, dict)
+    ]
+    group_summaries = [
+        _compact_v2_tool_group(item)
+        for item in list(tool_catalog.get("group_summaries") or [])[:group_limit]
+        if isinstance(item, dict)
+    ]
+    metrics = tool_catalog.get("metrics") if isinstance(tool_catalog.get("metrics"), dict) else {}
+    return {
+        "schema_version": tool_catalog.get("schema_version"),
+        "agent_role": tool_catalog.get("agent_role"),
+        "current_phase": tool_catalog.get("current_phase"),
+        "tools_path": tool_catalog.get("tools_path"),
+        "phase_filters": list(tool_catalog.get("phase_filters") or [])[:12],
+        "discovery_strategy": _compact_prompt_text(tool_catalog.get("discovery_strategy"), limit=420),
+        "callable_tool_count": metrics.get("callable_tool_count", len(callable_tools)),
+        "unavailable_tool_count": metrics.get("unavailable_tool_count", len(unavailable_tools)),
+        "available_unregistered_count": metrics.get("available_unregistered_count", len(available_unregistered)),
+        "top_callable_tools": [
+            item.get("tool_id") for item in callable_tools[: min(8, tool_limit)] if item.get("tool_id")
+        ],
+        "missing_tools": [
+            item.get("tool_id") for item in unavailable_tools[: min(8, tool_limit)] if item.get("tool_id")
+        ],
+        "callable_tools": callable_tools,
+        "unavailable_tools": unavailable_tools,
+        "available_unregistered": available_unregistered,
+        "group_summaries": group_summaries,
+        "prompt_instructions": [
+            _compact_prompt_text(item, limit=240)
+            for item in list(tool_catalog.get("prompt_instructions") or [])[:5]
+            if str(item).strip()
+        ],
+        "warnings": [
+            _compact_prompt_text(item, limit=240)
+            for item in list(tool_catalog.get("warnings") or [])[:5]
+            if str(item).strip()
+        ],
+    }
+
+
+def _compact_v2_tool_capability(tool: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "tool_id": tool.get("tool_id"),
+        "source": tool.get("source"),
+        "binary": tool.get("binary"),
+        "tool_group": tool.get("tool_group"),
+        "risk_level": tool.get("risk_level"),
+        "availability": tool.get("availability"),
+        "callable": tool.get("callable"),
+        "requires_human_gate": tool.get("requires_human_gate"),
+        "requires_policy_decision": tool.get("requires_policy_decision"),
+        "input_keys": list(tool.get("input_keys") or [])[:8],
+        "retry_strategies": list(tool.get("retry_strategies") or [])[:4],
+        "repair_hint": _compact_prompt_text(tool.get("repair_hint"), limit=220),
+        "usage_hint": _compact_prompt_text(tool.get("usage_hint"), limit=260),
+        "mcp_name": tool.get("mcp_name"),
+    }
+
+
+def _compact_v2_tool_group(group: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "tool_group": group.get("tool_group"),
+        "total": group.get("total"),
+        "callable": group.get("callable"),
+        "available": group.get("available"),
+        "missing": group.get("missing"),
+        "risk_levels": list(group.get("risk_levels") or [])[:6],
+        "examples": list(group.get("examples") or [])[:5],
     }
 
 

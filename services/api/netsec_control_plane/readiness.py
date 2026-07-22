@@ -87,6 +87,7 @@ def build_readiness_summary(
     knowledge_source_count: int,
     knowledge_schema_status: dict[str, Any] | None = None,
     role_profiles: tuple[RoleModelProviderStatus, ...] = (),
+    agent_tool_catalogs: tuple[Any, ...] = (),
 ) -> ReadinessResponse:
     """Build a read-only deployment and flow readiness summary.
 
@@ -123,6 +124,7 @@ def build_readiness_summary(
     safe_bind = settings.host in LOOPBACK_HOSTS or settings.auth_enabled
     hybrid_retrieval_ready = _python_package_available("sklearn")
     knowledge_schema_check = _knowledge_schema_status(knowledge_schema_status)
+    agent_tool_catalog_check = _agent_tool_catalog_status(agent_tool_catalogs)
 
     categories = (
         _category(
@@ -237,6 +239,36 @@ def build_readiness_summary(
                     "ok" if _any_present(host_tool_hints, ("msfconsole", "whatweb")) else "warn",
                     _tool_summary(host_tool_hints, ("whatweb", "msfconsole")),
                     remediation="Install whatweb and metasploit-framework on Kali for richer Host Agent validation.",
+                ),
+            ),
+        ),
+        _category(
+            "agent_tool_catalog",
+            "Agent-visible tool catalog",
+            (
+                _check(
+                    "mcp_bootstrap_catalog",
+                    "MCP bootstrap visibility",
+                    "ok" if agent_tool_catalog_check["bootstrap_tool_count"] else "warn",
+                    agent_tool_catalog_check["bootstrap_summary"],
+                    remediation="Expose tool_search/tool_detail/resource_read/prompt_get/tool_call before relying on dynamic MCP tool routing.",
+                    metadata=agent_tool_catalog_check["bootstrap_metadata"],
+                ),
+                _check(
+                    "phase_tool_envelope",
+                    "Phase-scoped callable tools",
+                    "ok" if agent_tool_catalog_check["callable_tool_count"] else "warn",
+                    agent_tool_catalog_check["callable_summary"],
+                    remediation="Refresh configs/tools.example.yaml, install missing Kali tools, or adjust the active Agent phase/safety envelope.",
+                    metadata=agent_tool_catalog_check["callable_metadata"],
+                ),
+                _check(
+                    "missing_agent_tools",
+                    "Missing Agent-visible tools",
+                    "warn" if agent_tool_catalog_check["missing_tool_count"] else "ok",
+                    agent_tool_catalog_check["missing_summary"],
+                    remediation="Use the Agent Guidance tool catalog repair hints before real Kali execution.",
+                    metadata=agent_tool_catalog_check["missing_metadata"],
                 ),
             ),
         ),
@@ -418,6 +450,9 @@ def build_readiness_summary(
             "completed_unsynced_host_run_count": len(completed_unsynced_runs),
             "missing_tool_count": len(missing_tools),
             "missing_core_tool_count": len(missing_core_tools),
+            "agent_tool_catalog_count": len(agent_tool_catalogs),
+            "agent_tool_catalog_callable_count": int(agent_tool_catalog_check["callable_tool_count"]),
+            "agent_tool_catalog_missing_count": int(agent_tool_catalog_check["missing_tool_count"]),
             "model_provider_configured": model_configured,
             "role_model_profile_count": role_count,
             "role_model_configured_count": role_ready_count,
@@ -429,6 +464,79 @@ def build_readiness_summary(
         categories=categories,
         install_hints=install_hints,
     )
+
+
+def _agent_tool_catalog_status(catalogs: tuple[Any, ...]) -> dict[str, Any]:
+    bootstrap_tool_ids: list[str] = []
+    callable_tool_ids: list[str] = []
+    missing_tool_ids: list[str] = []
+    missing_repairs: list[str] = []
+    group_rows: list[str] = []
+    roles: list[str] = []
+    for catalog in catalogs:
+        role = str(getattr(catalog, "agent_role", "") or "")
+        phase = str(getattr(catalog, "current_phase", "") or "")
+        if role:
+            roles.append(f"{role}:{phase or 'unknown'}")
+        for tool in tuple(getattr(catalog, "bootstrap_tools", ()) or ()):
+            tool_id = str(getattr(tool, "tool_id", "") or "")
+            if tool_id:
+                bootstrap_tool_ids.append(tool_id)
+        for tool in tuple(getattr(catalog, "callable_tools", ()) or ()):
+            tool_id = str(getattr(tool, "tool_id", "") or "")
+            if tool_id:
+                callable_tool_ids.append(tool_id)
+        for tool in tuple(getattr(catalog, "unavailable_tools", ()) or ()):
+            tool_id = str(getattr(tool, "tool_id", "") or "")
+            if tool_id:
+                missing_tool_ids.append(tool_id)
+            repair = str(getattr(tool, "repair_hint", "") or getattr(tool, "missing_reason", "") or "")
+            if repair:
+                missing_repairs.append(f"{tool_id}: {repair}" if tool_id else repair)
+        for group in tuple(getattr(catalog, "group_summaries", ()) or ()):
+            name = str(getattr(group, "tool_group", "") or "")
+            if name:
+                group_rows.append(
+                    f"{name} {int(getattr(group, 'callable', 0) or 0)}/{int(getattr(group, 'total', 0) or 0)} callable"
+                )
+    bootstrap_tool_ids = _dedupe(bootstrap_tool_ids)
+    callable_tool_ids = _dedupe(callable_tool_ids)
+    missing_tool_ids = _dedupe(missing_tool_ids)
+    group_rows = _dedupe(group_rows)
+    missing_repairs = _dedupe(missing_repairs)
+    return {
+        "bootstrap_tool_count": len(bootstrap_tool_ids),
+        "callable_tool_count": len(callable_tool_ids),
+        "missing_tool_count": len(missing_tool_ids),
+        "bootstrap_summary": (
+            f"{len(bootstrap_tool_ids)} MCP bootstrap tool(s) visible: {', '.join(bootstrap_tool_ids[:6]) or '-'}."
+            if catalogs
+            else "No Agent tool catalog was built for this readiness run."
+        ),
+        "callable_summary": (
+            f"{len(callable_tool_ids)} phase-scoped callable tool(s) across {len(catalogs)} catalog(s): "
+            f"{', '.join(callable_tool_ids[:8]) or '-'}."
+        ),
+        "missing_summary": (
+            f"{len(missing_tool_ids)} missing registered tool(s): {', '.join(missing_tool_ids[:8])}."
+            if missing_tool_ids
+            else "No missing Agent-visible registered tool was detected."
+        ),
+        "bootstrap_metadata": {
+            "roles": roles,
+            "bootstrap_tools": bootstrap_tool_ids,
+        },
+        "callable_metadata": {
+            "roles": roles,
+            "callable_tools": callable_tool_ids[:32],
+            "groups": group_rows[:16],
+        },
+        "missing_metadata": {
+            "roles": roles,
+            "missing_tools": missing_tool_ids[:32],
+            "repair_hints": missing_repairs[:12],
+        },
+    }
 
 
 def _category(category_id: str, title: str, checks: tuple[ReadinessCheck, ...]) -> ReadinessCategory:

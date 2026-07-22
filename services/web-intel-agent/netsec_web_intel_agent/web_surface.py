@@ -139,6 +139,12 @@ class WebAgentContextSummary(BaseModel):
     drift_signals: tuple[str, ...] = Field(default_factory=tuple)
     stall_recovery_actions: tuple[str, ...] = Field(default_factory=tuple)
     operator_override: str = ""
+    tool_discovery_strategy: str = ""
+    callable_tool_ids: tuple[str, ...] = Field(default_factory=tuple)
+    missing_tool_ids: tuple[str, ...] = Field(default_factory=tuple)
+    tool_group_summaries: tuple[str, ...] = Field(default_factory=tuple)
+    tool_prompt_instructions: tuple[str, ...] = Field(default_factory=tuple)
+    tool_warnings: tuple[str, ...] = Field(default_factory=tuple)
     recommended_actions: tuple[str, ...] = Field(default_factory=tuple)
     task_prompt: str = ""
     warnings: tuple[str, ...] = Field(default_factory=tuple)
@@ -651,6 +657,9 @@ def summarize_web_agent_context(
     safety_policy = _dict(payload.get("safety_policy"))
     guidance_policy = _dict(payload.get("guidance_policy"))
     prompt_brief = _dict(payload.get("prompt_brief"))
+    tool_catalog = _dict(payload.get("tool_catalog"))
+    tool_summary = _tool_catalog_summary_from_context(tool_catalog)
+    warnings.extend(tool_summary["warnings"])
     return WebAgentContextSummary(
         schema_version=schema_version,
         context_fingerprint=str(payload.get("context_fingerprint") or ""),
@@ -671,6 +680,12 @@ def summarize_web_agent_context(
         drift_signals=_strings(guidance_policy.get("drift_signals"), limit=8, chars=260),
         stall_recovery_actions=_strings(guidance_policy.get("stall_recovery_actions"), limit=8, chars=260),
         operator_override=str(guidance_policy.get("operator_override") or ""),
+        tool_discovery_strategy=tool_summary["discovery_strategy"],
+        callable_tool_ids=tool_summary["callable_tool_ids"],
+        missing_tool_ids=tool_summary["missing_tool_ids"],
+        tool_group_summaries=tool_summary["group_summaries"],
+        tool_prompt_instructions=tool_summary["prompt_instructions"],
+        tool_warnings=tool_summary["warnings"],
         recommended_actions=_strings(prompt_brief.get("recommended_actions"), limit=8, chars=220),
         task_prompt=_clip(prompt_brief.get("task_prompt"), 800),
         warnings=tuple(warnings),
@@ -1586,6 +1601,11 @@ def _run_worker_report(
         next_steps.append("Review structured command_failures before retrying or enabling additional tools.")
     if context_summary is None:
         next_steps.append("Load an Agent Context Pack before autonomous Web worker execution.")
+    elif context_summary.missing_tool_ids:
+        next_steps.append(
+            "Resolve missing Agent-visible Web/Kali tools before expecting full coverage: "
+            + ", ".join(context_summary.missing_tool_ids[:6])
+        )
     return WebAgentWorkerReport(
         worker_name="web_surface_probe",
         status=status,
@@ -1926,6 +1946,44 @@ def _knowledge_source_ids_from_context(payload: Mapping[str, Any]) -> tuple[str,
         if source_id:
             source_ids.append(source_id)
     return tuple(_dedupe(source_ids))
+
+
+def _tool_catalog_summary_from_context(tool_catalog: Mapping[str, Any]) -> dict[str, tuple[str, ...] | str]:
+    callable_tools = [_dict(item) for item in _list(tool_catalog.get("callable_tools"))]
+    unavailable_tools = [_dict(item) for item in _list(tool_catalog.get("unavailable_tools"))]
+    group_summaries = [_dict(item) for item in _list(tool_catalog.get("group_summaries"))]
+    catalog_warnings = _strings(tool_catalog.get("warnings"), limit=6, chars=260)
+    role = str(tool_catalog.get("agent_role") or "")
+    if role and role != "web_asset_intelligence":
+        catalog_warnings = (*catalog_warnings, f"tool catalog role is {role}, expected web_asset_intelligence")
+    return {
+        "discovery_strategy": _clip(tool_catalog.get("discovery_strategy"), 500),
+        "callable_tool_ids": tuple(
+            _dedupe(str(tool.get("tool_id") or "").strip() for tool in callable_tools[:16] if tool.get("tool_id"))
+        ),
+        "missing_tool_ids": tuple(
+            _dedupe(str(tool.get("tool_id") or "").strip() for tool in unavailable_tools[:12] if tool.get("tool_id"))
+        ),
+        "group_summaries": tuple(
+            _dedupe(
+                _format_tool_group_summary(group)
+                for group in group_summaries[:10]
+                if str(group.get("tool_group") or "").strip()
+            )
+        ),
+        "prompt_instructions": _strings(tool_catalog.get("prompt_instructions"), limit=6, chars=260),
+        "warnings": catalog_warnings,
+    }
+
+
+def _format_tool_group_summary(group: Mapping[str, Any]) -> str:
+    name = str(group.get("tool_group") or "").strip()
+    callable_count = str(group.get("callable") or 0)
+    total_count = str(group.get("total") or 0)
+    missing_count = str(group.get("missing") or 0)
+    examples = ", ".join(_strings(group.get("examples"), limit=3, chars=80))
+    suffix = f" examples={examples}" if examples else ""
+    return f"{name}: callable={callable_count}/{total_count}, missing={missing_count}{suffix}"
 
 
 def _dict(value: Any) -> dict[str, Any]:
