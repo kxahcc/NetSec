@@ -133,6 +133,12 @@ class WebAgentContextSummary(BaseModel):
     blocked_tool_groups: tuple[str, ...] = Field(default_factory=tuple)
     human_gate_points: tuple[str, ...] = Field(default_factory=tuple)
     evidence_requirements: tuple[str, ...] = Field(default_factory=tuple)
+    autonomy_mode: str = ""
+    hard_boundaries: tuple[str, ...] = Field(default_factory=tuple)
+    soft_constraints: tuple[str, ...] = Field(default_factory=tuple)
+    drift_signals: tuple[str, ...] = Field(default_factory=tuple)
+    stall_recovery_actions: tuple[str, ...] = Field(default_factory=tuple)
+    operator_override: str = ""
     recommended_actions: tuple[str, ...] = Field(default_factory=tuple)
     task_prompt: str = ""
     warnings: tuple[str, ...] = Field(default_factory=tuple)
@@ -643,6 +649,7 @@ def summarize_web_agent_context(
         warnings.append(f"Agent Context role is {agent_role}, expected web_asset_intelligence")
 
     safety_policy = _dict(payload.get("safety_policy"))
+    guidance_policy = _dict(payload.get("guidance_policy"))
     prompt_brief = _dict(payload.get("prompt_brief"))
     return WebAgentContextSummary(
         schema_version=schema_version,
@@ -658,6 +665,12 @@ def summarize_web_agent_context(
         blocked_tool_groups=_strings(safety_policy.get("blocked_tool_groups"), limit=16),
         human_gate_points=_strings(safety_policy.get("human_gate_points"), limit=12),
         evidence_requirements=_strings(safety_policy.get("evidence_requirements"), limit=8, chars=260),
+        autonomy_mode=str(guidance_policy.get("autonomy_mode") or ""),
+        hard_boundaries=_strings(guidance_policy.get("hard_boundaries"), limit=8, chars=260),
+        soft_constraints=_strings(guidance_policy.get("soft_constraints"), limit=10, chars=260),
+        drift_signals=_strings(guidance_policy.get("drift_signals"), limit=8, chars=260),
+        stall_recovery_actions=_strings(guidance_policy.get("stall_recovery_actions"), limit=8, chars=260),
+        operator_override=str(guidance_policy.get("operator_override") or ""),
         recommended_actions=_strings(prompt_brief.get("recommended_actions"), limit=8, chars=220),
         task_prompt=_clip(prompt_brief.get("task_prompt"), 800),
         warnings=tuple(warnings),

@@ -3599,6 +3599,22 @@ llm:
             "evidence_requirements": ["Do not treat banner evidence as control."],
             "usage_policy": "Use V2 context only as planning memory.",
         },
+        "guidance_policy": {
+            "autonomy_mode": "lab_expansive",
+            "hard_boundaries": ["Stay inside approved scope and handoff target."],
+            "soft_constraints": ["Try alternate validation paths before stopping."],
+            "exploration_budget": {
+                "max_parallel_hypotheses": 6,
+                "allow_tool_substitution": True,
+                "allow_high_risk_proposals": True,
+            },
+            "allowed_state_transitions": ["host_pentest -> proof_loop"],
+            "transition_evidence": ["Command primitive requires callback/readback/session evidence."],
+            "drift_signals": ["Tool target does not match handoff target."],
+            "stall_recovery_actions": ["Fork from latest checkpoint when an alternate hypothesis should be explored."],
+            "stop_conditions": ["Scope expansion requires user approval."],
+            "rationale": "Use wide lab autonomy without bypassing hard gates.",
+        },
         "prompt_brief": {
             "task_prompt": "Start from the approved Web handoff and verify target-side facts first.",
             "phase_notes": ["Web Agent already observed admin and login surfaces."],
@@ -3624,6 +3640,7 @@ llm:
     assert "V2 Agent Context Bridge" in first_system_prompt
     assert "eng-v2-host-context" in first_system_prompt
     assert "ctx-fingerprint-001" in first_system_prompt
+    assert "autonomy_mode=lab_expansive" in first_system_prompt
     session_context = orchestrator.session.load_v2_agent_context_snapshot()
     assert session_context is not None
     assert session_context["context_fingerprint"] == "ctx-fingerprint-001"
@@ -3631,6 +3648,8 @@ llm:
     bridge = runtime_context["stable_prefix"]["v2_agent_context_bridge"]
     assert bridge["context_fingerprint"] == "ctx-fingerprint-001"
     assert bridge["host_run"]["target"]["host"] == "www.example.test"
+    assert bridge["guidance_policy"]["autonomy_mode"] == "lab_expansive"
+    assert bridge["guidance_policy"]["exploration_budget"]["allow_high_risk_proposals"] is True
     working_context = runtime_context["working_window"]["v2_agent_context"]
     assert working_context["web_surface"]["admin_interfaces"] == ["/admin"]
     assert working_context["skills"][0]["name"] == "web-safe-recon"

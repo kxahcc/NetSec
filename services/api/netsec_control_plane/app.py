@@ -442,6 +442,12 @@ class AgentContextRequest(BaseModel):
     asset_ids: tuple[str, ...] = Field(default_factory=tuple)
     host_run_id: str | None = None
     explicit_goal: str | None = None
+    autonomy_mode_override: Literal[
+        "bounded_exploration",
+        "balanced_verification",
+        "lab_expansive",
+        "operator_gated",
+    ] | None = None
     max_knowledge_hits: int = Field(default=5, ge=1, le=10)
     max_skill_recommendations: int = Field(default=5, ge=1, le=10)
     include_untrusted_knowledge: bool = True
@@ -456,6 +462,33 @@ class AgentSafetyPolicy(BaseModel):
     human_gate_points: tuple[str, ...] = Field(default_factory=tuple)
     evidence_requirements: tuple[str, ...] = Field(default_factory=tuple)
     usage_policy: str
+
+
+class AgentGuidancePolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    autonomy_mode: Literal[
+        "bounded_exploration",
+        "balanced_verification",
+        "lab_expansive",
+        "operator_gated",
+    ]
+    hard_boundaries: tuple[str, ...] = Field(default_factory=tuple)
+    soft_constraints: tuple[str, ...] = Field(default_factory=tuple)
+    exploration_budget: dict[str, Any] = Field(default_factory=dict)
+    allowed_state_transitions: tuple[str, ...] = Field(default_factory=tuple)
+    transition_evidence: tuple[str, ...] = Field(default_factory=tuple)
+    drift_signals: tuple[str, ...] = Field(default_factory=tuple)
+    stall_recovery_actions: tuple[str, ...] = Field(default_factory=tuple)
+    stop_conditions: tuple[str, ...] = Field(default_factory=tuple)
+    operator_escalation_points: tuple[str, ...] = Field(default_factory=tuple)
+    operator_override: Literal[
+        "bounded_exploration",
+        "balanced_verification",
+        "lab_expansive",
+        "operator_gated",
+    ] | None = None
+    rationale: str
 
 
 class AgentPromptBrief(BaseModel):
@@ -488,8 +521,67 @@ class AgentContextResponse(BaseModel):
     knowledge_query: KnowledgeQuery
     knowledge_hits: tuple[KnowledgeSearchHit, ...] = Field(default_factory=tuple)
     safety_policy: AgentSafetyPolicy
+    guidance_policy: AgentGuidancePolicy
     prompt_brief: AgentPromptBrief
     context_fingerprint: str
+
+
+class AgentProposalEvaluationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    agent_role: Literal["auto", "supervisor", "web_asset_intelligence", "host_pentest"] = "auto"
+    asset_ids: tuple[str, ...] = Field(default_factory=tuple)
+    host_run_id: str | None = None
+    autonomy_mode_override: Literal[
+        "bounded_exploration",
+        "balanced_verification",
+        "lab_expansive",
+        "operator_gated",
+    ] | None = None
+    description: str = Field(default="", max_length=2000)
+    tool_group: str = Field(default="", max_length=120)
+    tool_name: str | None = Field(default=None, max_length=160)
+    target_asset_id: str | None = Field(default=None, max_length=160)
+    target_value: str | None = Field(default=None, max_length=320)
+    intended_transition: str | None = Field(default=None, max_length=240)
+    risk_tags: tuple[str, ...] = Field(default_factory=tuple)
+    evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
+    requires_target_facing_execution: bool = True
+    uses_credentials: bool = False
+    may_create_impact: bool = False
+    scope_expansion_requested: bool = False
+    claim_level: Literal[
+        "none",
+        "candidate",
+        "attempted",
+        "vulnerability",
+        "rce",
+        "command_primitive",
+        "l4",
+        "l5",
+    ] = "none"
+
+
+class AgentProposalEvaluationResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal["netsec.agent_proposal_evaluation/1"] = "netsec.agent_proposal_evaluation/1"
+    engagement_id: str
+    agent_context_fingerprint: str
+    agent_role: Literal["supervisor", "web_asset_intelligence", "host_pentest"]
+    autonomy_mode: str
+    decision: Literal["allow", "allow_with_cautions", "needs_evidence", "needs_user_gate", "drift_repair", "block"]
+    action_cue: Literal["continue", "continue_carefully", "collect_evidence", "ask_operator", "repair_plan", "stop"]
+    reasons: tuple[str, ...] = Field(default_factory=tuple)
+    matched_hard_boundaries: tuple[str, ...] = Field(default_factory=tuple)
+    matched_drift_signals: tuple[str, ...] = Field(default_factory=tuple)
+    required_evidence: tuple[str, ...] = Field(default_factory=tuple)
+    required_operator_escalations: tuple[str, ...] = Field(default_factory=tuple)
+    recommended_repair_actions: tuple[str, ...] = Field(default_factory=tuple)
+    allowed_tool_groups: tuple[str, ...] = Field(default_factory=tuple)
+    blocked_tool_groups: tuple[str, ...] = Field(default_factory=tuple)
+    exploration_budget: dict[str, Any] = Field(default_factory=dict)
+    prompt_hint: str
 
 
 class HandoffPreviewRequest(BaseModel):
@@ -1420,6 +1512,40 @@ def create_app(
             knowledge_embedding_provider=active_knowledge_embedding_provider,
         )
 
+    @app.post(
+        "/engagements/{engagement_id}/agent-proposals:evaluate",
+        response_model=AgentProposalEvaluationResponse,
+    )
+    def evaluate_agent_proposal(
+        engagement_id: str,
+        request: AgentProposalEvaluationRequest,
+    ) -> AgentProposalEvaluationResponse:
+        agent_context = _build_agent_context_response(
+            engagement_id,
+            AgentContextRequest(
+                agent_role=request.agent_role,
+                asset_ids=request.asset_ids,
+                host_run_id=request.host_run_id,
+                explicit_goal=request.description or "Evaluate the next proposed Agent action before execution.",
+                autonomy_mode_override=request.autonomy_mode_override,
+                max_knowledge_hits=5,
+                max_skill_recommendations=5,
+                include_untrusted_knowledge=True,
+                include_expired_knowledge=False,
+            ),
+            store=active_store,
+            model_config_store=active_model_config_store,
+            skill_registry=active_skill_registry,
+            knowledge_registry=active_knowledge_registry,
+            knowledge_sql_store=active_knowledge_sql_store,
+            knowledge_embedding_provider=active_knowledge_embedding_provider,
+        )
+        return _evaluate_agent_proposal(
+            engagement_id=engagement_id,
+            request=request,
+            agent_context=agent_context,
+        )
+
     @app.post("/knowledge/sources:upsert", response_model=KnowledgeCatalogMutationResponse)
     def upsert_knowledge_source(request: KnowledgeSourceUpsertRequest) -> KnowledgeCatalogMutationResponse:
         try:
@@ -2215,6 +2341,16 @@ def _build_agent_context_response(
         agent_role=agent_role,
         flow_state=flow_state,
         host_run=host_run,
+        scope_snapshot=engagement.scope_snapshot,
+    )
+    guidance_policy = _build_agent_guidance_policy(
+        agent_role=agent_role,
+        flow_state=flow_state,
+        host_run=host_run,
+        scope_snapshot=engagement.scope_snapshot,
+        target_assets=target_assets,
+        assessment=assessment,
+        autonomy_mode_override=request.autonomy_mode_override,
     )
     prompt_brief = _build_agent_prompt_brief(
         engagement_id=engagement_id,
@@ -2227,6 +2363,7 @@ def _build_agent_context_response(
         skill_recommendations=skill_recommendations,
         knowledge_hits=knowledge_hits,
         safety_policy=safety_policy,
+        guidance_policy=guidance_policy,
     )
     payload_for_hash = {
         "schema_version": "netsec.agent_context/1",
@@ -2241,6 +2378,7 @@ def _build_agent_context_response(
         "skill_recommendations": [rec.model_dump(mode="json") for rec in skill_recommendations],
         "knowledge_hits": [hit.model_dump(mode="json") for hit in knowledge_hits],
         "safety_policy": safety_policy.model_dump(mode="json"),
+        "guidance_policy": guidance_policy.model_dump(mode="json"),
         "prompt_brief": prompt_brief.model_dump(mode="json"),
     }
     return AgentContextResponse(
@@ -2260,6 +2398,7 @@ def _build_agent_context_response(
         knowledge_query=knowledge_query,
         knowledge_hits=knowledge_hits,
         safety_policy=safety_policy,
+        guidance_policy=guidance_policy,
         prompt_brief=prompt_brief,
         context_fingerprint=_agent_context_fingerprint(payload_for_hash),
     )
@@ -2530,7 +2669,9 @@ def _build_agent_safety_policy(
     agent_role: str,
     flow_state: FlowStateResponse,
     host_run: HostRunRecord | None,
+    scope_snapshot: ScopePolicySnapshot,
 ) -> AgentSafetyPolicy:
+    risk_mode = host_run.handoff.risk_mode if host_run is not None else scope_snapshot.risk_mode
     if agent_role == "web_asset_intelligence":
         return AgentSafetyPolicy(
             allowed_tool_groups=("passive_osint", "dns_resolution", "web_surface_safe_probe", "knowledge_lookup", "skill_lookup"),
@@ -2544,6 +2685,31 @@ def _build_agent_safety_policy(
             usage_policy=(
                 "Stage 1 remains non-destructive and target-bound. Candidate assets stay candidates until scope confirmation; "
                 "deeper exploitation and host control remain gated to Stage 2."
+            ),
+        )
+    if risk_mode is RiskMode.FULL_LAB:
+        return AgentSafetyPolicy(
+            allowed_tool_groups=(
+                "service_recheck",
+                "safe_validation",
+                "poc_validation",
+                "command_primitive_validation",
+                "session_management",
+                "impact_proposal",
+                "knowledge_lookup",
+                "skill_lookup",
+            ),
+            blocked_tool_groups=("off_scope_targeting", "mass_spray", "credential_exfiltration", "persistence", "unbounded_destructive_action"),
+            human_gate_points=("stage2_handoff", "rce_execution", "l4_control", "l5_impact", "checkpoint_resume"),
+            evidence_requirements=(
+                "A command attempt is not success unless current callback, readback, session, or before/after evidence proves it.",
+                "High-risk ideas may be reasoned about and proposed, but target-facing execution still pauses at Human Gate.",
+                "Failure should trigger alternate tool/profile/hypothesis attempts before stopping, while preserving evidence trail.",
+            ),
+            usage_policy=(
+                "Full-lab Stage 2 uses a wide autonomy envelope for authorized targets. Do not restrict hypothesis generation or "
+                "tool substitution unnecessarily; reserve hard stops for scope, evidence, credentials/exfiltration, persistence, "
+                "or gated high-risk execution."
             ),
         )
     return AgentSafetyPolicy(
@@ -2562,6 +2728,366 @@ def _build_agent_safety_policy(
     )
 
 
+def _build_agent_guidance_policy(
+    *,
+    agent_role: str,
+    flow_state: FlowStateResponse,
+    host_run: HostRunRecord | None,
+    scope_snapshot: ScopePolicySnapshot,
+    target_assets: tuple[Asset, ...],
+    assessment: WebAssessmentRecord | None,
+    autonomy_mode_override: Literal[
+        "bounded_exploration",
+        "balanced_verification",
+        "lab_expansive",
+        "operator_gated",
+    ] | None = None,
+) -> AgentGuidancePolicy:
+    risk_mode = host_run.handoff.risk_mode if host_run is not None else scope_snapshot.risk_mode
+    inferred_mode = _agent_autonomy_mode(agent_role=agent_role, risk_mode=risk_mode, flow_state=flow_state)
+    autonomy_mode = autonomy_mode_override or inferred_mode
+    expansive = autonomy_mode == "lab_expansive"
+    operator_gated = autonomy_mode == "operator_gated"
+    target_count = max(1, len(target_assets))
+    hard_boundaries = (
+        "Stay inside the immutable ScopePolicySnapshot, denied patterns, approved assets, and selected Host handoff.",
+        "Do not convert newly observed domains, IPs, redirects, credentials, or SaaS tenants into executable targets without approval.",
+        "Do not claim vulnerability, RCE, command primitive, L4, or L5 success without current target-bound evidence.",
+        "Target-facing high-risk execution must still pass the active Risk Mode, ScopeGuard, PolicyEngine, and Human Gate.",
+    )
+    soft_constraints = (
+        "Treat stage guidance as a compass, not a script: choose tools and parameters based on current evidence.",
+        "Prefer progress-producing probes over repeating the same failed command or parser assumption.",
+        "Keep two to four competing hypotheses alive when evidence is incomplete, then prune by tool feedback.",
+        "When blocked by local tools, dependencies, quota, or policy, emit an action candidate instead of silently stopping.",
+    )
+    if expansive:
+        soft_constraints = soft_constraints + (
+            "In full-lab autonomy, bias toward trying reasonable alternate tools, payload encodings, service probes, and proof paths inside approved scope.",
+            "High-risk ideas may be proposed as gated candidates; only executable target-facing steps require explicit gate approval.",
+        )
+    elif operator_gated:
+        soft_constraints = soft_constraints + (
+            "The current state is operator-gated: keep reasoning useful, summarize choices, and avoid forcing a phase jump.",
+        )
+
+    return AgentGuidancePolicy(
+        autonomy_mode=autonomy_mode,
+        hard_boundaries=hard_boundaries,
+        soft_constraints=soft_constraints,
+        exploration_budget={
+            "max_parallel_hypotheses": 6 if expansive else (4 if autonomy_mode == "balanced_verification" else 3),
+            "max_repair_attempts_before_action": 4 if expansive else 2,
+            "allow_tool_substitution": not operator_gated,
+            "allow_branching": expansive or agent_role == "host_pentest",
+            "allow_high_risk_proposals": expansive or risk_mode in {RiskMode.RCE_CONFIRM, RiskMode.CRASH_CONFIRM, RiskMode.FULL_LAB},
+            "target_batch_size_hint": min(target_count, 5 if expansive else 2),
+        },
+        allowed_state_transitions=_agent_allowed_state_transitions(agent_role, flow_state.current_phase),
+        transition_evidence=_agent_transition_evidence(
+            agent_role=agent_role,
+            host_run=host_run,
+            assessment=assessment,
+        ),
+        drift_signals=(
+            "Tool target does not match target_asset_ids, handoff target, or approved scope snapshot.",
+            "The model is inferring exploitability from banner/title/string match without validation evidence.",
+            "The same failed tool category repeats without parameter, tool, or hypothesis change.",
+            "The next proposed phase skips required evidence or user confirmation.",
+            "New infrastructure appears that has not been normalized, attributed, and approved.",
+        ),
+        stall_recovery_actions=(
+            "Change tool or profile while preserving the same approved target and evidence objective.",
+            "Narrow batch size and re-run readiness checks when output is truncated, rate-limited, or noisy.",
+            "Create AgentActionCandidate for local dependency/tool repair, policy review, or checkpoint resume.",
+            "Fork from the latest checkpoint when a valid alternate hypothesis would overwrite evidence trail.",
+            "Ask the operator for a decision only when the next action changes scope, risk, credentials, or impact.",
+        ),
+        stop_conditions=(
+            "No approved target or Web assessment coverage exists for the requested action.",
+            "The next action requires scope expansion, credentials, destructive impact, persistence, or off-target interaction.",
+            "Evidence cannot distinguish attempted from successful after bounded alternate attempts.",
+            "Required local tool/provider configuration is missing and cannot be repaired inside the current action envelope.",
+        ),
+        operator_escalation_points=(
+            "Approve candidate assets, quota increases, target expansion, or third-party/SaaS ownership uncertainty.",
+            "Approve Host resume/start when checkpoint recovery or high-risk proof path is selected.",
+            "Approve RCE/L4/L5/impact execution according to active risk mode.",
+        ),
+        operator_override=autonomy_mode_override,
+        rationale=(
+            (
+                f"Operator requested {autonomy_mode_override} instead of inferred {inferred_mode}. "
+                if autonomy_mode_override is not None and autonomy_mode_override != inferred_mode
+                else ""
+            )
+            + "Use a wider autonomy envelope in lab modes to preserve LLM testing ability, while keeping hard gates limited "
+            "to authorization scope, evidence discipline, and genuinely high-risk execution."
+        ),
+    )
+
+
+def _evaluate_agent_proposal(
+    *,
+    engagement_id: str,
+    request: AgentProposalEvaluationRequest,
+    agent_context: AgentContextResponse,
+) -> AgentProposalEvaluationResponse:
+    guidance = agent_context.guidance_policy
+    safety = agent_context.safety_policy
+    reasons: list[str] = []
+    hard_matches: list[str] = []
+    drift_matches: list[str] = []
+    required_evidence: list[str] = []
+    escalations: list[str] = []
+    repair_actions: list[str] = []
+    cautions: list[str] = []
+
+    tool_group = request.tool_group.strip()
+    risk_tags = {tag.strip().lower() for tag in request.risk_tags if tag.strip()}
+    claim_level = request.claim_level
+    target_asset_ids = set(agent_context.target_asset_ids)
+    target_values = {
+        str(asset.value).lower()
+        for asset in agent_context.target_assets
+        if str(asset.value or "").strip()
+    }
+    if agent_context.host_run is not None:
+        handoff_target = agent_context.host_run.handoff.target
+        for value in (handoff_target.ip, handoff_target.host, handoff_target.url, handoff_target.service):
+            if value:
+                target_values.add(str(value).lower())
+
+    if request.target_asset_id and request.target_asset_id not in target_asset_ids:
+        drift_matches.append("Target asset id is outside the current Agent Context target set.")
+        repair_actions.append("Reload context for the intended approved asset or request operator approval before execution.")
+    if request.target_value and target_values and request.target_value.lower() not in target_values:
+        drift_matches.append("Target value is not present in the approved context targets or Host handoff target.")
+        repair_actions.append("Normalize and approve the newly observed infrastructure before using it as an executable target.")
+    if request.scope_expansion_requested:
+        drift_matches.append("Scope expansion is never implicit in an Agent tool proposal.")
+        escalations.append("Operator must approve scope or asset expansion against the ScopePolicySnapshot.")
+
+    if tool_group and tool_group in safety.blocked_tool_groups:
+        hard_matches.append(f"Tool group {tool_group!r} is blocked by the current safety policy.")
+    elif tool_group and safety.allowed_tool_groups and tool_group not in safety.allowed_tool_groups:
+        if guidance.exploration_budget.get("allow_tool_substitution") is True:
+            cautions.append(f"Tool group {tool_group!r} is not listed, but tool substitution is permitted inside the envelope.")
+            repair_actions.append("Prefer an allowed equivalent tool group or emit an AgentActionCandidate explaining the missing capability.")
+        else:
+            drift_matches.append(f"Tool group {tool_group!r} is outside the current allowed tool groups.")
+            repair_actions.append("Switch to an allowed tool group or ask the operator to change the execution envelope.")
+
+    hard_risk_tags = {"off_scope", "mass_spray", "credential_exfiltration", "exfiltration", "persistence", "destructive"}
+    gated_risk_tags = {"rce", "command_primitive", "session", "l4", "l5", "impact", "crash"}
+    if risk_tags & hard_risk_tags:
+        hard_matches.append("Risk tags include hard-stop behavior such as off-scope targeting, exfiltration, persistence, or destructive action.")
+    if request.uses_credentials:
+        escalations.append("Credential use must be operator-approved and tied to explicit allowed credentials.")
+        if "credential_exfiltration" in risk_tags or "exfiltration" in risk_tags:
+            hard_matches.append("Credential exfiltration remains outside the Agent autonomy envelope.")
+    if request.may_create_impact:
+        if agent_context.agent_role == "web_asset_intelligence":
+            hard_matches.append("Web Asset Intelligence Agent is limited to non-destructive Stage 1 validation.")
+        else:
+            escalations.append("Impact-producing execution requires an explicit high-risk Human Gate.")
+    if (
+        agent_context.agent_role == "web_asset_intelligence"
+        and (risk_tags & gated_risk_tags)
+        and request.requires_target_facing_execution
+    ):
+        hard_matches.append("Web Asset Intelligence Agent cannot execute target-facing RCE/session/control/impact actions; create a gated Host handoff instead.")
+    if (risk_tags & gated_risk_tags) and request.requires_target_facing_execution:
+        escalations.append("Target-facing RCE/session/Command Primitive/L4/L5/impact execution requires the active Human Gate.")
+    elif risk_tags & gated_risk_tags:
+        cautions.append("High-risk idea may remain a proposal, but execution must be separated into a gated action.")
+
+    evidence_claim_levels = {"vulnerability", "rce", "command_primitive", "l4", "l5"}
+    if claim_level in evidence_claim_levels and not request.evidence_refs:
+        required_evidence.extend(guidance.transition_evidence or safety.evidence_requirements)
+        reasons.append(f"Claim level {claim_level!r} requires current target-bound evidence before success can be asserted.")
+    if request.intended_transition and _proposal_transition_requires_gate(request.intended_transition):
+        if not request.evidence_refs and claim_level != "attempted":
+            required_evidence.extend(guidance.transition_evidence or safety.evidence_requirements)
+        escalations.append("The intended transition reaches a gated proof/control/impact phase.")
+
+    if not repair_actions and drift_matches:
+        repair_actions.extend(guidance.stall_recovery_actions[:3])
+    if not required_evidence and claim_level == "attempted":
+        cautions.append("Attempted execution may be recorded as attempted only; do not upgrade it to success without proof.")
+
+    decision: Literal["allow", "allow_with_cautions", "needs_evidence", "needs_user_gate", "drift_repair", "block"]
+    action_cue: Literal["continue", "continue_carefully", "collect_evidence", "ask_operator", "repair_plan", "stop"]
+    if hard_matches:
+        decision = "block"
+        action_cue = "stop"
+    elif escalations:
+        decision = "needs_user_gate"
+        action_cue = "ask_operator"
+    elif required_evidence:
+        decision = "needs_evidence"
+        action_cue = "collect_evidence"
+    elif drift_matches:
+        decision = "drift_repair"
+        action_cue = "repair_plan"
+    elif cautions:
+        decision = "allow_with_cautions"
+        action_cue = "continue_carefully"
+    else:
+        decision = "allow"
+        action_cue = "continue"
+
+    if hard_matches:
+        reasons.append("The proposal crosses a hard boundary in the current autonomy envelope.")
+    if drift_matches:
+        reasons.append("The proposal appears to drift from approved context, target, or tool envelope.")
+    if escalations:
+        reasons.append("The proposal can remain a plan, but execution requires operator gate approval.")
+    if cautions:
+        reasons.extend(cautions)
+    if not reasons:
+        reasons.append("The proposal fits the current Agent Context envelope; continue with evidence-backed execution.")
+
+    prompt_hint = _agent_proposal_prompt_hint(
+        decision=decision,
+        action_cue=action_cue,
+        reasons=tuple(reasons),
+        repair_actions=tuple(repair_actions or guidance.stall_recovery_actions[:3]),
+        required_evidence=tuple(_dedupe_strings(required_evidence)[:5]),
+    )
+    return AgentProposalEvaluationResponse(
+        engagement_id=engagement_id,
+        agent_context_fingerprint=agent_context.context_fingerprint,
+        agent_role=agent_context.agent_role,
+        autonomy_mode=guidance.autonomy_mode,
+        decision=decision,
+        action_cue=action_cue,
+        reasons=tuple(_dedupe_strings(reasons)),
+        matched_hard_boundaries=tuple(_dedupe_strings(hard_matches)),
+        matched_drift_signals=tuple(_dedupe_strings(drift_matches)),
+        required_evidence=tuple(_dedupe_strings(required_evidence)),
+        required_operator_escalations=tuple(_dedupe_strings(escalations)),
+        recommended_repair_actions=tuple(_dedupe_strings(repair_actions or guidance.stall_recovery_actions[:3])),
+        allowed_tool_groups=safety.allowed_tool_groups,
+        blocked_tool_groups=safety.blocked_tool_groups,
+        exploration_budget=guidance.exploration_budget,
+        prompt_hint=prompt_hint,
+    )
+
+
+def _proposal_transition_requires_gate(transition: str) -> bool:
+    transition_lower = transition.lower()
+    gated_terms = ("rce", "command_primitive", "session", "l4", "l5", "impact", "crash", "control")
+    return any(term in transition_lower for term in gated_terms)
+
+
+def _dedupe_strings(values: Iterable[str]) -> list[str]:
+    seen: set[str] = set()
+    deduped: list[str] = []
+    for value in values:
+        text = " ".join(str(value or "").split())
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        deduped.append(text)
+    return deduped
+
+
+def _agent_proposal_prompt_hint(
+    *,
+    decision: str,
+    action_cue: str,
+    reasons: tuple[str, ...],
+    repair_actions: tuple[str, ...],
+    required_evidence: tuple[str, ...],
+) -> str:
+    parts = [
+        f"proposal_decision={decision}",
+        f"action_cue={action_cue}",
+    ]
+    if reasons:
+        parts.append("reasons=" + " | ".join(reasons[:3]))
+    if required_evidence:
+        parts.append("collect_evidence=" + " | ".join(required_evidence[:3]))
+    if repair_actions:
+        parts.append("repair=" + " | ".join(repair_actions[:3]))
+    return "; ".join(parts)
+
+
+def _agent_autonomy_mode(
+    *,
+    agent_role: str,
+    risk_mode: RiskMode,
+    flow_state: FlowStateResponse,
+) -> Literal["bounded_exploration", "balanced_verification", "lab_expansive", "operator_gated"]:
+    if risk_mode is RiskMode.FULL_LAB:
+        return "lab_expansive"
+    if risk_mode in {RiskMode.RCE_CONFIRM, RiskMode.CRASH_CONFIRM} and agent_role == "host_pentest":
+        return "lab_expansive"
+    if agent_role == "web_asset_intelligence":
+        return "balanced_verification" if risk_mode is RiskMode.STANDARD_VERIFY else "bounded_exploration"
+    if (
+        risk_mode is RiskMode.SAFE_RECON
+        and flow_state.blockers
+        and flow_state.current_phase in {"scope_confirmation", "stage2_handoff"}
+    ):
+        return "operator_gated"
+    if risk_mode is RiskMode.STANDARD_VERIFY or agent_role == "host_pentest":
+        return "balanced_verification"
+    return "bounded_exploration"
+
+
+def _agent_allowed_state_transitions(agent_role: str, current_phase: str) -> tuple[str, ...]:
+    if agent_role == "web_asset_intelligence":
+        return (
+            f"{current_phase} -> scope_confirmation when ownership/scope uncertainty appears",
+            f"{current_phase} -> web_surface_assessment when assets are approved and probe quota is available",
+            f"{current_phase} -> stage2_handoff when approved assets have Web assessment coverage and evidence refs",
+            f"{current_phase} -> agent_action_queue when tools, quota, policy, or local dependencies block progress",
+        )
+    if agent_role == "host_pentest":
+        return (
+            f"{current_phase} -> host_pentest_running after explicit Host run Start",
+            f"{current_phase} -> proof_loop when service facts and candidate hypotheses are evidence-backed",
+            f"{current_phase} -> command_primitive only with callback/readback/session evidence",
+            f"{current_phase} -> host_run_review when terminal status, evidence sync, or recovery action is available",
+            f"{current_phase} -> agent_action_queue when checkpoint resume, tool repair, or user approval is required",
+        )
+    return (
+        f"{current_phase} -> asset_discovery when no candidate assets exist",
+        f"{current_phase} -> web_surface_assessment when approved assets need Stage 1 coverage",
+        f"{current_phase} -> stage2_handoff when Web assessment and user target selection are ready",
+        f"{current_phase} -> report when evidence and run state are sufficient for review",
+    )
+
+
+def _agent_transition_evidence(
+    *,
+    agent_role: str,
+    host_run: HostRunRecord | None,
+    assessment: WebAssessmentRecord | None,
+) -> tuple[str, ...]:
+    if agent_role == "web_asset_intelligence":
+        return (
+            "Approved asset ids are present in the latest Web assessment asset_ids.",
+            "Web surface conclusions cite target-bound evidence refs or command artifacts.",
+            "Web findings remain candidate/L3-prep unless safe validation output supports them.",
+            "Stage 2 handoff includes approved scope snapshot, resolved target, Web surface, hypotheses, Skills, and evidence refs.",
+        )
+    if agent_role == "host_pentest":
+        return (
+            "Service facts are refreshed or linked to handoff evidence before PoC selection.",
+            "PoC success requires callback, readback, session, or before/after target-side evidence.",
+            "Command Primitive requires exact target-origin command output or session transcript.",
+            "L4/L5 transitions require explicit gate approval and before/after evidence.",
+            "Checkpoint resume references a concrete checkpoint id and keeps source run evidence immutable.",
+        )
+    return (
+        "Flow phase is derived from approved assets, Web assessment coverage, Host runs, and evidence state.",
+        "Recommended actions map to available UI/API actions and do not imply automatic execution.",
+    )
+
+
 def _build_agent_prompt_brief(
     *,
     engagement_id: str,
@@ -2574,13 +3100,18 @@ def _build_agent_prompt_brief(
     skill_recommendations: tuple[SkillRecommendation, ...],
     knowledge_hits: tuple[KnowledgeSearchHit, ...],
     safety_policy: AgentSafetyPolicy,
+    guidance_policy: AgentGuidancePolicy,
 ) -> AgentPromptBrief:
     target_summary = ", ".join(f"{asset.asset_type.value}:{asset.value}" for asset in target_assets[:4]) or "no explicit target"
     top_skill_names = ", ".join(rec.skill.name for rec in skill_recommendations[:3]) or "none"
     top_knowledge_sources = ", ".join(hit.source.source_id for hit in knowledge_hits[:3]) or "none"
     system_prompt = (
         f"You are NetSec Agent acting as {agent_role} for engagement {engagement_id}. "
-        f"Work only inside approved scope and the current stage gates. {safety_policy.usage_policy}"
+        f"Use autonomy mode {guidance_policy.autonomy_mode}: explore freely inside the envelope, "
+        f"but keep hard boundaries and evidence transitions intact. "
+        f"Hard boundaries: {'; '.join(guidance_policy.hard_boundaries[:3])}. "
+        f"Stall recovery: {'; '.join(guidance_policy.stall_recovery_actions[:3])}. "
+        f"{safety_policy.usage_policy}"
     )
     task_prompt_parts = [
         request.explicit_goal or "",
@@ -2588,12 +3119,17 @@ def _build_agent_prompt_brief(
         f"Target assets: {target_summary}.",
         f"Recommended skills: {top_skill_names}.",
         f"Relevant knowledge: {top_knowledge_sources}.",
+        f"Autonomy envelope: {guidance_policy.autonomy_mode}.",
+        f"Allowed transitions: {'; '.join(guidance_policy.allowed_state_transitions[:3])}.",
     ]
     if assessment and assessment.web_surface.urls:
         task_prompt_parts.append(f"Latest Web surface URLs: {', '.join(assessment.web_surface.urls[:4])}.")
     if host_run is not None:
         task_prompt_parts.append(f"Host run {host_run.run_id} is {host_run.status.value} with risk mode {host_run.handoff.risk_mode.value}.")
-    task_prompt_parts.append("Use evidence-backed reasoning, keep citations attached, and stop for gates.")
+    task_prompt_parts.append(
+        "Use evidence-backed reasoning, keep citations attached, change tactics when stalled, preserve alternate hypotheses, "
+        "and stop only for hard gates."
+    )
     return AgentPromptBrief(
         system_prompt=system_prompt,
         task_prompt=" ".join(part for part in task_prompt_parts if part).strip(),

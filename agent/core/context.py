@@ -1972,6 +1972,11 @@ def _stable_v2_agent_context(v2_agent_context: dict[str, Any] | None) -> dict[st
         return {}
     host_run = v2_agent_context.get("host_run") if isinstance(v2_agent_context.get("host_run"), dict) else {}
     target = host_run.get("target") if isinstance(host_run.get("target"), dict) else {}
+    guidance_policy = (
+        v2_agent_context.get("guidance_policy")
+        if isinstance(v2_agent_context.get("guidance_policy"), dict)
+        else {}
+    )
     return {
         "kind": v2_agent_context.get("kind"),
         "schema_version": v2_agent_context.get("schema_version"),
@@ -1993,6 +1998,19 @@ def _stable_v2_agent_context(v2_agent_context: dict[str, Any] | None) -> dict[st
                 "service": target.get("service"),
             },
         },
+        "guidance_policy": {
+            "autonomy_mode": guidance_policy.get("autonomy_mode"),
+            "exploration_budget": guidance_policy.get("exploration_budget")
+            if isinstance(guidance_policy.get("exploration_budget"), dict)
+            else {},
+            "hard_boundaries": list(guidance_policy.get("hard_boundaries") or [])[:4],
+            "soft_constraints": list(guidance_policy.get("soft_constraints") or [])[:5],
+            "allowed_state_transitions": list(guidance_policy.get("allowed_state_transitions") or [])[:5],
+            "transition_evidence": list(guidance_policy.get("transition_evidence") or [])[:5],
+            "drift_signals": list(guidance_policy.get("drift_signals") or [])[:5],
+            "stall_recovery_actions": list(guidance_policy.get("stall_recovery_actions") or [])[:5],
+            "operator_override": guidance_policy.get("operator_override"),
+        },
         "policy": {
             "trust_boundary": (
                 "This is V2 control-plane planning memory. It narrows focus and carries citations, "
@@ -2008,6 +2026,11 @@ def _slim_v2_agent_context_for_delta(v2_agent_context: dict[str, Any]) -> dict[s
     prompt_brief = v2_agent_context.get("prompt_brief") if isinstance(v2_agent_context.get("prompt_brief"), dict) else {}
     safety_policy = (
         v2_agent_context.get("safety_policy") if isinstance(v2_agent_context.get("safety_policy"), dict) else {}
+    )
+    guidance_policy = (
+        v2_agent_context.get("guidance_policy")
+        if isinstance(v2_agent_context.get("guidance_policy"), dict)
+        else {}
     )
     web_surface = v2_agent_context.get("web_surface") if isinstance(v2_agent_context.get("web_surface"), dict) else {}
     host_run = v2_agent_context.get("host_run") if isinstance(v2_agent_context.get("host_run"), dict) else {}
@@ -2048,6 +2071,20 @@ def _slim_v2_agent_context_for_delta(v2_agent_context: dict[str, Any]) -> dict[s
             "human_gate_points": list(safety_policy.get("human_gate_points") or [])[:8],
             "evidence_requirements": list(safety_policy.get("evidence_requirements") or [])[:6],
             "usage_policy": _compact_prompt_text(safety_policy.get("usage_policy"), limit=420),
+        },
+        "guidance_policy": {
+            "autonomy_mode": guidance_policy.get("autonomy_mode"),
+            "hard_boundaries": list(guidance_policy.get("hard_boundaries") or [])[:5],
+            "soft_constraints": list(guidance_policy.get("soft_constraints") or [])[:6],
+            "exploration_budget": guidance_policy.get("exploration_budget")
+            if isinstance(guidance_policy.get("exploration_budget"), dict)
+            else {},
+            "allowed_state_transitions": list(guidance_policy.get("allowed_state_transitions") or [])[:6],
+            "transition_evidence": list(guidance_policy.get("transition_evidence") or [])[:6],
+            "drift_signals": list(guidance_policy.get("drift_signals") or [])[:6],
+            "stall_recovery_actions": list(guidance_policy.get("stall_recovery_actions") or [])[:6],
+            "stop_conditions": list(guidance_policy.get("stop_conditions") or [])[:5],
+            "operator_override": guidance_policy.get("operator_override"),
         },
         "prompt_brief": {
             "task_prompt": _compact_prompt_text(prompt_brief.get("task_prompt"), limit=640),

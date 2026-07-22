@@ -54,6 +54,7 @@ AI 负责资产分析、路径规划、工具编排、失败归因和修复；�
 | R-V2-018 | V2 默认路径必须体现 ASM/Web 入口先行 | Web UI/API 默认流程为域名输入、资产发现、Web 攻击面、用户确认、Web 安全候选、目标选择、Host 深测；Host handoff 阻断未完成 Web assessment 覆盖的资产 |
 | R-V2-019 | 仓库拓扑必须清晰且目标无关 | `deploy/knowledge/packages/runtime` 等目录职责明确；固定 lab 清单不作为产品默认输入；生成物、运行物、参考资料和真实 scope/secrets 不进 git |
 | R-V2-020 | Host/V1 运行环境必须配置驱动 | Metasploit RPC、模型、OSINT 和集成参数从 `configs/`/Web runtime 配置下发，CLI/MCP/Web Host scheduler 行为一致，避免反复手工 `export` |
+| R-V2-021 | LLM 引导必须动态平衡自治与约束 | Agent Context Pack 提供阶段目标、自治模式、可探索空间、状态跃迁证据、漂移信号、停止条件和恢复动作，避免过度限制或完全放任 |
 
 ## 4. 控制面架构
 
@@ -144,6 +145,7 @@ Agent 间只通过版本化 handoff schema、event schema 和 evidence reference
 - 知识与 Skill 检索边界：按技术栈、服务、漏洞族、风险模式、证据要求和新鲜度过滤，并携带来源引用。
 - 失败归因与修复闭环：区分工具缺失、参数错误、网络失败、依赖缺失、目标不适用、证据不足和策略阻断。
 - 修复动作候选与决策队列：失败归因先沉淀为 `repair_plan` 和 `AgentActionCandidate`，标明需用户确认、可安全重试、profile/readiness 建议和恢复指令；用户可对候选动作 approve、reject 或 mark completed，所有变化写入 append-only 事件；ready Web 动作可生成只读 retry preview，预先检查资产状态、配额、工具可用性和 dry-run 命令规划；用户显式触发 safe retry 后才执行 Stage 1 非破坏性 Web probe，并把新证据、新失败和状态变化继续写入审计事件；Host 终态失败、证据同步失败/跳过和可恢复 checkpoint 会进入同一 Action Queue，提供 Focus Host run、Sync evidence、Prepare resume 等操作员动作，但 Host 的再次启动、RCE/L4/L5 仍保持原有人机门控；当前仍不自动扩大 scope、不自动改本地环境、不自动越过 preview/用户动作执行 retry。
+- 动态自治边界：每次 Agent 运行前生成 Guidance Policy / Autonomy Envelope，明确当前阶段允许模型自主探索的空间、必须满足的状态跃迁证据、漂移信号、停止条件和恢复动作。Web Agent 默认偏向 bounded exploration，允许在已批准资产内补齐 Web surface；Host Agent 默认偏向 evidence-driven proof loop，允许基于当前证据选择验证策略，但不能跳过 ScopeGuard、PolicyEngine、Risk Mode 或 Human Gate。开发/实验场景允许 operator override 到 `lab_expansive`，用于放宽模型假设探索、工具替换和分叉恢复，但不改变实际执行 gate。工具/MCP 调用前可通过 proposal pre-flight 评估动作提案，返回 allow、needs evidence、needs user gate、drift repair 或 block，并把缺失证据与恢复建议反馈给模型。重复失败、证据停滞、目标漂移、工具越界或高风险动作会触发 action candidate、checkpoint 或用户确认，而不是靠硬 prompt 直接卡死模型。
 - 多 Agent 交互约束：worker 输出结构化事实、候选、证据引用和不确定性，Supervisor 决策是否进入下一阶段或请求用户确认。
 
 ## 10. Web 产品

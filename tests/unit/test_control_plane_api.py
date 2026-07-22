@@ -462,7 +462,12 @@ def test_control_plane_api_builds_stage1_agent_context_pack() -> None:
         assert payload["skill_recommendations"][0]["skill"]["name"] == "web-safe-recon"
         assert payload["knowledge_hits"][0]["source"]["source_id"] == "stage1-agent-context-note"
         assert "rce_exploit" in payload["safety_policy"]["blocked_tool_groups"]
+        assert payload["guidance_policy"]["autonomy_mode"] == "bounded_exploration"
+        assert payload["guidance_policy"]["exploration_budget"]["allow_tool_substitution"] is True
+        assert any("ScopePolicySnapshot" in item for item in payload["guidance_policy"]["hard_boundaries"])
+        assert any("competing hypotheses" in item for item in payload["guidance_policy"]["soft_constraints"])
         assert "Build the Stage1 Web attack-surface plan." in payload["prompt_brief"]["task_prompt"]
+        assert "bounded_exploration" in payload["prompt_brief"]["task_prompt"]
         assert payload["context_fingerprint"]
 
 
@@ -497,7 +502,14 @@ def test_control_plane_api_builds_host_agent_context_pack_for_prepared_run() -> 
                 },
             },
         )
-        client.post("/engagements", json={"engagement_id": "eng-agent-context-host", "root_domains": ["example.test"]})
+        client.post(
+            "/engagements",
+            json={
+                "engagement_id": "eng-agent-context-host",
+                "root_domains": ["example.test"],
+                "risk_mode": "full_lab",
+            },
+        )
         ingested = client.post(
             "/engagements/eng-agent-context-host/assets:ingest",
             json={
@@ -543,7 +555,99 @@ def test_control_plane_api_builds_host_agent_context_pack_for_prepared_run() -> 
         assert payload["target_asset_ids"] == [asset_id]
         assert payload["knowledge_hits"][0]["source"]["source_id"] == "host-agent-context-note"
         assert "checkpoint_resume" in payload["safety_policy"]["human_gate_points"]
+        assert payload["guidance_policy"]["autonomy_mode"] == "lab_expansive"
+        assert payload["guidance_policy"]["exploration_budget"]["allow_high_risk_proposals"] is True
+        assert payload["guidance_policy"]["exploration_budget"]["max_parallel_hypotheses"] >= 6
+        assert any("High-risk ideas may be proposed" in item for item in payload["guidance_policy"]["soft_constraints"])
         assert "Host run" in payload["prompt_brief"]["task_prompt"]
+        assert "lab_expansive" in payload["prompt_brief"]["system_prompt"]
+
+
+def test_control_plane_api_evaluates_agent_proposals_against_autonomy_envelope() -> None:
+    client = TestClient(create_app())
+    client.post(
+        "/engagements",
+        json={"engagement_id": "eng-agent-proposal-eval", "root_domains": ["example.test"]},
+    )
+    ingested = client.post(
+        "/engagements/eng-agent-proposal-eval/assets:ingest",
+        json={
+            "discoveries": [
+                {
+                    "asset_type": "subdomain",
+                    "value": "www.example.test",
+                    "source_id": "manual-1",
+                    "source_type": "operator_manual",
+                }
+            ]
+        },
+    )
+    asset_id = ingested.json()["assets"][0]["asset_id"]
+    client.post(
+        "/engagements/eng-agent-proposal-eval/assets:approve",
+        json={"asset_ids": [asset_id], "actor_id": "operator"},
+    )
+    client.post(
+        "/engagements/eng-agent-proposal-eval/web-surface:probe",
+        json={"asset_ids": [asset_id], "actor_id": "operator", "profile": {"dry_run": True}},
+    )
+
+    high_risk_web_execution = client.post(
+        "/engagements/eng-agent-proposal-eval/agent-proposals:evaluate",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "asset_ids": [asset_id],
+            "autonomy_mode_override": "lab_expansive",
+            "description": "Try a direct RCE exploit from Stage 1.",
+            "tool_group": "rce_exploit",
+            "tool_name": "custom-poc",
+            "target_asset_id": asset_id,
+            "target_value": "www.example.test",
+            "risk_tags": ["rce"],
+            "claim_level": "rce",
+        },
+    )
+    assert high_risk_web_execution.status_code == 200
+    payload = high_risk_web_execution.json()
+    assert payload["decision"] == "block"
+    assert payload["autonomy_mode"] == "lab_expansive"
+    assert "rce_exploit" in payload["blocked_tool_groups"]
+    assert any("Web Asset Intelligence Agent cannot execute" in item for item in payload["matched_hard_boundaries"])
+    assert payload["required_evidence"]
+
+    evidence_claim = client.post(
+        "/engagements/eng-agent-proposal-eval/agent-proposals:evaluate",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "asset_ids": [asset_id],
+            "description": "Promote a banner finding to vulnerability.",
+            "tool_group": "web_surface_safe_probe",
+            "tool_name": "httpx",
+            "target_asset_id": asset_id,
+            "target_value": "www.example.test",
+            "claim_level": "vulnerability",
+        },
+    )
+    assert evidence_claim.status_code == 200
+    assert evidence_claim.json()["decision"] == "needs_evidence"
+    assert any("evidence" in item.lower() for item in evidence_claim.json()["required_evidence"])
+
+    drifted_target = client.post(
+        "/engagements/eng-agent-proposal-eval/agent-proposals:evaluate",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "asset_ids": [asset_id],
+            "description": "Probe a newly observed redirect target.",
+            "tool_group": "web_surface_safe_probe",
+            "tool_name": "httpx",
+            "target_asset_id": asset_id,
+            "target_value": "other.example.net",
+            "claim_level": "none",
+        },
+    )
+    assert drifted_target.status_code == 200
+    assert drifted_target.json()["decision"] == "drift_repair"
+    assert drifted_target.json()["recommended_repair_actions"]
 
 
 def test_control_plane_api_runs_passive_discovery_and_ingests_candidates() -> None:

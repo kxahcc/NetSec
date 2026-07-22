@@ -4,6 +4,8 @@ import { api } from "./api";
 import { AssetGraphViz, FlowRibbon } from "./visuals";
 import type {
   AgentEvent,
+  AgentContextResponse,
+  AgentProposalEvaluationResponse,
   AgentActionCandidate,
   AgentActionCandidateListResponse,
   AgentActionRetryPreviewResponse,
@@ -42,6 +44,8 @@ import type {
 
 const STORAGE_KEY = "netsec.v2.currentEngagementId";
 const RISK_MODES = ["safe_recon", "standard_verify", "rce_confirm", "crash_confirm", "full_lab"];
+const AUTONOMY_MODES = ["auto", "bounded_exploration", "balanced_verification", "lab_expansive", "operator_gated"];
+const CLAIM_LEVELS = ["none", "candidate", "attempted", "vulnerability", "rce", "command_primitive", "l4", "l5"];
 const KNOWLEDGE_STATUSES = ["active", "draft", "disabled", "deprecated", "rejected"];
 const SKILL_SUCCESS_LEVELS = ["stage1_candidate", "l3_candidate", "command_primitive", "l4_control", "l5_impact"];
 
@@ -233,6 +237,18 @@ export default function App() {
     draftTitle: "",
     successLevel: "l3_candidate",
   });
+  const [proposalForm, setProposalForm] = useState({
+    toolGroup: "web_surface_safe_probe",
+    toolName: "httpx",
+    targetValue: "",
+    intendedTransition: "",
+    riskTags: "",
+    claimLevel: "none",
+    requiresTargetFacingExecution: true,
+    usesCredentials: false,
+    mayCreateImpact: false,
+    scopeExpansionRequested: false,
+  });
 
   const [assets, setAssets] = useState<Asset[]>([]);
   const [engagements, setEngagements] = useState<EngagementSummary[]>([]);
@@ -242,6 +258,10 @@ export default function App() {
   const [lastWebProbe, setLastWebProbe] = useState<WebSurfaceProbeResponse | null>(null);
   const [assetGraph, setAssetGraph] = useState<AssetGraphResponse | null>(null);
   const [flowState, setFlowState] = useState<FlowStateResponse | null>(null);
+  const [agentContext, setAgentContext] = useState<AgentContextResponse | null>(null);
+  const [agentContextNotice, setAgentContextNotice] = useState("Load guidance to inspect the current autonomy envelope.");
+  const [agentAutonomyOverride, setAgentAutonomyOverride] = useState("auto");
+  const [proposalEvaluation, setProposalEvaluation] = useState<AgentProposalEvaluationResponse | null>(null);
   const [readiness, setReadiness] = useState<ReadinessResponse | null>(null);
   const [evidenceRefs, setEvidenceRefs] = useState<EvidenceReference[]>([]);
   const [hostEvidenceSyncs, setHostEvidenceSyncs] = useState<HostRunEvidenceSyncListResponse["syncs"]>([]);
@@ -418,6 +438,9 @@ export default function App() {
     if (currentEngagementId) {
       setLastWebProbe(null);
       setAgentActionRetryPreview(null);
+      setAgentContext(null);
+      setProposalEvaluation(null);
+      setAgentContextNotice("Load guidance to inspect the current autonomy envelope.");
       void refreshEngagement(currentEngagementId);
     }
   }, [currentEngagementId]);
@@ -541,6 +564,56 @@ export default function App() {
       payload.recovery.session_available
         ? `Recovery loaded for ${runId}.`
         : `No SessionStore artifacts found yet for ${runId}.`,
+    );
+  }
+
+  async function loadAgentGuidanceContext() {
+    if (!currentEngagementId) {
+      throw new Error("Create or select an engagement first.");
+    }
+    const payload = (await api.agentContext(currentEngagementId, {
+      agent_role: selectedHostRunId ? "host_pentest" : "auto",
+      asset_ids: selectedAssetIds,
+      host_run_id: selectedHostRunId || null,
+      explicit_goal: selectedHostRunId
+        ? "Inspect the current Host Agent autonomy envelope and recovery/proof-loop guidance."
+        : "Inspect the current Web/Supervisor autonomy envelope and next-stage guidance.",
+      autonomy_mode_override: agentAutonomyOverride === "auto" ? null : agentAutonomyOverride,
+      max_knowledge_hits: 5,
+      max_skill_recommendations: 5,
+    })) as AgentContextResponse;
+    setAgentContext(payload);
+    setAgentContextNotice(
+      `Loaded ${payload.agent_role} guidance: ${payload.guidance_policy.autonomy_mode} / ${compact(payload.context_fingerprint, 16)}.`,
+    );
+  }
+
+  async function evaluateAgentProposal() {
+    if (!currentEngagementId) {
+      throw new Error("Create or select an engagement first.");
+    }
+    const payload = (await api.evaluateAgentProposal(currentEngagementId, {
+      agent_role: selectedHostRunId ? "host_pentest" : "auto",
+      asset_ids: selectedAssetIds,
+      host_run_id: selectedHostRunId || null,
+      autonomy_mode_override: agentAutonomyOverride === "auto" ? null : agentAutonomyOverride,
+      description: `Operator pre-flight: ${proposalForm.toolName || proposalForm.toolGroup || "proposed action"}`,
+      tool_group: proposalForm.toolGroup,
+      tool_name: proposalForm.toolName || null,
+      target_asset_id: selectedAssetIds.length === 1 ? selectedAssetIds[0] : null,
+      target_value: proposalForm.targetValue || null,
+      intended_transition: proposalForm.intendedTransition || null,
+      risk_tags: csv(proposalForm.riskTags),
+      evidence_refs: [],
+      requires_target_facing_execution: proposalForm.requiresTargetFacingExecution,
+      uses_credentials: proposalForm.usesCredentials,
+      may_create_impact: proposalForm.mayCreateImpact,
+      scope_expansion_requested: proposalForm.scopeExpansionRequested,
+      claim_level: proposalForm.claimLevel,
+    })) as AgentProposalEvaluationResponse;
+    setProposalEvaluation(payload);
+    setAgentContextNotice(
+      `Proposal ${payload.decision}: ${payload.action_cue} / ${payload.autonomy_mode} / ${compact(payload.agent_context_fingerprint, 16)}.`,
     );
   }
 
@@ -1211,6 +1284,243 @@ export default function App() {
                 <span>{String(flowState.metrics.asset_count || 0)} assets</span>
                 <span>{String(flowState.metrics.handoff_ready_asset_count || 0)} handoff-ready</span>
                 <span>{String(flowState.metrics.host_run_count || 0)} host runs</span>
+              </div>
+              <div className="callout">
+                <div className="worker-report-head">
+                  <strong>Agent Guidance / Autonomy Envelope</strong>
+                  {agentContext ? (
+                    <Badge tone={agentContext.guidance_policy.autonomy_mode === "lab_expansive" ? "ok" : "ready"}>
+                      {agentContext.guidance_policy.autonomy_mode}
+                    </Badge>
+                  ) : (
+                    <Badge tone="neutral">not loaded</Badge>
+                  )}
+                </div>
+                <p className="muted">{agentContextNotice}</p>
+                <div className="form-grid compact-form">
+                  <label>
+                    Autonomy mode
+                    <select value={agentAutonomyOverride} onChange={(event) => setAgentAutonomyOverride(event.target.value)}>
+                      {AUTONOMY_MODES.map((mode) => (
+                        <option key={mode} value={mode}>
+                          {mode}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <div className="button-row">
+                  <button onClick={() => runAction(loadAgentGuidanceContext, "Load Agent guidance failed")}>
+                    Load Agent guidance
+                  </button>
+                </div>
+                {agentContext ? (
+                  <>
+                    <div className="summary-strip">
+                      <span>{agentContext.agent_role}</span>
+                      <span>{agentContext.current_phase}</span>
+                      <span>{agentContext.target_asset_ids.length || 0} target asset(s)</span>
+                      <span>{compact(agentContext.context_fingerprint, 18)}</span>
+                      {agentContext.guidance_policy.operator_override ? (
+                        <span>override={agentContext.guidance_policy.operator_override}</span>
+                      ) : null}
+                    </div>
+                    <div className="two-column-list">
+                      <div>
+                        <h4>Hard boundaries</h4>
+                        <ul className="compact-list">
+                          {agentContext.guidance_policy.hard_boundaries.slice(0, 3).map((item) => (
+                            <li key={item}>{compact(item, 120)}</li>
+                          ))}
+                        </ul>
+                      </div>
+                      <div>
+                        <h4>Soft constraints</h4>
+                        <ul className="compact-list">
+                          {agentContext.guidance_policy.soft_constraints.slice(0, 4).map((item) => (
+                            <li key={item}>{compact(item, 120)}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+                    <div className="two-column-list">
+                      <div>
+                        <h4>Stall recovery</h4>
+                        <ul className="compact-list">
+                          {agentContext.guidance_policy.stall_recovery_actions.slice(0, 3).map((item) => (
+                            <li key={item}>{compact(item, 120)}</li>
+                          ))}
+                        </ul>
+                      </div>
+                      <div>
+                        <h4>Drift signals</h4>
+                        <ul className="compact-list">
+                          {agentContext.guidance_policy.drift_signals.slice(0, 3).map((item) => (
+                            <li key={item}>{compact(item, 120)}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+                    <p className="muted">
+                      Exploration budget:{" "}
+                      {Object.entries(agentContext.guidance_policy.exploration_budget)
+                        .slice(0, 5)
+                        .map(([key, value]) => `${key}=${String(value)}`)
+                        .join(" / ")}
+                    </p>
+                    <details>
+                      <summary>Prompt and transition brief</summary>
+                      <div className="two-column-list">
+                        <div>
+                          <h4>Allowed transitions</h4>
+                          <ul className="compact-list">
+                            {agentContext.guidance_policy.allowed_state_transitions.slice(0, 4).map((item) => (
+                              <li key={item}>{compact(item, 140)}</li>
+                            ))}
+                          </ul>
+                        </div>
+                        <div>
+                          <h4>Transition evidence</h4>
+                          <ul className="compact-list">
+                            {agentContext.guidance_policy.transition_evidence.slice(0, 4).map((item) => (
+                              <li key={item}>{compact(item, 140)}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      </div>
+                      <pre>{compact(agentContext.prompt_brief.task_prompt, 1200)}</pre>
+                    </details>
+                  </>
+                ) : null}
+                <div className="proposal-box">
+                  <div className="worker-report-head">
+                    <strong>Proposal pre-flight</strong>
+                    {proposalEvaluation ? <Badge tone={proposalEvaluation.decision === "allow" ? "ok" : "warn"}>{proposalEvaluation.decision}</Badge> : null}
+                  </div>
+                  <div className="form-grid three-col">
+                    <label>
+                      Tool group
+                      <input
+                        value={proposalForm.toolGroup}
+                        onChange={(event) => setProposalForm({ ...proposalForm, toolGroup: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Tool name
+                      <input
+                        value={proposalForm.toolName}
+                        onChange={(event) => setProposalForm({ ...proposalForm, toolName: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Claim level
+                      <select
+                        value={proposalForm.claimLevel}
+                        onChange={(event) => setProposalForm({ ...proposalForm, claimLevel: event.target.value })}
+                      >
+                        {CLAIM_LEVELS.map((level) => (
+                          <option key={level} value={level}>
+                            {level}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                  <div className="form-grid two-col">
+                    <label>
+                      Target value
+                      <input
+                        placeholder="optional host/IP/URL"
+                        value={proposalForm.targetValue}
+                        onChange={(event) => setProposalForm({ ...proposalForm, targetValue: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Risk tags
+                      <input
+                        placeholder="rce, session, impact"
+                        value={proposalForm.riskTags}
+                        onChange={(event) => setProposalForm({ ...proposalForm, riskTags: event.target.value })}
+                      />
+                    </label>
+                  </div>
+                  <label>
+                    Intended transition
+                    <input
+                      placeholder="e.g. proof_loop -> command_primitive"
+                      value={proposalForm.intendedTransition}
+                      onChange={(event) => setProposalForm({ ...proposalForm, intendedTransition: event.target.value })}
+                    />
+                  </label>
+                  <div className="checkbox-row">
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={proposalForm.requiresTargetFacingExecution}
+                        onChange={(event) =>
+                          setProposalForm({ ...proposalForm, requiresTargetFacingExecution: event.target.checked })
+                        }
+                      />
+                      target-facing
+                    </label>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={proposalForm.usesCredentials}
+                        onChange={(event) => setProposalForm({ ...proposalForm, usesCredentials: event.target.checked })}
+                      />
+                      credentials
+                    </label>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={proposalForm.mayCreateImpact}
+                        onChange={(event) => setProposalForm({ ...proposalForm, mayCreateImpact: event.target.checked })}
+                      />
+                      impact
+                    </label>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={proposalForm.scopeExpansionRequested}
+                        onChange={(event) =>
+                          setProposalForm({ ...proposalForm, scopeExpansionRequested: event.target.checked })
+                        }
+                      />
+                      scope expansion
+                    </label>
+                  </div>
+                  <button onClick={() => runAction(evaluateAgentProposal, "Evaluate proposal failed")}>
+                    Evaluate proposal
+                  </button>
+                  {proposalEvaluation ? (
+                    <div className="retry-preview">
+                      <p>
+                        <strong>{proposalEvaluation.action_cue}</strong> · {proposalEvaluation.prompt_hint}
+                      </p>
+                      <div className="two-column-list">
+                        <div>
+                          <h4>Reasons</h4>
+                          <ul className="compact-list">
+                            {proposalEvaluation.reasons.slice(0, 4).map((item) => (
+                              <li key={item}>{compact(item, 140)}</li>
+                            ))}
+                          </ul>
+                        </div>
+                        <div>
+                          <h4>Next repair/evidence</h4>
+                          <ul className="compact-list">
+                            {[...proposalEvaluation.required_evidence, ...proposalEvaluation.recommended_repair_actions]
+                              .slice(0, 4)
+                              .map((item) => (
+                                <li key={item}>{compact(item, 140)}</li>
+                              ))}
+                          </ul>
+                        </div>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
               </div>
               {flowState.blockers.length > 0 && (
                 <div className="warning-box">

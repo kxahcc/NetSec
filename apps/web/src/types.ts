@@ -138,9 +138,85 @@ export interface WebAgentContextSummary {
   blocked_tool_groups: string[];
   human_gate_points: string[];
   evidence_requirements: string[];
+  autonomy_mode: string;
+  hard_boundaries: string[];
+  soft_constraints: string[];
+  drift_signals: string[];
+  stall_recovery_actions: string[];
+  operator_override: string;
   recommended_actions: string[];
   task_prompt: string;
   warnings: string[];
+}
+
+export interface AgentGuidancePolicy {
+  autonomy_mode: string;
+  hard_boundaries: string[];
+  soft_constraints: string[];
+  exploration_budget: Record<string, unknown>;
+  allowed_state_transitions: string[];
+  transition_evidence: string[];
+  drift_signals: string[];
+  stall_recovery_actions: string[];
+  stop_conditions: string[];
+  operator_escalation_points: string[];
+  operator_override?: string | null;
+  rationale: string;
+}
+
+export interface AgentContextResponse {
+  schema_version: string;
+  engagement_id: string;
+  agent_role: string;
+  current_phase: string;
+  requested_goal?: string | null;
+  scope_snapshot: ScopeSnapshotSummary;
+  target_asset_ids: string[];
+  target_assets: Asset[];
+  host_run?: HostRunRecord | null;
+  flow_state: FlowStateResponse;
+  web_assessment: WebAssessmentResponse;
+  model_provider?: ModelProviderStatus | null;
+  skill_context: Record<string, unknown>;
+  skill_recommendations: SkillRecommendation[];
+  knowledge_query: Record<string, unknown>;
+  knowledge_hits: KnowledgeSearchHit[];
+  safety_policy: {
+    allowed_tool_groups: string[];
+    blocked_tool_groups: string[];
+    human_gate_points: string[];
+    evidence_requirements: string[];
+    usage_policy: string;
+  };
+  guidance_policy: AgentGuidancePolicy;
+  prompt_brief: {
+    system_prompt: string;
+    task_prompt: string;
+    phase_notes: string[];
+    recommended_actions: string[];
+    citations: KnowledgeSearchHit[];
+  };
+  context_fingerprint: string;
+}
+
+export interface AgentProposalEvaluationResponse {
+  schema_version: string;
+  engagement_id: string;
+  agent_context_fingerprint: string;
+  agent_role: string;
+  autonomy_mode: string;
+  decision: string;
+  action_cue: string;
+  reasons: string[];
+  matched_hard_boundaries: string[];
+  matched_drift_signals: string[];
+  required_evidence: string[];
+  required_operator_escalations: string[];
+  recommended_repair_actions: string[];
+  allowed_tool_groups: string[];
+  blocked_tool_groups: string[];
+  exploration_budget: Record<string, unknown>;
+  prompt_hint: string;
 }
 
 export interface WebSurfaceProbeCommand {

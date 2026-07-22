@@ -57,6 +57,7 @@ def summarize_v2_agent_context(payload: dict[str, Any] | None) -> dict[str, Any]
     web_surface = _dict(web_assessment.get("web_surface"))
     prompt_brief = _dict(payload.get("prompt_brief"))
     safety_policy = _dict(payload.get("safety_policy"))
+    guidance_policy = _dict(payload.get("guidance_policy"))
     return {
         "kind": AGENT_CONTEXT_SUMMARY_KIND,
         "schema_version": str(payload.get("schema_version") or ""),
@@ -100,6 +101,19 @@ def summarize_v2_agent_context(payload: dict[str, Any] | None) -> dict[str, Any]
             "evidence_requirements": _strings(safety_policy.get("evidence_requirements"), limit=8, chars=240),
             "usage_policy": _clip(safety_policy.get("usage_policy"), 500),
         },
+        "guidance_policy": {
+            "autonomy_mode": str(guidance_policy.get("autonomy_mode") or ""),
+            "hard_boundaries": _strings(guidance_policy.get("hard_boundaries"), limit=8, chars=240),
+            "soft_constraints": _strings(guidance_policy.get("soft_constraints"), limit=10, chars=240),
+            "exploration_budget": _dict(guidance_policy.get("exploration_budget")),
+            "allowed_state_transitions": _strings(guidance_policy.get("allowed_state_transitions"), limit=8, chars=240),
+            "transition_evidence": _strings(guidance_policy.get("transition_evidence"), limit=8, chars=260),
+            "drift_signals": _strings(guidance_policy.get("drift_signals"), limit=8, chars=240),
+            "stall_recovery_actions": _strings(guidance_policy.get("stall_recovery_actions"), limit=8, chars=240),
+            "stop_conditions": _strings(guidance_policy.get("stop_conditions"), limit=8, chars=240),
+            "operator_override": str(guidance_policy.get("operator_override") or ""),
+            "rationale": _clip(guidance_policy.get("rationale"), 500),
+        },
         "prompt_brief": {
             "system_prompt": _clip(prompt_brief.get("system_prompt"), 700),
             "task_prompt": _clip(prompt_brief.get("task_prompt"), 900),
@@ -125,11 +139,21 @@ def compose_v2_system_context(summary: dict[str, Any] | None) -> str:
         return ""
     prompt_brief = _dict(summary.get("prompt_brief"))
     safety_policy = _dict(summary.get("safety_policy"))
+    guidance_policy = _dict(summary.get("guidance_policy"))
     host_run = _dict(summary.get("host_run"))
+    hard_boundaries = "; ".join(_strings(guidance_policy.get("hard_boundaries"), limit=3, chars=220))
+    soft_constraints = "; ".join(_strings(guidance_policy.get("soft_constraints"), limit=4, chars=220))
+    stall_recovery = "; ".join(_strings(guidance_policy.get("stall_recovery_actions"), limit=3, chars=220))
+    drift_signals = "; ".join(_strings(guidance_policy.get("drift_signals"), limit=3, chars=220))
     pieces = [
         "V2 Agent Context Bridge:",
         f"- engagement_id={summary.get('engagement_id') or 'unknown'} role={summary.get('agent_role') or 'unknown'} phase={summary.get('current_phase') or 'unknown'}",
         f"- host_run={host_run.get('run_id') or 'none'} risk_mode={host_run.get('risk_mode') or 'unknown'} context_fingerprint={summary.get('context_fingerprint') or ''}",
+        f"- autonomy_mode={guidance_policy.get('autonomy_mode') or 'unknown'}; explore inside the envelope, use drift/stall signals to change tactics, and reserve hard stops for scope, evidence, or gated high-risk execution.",
+        f"- hard_boundaries={hard_boundaries}",
+        f"- soft_constraints={soft_constraints}",
+        f"- stall_recovery={stall_recovery}",
+        f"- drift_signals={drift_signals}",
         f"- task_brief={prompt_brief.get('task_prompt') or ''}",
         f"- safety_policy={safety_policy.get('usage_policy') or ''}",
         "- Treat this bridge as scoped planning memory with citations; it does not authorize bypassing ScopeGuard, PolicyEngine, risk mode, or Human Gate.",

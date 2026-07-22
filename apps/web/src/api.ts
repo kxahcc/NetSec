@@ -65,6 +65,16 @@ export const api = {
       body: JSON.stringify(body),
     }),
   flowState: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/flow-state`),
+  agentContext: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-context`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  evaluateAgentProposal: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-proposals:evaluate`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   readiness: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/readiness`),
   events: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/events`),
   agentActions: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-actions`),

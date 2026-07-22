@@ -98,6 +98,13 @@ def test_web_surface_probe_consumes_agent_context_as_planning_memory() -> None:
             "human_gate_points": ["stage2_handoff"],
             "evidence_requirements": ["Do not treat banner evidence as control."],
         },
+        "guidance_policy": {
+            "autonomy_mode": "bounded_exploration",
+            "hard_boundaries": ["Stay in approved scope."],
+            "soft_constraints": ["Keep competing hypotheses alive."],
+            "drift_signals": ["Tool target does not match target_asset_ids."],
+            "stall_recovery_actions": ["Change tool or profile before stopping."],
+        },
         "prompt_brief": {
             "task_prompt": "Probe approved Web surface only.",
             "recommended_actions": ["Run httpx before safe templates."],
@@ -114,6 +121,9 @@ def test_web_surface_probe_consumes_agent_context_as_planning_memory() -> None:
     assert result.agent_context.context_fingerprint == "ctx-web-001"
     assert result.agent_context.skill_names == ("web-safe-recon",)
     assert result.agent_context.knowledge_source_ids == ("kb-web-safe",)
+    assert result.agent_context.autonomy_mode == "bounded_exploration"
+    assert result.agent_context.soft_constraints == ("Keep competing hypotheses alive.",)
+    assert result.agent_context.stall_recovery_actions == ("Change tool or profile before stopping.",)
     assert result.asset_results[0].agent_context_fingerprint == "ctx-web-001"
     assert result.worker_reports[0].worker_name == "web_surface_probe"
     assert result.worker_reports[0].context_fingerprint == "ctx-web-001"
