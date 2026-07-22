@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from netsec_v2_contracts import AgentEvent, Asset, HostRunRecord
 
+from .agent_actions import collect_agent_action_candidates
 from .host_evidence import collect_host_run_evidence_sync_records
 from .model_config import RoleModelProviderStatus, ModelProviderStatus
 from .server import LOOPBACK_HOSTS, ServerSettings
@@ -125,6 +126,18 @@ def build_readiness_summary(
     hybrid_retrieval_ready = _python_package_available("sklearn")
     knowledge_schema_check = _knowledge_schema_status(knowledge_schema_status)
     agent_tool_catalog_check = _agent_tool_catalog_status(agent_tool_catalogs)
+    agent_actions = collect_agent_action_candidates(events)
+    open_agent_actions = tuple(
+        action for action in agent_actions if action.status.value in {"proposed", "awaiting_user", "ready_for_retry"}
+    )
+    awaiting_user_actions = tuple(action for action in open_agent_actions if action.status.value == "awaiting_user")
+    ready_retry_actions = tuple(action for action in open_agent_actions if action.status.value == "ready_for_retry")
+    runtime_worker_actions = tuple(
+        action for action in agent_actions if (action.source_plan_id or "").startswith("runtime-task:")
+    )
+    open_runtime_worker_actions = tuple(
+        action for action in runtime_worker_actions if action.status.value in {"proposed", "awaiting_user", "ready_for_retry"}
+    )
 
     categories = (
         _category(
@@ -370,6 +383,44 @@ def build_readiness_summary(
             ),
         ),
         _category(
+            "agent_actions",
+            "Agent action queue",
+            (
+                _check(
+                    "open_agent_actions",
+                    "Open repair, approval and retry actions",
+                    "warn" if open_agent_actions else "ok",
+                    (
+                        f"{len(open_agent_actions)} open Agent Action candidate(s): "
+                        f"{len(awaiting_user_actions)} awaiting user, {len(ready_retry_actions)} ready for retry."
+                        if open_agent_actions
+                        else "No open Agent Action candidates are currently blocking the operator workflow."
+                    ),
+                    remediation="Open Agent Actions in the Operator Console, then approve/reject/complete or run the explicit retry path.",
+                    metadata={
+                        "open_action_ids": [action.action_id for action in open_agent_actions[:8]],
+                        "awaiting_user_count": len(awaiting_user_actions),
+                        "ready_for_retry_count": len(ready_retry_actions),
+                    },
+                ),
+                _check(
+                    "runtime_worker_action_queue",
+                    "Runtime worker blocker actions",
+                    "warn" if open_runtime_worker_actions else "ok",
+                    (
+                        f"{len(open_runtime_worker_actions)} runtime worker action(s) remain open."
+                        if open_runtime_worker_actions
+                        else "No runtime worker report is currently projected into an open action."
+                    ),
+                    remediation="Resolve runtime worker blockers, then create a runtime retry/fork from the Action Queue when appropriate.",
+                    metadata={
+                        "runtime_worker_action_count": len(runtime_worker_actions),
+                        "open_runtime_worker_action_ids": [action.action_id for action in open_runtime_worker_actions[:8]],
+                    },
+                ),
+            ),
+        ),
+        _category(
             "evidence_recovery",
             "Evidence, recovery and reporting",
             (
@@ -453,6 +504,12 @@ def build_readiness_summary(
             "agent_tool_catalog_count": len(agent_tool_catalogs),
             "agent_tool_catalog_callable_count": int(agent_tool_catalog_check["callable_tool_count"]),
             "agent_tool_catalog_missing_count": int(agent_tool_catalog_check["missing_tool_count"]),
+            "agent_action_count": len(agent_actions),
+            "open_agent_action_count": len(open_agent_actions),
+            "agent_action_awaiting_user_count": len(awaiting_user_actions),
+            "agent_action_ready_for_retry_count": len(ready_retry_actions),
+            "runtime_worker_action_count": len(runtime_worker_actions),
+            "open_runtime_worker_action_count": len(open_runtime_worker_actions),
             "model_provider_configured": model_configured,
             "role_model_profile_count": role_count,
             "role_model_configured_count": role_ready_count,

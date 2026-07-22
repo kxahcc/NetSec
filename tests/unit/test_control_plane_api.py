@@ -1203,6 +1203,7 @@ def test_control_plane_api_creates_agent_action_from_blocked_runtime_worker_repo
         json=body,
     )
     report = client.get("/engagements/eng-agent-runtime-report-action-1/report")
+    readiness = client.get("/engagements/eng-agent-runtime-report-action-1/readiness")
     events = client.get("/engagements/eng-agent-runtime-report-action-1/events").json()["events"]
     candidate_events = [event for event in events if event["event_type"] == "agent_action.candidates_created"]
 
@@ -1227,6 +1228,10 @@ def test_control_plane_api_creates_agent_action_from_blocked_runtime_worker_repo
     assert report.json()["metrics"]["runtime_worker_action_count"] == 1
     assert "## Agent action queue" in report.json()["markdown"]
     assert "repair_runtime_environment" in report.json()["markdown"]
+    assert readiness.status_code == 200
+    assert readiness.json()["metrics"]["open_agent_action_count"] == 1
+    assert readiness.json()["metrics"]["open_runtime_worker_action_count"] == 1
+    assert any("open Agent Action" in item for item in readiness.json()["warnings"])
 
 
 def test_control_plane_api_supports_runtime_task_lease_heartbeat_release_and_retry() -> None:
