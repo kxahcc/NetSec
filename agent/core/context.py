@@ -1987,6 +1987,16 @@ def _stable_v2_agent_context(v2_agent_context: dict[str, Any] | None) -> dict[st
         if isinstance(v2_agent_context.get("runtime_policy"), dict)
         else {}
     )
+    operator_intake = (
+        v2_agent_context.get("operator_intake")
+        if isinstance(v2_agent_context.get("operator_intake"), dict)
+        else {}
+    )
+    context_cache = (
+        v2_agent_context.get("context_cache")
+        if isinstance(v2_agent_context.get("context_cache"), dict)
+        else {}
+    )
     role_budget = runtime_policy.get("role_budget") if isinstance(runtime_policy.get("role_budget"), dict) else {}
     return {
         "kind": v2_agent_context.get("kind"),
@@ -1995,6 +2005,21 @@ def _stable_v2_agent_context(v2_agent_context: dict[str, Any] | None) -> dict[st
         "engagement_id": v2_agent_context.get("engagement_id"),
         "agent_role": v2_agent_context.get("agent_role"),
         "current_phase": v2_agent_context.get("current_phase"),
+        "operator_intake": {
+            "plan_id": operator_intake.get("plan_id"),
+            "start_phase": operator_intake.get("start_phase"),
+            "inferred_intent": operator_intake.get("inferred_intent"),
+            "normalized_goal": _compact_prompt_text(operator_intake.get("normalized_goal"), limit=320),
+            "targets": list(operator_intake.get("targets") or [])[:5],
+            "next_actions": list(operator_intake.get("next_actions") or [])[:5],
+        },
+        "context_cache": {
+            "cache_key": context_cache.get("cache_key"),
+            "enabled": context_cache.get("enabled"),
+            "source_plan_id": context_cache.get("source_plan_id"),
+            "start_phase_hint": context_cache.get("start_phase_hint"),
+            "invalidation_signals": list(context_cache.get("invalidation_signals") or [])[:5],
+        },
         "host_run": {
             "run_id": host_run.get("run_id"),
             "status": host_run.get("status"),
@@ -2074,6 +2099,16 @@ def _slim_v2_agent_context_for_delta(v2_agent_context: dict[str, Any]) -> dict[s
         if isinstance(v2_agent_context.get("runtime_policy"), dict)
         else {}
     )
+    operator_intake = (
+        v2_agent_context.get("operator_intake")
+        if isinstance(v2_agent_context.get("operator_intake"), dict)
+        else {}
+    )
+    context_cache = (
+        v2_agent_context.get("context_cache")
+        if isinstance(v2_agent_context.get("context_cache"), dict)
+        else {}
+    )
     role_budget = runtime_policy.get("role_budget") if isinstance(runtime_policy.get("role_budget"), dict) else {}
     return {
         "kind": v2_agent_context.get("kind"),
@@ -2082,6 +2117,20 @@ def _slim_v2_agent_context_for_delta(v2_agent_context: dict[str, Any]) -> dict[s
         "agent_role": v2_agent_context.get("agent_role"),
         "current_phase": v2_agent_context.get("current_phase"),
         "requested_goal": _compact_prompt_text(v2_agent_context.get("requested_goal"), limit=260),
+        "operator_intake": {
+            "plan_id": operator_intake.get("plan_id"),
+            "start_phase": operator_intake.get("start_phase"),
+            "inferred_intent": operator_intake.get("inferred_intent"),
+            "normalized_goal": _compact_prompt_text(operator_intake.get("normalized_goal"), limit=260),
+            "targets": list(operator_intake.get("targets") or [])[:4],
+        },
+        "context_cache": {
+            "cache_key": context_cache.get("cache_key"),
+            "enabled": context_cache.get("enabled"),
+            "source_plan_id": context_cache.get("source_plan_id"),
+            "start_phase_hint": context_cache.get("start_phase_hint"),
+        },
+        "conversation_tail": list(v2_agent_context.get("conversation_tail") or [])[-5:],
         "target_assets": list(v2_agent_context.get("target_assets") or [])[:4],
         "host_run": {
             "run_id": host_run.get("run_id"),

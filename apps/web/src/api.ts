@@ -26,6 +26,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  operatorIntakeHistory: (engagementId: string) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/operator-intake`),
   runFlowEval: (body: unknown) =>
     requestJson("/flow-evals:run", {
       method: "POST",

@@ -178,6 +178,38 @@ export interface OperatorIntakeCommitResponse {
   run_initial_discovery_requested: boolean;
 }
 
+export interface OperatorConversationTurn {
+  turn_id: string;
+  role: "operator" | "agent" | "system" | "tool";
+  event_type: string;
+  actor: string;
+  summary: string;
+  plan_id?: string | null;
+  run_id?: string | null;
+  payload_ref?: string | null;
+  created_at: string;
+}
+
+export interface AgentContextCacheSnapshot {
+  cache_key: string;
+  enabled: boolean;
+  source_plan_id?: string | null;
+  source_event_id?: string | null;
+  source_message_hash?: string | null;
+  start_phase_hint?: string | null;
+  token_policy: Record<string, unknown>;
+  cache_policy: Record<string, unknown>;
+  reusable_summaries: string[];
+  invalidation_signals: string[];
+}
+
+export interface OperatorIntakeHistoryResponse {
+  engagement_id: string;
+  latest_plan?: OperatorIntakePlan | null;
+  conversation_tail: OperatorConversationTurn[];
+  context_cache: AgentContextCacheSnapshot;
+}
+
 export interface FlowEvalAssertion {
   assertion_id: string;
   status: string;
@@ -369,6 +401,9 @@ export interface AgentContextResponse {
   host_run?: HostRunRecord | null;
   flow_state: FlowStateResponse;
   web_assessment: WebAssessmentResponse;
+  operator_intake?: OperatorIntakePlan | null;
+  conversation_tail: OperatorConversationTurn[];
+  context_cache: AgentContextCacheSnapshot;
   model_provider?: RoleModelProviderStatus | null;
   skill_context: Record<string, unknown>;
   skill_recommendations: SkillRecommendation[];

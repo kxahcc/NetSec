@@ -376,7 +376,7 @@ Cockpit 的职责是把自然语言转换成一个可审查的 `OperatorIntakePl
 1. 用户不需要理解内部阶段，也能从一句话进入正确流程。
 2. LLM 不会因为“自由对话”绕过状态机；自然语言只生成计划，commit 后仍然进入 candidate asset、Scope approval、Web safe probe、Host handoff 等既有门控。
 
-Agent runtime 后续应消费 Intake 计划中的：
+Agent runtime 当前 alpha 已消费 Intake 计划中的：
 
 - `start_phase_hint`
 - `autonomy_mode_override`
@@ -386,3 +386,11 @@ Agent runtime 后续应消费 Intake 计划中的：
 - `knowledge/search/skill defaults`
 
 这样前半段 Web Agent 和后半段 Host Agent 都能保持统一入口、统一上下文和统一审计语义。
+
+当前落地方式：
+
+- `operator_intake.committed` 事件保存完整 `OperatorIntakePlan`，作为 Engagement 的可恢复入口记忆。
+- 控制面从 append-only event stream 派生 `OperatorConversationTurn` tail，避免把完整事件原文塞进 LLM 上下文。
+- `AgentContextResponse` 携带 `operator_intake`、`conversation_tail` 与 `context_cache`，并在请求没有显式覆盖时应用 intake 默认值。
+- Web Asset probe 通过既有 Agent Context summary 获得这些字段；Host Pentest 通过隔离的 `v2-agent-context.json`、system bridge、stable prefix 和 runtime delta 获得同一份摘要。
+- `context_cache.invalidation_signals` 会标记 intake 之后发生的资产审批、Web assessment、handoff、Host run 或 Agent action 变化，后续可接入真实 prompt cache、长短期记忆压缩和跨 run 复用评测。

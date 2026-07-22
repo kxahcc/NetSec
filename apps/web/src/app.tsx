@@ -40,6 +40,7 @@ import type {
   ModelRoleProfileStatusResponse,
   ModelRoleProfileUpdateRequest,
   OperatorIntakeCommitResponse,
+  OperatorIntakeHistoryResponse,
   OperatorIntakePlan,
   ReadinessResponse,
   ReportResponse,
@@ -324,6 +325,7 @@ export default function App() {
     seedCandidateAssets: true,
   });
   const [operatorIntakePlan, setOperatorIntakePlan] = useState<OperatorIntakePlan | null>(null);
+  const [operatorIntakeHistory, setOperatorIntakeHistory] = useState<OperatorIntakeHistoryResponse | null>(null);
   const [operatorIntakeNotice, setOperatorIntakeNotice] = useState(
     "Describe a domain, CIDR, ASN, URL, IP, or host:port. The planner will create a reviewable starting point.",
   );
@@ -715,6 +717,7 @@ export default function App() {
       eventPayload,
       agentActionPayload,
       reportPayload,
+      operatorIntakePayload,
     ] = await Promise.all([
       safe(api.listAssets(engagementId) as Promise<{ assets: Asset[] }>),
       safe(api.flowState(engagementId) as Promise<FlowStateResponse>),
@@ -728,6 +731,7 @@ export default function App() {
       safe(api.events(engagementId) as Promise<{ events: AgentEvent[] }>),
       safe(api.agentActions(engagementId) as Promise<AgentActionCandidateListResponse>),
       safe(api.report(engagementId) as Promise<ReportResponse>),
+      safe(api.operatorIntakeHistory(engagementId) as Promise<OperatorIntakeHistoryResponse>),
     ]);
     if (assetsPayload) setAssets(assetsPayload.assets || []);
     if (flowPayload) setFlowState(flowPayload);
@@ -744,6 +748,15 @@ export default function App() {
       setAgentActionMetrics(agentActionPayload.metrics || {});
     }
     if (reportPayload) setReport(reportPayload);
+    if (operatorIntakePayload) {
+      setOperatorIntakeHistory(operatorIntakePayload);
+      if (operatorIntakePayload.latest_plan) {
+        setOperatorIntakePlan(operatorIntakePayload.latest_plan);
+        setOperatorIntakeNotice(
+          `Restored intake ${compact(operatorIntakePayload.latest_plan.plan_id, 18)} from engagement history.`,
+        );
+      }
+    }
     setBusy(false);
   }
 
@@ -991,6 +1004,40 @@ export default function App() {
     setOperatorIntakePlan(payload.plan);
     setCurrentEngagementId(payload.engagement.engagement_id);
     setSelectedAssetIds(payload.ingestion?.assets?.map((asset) => asset.asset_id) || []);
+    setOperatorIntakeHistory({
+      engagement_id: payload.engagement.engagement_id,
+      latest_plan: payload.plan,
+      conversation_tail: [
+        {
+          turn_id: payload.event.event_id,
+          role: "operator",
+          event_type: payload.event.event_type,
+          actor: payload.event.actor,
+          summary: `Operator intake committed: ${payload.plan.normalized_goal}`,
+          plan_id: payload.plan.plan_id,
+          run_id: payload.event.run_id,
+          payload_ref: `event:${payload.event.event_id}`,
+          created_at: payload.event.created_at,
+        },
+      ],
+      context_cache: {
+        cache_key:
+          String(payload.plan.runtime_config.cache_policy.context_cache_key || "") ||
+          `intake:${payload.engagement.engagement_id}:${payload.plan.plan_id}`,
+        enabled: payload.plan.runtime_config.use_context_cache,
+        source_plan_id: payload.plan.plan_id,
+        source_event_id: payload.event.event_id,
+        source_message_hash: payload.plan.message_hash,
+        start_phase_hint: String(payload.plan.agent_context_defaults.start_phase_hint || payload.plan.start_phase),
+        token_policy: payload.plan.runtime_config.token_policy,
+        cache_policy: payload.plan.runtime_config.cache_policy,
+        reusable_summaries: [
+          `Goal: ${payload.plan.normalized_goal}`,
+          `Start phase: ${payload.plan.start_phase}; intent: ${payload.plan.inferred_intent}.`,
+        ],
+        invalidation_signals: ["No post-intake state changes detected; intake cache can be reused directly."],
+      },
+    });
     applyIntakePlanToManualForm(payload.plan);
     setOperatorIntakeNotice(
       `Committed ${payload.engagement.engagement_id}: ${payload.plan.start_phase}, ${
@@ -1706,6 +1753,36 @@ export default function App() {
                   })}
                 </pre>
               )}
+              {operatorIntakeHistory ? (
+                <div className="callout">
+                  <div className="worker-report-head">
+                    <strong>Memory & cache</strong>
+                    <Badge tone={operatorIntakeHistory.context_cache.enabled ? "ok" : "neutral"}>
+                      {operatorIntakeHistory.context_cache.enabled ? "cache on" : "cache off"}
+                    </Badge>
+                  </div>
+                  <p className="muted">
+                    {compact(operatorIntakeHistory.context_cache.cache_key, 54)} · start hint{" "}
+                    {operatorIntakeHistory.context_cache.start_phase_hint || "-"}
+                  </p>
+                  <ul className="compact-list">
+                    {operatorIntakeHistory.conversation_tail.slice(-4).map((turn) => (
+                      <li key={turn.turn_id}>
+                        <strong>{turn.role}</strong> {compact(turn.summary, 130)}
+                      </li>
+                    ))}
+                  </ul>
+                  {operatorIntakeHistory.context_cache.invalidation_signals.length ? (
+                    <p className="muted">
+                      Invalidations:{" "}
+                      {operatorIntakeHistory.context_cache.invalidation_signals
+                        .slice(0, 2)
+                        .map((item) => compact(item, 90))
+                        .join(" / ")}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
             </aside>
           </div>
         </Panel>
@@ -2046,10 +2123,33 @@ export default function App() {
                       <span>{agentContext.current_phase}</span>
                       <span>{agentContext.target_asset_ids.length || 0} target asset(s)</span>
                       <span>{compact(agentContext.context_fingerprint, 18)}</span>
+                      {agentContext.operator_intake ? <span>intake={compact(agentContext.operator_intake.plan_id, 14)}</span> : null}
+                      <span>cache={agentContext.context_cache.enabled ? "on" : "off"}</span>
                       {agentContext.guidance_policy.operator_override ? (
                         <span>override={agentContext.guidance_policy.operator_override}</span>
                       ) : null}
                     </div>
+                    {(agentContext.operator_intake || agentContext.conversation_tail.length > 0) && (
+                      <div className="callout">
+                        <strong>Intake memory</strong>
+                        <p className="muted">
+                          {agentContext.operator_intake
+                            ? `${compact(agentContext.operator_intake.normalized_goal, 180)} / start=${agentContext.operator_intake.start_phase}`
+                            : "No committed intake plan is attached."}
+                        </p>
+                        <p className="muted">
+                          Cache {compact(agentContext.context_cache.cache_key, 48)} ·{" "}
+                          {agentContext.context_cache.reusable_summaries.slice(0, 2).join(" / ")}
+                        </p>
+                        <ul className="compact-list">
+                          {agentContext.conversation_tail.slice(-3).map((turn) => (
+                            <li key={turn.turn_id}>
+                              <strong>{turn.event_type}</strong> {compact(turn.summary, 130)}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
                     <div className="two-column-list">
                       <div>
                         <h4>Hard boundaries</h4>

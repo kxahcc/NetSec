@@ -59,6 +59,9 @@ def summarize_v2_agent_context(payload: dict[str, Any] | None) -> dict[str, Any]
     safety_policy = _dict(payload.get("safety_policy"))
     guidance_policy = _dict(payload.get("guidance_policy"))
     model_provider = _model_provider_summary(payload.get("model_provider"))
+    operator_intake = _operator_intake_summary(payload.get("operator_intake"))
+    conversation_tail = _operator_conversation_tail(payload.get("conversation_tail"))
+    context_cache = _context_cache_summary(payload.get("context_cache"))
     return {
         "kind": AGENT_CONTEXT_SUMMARY_KIND,
         "schema_version": str(payload.get("schema_version") or ""),
@@ -69,6 +72,9 @@ def summarize_v2_agent_context(payload: dict[str, Any] | None) -> dict[str, Any]
         "agent_role": str(payload.get("agent_role") or ""),
         "current_phase": str(payload.get("current_phase") or ""),
         "requested_goal": _clip(payload.get("requested_goal"), 420),
+        "operator_intake": operator_intake,
+        "conversation_tail": conversation_tail,
+        "context_cache": context_cache,
         "target_assets": _target_assets(payload.get("target_assets")),
         "host_run": {
             "run_id": str(host_run.get("run_id") or ""),
@@ -152,6 +158,9 @@ def compose_v2_system_context(summary: dict[str, Any] | None) -> str:
     host_run = _dict(summary.get("host_run"))
     model_provider = _dict(summary.get("model_provider"))
     runtime_policy = _dict(summary.get("runtime_policy"))
+    operator_intake = _dict(summary.get("operator_intake"))
+    context_cache = _dict(summary.get("context_cache"))
+    conversation_tail = _list(summary.get("conversation_tail"))
     role_budget = _dict(runtime_policy.get("role_budget"))
     hard_boundaries = "; ".join(_strings(guidance_policy.get("hard_boundaries"), limit=3, chars=220))
     soft_constraints = "; ".join(_strings(guidance_policy.get("soft_constraints"), limit=4, chars=220))
@@ -161,6 +170,9 @@ def compose_v2_system_context(summary: dict[str, Any] | None) -> str:
         "V2 Agent Context Bridge:",
         f"- engagement_id={summary.get('engagement_id') or 'unknown'} role={summary.get('agent_role') or 'unknown'} phase={summary.get('current_phase') or 'unknown'}",
         f"- host_run={host_run.get('run_id') or 'none'} risk_mode={host_run.get('risk_mode') or 'unknown'} context_fingerprint={summary.get('context_fingerprint') or ''}",
+        f"- operator_intake plan={operator_intake.get('plan_id') or 'none'} start={operator_intake.get('start_phase') or 'unknown'} intent={operator_intake.get('inferred_intent') or 'unknown'} goal={operator_intake.get('normalized_goal') or summary.get('requested_goal') or ''}",
+        f"- context_cache key={context_cache.get('cache_key') or 'none'} enabled={context_cache.get('enabled')} start_hint={context_cache.get('start_phase_hint') or 'unknown'} invalidation={'; '.join(_strings(context_cache.get('invalidation_signals'), limit=3, chars=180))}",
+        f"- recent_state={' | '.join(str(item.get('summary') or '') for item in conversation_tail[-3:] if isinstance(item, dict))}",
         f"- autonomy_mode={guidance_policy.get('autonomy_mode') or 'unknown'}; explore inside the envelope, use drift/stall signals to change tactics, and reserve hard stops for scope, evidence, or gated high-risk execution.",
         f"- role_model={model_provider.get('provider') or 'unknown'}/{model_provider.get('model') or 'unknown'} route={model_provider.get('selected_route') or 'primary'} context_tokens={role_budget.get('max_context_tokens') or 'default'} output_tokens={role_budget.get('max_output_tokens') or 'default'} run_token_budget={role_budget.get('per_run_token_budget') or 'default'} max_tool_calls={role_budget.get('max_tool_calls') or 'default'} fallback={model_provider.get('fallback_configured_count') or 0}/{model_provider.get('fallback_count') or 0}",
         f"- hard_boundaries={hard_boundaries}",
@@ -221,6 +233,98 @@ def _target_summary(target: dict[str, Any]) -> dict[str, Any]:
         "url": str(target.get("url") or ""),
         "port": target.get("port"),
         "service": str(target.get("service") or ""),
+    }
+
+
+def _operator_intake_summary(value: Any) -> dict[str, Any]:
+    intake = _dict(value)
+    runtime_config = _dict(intake.get("runtime_config"))
+    agent_context_defaults = _dict(intake.get("agent_context_defaults"))
+    return {
+        "plan_id": str(intake.get("plan_id") or ""),
+        "message_hash": str(intake.get("message_hash") or ""),
+        "normalized_goal": _clip(intake.get("normalized_goal"), 420),
+        "start_phase": str(intake.get("start_phase") or agent_context_defaults.get("start_phase_hint") or ""),
+        "inferred_intent": str(intake.get("inferred_intent") or ""),
+        "targets": _operator_intake_targets(intake.get("targets")),
+        "extracted_ports": [_int_or_none(item) for item in _list(intake.get("extracted_ports"))[:8] if _int_or_none(item)],
+        "agent_context_defaults": {
+            "agent_role": str(agent_context_defaults.get("agent_role") or ""),
+            "autonomy_mode_override": str(agent_context_defaults.get("autonomy_mode_override") or ""),
+            "start_phase_hint": str(agent_context_defaults.get("start_phase_hint") or ""),
+            "port_hints": [_int_or_none(item) for item in _list(agent_context_defaults.get("port_hints"))[:8] if _int_or_none(item)],
+            "include_untrusted_knowledge": bool(agent_context_defaults.get("include_untrusted_knowledge"))
+            if "include_untrusted_knowledge" in agent_context_defaults
+            else None,
+        },
+        "runtime_config": {
+            "selected_entry_role": str(runtime_config.get("selected_entry_role") or ""),
+            "knowledge_default": str(runtime_config.get("knowledge_default") or ""),
+            "online_search_default": str(runtime_config.get("online_search_default") or ""),
+            "skill_loading_default": str(runtime_config.get("skill_loading_default") or ""),
+            "use_context_cache": bool(runtime_config.get("use_context_cache"))
+            if "use_context_cache" in runtime_config
+            else False,
+            "token_policy": _dict(runtime_config.get("token_policy")),
+            "cache_policy": _dict(runtime_config.get("cache_policy")),
+        },
+        "next_actions": _strings(intake.get("next_actions"), limit=8, chars=220),
+        "warnings": _strings(intake.get("warnings"), limit=6, chars=240),
+    }
+
+
+def _operator_intake_targets(value: Any) -> list[dict[str, Any]]:
+    targets: list[dict[str, Any]] = []
+    for item in _list(value)[:8]:
+        target = _dict(item)
+        targets.append(
+            {
+                "target_type": str(target.get("target_type") or ""),
+                "value": _clip(target.get("value"), 240),
+                "host": str(target.get("host") or ""),
+                "port": _int_or_none(target.get("port")),
+                "scheme": str(target.get("scheme") or ""),
+                "path": _clip(target.get("path"), 160),
+                "confidence": _float_or_none(target.get("confidence")),
+                "reason": _clip(target.get("reason"), 180),
+            }
+        )
+    return targets
+
+
+def _operator_conversation_tail(value: Any) -> list[dict[str, Any]]:
+    turns: list[dict[str, Any]] = []
+    for item in _list(value)[-8:]:
+        turn = _dict(item)
+        turns.append(
+            {
+                "turn_id": str(turn.get("turn_id") or ""),
+                "role": str(turn.get("role") or ""),
+                "event_type": str(turn.get("event_type") or ""),
+                "actor": str(turn.get("actor") or ""),
+                "summary": _clip(turn.get("summary"), 260),
+                "plan_id": str(turn.get("plan_id") or ""),
+                "run_id": str(turn.get("run_id") or ""),
+                "payload_ref": str(turn.get("payload_ref") or ""),
+                "created_at": str(turn.get("created_at") or ""),
+            }
+        )
+    return turns
+
+
+def _context_cache_summary(value: Any) -> dict[str, Any]:
+    cache = _dict(value)
+    return {
+        "cache_key": str(cache.get("cache_key") or ""),
+        "enabled": bool(cache.get("enabled")) if "enabled" in cache else False,
+        "source_plan_id": str(cache.get("source_plan_id") or ""),
+        "source_event_id": str(cache.get("source_event_id") or ""),
+        "source_message_hash": str(cache.get("source_message_hash") or ""),
+        "start_phase_hint": str(cache.get("start_phase_hint") or ""),
+        "token_policy": _dict(cache.get("token_policy")),
+        "cache_policy": _dict(cache.get("cache_policy")),
+        "reusable_summaries": _strings(cache.get("reusable_summaries"), limit=8, chars=260),
+        "invalidation_signals": _strings(cache.get("invalidation_signals"), limit=8, chars=220),
     }
 
 

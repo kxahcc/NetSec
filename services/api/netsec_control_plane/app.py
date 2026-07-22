@@ -349,6 +349,44 @@ class OperatorIntakeCommitResponse(BaseModel):
     run_initial_discovery_requested: bool = False
 
 
+class OperatorConversationTurn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    turn_id: str
+    role: Literal["operator", "agent", "system", "tool"]
+    event_type: str
+    actor: str
+    summary: str
+    plan_id: str | None = None
+    run_id: str | None = None
+    payload_ref: str | None = None
+    created_at: datetime
+
+
+class AgentContextCacheSnapshot(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    cache_key: str
+    enabled: bool = True
+    source_plan_id: str | None = None
+    source_event_id: str | None = None
+    source_message_hash: str | None = None
+    start_phase_hint: str | None = None
+    token_policy: dict[str, Any] = Field(default_factory=dict)
+    cache_policy: dict[str, Any] = Field(default_factory=dict)
+    reusable_summaries: tuple[str, ...] = Field(default_factory=tuple)
+    invalidation_signals: tuple[str, ...] = Field(default_factory=tuple)
+
+
+class OperatorIntakeHistoryResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    latest_plan: OperatorIntakePlan | None = None
+    conversation_tail: tuple[OperatorConversationTurn, ...] = Field(default_factory=tuple)
+    context_cache: AgentContextCacheSnapshot
+
+
 class PassiveToolAvailabilityResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -534,6 +572,9 @@ class AgentContextResponse(BaseModel):
     host_run: HostRunRecord | None = None
     flow_state: FlowStateResponse
     web_assessment: WebAssessmentResponse
+    operator_intake: OperatorIntakePlan | None = None
+    conversation_tail: tuple[OperatorConversationTurn, ...] = Field(default_factory=tuple)
+    context_cache: AgentContextCacheSnapshot
     model_provider: RoleModelProviderStatus | None = None
     skill_context: SkillRecommendationContext
     skill_recommendations: tuple[SkillRecommendation, ...] = Field(default_factory=tuple)
@@ -1080,6 +1121,8 @@ def create_app(
             payload={
                 "schema_version": plan.schema_version,
                 "plan_id": plan.plan_id,
+                "plan": plan.model_dump(mode="json"),
+                "operator_message": plan.normalized_goal,
                 "message_hash": plan.message_hash,
                 "start_phase": plan.start_phase,
                 "inferred_intent": plan.inferred_intent,
@@ -1114,6 +1157,11 @@ def create_app(
             event=event,
             run_initial_discovery_requested=request.run_initial_discovery,
         )
+
+    @app.get("/engagements/{engagement_id}/operator-intake", response_model=OperatorIntakeHistoryResponse)
+    def get_operator_intake_history(engagement_id: str) -> OperatorIntakeHistoryResponse:
+        active_store.get_engagement(engagement_id)
+        return _operator_intake_history_response(engagement_id, active_store.list_events(engagement_id))
 
     @app.get("/engagements", response_model=EngagementListResponse)
     def list_engagements() -> EngagementListResponse:
@@ -2536,6 +2584,312 @@ def _web_assessment_response(
     )
 
 
+def _operator_intake_history_response(
+    engagement_id: str,
+    events: tuple[AgentEvent, ...],
+) -> OperatorIntakeHistoryResponse:
+    latest_event = _latest_operator_intake_event(events)
+    latest_plan = _operator_intake_plan_from_event(latest_event) if latest_event is not None else None
+    conversation_tail = _operator_conversation_tail(events)
+    return OperatorIntakeHistoryResponse(
+        engagement_id=engagement_id,
+        latest_plan=latest_plan,
+        conversation_tail=conversation_tail,
+        context_cache=_context_cache_snapshot(
+            engagement_id,
+            latest_plan=latest_plan,
+            latest_event=latest_event,
+            conversation_tail=conversation_tail,
+            events=events,
+        ),
+    )
+
+
+def _latest_operator_intake_event(events: tuple[AgentEvent, ...]) -> AgentEvent | None:
+    for event in reversed(events):
+        if event.event_type == "operator_intake.committed":
+            return event
+    return None
+
+
+def _operator_intake_plan_from_event(event: AgentEvent | None) -> OperatorIntakePlan | None:
+    if event is None:
+        return None
+    plan_payload = event.payload.get("plan") if isinstance(event.payload, dict) else None
+    if not isinstance(plan_payload, dict):
+        return None
+    try:
+        return OperatorIntakePlan.model_validate(plan_payload)
+    except ValueError:
+        return None
+
+
+def _operator_conversation_tail(
+    events: tuple[AgentEvent, ...],
+    *,
+    limit: int = 12,
+) -> tuple[OperatorConversationTurn, ...]:
+    turns = [_operator_conversation_turn_for_event(event) for event in events]
+    return tuple(turn for turn in turns if turn is not None)[-limit:]
+
+
+def _operator_conversation_turn_for_event(event: AgentEvent) -> OperatorConversationTurn | None:
+    summary = _operator_event_summary(event)
+    if not summary:
+        return None
+    return OperatorConversationTurn(
+        turn_id=event.event_id,
+        role=_operator_event_role(event),
+        event_type=event.event_type,
+        actor=event.actor,
+        summary=summary,
+        plan_id=_payload_str(event.payload, "plan_id"),
+        run_id=event.run_id or _payload_str(event.payload, "run_id"),
+        payload_ref=f"event:{event.event_id}",
+        created_at=event.created_at,
+    )
+
+
+def _operator_event_role(event: AgentEvent) -> Literal["operator", "agent", "system", "tool"]:
+    actor = event.actor.lower()
+    event_type = event.event_type
+    if actor.startswith("operator") or event_type in {
+        "operator_intake.committed",
+        "assets.approved",
+        "assets.rejected",
+        "targets.selected",
+        "agent_action.approved",
+        "agent_action.rejected",
+        "agent_action.completed",
+    }:
+        return "operator"
+    if event_type in {"engagement.created", "host_run.prepared", "host_run.resume_prepared"}:
+        return "system"
+    if event_type.startswith("passive_discovery") or event_type.startswith("web_surface"):
+        return "tool"
+    if event_type.startswith("host_run.") or event_type.startswith("agent_action.") or event_type == "handoffs.previewed":
+        return "agent"
+    if event_type == "assets.ingested":
+        return "tool"
+    return "system"
+
+
+def _operator_event_summary(event: AgentEvent) -> str:
+    payload = event.payload if isinstance(event.payload, dict) else {}
+    event_type = event.event_type
+    if event_type == "operator_intake.committed":
+        goal = _compact_event_text(payload.get("operator_message") or payload.get("normalized_goal"), 240)
+        start_phase = _payload_str(payload, "start_phase") or "unknown"
+        intent = _payload_str(payload, "inferred_intent") or "unknown"
+        target_count = payload.get("target_count")
+        return f"Operator intake committed: {goal}; start={start_phase}; intent={intent}; targets={target_count}."
+    if event_type == "engagement.created":
+        roots = _scope_roots_from_event(payload)
+        return f"Engagement created with scope roots: {', '.join(roots[:6]) or 'not recorded'}."
+    if event_type == "assets.ingested":
+        return f"Candidate assets ingested: {len(_payload_list(payload, 'asset_ids'))}; boundary assessments recorded: {len(_payload_list(payload, 'boundary_assessments'))}."
+    if event_type == "assets.approved":
+        return f"Operator approved assets: {', '.join(_payload_list(payload, 'asset_ids')[:5]) or 'none'}."
+    if event_type == "assets.rejected":
+        return f"Operator rejected assets: {', '.join(_payload_list(payload, 'asset_ids')[:5]) or 'none'}."
+    if event_type == "targets.selected":
+        return f"Operator selected deep-test targets: {', '.join(_payload_list(payload, 'asset_ids')[:5]) or 'none'}."
+    if event_type == "passive_discovery.completed":
+        connectors = ", ".join(_payload_list(payload, "connector_names")[:5]) or "unknown connectors"
+        return f"Passive discovery completed: {payload.get('discovery_count', 0)} discoveries via {connectors}; dry_run={payload.get('dry_run')}."
+    if event_type == "web_surface.assessed":
+        return (
+            f"Web surface assessed: urls={payload.get('url_count', 0)}, "
+            f"services={payload.get('service_count', 0)}, technologies={payload.get('technology_count', 0)}."
+        )
+    if event_type == "handoffs.previewed":
+        return f"Stage 2 handoff previewed for {len(_payload_list(payload, 'asset_ids'))} asset(s) and {len(_payload_list(payload, 'handoff_ids'))} handoff(s)."
+    if event_type == "host_run.prepared":
+        target = payload.get("target") if isinstance(payload.get("target"), dict) else {}
+        target_value = _compact_event_text(target.get("url") or target.get("host") or target.get("ip") or target.get("asset_id"), 180)
+        return f"Host run prepared: {payload.get('run_id') or event.run_id}; target={target_value}; execution_requested={payload.get('execution_requested')}."
+    if event_type == "host_run.started":
+        return f"Host run started: {payload.get('run_id') or event.run_id}; status={payload.get('status')}; process_id={payload.get('process_id')}."
+    if event_type == "host_run.completed":
+        return f"Host run completed: {payload.get('run_id') or event.run_id}; status={payload.get('status')}; exit_code={payload.get('exit_code')}."
+    if event_type.startswith("host_run.evidence_sync"):
+        return f"Host evidence sync event: {event_type}; run={payload.get('run_id') or event.run_id}; evidence={payload.get('evidence_ref_count', 0)}."
+    if event_type == "agent_action.candidates_created":
+        return f"Agent action candidates created: {payload.get('candidate_count', len(_payload_list(payload, 'candidates')))}."
+    if event_type.startswith("agent_action."):
+        action_id = _payload_str(payload, "action_id") or _payload_str(payload, "candidate_id") or "unknown"
+        return f"Agent action update: {event_type}; action={action_id}."
+    if event_type.startswith("skill."):
+        return f"Skill lifecycle event: {event_type}; skill={payload.get('skill_name') or payload.get('name') or 'unknown'}."
+    return f"{event_type}: {_compact_event_text(json.dumps(payload, ensure_ascii=False, default=str), 220)}."
+
+
+def _context_cache_snapshot(
+    engagement_id: str,
+    *,
+    latest_plan: OperatorIntakePlan | None,
+    latest_event: AgentEvent | None,
+    conversation_tail: tuple[OperatorConversationTurn, ...],
+    events: tuple[AgentEvent, ...],
+) -> AgentContextCacheSnapshot:
+    if latest_plan is None:
+        return AgentContextCacheSnapshot(
+            cache_key=f"engagement:{engagement_id}:no-intake",
+            enabled=False,
+            reusable_summaries=("No committed Operator Intake plan is attached to this engagement yet.",),
+            invalidation_signals=_context_invalidation_signals(None, events),
+        )
+    cache_policy = dict(latest_plan.runtime_config.cache_policy)
+    cache_key = str(cache_policy.get("context_cache_key") or f"intake:{engagement_id}:{latest_plan.plan_id}")
+    return AgentContextCacheSnapshot(
+        cache_key=cache_key,
+        enabled=bool(latest_plan.runtime_config.use_context_cache),
+        source_plan_id=latest_plan.plan_id,
+        source_event_id=latest_event.event_id if latest_event is not None else None,
+        source_message_hash=latest_plan.message_hash,
+        start_phase_hint=str(latest_plan.agent_context_defaults.get("start_phase_hint") or latest_plan.start_phase),
+        token_policy=dict(latest_plan.runtime_config.token_policy),
+        cache_policy=cache_policy,
+        reusable_summaries=_operator_intake_reusable_summaries(latest_plan, conversation_tail),
+        invalidation_signals=_context_invalidation_signals(latest_event, events),
+    )
+
+
+def _operator_intake_reusable_summaries(
+    plan: OperatorIntakePlan,
+    conversation_tail: tuple[OperatorConversationTurn, ...],
+) -> tuple[str, ...]:
+    target_summary = ", ".join(f"{target.target_type}:{target.value}" for target in plan.targets[:6]) or "none"
+    summaries = [
+        f"Goal: {_compact_event_text(plan.normalized_goal, 300)}",
+        f"Start phase: {plan.start_phase}; inferred intent: {plan.inferred_intent}; entry role: {plan.runtime_config.selected_entry_role}.",
+        f"Target hints: {target_summary}.",
+        (
+            f"Knowledge={plan.runtime_config.knowledge_default}; search={plan.runtime_config.online_search_default}; "
+            f"skills={plan.runtime_config.skill_loading_default}; cache={plan.runtime_config.use_context_cache}."
+        ),
+        f"Next actions: {'; '.join(plan.next_actions[:5]) or 'none'}.",
+    ]
+    if plan.warnings:
+        summaries.append(f"Warnings: {'; '.join(plan.warnings[:4])}.")
+    if conversation_tail:
+        summaries.append(
+            "Recent state tail: "
+            + " | ".join(_compact_event_text(turn.summary, 120) for turn in conversation_tail[-4:])
+        )
+    return tuple(_dedupe_preserve_order(summaries))
+
+
+def _context_invalidation_signals(
+    latest_event: AgentEvent | None,
+    events: tuple[AgentEvent, ...],
+) -> tuple[str, ...]:
+    if latest_event is None:
+        if events:
+            return (
+                "No Operator Intake plan is attached; context cache is disabled and current flow state is authoritative.",
+            )
+        return ()
+    relevant_events = list(events)
+    seen_latest = False
+    relevant_events = []
+    for event in events:
+        if seen_latest:
+            relevant_events.append(event)
+        elif event.event_id == latest_event.event_id:
+            seen_latest = True
+    signals: list[str] = []
+    for event in relevant_events:
+        if event.event_type in {"assets.ingested", "assets.approved", "assets.rejected", "targets.selected"}:
+            signals.append(f"Asset/scope decision changed after intake: {event.event_type}.")
+        elif event.event_type in {"passive_discovery.completed", "web_surface.assessed"}:
+            signals.append(f"Discovery or Web surface changed after intake: {event.event_type}.")
+        elif event.event_type.startswith("host_run.") or event.event_type == "handoffs.previewed":
+            signals.append(f"Stage 2 handoff/run state changed after intake: {event.event_type}.")
+        elif event.event_type.startswith("agent_action."):
+            signals.append(f"Agent action queue changed after intake: {event.event_type}.")
+        elif event.event_type.startswith("skill."):
+            signals.append(f"Skill lifecycle changed after intake: {event.event_type}.")
+    if not signals:
+        signals.append("No post-intake state changes detected; intake cache can be reused directly.")
+    return tuple(_dedupe_preserve_order(signals))[:10]
+
+
+def _agent_context_request_with_intake_defaults(
+    request: AgentContextRequest,
+    latest_plan: OperatorIntakePlan | None,
+) -> AgentContextRequest:
+    if latest_plan is None:
+        return request
+    defaults = dict(latest_plan.agent_context_defaults)
+    fields_set = set(getattr(request, "model_fields_set", set()))
+    update: dict[str, Any] = {}
+    default_agent_role = defaults.get("agent_role")
+    if request.agent_role == "auto" and default_agent_role in {"supervisor", "web_asset_intelligence", "host_pentest"}:
+        update["agent_role"] = default_agent_role
+    default_goal = str(defaults.get("explicit_goal") or latest_plan.normalized_goal or "").strip()
+    if not request.explicit_goal and default_goal:
+        update["explicit_goal"] = default_goal
+    default_autonomy = defaults.get("autonomy_mode_override")
+    if (
+        not request.autonomy_mode_override
+        and default_autonomy in {"bounded_exploration", "balanced_verification", "lab_expansive", "operator_gated"}
+    ):
+        update["autonomy_mode_override"] = default_autonomy
+    if "max_knowledge_hits" not in fields_set and "max_knowledge_hits" in defaults:
+        update["max_knowledge_hits"] = _bounded_int(defaults.get("max_knowledge_hits"), minimum=1, maximum=10, fallback=request.max_knowledge_hits)
+    if "max_skill_recommendations" not in fields_set and "max_skill_recommendations" in defaults:
+        update["max_skill_recommendations"] = _bounded_int(
+            defaults.get("max_skill_recommendations"),
+            minimum=1,
+            maximum=10,
+            fallback=request.max_skill_recommendations,
+        )
+    if "include_untrusted_knowledge" not in fields_set and "include_untrusted_knowledge" in defaults:
+        update["include_untrusted_knowledge"] = bool(defaults.get("include_untrusted_knowledge"))
+    if "include_expired_knowledge" not in fields_set and "include_expired_knowledge" in defaults:
+        update["include_expired_knowledge"] = bool(defaults.get("include_expired_knowledge"))
+    return request.model_copy(update=update) if update else request
+
+
+def _bounded_int(value: Any, *, minimum: int, maximum: int, fallback: int) -> int:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return fallback
+    return max(minimum, min(maximum, parsed))
+
+
+def _payload_str(payload: dict[str, Any], key: str) -> str | None:
+    value = payload.get(key)
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _payload_list(payload: dict[str, Any], key: str) -> list[str]:
+    value = payload.get(key)
+    if not isinstance(value, (list, tuple)):
+        return []
+    return [str(item) for item in value if str(item).strip()]
+
+
+def _scope_roots_from_event(payload: dict[str, Any]) -> list[str]:
+    scope = payload.get("scope_snapshot") if isinstance(payload.get("scope_snapshot"), dict) else {}
+    roots = scope.get("allowed_roots")
+    if isinstance(roots, (list, tuple)):
+        return [str(root) for root in roots if str(root).strip()]
+    return []
+
+
+def _compact_event_text(value: Any, limit: int) -> str:
+    text = " ".join(str(value or "").split())
+    if len(text) <= limit:
+        return text
+    return text[: max(0, limit - 15)].rstrip() + " ...[truncated]"
+
+
 def _build_agent_context_response(
     engagement_id: str,
     request: AgentContextRequest,
@@ -2548,6 +2902,9 @@ def _build_agent_context_response(
     knowledge_embedding_provider: Any | None,
 ) -> AgentContextResponse:
     engagement = store.get_engagement(engagement_id)
+    events = store.list_events(engagement_id)
+    intake_history = _operator_intake_history_response(engagement_id, events)
+    effective_request = _agent_context_request_with_intake_defaults(request, intake_history.latest_plan)
     assets = store.list_assets(engagement_id)
     host_runs = store.list_host_runs(engagement_id)
     assessment = store.get_web_assessment(engagement_id)
@@ -2564,14 +2921,14 @@ def _build_agent_context_response(
     )
     target_assets = _select_agent_context_assets(
         engagement_id,
-        request.asset_ids,
+        effective_request.asset_ids,
         assets=assets,
         host_runs=host_runs,
         current_phase=flow_state.current_phase,
-        preferred_host_run_id=request.host_run_id,
+        preferred_host_run_id=effective_request.host_run_id,
     )
-    host_run = _select_agent_host_run(host_runs, request.host_run_id, target_assets)
-    agent_role = _resolve_agent_role(request.agent_role, flow_state.current_phase, host_run=host_run)
+    host_run = _select_agent_host_run(host_runs, effective_request.host_run_id, target_assets)
+    agent_role = _resolve_agent_role(effective_request.agent_role, flow_state.current_phase, host_run=host_run)
     try:
         model_provider = model_config_store.get_role_status(agent_role)
     except ValueError:
@@ -2583,11 +2940,11 @@ def _build_agent_context_response(
         host_run=host_run,
         scope_snapshot=engagement.scope_snapshot,
         current_phase=flow_state.current_phase,
-        max_results=request.max_skill_recommendations,
+        max_results=effective_request.max_skill_recommendations,
     )
     skill_recommendations = skill_registry.recommend(skill_context)
     knowledge_query = _build_agent_knowledge_query(
-        request,
+        effective_request,
         agent_role=agent_role,
         target_assets=target_assets,
         assessment=assessment,
@@ -2600,7 +2957,7 @@ def _build_agent_context_response(
         knowledge_sql_store=knowledge_sql_store,
         knowledge_embedding_provider=knowledge_embedding_provider,
     )
-    knowledge_hits = tuple(knowledge_hits[: request.max_knowledge_hits])
+    knowledge_hits = tuple(knowledge_hits[: effective_request.max_knowledge_hits])
     safety_policy = _build_agent_safety_policy(
         agent_role=agent_role,
         flow_state=flow_state,
@@ -2614,11 +2971,11 @@ def _build_agent_context_response(
         scope_snapshot=engagement.scope_snapshot,
         target_assets=target_assets,
         assessment=assessment,
-        autonomy_mode_override=request.autonomy_mode_override,
+        autonomy_mode_override=effective_request.autonomy_mode_override,
     )
     prompt_brief = _build_agent_prompt_brief(
         engagement_id=engagement_id,
-        request=request,
+        request=effective_request,
         agent_role=agent_role,
         flow_state=flow_state,
         target_assets=target_assets,
@@ -2628,17 +2985,23 @@ def _build_agent_context_response(
         knowledge_hits=knowledge_hits,
         safety_policy=safety_policy,
         guidance_policy=guidance_policy,
+        operator_intake=intake_history.latest_plan,
+        conversation_tail=intake_history.conversation_tail,
+        context_cache=intake_history.context_cache,
     )
     payload_for_hash = {
         "schema_version": "netsec.agent_context/1",
         "engagement_id": engagement_id,
         "agent_role": agent_role,
-        "requested_goal": request.explicit_goal,
+        "requested_goal": effective_request.explicit_goal,
         "current_phase": flow_state.current_phase,
         "target_asset_ids": [asset.asset_id for asset in target_assets],
         "host_run_id": host_run.run_id if host_run else None,
         "flow_state": flow_state.model_dump(mode="json"),
         "web_assessment": web_assessment.model_dump(mode="json"),
+        "operator_intake": intake_history.latest_plan.model_dump(mode="json") if intake_history.latest_plan else None,
+        "conversation_tail": [turn.model_dump(mode="json") for turn in intake_history.conversation_tail],
+        "context_cache": intake_history.context_cache.model_dump(mode="json"),
         "skill_recommendations": [rec.model_dump(mode="json") for rec in skill_recommendations],
         "knowledge_hits": [hit.model_dump(mode="json") for hit in knowledge_hits],
         "model_provider": model_provider.model_dump(mode="json") if model_provider else None,
@@ -2650,13 +3013,16 @@ def _build_agent_context_response(
         engagement_id=engagement_id,
         agent_role=agent_role,
         current_phase=flow_state.current_phase,
-        requested_goal=request.explicit_goal,
+        requested_goal=effective_request.explicit_goal,
         scope_snapshot=engagement.scope_snapshot,
         target_asset_ids=tuple(asset.asset_id for asset in target_assets),
         target_assets=target_assets,
         host_run=host_run,
         flow_state=flow_state,
         web_assessment=web_assessment,
+        operator_intake=intake_history.latest_plan,
+        conversation_tail=intake_history.conversation_tail,
+        context_cache=intake_history.context_cache,
         model_provider=model_provider,
         skill_context=skill_context,
         skill_recommendations=skill_recommendations,
@@ -3366,6 +3732,9 @@ def _build_agent_prompt_brief(
     knowledge_hits: tuple[KnowledgeSearchHit, ...],
     safety_policy: AgentSafetyPolicy,
     guidance_policy: AgentGuidancePolicy,
+    operator_intake: OperatorIntakePlan | None = None,
+    conversation_tail: tuple[OperatorConversationTurn, ...] = (),
+    context_cache: AgentContextCacheSnapshot | None = None,
 ) -> AgentPromptBrief:
     target_summary = ", ".join(f"{asset.asset_type.value}:{asset.value}" for asset in target_assets[:4]) or "no explicit target"
     top_skill_names = ", ".join(rec.skill.name for rec in skill_recommendations[:3]) or "none"
@@ -3387,6 +3756,26 @@ def _build_agent_prompt_brief(
         f"Autonomy envelope: {guidance_policy.autonomy_mode}.",
         f"Allowed transitions: {'; '.join(guidance_policy.allowed_state_transitions[:3])}.",
     ]
+    if operator_intake is not None:
+        intake_targets = ", ".join(f"{target.target_type}:{target.value}" for target in operator_intake.targets[:4]) or "none"
+        task_prompt_parts.append(
+            f"Original operator intake: {operator_intake.normalized_goal}; start_hint={operator_intake.start_phase}; "
+            f"intent={operator_intake.inferred_intent}; targets={intake_targets}."
+        )
+        task_prompt_parts.append(
+            "Runtime defaults from intake: "
+            f"knowledge={operator_intake.runtime_config.knowledge_default}, "
+            f"search={operator_intake.runtime_config.online_search_default}, "
+            f"skills={operator_intake.runtime_config.skill_loading_default}."
+        )
+    if context_cache is not None:
+        task_prompt_parts.append(
+            f"Context cache: key={context_cache.cache_key}; enabled={context_cache.enabled}; "
+            f"start_phase_hint={context_cache.start_phase_hint or 'unknown'}."
+        )
+    if conversation_tail:
+        recent_turns = " | ".join(_compact_event_text(turn.summary, 140) for turn in conversation_tail[-3:])
+        task_prompt_parts.append(f"Recent conversation/state tail: {recent_turns}.")
     if assessment and assessment.web_surface.urls:
         task_prompt_parts.append(f"Latest Web surface URLs: {', '.join(assessment.web_surface.urls[:4])}.")
     if host_run is not None:

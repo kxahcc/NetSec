@@ -307,6 +307,54 @@ def test_control_plane_api_commits_direct_ip_intake_as_candidate_assets_only() -
     ]
 
 
+def test_control_plane_api_persists_operator_intake_memory_in_agent_context() -> None:
+    client = TestClient(create_app())
+
+    committed = client.post(
+        "/operator-intake:commit",
+        json={
+            "message": "Authorized Web/API reconnaissance for example.com and https://app.example.com/admin before Host handoff.",
+            "engagement_id": "eng-intake-memory",
+            "autonomy_mode": "lab_expansive",
+            "online_search": "enabled",
+            "skill_mode": "auto",
+            "use_context_cache": True,
+            "seed_candidate_assets": True,
+        },
+    )
+
+    assert committed.status_code == 200
+    plan = committed.json()["plan"]
+    history = client.get("/engagements/eng-intake-memory/operator-intake")
+
+    assert history.status_code == 200
+    history_payload = history.json()
+    assert history_payload["latest_plan"]["plan_id"] == plan["plan_id"]
+    assert history_payload["context_cache"]["enabled"] is True
+    assert history_payload["context_cache"]["source_plan_id"] == plan["plan_id"]
+    assert history_payload["context_cache"]["start_phase_hint"] == plan["start_phase"]
+    assert any("Goal:" in item for item in history_payload["context_cache"]["reusable_summaries"])
+    assert history_payload["conversation_tail"][-1]["event_type"] == "operator_intake.committed"
+    assert history_payload["conversation_tail"][-1]["role"] == "operator"
+
+    context = client.post(
+        "/engagements/eng-intake-memory/agent-context",
+        json={"agent_role": "auto"},
+    )
+
+    assert context.status_code == 200
+    context_payload = context.json()
+    assert context_payload["operator_intake"]["plan_id"] == plan["plan_id"]
+    assert context_payload["context_cache"]["cache_key"] == history_payload["context_cache"]["cache_key"]
+    assert context_payload["conversation_tail"][-1]["event_type"] == "operator_intake.committed"
+    assert context_payload["requested_goal"] == plan["normalized_goal"]
+    assert context_payload["agent_role"] == plan["runtime_config"]["selected_entry_role"]
+    assert context_payload["guidance_policy"]["autonomy_mode"] == "lab_expansive"
+    assert "Original operator intake" in context_payload["prompt_brief"]["task_prompt"]
+    assert plan["normalized_goal"] in context_payload["prompt_brief"]["task_prompt"]
+    assert context_payload["context_fingerprint"]
+
+
 def test_non_loopback_bind_requires_authentication() -> None:
     with pytest.raises(ValueError):
         require_safe_bind(ServerSettings(host="0.0.0.0", auth_enabled=False))
