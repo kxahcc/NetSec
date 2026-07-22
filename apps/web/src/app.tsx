@@ -6,8 +6,12 @@ import type {
   AgentEvent,
   AgentContextResponse,
   AgentProposalEvaluationResponse,
+  AgentRuntimeMutationResponse,
   AgentToolCapabilityCatalog,
   AgentRuntimeSnapshot,
+  AgentRuntimeTask,
+  AgentRuntimeTaskCreateRequest,
+  AgentRuntimeTaskUpdateRequest,
   AgentActionCandidate,
   AgentActionCandidateListResponse,
   AgentActionRetryPreviewResponse,
@@ -70,6 +74,31 @@ const MODEL_AGENT_ROLES: ModelAgentRole[] = [
   "evidence_judge",
 ];
 
+const RUNTIME_WORKER_KINDS = [
+  "supervisor",
+  "passive_recon",
+  "dns_ownership",
+  "web_surface",
+  "technology_waf",
+  "safe_validation",
+  "host_pentest",
+  "knowledge_retriever",
+  "skill_loader",
+  "skill_distiller",
+  "evidence_judge",
+];
+
+const RUNTIME_TASK_STATUSES = [
+  "planned",
+  "ready",
+  "running",
+  "waiting_user",
+  "blocked",
+  "deferred",
+  "completed",
+  "failed",
+];
+
 const ROLE_LABELS: Record<ModelAgentRole, string> = {
   supervisor: "Supervisor",
   web_asset_intelligence: "Web Asset Agent",
@@ -89,6 +118,13 @@ function readStoredEngagementId(): string {
 function csv(value: string): string[] {
   return value
     .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function splitListText(value: string): string[] {
+  return value
+    .split(/[\n,;]+/g)
     .map((item) => item.trim())
     .filter(Boolean);
 }
@@ -245,6 +281,14 @@ function actionStatusTone(status?: string): string {
   return "neutral";
 }
 
+function runtimeTaskTone(status?: string): string {
+  if (status === "running" || status === "completed" || status === "ready") return "ok";
+  if (status === "waiting_user" || status === "planned" || status === "deferred") return "warn";
+  if (status === "blocked") return "blocked";
+  if (status === "failed") return "danger";
+  return "neutral";
+}
+
 function conformanceTone(status?: string): string {
   if (status === "aligned" || status === "met") return "ok";
   if (status === "partially_aligned" || status === "partial" || status === "needs_runtime_validation") return "warn";
@@ -255,6 +299,14 @@ function conformanceTone(status?: string): string {
 function hostActionCheckpoint(action: AgentActionCandidate): string {
   const checkpoint = action.suggested_profile_updates?.["host_resume.checkpoint"];
   return typeof checkpoint === "string" && checkpoint.trim() ? checkpoint : "latest";
+}
+
+function runtimeTaskSummary(task?: AgentRuntimeTask | null): string {
+  if (!task) {
+    return "";
+  }
+  const metadata = objectValue(task.metadata);
+  return String(metadata?.last_summary || metadata?.summary || "");
 }
 
 function json(value: unknown): string {
@@ -429,7 +481,29 @@ export default function App() {
   const [agentContext, setAgentContext] = useState<AgentContextResponse | null>(null);
   const [agentToolCatalog, setAgentToolCatalog] = useState<AgentToolCapabilityCatalog | null>(null);
   const [agentRuntime, setAgentRuntime] = useState<AgentRuntimeSnapshot | null>(null);
+  const [selectedRuntimeTaskId, setSelectedRuntimeTaskId] = useState("");
+  const [runtimeTaskDraft, setRuntimeTaskDraft] = useState({
+    agentRole: "web_asset_intelligence",
+    title: "Review current Web surface",
+    objective: "Turn the latest Web surface into a bounded next step.",
+    workerKind: "",
+    priority: "70",
+    parentTaskId: "",
+    dependsOnTaskIds: "",
+    targetAssetIds: "",
+    hostRunId: "",
+    contextFingerprint: "",
+  });
+  const [runtimeTaskUpdate, setRuntimeTaskUpdate] = useState({
+    status: "ready",
+    summary: "",
+    nextAction: "",
+    blockers: "",
+    evidenceRefs: "",
+    contextFingerprint: "",
+  });
   const [agentContextNotice, setAgentContextNotice] = useState("Load guidance to inspect the current autonomy envelope.");
+  const [runtimeNotice, setRuntimeNotice] = useState("Create or select a runtime task to edit it from the web console.");
   const [agentAutonomyOverride, setAgentAutonomyOverride] = useState("auto");
   const [proposalEvaluation, setProposalEvaluation] = useState<AgentProposalEvaluationResponse | null>(null);
   const [readiness, setReadiness] = useState<ReadinessResponse | null>(null);
@@ -567,6 +641,14 @@ export default function App() {
     () => agentToolCatalog || agentContext?.tool_catalog || null,
     [agentToolCatalog, agentContext],
   );
+  const selectedRuntimeTask = useMemo(
+    () => agentRuntime?.tasks.find((task) => task.task_id === selectedRuntimeTaskId) || null,
+    [agentRuntime, selectedRuntimeTaskId],
+  );
+  const selectedRuntimeTaskMetadata = useMemo(
+    () => (selectedRuntimeTask ? objectValue(selectedRuntimeTask.metadata) : null),
+    [selectedRuntimeTask],
+  );
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -629,6 +711,22 @@ export default function App() {
       void refreshEngagement(currentEngagementId);
     }
   }, [currentEngagementId]);
+
+  useEffect(() => {
+    if (!agentRuntime?.tasks.length) {
+      setSelectedRuntimeTaskId("");
+      return;
+    }
+    setSelectedRuntimeTaskId((current) => {
+      if (current && agentRuntime.tasks.some((task) => task.task_id === current)) {
+        return current;
+      }
+      if (agentRuntime.current_task_id && agentRuntime.tasks.some((task) => task.task_id === agentRuntime.current_task_id)) {
+        return agentRuntime.current_task_id;
+      }
+      return agentRuntime.tasks[0]?.task_id || "";
+    });
+  }, [agentRuntime]);
 
   useEffect(() => {
     if (currentEngagementId && selectedHostRunId) {
@@ -866,6 +964,130 @@ export default function App() {
     setAgentContextNotice(
       `Proposal ${payload.decision}: ${payload.action_cue} / ${payload.autonomy_mode} / ${compact(payload.agent_context_fingerprint, 16)}.`,
     );
+  }
+
+  function runtimeTaskCreateRequest(): AgentRuntimeTaskCreateRequest {
+    return {
+      agent_role: runtimeTaskDraft.agentRole as AgentRuntimeTaskCreateRequest["agent_role"],
+      title: runtimeTaskDraft.title.trim(),
+      objective: runtimeTaskDraft.objective.trim(),
+      phase: flowState?.current_phase || agentRuntime?.current_phase || null,
+      worker_kind: (runtimeTaskDraft.workerKind.trim() || null) as AgentRuntimeTaskCreateRequest["worker_kind"],
+      parent_task_id: runtimeTaskDraft.parentTaskId.trim() || null,
+      depends_on_task_ids: splitListText(runtimeTaskDraft.dependsOnTaskIds),
+      target_asset_ids: runtimeTaskDraft.targetAssetIds.trim() ? splitListText(runtimeTaskDraft.targetAssetIds) : selectedAssetIds,
+      host_run_id: runtimeTaskDraft.hostRunId.trim() || selectedHostRunId || null,
+      context_fingerprint: runtimeTaskDraft.contextFingerprint.trim(),
+      priority: optionalInt(runtimeTaskDraft.priority) ?? 50,
+      actor_id: "operator",
+      metadata: {
+        draft_source: "react_console",
+        summary: runtimeTaskSummary(selectedRuntimeTask),
+      },
+    };
+  }
+
+  function runtimeTaskUpdateRequest(statusOverride?: string | null): AgentRuntimeTaskUpdateRequest {
+    return {
+      status: statusOverride ?? (runtimeTaskUpdate.status || null),
+      summary: runtimeTaskUpdate.summary.trim(),
+      next_action: runtimeTaskUpdate.nextAction.trim(),
+      blockers: splitListText(runtimeTaskUpdate.blockers),
+      evidence_refs: splitListText(runtimeTaskUpdate.evidenceRefs),
+      context_fingerprint: runtimeTaskUpdate.contextFingerprint.trim(),
+      actor_id: "operator",
+      metadata: {
+        summary: runtimeTaskUpdate.summary.trim(),
+      },
+    };
+  }
+
+  function focusRuntimeTask(task: AgentRuntimeTask) {
+    setSelectedRuntimeTaskId(task.task_id);
+    setRuntimeTaskDraft((current) => ({
+      ...current,
+      agentRole: task.agent_role,
+      workerKind: task.worker_kind,
+      priority: String(task.priority),
+      parentTaskId: task.task_id,
+      dependsOnTaskIds: task.depends_on_task_ids.join(", "),
+      targetAssetIds: task.target_asset_ids.join(", "),
+      hostRunId: task.host_run_id || current.hostRunId,
+      contextFingerprint: task.context_fingerprint,
+    }));
+    setRuntimeTaskUpdate({
+      status: task.status,
+      summary: runtimeTaskSummary(task),
+      nextAction: task.next_action,
+      blockers: task.blockers.join(", "),
+      evidenceRefs: task.evidence_refs.join(", "),
+      contextFingerprint: task.context_fingerprint,
+    });
+    setRuntimeNotice(`Loaded ${compact(task.task_id, 24)} into the task editor.`);
+  }
+
+  function resetRuntimeTaskDraft() {
+    setRuntimeTaskDraft({
+      agentRole: selectedRuntimeTask?.agent_role || "web_asset_intelligence",
+      title: "Review current Web surface",
+      objective: "Turn the latest Web surface into a bounded next step.",
+      workerKind: selectedRuntimeTask?.worker_kind || "",
+      priority: String(selectedRuntimeTask?.priority || 70),
+      parentTaskId: selectedRuntimeTask?.task_id || "",
+      dependsOnTaskIds: "",
+      targetAssetIds: selectedAssetIds.join(", "),
+      hostRunId: selectedHostRunId || "",
+      contextFingerprint: selectedRuntimeTask?.context_fingerprint || "",
+    });
+    setRuntimeNotice("Draft reset from the current selection.");
+  }
+
+  async function createAgentRuntimeTask() {
+    if (!currentEngagementId) {
+      throw new Error("Create or select an engagement first.");
+    }
+    const payload = (await api.createAgentRuntimeTask(currentEngagementId, runtimeTaskCreateRequest())) as AgentRuntimeMutationResponse;
+    setAgentRuntime(payload.snapshot);
+    setSelectedRuntimeTaskId(payload.task.task_id);
+    setRuntimeTaskUpdate({
+      status: payload.task.status,
+      summary: runtimeTaskSummary(payload.task),
+      nextAction: payload.task.next_action,
+      blockers: payload.task.blockers.join(", "),
+      evidenceRefs: payload.task.evidence_refs.join(", "),
+      contextFingerprint: payload.task.context_fingerprint,
+    });
+    setRuntimeNotice(`Created runtime task ${compact(payload.task.task_id, 24)} for ${payload.task.agent_role}.`);
+    setNotice(`Created runtime task ${payload.task.task_id}.`);
+    await refreshEngagement(currentEngagementId);
+  }
+
+  async function updateAgentRuntimeTask(taskId = selectedRuntimeTaskId, statusOverride?: string | null) {
+    if (!currentEngagementId || !taskId) {
+      throw new Error("Select a runtime task first.");
+    }
+    const payload = (await api.updateAgentRuntimeTask(
+      currentEngagementId,
+      taskId,
+      runtimeTaskUpdateRequest(statusOverride),
+    )) as AgentRuntimeMutationResponse;
+    setAgentRuntime(payload.snapshot);
+    setSelectedRuntimeTaskId(payload.task.task_id);
+    setRuntimeTaskUpdate({
+      status: payload.task.status,
+      summary: runtimeTaskSummary(payload.task),
+      nextAction: payload.task.next_action,
+      blockers: payload.task.blockers.join(", "),
+      evidenceRefs: payload.task.evidence_refs.join(", "),
+      contextFingerprint: payload.task.context_fingerprint,
+    });
+    setRuntimeNotice(`Updated runtime task ${compact(payload.task.task_id, 24)} → ${payload.task.status}.`);
+    setNotice(`Updated runtime task ${payload.task.task_id}.`);
+    await refreshEngagement(currentEngagementId);
+  }
+
+  async function updateSelectedRuntimeTaskStatus(status: string) {
+    await updateAgentRuntimeTask(selectedRuntimeTaskId, status);
   }
 
   async function runOfflineFlowEval() {
@@ -1962,11 +2184,11 @@ export default function App() {
           </div>
           {selectedRoleProfile && (
             <div className="callout">
-              <strong>{ROLE_LABELS[selectedRoleProfile.role]}</strong> 路 route {selectedRoleProfile.selected_route} 路{" "}
+              <strong>{ROLE_LABELS[selectedRoleProfile.role]}</strong> · route {selectedRoleProfile.selected_route} ·{" "}
               {selectedRoleProfile.configured ? "configured" : "needs key/provider"}
               <br />
-              Budget: {selectedRoleProfile.per_run_token_budget || "-"} tokens 路 tool calls{" "}
-              {selectedRoleProfile.max_tool_calls ?? "-"} 路 fallback {selectedRoleProfile.fallback_configured_count}/
+              Budget: {selectedRoleProfile.per_run_token_budget || "-"} tokens · tool calls{" "}
+              {selectedRoleProfile.max_tool_calls ?? "-"} · fallback {selectedRoleProfile.fallback_configured_count}/
               {selectedRoleProfile.fallback_count}
             </div>
           )}
@@ -2562,10 +2784,25 @@ export default function App() {
                 <span>{agentRuntime.sessions.length} sessions</span>
                 <span>{agentRuntime.workers.length} workers</span>
                 <span>{compact(agentRuntime.current_task_id, 18)}</span>
+                <span>{selectedRuntimeTask ? compact(selectedRuntimeTask.task_id, 18) : "no selected task"}</span>
               </div>
               <div className="callout">
                 <div className="worker-report-head">
                   <strong>Context window</strong>
+                  <div className="button-row">
+                    <button
+                      className="mini"
+                      onClick={() => currentEngagementId && runAction(() => refreshEngagement(currentEngagementId), "Refresh runtime board failed")}
+                    >
+                      Refresh
+                    </button>
+                    <button className="mini" onClick={resetRuntimeTaskDraft}>
+                      Reset draft
+                    </button>
+                    <button className="mini" disabled={!selectedRuntimeTask} onClick={() => selectedRuntimeTask && focusRuntimeTask(selectedRuntimeTask)}>
+                      Load selected
+                    </button>
+                  </div>
                   <Badge tone={agentRuntime.context_window.overflow_state === "ok" ? "ok" : "warn"}>
                     {agentRuntime.context_window.retained_tokens}/{agentRuntime.context_window.max_context_tokens}
                   </Badge>
@@ -2602,19 +2839,277 @@ export default function App() {
                   </div>
                 </div>
               </div>
+              <details open>
+                <summary>Task draft</summary>
+                <div className="callout">
+                  <div className="summary-strip">
+                    <span>create draft</span>
+                    <span>{runtimeTaskDraft.agentRole}</span>
+                    <span>{runtimeTaskDraft.workerKind || "auto worker"}</span>
+                    <span>priority {runtimeTaskDraft.priority}</span>
+                  </div>
+                  <div className="form-grid two-col">
+                    <label>
+                      Agent role
+                      <select
+                        value={runtimeTaskDraft.agentRole}
+                        onChange={(event) => setRuntimeTaskDraft({ ...runtimeTaskDraft, agentRole: event.target.value })}
+                      >
+                        {MODEL_AGENT_ROLES.map((role) => (
+                          <option key={role} value={role}>
+                            {ROLE_LABELS[role]}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Priority
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        value={runtimeTaskDraft.priority}
+                        onChange={(event) => setRuntimeTaskDraft({ ...runtimeTaskDraft, priority: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Title
+                      <input
+                        value={runtimeTaskDraft.title}
+                        onChange={(event) => setRuntimeTaskDraft({ ...runtimeTaskDraft, title: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Worker kind
+                      <select
+                        value={runtimeTaskDraft.workerKind}
+                        onChange={(event) => setRuntimeTaskDraft({ ...runtimeTaskDraft, workerKind: event.target.value })}
+                      >
+                        <option value="">Auto / phase derived</option>
+                        {RUNTIME_WORKER_KINDS.filter((kind) => kind !== "supervisor").map((kind) => (
+                          <option key={kind} value={kind}>
+                            {kind}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                  <label>
+                    Objective
+                    <textarea
+                      value={runtimeTaskDraft.objective}
+                      onChange={(event) => setRuntimeTaskDraft({ ...runtimeTaskDraft, objective: event.target.value })}
+                    />
+                  </label>
+                  <details>
+                    <summary>Advanced draft fields</summary>
+                    <div className="form-grid two-col">
+                      <label>
+                        Parent task ID
+                        <input
+                          placeholder={selectedRuntimeTask ? selectedRuntimeTask.task_id : "optional parent task id"}
+                          value={runtimeTaskDraft.parentTaskId}
+                          onChange={(event) => setRuntimeTaskDraft({ ...runtimeTaskDraft, parentTaskId: event.target.value })}
+                        />
+                      </label>
+                      <label>
+                        Depends on task IDs
+                        <input
+                          placeholder="comma or newline separated"
+                          value={runtimeTaskDraft.dependsOnTaskIds}
+                          onChange={(event) => setRuntimeTaskDraft({ ...runtimeTaskDraft, dependsOnTaskIds: event.target.value })}
+                        />
+                      </label>
+                      <label>
+                        Target asset IDs
+                        <input
+                          placeholder={selectedAssetIds.length ? selectedAssetIds.join(", ") : "asset ids or leave blank"}
+                          value={runtimeTaskDraft.targetAssetIds}
+                          onChange={(event) => setRuntimeTaskDraft({ ...runtimeTaskDraft, targetAssetIds: event.target.value })}
+                        />
+                      </label>
+                      <label>
+                        Host run ID
+                        <input
+                          placeholder={selectedHostRunId || "optional host run id"}
+                          value={runtimeTaskDraft.hostRunId}
+                          onChange={(event) => setRuntimeTaskDraft({ ...runtimeTaskDraft, hostRunId: event.target.value })}
+                        />
+                      </label>
+                      <label>
+                        Context fingerprint
+                        <input
+                          placeholder="optional context fingerprint"
+                          value={runtimeTaskDraft.contextFingerprint}
+                          onChange={(event) => setRuntimeTaskDraft({ ...runtimeTaskDraft, contextFingerprint: event.target.value })}
+                        />
+                      </label>
+                    </div>
+                  </details>
+                  <div className="button-row">
+                    <button className="primary" onClick={() => runAction(createAgentRuntimeTask, "Create runtime task failed")}>
+                      Create task
+                    </button>
+                    <button onClick={resetRuntimeTaskDraft}>Reset draft</button>
+                  </div>
+                  <p className="muted">{runtimeNotice}</p>
+                </div>
+              </details>
+              <details open>
+                <summary>Selected task</summary>
+                {selectedRuntimeTask ? (
+                  <div className="callout">
+                    <div className="summary-strip">
+                      <Badge tone={runtimeTaskTone(selectedRuntimeTask.status)}>{selectedRuntimeTask.status}</Badge>
+                      <span>{selectedRuntimeTask.agent_role}</span>
+                      <span>{selectedRuntimeTask.worker_kind}</span>
+                      <span>priority {selectedRuntimeTask.priority}</span>
+                      <span>phase {selectedRuntimeTask.phase}</span>
+                      <span>session {compact(selectedRuntimeTask.session_id, 18)}</span>
+                    </div>
+                    <p className="muted">{runtimeTaskSummary(selectedRuntimeTask) || "No task summary yet."}</p>
+                    <div className="two-column-list">
+                      <div>
+                        <h4>Task graph</h4>
+                        <ul className="compact-list">
+                          <li>
+                            <strong>Parent</strong> {selectedRuntimeTask.parent_task_id || "-"}
+                          </li>
+                          <li>
+                            <strong>Depends on</strong> {selectedRuntimeTask.depends_on_task_ids.join(", ") || "-"}
+                          </li>
+                          <li>
+                            <strong>Children</strong> {selectedRuntimeTask.child_task_ids.join(", ") || "-"}
+                          </li>
+                          <li>
+                            <strong>Target assets</strong> {selectedRuntimeTask.target_asset_ids.join(", ") || "-"}
+                          </li>
+                          <li>
+                            <strong>Host run</strong> {selectedRuntimeTask.host_run_id || "-"}
+                          </li>
+                          <li>
+                            <strong>Context</strong> {compact(selectedRuntimeTask.context_fingerprint || "-", 24)}
+                          </li>
+                          {selectedRuntimeTaskMetadata?.last_summary ? (
+                            <li>
+                              <strong>Last summary</strong> {compact(selectedRuntimeTaskMetadata.last_summary, 140)}
+                            </li>
+                          ) : null}
+                        </ul>
+                      </div>
+                      <div>
+                        <h4>Task update</h4>
+                        <div className="form-grid one-col compact-form">
+                          <label>
+                            Status
+                            <select
+                              value={runtimeTaskUpdate.status}
+                              onChange={(event) => setRuntimeTaskUpdate({ ...runtimeTaskUpdate, status: event.target.value })}
+                            >
+                              {RUNTIME_TASK_STATUSES.map((status) => (
+                                <option key={status} value={status}>
+                                  {status}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label>
+                            Context fingerprint
+                            <input
+                              value={runtimeTaskUpdate.contextFingerprint}
+                              onChange={(event) => setRuntimeTaskUpdate({ ...runtimeTaskUpdate, contextFingerprint: event.target.value })}
+                            />
+                          </label>
+                          <label>
+                            Summary
+                            <textarea
+                              rows={3}
+                              value={runtimeTaskUpdate.summary}
+                              onChange={(event) => setRuntimeTaskUpdate({ ...runtimeTaskUpdate, summary: event.target.value })}
+                            />
+                          </label>
+                          <label>
+                            Next action
+                            <input
+                              value={runtimeTaskUpdate.nextAction}
+                              onChange={(event) => setRuntimeTaskUpdate({ ...runtimeTaskUpdate, nextAction: event.target.value })}
+                            />
+                          </label>
+                          <label>
+                            Blockers
+                            <input
+                              placeholder="comma or newline separated"
+                              value={runtimeTaskUpdate.blockers}
+                              onChange={(event) => setRuntimeTaskUpdate({ ...runtimeTaskUpdate, blockers: event.target.value })}
+                            />
+                          </label>
+                          <label>
+                            Evidence refs
+                            <input
+                              placeholder="comma or newline separated"
+                              value={runtimeTaskUpdate.evidenceRefs}
+                              onChange={(event) => setRuntimeTaskUpdate({ ...runtimeTaskUpdate, evidenceRefs: event.target.value })}
+                            />
+                          </label>
+                        </div>
+                        <div className="button-row">
+                          <button className="primary" onClick={() => runAction(() => updateAgentRuntimeTask(), "Update runtime task failed")}>
+                            Save update
+                          </button>
+                          <button onClick={() => runAction(() => updateSelectedRuntimeTaskStatus("ready"), "Mark ready failed")}>
+                            Ready
+                          </button>
+                          <button onClick={() => runAction(() => updateSelectedRuntimeTaskStatus("running"), "Mark running failed")}>
+                            Running
+                          </button>
+                          <button onClick={() => runAction(() => updateSelectedRuntimeTaskStatus("waiting_user"), "Mark waiting failed")}>
+                            Waiting user
+                          </button>
+                          <button onClick={() => runAction(() => updateSelectedRuntimeTaskStatus("blocked"), "Mark blocked failed")}>
+                            Blocked
+                          </button>
+                          <button onClick={() => runAction(() => updateSelectedRuntimeTaskStatus("completed"), "Mark completed failed")}>
+                            Complete
+                          </button>
+                          <button onClick={() => runAction(() => updateSelectedRuntimeTaskStatus("failed"), "Mark failed failed")}>
+                            Failed
+                          </button>
+                          <button onClick={() => focusRuntimeTask(selectedRuntimeTask)}>Load into editor</button>
+                          <button onClick={() => setSelectedRuntimeTaskId("")}>Clear selection</button>
+                        </div>
+                        <p className="muted">{runtimeNotice}</p>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <Empty>Select a task to inspect and update it.</Empty>
+                )}
+              </details>
               <div className="two-column-list">
                 <div>
                   <h4>Active tasks</h4>
                   <ul className="compact-list">
                     {agentRuntime.tasks.slice(0, 6).map((task) => (
                       <li key={task.task_id}>
-                        <strong>{task.title}</strong> <Badge tone={task.status}>{task.status}</Badge>
-                        <br />
-                        <span className="muted">
-                          {compact(task.objective, 130)} / {task.worker_kind} / {compact(task.next_action, 120)}
-                        </span>
+                        <div className="summary-strip">
+                          <strong>{task.title}</strong>
+                          <Badge tone={runtimeTaskTone(task.status)}>{task.status}</Badge>
+                          {task.task_id === selectedRuntimeTaskId && <Badge tone="ok">selected</Badge>}
+                        </div>
+                        <p className="muted">
+                          {compact(task.objective, 130)} · {task.worker_kind} · {compact(task.next_action, 120)}
+                        </p>
+                        <div className="button-row">
+                          <button className="mini" onClick={() => setSelectedRuntimeTaskId(task.task_id)}>
+                            Select
+                          </button>
+                          <button className="mini" onClick={() => focusRuntimeTask(task)}>
+                            Edit
+                          </button>
+                        </div>
                       </li>
                     ))}
+                    {!agentRuntime.tasks.length && <Empty>No runtime tasks yet.</Empty>}
                   </ul>
                 </div>
                 <div>
@@ -2622,10 +3117,10 @@ export default function App() {
                   <ul className="compact-list">
                     {agentRuntime.workers.slice(0, 6).map((worker) => (
                       <li key={worker.worker_id}>
-                        <strong>{worker.worker_kind}</strong> <Badge tone={worker.status}>{worker.status}</Badge>
+                        <strong>{worker.worker_kind}</strong> <Badge tone={runtimeTaskTone(worker.status)}>{worker.status}</Badge>
                         <br />
                         <span className="muted">
-                          {worker.agent_role} / {worker.input_contract}
+                          {worker.agent_role} · {worker.input_contract}
                         </span>
                       </li>
                     ))}
