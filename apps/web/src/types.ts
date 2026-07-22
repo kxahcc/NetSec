@@ -632,6 +632,7 @@ export interface AgentActionCandidate {
   risk: string;
   requires_user_confirmation: boolean;
   auto_retry_eligible: boolean;
+  retry_after_action: boolean;
   affected_asset_ids: string[];
   affected_targets: string[];
   tool_names: string[];
@@ -640,6 +641,13 @@ export interface AgentActionCandidate {
   suggested_profile_updates: Record<string, unknown>;
   suggested_readiness_checks: string[];
   safety_notes: string[];
+  approved_by?: string | null;
+  approved_at?: string | null;
+  rejected_by?: string | null;
+  rejected_at?: string | null;
+  completed_by?: string | null;
+  completed_at?: string | null;
+  decision_reason?: string | null;
   created_at: string;
 }
 

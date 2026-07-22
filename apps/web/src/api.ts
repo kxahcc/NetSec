@@ -68,6 +68,21 @@ export const api = {
   readiness: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/readiness`),
   events: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/events`),
   agentActions: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-actions`),
+  approveAgentAction: (engagementId: string, actionId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-actions/${encodeURIComponent(actionId)}:approve`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  rejectAgentAction: (engagementId: string, actionId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-actions/${encodeURIComponent(actionId)}:reject`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  completeAgentAction: (engagementId: string, actionId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-actions/${encodeURIComponent(actionId)}:complete`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   evidence: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/evidence`),
   hostEvidenceSyncs: (engagementId: string, runId?: string) =>
     requestJson(

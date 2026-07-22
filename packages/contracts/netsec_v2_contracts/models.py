@@ -392,6 +392,7 @@ class AgentActionCandidate(ContractModel):
     risk: AgentActionRisk = AgentActionRisk.STAGE1_SAFE_PROFILE
     requires_user_confirmation: bool = False
     auto_retry_eligible: bool = False
+    retry_after_action: bool = True
     affected_asset_ids: tuple[str, ...] = Field(default_factory=tuple)
     affected_targets: tuple[str, ...] = Field(default_factory=tuple)
     tool_names: tuple[str, ...] = Field(default_factory=tuple)
@@ -400,14 +401,30 @@ class AgentActionCandidate(ContractModel):
     suggested_profile_updates: dict[str, Any] = Field(default_factory=dict)
     suggested_readiness_checks: tuple[str, ...] = Field(default_factory=tuple)
     safety_notes: tuple[str, ...] = Field(default_factory=tuple)
+    approved_by: str | None = None
+    approved_at: datetime | None = None
+    rejected_by: str | None = None
+    rejected_at: datetime | None = None
+    completed_by: str | None = None
+    completed_at: datetime | None = None
+    decision_reason: str | None = None
     created_at: datetime = Field(default_factory=utc_now)
 
     @model_validator(mode="after")
     def validate_action_gate(self) -> AgentActionCandidate:
-        if self.requires_user_confirmation and self.status is AgentActionCandidateStatus.READY_FOR_RETRY:
+        user_confirmed = bool(self.approved_by and self.approved_at)
+        if (
+            self.requires_user_confirmation
+            and self.status is AgentActionCandidateStatus.READY_FOR_RETRY
+            and not user_confirmed
+        ):
             raise ValueError("actions requiring user confirmation cannot be ready_for_retry before approval")
-        if self.requires_user_confirmation and self.auto_retry_eligible:
+        if self.requires_user_confirmation and self.auto_retry_eligible and not user_confirmed:
             raise ValueError("pre-approval action candidates cannot both require user confirmation and be auto retry eligible")
+        if (self.rejected_by or self.rejected_at) and self.status is not AgentActionCandidateStatus.REJECTED:
+            raise ValueError("rejected action candidates must have rejected status")
+        if (self.completed_by or self.completed_at) and self.status is not AgentActionCandidateStatus.COMPLETED:
+            raise ValueError("completed action candidates must have completed status")
         return self
 
 

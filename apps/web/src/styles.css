@@ -863,6 +863,15 @@ tr:last-child td {
   margin: 0.35rem 0;
 }
 
+.action-buttons {
+  margin-top: 0.52rem;
+}
+
+.action-buttons button {
+  padding: 0.42rem 0.58rem;
+  font-size: 0.76rem;
+}
+
 tr.row-selected td {
   background: #f3f8ff;
 }

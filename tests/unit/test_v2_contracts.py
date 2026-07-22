@@ -206,6 +206,24 @@ def test_agent_action_candidate_preserves_user_gate_boundaries() -> None:
             agent_instruction="Retry immediately.",
         )
 
+    approved = AgentActionCandidate(
+        action_id="agent-action-3",
+        engagement_id="eng-1",
+        agent_role="web_asset_intelligence",
+        action_type="install_or_configure_kali_tool",
+        title="Approved retry",
+        status=AgentActionCandidateStatus.READY_FOR_RETRY,
+        risk=AgentActionRisk.LOCAL_ENVIRONMENT,
+        requires_user_confirmation=True,
+        auto_retry_eligible=True,
+        approved_by="operator",
+        approved_at=candidate.created_at,
+        operator_action="Tool installation was confirmed.",
+        agent_instruction="Retry the same approved assets.",
+    )
+
+    assert approved.auto_retry_eligible is True
+
 
 def test_contract_json_schema_export_includes_core_models() -> None:
     schemas = contract_json_schemas()

@@ -1250,6 +1250,41 @@ def test_control_plane_api_creates_agent_action_candidates_from_web_repair_plan(
     assert action_event["payload"]["source"] == "web_surface_repair_plan"
     assert action_event["payload"]["candidate_ids"] == [actions.json()["candidates"][0]["action_id"]]
 
+    action_id = actions.json()["candidates"][0]["action_id"]
+    approved = client.post(
+        f"/engagements/{engagement.engagement_id}/agent-actions/{action_id}:approve",
+        json={"actor_id": "operator", "reason": "httpx installed and readiness will be rerun"},
+    )
+    listed_after_approve = client.get(f"/engagements/{engagement.engagement_id}/agent-actions")
+
+    assert approved.status_code == 200
+    assert approved.json()["candidate"]["status"] == "ready_for_retry"
+    assert approved.json()["candidate"]["approved_by"] == "operator"
+    assert approved.json()["candidate"]["auto_retry_eligible"] is True
+    assert listed_after_approve.json()["metrics"]["awaiting_user"] == 0
+    assert listed_after_approve.json()["metrics"]["ready_for_retry"] == 1
+
+    completed = client.post(
+        f"/engagements/{engagement.engagement_id}/agent-actions/{action_id}:complete",
+        json={"actor_id": "operator", "reason": "retry no longer needed after manual verification"},
+    )
+    rejected_terminal = client.post(
+        f"/engagements/{engagement.engagement_id}/agent-actions/{action_id}:reject",
+        json={"actor_id": "operator", "reason": "terminal should not change"},
+    )
+    listed_after_complete = client.get(f"/engagements/{engagement.engagement_id}/agent-actions")
+
+    assert completed.status_code == 200
+    assert completed.json()["candidate"]["status"] == "completed"
+    assert completed.json()["candidate"]["completed_by"] == "operator"
+    assert rejected_terminal.status_code == 400
+    assert listed_after_complete.json()["candidates"][0]["status"] == "completed"
+    assert listed_after_complete.json()["metrics"]["completed"] == 1
+    assert any(
+        event["event_type"] == "agent_action.approved"
+        for event in client.get(f"/engagements/{engagement.engagement_id}/events").json()["events"]
+    )
+
 
 def test_control_plane_api_distills_approves_and_lists_runtime_skill() -> None:
     with workspace_temp_dir("api-skill-distiller") as temp_dir:

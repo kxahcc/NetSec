@@ -5,7 +5,7 @@ import json
 import os
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 import sys
 from typing import Any, Literal
@@ -226,6 +226,21 @@ class AgentActionCandidateListResponse(BaseModel):
     engagement_id: str
     candidates: tuple[AgentActionCandidate, ...] = Field(default_factory=tuple)
     metrics: dict[str, int] = Field(default_factory=dict)
+
+
+class AgentActionDecisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="operator", min_length=1)
+    reason: str | None = None
+
+
+class AgentActionCandidateMutationResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    candidate: AgentActionCandidate
+    event: AgentEvent
 
 
 class EvidenceListResponse(BaseModel):
@@ -885,8 +900,67 @@ def create_app(
                     1 for candidate in candidates if candidate.status is AgentActionCandidateStatus.READY_FOR_RETRY
                 ),
                 "auto_retry_eligible": sum(1 for candidate in candidates if candidate.auto_retry_eligible),
+                "rejected": sum(1 for candidate in candidates if candidate.status is AgentActionCandidateStatus.REJECTED),
+                "completed": sum(1 for candidate in candidates if candidate.status is AgentActionCandidateStatus.COMPLETED),
             },
         )
+
+    @app.post(
+        "/engagements/{engagement_id}/agent-actions/{action_id}:approve",
+        response_model=AgentActionCandidateMutationResponse,
+    )
+    def approve_agent_action_candidate(
+        engagement_id: str,
+        action_id: str,
+        request: AgentActionDecisionRequest,
+    ) -> AgentActionCandidateMutationResponse:
+        candidate, event = _decide_agent_action_candidate(
+            store=active_store,
+            engagement_id=engagement_id,
+            action_id=action_id,
+            decision="approve",
+            actor_id=request.actor_id,
+            reason=request.reason,
+        )
+        return AgentActionCandidateMutationResponse(engagement_id=engagement_id, candidate=candidate, event=event)
+
+    @app.post(
+        "/engagements/{engagement_id}/agent-actions/{action_id}:reject",
+        response_model=AgentActionCandidateMutationResponse,
+    )
+    def reject_agent_action_candidate(
+        engagement_id: str,
+        action_id: str,
+        request: AgentActionDecisionRequest,
+    ) -> AgentActionCandidateMutationResponse:
+        candidate, event = _decide_agent_action_candidate(
+            store=active_store,
+            engagement_id=engagement_id,
+            action_id=action_id,
+            decision="reject",
+            actor_id=request.actor_id,
+            reason=request.reason,
+        )
+        return AgentActionCandidateMutationResponse(engagement_id=engagement_id, candidate=candidate, event=event)
+
+    @app.post(
+        "/engagements/{engagement_id}/agent-actions/{action_id}:complete",
+        response_model=AgentActionCandidateMutationResponse,
+    )
+    def complete_agent_action_candidate(
+        engagement_id: str,
+        action_id: str,
+        request: AgentActionDecisionRequest,
+    ) -> AgentActionCandidateMutationResponse:
+        candidate, event = _decide_agent_action_candidate(
+            store=active_store,
+            engagement_id=engagement_id,
+            action_id=action_id,
+            decision="complete",
+            actor_id=request.actor_id,
+            reason=request.reason,
+        )
+        return AgentActionCandidateMutationResponse(engagement_id=engagement_id, candidate=candidate, event=event)
 
     @app.get("/engagements/{engagement_id}/evidence", response_model=EvidenceListResponse)
     def list_evidence(engagement_id: str) -> EvidenceListResponse:
@@ -1529,15 +1603,119 @@ def _react_console_index() -> Path:
 def collect_agent_action_candidates(events: tuple[AgentEvent, ...]) -> tuple[AgentActionCandidate, ...]:
     candidates: dict[str, AgentActionCandidate] = {}
     for event in events:
-        if event.event_type != "agent_action.candidates_created":
+        if event.event_type == "agent_action.candidates_created":
+            for raw_candidate in _list_of_dicts(event.payload.get("candidates")):
+                try:
+                    candidate = AgentActionCandidate.model_validate(raw_candidate)
+                except ValueError:
+                    continue
+                candidates[candidate.action_id] = candidate
             continue
-        for raw_candidate in _list_of_dicts(event.payload.get("candidates")):
+        if event.event_type in {"agent_action.approved", "agent_action.rejected", "agent_action.completed"}:
+            raw_candidate = event.payload.get("candidate")
+            if not isinstance(raw_candidate, dict):
+                continue
             try:
                 candidate = AgentActionCandidate.model_validate(raw_candidate)
             except ValueError:
                 continue
             candidates[candidate.action_id] = candidate
     return tuple(sorted(candidates.values(), key=lambda item: (item.created_at, item.action_id), reverse=True))
+
+
+def _decide_agent_action_candidate(
+    *,
+    store: ControlPlaneStore,
+    engagement_id: str,
+    action_id: str,
+    decision: Literal["approve", "reject", "complete"],
+    actor_id: str,
+    reason: str | None,
+) -> tuple[AgentActionCandidate, AgentEvent]:
+    store.get_engagement(engagement_id)
+    candidates = {candidate.action_id: candidate for candidate in collect_agent_action_candidates(store.list_events(engagement_id))}
+    candidate = candidates.get(action_id)
+    if candidate is None:
+        raise ContractViolation(f"agent action candidate {action_id} was not found")
+    _require_agent_action_transition(candidate, decision)
+    decided_at = datetime.now(timezone.utc)
+    previous_status = candidate.status.value
+    if decision == "approve":
+        update: dict[str, Any] = {
+            "approved_by": actor_id,
+            "approved_at": decided_at,
+            "decision_reason": reason,
+        }
+        if candidate.retry_after_action:
+            update.update(
+                {
+                    "status": AgentActionCandidateStatus.READY_FOR_RETRY,
+                    "auto_retry_eligible": True,
+                }
+            )
+        else:
+            update.update(
+                {
+                    "status": AgentActionCandidateStatus.COMPLETED,
+                    "auto_retry_eligible": False,
+                    "completed_by": actor_id,
+                    "completed_at": decided_at,
+                }
+            )
+        next_event_type = "agent_action.approved"
+    elif decision == "reject":
+        update = {
+            "status": AgentActionCandidateStatus.REJECTED,
+            "auto_retry_eligible": False,
+            "rejected_by": actor_id,
+            "rejected_at": decided_at,
+            "decision_reason": reason,
+        }
+        next_event_type = "agent_action.rejected"
+    else:
+        update = {
+            "status": AgentActionCandidateStatus.COMPLETED,
+            "auto_retry_eligible": False,
+            "completed_by": actor_id,
+            "completed_at": decided_at,
+            "decision_reason": reason,
+        }
+        if candidate.requires_user_confirmation and not candidate.approved_by:
+            update["approved_by"] = actor_id
+            update["approved_at"] = decided_at
+        next_event_type = "agent_action.completed"
+    updated_payload = candidate.model_dump()
+    updated_payload.update(update)
+    updated = AgentActionCandidate.model_validate(updated_payload)
+    event = store.append_event(
+        engagement_id,
+        event_type=next_event_type,
+        actor=actor_id,
+        run_id=candidate.source_run_id,
+        payload={
+            "schema_version": "netsec.agent_action_decision/1",
+            "action_id": action_id,
+            "decision": decision,
+            "previous_status": previous_status,
+            "status": updated.status.value,
+            "reason": reason,
+            "candidate": updated.model_dump(mode="json"),
+        },
+    )
+    return updated, event
+
+
+def _require_agent_action_transition(candidate: AgentActionCandidate, decision: str) -> None:
+    if candidate.status in {
+        AgentActionCandidateStatus.REJECTED,
+        AgentActionCandidateStatus.COMPLETED,
+        AgentActionCandidateStatus.SUPERSEDED,
+    }:
+        raise ContractViolation(
+            f"agent action candidate {candidate.action_id} is terminal ({candidate.status.value})"
+        )
+    if decision == "approve" and candidate.status is AgentActionCandidateStatus.READY_FOR_RETRY:
+        raise ContractViolation(f"agent action candidate {candidate.action_id} is already ready for retry")
 
 
 def _append_web_repair_action_candidates(
@@ -1606,6 +1784,7 @@ def _agent_action_candidate_from_web_repair_action(
         risk=_agent_action_risk_from_safety_level(action.safety_level),
         requires_user_confirmation=action.requires_user_confirmation,
         auto_retry_eligible=action.auto_retry_eligible,
+        retry_after_action=action.retry_after_action,
         affected_asset_ids=action.affected_asset_ids,
         affected_targets=action.affected_targets,
         tool_names=action.tool_names,

@@ -939,6 +939,27 @@ export default function App() {
     );
   }
 
+  async function decideAgentAction(action: AgentActionCandidate, decision: "approve" | "reject" | "complete") {
+    if (!currentEngagementId) throw new Error("Create or select an engagement first.");
+    const body = {
+      actor_id: "operator",
+      reason:
+        decision === "approve"
+          ? "Approved from Operator Console; no automatic retry is triggered by this decision."
+          : decision === "reject"
+            ? "Rejected from Operator Console."
+            : "Marked completed from Operator Console after operator-side action.",
+    };
+    if (decision === "approve") {
+      await api.approveAgentAction(currentEngagementId, action.action_id, body);
+    } else if (decision === "reject") {
+      await api.rejectAgentAction(currentEngagementId, action.action_id, body);
+    } else {
+      await api.completeAgentAction(currentEngagementId, action.action_id, body);
+    }
+    await afterMutation(`Agent action ${decision} recorded for ${compact(action.title, 72)}.`);
+  }
+
   async function runAction(action: () => Promise<void>, failurePrefix = "Action failed") {
     setBusy(true);
     try {
@@ -1515,7 +1536,9 @@ export default function App() {
           </div>
           {agentActions.length ? (
             <ul className="compact-list">
-              {agentActions.slice(0, 5).map((action) => (
+              {agentActions.slice(0, 5).map((action) => {
+                const terminal = ["completed", "rejected", "superseded"].includes(action.status);
+                return (
                 <li key={action.action_id}>
                   <div className="worker-report-head">
                     <strong>{action.title}</strong>
@@ -1528,8 +1551,29 @@ export default function App() {
                   <small>
                     {action.agent_role} · {action.risk} · assets {action.affected_asset_ids.length || "-"}
                   </small>
+                  <div className="button-row action-buttons">
+                    <button
+                      disabled={busy || terminal || action.status === "ready_for_retry"}
+                      onClick={() => runAction(() => decideAgentAction(action, "approve"), "Agent action approval failed")}
+                    >
+                      Approve
+                    </button>
+                    <button
+                      disabled={busy || terminal}
+                      onClick={() => runAction(() => decideAgentAction(action, "reject"), "Agent action rejection failed")}
+                    >
+                      Reject
+                    </button>
+                    <button
+                      disabled={busy || terminal}
+                      onClick={() => runAction(() => decideAgentAction(action, "complete"), "Agent action completion failed")}
+                    >
+                      Complete
+                    </button>
+                  </div>
                 </li>
-              ))}
+                );
+              })}
             </ul>
           ) : (
             <Empty>No repair/action candidates yet. Failed Web Agent tools will create reviewable actions here.</Empty>

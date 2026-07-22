@@ -143,7 +143,7 @@ Agent 间只通过版本化 handoff schema、event schema 和 evidence reference
 - 工具上下文裁剪：只向模型暴露当前阶段可用、已授权、配额允许且与目标相关的工具能力。
 - 知识与 Skill 检索边界：按技术栈、服务、漏洞族、风险模式、证据要求和新鲜度过滤，并携带来源引用。
 - 失败归因与修复闭环：区分工具缺失、参数错误、网络失败、依赖缺失、目标不适用、证据不足和策略阻断。
-- 修复动作候选队列：失败归因先沉淀为 `repair_plan` 和 `AgentActionCandidate`，标明需用户确认、可安全重试、profile/readiness 建议和恢复指令；候选队列默认只读，不自动扩大 scope 或执行 retry。
+- 修复动作候选与决策队列：失败归因先沉淀为 `repair_plan` 和 `AgentActionCandidate`，标明需用户确认、可安全重试、profile/readiness 建议和恢复指令；用户可对候选动作 approve、reject 或 mark completed，所有变化写入 append-only 事件；当前仍不自动扩大 scope、不自动改本地环境、不自动执行 retry。
 - 多 Agent 交互约束：worker 输出结构化事实、候选、证据引用和不确定性，Supervisor 决策是否进入下一阶段或请求用户确认。
 
 ## 10. Web 产品
