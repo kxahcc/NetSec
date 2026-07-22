@@ -112,6 +112,8 @@ from .agent_runtime import (
     AgentRuntimeTaskReleaseRequest,
     AgentRuntimeTaskRetryRequest,
     AgentRuntimeTaskUpdateRequest,
+    AgentRuntimeWorkerReportRequest,
+    AgentRuntimeWorkerReportResponse,
     build_agent_runtime_context_from_payload,
     build_agent_runtime_snapshot,
     claimable_task_for_scheduler_tick,
@@ -1685,6 +1687,125 @@ def create_app(
             engagement_id=engagement_id,
             task=released_task,
             event=event,
+            snapshot=current_engagement_agent_runtime(engagement_id),
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:worker-report",
+        response_model=AgentRuntimeWorkerReportResponse,
+    )
+    def report_engagement_agent_runtime_worker_result(
+        engagement_id: str,
+        task_id: str,
+        request: AgentRuntimeWorkerReportRequest,
+    ) -> AgentRuntimeWorkerReportResponse:
+        snapshot = current_engagement_agent_runtime(engagement_id)
+        task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
+        if task is None:
+            raise ContractViolation(f"unknown agent runtime task {task_id}")
+        if task.lease is not None and request.lease_id and request.lease_id != task.lease.lease_id:
+            raise ContractViolation(f"task {task_id} lease id does not match")
+        report_id = f"worker_report_{uuid4().hex}"
+        reported_at = datetime.now(timezone.utc)
+        report_payload = {
+            "report_id": report_id,
+            "task_id": task_id,
+            "lease_id": request.lease_id or (task.lease.lease_id if task.lease else ""),
+            "worker_id": request.worker_id or (task.lease.worker_id if task.lease else task.worker_kind),
+            "holder_id": request.holder_id or (task.lease.holder_id if task.lease else request.actor_id),
+            "status": request.status,
+            "summary": request.summary,
+            "next_action": request.next_action,
+            "blockers": list(request.blockers),
+            "evidence_refs": list(request.evidence_refs),
+            "artifact_refs": list(request.artifact_refs),
+            "metrics": request.metrics,
+            "metadata": request.metadata,
+            "release_lease": request.release_lease,
+            "reported_at": reported_at.isoformat(),
+        }
+        report_event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.worker_reported",
+            actor=request.actor_id,
+            run_id=task.host_run_id,
+            payload=report_payload,
+        )
+        updated_task = task.model_copy(
+            update={
+                "status": request.status,
+                "next_action": request.next_action or task.next_action,
+                "blockers": tuple(request.blockers),
+                "evidence_refs": tuple(request.evidence_refs or task.evidence_refs),
+                "updated_at": reported_at,
+                "metadata": {
+                    **task.metadata,
+                    **request.metadata,
+                    "last_worker_report_id": report_id,
+                    "last_worker_report_summary": request.summary,
+                    "last_worker_report_at": reported_at.isoformat(),
+                    "last_worker_report_metrics": request.metrics,
+                    "last_worker_report_artifact_refs": list(request.artifact_refs),
+                },
+            }
+        )
+        update_event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.task_updated",
+            actor=request.actor_id,
+            run_id=task.host_run_id,
+            payload={
+                "task_id": task_id,
+                "update": {
+                    "status": updated_task.status,
+                    "next_action": updated_task.next_action,
+                    "blockers": list(updated_task.blockers),
+                    "evidence_refs": list(updated_task.evidence_refs),
+                    "summary": request.summary,
+                    "metadata": {
+                        **request.metadata,
+                        "last_worker_report_id": report_id,
+                        "last_worker_report_summary": request.summary,
+                        "last_worker_report_at": reported_at.isoformat(),
+                        "last_worker_report_metrics": request.metrics,
+                        "last_worker_report_artifact_refs": list(request.artifact_refs),
+                    },
+                },
+            },
+        )
+        events: list[AgentEvent] = [report_event, update_event]
+        final_task = updated_task
+        if request.release_lease:
+            final_task = task_with_release(
+                updated_task,
+                AgentRuntimeTaskReleaseRequest(
+                    lease_id=request.lease_id or (updated_task.lease.lease_id if updated_task.lease else ""),
+                    status=request.status,
+                    actor_id=request.actor_id,
+                    reason=f"worker report {report_id}: {request.summary}",
+                    metadata={"worker_report_id": report_id, "worker_reported_release": True},
+                ),
+            )
+            events.append(
+                active_store.append_event(
+                    engagement_id,
+                    event_type="agent_runtime.task_released",
+                    actor=request.actor_id,
+                    run_id=task.host_run_id,
+                    payload={
+                        "task_id": task_id,
+                        "status": final_task.status,
+                        "lease": final_task.lease.model_dump(mode="json") if final_task.lease else None,
+                        "reason": f"worker report {report_id}: {request.summary}",
+                        "metadata": {"worker_report_id": report_id, "worker_reported_release": True},
+                    },
+                )
+            )
+        return AgentRuntimeWorkerReportResponse(
+            engagement_id=engagement_id,
+            report_id=report_id,
+            task=final_task,
+            events=tuple(events),
             snapshot=current_engagement_agent_runtime(engagement_id),
         )
 
@@ -3563,6 +3684,8 @@ def _operator_event_summary(event: AgentEvent) -> str:
         )
     if event_type == "agent_runtime.task_leased":
         return f"Agent runtime task leased: {payload.get('task_id')}; holder={payload.get('holder_id')}; claim_next={payload.get('claim_next', False)}."
+    if event_type == "agent_runtime.worker_reported":
+        return f"Agent runtime worker report: task={payload.get('task_id')}; status={payload.get('status')}; summary={_compact_event_text(payload.get('summary'), 160)}."
     if event_type == "agent_runtime.scheduler_tick":
         return (
             f"Agent runtime scheduler tick: assigned={payload.get('assignment_count', len(_payload_list(payload, 'claimed_task_ids')))}; "

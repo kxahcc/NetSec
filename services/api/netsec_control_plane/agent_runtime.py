@@ -337,6 +337,34 @@ class AgentRuntimeTaskReleaseRequest(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
+class AgentRuntimeWorkerReportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    lease_id: str = Field(default="", max_length=180)
+    worker_id: str = Field(default="", max_length=180)
+    holder_id: str = Field(default="", max_length=120)
+    status: AgentRuntimeTaskStatus = "completed"
+    summary: str = Field(min_length=1, max_length=2000)
+    next_action: str = Field(default="", max_length=1200)
+    blockers: tuple[str, ...] = Field(default_factory=tuple)
+    evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
+    artifact_refs: tuple[str, ...] = Field(default_factory=tuple)
+    metrics: dict[str, int | float | str | bool] = Field(default_factory=dict)
+    release_lease: bool = True
+    actor_id: str = Field(default="worker", min_length=1, max_length=120)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class AgentRuntimeWorkerReportResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    report_id: str
+    task: AgentRuntimeTask
+    events: tuple[AgentEvent, ...] = Field(default_factory=tuple)
+    snapshot: AgentRuntimeSnapshot
+
+
 class AgentRuntimeTaskRetryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

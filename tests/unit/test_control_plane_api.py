@@ -1094,6 +1094,61 @@ def test_control_plane_api_scheduler_tick_materializes_and_claims_with_limits() 
     assert any(event["event_type"] == "agent_runtime.scheduler_tick" for event in events)
 
 
+def test_control_plane_api_accepts_runtime_worker_report_and_releases_lease() -> None:
+    client = TestClient(create_app())
+    client.post(
+        "/engagements",
+        json={"engagement_id": "eng-agent-runtime-report-1", "root_domains": ["example.test"]},
+    )
+    claim = client.post(
+        "/engagements/eng-agent-runtime-report-1/agent-runtime:scheduler-tick",
+        json={
+            "ensure_plan_materialized": True,
+            "include_planned": True,
+            "agent_roles": ["web_asset_intelligence"],
+            "worker_kinds": ["passive_recon"],
+            "max_claims": 1,
+            "max_active_leases": 1,
+            "reason": "claim before worker report",
+        },
+    )
+    task_id = claim.json()["claimed_task_ids"][0]
+    leased_task = next(task for task in claim.json()["snapshot"]["tasks"] if task["task_id"] == task_id)
+    lease_id = leased_task["lease"]["lease_id"]
+
+    reported = client.post(
+        f"/engagements/eng-agent-runtime-report-1/agent-runtime/tasks/{task_id}:worker-report",
+        json={
+            "lease_id": lease_id,
+            "worker_id": leased_task["lease"]["worker_id"],
+            "holder_id": leased_task["lease"]["holder_id"],
+            "status": "completed",
+            "summary": "Passive recon worker completed seeded discovery review.",
+            "next_action": "Continue with DNS ownership review.",
+            "evidence_refs": ["ev.passive.1"],
+            "artifact_refs": ["runtime/artifacts/passive.json"],
+            "metrics": {"commands": 1, "success": True},
+            "release_lease": True,
+            "actor_id": "worker-passive",
+        },
+    )
+
+    payload = reported.json()
+    assert reported.status_code == 200
+    assert payload["task"]["status"] == "completed"
+    assert payload["task"]["lease"]["status"] == "released"
+    assert payload["task"]["evidence_refs"] == ["ev.passive.1"]
+    assert [event["event_type"] for event in payload["events"]] == [
+        "agent_runtime.worker_reported",
+        "agent_runtime.task_updated",
+        "agent_runtime.task_released",
+    ]
+    replayed = client.get("/engagements/eng-agent-runtime-report-1/agent-runtime").json()
+    replayed_task = next(task for task in replayed["tasks"] if task["task_id"] == task_id)
+    assert replayed_task["status"] == "completed"
+    assert replayed_task["lease"]["status"] == "released"
+
+
 def test_control_plane_api_supports_runtime_task_lease_heartbeat_release_and_retry() -> None:
     client = TestClient(create_app())
     client.post(

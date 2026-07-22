@@ -152,6 +152,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  reportAgentRuntimeWorkerResult: (engagementId: string, taskId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/tasks/${encodeURIComponent(taskId)}:worker-report`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   retryAgentRuntimeTask: (engagementId: string, taskId: string, body: unknown) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/tasks/${encodeURIComponent(taskId)}:retry`, {
       method: "POST",

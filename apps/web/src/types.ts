@@ -735,6 +735,30 @@ export interface AgentRuntimeTaskReleaseRequest {
   metadata?: Record<string, unknown>;
 }
 
+export interface AgentRuntimeWorkerReportRequest {
+  lease_id?: string;
+  worker_id?: string;
+  holder_id?: string;
+  status?: string;
+  summary: string;
+  next_action?: string;
+  blockers?: string[];
+  evidence_refs?: string[];
+  artifact_refs?: string[];
+  metrics?: Record<string, number | string | boolean>;
+  release_lease?: boolean;
+  actor_id?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface AgentRuntimeWorkerReportResponse {
+  engagement_id: string;
+  report_id: string;
+  task: AgentRuntimeTask;
+  events: AgentEvent[];
+  snapshot: AgentRuntimeSnapshot;
+}
+
 export interface AgentRuntimeTaskRetryRequest {
   branch_mode?: "retry" | "resume" | "fork";
   status?: string;

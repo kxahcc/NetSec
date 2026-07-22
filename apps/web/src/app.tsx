@@ -24,6 +24,8 @@ import type {
   AgentRuntimeTaskReleaseRequest,
   AgentRuntimeTaskRetryRequest,
   AgentRuntimeTaskUpdateRequest,
+  AgentRuntimeWorkerReportRequest,
+  AgentRuntimeWorkerReportResponse,
   AgentActionCandidate,
   AgentActionCandidateListResponse,
   AgentActionRetryPreviewResponse,
@@ -273,6 +275,28 @@ function parseNumberRecord(value: string): Record<string, number> {
           throw new Error(`Expected numeric limit for ${key}.`);
         }
         return [key, number];
+      }),
+  );
+}
+
+function parseScalarRecord(value: string): Record<string, number | string | boolean> {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return {};
+  }
+  const parsed = JSON.parse(trimmed) as unknown;
+  const record = objectValue(parsed);
+  if (!record) {
+    throw new Error("Expected a JSON object.");
+  }
+  return Object.fromEntries(
+    Object.entries(record)
+      .filter(([key]) => key.trim())
+      .map(([key, item]) => {
+        if (typeof item === "number" || typeof item === "string" || typeof item === "boolean") {
+          return [key, item];
+        }
+        throw new Error(`Expected scalar metric for ${key}.`);
       }),
   );
 }
@@ -607,6 +631,16 @@ export default function App() {
     branchMode: "retry",
     branchTitle: "",
     branchReason: "",
+  });
+  const [runtimeWorkerReportForm, setRuntimeWorkerReportForm] = useState({
+    status: "completed",
+    summary: "Worker completed the assigned task and updated the runtime state.",
+    nextAction: "",
+    blockers: "",
+    evidenceRefs: "",
+    artifactRefs: "",
+    metricsJson: "{}",
+    releaseLease: true,
   });
   const [runtimePlanForm, setRuntimePlanForm] = useState({
     includeSupervisor: true,
@@ -1457,6 +1491,43 @@ export default function App() {
     setAgentRuntime(payload.snapshot);
     setRuntimeNotice(`Released ${compact(task.task_id, 24)} as ${payload.task.status}.`);
     setNotice("Runtime task lease released.");
+    await refreshEngagement(currentEngagementId);
+  }
+
+  function runtimeWorkerReportRequest(task: AgentRuntimeTask): AgentRuntimeWorkerReportRequest {
+    return {
+      lease_id: task.lease?.lease_id || "",
+      worker_id: task.lease?.worker_id || runtimeLeaseForm.workerId.trim() || task.worker_kind,
+      holder_id: task.lease?.holder_id || runtimeLeaseForm.holderId.trim() || "operator",
+      status: runtimeWorkerReportForm.status,
+      summary: runtimeWorkerReportForm.summary.trim(),
+      next_action: runtimeWorkerReportForm.nextAction.trim(),
+      blockers: splitListText(runtimeWorkerReportForm.blockers),
+      evidence_refs: splitListText(runtimeWorkerReportForm.evidenceRefs),
+      artifact_refs: splitListText(runtimeWorkerReportForm.artifactRefs),
+      metrics: parseScalarRecord(runtimeWorkerReportForm.metricsJson),
+      release_lease: runtimeWorkerReportForm.releaseLease,
+      actor_id: task.lease?.holder_id || "worker",
+      metadata: {
+        reported_from_web: true,
+      },
+    };
+  }
+
+  async function reportSelectedRuntimeWorkerResult() {
+    if (!currentEngagementId) {
+      throw new Error("Create or select an engagement first.");
+    }
+    const task = requireSelectedRuntimeTask();
+    const payload = (await api.reportAgentRuntimeWorkerResult(
+      currentEngagementId,
+      task.task_id,
+      runtimeWorkerReportRequest(task),
+    )) as AgentRuntimeWorkerReportResponse;
+    setAgentRuntime(payload.snapshot);
+    setSelectedRuntimeTaskId(payload.task.task_id);
+    setRuntimeNotice(`Worker report ${compact(payload.report_id, 24)} saved; task is ${payload.task.status}.`);
+    setNotice(`Runtime worker report saved for ${payload.task.task_id}.`);
     await refreshEngagement(currentEngagementId);
   }
 
@@ -3947,6 +4018,112 @@ export default function App() {
                         <p className="muted">{runtimeNotice}</p>
                       </div>
                     </div>
+                    <details open>
+                      <summary>Worker report</summary>
+                      <div className="callout">
+                        <p className="muted">
+                          Report a worker result for the selected task. This updates task status, binds evidence/artifact refs,
+                          records metrics, and can release the active lease in one audited operation.
+                        </p>
+                        <div className="form-grid two-col compact-form">
+                          <label>
+                            Report status
+                            <select
+                              value={runtimeWorkerReportForm.status}
+                              onChange={(event) =>
+                                setRuntimeWorkerReportForm({ ...runtimeWorkerReportForm, status: event.target.value })
+                              }
+                            >
+                              {RUNTIME_TASK_STATUSES.filter((status) => status !== "planned").map((status) => (
+                                <option key={status} value={status}>
+                                  {status}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label>
+                            Metrics JSON
+                            <input
+                              placeholder='{"commands":2,"success":true}'
+                              value={runtimeWorkerReportForm.metricsJson}
+                              onChange={(event) =>
+                                setRuntimeWorkerReportForm({ ...runtimeWorkerReportForm, metricsJson: event.target.value })
+                              }
+                            />
+                          </label>
+                          <label>
+                            Summary
+                            <textarea
+                              rows={3}
+                              value={runtimeWorkerReportForm.summary}
+                              onChange={(event) =>
+                                setRuntimeWorkerReportForm({ ...runtimeWorkerReportForm, summary: event.target.value })
+                              }
+                            />
+                          </label>
+                          <label>
+                            Next action
+                            <textarea
+                              rows={3}
+                              value={runtimeWorkerReportForm.nextAction}
+                              onChange={(event) =>
+                                setRuntimeWorkerReportForm({ ...runtimeWorkerReportForm, nextAction: event.target.value })
+                              }
+                            />
+                          </label>
+                          <label>
+                            Blockers
+                            <input
+                              placeholder="comma or newline separated"
+                              value={runtimeWorkerReportForm.blockers}
+                              onChange={(event) =>
+                                setRuntimeWorkerReportForm({ ...runtimeWorkerReportForm, blockers: event.target.value })
+                              }
+                            />
+                          </label>
+                          <label>
+                            Evidence refs
+                            <input
+                              placeholder="evidence ids"
+                              value={runtimeWorkerReportForm.evidenceRefs}
+                              onChange={(event) =>
+                                setRuntimeWorkerReportForm({ ...runtimeWorkerReportForm, evidenceRefs: event.target.value })
+                              }
+                            />
+                          </label>
+                          <label>
+                            Artifact refs
+                            <input
+                              placeholder="artifact uri/hash refs"
+                              value={runtimeWorkerReportForm.artifactRefs}
+                              onChange={(event) =>
+                                setRuntimeWorkerReportForm({ ...runtimeWorkerReportForm, artifactRefs: event.target.value })
+                              }
+                            />
+                          </label>
+                        </div>
+                        <div className="checkbox-row">
+                          <label>
+                            <input
+                              type="checkbox"
+                              checked={runtimeWorkerReportForm.releaseLease}
+                              onChange={(event) =>
+                                setRuntimeWorkerReportForm({ ...runtimeWorkerReportForm, releaseLease: event.target.checked })
+                              }
+                            />
+                            Release active lease
+                          </label>
+                        </div>
+                        <div className="button-row">
+                          <button
+                            className="primary"
+                            onClick={() => runAction(reportSelectedRuntimeWorkerResult, "Report worker result failed")}
+                          >
+                            Report worker result
+                          </button>
+                        </div>
+                      </div>
+                    </details>
                     <details open>
                       <summary>Scheduler lease / retry controls</summary>
                       <div className="form-grid two-col compact-form">
