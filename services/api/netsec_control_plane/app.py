@@ -93,6 +93,8 @@ from .agent_actions import collect_agent_action_candidates
 from .agent_runtime import (
     AgentRuntimeContext,
     AgentRuntimeMutationResponse,
+    AgentRuntimeLeaseSweepRequest,
+    AgentRuntimeLeaseSweepResponse,
     AgentRuntimeSnapshot,
     AgentRuntimeTaskHeartbeatRequest,
     AgentRuntimeTaskCreateRequest,
@@ -107,6 +109,7 @@ from .agent_runtime import (
     task_with_heartbeat,
     task_with_lease,
     task_with_release,
+    sweep_expired_task_leases,
 )
 from .conformance import ConformanceReportResponse, build_conformance_report
 from .conversation_memory import (
@@ -1416,6 +1419,7 @@ def create_app(
                 "update": {
                     "status": source_update.status,
                     "next_action": source_update.next_action,
+                    "lease": None,
                     "metadata": {
                         "retry_branch_id": retry_task.branch_id,
                         "retry_task_id": retry_task.task_id,
@@ -1435,6 +1439,36 @@ def create_app(
             engagement_id=engagement_id,
             task=retry_task,
             event=event,
+            snapshot=current_engagement_agent_runtime(engagement_id),
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/agent-runtime:reap-expired-leases",
+        response_model=AgentRuntimeLeaseSweepResponse,
+    )
+    def reap_expired_engagement_agent_runtime_leases(
+        engagement_id: str,
+        request: AgentRuntimeLeaseSweepRequest,
+    ) -> AgentRuntimeLeaseSweepResponse:
+        snapshot = current_engagement_agent_runtime(engagement_id)
+        expired_task_ids, events = sweep_expired_task_leases(
+            engagement_id=engagement_id,
+            snapshot=snapshot,
+            actor_id=request.actor_id,
+            reason=request.reason,
+            task_ids=request.task_ids,
+        )
+        for event in events:
+            active_store.append_event(
+                engagement_id,
+                event_type=event.event_type,
+                actor=event.actor,
+                run_id=event.run_id,
+                payload=event.payload,
+            )
+        return AgentRuntimeLeaseSweepResponse(
+            engagement_id=engagement_id,
+            expired_task_ids=expired_task_ids,
             snapshot=current_engagement_agent_runtime(engagement_id),
         )
 

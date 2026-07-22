@@ -7,6 +7,8 @@ import type {
   AgentContextResponse,
   AgentProposalEvaluationResponse,
   AgentRuntimeMutationResponse,
+  AgentRuntimeLeaseSweepRequest,
+  AgentRuntimeLeaseSweepResponse,
   AgentToolCapabilityCatalog,
   AgentRuntimeSnapshot,
   AgentRuntimeTask,
@@ -532,6 +534,7 @@ export default function App() {
     heartbeatMessage: "",
     releaseStatus: "ready",
     releaseReason: "",
+    reapReason: "lease expired without heartbeat",
     branchMode: "retry",
     branchTitle: "",
     branchReason: "",
@@ -1092,6 +1095,7 @@ export default function App() {
       ttlSeconds: task.lease ? String(Math.max(30, Math.round((new Date(task.lease.expires_at).getTime() - new Date(task.lease.heartbeat_at).getTime()) / 1000) || 1800)) : current.ttlSeconds,
       note: task.lease?.release_reason || current.note,
       releaseStatus: task.status,
+      reapReason: task.lease?.release_reason || current.reapReason,
       branchTitle: `Retry: ${task.title}`,
       branchReason: task.next_action || current.branchReason,
     }));
@@ -1249,6 +1253,21 @@ export default function App() {
     focusRuntimeTask(payload.task);
     setRuntimeNotice(`Created ${body.branch_mode} branch ${compact(payload.task.task_id, 24)}.`);
     setNotice("Runtime branch task created.");
+    await refreshEngagement(currentEngagementId);
+  }
+
+  async function reapExpiredRuntimeLeases() {
+    if (!currentEngagementId) {
+      throw new Error("Create or select an engagement first.");
+    }
+    const body: AgentRuntimeLeaseSweepRequest = {
+      actor_id: "operator",
+      reason: runtimeLeaseForm.reapReason.trim() || "lease expired without heartbeat",
+    };
+    const payload = (await api.reapExpiredAgentRuntimeLeases(currentEngagementId, body)) as AgentRuntimeLeaseSweepResponse;
+    setAgentRuntime(payload.snapshot);
+    setRuntimeNotice(`Reaped ${payload.expired_task_ids.length} expired lease(s).`);
+    setNotice("Expired runtime leases reaped.");
     await refreshEngagement(currentEngagementId);
   }
 
@@ -3387,6 +3406,13 @@ export default function App() {
                           />
                         </label>
                         <label>
+                          Reap reason
+                          <input
+                            value={runtimeLeaseForm.reapReason}
+                            onChange={(event) => setRuntimeLeaseForm({ ...runtimeLeaseForm, reapReason: event.target.value })}
+                          />
+                        </label>
+                        <label>
                           Branch mode
                           <select
                             value={runtimeLeaseForm.branchMode}
@@ -3415,6 +3441,9 @@ export default function App() {
                         </button>
                         <button onClick={() => runAction(releaseSelectedRuntimeTask, "Release runtime task failed")}>
                           Release
+                        </button>
+                        <button onClick={() => runAction(reapExpiredRuntimeLeases, "Reap expired runtime leases failed")}>
+                          Reap expired
                         </button>
                         <button onClick={() => runAction(branchSelectedRuntimeTask, "Create runtime branch failed")}>
                           Retry / resume / fork

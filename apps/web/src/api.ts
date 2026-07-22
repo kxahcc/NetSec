@@ -136,6 +136,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  reapExpiredAgentRuntimeLeases: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime:reap-expired-leases`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   inspectAgentTools: (body: unknown) =>
     requestJson("/agent-tools:inspect", {
       method: "POST",

@@ -23,6 +23,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 
 from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore, ServerSettings, create_app, require_safe_bind  # noqa: E402
 from netsec_control_plane.agent_actions import append_host_run_action_candidates  # noqa: E402
+from netsec_control_plane.agent_runtime import (  # noqa: E402
+    AgentRuntimeContextWindow,
+    AgentRuntimeSnapshot,
+    AgentRuntimeTask,
+    AgentRuntimeTaskLease,
+    sweep_expired_task_leases,
+)
 from netsec_control_plane.app import _host_agent_environment  # noqa: E402
 from netsec_control_plane.model_config import LocalModelConfigStore, ModelProviderDefaults, ModelProviderUpdate, ModelRoleProfileUpdate  # noqa: E402
 from netsec_control_plane.host_scheduler import (  # noqa: E402
@@ -942,8 +949,77 @@ def test_control_plane_api_supports_runtime_task_lease_heartbeat_release_and_ret
     assert runtime["metrics"]["active_lease_count"] == 0
     assert runtime["metrics"]["branched_task_count"] >= 1
     assert any(task["task_id"] == branched.json()["task"]["task_id"] for task in runtime["tasks"])
+    source_task = next(task for task in runtime["tasks"] if task["task_id"] == task_id)
+    assert source_task["lease"] is None
     assert any(event["event_type"] == "agent_runtime.task_leased" for event in client.get("/engagements/eng-agent-runtime-lease-1/events").json()["events"])
     assert any(event["event_type"] == "agent_runtime.task_released" for event in client.get("/engagements/eng-agent-runtime-lease-1/events").json()["events"])
+
+
+def test_agent_runtime_reaps_expired_leases_into_release_events() -> None:
+    now = datetime(2026, 7, 23, 9, 0, tzinfo=timezone.utc)
+    expired_task = AgentRuntimeTask(
+        task_id="task.expired.1",
+        engagement_id="eng-expired-1",
+        agent_role="web_asset_intelligence",
+        title="Expired task",
+        objective="Exercise expired lease reaping.",
+        status="running",
+        phase="web_surface",
+        worker_kind="web_surface",
+        priority=80,
+        lease=AgentRuntimeTaskLease(
+            lease_id="lease.expired.1",
+            task_id="task.expired.1",
+            worker_id="worker-web-surface",
+            holder_id="worker-web-surface",
+            status="expired",
+            acquired_at=now,
+            heartbeat_at=now,
+            expires_at=now,
+        ),
+        context_fingerprint="ctx-expired-1",
+        session_id="session.expired.1",
+        next_action="resume after reap",
+        created_at=now,
+        updated_at=now,
+    )
+    context_window = AgentRuntimeContextWindow(
+        strategy="pinned_hot_retrieved_deferred_window",
+        max_context_tokens=4096,
+        estimated_input_tokens=128,
+        retained_tokens=64,
+        compressed_tokens=64,
+        raw_item_count=4,
+        retained_item_count=3,
+        compressed_item_count=1,
+        overflow_state="watch",
+    )
+    snapshot = AgentRuntimeSnapshot(
+        engagement_id="eng-expired-1",
+        current_phase="web_surface",
+        current_task_id=expired_task.task_id,
+        sessions=(),
+        tasks=(expired_task,),
+        workers=(),
+        context_window=context_window,
+        metrics={},
+        warnings=(),
+        recommended_actions=(),
+    )
+
+    expired_task_ids, events = sweep_expired_task_leases(
+        engagement_id="eng-expired-1",
+        snapshot=snapshot,
+        actor_id="operator",
+        reason="scheduler reap smoke",
+        now=now,
+    )
+
+    assert expired_task_ids == (expired_task.task_id,)
+    assert events
+    assert events[0].event_type == "agent_runtime.task_released"
+    assert events[0].payload["lease"]["status"] == "released"
+    assert events[0].payload["metadata"]["reaped_by_scheduler"] is True
 
 
 def test_control_plane_api_evaluates_agent_proposals_against_autonomy_envelope() -> None:

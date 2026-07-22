@@ -646,6 +646,18 @@ export interface AgentRuntimeTaskRetryRequest {
   metadata?: Record<string, unknown>;
 }
 
+export interface AgentRuntimeLeaseSweepRequest {
+  actor_id?: string;
+  reason?: string;
+  task_ids?: string[];
+}
+
+export interface AgentRuntimeLeaseSweepResponse {
+  engagement_id: string;
+  expired_task_ids: string[];
+  snapshot: AgentRuntimeSnapshot;
+}
+
 export interface AgentRuntimeMutationResponse {
   engagement_id: string;
   task: AgentRuntimeTask;

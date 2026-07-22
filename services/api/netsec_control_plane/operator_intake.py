@@ -323,7 +323,11 @@ def _extract_targets(message: str) -> tuple[OperatorIntakeTarget, ...]:
         )
     for port in ports:
         for target in tuple(targets):
-            if target.target_type in {"ip", "root_domain"} and target.port is None and _target_port_adjacent(message, target.value, port):
+            if (
+                target.target_type in {"ip", "root_domain"}
+                and target.port in {None, port}
+                and _target_port_adjacent(message, target.value, port)
+            ):
                 targets.append(
                     OperatorIntakeTarget(
                         target_type="service",
@@ -899,4 +903,3 @@ def _dedupe_discoveries(discoveries: Iterable[DiscoveredAsset]) -> list[Discover
     for discovery in discoveries:
         by_key.setdefault((discovery.asset_type.value, discovery.value.lower()), discovery)
     return list(by_key.values())
-

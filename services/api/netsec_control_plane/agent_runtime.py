@@ -11,6 +11,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from netsec_v2_contracts import AgentEvent
 
 
+_MISSING = object()
+
+
 AgentRuntimeRole = Literal[
     "supervisor",
     "web_asset_intelligence",
@@ -268,6 +271,22 @@ class AgentRuntimeTaskRetryRequest(BaseModel):
     reason: str = Field(default="", max_length=800)
     actor_id: str = Field(default="operator", min_length=1, max_length=120)
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class AgentRuntimeLeaseSweepRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="operator", min_length=1, max_length=120)
+    reason: str = Field(default="lease expired without heartbeat", max_length=800)
+    task_ids: tuple[str, ...] = Field(default_factory=tuple)
+
+
+class AgentRuntimeLeaseSweepResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    expired_task_ids: tuple[str, ...] = Field(default_factory=tuple)
+    snapshot: AgentRuntimeSnapshot
 
 
 class AgentRuntimeMutationResponse(BaseModel):
@@ -1057,6 +1076,7 @@ def _apply_task_runtime_events(
             continue
         if event_type == "agent_runtime.task_updated":
             update = _dict(event.payload.get("update"))
+            lease_value = update.get("lease", _MISSING)
             by_id[task_id] = current.model_copy(
                 update={
                     "status": update.get("status") or current.status,
@@ -1064,6 +1084,7 @@ def _apply_task_runtime_events(
                     "blockers": tuple(update.get("blockers") or current.blockers),
                     "evidence_refs": tuple(update.get("evidence_refs") or current.evidence_refs),
                     "context_fingerprint": update.get("context_fingerprint") or current.context_fingerprint,
+                    "lease": _lease_from_payload(lease_value) if lease_value is not _MISSING else current.lease,
                     "updated_at": event.created_at,
                     "metadata": {**current.metadata, **_dict(update.get("metadata")), "last_summary": update.get("summary") or ""},
                 }
@@ -1152,6 +1173,65 @@ def _expire_stale_task_leases(
             )
         )
     return tuple(expired)
+
+
+def sweep_expired_task_leases(
+    *,
+    engagement_id: str,
+    snapshot: AgentRuntimeSnapshot,
+    actor_id: str,
+    reason: str = "lease expired without heartbeat",
+    task_ids: tuple[str, ...] = (),
+    now: datetime | None = None,
+) -> tuple[tuple[str, ...], tuple[AgentEvent, ...]]:
+    timestamp = now or datetime.now(timezone.utc)
+    target_ids = {task_id for task_id in task_ids if task_id.strip()}
+    expired_tasks = [
+        task
+        for task in snapshot.tasks
+        if task.lease is not None
+        and task.lease.status == "expired"
+        and (not target_ids or task.task_id in target_ids)
+    ]
+    expired_task_ids: list[str] = []
+    events: list[AgentEvent] = []
+    for task in expired_tasks:
+        expired_task_ids.append(task.task_id)
+        released_task = task_with_release(
+            task,
+            AgentRuntimeTaskReleaseRequest(
+                lease_id=task.lease.lease_id if task.lease else "",
+                status="ready" if task.status in {"running", "waiting_user", "blocked"} else task.status,
+                actor_id=actor_id,
+                reason=reason,
+                metadata={
+                    "reaped_by_scheduler": True,
+                    "expired_at": timestamp.isoformat(),
+                },
+            ),
+            now=timestamp,
+        )
+        events.append(
+            AgentEvent(
+                event_id=_task_id("event", "agent_runtime", "lease_reaped", task.task_id, timestamp.isoformat(), uuid4().hex[:8]),
+                engagement_id=engagement_id,
+                event_type="agent_runtime.task_released",
+                actor=actor_id,
+                run_id=task.host_run_id,
+                payload={
+                    "task_id": task.task_id,
+                    "status": released_task.status,
+                    "lease": released_task.lease.model_dump(mode="json") if released_task.lease else None,
+                    "reason": reason,
+                    "metadata": {
+                        "reaped_by_scheduler": True,
+                        "expired_at": timestamp.isoformat(),
+                    },
+                },
+                created_at=timestamp,
+            )
+        )
+    return tuple(expired_task_ids), tuple(events)
 
 
 def _lease_from_payload(value: Any) -> AgentRuntimeTaskLease | None:
