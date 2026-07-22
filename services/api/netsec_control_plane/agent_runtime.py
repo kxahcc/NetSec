@@ -31,6 +31,7 @@ AgentRuntimeTaskStatus = Literal[
     "deferred",
     "completed",
     "failed",
+    "cancelled",
 ]
 AgentRuntimeWorkerKind = Literal[
     "supervisor",
@@ -334,6 +335,14 @@ class AgentRuntimeTaskReleaseRequest(BaseModel):
     status: AgentRuntimeTaskStatus = "ready"
     actor_id: str = Field(default="operator", min_length=1, max_length=120)
     reason: str = Field(default="", max_length=800)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class AgentRuntimeTaskCancelRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="operator", min_length=1, max_length=120)
+    reason: str = Field(default="operator cancelled runtime task", max_length=800)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -2026,7 +2035,7 @@ def _worker_priority(worker_kind: AgentRuntimeWorkerKind, *, status: AgentRuntim
     }.get(worker_kind, 50)
     if status in {"ready", "running", "waiting_user"}:
         return base
-    if status == "completed":
+    if status in {"completed", "cancelled"}:
         return max(10, base - 45)
     return max(20, base - 25)
 

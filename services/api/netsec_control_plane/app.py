@@ -108,6 +108,7 @@ from .agent_runtime import (
     AgentRuntimeSchedulerTickResponse,
     AgentRuntimeSnapshot,
     AgentRuntimeTask,
+    AgentRuntimeTaskCancelRequest,
     AgentRuntimeTaskClaimRequest,
     AgentRuntimeTaskClaimResponse,
     AgentRuntimeTaskHeartbeatRequest,
@@ -1918,6 +1919,58 @@ def create_app(
         )
 
     @app.post(
+        "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:cancel",
+        response_model=AgentRuntimeMutationResponse,
+    )
+    def cancel_engagement_agent_runtime_task(
+        engagement_id: str,
+        task_id: str,
+        request: AgentRuntimeTaskCancelRequest,
+    ) -> AgentRuntimeMutationResponse:
+        snapshot = current_engagement_agent_runtime(engagement_id)
+        task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
+        if task is None:
+            raise ContractViolation(f"unknown agent runtime task {task_id}")
+        if task.status in {"completed", "cancelled"}:
+            raise ContractViolation(f"task {task_id} is already terminal: {task.status}")
+        cancelled_task = task_with_release(
+            task,
+            AgentRuntimeTaskReleaseRequest(
+                lease_id=task.lease.lease_id if task.lease else "",
+                status="cancelled",
+                actor_id=request.actor_id,
+                reason=request.reason,
+                metadata={
+                    **request.metadata,
+                    "cancelled_by_operator": True,
+                    "cancel_requested_at": datetime.now(timezone.utc).isoformat(),
+                },
+            ),
+        )
+        event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.task_released",
+            actor=request.actor_id,
+            run_id=cancelled_task.host_run_id,
+            payload={
+                "task_id": task_id,
+                "status": cancelled_task.status,
+                "lease": cancelled_task.lease.model_dump(mode="json") if cancelled_task.lease else None,
+                "reason": request.reason,
+                "metadata": {
+                    **request.metadata,
+                    "cancelled_by_operator": True,
+                },
+            },
+        )
+        return AgentRuntimeMutationResponse(
+            engagement_id=engagement_id,
+            task=cancelled_task,
+            event=event,
+            snapshot=current_engagement_agent_runtime(engagement_id),
+        )
+
+    @app.post(
         "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:worker-report",
         response_model=AgentRuntimeWorkerReportResponse,
     )
@@ -3638,7 +3691,7 @@ def create_app(
         snapshot = current_engagement_agent_runtime(engagement_id)
         latest_job = next(iter(_collect_runtime_dispatch_jobs(events, limit=1)), None)
         active_lease_count = int(snapshot.metrics.get("active_lease_count") or 0)
-        open_tasks = tuple(task for task in snapshot.tasks if task.status not in {"completed"})
+        open_tasks = tuple(task for task in snapshot.tasks if task.status not in {"completed", "cancelled"})
         blocker_count = sum(len(task.blockers) for task in snapshot.tasks)
         desired_state: Literal["disabled", "paused", "running"]
         if not policy.enabled:

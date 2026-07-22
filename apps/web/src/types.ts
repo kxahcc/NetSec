@@ -895,6 +895,12 @@ export interface AgentRuntimeTaskReleaseRequest {
   metadata?: Record<string, unknown>;
 }
 
+export interface AgentRuntimeTaskCancelRequest {
+  actor_id?: string;
+  reason?: string;
+  metadata?: Record<string, unknown>;
+}
+
 export interface AgentRuntimeWorkerReportRequest {
   lease_id?: string;
   worker_id?: string;

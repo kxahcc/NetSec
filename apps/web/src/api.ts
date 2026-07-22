@@ -176,6 +176,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  cancelAgentRuntimeTask: (engagementId: string, taskId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/tasks/${encodeURIComponent(taskId)}:cancel`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   reportAgentRuntimeWorkerResult: (engagementId: string, taskId: string, body: unknown) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/tasks/${encodeURIComponent(taskId)}:worker-report`, {
       method: "POST",

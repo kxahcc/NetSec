@@ -1578,6 +1578,54 @@ def test_control_plane_api_supports_runtime_task_lease_heartbeat_release_and_ret
     assert any(event["event_type"] == "agent_runtime.task_released" for event in client.get("/engagements/eng-agent-runtime-lease-1/events").json()["events"])
 
 
+def test_control_plane_api_cancels_runtime_task_and_releases_lease() -> None:
+    client = TestClient(create_app())
+    client.post(
+        "/engagements",
+        json={"engagement_id": "eng-agent-runtime-cancel-1", "root_domains": ["example.test"]},
+    )
+    created = client.post(
+        "/engagements/eng-agent-runtime-cancel-1/agent-runtime/tasks",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "title": "Cancelable runtime task",
+            "objective": "Exercise operator cancellation.",
+            "worker_kind": "web_surface",
+            "priority": 80,
+            "actor_id": "operator",
+        },
+    )
+    task_id = created.json()["task"]["task_id"]
+    client.post(
+        f"/engagements/eng-agent-runtime-cancel-1/agent-runtime/tasks/{task_id}:lease",
+        json={"holder_id": "worker-a", "ttl_seconds": 120, "actor_id": "operator", "note": "lease before cancel"},
+    )
+
+    cancelled = client.post(
+        f"/engagements/eng-agent-runtime-cancel-1/agent-runtime/tasks/{task_id}:cancel",
+        json={"actor_id": "operator", "reason": "operator stopped this branch", "metadata": {"unit": True}},
+    )
+    replayed = client.get("/engagements/eng-agent-runtime-cancel-1/agent-runtime").json()
+    duplicate = client.post(
+        f"/engagements/eng-agent-runtime-cancel-1/agent-runtime/tasks/{task_id}:cancel",
+        json={"actor_id": "operator", "reason": "cancel twice"},
+    )
+    events = client.get("/engagements/eng-agent-runtime-cancel-1/events").json()["events"]
+
+    assert cancelled.status_code == 200
+    assert cancelled.json()["task"]["status"] == "cancelled"
+    assert cancelled.json()["task"]["lease"]["status"] == "released"
+    assert cancelled.json()["task"]["lease"]["release_reason"] == "operator stopped this branch"
+    runtime_task = next(task for task in replayed["tasks"] if task["task_id"] == task_id)
+    assert runtime_task["status"] == "cancelled"
+    assert runtime_task["metadata"]["cancelled_by_operator"] is True
+    assert duplicate.status_code == 400
+    assert any(
+        event["event_type"] == "agent_runtime.task_released" and event["payload"]["status"] == "cancelled"
+        for event in events
+    )
+
+
 def test_agent_runtime_reaps_expired_leases_into_release_events() -> None:
     now = datetime(2026, 7, 23, 9, 0, tzinfo=timezone.utc)
     expired_task = AgentRuntimeTask(

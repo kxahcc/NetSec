@@ -26,6 +26,7 @@ import type {
   AgentRuntimeTaskHeartbeatRequest,
   AgentRuntimeTaskClaimRequest,
   AgentRuntimeTaskClaimResponse,
+  AgentRuntimeTaskCancelRequest,
   AgentRuntimeTaskLeaseRequest,
   AgentRuntimePlanRequest,
   AgentRuntimePlanResponse,
@@ -129,6 +130,7 @@ const RUNTIME_TASK_STATUSES = [
   "deferred",
   "completed",
   "failed",
+  "cancelled",
 ];
 
 const ROLE_LABELS: Record<ModelAgentRole, string> = {
@@ -405,7 +407,7 @@ function runtimeTaskTone(status?: string): string {
   if (status === "running" || status === "completed" || status === "ready") return "ok";
   if (status === "waiting_user" || status === "planned" || status === "deferred") return "warn";
   if (status === "blocked") return "blocked";
-  if (status === "failed") return "danger";
+  if (status === "failed" || status === "cancelled") return "danger";
   return "neutral";
 }
 
@@ -1938,6 +1940,27 @@ export default function App() {
     setAgentRuntime(payload.snapshot);
     setRuntimeNotice(`Released ${compact(task.task_id, 24)} as ${payload.task.status}.`);
     setNotice("Runtime task lease released.");
+    await refreshEngagement(currentEngagementId);
+  }
+
+  async function cancelSelectedRuntimeTask() {
+    if (!currentEngagementId) {
+      throw new Error("Create or select an engagement first.");
+    }
+    const task = requireSelectedRuntimeTask();
+    const body: AgentRuntimeTaskCancelRequest = {
+      actor_id: "operator",
+      reason:
+        runtimeLeaseForm.releaseReason.trim() ||
+        runtimeLeaseForm.branchReason.trim() ||
+        "operator cancelled runtime task from Web console",
+      metadata: { cancelled_from_web: true },
+    };
+    const payload = (await api.cancelAgentRuntimeTask(currentEngagementId, task.task_id, body)) as AgentRuntimeMutationResponse;
+    setAgentRuntime(payload.snapshot);
+    setSelectedRuntimeTaskId(payload.task.task_id);
+    setRuntimeNotice(`Cancelled ${compact(task.task_id, 24)} and released any active lease.`);
+    setNotice("Runtime task cancelled.");
     await refreshEngagement(currentEngagementId);
   }
 
@@ -5098,6 +5121,12 @@ export default function App() {
                         </button>
                         <button onClick={() => runAction(releaseSelectedRuntimeTask, "Release runtime task failed")}>
                           Release
+                        </button>
+                        <button
+                          onClick={() => runAction(cancelSelectedRuntimeTask, "Cancel runtime task failed")}
+                          disabled={["completed", "cancelled"].includes(selectedRuntimeTask.status)}
+                        >
+                          Cancel task
                         </button>
                         <button onClick={() => runAction(reapExpiredRuntimeLeases, "Reap expired runtime leases failed")}>
                           Reap expired
