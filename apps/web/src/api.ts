@@ -132,6 +132,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  dispatchAgentRuntimeTasks: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime:dispatch`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   updateAgentRuntimeTask: (engagementId: string, taskId: string, body: unknown) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/tasks/${encodeURIComponent(taskId)}:update`, {
       method: "POST",

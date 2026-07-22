@@ -727,6 +727,57 @@ export interface AgentRuntimeSchedulerTickResponse {
   snapshot: AgentRuntimeSnapshot;
 }
 
+export interface AgentRuntimeDispatchRequest {
+  actor_id?: string;
+  ensure_plan_materialized?: boolean;
+  include_planned?: boolean;
+  include_waiting_user?: boolean;
+  include_completed?: boolean;
+  agent_roles?: string[];
+  worker_kinds?: string[];
+  target_asset_ids?: string[];
+  host_run_id?: string | null;
+  max_tasks?: number;
+  max_active_leases?: number;
+  per_role_limit?: Record<string, number>;
+  ttl_seconds?: number;
+  holder_prefix?: string;
+  worker_id_prefix?: string;
+  dry_run?: boolean;
+  ingest_passive_candidates?: boolean;
+  passive_profile?: Record<string, unknown> | null;
+  web_surface_profile?: Record<string, unknown> | null;
+  reason?: string;
+}
+
+export interface AgentRuntimeDispatchTaskResult {
+  task_id: string;
+  agent_role: string;
+  worker_kind: string;
+  status: string;
+  summary: string;
+  report_id?: string | null;
+  blockers: string[];
+  evidence_refs: string[];
+  artifact_refs: string[];
+  metrics: Record<string, number | string | boolean>;
+  event_ids: string[];
+  skipped_reason: string;
+}
+
+export interface AgentRuntimeDispatchResponse {
+  engagement_id: string;
+  dispatch_id: string;
+  tick_id: string;
+  claimed_task_ids: string[];
+  executed_task_ids: string[];
+  skipped_task_ids: string[];
+  task_results: AgentRuntimeDispatchTaskResult[];
+  events: AgentEvent[];
+  metrics: Record<string, number | string | boolean>;
+  snapshot: AgentRuntimeSnapshot;
+}
+
 export interface AgentRuntimeTaskReleaseRequest {
   lease_id?: string;
   status?: string;

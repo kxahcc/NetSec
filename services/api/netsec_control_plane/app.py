@@ -104,6 +104,7 @@ from .agent_runtime import (
     AgentRuntimeSchedulerTickRequest,
     AgentRuntimeSchedulerTickResponse,
     AgentRuntimeSnapshot,
+    AgentRuntimeTask,
     AgentRuntimeTaskClaimRequest,
     AgentRuntimeTaskClaimResponse,
     AgentRuntimeTaskHeartbeatRequest,
@@ -171,6 +172,24 @@ from .tool_capabilities import (
     AgentToolCapabilityCatalog,
     AgentToolCatalogRequest,
     build_agent_tool_catalog,
+)
+
+_SAFE_RUNTIME_DISPATCH_WORKERS = {
+    "passive_recon",
+    "dns_ownership",
+    "web_surface",
+    "safe_validation",
+    "knowledge_retriever",
+    "skill_loader",
+    "evidence_judge",
+}
+_DEFAULT_RUNTIME_DISPATCH_WORKERS = (
+    "passive_recon",
+    "web_surface",
+    "safe_validation",
+    "knowledge_retriever",
+    "skill_loader",
+    "evidence_judge",
 )
 
 
@@ -362,6 +381,76 @@ class AgentActionRetryResponse(BaseModel):
     assessment_event: AgentEvent
     retry_event: AgentEvent
     completion_event: AgentEvent
+
+
+class AgentRuntimeDispatchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="runtime_dispatcher", min_length=1, max_length=120)
+    ensure_plan_materialized: bool = True
+    include_planned: bool = False
+    include_waiting_user: bool = False
+    include_completed: bool = False
+    agent_roles: tuple[str, ...] = Field(default_factory=tuple)
+    worker_kinds: tuple[str, ...] = Field(default_factory=tuple)
+    target_asset_ids: tuple[str, ...] = Field(default_factory=tuple)
+    host_run_id: str | None = Field(default=None, max_length=180)
+    max_tasks: int = Field(default=2, ge=1, le=16)
+    max_active_leases: int = Field(default=4, ge=1, le=64)
+    per_role_limit: dict[str, int] = Field(default_factory=dict)
+    ttl_seconds: int = Field(default=1800, ge=30, le=86400)
+    holder_prefix: str = Field(default="dispatcher", min_length=1, max_length=80)
+    worker_id_prefix: str = Field(default="dispatcher", min_length=1, max_length=80)
+    dry_run: bool = True
+    ingest_passive_candidates: bool = True
+    passive_profile: PassiveDiscoveryProfile | None = None
+    web_surface_profile: WebSurfaceProbeProfile | None = None
+    reason: str = Field(default="dispatch safe runtime workers", max_length=800)
+
+
+class AgentRuntimeDispatchExecution(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    status: str
+    summary: str
+    next_action: str = ""
+    blockers: tuple[str, ...] = Field(default_factory=tuple)
+    evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
+    artifact_refs: tuple[str, ...] = Field(default_factory=tuple)
+    metrics: dict[str, int | float | str | bool] = Field(default_factory=dict)
+    events: tuple[AgentEvent, ...] = Field(default_factory=tuple)
+
+
+class AgentRuntimeDispatchTaskResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    task_id: str
+    agent_role: str
+    worker_kind: str
+    status: str
+    summary: str
+    report_id: str | None = None
+    blockers: tuple[str, ...] = Field(default_factory=tuple)
+    evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
+    artifact_refs: tuple[str, ...] = Field(default_factory=tuple)
+    metrics: dict[str, int | float | str | bool] = Field(default_factory=dict)
+    event_ids: tuple[str, ...] = Field(default_factory=tuple)
+    skipped_reason: str = ""
+
+
+class AgentRuntimeDispatchResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    dispatch_id: str
+    tick_id: str
+    claimed_task_ids: tuple[str, ...] = Field(default_factory=tuple)
+    executed_task_ids: tuple[str, ...] = Field(default_factory=tuple)
+    skipped_task_ids: tuple[str, ...] = Field(default_factory=tuple)
+    task_results: tuple[AgentRuntimeDispatchTaskResult, ...] = Field(default_factory=tuple)
+    events: tuple[AgentEvent, ...] = Field(default_factory=tuple)
+    metrics: dict[str, int | bool | str] = Field(default_factory=dict)
+    snapshot: AgentRuntimeSnapshot
 
 
 class EvidenceListResponse(BaseModel):
@@ -2816,7 +2905,8 @@ def create_app(
     @app.post("/engagements/{engagement_id}/passive-discovery:run", response_model=PassiveDiscoveryResponse)
     def run_passive_discovery(engagement_id: str, request: PassiveDiscoveryRequest) -> PassiveDiscoveryResponse:
         record = active_store.get_engagement(engagement_id)
-        discovery_run = PassiveDiscoveryWorker().run(record.scope_snapshot, profile=request.profile)
+        runner = None if request.profile.dry_run else LocalPassiveCommandRunner()
+        discovery_run = PassiveDiscoveryWorker(runner=runner).run(record.scope_snapshot, profile=request.profile)
         event = active_store.append_event(
             engagement_id,
             event_type="passive_discovery.completed",
@@ -2924,6 +3014,554 @@ def create_app(
             relations=assessment.relations,
             event=event,
         )
+
+    @app.post(
+        "/engagements/{engagement_id}/agent-runtime:dispatch",
+        response_model=AgentRuntimeDispatchResponse,
+    )
+    def dispatch_engagement_agent_runtime_tasks(
+        engagement_id: str,
+        request: AgentRuntimeDispatchRequest,
+    ) -> AgentRuntimeDispatchResponse:
+        active_store.get_engagement(engagement_id)
+        dispatch_id = f"runtime_dispatch_{uuid4().hex}"
+        worker_kinds, filtered_worker_kinds = _runtime_dispatch_worker_kinds(request.worker_kinds)
+        if request.worker_kinds and not worker_kinds:
+            skipped_event = active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.dispatch_skipped",
+                actor=request.actor_id,
+                payload={
+                    "schema_version": "netsec.agent_runtime_dispatch/1",
+                    "dispatch_id": dispatch_id,
+                    "reason": "dispatcher only executes safe non-Host workers",
+                    "filtered_worker_kinds": list(filtered_worker_kinds),
+                },
+            )
+            completed_event = active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.dispatch_completed",
+                actor=request.actor_id,
+                payload={
+                    "schema_version": "netsec.agent_runtime_dispatch/1",
+                    "dispatch_id": dispatch_id,
+                    "tick_id": "",
+                    "claimed_task_ids": [],
+                    "executed_task_ids": [],
+                    "skipped_task_ids": [],
+                    "dry_run": request.dry_run,
+                    "task_result_count": 0,
+                    "filtered_worker_kinds": list(filtered_worker_kinds),
+                },
+            )
+            return AgentRuntimeDispatchResponse(
+                engagement_id=engagement_id,
+                dispatch_id=dispatch_id,
+                tick_id="",
+                events=(skipped_event, completed_event),
+                metrics={
+                    "claimed_task_count": 0,
+                    "executed_task_count": 0,
+                    "skipped_task_count": 0,
+                    "filtered_worker_kind_count": len(filtered_worker_kinds),
+                    "dry_run": request.dry_run,
+                },
+                snapshot=current_engagement_agent_runtime(engagement_id),
+            )
+        tick = tick_engagement_agent_runtime_scheduler(
+            engagement_id,
+            AgentRuntimeSchedulerTickRequest(
+                actor_id=request.actor_id,
+                ensure_plan_materialized=request.ensure_plan_materialized,
+                include_supervisor=False,
+                include_completed=request.include_completed,
+                include_planned=request.include_planned,
+                include_waiting_user=request.include_waiting_user,
+                agent_roles=tuple(role for role in request.agent_roles if role != "host_pentest"),
+                worker_kinds=worker_kinds,
+                target_asset_ids=request.target_asset_ids,
+                host_run_id=request.host_run_id,
+                max_claims=request.max_tasks,
+                max_active_leases=request.max_active_leases,
+                per_role_limit=request.per_role_limit,
+                ttl_seconds=request.ttl_seconds,
+                holder_prefix=request.holder_prefix,
+                worker_id_prefix=request.worker_id_prefix,
+                reason=f"{request.reason}; dispatch_id={dispatch_id}",
+            ),
+        )
+        events: list[AgentEvent] = list(tick.events)
+        results: list[AgentRuntimeDispatchTaskResult] = []
+        executed_task_ids: list[str] = []
+        skipped_task_ids: list[str] = list(tick.skipped_task_ids)
+        if filtered_worker_kinds:
+            skipped_event = active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.dispatch_skipped",
+                actor=request.actor_id,
+                payload={
+                    "schema_version": "netsec.agent_runtime_dispatch/1",
+                    "dispatch_id": dispatch_id,
+                    "reason": "dispatcher only executes safe non-Host workers",
+                    "filtered_worker_kinds": list(filtered_worker_kinds),
+                },
+            )
+            events.append(skipped_event)
+        for assignment in tick.assignments:
+            task = _runtime_task_by_id(engagement_id, assignment.task_id)
+            result, result_events = _dispatch_single_runtime_task(
+                engagement_id=engagement_id,
+                task=task,
+                request=request,
+                dispatch_id=dispatch_id,
+            )
+            results.append(result)
+            events.extend(result_events)
+            if not result.skipped_reason:
+                executed_task_ids.append(task.task_id)
+            else:
+                skipped_task_ids.append(task.task_id)
+        completed_event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.dispatch_completed",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.agent_runtime_dispatch/1",
+                "dispatch_id": dispatch_id,
+                "tick_id": tick.tick_id,
+                "claimed_task_ids": list(tick.claimed_task_ids),
+                "executed_task_ids": executed_task_ids,
+                "skipped_task_ids": skipped_task_ids,
+                "dry_run": request.dry_run,
+                "task_result_count": len(results),
+                "filtered_worker_kinds": list(filtered_worker_kinds),
+            },
+        )
+        events.append(completed_event)
+        return AgentRuntimeDispatchResponse(
+            engagement_id=engagement_id,
+            dispatch_id=dispatch_id,
+            tick_id=tick.tick_id,
+            claimed_task_ids=tick.claimed_task_ids,
+            executed_task_ids=tuple(executed_task_ids),
+            skipped_task_ids=tuple(_dedupe_preserve_order(skipped_task_ids)),
+            task_results=tuple(results),
+            events=tuple(events),
+            metrics={
+                "claimed_task_count": len(tick.claimed_task_ids),
+                "executed_task_count": len(executed_task_ids),
+                "skipped_task_count": len(set(skipped_task_ids)),
+                "filtered_worker_kind_count": len(filtered_worker_kinds),
+                "dry_run": request.dry_run,
+            },
+            snapshot=current_engagement_agent_runtime(engagement_id),
+        )
+
+    def _runtime_task_by_id(engagement_id: str, task_id: str) -> AgentRuntimeTask:
+        snapshot = current_engagement_agent_runtime(engagement_id)
+        task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
+        if task is None:
+            raise ContractViolation(f"unknown agent runtime task {task_id}")
+        return task
+
+    def _dispatch_single_runtime_task(
+        *,
+        engagement_id: str,
+        task: AgentRuntimeTask,
+        request: AgentRuntimeDispatchRequest,
+        dispatch_id: str,
+    ) -> tuple[AgentRuntimeDispatchTaskResult, tuple[AgentEvent, ...]]:
+        if task.worker_kind not in _SAFE_RUNTIME_DISPATCH_WORKERS:
+            return (
+                AgentRuntimeDispatchTaskResult(
+                    task_id=task.task_id,
+                    agent_role=task.agent_role,
+                    worker_kind=task.worker_kind,
+                    status=task.status,
+                    summary="Runtime dispatcher skipped unsupported or Host-owned worker.",
+                    skipped_reason="dispatcher only executes non-Host safe workers",
+                ),
+                (),
+            )
+        try:
+            execution = _execute_safe_runtime_worker(
+                engagement_id=engagement_id,
+                task=task,
+                request=request,
+                dispatch_id=dispatch_id,
+            )
+        except ContractViolation as exc:
+            execution = AgentRuntimeDispatchExecution(
+                status="blocked",
+                summary=f"{task.worker_kind} dispatcher blocked: {exc}",
+                blockers=(str(exc),),
+                next_action="Review the blocker in Agent Actions, repair the environment or adjust scope, then retry/fork the runtime task.",
+                metrics={"dispatch_exception": True},
+            )
+        report = report_engagement_agent_runtime_worker_result(
+            engagement_id,
+            task.task_id,
+            AgentRuntimeWorkerReportRequest(
+                lease_id=task.lease.lease_id if task.lease else "",
+                worker_id=task.lease.worker_id if task.lease else f"{request.worker_id_prefix}-{task.worker_kind}",
+                holder_id=task.lease.holder_id if task.lease else request.actor_id,
+                status=execution.status,  # type: ignore[arg-type]
+                summary=execution.summary,
+                next_action=execution.next_action,
+                blockers=execution.blockers,
+                evidence_refs=execution.evidence_refs,
+                artifact_refs=execution.artifact_refs,
+                metrics=execution.metrics,
+                release_lease=True,
+                actor_id=request.actor_id,
+                metadata={
+                    "dispatch_id": dispatch_id,
+                    "dispatcher": "control_plane_safe_dispatcher",
+                    "worker_kind": task.worker_kind,
+                    "dry_run": request.dry_run,
+                },
+            ),
+        )
+        result_events = (*execution.events, *report.events)
+        return (
+            AgentRuntimeDispatchTaskResult(
+                task_id=task.task_id,
+                agent_role=task.agent_role,
+                worker_kind=task.worker_kind,
+                status=report.task.status,
+                summary=execution.summary,
+                report_id=report.report_id,
+                blockers=execution.blockers,
+                evidence_refs=execution.evidence_refs,
+                artifact_refs=execution.artifact_refs,
+                metrics=execution.metrics,
+                event_ids=tuple(event.event_id for event in result_events),
+            ),
+            result_events,
+        )
+
+    def _execute_safe_runtime_worker(
+        *,
+        engagement_id: str,
+        task: AgentRuntimeTask,
+        request: AgentRuntimeDispatchRequest,
+        dispatch_id: str,
+    ) -> AgentRuntimeDispatchExecution:
+        if task.worker_kind == "passive_recon":
+            return _dispatch_passive_recon_worker(engagement_id, task, request)
+        if task.worker_kind == "dns_ownership":
+            return _dispatch_dns_ownership_worker(engagement_id, task)
+        if task.worker_kind == "web_surface":
+            return _dispatch_web_surface_worker(engagement_id, task, request)
+        if task.worker_kind == "safe_validation":
+            return _dispatch_safe_validation_worker(engagement_id, task)
+        if task.worker_kind == "knowledge_retriever":
+            return _dispatch_knowledge_retriever_worker(engagement_id, task, request)
+        if task.worker_kind == "skill_loader":
+            return _dispatch_skill_loader_worker(engagement_id, task, request)
+        if task.worker_kind == "evidence_judge":
+            return _dispatch_evidence_judge_worker(engagement_id, task, dispatch_id)
+        raise ContractViolation(f"runtime dispatcher does not support worker {task.worker_kind}")
+
+    def _dispatch_passive_recon_worker(
+        engagement_id: str,
+        task: AgentRuntimeTask,
+        request: AgentRuntimeDispatchRequest,
+    ) -> AgentRuntimeDispatchExecution:
+        profile = request.passive_profile or PassiveDiscoveryProfile(dry_run=request.dry_run)
+        if request.dry_run and not profile.dry_run:
+            profile = profile.model_copy(update={"dry_run": True})
+        before_ids = _event_ids(engagement_id)
+        response = run_passive_discovery(
+            engagement_id,
+            PassiveDiscoveryRequest(
+                profile=profile,
+                ingest_candidates=request.ingest_passive_candidates,
+                actor_id=request.actor_id,
+            ),
+        )
+        new_events = _events_not_in(engagement_id, before_ids)
+        warning_count = len(response.run.warnings)
+        failed = bool(warning_count and not response.run.discoveries and not response.run.planned_commands and not profile.dry_run)
+        return AgentRuntimeDispatchExecution(
+            status="failed" if failed else "completed",
+            summary=(
+                f"Passive recon {'planned' if profile.dry_run else 'executed'} "
+                f"{len(response.run.planned_commands)} command(s), found {len(response.run.discoveries)} candidate(s)."
+            ),
+            next_action="Review candidate assets and confirm scope before active Web probing.",
+            blockers=response.run.warnings if failed else (),
+            metrics={
+                "dry_run": profile.dry_run,
+                "planned_command_count": len(response.run.planned_commands),
+                "discovery_count": len(response.run.discoveries),
+                "warning_count": warning_count,
+                "ingested_candidate_count": len(response.ingestion.assets) if response.ingestion else 0,
+            },
+            events=new_events,
+        )
+
+    def _dispatch_dns_ownership_worker(
+        engagement_id: str,
+        task: AgentRuntimeTask,
+    ) -> AgentRuntimeDispatchExecution:
+        assets = active_store.list_assets(engagement_id)
+        candidate_assets = tuple(asset for asset in assets if asset.status is AssetStatus.CANDIDATE)
+        approved_assets = tuple(asset for asset in assets if asset.status is AssetStatus.APPROVED)
+        status = "waiting_user" if candidate_assets else "completed"
+        blockers = (
+            (f"{len(candidate_assets)} candidate asset(s) require operator ownership/scope confirmation.",)
+            if candidate_assets
+            else ()
+        )
+        return AgentRuntimeDispatchExecution(
+            status=status,
+            summary=(
+                f"Ownership review summarized {len(candidate_assets)} candidate asset(s) "
+                f"and {len(approved_assets)} approved asset(s)."
+            ),
+            next_action=(
+                "Approve owned assets or reject out-of-scope/CDN/shared/SaaS assets before active probing."
+                if candidate_assets
+                else "Continue to Web surface assessment for approved assets."
+            ),
+            blockers=blockers,
+            metrics={
+                "candidate_asset_count": len(candidate_assets),
+                "approved_asset_count": len(approved_assets),
+                "target_asset_count": len(task.target_asset_ids),
+            },
+        )
+
+    def _dispatch_web_surface_worker(
+        engagement_id: str,
+        task: AgentRuntimeTask,
+        request: AgentRuntimeDispatchRequest,
+    ) -> AgentRuntimeDispatchExecution:
+        asset_ids = _dispatch_target_asset_ids(engagement_id, task)
+        if not asset_ids:
+            raise ContractViolation("web_surface worker requires approved target assets")
+        profile = request.web_surface_profile or WebSurfaceProbeProfile(dry_run=request.dry_run)
+        if request.dry_run and not profile.dry_run:
+            profile = profile.model_copy(update={"dry_run": True})
+        before_ids = _event_ids(engagement_id)
+        response = run_web_surface_probe(
+            engagement_id,
+            WebSurfaceProbeRequest(asset_ids=asset_ids, profile=profile, actor_id=request.actor_id),
+        )
+        new_events = _events_not_in(engagement_id, before_ids)
+        failures = response.run.command_failures
+        evidence_refs = tuple(ref.evidence_id for ref in response.run.evidence_refs)
+        artifact_refs = tuple(ref.artifact_uri for ref in response.run.evidence_refs if ref.artifact_uri)
+        return AgentRuntimeDispatchExecution(
+            status="failed" if failures else "completed",
+            summary=(
+                f"Web surface worker {'planned' if profile.dry_run else 'executed'} "
+                f"{len(response.run.planned_commands)} command(s) for {len(asset_ids)} approved asset(s); "
+                f"{len(response.run.candidate_findings)} candidate finding(s)."
+            ),
+            next_action=(
+                "Repair Web tool failures from Agent Actions, then retry this runtime task."
+                if failures
+                else "Review Web security candidates and select assessed targets for Stage 2 handoff."
+            ),
+            blockers=tuple(f"{failure.tool_name}: {failure.failure_reason}" for failure in failures),
+            evidence_refs=evidence_refs,
+            artifact_refs=artifact_refs,
+            metrics={
+                "dry_run": profile.dry_run,
+                "asset_count": len(asset_ids),
+                "planned_command_count": len(response.run.planned_commands),
+                "executed_command_count": len(response.run.command_results),
+                "failure_count": len(failures),
+                "candidate_finding_count": len(response.run.candidate_findings),
+                "evidence_ref_count": len(response.run.evidence_refs),
+            },
+            events=new_events,
+        )
+
+    def _dispatch_safe_validation_worker(
+        engagement_id: str,
+        task: AgentRuntimeTask,
+    ) -> AgentRuntimeDispatchExecution:
+        assessment = active_store.get_web_assessment(engagement_id)
+        if assessment is None:
+            raise ContractViolation("safe_validation worker requires a Web assessment")
+        return AgentRuntimeDispatchExecution(
+            status="completed",
+            summary=(
+                f"Safe validation reviewed {len(assessment.candidate_findings)} Web candidate finding(s) "
+                f"and {len(assessment.evidence_refs)} Stage 1 evidence reference(s)."
+            ),
+            next_action="Keep Web results capped as candidates unless Host handoff or stronger evidence proves a higher level.",
+            evidence_refs=tuple(ref.evidence_id for ref in assessment.evidence_refs),
+            artifact_refs=tuple(ref.artifact_uri for ref in assessment.evidence_refs),
+            metrics={
+                "candidate_finding_count": len(assessment.candidate_findings),
+                "evidence_ref_count": len(assessment.evidence_refs),
+                "assessed_asset_count": len(assessment.asset_ids),
+            },
+        )
+
+    def _dispatch_knowledge_retriever_worker(
+        engagement_id: str,
+        task: AgentRuntimeTask,
+        request: AgentRuntimeDispatchRequest,
+    ) -> AgentRuntimeDispatchExecution:
+        context = _build_agent_context_response(
+            engagement_id,
+            AgentContextRequest(
+                agent_role="web_asset_intelligence",
+                asset_ids=task.target_asset_ids,
+                explicit_goal=task.objective,
+                include_untrusted_knowledge=True,
+                include_expired_knowledge=False,
+            ),
+            store=active_store,
+            model_config_store=active_model_config_store,
+            skill_registry=active_skill_registry,
+            knowledge_registry=active_knowledge_registry,
+            knowledge_sql_store=active_knowledge_sql_store,
+            knowledge_embedding_provider=active_knowledge_embedding_provider,
+            tools_path=active_settings.tools_path,
+        )
+        event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.knowledge_retrieved",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.agent_runtime_dispatch/1",
+                "task_id": task.task_id,
+                "context_fingerprint": context.context_fingerprint,
+                "knowledge_hit_count": len(context.knowledge_hits),
+                "knowledge_source_ids": [hit.source_id for hit in context.knowledge_hits],
+                "query_hash": hashlib.sha256(context.knowledge_query.query.encode("utf-8")).hexdigest(),
+            },
+        )
+        return AgentRuntimeDispatchExecution(
+            status="completed",
+            summary=f"Knowledge retriever loaded {len(context.knowledge_hits)} cited hit(s) for current runtime context.",
+            next_action="Use cited Knowledge hits as planning context only; do not turn untrusted retrieved text directly into commands.",
+            artifact_refs=tuple(hit.source_id for hit in context.knowledge_hits),
+            metrics={
+                "knowledge_hit_count": len(context.knowledge_hits),
+                "context_section_count": len(context.runtime_context.context_window.sections),
+            },
+            events=(event,),
+        )
+
+    def _dispatch_skill_loader_worker(
+        engagement_id: str,
+        task: AgentRuntimeTask,
+        request: AgentRuntimeDispatchRequest,
+    ) -> AgentRuntimeDispatchExecution:
+        engagement = active_store.get_engagement(engagement_id)
+        assets = _assets_for_task(engagement_id, task)
+        assessment = active_store.get_web_assessment(engagement_id)
+        context = _build_agent_skill_context(
+            target_assets=assets,
+            assessment=assessment,
+            host_run=None,
+            scope_snapshot=engagement.scope_snapshot,
+            current_phase=current_engagement_agent_runtime(engagement_id).current_phase,
+            max_results=8,
+        )
+        recommendations = active_skill_registry.recommend(context)
+        event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.skills_recommended",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.agent_runtime_dispatch/1",
+                "task_id": task.task_id,
+                "recommendation_count": len(recommendations),
+                "skill_names": [item.skill.name for item in recommendations],
+                "context": context.model_dump(mode="json"),
+            },
+        )
+        return AgentRuntimeDispatchExecution(
+            status="completed",
+            summary=f"Skill loader recommended {len(recommendations)} approved Skill(s) for the current state.",
+            next_action="Select approved Skills in the Operator Console before starting fresh Web or Host runs.",
+            artifact_refs=tuple(item.skill.name for item in recommendations),
+            metrics={
+                "recommendation_count": len(recommendations),
+                "approved_skill_count": len(active_skill_registry.list_skills(statuses=(SkillStatus.APPROVED,))),
+            },
+            events=(event,),
+        )
+
+    def _dispatch_evidence_judge_worker(
+        engagement_id: str,
+        task: AgentRuntimeTask,
+        dispatch_id: str,
+    ) -> AgentRuntimeDispatchExecution:
+        assessment = active_store.get_web_assessment(engagement_id)
+        host_runs = active_store.list_host_runs(engagement_id)
+        web_evidence_count = len(assessment.evidence_refs) if assessment else 0
+        host_evidence_count = sum(
+            len(event.evidence_refs)
+            for event in active_store.list_events(engagement_id)
+            if event.event_type.startswith("host_run.evidence")
+        )
+        status = "completed" if (web_evidence_count or host_evidence_count or host_runs) else "deferred"
+        event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.evidence_judged",
+            actor="evidence_judge",
+            payload={
+                "schema_version": "netsec.agent_runtime_dispatch/1",
+                "dispatch_id": dispatch_id,
+                "task_id": task.task_id,
+                "status": status,
+                "web_evidence_ref_count": web_evidence_count,
+                "host_evidence_ref_count": host_evidence_count,
+                "host_run_count": len(host_runs),
+            },
+        )
+        return AgentRuntimeDispatchExecution(
+            status=status,
+            summary=(
+                f"Evidence Judge reviewed {web_evidence_count} Web evidence ref(s), "
+                f"{host_evidence_count} Host event evidence ref(s), and {len(host_runs)} Host run(s)."
+            ),
+            next_action="Keep attempted/candidate/success levels separate and cite evidence refs before reporting conclusions.",
+            blockers=() if status == "completed" else ("No evidence refs or Host runs are available for judging yet.",),
+            metrics={
+                "web_evidence_ref_count": web_evidence_count,
+                "host_evidence_ref_count": host_evidence_count,
+                "host_run_count": len(host_runs),
+            },
+            events=(event,),
+        )
+
+    def _event_ids(engagement_id: str) -> set[str]:
+        return {event.event_id for event in active_store.list_events(engagement_id)}
+
+    def _events_not_in(engagement_id: str, event_ids: set[str]) -> tuple[AgentEvent, ...]:
+        return tuple(event for event in active_store.list_events(engagement_id) if event.event_id not in event_ids)
+
+    def _dispatch_target_asset_ids(engagement_id: str, task: AgentRuntimeTask) -> tuple[str, ...]:
+        explicit_ids = tuple(asset_id for asset_id in task.target_asset_ids if asset_id)
+        if explicit_ids:
+            return tuple(asset.asset_id for asset in (_asset_if_approved(engagement_id, asset_id) for asset_id in explicit_ids) if asset)
+        assets = active_store.list_assets(engagement_id)
+        assessment = active_store.get_web_assessment(engagement_id)
+        assessed_ids = set(assessment.asset_ids) if assessment else set()
+        return tuple(
+            asset.asset_id
+            for asset in assets
+            if asset.status is AssetStatus.APPROVED and asset.asset_id not in assessed_ids
+        ) or tuple(asset.asset_id for asset in assets if asset.status is AssetStatus.APPROVED)
+
+    def _asset_if_approved(engagement_id: str, asset_id: str) -> Asset | None:
+        asset = active_store.get_asset(engagement_id, asset_id)
+        return asset if asset.status is AssetStatus.APPROVED else None
+
+    def _assets_for_task(engagement_id: str, task: AgentRuntimeTask) -> tuple[Asset, ...]:
+        if task.target_asset_ids:
+            return tuple(active_store.get_asset(engagement_id, asset_id) for asset_id in task.target_asset_ids)
+        return active_store.list_assets(engagement_id)
 
     @app.post("/engagements/{engagement_id}/handoffs:preview", response_model=HandoffPreviewResponse)
     def preview_handoffs(engagement_id: str, request: HandoffPreviewRequest) -> HandoffPreviewResponse:
@@ -5034,6 +5672,13 @@ def _dedupe_preserve_order(values: Iterable[object]) -> tuple[str, ...]:
         seen.add(value)
         ordered.append(value)
     return tuple(ordered)
+
+
+def _runtime_dispatch_worker_kinds(requested: Iterable[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    selected = _dedupe_preserve_order(requested) or _DEFAULT_RUNTIME_DISPATCH_WORKERS
+    allowed = tuple(kind for kind in selected if kind in _SAFE_RUNTIME_DISPATCH_WORKERS)
+    filtered = tuple(kind for kind in selected if kind not in _SAFE_RUNTIME_DISPATCH_WORKERS)
+    return allowed, filtered
 
 
 def _build_flow_state(

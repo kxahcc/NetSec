@@ -13,6 +13,8 @@ import type {
   AgentRuntimeSnapshot,
   AgentRuntimeTask,
   AgentRuntimeTaskCreateRequest,
+  AgentRuntimeDispatchRequest,
+  AgentRuntimeDispatchResponse,
   AgentRuntimeTaskHeartbeatRequest,
   AgentRuntimeTaskClaimRequest,
   AgentRuntimeTaskClaimResponse,
@@ -684,6 +686,26 @@ export default function App() {
     workerIdPrefix: "worker",
     reason: "scheduler tick",
   });
+  const [runtimeDispatchForm, setRuntimeDispatchForm] = useState({
+    ensurePlanMaterialized: true,
+    includePlanned: false,
+    includeWaitingUser: false,
+    includeCompleted: false,
+    agentRoles: "",
+    workerKinds: "",
+    targetAssetIds: "",
+    hostRunId: "",
+    maxTasks: "2",
+    maxActiveLeases: "4",
+    perRoleLimitJson: "{}",
+    ttlSeconds: "1800",
+    holderPrefix: "dispatcher",
+    workerIdPrefix: "dispatcher",
+    dryRun: true,
+    ingestPassiveCandidates: true,
+    reason: "dispatch safe runtime workers",
+  });
+  const [lastRuntimeDispatch, setLastRuntimeDispatch] = useState<AgentRuntimeDispatchResponse | null>(null);
   const [agentContextNotice, setAgentContextNotice] = useState("Load guidance to inspect the current autonomy envelope.");
   const [runtimeNotice, setRuntimeNotice] = useState("Create or select a runtime task to edit it from the web console.");
   const [memoryNotice, setMemoryNotice] = useState("Conversation memory is derived from the engagement event stream.");
@@ -898,6 +920,7 @@ export default function App() {
       setAgentContext(null);
       setAgentToolCatalog(null);
       setAgentRuntime(null);
+      setLastRuntimeDispatch(null);
       setConversationMemory(null);
       setQuotaState(null);
       setSelectedMemoryId("");
@@ -1323,6 +1346,31 @@ export default function App() {
     };
   }
 
+  function runtimeDispatchRequest(): AgentRuntimeDispatchRequest {
+    return {
+      actor_id: "runtime_dispatcher",
+      ensure_plan_materialized: runtimeDispatchForm.ensurePlanMaterialized,
+      include_planned: runtimeDispatchForm.includePlanned,
+      include_waiting_user: runtimeDispatchForm.includeWaitingUser,
+      include_completed: runtimeDispatchForm.includeCompleted,
+      agent_roles: splitListText(runtimeDispatchForm.agentRoles),
+      worker_kinds: splitListText(runtimeDispatchForm.workerKinds),
+      target_asset_ids: runtimeDispatchForm.targetAssetIds.trim()
+        ? splitListText(runtimeDispatchForm.targetAssetIds)
+        : selectedAssetIds,
+      host_run_id: runtimeDispatchForm.hostRunId.trim() || selectedHostRunId || null,
+      max_tasks: optionalInt(runtimeDispatchForm.maxTasks) ?? 2,
+      max_active_leases: optionalInt(runtimeDispatchForm.maxActiveLeases) ?? 4,
+      per_role_limit: parseNumberRecord(runtimeDispatchForm.perRoleLimitJson),
+      ttl_seconds: optionalInt(runtimeDispatchForm.ttlSeconds) ?? 1800,
+      holder_prefix: runtimeDispatchForm.holderPrefix.trim() || "dispatcher",
+      worker_id_prefix: runtimeDispatchForm.workerIdPrefix.trim() || "dispatcher",
+      dry_run: runtimeDispatchForm.dryRun,
+      ingest_passive_candidates: runtimeDispatchForm.ingestPassiveCandidates,
+      reason: runtimeDispatchForm.reason.trim() || "dispatch safe runtime workers",
+    };
+  }
+
   async function materializeAgentRuntimePlan() {
     if (!currentEngagementId) {
       throw new Error("Create or select an engagement first.");
@@ -1358,6 +1406,26 @@ export default function App() {
       `Scheduler ${compact(payload.tick_id, 24)} assigned ${payload.assignments.length} task(s), materialized ${payload.materialized_task_ids.length}.`,
     );
     setNotice(`Runtime scheduler tick assigned ${payload.assignments.length} task(s).`);
+    await refreshEngagement(currentEngagementId);
+  }
+
+  async function dispatchAgentRuntimeTasks() {
+    if (!currentEngagementId) {
+      throw new Error("Create or select an engagement first.");
+    }
+    const payload = (await api.dispatchAgentRuntimeTasks(
+      currentEngagementId,
+      runtimeDispatchRequest(),
+    )) as AgentRuntimeDispatchResponse;
+    setAgentRuntime(payload.snapshot);
+    setLastRuntimeDispatch(payload);
+    if (payload.task_results.length) {
+      setSelectedRuntimeTaskId(payload.task_results[0].task_id);
+    }
+    setRuntimeNotice(
+      `Dispatch ${compact(payload.dispatch_id, 24)} executed ${payload.executed_task_ids.length}/${payload.claimed_task_ids.length} claimed task(s).`,
+    );
+    setNotice(`Runtime dispatcher executed ${payload.executed_task_ids.length} safe worker task(s).`);
     await refreshEngagement(currentEngagementId);
   }
 
@@ -3689,6 +3757,176 @@ export default function App() {
                       Run scheduler tick
                     </button>
                   </div>
+                </div>
+              </details>
+              <details open>
+                <summary>Dispatch safe workers</summary>
+                <div className="callout">
+                  <p className="muted">
+                    Claim and execute a bounded batch of safe non-Host workers through the same scheduler, worker-report
+                    and Agent Action queue. Host Pentest execution remains a separate explicit Start action.
+                  </p>
+                  <div className="form-grid three-col">
+                    <label>
+                      Agent roles
+                      <input
+                        placeholder="blank = safe default roles"
+                        value={runtimeDispatchForm.agentRoles}
+                        onChange={(event) => setRuntimeDispatchForm({ ...runtimeDispatchForm, agentRoles: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Worker kinds
+                      <input
+                        placeholder="blank = passive,web,knowledge,skill,evidence"
+                        value={runtimeDispatchForm.workerKinds}
+                        onChange={(event) => setRuntimeDispatchForm({ ...runtimeDispatchForm, workerKinds: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Max tasks
+                      <input
+                        type="number"
+                        min="1"
+                        max="16"
+                        value={runtimeDispatchForm.maxTasks}
+                        onChange={(event) => setRuntimeDispatchForm({ ...runtimeDispatchForm, maxTasks: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Max active leases
+                      <input
+                        type="number"
+                        min="1"
+                        max="64"
+                        value={runtimeDispatchForm.maxActiveLeases}
+                        onChange={(event) => setRuntimeDispatchForm({ ...runtimeDispatchForm, maxActiveLeases: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Per-role limit JSON
+                      <input
+                        placeholder='{"web_asset_intelligence":2}'
+                        value={runtimeDispatchForm.perRoleLimitJson}
+                        onChange={(event) => setRuntimeDispatchForm({ ...runtimeDispatchForm, perRoleLimitJson: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      TTL seconds
+                      <input
+                        type="number"
+                        min="30"
+                        value={runtimeDispatchForm.ttlSeconds}
+                        onChange={(event) => setRuntimeDispatchForm({ ...runtimeDispatchForm, ttlSeconds: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Target assets
+                      <input
+                        placeholder={selectedAssetIds.length ? selectedAssetIds.join(", ") : "blank = selected assets / any"}
+                        value={runtimeDispatchForm.targetAssetIds}
+                        onChange={(event) => setRuntimeDispatchForm({ ...runtimeDispatchForm, targetAssetIds: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Host run
+                      <input
+                        placeholder={selectedHostRunId || "optional host run filter"}
+                        value={runtimeDispatchForm.hostRunId}
+                        onChange={(event) => setRuntimeDispatchForm({ ...runtimeDispatchForm, hostRunId: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Dispatch reason
+                      <input
+                        value={runtimeDispatchForm.reason}
+                        onChange={(event) => setRuntimeDispatchForm({ ...runtimeDispatchForm, reason: event.target.value })}
+                      />
+                    </label>
+                  </div>
+                  <div className="checkbox-row">
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={runtimeDispatchForm.ensurePlanMaterialized}
+                        onChange={(event) =>
+                          setRuntimeDispatchForm({ ...runtimeDispatchForm, ensurePlanMaterialized: event.target.checked })
+                        }
+                      />
+                      Ensure plan materialized
+                    </label>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={runtimeDispatchForm.includePlanned}
+                        onChange={(event) => setRuntimeDispatchForm({ ...runtimeDispatchForm, includePlanned: event.target.checked })}
+                      />
+                      Include planned
+                    </label>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={runtimeDispatchForm.includeWaitingUser}
+                        onChange={(event) =>
+                          setRuntimeDispatchForm({ ...runtimeDispatchForm, includeWaitingUser: event.target.checked })
+                        }
+                      />
+                      Include waiting-user
+                    </label>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={runtimeDispatchForm.includeCompleted}
+                        onChange={(event) => setRuntimeDispatchForm({ ...runtimeDispatchForm, includeCompleted: event.target.checked })}
+                      />
+                      Include completed
+                    </label>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={runtimeDispatchForm.dryRun}
+                        onChange={(event) => setRuntimeDispatchForm({ ...runtimeDispatchForm, dryRun: event.target.checked })}
+                      />
+                      Dry-run tools
+                    </label>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={runtimeDispatchForm.ingestPassiveCandidates}
+                        onChange={(event) =>
+                          setRuntimeDispatchForm({ ...runtimeDispatchForm, ingestPassiveCandidates: event.target.checked })
+                        }
+                      />
+                      Ingest passive candidates
+                    </label>
+                  </div>
+                  <div className="button-row">
+                    <button className="primary" onClick={() => runAction(dispatchAgentRuntimeTasks, "Runtime dispatch failed")}>
+                      Dispatch safe workers
+                    </button>
+                  </div>
+                  {lastRuntimeDispatch ? (
+                    <div className="compact-list">
+                      <div className="summary-strip">
+                        <Badge tone={lastRuntimeDispatch.executed_task_ids.length ? "ok" : "warn"}>
+                          {lastRuntimeDispatch.executed_task_ids.length} executed
+                        </Badge>
+                        <span>{lastRuntimeDispatch.claimed_task_ids.length} claimed</span>
+                        <span>{lastRuntimeDispatch.skipped_task_ids.length} skipped</span>
+                        <span>{lastRuntimeDispatch.metrics.dry_run ? "dry-run" : "active safe"}</span>
+                      </div>
+                      <ul className="compact-list">
+                        {lastRuntimeDispatch.task_results.slice(0, 4).map((result) => (
+                          <li key={`${lastRuntimeDispatch.dispatch_id}-${result.task_id}`}>
+                            <strong>{result.worker_kind}</strong> <Badge tone={runtimeTaskTone(result.status)}>{result.status}</Badge>
+                            <br />
+                            <span className="muted">{compact(result.summary, 160)}</span>
+                            {result.blockers.length ? <p className="warning-box">{result.blockers.slice(0, 2).join(" / ")}</p> : null}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
                 </div>
               </details>
               <details open>

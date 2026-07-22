@@ -1149,6 +1149,92 @@ def test_control_plane_api_accepts_runtime_worker_report_and_releases_lease() ->
     assert replayed_task["lease"]["status"] == "released"
 
 
+def test_control_plane_api_dispatches_safe_web_surface_runtime_worker() -> None:
+    client = TestClient(create_app())
+    client.post(
+        "/engagements",
+        json={"engagement_id": "eng-agent-runtime-dispatch-1", "root_domains": ["example.test"]},
+    )
+    ingested = client.post(
+        "/engagements/eng-agent-runtime-dispatch-1/assets:ingest",
+        json={
+            "discoveries": [
+                {
+                    "asset_type": "subdomain",
+                    "value": "www.example.test",
+                    "source_id": "manual-1",
+                    "source_type": "operator_manual",
+                }
+            ]
+        },
+    )
+    asset_id = ingested.json()["assets"][0]["asset_id"]
+    client.post(
+        "/engagements/eng-agent-runtime-dispatch-1/assets:approve",
+        json={"asset_ids": [asset_id], "actor_id": "operator"},
+    )
+
+    dispatched = client.post(
+        "/engagements/eng-agent-runtime-dispatch-1/agent-runtime:dispatch",
+        json={
+            "worker_kinds": ["web_surface"],
+            "max_tasks": 1,
+            "dry_run": True,
+            "reason": "unit dispatch web surface worker",
+        },
+    )
+    assessment = client.get("/engagements/eng-agent-runtime-dispatch-1/web-assessment")
+    runtime = client.get("/engagements/eng-agent-runtime-dispatch-1/agent-runtime")
+    events = client.get("/engagements/eng-agent-runtime-dispatch-1/events").json()["events"]
+
+    assert dispatched.status_code == 200
+    payload = dispatched.json()
+    assert payload["metrics"]["executed_task_count"] == 1
+    assert payload["task_results"][0]["worker_kind"] == "web_surface"
+    assert payload["task_results"][0]["status"] == "completed"
+    assert payload["task_results"][0]["metrics"]["dry_run"] is True
+    assert payload["task_results"][0]["metrics"]["planned_command_count"] >= 1
+    assert assessment.json()["assessment_present"] is True
+    assert assessment.json()["asset_ids"] == [asset_id]
+    runtime_task = next(task for task in runtime.json()["tasks"] if task["task_id"] == payload["task_results"][0]["task_id"])
+    assert runtime_task["status"] == "completed"
+    assert runtime_task["lease"]["status"] == "released"
+    assert any(event["event_type"] == "web_surface.assessed" for event in events)
+    assert any(event["event_type"] == "agent_runtime.worker_reported" for event in events)
+    assert any(event["event_type"] == "agent_runtime.dispatch_completed" for event in events)
+
+
+def test_control_plane_api_runtime_dispatch_skips_unsafe_worker_filter() -> None:
+    client = TestClient(create_app())
+    client.post(
+        "/engagements",
+        json={"engagement_id": "eng-agent-runtime-dispatch-safe-filter-1", "root_domains": ["example.test"]},
+    )
+
+    dispatched = client.post(
+        "/engagements/eng-agent-runtime-dispatch-safe-filter-1/agent-runtime:dispatch",
+        json={
+            "worker_kinds": ["host_pentest"],
+            "max_tasks": 1,
+            "dry_run": True,
+            "reason": "unit dispatch unsafe worker should not fall back to all workers",
+        },
+    )
+    runtime = client.get("/engagements/eng-agent-runtime-dispatch-safe-filter-1/agent-runtime").json()
+    events = client.get("/engagements/eng-agent-runtime-dispatch-safe-filter-1/events").json()["events"]
+
+    assert dispatched.status_code == 200
+    payload = dispatched.json()
+    assert payload["claimed_task_ids"] == []
+    assert payload["executed_task_ids"] == []
+    assert payload["metrics"]["executed_task_count"] == 0
+    assert payload["metrics"]["filtered_worker_kind_count"] == 1
+    assert payload["task_results"] == []
+    assert all(task.get("lease") is None for task in runtime["tasks"])
+    assert any(event["event_type"] == "agent_runtime.dispatch_skipped" for event in events)
+    assert any(event["event_type"] == "agent_runtime.dispatch_completed" for event in events)
+
+
 def test_control_plane_api_creates_agent_action_from_blocked_runtime_worker_report() -> None:
     client = TestClient(create_app())
     client.post(
