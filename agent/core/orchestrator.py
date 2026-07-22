@@ -1377,7 +1377,7 @@ class RunOrchestrator:
             return None
         if (
             state.intent.mode in {"rce_confirm", "crash_confirm", "full_lab"}
-            and state.summary.l3_validation
+            and not state.summary.l3_validation
             and not (state.attack_surface_focus or state.attack_surface_selection_confirmed)
             and _attack_surface_branch_candidates(state)
         ):
@@ -2595,10 +2595,17 @@ class RunOrchestrator:
             selected_by = "operator"
             selection_query = _choice_text(choice)
             if not selected:
+                if _operator_choice_declines_attack_surface(choice):
+                    state.attack_surface_selection_confirmed = True
+                    refresh_state_derived_fields(state)
                 payload = {
                     "choice": selection_query,
                     "candidate_count": len(candidates),
-                    "reason": "Operator choice did not match an attack surface; selection remains required.",
+                    "reason": (
+                        "Operator declined attack-surface focus; selection is considered handled for this branch."
+                        if state.attack_surface_selection_confirmed
+                        else "Operator choice did not match an attack surface; selection remains required."
+                    ),
                 }
                 self.store.record_event("attack_surface_selection_declined", payload)
                 self.session.record_event("attack_surface_selection_declined", payload)
@@ -3144,6 +3151,40 @@ class RunOrchestrator:
                         "tool_id": tool_id,
                         "phase": state.phase,
                         "reason": post_primitive_direction_required.get("summary", ""),
+                    },
+                )
+                return output
+            deterministic_semantic = _deterministic_semantic_preflight_feedback(
+                state,
+                tool_id=tool_id,
+                arguments=arguments,
+            )
+            if deterministic_semantic is not None:
+                output = _deferred_semantic_output(tool_id, arguments, deterministic_semantic)
+                self.store.record_tool_output(output)
+                event_type = str(deterministic_semantic.get("type") or "semantic_preflight_deferred")
+                self.store.record_event(
+                    event_type,
+                    {
+                        "tool_id": tool_id,
+                        "arguments": dict(output.request_arguments),
+                        "feedback": deterministic_semantic,
+                    },
+                )
+                self.session.record_event(
+                    event_type,
+                    {
+                        "tool_id": tool_id,
+                        "arguments": dict(output.request_arguments),
+                        "feedback": deterministic_semantic,
+                    },
+                )
+                self._emit(
+                    event_type,
+                    {
+                        "tool_id": tool_id,
+                        "phase": state.phase,
+                        "missing_level": deterministic_semantic.get("missing_level", ""),
                     },
                 )
                 return output
@@ -4135,6 +4176,40 @@ def _flow_judge_preflight_candidate_defer(
         "candidate_defers": candidates,
         "summary": "Multiple soft semantic guards would defer this call; Flow Judge must decide allow or defer.",
     }
+
+
+def _deterministic_semantic_preflight_feedback(
+    state: RunState,
+    *,
+    tool_id: str,
+    arguments: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Return hard local guidance for evidence/state integrity before any tool execution.
+
+    Flow Judge and V2 proposal preflight intentionally keep many exploration
+    decisions flexible for full_lab runs.  These deterministic guards cover the
+    narrower cases where the Host Agent already knows a tool call would corrupt
+    the proof loop: premature report artifacts, no-op budget burn, or broad
+    pivots while an L4 proof attempt still needs closure.
+    """
+
+    report_feedback = _premature_report_artifact_feedback(state, tool_id=tool_id, arguments=arguments)
+    if report_feedback is not None:
+        return report_feedback
+
+    noop_feedback = _control_noop_feedback(state, tool_id=tool_id, arguments=arguments)
+    if noop_feedback is not None:
+        return noop_feedback
+
+    active_attempt_feedback = _control_proof_attempt_feedback(state, tool_id=tool_id, arguments=arguments)
+    if active_attempt_feedback is not None:
+        return active_attempt_feedback
+
+    proof_loop_feedback = _primary_proof_loop_required_feedback(state, tool_id=tool_id, arguments=arguments)
+    if proof_loop_feedback is not None:
+        return proof_loop_feedback
+
+    return None
 
 
 def _candidate_defer_contains_type(candidate: dict[str, Any] | None, feedback_types: set[str]) -> bool:
@@ -5658,6 +5733,11 @@ def _select_attack_surface_from_query(candidates: list[dict[str, Any]], query: s
     return _select_attack_surface_from_choice(candidates, text)
 
 
+def _operator_choice_declines_attack_surface(choice: Any) -> bool:
+    text = _normalize_operator_choice_text(choice).lower()
+    return text in {"n", "no", "none", "skip", "cancel", "q", "quit", "exit", "back"}
+
+
 def _select_attack_surface_from_choice(candidates: list[dict[str, Any]], choice: Any) -> dict[str, Any] | None:
     if isinstance(choice, dict):
         choice_id = str(choice.get("id") or choice.get("focus_id") or "")
@@ -6506,11 +6586,16 @@ def _latest_proof_loop_observation(state: RunState) -> dict[str, Any]:
             break
     if not latest:
         return {}
-    status = _proof_loop_status_from_flags(merged_flags) or str(latest.get("status") or "")
+    latest_status = str(latest.get("status") or "")
+    status = (
+        latest_status
+        if latest_status.lower() in {"blocked", "failed", "error", "stalled", "exhausted"}
+        else _proof_loop_status_from_flags(merged_flags) or latest_status
+    )
     return {
         "tool_id": latest_tool_id,
         "status": status,
-        "latest_status": str(latest.get("status") or ""),
+        "latest_status": latest_status,
         "stage_flags": merged_flags,
         "failure_reasons": failure_reasons[:6],
         "required_next_steps": required_next_steps[:6],
@@ -7118,7 +7203,11 @@ def _mode_target_phase(state: RunState) -> str | None:
     has_hypotheses = bool(state.hypotheses)
     if mode in {"standard_verify", "rce_confirm", "crash_confirm", "full_lab"} and has_hypotheses and not state.summary.l3_validation:
         return "validation"
-    if mode == "full_lab" and (state.summary.command_primitive or state.summary.l4_control) and not state.operator_control_strategy_confirmed:
+    if mode == "full_lab" and state.summary.l5_impact:
+        return None
+    if mode == "full_lab" and state.summary.l4_control and not state.summary.l5_impact:
+        return "impact_validation"
+    if mode == "full_lab" and state.summary.command_primitive and not state.operator_control_strategy_confirmed:
         return "rce_confirmation"
     if (
         mode == "full_lab"
@@ -7128,8 +7217,6 @@ def _mode_target_phase(state: RunState) -> str | None:
         and _operator_strategy_allows_l5_goal_now(state)
     ):
         return "impact_validation"
-    if mode == "full_lab" and state.summary.l5_impact:
-        return None
     if (
         mode == "full_lab"
         and state.summary.command_primitive
@@ -7139,14 +7226,10 @@ def _mode_target_phase(state: RunState) -> str | None:
         return "impact_validation"
     if mode in {"rce_confirm", "full_lab"} and state.summary.l3_validation and not state.summary.l4_control:
         if not (state.attack_surface_focus or state.attack_surface_selection_confirmed):
-            if _attack_surface_branch_candidates(state):
-                return "validation"
-            return None
+            return "rce_confirmation"
         if _rce_phase_blocked_by_discovery_coverage(state):
             return None
         return "rce_confirmation"
-    if mode == "full_lab" and state.summary.l4_control and not state.summary.l5_impact:
-        return "impact_validation"
     if mode == "crash_confirm" and state.summary.l3_validation and not state.summary.l5_impact:
         return "impact_validation"
     return None
@@ -7163,7 +7246,8 @@ def _rce_phase_blocked_by_discovery_coverage(state: RunState) -> bool:
 def _same_phase_report_redirect(state: RunState) -> bool:
     if (
         state.intent.mode == "full_lab"
-        and (state.summary.command_primitive or state.summary.l4_control)
+        and state.summary.command_primitive
+        and not state.summary.l4_control
         and not state.operator_control_strategy_confirmed
     ):
         return True
@@ -7263,7 +7347,8 @@ def _same_phase_report_reason(state: RunState, *, action: str = "report") -> str
     terminal_text = "final reporting" if action == "report" else "stopping the run"
     if (
         state.intent.mode == "full_lab"
-        and (state.summary.command_primitive or state.summary.l4_control)
+        and state.summary.command_primitive
+        and not state.summary.l4_control
         and not state.operator_control_strategy_confirmed
     ):
         return (
@@ -7328,13 +7413,10 @@ def _mode_target_reason(state: RunState) -> str:
         and not state.summary.l4_control
         and not (state.attack_surface_focus or state.attack_surface_selection_confirmed)
     ):
+        return f"{mode} permits continuing from L3 attack surfaces toward L4 control through registered tools when budget remains."
+    if mode == "full_lab" and state.summary.command_primitive and not state.summary.l4_control and not state.operator_control_strategy_confirmed:
         return (
-            f"{mode} has L3 attack-surface evidence, but RCE/channel confirmation must wait for an explicit "
-            "operator-selected attack surface branch."
-        )
-    if mode == "full_lab" and (state.summary.command_primitive or state.summary.l4_control) and not state.operator_control_strategy_confirmed:
-        return (
-            "full_lab has a command-execution primitive or downstream impact evidence; ask the operator to choose "
+            "full_lab has a command-execution primitive; ask the operator to choose "
             "feedback-capable L4 or direct L5 impact before changing phase."
         )
     if (
