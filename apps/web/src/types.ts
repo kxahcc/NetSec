@@ -165,6 +165,37 @@ export interface WebSurfaceCommandFailure {
   stderr_preview: string;
 }
 
+export interface WebSurfaceRepairAction {
+  action_id: string;
+  failure_category: string;
+  action_type: string;
+  title: string;
+  affected_asset_ids: string[];
+  affected_targets: string[];
+  tool_names: string[];
+  operator_action: string;
+  agent_instruction: string;
+  safety_level: string;
+  requires_user_confirmation: boolean;
+  auto_retry_eligible: boolean;
+  retry_after_action: boolean;
+  suggested_profile_updates: Record<string, unknown>;
+  suggested_readiness_checks: string[];
+}
+
+export interface WebSurfaceRepairPlan {
+  plan_id: string;
+  status: string;
+  context_fingerprint?: string | null;
+  failure_count: number;
+  action_count: number;
+  requires_user_confirmation: boolean;
+  auto_retry_eligible: boolean;
+  actions: WebSurfaceRepairAction[];
+  resume_instruction: string;
+  safety_notes: string[];
+}
+
 export interface WebAgentWorkerReport {
   worker_name: string;
   status: string;
@@ -186,6 +217,7 @@ export interface WebSurfaceProbeRunResult {
   planned_commands: WebSurfaceProbeCommand[];
   command_results: Array<Record<string, unknown>>;
   command_failures: WebSurfaceCommandFailure[];
+  repair_plan?: WebSurfaceRepairPlan | null;
   worker_reports: WebAgentWorkerReport[];
   web_surface: WebSurface;
   candidate_findings: CandidateFinding[];

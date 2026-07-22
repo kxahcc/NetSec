@@ -154,6 +154,11 @@ def test_web_surface_command_failures_are_classified_for_repair() -> None:
     assert result.command_failures[0].failure_category == "missing_tool"
     assert "Install or configure" in result.command_failures[0].repair_hint
     assert result.worker_reports[0].status == "degraded"
+    assert result.repair_plan is not None
+    assert result.repair_plan.status == "requires_user_action"
+    assert result.repair_plan.requires_user_confirmation is True
+    assert result.repair_plan.actions[0].action_type == "install_or_configure_kali_tool"
+    assert result.asset_results[0].repair_actions[0].failure_category == "missing_tool"
 
     timeout_failure = classify_web_surface_command_failure(
         WebSurfaceProbeCommandResult(
@@ -165,6 +170,26 @@ def test_web_surface_command_failures_are_classified_for_repair() -> None:
         target="www.example.test",
     )
     assert timeout_failure.failure_category == "timeout"
+
+
+def test_web_surface_repair_plan_allows_safe_retry_for_rate_limited_profile() -> None:
+    runner = FailingWebSurfaceRunner(exit_code=1, stderr="429 too many requests; rate limit exceeded")
+    result = WebSurfaceProbeWorker(runner=runner).run(
+        (approved_asset(),),
+        profile=WebSurfaceProbeProfile(
+            dry_run=False,
+            include_tlsx=False,
+            include_wafw00f=False,
+            include_cdncheck=False,
+        ),
+    )
+
+    assert result.repair_plan is not None
+    assert result.command_failures[0].failure_category == "rate_limited"
+    assert result.repair_plan.status == "ready_for_agent_retry"
+    assert result.repair_plan.auto_retry_eligible is True
+    assert result.repair_plan.actions[0].suggested_profile_updates["execution.rate"] == "reduce"
+    assert "do not approve assets or expand scope" in result.repair_plan.safety_notes[0]
 
 
 def test_web_surface_probe_can_plan_explicit_port_service_tools() -> None:

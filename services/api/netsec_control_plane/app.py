@@ -1268,6 +1268,7 @@ def create_app(
                 "planned_command_count": len(probe_run.planned_commands),
                 "command_result_count": len(probe_run.command_results),
                 "command_failures": [failure.model_dump(mode="json") for failure in probe_run.command_failures],
+                "repair_plan": probe_run.repair_plan.model_dump(mode="json") if probe_run.repair_plan else None,
                 "worker_reports": [report.model_dump(mode="json") for report in probe_run.worker_reports],
                 "agent_context_fingerprint": agent_context.context_fingerprint,
                 "agent_context_role": agent_context.agent_role,

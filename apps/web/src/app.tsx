@@ -1419,6 +1419,32 @@ export default function App() {
                       </ul>
                     </>
                   ) : null}
+                  {lastWebProbe.run.repair_plan && lastWebProbe.run.repair_plan.action_count ? (
+                    <div className="repair-plan">
+                      <div className="worker-report-head">
+                        <h3>Repair plan</h3>
+                        <Badge tone={lastWebProbe.run.repair_plan.requires_user_confirmation ? "warn" : "ok"}>
+                          {lastWebProbe.run.repair_plan.status}
+                        </Badge>
+                      </div>
+                      <p className="muted">{lastWebProbe.run.repair_plan.resume_instruction}</p>
+                      <ul className="compact-list">
+                        {lastWebProbe.run.repair_plan.actions.slice(0, 3).map((action) => (
+                          <li key={action.action_id}>
+                            <strong>{action.title}</strong>{" "}
+                            <Badge tone={action.requires_user_confirmation ? "warn" : "ready"}>
+                              {action.requires_user_confirmation ? "user review" : "agent retry"}
+                            </Badge>
+                            <br />
+                            <span className="muted">
+                              {compact(action.operator_action, 150)}
+                              {action.tool_names.length ? ` / tools: ${action.tool_names.join(", ")}` : ""}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
               <h3>Technologies</h3>

@@ -1514,6 +1514,7 @@ def test_control_plane_api_runs_web_surface_probe_for_approved_assets_and_enrich
     assert probed.json()["run"]["agent_context"]["context_fingerprint"]
     assert probed.json()["run"]["worker_reports"][0]["worker_name"] == "web_surface_probe"
     assert probed.json()["run"]["worker_reports"][0]["context_fingerprint"] == probed.json()["run"]["agent_context"]["context_fingerprint"]
+    assert probed.json()["run"]["repair_plan"]["status"] == "not_required"
     assert [command["tool_name"] for command in probed.json()["run"]["planned_commands"]] == ["httpx", "httpx"]
     assert "https://www.example.test" in probed.json()["web_surface"]["urls"]
     assert probed.json()["relations"][0]["relation_type"] == "hosts_service"
@@ -1524,6 +1525,7 @@ def test_control_plane_api_runs_web_surface_probe_for_approved_assets_and_enrich
     assessed_event = next(event for event in events.json()["events"] if event["event_type"] == "web_surface.assessed")
     assert assessed_event["payload"]["agent_context_fingerprint"] == probed.json()["run"]["agent_context"]["context_fingerprint"]
     assert assessed_event["payload"]["worker_reports"][0]["worker_name"] == "web_surface_probe"
+    assert assessed_event["payload"]["repair_plan"]["status"] == "not_required"
 
 
 def test_control_plane_api_blocks_handoff_for_assets_missing_web_assessment_coverage() -> None:

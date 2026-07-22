@@ -152,6 +152,41 @@ class WebSurfaceCommandFailure(BaseModel):
     stderr_preview: str = ""
 
 
+class WebSurfaceRepairAction(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    action_id: str = Field(min_length=1)
+    failure_category: str = Field(min_length=1)
+    action_type: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    affected_asset_ids: tuple[str, ...] = Field(default_factory=tuple)
+    affected_targets: tuple[str, ...] = Field(default_factory=tuple)
+    tool_names: tuple[str, ...] = Field(default_factory=tuple)
+    operator_action: str = Field(min_length=1)
+    agent_instruction: str = Field(min_length=1)
+    safety_level: str = "stage1_safe_local_or_profile_change"
+    requires_user_confirmation: bool = False
+    auto_retry_eligible: bool = False
+    retry_after_action: bool = True
+    suggested_profile_updates: dict[str, Any] = Field(default_factory=dict)
+    suggested_readiness_checks: tuple[str, ...] = Field(default_factory=tuple)
+
+
+class WebSurfaceRepairPlan(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    plan_id: str = Field(min_length=1)
+    status: str = "not_required"
+    context_fingerprint: str | None = None
+    failure_count: int = 0
+    action_count: int = 0
+    requires_user_confirmation: bool = False
+    auto_retry_eligible: bool = False
+    actions: tuple[WebSurfaceRepairAction, ...] = Field(default_factory=tuple)
+    resume_instruction: str = ""
+    safety_notes: tuple[str, ...] = Field(default_factory=tuple)
+
+
 class WebAgentWorkerReport(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -185,6 +220,7 @@ class WebSurfaceProbeAssetResult(BaseModel):
     planned_commands: tuple[WebSurfaceProbeCommand, ...] = Field(default_factory=tuple)
     command_results: tuple[WebSurfaceProbeCommandResult, ...] = Field(default_factory=tuple)
     command_failures: tuple[WebSurfaceCommandFailure, ...] = Field(default_factory=tuple)
+    repair_actions: tuple[WebSurfaceRepairAction, ...] = Field(default_factory=tuple)
     worker_reports: tuple[WebAgentWorkerReport, ...] = Field(default_factory=tuple)
     web_surface: WebSurface = Field(default_factory=WebSurface)
     relations: tuple[AssetRelation, ...] = Field(default_factory=tuple)
@@ -203,6 +239,7 @@ class WebSurfaceProbeRunResult(BaseModel):
     planned_commands: tuple[WebSurfaceProbeCommand, ...] = Field(default_factory=tuple)
     command_results: tuple[WebSurfaceProbeCommandResult, ...] = Field(default_factory=tuple)
     command_failures: tuple[WebSurfaceCommandFailure, ...] = Field(default_factory=tuple)
+    repair_plan: WebSurfaceRepairPlan | None = None
     worker_reports: tuple[WebAgentWorkerReport, ...] = Field(default_factory=tuple)
     web_surface: WebSurface = Field(default_factory=WebSurface)
     relations: tuple[AssetRelation, ...] = Field(default_factory=tuple)
@@ -395,6 +432,13 @@ class WebSurfaceProbeWorker:
             for asset in selected_assets
         )
         command_failures = tuple(failure for result in asset_results for failure in result.command_failures)
+        repair_plan = build_web_surface_repair_plan(
+            run_id=run_id,
+            failures=command_failures,
+            context_summary=context_summary,
+            dry_run=active_profile.dry_run,
+        )
+        asset_results = _attach_repair_actions_to_asset_results(asset_results, repair_plan)
         worker_reports = tuple(
             [
                 _run_worker_report(
@@ -414,6 +458,7 @@ class WebSurfaceProbeWorker:
             planned_commands=tuple(command for result in asset_results for command in result.planned_commands),
             command_results=tuple(command for result in asset_results for command in result.command_results),
             command_failures=command_failures,
+            repair_plan=repair_plan,
             worker_reports=worker_reports,
             web_surface=_merge_web_surfaces(result.web_surface for result in asset_results),
             relations=tuple(relation for result in asset_results for relation in result.relations),
@@ -637,6 +682,83 @@ def classify_web_surface_command_failure(
         failure_reason=_clip(reason, 500),
         repair_hint=hint,
         stderr_preview=_clip(result.stderr, 500),
+    )
+
+
+def build_web_surface_repair_plan(
+    *,
+    run_id: str,
+    failures: Sequence[WebSurfaceCommandFailure],
+    context_summary: WebAgentContextSummary | None = None,
+    dry_run: bool = False,
+) -> WebSurfaceRepairPlan:
+    """Convert local/tool failures into a safe, resumable repair plan.
+
+    The plan is intentionally bounded to local runtime changes, safe profile
+    tuning, or operator confirmation. It must never expand scope, approve new
+    assets, or enable intrusive Web templates by itself.
+    """
+
+    context_fingerprint = context_summary.context_fingerprint if context_summary is not None else None
+    grouped: dict[str, list[WebSurfaceCommandFailure]] = {}
+    for failure in failures:
+        grouped.setdefault(failure.failure_category, []).append(failure)
+    actions = tuple(
+        _repair_action_from_failures(run_id=run_id, category=category, failures=tuple(grouped[category]))
+        for category in sorted(grouped)
+    )
+    requires_user_confirmation = any(action.requires_user_confirmation for action in actions)
+    auto_retry_eligible = bool(actions) and all(
+        action.auto_retry_eligible and not action.requires_user_confirmation for action in actions
+    )
+    if not actions:
+        status = "not_required"
+        resume_instruction = "No repair is required; continue with assessment, handoff selection, or reporting."
+    elif requires_user_confirmation:
+        status = "requires_user_action"
+        resume_instruction = (
+            "Apply reviewed local/profile repairs, run Web tool readiness checks, then rerun web-surface:probe "
+            "against the same approved asset ids."
+        )
+    elif auto_retry_eligible:
+        status = "ready_for_agent_retry"
+        resume_instruction = (
+            "Agent may retry the same approved assets after applying the safe profile/runtime adjustments in this plan."
+        )
+    else:
+        status = "needs_operator_review"
+        resume_instruction = (
+            "Review the structured failures before retrying; preserve the current scope and Stage 1 safe-only policy."
+        )
+    if dry_run and actions:
+        status = "planned_only"
+        resume_instruction = "Dry-run repair plan is advisory only; execute a non-dry-run probe after operator review."
+    plan_seed = "|".join(
+        [
+            run_id,
+            context_fingerprint or "",
+            *(
+                f"{action.failure_category}:{','.join(action.affected_asset_ids)}:{','.join(action.tool_names)}"
+                for action in actions
+            ),
+        ]
+    )
+    plan_id = f"webrepair_{hashlib.sha256(plan_seed.encode('utf-8')).hexdigest()[:16]}"
+    return WebSurfaceRepairPlan(
+        plan_id=plan_id,
+        status=status,
+        context_fingerprint=context_fingerprint,
+        failure_count=len(failures),
+        action_count=len(actions),
+        requires_user_confirmation=requires_user_confirmation,
+        auto_retry_eligible=auto_retry_eligible,
+        actions=actions,
+        resume_instruction=resume_instruction,
+        safety_notes=(
+            "Repair actions may tune local tools or the Web probe profile; they do not approve assets or expand scope.",
+            "Stage 1 repairs must preserve non-destructive safe-only validation and approved safe template policy.",
+            "Target-side success still requires evidence references; attempted execution remains local/tool feedback.",
+        ),
     )
 
 
@@ -1498,6 +1620,222 @@ def _asset_worker_report(
         evidence_ref_count=evidence_ref_count,
         recommended_next_steps=tuple(_dedupe(next_steps)),
     )
+
+
+def _attach_repair_actions_to_asset_results(
+    asset_results: tuple[WebSurfaceProbeAssetResult, ...],
+    repair_plan: WebSurfaceRepairPlan | None,
+) -> tuple[WebSurfaceProbeAssetResult, ...]:
+    if repair_plan is None or not repair_plan.actions:
+        return asset_results
+    actions_by_asset: dict[str, list[WebSurfaceRepairAction]] = {}
+    for action in repair_plan.actions:
+        for asset_id in action.affected_asset_ids:
+            actions_by_asset.setdefault(asset_id, []).append(action)
+    return tuple(
+        result.model_copy(update={"repair_actions": tuple(actions_by_asset.get(result.asset_id, ()))})
+        for result in asset_results
+    )
+
+
+def _repair_action_from_failures(
+    *,
+    run_id: str,
+    category: str,
+    failures: tuple[WebSurfaceCommandFailure, ...],
+) -> WebSurfaceRepairAction:
+    guidance = _repair_guidance_for_category(category)
+    affected_asset_ids = tuple(_dedupe(failure.asset_id for failure in failures))
+    affected_targets = tuple(_dedupe(failure.target for failure in failures))
+    tool_names = tuple(_dedupe(failure.tool_name for failure in failures))
+    seed = "|".join([run_id, category, *affected_asset_ids, *tool_names])
+    action_id = f"repair_action_{hashlib.sha256(seed.encode('utf-8')).hexdigest()[:16]}"
+    return WebSurfaceRepairAction(
+        action_id=action_id,
+        failure_category=category,
+        action_type=guidance["action_type"],
+        title=guidance["title"],
+        affected_asset_ids=affected_asset_ids,
+        affected_targets=affected_targets,
+        tool_names=tool_names,
+        operator_action=guidance["operator_action"],
+        agent_instruction=guidance["agent_instruction"],
+        safety_level=guidance["safety_level"],
+        requires_user_confirmation=guidance["requires_user_confirmation"],
+        auto_retry_eligible=guidance["auto_retry_eligible"],
+        retry_after_action=guidance["retry_after_action"],
+        suggested_profile_updates=guidance["suggested_profile_updates"],
+        suggested_readiness_checks=guidance["suggested_readiness_checks"],
+    )
+
+
+def _repair_guidance_for_category(category: str) -> dict[str, Any]:
+    guidance: dict[str, dict[str, Any]] = {
+        "missing_tool": {
+            "action_type": "install_or_configure_kali_tool",
+            "title": "Install or configure the missing Web probing tool",
+            "operator_action": (
+                "Install the missing Kali/Web tool or adjust PATH/container mounts, then rerun Web tool availability."
+            ),
+            "agent_instruction": (
+                "Do not replace the missing tool with an intrusive fallback. Wait for readiness to confirm the binary, "
+                "then retry the same approved assets with the same safe profile."
+            ),
+            "safety_level": "local_environment_change",
+            "requires_user_confirmation": True,
+            "auto_retry_eligible": False,
+            "retry_after_action": True,
+            "suggested_profile_updates": {},
+            "suggested_readiness_checks": ("web_surface_tool_availability", "kali_tool_path_check"),
+        },
+        "timeout": {
+            "action_type": "narrow_profile_or_increase_timeout",
+            "title": "Reduce probe breadth or increase timeout within the approved window",
+            "operator_action": (
+                "Retry fewer assets/tools first; increase timeout only when it fits the engagement time window and quota."
+            ),
+            "agent_instruction": (
+                "Prefer narrowing the approved asset/tool profile before increasing runtime. Preserve rate limits and "
+                "do not infer target vulnerability from timeout alone."
+            ),
+            "safety_level": "stage1_safe_profile_change",
+            "requires_user_confirmation": True,
+            "auto_retry_eligible": False,
+            "retry_after_action": True,
+            "suggested_profile_updates": {
+                "profile.max_assets": "lower_batch_size",
+                "execution.timeout_seconds": "increase_only_after_user_confirmation",
+            },
+            "suggested_readiness_checks": ("quota_window_check",),
+        },
+        "policy_blocked": {
+            "action_type": "review_stage1_tool_policy",
+            "title": "Review Stage 1 safe-tool policy",
+            "operator_action": "Review the Web tool allowlist and Stage 1 policy before enabling any blocked command.",
+            "agent_instruction": (
+                "Keep Web Asset Agent non-destructive. If the desired action is exploit/RCE/control, create a Host Agent "
+                "handoff instead of changing Stage 1 policy."
+            ),
+            "safety_level": "policy_review_required",
+            "requires_user_confirmation": True,
+            "auto_retry_eligible": False,
+            "retry_after_action": False,
+            "suggested_profile_updates": {},
+            "suggested_readiness_checks": ("scope_guard_policy_check",),
+        },
+        "rate_limited": {
+            "action_type": "backoff_and_reduce_rate",
+            "title": "Back off and reduce Web probing rate",
+            "operator_action": "Lower concurrency/batch size or move noisy discovery back to passive mode before retrying.",
+            "agent_instruction": (
+                "Switch to passive or lower-volume checks. Do not compensate for rate limiting by adding more endpoints "
+                "or bypass-style payloads."
+            ),
+            "safety_level": "stage1_safe_profile_change",
+            "requires_user_confirmation": False,
+            "auto_retry_eligible": True,
+            "retry_after_action": True,
+            "suggested_profile_updates": {
+                "profile.max_assets": "lower_batch_size",
+                "execution.rate": "reduce",
+                "profile.include_katana": "disable_for_retry_if_noisy",
+            },
+            "suggested_readiness_checks": ("quota_window_check",),
+        },
+        "dns_resolution": {
+            "action_type": "refresh_dns_resolution",
+            "title": "Refresh DNS resolution before active probing",
+            "operator_action": "Verify resolver configuration, split-horizon needs, and asset DNS snapshot before retrying.",
+            "agent_instruction": (
+                "Return to DNS/Ownership worker or passive discovery evidence; retry active probes only for the same "
+                "approved assets after DNS evidence is refreshed."
+            ),
+            "safety_level": "stage1_safe_asset_context_refresh",
+            "requires_user_confirmation": False,
+            "auto_retry_eligible": True,
+            "retry_after_action": True,
+            "suggested_profile_updates": {"worker": "dns_ownership_refresh_before_probe"},
+            "suggested_readiness_checks": ("dns_resolver_check",),
+        },
+        "connection_failure": {
+            "action_type": "rerun_http_liveness_probe",
+            "title": "Re-check HTTP liveness and avoid deeper validation until reachable",
+            "operator_action": "Retry lightweight liveness checks and keep deeper safe validation disabled until reachable.",
+            "agent_instruction": (
+                "Use httpx/tlsx-style liveness evidence first. Do not run nuclei/katana against services that are not "
+                "currently reachable."
+            ),
+            "safety_level": "stage1_safe_probe_order_change",
+            "requires_user_confirmation": False,
+            "auto_retry_eligible": True,
+            "retry_after_action": True,
+            "suggested_profile_updates": {
+                "profile.include_nuclei_safe": False,
+                "profile.include_katana": False,
+            },
+            "suggested_readiness_checks": ("http_liveness_check",),
+        },
+        "tls_handshake": {
+            "action_type": "retry_tls_aware_probe",
+            "title": "Retry with TLS-aware probing and preserve certificate evidence",
+            "operator_action": "Collect TLS/certificate evidence first, then retry HTTP checks with the same approved host.",
+            "agent_instruction": (
+                "Prefer tlsx and httpx TLS-aware output. Treat certificate/handshake issues as Web surface evidence, "
+                "not as proof of exploitability."
+            ),
+            "safety_level": "stage1_safe_probe_order_change",
+            "requires_user_confirmation": False,
+            "auto_retry_eligible": True,
+            "retry_after_action": True,
+            "suggested_profile_updates": {
+                "profile.include_tlsx": True,
+                "profile.include_nuclei_safe": False,
+            },
+            "suggested_readiness_checks": ("tls_probe_check",),
+        },
+        "scanner_template_error": {
+            "action_type": "refresh_safe_template_catalog",
+            "title": "Refresh or repair the safe-template catalog",
+            "operator_action": "Fix Nuclei safe template paths/version and verify excluded intrusive tags remain blocked.",
+            "agent_instruction": (
+                "Only use approved safe templates. Do not substitute high/critical, exploit, intrusive, fuzz, oast, or "
+                "bruteforce templates to make progress."
+            ),
+            "safety_level": "local_template_catalog_change",
+            "requires_user_confirmation": True,
+            "auto_retry_eligible": False,
+            "retry_after_action": True,
+            "suggested_profile_updates": {"profile.include_nuclei_safe": "retry_after_safe_catalog_check"},
+            "suggested_readiness_checks": ("nuclei_safe_template_policy_check",),
+        },
+        "local_permission": {
+            "action_type": "fix_local_permissions",
+            "title": "Fix local Kali/container permissions",
+            "operator_action": "Repair local file, binary, Docker socket, or sandbox permissions before retrying.",
+            "agent_instruction": "Classify this as local execution feedback only; do not attach it as target evidence.",
+            "safety_level": "local_environment_change",
+            "requires_user_confirmation": True,
+            "auto_retry_eligible": False,
+            "retry_after_action": True,
+            "suggested_profile_updates": {},
+            "suggested_readiness_checks": ("local_permission_check",),
+        },
+        "tool_runtime_error": {
+            "action_type": "inspect_tool_output",
+            "title": "Inspect tool output before retrying",
+            "operator_action": "Review stderr/stdout, classify the local failure, and retry only after the cause is clear.",
+            "agent_instruction": (
+                "Ask for operator review or route to a specialist worker. Do not turn attempted execution into a finding."
+            ),
+            "safety_level": "operator_review_required",
+            "requires_user_confirmation": True,
+            "auto_retry_eligible": False,
+            "retry_after_action": True,
+            "suggested_profile_updates": {},
+            "suggested_readiness_checks": ("tool_output_review",),
+        },
+    }
+    return guidance.get(category, guidance["tool_runtime_error"])
 
 
 def _web_command_failure_category(result: WebSurfaceProbeCommandResult) -> tuple[str, str]:
