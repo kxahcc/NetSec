@@ -49,6 +49,7 @@ import type {
   KnowledgeIndexRunListResponse,
   KnowledgeSearchHit,
   KnowledgeSearchResponse,
+  LayeredQuotas,
   ModelAgentRole,
   ModelProviderStatus,
   ModelProviderStatusResponse,
@@ -58,6 +59,8 @@ import type {
   OperatorIntakeCommitResponse,
   OperatorIntakeHistoryResponse,
   OperatorIntakePlan,
+  QuotaAdjustmentResponse,
+  QuotaStateResponse,
   ReadinessResponse,
   ReportResponse,
   RoleModelProviderStatus,
@@ -118,6 +121,30 @@ const ROLE_LABELS: Record<ModelAgentRole, string> = {
   evidence_judge: "Evidence Judge",
 };
 
+const QUOTA_KEYS: Array<keyof LayeredQuotas> = [
+  "passive_candidates",
+  "dns_verification",
+  "http_probe",
+  "port_scan",
+  "deep_test_targets",
+];
+
+const QUOTA_LABELS: Record<keyof LayeredQuotas, string> = {
+  passive_candidates: "Passive candidates",
+  dns_verification: "DNS verification",
+  http_probe: "HTTP probes",
+  port_scan: "Port scans",
+  deep_test_targets: "Deep-test targets",
+};
+
+const DEFAULT_QUOTAS: LayeredQuotas = {
+  passive_candidates: 10000,
+  dns_verification: 5000,
+  http_probe: 500,
+  port_scan: 100,
+  deep_test_targets: 5,
+};
+
 function readStoredEngagementId(): string {
   if (typeof window === "undefined") {
     return "";
@@ -173,6 +200,14 @@ function optionalInt(value: string): number | null {
     throw new Error(`Expected an integer value, got ${trimmed}.`);
   }
   return parsed;
+}
+
+function quotaFormFrom(quotas: LayeredQuotas): Record<keyof LayeredQuotas, string> {
+  return Object.fromEntries(QUOTA_KEYS.map((key) => [key, String(quotas[key] ?? 0)])) as Record<keyof LayeredQuotas, string>;
+}
+
+function quotaPayloadFrom(form: Record<keyof LayeredQuotas, string>): LayeredQuotas {
+  return Object.fromEntries(QUOTA_KEYS.map((key) => [key, optionalInt(form[key]) ?? 0])) as unknown as LayeredQuotas;
 }
 
 function optionalFloat(value: string): number | null {
@@ -401,6 +436,11 @@ export default function App() {
     asns: "",
     riskMode: "standard_verify",
   });
+  const [quotaState, setQuotaState] = useState<QuotaStateResponse | null>(null);
+  const [quotaForm, setQuotaForm] = useState<{ quotas: Record<keyof LayeredQuotas, string>; reason: string }>({
+    quotas: quotaFormFrom(DEFAULT_QUOTAS),
+    reason: "Adjust active runtime quotas after operator review.",
+  });
   const [assetForm, setAssetForm] = useState({
     assetType: "subdomain",
     value: "www.example.test",
@@ -578,6 +618,8 @@ export default function App() {
     () => engagements.find((engagement) => engagement.engagement_id === currentEngagementId) || null,
     [engagements, currentEngagementId],
   );
+  const displayedQuotas = quotaState?.active_quotas || activeEngagement?.scope_snapshot.quotas || DEFAULT_QUOTAS;
+  const baselineQuotas = quotaState?.baseline_quotas || activeEngagement?.scope_snapshot.quotas || DEFAULT_QUOTAS;
   const selectedRoleProfile = useMemo(
     () => roleProfiles.find((profile) => profile.role === selectedModelRole) || null,
     [roleProfiles, selectedModelRole],
@@ -752,6 +794,7 @@ export default function App() {
       setAgentToolCatalog(null);
       setAgentRuntime(null);
       setConversationMemory(null);
+      setQuotaState(null);
       setSelectedMemoryId("");
       setProposalEvaluation(null);
       setAgentContextNotice("Load guidance to inspect the current autonomy envelope.");
@@ -890,6 +933,7 @@ export default function App() {
       agentActionPayload,
       reportPayload,
       operatorIntakePayload,
+      quotaPayload,
     ] = await Promise.all([
       safe(api.listAssets(engagementId) as Promise<{ assets: Asset[] }>),
       safe(api.flowState(engagementId) as Promise<FlowStateResponse>),
@@ -906,6 +950,7 @@ export default function App() {
       safe(api.agentActions(engagementId) as Promise<AgentActionCandidateListResponse>),
       safe(api.report(engagementId) as Promise<ReportResponse>),
       safe(api.operatorIntakeHistory(engagementId) as Promise<OperatorIntakeHistoryResponse>),
+      safe(api.quotas(engagementId) as Promise<QuotaStateResponse>),
     ]);
     if (assetsPayload) setAssets(assetsPayload.assets || []);
     if (flowPayload) setFlowState(flowPayload);
@@ -932,6 +977,10 @@ export default function App() {
           `Restored intake ${compact(operatorIntakePayload.latest_plan.plan_id, 18)} from engagement history.`,
         );
       }
+    }
+    if (quotaPayload) {
+      setQuotaState(quotaPayload);
+      setQuotaForm((current) => ({ ...current, quotas: quotaFormFrom(quotaPayload.active_quotas) }));
     }
     setBusy(false);
   }
@@ -1592,6 +1641,21 @@ export default function App() {
     setHostRunRecovery(null);
     setRecoveryNotice("Loading Host run recovery state...");
     await refreshEngagement(engagementId);
+  }
+
+  async function adjustEngagementQuotas() {
+    if (!currentEngagementId) {
+      throw new Error("Create or select an engagement first.");
+    }
+    const payload = (await api.adjustQuotas(currentEngagementId, {
+      actor_id: "operator",
+      reason: quotaForm.reason.trim() || "Operator adjusted active runtime quotas.",
+      quotas: quotaPayloadFrom(quotaForm.quotas),
+    })) as QuotaAdjustmentResponse;
+    setQuotaState(payload);
+    setQuotaForm((current) => ({ ...current, quotas: quotaFormFrom(payload.active_quotas) }));
+    setNotice(`Adjusted active quotas for ${currentEngagementId}.`);
+    await refreshEngagement(currentEngagementId);
   }
 
   async function saveModelProvider() {
@@ -2374,6 +2438,48 @@ export default function App() {
               </>
             )}
             <span>{notice}</span>
+          </div>
+
+          <h3>Active runtime quotas</h3>
+          <div className="summary-strip">
+            {QUOTA_KEYS.map((key) => (
+              <span key={key}>
+                {QUOTA_LABELS[key]} <strong>{displayedQuotas[key]}</strong>
+              </span>
+            ))}
+          </div>
+          <p className="muted">
+            Scope snapshot stays immutable; quota adjustments are audited runtime overlays.{" "}
+            {quotaState
+              ? `${quotaState.adjustment_count} adjustment(s), latest ${quotaState.latest_event?.created_at || "baseline"}.`
+              : "Load an engagement to inspect active quotas."}
+          </p>
+          <div className="form-grid two-col">
+            {QUOTA_KEYS.map((key) => (
+              <label key={key}>
+                {QUOTA_LABELS[key]}
+                <input
+                  value={quotaForm.quotas[key]}
+                  onChange={(event) =>
+                    setQuotaForm((current) => ({
+                      ...current,
+                      quotas: { ...current.quotas, [key]: event.target.value },
+                    }))
+                  }
+                />
+                <small>baseline {baselineQuotas[key]}</small>
+              </label>
+            ))}
+          </div>
+          <label>
+            Quota decision reason
+            <input
+              value={quotaForm.reason}
+              onChange={(event) => setQuotaForm((current) => ({ ...current, reason: event.target.value }))}
+            />
+          </label>
+          <div className="button-row">
+            <button onClick={() => runAction(adjustEngagementQuotas, "Adjust quotas failed")}>Save active quotas</button>
           </div>
 
           <h3>Model provider</h3>

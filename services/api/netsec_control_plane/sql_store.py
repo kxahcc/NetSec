@@ -54,6 +54,7 @@ from .store import (
     ControlPlaneStore,
     EngagementRecord,
     InMemoryControlPlaneStore,
+    QuotaAdjustmentResult,
     TargetSelectionResult,
     WebAssessmentRecord,
     _utc_now,
@@ -380,6 +381,46 @@ class SqlControlPlaneStore:
             engagement_id=engagement_id,
             decision=decision,
             selected_assets=selected_assets,
+            event=event,
+        )
+
+    def adjust_quotas(
+        self,
+        engagement_id: str,
+        quotas: LayeredQuotas,
+        *,
+        actor_id: str,
+        reason: str | None = None,
+    ) -> QuotaAdjustmentResult:
+        with self.engine.begin() as conn:
+            record = self._get_engagement(conn, engagement_id)
+            decision = self._record_approval(
+                conn,
+                engagement_id,
+                decision_type=ApprovalDecisionType.ADJUST_QUOTA,
+                actor_id=actor_id,
+                payload={
+                    "baseline_quotas": record.scope_snapshot.quotas.model_dump(mode="json"),
+                    "quotas": quotas.model_dump(mode="json"),
+                },
+                reason=reason,
+            )
+            event = self._append_event(
+                conn,
+                engagement_id,
+                event_type="quotas.adjusted",
+                actor=actor_id,
+                payload={
+                    "decision_id": decision.decision_id,
+                    "baseline_quotas": record.scope_snapshot.quotas.model_dump(mode="json"),
+                    "quotas": quotas.model_dump(mode="json"),
+                },
+            )
+        return QuotaAdjustmentResult(
+            engagement_id=engagement_id,
+            decision=decision,
+            baseline_quotas=record.scope_snapshot.quotas,
+            active_quotas=quotas,
             event=event,
         )
 

@@ -70,6 +70,12 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  quotas: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/quotas`),
+  adjustQuotas: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/quotas:adjust`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   assetGraph: (engagementId: string) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/asset-graph`),
   webAssessment: (engagementId: string) =>

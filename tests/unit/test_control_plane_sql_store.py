@@ -26,6 +26,7 @@ from netsec_v2_contracts import (  # noqa: E402
     AssetType,
     HostRunRecord,
     HostRunStatus,
+    LayeredQuotas,
     PentestHandoff,
     PentestTarget,
     RunIsolation,
@@ -118,6 +119,34 @@ def test_sql_store_persists_assets_approvals_and_events() -> None:
             "assets.approved",
             "targets.selected",
         ]
+        restored.engine.dispose()
+        store.engine.dispose()
+
+
+def test_sql_store_persists_quota_adjustments() -> None:
+    with disposable_sqlite_path() as database_path:
+        database_url = sqlite_url(database_path)
+        store = SqlControlPlaneStore(database_url)
+        engagement = store.create_engagement(
+            EngagementCreateRequest(engagement_id="eng-sql-quota-1", root_domains=("example.test",))
+        )
+
+        store.adjust_quotas(
+            engagement.engagement_id,
+            LayeredQuotas(http_probe=2, port_scan=0, deep_test_targets=2),
+            actor_id="operator",
+            reason="allow a two-target dry run batch",
+        )
+
+        restored = SqlControlPlaneStore(database_url)
+        assert [decision.decision_type.value for decision in restored.list_approvals(engagement.engagement_id)] == [
+            "adjust_quota",
+        ]
+        assert [event.event_type for event in restored.list_events(engagement.engagement_id)] == [
+            "engagement.created",
+            "quotas.adjusted",
+        ]
+        assert restored.list_events(engagement.engagement_id)[-1].payload["quotas"]["http_probe"] == 2
         restored.engine.dispose()
         store.engine.dispose()
 

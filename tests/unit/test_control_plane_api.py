@@ -316,6 +316,115 @@ def test_control_plane_api_commits_direct_ip_intake_as_candidate_assets_only() -
     ]
 
 
+def test_control_plane_api_adjusts_active_runtime_quotas_and_applies_gates() -> None:
+    client = TestClient(create_app())
+    client.post(
+        "/engagements",
+        json={
+            "engagement_id": "eng-quota-1",
+            "root_domains": ["example.test"],
+            "risk_mode": "standard_verify",
+            "quotas": {
+                "passive_candidates": 10000,
+                "dns_verification": 5000,
+                "http_probe": 1,
+                "port_scan": 0,
+                "deep_test_targets": 1,
+            },
+        },
+    )
+    ingested = client.post(
+        "/engagements/eng-quota-1/assets:ingest",
+        json={
+            "discoveries": [
+                {
+                    "asset_type": "subdomain",
+                    "value": "a.example.test",
+                    "source_id": "unit",
+                    "source_type": "fixture",
+                },
+                {
+                    "asset_type": "subdomain",
+                    "value": "b.example.test",
+                    "source_id": "unit",
+                    "source_type": "fixture",
+                },
+            ],
+        },
+    )
+    asset_ids = [asset["asset_id"] for asset in ingested.json()["assets"]]
+    client.post("/engagements/eng-quota-1/assets:approve", json={"asset_ids": asset_ids, "actor_id": "operator"})
+
+    blocked_targets = client.post(
+        "/engagements/eng-quota-1/targets:select",
+        json={"asset_ids": asset_ids, "actor_id": "operator"},
+    )
+    blocked_probe = client.post(
+        "/engagements/eng-quota-1/web-surface:probe",
+        json={
+            "asset_ids": asset_ids,
+            "actor_id": "operator",
+            "profile": {
+                "dry_run": True,
+                "include_tlsx": False,
+                "include_wafw00f": False,
+                "include_cdncheck": False,
+            },
+        },
+    )
+    assert blocked_targets.status_code == 400
+    assert "deep_test_targets" in blocked_targets.json()["detail"]
+    assert blocked_probe.status_code == 400
+    assert "http_probe" in blocked_probe.json()["detail"]
+
+    state = client.get("/engagements/eng-quota-1/quotas")
+    assert state.status_code == 200
+    assert state.json()["baseline_quotas"]["http_probe"] == 1
+    assert state.json()["active_quotas"]["deep_test_targets"] == 1
+
+    adjusted = client.post(
+        "/engagements/eng-quota-1/quotas:adjust",
+        json={
+            "actor_id": "operator",
+            "reason": "approve a two-target Web probe batch",
+            "quotas": {
+                "passive_candidates": 10000,
+                "dns_verification": 5000,
+                "http_probe": 2,
+                "port_scan": 0,
+                "deep_test_targets": 2,
+            },
+        },
+    )
+    assert adjusted.status_code == 200
+    assert adjusted.json()["adjustment_count"] == 1
+    assert adjusted.json()["baseline_quotas"]["http_probe"] == 1
+    assert adjusted.json()["active_quotas"]["http_probe"] == 2
+    assert adjusted.json()["latest_decision"]["decision_type"] == "adjust_quota"
+
+    selected = client.post(
+        "/engagements/eng-quota-1/targets:select",
+        json={"asset_ids": asset_ids, "actor_id": "operator"},
+    )
+    probe = client.post(
+        "/engagements/eng-quota-1/web-surface:probe",
+        json={
+            "asset_ids": asset_ids,
+            "actor_id": "operator",
+            "profile": {
+                "dry_run": True,
+                "include_tlsx": False,
+                "include_wafw00f": False,
+                "include_cdncheck": False,
+            },
+        },
+    )
+    assert selected.status_code == 200
+    assert probe.status_code == 200
+    events = client.get("/engagements/eng-quota-1/events").json()["events"]
+    assert any(event["event_type"] == "quotas.adjusted" for event in events)
+
+
 def test_control_plane_api_persists_operator_intake_memory_in_agent_context() -> None:
     client = TestClient(create_app())
 

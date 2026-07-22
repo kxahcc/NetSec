@@ -95,8 +95,41 @@ export interface ScopeSnapshotSummary {
   allowed_roots: string[];
   denied_patterns: string[];
   risk_mode: string;
-  quotas: Record<string, number>;
+  quotas: LayeredQuotas;
   created_at: string;
+}
+
+export interface LayeredQuotas {
+  passive_candidates: number;
+  dns_verification: number;
+  http_probe: number;
+  port_scan: number;
+  deep_test_targets: number;
+}
+
+export interface ApprovalDecision {
+  schema_version: string;
+  decision_id: string;
+  engagement_id: string;
+  decision_type: string;
+  actor_id: string;
+  payload: Record<string, unknown>;
+  reason?: string | null;
+  created_at: string;
+}
+
+export interface QuotaStateResponse {
+  engagement_id: string;
+  baseline_quotas: LayeredQuotas;
+  active_quotas: LayeredQuotas;
+  adjustment_count: number;
+  latest_decision?: ApprovalDecision | null;
+  latest_event?: AgentEvent | null;
+}
+
+export interface QuotaAdjustmentResponse extends QuotaStateResponse {
+  decision: ApprovalDecision;
+  event: AgentEvent;
 }
 
 export interface EngagementResponse {

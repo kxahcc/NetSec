@@ -58,6 +58,7 @@ from netsec_v2_contracts import (
     AgentActionRisk,
     AgentEvent,
     ApprovalDecision,
+    ApprovalDecisionType,
     AssetRelation,
     Asset,
     AssetType,
@@ -67,6 +68,7 @@ from netsec_v2_contracts import (
     ContractViolation,
     EvidenceReference,
     HostRunRecord,
+    LayeredQuotas,
     PentestHandoff,
     RiskMode,
     ScopePolicySnapshot,
@@ -256,6 +258,30 @@ class TargetSelectionResponse(BaseModel):
     engagement_id: str
     decision: ApprovalDecision
     selected_assets: tuple[Asset, ...]
+    event: AgentEvent
+
+
+class QuotaAdjustmentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    quotas: LayeredQuotas
+    actor_id: str = Field(default="operator", min_length=1)
+    reason: str | None = None
+
+
+class QuotaStateResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    baseline_quotas: LayeredQuotas
+    active_quotas: LayeredQuotas
+    adjustment_count: int = 0
+    latest_decision: ApprovalDecision | None = None
+    latest_event: AgentEvent | None = None
+
+
+class QuotaAdjustmentResponse(QuotaStateResponse):
+    decision: ApprovalDecision
     event: AgentEvent
 
 
@@ -1701,12 +1727,37 @@ def create_app(
             engagement_id,
             request.asset_ids,
             actor_id=request.actor_id,
+            quotas=_active_quotas_for_engagement(active_store, engagement_id),
             reason=request.reason,
         )
         return TargetSelectionResponse(
             engagement_id=result.engagement_id,
             decision=result.decision,
             selected_assets=result.selected_assets,
+            event=result.event,
+        )
+
+    @app.get("/engagements/{engagement_id}/quotas", response_model=QuotaStateResponse)
+    def get_engagement_quotas(engagement_id: str) -> QuotaStateResponse:
+        return _quota_state_response(active_store, engagement_id)
+
+    @app.post("/engagements/{engagement_id}/quotas:adjust", response_model=QuotaAdjustmentResponse)
+    def adjust_engagement_quotas(engagement_id: str, request: QuotaAdjustmentRequest) -> QuotaAdjustmentResponse:
+        result = active_store.adjust_quotas(
+            engagement_id,
+            request.quotas,
+            actor_id=request.actor_id,
+            reason=request.reason,
+        )
+        state = _quota_state_response(active_store, engagement_id)
+        return QuotaAdjustmentResponse(
+            engagement_id=engagement_id,
+            baseline_quotas=result.baseline_quotas,
+            active_quotas=state.active_quotas,
+            adjustment_count=state.adjustment_count,
+            latest_decision=state.latest_decision,
+            latest_event=state.latest_event,
+            decision=result.decision,
             event=result.event,
         )
 
@@ -2395,12 +2446,13 @@ def create_app(
     @app.post("/engagements/{engagement_id}/web-surface:probe", response_model=WebSurfaceProbeResponse)
     def run_web_surface_probe(engagement_id: str, request: WebSurfaceProbeRequest) -> WebSurfaceProbeResponse:
         record = active_store.get_engagement(engagement_id)
-        require_quota_available(record.scope_snapshot.quotas, "http_probe", requested=len(request.asset_ids))
+        active_quotas = _active_quotas_for_engagement(active_store, engagement_id)
+        require_quota_available(active_quotas, "http_probe", requested=len(request.asset_ids))
         selected_tools = set(request.profile.tool_names)
         naabu_selected = request.profile.include_naabu and (not selected_tools or "naabu" in selected_tools)
         nmap_selected = request.profile.include_nmap and (not selected_tools or "nmap" in selected_tools)
         if naabu_selected or nmap_selected:
-            require_quota_available(record.scope_snapshot.quotas, "port_scan", requested=len(request.asset_ids))
+            require_quota_available(active_quotas, "port_scan", requested=len(request.asset_ids))
         assets = tuple(active_store.get_asset(engagement_id, asset_id) for asset_id in request.asset_ids)
         agent_context = _build_agent_context_response(
             engagement_id,
@@ -2807,7 +2859,7 @@ def _build_agent_action_retry_preview(
     engagement_id: str,
     action_id: str,
 ) -> AgentActionRetryPreviewResponse:
-    record = store.get_engagement(engagement_id)
+    active_quotas = _active_quotas_for_engagement(store, engagement_id)
     candidates = {candidate.action_id: candidate for candidate in collect_agent_action_candidates(store.list_events(engagement_id))}
     candidate = candidates.get(action_id)
     if candidate is None:
@@ -2835,12 +2887,12 @@ def _build_agent_action_retry_preview(
     profile, profile_warnings = _web_retry_profile_from_agent_action(candidate)
     warnings.extend(profile_warnings)
     try:
-        require_quota_available(record.scope_snapshot.quotas, "http_probe", requested=len(assets))
+        require_quota_available(active_quotas, "http_probe", requested=len(assets))
     except ContractViolation as exc:
         blockers.append(str(exc))
     if _web_retry_profile_uses_port_scan(profile):
         try:
-            require_quota_available(record.scope_snapshot.quotas, "port_scan", requested=len(assets))
+            require_quota_available(active_quotas, "port_scan", requested=len(assets))
         except ContractViolation as exc:
             blockers.append(str(exc))
     missing_tools = _missing_web_retry_tools(profile)
@@ -3159,6 +3211,7 @@ def _operator_event_role(event: AgentEvent) -> Literal["operator", "agent", "sys
         "assets.approved",
         "assets.rejected",
         "targets.selected",
+        "quotas.adjusted",
         "agent_action.approved",
         "agent_action.rejected",
         "agent_action.completed",
@@ -3195,6 +3248,13 @@ def _operator_event_summary(event: AgentEvent) -> str:
         return f"Operator rejected assets: {', '.join(_payload_list(payload, 'asset_ids')[:5]) or 'none'}."
     if event_type == "targets.selected":
         return f"Operator selected deep-test targets: {', '.join(_payload_list(payload, 'asset_ids')[:5]) or 'none'}."
+    if event_type == "quotas.adjusted":
+        quotas = payload.get("quotas") if isinstance(payload.get("quotas"), dict) else {}
+        return (
+            "Operator adjusted runtime quotas: "
+            f"http={quotas.get('http_probe', '-')}, port={quotas.get('port_scan', '-')}, "
+            f"deep={quotas.get('deep_test_targets', '-')}."
+        )
     if event_type == "passive_discovery.completed":
         connectors = ", ".join(_payload_list(payload, "connector_names")[:5]) or "unknown connectors"
         return f"Passive discovery completed: {payload.get('discovery_count', 0)} discoveries via {connectors}; dry_run={payload.get('dry_run')}."
@@ -3303,6 +3363,8 @@ def _context_invalidation_signals(
     for event in relevant_events:
         if event.event_type in {"assets.ingested", "assets.approved", "assets.rejected", "targets.selected"}:
             signals.append(f"Asset/scope decision changed after intake: {event.event_type}.")
+        elif event.event_type == "quotas.adjusted":
+            signals.append("Runtime quota decision changed after intake.")
         elif event.event_type in {"passive_discovery.completed", "web_surface.assessed"}:
             signals.append(f"Discovery or Web surface changed after intake: {event.event_type}.")
         elif event.event_type.startswith("host_run.") or event.event_type == "handoffs.previewed":
@@ -3619,6 +3681,48 @@ def _engagement_summary(
         current_phase=flow_state.current_phase,
         ready_for_handoff=flow_state.ready_for_handoff,
         metrics=flow_state.metrics,
+    )
+
+
+def _active_quotas_for_engagement(store: ControlPlaneStore, engagement_id: str) -> LayeredQuotas:
+    record = store.get_engagement(engagement_id)
+    return _active_quotas_from_events(record.scope_snapshot.quotas, store.list_events(engagement_id))
+
+
+def _active_quotas_from_events(baseline: LayeredQuotas, events: tuple[AgentEvent, ...]) -> LayeredQuotas:
+    active = baseline
+    for event in events:
+        if event.event_type != "quotas.adjusted":
+            continue
+        raw = event.payload.get("quotas")
+        if not isinstance(raw, dict):
+            continue
+        try:
+            active = LayeredQuotas.model_validate(raw)
+        except Exception:
+            continue
+    return active
+
+
+def _quota_state_response(store: ControlPlaneStore, engagement_id: str) -> QuotaStateResponse:
+    record = store.get_engagement(engagement_id)
+    events = store.list_events(engagement_id)
+    quota_events = tuple(event for event in events if event.event_type == "quotas.adjusted")
+    decisions = tuple(
+        decision for decision in store.list_approvals(engagement_id) if decision.decision_type == ApprovalDecisionType.ADJUST_QUOTA
+    )
+    latest_event = quota_events[-1] if quota_events else None
+    latest_decision = decisions[-1] if decisions else None
+    if latest_event is not None:
+        decision_id = str(latest_event.payload.get("decision_id") or "")
+        latest_decision = next((decision for decision in decisions if decision.decision_id == decision_id), latest_decision)
+    return QuotaStateResponse(
+        engagement_id=engagement_id,
+        baseline_quotas=record.scope_snapshot.quotas,
+        active_quotas=_active_quotas_from_events(record.scope_snapshot.quotas, events),
+        adjustment_count=len(quota_events),
+        latest_decision=latest_decision,
+        latest_event=latest_event,
     )
 
 
@@ -4835,6 +4939,7 @@ def _build_stage2_handoffs(
         engagement_id,
         request.asset_ids,
         actor_id=request.actor_id,
+        quotas=_active_quotas_for_engagement(store, engagement_id),
         reason=request.reason,
     )
     record = store.get_engagement(engagement_id)

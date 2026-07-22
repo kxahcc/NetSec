@@ -468,6 +468,13 @@ def _event_summary(event: AgentEvent, payload: dict[str, Any]) -> str:
         return f"Operator rejected assets: {', '.join(_payload_list(payload, 'asset_ids')[:6]) or 'none'}."
     if event_type == "targets.selected":
         return f"Operator selected Stage 2 targets: {', '.join(_payload_list(payload, 'asset_ids')[:6]) or 'none'}."
+    if event_type == "quotas.adjusted":
+        quotas = payload.get("quotas") if isinstance(payload.get("quotas"), dict) else {}
+        return (
+            "Operator adjusted runtime quotas: "
+            f"http={quotas.get('http_probe', '-')}, port={quotas.get('port_scan', '-')}, "
+            f"deep={quotas.get('deep_test_targets', '-')}."
+        )
     if event_type == "passive_discovery.completed":
         return f"Passive discovery completed: {payload.get('discovery_count', 0)} discoveries; dry_run={payload.get('dry_run')}."
     if event_type == "web_surface.assessed":
@@ -517,6 +524,7 @@ def _role_for_event(event: AgentEvent) -> MemoryRole:
         "assets.approved",
         "assets.rejected",
         "targets.selected",
+        "quotas.adjusted",
         "agent_action.approved",
         "agent_action.rejected",
         "agent_action.completed",
@@ -532,7 +540,7 @@ def _role_for_event(event: AgentEvent) -> MemoryRole:
 def _priority_for_event(event: AgentEvent, payload: dict[str, Any]) -> MemoryPriority:
     _ = payload
     event_type = event.event_type
-    if event_type in {"engagement.created", "operator_intake.committed", "assets.approved", "assets.rejected", "targets.selected"}:
+    if event_type in {"engagement.created", "operator_intake.committed", "assets.approved", "assets.rejected", "targets.selected", "quotas.adjusted"}:
         return "pinned"
     if event_type in {"web_surface.assessed", "handoffs.previewed", "host_run.prepared", "host_run.resume_prepared", "host_run.started", "host_run.completed"}:
         return "hot"
@@ -556,7 +564,7 @@ def _retention_reason(priority: MemoryPriority, event_type: str) -> str:
 
 
 def _channel_for_event(event_type: str) -> str:
-    if event_type in {"engagement.created", "assets.approved", "assets.rejected", "targets.selected"}:
+    if event_type in {"engagement.created", "assets.approved", "assets.rejected", "targets.selected", "quotas.adjusted"}:
         return "scope_decision"
     if event_type == "operator_intake.committed":
         return "operator_intake"

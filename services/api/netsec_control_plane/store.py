@@ -69,6 +69,15 @@ class TargetSelectionResult:
 
 
 @dataclass(frozen=True)
+class QuotaAdjustmentResult:
+    engagement_id: str
+    decision: ApprovalDecision
+    baseline_quotas: LayeredQuotas
+    active_quotas: LayeredQuotas
+    event: AgentEvent
+
+
+@dataclass(frozen=True)
 class WebAssessmentRecord:
     engagement_id: str
     asset_ids: tuple[str, ...] = field(default_factory=tuple)
@@ -125,6 +134,15 @@ class ControlPlaneStore(Protocol):
         quotas: LayeredQuotas | None = None,
         reason: str | None = None,
     ) -> TargetSelectionResult: ...
+
+    def adjust_quotas(
+        self,
+        engagement_id: str,
+        quotas: LayeredQuotas,
+        *,
+        actor_id: str,
+        reason: str | None = None,
+    ) -> QuotaAdjustmentResult: ...
 
     def list_events(self, engagement_id: str) -> tuple[AgentEvent, ...]: ...
 
@@ -360,6 +378,43 @@ class InMemoryControlPlaneStore:
             engagement_id=engagement_id,
             decision=decision,
             selected_assets=selected_assets,
+            event=event,
+        )
+
+    def adjust_quotas(
+        self,
+        engagement_id: str,
+        quotas: LayeredQuotas,
+        *,
+        actor_id: str,
+        reason: str | None = None,
+    ) -> QuotaAdjustmentResult:
+        record = self.get_engagement(engagement_id)
+        decision = self._record_approval(
+            engagement_id,
+            decision_type=ApprovalDecisionType.ADJUST_QUOTA,
+            actor_id=actor_id,
+            payload={
+                "baseline_quotas": record.scope_snapshot.quotas.model_dump(mode="json"),
+                "quotas": quotas.model_dump(mode="json"),
+            },
+            reason=reason,
+        )
+        event = self.append_event(
+            engagement_id,
+            event_type="quotas.adjusted",
+            actor=actor_id,
+            payload={
+                "decision_id": decision.decision_id,
+                "baseline_quotas": record.scope_snapshot.quotas.model_dump(mode="json"),
+                "quotas": quotas.model_dump(mode="json"),
+            },
+        )
+        return QuotaAdjustmentResult(
+            engagement_id=engagement_id,
+            decision=decision,
+            baseline_quotas=record.scope_snapshot.quotas,
+            active_quotas=quotas,
             event=event,
         )
 
