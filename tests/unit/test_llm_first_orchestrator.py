@@ -312,6 +312,39 @@ def _minimal_v2_host_context() -> dict[str, Any]:
         "web_assessment": {"web_surface": {"urls": ["https://www.example.test/admin"]}},
         "skill_recommendations": [],
         "knowledge_hits": [],
+        "model_provider": {
+            "role": "host_pentest",
+            "provider": "deepseek_official",
+            "model": "deepseek-v4-pro",
+            "base_url": "https://api.deepseek.com",
+            "api_path": "/chat/completions",
+            "auth_env": "HOST_MODEL_KEY",
+            "configured": True,
+            "source": "role_profile:host_pentest",
+            "inherit_default": False,
+            "inherited_from_default": False,
+            "selected_route": "primary",
+            "primary_configured": True,
+            "fallback_count": 1,
+            "fallback_configured_count": 1,
+            "fallback_chain": [
+                {
+                    "provider": "ollama",
+                    "model": "DeepHat-V1-7B",
+                    "base_url": "http://127.0.0.1:11434",
+                    "api_path": "/api/chat",
+                    "auth_env": None,
+                    "configured": True,
+                    "source": "role_profile:host_pentest:fallback:1",
+                }
+            ],
+            "temperature": 0.1,
+            "max_context_tokens": 32768,
+            "max_output_tokens": 4096,
+            "per_run_token_budget": 1500000,
+            "max_tool_calls": 256,
+            "notes": "Host proof-loop specialist.",
+        },
         "safety_policy": {
             "allowed_tool_groups": ["service_recheck", "safe_validation", "poc_validation"],
             "blocked_tool_groups": ["off_scope_targeting", "mass_spray", "credential_exfiltration", "persistence"],
@@ -358,6 +391,7 @@ def _minimal_v2_host_context_summary() -> dict[str, Any]:
             "target": handoff["target"],
             "approved_asset_ids": handoff["approved_asset_ids"],
         },
+        "model_provider": raw["model_provider"],
         "safety_policy": raw["safety_policy"],
         "guidance_policy": raw["guidance_policy"],
     }
@@ -3684,6 +3718,39 @@ llm:
                 "score": 0.88,
             }
         ],
+        "model_provider": {
+            "role": "host_pentest",
+            "provider": "deepseek_official",
+            "model": "deepseek-v4-pro",
+            "base_url": "https://api.deepseek.com",
+            "api_path": "/chat/completions",
+            "auth_env": "HOST_MODEL_KEY",
+            "configured": True,
+            "source": "role_profile:host_pentest",
+            "inherit_default": False,
+            "inherited_from_default": False,
+            "selected_route": "primary",
+            "primary_configured": True,
+            "fallback_count": 1,
+            "fallback_configured_count": 1,
+            "fallback_chain": [
+                {
+                    "provider": "ollama",
+                    "model": "DeepHat-V1-7B",
+                    "base_url": "http://127.0.0.1:11434",
+                    "api_path": "/api/chat",
+                    "auth_env": None,
+                    "configured": True,
+                    "source": "role_profile:host_pentest:fallback:1",
+                }
+            ],
+            "temperature": 0.1,
+            "max_context_tokens": 32768,
+            "max_output_tokens": 4096,
+            "per_run_token_budget": 1500000,
+            "max_tool_calls": 256,
+            "notes": "Host proof-loop specialist.",
+        },
         "safety_policy": {
             "allowed_tool_groups": ["recon", "fingerprint", "safe_validation"],
             "blocked_tool_groups": ["rce", "impact"],
@@ -3733,6 +3800,8 @@ llm:
     assert "eng-v2-host-context" in first_system_prompt
     assert "ctx-fingerprint-001" in first_system_prompt
     assert "autonomy_mode=lab_expansive" in first_system_prompt
+    assert "role_model=deepseek_official/deepseek-v4-pro" in first_system_prompt
+    assert "context_tokens=32768" in first_system_prompt
     session_context = orchestrator.session.load_v2_agent_context_snapshot()
     assert session_context is not None
     assert session_context["context_fingerprint"] == "ctx-fingerprint-001"
@@ -3742,11 +3811,75 @@ llm:
     assert bridge["host_run"]["target"]["host"] == "www.example.test"
     assert bridge["guidance_policy"]["autonomy_mode"] == "lab_expansive"
     assert bridge["guidance_policy"]["exploration_budget"]["allow_high_risk_proposals"] is True
+    assert bridge["model_provider"]["role"] == "host_pentest"
+    assert bridge["runtime_policy"]["role_budget"]["max_context_tokens"] == 32768
     working_context = runtime_context["working_window"]["v2_agent_context"]
     assert working_context["web_surface"]["admin_interfaces"] == ["/admin"]
     assert working_context["skills"][0]["name"] == "web-safe-recon"
+    assert runtime_context["context_budget"]["token_budget"] == 32768
     transcript_events = [entry["event_type"] for entry in orchestrator.session.load_transcript()]
     assert "v2_agent_context" in transcript_events
+
+
+def test_orchestrator_defers_tools_when_v2_role_tool_budget_is_exhausted(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = tmp_path / "lab.yaml"
+    config.write_text(
+        f"""
+lab:
+  name: test-lab
+  manifest:
+run:
+  mode: safe_recon
+  output_dir: {tmp_path.as_posix()}/runs
+  require_human_gate_for: [rce, crash]
+scope:
+  allowed_hosts: [192.168.78.130]
+  denied_hosts: [192.168.78.2]
+  allow_subnet_targets: false
+  max_hosts_per_run: 1
+llm:
+  provider: deepseek_official
+  base_url: https://api.deepseek.com
+  api_path: /chat/completions
+  model: deepseek-v4-pro
+  auth_env: DEEPSEEK_API_KEY
+""",
+        encoding="utf-8",
+    )
+    agent_context = _minimal_v2_host_context()
+    agent_context["model_provider"]["max_tool_calls"] = 0
+    context_file = tmp_path / "v2-agent-context.json"
+    context_file.write_text(json.dumps(agent_context, ensure_ascii=False, indent=2), encoding="utf-8")
+    provider = FakeProvider()
+    orchestrator = RunOrchestrator(
+        config_path=str(config),
+        tools_path="configs/tools.example.yaml",
+        execute=False,
+        planner="deepseek",
+        provider=provider,
+        agent_context_file=str(context_file),
+    )
+    executed_tools: list[str] = []
+
+    def fail_if_tool_executes(state: RunState, scope: Scope, tool_id: str, arguments: dict[str, Any]) -> ToolOutput:
+        executed_tools.append(tool_id)
+        raise AssertionError("role tool-call budget should defer before tool execution")
+
+    monkeypatch.setattr(orchestrator, "_execute_tool_safely", fail_if_tool_executes)
+
+    state = orchestrator.run(target="192.168.78.130", max_steps=1)
+
+    assert executed_tools == []
+    assert state.observations[-1].tool_id == "nmap_service_scan"
+    assert state.observations[-1].status == "deferred"
+    transcript = orchestrator.session.load_transcript()
+    budget_events = [entry for entry in transcript if entry["event_type"] == "role_tool_budget_deferred"]
+    assert budget_events
+    assert budget_events[-1]["payload"]["feedback"]["max_tool_calls"] == 0
+    assert budget_events[-1]["payload"]["feedback"]["type"] == "role_tool_budget_exhausted"
 
 
 def test_orchestrator_v2_preflight_defers_success_claim_without_evidence(

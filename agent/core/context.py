@@ -1977,6 +1977,17 @@ def _stable_v2_agent_context(v2_agent_context: dict[str, Any] | None) -> dict[st
         if isinstance(v2_agent_context.get("guidance_policy"), dict)
         else {}
     )
+    model_provider = (
+        v2_agent_context.get("model_provider")
+        if isinstance(v2_agent_context.get("model_provider"), dict)
+        else {}
+    )
+    runtime_policy = (
+        v2_agent_context.get("runtime_policy")
+        if isinstance(v2_agent_context.get("runtime_policy"), dict)
+        else {}
+    )
+    role_budget = runtime_policy.get("role_budget") if isinstance(runtime_policy.get("role_budget"), dict) else {}
     return {
         "kind": v2_agent_context.get("kind"),
         "schema_version": v2_agent_context.get("schema_version"),
@@ -2011,6 +2022,25 @@ def _stable_v2_agent_context(v2_agent_context: dict[str, Any] | None) -> dict[st
             "stall_recovery_actions": list(guidance_policy.get("stall_recovery_actions") or [])[:5],
             "operator_override": guidance_policy.get("operator_override"),
         },
+        "model_provider": {
+            "role": model_provider.get("role"),
+            "provider": model_provider.get("provider"),
+            "model": model_provider.get("model"),
+            "configured": model_provider.get("configured"),
+            "selected_route": model_provider.get("selected_route"),
+            "primary_configured": model_provider.get("primary_configured"),
+            "fallback_count": model_provider.get("fallback_count"),
+            "fallback_configured_count": model_provider.get("fallback_configured_count"),
+        },
+        "runtime_policy": {
+            "role_budget": {
+                "max_context_tokens": role_budget.get("max_context_tokens"),
+                "max_output_tokens": role_budget.get("max_output_tokens"),
+                "per_run_token_budget": role_budget.get("per_run_token_budget"),
+                "max_tool_calls": role_budget.get("max_tool_calls"),
+                "selected_route": role_budget.get("selected_route"),
+            }
+        },
         "policy": {
             "trust_boundary": (
                 "This is V2 control-plane planning memory. It narrows focus and carries citations, "
@@ -2034,6 +2064,17 @@ def _slim_v2_agent_context_for_delta(v2_agent_context: dict[str, Any]) -> dict[s
     )
     web_surface = v2_agent_context.get("web_surface") if isinstance(v2_agent_context.get("web_surface"), dict) else {}
     host_run = v2_agent_context.get("host_run") if isinstance(v2_agent_context.get("host_run"), dict) else {}
+    model_provider = (
+        v2_agent_context.get("model_provider")
+        if isinstance(v2_agent_context.get("model_provider"), dict)
+        else {}
+    )
+    runtime_policy = (
+        v2_agent_context.get("runtime_policy")
+        if isinstance(v2_agent_context.get("runtime_policy"), dict)
+        else {}
+    )
+    role_budget = runtime_policy.get("role_budget") if isinstance(runtime_policy.get("role_budget"), dict) else {}
     return {
         "kind": v2_agent_context.get("kind"),
         "context_fingerprint": v2_agent_context.get("context_fingerprint"),
@@ -2065,6 +2106,24 @@ def _slim_v2_agent_context_for_delta(v2_agent_context: dict[str, Any]) -> dict[s
         },
         "skills": list(v2_agent_context.get("skills") or [])[:4],
         "knowledge": list(v2_agent_context.get("knowledge") or [])[:4],
+        "model_provider": {
+            "role": model_provider.get("role"),
+            "provider": model_provider.get("provider"),
+            "model": model_provider.get("model"),
+            "configured": model_provider.get("configured"),
+            "selected_route": model_provider.get("selected_route"),
+            "fallback_count": model_provider.get("fallback_count"),
+            "fallback_configured_count": model_provider.get("fallback_configured_count"),
+        },
+        "runtime_policy": {
+            "role_budget": {
+                "max_context_tokens": role_budget.get("max_context_tokens"),
+                "max_output_tokens": role_budget.get("max_output_tokens"),
+                "per_run_token_budget": role_budget.get("per_run_token_budget"),
+                "max_tool_calls": role_budget.get("max_tool_calls"),
+                "selected_route": role_budget.get("selected_route"),
+            }
+        },
         "safety_policy": {
             "allowed_tool_groups": list(safety_policy.get("allowed_tool_groups") or [])[:10],
             "blocked_tool_groups": list(safety_policy.get("blocked_tool_groups") or [])[:10],

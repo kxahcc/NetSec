@@ -245,7 +245,7 @@ curl http://127.0.0.1:8765/engagements/<engagement_id>/readiness
 | 16 | 点击 `Prepare Host run` | Host Runs 表为每个选中目标出现独立 `prepared` run；事件流出现 `host_run.prepared` 和 `host_runs.prepared`；此时仍不会自动执行 V1；Flow State 推进到 Host run start |
 | 17 | 检查命令、目标、Scope、风险模式和模型配置后点击 Host Runs 表内 `Start` | scheduler 启动 V1 Host Agent 进程；Host Runs 表显示 `running`、PID 和日志目录；事件流出现 `host_run.started` |
 
-`Preview handoff` 与 `Prepare Host run` 都不会自动启动 V1。它们默认要求目标已批准且已被最新 Web surface assessment 覆盖；缺少覆盖的资产会被控制面阻断。只有操作者在 Host Runs 表中点击 `Start`，控制面才会启动进程。scheduler 不追加 `--execute` 或 `--confirmed`，高风险动作仍由 V1 原有门控决定。
+`Preview handoff` 与 `Prepare Host run` 都不会自动启动 V1。它们默认要求目标已批准且已被最新 Web surface assessment 覆盖；缺少覆盖的资产会被控制面阻断。Host handoff/prepare 默认不再固定 `max_steps=3`，深测轮数由本地 runtime 配置与角色模型预算控制。只有操作者在 Host Runs 表中点击 `Start`，控制面才会启动进程。scheduler 不追加 `--execute` 或 `--confirmed`，高风险动作仍由 V1 原有门控决定。
 
 ## 6. 验证结果回填
 

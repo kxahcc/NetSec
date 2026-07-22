@@ -1043,7 +1043,7 @@ export default function App() {
       actor_id: "operator",
       reason: "React console handoff preview.",
       skill_refs: selectedSkillRefs,
-      max_steps: 3,
+      max_steps: null,
     })) as HandoffPreviewResponse;
     setHandoffPreview(json(payload));
     await refreshEngagement(currentEngagementId);
@@ -1056,7 +1056,7 @@ export default function App() {
       actor_id: "operator",
       reason: "React console prepared isolated Host Pentest run.",
       skill_refs: selectedSkillRefs,
-      max_steps: 3,
+      max_steps: null,
     });
     setHandoffPreview(json(payload));
     await afterMutation("Prepared Host Agent run(s).");

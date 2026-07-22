@@ -506,6 +506,58 @@ class RunOrchestrator:
             return max(1, int(self.app_config.run.max_llm_turns))
         return max_steps
 
+    def _v2_role_budget(self) -> dict[str, Any]:
+        if not isinstance(self.v2_agent_context, dict):
+            return {}
+        runtime_policy = self.v2_agent_context.get("runtime_policy")
+        if not isinstance(runtime_policy, dict):
+            return {}
+        role_budget = runtime_policy.get("role_budget")
+        return dict(role_budget) if isinstance(role_budget, dict) else {}
+
+    def _v2_role_budget_int(self, field: str) -> int | None:
+        value = self._v2_role_budget().get(field)
+        try:
+            parsed = int(value)
+        except (TypeError, ValueError):
+            return None
+        return parsed if parsed >= 0 else None
+
+    def _effective_context_token_budget(self) -> int | None:
+        role_budget = self._v2_role_budget_int("max_context_tokens")
+        if role_budget and role_budget > 0:
+            return role_budget
+        configured = int(getattr(self.app_config.run, "context_token_budget", 0) or 0)
+        return configured if configured > 0 else None
+
+    def _role_tool_budget_feedback(
+        self,
+        state: RunState,
+        *,
+        tool_id: str,
+        arguments: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        limit = self._v2_role_budget_int("max_tool_calls")
+        if limit is None:
+            return None
+        used = int(getattr(state, "tool_exec_count", 0) or 0)
+        if used < limit:
+            return None
+        return {
+            "type": "role_tool_budget_exhausted",
+            "status": "deferred",
+            "tool_id": tool_id,
+            "arguments": dict(arguments),
+            "used_tool_calls": used,
+            "max_tool_calls": limit,
+            "reason": (
+                "The Host Pentest Agent role profile tool-call budget is exhausted. "
+                "Summarize evidence, request operator approval to extend the role budget, "
+                "or prepare a checkpoint/resume branch before running more tools."
+            ),
+            "recommended_action": "request_budget_extension_or_report_evidence",
+        }
+
     def _scope_for_intent(self, intent: RunIntent) -> Scope:
         if intent.target_input_type in {"direct_target", "manifest_target"}:
             target = intent.target or intent.selected_target
@@ -1182,12 +1234,39 @@ class RunOrchestrator:
                             },
                         )
                     else:
-                        output = self._execute_tool_safely(
+                        request_arguments = {**tool_call.arguments, "reason": tool_call.reason}
+                        role_budget_feedback = self._role_tool_budget_feedback(
                             state,
-                            scope,
-                            tool_call.tool_id,
-                            {**tool_call.arguments, "reason": tool_call.reason},
+                            tool_id=tool_call.tool_id,
+                            arguments=request_arguments,
                         )
+                        if role_budget_feedback is not None:
+                            output = _deferred_semantic_output(tool_call.tool_id, request_arguments, role_budget_feedback)
+                            self.store.record_tool_output(output)
+                            self.session.record_event(
+                                "role_tool_budget_deferred",
+                                {
+                                    "tool_id": tool_call.tool_id,
+                                    "arguments": dict(output.request_arguments),
+                                    "feedback": role_budget_feedback,
+                                },
+                            )
+                            self._emit(
+                                "role_tool_budget_deferred",
+                                {
+                                    "tool_id": tool_call.tool_id,
+                                    "phase": state.phase,
+                                    "used_tool_calls": role_budget_feedback["used_tool_calls"],
+                                    "max_tool_calls": role_budget_feedback["max_tool_calls"],
+                                },
+                            )
+                        else:
+                            output = self._execute_tool_safely(
+                                state,
+                                scope,
+                                tool_call.tool_id,
+                                request_arguments,
+                            )
                 observation = observe_tool_output(state, output)
                 self._refresh_skill_recommendations(state, scope, reason=f"tool:{tool_call.tool_id}")
                 feedback = tool_output_feedback(output, observation)
@@ -3494,6 +3573,7 @@ class RunOrchestrator:
             "engagement_id": str(self.v2_agent_context.get("engagement_id") or ""),
             "agent_role": str(self.v2_agent_context.get("agent_role") or ""),
             "current_phase": str(self.v2_agent_context.get("current_phase") or ""),
+            "role_budget": self._v2_role_budget(),
         }
         self.store.record_event("v2_agent_context_loaded", payload)
         self._emit("v2_agent_context_loaded", payload)
@@ -3631,7 +3711,7 @@ class RunOrchestrator:
         fitted, report = fit_context_to_budget(
             context,
             resolve_context_token_budget(
-                explicit_budget=self.app_config.run.context_token_budget,
+                explicit_budget=self._effective_context_token_budget(),
                 provider=self.app_config.llm.provider,
                 model=self.app_config.llm.model,
             ),

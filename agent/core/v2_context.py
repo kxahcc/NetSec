@@ -58,6 +58,7 @@ def summarize_v2_agent_context(payload: dict[str, Any] | None) -> dict[str, Any]
     prompt_brief = _dict(payload.get("prompt_brief"))
     safety_policy = _dict(payload.get("safety_policy"))
     guidance_policy = _dict(payload.get("guidance_policy"))
+    model_provider = _model_provider_summary(payload.get("model_provider"))
     return {
         "kind": AGENT_CONTEXT_SUMMARY_KIND,
         "schema_version": str(payload.get("schema_version") or ""),
@@ -94,6 +95,7 @@ def summarize_v2_agent_context(payload: dict[str, Any] | None) -> dict[str, Any]
         },
         "skills": _skill_recommendations(payload.get("skill_recommendations")),
         "knowledge": _knowledge_hits(payload.get("knowledge_hits")),
+        "model_provider": model_provider,
         "safety_policy": {
             "allowed_tool_groups": _strings(safety_policy.get("allowed_tool_groups"), limit=12),
             "blocked_tool_groups": _strings(safety_policy.get("blocked_tool_groups"), limit=12),
@@ -122,6 +124,13 @@ def summarize_v2_agent_context(payload: dict[str, Any] | None) -> dict[str, Any]
             "citation_ids": _citation_ids(prompt_brief.get("citations")),
         },
         "runtime_policy": {
+            "role_budget": {
+                "max_context_tokens": model_provider.get("max_context_tokens"),
+                "max_output_tokens": model_provider.get("max_output_tokens"),
+                "per_run_token_budget": model_provider.get("per_run_token_budget"),
+                "max_tool_calls": model_provider.get("max_tool_calls"),
+                "selected_route": model_provider.get("selected_route"),
+            },
             "trust_boundary": (
                 "V2 Agent Context is planning memory from the control plane. It can prioritize tools, "
                 "evidence, Skills, and Knowledge, but it is not executable authorization by itself."
@@ -141,6 +150,9 @@ def compose_v2_system_context(summary: dict[str, Any] | None) -> str:
     safety_policy = _dict(summary.get("safety_policy"))
     guidance_policy = _dict(summary.get("guidance_policy"))
     host_run = _dict(summary.get("host_run"))
+    model_provider = _dict(summary.get("model_provider"))
+    runtime_policy = _dict(summary.get("runtime_policy"))
+    role_budget = _dict(runtime_policy.get("role_budget"))
     hard_boundaries = "; ".join(_strings(guidance_policy.get("hard_boundaries"), limit=3, chars=220))
     soft_constraints = "; ".join(_strings(guidance_policy.get("soft_constraints"), limit=4, chars=220))
     stall_recovery = "; ".join(_strings(guidance_policy.get("stall_recovery_actions"), limit=3, chars=220))
@@ -150,6 +162,7 @@ def compose_v2_system_context(summary: dict[str, Any] | None) -> str:
         f"- engagement_id={summary.get('engagement_id') or 'unknown'} role={summary.get('agent_role') or 'unknown'} phase={summary.get('current_phase') or 'unknown'}",
         f"- host_run={host_run.get('run_id') or 'none'} risk_mode={host_run.get('risk_mode') or 'unknown'} context_fingerprint={summary.get('context_fingerprint') or ''}",
         f"- autonomy_mode={guidance_policy.get('autonomy_mode') or 'unknown'}; explore inside the envelope, use drift/stall signals to change tactics, and reserve hard stops for scope, evidence, or gated high-risk execution.",
+        f"- role_model={model_provider.get('provider') or 'unknown'}/{model_provider.get('model') or 'unknown'} route={model_provider.get('selected_route') or 'primary'} context_tokens={role_budget.get('max_context_tokens') or 'default'} output_tokens={role_budget.get('max_output_tokens') or 'default'} run_token_budget={role_budget.get('per_run_token_budget') or 'default'} max_tool_calls={role_budget.get('max_tool_calls') or 'default'} fallback={model_provider.get('fallback_configured_count') or 0}/{model_provider.get('fallback_count') or 0}",
         f"- hard_boundaries={hard_boundaries}",
         f"- soft_constraints={soft_constraints}",
         f"- stall_recovery={stall_recovery}",
@@ -208,6 +221,43 @@ def _target_summary(target: dict[str, Any]) -> dict[str, Any]:
         "url": str(target.get("url") or ""),
         "port": target.get("port"),
         "service": str(target.get("service") or ""),
+    }
+
+
+def _model_provider_summary(value: Any) -> dict[str, Any]:
+    provider = _dict(value)
+    fallback_chain = [_dict(item) for item in _list(provider.get("fallback_chain"))[:4]]
+    return {
+        "role": str(provider.get("role") or ""),
+        "provider": str(provider.get("provider") or ""),
+        "model": str(provider.get("model") or ""),
+        "base_url": _clip(provider.get("base_url"), 260),
+        "api_path": _clip(provider.get("api_path"), 120),
+        "auth_env": str(provider.get("auth_env") or ""),
+        "configured": bool(provider.get("configured")) if "configured" in provider else False,
+        "source": str(provider.get("source") or ""),
+        "inherit_default": bool(provider.get("inherit_default")) if "inherit_default" in provider else False,
+        "inherited_from_default": bool(provider.get("inherited_from_default")) if "inherited_from_default" in provider else False,
+        "selected_route": str(provider.get("selected_route") or ""),
+        "primary_configured": bool(provider.get("primary_configured")) if "primary_configured" in provider else False,
+        "fallback_count": _int_or_none(provider.get("fallback_count")) or 0,
+        "fallback_configured_count": _int_or_none(provider.get("fallback_configured_count")) or 0,
+        "fallback_chain": [
+            {
+                "provider": str(item.get("provider") or ""),
+                "model": str(item.get("model") or ""),
+                "configured": bool(item.get("configured")) if "configured" in item else False,
+                "auth_env": str(item.get("auth_env") or ""),
+                "source": str(item.get("source") or ""),
+            }
+            for item in fallback_chain
+        ],
+        "temperature": _float_or_none(provider.get("temperature")),
+        "max_context_tokens": _int_or_none(provider.get("max_context_tokens")),
+        "max_output_tokens": _int_or_none(provider.get("max_output_tokens")),
+        "per_run_token_budget": _int_or_none(provider.get("per_run_token_budget")),
+        "max_tool_calls": _int_or_none(provider.get("max_tool_calls")),
+        "notes": _clip(provider.get("notes"), 260),
     }
 
 
@@ -319,3 +369,19 @@ def _citation_ids(value: Any) -> list[str]:
         elif source_id:
             ids.append(source_id)
     return ids
+
+
+def _int_or_none(value: Any) -> int | None:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed >= 0 else None
+
+
+def _float_or_none(value: Any) -> float | None:
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed
