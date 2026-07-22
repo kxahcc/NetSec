@@ -660,6 +660,30 @@ export interface AgentRuntimeTaskHeartbeatRequest {
   message?: string;
 }
 
+export interface AgentRuntimeTaskClaimRequest {
+  agent_role?: string | null;
+  worker_kind?: string | null;
+  worker_id?: string;
+  holder_id?: string;
+  ttl_seconds?: number;
+  actor_id?: string;
+  target_asset_ids?: string[];
+  host_run_id?: string | null;
+  include_planned?: boolean;
+  include_waiting_user?: boolean;
+  note?: string;
+}
+
+export interface AgentRuntimeTaskClaimResponse {
+  engagement_id: string;
+  claimed: boolean;
+  task?: AgentRuntimeTask | null;
+  event?: AgentEvent | null;
+  skipped_task_ids: string[];
+  reason: string;
+  snapshot: AgentRuntimeSnapshot;
+}
+
 export interface AgentRuntimeTaskReleaseRequest {
   lease_id?: string;
   status?: string;

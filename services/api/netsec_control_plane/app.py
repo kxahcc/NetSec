@@ -101,6 +101,8 @@ from .agent_runtime import (
     AgentRuntimePlanRequest,
     AgentRuntimePlanResponse,
     AgentRuntimeSnapshot,
+    AgentRuntimeTaskClaimRequest,
+    AgentRuntimeTaskClaimResponse,
     AgentRuntimeTaskHeartbeatRequest,
     AgentRuntimeTaskCreateRequest,
     AgentRuntimeTaskLeaseRequest,
@@ -109,6 +111,7 @@ from .agent_runtime import (
     AgentRuntimeTaskUpdateRequest,
     build_agent_runtime_context_from_payload,
     build_agent_runtime_snapshot,
+    claimable_task_from_snapshot,
     materializable_tasks_from_snapshot,
     task_from_retry_request,
     task_created_ids_from_events,
@@ -1206,6 +1209,66 @@ def create_app(
             created_task_ids=tuple(task.task_id for task in tasks),
             skipped_task_ids=skipped_task_ids,
             events=(*created_events, plan_event),
+            snapshot=current_engagement_agent_runtime(engagement_id),
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/agent-runtime/tasks:claim-next",
+        response_model=AgentRuntimeTaskClaimResponse,
+    )
+    def claim_next_engagement_agent_runtime_task(
+        engagement_id: str,
+        request: AgentRuntimeTaskClaimRequest,
+    ) -> AgentRuntimeTaskClaimResponse:
+        snapshot = current_engagement_agent_runtime(engagement_id)
+        task, skipped_task_ids, reason = claimable_task_from_snapshot(snapshot, request)
+        if task is None:
+            return AgentRuntimeTaskClaimResponse(
+                engagement_id=engagement_id,
+                claimed=False,
+                skipped_task_ids=skipped_task_ids,
+                reason=reason,
+                snapshot=snapshot,
+            )
+        leased_task = task_with_lease(
+            task,
+            AgentRuntimeTaskLeaseRequest(
+                worker_id=request.worker_id or task.worker_kind,
+                holder_id=request.holder_id,
+                ttl_seconds=request.ttl_seconds,
+                actor_id=request.actor_id,
+                note=request.note,
+            ),
+        )
+        event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.task_leased",
+            actor=request.actor_id,
+            run_id=leased_task.host_run_id,
+            payload={
+                "task_id": task.task_id,
+                "lease": leased_task.lease.model_dump(mode="json") if leased_task.lease else None,
+                "worker_id": request.worker_id or task.worker_kind,
+                "holder_id": request.holder_id,
+                "note": request.note,
+                "claim_next": True,
+                "claim_criteria": {
+                    "agent_role": request.agent_role,
+                    "worker_kind": request.worker_kind,
+                    "target_asset_ids": list(request.target_asset_ids),
+                    "host_run_id": request.host_run_id,
+                    "include_planned": request.include_planned,
+                    "include_waiting_user": request.include_waiting_user,
+                },
+            },
+        )
+        return AgentRuntimeTaskClaimResponse(
+            engagement_id=engagement_id,
+            claimed=True,
+            task=leased_task,
+            event=event,
+            skipped_task_ids=skipped_task_ids,
+            reason=reason,
             snapshot=current_engagement_agent_runtime(engagement_id),
         )
 
@@ -3342,6 +3405,8 @@ def _operator_event_summary(event: AgentEvent) -> str:
             f"Agent runtime plan materialized: {len(_payload_list(payload, 'created_task_ids'))} task(s) created, "
             f"{len(_payload_list(payload, 'skipped_task_ids'))} skipped."
         )
+    if event_type == "agent_runtime.task_leased":
+        return f"Agent runtime task leased: {payload.get('task_id')}; holder={payload.get('holder_id')}; claim_next={payload.get('claim_next', False)}."
     if event_type.startswith("agent_action."):
         action_id = _payload_str(payload, "action_id") or _payload_str(payload, "candidate_id") or "unknown"
         return f"Agent action update: {event_type}; action={action_id}."

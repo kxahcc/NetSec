@@ -250,6 +250,34 @@ class AgentRuntimeTaskHeartbeatRequest(BaseModel):
     message: str = Field(default="", max_length=600)
 
 
+class AgentRuntimeTaskClaimRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    agent_role: AgentRuntimeRole | None = None
+    worker_kind: AgentRuntimeWorkerKind | None = None
+    worker_id: str = Field(default="", max_length=180)
+    holder_id: str = Field(default="operator", min_length=1, max_length=120)
+    ttl_seconds: int = Field(default=1800, ge=30, le=86400)
+    actor_id: str = Field(default="operator", min_length=1, max_length=120)
+    target_asset_ids: tuple[str, ...] = Field(default_factory=tuple)
+    host_run_id: str | None = Field(default=None, max_length=180)
+    include_planned: bool = True
+    include_waiting_user: bool = False
+    note: str = Field(default="claim next runtime task", max_length=600)
+
+
+class AgentRuntimeTaskClaimResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    claimed: bool
+    task: AgentRuntimeTask | None = None
+    event: AgentEvent | None = None
+    skipped_task_ids: tuple[str, ...] = Field(default_factory=tuple)
+    reason: str = ""
+    snapshot: AgentRuntimeSnapshot
+
+
 class AgentRuntimeTaskReleaseRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -710,6 +738,40 @@ def materializable_tasks_from_snapshot(
             )
         )
     return tuple(selected), tuple(dict.fromkeys(skipped))
+
+
+def claimable_task_from_snapshot(
+    snapshot: AgentRuntimeSnapshot,
+    request: AgentRuntimeTaskClaimRequest,
+) -> tuple[AgentRuntimeTask | None, tuple[str, ...], str]:
+    allowed_statuses: set[str] = {"ready"}
+    if request.include_planned:
+        allowed_statuses.add("planned")
+    if request.include_waiting_user:
+        allowed_statuses.add("waiting_user")
+    requested_assets = set(request.target_asset_ids)
+    skipped: list[str] = []
+    for task in sorted(snapshot.tasks, key=lambda item: (-item.priority, item.created_at, item.task_id)):
+        if task.status not in allowed_statuses:
+            skipped.append(task.task_id)
+            continue
+        if task.lease is not None and task.lease.status == "active":
+            skipped.append(task.task_id)
+            continue
+        if request.agent_role is not None and task.agent_role != request.agent_role:
+            skipped.append(task.task_id)
+            continue
+        if request.worker_kind is not None and task.worker_kind != request.worker_kind:
+            skipped.append(task.task_id)
+            continue
+        if request.host_run_id is not None and task.host_run_id != request.host_run_id:
+            skipped.append(task.task_id)
+            continue
+        if requested_assets and not requested_assets.intersection(set(task.target_asset_ids)):
+            skipped.append(task.task_id)
+            continue
+        return task, tuple(dict.fromkeys(skipped)), "claimed highest-priority matching runtime task"
+    return None, tuple(dict.fromkeys(skipped)), "no ready runtime task matched the claim criteria"
 
 
 MappingLike = dict[str, Any]

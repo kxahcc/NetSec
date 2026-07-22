@@ -14,6 +14,8 @@ import type {
   AgentRuntimeTask,
   AgentRuntimeTaskCreateRequest,
   AgentRuntimeTaskHeartbeatRequest,
+  AgentRuntimeTaskClaimRequest,
+  AgentRuntimeTaskClaimResponse,
   AgentRuntimeTaskLeaseRequest,
   AgentRuntimePlanRequest,
   AgentRuntimePlanResponse,
@@ -587,6 +589,18 @@ export default function App() {
     workerKinds: "",
     maxTasks: "12",
     reason: "materialize current runtime worker plan",
+  });
+  const [runtimeClaimForm, setRuntimeClaimForm] = useState({
+    agentRole: "auto",
+    workerKind: "",
+    holderId: "operator",
+    workerId: "",
+    ttlSeconds: "1800",
+    targetAssetIds: "",
+    hostRunId: "",
+    includePlanned: true,
+    includeWaitingUser: false,
+    note: "claim next runtime task",
   });
   const [agentContextNotice, setAgentContextNotice] = useState("Load guidance to inspect the current autonomy envelope.");
   const [runtimeNotice, setRuntimeNotice] = useState("Create or select a runtime task to edit it from the web console.");
@@ -1187,6 +1201,22 @@ export default function App() {
     };
   }
 
+  function runtimeClaimRequest(): AgentRuntimeTaskClaimRequest {
+    return {
+      actor_id: "operator",
+      agent_role: runtimeClaimForm.agentRole === "auto" ? null : runtimeClaimForm.agentRole,
+      worker_kind: runtimeClaimForm.workerKind.trim() || null,
+      worker_id: runtimeClaimForm.workerId.trim(),
+      holder_id: runtimeClaimForm.holderId.trim() || "operator",
+      ttl_seconds: optionalInt(runtimeClaimForm.ttlSeconds) ?? 1800,
+      target_asset_ids: runtimeClaimForm.targetAssetIds.trim() ? splitListText(runtimeClaimForm.targetAssetIds) : selectedAssetIds,
+      host_run_id: runtimeClaimForm.hostRunId.trim() || selectedHostRunId || null,
+      include_planned: runtimeClaimForm.includePlanned,
+      include_waiting_user: runtimeClaimForm.includeWaitingUser,
+      note: runtimeClaimForm.note.trim() || "claim next runtime task",
+    };
+  }
+
   async function materializeAgentRuntimePlan() {
     if (!currentEngagementId) {
       throw new Error("Create or select an engagement first.");
@@ -1203,6 +1233,28 @@ export default function App() {
       setSelectedRuntimeTaskId(payload.created_task_ids[0]);
     }
     setNotice(`Runtime worker plan materialized for ${currentEngagementId}.`);
+    await refreshEngagement(currentEngagementId);
+  }
+
+  async function claimNextAgentRuntimeTask() {
+    if (!currentEngagementId) {
+      throw new Error("Create or select an engagement first.");
+    }
+    const payload = (await api.claimNextAgentRuntimeTask(
+      currentEngagementId,
+      runtimeClaimRequest(),
+    )) as AgentRuntimeTaskClaimResponse;
+    setAgentRuntime(payload.snapshot);
+    if (payload.claimed && payload.task) {
+      setSelectedRuntimeTaskId(payload.task.task_id);
+      setRuntimeNotice(
+        `Claimed ${compact(payload.task.task_id, 24)} for ${payload.task.worker_kind}; lease ${payload.task.lease?.lease_id || "created"}.`,
+      );
+      setNotice(`Claimed runtime task ${payload.task.task_id}.`);
+    } else {
+      setRuntimeNotice(`No task claimed: ${payload.reason}; skipped ${payload.skipped_task_ids.length}.`);
+      setNotice("No matching runtime task was ready to claim.");
+    }
     await refreshEngagement(currentEngagementId);
   }
 
@@ -3289,6 +3341,115 @@ export default function App() {
                   <div className="button-row">
                     <button className="primary" onClick={() => runAction(materializeAgentRuntimePlan, "Materialize runtime plan failed")}>
                       Materialize plan
+                    </button>
+                  </div>
+                </div>
+              </details>
+              <details open>
+                <summary>Claim next task</summary>
+                <div className="callout">
+                  <p className="muted">
+                    Simulate a worker pool claim: choose an Agent role / worker kind and lease the highest-priority matching
+                    ready task. This is the bridge from Web task planning to real multi-worker execution.
+                  </p>
+                  <div className="form-grid three-col">
+                    <label>
+                      Agent role
+                      <select
+                        value={runtimeClaimForm.agentRole}
+                        onChange={(event) => setRuntimeClaimForm({ ...runtimeClaimForm, agentRole: event.target.value })}
+                      >
+                        <option value="auto">Any role</option>
+                        {MODEL_AGENT_ROLES.map((role) => (
+                          <option key={role} value={role}>
+                            {ROLE_LABELS[role]}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Worker kind
+                      <select
+                        value={runtimeClaimForm.workerKind}
+                        onChange={(event) => setRuntimeClaimForm({ ...runtimeClaimForm, workerKind: event.target.value })}
+                      >
+                        <option value="">Any worker</option>
+                        {RUNTIME_WORKER_KINDS.map((kind) => (
+                          <option key={kind} value={kind}>
+                            {kind}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Holder
+                      <input
+                        value={runtimeClaimForm.holderId}
+                        onChange={(event) => setRuntimeClaimForm({ ...runtimeClaimForm, holderId: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Worker ID
+                      <input
+                        placeholder="blank = worker kind"
+                        value={runtimeClaimForm.workerId}
+                        onChange={(event) => setRuntimeClaimForm({ ...runtimeClaimForm, workerId: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      TTL seconds
+                      <input
+                        type="number"
+                        min="30"
+                        value={runtimeClaimForm.ttlSeconds}
+                        onChange={(event) => setRuntimeClaimForm({ ...runtimeClaimForm, ttlSeconds: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Host run
+                      <input
+                        placeholder={selectedHostRunId || "optional host run filter"}
+                        value={runtimeClaimForm.hostRunId}
+                        onChange={(event) => setRuntimeClaimForm({ ...runtimeClaimForm, hostRunId: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Target assets
+                      <input
+                        placeholder={selectedAssetIds.length ? selectedAssetIds.join(", ") : "blank = selected assets / any"}
+                        value={runtimeClaimForm.targetAssetIds}
+                        onChange={(event) => setRuntimeClaimForm({ ...runtimeClaimForm, targetAssetIds: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Claim note
+                      <input
+                        value={runtimeClaimForm.note}
+                        onChange={(event) => setRuntimeClaimForm({ ...runtimeClaimForm, note: event.target.value })}
+                      />
+                    </label>
+                  </div>
+                  <div className="checkbox-row">
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={runtimeClaimForm.includePlanned}
+                        onChange={(event) => setRuntimeClaimForm({ ...runtimeClaimForm, includePlanned: event.target.checked })}
+                      />
+                      Include planned tasks
+                    </label>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={runtimeClaimForm.includeWaitingUser}
+                        onChange={(event) => setRuntimeClaimForm({ ...runtimeClaimForm, includeWaitingUser: event.target.checked })}
+                      />
+                      Include waiting-user tasks
+                    </label>
+                  </div>
+                  <div className="button-row">
+                    <button className="primary" onClick={() => runAction(claimNextAgentRuntimeTask, "Claim runtime task failed")}>
+                      Claim next task
                     </button>
                   </div>
                 </div>

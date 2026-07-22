@@ -497,6 +497,9 @@ def _event_summary(event: AgentEvent, payload: dict[str, Any]) -> str:
     if event_type == "agent_runtime.task_updated":
         update = payload.get("update") if isinstance(payload.get("update"), dict) else {}
         return f"Runtime task updated: {payload.get('task_id')}; status={update.get('status')}; next={_clip(update.get('next_action'), 120)}."
+    if event_type == "agent_runtime.task_leased":
+        lease = payload.get("lease") if isinstance(payload.get("lease"), dict) else {}
+        return f"Runtime task leased: {payload.get('task_id')}; holder={lease.get('holder_id') or payload.get('holder_id')}; claim_next={payload.get('claim_next', False)}."
     if event_type == "agent_runtime.plan_materialized":
         return (
             f"Runtime worker plan materialized: plan={payload.get('plan_id')}; "

@@ -1006,6 +1006,26 @@ def test_control_plane_api_materializes_runtime_worker_plan_idempotently() -> No
     assert any(event["event_type"] == "agent_runtime.plan_materialized" for event in payload["events"])
     created_count = len(payload["created_task_ids"])
 
+    claimed = client.post(
+        "/engagements/eng-agent-runtime-plan-1/agent-runtime/tasks:claim-next",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "worker_kind": "passive_recon",
+            "holder_id": "worker-passive",
+            "worker_id": "worker-passive",
+            "ttl_seconds": 900,
+            "include_planned": True,
+            "note": "worker pool claim",
+        },
+    )
+    claim_payload = claimed.json()
+    assert claimed.status_code == 200
+    assert claim_payload["claimed"] is True
+    assert claim_payload["task"]["worker_kind"] == "passive_recon"
+    assert claim_payload["task"]["status"] == "running"
+    assert claim_payload["task"]["lease"]["status"] == "active"
+    assert claim_payload["event"]["event_type"] == "agent_runtime.task_leased"
+
     repeated = client.post(
         "/engagements/eng-agent-runtime-plan-1/agent-runtime:materialize-plan",
         json={"actor_id": "operator", "include_supervisor": True, "include_completed": False, "max_tasks": 8},
@@ -1015,6 +1035,12 @@ def test_control_plane_api_materializes_runtime_worker_plan_idempotently() -> No
     assert set(repeated.json()["skipped_task_ids"]) >= set(payload["created_task_ids"])
     events = client.get("/engagements/eng-agent-runtime-plan-1/events").json()["events"]
     assert sum(1 for event in events if event["event_type"] == "agent_runtime.task_created") == created_count
+    missed = client.post(
+        "/engagements/eng-agent-runtime-plan-1/agent-runtime/tasks:claim-next",
+        json={"agent_role": "host_pentest", "worker_kind": "host_pentest", "include_planned": False},
+    )
+    assert missed.status_code == 200
+    assert missed.json()["claimed"] is False
 
 
 def test_control_plane_api_supports_runtime_task_lease_heartbeat_release_and_retry() -> None:
