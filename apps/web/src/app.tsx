@@ -7,6 +7,7 @@ import type {
   AgentActionCandidate,
   AgentActionCandidateListResponse,
   AgentActionRetryPreviewResponse,
+  AgentActionRetryResponse,
   Asset,
   AssetGraphResponse,
   CandidateFinding,
@@ -977,6 +978,25 @@ export default function App() {
     );
   }
 
+  async function runAgentActionRetry(action: AgentActionCandidate) {
+    if (!currentEngagementId) throw new Error("Create or select an engagement first.");
+    const payload = (await api.retryAgentAction(currentEngagementId, action.action_id, {
+      actor_id: "operator",
+      reason: "Explicit safe retry requested from Operator Console after preview/user approval.",
+    })) as AgentActionRetryResponse;
+    setLastWebProbe({
+      engagement_id: payload.engagement_id,
+      run: payload.run,
+      web_surface: payload.web_surface,
+      relations: payload.relations,
+      event: payload.assessment_event,
+    });
+    setAgentActionRetryPreview(null);
+    await afterMutation(
+      `Safe retry executed for ${compact(action.title, 72)} with ${payload.run.command_failures.length} failure(s).`,
+    );
+  }
+
   async function runAction(action: () => Promise<void>, failurePrefix = "Action failed") {
     setBusy(true);
     try {
@@ -1592,6 +1612,13 @@ export default function App() {
                         onClick={() => runAction(() => previewAgentActionRetry(action), "Retry preview failed")}
                       >
                         Preview retry
+                      </button>
+                      <button
+                        className="primary"
+                        disabled={busy || action.status !== "ready_for_retry"}
+                        onClick={() => runAction(() => runAgentActionRetry(action), "Safe retry failed")}
+                      >
+                        Run safe retry
                       </button>
                     </div>
                   </li>

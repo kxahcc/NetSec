@@ -669,6 +669,19 @@ export interface AgentActionRetryPreviewResponse {
   warnings: string[];
 }
 
+export interface AgentActionRetryResponse {
+  engagement_id: string;
+  action_id: string;
+  candidate: AgentActionCandidate;
+  preview: AgentActionRetryPreviewResponse;
+  run: WebSurfaceProbeRunResult;
+  web_surface: WebSurface;
+  relations: Record<string, unknown>[];
+  assessment_event: AgentEvent;
+  retry_event: AgentEvent;
+  completion_event: AgentEvent;
+}
+
 export interface ReportResponse {
   report_id: string;
   markdown: string;

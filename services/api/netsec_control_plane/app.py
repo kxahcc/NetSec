@@ -259,6 +259,28 @@ class AgentActionRetryPreviewResponse(BaseModel):
     warnings: tuple[str, ...] = Field(default_factory=tuple)
 
 
+class AgentActionRetryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="operator", min_length=1)
+    reason: str | None = None
+
+
+class AgentActionRetryResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    action_id: str
+    candidate: AgentActionCandidate
+    preview: AgentActionRetryPreviewResponse
+    run: WebSurfaceProbeRunResult
+    web_surface: WebSurface
+    relations: tuple[AssetRelation, ...]
+    assessment_event: AgentEvent
+    retry_event: AgentEvent
+    completion_event: AgentEvent
+
+
 class EvidenceListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -985,6 +1007,121 @@ def create_app(
     def preview_agent_action_retry(engagement_id: str, action_id: str) -> AgentActionRetryPreviewResponse:
         return _build_agent_action_retry_preview(active_store, engagement_id, action_id)
 
+    @app.post(
+        "/engagements/{engagement_id}/agent-actions/{action_id}:retry",
+        response_model=AgentActionRetryResponse,
+    )
+    def execute_agent_action_retry(
+        engagement_id: str,
+        action_id: str,
+        request: AgentActionRetryRequest,
+    ) -> AgentActionRetryResponse:
+        preview = _build_agent_action_retry_preview(active_store, engagement_id, action_id)
+        if not preview.ready:
+            raise ContractViolation("retry preview is not ready: " + "; ".join(preview.blockers))
+        execution_profile = preview.profile.model_copy(update={"dry_run": False})
+        assets = tuple(active_store.get_asset(engagement_id, asset_id) for asset_id in preview.asset_ids)
+        agent_context = _build_agent_context_response(
+            engagement_id,
+            AgentContextRequest(
+                agent_role="web_asset_intelligence",
+                asset_ids=preview.asset_ids,
+                explicit_goal=f"Execute operator-approved safe retry for Agent Action {action_id}",
+                include_untrusted_knowledge=True,
+                include_expired_knowledge=False,
+            ),
+            store=active_store,
+            model_config_store=active_model_config_store,
+            skill_registry=active_skill_registry,
+            knowledge_registry=active_knowledge_registry,
+            knowledge_sql_store=active_knowledge_sql_store,
+            knowledge_embedding_provider=active_knowledge_embedding_provider,
+        )
+        probe_run = WebSurfaceProbeWorker(
+            runner=LocalWebSurfaceCommandRunner(),
+            artifact_store=WebSurfaceArtifactStore(),
+        ).run(
+            assets,
+            profile=execution_profile,
+            agent_context=agent_context.model_dump(mode="json"),
+        )
+        assessed_asset_ids = tuple(result.asset_id for result in probe_run.asset_results)
+        assessment, assessment_event = _record_web_surface_probe_assessment(
+            store=active_store,
+            engagement_id=engagement_id,
+            requested_asset_ids=preview.asset_ids,
+            assessed_asset_ids=assessed_asset_ids,
+            probe_run=probe_run,
+            agent_context=agent_context,
+            actor=request.actor_id,
+            extra_payload={
+                "source": "agent_action_retry",
+                "action_id": action_id,
+                "source_plan_id": preview.candidate.source_plan_id,
+                "retry_preview_ready": preview.ready,
+            },
+        )
+        _append_web_repair_action_candidates(
+            store=active_store,
+            engagement_id=engagement_id,
+            actor="agent_retry_planner",
+            probe_run=probe_run,
+        )
+        retry_event = active_store.append_event(
+            engagement_id,
+            event_type="agent_action.retry_executed",
+            actor=request.actor_id,
+            run_id=probe_run.run_id,
+            payload={
+                "schema_version": "netsec.agent_action_retry/1",
+                "action_id": action_id,
+                "source_plan_id": preview.candidate.source_plan_id,
+                "probe_run_id": probe_run.run_id,
+                "outcome": "succeeded" if not probe_run.command_failures else "degraded",
+                "assessed_asset_ids": list(assessed_asset_ids),
+                "planned_command_count": len(probe_run.planned_commands),
+                "command_result_count": len(probe_run.command_results),
+                "command_failure_count": len(probe_run.command_failures),
+                "evidence_ref_count": len(probe_run.evidence_refs),
+                "repair_plan": probe_run.repair_plan.model_dump(mode="json") if probe_run.repair_plan else None,
+                "reason": request.reason,
+            },
+        )
+        completed_candidate, completion_event = _decide_agent_action_candidate(
+            store=active_store,
+            engagement_id=engagement_id,
+            action_id=action_id,
+            decision="complete",
+            actor_id=request.actor_id,
+            reason=request.reason or f"Safe retry executed with outcome {retry_event.payload['outcome']}.",
+        )
+        if probe_run.evidence_refs:
+            try:
+                _distill_skill_draft_from_web_assessment(
+                    engagement_id,
+                    actor_id="skill_auto_distiller",
+                    name=None,
+                    title=None,
+                    source_run_id=probe_run.run_id,
+                    success_level="l3_candidate" if probe_run.candidate_findings else "stage1_candidate",
+                    include_host_runs=False,
+                    event_type_prefix="skill.auto_draft",
+                )
+            except ContractViolation:
+                pass
+        return AgentActionRetryResponse(
+            engagement_id=engagement_id,
+            action_id=action_id,
+            candidate=completed_candidate,
+            preview=preview,
+            run=probe_run,
+            web_surface=assessment.web_surface,
+            relations=assessment.relations,
+            assessment_event=assessment_event,
+            retry_event=retry_event,
+            completion_event=completion_event,
+        )
+
     @app.get("/engagements/{engagement_id}/evidence", response_model=EvidenceListResponse)
     def list_evidence(engagement_id: str) -> EvidenceListResponse:
         active_store.get_engagement(engagement_id)
@@ -1379,31 +1516,15 @@ def create_app(
             agent_context=agent_context.model_dump(mode="json"),
         )
         assessed_asset_ids = tuple(result.asset_id for result in probe_run.asset_results)
-        assessment = active_store.record_web_assessment(
-            engagement_id,
-            web_surface=probe_run.web_surface,
-            asset_ids=assessed_asset_ids,
-            relations=probe_run.relations,
-            candidate_findings=probe_run.candidate_findings,
-            evidence_refs=probe_run.evidence_refs,
+        assessment, event = _record_web_surface_probe_assessment(
+            store=active_store,
+            engagement_id=engagement_id,
+            requested_asset_ids=request.asset_ids,
+            assessed_asset_ids=assessed_asset_ids,
+            probe_run=probe_run,
+            agent_context=agent_context,
             actor=request.actor_id,
-            payload={
-                "run_id": probe_run.run_id,
-                "requested_asset_ids": list(request.asset_ids),
-                "assessed_asset_ids": list(assessed_asset_ids),
-                "dry_run": probe_run.dry_run,
-                "planned_command_count": len(probe_run.planned_commands),
-                "command_result_count": len(probe_run.command_results),
-                "command_failures": [failure.model_dump(mode="json") for failure in probe_run.command_failures],
-                "repair_plan": probe_run.repair_plan.model_dump(mode="json") if probe_run.repair_plan else None,
-                "worker_reports": [report.model_dump(mode="json") for report in probe_run.worker_reports],
-                "agent_context_fingerprint": agent_context.context_fingerprint,
-                "agent_context_role": agent_context.agent_role,
-                "warnings": list(probe_run.warnings),
-                "truncated": probe_run.truncated,
-            },
         )
-        event = active_store.list_events(engagement_id)[-1]
         _append_web_repair_action_candidates(
             store=active_store,
             engagement_id=engagement_id,
@@ -1621,6 +1742,46 @@ def _react_console_dist() -> Path:
 
 def _react_console_index() -> Path:
     return _react_console_dist() / "index.html"
+
+
+def _record_web_surface_probe_assessment(
+    *,
+    store: ControlPlaneStore,
+    engagement_id: str,
+    requested_asset_ids: tuple[str, ...],
+    assessed_asset_ids: tuple[str, ...],
+    probe_run: WebSurfaceProbeRunResult,
+    agent_context: AgentContextResponse,
+    actor: str,
+    extra_payload: dict[str, Any] | None = None,
+) -> tuple[WebAssessmentRecord, AgentEvent]:
+    payload = {
+        "run_id": probe_run.run_id,
+        "requested_asset_ids": list(requested_asset_ids),
+        "assessed_asset_ids": list(assessed_asset_ids),
+        "dry_run": probe_run.dry_run,
+        "planned_command_count": len(probe_run.planned_commands),
+        "command_result_count": len(probe_run.command_results),
+        "command_failures": [failure.model_dump(mode="json") for failure in probe_run.command_failures],
+        "repair_plan": probe_run.repair_plan.model_dump(mode="json") if probe_run.repair_plan else None,
+        "worker_reports": [report.model_dump(mode="json") for report in probe_run.worker_reports],
+        "agent_context_fingerprint": agent_context.context_fingerprint,
+        "agent_context_role": agent_context.agent_role,
+        "warnings": list(probe_run.warnings),
+        "truncated": probe_run.truncated,
+        **(extra_payload or {}),
+    }
+    assessment = store.record_web_assessment(
+        engagement_id,
+        web_surface=probe_run.web_surface,
+        asset_ids=assessed_asset_ids,
+        relations=probe_run.relations,
+        candidate_findings=probe_run.candidate_findings,
+        evidence_refs=probe_run.evidence_refs,
+        actor=actor,
+        payload=payload,
+    )
+    return assessment, store.list_events(engagement_id)[-1]
 
 
 def collect_agent_action_candidates(events: tuple[AgentEvent, ...]) -> tuple[AgentActionCandidate, ...]:

@@ -42,6 +42,9 @@ from netsec_knowledge_service import (  # noqa: E402
 from netsec_skill_service import SkillDraftStore, SkillRegistry  # noqa: E402
 from netsec_web_intel_agent import DiscoveredAsset  # noqa: E402
 from netsec_v2_contracts import (  # noqa: E402
+    AgentActionCandidate,
+    AgentActionCandidateStatus,
+    AgentActionRisk,
     AssetStatus,
     AssetType,
     CandidateFinding,
@@ -1301,6 +1304,149 @@ def test_control_plane_api_creates_agent_action_candidates_from_web_repair_plan(
         event["event_type"] == "agent_action.approved"
         for event in client.get(f"/engagements/{engagement.engagement_id}/events").json()["events"]
     )
+
+
+def test_control_plane_api_executes_ready_agent_action_safe_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import netsec_control_plane.app as control_plane_app
+    from netsec_web_intel_agent import (
+        WebSurfaceProbeAssetResult,
+        WebSurfaceProbeCommand,
+        WebSurfaceProbeCommandResult,
+        WebSurfaceProbeRunResult,
+        WebSurfaceToolAvailability,
+    )
+
+    store = InMemoryControlPlaneStore()
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-agent-retry-api-1", root_domains=("example.test",))
+    )
+    ingested = store.ingest_discovered_assets(
+        engagement.engagement_id,
+        (
+            DiscoveredAsset(
+                asset_type=AssetType.SUBDOMAIN,
+                value="www.example.test",
+                source_id="manual-1",
+                source_type="operator_manual",
+            ),
+        ),
+    )
+    asset_id = ingested.assets[0].asset_id
+    store.approve_assets(engagement.engagement_id, (asset_id,), actor_id="operator")
+    candidate = AgentActionCandidate(
+        action_id="agent-action-retry-1",
+        engagement_id=engagement.engagement_id,
+        agent_role="web_asset_intelligence",
+        source_run_id="probe-original-1",
+        source_plan_id="webrepair-original-1",
+        source_action_id="repair-original-1",
+        action_type="install_or_configure_kali_tool",
+        title="Retry httpx after local tool repair",
+        status=AgentActionCandidateStatus.READY_FOR_RETRY,
+        risk=AgentActionRisk.LOCAL_ENVIRONMENT,
+        requires_user_confirmation=True,
+        auto_retry_eligible=True,
+        retry_after_action=True,
+        affected_asset_ids=(asset_id,),
+        affected_targets=("https://www.example.test",),
+        tool_names=("httpx",),
+        operator_action="httpx was installed and readiness passed.",
+        agent_instruction="Retry the same approved asset with httpx only.",
+        approved_by="operator",
+        approved_at=datetime.now(timezone.utc),
+    )
+    store.append_event(
+        engagement.engagement_id,
+        event_type="agent_action.candidates_created",
+        actor="agent_action_planner",
+        payload={
+            "schema_version": "netsec.agent_action_candidates/1",
+            "source": "test",
+            "candidate_ids": [candidate.action_id],
+            "candidates": [candidate.model_dump(mode="json")],
+        },
+    )
+
+    evidence_ref = EvidenceReference(
+        evidence_id="evidence-agent-retry-1",
+        stage=EvidenceStage.WEB_ASSET,
+        target_binding=TargetBinding(domain="www.example.test"),
+        artifact_uri="runtime/evidence/web-surface/retry/httpx.json",
+        artifact_hash="sha256:retry123",
+        evidence_type=EvidenceType.RAW_OUTPUT,
+    )
+
+    class FakeWebSurfaceProbeWorker:
+        def __init__(self, runner=None, artifact_store=None) -> None:  # type: ignore[no-untyped-def]
+            self.runner = runner
+            self.artifact_store = artifact_store
+
+        def run(self, assets, profile, agent_context=None):  # type: ignore[no-untyped-def]
+            command = WebSurfaceProbeCommand(
+                tool_name="httpx",
+                asset_id=assets[0].asset_id,
+                argv=("httpx", "-u", "https://www.example.test", "-json"),
+                safe_only=True,
+            )
+            command_result = WebSurfaceProbeCommandResult(
+                command=command,
+                exit_code=0,
+                stdout='{"url":"https://www.example.test","status_code":200}\n',
+            )
+            asset_result = WebSurfaceProbeAssetResult(
+                asset_id=assets[0].asset_id,
+                target="https://www.example.test",
+                planned_commands=(command,),
+                command_results=() if profile.dry_run else (command_result,),
+                web_surface=WebSurface(urls=("https://www.example.test",), services=("https",)),
+                evidence_refs=() if profile.dry_run else (evidence_ref,),
+            )
+            return WebSurfaceProbeRunResult(
+                run_id="probe-agent-retry-1-dry" if profile.dry_run else "probe-agent-retry-1",
+                dry_run=profile.dry_run,
+                asset_results=(asset_result,),
+                planned_commands=(command,),
+                command_results=() if profile.dry_run else (command_result,),
+                web_surface=asset_result.web_surface,
+                relations=(),
+                evidence_refs=() if profile.dry_run else (evidence_ref,),
+                warnings=(),
+                truncated=False,
+            )
+
+    class FakeLocalWebSurfaceCommandRunner:
+        def __init__(self, *args, **kwargs) -> None:  # type: ignore[no-untyped-def]
+            pass
+
+        def inspect_tools(self):  # type: ignore[no-untyped-def]
+            return (
+                WebSurfaceToolAvailability(binary="httpx", available=True, resolved_path="/usr/bin/httpx"),
+            )
+
+    monkeypatch.setattr(control_plane_app, "WebSurfaceProbeWorker", FakeWebSurfaceProbeWorker)
+    monkeypatch.setattr(control_plane_app, "LocalWebSurfaceCommandRunner", FakeLocalWebSurfaceCommandRunner)
+    client = TestClient(create_app(store=store))
+
+    response = client.post(
+        f"/engagements/{engagement.engagement_id}/agent-actions/{candidate.action_id}:retry",
+        json={"actor_id": "operator", "reason": "explicit safe retry test"},
+    )
+    listed = client.get(f"/engagements/{engagement.engagement_id}/agent-actions")
+    assessment = client.get(f"/engagements/{engagement.engagement_id}/web-assessment")
+    events = client.get(f"/engagements/{engagement.engagement_id}/events")
+
+    assert response.status_code == 200
+    assert response.json()["preview"]["ready"] is True
+    assert response.json()["run"]["dry_run"] is False
+    assert response.json()["run"]["evidence_refs"][0]["evidence_id"] == "evidence-agent-retry-1"
+    assert response.json()["retry_event"]["event_type"] == "agent_action.retry_executed"
+    assert response.json()["completion_event"]["event_type"] == "agent_action.completed"
+    assert response.json()["candidate"]["status"] == "completed"
+    assert listed.json()["candidates"][0]["status"] == "completed"
+    assert assessment.json()["evidence_refs"][0]["evidence_id"] == "evidence-agent-retry-1"
+    assert any(event["event_type"] == "web_surface.assessed" for event in events.json()["events"])
 
 
 def test_control_plane_api_distills_approves_and_lists_runtime_skill() -> None:
