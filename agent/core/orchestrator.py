@@ -35,6 +35,7 @@ from agent.core.observer import (
 )
 from agent.core.flow_judge import FlowJudgeAnalyst
 from agent.core.phases import normalize_phase
+from agent.core.proposal_guard import evaluate_host_tool_proposal
 from agent.core.prompts import PLANNER_PROMPT, SYSTEM_PROMPT, phase_prompt
 from agent.core.run_state import (
     PRESENTATION_DEMO_PORTS,
@@ -3217,6 +3218,13 @@ class RunOrchestrator:
                     },
                 )
                 return output
+            proposal_preflight = self._v2_agent_tool_proposal_preflight(
+                state,
+                tool_id=tool_id,
+                arguments=arguments,
+            )
+            if proposal_preflight is not None:
+                return proposal_preflight
         try:
             result = self._mcp_client_for(scope).call_tool(tool_id=tool_id, arguments=arguments)
         except Exception as exc:  # noqa: BLE001 - tool-channel failures should be recoverable feedback.
@@ -3307,6 +3315,52 @@ class RunOrchestrator:
         self._emit("tool_execution_started", {"tool_id": tool_id, "execute": self.execute, "via": "mcp"})
         self._apply_runtime_tool_registration(result.output)
         return result.output
+
+    def _v2_agent_tool_proposal_preflight(
+        self,
+        state: RunState,
+        *,
+        tool_id: str,
+        arguments: dict[str, Any],
+    ) -> ToolOutput | None:
+        if not isinstance(self.v2_agent_context, dict) or not self.v2_agent_context:
+            return None
+        try:
+            tool_spec = self.registry.get(tool_id)
+        except KeyError:
+            tool_spec = None
+        preflight = evaluate_host_tool_proposal(
+            v2_agent_context=self.v2_agent_context,
+            tool_id=tool_id,
+            arguments=arguments,
+            tool_spec=tool_spec,
+            operator_confirmed=self.confirmed,
+        )
+        if preflight is None:
+            return None
+        feedback = preflight.to_feedback(tool_id=tool_id, arguments=arguments, context=self.v2_agent_context)
+        event_payload = {
+            "tool_id": tool_id,
+            "phase": state.phase,
+            "decision": preflight.decision,
+            "action_cue": preflight.action_cue,
+            "deferred": preflight.defer,
+            "agent_context_fingerprint": feedback.get("agent_context_fingerprint", ""),
+            "autonomy_mode": feedback.get("autonomy_mode", ""),
+            "tool_groups": list(preflight.tool_groups),
+            "risk_tags": list(preflight.risk_tags),
+            "reasons": list(preflight.reasons),
+            "prompt_hint": preflight.prompt_hint,
+        }
+        event_type = "agent_proposal_preflight_deferred" if preflight.defer else "agent_proposal_preflight_evaluated"
+        self.store.record_event(event_type, event_payload)
+        self.session.record_event(event_type, {**event_payload, "feedback": feedback})
+        self._emit(event_type, event_payload)
+        if not preflight.defer:
+            return None
+        output = _deferred_semantic_output(tool_id, arguments, feedback)
+        self.store.record_tool_output(output)
+        return output
 
     def _critic_after_feedback(
         self,

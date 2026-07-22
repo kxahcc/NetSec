@@ -10,7 +10,9 @@ from typing import Any
 
 from agent.core.models import Scope, ToolOutput
 from agent.core.orchestrator import RunOrchestrator, _assistant_message_with_tool_calls, _attack_surface_branch_candidates
+from agent.core.proposal_guard import evaluate_host_tool_proposal
 from agent.core.run_state import AttackPathRecord, ControlProofAttempt, RunIntent, RunState, ServiceFinding, ToolObservation, VulnerabilityHypothesis
+from agent.core.tool_registry import ToolRegistry
 from agent.reports.writer import write_run_reports
 from agent.storage.session import SessionStore
 
@@ -269,6 +271,96 @@ class FlakyHTTP503Provider(FakeProvider):
             self.calls.append({"messages": messages, "tools": tools, "tool_choice": tool_choice, "failed": True})
             raise RuntimeError('LLM API HTTP 503: {"error":"temporary overload"}')
         return super().chat(messages, tools=tools, temperature=temperature, tool_choice=tool_choice)
+
+
+def _minimal_v2_host_context() -> dict[str, Any]:
+    return {
+        "schema_version": "netsec.agent_context/1",
+        "context_fingerprint": "ctx-host-preflight",
+        "engagement_id": "eng-host-preflight",
+        "agent_role": "host_pentest",
+        "current_phase": "host_pentest",
+        "target_assets": [
+            {
+                "asset_id": "asset-web-1",
+                "asset_type": "subdomain",
+                "value": "www.example.test",
+                "status": "approved",
+                "ownership_confidence": "high",
+            }
+        ],
+        "host_run": {
+            "run_id": "host-run-preflight",
+            "status": "running",
+            "handoff": {
+                "handoff_id": "handoff-preflight",
+                "risk_mode": "standard_verify",
+                "target": {
+                    "asset_id": "asset-web-1",
+                    "ip": "192.168.78.130",
+                    "host": "www.example.test",
+                    "url": "https://www.example.test/admin",
+                    "port": 443,
+                    "service": "https",
+                },
+                "approved_asset_ids": ["asset-web-1"],
+                "skill_refs": ["web-safe-recon"],
+                "evidence_refs": [{"evidence_id": "ev-httpx-1", "stage": "web_asset"}],
+                "hypotheses": [{"title": "Exposed admin interface"}],
+            },
+        },
+        "web_assessment": {"web_surface": {"urls": ["https://www.example.test/admin"]}},
+        "skill_recommendations": [],
+        "knowledge_hits": [],
+        "safety_policy": {
+            "allowed_tool_groups": ["service_recheck", "safe_validation", "poc_validation"],
+            "blocked_tool_groups": ["off_scope_targeting", "mass_spray", "credential_exfiltration", "persistence"],
+            "human_gate_points": ["rce_execution", "l4_control", "l5_impact"],
+            "evidence_requirements": ["Do not treat attempted execution as successful proof."],
+            "usage_policy": "Use V2 context as planning memory.",
+        },
+        "guidance_policy": {
+            "autonomy_mode": "lab_expansive",
+            "hard_boundaries": ["Stay inside approved scope and handoff target."],
+            "soft_constraints": ["Try alternate validation paths before stopping."],
+            "exploration_budget": {
+                "max_parallel_hypotheses": 6,
+                "allow_tool_substitution": True,
+                "allow_high_risk_proposals": True,
+            },
+            "allowed_state_transitions": ["host_pentest -> proof_loop"],
+            "transition_evidence": ["Vulnerability or command primitive claims require callback/readback/session evidence."],
+            "drift_signals": ["Tool target does not match handoff target."],
+            "stall_recovery_actions": ["Change tool or profile before stopping."],
+            "stop_conditions": ["Scope expansion requires user approval."],
+            "rationale": "Use wide lab autonomy without bypassing hard gates.",
+        },
+        "prompt_brief": {"task_prompt": "Continue from approved Web handoff."},
+    }
+
+
+def _minimal_v2_host_context_summary() -> dict[str, Any]:
+    raw = _minimal_v2_host_context()
+    handoff = raw["host_run"]["handoff"]
+    return {
+        "kind": "v2_agent_context_bridge_v1",
+        "schema_version": raw["schema_version"],
+        "context_fingerprint": raw["context_fingerprint"],
+        "engagement_id": raw["engagement_id"],
+        "agent_role": raw["agent_role"],
+        "current_phase": raw["current_phase"],
+        "target_assets": raw["target_assets"],
+        "host_run": {
+            "run_id": raw["host_run"]["run_id"],
+            "status": raw["host_run"]["status"],
+            "handoff_id": handoff["handoff_id"],
+            "risk_mode": handoff["risk_mode"],
+            "target": handoff["target"],
+            "approved_asset_ids": handoff["approved_asset_ids"],
+        },
+        "safety_policy": raw["safety_policy"],
+        "guidance_policy": raw["guidance_policy"],
+    }
 
 
 class FlakyDNSProvider(FakeProvider):
@@ -3655,6 +3747,104 @@ llm:
     assert working_context["skills"][0]["name"] == "web-safe-recon"
     transcript_events = [entry["event_type"] for entry in orchestrator.session.load_transcript()]
     assert "v2_agent_context" in transcript_events
+
+
+def test_orchestrator_v2_preflight_defers_success_claim_without_evidence(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = tmp_path / "lab.yaml"
+    config.write_text(
+        f"""
+lab:
+  name: test-lab
+  manifest:
+run:
+  mode: standard_verify
+  output_dir: {tmp_path.as_posix()}/runs
+  require_human_gate_for: [rce, crash]
+scope:
+  allowed_hosts: [192.168.78.130]
+  denied_hosts: [192.168.78.2]
+  allow_subnet_targets: false
+  max_hosts_per_run: 1
+llm:
+  provider: deepseek_official
+  base_url: https://api.deepseek.com
+  api_path: /chat/completions
+  model: deepseek-v4-pro
+  auth_env: DEEPSEEK_API_KEY
+""",
+        encoding="utf-8",
+    )
+    context_file = tmp_path / "v2-agent-context.json"
+    context_file.write_text(
+        json.dumps(_minimal_v2_host_context(), ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    orchestrator = RunOrchestrator(
+        config_path=str(config),
+        tools_path="configs/tools.example.yaml",
+        execute=False,
+        planner="deepseek",
+        provider=FakeProvider(),
+        agent_context_file=str(context_file),
+    )
+    monkeypatch.setattr(
+        orchestrator,
+        "_mcp_client_for",
+        lambda _scope: pytest.fail("MCP should not run when V2 proposal preflight defers the tool"),
+    )
+    state = RunState(
+        run_id="run-preflight",
+        intent=RunIntent(mode="standard_verify", target_input_type="direct", target="192.168.78.130"),
+        phase="validation",
+        selected_target="192.168.78.130",
+    )
+
+    output = orchestrator._execute_tool_safely(
+        state,
+        Scope(allowed_hosts=("192.168.78.130",), denied_hosts=("192.168.78.2",)),
+        "curl_http_probe",
+        {
+            "url": "https://www.example.test/admin",
+            "method": "GET",
+            "claim_level": "vulnerability",
+            "reason": "Promote Web evidence into a vulnerability claim.",
+        },
+    )
+
+    assert output.status == "deferred"
+    finding = output.parsed_findings[0]
+    assert finding["type"] == "agent_proposal_preflight"
+    assert finding["decision"] == "needs_evidence"
+    assert finding["action_cue"] == "collect_evidence"
+    assert finding["required_evidence"]
+    transcript_events = [entry["event_type"] for entry in orchestrator.session.load_transcript()]
+    assert "agent_proposal_preflight_deferred" in transcript_events
+
+
+def test_host_proposal_guard_allows_lab_tool_substitution_without_defer() -> None:
+    registry = ToolRegistry.from_file("configs/tools.example.yaml")
+    context = _minimal_v2_host_context_summary()
+
+    preflight = evaluate_host_tool_proposal(
+        v2_agent_context=context,
+        tool_id="kali_bash_exec",
+        arguments={
+            "target": "192.168.78.130",
+            "command": "python3 artifacts/helper.py --target 192.168.78.130",
+            "reason": "Use a local helper to repair a failed PoC wrapper.",
+        },
+        tool_spec=registry.get("kali_bash_exec"),
+        operator_confirmed=False,
+    )
+
+    assert preflight is not None
+    assert preflight.decision == "allow_with_cautions"
+    assert preflight.defer is False
+    assert "local_environment" in preflight.tool_groups
+    assert any("tool substitution" in reason for reason in preflight.reasons)
 
 
 def test_orchestrator_auto_skill_recommendations_are_persisted(tmp_path: Path) -> None:
