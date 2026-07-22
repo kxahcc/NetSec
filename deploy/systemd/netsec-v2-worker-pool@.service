@@ -1,0 +1,19 @@
+[Unit]
+Description=NetSec Agent V2 safe Worker Pool runner for engagement %i
+Documentation=file:%h/netsec/docs/v2/Kali部署与人工验证指南.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=NETSEC_V2_REPO=%h/netsec
+EnvironmentFile=-%h/.config/netsec-agent/v2-worker-pool/%i.env
+WorkingDirectory=%h/netsec
+ExecStart=/usr/bin/env bash %h/netsec/deploy/scripts/kali/run-worker-pool-service.sh %i
+KillSignal=SIGINT
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target

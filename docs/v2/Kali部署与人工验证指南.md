@@ -227,6 +227,21 @@ runner 默认会上报 heartbeat；Web 会从 `agent_runtime.worker_pool_runner_
 
 人工按 `Ctrl+C` 停止 runner 时，CLI 会先上报 `stopping`，再上报 `stopped: operator_interrupt`，并返回退出码 `130`。因此 Web 的 `External runners`、`Readiness` 和报告会把它显示为已停止，而不是误判为未知崩溃。
 
+如果要把 runner 作为 Kali 用户级后台服务运行，可以安装 systemd user service：
+
+```bash
+deploy/scripts/kali/install-worker-pool-user-service.sh <ENGAGEMENT_ID> \
+  --repo "$PWD" \
+  --url http://127.0.0.1:8765 \
+  --interval 10
+
+systemctl --user start netsec-v2-worker-pool@<ENGAGEMENT_ID>.service
+systemctl --user status netsec-v2-worker-pool@<ENGAGEMENT_ID>.service
+journalctl --user -u netsec-v2-worker-pool@<ENGAGEMENT_ID>.service -f
+```
+
+该 service 使用 `KillSignal=SIGINT`，所以 `systemctl --user stop ...` 也会触发 runner 的 graceful stop heartbeat。确认 Web 的 `External runners` 出现对应 runner id 后，再开启/取消暂停 Worker Pool Control。
+
 可选：用 API 更新某个角色模型 Profile。示例会让 Host Pentest Agent 使用独立 auth env，并保留一个 Ollama fallback；`api_key` 仍是 write-only：
 
 ```bash

@@ -17,6 +17,9 @@ Current alpha deployment path:
 | --- | --- |
 | `deploy/scripts/host/package-v2-for-kali.ps1` | Create a tracked-source zip for transfer to Kali VM |
 | `deploy/scripts/kali/bootstrap-v2-control-plane.sh` | Create venv, install dependencies, run V2 focused tests, and print startup command |
+| `deploy/systemd/netsec-v2-worker-pool@.service` | User-level systemd template for safe Worker Pool runner processes |
+| `deploy/scripts/kali/install-worker-pool-user-service.sh` | Install the worker-pool user service and per-engagement environment file on Kali |
+| `deploy/scripts/kali/run-worker-pool-service.sh` | Wrapper used by systemd to run the heartbeat-enabled safe runner |
 | `docs/v2/Kali部署与人工验证指南.md` | Operator-facing deployment and manual validation guide |
 
 The alpha control plane can run with the default in-memory store or a SQLAlchemy database URL, for example
