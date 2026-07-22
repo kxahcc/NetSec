@@ -18,7 +18,7 @@ First screen should be the operator console, not a landing page. Planned views:
 | Flow State | Supervisor guidance with current phase, stage gates, blockers, metrics and recommended next actions |
 | Model Provider | Configure provider/model/base URL/API path/auth env/key for Host Agent runs without returning secrets to the browser |
 | Assets | Table, multi-select approval/rejection, Asset Graph alpha, source trace, ownership confidence |
-| Web Surface | Approved-only dry-run/executed safe probe commands, HTTP liveness, redirects, optional katana/Nuclei safe/naabu/Nmap probes, URL/path/API/admin/login/exposure classification, Web service observations, `hosts_service` relations, technology stack, WAF/CDN, Web Security Candidates, safe findings, latest Web Agent context fingerprint, worker reports, command failure attribution, repair plan and Agent Actions approve/reject/complete queue; screenshots remain a planned worker |
+| Web Surface | Approved-only dry-run/executed safe probe commands, HTTP liveness, redirects, optional katana/Nuclei safe/naabu/Nmap probes, URL/path/API/admin/login/exposure classification, Web service observations, `hosts_service` relations, technology stack, WAF/CDN, Web Security Candidates, safe findings, latest Web Agent context fingerprint, worker reports, command failure attribution, repair plan, Agent Actions approve/reject/complete queue and retry preview; screenshots remain a planned worker |
 | Runs | Two-stage flow, Host Pentest run isolation, checkpoint and branch management |
 | Approvals | Scope, quota, target selection, high-risk action gates |
 | Evidence | Evidence Explorer with Stage 1 target-bound references, artifact URI/hash, confidence and raw artifact pointers; Host evidence sync remains planned |

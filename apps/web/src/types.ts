@@ -657,6 +657,18 @@ export interface AgentActionCandidateListResponse {
   metrics: Record<string, number>;
 }
 
+export interface AgentActionRetryPreviewResponse {
+  engagement_id: string;
+  action_id: string;
+  ready: boolean;
+  candidate: AgentActionCandidate;
+  asset_ids: string[];
+  profile: Record<string, unknown>;
+  planned_commands: WebSurfaceProbeCommand[];
+  blockers: string[];
+  warnings: string[];
+}
+
 export interface ReportResponse {
   report_id: string;
   markdown: string;

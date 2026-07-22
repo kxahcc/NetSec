@@ -60,6 +60,7 @@ from netsec_v2_contracts import (
     ApprovalDecision,
     AssetRelation,
     Asset,
+    AssetType,
     AssetAssessmentPackage,
     AssetStatus,
     CandidateFinding,
@@ -81,6 +82,7 @@ from netsec_web_intel_agent import (
     PassiveToolAvailability,
     LocalWebSurfaceCommandRunner,
     WebSurfaceArtifactStore,
+    WebSurfaceProbeCommand,
     WebSurfaceProbeProfile,
     WebSurfaceProbeRunResult,
     WebSurfaceProbeWorker,
@@ -241,6 +243,20 @@ class AgentActionCandidateMutationResponse(BaseModel):
     engagement_id: str
     candidate: AgentActionCandidate
     event: AgentEvent
+
+
+class AgentActionRetryPreviewResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    action_id: str
+    ready: bool
+    candidate: AgentActionCandidate
+    asset_ids: tuple[str, ...] = Field(default_factory=tuple)
+    profile: WebSurfaceProbeProfile
+    planned_commands: tuple[WebSurfaceProbeCommand, ...] = Field(default_factory=tuple)
+    blockers: tuple[str, ...] = Field(default_factory=tuple)
+    warnings: tuple[str, ...] = Field(default_factory=tuple)
 
 
 class EvidenceListResponse(BaseModel):
@@ -961,6 +977,13 @@ def create_app(
             reason=request.reason,
         )
         return AgentActionCandidateMutationResponse(engagement_id=engagement_id, candidate=candidate, event=event)
+
+    @app.get(
+        "/engagements/{engagement_id}/agent-actions/{action_id}/retry-preview",
+        response_model=AgentActionRetryPreviewResponse,
+    )
+    def preview_agent_action_retry(engagement_id: str, action_id: str) -> AgentActionRetryPreviewResponse:
+        return _build_agent_action_retry_preview(active_store, engagement_id, action_id)
 
     @app.get("/engagements/{engagement_id}/evidence", response_model=EvidenceListResponse)
     def list_evidence(engagement_id: str) -> EvidenceListResponse:
@@ -1705,6 +1728,71 @@ def _decide_agent_action_candidate(
     return updated, event
 
 
+def _build_agent_action_retry_preview(
+    store: ControlPlaneStore,
+    engagement_id: str,
+    action_id: str,
+) -> AgentActionRetryPreviewResponse:
+    record = store.get_engagement(engagement_id)
+    candidates = {candidate.action_id: candidate for candidate in collect_agent_action_candidates(store.list_events(engagement_id))}
+    candidate = candidates.get(action_id)
+    if candidate is None:
+        raise ContractViolation(f"agent action candidate {action_id} was not found")
+    blockers: list[str] = []
+    warnings: list[str] = []
+    if candidate.agent_role != "web_asset_intelligence":
+        blockers.append(f"retry preview only supports web_asset_intelligence actions, got {candidate.agent_role}")
+    if candidate.status is not AgentActionCandidateStatus.READY_FOR_RETRY:
+        blockers.append(f"agent action candidate must be ready_for_retry, got {candidate.status.value}")
+    if not candidate.retry_after_action:
+        blockers.append("candidate is not marked retry_after_action")
+    assets: list[Asset] = []
+    for asset_id in candidate.affected_asset_ids:
+        try:
+            asset = store.get_asset(engagement_id, asset_id)
+        except ContractViolation:
+            blockers.append(f"affected asset {asset_id} no longer exists")
+            continue
+        if asset.status is not AssetStatus.APPROVED:
+            blockers.append(f"affected asset {asset_id} is {asset.status.value}, not approved")
+        assets.append(asset)
+    if not assets:
+        blockers.append("retry preview requires at least one affected approved asset")
+    profile, profile_warnings = _web_retry_profile_from_agent_action(candidate)
+    warnings.extend(profile_warnings)
+    try:
+        require_quota_available(record.scope_snapshot.quotas, "http_probe", requested=len(assets))
+    except ContractViolation as exc:
+        blockers.append(str(exc))
+    if _web_retry_profile_uses_port_scan(profile):
+        try:
+            require_quota_available(record.scope_snapshot.quotas, "port_scan", requested=len(assets))
+        except ContractViolation as exc:
+            blockers.append(str(exc))
+    missing_tools = _missing_web_retry_tools(profile)
+    if missing_tools:
+        blockers.append("missing Web retry tool(s): " + ", ".join(missing_tools))
+    planned_commands: tuple[WebSurfaceProbeCommand, ...] = ()
+    if not blockers:
+        try:
+            dry_run = WebSurfaceProbeWorker().run(tuple(assets), profile=profile)
+            planned_commands = dry_run.planned_commands
+            warnings.extend(dry_run.warnings)
+        except ContractViolation as exc:
+            blockers.append(str(exc))
+    return AgentActionRetryPreviewResponse(
+        engagement_id=engagement_id,
+        action_id=action_id,
+        ready=not blockers,
+        candidate=candidate,
+        asset_ids=tuple(asset.asset_id for asset in assets),
+        profile=profile,
+        planned_commands=planned_commands,
+        blockers=tuple(blockers),
+        warnings=tuple(_dedupe_preserve_order(warnings)),
+    )
+
+
 def _require_agent_action_transition(candidate: AgentActionCandidate, decision: str) -> None:
     if candidate.status in {
         AgentActionCandidateStatus.REJECTED,
@@ -1716,6 +1804,73 @@ def _require_agent_action_transition(candidate: AgentActionCandidate, decision: 
         )
     if decision == "approve" and candidate.status is AgentActionCandidateStatus.READY_FOR_RETRY:
         raise ContractViolation(f"agent action candidate {candidate.action_id} is already ready for retry")
+
+
+def _web_retry_profile_from_agent_action(
+    candidate: AgentActionCandidate,
+) -> tuple[WebSurfaceProbeProfile, tuple[str, ...]]:
+    tool_names = tuple(candidate.tool_names)
+    selected = set(tool_names)
+
+    def enabled(tool_name: str, *, default: bool = False) -> bool:
+        return (not selected and default) or tool_name in selected
+
+    profile_data: dict[str, Any] = {
+        "dry_run": True,
+        "tool_names": tool_names,
+        "include_httpx": enabled("httpx", default=True),
+        "include_tlsx": enabled("tlsx"),
+        "include_wafw00f": enabled("wafw00f"),
+        "include_cdncheck": enabled("cdncheck"),
+        "include_katana": enabled("katana"),
+        "include_nuclei_safe": enabled("nuclei_safe"),
+        "include_naabu": enabled("naabu"),
+        "include_nmap": enabled("nmap"),
+    }
+    warnings: list[str] = []
+    for key, value in candidate.suggested_profile_updates.items():
+        if key == "profile.max_assets" and value == "lower_batch_size":
+            profile_data["max_assets"] = 1
+            continue
+        if key.startswith("profile.include_"):
+            field_name = key.removeprefix("profile.")
+            if isinstance(value, bool) and field_name in profile_data:
+                profile_data[field_name] = value
+            else:
+                warnings.append(f"profile hint {key}={value!r} requires operator/tool-specific handling")
+            continue
+        if key == "worker" and value == "dns_ownership_refresh_before_probe":
+            warnings.append("Run DNS/Ownership refresh before retrying active Web probing.")
+            continue
+        if key.startswith("execution."):
+            warnings.append(f"execution hint {key}={value!r} is not applied by retry preview")
+            continue
+        warnings.append(f"unsupported retry profile hint {key}={value!r}")
+    return WebSurfaceProbeProfile.model_validate(profile_data), tuple(warnings)
+
+
+def _web_retry_profile_uses_port_scan(profile: WebSurfaceProbeProfile) -> bool:
+    selected = set(profile.tool_names)
+    return (profile.include_naabu and (not selected or "naabu" in selected)) or (
+        profile.include_nmap and (not selected or "nmap" in selected)
+    )
+
+
+def _missing_web_retry_tools(profile: WebSurfaceProbeProfile) -> tuple[str, ...]:
+    required = {command.argv[0] for command in _commands_for_tool_readiness(profile)}
+    availability = {tool.binary: tool.available for tool in LocalWebSurfaceCommandRunner().inspect_tools()}
+    return tuple(sorted(binary for binary in required if not availability.get(binary, False)))
+
+
+def _commands_for_tool_readiness(profile: WebSurfaceProbeProfile) -> tuple[WebSurfaceProbeCommand, ...]:
+    asset = Asset(
+        asset_id="readiness-preview",
+        asset_type=AssetType.SUBDOMAIN,
+        value="preview.invalid",
+        status=AssetStatus.APPROVED,
+        scope_snapshot_id="readiness-preview-scope",
+    )
+    return tuple(WebSurfaceProbeWorker().run((asset,), profile=profile).planned_commands)
 
 
 def _append_web_repair_action_candidates(

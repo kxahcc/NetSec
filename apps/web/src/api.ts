@@ -83,6 +83,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  previewAgentActionRetry: (engagementId: string, actionId: string) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-actions/${encodeURIComponent(actionId)}/retry-preview`),
   evidence: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/evidence`),
   hostEvidenceSyncs: (engagementId: string, runId?: string) =>
     requestJson(

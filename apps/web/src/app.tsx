@@ -6,6 +6,7 @@ import type {
   AgentEvent,
   AgentActionCandidate,
   AgentActionCandidateListResponse,
+  AgentActionRetryPreviewResponse,
   Asset,
   AssetGraphResponse,
   CandidateFinding,
@@ -250,6 +251,7 @@ export default function App() {
   const [events, setEvents] = useState<AgentEvent[]>([]);
   const [agentActions, setAgentActions] = useState<AgentActionCandidate[]>([]);
   const [agentActionMetrics, setAgentActionMetrics] = useState<Record<string, number>>({});
+  const [agentActionRetryPreview, setAgentActionRetryPreview] = useState<AgentActionRetryPreviewResponse | null>(null);
   const [report, setReport] = useState<ReportResponse | null>(null);
   const [knowledgeHits, setKnowledgeHits] = useState<KnowledgeSearchHit[]>([]);
   const [knowledgeCatalog, setKnowledgeCatalog] = useState<KnowledgeCatalogEntry[]>([]);
@@ -409,6 +411,7 @@ export default function App() {
   useEffect(() => {
     if (currentEngagementId) {
       setLastWebProbe(null);
+      setAgentActionRetryPreview(null);
       void refreshEngagement(currentEngagementId);
     }
   }, [currentEngagementId]);
@@ -958,6 +961,20 @@ export default function App() {
       await api.completeAgentAction(currentEngagementId, action.action_id, body);
     }
     await afterMutation(`Agent action ${decision} recorded for ${compact(action.title, 72)}.`);
+  }
+
+  async function previewAgentActionRetry(action: AgentActionCandidate) {
+    if (!currentEngagementId) throw new Error("Create or select an engagement first.");
+    const payload = (await api.previewAgentActionRetry(
+      currentEngagementId,
+      action.action_id,
+    )) as AgentActionRetryPreviewResponse;
+    setAgentActionRetryPreview(payload);
+    setNotice(
+      payload.ready
+        ? `Retry preview ready for ${compact(action.title, 72)}.`
+        : `Retry preview has blockers for ${compact(action.title, 72)}.`,
+    );
   }
 
   async function runAction(action: () => Promise<void>, failurePrefix = "Action failed") {
@@ -1564,20 +1581,55 @@ export default function App() {
                     >
                       Reject
                     </button>
-                    <button
-                      disabled={busy || terminal}
-                      onClick={() => runAction(() => decideAgentAction(action, "complete"), "Agent action completion failed")}
-                    >
-                      Complete
-                    </button>
-                  </div>
-                </li>
+                      <button
+                        disabled={busy || terminal}
+                        onClick={() => runAction(() => decideAgentAction(action, "complete"), "Agent action completion failed")}
+                      >
+                        Complete
+                      </button>
+                      <button
+                        disabled={busy || action.status !== "ready_for_retry"}
+                        onClick={() => runAction(() => previewAgentActionRetry(action), "Retry preview failed")}
+                      >
+                        Preview retry
+                      </button>
+                    </div>
+                  </li>
                 );
               })}
             </ul>
           ) : (
             <Empty>No repair/action candidates yet. Failed Web Agent tools will create reviewable actions here.</Empty>
           )}
+          {agentActionRetryPreview ? (
+            <div className="retry-preview">
+              <div className="worker-report-head">
+                <strong>Retry preview</strong>
+                <Badge tone={agentActionRetryPreview.ready ? "ok" : "warn"}>
+                  {agentActionRetryPreview.ready ? "ready" : "blocked"}
+                </Badge>
+              </div>
+              <p className="muted">
+                assets {agentActionRetryPreview.asset_ids.length} · commands{" "}
+                {agentActionRetryPreview.planned_commands.length}
+              </p>
+              {agentActionRetryPreview.blockers.length ? (
+                <ul className="compact-list">
+                  {agentActionRetryPreview.blockers.slice(0, 3).map((blocker) => (
+                    <li key={blocker}>{blocker}</li>
+                  ))}
+                </ul>
+              ) : (
+                <ul className="compact-list">
+                  {agentActionRetryPreview.planned_commands.slice(0, 3).map((command, index) => (
+                    <li key={`${command.tool_name}-${index}`}>
+                      <strong>{command.tool_name}</strong> {compact(command.argv.join(" "), 140)}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ) : null}
         </Panel>
 
         <Panel title="Knowledge Gateway" eyebrow="RAG context" span="span-6">

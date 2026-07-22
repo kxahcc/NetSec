@@ -1123,6 +1123,7 @@ def test_control_plane_api_creates_agent_action_candidates_from_web_repair_plan(
         WebSurfaceProbeRunResult,
         WebSurfaceRepairAction,
         WebSurfaceRepairPlan,
+        WebSurfaceToolAvailability,
     )
 
     store = InMemoryControlPlaneStore()
@@ -1218,7 +1219,17 @@ def test_control_plane_api_creates_agent_action_candidates_from_web_repair_plan(
                 truncated=False,
             )
 
+    class FakeLocalWebSurfaceCommandRunner:
+        def __init__(self, *args, **kwargs) -> None:  # type: ignore[no-untyped-def]
+            pass
+
+        def inspect_tools(self):  # type: ignore[no-untyped-def]
+            return (
+                WebSurfaceToolAvailability(binary="httpx", available=True, resolved_path="/usr/bin/httpx"),
+            )
+
     monkeypatch.setattr(control_plane_app, "WebSurfaceProbeWorker", FakeWebSurfaceProbeWorker)
+    monkeypatch.setattr(control_plane_app, "LocalWebSurfaceCommandRunner", FakeLocalWebSurfaceCommandRunner)
     client = TestClient(create_app(store=store))
 
     response = client.post(
@@ -1263,6 +1274,12 @@ def test_control_plane_api_creates_agent_action_candidates_from_web_repair_plan(
     assert approved.json()["candidate"]["auto_retry_eligible"] is True
     assert listed_after_approve.json()["metrics"]["awaiting_user"] == 0
     assert listed_after_approve.json()["metrics"]["ready_for_retry"] == 1
+    retry_preview = client.get(f"/engagements/{engagement.engagement_id}/agent-actions/{action_id}/retry-preview")
+
+    assert retry_preview.status_code == 200
+    assert retry_preview.json()["ready"] is True
+    assert retry_preview.json()["profile"]["dry_run"] is True
+    assert retry_preview.json()["planned_commands"][0]["tool_name"] == "httpx"
 
     completed = client.post(
         f"/engagements/{engagement.engagement_id}/agent-actions/{action_id}:complete",
