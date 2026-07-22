@@ -515,6 +515,79 @@ class AgentRuntimeDispatchJobListResponse(BaseModel):
     metrics: dict[str, int] = Field(default_factory=dict)
 
 
+class AgentRuntimeWorkerPoolPolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal["netsec.agent_runtime_worker_pool/1"] = "netsec.agent_runtime_worker_pool/1"
+    enabled: bool = False
+    paused: bool = True
+    dispatch: AgentRuntimeDispatchRequest = Field(default_factory=AgentRuntimeDispatchRequest)
+    max_rounds: int = Field(default=3, ge=1, le=12)
+    stop_on_no_claims: bool = True
+    stop_on_blocker: bool = True
+    stop_on_waiting_user: bool = True
+    stop_on_deferred: bool = True
+    tick_interval_seconds: int = Field(default=10, ge=2, le=3600)
+    notes: str = Field(default="", max_length=1200)
+
+
+class AgentRuntimeWorkerPoolStatusResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    desired_state: Literal["disabled", "paused", "running"]
+    policy: AgentRuntimeWorkerPoolPolicy
+    latest_config_event: AgentEvent | None = None
+    latest_tick_event: AgentEvent | None = None
+    latest_job: AgentRuntimeDispatchJobRecord | None = None
+    active_lease_count: int = 0
+    open_task_count: int = 0
+    blocker_count: int = 0
+    next_action: str = ""
+    snapshot: AgentRuntimeSnapshot
+
+
+class AgentRuntimeWorkerPoolUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="operator", min_length=1, max_length=120)
+    enabled: bool = False
+    paused: bool = True
+    dispatch: AgentRuntimeDispatchRequest = Field(default_factory=AgentRuntimeDispatchRequest)
+    max_rounds: int = Field(default=3, ge=1, le=12)
+    stop_on_no_claims: bool = True
+    stop_on_blocker: bool = True
+    stop_on_waiting_user: bool = True
+    stop_on_deferred: bool = True
+    tick_interval_seconds: int = Field(default=10, ge=2, le=3600)
+    notes: str = Field(default="", max_length=1200)
+    reason: str = Field(default="configure runtime worker pool", max_length=800)
+
+
+class AgentRuntimeWorkerPoolUpdateResponse(AgentRuntimeWorkerPoolStatusResponse):
+    event: AgentEvent
+
+
+class AgentRuntimeWorkerPoolTickRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="worker_pool", min_length=1, max_length=120)
+    force: bool = False
+    reason: str = Field(default="runtime worker pool tick", max_length=800)
+
+
+class AgentRuntimeWorkerPoolTickResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    tick_id: str
+    executed: bool
+    skipped_reason: str = ""
+    loop: AgentRuntimeDispatchLoopResponse | None = None
+    event: AgentEvent
+    status: AgentRuntimeWorkerPoolStatusResponse
+
+
 class EvidenceListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -3341,6 +3414,173 @@ def create_app(
             },
         )
 
+    @app.get(
+        "/engagements/{engagement_id}/agent-runtime/worker-pool",
+        response_model=AgentRuntimeWorkerPoolStatusResponse,
+    )
+    def get_engagement_agent_runtime_worker_pool(
+        engagement_id: str,
+    ) -> AgentRuntimeWorkerPoolStatusResponse:
+        active_store.get_engagement(engagement_id)
+        return _runtime_worker_pool_status(engagement_id)
+
+    @app.put(
+        "/engagements/{engagement_id}/agent-runtime/worker-pool",
+        response_model=AgentRuntimeWorkerPoolUpdateResponse,
+    )
+    def update_engagement_agent_runtime_worker_pool(
+        engagement_id: str,
+        request: AgentRuntimeWorkerPoolUpdateRequest,
+    ) -> AgentRuntimeWorkerPoolUpdateResponse:
+        active_store.get_engagement(engagement_id)
+        policy = AgentRuntimeWorkerPoolPolicy(
+            enabled=request.enabled,
+            paused=request.paused if request.enabled else True,
+            dispatch=request.dispatch,
+            max_rounds=request.max_rounds,
+            stop_on_no_claims=request.stop_on_no_claims,
+            stop_on_blocker=request.stop_on_blocker,
+            stop_on_waiting_user=request.stop_on_waiting_user,
+            stop_on_deferred=request.stop_on_deferred,
+            tick_interval_seconds=request.tick_interval_seconds,
+            notes=request.notes,
+        )
+        event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.worker_pool_configured",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.agent_runtime_worker_pool/1",
+                "policy": policy.model_dump(mode="json"),
+                "reason": request.reason,
+            },
+        )
+        status = _runtime_worker_pool_status(engagement_id)
+        return AgentRuntimeWorkerPoolUpdateResponse(**status.model_dump(), event=event)
+
+    @app.post(
+        "/engagements/{engagement_id}/agent-runtime/worker-pool:tick",
+        response_model=AgentRuntimeWorkerPoolTickResponse,
+    )
+    def tick_engagement_agent_runtime_worker_pool(
+        engagement_id: str,
+        request: AgentRuntimeWorkerPoolTickRequest,
+    ) -> AgentRuntimeWorkerPoolTickResponse:
+        active_store.get_engagement(engagement_id)
+        tick_id = f"runtime_worker_pool_tick_{uuid4().hex}"
+        status = _runtime_worker_pool_status(engagement_id)
+        policy = status.policy
+        skipped_reason = ""
+        loop: AgentRuntimeDispatchLoopResponse | None = None
+        if not request.force:
+            if not policy.enabled:
+                skipped_reason = "worker_pool_disabled"
+            elif policy.paused:
+                skipped_reason = "worker_pool_paused"
+        if skipped_reason:
+            event = active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.worker_pool_tick_skipped",
+                actor=request.actor_id,
+                payload={
+                    "schema_version": "netsec.agent_runtime_worker_pool/1",
+                    "tick_id": tick_id,
+                    "skipped_reason": skipped_reason,
+                    "reason": request.reason,
+                    "policy": policy.model_dump(mode="json"),
+                },
+            )
+            return AgentRuntimeWorkerPoolTickResponse(
+                engagement_id=engagement_id,
+                tick_id=tick_id,
+                executed=False,
+                skipped_reason=skipped_reason,
+                event=event,
+                status=_runtime_worker_pool_status(engagement_id),
+            )
+        loop = dispatch_engagement_agent_runtime_loop(
+            engagement_id,
+            AgentRuntimeDispatchLoopRequest(
+                actor_id=request.actor_id,
+                dispatch=policy.dispatch.model_copy(update={"actor_id": request.actor_id}),
+                max_rounds=policy.max_rounds,
+                stop_on_no_claims=policy.stop_on_no_claims,
+                stop_on_blocker=policy.stop_on_blocker,
+                stop_on_waiting_user=policy.stop_on_waiting_user,
+                stop_on_deferred=policy.stop_on_deferred,
+                reason=f"{request.reason}; worker_pool_tick_id={tick_id}",
+            ),
+        )
+        event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.worker_pool_tick_completed",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.agent_runtime_worker_pool/1",
+                "tick_id": tick_id,
+                "reason": request.reason,
+                "loop_id": loop.loop_id,
+                "stop_reason": loop.stop_reason,
+                "executed_task_count": loop.metrics.get("executed_task_count", 0),
+                "round_count": loop.metrics.get("round_count", 0),
+                "policy": policy.model_dump(mode="json"),
+            },
+        )
+        return AgentRuntimeWorkerPoolTickResponse(
+            engagement_id=engagement_id,
+            tick_id=tick_id,
+            executed=True,
+            loop=loop,
+            event=event,
+            status=_runtime_worker_pool_status(engagement_id),
+        )
+
+    def _runtime_worker_pool_status(engagement_id: str) -> AgentRuntimeWorkerPoolStatusResponse:
+        events = active_store.list_events(engagement_id)
+        latest_config_event = _latest_event_of_type(events, "agent_runtime.worker_pool_configured")
+        latest_tick_event = _latest_event_of_types(
+            events,
+            ("agent_runtime.worker_pool_tick_completed", "agent_runtime.worker_pool_tick_skipped"),
+        )
+        policy = AgentRuntimeWorkerPoolPolicy()
+        if latest_config_event is not None:
+            payload = latest_config_event.payload if isinstance(latest_config_event.payload, dict) else {}
+            raw_policy = payload.get("policy")
+            if isinstance(raw_policy, dict):
+                policy = AgentRuntimeWorkerPoolPolicy.model_validate(raw_policy)
+        snapshot = current_engagement_agent_runtime(engagement_id)
+        latest_job = next(iter(_collect_runtime_dispatch_jobs(events, limit=1)), None)
+        active_lease_count = int(snapshot.metrics.get("active_lease_count") or 0)
+        open_tasks = tuple(task for task in snapshot.tasks if task.status not in {"completed"})
+        blocker_count = sum(len(task.blockers) for task in snapshot.tasks)
+        desired_state: Literal["disabled", "paused", "running"]
+        if not policy.enabled:
+            desired_state = "disabled"
+            next_action = "Enable the worker pool after confirming scope, quotas and safe worker policy."
+        elif policy.paused:
+            desired_state = "paused"
+            next_action = "Resume the worker pool or run a forced manual tick after reviewing pending blockers."
+        else:
+            desired_state = "running"
+            next_action = (
+                "Run the next worker-pool tick, or let a future background worker process consume this policy."
+                if not active_lease_count
+                else "Wait for active leases to report or expire before increasing concurrency."
+            )
+        return AgentRuntimeWorkerPoolStatusResponse(
+            engagement_id=engagement_id,
+            desired_state=desired_state,
+            policy=policy,
+            latest_config_event=latest_config_event,
+            latest_tick_event=latest_tick_event,
+            latest_job=latest_job,
+            active_lease_count=active_lease_count,
+            open_task_count=len(open_tasks),
+            blocker_count=blocker_count,
+            next_action=next_action,
+            snapshot=snapshot,
+        )
+
     def _runtime_task_by_id(engagement_id: str, task_id: str) -> AgentRuntimeTask:
         snapshot = current_engagement_agent_runtime(engagement_id)
         task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
@@ -5939,6 +6179,15 @@ def _collect_runtime_dispatch_jobs(
                 )
             )
     return tuple(sorted(jobs, key=lambda item: (item.updated_at, item.job_id), reverse=True)[:limit])
+
+
+def _latest_event_of_type(events: tuple[AgentEvent, ...], event_type: str) -> AgentEvent | None:
+    return next((event for event in reversed(events) if event.event_type == event_type), None)
+
+
+def _latest_event_of_types(events: tuple[AgentEvent, ...], event_types: tuple[str, ...]) -> AgentEvent | None:
+    allowed = set(event_types)
+    return next((event for event in reversed(events) if event.event_type in allowed), None)
 
 
 def _build_flow_state(

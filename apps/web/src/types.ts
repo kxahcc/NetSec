@@ -824,6 +824,69 @@ export interface AgentRuntimeDispatchJobListResponse {
   metrics: Record<string, number>;
 }
 
+export interface AgentRuntimeWorkerPoolPolicy {
+  schema_version: "netsec.agent_runtime_worker_pool/1";
+  enabled: boolean;
+  paused: boolean;
+  dispatch: AgentRuntimeDispatchRequest;
+  max_rounds: number;
+  stop_on_no_claims: boolean;
+  stop_on_blocker: boolean;
+  stop_on_waiting_user: boolean;
+  stop_on_deferred: boolean;
+  tick_interval_seconds: number;
+  notes: string;
+}
+
+export interface AgentRuntimeWorkerPoolStatusResponse {
+  engagement_id: string;
+  desired_state: "disabled" | "paused" | "running";
+  policy: AgentRuntimeWorkerPoolPolicy;
+  latest_config_event?: AgentEvent | null;
+  latest_tick_event?: AgentEvent | null;
+  latest_job?: AgentRuntimeDispatchJobRecord | null;
+  active_lease_count: number;
+  open_task_count: number;
+  blocker_count: number;
+  next_action: string;
+  snapshot: AgentRuntimeSnapshot;
+}
+
+export interface AgentRuntimeWorkerPoolUpdateRequest {
+  actor_id?: string;
+  enabled?: boolean;
+  paused?: boolean;
+  dispatch?: AgentRuntimeDispatchRequest;
+  max_rounds?: number;
+  stop_on_no_claims?: boolean;
+  stop_on_blocker?: boolean;
+  stop_on_waiting_user?: boolean;
+  stop_on_deferred?: boolean;
+  tick_interval_seconds?: number;
+  notes?: string;
+  reason?: string;
+}
+
+export interface AgentRuntimeWorkerPoolUpdateResponse extends AgentRuntimeWorkerPoolStatusResponse {
+  event: AgentEvent;
+}
+
+export interface AgentRuntimeWorkerPoolTickRequest {
+  actor_id?: string;
+  force?: boolean;
+  reason?: string;
+}
+
+export interface AgentRuntimeWorkerPoolTickResponse {
+  engagement_id: string;
+  tick_id: string;
+  executed: boolean;
+  skipped_reason: string;
+  loop?: AgentRuntimeDispatchLoopResponse | null;
+  event: AgentEvent;
+  status: AgentRuntimeWorkerPoolStatusResponse;
+}
+
 export interface AgentRuntimeTaskReleaseRequest {
   lease_id?: string;
   status?: string;

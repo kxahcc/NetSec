@@ -102,6 +102,18 @@ export const api = {
   agentRuntime: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime`),
   agentRuntimeDispatchJobs: (engagementId: string, limit = 50) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/dispatch-jobs?limit=${encodeURIComponent(String(limit))}`),
+  agentRuntimeWorkerPool: (engagementId: string) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/worker-pool`),
+  updateAgentRuntimeWorkerPool: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/worker-pool`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  tickAgentRuntimeWorkerPool: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/worker-pool:tick`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   materializeAgentRuntimePlan: (engagementId: string, body: unknown) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime:materialize-plan`, {
       method: "POST",

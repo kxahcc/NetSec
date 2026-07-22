@@ -1308,6 +1308,90 @@ def test_control_plane_api_runs_bounded_safe_runtime_dispatch_loop() -> None:
     assert jobs["jobs"][0]["executed_task_count"] == payload["metrics"]["executed_task_count"]
 
 
+def test_control_plane_api_controls_runtime_worker_pool_policy_and_tick() -> None:
+    client = TestClient(create_app())
+    client.post(
+        "/engagements",
+        json={"engagement_id": "eng-agent-runtime-worker-pool-1", "root_domains": ["example.test"]},
+    )
+    ingested = client.post(
+        "/engagements/eng-agent-runtime-worker-pool-1/assets:ingest",
+        json={
+            "discoveries": [
+                {
+                    "asset_type": "subdomain",
+                    "value": "www.example.test",
+                    "source_id": "manual-1",
+                    "source_type": "operator_manual",
+                }
+            ]
+        },
+    )
+    asset_id = ingested.json()["assets"][0]["asset_id"]
+    client.post(
+        "/engagements/eng-agent-runtime-worker-pool-1/assets:approve",
+        json={"asset_ids": [asset_id], "actor_id": "operator"},
+    )
+
+    initial = client.get("/engagements/eng-agent-runtime-worker-pool-1/agent-runtime/worker-pool").json()
+    skipped = client.post(
+        "/engagements/eng-agent-runtime-worker-pool-1/agent-runtime/worker-pool:tick",
+        json={"reason": "disabled pool should not dispatch"},
+    ).json()
+    configured = client.put(
+        "/engagements/eng-agent-runtime-worker-pool-1/agent-runtime/worker-pool",
+        json={
+            "enabled": True,
+            "paused": False,
+            "max_rounds": 2,
+            "dispatch": {
+                "worker_kinds": ["web_surface"],
+                "max_tasks": 1,
+                "dry_run": True,
+                "reason": "worker pool web surface tick",
+            },
+            "tick_interval_seconds": 5,
+            "notes": "unit worker pool policy",
+        },
+    ).json()
+    ticked = client.post(
+        "/engagements/eng-agent-runtime-worker-pool-1/agent-runtime/worker-pool:tick",
+        json={"reason": "run worker pool once"},
+    ).json()
+    paused = client.put(
+        "/engagements/eng-agent-runtime-worker-pool-1/agent-runtime/worker-pool",
+        json={
+            "enabled": True,
+            "paused": True,
+            "dispatch": {
+                "worker_kinds": ["web_surface"],
+                "max_tasks": 1,
+                "dry_run": True,
+            },
+        },
+    ).json()
+    paused_tick = client.post(
+        "/engagements/eng-agent-runtime-worker-pool-1/agent-runtime/worker-pool:tick",
+        json={"reason": "paused pool should not dispatch"},
+    ).json()
+    events = client.get("/engagements/eng-agent-runtime-worker-pool-1/events").json()["events"]
+
+    assert initial["desired_state"] == "disabled"
+    assert skipped["executed"] is False
+    assert skipped["skipped_reason"] == "worker_pool_disabled"
+    assert configured["desired_state"] == "running"
+    assert configured["policy"]["tick_interval_seconds"] == 5
+    assert ticked["executed"] is True
+    assert ticked["loop"]["metrics"]["executed_task_count"] == 1
+    assert ticked["status"]["latest_job"]["job_type"] == "dispatch_loop"
+    assert paused["desired_state"] == "paused"
+    assert paused_tick["executed"] is False
+    assert paused_tick["skipped_reason"] == "worker_pool_paused"
+    assert any(event["event_type"] == "agent_runtime.worker_pool_configured" for event in events)
+    assert any(event["event_type"] == "agent_runtime.worker_pool_tick_completed" for event in events)
+    assert any(event["event_type"] == "agent_runtime.worker_pool_tick_skipped" for event in events)
+
+
 def test_control_plane_api_creates_agent_action_from_blocked_runtime_worker_report() -> None:
     client = TestClient(create_app())
     client.post(

@@ -17,6 +17,10 @@ import type {
   AgentRuntimeDispatchLoopResponse,
   AgentRuntimeDispatchJobListResponse,
   AgentRuntimeDispatchJobRecord,
+  AgentRuntimeWorkerPoolStatusResponse,
+  AgentRuntimeWorkerPoolTickResponse,
+  AgentRuntimeWorkerPoolUpdateRequest,
+  AgentRuntimeWorkerPoolUpdateResponse,
   AgentRuntimeDispatchRequest,
   AgentRuntimeDispatchResponse,
   AgentRuntimeTaskHeartbeatRequest,
@@ -729,6 +733,15 @@ export default function App() {
   const [lastRuntimeDispatch, setLastRuntimeDispatch] = useState<AgentRuntimeDispatchResponse | null>(null);
   const [lastRuntimeDispatchLoop, setLastRuntimeDispatchLoop] = useState<AgentRuntimeDispatchLoopResponse | null>(null);
   const [runtimeDispatchJobs, setRuntimeDispatchJobs] = useState<AgentRuntimeDispatchJobRecord[]>([]);
+  const [runtimeWorkerPool, setRuntimeWorkerPool] = useState<AgentRuntimeWorkerPoolStatusResponse | null>(null);
+  const [lastRuntimeWorkerPoolTick, setLastRuntimeWorkerPoolTick] = useState<AgentRuntimeWorkerPoolTickResponse | null>(null);
+  const [runtimeWorkerPoolForm, setRuntimeWorkerPoolForm] = useState({
+    enabled: false,
+    paused: true,
+    tickIntervalSeconds: "10",
+    notes: "manual alpha worker-pool control; background daemon not attached yet",
+    forceTick: false,
+  });
   const [agentContextNotice, setAgentContextNotice] = useState("Load guidance to inspect the current autonomy envelope.");
   const [runtimeNotice, setRuntimeNotice] = useState("Create or select a runtime task to edit it from the web console.");
   const [memoryNotice, setMemoryNotice] = useState("Conversation memory is derived from the engagement event stream.");
@@ -956,6 +969,8 @@ export default function App() {
       setLastRuntimeDispatch(null);
       setLastRuntimeDispatchLoop(null);
       setRuntimeDispatchJobs([]);
+      setRuntimeWorkerPool(null);
+      setLastRuntimeWorkerPoolTick(null);
       setConversationMemory(null);
       setQuotaState(null);
       setEvents([]);
@@ -1039,6 +1054,19 @@ export default function App() {
       return memoryItems[0]?.memory_id || "";
     });
   }, [conversationMemory]);
+
+  useEffect(() => {
+    if (!runtimeWorkerPool) {
+      return;
+    }
+    setRuntimeWorkerPoolForm((current) => ({
+      ...current,
+      enabled: runtimeWorkerPool.policy.enabled,
+      paused: runtimeWorkerPool.policy.paused,
+      tickIntervalSeconds: String(runtimeWorkerPool.policy.tick_interval_seconds),
+      notes: runtimeWorkerPool.policy.notes || current.notes,
+    }));
+  }, [runtimeWorkerPool]);
 
   useEffect(() => {
     if (currentEngagementId && selectedHostRunId) {
@@ -1139,6 +1167,7 @@ export default function App() {
       readinessPayload,
       runtimePayload,
       runtimeDispatchJobPayload,
+      runtimeWorkerPoolPayload,
       memoryPayload,
       conformancePayload,
       hostEvidenceSyncPayload,
@@ -1157,6 +1186,7 @@ export default function App() {
       safe(api.readiness(engagementId) as Promise<ReadinessResponse>),
       safe(api.agentRuntime(engagementId) as Promise<AgentRuntimeSnapshot>),
       safe(api.agentRuntimeDispatchJobs(engagementId) as Promise<AgentRuntimeDispatchJobListResponse>),
+      safe(api.agentRuntimeWorkerPool(engagementId) as Promise<AgentRuntimeWorkerPoolStatusResponse>),
       safe(api.conversationMemory(engagementId) as Promise<ConversationMemorySnapshot>),
       safe(api.conformance(engagementId) as Promise<ConformanceReportResponse>),
       safe(api.hostEvidenceSyncs(engagementId) as Promise<HostRunEvidenceSyncListResponse>),
@@ -1175,6 +1205,7 @@ export default function App() {
     if (readinessPayload) setReadiness(readinessPayload);
     if (runtimePayload) setAgentRuntime(runtimePayload);
     if (runtimeDispatchJobPayload) setRuntimeDispatchJobs(runtimeDispatchJobPayload.jobs || []);
+    if (runtimeWorkerPoolPayload) setRuntimeWorkerPool(runtimeWorkerPoolPayload);
     if (memoryPayload) setConversationMemory(memoryPayload);
     if (conformancePayload) setConformance(conformancePayload);
     if (hostEvidenceSyncPayload) setHostEvidenceSyncs(hostEvidenceSyncPayload.syncs || []);
@@ -1509,6 +1540,27 @@ export default function App() {
     };
   }
 
+  function runtimeWorkerPoolUpdateRequest(): AgentRuntimeWorkerPoolUpdateRequest {
+    return {
+      actor_id: "operator",
+      enabled: runtimeWorkerPoolForm.enabled,
+      paused: runtimeWorkerPoolForm.enabled ? runtimeWorkerPoolForm.paused : true,
+      dispatch: runtimeDispatchRequest(),
+      max_rounds: optionalInt(runtimeDispatchForm.loopMaxRounds) ?? 3,
+      stop_on_no_claims: runtimeDispatchForm.loopStopOnNoClaims,
+      stop_on_blocker: runtimeDispatchForm.loopStopOnBlocker,
+      stop_on_waiting_user: runtimeDispatchForm.loopStopOnWaitingUser,
+      stop_on_deferred: runtimeDispatchForm.loopStopOnDeferred,
+      tick_interval_seconds: optionalInt(runtimeWorkerPoolForm.tickIntervalSeconds) ?? 10,
+      notes: runtimeWorkerPoolForm.notes.trim(),
+      reason: runtimeWorkerPoolForm.enabled
+        ? runtimeWorkerPoolForm.paused
+          ? "pause runtime worker pool"
+          : "enable runtime worker pool"
+        : "disable runtime worker pool",
+    };
+  }
+
   async function materializeAgentRuntimePlan() {
     if (!currentEngagementId) {
       throw new Error("Create or select an engagement first.");
@@ -1585,6 +1637,45 @@ export default function App() {
       `Safe loop ${compact(payload.loop_id, 24)} stopped at ${payload.stop_reason}; rounds ${payload.dispatches.length}, executed ${String(payload.metrics.executed_task_count || 0)} task(s).`,
     );
     setNotice(`Runtime safe loop stopped at ${payload.stop_reason}.`);
+    await refreshEngagement(currentEngagementId);
+  }
+
+  async function updateRuntimeWorkerPool() {
+    if (!currentEngagementId) {
+      throw new Error("Create or select an engagement first.");
+    }
+    const payload = (await api.updateAgentRuntimeWorkerPool(
+      currentEngagementId,
+      runtimeWorkerPoolUpdateRequest(),
+    )) as AgentRuntimeWorkerPoolUpdateResponse;
+    setRuntimeWorkerPool(payload);
+    setAgentRuntime(payload.snapshot);
+    setRuntimeNotice(`Worker pool policy saved as ${payload.desired_state}.`);
+    setNotice(`Runtime worker pool is ${payload.desired_state}.`);
+    await refreshEngagement(currentEngagementId);
+  }
+
+  async function tickRuntimeWorkerPool() {
+    if (!currentEngagementId) {
+      throw new Error("Create or select an engagement first.");
+    }
+    const payload = (await api.tickAgentRuntimeWorkerPool(currentEngagementId, {
+      actor_id: "worker_pool",
+      force: runtimeWorkerPoolForm.forceTick,
+      reason: runtimeWorkerPoolForm.forceTick ? "forced manual worker-pool tick" : "manual worker-pool tick",
+    })) as AgentRuntimeWorkerPoolTickResponse;
+    setLastRuntimeWorkerPoolTick(payload);
+    setRuntimeWorkerPool(payload.status);
+    setAgentRuntime(payload.status.snapshot);
+    if (payload.loop) {
+      setLastRuntimeDispatchLoop(payload.loop);
+    }
+    setRuntimeNotice(
+      payload.executed
+        ? `Worker pool tick ${compact(payload.tick_id, 24)} executed and stopped at ${payload.loop?.stop_reason || "completed"}.`
+        : `Worker pool tick ${compact(payload.tick_id, 24)} skipped: ${payload.skipped_reason}.`,
+    );
+    setNotice(payload.executed ? "Worker pool tick executed." : `Worker pool tick skipped: ${payload.skipped_reason}.`);
     await refreshEngagement(currentEngagementId);
   }
 
@@ -3653,6 +3744,114 @@ export default function App() {
                 <span>{agentRuntime.workers.length} workers</span>
                 <span>{compact(agentRuntime.current_task_id, 18)}</span>
                 <span>{selectedRuntimeTask ? compact(selectedRuntimeTask.task_id, 18) : "no selected task"}</span>
+              </div>
+              <div className="callout">
+                <div className="worker-report-head">
+                  <strong>Worker Pool Control</strong>
+                  <div className="summary-strip">
+                    <Badge
+                      tone={
+                        runtimeWorkerPool?.desired_state === "running"
+                          ? "ok"
+                          : runtimeWorkerPool?.desired_state === "paused"
+                            ? "warn"
+                            : "neutral"
+                      }
+                    >
+                      {runtimeWorkerPool?.desired_state || "disabled"}
+                    </Badge>
+                    <span>{runtimeWorkerPool?.active_lease_count ?? 0} active leases</span>
+                    <span>{runtimeWorkerPool?.open_task_count ?? 0} open tasks</span>
+                    <span>{runtimeWorkerPool?.blocker_count ?? 0} blockers</span>
+                    {runtimeWorkerPool?.latest_job ? <span>last {runtimeWorkerPool.latest_job.job_type}</span> : null}
+                  </div>
+                </div>
+                <p className="muted">
+                  {runtimeWorkerPool?.next_action ||
+                    "Configure the desired worker-pool state. A future daemon can consume this policy; today the Web tick runs the bounded safe loop explicitly."}
+                </p>
+                <div className="form-grid three-col">
+                  <label>
+                    Tick interval seconds
+                    <input
+                      type="number"
+                      min="2"
+                      max="3600"
+                      value={runtimeWorkerPoolForm.tickIntervalSeconds}
+                      onChange={(event) =>
+                        setRuntimeWorkerPoolForm({ ...runtimeWorkerPoolForm, tickIntervalSeconds: event.target.value })
+                      }
+                    />
+                  </label>
+                  <label>
+                    Pool notes
+                    <input
+                      value={runtimeWorkerPoolForm.notes}
+                      onChange={(event) => setRuntimeWorkerPoolForm({ ...runtimeWorkerPoolForm, notes: event.target.value })}
+                    />
+                  </label>
+                  <label>
+                    Last tick
+                    <input
+                      value={
+                        lastRuntimeWorkerPoolTick
+                          ? `${lastRuntimeWorkerPoolTick.executed ? "executed" : "skipped"} ${lastRuntimeWorkerPoolTick.skipped_reason || lastRuntimeWorkerPoolTick.loop?.stop_reason || ""}`
+                          : runtimeWorkerPool?.latest_tick_event
+                            ? compact(runtimeWorkerPool.latest_tick_event.event_type, 48)
+                            : "none"
+                      }
+                      readOnly
+                    />
+                  </label>
+                </div>
+                <div className="checkbox-row">
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={runtimeWorkerPoolForm.enabled}
+                      onChange={(event) =>
+                        setRuntimeWorkerPoolForm({
+                          ...runtimeWorkerPoolForm,
+                          enabled: event.target.checked,
+                          paused: event.target.checked ? runtimeWorkerPoolForm.paused : true,
+                        })
+                      }
+                    />
+                    Enabled
+                  </label>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={runtimeWorkerPoolForm.paused}
+                      onChange={(event) => setRuntimeWorkerPoolForm({ ...runtimeWorkerPoolForm, paused: event.target.checked })}
+                      disabled={!runtimeWorkerPoolForm.enabled}
+                    />
+                    Paused
+                  </label>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={runtimeWorkerPoolForm.forceTick}
+                      onChange={(event) => setRuntimeWorkerPoolForm({ ...runtimeWorkerPoolForm, forceTick: event.target.checked })}
+                    />
+                    Force manual tick
+                  </label>
+                </div>
+                <div className="button-row">
+                  <button className="primary" onClick={() => runAction(updateRuntimeWorkerPool, "Save worker pool failed")}>
+                    Save pool policy
+                  </button>
+                  <button onClick={() => runAction(tickRuntimeWorkerPool, "Worker pool tick failed")}>
+                    Tick worker pool
+                  </button>
+                </div>
+                {runtimeWorkerPool?.latest_job ? (
+                  <p className="muted">
+                    Latest job {compact(runtimeWorkerPool.latest_job.job_id, 24)} ·{" "}
+                    {runtimeWorkerPool.latest_job.executed_task_count}/{runtimeWorkerPool.latest_job.claimed_task_count} executed ·{" "}
+                    {runtimeWorkerPool.latest_job.stop_reason || runtimeWorkerPool.latest_job.status}
+                  </p>
+                ) : null}
               </div>
               <div className="callout">
                 <div className="worker-report-head">
