@@ -21,7 +21,11 @@ from agent.integrations.mcp import (
     mcp_runtime_resources,
     registry_to_mcp_tools,
 )
-from agent.integrations.mcp_client import NativeToolRuntimeClient
+from agent.integrations.tool_runtime_client import (
+    NativeToolRuntimeClient,
+    build_tool_runtime_client,
+    tool_runtime_client_snapshot,
+)
 from agent.integrations.skills import export_run_skill
 from agent.mcp_server import handle_request
 from agent.reports.writer import write_run_reports
@@ -357,9 +361,37 @@ def test_native_tool_runtime_client_lists_and_calls_tools(tmp_path: Path) -> Non
     assert result.output.status == "dry_run"
     assert result.decision is not None
     assert result.decision.decision == Decision.ALLOW
+    snapshot = tool_runtime_client_snapshot(client)
+    assert snapshot["kind"] == "native_tool_runtime_client"
+    assert snapshot["tool_runtime_model"] == "builtin_functions_plus_native_adapters"
+    assert snapshot["transport"] == "native_in_process"
     transcript = session.load_transcript()
     assert any(entry["event_type"] == "tool_runtime_tools_list" for entry in transcript)
     assert any(entry["event_type"] == "tool_runtime_tool_call" for entry in transcript)
+
+
+def test_tool_runtime_builder_defaults_to_first_party_native_client(tmp_path: Path) -> None:
+    config = _write_config(tmp_path)
+    registry = ToolRegistry.from_file("configs/tools.example.yaml")
+    store = EvidenceStore(tmp_path / "runs")
+    session = SessionStore(store.run_dir, store.run_id)
+
+    client = build_tool_runtime_client(
+        client_mode="native",
+        config_path=str(config),
+        tools_path="configs/tools.example.yaml",
+        registry=registry,
+        store=store,
+        session=session,
+        scope=Scope(("192.168.78.130",), denied_hosts=("192.168.78.2",)),
+        mode="safe_recon",
+        require_human_gate_for=("rce", "crash"),
+        execute=False,
+        confirmed=False,
+    )
+
+    assert isinstance(client, NativeToolRuntimeClient)
+    assert tool_runtime_client_snapshot(client)["tool_interface"] == "native_adapter"
 
 
 def test_stdio_mcp_client_spawns_detached_subprocess(tmp_path: Path, monkeypatch) -> None:

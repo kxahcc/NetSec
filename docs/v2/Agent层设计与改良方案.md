@@ -138,7 +138,7 @@ Skill 不是 checkpoint，也不是脚本包，而是“已验证经验”的可
 
 这是两条完全不同的数据线。
 
-## 5. 工具调用：MCP / 函数调用 / Policy / Parser
+## 5. 工具调用：内置 Tool Runtime / 外部 MCP Connector / Policy / Parser
 
 工具调用是 agent 系统最容易“变成玩具”的部分，所以要分层。
 
@@ -148,12 +148,14 @@ Skill 不是 checkpoint，也不是脚本包，而是“已验证经验”的可
 LLM
   -> tool schema / function schema
   -> tool_call
-  -> MCP / ToolRegistry
+  -> Native Tool Runtime / ToolRegistry
   -> PolicyEngine / ScopeGuard / Gate
   -> Executor
   -> Parser / Observation
   -> Evidence / Session
 ```
+
+外部 MCP Server 作为 operator-provided connector 接入：先配置、只读 probe、导入 tool schema、审核角色/阶段/风险/可见性，再进入模型可见 catalog。Kali 本地工具、shell/file/search/scanner、Knowledge、Skill 和 Host runtime helper 属于平台内置 function tools / native adapters。
 
 ### 5.2 模型可见工具
 
@@ -169,13 +171,13 @@ LLM
 
 ### 5.3 执行链
 
-1. 模型先搜索能力。
-2. 必要时加载工具详情。
-3. 再发起 tool call。
-4. Policy 决定是否允许。
-5. Executor 执行。
-6. Parser 把结果变成结构化观察。
-7. 原始输出进证据，不只进 prompt。
+1. 模型先搜索当前阶段可见能力。
+2. 必要时加载工具详情、资源或 prompt。
+3. 通过 `tool_call` 发起 registered native adapter 或已审核 external MCP tool。
+4. Tool Runtime 执行 proposal pre-flight，校验 scope、risk、quota、evidence、Human Gate 和 role tool budget。
+5. Executor 或 external MCP client 执行动作。
+6. Parser / Observation Packet 把结果变成结构化观察、失败分类和证据候选。
+7. 原始输出进证据/审计，面向模型只返回摘要、引用、repair hint 和下一步约束。
 
 ### 5.4 工具失败怎么处理
 
