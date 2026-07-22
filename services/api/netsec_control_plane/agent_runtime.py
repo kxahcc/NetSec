@@ -289,6 +289,28 @@ class AgentRuntimeLeaseSweepResponse(BaseModel):
     snapshot: AgentRuntimeSnapshot
 
 
+class AgentRuntimePlanRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="operator", min_length=1, max_length=120)
+    include_supervisor: bool = True
+    include_completed: bool = False
+    worker_kinds: tuple[AgentRuntimeWorkerKind, ...] = Field(default_factory=tuple)
+    max_tasks: int = Field(default=12, ge=1, le=64)
+    reason: str = Field(default="materialize current runtime worker plan", max_length=800)
+
+
+class AgentRuntimePlanResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    plan_id: str
+    created_task_ids: tuple[str, ...] = Field(default_factory=tuple)
+    skipped_task_ids: tuple[str, ...] = Field(default_factory=tuple)
+    events: tuple[AgentEvent, ...] = Field(default_factory=tuple)
+    snapshot: AgentRuntimeSnapshot
+
+
 class AgentRuntimeMutationResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -633,6 +655,61 @@ def task_from_retry_request(
             },
         }
     )
+
+
+def task_created_ids_from_events(events: tuple[AgentEvent, ...]) -> tuple[str, ...]:
+    task_ids: list[str] = []
+    for event in events:
+        if event.event_type != "agent_runtime.task_created":
+            continue
+        task_payload = _dict(event.payload.get("task"))
+        task_id = str(task_payload.get("task_id") or "").strip()
+        if task_id:
+            task_ids.append(task_id)
+    return tuple(dict.fromkeys(task_ids))
+
+
+def materializable_tasks_from_snapshot(
+    snapshot: AgentRuntimeSnapshot,
+    request: AgentRuntimePlanRequest,
+    *,
+    existing_task_ids: tuple[str, ...] = (),
+    plan_id: str | None = None,
+) -> tuple[tuple[AgentRuntimeTask, ...], tuple[str, ...]]:
+    existing = set(existing_task_ids)
+    worker_filter = set(request.worker_kinds)
+    selected: list[AgentRuntimeTask] = []
+    skipped: list[str] = []
+    resolved_plan_id = plan_id or _task_id("runtime_plan", snapshot.engagement_id, snapshot.current_phase, uuid4().hex[:8])
+    for task in snapshot.tasks:
+        if len(selected) >= request.max_tasks:
+            skipped.append(task.task_id)
+            continue
+        if task.task_id in existing:
+            skipped.append(task.task_id)
+            continue
+        if not request.include_supervisor and task.worker_kind == "supervisor":
+            skipped.append(task.task_id)
+            continue
+        if worker_filter and task.worker_kind not in worker_filter:
+            skipped.append(task.task_id)
+            continue
+        if not request.include_completed and task.status == "completed":
+            skipped.append(task.task_id)
+            continue
+        selected.append(
+            task.model_copy(
+                update={
+                    "metadata": {
+                        **task.metadata,
+                        "materialized_from_snapshot": True,
+                        "runtime_plan_id": resolved_plan_id,
+                        "runtime_plan_reason": request.reason,
+                    }
+                }
+            )
+        )
+    return tuple(selected), tuple(dict.fromkeys(skipped))
 
 
 MappingLike = dict[str, Any]

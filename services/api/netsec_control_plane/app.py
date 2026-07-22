@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import sys
 from typing import Any, Literal
+from uuid import uuid4
 
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
@@ -97,6 +98,8 @@ from .agent_runtime import (
     AgentRuntimeMutationResponse,
     AgentRuntimeLeaseSweepRequest,
     AgentRuntimeLeaseSweepResponse,
+    AgentRuntimePlanRequest,
+    AgentRuntimePlanResponse,
     AgentRuntimeSnapshot,
     AgentRuntimeTaskHeartbeatRequest,
     AgentRuntimeTaskCreateRequest,
@@ -106,7 +109,9 @@ from .agent_runtime import (
     AgentRuntimeTaskUpdateRequest,
     build_agent_runtime_context_from_payload,
     build_agent_runtime_snapshot,
+    materializable_tasks_from_snapshot,
     task_from_retry_request,
+    task_created_ids_from_events,
     task_from_create_request,
     task_with_heartbeat,
     task_with_lease,
@@ -1148,6 +1153,61 @@ def create_app(
     @app.get("/engagements/{engagement_id}/agent-runtime", response_model=AgentRuntimeSnapshot)
     def get_engagement_agent_runtime(engagement_id: str) -> AgentRuntimeSnapshot:
         return current_engagement_agent_runtime(engagement_id)
+
+    @app.post(
+        "/engagements/{engagement_id}/agent-runtime:materialize-plan",
+        response_model=AgentRuntimePlanResponse,
+    )
+    def materialize_engagement_agent_runtime_plan(
+        engagement_id: str,
+        request: AgentRuntimePlanRequest,
+    ) -> AgentRuntimePlanResponse:
+        events_before = active_store.list_events(engagement_id)
+        snapshot = current_engagement_agent_runtime(engagement_id)
+        plan_id = f"runtime_plan_{uuid4().hex}"
+        tasks, skipped_task_ids = materializable_tasks_from_snapshot(
+            snapshot,
+            request,
+            existing_task_ids=task_created_ids_from_events(events_before),
+            plan_id=plan_id,
+        )
+        created_events: list[AgentEvent] = []
+        for task in tasks:
+            created_events.append(
+                active_store.append_event(
+                    engagement_id,
+                    event_type="agent_runtime.task_created",
+                    actor=request.actor_id,
+                    run_id=task.host_run_id,
+                    payload={
+                        "task": task.model_dump(mode="json"),
+                        "runtime_plan_id": plan_id,
+                        "source": "runtime_worker_plan",
+                    },
+                )
+            )
+        plan_event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.plan_materialized",
+            actor=request.actor_id,
+            payload={
+                "plan_id": plan_id,
+                "reason": request.reason,
+                "created_task_ids": [task.task_id for task in tasks],
+                "skipped_task_ids": list(skipped_task_ids),
+                "include_supervisor": request.include_supervisor,
+                "include_completed": request.include_completed,
+                "worker_kinds": list(request.worker_kinds),
+            },
+        )
+        return AgentRuntimePlanResponse(
+            engagement_id=engagement_id,
+            plan_id=plan_id,
+            created_task_ids=tuple(task.task_id for task in tasks),
+            skipped_task_ids=skipped_task_ids,
+            events=(*created_events, plan_event),
+            snapshot=current_engagement_agent_runtime(engagement_id),
+        )
 
     def current_engagement_conversation_memory(
         engagement_id: str,
@@ -3221,7 +3281,7 @@ def _operator_event_role(event: AgentEvent) -> Literal["operator", "agent", "sys
         return "system"
     if event_type.startswith("passive_discovery") or event_type.startswith("web_surface"):
         return "tool"
-    if event_type.startswith("host_run.") or event_type.startswith("agent_action.") or event_type == "handoffs.previewed":
+    if event_type.startswith("host_run.") or event_type.startswith("agent_action.") or event_type.startswith("agent_runtime.") or event_type == "handoffs.previewed":
         return "agent"
     if event_type == "assets.ingested":
         return "tool"
@@ -3277,6 +3337,11 @@ def _operator_event_summary(event: AgentEvent) -> str:
         return f"Host evidence sync event: {event_type}; run={payload.get('run_id') or event.run_id}; evidence={payload.get('evidence_ref_count', 0)}."
     if event_type == "agent_action.candidates_created":
         return f"Agent action candidates created: {payload.get('candidate_count', len(_payload_list(payload, 'candidates')))}."
+    if event_type == "agent_runtime.plan_materialized":
+        return (
+            f"Agent runtime plan materialized: {len(_payload_list(payload, 'created_task_ids'))} task(s) created, "
+            f"{len(_payload_list(payload, 'skipped_task_ids'))} skipped."
+        )
     if event_type.startswith("agent_action."):
         action_id = _payload_str(payload, "action_id") or _payload_str(payload, "candidate_id") or "unknown"
         return f"Agent action update: {event_type}; action={action_id}."

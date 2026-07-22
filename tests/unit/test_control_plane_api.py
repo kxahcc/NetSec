@@ -972,6 +972,51 @@ def test_control_plane_api_exposes_agent_runtime_board_and_task_updates() -> Non
     assert any(event["event_type"] == "agent_runtime.task_updated" for event in client.get("/engagements/eng-agent-runtime-1/events").json()["events"])
 
 
+def test_control_plane_api_materializes_runtime_worker_plan_idempotently() -> None:
+    client = TestClient(create_app())
+    client.post(
+        "/engagements",
+        json={"engagement_id": "eng-agent-runtime-plan-1", "root_domains": ["example.test"]},
+    )
+
+    initial = client.get("/engagements/eng-agent-runtime-plan-1/agent-runtime")
+    assert initial.status_code == 200
+    assert initial.json()["tasks"]
+    assert not [
+        event
+        for event in client.get("/engagements/eng-agent-runtime-plan-1/events").json()["events"]
+        if event["event_type"] == "agent_runtime.task_created"
+    ]
+
+    planned = client.post(
+        "/engagements/eng-agent-runtime-plan-1/agent-runtime:materialize-plan",
+        json={
+            "actor_id": "operator",
+            "include_supervisor": True,
+            "include_completed": False,
+            "max_tasks": 8,
+            "reason": "seed worker queue for current phase",
+        },
+    )
+
+    payload = planned.json()
+    assert planned.status_code == 200
+    assert payload["created_task_ids"]
+    assert payload["snapshot"]["tasks"]
+    assert any(event["event_type"] == "agent_runtime.plan_materialized" for event in payload["events"])
+    created_count = len(payload["created_task_ids"])
+
+    repeated = client.post(
+        "/engagements/eng-agent-runtime-plan-1/agent-runtime:materialize-plan",
+        json={"actor_id": "operator", "include_supervisor": True, "include_completed": False, "max_tasks": 8},
+    )
+    assert repeated.status_code == 200
+    assert repeated.json()["created_task_ids"] == []
+    assert set(repeated.json()["skipped_task_ids"]) >= set(payload["created_task_ids"])
+    events = client.get("/engagements/eng-agent-runtime-plan-1/events").json()["events"]
+    assert sum(1 for event in events if event["event_type"] == "agent_runtime.task_created") == created_count
+
+
 def test_control_plane_api_supports_runtime_task_lease_heartbeat_release_and_retry() -> None:
     client = TestClient(create_app())
     client.post(

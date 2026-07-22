@@ -679,6 +679,24 @@ export interface AgentRuntimeTaskRetryRequest {
   metadata?: Record<string, unknown>;
 }
 
+export interface AgentRuntimePlanRequest {
+  actor_id?: string;
+  include_supervisor?: boolean;
+  include_completed?: boolean;
+  worker_kinds?: string[];
+  max_tasks?: number;
+  reason?: string;
+}
+
+export interface AgentRuntimePlanResponse {
+  engagement_id: string;
+  plan_id: string;
+  created_task_ids: string[];
+  skipped_task_ids: string[];
+  events: AgentEvent[];
+  snapshot: AgentRuntimeSnapshot;
+}
+
 export interface AgentRuntimeLeaseSweepRequest {
   actor_id?: string;
   reason?: string;

@@ -15,6 +15,8 @@ import type {
   AgentRuntimeTaskCreateRequest,
   AgentRuntimeTaskHeartbeatRequest,
   AgentRuntimeTaskLeaseRequest,
+  AgentRuntimePlanRequest,
+  AgentRuntimePlanResponse,
   AgentRuntimeTaskReleaseRequest,
   AgentRuntimeTaskRetryRequest,
   AgentRuntimeTaskUpdateRequest,
@@ -578,6 +580,13 @@ export default function App() {
     branchMode: "retry",
     branchTitle: "",
     branchReason: "",
+  });
+  const [runtimePlanForm, setRuntimePlanForm] = useState({
+    includeSupervisor: true,
+    includeCompleted: false,
+    workerKinds: "",
+    maxTasks: "12",
+    reason: "materialize current runtime worker plan",
   });
   const [agentContextNotice, setAgentContextNotice] = useState("Load guidance to inspect the current autonomy envelope.");
   const [runtimeNotice, setRuntimeNotice] = useState("Create or select a runtime task to edit it from the web console.");
@@ -1165,6 +1174,36 @@ export default function App() {
       contextFingerprint: selectedRuntimeTask?.context_fingerprint || "",
     });
     setRuntimeNotice("Draft reset from the current selection.");
+  }
+
+  function runtimePlanRequest(): AgentRuntimePlanRequest {
+    return {
+      actor_id: "operator",
+      include_supervisor: runtimePlanForm.includeSupervisor,
+      include_completed: runtimePlanForm.includeCompleted,
+      worker_kinds: splitListText(runtimePlanForm.workerKinds),
+      max_tasks: optionalInt(runtimePlanForm.maxTasks) ?? 12,
+      reason: runtimePlanForm.reason.trim() || "materialize current runtime worker plan",
+    };
+  }
+
+  async function materializeAgentRuntimePlan() {
+    if (!currentEngagementId) {
+      throw new Error("Create or select an engagement first.");
+    }
+    const payload = (await api.materializeAgentRuntimePlan(
+      currentEngagementId,
+      runtimePlanRequest(),
+    )) as AgentRuntimePlanResponse;
+    setAgentRuntime(payload.snapshot);
+    setRuntimeNotice(
+      `Materialized ${payload.created_task_ids.length} task(s) from ${compact(payload.plan_id, 24)}; skipped ${payload.skipped_task_ids.length}.`,
+    );
+    if (payload.created_task_ids.length) {
+      setSelectedRuntimeTaskId(payload.created_task_ids[0]);
+    }
+    setNotice(`Runtime worker plan materialized for ${currentEngagementId}.`);
+    await refreshEngagement(currentEngagementId);
   }
 
   async function createAgentRuntimeTask() {
@@ -3195,6 +3234,65 @@ export default function App() {
                   </div>
                 </div>
               </div>
+              <details open>
+                <summary>Materialize worker plan</summary>
+                <div className="callout">
+                  <p className="muted">
+                    Convert the current derived worker graph into event-sourced runtime tasks. Re-running is idempotent: existing
+                    task IDs are skipped instead of duplicated.
+                  </p>
+                  <div className="form-grid two-col">
+                    <label>
+                      Worker kind filter
+                      <input
+                        placeholder="blank = all, or web_surface,safe_validation"
+                        value={runtimePlanForm.workerKinds}
+                        onChange={(event) => setRuntimePlanForm({ ...runtimePlanForm, workerKinds: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Max tasks
+                      <input
+                        type="number"
+                        min="1"
+                        max="64"
+                        value={runtimePlanForm.maxTasks}
+                        onChange={(event) => setRuntimePlanForm({ ...runtimePlanForm, maxTasks: event.target.value })}
+                      />
+                    </label>
+                  </div>
+                  <div className="checkbox-row">
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={runtimePlanForm.includeSupervisor}
+                        onChange={(event) => setRuntimePlanForm({ ...runtimePlanForm, includeSupervisor: event.target.checked })}
+                      />
+                      Include Supervisor
+                    </label>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={runtimePlanForm.includeCompleted}
+                        onChange={(event) => setRuntimePlanForm({ ...runtimePlanForm, includeCompleted: event.target.checked })}
+                      />
+                      Include completed workers
+                    </label>
+                  </div>
+                  <label>
+                    Plan reason
+                    <input
+                      value={runtimePlanForm.reason}
+                      onChange={(event) => setRuntimePlanForm({ ...runtimePlanForm, reason: event.target.value })}
+                    />
+                  </label>
+                  <div className="button-row">
+                    <button className="primary" onClick={() => runAction(materializeAgentRuntimePlan, "Materialize runtime plan failed")}>
+                      Materialize plan
+                    </button>
+                  </div>
+                </div>
+              </details>
               <details open>
                 <summary>Task draft</summary>
                 <div className="callout">

@@ -100,6 +100,11 @@ export const api = {
       body: JSON.stringify(body),
     }),
   agentRuntime: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime`),
+  materializeAgentRuntimePlan: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime:materialize-plan`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   conversationMemory: (engagementId: string) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/conversation-memory`),
   queryConversationMemory: (engagementId: string, body: unknown) =>
