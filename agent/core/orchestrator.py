@@ -64,7 +64,7 @@ from agent.core.v2_context import (
     summarize_v2_agent_context,
 )
 from agent.core.work_orders import pending_discovery_work_orders, tool_satisfies_any_work_order
-from agent.integrations.mcp_client import ToolRuntimeCallResult, build_tool_runtime_client, tool_runtime_client_snapshot
+from agent.integrations.tool_runtime_client import ToolRuntimeCallResult, build_tool_runtime_client, tool_runtime_client_snapshot
 from agent.integrations.metasploit import MetasploitRPCClient, MetasploitRPCConfig, MetasploitRPCError
 from agent.llm.base import usage_from_result
 from agent.llm.fallback import FallbackLLMProvider, LLMFallbackExhaustedError, LLMRoute, llm_route_metadata
@@ -3608,7 +3608,7 @@ class RunOrchestrator:
             self.session.record_event("tool_execution_exception", payload)
             self._emit("tool_execution_exception", payload)
             return output
-        self._emit_policy_from_mcp_result(tool_id, result)
+        self._emit_policy_from_tool_runtime_result(tool_id, result)
         decision = result.decision
         if decision and decision.decision == Decision.REQUIRE_CONFIRMATION and not self.confirmed:
             reasons = decision.reasons
@@ -3674,7 +3674,7 @@ class RunOrchestrator:
                         self.session.record_event("tool_execution_exception", payload)
                         self._emit("tool_execution_exception", payload)
                         return output
-                    self._emit_policy_from_mcp_result(tool_id, result)
+                    self._emit_policy_from_tool_runtime_result(tool_id, result)
                 else:
                     self.store.record_event("human_gate_declined", {"tool_id": tool_id, "reasons": reasons, "via": "tool_runtime"})
                     self.session.record_event("human_gate_declined", {"tool_id": tool_id, "reasons": list(reasons), "via": "tool_runtime"})
@@ -4162,7 +4162,7 @@ class RunOrchestrator:
             )
         return self.tool_runtime_client
 
-    def _emit_policy_from_mcp_result(self, tool_id: str, result: ToolRuntimeCallResult) -> None:
+    def _emit_policy_from_tool_runtime_result(self, tool_id: str, result: ToolRuntimeCallResult) -> None:
         decision = result.decision
         self._emit(
             "tool_policy",

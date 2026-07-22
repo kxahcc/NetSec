@@ -293,6 +293,8 @@ def _runtime_blocker_category(
         return "quota_capacity"
     if any(term in text for term in ("knowledge", "rag", "embedding", "pgvector", "skill", "playbook", "retrieval")):
         return "knowledge_skill"
+    if any(term in text for term in ("evidence", "citation", "proof", "callback", "readback", "session", "command primitive", "attempted", "candidate", "success level")):
+        return "evidence_gap"
     if any(term in text for term in ("not found", "missing", "no such file", "exit 127", "dependency", "install", "binary", "path", "metasploit", "msfrpc", "kali", "docker")):
         return "local_environment"
     return "runtime_retry"
@@ -311,6 +313,8 @@ def _normalize_runtime_category(value: str) -> str:
         return "model_provider"
     if value in {"rag", "knowledge", "skill", "playbook"}:
         return "knowledge_skill"
+    if value in {"evidence", "proof", "citation", "evidence_gap", "evidence_judge"}:
+        return "evidence_gap"
     if value in {"host", "host_runtime", "v1"}:
         return "host_runtime"
     return value.replace("-", "_")
@@ -326,6 +330,7 @@ def _runtime_action_type(task: AgentRuntimeTask, category: str) -> str:
         "scope_policy": "review_scope_or_policy",
         "operator_gate": "review_operator_gate",
         "knowledge_skill": "repair_knowledge_or_skill_context",
+        "evidence_gap": "collect_or_review_evidence",
     }.get(category, "retry_runtime_task")
 
 
@@ -356,6 +361,7 @@ def _runtime_requires_user_confirmation(
         "scope_policy",
         "operator_gate",
         "knowledge_skill",
+        "evidence_gap",
     }
 
 
@@ -405,6 +411,8 @@ def _runtime_action_risk(task: AgentRuntimeTask, category: str) -> AgentActionRi
         return AgentActionRisk.HIGH_RISK_GATE
     if category in {"scope_policy", "operator_gate", "quota_capacity"}:
         return AgentActionRisk.POLICY_REVIEW
+    if category == "evidence_gap":
+        return AgentActionRisk.STAGE1_SAFE_PROFILE if task.agent_role == "web_asset_intelligence" else AgentActionRisk.HIGH_RISK_GATE
     if category == "runtime_retry" and task.agent_role == "web_asset_intelligence":
         return AgentActionRisk.STAGE1_SAFE_PROFILE
     return AgentActionRisk.LOCAL_ENVIRONMENT
@@ -420,6 +428,7 @@ def _runtime_action_title(task: AgentRuntimeTask, category: str) -> str:
         "scope_policy": f"Review scope or policy gate for {worker}",
         "operator_gate": f"Resolve operator gate for {worker}",
         "knowledge_skill": f"Repair Knowledge/Skill context for {worker}",
+        "evidence_gap": f"Collect or review evidence for {worker}",
         "runtime_retry": f"Retry or fork runtime task for {worker}",
     }.get(category, f"Review runtime blocker for {worker}")
 
@@ -439,6 +448,7 @@ def _runtime_operator_action(
         "scope_policy": "Review asset ownership, scope snapshot, CDN/WAF/shared-IP handling and policy outcome before continuing.",
         "operator_gate": "Make the requested operator decision and record it before the agent proceeds.",
         "knowledge_skill": "Update or reload Knowledge/Skill sources, rebuild retrieval if needed, then approve retry.",
+        "evidence_gap": "Open Evidence Explorer and the worker report, collect missing target-bound proof or downgrade the claim before retrying.",
         "runtime_retry": "Retry the same runtime task or fork a new task from the Runtime Board after reviewing the report.",
     }.get(category, "Review the runtime report and choose retry, fork, or manual completion.")
     suffix = f" Worker reported: {blocker_text}."
@@ -471,6 +481,7 @@ def _runtime_readiness_checks(
         "scope_policy": ("scope_snapshot", "asset_ownership", "cdn_waf_shared_ip", "denylist"),
         "operator_gate": ("human_gate", "audit_decision", "checkpoint_or_branch"),
         "knowledge_skill": ("knowledge_catalog", "embedding_index", "skill_registry", "retrieval_citations"),
+        "evidence_gap": ("evidence_refs", "target_binding", "proof_level", "evidence_judge"),
         "runtime_retry": ("agent_runtime_task", "lease_state", "context_fingerprint"),
     }.get(category, ("agent_runtime_task",))
     tool_checks = tuple(f"tool:{name}" for name in tool_names)

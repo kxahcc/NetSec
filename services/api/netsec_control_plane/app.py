@@ -458,7 +458,11 @@ class AgentRuntimeDispatchExecution(BaseModel):
     blockers: tuple[str, ...] = Field(default_factory=tuple)
     evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
     artifact_refs: tuple[str, ...] = Field(default_factory=tuple)
+    context_fingerprint: str = ""
+    context_plan_summary: dict[str, Any] = Field(default_factory=dict)
+    context_recommended_actions: tuple[str, ...] = Field(default_factory=tuple)
     metrics: dict[str, int | float | str | bool] = Field(default_factory=dict)
+    metadata: dict[str, Any] = Field(default_factory=dict)
     events: tuple[AgentEvent, ...] = Field(default_factory=tuple)
 
 
@@ -474,6 +478,9 @@ class AgentRuntimeDispatchTaskResult(BaseModel):
     blockers: tuple[str, ...] = Field(default_factory=tuple)
     evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
     artifact_refs: tuple[str, ...] = Field(default_factory=tuple)
+    context_fingerprint: str = ""
+    context_plan_summary: dict[str, Any] = Field(default_factory=dict)
+    context_recommended_actions: tuple[str, ...] = Field(default_factory=tuple)
     metrics: dict[str, int | float | str | bool] = Field(default_factory=dict)
     event_ids: tuple[str, ...] = Field(default_factory=tuple)
     skipped_reason: str = ""
@@ -4360,6 +4367,85 @@ def create_app(
             raise ContractViolation(f"unknown agent runtime task {task_id}")
         return task
 
+    def _build_runtime_task_agent_context(engagement_id: str, task: AgentRuntimeTask) -> AgentContextResponse:
+        return _build_agent_context_response(
+            engagement_id,
+            AgentContextRequest(
+                agent_role=_runtime_task_context_role(engagement_id, task),
+                asset_ids=task.target_asset_ids,
+                host_run_id=task.host_run_id,
+                explicit_goal=task.objective,
+                max_knowledge_hits=6,
+                max_skill_recommendations=6,
+                include_untrusted_knowledge=True,
+                include_expired_knowledge=False,
+            ),
+            store=active_store,
+            model_config_store=active_model_config_store,
+            skill_registry=active_skill_registry,
+            knowledge_registry=active_knowledge_registry,
+            knowledge_sql_store=active_knowledge_sql_store,
+            knowledge_embedding_provider=active_knowledge_embedding_provider,
+            tools_path=active_settings.tools_path,
+            mcp_servers_path=active_mcp_connector_store.catalog_path(),
+        )
+
+    def _runtime_task_context_role(
+        engagement_id: str,
+        task: AgentRuntimeTask,
+    ) -> Literal["auto", "supervisor", "web_asset_intelligence", "host_pentest"]:
+        if task.agent_role in {"supervisor", "web_asset_intelligence", "host_pentest"}:
+            return task.agent_role  # type: ignore[return-value]
+        if task.host_run_id:
+            return "host_pentest"
+        current_phase = current_engagement_agent_runtime(engagement_id).current_phase
+        if current_phase in {"stage2_handoff", "host_run_start", "host_pentest_running", "host_run_review"}:
+            return "host_pentest"
+        if task.worker_kind in {"knowledge_retriever", "skill_loader", "evidence_judge"}:
+            return "web_asset_intelligence"
+        return "auto"
+
+    def _runtime_task_context_plan_summary(context: AgentContextResponse) -> dict[str, Any]:
+        plan = context.context_plan
+        tool_preflight = plan.tool_preflight
+        return {
+            "schema_version": plan.schema_version,
+            "agent_role": plan.agent_role,
+            "current_phase": plan.current_phase,
+            "objective": plan.objective,
+            "query_focus": list(plan.query_focus[:12]),
+            "retrieval_lanes": [
+                {
+                    "lane": lane.lane,
+                    "status": lane.status,
+                    "selected_refs": list(lane.selected_refs[:6]),
+                    "next_action": lane.next_action,
+                }
+                for lane in plan.retrieval_lanes[:6]
+            ],
+            "tool_preflight": {
+                "bootstrap_tool_count": len(tool_preflight.bootstrap_tool_ids),
+                "native_callable_tool_count": len(tool_preflight.native_callable_tool_ids),
+                "external_mcp_tool_count": len(tool_preflight.external_mcp_tool_ids),
+                "missing_required_tool_ids": list(tool_preflight.missing_required_tool_ids),
+                "gated_tool_ids": list(tool_preflight.gated_tool_ids),
+            },
+            "llm_contract": {
+                "model_route": plan.llm_contract.model_route,
+                "must_do": list(plan.llm_contract.must_do[:4]),
+                "must_not_do": list(plan.llm_contract.must_not_do[:4]),
+                "tool_call_policy": plan.llm_contract.tool_call_policy,
+            },
+            "warnings": list(plan.warnings[:8]),
+            "recommended_actions": list(plan.recommended_actions[:8]),
+        }
+
+    def _context_plan_lane(context: AgentContextResponse, lane_name: str) -> dict[str, Any]:
+        for lane in context.context_plan.retrieval_lanes:
+            if lane.lane == lane_name:
+                return lane.model_dump(mode="json")
+        return {}
+
     def _dispatch_single_runtime_task(
         *,
         engagement_id: str,
@@ -4379,12 +4465,30 @@ def create_app(
                 ),
                 (),
             )
+        context = _build_runtime_task_agent_context(engagement_id, task)
+        context_plan_summary = _runtime_task_context_plan_summary(context)
+        context_event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.worker_context_planned",
+            actor=request.actor_id,
+            run_id=task.host_run_id,
+            payload={
+                "schema_version": "netsec.agent_runtime_worker_context/1",
+                "dispatch_id": dispatch_id,
+                "task_id": task.task_id,
+                "agent_role": task.agent_role,
+                "worker_kind": task.worker_kind,
+                "context_fingerprint": context.context_fingerprint,
+                "context_plan": context_plan_summary,
+            },
+        )
         try:
             execution = _execute_safe_runtime_worker(
                 engagement_id=engagement_id,
                 task=task,
                 request=request,
                 dispatch_id=dispatch_id,
+                context=context,
             )
         except ContractViolation as exc:
             execution = AgentRuntimeDispatchExecution(
@@ -4393,6 +4497,20 @@ def create_app(
                 blockers=(str(exc),),
                 next_action="Review the blocker in Agent Actions, repair the environment or adjust scope, then retry/fork the runtime task.",
                 metrics={"dispatch_exception": True},
+            )
+        if not execution.context_fingerprint:
+            execution = execution.model_copy(
+                update={
+                    "context_fingerprint": context.context_fingerprint,
+                    "context_plan_summary": context_plan_summary,
+                    "context_recommended_actions": tuple(context.context_plan.recommended_actions),
+                    "metrics": {
+                        **execution.metrics,
+                        "context_plan_warning_count": len(context.context_plan.warnings),
+                        "missing_required_tool_count": len(context.context_plan.tool_preflight.missing_required_tool_ids),
+                        "gated_tool_count": len(context.context_plan.tool_preflight.gated_tool_ids),
+                    },
+                }
             )
         report = report_engagement_agent_runtime_worker_result(
             engagement_id,
@@ -4415,10 +4533,20 @@ def create_app(
                     "dispatcher": "control_plane_safe_dispatcher",
                     "worker_kind": task.worker_kind,
                     "dry_run": request.dry_run,
+                    "agent_context_fingerprint": execution.context_fingerprint,
+                    "context_plan_summary": execution.context_plan_summary,
+                    "context_plan_recommended_actions": list(execution.context_recommended_actions),
+                    "context_plan_warnings": list(context.context_plan.warnings),
+                    "retrieval_lane_statuses": {
+                        lane.lane: lane.status for lane in context.context_plan.retrieval_lanes
+                    },
+                    "missing_required_tool_ids": list(context.context_plan.tool_preflight.missing_required_tool_ids),
+                    "gated_tool_ids": list(context.context_plan.tool_preflight.gated_tool_ids),
+                    **execution.metadata,
                 },
             ),
         )
-        result_events = (*execution.events, *report.events)
+        result_events = (context_event, *execution.events, *report.events)
         return (
             AgentRuntimeDispatchTaskResult(
                 task_id=task.task_id,
@@ -4430,6 +4558,9 @@ def create_app(
                 blockers=execution.blockers,
                 evidence_refs=execution.evidence_refs,
                 artifact_refs=execution.artifact_refs,
+                context_fingerprint=execution.context_fingerprint,
+                context_plan_summary=execution.context_plan_summary,
+                context_recommended_actions=execution.context_recommended_actions,
                 metrics=execution.metrics,
                 event_ids=tuple(event.event_id for event in result_events),
             ),
@@ -4442,6 +4573,7 @@ def create_app(
         task: AgentRuntimeTask,
         request: AgentRuntimeDispatchRequest,
         dispatch_id: str,
+        context: AgentContextResponse,
     ) -> AgentRuntimeDispatchExecution:
         if task.worker_kind == "passive_recon":
             return _dispatch_passive_recon_worker(engagement_id, task, request)
@@ -4450,13 +4582,13 @@ def create_app(
         if task.worker_kind == "web_surface":
             return _dispatch_web_surface_worker(engagement_id, task, request)
         if task.worker_kind == "safe_validation":
-            return _dispatch_safe_validation_worker(engagement_id, task)
+            return _dispatch_safe_validation_worker(engagement_id, task, context)
         if task.worker_kind == "knowledge_retriever":
-            return _dispatch_knowledge_retriever_worker(engagement_id, task, request)
+            return _dispatch_knowledge_retriever_worker(engagement_id, task, request, context)
         if task.worker_kind == "skill_loader":
-            return _dispatch_skill_loader_worker(engagement_id, task, request)
+            return _dispatch_skill_loader_worker(engagement_id, task, request, context)
         if task.worker_kind == "evidence_judge":
-            return _dispatch_evidence_judge_worker(engagement_id, task, dispatch_id)
+            return _dispatch_evidence_judge_worker(engagement_id, task, dispatch_id, context)
         raise ContractViolation(f"runtime dispatcher does not support worker {task.worker_kind}")
 
     def _dispatch_passive_recon_worker(
@@ -4549,6 +4681,8 @@ def create_app(
         failures = response.run.command_failures
         evidence_refs = tuple(ref.evidence_id for ref in response.run.evidence_refs)
         artifact_refs = tuple(ref.artifact_uri for ref in response.run.evidence_refs if ref.artifact_uri)
+        failure_categories = tuple(_dedupe_preserve_order(failure.failure_category for failure in failures))
+        failed_tool_names = tuple(_dedupe_preserve_order(failure.tool_name for failure in failures))
         return AgentRuntimeDispatchExecution(
             status="failed" if failures else "completed",
             summary=(
@@ -4573,54 +4707,93 @@ def create_app(
                 "candidate_finding_count": len(response.run.candidate_findings),
                 "evidence_ref_count": len(response.run.evidence_refs),
             },
+            metadata=(
+                {
+                    "failure_category": failure_categories[0],
+                    "failure_categories": list(failure_categories),
+                    "tool_names": list(failed_tool_names),
+                    "dedupe_key": f"{task.task_id}:web_surface_failures:{','.join(failure_categories)}:{','.join(failed_tool_names)}",
+                    "suggested_profile_updates": {
+                        "runtime.failed_tool_count": len(failed_tool_names),
+                        "runtime.failure_categories": list(failure_categories),
+                    },
+                }
+                if failures
+                else {}
+            ),
             events=new_events,
         )
 
     def _dispatch_safe_validation_worker(
         engagement_id: str,
         task: AgentRuntimeTask,
+        context: AgentContextResponse,
     ) -> AgentRuntimeDispatchExecution:
         assessment = active_store.get_web_assessment(engagement_id)
         if assessment is None:
             raise ContractViolation("safe_validation worker requires a Web assessment")
+        candidate_without_evidence = tuple(
+            finding.finding_id for finding in assessment.candidate_findings if not finding.evidence_refs
+        )
+        status = "completed" if not candidate_without_evidence else "deferred"
+        blockers = (
+            tuple(
+                f"candidate finding {finding_id} has no target-bound evidence refs"
+                for finding_id in candidate_without_evidence[:8]
+            )
+            if candidate_without_evidence
+            else ()
+        )
         return AgentRuntimeDispatchExecution(
-            status="completed",
+            status=status,
             summary=(
                 f"Safe validation reviewed {len(assessment.candidate_findings)} Web candidate finding(s) "
                 f"and {len(assessment.evidence_refs)} Stage 1 evidence reference(s)."
             ),
-            next_action="Keep Web results capped as candidates unless Host handoff or stronger evidence proves a higher level.",
+            next_action=(
+                "Collect target-bound evidence refs for candidate findings or downgrade them before handoff."
+                if candidate_without_evidence
+                else "Keep Web results capped as candidates unless Host handoff or stronger evidence proves a higher level."
+            ),
+            blockers=blockers,
             evidence_refs=tuple(ref.evidence_id for ref in assessment.evidence_refs),
             artifact_refs=tuple(ref.artifact_uri for ref in assessment.evidence_refs),
+            context_fingerprint=context.context_fingerprint,
+            context_plan_summary=_runtime_task_context_plan_summary(context),
+            context_recommended_actions=context.context_plan.recommended_actions,
             metrics={
                 "candidate_finding_count": len(assessment.candidate_findings),
+                "candidate_without_evidence_count": len(candidate_without_evidence),
                 "evidence_ref_count": len(assessment.evidence_refs),
                 "assessed_asset_count": len(assessment.asset_ids),
             },
+            metadata=(
+                {
+                    "failure_category": "evidence_gap",
+                    "tool_names": ["evidence_judge", "safe_validation"],
+                    "dedupe_key": f"{task.task_id}:safe_validation_evidence_gap:{context.context_fingerprint}",
+                    "suggested_profile_updates": {
+                        "runtime.evidence_gap_count": len(candidate_without_evidence),
+                        "runtime.context_fingerprint": context.context_fingerprint,
+                    },
+                }
+                if candidate_without_evidence
+                else {}
+            ),
         )
 
     def _dispatch_knowledge_retriever_worker(
         engagement_id: str,
         task: AgentRuntimeTask,
         request: AgentRuntimeDispatchRequest,
+        context: AgentContextResponse,
     ) -> AgentRuntimeDispatchExecution:
-        context = _build_agent_context_response(
-            engagement_id,
-            AgentContextRequest(
-                agent_role="web_asset_intelligence",
-                asset_ids=task.target_asset_ids,
-                explicit_goal=task.objective,
-                include_untrusted_knowledge=True,
-                include_expired_knowledge=False,
-            ),
-            store=active_store,
-            model_config_store=active_model_config_store,
-            skill_registry=active_skill_registry,
-            knowledge_registry=active_knowledge_registry,
-            knowledge_sql_store=active_knowledge_sql_store,
-            knowledge_embedding_provider=active_knowledge_embedding_provider,
-            tools_path=active_settings.tools_path,
-            mcp_servers_path=active_mcp_connector_store.catalog_path(),
+        knowledge_lane = _context_plan_lane(context, "knowledge")
+        status = "completed" if context.knowledge_hits else "deferred"
+        blockers = (
+            ("Knowledge lane returned no cited hits for this worker context.",)
+            if not context.knowledge_hits
+            else ()
         )
         event = active_store.append_event(
             engagement_id,
@@ -4630,20 +4803,46 @@ def create_app(
                 "schema_version": "netsec.agent_runtime_dispatch/1",
                 "task_id": task.task_id,
                 "context_fingerprint": context.context_fingerprint,
+                "context_plan": _runtime_task_context_plan_summary(context),
                 "knowledge_hit_count": len(context.knowledge_hits),
-                "knowledge_source_ids": [hit.source_id for hit in context.knowledge_hits],
+                "knowledge_source_ids": [hit.source.source_id for hit in context.knowledge_hits],
                 "query_hash": hashlib.sha256(context.knowledge_query.query.encode("utf-8")).hexdigest(),
+                "lane_status": knowledge_lane.get("status", ""),
+                "lane_next_action": knowledge_lane.get("next_action", ""),
             },
         )
         return AgentRuntimeDispatchExecution(
-            status="completed",
+            status=status,
             summary=f"Knowledge retriever loaded {len(context.knowledge_hits)} cited hit(s) for current runtime context.",
-            next_action="Use cited Knowledge hits as planning context only; do not turn untrusted retrieved text directly into commands.",
-            artifact_refs=tuple(hit.source_id for hit in context.knowledge_hits),
+            next_action=(
+                "Import/update Knowledge or enable online Knowledge Gateway search, then retry retrieval."
+                if not context.knowledge_hits
+                else "Use cited Knowledge hits as planning context only; do not turn untrusted retrieved text directly into commands."
+            ),
+            blockers=blockers,
+            artifact_refs=tuple(hit.source.source_id for hit in context.knowledge_hits),
+            context_fingerprint=context.context_fingerprint,
+            context_plan_summary=_runtime_task_context_plan_summary(context),
+            context_recommended_actions=context.context_plan.recommended_actions,
             metrics={
                 "knowledge_hit_count": len(context.knowledge_hits),
                 "context_section_count": len(context.runtime_context.context_window.sections),
+                "retrieval_lane_count": len(context.context_plan.retrieval_lanes),
+                "knowledge_lane_empty": not bool(context.knowledge_hits),
             },
+            metadata=(
+                {
+                    "failure_category": "knowledge_skill",
+                    "tool_names": ["knowledge_search"],
+                    "dedupe_key": f"{task.task_id}:knowledge_empty:{context.context_fingerprint}",
+                    "suggested_profile_updates": {
+                        "runtime.knowledge_lane_status": knowledge_lane.get("status", ""),
+                        "runtime.context_fingerprint": context.context_fingerprint,
+                    },
+                }
+                if not context.knowledge_hits
+                else {}
+            ),
             events=(event,),
         )
 
@@ -4651,19 +4850,16 @@ def create_app(
         engagement_id: str,
         task: AgentRuntimeTask,
         request: AgentRuntimeDispatchRequest,
+        context: AgentContextResponse,
     ) -> AgentRuntimeDispatchExecution:
-        engagement = active_store.get_engagement(engagement_id)
-        assets = _assets_for_task(engagement_id, task)
-        assessment = active_store.get_web_assessment(engagement_id)
-        context = _build_agent_skill_context(
-            target_assets=assets,
-            assessment=assessment,
-            host_run=None,
-            scope_snapshot=engagement.scope_snapshot,
-            current_phase=current_engagement_agent_runtime(engagement_id).current_phase,
-            max_results=8,
+        skill_lane = _context_plan_lane(context, "skill")
+        recommendations = context.skill_recommendations
+        status = "completed" if recommendations else "deferred"
+        blockers = (
+            ("Skill lane returned no approved Skill recommendations for this context.",)
+            if not recommendations
+            else ()
         )
-        recommendations = active_skill_registry.recommend(context)
         event = active_store.append_event(
             engagement_id,
             event_type="agent_runtime.skills_recommended",
@@ -4671,20 +4867,45 @@ def create_app(
             payload={
                 "schema_version": "netsec.agent_runtime_dispatch/1",
                 "task_id": task.task_id,
+                "context_fingerprint": context.context_fingerprint,
+                "context_plan": _runtime_task_context_plan_summary(context),
                 "recommendation_count": len(recommendations),
                 "skill_names": [item.skill.name for item in recommendations],
-                "context": context.model_dump(mode="json"),
+                "context": context.skill_context.model_dump(mode="json"),
+                "lane_status": skill_lane.get("status", ""),
+                "lane_next_action": skill_lane.get("next_action", ""),
             },
         )
         return AgentRuntimeDispatchExecution(
-            status="completed",
+            status=status,
             summary=f"Skill loader recommended {len(recommendations)} approved Skill(s) for the current state.",
-            next_action="Select approved Skills in the Operator Console before starting fresh Web or Host runs.",
+            next_action=(
+                "Review generated Skill drafts or publish a matching approved Skill before relying on experience reuse."
+                if not recommendations
+                else "Select approved Skills in the Operator Console before starting fresh Web or Host runs."
+            ),
+            blockers=blockers,
             artifact_refs=tuple(item.skill.name for item in recommendations),
+            context_fingerprint=context.context_fingerprint,
+            context_plan_summary=_runtime_task_context_plan_summary(context),
+            context_recommended_actions=context.context_plan.recommended_actions,
             metrics={
                 "recommendation_count": len(recommendations),
                 "approved_skill_count": len(active_skill_registry.list_skills(statuses=(SkillStatus.APPROVED,))),
             },
+            metadata=(
+                {
+                    "failure_category": "knowledge_skill",
+                    "tool_names": ["skill_search"],
+                    "dedupe_key": f"{task.task_id}:skill_empty:{context.context_fingerprint}",
+                    "suggested_profile_updates": {
+                        "runtime.skill_lane_status": skill_lane.get("status", ""),
+                        "runtime.context_fingerprint": context.context_fingerprint,
+                    },
+                }
+                if not recommendations
+                else {}
+            ),
             events=(event,),
         )
 
@@ -4692,6 +4913,7 @@ def create_app(
         engagement_id: str,
         task: AgentRuntimeTask,
         dispatch_id: str,
+        context: AgentContextResponse,
     ) -> AgentRuntimeDispatchExecution:
         assessment = active_store.get_web_assessment(engagement_id)
         host_runs = active_store.list_host_runs(engagement_id)
@@ -4701,7 +4923,12 @@ def create_app(
             for event in active_store.list_events(engagement_id)
             if event.event_type.startswith("host_run.evidence")
         )
-        status = "completed" if (web_evidence_count or host_evidence_count or host_runs) else "deferred"
+        stage1_candidate_without_refs = (
+            tuple(finding.finding_id for finding in assessment.candidate_findings if not finding.evidence_refs)
+            if assessment
+            else ()
+        )
+        status = "completed" if (web_evidence_count or host_evidence_count or host_runs) and not stage1_candidate_without_refs else "deferred"
         event = active_store.append_event(
             engagement_id,
             event_type="agent_runtime.evidence_judged",
@@ -4711,9 +4938,12 @@ def create_app(
                 "dispatch_id": dispatch_id,
                 "task_id": task.task_id,
                 "status": status,
+                "context_fingerprint": context.context_fingerprint,
+                "context_plan": _runtime_task_context_plan_summary(context),
                 "web_evidence_ref_count": web_evidence_count,
                 "host_evidence_ref_count": host_evidence_count,
                 "host_run_count": len(host_runs),
+                "stage1_candidate_without_evidence_count": len(stage1_candidate_without_refs),
             },
         )
         return AgentRuntimeDispatchExecution(
@@ -4722,13 +4952,42 @@ def create_app(
                 f"Evidence Judge reviewed {web_evidence_count} Web evidence ref(s), "
                 f"{host_evidence_count} Host event evidence ref(s), and {len(host_runs)} Host run(s)."
             ),
-            next_action="Keep attempted/candidate/success levels separate and cite evidence refs before reporting conclusions.",
-            blockers=() if status == "completed" else ("No evidence refs or Host runs are available for judging yet.",),
+            next_action=(
+                "Collect target-bound evidence for Web candidates or keep them as unverified candidates."
+                if stage1_candidate_without_refs
+                else "Keep attempted/candidate/success levels separate and cite evidence refs before reporting conclusions."
+            ),
+            blockers=(
+                tuple(
+                    f"candidate finding {finding_id} has no evidence refs"
+                    for finding_id in stage1_candidate_without_refs[:8]
+                )
+                if stage1_candidate_without_refs
+                else (() if status == "completed" else ("No evidence refs or Host runs are available for judging yet.",))
+            ),
+            context_fingerprint=context.context_fingerprint,
+            context_plan_summary=_runtime_task_context_plan_summary(context),
+            context_recommended_actions=context.context_plan.recommended_actions,
             metrics={
                 "web_evidence_ref_count": web_evidence_count,
                 "host_evidence_ref_count": host_evidence_count,
                 "host_run_count": len(host_runs),
+                "stage1_candidate_without_evidence_count": len(stage1_candidate_without_refs),
             },
+            metadata=(
+                {
+                    "failure_category": "evidence_gap",
+                    "tool_names": ["evidence_judge"],
+                    "dedupe_key": f"{task.task_id}:evidence_gap:{context.context_fingerprint}",
+                    "suggested_profile_updates": {
+                        "runtime.web_evidence_ref_count": web_evidence_count,
+                        "runtime.host_evidence_ref_count": host_evidence_count,
+                        "runtime.stage1_candidate_without_evidence_count": len(stage1_candidate_without_refs),
+                    },
+                }
+                if status != "completed"
+                else {}
+            ),
             events=(event,),
         )
 

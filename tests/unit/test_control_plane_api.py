@@ -1243,16 +1243,29 @@ def test_control_plane_api_dispatches_safe_web_surface_runtime_worker() -> None:
     assert payload["metrics"]["executed_task_count"] == 1
     assert payload["task_results"][0]["worker_kind"] == "web_surface"
     assert payload["task_results"][0]["status"] == "completed"
+    assert payload["task_results"][0]["context_fingerprint"]
+    assert payload["task_results"][0]["context_plan_summary"]["schema_version"] == "netsec.agent_context_plan/1"
+    assert payload["task_results"][0]["context_plan_summary"]["tool_preflight"]["bootstrap_tool_count"] >= 1
     assert payload["task_results"][0]["metrics"]["dry_run"] is True
+    assert "missing_required_tool_count" in payload["task_results"][0]["metrics"]
     assert payload["task_results"][0]["metrics"]["planned_command_count"] >= 1
     assert assessment.json()["assessment_present"] is True
     assert assessment.json()["asset_ids"] == [asset_id]
     runtime_task = next(task for task in runtime.json()["tasks"] if task["task_id"] == payload["task_results"][0]["task_id"])
     assert runtime_task["status"] == "completed"
     assert runtime_task["lease"]["status"] == "released"
+    assert any(event["event_type"] == "agent_runtime.worker_context_planned" for event in events)
     assert any(event["event_type"] == "web_surface.assessed" for event in events)
     assert any(event["event_type"] == "agent_runtime.worker_reported" for event in events)
     assert any(event["event_type"] == "agent_runtime.dispatch_completed" for event in events)
+    worker_report = next(event for event in events if event["event_type"] == "agent_runtime.worker_reported")
+    assert worker_report["payload"]["metadata"]["agent_context_fingerprint"] == payload["task_results"][0]["context_fingerprint"]
+    assert worker_report["payload"]["metadata"]["retrieval_lane_statuses"]["knowledge"] in {
+        "ready",
+        "empty",
+        "degraded",
+        "review",
+    }
 
 
 def test_control_plane_api_runtime_dispatch_skips_unsafe_worker_filter() -> None:
@@ -1284,6 +1297,65 @@ def test_control_plane_api_runtime_dispatch_skips_unsafe_worker_filter() -> None
     assert all(task.get("lease") is None for task in runtime["tasks"])
     assert any(event["event_type"] == "agent_runtime.dispatch_skipped" for event in events)
     assert any(event["event_type"] == "agent_runtime.dispatch_completed" for event in events)
+
+
+def test_control_plane_api_context_planned_knowledge_worker_defers_when_rag_empty() -> None:
+    with workspace_temp_dir("runtime-knowledge-empty-worker") as temp_dir:
+        registry = KnowledgeRegistry(root=temp_dir / "empty-knowledge")
+        client = TestClient(create_app(knowledge_registry=registry))
+        client.post(
+            "/engagements",
+            json={"engagement_id": "eng-agent-runtime-empty-knowledge-1", "root_domains": ["example.test"]},
+        )
+        created = client.post(
+            "/engagements/eng-agent-runtime-empty-knowledge-1/agent-runtime/tasks",
+            json={
+                "agent_role": "knowledge",
+                "title": "Retrieve RAG context for a new Web worker",
+                "objective": "Find cited knowledge for an intentionally empty knowledge registry.",
+                "worker_kind": "knowledge_retriever",
+                "priority": 90,
+                "actor_id": "operator",
+            },
+        )
+        assert created.status_code == 200
+
+        dispatched = client.post(
+            "/engagements/eng-agent-runtime-empty-knowledge-1/agent-runtime:dispatch",
+            json={
+                "worker_kinds": ["knowledge_retriever"],
+                "agent_roles": ["knowledge"],
+                "max_tasks": 1,
+                "dry_run": True,
+                "reason": "unit dispatch empty knowledge worker",
+            },
+        )
+        actions = client.get("/engagements/eng-agent-runtime-empty-knowledge-1/agent-actions")
+        events = client.get("/engagements/eng-agent-runtime-empty-knowledge-1/events").json()["events"]
+
+        assert dispatched.status_code == 200
+        payload = dispatched.json()
+        assert payload["metrics"]["executed_task_count"] == 1
+        assert payload["task_results"][0]["worker_kind"] == "knowledge_retriever"
+        assert payload["task_results"][0]["status"] == "deferred"
+        assert payload["task_results"][0]["context_fingerprint"]
+        assert payload["task_results"][0]["context_plan_summary"]["retrieval_lanes"][0]["lane"] == "knowledge"
+        assert payload["task_results"][0]["metrics"]["knowledge_lane_empty"] is True
+        assert any(event["event_type"] == "agent_runtime.worker_context_planned" for event in events)
+        assert any(event["event_type"] == "agent_runtime.knowledge_retrieved" for event in events)
+        worker_report = next(event for event in events if event["event_type"] == "agent_runtime.worker_reported")
+        assert worker_report["payload"]["metadata"]["failure_category"] == "knowledge_skill"
+        assert worker_report["payload"]["metadata"]["tool_names"] == ["knowledge_search"]
+        assert payload["task_results"][0]["context_fingerprint"] in worker_report["payload"]["metadata"]["dedupe_key"]
+        assert actions.status_code == 200
+        candidate = actions.json()["candidates"][0]
+        assert candidate["action_type"] == "repair_knowledge_or_skill_context"
+        assert candidate["status"] == "awaiting_user"
+        assert candidate["suggested_readiness_checks"][:3] == [
+            "knowledge_catalog",
+            "embedding_index",
+            "skill_registry",
+        ]
 
 
 def test_control_plane_api_runs_bounded_safe_runtime_dispatch_loop() -> None:
