@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import json
+import os
+import socket
 import time
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any, Protocol
 from urllib import request as urllib_request
 from urllib.parse import quote
@@ -21,10 +24,12 @@ class WorkerPoolRunnerConfig:
     control_plane_url: str
     engagement_id: str
     actor_id: str = "worker_pool_runner"
+    runner_id: str = ""
     force: bool = False
     interval_seconds: float = 10.0
     max_ticks: int = 1
     stop_on_skipped: bool = True
+    heartbeat_enabled: bool = True
     reason: str = "external worker-pool runner tick"
 
 
@@ -32,9 +37,11 @@ class WorkerPoolRunnerConfig:
 class WorkerPoolRunnerSummary:
     engagement_id: str
     control_plane_url: str
+    runner_id: str
     tick_count: int
     executed_count: int
     skipped_count: int
+    heartbeat_count: int
     last_tick_id: str
     last_skipped_reason: str
     last_desired_state: str
@@ -44,9 +51,11 @@ class WorkerPoolRunnerSummary:
         return {
             "engagement_id": self.engagement_id,
             "control_plane_url": self.control_plane_url,
+            "runner_id": self.runner_id,
             "tick_count": self.tick_count,
             "executed_count": self.executed_count,
             "skipped_count": self.skipped_count,
+            "heartbeat_count": self.heartbeat_count,
             "last_tick_id": self.last_tick_id,
             "last_skipped_reason": self.last_skipped_reason,
             "last_desired_state": self.last_desired_state,
@@ -92,13 +101,38 @@ def run_worker_pool_runner(
     engagement = quote(config.engagement_id, safe="")
     tick_path = f"/engagements/{engagement}/agent-runtime/worker-pool:tick"
     status_path = f"/engagements/{engagement}/agent-runtime/worker-pool"
+    heartbeat_path = f"/engagements/{engagement}/agent-runtime/worker-pool/runner-heartbeat"
+    runner_id = config.runner_id.strip() or _default_runner_id()
+    hostname = socket.gethostname()
+    process_id = os.getpid()
+    started_at = datetime.now(timezone.utc).isoformat()
     tick_count = 0
     executed_count = 0
     skipped_count = 0
+    heartbeat_count = 0
     last_tick_id = ""
     last_skipped_reason = ""
     last_desired_state = ""
     last_loop_id = ""
+    if config.heartbeat_enabled:
+        _post_runner_heartbeat(
+            http,
+            heartbeat_path,
+            config,
+            runner_id=runner_id,
+            hostname=hostname,
+            process_id=process_id,
+            started_at=started_at,
+            status="starting",
+            tick_count=tick_count,
+            executed_count=executed_count,
+            skipped_count=skipped_count,
+            last_tick_id=last_tick_id,
+            last_loop_id=last_loop_id,
+            last_skipped_reason=last_skipped_reason,
+            message="worker-pool runner starting",
+        )
+        heartbeat_count += 1
     while config.max_ticks == 0 or tick_count < config.max_ticks:
         tick = http.post_json(
             tick_path,
@@ -123,6 +157,25 @@ def run_worker_pool_runner(
                 break
         status = tick.get("status") if isinstance(tick.get("status"), dict) else {}
         last_desired_state = str(status.get("desired_state") or "")
+        if config.heartbeat_enabled:
+            _post_runner_heartbeat(
+                http,
+                heartbeat_path,
+                config,
+                runner_id=runner_id,
+                hostname=hostname,
+                process_id=process_id,
+                started_at=started_at,
+                status="running",
+                tick_count=tick_count,
+                executed_count=executed_count,
+                skipped_count=skipped_count,
+                last_tick_id=last_tick_id,
+                last_loop_id=last_loop_id,
+                last_skipped_reason=last_skipped_reason,
+                message="worker-pool runner tick completed",
+            )
+            heartbeat_count += 1
         if config.max_ticks != 0 and tick_count >= config.max_ticks:
             break
         if config.interval_seconds:
@@ -130,14 +183,82 @@ def run_worker_pool_runner(
     if not last_desired_state:
         status = http.get_json(status_path)
         last_desired_state = str(status.get("desired_state") or "")
+    if config.heartbeat_enabled:
+        _post_runner_heartbeat(
+            http,
+            heartbeat_path,
+            config,
+            runner_id=runner_id,
+            hostname=hostname,
+            process_id=process_id,
+            started_at=started_at,
+            status="stopped",
+            tick_count=tick_count,
+            executed_count=executed_count,
+            skipped_count=skipped_count,
+            last_tick_id=last_tick_id,
+            last_loop_id=last_loop_id,
+            last_skipped_reason=last_skipped_reason,
+            message="worker-pool runner stopped",
+        )
+        heartbeat_count += 1
     return WorkerPoolRunnerSummary(
         engagement_id=config.engagement_id,
         control_plane_url=config.control_plane_url.rstrip("/"),
+        runner_id=runner_id,
         tick_count=tick_count,
         executed_count=executed_count,
         skipped_count=skipped_count,
+        heartbeat_count=heartbeat_count,
         last_tick_id=last_tick_id,
         last_skipped_reason=last_skipped_reason,
         last_desired_state=last_desired_state,
         last_loop_id=last_loop_id,
+    )
+
+
+def _default_runner_id() -> str:
+    safe_host = "".join(ch if ch.isalnum() or ch in {"-", "_", "."} else "-" for ch in socket.gethostname())
+    return f"{safe_host}-{os.getpid()}"
+
+
+def _post_runner_heartbeat(
+    client: JsonHttpClient,
+    path: str,
+    config: WorkerPoolRunnerConfig,
+    *,
+    runner_id: str,
+    hostname: str,
+    process_id: int,
+    started_at: str,
+    status: str,
+    tick_count: int,
+    executed_count: int,
+    skipped_count: int,
+    last_tick_id: str,
+    last_loop_id: str,
+    last_skipped_reason: str,
+    message: str,
+) -> dict[str, Any]:
+    return client.post_json(
+        path,
+        {
+            "runner_id": runner_id,
+            "actor_id": config.actor_id,
+            "status": status,
+            "hostname": hostname,
+            "process_id": process_id,
+            "started_at": started_at,
+            "tick_count": tick_count,
+            "executed_count": executed_count,
+            "skipped_count": skipped_count,
+            "last_tick_id": last_tick_id,
+            "last_loop_id": last_loop_id,
+            "last_skipped_reason": last_skipped_reason,
+            "interval_seconds": config.interval_seconds,
+            "max_ticks": config.max_ticks,
+            "force": config.force,
+            "version": "v2-alpha",
+            "message": message,
+        },
     )

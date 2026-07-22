@@ -887,6 +887,38 @@ export interface AgentRuntimeWorkerPoolTickResponse {
   status: AgentRuntimeWorkerPoolStatusResponse;
 }
 
+export interface AgentRuntimeWorkerPoolRunnerRecord {
+  runner_id: string;
+  actor: string;
+  status: "starting" | "running" | "stopping" | "stopped" | "error";
+  online: boolean;
+  stale_after_seconds: number;
+  last_seen_at: string;
+  heartbeat_age_seconds: number;
+  hostname: string;
+  process_id?: number | null;
+  started_at?: string | null;
+  tick_count: number;
+  executed_count: number;
+  skipped_count: number;
+  last_tick_id: string;
+  last_loop_id: string;
+  last_skipped_reason: string;
+  interval_seconds: number;
+  max_ticks: number;
+  force: boolean;
+  version: string;
+  message: string;
+  event_id: string;
+}
+
+export interface AgentRuntimeWorkerPoolRunnerListResponse {
+  engagement_id: string;
+  runners: AgentRuntimeWorkerPoolRunnerRecord[];
+  metrics: Record<string, number>;
+  stale_after_seconds: number;
+}
+
 export interface AgentRuntimeTaskReleaseRequest {
   lease_id?: string;
   status?: string;

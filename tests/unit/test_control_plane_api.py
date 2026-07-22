@@ -1401,6 +1401,67 @@ def test_control_plane_api_controls_runtime_worker_pool_policy_and_tick() -> Non
     assert any(event["event_type"] == "agent_runtime.worker_pool_tick_skipped" for event in events)
 
 
+def test_control_plane_api_tracks_worker_pool_runner_heartbeats() -> None:
+    client = TestClient(create_app())
+    client.post(
+        "/engagements",
+        json={"engagement_id": "eng-worker-runner-api-1", "root_domains": ["example.test"]},
+    )
+
+    started = client.post(
+        "/engagements/eng-worker-runner-api-1/agent-runtime/worker-pool/runner-heartbeat",
+        json={
+            "runner_id": "kali-runner-1",
+            "actor_id": "worker_pool_runner",
+            "status": "running",
+            "hostname": "kali",
+            "process_id": 4242,
+            "tick_count": 2,
+            "executed_count": 1,
+            "skipped_count": 1,
+            "last_tick_id": "tick-2",
+            "last_loop_id": "loop-1",
+            "interval_seconds": 5,
+            "max_ticks": 0,
+            "message": "runner online",
+        },
+    )
+    listed_online = client.get(
+        "/engagements/eng-worker-runner-api-1/agent-runtime/worker-pool/runners?stale_after_seconds=120"
+    )
+    stopped = client.post(
+        "/engagements/eng-worker-runner-api-1/agent-runtime/worker-pool/runner-heartbeat",
+        json={
+            "runner_id": "kali-runner-1",
+            "actor_id": "worker_pool_runner",
+            "status": "stopped",
+            "hostname": "kali",
+            "process_id": 4242,
+            "tick_count": 3,
+            "executed_count": 2,
+            "skipped_count": 1,
+            "last_tick_id": "tick-3",
+            "last_loop_id": "loop-2",
+            "interval_seconds": 5,
+            "max_ticks": 3,
+            "message": "runner stopped",
+        },
+    )
+    listed_stopped = client.get("/engagements/eng-worker-runner-api-1/agent-runtime/worker-pool/runners")
+    events = client.get("/engagements/eng-worker-runner-api-1/events").json()["events"]
+
+    assert started.status_code == 200
+    assert started.json()["runner"]["online"] is True
+    assert started.json()["runner"]["runner_id"] == "kali-runner-1"
+    assert listed_online.json()["metrics"]["online_runner_count"] == 1
+    assert listed_online.json()["runners"][0]["last_tick_id"] == "tick-2"
+    assert stopped.status_code == 200
+    assert stopped.json()["runner"]["online"] is False
+    assert listed_stopped.json()["runners"][0]["status"] == "stopped"
+    assert listed_stopped.json()["metrics"]["stale_runner_count"] == 1
+    assert any(event["event_type"] == "agent_runtime.worker_pool_runner_heartbeat" for event in events)
+
+
 def test_control_plane_api_creates_agent_action_from_blocked_runtime_worker_report() -> None:
     client = TestClient(create_app())
     client.post(

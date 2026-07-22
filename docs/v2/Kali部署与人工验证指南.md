@@ -199,6 +199,7 @@ V2 当前已经有事件溯源的 Worker Pool Control。控制面负责保存 po
 - `Enabled`：开启 worker pool。
 - `Paused`：取消勾选后进入 running。
 - `Dispatch safe workers` 区域：配置 worker kinds、dry-run、max tasks、loop max rounds 和停止条件。
+- `External runners`：启动 runner 后会显示 runner id、online/stopped、hostname、PID、tick 计数、最近 heartbeat 和 stopped/error 状态。
 
 然后在 Kali 另开一个终端运行一次 tick：
 
@@ -207,6 +208,7 @@ source .venv/bin/activate
 python -m netsec_control_plane \
   --worker-pool-run <ENGAGEMENT_ID> \
   --control-plane-url http://127.0.0.1:8765 \
+  --worker-pool-runner-id kali-runner-1 \
   --worker-pool-max-ticks 1
 ```
 
@@ -216,11 +218,12 @@ python -m netsec_control_plane \
 python -m netsec_control_plane \
   --worker-pool-run <ENGAGEMENT_ID> \
   --control-plane-url http://127.0.0.1:8765 \
+  --worker-pool-runner-id kali-runner-loop-1 \
   --worker-pool-max-ticks 20 \
   --worker-pool-interval 10
 ```
 
-如果 policy 处于 disabled 或 paused，runner 默认会在第一次 skipped tick 后停止。确实需要人工强制验证控制链路时，可以加 `--worker-pool-force-tick`；该动作仍然只会走 safe worker dispatcher，并会在审计事件中留痕。
+runner 默认会上报 heartbeat；Web 会从 `agent_runtime.worker_pool_runner_heartbeat` 审计事件派生在线状态。如果需要兼容调试，可加 `--worker-pool-disable-heartbeat`。如果 policy 处于 disabled 或 paused，runner 默认会在第一次 skipped tick 后停止。确实需要人工强制验证控制链路时，可以加 `--worker-pool-force-tick`；该动作仍然只会走 safe worker dispatcher，并会在审计事件中留痕。
 
 可选：用 API 更新某个角色模型 Profile。示例会让 Host Pentest Agent 使用独立 auth env，并保留一个 Ollama fallback；`api_key` 仍是 write-only：
 

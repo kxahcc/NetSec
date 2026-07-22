@@ -21,6 +21,8 @@ import type {
   AgentRuntimeWorkerPoolTickResponse,
   AgentRuntimeWorkerPoolUpdateRequest,
   AgentRuntimeWorkerPoolUpdateResponse,
+  AgentRuntimeWorkerPoolRunnerListResponse,
+  AgentRuntimeWorkerPoolRunnerRecord,
   AgentRuntimeDispatchRequest,
   AgentRuntimeDispatchResponse,
   AgentRuntimeTaskHeartbeatRequest,
@@ -740,6 +742,7 @@ export default function App() {
   const [runtimeDispatchJobs, setRuntimeDispatchJobs] = useState<AgentRuntimeDispatchJobRecord[]>([]);
   const [runtimeWorkerPool, setRuntimeWorkerPool] = useState<AgentRuntimeWorkerPoolStatusResponse | null>(null);
   const [lastRuntimeWorkerPoolTick, setLastRuntimeWorkerPoolTick] = useState<AgentRuntimeWorkerPoolTickResponse | null>(null);
+  const [runtimeWorkerPoolRunners, setRuntimeWorkerPoolRunners] = useState<AgentRuntimeWorkerPoolRunnerRecord[]>([]);
   const [runtimeWorkerPoolForm, setRuntimeWorkerPoolForm] = useState({
     enabled: false,
     paused: true,
@@ -1281,6 +1284,7 @@ export default function App() {
       runtimePayload,
       runtimeDispatchJobPayload,
       runtimeWorkerPoolPayload,
+      runtimeWorkerPoolRunnerPayload,
       memoryPayload,
       conformancePayload,
       hostEvidenceSyncPayload,
@@ -1300,6 +1304,7 @@ export default function App() {
       safe(api.agentRuntime(engagementId) as Promise<AgentRuntimeSnapshot>),
       safe(api.agentRuntimeDispatchJobs(engagementId) as Promise<AgentRuntimeDispatchJobListResponse>),
       safe(api.agentRuntimeWorkerPool(engagementId) as Promise<AgentRuntimeWorkerPoolStatusResponse>),
+      safe(api.agentRuntimeWorkerPoolRunners(engagementId) as Promise<AgentRuntimeWorkerPoolRunnerListResponse>),
       safe(api.conversationMemory(engagementId) as Promise<ConversationMemorySnapshot>),
       safe(api.conformance(engagementId) as Promise<ConformanceReportResponse>),
       safe(api.hostEvidenceSyncs(engagementId) as Promise<HostRunEvidenceSyncListResponse>),
@@ -1319,6 +1324,7 @@ export default function App() {
     if (runtimePayload) setAgentRuntime(runtimePayload);
     if (runtimeDispatchJobPayload) setRuntimeDispatchJobs(runtimeDispatchJobPayload.jobs || []);
     if (runtimeWorkerPoolPayload) setRuntimeWorkerPool(runtimeWorkerPoolPayload);
+    if (runtimeWorkerPoolRunnerPayload) setRuntimeWorkerPoolRunners(runtimeWorkerPoolRunnerPayload.runners || []);
     if (memoryPayload) setConversationMemory(memoryPayload);
     if (conformancePayload) setConformance(conformancePayload);
     if (hostEvidenceSyncPayload) setHostEvidenceSyncs(hostEvidenceSyncPayload.syncs || []);
@@ -4017,6 +4023,28 @@ export default function App() {
                     {runtimeWorkerPool.latest_job.stop_reason || runtimeWorkerPool.latest_job.status}
                   </p>
                 ) : null}
+                <h3>External runners</h3>
+                <div className="compact-list">
+                  {runtimeWorkerPoolRunners.length ? (
+                    runtimeWorkerPoolRunners.slice(0, 5).map((runner) => (
+                      <p key={runner.runner_id}>
+                        <Badge tone={runner.online ? "ok" : runner.status === "error" ? "danger" : "warn"}>
+                          {runner.online ? "online" : runner.status}
+                        </Badge>{" "}
+                        <strong>{compact(runner.runner_id, 28)}</strong>
+                        <span>
+                          {runner.hostname || "unknown-host"}
+                          {runner.process_id ? ` pid ${runner.process_id}` : ""} · ticks {runner.tick_count} / executed{" "}
+                          {runner.executed_count} / skipped {runner.skipped_count} · last seen{" "}
+                          {Math.round(runner.heartbeat_age_seconds)}s ago
+                        </span>
+                        {runner.message ? <span> · {runner.message}</span> : null}
+                      </p>
+                    ))
+                  ) : (
+                    <Empty>No external worker-pool runner heartbeat yet.</Empty>
+                  )}
+                </div>
               </div>
               <div className="callout">
                 <div className="worker-report-head">

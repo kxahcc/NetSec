@@ -128,6 +128,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Actor id recorded in worker-pool tick events.",
     )
     parser.add_argument(
+        "--worker-pool-runner-id",
+        default=os.getenv("NETSEC_V2_WORKER_POOL_RUNNER_ID", ""),
+        help="Stable runner id shown in the Web worker-pool runner status panel. Defaults to hostname-pid.",
+    )
+    parser.add_argument(
         "--worker-pool-force-tick",
         action="store_true",
         help="Force a worker-pool tick even if the policy is disabled or paused.",
@@ -148,6 +153,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--worker-pool-continue-on-skip",
         action="store_true",
         help="Continue polling even when a tick is skipped because the pool is disabled or paused.",
+    )
+    parser.add_argument(
+        "--worker-pool-disable-heartbeat",
+        action="store_true",
+        help="Disable worker-pool runner heartbeat events. Useful only for compatibility/debugging.",
     )
     parser.add_argument(
         "--worker-pool-reason",
@@ -206,10 +216,12 @@ def main(argv: list[str] | None = None) -> int:
                     control_plane_url=args.control_plane_url,
                     engagement_id=args.worker_pool_run,
                     actor_id=args.worker_pool_actor_id,
+                    runner_id=args.worker_pool_runner_id,
                     force=args.worker_pool_force_tick,
                     interval_seconds=args.worker_pool_interval,
                     max_ticks=args.worker_pool_max_ticks,
                     stop_on_skipped=not args.worker_pool_continue_on_skip,
+                    heartbeat_enabled=not args.worker_pool_disable_heartbeat,
                     reason=args.worker_pool_reason,
                 )
             )

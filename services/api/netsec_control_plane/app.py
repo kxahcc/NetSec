@@ -592,6 +592,73 @@ class AgentRuntimeWorkerPoolTickResponse(BaseModel):
     status: AgentRuntimeWorkerPoolStatusResponse
 
 
+class AgentRuntimeWorkerPoolRunnerHeartbeatRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    runner_id: str = Field(min_length=1, max_length=180)
+    actor_id: str = Field(default="worker_pool_runner", min_length=1, max_length=120)
+    status: Literal["starting", "running", "stopping", "stopped", "error"] = "running"
+    hostname: str = Field(default="", max_length=240)
+    process_id: int | None = Field(default=None, ge=1)
+    started_at: datetime | None = None
+    tick_count: int = Field(default=0, ge=0)
+    executed_count: int = Field(default=0, ge=0)
+    skipped_count: int = Field(default=0, ge=0)
+    last_tick_id: str = Field(default="", max_length=180)
+    last_loop_id: str = Field(default="", max_length=180)
+    last_skipped_reason: str = Field(default="", max_length=800)
+    interval_seconds: float = Field(default=0.0, ge=0.0)
+    max_ticks: int = Field(default=0, ge=0)
+    force: bool = False
+    version: str = Field(default="v2-alpha", max_length=120)
+    message: str = Field(default="", max_length=1200)
+    metadata: dict[str, int | float | str | bool] = Field(default_factory=dict)
+
+
+class AgentRuntimeWorkerPoolRunnerRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    runner_id: str
+    actor: str
+    status: Literal["starting", "running", "stopping", "stopped", "error"]
+    online: bool
+    stale_after_seconds: int
+    last_seen_at: datetime
+    heartbeat_age_seconds: float
+    hostname: str = ""
+    process_id: int | None = None
+    started_at: datetime | None = None
+    tick_count: int = 0
+    executed_count: int = 0
+    skipped_count: int = 0
+    last_tick_id: str = ""
+    last_loop_id: str = ""
+    last_skipped_reason: str = ""
+    interval_seconds: float = 0.0
+    max_ticks: int = 0
+    force: bool = False
+    version: str = "v2-alpha"
+    message: str = ""
+    event_id: str
+
+
+class AgentRuntimeWorkerPoolRunnerHeartbeatResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    runner: AgentRuntimeWorkerPoolRunnerRecord
+    event: AgentEvent
+
+
+class AgentRuntimeWorkerPoolRunnerListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    runners: tuple[AgentRuntimeWorkerPoolRunnerRecord, ...] = Field(default_factory=tuple)
+    metrics: dict[str, int] = Field(default_factory=dict)
+    stale_after_seconds: int = 120
+
+
 class EvidenceListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -3690,6 +3757,58 @@ def create_app(
             status=_runtime_worker_pool_status(engagement_id),
         )
 
+    @app.post(
+        "/engagements/{engagement_id}/agent-runtime/worker-pool/runner-heartbeat",
+        response_model=AgentRuntimeWorkerPoolRunnerHeartbeatResponse,
+    )
+    def heartbeat_engagement_agent_runtime_worker_pool_runner(
+        engagement_id: str,
+        request: AgentRuntimeWorkerPoolRunnerHeartbeatRequest,
+    ) -> AgentRuntimeWorkerPoolRunnerHeartbeatResponse:
+        active_store.get_engagement(engagement_id)
+        event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.worker_pool_runner_heartbeat",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.agent_runtime_worker_pool_runner/1",
+                **request.model_dump(mode="json", exclude={"actor_id"}),
+            },
+        )
+        runner = _worker_pool_runner_record_from_event(event, stale_after_seconds=120)
+        return AgentRuntimeWorkerPoolRunnerHeartbeatResponse(
+            engagement_id=engagement_id,
+            runner=runner,
+            event=event,
+        )
+
+    @app.get(
+        "/engagements/{engagement_id}/agent-runtime/worker-pool/runners",
+        response_model=AgentRuntimeWorkerPoolRunnerListResponse,
+    )
+    def list_engagement_agent_runtime_worker_pool_runners(
+        engagement_id: str,
+        stale_after_seconds: int = Query(default=120, ge=5, le=86400),
+        limit: int = Query(default=20, ge=1, le=200),
+    ) -> AgentRuntimeWorkerPoolRunnerListResponse:
+        active_store.get_engagement(engagement_id)
+        runners = _collect_worker_pool_runners(
+            active_store.list_events(engagement_id),
+            stale_after_seconds=stale_after_seconds,
+            limit=limit,
+        )
+        return AgentRuntimeWorkerPoolRunnerListResponse(
+            engagement_id=engagement_id,
+            runners=runners,
+            metrics={
+                "runner_count": len(runners),
+                "online_runner_count": sum(1 for runner in runners if runner.online),
+                "stale_runner_count": sum(1 for runner in runners if not runner.online),
+                "error_runner_count": sum(1 for runner in runners if runner.status == "error"),
+            },
+            stale_after_seconds=stale_after_seconds,
+        )
+
     def _runtime_worker_pool_status(engagement_id: str) -> AgentRuntimeWorkerPoolStatusResponse:
         events = active_store.list_events(engagement_id)
         latest_config_event = _latest_event_of_type(events, "agent_runtime.worker_pool_configured")
@@ -6364,6 +6483,66 @@ def _collect_runtime_dispatch_jobs(
                 )
             )
     return tuple(sorted(jobs, key=lambda item: (item.updated_at, item.job_id), reverse=True)[:limit])
+
+
+def _collect_worker_pool_runners(
+    events: tuple[AgentEvent, ...],
+    *,
+    stale_after_seconds: int,
+    limit: int,
+) -> tuple[AgentRuntimeWorkerPoolRunnerRecord, ...]:
+    latest_by_runner: dict[str, AgentEvent] = {}
+    for event in events:
+        if event.event_type != "agent_runtime.worker_pool_runner_heartbeat":
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        runner_id = str(payload.get("runner_id") or "").strip()
+        if not runner_id:
+            continue
+        latest_by_runner[runner_id] = event
+    records = tuple(
+        _worker_pool_runner_record_from_event(event, stale_after_seconds=stale_after_seconds)
+        for event in latest_by_runner.values()
+    )
+    return tuple(sorted(records, key=lambda runner: (runner.last_seen_at, runner.runner_id), reverse=True)[:limit])
+
+
+def _worker_pool_runner_record_from_event(
+    event: AgentEvent,
+    *,
+    stale_after_seconds: int,
+) -> AgentRuntimeWorkerPoolRunnerRecord:
+    payload = event.payload if isinstance(event.payload, dict) else {}
+    status = str(payload.get("status") or "running")
+    if status not in {"starting", "running", "stopping", "stopped", "error"}:
+        status = "error"
+    now = datetime.now(timezone.utc)
+    heartbeat_age_seconds = max(0.0, (now - event.created_at).total_seconds())
+    online = heartbeat_age_seconds <= stale_after_seconds and status not in {"stopped", "error"}
+    return AgentRuntimeWorkerPoolRunnerRecord(
+        runner_id=str(payload.get("runner_id") or event.actor),
+        actor=event.actor,
+        status=status,  # type: ignore[arg-type]
+        online=online,
+        stale_after_seconds=stale_after_seconds,
+        last_seen_at=event.created_at,
+        heartbeat_age_seconds=round(heartbeat_age_seconds, 3),
+        hostname=str(payload.get("hostname") or ""),
+        process_id=int(payload["process_id"]) if payload.get("process_id") else None,
+        started_at=payload.get("started_at"),
+        tick_count=int(payload.get("tick_count") or 0),
+        executed_count=int(payload.get("executed_count") or 0),
+        skipped_count=int(payload.get("skipped_count") or 0),
+        last_tick_id=str(payload.get("last_tick_id") or ""),
+        last_loop_id=str(payload.get("last_loop_id") or ""),
+        last_skipped_reason=str(payload.get("last_skipped_reason") or ""),
+        interval_seconds=float(payload.get("interval_seconds") or 0.0),
+        max_ticks=int(payload.get("max_ticks") or 0),
+        force=bool(payload.get("force", False)),
+        version=str(payload.get("version") or "v2-alpha"),
+        message=str(payload.get("message") or ""),
+        event_id=event.event_id,
+    )
 
 
 def _latest_event_of_type(events: tuple[AgentEvent, ...], event_type: str) -> AgentEvent | None:

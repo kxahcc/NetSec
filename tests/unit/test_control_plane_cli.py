@@ -116,10 +116,14 @@ class _FakeWorkerPoolClient:
     def __init__(self, responses: list[dict[str, object]]) -> None:
         self.responses = responses
         self.posted: list[tuple[str, dict[str, object]]] = []
+        self.heartbeats: list[tuple[str, dict[str, object]]] = []
         self.got: list[str] = []
 
     def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
         self.posted.append((path, payload))
+        if path.endswith("/runner-heartbeat"):
+            self.heartbeats.append((path, payload))
+            return {"engagement_id": "eng runner 1", "runner": payload, "event": {"event_id": f"evt-{len(self.heartbeats)}"}}
         return self.responses.pop(0)
 
     def get_json(self, path: str) -> dict[str, object]:
@@ -149,6 +153,7 @@ def test_worker_pool_runner_ticks_until_skip() -> None:
         WorkerPoolRunnerConfig(
             control_plane_url="http://127.0.0.1:8765/",
             engagement_id="eng runner 1",
+            runner_id="unit-runner-1",
             interval_seconds=0,
             max_ticks=5,
         ),
@@ -158,10 +163,15 @@ def test_worker_pool_runner_ticks_until_skip() -> None:
     assert summary.tick_count == 2
     assert summary.executed_count == 1
     assert summary.skipped_count == 1
+    assert summary.runner_id == "unit-runner-1"
+    assert summary.heartbeat_count == 3
     assert summary.last_loop_id == "loop-1"
     assert summary.last_desired_state == "paused"
-    assert client.posted[0][0] == "/engagements/eng%20runner%201/agent-runtime/worker-pool:tick"
-    assert client.posted[0][1]["actor_id"] == "worker_pool_runner"
+    assert [payload["status"] for _, payload in client.heartbeats] == ["starting", "running", "stopped"]
+    assert client.heartbeats[-1][1]["skipped_count"] == 1
+    tick_posts = [post for post in client.posted if post[0].endswith("/agent-runtime/worker-pool:tick")]
+    assert tick_posts[0][0] == "/engagements/eng%20runner%201/agent-runtime/worker-pool:tick"
+    assert tick_posts[0][1]["actor_id"] == "worker_pool_runner"
 
 
 def test_control_plane_cli_accepts_worker_pool_runner_mode(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -188,6 +198,8 @@ def test_control_plane_cli_accepts_worker_pool_runner_mode(monkeypatch: pytest.M
             "2",
             "--worker-pool-interval",
             "0",
+            "--worker-pool-runner-id",
+            "cli-runner-1",
             "--worker-pool-force-tick",
         ]
     )
@@ -197,4 +209,6 @@ def test_control_plane_cli_accepts_worker_pool_runner_mode(monkeypatch: pytest.M
     assert calls[0].engagement_id == "eng-cli-worker-pool-1"
     assert calls[0].max_ticks == 2
     assert calls[0].force is True
+    assert calls[0].runner_id == "cli-runner-1"
+    assert calls[0].heartbeat_enabled is True
     assert '"tick_count": 2' in output
