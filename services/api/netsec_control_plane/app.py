@@ -92,7 +92,7 @@ from netsec_web_intel_agent import (
     WebSurfaceToolAvailability,
 )
 
-from .agent_actions import collect_agent_action_candidates
+from .agent_actions import append_runtime_worker_report_action_candidates, collect_agent_action_candidates
 from .agent_runtime import (
     AgentRuntimeContext,
     AgentRuntimeMutationResponse,
@@ -1801,6 +1801,15 @@ def create_app(
                     },
                 )
             )
+        action_event = append_runtime_worker_report_action_candidates(
+            active_store,
+            engagement_id,
+            final_task,
+            report_event,
+            actor="agent_action_planner",
+        )
+        if action_event is not None:
+            events.append(action_event)
         return AgentRuntimeWorkerReportResponse(
             engagement_id=engagement_id,
             report_id=report_id,

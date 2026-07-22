@@ -399,6 +399,11 @@ function hostActionCheckpoint(action: AgentActionCandidate): string {
   return typeof checkpoint === "string" && checkpoint.trim() ? checkpoint : "latest";
 }
 
+function runtimeActionTaskId(action: AgentActionCandidate): string {
+  const taskId = action.suggested_profile_updates?.["runtime.task_id"];
+  return typeof taskId === "string" && taskId.trim() ? taskId : "";
+}
+
 function runtimeTaskSummary(task?: AgentRuntimeTask | null): string {
   if (!task) {
     return "";
@@ -2307,6 +2312,38 @@ export default function App() {
       reason: `Synced ${payload.sync.evidence_ref_count} Host evidence reference(s) via Agent Action queue.`,
     });
     await afterMutation(`Synced Host evidence for ${payload.host_run.run_id}.`);
+  }
+
+  async function retryRuntimeTaskFromAction(action: AgentActionCandidate) {
+    if (!currentEngagementId) {
+      throw new Error("Create or select an engagement first.");
+    }
+    const taskId = runtimeActionTaskId(action);
+    if (!taskId) {
+      throw new Error("Runtime action is not bound to a runtime task.");
+    }
+    const payload = (await api.retryAgentRuntimeTask(currentEngagementId, taskId, {
+      branch_mode: "retry",
+      status: "ready",
+      title: `Retry after ${action.action_type}`,
+      objective: action.agent_instruction,
+      next_action: action.operator_action,
+      reason: `Retry requested from Agent Action ${action.action_id}.`,
+      actor_id: "operator",
+      metadata: {
+        created_from_agent_action: true,
+        source_action_id: action.action_id,
+        source_task_id: taskId,
+      },
+    })) as AgentRuntimeMutationResponse;
+    setAgentRuntime(payload.snapshot);
+    setSelectedRuntimeTaskId(payload.task.task_id);
+    focusRuntimeTask(payload.task);
+    await api.completeAgentAction(currentEngagementId, action.action_id, {
+      actor_id: "operator",
+      reason: `Created runtime retry task ${payload.task.task_id} from Agent Action queue.`,
+    });
+    await afterMutation(`Created runtime retry task ${payload.task.task_id}.`);
   }
 
   async function runAction(action: () => Promise<void>, failurePrefix = "Action failed") {
@@ -5059,7 +5096,10 @@ export default function App() {
               {agentActions.slice(0, 5).map((action) => {
                 const terminal = ["completed", "rejected", "superseded"].includes(action.status);
                 const isHostAction = action.agent_role === "host_pentest" && Boolean(action.source_run_id);
-                const isWebRetryAction = action.agent_role === "web_asset_intelligence";
+                const runtimeTaskId = runtimeActionTaskId(action);
+                const isRuntimeTaskAction = Boolean(runtimeTaskId) && action.source_plan_id?.startsWith("runtime-task:");
+                const isWebRetryAction =
+                  action.agent_role === "web_asset_intelligence" && !isRuntimeTaskAction;
                 return (
                 <li key={action.action_id}>
                   <div className="worker-report-head">
@@ -5108,6 +5148,15 @@ export default function App() {
                             Run safe retry
                           </button>
                         </>
+                      ) : null}
+                      {isRuntimeTaskAction ? (
+                        <button
+                          className={action.status === "ready_for_retry" ? "primary" : ""}
+                          disabled={busy || terminal || action.status !== "ready_for_retry"}
+                          onClick={() => runAction(() => retryRuntimeTaskFromAction(action), "Runtime task retry failed")}
+                        >
+                          Retry runtime task
+                        </button>
                       ) : null}
                       {isHostAction ? (
                         <>

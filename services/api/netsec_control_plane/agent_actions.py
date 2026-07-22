@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterable
 from typing import Any
 
 from netsec_v2_contracts import (
@@ -14,6 +15,7 @@ from netsec_v2_contracts import (
 
 from .recovery import HostRunRecoveryResponse
 from .store import ControlPlaneStore
+from .agent_runtime import AgentRuntimeTask
 
 AGENT_ACTION_CANDIDATES_CREATED_EVENT = "agent_action.candidates_created"
 AGENT_ACTION_DECISION_EVENTS = {
@@ -21,6 +23,28 @@ AGENT_ACTION_DECISION_EVENTS = {
     "agent_action.rejected",
     "agent_action.completed",
 }
+_RUNTIME_ACTIONABLE_REPORT_STATUSES = {"waiting_user", "blocked", "deferred", "failed"}
+_WEB_SAFE_RUNTIME_WORKERS = {"passive_recon", "dns_ownership", "web_surface", "technology_waf", "safe_validation"}
+_HOST_RUNTIME_WORKERS = {"host_pentest"}
+_KNOWN_TOOL_NAMES = (
+    "amass",
+    "subfinder",
+    "dnsx",
+    "httpx",
+    "tlsx",
+    "wafw00f",
+    "cdncheck",
+    "katana",
+    "nuclei",
+    "naabu",
+    "nmap",
+    "metasploit",
+    "msfconsole",
+    "msfrpcd",
+    "smbclient",
+    "crackmapexec",
+    "netexec",
+)
 
 
 def collect_agent_action_candidates(events: tuple[AgentEvent, ...]) -> tuple[AgentActionCandidate, ...]:
@@ -92,6 +116,49 @@ def append_host_run_action_candidates(
     )
 
 
+def append_runtime_worker_report_action_candidates(
+    store: ControlPlaneStore,
+    engagement_id: str,
+    task: AgentRuntimeTask,
+    report_event: AgentEvent,
+    *,
+    actor: str,
+) -> AgentEvent | None:
+    """Turn actionable worker reports into operator-visible Agent Actions.
+
+    Runtime tasks are the platform-level orchestration boundary. A worker report
+    records what happened; an AgentActionCandidate records how the operator or
+    supervisor can safely unblock the next attempt. The two stay separate so
+    replay, audit, checkpoint recovery and UI decisions can evolve independently.
+    """
+
+    candidate = _runtime_worker_report_action_candidate(store, engagement_id, task, report_event)
+    if candidate is None:
+        return None
+    existing = {item.action_id for item in collect_agent_action_candidates(store.list_events(engagement_id))}
+    if candidate.action_id in existing:
+        return None
+    report_id = str(report_event.payload.get("report_id") or "")
+    return store.append_event(
+        engagement_id,
+        event_type=AGENT_ACTION_CANDIDATES_CREATED_EVENT,
+        actor=actor,
+        run_id=task.host_run_id,
+        payload={
+            "schema_version": "netsec.agent_action_candidates/1",
+            "source": "runtime_worker_report",
+            "source_report_id": report_id,
+            "source_task_id": task.task_id,
+            "source_run_id": task.host_run_id,
+            "agent_role": task.agent_role,
+            "worker_kind": task.worker_kind,
+            "worker_report_status": str(report_event.payload.get("status") or task.status),
+            "candidate_ids": [candidate.action_id],
+            "candidates": [candidate.model_dump(mode="json")],
+        },
+    )
+
+
 def _build_host_run_action_candidates(
     engagement_id: str,
     host_run: HostRunRecord,
@@ -118,6 +185,377 @@ def _build_host_run_action_candidates(
         else:
             candidates.append(_host_recovery_inspection_candidate(engagement_id, host_run, recovery=recovery))
     return tuple(candidates)
+
+
+def _runtime_worker_report_action_candidate(
+    store: ControlPlaneStore,
+    engagement_id: str,
+    task: AgentRuntimeTask,
+    report_event: AgentEvent,
+) -> AgentActionCandidate | None:
+    status = str(report_event.payload.get("status") or task.status)
+    blockers = _string_tuple(report_event.payload.get("blockers")) or task.blockers
+    metadata = _dict_value(report_event.payload.get("metadata"))
+    if status == "completed" and not blockers and not _truthy(metadata.get("create_agent_action")):
+        return None
+    if status not in _RUNTIME_ACTIONABLE_REPORT_STATUSES and not blockers and not _truthy(
+        metadata.get("create_agent_action")
+    ):
+        return None
+
+    category = _runtime_blocker_category(task, report_event, blockers, metadata)
+    action_type = _runtime_action_type(task, category)
+    retry_after_action = _runtime_retry_after_action(task, category, metadata)
+    requires_user_confirmation = _runtime_requires_user_confirmation(task, category, status, metadata)
+    auto_retry_eligible = _runtime_auto_retry_eligible(task, category, metadata, requires_user_confirmation, retry_after_action)
+    candidate_status = _runtime_candidate_status(
+        task,
+        status=status,
+        requires_user_confirmation=requires_user_confirmation,
+        auto_retry_eligible=auto_retry_eligible,
+        retry_after_action=retry_after_action,
+    )
+    if candidate_status is not AgentActionCandidateStatus.READY_FOR_RETRY:
+        auto_retry_eligible = False
+    elif not requires_user_confirmation and retry_after_action:
+        auto_retry_eligible = True
+
+    signature = _runtime_report_signature(task, category, status, blockers, metadata)
+    report_id = str(report_event.payload.get("report_id") or "")
+    action_id = _agent_action_candidate_id(engagement_id, task.task_id, f"runtime_worker_report:{category}", signature)
+    tool_names = _runtime_tool_names(task, report_event, blockers, metadata)
+    targets = _runtime_target_labels(store, engagement_id, task)
+    suggested_profile_updates = {
+        "runtime.task_id": task.task_id,
+        "runtime.worker_kind": task.worker_kind,
+        "runtime.agent_role": task.agent_role,
+        "runtime.status": status,
+        "runtime.report_id": report_id,
+        "runtime.blocker_category": category,
+        "runtime.retry_mode": "retry" if retry_after_action else "operator_review",
+    }
+    suggested_profile_updates.update(_dict_value(metadata.get("suggested_profile_updates")))
+    summary = str(report_event.payload.get("summary") or "")
+    next_action = str(report_event.payload.get("next_action") or task.next_action or "")
+    return AgentActionCandidate(
+        action_id=action_id,
+        engagement_id=engagement_id,
+        agent_role=task.agent_role,
+        source_run_id=task.host_run_id or None,
+        source_plan_id=f"runtime-task:{task.task_id}",
+        source_action_id=signature,
+        action_type=action_type,
+        title=_runtime_action_title(task, category),
+        status=candidate_status,
+        risk=_runtime_action_risk(task, category),
+        requires_user_confirmation=requires_user_confirmation,
+        auto_retry_eligible=auto_retry_eligible,
+        retry_after_action=retry_after_action,
+        affected_asset_ids=task.target_asset_ids,
+        affected_targets=targets,
+        tool_names=tool_names,
+        operator_action=_runtime_operator_action(task, category, blockers, next_action),
+        agent_instruction=_runtime_agent_instruction(task, category, retry_after_action),
+        suggested_profile_updates=suggested_profile_updates,
+        suggested_readiness_checks=_runtime_readiness_checks(task, category, tool_names),
+        safety_notes=_runtime_safety_notes(status, summary, blockers, next_action, report_id),
+    )
+
+
+def _runtime_blocker_category(
+    task: AgentRuntimeTask,
+    report_event: AgentEvent,
+    blockers: tuple[str, ...],
+    metadata: dict[str, Any],
+) -> str:
+    explicit = str(metadata.get("blocker_category") or metadata.get("failure_category") or "").strip().lower()
+    if explicit:
+        return _normalize_runtime_category(explicit)
+    if task.agent_role == "host_pentest" or task.worker_kind in _HOST_RUNTIME_WORKERS:
+        return "host_runtime"
+    text = " ".join(
+        (
+            task.title,
+            task.objective,
+            str(report_event.payload.get("status") or ""),
+            str(report_event.payload.get("summary") or ""),
+            str(report_event.payload.get("next_action") or ""),
+            " ".join(blockers),
+        )
+    ).lower()
+    if any(term in text for term in ("out of scope", "scope", "policy", "denylist", "ownership", "shared ip", "third-party", "third party", "saas", "cdn", "waf")):
+        return "scope_policy"
+    if any(term in text for term in ("approval", "human", "operator", "user confirmation", "gate", "waiting user")):
+        return "operator_gate"
+    if any(term in text for term in ("api key", "apikey", "credential", "provider", "deepseek", "openai", "ollama", "model", "token budget", "rate limit", "llm")):
+        return "model_provider"
+    if any(term in text for term in ("quota", "capacity", "budget", "limit exceeded", "rate cap", "too many")):
+        return "quota_capacity"
+    if any(term in text for term in ("knowledge", "rag", "embedding", "pgvector", "skill", "playbook", "retrieval")):
+        return "knowledge_skill"
+    if any(term in text for term in ("not found", "missing", "no such file", "exit 127", "dependency", "install", "binary", "path", "metasploit", "msfrpc", "kali", "docker")):
+        return "local_environment"
+    return "runtime_retry"
+
+
+def _normalize_runtime_category(value: str) -> str:
+    if value in {"missing_tool", "local", "local_env", "dependency", "tooling", "environment"}:
+        return "local_environment"
+    if value in {"quota", "budget", "capacity", "rate_limit"}:
+        return "quota_capacity"
+    if value in {"scope", "policy", "ownership", "boundary"}:
+        return "scope_policy"
+    if value in {"human_gate", "approval", "operator", "user"}:
+        return "operator_gate"
+    if value in {"provider", "llm", "model", "credential", "api_key"}:
+        return "model_provider"
+    if value in {"rag", "knowledge", "skill", "playbook"}:
+        return "knowledge_skill"
+    if value in {"host", "host_runtime", "v1"}:
+        return "host_runtime"
+    return value.replace("-", "_")
+
+
+def _runtime_action_type(task: AgentRuntimeTask, category: str) -> str:
+    if task.agent_role == "host_pentest" or category == "host_runtime":
+        return "inspect_host_runtime"
+    return {
+        "local_environment": "repair_runtime_environment",
+        "model_provider": "repair_model_provider",
+        "quota_capacity": "adjust_runtime_quota",
+        "scope_policy": "review_scope_or_policy",
+        "operator_gate": "review_operator_gate",
+        "knowledge_skill": "repair_knowledge_or_skill_context",
+    }.get(category, "retry_runtime_task")
+
+
+def _runtime_retry_after_action(task: AgentRuntimeTask, category: str, metadata: dict[str, Any]) -> bool:
+    explicit = metadata.get("retry_after_action")
+    if explicit is not None:
+        return _truthy(explicit)
+    if task.agent_role == "host_pentest" or task.worker_kind in _HOST_RUNTIME_WORKERS or category == "host_runtime":
+        return False
+    return category not in {"scope_policy", "operator_gate"}
+
+
+def _runtime_requires_user_confirmation(
+    task: AgentRuntimeTask,
+    category: str,
+    status: str,
+    metadata: dict[str, Any],
+) -> bool:
+    explicit = metadata.get("requires_user_confirmation")
+    if explicit is not None:
+        return _truthy(explicit)
+    if task.agent_role == "host_pentest" or task.worker_kind in _HOST_RUNTIME_WORKERS or category == "host_runtime":
+        return True
+    return status == "waiting_user" or category in {
+        "local_environment",
+        "model_provider",
+        "quota_capacity",
+        "scope_policy",
+        "operator_gate",
+        "knowledge_skill",
+    }
+
+
+def _runtime_auto_retry_eligible(
+    task: AgentRuntimeTask,
+    category: str,
+    metadata: dict[str, Any],
+    requires_user_confirmation: bool,
+    retry_after_action: bool,
+) -> bool:
+    explicit = metadata.get("auto_retry_eligible")
+    if explicit is not None:
+        return _truthy(explicit) and not requires_user_confirmation and retry_after_action
+    return (
+        not requires_user_confirmation
+        and retry_after_action
+        and task.agent_role == "web_asset_intelligence"
+        and task.worker_kind in _WEB_SAFE_RUNTIME_WORKERS
+        and category == "runtime_retry"
+    )
+
+
+def _runtime_candidate_status(
+    task: AgentRuntimeTask,
+    *,
+    status: str,
+    requires_user_confirmation: bool,
+    auto_retry_eligible: bool,
+    retry_after_action: bool,
+) -> AgentActionCandidateStatus:
+    if requires_user_confirmation:
+        return AgentActionCandidateStatus.AWAITING_USER
+    if auto_retry_eligible and retry_after_action:
+        return AgentActionCandidateStatus.READY_FOR_RETRY
+    if (
+        task.agent_role == "web_asset_intelligence"
+        and task.worker_kind in _WEB_SAFE_RUNTIME_WORKERS
+        and status in {"failed", "blocked", "deferred"}
+        and retry_after_action
+    ):
+        return AgentActionCandidateStatus.READY_FOR_RETRY
+    return AgentActionCandidateStatus.PROPOSED
+
+
+def _runtime_action_risk(task: AgentRuntimeTask, category: str) -> AgentActionRisk:
+    if task.agent_role == "host_pentest" or task.worker_kind in _HOST_RUNTIME_WORKERS or category == "host_runtime":
+        return AgentActionRisk.HIGH_RISK_GATE
+    if category in {"scope_policy", "operator_gate", "quota_capacity"}:
+        return AgentActionRisk.POLICY_REVIEW
+    if category == "runtime_retry" and task.agent_role == "web_asset_intelligence":
+        return AgentActionRisk.STAGE1_SAFE_PROFILE
+    return AgentActionRisk.LOCAL_ENVIRONMENT
+
+
+def _runtime_action_title(task: AgentRuntimeTask, category: str) -> str:
+    worker = task.worker_kind.replace("_", " ")
+    return {
+        "host_runtime": f"Inspect Host Pentest runtime blocker for {worker}",
+        "local_environment": f"Repair runtime environment for {worker}",
+        "model_provider": f"Repair model/provider route for {worker}",
+        "quota_capacity": f"Review runtime quota or capacity for {worker}",
+        "scope_policy": f"Review scope or policy gate for {worker}",
+        "operator_gate": f"Resolve operator gate for {worker}",
+        "knowledge_skill": f"Repair Knowledge/Skill context for {worker}",
+        "runtime_retry": f"Retry or fork runtime task for {worker}",
+    }.get(category, f"Review runtime blocker for {worker}")
+
+
+def _runtime_operator_action(
+    task: AgentRuntimeTask,
+    category: str,
+    blockers: tuple[str, ...],
+    next_action: str,
+) -> str:
+    blocker_text = "; ".join(blockers[:3]) if blockers else "no explicit blocker text was provided"
+    prefix = {
+        "host_runtime": "Open Host run/recovery details and decide whether to prepare resume, inspect tools, or create a new approved Host run.",
+        "local_environment": "Repair or configure the local Kali/tool/runtime dependency, then approve this action before retrying the runtime task.",
+        "model_provider": "Repair model provider, API key, route or token budget settings in Web configuration, then approve retry.",
+        "quota_capacity": "Review active quotas, scheduler capacity, time window and rate limits before allowing another attempt.",
+        "scope_policy": "Review asset ownership, scope snapshot, CDN/WAF/shared-IP handling and policy outcome before continuing.",
+        "operator_gate": "Make the requested operator decision and record it before the agent proceeds.",
+        "knowledge_skill": "Update or reload Knowledge/Skill sources, rebuild retrieval if needed, then approve retry.",
+        "runtime_retry": "Retry the same runtime task or fork a new task from the Runtime Board after reviewing the report.",
+    }.get(category, "Review the runtime report and choose retry, fork, or manual completion.")
+    suffix = f" Worker reported: {blocker_text}."
+    if next_action:
+        suffix += f" Suggested next action: {next_action}"
+    return prefix + suffix
+
+
+def _runtime_agent_instruction(task: AgentRuntimeTask, category: str, retry_after_action: bool) -> str:
+    base = (
+        f"Task {task.task_id} ({task.worker_kind}) is blocked by {category}. "
+        "Re-read the worker report, current Agent Context Pack, approved scope snapshot and evidence refs before proposing a next tool call. "
+        "Keep any retry bound to the same task/asset/host-run unless the operator explicitly forks or approves scope changes."
+    )
+    if retry_after_action:
+        return base + " After the operator completes the repair/approval, use the runtime retry/fork path rather than inventing a parallel state transition."
+    return base + " Treat this as an operator decision point, not an automatic retry trigger."
+
+
+def _runtime_readiness_checks(
+    task: AgentRuntimeTask,
+    category: str,
+    tool_names: tuple[str, ...],
+) -> tuple[str, ...]:
+    checks = {
+        "host_runtime": ("host_recovery", "scope_guard", "policy_engine", "metasploit_rpc", "kali_tools"),
+        "local_environment": ("kali_tools", "runtime_paths", "docker_sandbox"),
+        "model_provider": ("model_provider", "api_key", "token_budget", "fallback_route"),
+        "quota_capacity": ("active_quotas", "scheduler_capacity", "time_window", "rate_limits"),
+        "scope_policy": ("scope_snapshot", "asset_ownership", "cdn_waf_shared_ip", "denylist"),
+        "operator_gate": ("human_gate", "audit_decision", "checkpoint_or_branch"),
+        "knowledge_skill": ("knowledge_catalog", "embedding_index", "skill_registry", "retrieval_citations"),
+        "runtime_retry": ("agent_runtime_task", "lease_state", "context_fingerprint"),
+    }.get(category, ("agent_runtime_task",))
+    tool_checks = tuple(f"tool:{name}" for name in tool_names)
+    return tuple(_dedupe_preserve_order((*checks, *tool_checks, f"worker:{task.worker_kind}")))
+
+
+def _runtime_safety_notes(
+    status: str,
+    summary: str,
+    blockers: tuple[str, ...],
+    next_action: str,
+    report_id: str,
+) -> tuple[str, ...]:
+    notes = [
+        "Generated from a structured runtime worker report; the report remains the source fact and this action is the reviewable next-step projection.",
+        f"Worker report status: {status}.",
+    ]
+    if report_id:
+        notes.append(f"Source worker report: {report_id}.")
+    if summary:
+        notes.append(f"Summary: {summary}")
+    if blockers:
+        notes.append("Blockers: " + "; ".join(blockers[:5]))
+    if next_action:
+        notes.append(f"Worker next_action: {next_action}")
+    return tuple(notes)
+
+
+def _runtime_tool_names(
+    task: AgentRuntimeTask,
+    report_event: AgentEvent,
+    blockers: tuple[str, ...],
+    metadata: dict[str, Any],
+) -> tuple[str, ...]:
+    names = list(_string_tuple(metadata.get("tool_names")))
+    if not names:
+        text = " ".join(
+            (
+                task.title,
+                task.objective,
+                str(report_event.payload.get("summary") or ""),
+                str(report_event.payload.get("next_action") or ""),
+                " ".join(blockers),
+            )
+        ).lower()
+        names.extend(tool for tool in _KNOWN_TOOL_NAMES if tool in text)
+    if not names and task.worker_kind in {"web_surface", "technology_waf", "safe_validation"}:
+        names.append(task.worker_kind)
+    return tuple(_dedupe_preserve_order(names))
+
+
+def _runtime_target_labels(store: ControlPlaneStore, engagement_id: str, task: AgentRuntimeTask) -> tuple[str, ...]:
+    labels: list[str] = []
+    for asset_id in task.target_asset_ids:
+        try:
+            asset = store.get_asset(engagement_id, asset_id)
+        except Exception:
+            labels.append(asset_id)
+            continue
+        labels.append(asset.value)
+    if task.host_run_id:
+        labels.append(task.host_run_id)
+    if not labels:
+        labels.append(task.task_id)
+    return tuple(_dedupe_preserve_order(labels))
+
+
+def _runtime_report_signature(
+    task: AgentRuntimeTask,
+    category: str,
+    status: str,
+    blockers: tuple[str, ...],
+    metadata: dict[str, Any],
+) -> str:
+    explicit_key = str(metadata.get("dedupe_key") or "").strip()
+    if explicit_key:
+        return explicit_key
+    source = {
+        "task_id": task.task_id,
+        "category": category,
+        "status": status,
+        "blockers": sorted(blockers),
+        "action_type": _runtime_action_type(task, category),
+    }
+    return _short_hash(str(source))
 
 
 def _host_evidence_sync_candidate(
@@ -315,6 +753,39 @@ def _agent_action_candidate_id(engagement_id: str, run_id: str, plan_id: str, so
 
 def _short_hash(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()[:16]
+
+
+def _string_tuple(value: object) -> tuple[str, ...]:
+    if isinstance(value, (list, tuple)):
+        return tuple(str(item).strip() for item in value if str(item).strip())
+    if isinstance(value, str) and value.strip():
+        return (value.strip(),)
+    return ()
+
+
+def _dict_value(value: object) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _truthy(value: object) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "y", "on", "ready"}
+    return bool(value)
+
+
+def _dedupe_preserve_order(values: Iterable[str]) -> tuple[str, ...]:
+    seen: set[str] = set()
+    result: list[str] = []
+    for value in values:
+        if value in seen:
+            continue
+        seen.add(value)
+        result.append(value)
+    return tuple(result)
 
 
 def _list_of_dicts(value: object) -> tuple[dict[str, Any], ...]:

@@ -1149,6 +1149,80 @@ def test_control_plane_api_accepts_runtime_worker_report_and_releases_lease() ->
     assert replayed_task["lease"]["status"] == "released"
 
 
+def test_control_plane_api_creates_agent_action_from_blocked_runtime_worker_report() -> None:
+    client = TestClient(create_app())
+    client.post(
+        "/engagements",
+        json={"engagement_id": "eng-agent-runtime-report-action-1", "root_domains": ["example.test"]},
+    )
+    created = client.post(
+        "/engagements/eng-agent-runtime-report-action-1/agent-runtime/tasks",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "title": "Probe approved web surface",
+            "objective": "Run a safe web_surface worker against already approved assets.",
+            "worker_kind": "web_surface",
+            "priority": 80,
+            "actor_id": "operator",
+        },
+    )
+    task_id = created.json()["task"]["task_id"]
+    leased = client.post(
+        f"/engagements/eng-agent-runtime-report-action-1/agent-runtime/tasks/{task_id}:lease",
+        json={
+            "worker_id": "web-surface-worker-1",
+            "holder_id": "worker-pool",
+            "ttl_seconds": 900,
+            "actor_id": "runtime_scheduler",
+            "note": "lease before blocked report",
+        },
+    )
+    leased_task = leased.json()["task"]
+    lease_id = leased_task["lease"]["lease_id"]
+    body = {
+        "lease_id": lease_id,
+        "worker_id": leased_task["lease"]["worker_id"],
+        "holder_id": leased_task["lease"]["holder_id"],
+        "status": "failed",
+        "summary": "Web surface worker failed before probing because httpx is not installed.",
+        "next_action": "Install httpx in Kali tool profile and retry the same approved task.",
+        "blockers": ["binary 'httpx' was not found in PATH"],
+        "artifact_refs": ["runtime/artifacts/web-surface-failure.json"],
+        "metadata": {"tool_names": ["httpx"], "failure_category": "missing_tool"},
+        "release_lease": True,
+        "actor_id": "worker-web-surface",
+    }
+
+    reported = client.post(
+        f"/engagements/eng-agent-runtime-report-action-1/agent-runtime/tasks/{task_id}:worker-report",
+        json=body,
+    )
+    actions = client.get("/engagements/eng-agent-runtime-report-action-1/agent-actions")
+    repeated = client.post(
+        f"/engagements/eng-agent-runtime-report-action-1/agent-runtime/tasks/{task_id}:worker-report",
+        json=body,
+    )
+    events = client.get("/engagements/eng-agent-runtime-report-action-1/events").json()["events"]
+    candidate_events = [event for event in events if event["event_type"] == "agent_action.candidates_created"]
+
+    assert reported.status_code == 200
+    assert repeated.status_code == 200
+    assert "agent_action.candidates_created" in [event["event_type"] for event in reported.json()["events"]]
+    assert "agent_action.candidates_created" not in [event["event_type"] for event in repeated.json()["events"]]
+    assert actions.status_code == 200
+    assert actions.json()["metrics"]["awaiting_user"] == 1
+    assert actions.json()["metrics"]["total"] == 1
+    candidate = actions.json()["candidates"][0]
+    assert candidate["action_type"] == "repair_runtime_environment"
+    assert candidate["status"] == "awaiting_user"
+    assert candidate["risk"] == "local_environment"
+    assert candidate["tool_names"] == ["httpx"]
+    assert candidate["suggested_profile_updates"]["runtime.task_id"] == task_id
+    assert candidate["suggested_profile_updates"]["runtime.blocker_category"] == "local_environment"
+    assert candidate_events[-1]["payload"]["source"] == "runtime_worker_report"
+    assert candidate_events[-1]["payload"]["source_task_id"] == task_id
+
+
 def test_control_plane_api_supports_runtime_task_lease_heartbeat_release_and_retry() -> None:
     client = TestClient(create_app())
     client.post(
