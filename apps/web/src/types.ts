@@ -417,6 +417,9 @@ export interface AgentToolCapability {
   tool_id: string;
   title: string;
   source: string;
+  tool_interface: string;
+  transport: string;
+  execution_owner: string;
   binary: string;
   category: string;
   tool_group: string;
@@ -438,6 +441,7 @@ export interface AgentToolCapability {
   notes: string;
   usage_hint: string;
   mcp_name?: string | null;
+  external_mcp_server_id?: string | null;
 }
 
 export interface AgentToolGroupSummary {
@@ -450,17 +454,35 @@ export interface AgentToolGroupSummary {
   examples: string[];
 }
 
+export interface AgentExternalMCPServerStatus {
+  server_id: string;
+  enabled: boolean;
+  transport: string;
+  command: string[];
+  url?: string | null;
+  allowed_agent_roles: string[];
+  phases: string[];
+  risk_level: string;
+  availability: string;
+  prompt_hint: string;
+  notes: string;
+}
+
 export interface AgentToolCapabilityCatalog {
   schema_version: string;
   agent_role: string;
   current_phase: string;
   tools_path: string;
+  mcp_servers_path: string;
   phase_filters: string[];
   discovery_strategy: string;
+  tool_runtime_model: string;
   bootstrap_tools: AgentToolCapability[];
   callable_tools: AgentToolCapability[];
   unavailable_tools: AgentToolCapability[];
   available_unregistered: AgentToolCapability[];
+  external_mcp_servers: AgentExternalMCPServerStatus[];
+  external_mcp_tools: AgentToolCapability[];
   group_summaries: AgentToolGroupSummary[];
   prompt_instructions: string[];
   warnings: string[];
@@ -474,11 +496,41 @@ export interface AgentToolCatalogRequest {
   host_run_id?: string | null;
   autonomy_mode_override?: "bounded_exploration" | "balanced_verification" | "lab_expansive" | "operator_gated" | null;
   tools_path?: string | null;
+  mcp_servers_path?: string | null;
   allowed_tool_groups?: string[];
   blocked_tool_groups?: string[];
   max_tools?: number;
   include_hidden?: boolean;
   include_unregistered?: boolean;
+}
+
+export interface WorkerPoolServicePreflightCheck {
+  check_id: string;
+  status: "ok" | "warn" | "blocked";
+  summary: string;
+  remediation: string;
+  metadata: Record<string, unknown>;
+}
+
+export interface WorkerPoolServicePreflightSummary {
+  schema_version: string;
+  engagement_id: string;
+  control_plane_url: string;
+  overall_status: "ok" | "warn" | "blocked";
+  ready_for_service_start: boolean;
+  ready_for_background_execution: boolean;
+  checks: WorkerPoolServicePreflightCheck[];
+  metrics: Record<string, string | number | boolean>;
+}
+
+export interface WorkerPoolServicePreflightRequest {
+  repo_root?: string | null;
+  home_dir?: string | null;
+  python_bin?: string | null;
+  control_plane_url?: string;
+  require_online_runner?: boolean;
+  check_systemd?: boolean;
+  stale_after_seconds?: number;
 }
 
 export interface AgentRuntimeContextSection {

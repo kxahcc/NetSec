@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import sys
 from typing import Any, Literal
+from urllib.parse import parse_qs, quote, urlparse
 from uuid import uuid4
 
 from fastapi import FastAPI, Query
@@ -177,6 +178,7 @@ from .tool_capabilities import (
     AgentToolCatalogRequest,
     build_agent_tool_catalog,
 )
+from .worker_pool_service_preflight import WorkerPoolServicePreflightConfig, run_worker_pool_service_preflight
 
 _SAFE_RUNTIME_DISPATCH_WORKERS = {
     "passive_recon",
@@ -657,6 +659,41 @@ class AgentRuntimeWorkerPoolRunnerListResponse(BaseModel):
     runners: tuple[AgentRuntimeWorkerPoolRunnerRecord, ...] = Field(default_factory=tuple)
     metrics: dict[str, int] = Field(default_factory=dict)
     stale_after_seconds: int = 120
+
+
+class WorkerPoolServicePreflightRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    repo_root: str | None = Field(default=None, max_length=2000)
+    home_dir: str | None = Field(default=None, max_length=2000)
+    python_bin: str | None = Field(default=None, max_length=2000)
+    control_plane_url: str = Field(default="http://127.0.0.1:8765", max_length=500)
+    require_online_runner: bool = False
+    check_systemd: bool = False
+    stale_after_seconds: int = Field(default=120, ge=5, le=86400)
+
+
+class WorkerPoolServicePreflightCheckResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    check_id: str
+    status: Literal["ok", "warn", "blocked"]
+    summary: str
+    remediation: str = ""
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class WorkerPoolServicePreflightResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal["netsec.worker_pool_service_preflight/1"]
+    engagement_id: str
+    control_plane_url: str
+    overall_status: Literal["ok", "warn", "blocked"]
+    ready_for_service_start: bool
+    ready_for_background_execution: bool
+    checks: tuple[WorkerPoolServicePreflightCheckResponse, ...] = Field(default_factory=tuple)
+    metrics: dict[str, int | bool | str] = Field(default_factory=dict)
 
 
 class EvidenceListResponse(BaseModel):
@@ -3810,6 +3847,87 @@ def create_app(
             },
             stale_after_seconds=stale_after_seconds,
         )
+
+    @app.post(
+        "/engagements/{engagement_id}/agent-runtime/worker-pool/service-preflight",
+        response_model=WorkerPoolServicePreflightResponse,
+    )
+    def preflight_engagement_agent_runtime_worker_pool_service(
+        engagement_id: str,
+        request: WorkerPoolServicePreflightRequest,
+    ) -> WorkerPoolServicePreflightResponse:
+        active_store.get_engagement(engagement_id)
+        summary = run_worker_pool_service_preflight(
+            WorkerPoolServicePreflightConfig(
+                engagement_id=engagement_id,
+                control_plane_url=request.control_plane_url,
+                repo_root=Path(request.repo_root).expanduser() if request.repo_root else Path.cwd(),
+                home_dir=Path(request.home_dir).expanduser() if request.home_dir else Path.home(),
+                python_bin=Path(request.python_bin).expanduser() if request.python_bin else None,
+                stale_after_seconds=request.stale_after_seconds,
+                require_online_runner=request.require_online_runner,
+                check_systemd=request.check_systemd,
+            ),
+            client=_WorkerPoolPreflightInProcessClient(engagement_id),
+        )
+        return WorkerPoolServicePreflightResponse.model_validate(summary.as_dict())
+
+    class _WorkerPoolPreflightInProcessClient:
+        def __init__(self, target_engagement_id: str) -> None:
+            self.target_engagement_id = target_engagement_id
+            self.encoded_engagement_id = quote(target_engagement_id, safe="")
+
+        def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+            raise RuntimeError("worker-pool service preflight is read-only")
+
+        def get_json(self, path: str) -> dict[str, Any]:
+            if path == "/health":
+                return {
+                    "status": "ok",
+                    "host": active_settings.host,
+                    "port": active_settings.port,
+                    "store": type(active_store).__name__,
+                }
+            worker_pool_path = f"/engagements/{self.encoded_engagement_id}/agent-runtime/worker-pool"
+            if path == worker_pool_path:
+                return _runtime_worker_pool_status(self.target_engagement_id).model_dump(mode="json")
+            if path.startswith(f"{worker_pool_path}/runners"):
+                parsed = urlparse(path)
+                params = parse_qs(parsed.query)
+                stale_after_seconds = _parse_int_query_value(params.get("stale_after_seconds"), default=120, minimum=5, maximum=86400)
+                limit = _parse_int_query_value(params.get("limit"), default=20, minimum=1, maximum=200)
+                runners = _collect_worker_pool_runners(
+                    active_store.list_events(self.target_engagement_id),
+                    stale_after_seconds=stale_after_seconds,
+                    limit=limit,
+                )
+                return AgentRuntimeWorkerPoolRunnerListResponse(
+                    engagement_id=self.target_engagement_id,
+                    runners=runners,
+                    metrics={
+                        "runner_count": len(runners),
+                        "online_runner_count": sum(1 for runner in runners if runner.online),
+                        "stale_runner_count": sum(1 for runner in runners if not runner.online),
+                        "error_runner_count": sum(1 for runner in runners if runner.status == "error"),
+                    },
+                    stale_after_seconds=stale_after_seconds,
+                ).model_dump(mode="json")
+            raise RuntimeError(f"unsupported worker-pool preflight path: {path}")
+
+    def _parse_int_query_value(
+        values: list[str] | None,
+        *,
+        default: int,
+        minimum: int,
+        maximum: int,
+    ) -> int:
+        if not values:
+            return default
+        try:
+            value = int(values[0])
+        except (TypeError, ValueError):
+            return default
+        return max(minimum, min(maximum, value))
 
     def _runtime_worker_pool_status(engagement_id: str) -> AgentRuntimeWorkerPoolStatusResponse:
         events = active_store.list_events(engagement_id)

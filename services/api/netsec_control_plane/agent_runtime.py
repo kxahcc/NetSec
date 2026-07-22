@@ -1644,7 +1644,7 @@ def _context_worker_plan(
                 owns_attack_tools=True,
                 target_asset_ids=target_asset_ids,
                 host_run_id=host_run_id,
-                input_contract="PentestHandoff + V2 context + V1 MCP tool registry",
+                input_contract="PentestHandoff + V2 context + native Tool Runtime catalog",
                 output_contract="V1 session/checkpoint/evidence sync + proof-layer transitions",
                 next_action="Continue evidence-driven proof loop with tool catalog, Skills, Knowledge and budget controls.",
             ),

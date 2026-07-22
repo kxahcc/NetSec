@@ -673,7 +673,7 @@ def _registry_usage_hint(tool_id: str, tool_group: str) -> str:
         return "Use for HTTP/Web surface facts and candidate evidence before Host handoff."
     if tool_group == "custom_probe":
         return "Use after tool_detail/policy preflight; generated helpers must stay under artifacts and cite evidence goal."
-    return f"Use through MCP tool_call when it matches the current phase and safety policy."
+    return "Use through the native Tool Runtime when it matches the current phase and safety policy."
 
 
 def _install_hint(binary: str) -> str | None:
@@ -719,7 +719,7 @@ def _group_summaries(capabilities: tuple[AgentToolCapability, ...]) -> tuple[Age
 
 def _prompt_instructions(agent_role: AgentToolRole) -> tuple[str, ...]:
     common = (
-        "Prefer MCP bootstrap discovery over memorized tool names: tool_search -> tool_detail -> tool_call.",
+        "Prefer Tool Runtime discovery over memorized tool names: tool_search -> tool_detail -> tool_call.",
         "Do not repeat failed tool calls without changing target, parameters, tool, timeout, or evidence objective.",
         "Missing tools should produce a repair/action candidate or local setup recommendation, not silent stopping.",
     )

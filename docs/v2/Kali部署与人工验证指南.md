@@ -251,6 +251,8 @@ deploy/scripts/kali/check-worker-pool-service.sh <ENGAGEMENT_ID> \
 
 `check-worker-pool-service.sh` 是只读预检：它不会启动 service、不会 tick worker pool、不会扫描目标，也不会修改 Engagement。第一次运行用于确认仓库资产、venv Python、用户级 service/env 文件、控制面和 Worker Pool policy；service 启动后加 `--require-online-runner`，用于确认 Web `External runners` 已能看到在线 heartbeat。
 
+同样的检查也可以在 Web 中执行：`Agent Runtime Board -> Worker Pool Control -> Service preflight`。Windows 开发阶段默认不勾选 systemd；迁移到 Kali 并安装 user service 后，可勾选 `Check systemd user service`，service 启动后再勾选 `Require online runner`。
+
 该 service 使用 `KillSignal=SIGINT`，所以 `systemctl --user stop ...` 也会触发 runner 的 graceful stop heartbeat。确认 Web 的 `External runners` 出现对应 runner id 后，再开启/取消暂停 Worker Pool Control。
 
 可选：用 API 更新某个角色模型 Profile。示例会让 Host Pentest Agent 使用独立 auth env，并保留一个 Ollama fallback；`api_key` 仍是 write-only：

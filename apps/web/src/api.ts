@@ -120,6 +120,11 @@ export const api = {
         engagementId,
       )}/agent-runtime/worker-pool/runners?stale_after_seconds=${encodeURIComponent(String(staleAfterSeconds))}`,
     ),
+  workerPoolServicePreflight: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/worker-pool/service-preflight`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   materializeAgentRuntimePlan: (engagementId: string, body: unknown) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime:materialize-plan`, {
       method: "POST",

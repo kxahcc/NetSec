@@ -23,6 +23,8 @@ import type {
   AgentRuntimeWorkerPoolUpdateResponse,
   AgentRuntimeWorkerPoolRunnerListResponse,
   AgentRuntimeWorkerPoolRunnerRecord,
+  WorkerPoolServicePreflightSummary,
+  WorkerPoolServicePreflightRequest,
   AgentRuntimeDispatchRequest,
   AgentRuntimeDispatchResponse,
   AgentRuntimeTaskHeartbeatRequest,
@@ -743,12 +745,22 @@ export default function App() {
   const [runtimeWorkerPool, setRuntimeWorkerPool] = useState<AgentRuntimeWorkerPoolStatusResponse | null>(null);
   const [lastRuntimeWorkerPoolTick, setLastRuntimeWorkerPoolTick] = useState<AgentRuntimeWorkerPoolTickResponse | null>(null);
   const [runtimeWorkerPoolRunners, setRuntimeWorkerPoolRunners] = useState<AgentRuntimeWorkerPoolRunnerRecord[]>([]);
+  const [workerPoolServicePreflight, setWorkerPoolServicePreflight] = useState<WorkerPoolServicePreflightSummary | null>(null);
   const [runtimeWorkerPoolForm, setRuntimeWorkerPoolForm] = useState({
     enabled: false,
     paused: true,
     tickIntervalSeconds: "10",
     notes: "manual alpha worker-pool control; background daemon not attached yet",
     forceTick: false,
+  });
+  const [workerPoolPreflightForm, setWorkerPoolPreflightForm] = useState({
+    repoRoot: "",
+    homeDir: "",
+    pythonBin: "",
+    controlPlaneUrl: "http://127.0.0.1:8765",
+    staleAfterSeconds: "120",
+    requireOnlineRunner: false,
+    checkSystemd: false,
   });
   const [agentContextNotice, setAgentContextNotice] = useState("Load guidance to inspect the current autonomy envelope.");
   const [runtimeNotice, setRuntimeNotice] = useState("Create or select a runtime task to edit it from the web console.");
@@ -983,6 +995,7 @@ export default function App() {
       setRuntimeDispatchJobs([]);
       setRuntimeWorkerPool(null);
       setLastRuntimeWorkerPoolTick(null);
+      setWorkerPoolServicePreflight(null);
       setConversationMemory(null);
       setQuotaState(null);
       setEvents([]);
@@ -1696,6 +1709,18 @@ export default function App() {
     };
   }
 
+  function workerPoolServicePreflightRequest(): WorkerPoolServicePreflightRequest {
+    return {
+      repo_root: blankToNull(workerPoolPreflightForm.repoRoot),
+      home_dir: blankToNull(workerPoolPreflightForm.homeDir),
+      python_bin: blankToNull(workerPoolPreflightForm.pythonBin),
+      control_plane_url: workerPoolPreflightForm.controlPlaneUrl.trim() || "http://127.0.0.1:8765",
+      stale_after_seconds: optionalInt(workerPoolPreflightForm.staleAfterSeconds) ?? 120,
+      require_online_runner: workerPoolPreflightForm.requireOnlineRunner,
+      check_systemd: workerPoolPreflightForm.checkSystemd,
+    };
+  }
+
   async function materializeAgentRuntimePlan() {
     if (!currentEngagementId) {
       throw new Error("Create or select an engagement first.");
@@ -1812,6 +1837,23 @@ export default function App() {
     );
     setNotice(payload.executed ? "Worker pool tick executed." : `Worker pool tick skipped: ${payload.skipped_reason}.`);
     await refreshEngagement(currentEngagementId);
+  }
+
+  async function runWorkerPoolServicePreflight() {
+    if (!currentEngagementId) {
+      throw new Error("Create or select an engagement first.");
+    }
+    const payload = (await api.workerPoolServicePreflight(
+      currentEngagementId,
+      workerPoolServicePreflightRequest(),
+    )) as WorkerPoolServicePreflightSummary;
+    setWorkerPoolServicePreflight(payload);
+    setRuntimeNotice(
+      `Worker pool service preflight is ${payload.overall_status}; service start=${String(
+        payload.ready_for_service_start,
+      )}, background=${String(payload.ready_for_background_execution)}.`,
+    );
+    setNotice(`Worker pool service preflight: ${payload.overall_status}.`);
   }
 
   async function claimNextAgentRuntimeTask() {
@@ -3516,14 +3558,25 @@ export default function App() {
                     <div className="summary-strip">
                       <span>{activeAgentToolCatalog.agent_role}</span>
                       <span>{activeAgentToolCatalog.current_phase}</span>
-                      <span>MCP bootstrap {activeAgentToolCatalog.bootstrap_tools.length}</span>
+                      <span>runtime {compact(activeAgentToolCatalog.tool_runtime_model, 38)}</span>
+                      <span>built-in FC {activeAgentToolCatalog.bootstrap_tools.length}</span>
+                      <span>native {activeAgentToolCatalog.callable_tools.length}</span>
+                      <span>
+                        external MCP{" "}
+                        {String(activeAgentToolCatalog.metrics.enabled_external_mcp_server_count || 0)}/
+                        {activeAgentToolCatalog.external_mcp_servers.length}
+                      </span>
                       <span>missing {activeAgentToolCatalog.unavailable_tools.length}</span>
                       <span>unregistered {activeAgentToolCatalog.available_unregistered.length}</span>
                     </div>
+                    <p className="muted">
+                      Tools path {compact(activeAgentToolCatalog.tools_path, 48)} 路 MCP connectors{" "}
+                      {compact(activeAgentToolCatalog.mcp_servers_path, 48)}
+                    </p>
                     <p className="muted">{compact(activeAgentToolCatalog.discovery_strategy, 260)}</p>
                     <div className="two-column-list">
                       <div>
-                        <h4>Callable now</h4>
+                        <h4>Native callable now</h4>
                         <ul className="compact-list">
                           {activeAgentToolCatalog.callable_tools.slice(0, 6).map((tool) => (
                             <li key={tool.tool_id}>
@@ -3531,7 +3584,7 @@ export default function App() {
                               <Badge tone={tool.risk_level === "high" ? "warn" : "ready"}>{tool.tool_group}</Badge>
                               <br />
                               <span className="muted">
-                                {tool.binary} / {tool.source}
+                                {tool.binary} / {tool.tool_interface} / {tool.transport} / owner={tool.execution_owner}
                                 {tool.requires_human_gate ? " / human gate" : ""}
                               </span>
                             </li>
@@ -3554,6 +3607,44 @@ export default function App() {
                         </ul>
                       </div>
                     </div>
+                    <details>
+                      <summary>External MCP connectors</summary>
+                      <div className="two-column-list">
+                        <div>
+                          <h4>Configured servers</h4>
+                          <ul className="compact-list">
+                            {activeAgentToolCatalog.external_mcp_servers.slice(0, 6).map((server) => (
+                              <li key={server.server_id}>
+                                <strong>{server.server_id}</strong>{" "}
+                                <Badge tone={server.enabled ? "ok" : "neutral"}>{server.enabled ? "enabled" : "disabled"}</Badge>{" "}
+                                <Badge tone={server.availability === "configured" ? "ok" : "warn"}>{server.availability}</Badge>
+                                <br />
+                                <span className="muted">
+                                  {server.transport} / roles {server.allowed_agent_roles.join(", ") || "any"} / risk {server.risk_level}
+                                </span>
+                              </li>
+                            ))}
+                            {!activeAgentToolCatalog.external_mcp_servers.length ? <li>No external MCP connector configured.</li> : null}
+                          </ul>
+                        </div>
+                        <div>
+                          <h4>Exposed MCP tools</h4>
+                          <ul className="compact-list">
+                            {activeAgentToolCatalog.external_mcp_tools.slice(0, 6).map((tool) => (
+                              <li key={tool.tool_id}>
+                                <strong>{tool.tool_id}</strong>{" "}
+                                <Badge tone={tool.callable ? "ok" : "neutral"}>{tool.callable ? "callable" : tool.availability}</Badge>
+                                <br />
+                                <span className="muted">
+                                  server={tool.external_mcp_server_id || "-"} / {tool.tool_group} / {tool.transport}
+                                </span>
+                              </li>
+                            ))}
+                            {!activeAgentToolCatalog.external_mcp_tools.length ? <li>No connector tools exposed in this envelope.</li> : null}
+                          </ul>
+                        </div>
+                      </div>
+                    </details>
                     <details>
                       <summary>Tool groups and prompt instructions</summary>
                       <div className="two-column-list">
@@ -4045,6 +4136,146 @@ export default function App() {
                     <Empty>No external worker-pool runner heartbeat yet.</Empty>
                   )}
                 </div>
+                <details open={Boolean(workerPoolServicePreflight)}>
+                  <summary>Service preflight</summary>
+                  <p className="muted">
+                    Read-only check for Kali user-service assets, env file, control-plane state, runner heartbeat and optional systemd
+                    status. It does not start services, tick workers or touch targets.
+                  </p>
+                  <div className="form-grid three-col">
+                    <label>
+                      Repo root
+                      <input
+                        placeholder="blank = API working directory"
+                        value={workerPoolPreflightForm.repoRoot}
+                        onChange={(event) => setWorkerPoolPreflightForm({ ...workerPoolPreflightForm, repoRoot: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Home dir
+                      <input
+                        placeholder="blank = current user home"
+                        value={workerPoolPreflightForm.homeDir}
+                        onChange={(event) => setWorkerPoolPreflightForm({ ...workerPoolPreflightForm, homeDir: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Python bin
+                      <input
+                        placeholder="blank = repo/.venv/bin/python"
+                        value={workerPoolPreflightForm.pythonBin}
+                        onChange={(event) => setWorkerPoolPreflightForm({ ...workerPoolPreflightForm, pythonBin: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Control plane URL
+                      <input
+                        value={workerPoolPreflightForm.controlPlaneUrl}
+                        onChange={(event) =>
+                          setWorkerPoolPreflightForm({ ...workerPoolPreflightForm, controlPlaneUrl: event.target.value })
+                        }
+                      />
+                    </label>
+                    <label>
+                      Stale runner seconds
+                      <input
+                        type="number"
+                        min="5"
+                        max="86400"
+                        value={workerPoolPreflightForm.staleAfterSeconds}
+                        onChange={(event) =>
+                          setWorkerPoolPreflightForm({ ...workerPoolPreflightForm, staleAfterSeconds: event.target.value })
+                        }
+                      />
+                    </label>
+                    <label>
+                      Last result
+                      <input
+                        readOnly
+                        value={
+                          workerPoolServicePreflight
+                            ? `${workerPoolServicePreflight.overall_status} / start=${String(
+                                workerPoolServicePreflight.ready_for_service_start,
+                              )} / bg=${String(workerPoolServicePreflight.ready_for_background_execution)}`
+                            : "not checked"
+                        }
+                      />
+                    </label>
+                  </div>
+                  <div className="checkbox-row">
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={workerPoolPreflightForm.requireOnlineRunner}
+                        onChange={(event) =>
+                          setWorkerPoolPreflightForm({ ...workerPoolPreflightForm, requireOnlineRunner: event.target.checked })
+                        }
+                      />
+                      Require online runner
+                    </label>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={workerPoolPreflightForm.checkSystemd}
+                        onChange={(event) =>
+                          setWorkerPoolPreflightForm({ ...workerPoolPreflightForm, checkSystemd: event.target.checked })
+                        }
+                      />
+                      Check systemd user service
+                    </label>
+                  </div>
+                  <div className="button-row">
+                    <button onClick={() => runAction(runWorkerPoolServicePreflight, "Worker pool service preflight failed")}>
+                      Run service preflight
+                    </button>
+                  </div>
+                  {workerPoolServicePreflight ? (
+                    <div className="callout">
+                      <div className="worker-report-head">
+                        <strong>Preflight summary</strong>
+                        <Badge
+                          tone={
+                            workerPoolServicePreflight.overall_status === "ok"
+                              ? "ok"
+                              : workerPoolServicePreflight.overall_status === "blocked"
+                                ? "danger"
+                                : "warn"
+                          }
+                        >
+                          {workerPoolServicePreflight.overall_status}
+                        </Badge>
+                      </div>
+                      <div className="summary-strip">
+                        <span>{workerPoolServicePreflight.checks.length} checks</span>
+                        <span>blocked {String(workerPoolServicePreflight.metrics.blocked_count || 0)}</span>
+                        <span>warn {String(workerPoolServicePreflight.metrics.warning_count || 0)}</span>
+                        <span>online runners {String(workerPoolServicePreflight.metrics.online_runner_count || 0)}</span>
+                        <span>policy {String(workerPoolServicePreflight.metrics.worker_pool_desired_state || "-")}</span>
+                      </div>
+                      <ul className="compact-list">
+                        {workerPoolServicePreflight.checks
+                          .filter((check) => check.status !== "ok")
+                          .slice(0, 5)
+                          .map((check) => (
+                            <li key={check.check_id}>
+                              <strong>{check.check_id}</strong> <Badge tone={check.status === "blocked" ? "danger" : "warn"}>{check.status}</Badge>
+                              <br />
+                              <span className="muted">{compact(check.summary, 180)}</span>
+                              {check.remediation ? (
+                                <>
+                                  <br />
+                                  <span className="muted">Fix: {compact(check.remediation, 180)}</span>
+                                </>
+                              ) : null}
+                            </li>
+                          ))}
+                        {!workerPoolServicePreflight.checks.some((check) => check.status !== "ok") ? (
+                          <li>All checked service prerequisites are ready.</li>
+                        ) : null}
+                      </ul>
+                    </div>
+                  ) : null}
+                </details>
               </div>
               <div className="callout">
                 <div className="worker-report-head">

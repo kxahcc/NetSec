@@ -1317,6 +1317,37 @@ def test_control_plane_api_runs_bounded_safe_runtime_dispatch_loop() -> None:
     assert jobs["jobs"][0]["executed_task_count"] == payload["metrics"]["executed_task_count"]
 
 
+def _write_worker_pool_service_preflight_fixture(root: Path, engagement_id: str) -> tuple[Path, Path, Path]:
+    repo_root = root / "repo"
+    home_dir = root / "home"
+    (repo_root / "deploy" / "systemd").mkdir(parents=True)
+    (repo_root / "deploy" / "scripts" / "kali").mkdir(parents=True)
+    (repo_root / ".venv" / "bin").mkdir(parents=True)
+    (repo_root / "pyproject.toml").write_text("[project]\nname='netsec-test'\n", encoding="utf-8")
+    (repo_root / "deploy" / "systemd" / "netsec-v2-worker-pool@.service").write_text("[Service]\n", encoding="utf-8")
+    (repo_root / "deploy" / "scripts" / "kali" / "run-worker-pool-service.sh").write_text(
+        "#!/usr/bin/env bash\n",
+        encoding="utf-8",
+    )
+    (repo_root / "deploy" / "scripts" / "kali" / "install-worker-pool-user-service.sh").write_text(
+        "#!/usr/bin/env bash\n",
+        encoding="utf-8",
+    )
+    python_bin = repo_root / ".venv" / "bin" / "python"
+    python_bin.write_text("#!/usr/bin/env python\n", encoding="utf-8")
+    (home_dir / ".config" / "systemd" / "user").mkdir(parents=True)
+    (home_dir / ".config" / "netsec-agent" / "v2-worker-pool").mkdir(parents=True)
+    (home_dir / ".config" / "systemd" / "user" / "netsec-v2-worker-pool@.service").write_text(
+        "[Service]\n",
+        encoding="utf-8",
+    )
+    (home_dir / ".config" / "netsec-agent" / "v2-worker-pool" / f"{engagement_id}.env").write_text(
+        "NETSEC_V2_CONTROL_PLANE_URL=http://127.0.0.1:8765\n",
+        encoding="utf-8",
+    )
+    return repo_root, home_dir, python_bin
+
+
 def test_control_plane_api_controls_runtime_worker_pool_policy_and_tick() -> None:
     client = TestClient(create_app())
     client.post(
@@ -1460,6 +1491,86 @@ def test_control_plane_api_tracks_worker_pool_runner_heartbeats() -> None:
     assert listed_stopped.json()["runners"][0]["status"] == "stopped"
     assert listed_stopped.json()["metrics"]["stale_runner_count"] == 1
     assert any(event["event_type"] == "agent_runtime.worker_pool_runner_heartbeat" for event in events)
+
+
+def test_control_plane_api_worker_pool_service_preflight_is_read_only() -> None:
+    engagement_id = "eng-worker-service-preflight-api-1"
+    with workspace_temp_dir("worker-pool-service-preflight-api") as temp_root:
+        repo_root, home_dir, python_bin = _write_worker_pool_service_preflight_fixture(temp_root, engagement_id)
+        _assert_worker_pool_service_preflight_endpoint_is_read_only(
+            engagement_id=engagement_id,
+            repo_root=repo_root,
+            home_dir=home_dir,
+            python_bin=python_bin,
+        )
+
+
+def _assert_worker_pool_service_preflight_endpoint_is_read_only(
+    *,
+    engagement_id: str,
+    repo_root: Path,
+    home_dir: Path,
+    python_bin: Path,
+) -> None:
+    client = TestClient(create_app())
+    client.post(
+        "/engagements",
+        json={"engagement_id": engagement_id, "root_domains": ["example.test"]},
+    )
+    client.put(
+        f"/engagements/{engagement_id}/agent-runtime/worker-pool",
+        json={
+            "enabled": True,
+            "paused": False,
+            "dispatch": {"worker_kinds": ["web_surface"], "max_tasks": 1, "dry_run": True},
+            "tick_interval_seconds": 5,
+            "notes": "preflight should observe this policy without changing it",
+        },
+    )
+    client.post(
+        f"/engagements/{engagement_id}/agent-runtime/worker-pool/runner-heartbeat",
+        json={
+            "runner_id": "kali-preflight-runner-1",
+            "actor_id": "worker_pool_runner",
+            "status": "running",
+            "hostname": "kali",
+            "process_id": 6262,
+            "tick_count": 1,
+            "executed_count": 1,
+            "interval_seconds": 5,
+            "message": "runner online for preflight",
+        },
+    )
+    before_events = client.get(f"/engagements/{engagement_id}/events").json()["events"]
+
+    response = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/worker-pool/service-preflight",
+        json={
+            "repo_root": str(repo_root),
+            "home_dir": str(home_dir),
+            "python_bin": str(python_bin),
+            "require_online_runner": True,
+            "check_systemd": False,
+            "stale_after_seconds": 120,
+        },
+    )
+    after_events = client.get(f"/engagements/{engagement_id}/events").json()["events"]
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["overall_status"] == "ok"
+    assert payload["ready_for_service_start"] is True
+    assert payload["ready_for_background_execution"] is True
+    assert payload["metrics"]["worker_pool_desired_state"] == "running"
+    assert payload["metrics"]["online_runner_count"] == 1
+    assert {check["check_id"] for check in payload["checks"]} >= {
+        "source_assets",
+        "python_venv",
+        "control_plane_health",
+        "engagement_worker_pool",
+        "runner_heartbeat",
+    }
+    assert [event["event_id"] for event in after_events] == [event["event_id"] for event in before_events]
 
 
 def test_control_plane_api_readiness_and_report_include_worker_pool_runner_state() -> None:

@@ -261,11 +261,11 @@ def build_readiness_summary(
             "Agent-visible tool catalog",
             (
                 _check(
-                    "mcp_bootstrap_catalog",
-                    "MCP bootstrap visibility",
+                    "tool_runtime_discovery",
+                    "Tool Runtime discovery functions",
                     "ok" if agent_tool_catalog_check["bootstrap_tool_count"] else "warn",
                     agent_tool_catalog_check["bootstrap_summary"],
-                    remediation="Expose tool_search/tool_detail/resource_read/prompt_get/tool_call before relying on dynamic MCP tool routing.",
+                    remediation="Expose tool_search/tool_detail/resource_read/prompt_get/tool_call before relying on dynamic native Tool Runtime routing.",
                     metadata=agent_tool_catalog_check["bootstrap_metadata"],
                 ),
                 _check(
@@ -667,7 +667,7 @@ def _agent_tool_catalog_status(catalogs: tuple[Any, ...]) -> dict[str, Any]:
         "callable_tool_count": len(callable_tool_ids),
         "missing_tool_count": len(missing_tool_ids),
         "bootstrap_summary": (
-            f"{len(bootstrap_tool_ids)} MCP bootstrap tool(s) visible: {', '.join(bootstrap_tool_ids[:6]) or '-'}."
+            f"{len(bootstrap_tool_ids)} Tool Runtime discovery function(s) visible: {', '.join(bootstrap_tool_ids[:6]) or '-'}."
             if catalogs
             else "No Agent tool catalog was built for this readiness run."
         ),
