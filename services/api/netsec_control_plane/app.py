@@ -173,6 +173,13 @@ from .mcp_config import (
     MCPToolSchemaMutationResponse,
     MCPToolSchemaReviewRequest,
 )
+from .mcp_probe import (
+    DefaultMCPConnectorProber,
+    MCPConnectorProbeRequest,
+    MCPConnectorProbeResponse,
+    MCPConnectorProber,
+    mark_imported_discovered_tools,
+)
 from .operator_intake import OperatorIntakeCommitRequest, OperatorIntakePlan, OperatorIntakeRequest
 from .operator_intake import build_operator_intake_plan
 from .readiness import ReadinessResponse, build_readiness_summary
@@ -1328,6 +1335,7 @@ def create_app(
     host_run_executor: HostRunExecutor | None = None,
     model_config_store: LocalModelConfigStore | None = None,
     mcp_connector_store: LocalMCPConnectorConfigStore | None = None,
+    mcp_connector_prober: MCPConnectorProber | None = None,
 ) -> FastAPI:
     active_settings = settings or ServerSettings()
     require_safe_bind(active_settings)
@@ -1336,6 +1344,7 @@ def create_app(
     active_skill_draft_store = skill_draft_store or SkillDraftStore()
     active_model_config_store = model_config_store or LocalModelConfigStore(active_settings.model_defaults)
     active_mcp_connector_store = mcp_connector_store or LocalMCPConnectorConfigStore()
+    active_mcp_connector_prober = mcp_connector_prober or DefaultMCPConnectorProber()
     active_knowledge_registry = knowledge_registry or KnowledgeRegistry()
     active_knowledge_sql_store = (
         KnowledgeSqlCatalogStore(active_settings.database_url) if active_settings.database_url else None
@@ -1367,6 +1376,7 @@ def create_app(
     app.state.knowledge_catalog_store = active_knowledge_catalog_store
     app.state.model_config_store = active_model_config_store
     app.state.mcp_connector_store = active_mcp_connector_store
+    app.state.mcp_connector_prober = active_mcp_connector_prober
     app.state.host_run_scheduler = active_host_scheduler
     _mount_operator_console(app)
 
@@ -2397,6 +2407,57 @@ def create_app(
     ) -> MCPConnectorMutationResponse:
         try:
             return active_mcp_connector_store.delete(server_id, actor_id=actor_id, reason=reason)
+        except ValueError as exc:
+            raise ContractViolation(str(exc)) from exc
+
+    @app.post("/mcp-connectors/{server_id}:probe", response_model=MCPConnectorProbeResponse)
+    def probe_mcp_connector(
+        server_id: str,
+        request: MCPConnectorProbeRequest,
+    ) -> MCPConnectorProbeResponse:
+        try:
+            connector = active_mcp_connector_store.get_connector_document(server_id)
+            probe = active_mcp_connector_prober.probe(
+                connector,
+                request,
+                existing_tool_schemas=active_mcp_connector_store.list_tool_schema_documents(server_id),
+            )
+            if probe.status != "ok" or not request.import_discovered_schemas:
+                return probe
+
+            imported_tool_names: list[str] = []
+            for discovered in probe.discovered_tools:
+                if discovered.import_status not in {"new", "existing_changed"}:
+                    continue
+                active_mcp_connector_store.upsert_tool_schema(
+                    server_id,
+                    discovered.tool_name,
+                    MCPToolSchemaImportRequest(
+                        title=discovered.title or discovered.tool_name,
+                        description=discovered.description,
+                        input_schema=discovered.input_schema,
+                        output_schema=discovered.output_schema,
+                        allowed_agent_roles=connector.allowed_agent_roles,
+                        phases=connector.phases,
+                        risk_level=connector.risk_level,
+                        review_status="pending",
+                        expose_to_llm=False,
+                        requires_human_gate=connector.risk_level == "high",
+                        requires_policy_decision=connector.risk_level in {"medium", "high"},
+                        notes=(
+                            "Discovered by read-only MCP initialize/tools-list probe. "
+                            f"Schema hash {discovered.schema_hash}. Review before LLM exposure."
+                        ),
+                        actor_id=request.actor_id,
+                        reason=request.reason,
+                    ),
+                )
+                imported_tool_names.append(discovered.tool_name)
+            return mark_imported_discovered_tools(
+                probe,
+                imported_tool_names,
+                connector_config=active_mcp_connector_store.response(),
+            )
         except ValueError as exc:
             raise ContractViolation(str(exc)) from exc
 

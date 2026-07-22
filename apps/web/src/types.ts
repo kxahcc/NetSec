@@ -581,6 +581,53 @@ export interface MCPToolSchemaMutationResponse extends MCPConnectorConfigRespons
   reason: string;
 }
 
+export interface MCPConnectorProbeRequest {
+  actor_id?: string;
+  timeout_seconds?: number;
+  discover_tools?: boolean;
+  import_discovered_schemas?: boolean;
+  protocol_version?: string;
+  reason?: string;
+}
+
+export interface MCPDiscoveredToolSchema {
+  server_id: string;
+  tool_name: string;
+  title: string;
+  description: string;
+  input_schema: Record<string, unknown>;
+  output_schema: Record<string, unknown>;
+  schema_hash: string;
+  import_status:
+    | "new"
+    | "existing_same_hash"
+    | "existing_changed"
+    | "invalid"
+    | "imported_pending_review"
+    | "skipped_existing";
+  checks: MCPConnectorValidationCheck[];
+}
+
+export interface MCPConnectorProbeResponse {
+  schema_version: "netsec.mcp_connector_probe/1";
+  server_id: string;
+  transport: "stdio" | "http";
+  status: "ok" | "blocked" | "failed";
+  initialized: boolean;
+  discover_tools: boolean;
+  tool_count: number;
+  imported_tool_count: number;
+  protocol_version_sent: string;
+  protocol_version_accepted: string;
+  server_info: Record<string, unknown>;
+  discovered_tools: MCPDiscoveredToolSchema[];
+  checks: MCPConnectorValidationCheck[];
+  duration_ms: number;
+  error: string;
+  metrics: Record<string, string | number | boolean>;
+  connector_config?: MCPConnectorConfigResponse | null;
+}
+
 export interface AgentToolCapabilityCatalog {
   schema_version: string;
   agent_role: string;

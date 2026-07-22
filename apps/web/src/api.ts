@@ -49,6 +49,11 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(body),
     }),
+  probeMcpConnector: (serverId: string, body: unknown) =>
+    requestJson(`/mcp-connectors/${encodeURIComponent(serverId)}:probe`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   importMcpToolSchema: (serverId: string, toolName: string, body: unknown) =>
     requestJson(`/mcp-connectors/${encodeURIComponent(serverId)}/tools/${encodeURIComponent(toolName)}`, {
       method: "PUT",

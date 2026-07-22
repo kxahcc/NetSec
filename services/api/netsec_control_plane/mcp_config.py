@@ -347,6 +347,22 @@ class LocalMCPConnectorConfigStore:
     def catalog_path(self) -> str:
         return str(self.config_path if self.config_path.exists() else self.defaults_path)
 
+    def get_connector_document(self, server_id: str) -> MCPConnectorDocument:
+        """Return a persisted connector document for runtime/probe operations."""
+
+        normalized_id = MCPConnectorDocument(server_id=server_id).server_id
+        document, _source, _warnings = self.get_document_with_source()
+        return _require_connector(document, normalized_id)
+
+    def list_tool_schema_documents(self, server_id: str | None = None) -> tuple[MCPToolSchemaDocument, ...]:
+        """Return persisted external MCP tool schemas, optionally scoped to one connector."""
+
+        document, _source, _warnings = self.get_document_with_source()
+        if server_id is None:
+            return document.tool_schemas
+        normalized_id = MCPConnectorDocument(server_id=server_id).server_id
+        return tuple(tool for tool in document.tool_schemas if tool.server_id == normalized_id)
+
     def response(self) -> MCPConnectorConfigResponse:
         document, source, warnings = self.get_document_with_source()
         statuses = tuple(self._status_for(connector, source=source) for connector in document.connectors)

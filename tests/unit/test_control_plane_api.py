@@ -33,6 +33,7 @@ from netsec_control_plane.agent_runtime import (  # noqa: E402
 from netsec_control_plane.app import _host_agent_environment  # noqa: E402
 from netsec_control_plane.model_config import LocalModelConfigStore, ModelProviderDefaults, ModelProviderUpdate, ModelRoleProfileUpdate  # noqa: E402
 from netsec_control_plane.mcp_config import LocalMCPConnectorConfigStore  # noqa: E402
+from netsec_control_plane.mcp_probe import MCPConnectorProbeResponse, MCPConnectorProbeRequest, MCPDiscoveredToolSchema  # noqa: E402
 from netsec_control_plane.host_scheduler import (  # noqa: E402
     HostRunExecutionPolicy,
     HostRunLaunch,
@@ -4053,6 +4054,105 @@ def test_control_plane_api_manages_external_mcp_connectors_and_tool_catalog() ->
         assert any(check["check_id"] == "stdio_command" and check["status"] == "blocked" for check in invalid.json()["connector"]["checks"])
         assert deleted.status_code == 200
         assert not any(connector["server_id"] == "ext-ticketing" for connector in deleted.json()["connectors"])
+
+
+def test_control_plane_api_probes_external_mcp_connector_and_imports_pending_schemas() -> None:
+    class FakeMCPConnectorProber:
+        def probe(self, connector, request: MCPConnectorProbeRequest, *, existing_tool_schemas=()):
+            existing_names = {schema.tool_name for schema in existing_tool_schemas}
+            return MCPConnectorProbeResponse(
+                server_id=connector.server_id,
+                transport=connector.transport,
+                status="ok",
+                initialized=True,
+                discover_tools=request.discover_tools,
+                tool_count=2,
+                protocol_version_sent=request.protocol_version,
+                protocol_version_accepted=request.protocol_version,
+                server_info={"name": "fake-ticketing-mcp"},
+                discovered_tools=(
+                    MCPDiscoveredToolSchema(
+                        server_id=connector.server_id,
+                        tool_name="ticket.search",
+                        title="Search tickets",
+                        description="Search external tickets without mutation.",
+                        input_schema={
+                            "type": "object",
+                            "properties": {"query": {"type": "string"}},
+                            "required": ["query"],
+                        },
+                        output_schema={"type": "object"},
+                        schema_hash="hash-ticket-search",
+                        import_status="existing_same_hash" if "ticket.search" in existing_names else "new",
+                    ),
+                    MCPDiscoveredToolSchema(
+                        server_id=connector.server_id,
+                        tool_name="ticket bad name",
+                        title="Bad tool",
+                        description="Invalid MCP tool name returned by fake server.",
+                        input_schema={"type": "object"},
+                        output_schema={},
+                        schema_hash="hash-invalid",
+                        import_status="invalid",
+                    ),
+                ),
+                checks=(),
+                metrics={"new_tool_count": 1, "invalid_tool_count": 1},
+            )
+
+    with workspace_temp_dir("api-mcp-probe") as temp_dir:
+        mcp_store = LocalMCPConnectorConfigStore(
+            config_path=temp_dir / "runtime" / "mcp-connectors.yaml",
+            defaults_path=temp_dir / "configs" / "mcp_servers.example.yaml",
+        )
+        client = TestClient(create_app(mcp_connector_store=mcp_store, mcp_connector_prober=FakeMCPConnectorProber()))
+        client.put(
+            "/mcp-connectors/ext-ticketing",
+            json={
+                "enabled": False,
+                "transport": "http",
+                "url": "http://127.0.0.1:9900/mcp",
+                "allowed_agent_roles": ["supervisor"],
+                "phases": ["report"],
+                "risk_level": "low",
+                "prompt_hint": "Use only after review.",
+                "notes": "probe fixture",
+                "expose_to_llm": False,
+                "require_schema_review": True,
+                "schema_review_status": "not_started",
+                "approved_tool_names": [],
+                "actor_id": "operator",
+            },
+        )
+
+        dry_probe = client.post(
+            "/mcp-connectors/ext-ticketing:probe",
+            json={"actor_id": "operator", "timeout_seconds": 2, "import_discovered_schemas": False},
+        )
+        imported_probe = client.post(
+            "/mcp-connectors/ext-ticketing:probe",
+            json={"actor_id": "operator", "timeout_seconds": 2, "import_discovered_schemas": True},
+        )
+        catalog = client.post(
+            "/agent-tools:inspect",
+            json={"agent_role": "supervisor", "current_phase": "report", "max_tools": 16},
+        )
+
+        assert dry_probe.status_code == 200
+        assert dry_probe.json()["status"] == "ok"
+        assert dry_probe.json()["imported_tool_count"] == 0
+        assert {tool["import_status"] for tool in dry_probe.json()["discovered_tools"]} == {"new", "invalid"}
+        assert imported_probe.status_code == 200
+        assert imported_probe.json()["imported_tool_count"] == 1
+        assert imported_probe.json()["connector_config"]["metrics"]["tool_schema_pending_count"] == 1
+        imported_statuses = {tool["tool_name"]: tool["import_status"] for tool in imported_probe.json()["discovered_tools"]}
+        assert imported_statuses["ticket.search"] == "imported_pending_review"
+        config = client.get("/mcp-connectors").json()
+        assert [schema["tool_name"] for schema in config["tool_schemas"]] == ["ticket.search"]
+        assert config["tool_schemas"][0]["review_status"] == "pending"
+        assert config["tool_schemas"][0]["expose_to_llm"] is False
+        assert "ticket bad name" not in mcp_store.config_path.read_text(encoding="utf-8")
+        assert not any(tool["tool_id"] == "external_mcp:ext-ticketing:ticket.search" and tool["callable"] for tool in catalog.json()["external_mcp_tools"])
 
 
 def test_control_plane_api_updates_role_model_profiles_without_returning_secret() -> None:

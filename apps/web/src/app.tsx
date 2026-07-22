@@ -83,8 +83,10 @@ import type {
   ModelRoleProfileUpdateRequest,
   MCPConnectorConfigResponse,
   MCPConnectorMutationResponse,
+  MCPConnectorProbeResponse,
   MCPConnectorStatus,
   MCPConnectorUpdateRequest,
+  MCPDiscoveredToolSchema,
   MCPToolSchemaImportRequest,
   MCPToolSchemaMutationResponse,
   MCPToolSchemaReviewRequest,
@@ -459,6 +461,16 @@ function mcpToolSchemaTone(schema?: MCPToolSchemaStatus | null): string {
   return "warn";
 }
 
+function mcpProbeTone(status?: string): string {
+  if (status === "ok") return "ok";
+  if (status === "blocked") return "danger";
+  if (status === "failed") return "warn";
+  if (status === "imported_pending_review") return "ok";
+  if (status === "new" || status === "existing_changed") return "warn";
+  if (status === "invalid") return "danger";
+  return "neutral";
+}
+
 function actionStatusTone(status?: string): string {
   if (status === "ready_for_retry" || status === "completed") return "ok";
   if (status === "awaiting_user") return "warn";
@@ -667,6 +679,13 @@ export default function App() {
     requiresPolicyDecision: false,
     notes: "Imported schema is inert until reviewed and exposed.",
   });
+  const [mcpProbeForm, setMcpProbeForm] = useState({
+    timeoutSeconds: "10",
+    protocolVersion: "2025-11-25",
+    discoverTools: true,
+    importDiscoveredSchemas: false,
+  });
+  const [mcpProbeResult, setMcpProbeResult] = useState<MCPConnectorProbeResponse | null>(null);
   const [knowledgeForm, setKnowledgeForm] = useState({
     query: "web asset intelligence",
     sourceId: "operator-web-note",
@@ -2670,6 +2689,55 @@ export default function App() {
     }
   }
 
+  async function probeMcpConnector() {
+    const serverId = mcpConnectorForm.serverId.trim() || selectedMcpConnectorId;
+    if (!serverId) {
+      throw new Error("Save or select an MCP connector first.");
+    }
+    const timeoutSeconds = Number(mcpProbeForm.timeoutSeconds || "10");
+    const payload = (await api.probeMcpConnector(serverId, {
+      actor_id: "operator",
+      timeout_seconds: Number.isFinite(timeoutSeconds) ? Math.max(1, Math.min(60, timeoutSeconds)) : 10,
+      discover_tools: mcpProbeForm.discoverTools,
+      import_discovered_schemas: mcpProbeForm.importDiscoveredSchemas,
+      protocol_version: mcpProbeForm.protocolVersion.trim() || "2025-11-25",
+      reason: mcpProbeForm.importDiscoveredSchemas
+        ? "operator probed external MCP connector and imported pending schemas"
+        : "operator probed external MCP connector tools/list",
+    })) as MCPConnectorProbeResponse;
+    setMcpProbeResult(payload);
+    if (payload.connector_config) {
+      setMcpConnectorConfig(payload.connector_config);
+    }
+    setNotice(
+      `MCP probe ${serverId}: ${payload.status}, ${payload.tool_count} discovered, ${payload.imported_tool_count} imported pending.`,
+    );
+    if (currentEngagementId && payload.imported_tool_count) {
+      await inspectAgentToolCatalog();
+    }
+  }
+
+  function useDiscoveredMcpToolSchema(tool: MCPDiscoveredToolSchema) {
+    setSelectedMcpConnectorId(tool.server_id);
+    setSelectedMcpToolName("");
+    setMcpToolSchemaForm({
+      toolName: tool.tool_name,
+      title: tool.title || tool.tool_name,
+      description: tool.description || "",
+      inputSchemaJson: JSON.stringify(tool.input_schema || {}, null, 2),
+      outputSchemaJson: JSON.stringify(tool.output_schema || {}, null, 2),
+      allowedAgentRoles: mcpConnectorForm.allowedAgentRoles || selectedMcpConnector?.allowed_agent_roles.join(", ") || "supervisor",
+      phases: mcpConnectorForm.phases || selectedMcpConnector?.phases.join(", ") || "report",
+      riskLevel: mcpConnectorForm.riskLevel || selectedMcpConnector?.risk_level || "low",
+      reviewStatus: "pending",
+      exposeToLlm: false,
+      requiresHumanGate: false,
+      requiresPolicyDecision: false,
+      notes: `Filled from read-only MCP probe; schema hash ${tool.schema_hash}. Review before exposure.`,
+    });
+    setNotice(`Loaded discovered MCP schema ${tool.server_id}/${tool.tool_name} into the review form.`);
+  }
+
   function mcpToolSchemaImportRequest(): MCPToolSchemaImportRequest {
     const allowedRoles = splitListText(mcpToolSchemaForm.allowedAgentRoles);
     const invalidRoles = allowedRoles.filter((role) => !MCP_AGENT_ROLES.includes(role));
@@ -3986,9 +4054,129 @@ export default function App() {
           </label>
           <div className="button-row">
             <button onClick={() => runAction(saveMcpConnector, "Save MCP connector failed")}>Save MCP connector</button>
+            <button onClick={() => runAction(probeMcpConnector, "Probe MCP connector failed")}>Probe tools/list</button>
             <button onClick={() => runAction(deleteMcpConnector, "Delete MCP connector failed")}>Delete selected connector</button>
             <button onClick={() => runAction(refreshGlobal, "Refresh MCP connectors failed")}>Refresh connectors</button>
           </div>
+          <details open>
+            <summary>Read-only MCP probe</summary>
+            <p className="muted">
+              Probe sends only initialize and optional tools/list. It never calls external MCP tools, and discovered schemas
+              stay hidden from LLM prompts until connector and schema review are both approved.
+            </p>
+            <div className="form-grid two-col">
+              <label>
+                Timeout seconds
+                <input
+                  type="number"
+                  min="1"
+                  max="60"
+                  value={mcpProbeForm.timeoutSeconds}
+                  onChange={(event) => setMcpProbeForm({ ...mcpProbeForm, timeoutSeconds: event.target.value })}
+                />
+              </label>
+              <label>
+                Protocol version
+                <input
+                  value={mcpProbeForm.protocolVersion}
+                  onChange={(event) => setMcpProbeForm({ ...mcpProbeForm, protocolVersion: event.target.value })}
+                />
+              </label>
+            </div>
+            <div className="checkbox-row">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={mcpProbeForm.discoverTools}
+                  onChange={(event) => setMcpProbeForm({ ...mcpProbeForm, discoverTools: event.target.checked })}
+                />
+                Discover tools/list
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={mcpProbeForm.importDiscoveredSchemas}
+                  onChange={(event) => setMcpProbeForm({ ...mcpProbeForm, importDiscoveredSchemas: event.target.checked })}
+                />
+                Import new/changed schemas as pending
+              </label>
+            </div>
+            {mcpProbeResult ? (
+              <div className="compact-list">
+                <div className="summary-strip">
+                  <Badge tone={mcpProbeTone(mcpProbeResult.status)}>{mcpProbeResult.status}</Badge>
+                  <span>{mcpProbeResult.initialized ? "initialized" : "not initialized"}</span>
+                  <span>{mcpProbeResult.tool_count} discovered</span>
+                  <span>{mcpProbeResult.imported_tool_count} imported pending</span>
+                  <span>{mcpProbeResult.duration_ms} ms</span>
+                </div>
+                {mcpProbeResult.error ? <p className="warning-box">{mcpProbeResult.error}</p> : null}
+                <p className="muted">
+                  server {compact(String(mcpProbeResult.server_info["name"] || mcpProbeResult.server_info["title"] || "-"), 40)} 路 protocol{" "}
+                  {mcpProbeResult.protocol_version_sent}
+                  {mcpProbeResult.protocol_version_accepted ? ` / accepted ${mcpProbeResult.protocol_version_accepted}` : ""}
+                </p>
+                <ul className="compact-list">
+                  {mcpProbeResult.checks.slice(0, 5).map((check) => (
+                    <li key={check.check_id}>
+                      <strong>{check.check_id}</strong>{" "}
+                      <Badge tone={check.status === "ok" ? "ok" : check.status === "blocked" ? "danger" : "warn"}>{check.status}</Badge>
+                      <br />
+                      <span className="muted">{compact(check.summary, 150)}</span>
+                      {check.status !== "ok" && check.remediation ? (
+                        <>
+                          <br />
+                          <span className="muted">Fix: {compact(check.remediation, 150)}</span>
+                        </>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+                <div className="table-shell compact-table">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Discovered tool</th>
+                        <th>Status</th>
+                        <th>Schema / action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {mcpProbeResult.discovered_tools.length ? (
+                        mcpProbeResult.discovered_tools.map((tool) => (
+                          <tr key={`${tool.server_id}:${tool.tool_name}:${tool.schema_hash}`}>
+                            <td>
+                              <strong>{tool.tool_name}</strong>
+                              <div className="muted">{compact(tool.description || tool.title, 120)}</div>
+                            </td>
+                            <td>
+                              <Badge tone={mcpProbeTone(tool.import_status)}>{tool.import_status}</Badge>
+                              {tool.checks.some((check) => check.status === "blocked") ? <Badge tone="danger">schema issue</Badge> : null}
+                            </td>
+                            <td>
+                              <div className="muted">hash {compact(tool.schema_hash, 18)}</div>
+                              <button
+                                disabled={tool.import_status === "invalid"}
+                                onClick={() => useDiscoveredMcpToolSchema(tool)}
+                              >
+                                Fill review form
+                              </button>
+                            </td>
+                          </tr>
+                        ))
+                      ) : (
+                        <tr>
+                          <td colSpan={3}>No tools discovered yet.</td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ) : (
+              <Empty>No MCP probe result yet.</Empty>
+            )}
+          </details>
           {selectedMcpConnector ? (
             <div className="callout">
               <div className="worker-report-head">

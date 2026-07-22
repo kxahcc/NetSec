@@ -1,0 +1,767 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import queue
+import subprocess
+import threading
+import time
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import Any, Literal, Protocol
+from urllib import error as urllib_error
+from urllib import request as urllib_request
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from .mcp_config import (
+    MCPConnectorConfigResponse,
+    MCPConnectorDocument,
+    MCPConnectorValidationCheck,
+    MCPToolSchemaDocument,
+)
+
+MCP_PROBE_SCHEMA_VERSION = "netsec.mcp_connector_probe/1"
+DEFAULT_MCP_PROTOCOL_VERSION = "2025-11-25"
+
+MCPProbeStatus = Literal["ok", "blocked", "failed"]
+MCPProbeImportStatus = Literal[
+    "new",
+    "existing_same_hash",
+    "existing_changed",
+    "invalid",
+    "imported_pending_review",
+    "skipped_existing",
+]
+
+
+class MCPConnectorProbeRequest(BaseModel):
+    """Read-only external MCP connector probe request.
+
+    The probe deliberately supports only initialize + tools/list. It never calls
+    discovered tools and never changes LLM exposure gates by itself.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    actor_id: str = Field(default="operator", min_length=1, max_length=120)
+    timeout_seconds: float = Field(default=10.0, ge=1.0, le=60.0)
+    discover_tools: bool = True
+    import_discovered_schemas: bool = False
+    protocol_version: str = Field(default=DEFAULT_MCP_PROTOCOL_VERSION, min_length=1, max_length=80)
+    reason: str = Field(default="read-only external MCP connector probe", max_length=800)
+
+
+class MCPDiscoveredToolSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    server_id: str
+    tool_name: str
+    title: str = ""
+    description: str = ""
+    input_schema: dict[str, Any] = Field(default_factory=dict)
+    output_schema: dict[str, Any] = Field(default_factory=dict)
+    schema_hash: str
+    import_status: MCPProbeImportStatus
+    checks: tuple[MCPConnectorValidationCheck, ...] = Field(default_factory=tuple)
+
+    @field_validator("input_schema", "output_schema", mode="before")
+    @classmethod
+    def _coerce_schema_object(cls, value: object) -> dict[str, Any]:
+        if value in (None, ""):
+            return {}
+        if isinstance(value, dict):
+            return dict(value)
+        return {"type": "object", "properties": {}, "x-netsec-invalid-original": repr(value)[:500]}
+
+
+class MCPConnectorProbeResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    schema_version: Literal["netsec.mcp_connector_probe/1"] = MCP_PROBE_SCHEMA_VERSION
+    server_id: str
+    transport: Literal["stdio", "http"]
+    status: MCPProbeStatus
+    initialized: bool = False
+    discover_tools: bool = True
+    tool_count: int = 0
+    imported_tool_count: int = 0
+    protocol_version_sent: str = DEFAULT_MCP_PROTOCOL_VERSION
+    protocol_version_accepted: str = ""
+    server_info: dict[str, Any] = Field(default_factory=dict)
+    discovered_tools: tuple[MCPDiscoveredToolSchema, ...] = Field(default_factory=tuple)
+    checks: tuple[MCPConnectorValidationCheck, ...] = Field(default_factory=tuple)
+    duration_ms: int = 0
+    error: str = ""
+    metrics: dict[str, int | str | bool] = Field(default_factory=dict)
+    connector_config: MCPConnectorConfigResponse | None = None
+
+
+class MCPConnectorProber(Protocol):
+    def probe(
+        self,
+        connector: MCPConnectorDocument,
+        request: MCPConnectorProbeRequest,
+        *,
+        existing_tool_schemas: tuple[MCPToolSchemaDocument, ...] = (),
+    ) -> MCPConnectorProbeResponse:
+        ...
+
+
+class DefaultMCPConnectorProber:
+    """Read-only MCP connector prober for operator-provided external servers."""
+
+    def probe(
+        self,
+        connector: MCPConnectorDocument,
+        request: MCPConnectorProbeRequest,
+        *,
+        existing_tool_schemas: tuple[MCPToolSchemaDocument, ...] = (),
+    ) -> MCPConnectorProbeResponse:
+        started = time.monotonic()
+        checks = list(_static_probe_checks(connector, request))
+        if any(check.status == "blocked" for check in checks):
+            return _probe_response(
+                connector,
+                request,
+                started=started,
+                status="blocked",
+                checks=checks,
+                error="Connector transport configuration is incomplete.",
+            )
+
+        try:
+            initialized, initialize_result, tools_result = _run_read_only_probe(connector, request)
+        except MCPProbeRuntimeError as exc:
+            checks.append(
+                MCPConnectorValidationCheck(
+                    check_id=exc.check_id,
+                    status="blocked" if exc.blocked else "warn",
+                    summary=exc.summary,
+                    remediation=exc.remediation,
+                )
+            )
+            return _probe_response(
+                connector,
+                request,
+                started=started,
+                status="blocked" if exc.blocked else "failed",
+                initialized=exc.initialized,
+                checks=checks,
+                error=exc.summary,
+            )
+
+        protocol_accepted = str(initialize_result.get("protocolVersion") or "")
+        server_info = initialize_result.get("serverInfo") if isinstance(initialize_result.get("serverInfo"), dict) else {}
+        raw_tools = _extract_tools_result(tools_result) if request.discover_tools else ()
+        discovered = _normalize_discovered_tools(
+            server_id=connector.server_id,
+            raw_tools=raw_tools,
+            existing_tool_schemas=existing_tool_schemas,
+        )
+        invalid_count = sum(1 for tool in discovered if tool.import_status == "invalid")
+        checks.append(
+            MCPConnectorValidationCheck(
+                check_id="read_only_probe",
+                status="ok",
+                summary="Probe completed with initialize/tools-list only; no tools/call was sent.",
+                remediation="Review discovered schemas before enabling LLM exposure.",
+            )
+        )
+        if invalid_count:
+            checks.append(
+                MCPConnectorValidationCheck(
+                    check_id="discovered_schema_validation",
+                    status="warn",
+                    summary=f"{invalid_count} discovered tool schema(s) need cleanup before import or review.",
+                    remediation="Inspect invalid tool names or non-object input schemas before exposing external MCP tools.",
+                )
+            )
+        return _probe_response(
+            connector,
+            request,
+            started=started,
+            status="ok",
+            initialized=initialized,
+            protocol_version_accepted=protocol_accepted,
+            server_info=server_info,
+            discovered_tools=discovered,
+            checks=checks,
+        )
+
+
+class MCPProbeRuntimeError(RuntimeError):
+    def __init__(
+        self,
+        summary: str,
+        *,
+        check_id: str = "runtime_probe",
+        remediation: str = "Verify the connector command/URL and retry the read-only probe.",
+        initialized: bool = False,
+        blocked: bool = False,
+    ) -> None:
+        super().__init__(summary)
+        self.summary = summary
+        self.check_id = check_id
+        self.remediation = remediation
+        self.initialized = initialized
+        self.blocked = blocked
+
+
+@dataclass(frozen=True)
+class _JsonRpcExchange:
+    initialized: bool
+    initialize_result: dict[str, Any]
+    tools_result: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class _HttpJsonRpcResult:
+    result: dict[str, Any]
+    session_id: str = ""
+
+
+def mark_imported_discovered_tools(
+    response: MCPConnectorProbeResponse,
+    imported_tool_names: Iterable[str],
+    *,
+    connector_config: MCPConnectorConfigResponse,
+) -> MCPConnectorProbeResponse:
+    imported = set(imported_tool_names)
+    tools: list[MCPDiscoveredToolSchema] = []
+    for tool in response.discovered_tools:
+        if tool.tool_name in imported and tool.import_status in {"new", "existing_changed"}:
+            tools.append(tool.model_copy(update={"import_status": "imported_pending_review"}))
+        elif tool.import_status == "existing_same_hash":
+            tools.append(tool.model_copy(update={"import_status": "skipped_existing"}))
+        else:
+            tools.append(tool)
+    return response.model_copy(
+        update={
+            "discovered_tools": tuple(tools),
+            "imported_tool_count": len(imported),
+            "connector_config": connector_config,
+            "metrics": {
+                **response.metrics,
+                "imported_tool_count": len(imported),
+                "pending_review_after_import": sum(
+                    1
+                    for tool_schema in connector_config.tool_schemas
+                    if tool_schema.server_id == response.server_id and tool_schema.review_status in {"not_started", "pending"}
+                ),
+            },
+        }
+    )
+
+
+def _static_probe_checks(
+    connector: MCPConnectorDocument,
+    request: MCPConnectorProbeRequest,
+) -> tuple[MCPConnectorValidationCheck, ...]:
+    checks: list[MCPConnectorValidationCheck] = [
+        MCPConnectorValidationCheck(
+            check_id="read_only_scope",
+            status="ok",
+            summary="Probe scope is restricted to initialize and tools/list.",
+            remediation="Use schema review and policy gates before allowing tools/call in Agent runs.",
+        )
+    ]
+    if connector.transport == "stdio":
+        checks.append(
+            MCPConnectorValidationCheck(
+                check_id="stdio_command",
+                status="ok" if connector.command else "blocked",
+                summary=(
+                    f"stdio command starts with {connector.command[0]!r}."
+                    if connector.command
+                    else "stdio connector has no command configured."
+                ),
+                remediation="Set a command array before probing this stdio MCP connector.",
+            )
+        )
+    else:
+        valid_url = bool(connector.url and connector.url.startswith(("http://", "https://")))
+        checks.append(
+            MCPConnectorValidationCheck(
+                check_id="http_url",
+                status="ok" if valid_url else "blocked",
+                summary=f"http connector URL is {connector.url}." if connector.url else "http connector has no URL configured.",
+                remediation="Set an http:// or https:// MCP endpoint before probing.",
+            )
+        )
+    checks.append(
+        MCPConnectorValidationCheck(
+            check_id="schema_import_gate",
+            status="ok" if not request.import_discovered_schemas else "warn",
+            summary=(
+                "Discovered schemas will be shown only; no config mutation requested."
+                if not request.import_discovered_schemas
+                else "Discovered valid schemas will be imported as pending review and remain hidden from LLMs."
+            ),
+            remediation="Approve the connector and individual schemas only after operator review.",
+        )
+    )
+    return tuple(checks)
+
+
+def _run_read_only_probe(
+    connector: MCPConnectorDocument,
+    request: MCPConnectorProbeRequest,
+) -> tuple[bool, dict[str, Any], dict[str, Any]]:
+    if connector.transport == "stdio":
+        exchange = _probe_stdio_connector(connector, request)
+    else:
+        exchange = _probe_http_connector(connector, request)
+    return exchange.initialized, exchange.initialize_result, exchange.tools_result
+
+
+def _probe_stdio_connector(
+    connector: MCPConnectorDocument,
+    request: MCPConnectorProbeRequest,
+) -> _JsonRpcExchange:
+    assert connector.command
+    stderr_lines: queue.Queue[str] = queue.Queue()
+    stdout_lines: queue.Queue[str] = queue.Queue()
+    process: subprocess.Popen[str] | None = None
+    try:
+        process = subprocess.Popen(
+            list(connector.command),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+        )
+        assert process.stdout is not None
+        assert process.stderr is not None
+        assert process.stdin is not None
+        _start_line_reader(process.stdout, stdout_lines)
+        _start_line_reader(process.stderr, stderr_lines)
+
+        init_id = "netsec-probe-initialize"
+        _send_stdio_message(process, _jsonrpc_request(init_id, "initialize", _initialize_params(request)))
+        initialize_result = _wait_jsonrpc_result(stdout_lines, init_id, timeout_seconds=request.timeout_seconds)
+        _send_stdio_message(process, _jsonrpc_notification("notifications/initialized", {}))
+        tools_result: dict[str, Any] = {}
+        if request.discover_tools:
+            tools_id = "netsec-probe-tools-list"
+            _send_stdio_message(process, _jsonrpc_request(tools_id, "tools/list", {}))
+            tools_result = _wait_jsonrpc_result(stdout_lines, tools_id, timeout_seconds=request.timeout_seconds)
+        return _JsonRpcExchange(initialized=True, initialize_result=initialize_result, tools_result=tools_result)
+    except FileNotFoundError as exc:
+        raise MCPProbeRuntimeError(
+            f"stdio MCP command could not be started: {exc}",
+            check_id="stdio_launch",
+            remediation="Install the MCP server command or adjust the connector command array.",
+            blocked=True,
+        ) from exc
+    except subprocess.SubprocessError as exc:
+        raise MCPProbeRuntimeError(
+            f"stdio MCP process failed: {exc}",
+            check_id="stdio_process",
+            remediation="Run the command manually on Kali and verify it speaks MCP over stdio.",
+        ) from exc
+    except MCPProbeRuntimeError:
+        raise
+    except Exception as exc:
+        stderr_preview = _drain_queue_preview(stderr_lines)
+        suffix = f" stderr: {stderr_preview}" if stderr_preview else ""
+        raise MCPProbeRuntimeError(
+            f"stdio MCP probe failed: {exc}{suffix}",
+            check_id="stdio_probe",
+            remediation="Check the external MCP server logs and retry with a longer timeout if it is slow to initialize.",
+        ) from exc
+    finally:
+        if process is not None:
+            _terminate_process(process)
+
+
+def _probe_http_connector(
+    connector: MCPConnectorDocument,
+    request: MCPConnectorProbeRequest,
+) -> _JsonRpcExchange:
+    assert connector.url
+    try:
+        init_id = "netsec-probe-initialize"
+        initialize_exchange = _post_jsonrpc_exchange(
+            connector.url,
+            _jsonrpc_request(init_id, "initialize", _initialize_params(request)),
+            timeout_seconds=request.timeout_seconds,
+            protocol_version=request.protocol_version,
+        )
+        initialize_result = initialize_exchange.result
+        accepted = str(initialize_result.get("protocolVersion") or request.protocol_version)
+        _post_jsonrpc_exchange(
+            connector.url,
+            _jsonrpc_notification("notifications/initialized", {}),
+            timeout_seconds=request.timeout_seconds,
+            protocol_version=accepted,
+            session_id=initialize_exchange.session_id,
+            allow_empty=True,
+        )
+        tools_result: dict[str, Any] = {}
+        if request.discover_tools:
+            tools_result = _post_jsonrpc_exchange(
+                connector.url,
+                _jsonrpc_request("netsec-probe-tools-list", "tools/list", {}),
+                timeout_seconds=request.timeout_seconds,
+                protocol_version=accepted,
+                session_id=initialize_exchange.session_id,
+            ).result
+        return _JsonRpcExchange(initialized=True, initialize_result=initialize_result, tools_result=tools_result)
+    except MCPProbeRuntimeError:
+        raise
+    except (urllib_error.URLError, TimeoutError) as exc:
+        raise MCPProbeRuntimeError(
+            f"http MCP endpoint is not reachable: {exc}",
+            check_id="http_transport",
+            remediation="Verify the MCP HTTP endpoint URL, local binding and authentication/proxy settings.",
+        ) from exc
+    except Exception as exc:
+        raise MCPProbeRuntimeError(
+            f"http MCP probe failed: {exc}",
+            check_id="http_probe",
+            remediation="Verify that the endpoint accepts MCP JSON-RPC initialize and tools/list requests.",
+        ) from exc
+
+
+def _initialize_params(request: MCPConnectorProbeRequest) -> dict[str, Any]:
+    return {
+        "protocolVersion": request.protocol_version,
+        "capabilities": {
+            "roots": {"listChanged": False},
+            "sampling": {},
+        },
+        "clientInfo": {
+            "name": "netsec-agent-v2-control-plane",
+            "version": "2.0.0-alpha",
+        },
+    }
+
+
+def _jsonrpc_request(message_id: str, method: str, params: dict[str, Any]) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": message_id, "method": method, "params": params}
+
+
+def _jsonrpc_notification(method: str, params: dict[str, Any]) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "method": method, "params": params}
+
+
+def _post_jsonrpc_exchange(
+    url: str,
+    payload: dict[str, Any],
+    *,
+    timeout_seconds: float,
+    protocol_version: str,
+    session_id: str = "",
+    allow_empty: bool = False,
+) -> _HttpJsonRpcResult:
+    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream",
+        "MCP-Protocol-Version": protocol_version,
+    }
+    if session_id:
+        headers["Mcp-Session-Id"] = session_id
+    req = urllib_request.Request(
+        url,
+        data=body,
+        method="POST",
+        headers=headers,
+    )
+    try:
+        with urllib_request.urlopen(req, timeout=timeout_seconds) as response:
+            text = response.read().decode("utf-8", errors="replace")
+            response_session_id = response.headers.get("Mcp-Session-Id", "") or response.headers.get("mcp-session-id", "")
+    except urllib_error.HTTPError as exc:
+        text = exc.read().decode("utf-8", errors="replace")
+        raise MCPProbeRuntimeError(
+            f"http MCP endpoint returned HTTP {exc.code}: {text[:300]}",
+            check_id="http_status",
+            remediation="Verify the endpoint path and whether the MCP server requires authentication.",
+            blocked=exc.code in {401, 403, 404},
+        ) from exc
+    if not text.strip():
+        if allow_empty:
+            return _HttpJsonRpcResult(result={}, session_id=session_id)
+        raise MCPProbeRuntimeError(
+            "http MCP endpoint returned an empty response.",
+            check_id="http_empty_response",
+            remediation="Verify that the server supports JSON-RPC HTTP or configure a compatible transport adapter.",
+        )
+    parsed = _parse_json_or_sse(text)
+    if "error" in parsed:
+        raise MCPProbeRuntimeError(
+            f"MCP JSON-RPC error for {payload.get('method')}: {parsed['error']}",
+            check_id="jsonrpc_error",
+            remediation="Inspect the external MCP server error and connector protocol version.",
+        )
+    result = parsed.get("result", parsed)
+    if not isinstance(result, dict):
+        raise MCPProbeRuntimeError(
+            f"MCP JSON-RPC result for {payload.get('method')} was not an object.",
+            check_id="jsonrpc_result_shape",
+            remediation="Use an MCP server that returns object results for initialize and tools/list.",
+        )
+    return _HttpJsonRpcResult(result=result, session_id=response_session_id or session_id)
+
+
+def _parse_json_or_sse(text: str) -> dict[str, Any]:
+    stripped = text.strip()
+    try:
+        parsed = json.loads(stripped)
+    except json.JSONDecodeError:
+        data_lines = []
+        for line in stripped.splitlines():
+            if line.startswith("data:"):
+                data_lines.append(line.removeprefix("data:").strip())
+        if not data_lines:
+            raise
+        parsed = json.loads("\n".join(data_lines))
+    if not isinstance(parsed, dict):
+        raise MCPProbeRuntimeError(
+            "MCP response was not a JSON object.",
+            check_id="json_response_shape",
+            remediation="Verify that the connector URL points to an MCP JSON-RPC endpoint.",
+        )
+    return parsed
+
+
+def _send_stdio_message(process: subprocess.Popen[str], payload: dict[str, Any]) -> None:
+    if process.stdin is None:
+        raise MCPProbeRuntimeError(
+            "stdio MCP process stdin is not available.",
+            check_id="stdio_pipe",
+            remediation="Retry the probe or use an HTTP MCP connector.",
+        )
+    process.stdin.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
+    process.stdin.flush()
+
+
+def _start_line_reader(stream: Any, destination: queue.Queue[str]) -> None:
+    def read_lines() -> None:
+        try:
+            for line in stream:
+                destination.put(str(line).rstrip("\r\n"))
+        finally:
+            try:
+                stream.close()
+            except Exception:
+                pass
+
+    thread = threading.Thread(target=read_lines, daemon=True)
+    thread.start()
+
+
+def _wait_jsonrpc_result(
+    lines: queue.Queue[str],
+    message_id: str,
+    *,
+    timeout_seconds: float,
+) -> dict[str, Any]:
+    deadline = time.monotonic() + timeout_seconds
+    skipped = 0
+    while time.monotonic() < deadline:
+        try:
+            line = lines.get(timeout=max(0.05, min(0.5, deadline - time.monotonic())))
+        except queue.Empty:
+            continue
+        if not line.strip():
+            continue
+        try:
+            payload = json.loads(line)
+        except json.JSONDecodeError:
+            skipped += 1
+            continue
+        if not isinstance(payload, dict) or payload.get("id") != message_id:
+            continue
+        if "error" in payload:
+            raise MCPProbeRuntimeError(
+                f"MCP JSON-RPC error for {message_id}: {payload['error']}",
+                check_id="jsonrpc_error",
+                remediation="Inspect the external MCP server error and connector protocol version.",
+            )
+        result = payload.get("result", {})
+        if not isinstance(result, dict):
+            raise MCPProbeRuntimeError(
+                f"MCP JSON-RPC result for {message_id} was not an object.",
+                check_id="jsonrpc_result_shape",
+                remediation="Use an MCP server that returns object results for initialize and tools/list.",
+            )
+        return result
+    detail = f"; skipped {skipped} non-JSON line(s)" if skipped else ""
+    raise MCPProbeRuntimeError(
+        f"Timed out waiting for MCP JSON-RPC response id={message_id}{detail}.",
+        check_id="stdio_timeout",
+        remediation="Increase timeout, verify the command starts an MCP server, and check stderr/logs.",
+    )
+
+
+def _terminate_process(process: subprocess.Popen[str]) -> None:
+    if process.poll() is not None:
+        return
+    try:
+        process.terminate()
+        process.wait(timeout=2.0)
+    except Exception:
+        try:
+            process.kill()
+        except Exception:
+            pass
+
+
+def _drain_queue_preview(lines: queue.Queue[str], *, limit: int = 4) -> str:
+    preview: list[str] = []
+    while len(preview) < limit:
+        try:
+            preview.append(lines.get_nowait())
+        except queue.Empty:
+            break
+    return " | ".join(item[:200] for item in preview if item)
+
+
+def _extract_tools_result(tools_result: dict[str, Any]) -> tuple[dict[str, Any], ...]:
+    raw_tools = tools_result.get("tools", ())
+    if not isinstance(raw_tools, list):
+        raise MCPProbeRuntimeError(
+            "MCP tools/list result did not contain a tools array.",
+            check_id="tools_list_shape",
+            remediation="Verify the external MCP server implements tools/list.",
+        )
+    return tuple(item for item in raw_tools if isinstance(item, dict))
+
+
+def _normalize_discovered_tools(
+    *,
+    server_id: str,
+    raw_tools: tuple[dict[str, Any], ...],
+    existing_tool_schemas: tuple[MCPToolSchemaDocument, ...],
+) -> tuple[MCPDiscoveredToolSchema, ...]:
+    existing_hashes = {tool.tool_name: _schema_hash(server_id, tool.tool_name, tool.input_schema, tool.output_schema) for tool in existing_tool_schemas}
+    normalized: list[MCPDiscoveredToolSchema] = []
+    seen: set[str] = set()
+    for index, raw_tool in enumerate(raw_tools):
+        raw_name = str(raw_tool.get("name") or raw_tool.get("tool_name") or f"unnamed_tool_{index + 1}").strip()
+        tool_name = raw_name or f"unnamed_tool_{index + 1}"
+        title = str(raw_tool.get("title") or tool_name)
+        description = str(raw_tool.get("description") or "")
+        input_schema = raw_tool.get("inputSchema", raw_tool.get("input_schema", {}))
+        output_schema = raw_tool.get("outputSchema", raw_tool.get("output_schema", {}))
+        if not isinstance(input_schema, dict):
+            input_schema = {"type": "object", "properties": {}, "x-netsec-invalid-original": repr(input_schema)[:500]}
+        if not isinstance(output_schema, dict):
+            output_schema = {}
+        checks = list(_discovered_tool_checks(tool_name, input_schema, duplicate=tool_name in seen))
+        schema_hash = _schema_hash(server_id, tool_name, input_schema, output_schema)
+        if any(check.status == "blocked" for check in checks):
+            import_status: MCPProbeImportStatus = "invalid"
+        elif tool_name in existing_hashes:
+            import_status = "existing_same_hash" if existing_hashes[tool_name] == schema_hash else "existing_changed"
+        else:
+            import_status = "new"
+        normalized.append(
+            MCPDiscoveredToolSchema(
+                server_id=server_id,
+                tool_name=tool_name,
+                title=title,
+                description=description,
+                input_schema=input_schema,
+                output_schema=output_schema,
+                schema_hash=schema_hash,
+                import_status=import_status,
+                checks=tuple(checks),
+            )
+        )
+        seen.add(tool_name)
+    return tuple(sorted(normalized, key=lambda item: (item.import_status, item.tool_name)))
+
+
+def _discovered_tool_checks(
+    tool_name: str,
+    input_schema: dict[str, Any],
+    *,
+    duplicate: bool,
+) -> tuple[MCPConnectorValidationCheck, ...]:
+    allowed = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.:-/")
+    name_ok = bool(tool_name) and not any(char not in allowed for char in tool_name)
+    input_ok = not input_schema or input_schema.get("type") in {None, "object"}
+    checks = [
+        MCPConnectorValidationCheck(
+            check_id="tool_name",
+            status="ok" if name_ok and not duplicate else "blocked",
+            summary=(
+                f"Tool name {tool_name!r} is valid and unique."
+                if name_ok and not duplicate
+                else f"Tool name {tool_name!r} is invalid or duplicated."
+            ),
+            remediation="Rename or ignore invalid/duplicate tools before import.",
+        ),
+        MCPConnectorValidationCheck(
+            check_id="input_schema_object",
+            status="ok" if input_ok else "blocked",
+            summary=(
+                "Input schema is object-compatible."
+                if input_ok
+                else "Input schema is not object-compatible."
+            ),
+            remediation="Only object-compatible schemas can become LLM-visible function-call tools.",
+        ),
+    ]
+    return tuple(checks)
+
+
+def _schema_hash(server_id: str, tool_name: str, input_schema: dict[str, Any], output_schema: dict[str, Any]) -> str:
+    payload = {
+        "server_id": server_id,
+        "tool_name": tool_name,
+        "input_schema": input_schema,
+        "output_schema": output_schema,
+    }
+    encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _probe_response(
+    connector: MCPConnectorDocument,
+    request: MCPConnectorProbeRequest,
+    *,
+    started: float,
+    status: MCPProbeStatus,
+    initialized: bool = False,
+    protocol_version_accepted: str = "",
+    server_info: dict[str, Any] | None = None,
+    discovered_tools: tuple[MCPDiscoveredToolSchema, ...] = (),
+    checks: list[MCPConnectorValidationCheck] | tuple[MCPConnectorValidationCheck, ...] = (),
+    error: str = "",
+) -> MCPConnectorProbeResponse:
+    duration_ms = int((time.monotonic() - started) * 1000)
+    blocked_count = sum(1 for check in checks if check.status == "blocked")
+    warning_count = sum(1 for check in checks if check.status == "warn")
+    return MCPConnectorProbeResponse(
+        server_id=connector.server_id,
+        transport=connector.transport,
+        status=status,
+        initialized=initialized,
+        discover_tools=request.discover_tools,
+        tool_count=len(discovered_tools),
+        protocol_version_sent=request.protocol_version,
+        protocol_version_accepted=protocol_version_accepted,
+        server_info=server_info or {},
+        discovered_tools=discovered_tools,
+        checks=tuple(checks),
+        duration_ms=duration_ms,
+        error=error,
+        metrics={
+            "check_count": len(checks),
+            "blocked_count": blocked_count,
+            "warning_count": warning_count,
+            "new_tool_count": sum(1 for tool in discovered_tools if tool.import_status == "new"),
+            "changed_tool_count": sum(1 for tool in discovered_tools if tool.import_status == "existing_changed"),
+            "same_tool_count": sum(1 for tool in discovered_tools if tool.import_status == "existing_same_hash"),
+            "invalid_tool_count": sum(1 for tool in discovered_tools if tool.import_status == "invalid"),
+            "import_requested": request.import_discovered_schemas,
+        },
+    )
