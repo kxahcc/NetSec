@@ -72,6 +72,7 @@ V2 alpha 目前已经接入被动发现 dry-run、Host handoff、Host run 启动
 | 安全验证 | `nuclei` | safe templates、暴露面、弱配置候选验证；V2 Stage 1 默认限制 info/low/medium、exposure/misconfig/tech，并排除高危/侵入性标签 | ProjectDiscovery go install | `nuclei -version` |
 | Web 指纹 | `whatweb` | Web 技术栈辅助识别 | Kali 默认或 `sudo apt install whatweb` | `whatweb --version` |
 | Stage 2 | `msfconsole`/`msfrpcd` | V1 Host Agent 的 Metasploit 能力 | Kali 默认或 `sudo apt install metasploit-framework` | `msfconsole --version` |
+| 可选 Knowledge embedding | `ollama` + `bge-m3` | 本地 Knowledge embedding 索引 | 按 Ollama 官方方式安装后执行 `ollama pull bge-m3` | `ollama list` |
 | 可选截图 | Chromium/Playwright | 页面截图、可视化证据 | 后续 Web Surface worker 接入时安装 | `chromium --version` |
 
 ProjectDiscovery Go 工具可采用类似方式安装（以实际版本和 GOPATH 为准；若 Kali apt 的 Go 版本偏旧，优先使用官方 Go tarball、ProjectDiscovery release binary 或 Docker 镜像）：
@@ -88,7 +89,7 @@ go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest
 export PATH="$PATH:$HOME/go/bin"
 ```
 
-常用 API/OSINT/model key 建议先通过 Web 界面配置模型 key；Knowledge Gateway 当前以只读检索为主，OSINT key 后续仍会接入 Knowledge/Connector 配置。当前可先用环境变量准备：
+常用 API/OSINT/model key 建议先通过 Web 界面配置模型 key；Knowledge Gateway 当前支持只读检索、运行时 catalog 和可选 embedding 索引，OSINT key 后续仍会接入 Knowledge/Connector 配置。当前可先用环境变量准备：
 
 ```bash
 export DEEPSEEK_API_KEY="..."
@@ -137,6 +138,21 @@ python -m netsec_control_plane \
   --model-api-path /chat/completions \
   --model-auth-env DEEPSEEK_API_KEY
 ```
+
+如果希望在 Kali 本地启用 Knowledge embedding 索引，可先准备 Ollama 与 `bge-m3`，然后带数据库启动控制面：
+
+```bash
+ollama pull bge-m3
+python -m netsec_control_plane \
+  --host 127.0.0.1 \
+  --port 8765 \
+  --database-url sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3 \
+  --knowledge-embedding-provider ollama \
+  --knowledge-embedding-model bge-m3 \
+  --knowledge-embedding-base-url http://127.0.0.1:11434
+```
+
+默认 `--knowledge-embedding-provider disabled`，不会强制依赖 Ollama。`hash` provider 只用于离线测试和降级验证，不作为生产语义检索模型。
 
 浏览器打开：
 
@@ -218,6 +234,6 @@ curl http://127.0.0.1:8765/engagements/<engagement_id>/readiness
 - Host run 当前可从 Web 准备、显式启动、记录 PID/日志路径并持久化状态；V1 checkpoint/证据回传、高危审批队列统一视图和取消/重试属于后续工作包。
 - Web Asset Agent 当前具备被动发现 dry-run 框架、受控本地 runner、归一化、去重、边界确认、多资产审批/拒绝、approved-only Web surface probe、assessment 覆盖 gate、真实执行 artifact 落盘、Nuclei safe policy、Web/API/后台/登录/暴露面基础分类、Web service observations、`hosts_service` relations、Web Security Candidates、Asset Graph alpha 和资产包构建；真实 OSINT connector 执行策略、截图、DNS/ASN/redirect 关系图、模板版本锁定和云暴露面仍在后续工作包。
 - Skill 当前具备 approved registry、上下文推荐和 Web 选择入口；自动草稿生成、脱敏评测和审核发布 UI 已在 alpha 链路中推进，完整离线评测与导入/导出仍在后续工作包。
-- Knowledge 当前具备可插拔 retrieval backend 与本地 hybrid 检索；`requirements.txt` 会安装 `scikit-learn` 用于 TF-IDF semantic rerank。PostgreSQL/pgvector、真实 embedding provider 和联网 Gateway 仍在 P6/P8 前置工作中。
+- Knowledge 当前具备可插拔 retrieval backend、本地 hybrid 检索、SQL index run 记录和可选 embedding provider（disabled/hash/Ollama/OpenAI-compatible）；`requirements.txt` 会安装 `scikit-learn` 用于 TF-IDF semantic rerank。PostgreSQL/pgvector ANN 查询和联网 Gateway 仍在 P6/P8 前置工作中。
 - 控制面已支持内存 store 和 SQLAlchemy SQL store；SQLite 用于 alpha 重启恢复验证，PostgreSQL/pgvector 生产部署仍在 P6/P8 前置工作中。
 - Operator Console 现在优先使用 React/Vite 入口 `/app/`；旧静态 console 仅作为回退入口保留。

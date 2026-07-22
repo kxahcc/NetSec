@@ -534,10 +534,16 @@ def _knowledge_schema_status(knowledge_schema_status: dict[str, Any] | None) -> 
 
     schema_version = str(knowledge_schema_status.get("schema_version") or "")
     tables = tuple(str(item) for item in knowledge_schema_status.get("tables", ()))
+    latest_index_run = knowledge_schema_status.get("latest_index_run")
+    latest_index = latest_index_run if isinstance(latest_index_run, dict) else {}
+    index_run_count = int(knowledge_schema_status.get("index_run_count") or 0)
     configured = bool(tables)
     status = "ok" if schema_version == "netsec-knowledge/1" and configured else "warn"
     summary = (
-        f"SQL-backed Knowledge schema {schema_version or 'unknown'} is available with {len(tables)} table(s)."
+        (
+            f"SQL-backed Knowledge schema {schema_version or 'unknown'} is available with {len(tables)} table(s); "
+            f"{index_run_count} index run(s) recorded."
+        )
         if configured
         else "SQL-backed Knowledge schema metadata is unavailable."
     )
@@ -554,6 +560,10 @@ def _knowledge_schema_status(knowledge_schema_status: dict[str, Any] | None) -> 
             "configured": configured,
             "schema_version": schema_version,
             "tables": tables,
+            "index_run_count": index_run_count,
+            "latest_index_id": str(latest_index.get("index_id") or ""),
+            "latest_embedding_provider": str(latest_index.get("embedding_provider") or ""),
+            "latest_embedding_count": int(latest_index.get("embedding_count") or 0),
             "pgvector_required": bool(knowledge_schema_status.get("pgvector_required", False)),
             "embedding_table": str(knowledge_schema_status.get("embedding_table") or ""),
         },

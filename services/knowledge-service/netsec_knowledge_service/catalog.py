@@ -18,6 +18,7 @@ from .models import (
     KnowledgeStatus,
     KnowledgeTrustLevel,
 )
+from .embeddings import KnowledgeEmbeddingProvider
 from .registry import KnowledgeRegistry, _split_frontmatter, default_runtime_knowledge_root, load_knowledge_file
 from .sql_store import KnowledgeSqlCatalogStore
 
@@ -36,6 +37,8 @@ class KnowledgeCatalogStore:
         index_snapshot_path: str | Path | None = None,
         registry: KnowledgeRegistry | None = None,
         sql_store: KnowledgeSqlCatalogStore | None = None,
+        embedding_provider: KnowledgeEmbeddingProvider | None = None,
+        embedding_batch_size: int = 32,
     ) -> None:
         self.runtime_root = Path(runtime_root) if runtime_root is not None else default_runtime_knowledge_root()
         self.index_snapshot_path = (
@@ -43,6 +46,8 @@ class KnowledgeCatalogStore:
         )
         self.registry = registry or KnowledgeRegistry()
         self.sql_store = sql_store
+        self.embedding_provider = embedding_provider
+        self.embedding_batch_size = max(1, int(embedding_batch_size))
 
     def list_catalog(
         self,
@@ -167,6 +172,8 @@ class KnowledgeCatalogStore:
                 self.registry,
                 generated_at=generated_at,
                 backend="file_registry",
+                embedding_backend=self.embedding_provider,
+                embedding_batch_size=self.embedding_batch_size,
                 index_snapshot_path=self.index_snapshot_path,
                 extra_metadata={
                     "snapshot_source_count": source_count,

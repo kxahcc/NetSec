@@ -9,6 +9,7 @@ from uuid import uuid4
 from sqlalchemy import create_engine, delete, insert, select
 from sqlalchemy.engine import Engine
 
+from .embeddings import KnowledgeEmbeddingProvider, batched_embeddings
 from .models import KnowledgeChunk, KnowledgeIndexRunRecord, KnowledgeReindexResponse, KnowledgeSource, KnowledgeStatus
 from .registry import KnowledgeRegistry, _utc_now
 from .sql_schema import (
@@ -38,7 +39,16 @@ class KnowledgeSqlCatalogStore:
             initialize_knowledge_schema(self.engine)
 
     def schema_status(self) -> dict[str, Any]:
-        return knowledge_schema_status(self.engine)
+        status = knowledge_schema_status(self.engine)
+        runs = self.list_index_runs()
+        latest = runs[0] if runs else None
+        status.update(
+            {
+                "index_run_count": len(runs),
+                "latest_index_run": latest.model_dump(mode="json") if latest else None,
+            }
+        )
+        return status
 
     def sync_registry(
         self,
@@ -46,9 +56,11 @@ class KnowledgeSqlCatalogStore:
         *,
         generated_at: datetime | None = None,
         backend: str = "file_registry",
-        embedding_provider: str | None = None,
+        embedding_backend: KnowledgeEmbeddingProvider | None = None,
+        embedding_provider_name: str | None = None,
         embedding_model: str | None = None,
         embeddings: dict[tuple[str, str, str], list[float]] | None = None,
+        embedding_batch_size: int = 32,
         index_snapshot_path: str | Path | None = None,
         extra_metadata: dict[str, Any] | None = None,
     ) -> KnowledgeReindexResponse:
@@ -62,6 +74,18 @@ class KnowledgeSqlCatalogStore:
         trust_level_counts = Counter()
         ttl_counts = Counter()
         source_ids: list[str] = []
+        embedding_status = "disabled"
+        if embedding_backend is not None:
+            embeddings = _build_embedding_map(
+                documents,
+                embedding_backend,
+                batch_size=embedding_batch_size,
+            )
+            embedding_provider_name = embedding_backend.provider_name
+            embedding_model = embedding_backend.model
+            embedding_status = "built"
+        elif embeddings:
+            embedding_status = "precomputed"
 
         with self.engine.begin() as conn:
             conn.execute(delete(knowledge_embeddings))
@@ -112,7 +136,7 @@ class KnowledgeSqlCatalogStore:
                                 source_id=source.source_id,
                                 version=source.version,
                                 chunk_id=chunk.chunk_id,
-                                provider=embedding_provider or "unknown",
+                                provider=embedding_provider_name or "unknown",
                                 model=embedding_model or "unknown",
                                 dimension=len(embedding),
                                 content_sha256=source.content_sha256,
@@ -128,7 +152,7 @@ class KnowledgeSqlCatalogStore:
                 insert(knowledge_index_runs).values(
                     index_id=index_id,
                     backend=backend,
-                    embedding_provider=embedding_provider,
+                    embedding_provider=embedding_provider_name,
                     embedding_model=embedding_model,
                     source_count=source_count,
                     chunk_count=chunk_count,
@@ -144,8 +168,10 @@ class KnowledgeSqlCatalogStore:
                         "status_counts": dict(status_counts),
                         "trust_level_counts": dict(trust_level_counts),
                         "ttl_counts": dict(ttl_counts),
-                        "embedding_provider": embedding_provider,
+                        "embedding_status": embedding_status,
+                        "embedding_provider": embedding_provider_name,
                         "embedding_model": embedding_model,
+                        "embedding_dimension": _embedding_dimension(embeddings),
                         **(extra_metadata or {}),
                     },
                     created_at=generated_at,
@@ -226,3 +252,48 @@ def _coerce_datetime(value: Any) -> datetime:
             parsed = parsed.replace(tzinfo=timezone.utc)
         return parsed
     raise TypeError(f"expected datetime-compatible value, got {type(value)!r}")
+
+
+def _build_embedding_map(
+    documents: tuple[tuple[KnowledgeSource, tuple[KnowledgeChunk, ...]], ...],
+    provider: KnowledgeEmbeddingProvider,
+    *,
+    batch_size: int,
+) -> dict[tuple[str, str, str], list[float]]:
+    keys: list[tuple[str, str, str]] = []
+    texts: list[str] = []
+    for source, chunks in documents:
+        for chunk in chunks:
+            keys.append((source.source_id, source.version, chunk.chunk_id))
+            texts.append(_embedding_text(source, chunk))
+    if not texts:
+        return {}
+    vectors = batched_embeddings(provider, texts, batch_size=batch_size)
+    return {key: list(vector) for key, vector in zip(keys, vectors, strict=True)}
+
+
+def _embedding_text(source: KnowledgeSource, chunk: KnowledgeChunk) -> str:
+    return "\n".join(
+        part
+        for part in (
+            source.title,
+            source.summary,
+            " ".join(source.tags),
+            " ".join(source.applies_to.technologies),
+            " ".join(source.applies_to.services),
+            " ".join(source.applies_to.vulnerability_families),
+            " ".join(source.applies_to.asset_types),
+            " ".join(source.applies_to.stages),
+            chunk.title,
+            chunk.text,
+        )
+        if part
+    )
+
+
+def _embedding_dimension(embeddings: dict[tuple[str, str, str], list[float]] | None) -> int:
+    if not embeddings:
+        return 0
+    for vector in embeddings.values():
+        return len(vector)
+    return 0

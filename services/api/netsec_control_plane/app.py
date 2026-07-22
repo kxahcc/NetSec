@@ -41,7 +41,8 @@ from netsec_knowledge_service import (
     KnowledgeSourceUpsertRequest,
     KnowledgeStatus,
     KnowledgeSqlCatalogStore,
-    knowledge_schema_status as inspect_knowledge_schema_status,
+    KnowledgeIndexRunRecord,
+    embedding_provider_from_config,
 )
 from netsec_host_agent_adapter import V1RunInvocation, build_v1_run_invocation
 from netsec_v2_contracts import (
@@ -356,6 +357,12 @@ class KnowledgeCatalogMutationResponse(BaseModel):
     entry: KnowledgeCatalogEntry
 
 
+class KnowledgeIndexRunListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    index_runs: tuple[KnowledgeIndexRunRecord, ...] = Field(default_factory=tuple)
+
+
 class HandoffPreviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -516,15 +523,21 @@ def create_app(
     active_store = store or create_control_plane_store(active_settings.database_url)
     active_skill_registry = skill_registry or SkillRegistry()
     active_skill_draft_store = skill_draft_store or SkillDraftStore()
+    active_model_config_store = model_config_store or LocalModelConfigStore(active_settings.model_defaults)
     active_knowledge_registry = knowledge_registry or KnowledgeRegistry()
     active_knowledge_sql_store = (
         KnowledgeSqlCatalogStore(active_settings.database_url) if active_settings.database_url else None
     )
+    active_knowledge_embedding_provider = embedding_provider_from_config(
+        active_settings.knowledge_embedding,
+        environ=active_model_config_store.effective_environment(),
+    )
     active_knowledge_catalog_store = knowledge_catalog_store or KnowledgeCatalogStore(
         registry=active_knowledge_registry,
         sql_store=active_knowledge_sql_store,
+        embedding_provider=active_knowledge_embedding_provider,
+        embedding_batch_size=active_settings.knowledge_embedding.batch_size,
     )
-    active_model_config_store = model_config_store or LocalModelConfigStore(active_settings.model_defaults)
     active_host_executor = host_run_executor or LocalHostRunExecutor(
         env_provider=active_model_config_store.secret_environment
     )
@@ -565,7 +578,7 @@ def create_app(
             include_expired=True,
         )
         knowledge_schema = (
-            inspect_knowledge_schema_status(active_knowledge_sql_store.engine)
+            active_knowledge_sql_store.schema_status()
             if active_knowledge_sql_store is not None
             else None
         )
@@ -1017,6 +1030,12 @@ def create_app(
                 include_expired=include_expired,
             )
         )
+
+    @app.get("/knowledge/index-runs", response_model=KnowledgeIndexRunListResponse)
+    def list_knowledge_index_runs() -> KnowledgeIndexRunListResponse:
+        if active_knowledge_sql_store is None:
+            return KnowledgeIndexRunListResponse()
+        return KnowledgeIndexRunListResponse(index_runs=active_knowledge_sql_store.list_index_runs())
 
     @app.post("/knowledge:search", response_model=KnowledgeSearchResponse)
     def search_knowledge(request: KnowledgeQuery) -> KnowledgeSearchResponse:

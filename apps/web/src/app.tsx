@@ -21,6 +21,8 @@ import type {
   HostRunResumeResponse,
   KnowledgeCatalogEntry,
   KnowledgeCatalogMutationResponse,
+  KnowledgeIndexRunRecord,
+  KnowledgeIndexRunListResponse,
   KnowledgeSearchHit,
   KnowledgeSearchResponse,
   ModelProviderStatus,
@@ -238,6 +240,7 @@ export default function App() {
   const [report, setReport] = useState<ReportResponse | null>(null);
   const [knowledgeHits, setKnowledgeHits] = useState<KnowledgeSearchHit[]>([]);
   const [knowledgeCatalog, setKnowledgeCatalog] = useState<KnowledgeCatalogEntry[]>([]);
+  const [knowledgeIndexRuns, setKnowledgeIndexRuns] = useState<KnowledgeIndexRunRecord[]>([]);
   const [approvedSkills, setApprovedSkills] = useState<SkillSummary[]>([]);
   const [skillRecommendations, setSkillRecommendations] = useState<SkillRecommendation[]>([]);
   const [skillDrafts, setSkillDrafts] = useState<SkillDraftSummary[]>([]);
@@ -424,6 +427,7 @@ export default function App() {
       passiveToolPayload,
       webToolPayload,
       catalogPayload,
+      indexRunPayload,
       skillPayload,
       draftPayload,
     ] = await Promise.all([
@@ -433,6 +437,7 @@ export default function App() {
       safe(api.passiveDiscoveryTools() as Promise<{ tools: ToolAvailability[] }>),
       safe(api.webSurfaceTools() as Promise<{ tools: ToolAvailability[] }>),
       safe(api.knowledgeCatalog() as Promise<{ entries: KnowledgeCatalogEntry[] }>),
+      safe(api.knowledgeIndexRuns() as Promise<KnowledgeIndexRunListResponse>),
       safe(api.skills() as Promise<{ skills: SkillSummary[] }>),
       safe(api.skillDrafts() as Promise<{ drafts: SkillDraftSummary[] }>),
     ]);
@@ -442,6 +447,7 @@ export default function App() {
     if (passiveToolPayload) setPassiveTools(passiveToolPayload.tools || []);
     if (webToolPayload) setWebTools(webToolPayload.tools || []);
     if (catalogPayload) setKnowledgeCatalog(catalogPayload.entries || []);
+    if (indexRunPayload) setKnowledgeIndexRuns(indexRunPayload.index_runs || []);
     if (skillPayload) setApprovedSkills(skillPayload.skills || []);
     if (draftPayload) setSkillDrafts(draftPayload.drafts || []);
   }
@@ -792,9 +798,15 @@ export default function App() {
   }
 
   async function refreshKnowledgeCatalog() {
-    const payload = (await api.knowledgeCatalog()) as { entries: KnowledgeCatalogEntry[] };
+    const [payload, indexRuns] = await Promise.all([
+      api.knowledgeCatalog() as Promise<{ entries: KnowledgeCatalogEntry[] }>,
+      api.knowledgeIndexRuns() as Promise<KnowledgeIndexRunListResponse>,
+    ]);
     setKnowledgeCatalog(payload.entries || []);
-    setKnowledgeNotice(`Knowledge catalog refreshed: ${payload.entries?.length || 0} source(s).`);
+    setKnowledgeIndexRuns(indexRuns.index_runs || []);
+    setKnowledgeNotice(
+      `Knowledge catalog refreshed: ${payload.entries?.length || 0} source(s), ${indexRuns.index_runs?.length || 0} index run(s).`,
+    );
   }
 
   async function importKnowledgeSource() {
@@ -839,7 +851,7 @@ export default function App() {
       reason: "React console reindex.",
     });
     await refreshKnowledgeCatalog();
-    setKnowledgeNotice(json(payload));
+    setKnowledgeNotice(`Knowledge reindexed. ${json(payload)}`);
   }
 
   function buildSkillContext() {
@@ -1444,6 +1456,41 @@ export default function App() {
                 ) : (
                   <tr>
                     <td colSpan={4}>No search hit yet.</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+          <h3>Index runs</h3>
+          <div className="table-shell compact-table">
+            <table>
+              <thead>
+                <tr>
+                  <th>Created</th>
+                  <th>Backend</th>
+                  <th>Sources</th>
+                  <th>Chunks</th>
+                  <th>Embeddings</th>
+                </tr>
+              </thead>
+              <tbody>
+                {knowledgeIndexRuns.length ? (
+                  knowledgeIndexRuns.slice(0, 5).map((run) => (
+                    <tr key={run.index_id}>
+                      <td>{compact(run.created_at, 24)}</td>
+                      <td>
+                        {run.backend}
+                        <br />
+                        <small>{run.embedding_provider || "no embedding"} {run.embedding_model || ""}</small>
+                      </td>
+                      <td>{run.source_count}</td>
+                      <td>{run.chunk_count}</td>
+                      <td>{run.embedding_count}</td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan={5}>No SQL index run yet. Configure a database URL and rebuild the index.</td>
                   </tr>
                 )}
               </tbody>

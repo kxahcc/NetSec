@@ -267,6 +267,22 @@ export interface KnowledgeCatalogMutationResponse {
   entry: KnowledgeCatalogEntry;
 }
 
+export interface KnowledgeIndexRunRecord {
+  index_id: string;
+  backend: string;
+  embedding_provider?: string | null;
+  embedding_model?: string | null;
+  source_count: number;
+  chunk_count: number;
+  embedding_count: number;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface KnowledgeIndexRunListResponse {
+  index_runs: KnowledgeIndexRunRecord[];
+}
+
 export interface SkillSummary {
   name: string;
   version: string;

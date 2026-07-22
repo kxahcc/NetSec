@@ -76,3 +76,29 @@ def test_control_plane_cli_accepts_default_model_provider_overrides() -> None:
     assert settings.model_defaults.base_url == "https://models.example.test"
     assert settings.model_defaults.api_path == "/v1/chat/completions"
     assert settings.model_defaults.auth_env == "MODEL_API_KEY"
+
+
+def test_control_plane_cli_accepts_knowledge_embedding_overrides() -> None:
+    parser = build_parser()
+    settings = settings_from_args(
+        parser.parse_args(
+            [
+                "--knowledge-embedding-provider",
+                "ollama",
+                "--knowledge-embedding-model",
+                "bge-m3",
+                "--knowledge-embedding-base-url",
+                "http://127.0.0.1:11434",
+                "--knowledge-embedding-dimension",
+                "1024",
+                "--knowledge-embedding-batch-size",
+                "8",
+            ]
+        )
+    )
+
+    assert settings.knowledge_embedding.provider == "ollama"
+    assert settings.knowledge_embedding.model == "bge-m3"
+    assert settings.knowledge_embedding.base_url == "http://127.0.0.1:11434"
+    assert settings.knowledge_embedding.dimension == 1024
+    assert settings.knowledge_embedding.batch_size == 8

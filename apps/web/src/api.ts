@@ -122,6 +122,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  knowledgeIndexRuns: () => requestJson("/knowledge/index-runs"),
   reindexKnowledge: (body: unknown) =>
     requestJson("/knowledge:reindex", {
       method: "POST",

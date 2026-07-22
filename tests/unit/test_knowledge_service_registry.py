@@ -13,13 +13,18 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowledge-service"))
 
 from netsec_knowledge_service import (  # noqa: E402
+    HashEmbeddingProvider,
     HybridKnowledgeRetrievalBackend,
     KNOWLEDGE_SQL_SCHEMA_VERSION,
+    KnowledgeEmbeddingConfig,
     KnowledgeQuery,
     KnowledgeRegistry,
     KnowledgeStatus,
     KnowledgeSourceType,
     LexicalKnowledgeRetrievalBackend,
+    batched_embeddings,
+    cosine_similarity,
+    embedding_provider_from_config,
     initialize_knowledge_schema,
     knowledge_schema_status,
     pgvector_embedding_column_sql,
@@ -288,3 +293,57 @@ def test_knowledge_sql_catalog_store_syncs_registry_and_index_runs(tmp_path: Pat
     assert documents
     assert documents[0][0].source_id == "operator-web-note"
     assert documents[0][0].status is KnowledgeStatus.ACTIVE
+
+
+def test_hash_embedding_provider_is_deterministic_and_batched() -> None:
+    provider = HashEmbeddingProvider(dimension=32)
+    vectors = batched_embeddings(
+        provider,
+        ("web asset ownership confidence", "web asset ownership confidence", "kerberos ticket abuse"),
+        batch_size=2,
+    )
+
+    assert len(vectors) == 3
+    assert len(vectors[0]) == 32
+    assert vectors[0] == vectors[1]
+    assert cosine_similarity(vectors[0], vectors[1]) > 0.99
+    assert cosine_similarity(vectors[0], vectors[2]) < 0.8
+    assert embedding_provider_from_config(KnowledgeEmbeddingConfig(provider="disabled")) is None
+
+
+def test_knowledge_sql_catalog_store_can_write_chunk_embeddings(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime-knowledge"
+    registry = KnowledgeRegistry(root=tmp_path / "builtin", extra_roots=(runtime_root,))
+    sql_store = KnowledgeSqlCatalogStore(create_engine("sqlite+pysqlite:///:memory:", future=True))
+    store = KnowledgeCatalogStore(
+        runtime_root=runtime_root,
+        registry=registry,
+        sql_store=sql_store,
+        embedding_provider=HashEmbeddingProvider(dimension=24),
+        embedding_batch_size=2,
+    )
+
+    store.upsert_source(
+        KnowledgeSourceUpsertRequest(
+            actor_id="operator",
+            source_id="operator-web-note",
+            title="Operator Web Note",
+            body="# Operator Web Note\n\nUse approved Web surface evidence and keep sources target-bound.\n",
+            source_type="imported_file",
+            status="active",
+            trust_level="operator_reviewed",
+            summary="Operator-reviewed Web note.",
+            tags=("web", "stage1"),
+        )
+    )
+
+    runs = sql_store.list_index_runs()
+    schema = sql_store.schema_status()
+
+    assert runs
+    assert runs[0].embedding_provider == "hash"
+    assert runs[0].embedding_model == "hash-feature-v1"
+    assert runs[0].embedding_count == runs[0].chunk_count
+    assert runs[0].metadata["embedding_status"] == "built"
+    assert runs[0].metadata["embedding_dimension"] == 24
+    assert schema["latest_index_run"]["embedding_count"] == runs[0].embedding_count

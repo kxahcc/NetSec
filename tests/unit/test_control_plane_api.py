@@ -25,7 +25,7 @@ from netsec_control_plane.model_config import LocalModelConfigStore, ModelProvid
 from netsec_control_plane.host_scheduler import HostRunLaunch, HostRunLaunchResult  # noqa: E402
 from agent.storage.evidence import EvidenceStore  # noqa: E402
 from agent.storage.session import SessionStore  # noqa: E402
-from netsec_knowledge_service import KnowledgeCatalogStore, KnowledgeRegistry  # noqa: E402
+from netsec_knowledge_service import KnowledgeCatalogStore, KnowledgeRegistry, KnowledgeSqlCatalogStore  # noqa: E402
 from netsec_skill_service import SkillDraftStore, SkillRegistry  # noqa: E402
 from netsec_web_intel_agent import DiscoveredAsset  # noqa: E402
 from netsec_v2_contracts import (  # noqa: E402
@@ -426,6 +426,47 @@ def test_control_plane_api_manages_runtime_knowledge_catalog() -> None:
         assert sources.json()["sources"][0]["source_id"] == "operator-web-note"
         assert search.status_code == 200
         assert search.json()["hits"][0]["source"]["source_id"] == "operator-web-note"
+
+
+def test_control_plane_api_exposes_sql_knowledge_index_runs() -> None:
+    with workspace_temp_dir("api-knowledge-index-runs") as temp_dir:
+        database_url = f"sqlite+pysqlite:///{(temp_dir / 'control-plane.sqlite3').as_posix()}"
+        runtime_root = temp_dir / "runtime-knowledge"
+        registry = KnowledgeRegistry(root=temp_dir / "builtin-knowledge", extra_roots=(runtime_root,))
+        catalog = KnowledgeCatalogStore(
+            runtime_root=runtime_root,
+            registry=registry,
+            sql_store=KnowledgeSqlCatalogStore(database_url),
+        )
+        client = TestClient(
+            create_app(
+                settings=ServerSettings(database_url=database_url),
+                knowledge_registry=registry,
+                knowledge_catalog_store=catalog,
+            )
+        )
+        imported = client.post(
+            "/knowledge/sources:upsert",
+            json={
+                "actor_id": "operator",
+                "source_id": "operator-web-note",
+                "title": "Operator Web Note",
+                "body": "# Operator Web Note\n\nUse approved Web surface evidence and keep sources target-bound.\n",
+                "source_type": "imported_file",
+                "status": "active",
+                "trust_level": "operator_reviewed",
+                "summary": "Operator-reviewed Web note.",
+                "tags": ["web", "stage1"],
+                "replace_existing": True,
+            },
+        )
+        index_runs = client.get("/knowledge/index-runs")
+
+        assert imported.status_code == 200
+        assert index_runs.status_code == 200
+        assert index_runs.json()["index_runs"]
+        assert index_runs.json()["index_runs"][0]["source_count"] == 1
+        assert index_runs.json()["index_runs"][0]["chunk_count"] >= 1
 
 
 def test_control_plane_api_lists_stage1_evidence_refs() -> None:

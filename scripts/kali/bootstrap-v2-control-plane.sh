@@ -38,7 +38,7 @@ python -m pytest --basetemp artifacts/pytest-tmp \
 
 echo
 echo "Kali tool availability quick check:"
-for tool in subfinder amass httpx tlsx wafw00f cdncheck naabu nmap katana nuclei whatweb msfconsole; do
+for tool in subfinder amass httpx tlsx wafw00f cdncheck naabu nmap katana nuclei whatweb msfconsole ollama; do
   if command -v "$tool" >/dev/null 2>&1; then
     echo "  [ok] $tool"
   else
@@ -57,6 +57,14 @@ Start it with:
 For restart-recovery validation:
   mkdir -p artifacts/dev
   python -m netsec_control_plane --host ${HOST} --port ${PORT} --database-url sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3
+
+For local Knowledge embedding indexing with Ollama/bge-m3:
+  ollama pull bge-m3
+  python -m netsec_control_plane --host ${HOST} --port ${PORT} \
+    --database-url sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3 \
+    --knowledge-embedding-provider ollama \
+    --knowledge-embedding-model bge-m3 \
+    --knowledge-embedding-base-url http://127.0.0.1:11434
 
 Open on the Kali VM:
   http://${HOST}:${PORT}/console/operator-console.html

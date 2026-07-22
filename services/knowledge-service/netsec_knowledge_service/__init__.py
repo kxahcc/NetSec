@@ -21,6 +21,16 @@ from .models import (
     KnowledgeTrustLevel,
 )
 from .catalog import KnowledgeCatalogStore, knowledge_to_markdown
+from .embeddings import (
+    HashEmbeddingProvider,
+    KnowledgeEmbeddingConfig,
+    KnowledgeEmbeddingProvider,
+    OllamaEmbeddingProvider,
+    OpenAICompatibleEmbeddingProvider,
+    batched_embeddings,
+    cosine_similarity,
+    embedding_provider_from_config,
+)
 from .retrieval import HybridKnowledgeRetrievalBackend, KnowledgeRetrievalBackend, KnowledgeSearchDocument, LexicalKnowledgeRetrievalBackend
 from .registry import KnowledgeRegistry, default_knowledge_root, default_runtime_knowledge_root, load_knowledge_file
 from .sql_store import KnowledgeSqlCatalogStore
@@ -35,8 +45,11 @@ from .sql_schema import (
 
 __all__ = [
     "HybridKnowledgeRetrievalBackend",
+    "HashEmbeddingProvider",
     "KNOWLEDGE_SQL_SCHEMA_VERSION",
     "KNOWLEDGE_SCHEMA_VERSION",
+    "KnowledgeEmbeddingConfig",
+    "KnowledgeEmbeddingProvider",
     "KnowledgeApplicability",
     "KnowledgeCatalogEntry",
     "KnowledgeCatalogResponse",
@@ -59,9 +72,14 @@ __all__ = [
     "KnowledgeStatus",
     "KnowledgeTrustLevel",
     "LexicalKnowledgeRetrievalBackend",
+    "OllamaEmbeddingProvider",
+    "OpenAICompatibleEmbeddingProvider",
     "PGVECTOR_EXTENSION_SQL",
+    "batched_embeddings",
+    "cosine_similarity",
     "default_knowledge_root",
     "default_runtime_knowledge_root",
+    "embedding_provider_from_config",
     "initialize_knowledge_schema",
     "knowledge_schema_status",
     "knowledge_sql_metadata",
