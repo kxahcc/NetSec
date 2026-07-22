@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from netsec_v2_contracts import AgentEvent, Asset, EvidenceReference, HostRunRecord, ScopePolicySnapshot
 
+from .conformance import ConformanceReportResponse
 from .host_evidence import (
     HostRunEvidenceSyncRecord,
     collect_host_evidence_refs,
@@ -57,6 +58,7 @@ def build_engagement_report(
     events: tuple[AgentEvent, ...],
     flow_state: Any,
     readiness: ReadinessResponse | None = None,
+    conformance: ConformanceReportResponse | None = None,
 ) -> EngagementReportResponse:
     flow = flow_state.model_dump(mode="json")
     generated_at = datetime.now(timezone.utc)
@@ -77,6 +79,7 @@ def build_engagement_report(
         _remediation_section(assessment, flow),
         _flow_section(flow),
         _readiness_section(readiness),
+        _conformance_section(conformance),
         _audit_section(events),
     )
     metrics = {
@@ -89,6 +92,8 @@ def build_engagement_report(
         "readiness_overall_status": readiness.overall_status if readiness else "unavailable",
         "readiness_ready_for_kali_execution": readiness.ready_for_kali_execution if readiness else False,
         "readiness_ready_for_stage2": readiness.ready_for_stage2 if readiness else False,
+        "conformance_overall_status": conformance.overall_status if conformance else "unavailable",
+        "conformance_alignment_score": conformance.alignment_score if conformance else 0,
     }
     executive_summary = _executive_summary(
         assets=assets,
@@ -113,6 +118,7 @@ def build_engagement_report(
             "safety_boundary": list(safety_boundary),
             "metrics": metrics,
             "readiness": _stable_readiness_payload(readiness),
+            "conformance": _stable_conformance_payload(conformance),
             "sections": [section.model_dump(mode="json") for section in sections],
         }
     )
@@ -516,6 +522,44 @@ def _readiness_section(readiness: ReadinessResponse | None) -> ReportSection:
     )
 
 
+def _conformance_section(conformance: ConformanceReportResponse | None) -> ReportSection:
+    if conformance is None:
+        return ReportSection(
+            section_id="conformance",
+            title="Conformance and implementation gaps",
+            summary="Conformance summary is not available for this report.",
+        )
+    overview: dict[str, Any] = {
+        "overall_status": conformance.overall_status,
+        "alignment_score": conformance.alignment_score,
+        "summary": conformance.summary,
+        "top_gaps": list(conformance.top_gaps[:5]),
+    }
+    capability_items = [
+        {
+            "capability_id": capability.capability_id,
+            "title": capability.title,
+            "status": capability.status,
+            "critical": capability.critical,
+            "evidence": list(capability.evidence[:3]),
+            "gaps": list(capability.gaps[:3]),
+            "next_actions": list(capability.next_actions[:3]),
+            "source_refs": list(capability.source_refs),
+        }
+        for capability in conformance.capabilities
+        if capability.status != "met" or capability.critical
+    ]
+    return ReportSection(
+        section_id="conformance",
+        title="Conformance and implementation gaps",
+        summary=(
+            "Expected-vs-implemented maintenance view. "
+            "This section helps distinguish implemented alpha capabilities from gaps that still need Kali or real LLM validation."
+        ),
+        items=_bounded_items([overview, *capability_items]),
+    )
+
+
 def _audit_section(events: tuple[AgentEvent, ...]) -> ReportSection:
     tail = events[-20:]
     return ReportSection(
@@ -697,5 +741,13 @@ def _stable_readiness_payload(readiness: ReadinessResponse | None) -> dict[str, 
     if readiness is None:
         return None
     payload = readiness.model_dump(mode="json")
+    payload.pop("generated_at", None)
+    return payload
+
+
+def _stable_conformance_payload(conformance: ConformanceReportResponse | None) -> dict[str, Any] | None:
+    if conformance is None:
+        return None
+    payload = conformance.model_dump(mode="json")
     payload.pop("generated_at", None)
     return payload

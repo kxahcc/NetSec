@@ -873,6 +873,16 @@ def create_app(
             model_provider=model_provider,
         )
         readiness = current_engagement_readiness(engagement_id)
+        conformance = build_conformance_report(
+            engagement=engagement,
+            assets=assets,
+            assessment=assessment,
+            host_runs=host_runs,
+            events=events,
+            flow_state=flow_state,
+            readiness=readiness,
+            offline_eval=_offline_eval_for_engagement(engagement),
+        )
         return build_engagement_report(
             engagement=engagement,
             assets=assets,
@@ -881,6 +891,7 @@ def create_app(
             events=events,
             flow_state=flow_state,
             readiness=readiness,
+            conformance=conformance,
         )
 
     @app.exception_handler(ContractViolation)
