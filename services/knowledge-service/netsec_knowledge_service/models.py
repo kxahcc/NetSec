@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from datetime import datetime, timedelta, timezone
 from enum import StrEnum
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -243,3 +243,17 @@ class KnowledgeReindexResponse(BaseModel):
     index_snapshot_path: str
     source_count: int = Field(ge=0)
     chunk_count: int = Field(ge=0)
+
+
+class KnowledgeIndexRunRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    index_id: str
+    backend: str
+    embedding_provider: str | None = None
+    embedding_model: str | None = None
+    source_count: int = Field(ge=0)
+    chunk_count: int = Field(ge=0)
+    embedding_count: int = Field(ge=0)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime

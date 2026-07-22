@@ -19,6 +19,7 @@ from .models import (
     KnowledgeStatus,
     KnowledgeTrustLevel,
 )
+from .retrieval import HybridKnowledgeRetrievalBackend, KnowledgeRetrievalBackend, KnowledgeSearchDocument
 
 MAX_CHUNK_CHARS = 2400
 TOKEN_PATTERN = re.compile(r"[a-z0-9][a-z0-9_.:/-]{1,80}", re.IGNORECASE)
@@ -31,13 +32,20 @@ class KnowledgeRegistry:
     replace the scoring backend without changing the Agent/UI contract.
     """
 
-    def __init__(self, root: str | Path | None = None, *, extra_roots: tuple[str | Path, ...] = ()) -> None:
+    def __init__(
+        self,
+        root: str | Path | None = None,
+        *,
+        extra_roots: tuple[str | Path, ...] = (),
+        retrieval_backend: KnowledgeRetrievalBackend | None = None,
+    ) -> None:
         if root is None:
             roots = (default_runtime_knowledge_root(), default_knowledge_root(), *tuple(Path(item) for item in extra_roots))
         else:
             roots = (Path(root), *tuple(Path(item) for item in extra_roots))
         self.roots = tuple(dict.fromkeys(roots))
         self.root = self.roots[0]
+        self.retrieval_backend = retrieval_backend or HybridKnowledgeRetrievalBackend()
 
     def list_sources(
         self,
@@ -56,7 +64,7 @@ class KnowledgeRegistry:
         return tuple(sorted(loaded, key=lambda item: (item.source_type.value, item.source_id, item.version)))
 
     def search(self, query: KnowledgeQuery) -> KnowledgeSearchResponse:
-        hits: list[KnowledgeSearchHit] = []
+        documents: list[KnowledgeSearchDocument] = []
         now = _utc_now()
         for source, chunks in self.iter_documents():
             if source.status is not KnowledgeStatus.ACTIVE:
@@ -68,31 +76,11 @@ class KnowledgeRegistry:
             ttl_state = source.ttl_state(as_of=now)
             if ttl_state == "expired" and not query.include_expired:
                 continue
-            if query.tags and not set(query.tags).issubset(set(source.tags)):
-                continue
-            source_score, source_reasons = _score_source(source, query)
             for chunk in chunks:
-                score, reasons = _score_chunk(source, chunk, query)
-                total = source_score + score
-                combined_reasons = [*source_reasons, *reasons]
-                if total <= 0:
-                    continue
-                hits.append(
-                    KnowledgeSearchHit(
-                        source=source,
-                        chunk=chunk,
-                        score=total,
-                        reasons=tuple(dict.fromkeys(combined_reasons)),
-                        citation=_citation(source, chunk, ttl_state=ttl_state),
-                    )
-                )
+                documents.append(KnowledgeSearchDocument(source=source, chunk=chunk, ttl_state=ttl_state))
         return KnowledgeSearchResponse(
             query=query,
-            hits=tuple(
-                sorted(hits, key=lambda item: (-item.score, item.source.source_id, item.chunk.ordinal))[
-                    : query.max_results
-                ]
-            ),
+            hits=self.retrieval_backend.search(query, tuple(documents)),
         )
 
     def find_source(

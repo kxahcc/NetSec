@@ -19,6 +19,7 @@ from agent.core.tool_registry import ToolRegistry
 from agent.storage.evidence import EvidenceStore
 from agent.storage.session import SessionStore
 from agent.core.skills import load_skill_memory
+from agent.core.knowledge import knowledge_registry_for_roots, search_knowledge
 
 
 MCP_PROTOCOL_VERSION = "2025-06-18"
@@ -698,6 +699,12 @@ def mcp_static_resources() -> list[dict[str, Any]]:
             "mimeType": "application/json",
         },
         {
+            "uri": "netsec://knowledge",
+            "name": "NetSec Agent knowledge",
+            "description": "Runtime knowledge catalog and cited knowledge hits for the latest run.",
+            "mimeType": "application/json",
+        },
+        {
             "uri": "netsec://run-index",
             "name": "Latest run index",
             "description": "Summaries of recent run directories, checkpoint readiness, and session metadata.",
@@ -803,7 +810,42 @@ def mcp_resource_content(
         return {
             "uri": uri,
             "mimeType": "application/json",
-            "text": json.dumps({"skills": load_skill_memory(skills_root=skills_root, max_skills=20)}, ensure_ascii=False, indent=2),
+            "text": json.dumps(
+                {"skills": load_skill_memory(skills_root=skills_root, max_skills=20, include_registry_skills=True)},
+                ensure_ascii=False,
+                indent=2,
+            ),
+        }
+    if uri == "netsec://knowledge":
+        registry = knowledge_registry_for_roots()
+        return {
+            "uri": uri,
+            "mimeType": "application/json",
+            "text": json.dumps(
+                {
+                    "knowledge": search_knowledge(
+                        query="",
+                        max_results=20,
+                        include_untrusted=False,
+                        registry=registry,
+                    ),
+                    "catalog": [
+                        {
+                            "source_id": source.source_id,
+                            "title": source.title,
+                            "source_type": source.source_type.value,
+                            "status": source.status.value,
+                            "trust_level": source.trust_level.value,
+                            "ttl_state": source.ttl_state(),
+                            "uri": source.uri or "",
+                            "summary": source.summary,
+                        }
+                        for source in registry.list_sources()
+                    ],
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
         }
     if uri == "netsec://run-index":
         config = load_app_config(config_path)
@@ -889,6 +931,12 @@ def mcp_prompt_descriptors(*, config_path: str | Path, tools_path: str | Path) -
             "name": "netsec-skill-brief",
             "title": "NetSec skill brief",
             "description": "Summarize reusable skill guidance for the current run and selected target.",
+            "arguments": [],
+        },
+        {
+            "name": "netsec-knowledge-brief",
+            "title": "NetSec knowledge brief",
+            "description": "Summarize the current knowledge catalog and cited retrieval results for the latest run.",
             "arguments": [],
         },
         {
@@ -1014,7 +1062,45 @@ def mcp_prompt_content(
                     "content": json.dumps(
                         {
                             "run_id": run_id,
-                            "skills": load_skill_memory(skills_root=skills_root, max_skills=8),
+                            "skills": load_skill_memory(
+                                skills_root=skills_root,
+                                max_skills=8,
+                                include_registry_skills=True,
+                            ),
+                        },
+                        ensure_ascii=False,
+                        indent=2,
+                    ),
+                }
+            ],
+        }
+    if name == "netsec-knowledge-brief":
+        registry = knowledge_registry_for_roots()
+        return {
+            "name": name,
+            "messages": [
+                {
+                    "role": "assistant",
+                    "content": json.dumps(
+                        {
+                            "run_id": run_id,
+                            "knowledge": search_knowledge(
+                                query="",
+                                max_results=8,
+                                include_untrusted=False,
+                                registry=registry,
+                            ),
+                            "catalog": [
+                                {
+                                    "source_id": source.source_id,
+                                    "title": source.title,
+                                    "source_type": source.source_type.value,
+                                    "status": source.status.value,
+                                    "trust_level": source.trust_level.value,
+                                    "ttl_state": source.ttl_state(),
+                                }
+                                for source in registry.list_sources()
+                            ],
                         },
                         ensure_ascii=False,
                         indent=2,

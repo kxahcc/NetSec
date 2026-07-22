@@ -43,6 +43,7 @@ from agent.core.run_state import (
     TargetCandidate,
     is_presentation_demo_profile,
 )
+from agent.core.knowledge import recommend_knowledge_for_state
 from agent.core.skills import search_skills
 from agent.core.tool_call import normalize_control_tool_call, normalize_dynamic_tool_call_arguments
 from agent.core.targets import (
@@ -973,6 +974,7 @@ class RunOrchestrator:
                     "pending_actions": list(state.next_actions),
                     "last_control_action": state.last_control_action,
                     "last_control_reason": state.last_control_reason,
+                    **self._runtime_memory_snapshot(state),
                 }
             )
 
@@ -3365,31 +3367,57 @@ class RunOrchestrator:
     def _refresh_skill_recommendations(self, state: RunState, scope: Scope, *, reason: str) -> None:
         _ = scope
         if not self.app_config.run.auto_skill_search:
+            self._refresh_knowledge_recommendations(state, scope, reason=reason)
             return
         max_results = max(1, int(self.app_config.run.max_auto_skills or 3))
         query = _skill_query_for_state(state)
-        if not query:
+        if query:
+            skills_root = self._skills_root()
+            recommendations = search_skills(
+                query=query,
+                skills_root=skills_root,
+                state=state,
+                max_results=max_results,
+                include_registry_skills=True,
+            )
+            if recommendations:
+                state.recommended_skills = recommendations
+                self.session.record_event(
+                    "skill_recommendations",
+                    {
+                        "reason": reason,
+                        "phase": state.phase,
+                        "step_index": state.step_index,
+                        "query": query,
+                        "skills_root": str(skills_root),
+                        "count": len(recommendations),
+                        "top_skill": recommendations[0].get("name", ""),
+                        "recommendations": recommendations,
+                    },
+                )
+        self._refresh_knowledge_recommendations(state, scope, reason=reason)
+
+    def _refresh_knowledge_recommendations(self, state: RunState, scope: Scope, *, reason: str) -> None:
+        _ = scope
+        if not self.app_config.run.auto_knowledge_search:
             return
-        skills_root = self._skills_root()
-        recommendations = search_skills(
-            query=query,
-            skills_root=skills_root,
-            state=state,
+        max_results = max(1, int(self.app_config.run.max_auto_knowledge or 3))
+        recommendations = recommend_knowledge_for_state(
+            state,
             max_results=max_results,
+            include_untrusted=False,
         )
         if not recommendations:
             return
-        state.recommended_skills = recommendations
+        state.recommended_knowledge = recommendations
         self.session.record_event(
-            "skill_recommendations",
+            "knowledge_recommendations",
             {
                 "reason": reason,
                 "phase": state.phase,
                 "step_index": state.step_index,
-                "query": query,
-                "skills_root": str(skills_root),
                 "count": len(recommendations),
-                "top_skill": recommendations[0].get("name", ""),
+                "top_source_id": recommendations[0].get("source_id", ""),
                 "recommendations": recommendations,
             },
         )
@@ -3398,6 +3426,15 @@ class RunOrchestrator:
         output_root = self.app_config.run.output_dir
         sibling = output_root.parent / "skills"
         return str(sibling if sibling.exists() else output_root / "skills")
+
+    @staticmethod
+    def _runtime_memory_snapshot(state: RunState) -> dict[str, list[dict[str, Any]]]:
+        return {
+            "recommended_skills": [dict(item) for item in state.recommended_skills],
+            "loaded_skills": [dict(item) for item in state.loaded_skills],
+            "recommended_knowledge": [dict(item) for item in state.recommended_knowledge],
+            "loaded_knowledge": [dict(item) for item in state.loaded_knowledge],
+        }
 
     def _write_checkpoint(self, state: RunState, scope: Scope, event: str) -> None:
         budget_start_turn = int(getattr(state, "_run_budget_start_turn", 0) or 0)
@@ -3420,6 +3457,7 @@ class RunOrchestrator:
                 "decision_context": self._build_context_pack(state, scope),
                 "tool_registry": self.registry.serialized(include_hidden=True),
                 "mcp_client": mcp_client_snapshot(self._mcp_client_for(scope)),
+                **self._runtime_memory_snapshot(state),
             }
         )
         self._emit(
@@ -3451,6 +3489,7 @@ class RunOrchestrator:
             self.registry,
             session_index=self.session.load_session_index(),
             kali_shell_state=self.session.load_kali_shell_state(),
+            max_knowledge=self.app_config.run.max_auto_knowledge,
             max_steps=max_steps,
             remaining_steps=remaining_steps,
         )

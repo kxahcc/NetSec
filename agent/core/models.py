@@ -37,6 +37,8 @@ class RunConfig:
     mcp_stdio_command: tuple[str, ...] = ()
     auto_skill_search: bool = True
     max_auto_skills: int = 3
+    auto_knowledge_search: bool = True
+    max_auto_knowledge: int = 3
     interactive_attack_surface_selection: bool = True
     attack_surface_focus: str | None = None
     interactive_control_strategy_selection: bool = True

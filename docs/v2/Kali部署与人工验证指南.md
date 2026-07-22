@@ -156,6 +156,12 @@ curl http://127.0.0.1:8765/web-intel/passive-discovery/tools
 curl http://127.0.0.1:8765/model-provider
 ```
 
+创建 Engagement 后，可检查只读部署与流程 readiness。该接口只汇总状态，不执行工具、不写事件、不改变 gate：
+
+```bash
+curl http://127.0.0.1:8765/engagements/<engagement_id>/readiness
+```
+
 如果需要从 Kali VM 外部访问控制面，不要直接绑定 `0.0.0.0`。当前 alpha 只允许在显式 `--auth-enabled` 时解除非回环绑定保护；正式认证还在后续 P8 硬化阶段。
 
 ## 5. 人工验证流程
@@ -166,7 +172,7 @@ curl http://127.0.0.1:8765/model-provider
 | --- | --- | --- |
 | 1 | 创建 Engagement，输入授权 root domain | 页面显示 `ScopePolicySnapshot`，事件流出现 `engagement.created` |
 | 2 | 检查 Flow State | current phase 为 `asset_discovery`，recommended actions 提示运行 passive discovery 或导入候选资产 |
-| 3 | 在 `Model Provider` 面板配置 provider/model/base URL/API path/auth env/key | 页面显示 `key ready` 或 `key missing`；key 不出现在响应、事件或命令中 |
+| 3 | 检查 Readiness 面板并在 `Model Provider` 面板配置 provider/model/base URL/API path/auth env/key | Readiness 显示 loopback/auth、数据库、模型 key、Kali 工具、Stage2 gate、evidence/recovery、Knowledge/Skill 状态；key 不出现在响应、事件或命令中 |
 | 4 | 点击 `Run passive discovery` | Handoff 面板显示 dry-run planned commands；资产表出现 scope seed candidates；事件流出现 `passive_discovery.completed` 和 `assets.ingested`；Flow State 推进到 scope confirmation |
 | 5 | 点击 `Recommend skills` | Skill 面板展示 approved Skill 推荐，例如 `web-safe-recon`，用户可勾选 |
 | 6 | 可选：手工导入额外候选资产，例如 `www.example.test` | 资产表出现 `candidate`，事件流出现新的 `assets.ingested` |
@@ -197,10 +203,11 @@ curl http://127.0.0.1:8765/model-provider
 | 数据库模式 | in-memory 或 `sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3` |
 | 人工流程结果 | Engagement、candidate、approval、handoff preview 是否全部成功 |
 | Flow State 结果 | current_phase、metrics、blockers、recommended actions 是否随流程推进变化 |
+| Readiness 结果 | `/engagements/{id}/readiness` 的 overall_status、ready_for_kali_execution、ready_for_stage2、categories、install_hints 是否与 Kali 工具和流程状态一致 |
 | Web surface 结果 | assessed asset ids、planned commands、command results、artifact_uri/artifact_hash、URL/path/API/后台/登录/暴露面分类、service observations、relations、技术栈/CDN/WAF、候选 findings、warnings |
 | Web Security Candidates | assessment_present、assessed asset ids、surface summary、candidate findings、stage cap、evidence IDs |
 | Asset Graph 结果 | asset nodes、web_service nodes、relation edges、confidence、relation evidence IDs |
-| Report Preview | `report_id`、source/markdown hash、safety boundary、Web surface、Host runs、修复建议、audit trail 和 Markdown 下载是否可用 |
+| Report Preview | `report_id`、source/markdown hash、safety boundary、Web surface、Host runs、Readiness/Kali validation、修复建议、audit trail 和 Markdown 下载是否可用 |
 | Host run 结果 | 是否进入 prepared/running/succeeded/failed，PID、exit code、日志目录 |
 | 模型配置 | provider/model/base URL/API path/auth env、configured 状态；不要记录 key 值 |
 | 证据 | 终端输出、页面截图、事件列表、handoff invocation、Host run 日志 |
@@ -210,6 +217,7 @@ curl http://127.0.0.1:8765/model-provider
 - V1 runtime 与 `present` legacy 未改动。
 - Host run 当前可从 Web 准备、显式启动、记录 PID/日志路径并持久化状态；V1 checkpoint/证据回传、高危审批队列统一视图和取消/重试属于后续工作包。
 - Web Asset Agent 当前具备被动发现 dry-run 框架、受控本地 runner、归一化、去重、边界确认、多资产审批/拒绝、approved-only Web surface probe、assessment 覆盖 gate、真实执行 artifact 落盘、Nuclei safe policy、Web/API/后台/登录/暴露面基础分类、Web service observations、`hosts_service` relations、Web Security Candidates、Asset Graph alpha 和资产包构建；真实 OSINT connector 执行策略、截图、DNS/ASN/redirect 关系图、模板版本锁定和云暴露面仍在后续工作包。
-- Skill 当前具备 approved registry、上下文推荐和 Web 选择入口；自动草稿生成、脱敏评测、审核发布 UI 和 Knowledge/pgvector 语义检索仍在后续工作包。
-- 控制面已支持内存 store 和 SQLAlchemy SQL store；SQLite 用于 alpha 重启恢复验证，PostgreSQL/pgvector 生产部署和 Knowledge 向量库仍在 P6/P8 前置工作中。
+- Skill 当前具备 approved registry、上下文推荐和 Web 选择入口；自动草稿生成、脱敏评测和审核发布 UI 已在 alpha 链路中推进，完整离线评测与导入/导出仍在后续工作包。
+- Knowledge 当前具备可插拔 retrieval backend 与本地 hybrid 检索；`requirements.txt` 会安装 `scikit-learn` 用于 TF-IDF semantic rerank。PostgreSQL/pgvector、真实 embedding provider 和联网 Gateway 仍在 P6/P8 前置工作中。
+- 控制面已支持内存 store 和 SQLAlchemy SQL store；SQLite 用于 alpha 重启恢复验证，PostgreSQL/pgvector 生产部署仍在 P6/P8 前置工作中。
 - Operator Console 现在优先使用 React/Vite 入口 `/app/`；旧静态 console 仅作为回退入口保留。

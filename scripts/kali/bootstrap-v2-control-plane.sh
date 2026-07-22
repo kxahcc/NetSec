@@ -61,5 +61,8 @@ For restart-recovery validation:
 Open on the Kali VM:
   http://${HOST}:${PORT}/console/operator-console.html
 
+After creating an engagement, inspect read-only deployment readiness with:
+  curl http://${HOST}:${PORT}/engagements/<engagement_id>/readiness
+
 Keep HOST at 127.0.0.1 unless authentication is enabled.
 EOF

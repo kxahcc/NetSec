@@ -1,10 +1,17 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
 from agent.core.run_state import RunState
+
+_SKILL_SERVICE_ROOT = Path(__file__).resolve().parents[2] / "services" / "skill-service"
+if str(_SKILL_SERVICE_ROOT) not in sys.path:
+    sys.path.insert(0, str(_SKILL_SERVICE_ROOT))
+
+from netsec_skill_service import NetSecSkill, SkillRegistry, SkillStatus  # noqa: E402
 
 
 DEFAULT_SKILLS_ROOT = "artifacts/skills"
@@ -16,15 +23,15 @@ def load_skill_memory(
     names: list[str] | None = None,
     state: RunState | None = None,
     max_skills: int = 3,
+    include_registry_skills: bool = False,
+    registry: SkillRegistry | None = None,
 ) -> list[dict[str, Any]]:
     root = Path(skills_root)
-    if not root.exists():
-        return []
 
     skill_dirs = []
     if names:
         skill_dirs = [root / name for name in names]
-    else:
+    elif root.exists():
         skill_dirs = [path for path in sorted(root.iterdir()) if path.is_dir()]
 
     loaded = []
@@ -40,6 +47,10 @@ def load_skill_memory(
         summary = _summarize_skill(path, manifest, markdown_path, state)
         loaded.append(summary)
 
+    if include_registry_skills:
+        loaded.extend(_load_registry_skills(state=state, registry=registry))
+
+    loaded = _dedupe_loaded_skills(loaded)
     loaded.sort(key=lambda item: item.get("score", 0), reverse=True)
     return loaded[:max_skills]
 
@@ -50,10 +61,18 @@ def search_skills(
     skills_root: str | Path = DEFAULT_SKILLS_ROOT,
     state: RunState | None = None,
     max_results: int = 5,
+    include_registry_skills: bool = False,
+    registry: SkillRegistry | None = None,
 ) -> list[dict[str, Any]]:
     """Return ranked skill summaries for model-visible skill_search calls."""
 
-    skills = load_skill_memory(skills_root=skills_root, state=state, max_skills=100)
+    skills = load_skill_memory(
+        skills_root=skills_root,
+        state=state,
+        max_skills=100,
+        include_registry_skills=include_registry_skills,
+        registry=registry,
+    )
     query_terms = {term for term in query.lower().replace("/", " ").replace("-", " ").split() if term}
     phase_terms = set()
     if state is not None:
@@ -87,6 +106,7 @@ def search_skills(
                 "path": skill.get("path", ""),
                 "score": score,
                 "mode": skill.get("mode", ""),
+                "source_kind": skill.get("source_kind", ""),
                 "source_run_id": skill.get("source_run_id", ""),
                 "success_levels": skill.get("success_levels", {}),
                 "requires": skill.get("requires", {}),
@@ -107,6 +127,8 @@ def load_skill_by_name(
     skills_root: str | Path = DEFAULT_SKILLS_ROOT,
     state: RunState | None = None,
     max_chars: int = 6000,
+    include_registry_skills: bool = False,
+    registry: SkillRegistry | None = None,
 ) -> dict[str, Any]:
     """Load one skill package in a compact form suitable for LLM context."""
 
@@ -120,17 +142,26 @@ def load_skill_by_name(
         try:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
-            continue
-        summary = _summarize_skill(path, manifest, markdown_path, state)
-        markdown = ""
-        if markdown_path.exists():
-            markdown = markdown_path.read_text(encoding="utf-8")
-        return {
-            **summary,
-            "kind": "agent_loaded_skill_v1",
-            "manifest": manifest,
-            "guidance": markdown[:max_chars],
-        }
+                continue
+            summary = _summarize_skill(path, manifest, markdown_path, state)
+            markdown = ""
+            if markdown_path.exists():
+                markdown = markdown_path.read_text(encoding="utf-8")
+            return {
+                **summary,
+                "kind": "agent_loaded_skill_v1",
+                "manifest": manifest,
+                "guidance": markdown[:max_chars],
+            }
+    if include_registry_skills:
+        for skill in _candidate_registry_skills(name, registry=registry):
+            summary = _summarize_registry_skill(skill, state)
+            return {
+                **summary,
+                "kind": "agent_loaded_approved_skill_v1",
+                "manifest": skill.model_dump(mode="json"),
+                "guidance": skill.body[:max_chars],
+            }
     raise FileNotFoundError(f"Skill not found: {name}")
 
 
@@ -202,6 +233,7 @@ def _summarize_skill(
         "name": str(manifest.get("name") or path.name),
         "path": str(path),
         "score": score,
+        "source_kind": "run_skill_memory",
         "mode": str(manifest.get("mode") or ""),
         "planner": str(manifest.get("planner") or ""),
         "source_run_id": str(manifest.get("source_run_id") or ""),
@@ -211,6 +243,117 @@ def _summarize_skill(
         "requires": manifest.get("requires") if isinstance(manifest.get("requires"), dict) else {},
         "guidance_preview": markdown_preview,
     }
+
+
+def _load_registry_skills(*, state: RunState | None, registry: SkillRegistry | None = None) -> list[dict[str, Any]]:
+    active_registry = registry or SkillRegistry()
+    loaded: list[dict[str, Any]] = []
+    for skill in active_registry.list_skills(statuses=(SkillStatus.APPROVED,)):
+        loaded.append(_summarize_registry_skill(skill, state))
+    return loaded
+
+
+def _candidate_registry_skills(name: str, *, registry: SkillRegistry | None = None) -> list[NetSecSkill]:
+    active_registry = registry or SkillRegistry()
+    normalized = _normalize_skill_name(name)
+    matches: list[NetSecSkill] = []
+    for skill in active_registry.list_skills(statuses=tuple(SkillStatus)):
+        if _normalize_skill_name(skill.name) == normalized:
+            matches.append(skill)
+    seen: set[tuple[str, str, str]] = set()
+    unique: list[NetSecSkill] = []
+    for skill in matches:
+        key = (skill.name, skill.version, skill.status.value)
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(skill)
+    return unique
+
+
+def _summarize_registry_skill(skill: NetSecSkill, state: RunState | None) -> dict[str, Any]:
+    score = 0
+    if state is not None:
+        score += _score_registry_skill(skill, state)
+    score += len(skill.evidence_requirements)
+    if skill.review.sanitized:
+        score += 3
+    summary = " ".join(part for part in (skill.title or skill.name, skill.summary) if part)
+    body_preview = " ".join(skill.body.split())[:1200]
+    return {
+        "kind": "agent_skill_memory_v1",
+        "name": skill.name,
+        "path": skill.path or "",
+        "score": score,
+        "source_kind": "approved_skill_registry",
+        "mode": str(skill.risk.value or ""),
+        "planner": "registry",
+        "source_run_id": skill.source_run_id or "",
+        "success_levels": {"approved": skill.status is SkillStatus.APPROVED},
+        "tool_sequence": [],
+        "safety": [str(item) for item in skill.evidence_requirements][:8],
+        "requires": {
+            "review_sanitized": skill.review.sanitized,
+            "reviewed_by": skill.review.reviewed_by or "",
+            "reviewed_at": skill.review.reviewed_at.isoformat() if skill.review.reviewed_at else "",
+        },
+        "summary": summary,
+        "guidance_preview": body_preview,
+        "applies_to": skill.applies_to.model_dump(mode="json"),
+        "risk": skill.risk.value,
+        "version": skill.version,
+        "status": skill.status.value,
+    }
+
+
+def _score_registry_skill(skill: NetSecSkill, state: RunState) -> int:
+    score = 0
+    phase = str(state.phase).lower()
+    mode = str(state.intent.mode).lower()
+    text = " ".join(part for part in (skill.name, skill.title or "", skill.summary, skill.body) if part).lower()
+    if phase and phase in text:
+        score += 2
+    if mode and mode in text:
+        score += 2
+    if mode and mode == str(skill.risk.value).lower():
+        score += 2
+    if state.services:
+        open_services = {service.service.lower() for service in state.services if service.state == "open" and service.service}
+        if open_services and set(skill.applies_to.services) & open_services:
+            score += 5
+    if state.hypotheses:
+        hyp_services = {hypothesis.service.lower() for hypothesis in state.hypotheses if hypothesis.service}
+        if hyp_services and set(skill.applies_to.services) & hyp_services:
+            score += 4
+        hyp_cves = {hypothesis.cve.lower() for hypothesis in state.hypotheses if hypothesis.cve}
+        if hyp_cves and any(cve in " ".join(skill.evidence_requirements).lower() or cve in skill.summary.lower() for cve in hyp_cves):
+            score += 4
+    if state.selected_target:
+        target_text = state.selected_target.lower()
+        if target_text in skill.summary.lower() or target_text in (skill.title or "").lower():
+            score += 2
+    return score
+
+
+def _dedupe_loaded_skills(skills: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    deduped: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for skill in sorted(
+        skills,
+        key=lambda item: (
+            int(item.get("score", 0) or 0),
+            1 if str(item.get("source_kind") or "") == "approved_skill_registry" else 0,
+            str(item.get("name") or ""),
+            str(item.get("path") or ""),
+        ),
+        reverse=True,
+    ):
+        key = str(skill.get("name") or "").strip().lower()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        deduped.append(skill)
+    return deduped
 
 
 def _skill_summary_preview(skill: dict[str, Any]) -> str:

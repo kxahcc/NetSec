@@ -19,6 +19,7 @@ from .models import (
     KnowledgeTrustLevel,
 )
 from .registry import KnowledgeRegistry, _split_frontmatter, default_runtime_knowledge_root, load_knowledge_file
+from .sql_store import KnowledgeSqlCatalogStore
 
 
 class KnowledgeCatalogStore:
@@ -34,12 +35,14 @@ class KnowledgeCatalogStore:
         runtime_root: str | Path | None = None,
         index_snapshot_path: str | Path | None = None,
         registry: KnowledgeRegistry | None = None,
+        sql_store: KnowledgeSqlCatalogStore | None = None,
     ) -> None:
         self.runtime_root = Path(runtime_root) if runtime_root is not None else default_runtime_knowledge_root()
         self.index_snapshot_path = (
             Path(index_snapshot_path) if index_snapshot_path is not None else self.runtime_root / "INDEX.json"
         )
         self.registry = registry or KnowledgeRegistry()
+        self.sql_store = sql_store
 
     def list_catalog(
         self,
@@ -159,6 +162,17 @@ class KnowledgeCatalogStore:
         }
         self.index_snapshot_path.parent.mkdir(parents=True, exist_ok=True)
         self.index_snapshot_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        if self.sql_store is not None:
+            self.sql_store.sync_registry(
+                self.registry,
+                generated_at=generated_at,
+                backend="file_registry",
+                index_snapshot_path=self.index_snapshot_path,
+                extra_metadata={
+                    "snapshot_source_count": source_count,
+                    "snapshot_chunk_count": chunk_count,
+                },
+            )
         return KnowledgeReindexResponse(
             reindexed_at=generated_at,
             index_snapshot_path=str(self.index_snapshot_path),

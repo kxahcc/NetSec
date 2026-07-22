@@ -13,6 +13,9 @@ import type {
   FlowStateResponse,
   HealthStatus,
   HandoffPreviewResponse,
+  HostRunEvidenceSyncResponse,
+  HostRunEvidenceSyncListResponse,
+  HostEvidenceArtifactSummary,
   HostRunRecoveryResponse,
   HostRunRecord,
   HostRunResumeResponse,
@@ -21,6 +24,7 @@ import type {
   KnowledgeSearchHit,
   KnowledgeSearchResponse,
   ModelProviderStatus,
+  ReadinessResponse,
   ReportResponse,
   SkillDraftSummary,
   SkillRecommendation,
@@ -62,9 +66,9 @@ function hostRunTargetLabel(run?: HostRunRecord | null): string {
   return String(target?.host || target?.ip || target?.url || target?.service || target?.asset_id || "-");
 }
 
-function skillNames(rows: Array<Record<string, unknown>> = []): string {
+function memoryNames(rows: Array<Record<string, unknown>> = []): string {
   return rows
-    .map((row) => String(row.name || row.skill_name || ""))
+    .map((row) => String(row.name || row.skill_name || row.source_id || row.title || ""))
     .filter(Boolean)
     .join(", ");
 }
@@ -77,6 +81,29 @@ function latestRecapHeadline(recovery: HostRunRecoveryResponse | null): string {
   const latest = objectValue(recovery?.latest_recap);
   const recap = objectValue(latest?.recap);
   return String(recap?.headline || latest?.headline || "");
+}
+
+function evidenceStageCounts(rows: EvidenceReference[]): Record<string, number> {
+  return rows.reduce<Record<string, number>>((counts, row) => {
+    const stage = String(row.stage || "unknown");
+    counts[stage] = (counts[stage] || 0) + 1;
+    return counts;
+  }, {});
+}
+
+function artifactKindCounts(rows: HostEvidenceArtifactSummary[] = []): Record<string, number> {
+  return rows.reduce<Record<string, number>>((counts, row) => {
+    const kind = String(row.kind || "artifact");
+    counts[kind] = (counts[kind] || 0) + 1;
+    return counts;
+  }, {});
+}
+
+function readinessTone(status?: string): string {
+  if (status === "ok") return "ok";
+  if (status === "blocked") return "danger";
+  if (status === "warn" || status === "pending") return "warn";
+  return "neutral";
 }
 
 function json(value: unknown): string {
@@ -195,7 +222,13 @@ export default function App() {
   const [webAssessment, setWebAssessment] = useState<WebAssessmentResponse | null>(null);
   const [assetGraph, setAssetGraph] = useState<AssetGraphResponse | null>(null);
   const [flowState, setFlowState] = useState<FlowStateResponse | null>(null);
+  const [readiness, setReadiness] = useState<ReadinessResponse | null>(null);
   const [evidenceRefs, setEvidenceRefs] = useState<EvidenceReference[]>([]);
+  const [hostEvidenceSyncs, setHostEvidenceSyncs] = useState<HostRunEvidenceSyncListResponse["syncs"]>([]);
+  const [selectedHostEvidenceSyncId, setSelectedHostEvidenceSyncId] = useState("");
+  const [selectedHostEvidenceSyncDetail, setSelectedHostEvidenceSyncDetail] = useState<HostRunEvidenceSyncResponse | null>(null);
+  const [hostEvidenceArtifactScope, setHostEvidenceArtifactScope] = useState<"all" | "raw" | "support">("all");
+  const [hostEvidenceArtifactSearch, setHostEvidenceArtifactSearch] = useState("");
   const [hostRuns, setHostRuns] = useState<HostRunRecord[]>([]);
   const [selectedHostRunId, setSelectedHostRunId] = useState("");
   const [hostRunRecovery, setHostRunRecovery] = useState<HostRunRecoveryResponse | null>(null);
@@ -223,6 +256,66 @@ export default function App() {
     () => hostRuns.find((run) => run.run_id === selectedHostRunId) || null,
     [hostRuns, selectedHostRunId],
   );
+  const evidenceCounts = useMemo(() => evidenceStageCounts(evidenceRefs), [evidenceRefs]);
+  const latestHostEvidenceSync = useMemo(
+    () => hostEvidenceSyncs[0] || null,
+    [hostEvidenceSyncs],
+  );
+  const hostEvidenceSyncsForSelectedRun = useMemo(
+    () => (selectedHostRunId ? hostEvidenceSyncs.filter((sync) => sync.run_id === selectedHostRunId) : hostEvidenceSyncs),
+    [hostEvidenceSyncs, selectedHostRunId],
+  );
+  const selectedHostEvidenceSync = useMemo(
+    () =>
+      hostEvidenceSyncs.find((sync) => sync.sync_id === selectedHostEvidenceSyncId) ||
+      hostEvidenceSyncsForSelectedRun[0] ||
+      latestHostEvidenceSync ||
+      null,
+    [hostEvidenceSyncs, hostEvidenceSyncsForSelectedRun, latestHostEvidenceSync, selectedHostEvidenceSyncId],
+  );
+  const selectedHostEvidenceSyncRecord = useMemo(
+    () => selectedHostEvidenceSyncDetail?.sync || selectedHostEvidenceSync || null,
+    [selectedHostEvidenceSync, selectedHostEvidenceSyncDetail],
+  );
+  const selectedHostEvidenceArtifactCounts = useMemo(
+    () => artifactKindCounts(selectedHostEvidenceSyncRecord?.artifacts || []),
+    [selectedHostEvidenceSyncRecord],
+  );
+  const selectedHostEvidenceArtifactRefs = useMemo(
+    () => evidenceStageCounts(selectedHostEvidenceSyncRecord?.evidence_refs || []),
+    [selectedHostEvidenceSyncRecord],
+  );
+  const selectedHostEvidenceRecovery = useMemo(
+    () => selectedHostEvidenceSyncDetail?.recovery || (selectedHostRun?.run_id === selectedHostEvidenceSyncRecord?.run_id ? hostRunRecovery : null),
+    [hostRunRecovery, selectedHostEvidenceSyncDetail, selectedHostEvidenceSyncRecord?.run_id, selectedHostRun?.run_id],
+  );
+  const selectedHostEvidenceArtifacts = useMemo(() => {
+    const rows = selectedHostEvidenceSyncRecord?.artifacts || [];
+    const query = hostEvidenceArtifactSearch.trim().toLowerCase();
+    return rows.filter((artifact) => {
+      if (hostEvidenceArtifactScope === "raw" && artifact.kind !== "raw") {
+        return false;
+      }
+      if (hostEvidenceArtifactScope === "support" && artifact.kind === "raw") {
+        return false;
+      }
+      if (!query) {
+        return true;
+      }
+      const haystack = [
+        artifact.kind,
+        artifact.artifact_uri,
+        artifact.artifact_hash,
+        artifact.evidence_type,
+        artifact.tool_id,
+        artifact.stream,
+        artifact.sequence,
+      ]
+        .map((value) => String(value || "").toLowerCase())
+        .join(" ");
+      return haystack.includes(query);
+    });
+  }, [hostEvidenceArtifactScope, hostEvidenceArtifactSearch, selectedHostEvidenceSyncRecord]);
   const missingPassiveTools = useMemo(
     () => passiveTools.filter((tool) => !tool.available).map((tool) => tool.binary),
     [passiveTools],
@@ -272,6 +365,26 @@ export default function App() {
       return hostRuns[hostRuns.length - 1]?.run_id || "";
     });
   }, [hostRuns]);
+
+  useEffect(() => {
+    if (!hostEvidenceSyncsForSelectedRun.length) {
+      setSelectedHostEvidenceSyncId("");
+      return;
+    }
+    setSelectedHostEvidenceSyncId((current) =>
+      hostEvidenceSyncsForSelectedRun.some((sync) => sync.sync_id === current)
+        ? current
+        : hostEvidenceSyncsForSelectedRun[0]?.sync_id || "",
+    );
+  }, [hostEvidenceSyncsForSelectedRun]);
+
+  useEffect(() => {
+    if (!currentEngagementId || !selectedHostEvidenceSyncId) {
+      setSelectedHostEvidenceSyncDetail(null);
+      return;
+    }
+    void loadHostEvidenceSyncDetail(currentEngagementId, selectedHostEvidenceSyncId);
+  }, [currentEngagementId, selectedHostEvidenceSyncId]);
 
   useEffect(() => {
     void refreshGlobal();
@@ -344,6 +457,8 @@ export default function App() {
       assessmentPayload,
       graphPayload,
       evidencePayload,
+      readinessPayload,
+      hostEvidenceSyncPayload,
       hostRunPayload,
       eventPayload,
       reportPayload,
@@ -353,6 +468,8 @@ export default function App() {
       safe(api.webAssessment(engagementId) as Promise<WebAssessmentResponse>),
       safe(api.assetGraph(engagementId) as Promise<AssetGraphResponse>),
       safe(api.evidence(engagementId) as Promise<{ evidence_refs: EvidenceReference[] }>),
+      safe(api.readiness(engagementId) as Promise<ReadinessResponse>),
+      safe(api.hostEvidenceSyncs(engagementId) as Promise<HostRunEvidenceSyncListResponse>),
       safe(api.hostRuns(engagementId) as Promise<{ host_runs: HostRunRecord[] }>),
       safe(api.events(engagementId) as Promise<{ events: AgentEvent[] }>),
       safe(api.report(engagementId) as Promise<ReportResponse>),
@@ -362,6 +479,8 @@ export default function App() {
     if (assessmentPayload) setWebAssessment(assessmentPayload);
     if (graphPayload) setAssetGraph(graphPayload);
     if (evidencePayload) setEvidenceRefs(evidencePayload.evidence_refs || []);
+    if (readinessPayload) setReadiness(readinessPayload);
+    if (hostEvidenceSyncPayload) setHostEvidenceSyncs(hostEvidenceSyncPayload.syncs || []);
     if (hostRunPayload) setHostRuns(hostRunPayload.host_runs || []);
     if (eventPayload) setEvents(eventPayload.events || []);
     if (reportPayload) setReport(reportPayload);
@@ -388,6 +507,65 @@ export default function App() {
         ? `Recovery loaded for ${runId}.`
         : `No SessionStore artifacts found yet for ${runId}.`,
     );
+  }
+
+  async function loadHostEvidenceSyncDetail(engagementId = currentEngagementId, syncId = selectedHostEvidenceSyncId) {
+    if (!engagementId || !syncId) {
+      setSelectedHostEvidenceSyncDetail(null);
+      return;
+    }
+    const payload = await safe(api.hostEvidenceSyncDetail(engagementId, syncId) as Promise<HostRunEvidenceSyncResponse>);
+    setSelectedHostEvidenceSyncDetail(payload);
+  }
+
+  async function syncHostRunEvidence() {
+    if (!currentEngagementId || !selectedHostRunId) {
+      throw new Error("Select a Host run first.");
+    }
+    const payload = (await api.syncHostRunEvidence(currentEngagementId, selectedHostRunId, {
+      actor_id: "operator",
+    })) as HostRunEvidenceSyncResponse;
+    setHostRunRecovery(payload.recovery);
+    setSelectedHostEvidenceSyncDetail(payload);
+    setSelectedHostEvidenceSyncId(payload.sync.sync_id);
+    setHostEvidenceSyncs((current) => {
+      const merged = [payload.sync, ...current];
+      const seen = new Set<string>();
+      return merged.filter((sync) => {
+        if (seen.has(sync.sync_id)) {
+          return false;
+        }
+        seen.add(sync.sync_id);
+        return true;
+      });
+    });
+    setEvents((current) => {
+      if (current.some((event) => event.event_id === payload.event.event_id)) {
+        return current;
+      }
+      return [...current, payload.event];
+    });
+    setEvidenceRefs((current) => {
+      const merged = [...payload.sync.evidence_refs, ...current];
+      const seen = new Set<string>();
+      return merged.filter((ref) => {
+        if (seen.has(ref.evidence_id)) {
+          return false;
+        }
+        seen.add(ref.evidence_id);
+        return true;
+      });
+    });
+    setRecoveryCheckpointInput("latest");
+    setNotice(`Synced ${payload.sync.evidence_ref_count} evidence ref(s) for ${payload.host_run.run_id}.`);
+    setRecoveryNotice(
+      payload.sync.evidence_ref_count
+        ? `Synced Host evidence for ${payload.host_run.run_id}.`
+        : `No syncable evidence discovered for ${payload.host_run.run_id}.`,
+    );
+    await refreshGlobal();
+    await refreshEngagement(currentEngagementId);
+    await loadHostRunRecovery(currentEngagementId, selectedHostRunId);
   }
 
   async function prepareResumeHostRun() {
@@ -756,6 +934,7 @@ export default function App() {
             {modelProvider ? `${modelProvider.provider}/${modelProvider.model}` : "model ..."}
           </Badge>
           <Badge tone={flowState?.ready_for_handoff ? "ok" : "neutral"}>{flowState?.current_phase || "no engagement"}</Badge>
+          <Badge tone={readinessTone(readiness?.overall_status)}>{readiness?.overall_status || "readiness ..."}</Badge>
           <Badge tone={busy ? "warn" : "ok"}>{busy ? "working" : "ready"}</Badge>
         </div>
       </header>
@@ -922,6 +1101,66 @@ export default function App() {
             </>
           ) : (
             <Empty>Create an engagement to see stage gates and recommended actions.</Empty>
+          )}
+        </Panel>
+
+        <Panel title="Readiness" eyebrow="Kali validation" span="span-4">
+          {readiness ? (
+            <>
+              <div className="summary-strip">
+                <Badge tone={readinessTone(readiness.overall_status)}>{readiness.overall_status}</Badge>
+                <Badge tone={readiness.ready_for_kali_execution ? "ok" : "warn"}>
+                  Kali {readiness.ready_for_kali_execution ? "ready" : "needs setup"}
+                </Badge>
+                <Badge tone={readiness.ready_for_stage2 ? "ok" : "warn"}>
+                  Stage2 {readiness.ready_for_stage2 ? "ready" : "gated"}
+                </Badge>
+              </div>
+              <div className="metric-grid">
+                <span>{String(readiness.metrics.missing_tool_count || 0)} missing tools</span>
+                <span>{String(readiness.metrics.host_evidence_sync_count || 0)} syncs</span>
+                <span>{String(readiness.metrics.skill_draft_count || 0)} drafts</span>
+                <span>{String(readiness.metrics.knowledge_source_count || 0)} knowledge</span>
+              </div>
+              {readiness.blockers.length > 0 && (
+                <div className="warning-box">
+                  {readiness.blockers.slice(0, 3).map((blocker) => (
+                    <p key={blocker}>{blocker}</p>
+                  ))}
+                </div>
+              )}
+              <div className="compact-list">
+                {readiness.categories.map((category) => (
+                  <p key={category.category_id}>
+                    <strong>{category.title}</strong> <Badge tone={readinessTone(category.status)}>{category.status}</Badge>
+                    <span>
+                      {category.summary}{" "}
+                      {category.checks
+                        .slice(0, 2)
+                        .map((check) => `${check.title}: ${check.status}`)
+                        .join(" / ")}
+                    </span>
+                  </p>
+                ))}
+              </div>
+              <h3>Missing Kali tools</h3>
+              <div className="compact-list">
+                {readiness.install_hints
+                  .filter((hint) => !hint.present)
+                  .slice(0, 6)
+                  .map((hint) => (
+                    <p key={hint.tool}>
+                      <strong>{hint.tool}</strong>
+                      <span>
+                        {hint.stage} · verify: {hint.verify_command}
+                      </span>
+                    </p>
+                  ))}
+                {!readiness.install_hints.some((hint) => !hint.present) && <Empty>Required tools are visible on PATH.</Empty>}
+              </div>
+            </>
+          ) : (
+            <Empty>Create an engagement to validate Kali readiness.</Empty>
           )}
         </Panel>
 
@@ -1423,6 +1662,11 @@ export default function App() {
             </table>
           </div>
           <h3>Evidence refs</h3>
+          <div className="summary-strip">
+            <span>{evidenceCounts.web_asset || 0} Stage 1</span>
+            <span>{evidenceCounts.host_pentest || 0} Stage 2</span>
+            <span>{evidenceRefs.length} total</span>
+          </div>
           <div className="compact-list">
             {evidenceRefs.slice(0, 6).map((ref) => (
               <p key={ref.evidence_id}>
@@ -1430,6 +1674,282 @@ export default function App() {
               </p>
             ))}
             {!evidenceRefs.length && <Empty>No evidence refs yet.</Empty>}
+          </div>
+
+          <h3>Host evidence syncs</h3>
+          <div className="summary-strip">
+            <span>{hostEvidenceSyncs.length} sync package(s)</span>
+            <span>{hostEvidenceSyncs.reduce((count, sync) => count + sync.evidence_ref_count, 0)} evidence refs</span>
+            <span>{hostEvidenceSyncs.reduce((count, sync) => count + sync.artifact_count, 0)} artifacts</span>
+            <span>{new Set(hostEvidenceSyncs.map((sync) => sync.run_id)).size} run(s)</span>
+          </div>
+          {selectedHostEvidenceSyncRecord ? (
+            <div className="callout">
+              <p>
+                <strong>{selectedHostEvidenceSyncRecord.sync_id}</strong> / {selectedHostEvidenceSyncRecord.run_id}
+                {selectedHostEvidenceSyncRecord.sync_id === latestHostEvidenceSync?.sync_id && <Badge tone="ready">latest</Badge>}
+                {selectedHostEvidenceSyncRecord.sync_id === selectedHostEvidenceSyncId && <Badge tone="ok">inspecting</Badge>}
+              </p>
+              <p>
+                Event{" "}
+                {selectedHostEvidenceSyncDetail?.event.event_id
+                  ? compact(selectedHostEvidenceSyncDetail.event.event_id, 26)
+                  : "loading lineage"}{" "}
+                / {selectedHostEvidenceSyncDetail?.event.event_type || "sync event"} /{" "}
+                {selectedHostEvidenceSyncDetail ? compact(selectedHostEvidenceSyncDetail.event.created_at, 18) : "-"}
+              </p>
+              <p>
+                Run dir {compact(selectedHostEvidenceSyncRecord.run_dir, 72)} / session{" "}
+                {selectedHostEvidenceSyncRecord.session_available
+                  ? compact(selectedHostEvidenceSyncRecord.session_dir || "-", 72)
+                  : "missing"}
+              </p>
+              <p>
+                Latest recap{" "}
+                {compact(selectedHostEvidenceSyncRecord.latest_recap_headline || selectedHostEvidenceSyncRecord.latest_checkpoint || "-", 72)} /{" "}
+                {selectedHostEvidenceSyncRecord.evidence_ref_count} evidence ref(s)
+              </p>
+              <p>
+                Artifacts {selectedHostEvidenceSyncRecord.artifact_count} / {selectedHostEvidenceSyncRecord.raw_artifact_count} raw /{" "}
+                {selectedHostEvidenceSyncRecord.support_artifact_count} support
+                {Object.keys(selectedHostEvidenceArtifactCounts).length
+                  ? ` / ${Object.entries(selectedHostEvidenceArtifactCounts)
+                      .map(([kind, count]) => `${kind}:${count}`)
+                      .join(", ")}`
+                  : ""}
+              </p>
+              <p>{selectedHostEvidenceSyncRecord.warnings.length ? selectedHostEvidenceSyncRecord.warnings.join(" / ") : "No sync warnings."}</p>
+              <div className="button-row">
+                <input
+                  value={hostEvidenceArtifactSearch}
+                  onChange={(event) => setHostEvidenceArtifactSearch(event.target.value)}
+                  placeholder="Filter artifact path, hash, tool, stream"
+                  aria-label="Artifact filter"
+                />
+                <select
+                  value={hostEvidenceArtifactScope}
+                  onChange={(event) => setHostEvidenceArtifactScope(event.target.value as "all" | "raw" | "support")}
+                  aria-label="Artifact scope"
+                >
+                  <option value="all">All artifacts</option>
+                  <option value="raw">Raw only</option>
+                  <option value="support">Support only</option>
+                </select>
+              </div>
+              {selectedHostEvidenceArtifacts.length > 0 ? (
+                <div className="table-shell compact-table">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Kind</th>
+                        <th>Artifact</th>
+                        <th>Type</th>
+                        <th>Observed</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {selectedHostEvidenceArtifacts.slice(0, 8).map((artifact) => (
+                        <tr key={`${selectedHostEvidenceSyncRecord.sync_id}-${artifact.kind}-${artifact.sequence}-${artifact.artifact_uri}`}>
+                          <td>{artifact.kind}</td>
+                          <td>
+                            <div>{compact(artifact.artifact_uri, 64)}</div>
+                            <div className="muted">
+                              {artifact.artifact_hash ? compact(artifact.artifact_hash, 40) : "-"} / seq {artifact.sequence}
+                            </div>
+                          </td>
+                          <td>
+                            {artifact.evidence_type}
+                            <div className="muted">
+                              {artifact.tool_id || "-"}{artifact.stream ? ` / ${artifact.stream}` : ""}
+                            </div>
+                          </td>
+                          <td>{compact(artifact.observed_at, 18)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <Empty>No artifact summaries match the current filter.</Empty>
+              )}
+              <h4>Sync evidence refs</h4>
+              <div className="summary-strip">
+                <span>{selectedHostEvidenceSyncRecord.evidence_ref_count} ref(s)</span>
+                <span>{selectedHostEvidenceArtifactRefs.web_asset || 0} Stage 1</span>
+                <span>{selectedHostEvidenceArtifactRefs.host_pentest || 0} Stage 2</span>
+              </div>
+              {selectedHostEvidenceSyncRecord.evidence_refs.length > 0 ? (
+                <div className="table-shell compact-table">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Stage</th>
+                        <th>Target</th>
+                        <th>Evidence</th>
+                        <th>Artifact</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {selectedHostEvidenceSyncRecord.evidence_refs.slice(0, 6).map((ref) => (
+                        <tr key={ref.evidence_id}>
+                          <td>{ref.stage}</td>
+                          <td>{targetLabel(ref.target_binding)}</td>
+                          <td>
+                            <div>{ref.evidence_type}</div>
+                            <div className="muted">
+                              {ref.artifact_hash ? compact(ref.artifact_hash, 38) : "-"} / confidence {ref.confidence.toFixed(2)}
+                            </div>
+                          </td>
+                          <td>
+                            <div>{compact(ref.artifact_uri, 56)}</div>
+                            <div className="muted">{compact(ref.observed_at, 18)}</div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <Empty>No sync evidence refs recorded yet.</Empty>
+              )}
+              {selectedHostEvidenceRecovery ? (
+                <>
+                  <h4>Recovery capsule</h4>
+                  <div className="summary-strip">
+                    <span>{selectedHostEvidenceRecovery.session_index.latest_phase || selectedHostEvidenceRecovery.flow.latest_phase || "idle"}</span>
+                    <span>step {selectedHostEvidenceRecovery.session_index.latest_step_index || selectedHostEvidenceRecovery.flow.latest_step_index || 0}</span>
+                    <span>{selectedHostEvidenceRecovery.session_index.checkpoint_count || selectedHostEvidenceRecovery.flow.checkpoint_count || 0} checkpoint(s)</span>
+                    <span>{selectedHostEvidenceRecovery.session_index.resume_ready ? "resume ready" : "not ready"}</span>
+                    <span>{selectedHostEvidenceRecovery.session_index.source_run_id ? `fork ${compact(selectedHostEvidenceRecovery.session_index.source_run_id, 18)}` : "no fork"}</span>
+                  </div>
+                  <div className="table-shell compact-table">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Checkpoint</th>
+                          <th>Phase / step</th>
+                          <th>Pending</th>
+                          <th>Created</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {selectedHostEvidenceRecovery.checkpoint_summaries.length ? (
+                          selectedHostEvidenceRecovery.checkpoint_summaries.slice(-4).map((checkpoint) => (
+                            <tr key={`${selectedHostEvidenceRecovery.run_id}-${checkpoint.checkpoint_id}`}>
+                              <td>
+                                <strong>{checkpoint.checkpoint_id}</strong>
+                                {checkpoint.is_latest && <Badge tone="ready">latest</Badge>}
+                              </td>
+                              <td>
+                                {checkpoint.phase || "-"} / step {checkpoint.step_index}
+                                <div className="muted">{checkpoint.event || "checkpoint"}</div>
+                              </td>
+                              <td>{checkpoint.pending_actions.join(", ") || "-"}</td>
+                              <td>{compact(checkpoint.created_at, 18)}</td>
+                            </tr>
+                          ))
+                        ) : (
+                          <tr>
+                            <td colSpan={4}>No checkpoint trail recorded yet.</td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div className="table-shell compact-table">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Timestamp</th>
+                          <th>Event</th>
+                          <th>Summary</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {selectedHostEvidenceRecovery.transcript_tail.length ? (
+                          selectedHostEvidenceRecovery.transcript_tail.slice(-6).map((entry) => (
+                            <tr key={`${selectedHostEvidenceRecovery.run_id}-${entry.timestamp}-${entry.event_type}-${entry.summary}`}>
+                              <td>{compact(entry.timestamp, 18)}</td>
+                              <td>
+                                {entry.event_type}
+                                <div className="muted">
+                                  {entry.phase || "-"} / step {entry.step_index ?? "-"}
+                                </div>
+                              </td>
+                              <td>{compact(entry.summary, 96)}</td>
+                            </tr>
+                          ))
+                        ) : (
+                          <tr>
+                            <td colSpan={3}>No transcript tail available.</td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              ) : (
+                <Empty>Recovery capsule not loaded yet.</Empty>
+              )}
+            </div>
+          ) : (
+            <Empty>No Host evidence syncs yet.</Empty>
+          )}
+          <p className="muted">
+            {selectedHostRunId
+              ? `Filtered to run ${selectedHostRunId}. Inspect another Host run to switch the view.`
+              : "Showing all synced Host evidence packages, newest first."}
+          </p>
+          <div className="table-shell compact-table">
+            <table>
+              <thead>
+                <tr>
+                  <th>Sync</th>
+                  <th>Run / synced</th>
+                  <th>Refs</th>
+                  <th>Artifacts</th>
+                  <th>Snapshot</th>
+                  <th>Recap / warnings</th>
+                </tr>
+              </thead>
+              <tbody>
+                {hostEvidenceSyncsForSelectedRun.map((sync) => (
+                  <tr key={sync.sync_id} className={sync.sync_id === selectedHostEvidenceSync?.sync_id ? "row-selected" : ""}>
+                    <td>
+                      <strong>{sync.sync_id}</strong>
+                      {sync.run_id === selectedHostRunId && <Badge tone="ready">selected run</Badge>}
+                      {sync.sync_id === selectedHostEvidenceSyncId && <Badge tone="ok">inspecting</Badge>}
+                      <div>
+                        <button className="mini" onClick={() => setSelectedHostEvidenceSyncId(sync.sync_id)}>
+                          Inspect
+                        </button>
+                      </div>
+                    </td>
+                    <td>
+                      {sync.run_id}
+                      <div className="muted">{compact(sync.synced_at, 18)}</div>
+                    </td>
+                    <td>{sync.evidence_ref_count}</td>
+                    <td>
+                      {sync.artifact_count}
+                      <div className="muted">{sync.raw_artifact_count} raw / {sync.support_artifact_count} support</div>
+                    </td>
+                    <td>
+                      <Badge tone={sync.snapshot_ok ? "ok" : "warn"}>{sync.snapshot_ok ? "snapshot ok" : "snapshot warn"}</Badge>
+                    </td>
+                    <td>
+                      <div>{compact(sync.latest_recap_headline || sync.latest_checkpoint || "-", 48)}</div>
+                      <div className="muted">{sync.warnings.length ? sync.warnings.join(" / ") : "No warnings."}</div>
+                    </td>
+                  </tr>
+                ))}
+                {!hostEvidenceSyncsForSelectedRun.length && (
+                  <tr>
+                    <td colSpan={6}>No Host evidence syncs recorded yet.</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
           </div>
         </Panel>
 
@@ -1462,7 +1982,14 @@ export default function App() {
                   Skills {hostRunRecovery.session_index.recommended_skills.length} recommended /{" "}
                   {hostRunRecovery.session_index.loaded_skills.length} loaded
                   {hostRunRecovery.session_index.loaded_skills.length
-                    ? ` · ${skillNames(hostRunRecovery.session_index.loaded_skills.slice(0, 2))}`
+                    ? ` · ${memoryNames(hostRunRecovery.session_index.loaded_skills.slice(0, 2))}`
+                    : ""}
+                </p>
+                <p>
+                  Knowledge {hostRunRecovery.session_index.recommended_knowledge.length} recommended /{" "}
+                  {hostRunRecovery.session_index.loaded_knowledge.length} loaded
+                  {hostRunRecovery.session_index.loaded_knowledge.length
+                    ? ` · ${memoryNames(hostRunRecovery.session_index.loaded_knowledge.slice(0, 2))}`
                     : ""}
                 </p>
                 <div className="button-row">
@@ -1474,6 +2001,12 @@ export default function App() {
                   />
                   <button className="primary" onClick={() => runAction(prepareResumeHostRun, "Prepare resume failed")}>
                     Prepare resume
+                  </button>
+                  <button
+                    onClick={() => runAction(syncHostRunEvidence, "Sync Host evidence failed")}
+                    disabled={!selectedHostRun?.log_artifact_uri}
+                  >
+                    Sync evidence
                   </button>
                 </div>
                 <p className="muted">Use “latest” to resume from the most recent checkpoint, or pick one from the trail below.</p>

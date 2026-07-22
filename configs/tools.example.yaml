@@ -334,6 +334,34 @@ tools:
     output_parser: skill_load_parser
     notes: Internal memory load. Loaded skills guide reasoning but do not bypass scope, policy, fresh evidence, or gates.
 
+  - id: knowledge_search
+    binary: internal
+    category: knowledge_memory
+    phases: [service_enumeration, web_enumeration, vulnerability_hypothesis, validation]
+    min_mode: safe_recon
+    risk_level: low
+    timeout_seconds: 30
+    input_schema:
+      query: knowledge_query
+      max_results: optional_integer
+      include_untrusted: optional_boolean
+      include_expired: optional_boolean
+    output_parser: knowledge_search_parser
+    notes: Internal knowledge retrieval. Returns cited knowledge hits with TTL, trust level and applicability metadata.
+
+  - id: knowledge_load
+    binary: internal
+    category: knowledge_memory
+    phases: [service_enumeration, web_enumeration, vulnerability_hypothesis, validation]
+    min_mode: safe_recon
+    risk_level: low
+    timeout_seconds: 30
+    input_schema:
+      source_id: knowledge_source_id
+      max_chars: optional_integer
+    output_parser: knowledge_load_parser
+    notes: Internal knowledge load. Returns a specific source with chunk previews and citation-ready metadata.
+
   - id: tool_inventory_query
     binary: internal
     category: tool_registry

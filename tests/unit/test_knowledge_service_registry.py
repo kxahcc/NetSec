@@ -12,8 +12,21 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowledge-service"))
 
-from netsec_knowledge_service import KnowledgeQuery, KnowledgeRegistry, KnowledgeStatus, KnowledgeSourceType  # noqa: E402
+from netsec_knowledge_service import (  # noqa: E402
+    HybridKnowledgeRetrievalBackend,
+    KNOWLEDGE_SQL_SCHEMA_VERSION,
+    KnowledgeQuery,
+    KnowledgeRegistry,
+    KnowledgeStatus,
+    KnowledgeSourceType,
+    LexicalKnowledgeRetrievalBackend,
+    initialize_knowledge_schema,
+    knowledge_schema_status,
+    pgvector_embedding_column_sql,
+)
 from netsec_knowledge_service import KnowledgeCatalogStore, KnowledgeSourceStatusUpdateRequest, KnowledgeSourceUpsertRequest, KnowledgeTrustLevel  # noqa: E402
+from netsec_knowledge_service import KnowledgeSqlCatalogStore  # noqa: E402
+from sqlalchemy import create_engine, inspect  # noqa: E402
 
 
 def write_knowledge_file(path: Path, *, source_id: str, source_type: str, trust_level: str, title: str, summary: str, body: str) -> Path:
@@ -109,6 +122,50 @@ def test_knowledge_registry_keeps_untrusted_web_sources_visible_but_separate(tmp
     assert all(source.status is KnowledgeStatus.ACTIVE for source in registry.list_sources(include_expired=True))
 
 
+def test_knowledge_registry_uses_tags_as_ranking_signals_not_hard_filters(tmp_path: Path) -> None:
+    write_knowledge_file(
+        tmp_path / "web-intel.md",
+        source_id="web-intel-test",
+        source_type="builtin",
+        trust_level="builtin_reviewed",
+        title="Web Intel Test",
+        summary="Reviewed guidance for stage 1.",
+        body="# Web Intel Test\n\nUse approved Web surface evidence and keep findings target-bound.\n",
+    )
+    registry = KnowledgeRegistry(tmp_path, retrieval_backend=LexicalKnowledgeRetrievalBackend())
+
+    response = registry.search(
+        KnowledgeQuery(
+            query="approved web surface evidence unrelated-runtime-token",
+            tags=("unrelated-runtime-token",),
+            max_results=3,
+        )
+    )
+
+    assert response.hits
+    assert response.hits[0].source.source_id == "web-intel-test"
+    assert any(reason.startswith("query:") for reason in response.hits[0].reasons)
+
+
+def test_knowledge_registry_accepts_hybrid_retrieval_backend(tmp_path: Path) -> None:
+    write_knowledge_file(
+        tmp_path / "web-intel.md",
+        source_id="web-intel-test",
+        source_type="builtin",
+        trust_level="builtin_reviewed",
+        title="Web Intel Test",
+        summary="Reviewed guidance for external asset ownership checks.",
+        body="# Web Intel Test\n\nPrioritize ownership confidence, CDN/WAF recognition, and non-destructive validation.\n",
+    )
+    registry = KnowledgeRegistry(tmp_path, retrieval_backend=HybridKnowledgeRetrievalBackend())
+
+    response = registry.search(KnowledgeQuery(query="asset ownership confidence safe validation", max_results=3))
+
+    assert response.hits
+    assert response.hits[0].source.source_id == "web-intel-test"
+    assert response.hits[0].score > 0
+
+
 def test_runtime_knowledge_source_overrides_builtin_duplicate(monkeypatch: pytest.MonkeyPatch) -> None:
     registry_module = importlib.import_module("netsec_knowledge_service.registry")
     with disposable_knowledge_root() as builtin_root, disposable_knowledge_root() as runtime_root:
@@ -175,3 +232,59 @@ def test_knowledge_catalog_store_upserts_statuses_and_reindexes(tmp_path: Path) 
     assert reindexed.chunk_count >= 1
     assert store.index_snapshot_path.exists()
     assert store.index_snapshot_path.read_text(encoding="utf-8")
+
+
+def test_knowledge_sql_schema_initializes_vector_ready_tables() -> None:
+    engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
+    initialize_knowledge_schema(engine)
+
+    status = knowledge_schema_status(engine)
+    tables = set(inspect(engine).get_table_names())
+
+    assert status["schema_version"] == KNOWLEDGE_SQL_SCHEMA_VERSION
+    assert "netsec_knowledge_sources" in tables
+    assert "netsec_knowledge_chunks" in tables
+    assert "netsec_knowledge_embeddings" in tables
+    assert "netsec_knowledge_index_runs" in tables
+    assert pgvector_embedding_column_sql(dimension=1024).endswith("vector(1024);")
+
+
+def test_knowledge_sql_catalog_store_syncs_registry_and_index_runs(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime-knowledge"
+    registry = KnowledgeRegistry(root=tmp_path / "builtin", extra_roots=(runtime_root,))
+    sql_store = KnowledgeSqlCatalogStore(create_engine("sqlite+pysqlite:///:memory:", future=True))
+    store = KnowledgeCatalogStore(runtime_root=runtime_root, registry=registry, sql_store=sql_store)
+
+    created = store.upsert_source(
+        KnowledgeSourceUpsertRequest(
+            actor_id="operator",
+            source_id="operator-web-note",
+            title="Operator Web Note",
+            body="# Operator Web Note\n\nUse approved Web surface evidence and keep sources target-bound.\n",
+            source_type="imported_file",
+            status="draft",
+            trust_level="operator_reviewed",
+            summary="Operator-reviewed Web note.",
+            tags=("web", "stage1"),
+        )
+    )
+    updated = store.update_source_status(
+        "operator-web-note",
+        KnowledgeSourceStatusUpdateRequest(actor_id="operator", status="active", reason="publish"),
+    )
+
+    runs = sql_store.list_index_runs()
+    documents = sql_store.iter_documents()
+    schema = sql_store.schema_status()
+
+    assert created.managed is True
+    assert updated.source.status is KnowledgeStatus.ACTIVE
+    assert runs
+    assert runs[0].source_count >= 1
+    assert runs[0].chunk_count >= 1
+    assert runs[0].metadata["backend"] == "file_registry"
+    assert runs[0].metadata["snapshot_source_count"] >= 1
+    assert schema["schema_version"] == KNOWLEDGE_SQL_SCHEMA_VERSION
+    assert documents
+    assert documents[0][0].source_id == "operator-web-note"
+    assert documents[0][0].status is KnowledgeStatus.ACTIVE

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 import sys
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
@@ -40,6 +40,8 @@ from netsec_knowledge_service import (
     KnowledgeSourceStatusUpdateRequest,
     KnowledgeSourceUpsertRequest,
     KnowledgeStatus,
+    KnowledgeSqlCatalogStore,
+    knowledge_schema_status as inspect_knowledge_schema_status,
 )
 from netsec_host_agent_adapter import V1RunInvocation, build_v1_run_invocation
 from netsec_v2_contracts import (
@@ -76,6 +78,15 @@ from netsec_web_intel_agent import (
 
 from .engagements import EngagementCreateRequest
 from .handoff import build_pentest_handoff
+from .host_evidence import (
+    HostRunEvidenceSyncRecord,
+    HostRunEvidenceSyncResponse,
+    collect_evidence_refs,
+    collect_host_run_evidence_sync_records,
+    find_host_run_evidence_sync_event,
+    find_host_run_evidence_sync_record,
+    sync_host_run_evidence,
+)
 from .host_scheduler import HostRunExecutor, HostRunScheduler, LocalHostRunExecutor
 from .model_config import (
     LocalModelConfigStore,
@@ -83,6 +94,7 @@ from .model_config import (
     ModelProviderStatus,
     ModelProviderUpdate,
 )
+from .readiness import ReadinessResponse, build_readiness_summary
 from .recovery import HostRunRecoveryResponse, build_host_run_recovery_response
 from .reporting import EngagementReportResponse, build_engagement_report, markdown_report_filename
 from .server import ServerSettings, require_safe_bind
@@ -202,6 +214,12 @@ class EvidenceListResponse(BaseModel):
 
     engagement_id: str
     evidence_refs: tuple[EvidenceReference, ...]
+
+
+class HostRunEvidenceSyncRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="operator", min_length=1)
 
 
 class WebAssessmentResponse(BaseModel):
@@ -446,6 +464,16 @@ class HostRunResumeResponse(BaseModel):
     recovery: HostRunRecoveryResponse
 
 
+class HostRunEvidenceSyncListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    run_id: str | None = None
+    syncs: tuple[HostRunEvidenceSyncRecord, ...] = Field(default_factory=tuple)
+    latest_sync: HostRunEvidenceSyncRecord | None = None
+    metrics: dict[str, int | bool | str] = Field(default_factory=dict)
+
+
 class HostRunRecoveryApiResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -489,8 +517,12 @@ def create_app(
     active_skill_registry = skill_registry or SkillRegistry()
     active_skill_draft_store = skill_draft_store or SkillDraftStore()
     active_knowledge_registry = knowledge_registry or KnowledgeRegistry()
+    active_knowledge_sql_store = (
+        KnowledgeSqlCatalogStore(active_settings.database_url) if active_settings.database_url else None
+    )
     active_knowledge_catalog_store = knowledge_catalog_store or KnowledgeCatalogStore(
-        registry=active_knowledge_registry
+        registry=active_knowledge_registry,
+        sql_store=active_knowledge_sql_store,
     )
     active_model_config_store = model_config_store or LocalModelConfigStore(active_settings.model_defaults)
     active_host_executor = host_run_executor or LocalHostRunExecutor(
@@ -503,10 +535,57 @@ def create_app(
     app.state.skill_registry = active_skill_registry
     app.state.skill_draft_store = active_skill_draft_store
     app.state.knowledge_registry = active_knowledge_registry
+    app.state.knowledge_sql_store = active_knowledge_sql_store
     app.state.knowledge_catalog_store = active_knowledge_catalog_store
     app.state.model_config_store = active_model_config_store
     app.state.host_run_scheduler = active_host_scheduler
     _mount_operator_console(app)
+
+    def current_engagement_readiness(engagement_id: str) -> ReadinessResponse:
+        engagement = active_store.get_engagement(engagement_id)
+        assets = active_store.list_assets(engagement_id)
+        assessment = active_store.get_web_assessment(engagement_id)
+        host_runs = active_store.list_host_runs(engagement_id)
+        events = active_store.list_events(engagement_id)
+        model_provider_error = None
+        try:
+            model_provider = active_model_config_store.get_status()
+        except ValueError as exc:
+            model_provider = None
+            model_provider_error = str(exc)
+        flow_state = _build_flow_state(
+            engagement_id,
+            assets=assets,
+            assessment=assessment,
+            host_runs=host_runs,
+            model_provider=model_provider,
+        )
+        knowledge_entries = active_knowledge_catalog_store.list_catalog(
+            statuses=tuple(KnowledgeStatus),
+            include_expired=True,
+        )
+        knowledge_schema = (
+            inspect_knowledge_schema_status(active_knowledge_sql_store.engine)
+            if active_knowledge_sql_store is not None
+            else None
+        )
+        return build_readiness_summary(
+            settings=active_settings,
+            engagement=engagement,
+            assets=assets,
+            assessment=assessment,
+            host_runs=host_runs,
+            events=events,
+            flow_state=flow_state,
+            model_provider=model_provider,
+            model_provider_error=model_provider_error,
+            passive_tools=LocalPassiveCommandRunner().inspect_tools(),
+            web_surface_tools=LocalWebSurfaceCommandRunner().inspect_tools(),
+            approved_skill_count=len(active_skill_registry.list_skills(statuses=(SkillStatus.APPROVED,))),
+            skill_draft_count=len(active_skill_draft_store.list_draft_records()),
+            knowledge_source_count=len(knowledge_entries),
+            knowledge_schema_status=knowledge_schema,
+        )
 
     def current_engagement_report(engagement_id: str) -> EngagementReportResponse:
         engagement = active_store.get_engagement(engagement_id)
@@ -525,6 +604,7 @@ def create_app(
             host_runs=host_runs,
             model_provider=model_provider,
         )
+        readiness = current_engagement_readiness(engagement_id)
         return build_engagement_report(
             engagement=engagement,
             assets=assets,
@@ -532,6 +612,7 @@ def create_app(
             host_runs=host_runs,
             events=events,
             flow_state=flow_state,
+            readiness=readiness,
         )
 
     @app.exception_handler(ContractViolation)
@@ -672,9 +753,62 @@ def create_app(
     def list_evidence(engagement_id: str) -> EvidenceListResponse:
         active_store.get_engagement(engagement_id)
         assessment = active_store.get_web_assessment(engagement_id)
+        host_events = active_store.list_events(engagement_id)
         return EvidenceListResponse(
             engagement_id=engagement_id,
-            evidence_refs=assessment.evidence_refs if assessment else (),
+            evidence_refs=collect_evidence_refs(
+                assessment_refs=assessment.evidence_refs if assessment else (),
+                host_events=host_events,
+            ),
+        )
+
+    @app.get("/engagements/{engagement_id}/host-runs/evidence-syncs", response_model=HostRunEvidenceSyncListResponse)
+    def list_host_evidence_syncs(engagement_id: str, run_id: str | None = None) -> HostRunEvidenceSyncListResponse:
+        active_store.get_engagement(engagement_id)
+        syncs = collect_host_run_evidence_sync_records(active_store.list_events(engagement_id))
+        if run_id:
+            syncs = tuple(sync for sync in syncs if sync.run_id == run_id)
+        latest_sync = syncs[0] if syncs else None
+        return HostRunEvidenceSyncListResponse(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            syncs=syncs,
+            latest_sync=latest_sync,
+            metrics={
+                "sync_count": len(syncs),
+                "run_count": len({sync.run_id for sync in syncs}),
+                "evidence_ref_count": sum(sync.evidence_ref_count for sync in syncs),
+                "artifact_count": sum(sync.artifact_count for sync in syncs),
+                "raw_artifact_count": sum(sync.raw_artifact_count for sync in syncs),
+                "support_artifact_count": sum(sync.support_artifact_count for sync in syncs),
+                "latest_sync_at": latest_sync.synced_at.isoformat() if latest_sync else "",
+            },
+        )
+
+    @app.get(
+        "/engagements/{engagement_id}/host-runs/evidence-syncs/{sync_id}",
+        response_model=HostRunEvidenceSyncResponse,
+    )
+    def get_host_evidence_sync(engagement_id: str, sync_id: str) -> HostRunEvidenceSyncResponse:
+        active_store.get_engagement(engagement_id)
+        events = active_store.list_events(engagement_id)
+        sync = find_host_run_evidence_sync_record(events, sync_id)
+        if sync is None:
+            raise ContractViolation(f"unknown host evidence sync {sync_id}")
+        event = find_host_run_evidence_sync_event(events, sync_id)
+        if event is None:
+            raise ContractViolation(f"host evidence sync {sync_id} is missing its source event")
+        record = active_store.get_host_run(engagement_id, sync.run_id)
+        try:
+            recovery = build_host_run_recovery_response(engagement_id, record)
+        except ValueError as exc:
+            raise ContractViolation(str(exc)) from exc
+        return HostRunEvidenceSyncResponse(
+            engagement_id=engagement_id,
+            host_run=record,
+            recovery=recovery,
+            sync=sync,
+            event=event,
         )
 
     @app.get("/engagements/{engagement_id}/web-assessment", response_model=WebAssessmentResponse)
@@ -696,6 +830,10 @@ def create_app(
             host_runs=active_store.list_host_runs(engagement_id),
             model_provider=model_provider,
         )
+
+    @app.get("/engagements/{engagement_id}/readiness", response_model=ReadinessResponse)
+    def get_engagement_readiness(engagement_id: str) -> ReadinessResponse:
+        return current_engagement_readiness(engagement_id)
 
     @app.get("/engagements/{engagement_id}/report", response_model=EngagementReportResponse)
     def get_engagement_report(engagement_id: str) -> EngagementReportResponse:
@@ -739,10 +877,16 @@ def create_app(
             drafts=tuple(_skill_draft_summary(record) for record in active_skill_draft_store.list_draft_records())
         )
 
-    @app.post("/engagements/{engagement_id}/skills:draft", response_model=SkillDraftDistillationResponse)
-    def distill_skill_draft(
+    def _distill_skill_draft_from_web_assessment(
         engagement_id: str,
-        request: SkillDraftDistillationRequest,
+        *,
+        actor_id: str,
+        name: str | None,
+        title: str | None,
+        source_run_id: str | None,
+        success_level: Literal["stage1_candidate", "l3_candidate", "command_primitive", "l4_control", "l5_impact"],
+        include_host_runs: bool,
+        event_type_prefix: str,
     ) -> SkillDraftDistillationResponse:
         record = active_store.get_engagement(engagement_id)
         assessment = active_store.get_web_assessment(engagement_id)
@@ -758,7 +902,7 @@ def create_app(
         )
         if not approved_assessed_assets:
             raise ContractViolation("Skill Distiller requires approved assets covered by the latest Web assessment")
-        host_runs = active_store.list_host_runs(engagement_id)
+        host_runs = active_store.list_host_runs(engagement_id) if include_host_runs else ()
         existing_skills = (
             *active_skill_registry.list_skills(statuses=tuple(SkillStatus)),
             *active_skill_draft_store.list_drafts(),
@@ -774,13 +918,20 @@ def create_app(
                 host_runs=host_runs,
                 existing_skills=existing_skills,
             ),
-            request,
+            SkillDistillationRequest(
+                actor_id=actor_id,
+                name=name,
+                title=title,
+                source_run_id=source_run_id,
+                success_level=success_level,
+                include_host_runs=include_host_runs,
+            ),
         )
         draft_path = str(active_skill_draft_store.save_draft(result)) if result.ready_for_review else None
         event = active_store.append_event(
             engagement_id,
-            event_type="skill.draft_created" if draft_path else "skill.draft_blocked",
-            actor=request.actor_id,
+            event_type=f"{event_type_prefix}_created" if draft_path else f"{event_type_prefix}_blocked",
+            actor=actor_id,
             payload={
                 "skill_name": result.skill.name,
                 "ready_for_review": result.ready_for_review,
@@ -794,6 +945,22 @@ def create_app(
             result=result,
             draft_path=draft_path,
             event=event,
+        )
+
+    @app.post("/engagements/{engagement_id}/skills:draft", response_model=SkillDraftDistillationResponse)
+    def distill_skill_draft(
+        engagement_id: str,
+        request: SkillDraftDistillationRequest,
+    ) -> SkillDraftDistillationResponse:
+        return _distill_skill_draft_from_web_assessment(
+            engagement_id,
+            actor_id=request.actor_id,
+            name=request.name,
+            title=request.title,
+            source_run_id=request.source_run_id,
+            success_level=request.success_level,
+            include_host_runs=request.include_host_runs,
+            event_type_prefix="skill.draft",
         )
 
     @app.post(
@@ -955,6 +1122,20 @@ def create_app(
             },
         )
         event = active_store.list_events(engagement_id)[-1]
+        if not probe_run.dry_run and probe_run.evidence_refs:
+            try:
+                _distill_skill_draft_from_web_assessment(
+                    engagement_id,
+                    actor_id="skill_auto_distiller",
+                    name=None,
+                    title=None,
+                    source_run_id=probe_run.run_id,
+                    success_level="l3_candidate" if probe_run.candidate_findings else "stage1_candidate",
+                    include_host_runs=False,
+                    event_type_prefix="skill.auto_draft",
+                )
+            except ContractViolation:
+                pass
         return WebSurfaceProbeResponse(
             engagement_id=engagement_id,
             run=probe_run,
@@ -1056,6 +1237,25 @@ def create_app(
         )
         recovery = build_host_run_recovery_response(engagement_id, record)
         return HostRunResumeResponse(engagement_id=engagement_id, host_run=record, recovery=recovery)
+
+    @app.post("/engagements/{engagement_id}/host-runs/{run_id}:sync-evidence", response_model=HostRunEvidenceSyncResponse)
+    def sync_host_run_evidence_route(
+        engagement_id: str,
+        run_id: str,
+        request: HostRunEvidenceSyncRequest,
+    ) -> HostRunEvidenceSyncResponse:
+        record = active_store.get_host_run(engagement_id, run_id)
+        try:
+            recovery = build_host_run_recovery_response(engagement_id, record)
+            return sync_host_run_evidence(
+                active_store,
+                engagement_id,
+                record,
+                actor=request.actor_id,
+                recovery=recovery,
+            )
+        except ValueError as exc:
+            raise ContractViolation(str(exc)) from exc
 
     @app.get("/engagements/{engagement_id}/host-runs/{run_id}/recovery", response_model=HostRunRecoveryApiResponse)
     def get_host_run_recovery(engagement_id: str, run_id: str) -> HostRunRecoveryApiResponse:

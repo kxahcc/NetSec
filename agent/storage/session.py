@@ -70,7 +70,7 @@ class SessionStore:
                     "kind": "append_only_transcript_cache_design_v1",
                     "stable_prefix": "system prompt + cache_prefix_message + bootstrap tool schema",
                     "dynamic_suffix": "append-only user deltas, assistant messages, tool compact feedback, event deltas",
-                    "detail_loading": "MCP resource_read/tool_search/tool_detail/prompt_get",
+                        "detail_loading": "MCP resource_read/tool_search/tool_detail/prompt_get/knowledge_search/knowledge_load",
                 },
             },
         )
@@ -111,6 +111,8 @@ class SessionStore:
                 "last_control_reason": self._index.get("last_control_reason", ""),
                 "recommended_skills": list(self._index.get("recommended_skills", [])),
                 "loaded_skills": list(self._index.get("loaded_skills", [])),
+                "recommended_knowledge": list(self._index.get("recommended_knowledge", [])),
+                "loaded_knowledge": list(self._index.get("loaded_knowledge", [])),
                 "llm_provider": _get_attr(config_llm, "provider", self._index.get("llm_provider", "")),
                 "llm_model": _get_attr(config_llm, "model", self._index.get("llm_model", "")),
                 "llm_base_url": _get_attr(config_llm, "base_url", self._index.get("llm_base_url", "")),
@@ -419,6 +421,8 @@ class SessionStore:
                 "last_control_reason": str(payload.get("last_control_reason", self._index.get("last_control_reason", ""))),
                 "recommended_skills": list(payload.get("recommended_skills", self._index.get("recommended_skills", []))),
                 "loaded_skills": list(payload.get("loaded_skills", self._index.get("loaded_skills", []))),
+                "recommended_knowledge": list(payload.get("recommended_knowledge", self._index.get("recommended_knowledge", []))),
+                "loaded_knowledge": list(payload.get("loaded_knowledge", self._index.get("loaded_knowledge", []))),
             }
         )
         return self.transcript_path
@@ -501,6 +505,8 @@ class SessionStore:
                 "last_control_reason": str(payload.get("last_control_reason", self._index.get("last_control_reason", ""))),
                 "recommended_skills": list(payload.get("recommended_skills", self._index.get("recommended_skills", []))),
                 "loaded_skills": list(payload.get("loaded_skills", self._index.get("loaded_skills", []))),
+                "recommended_knowledge": list(payload.get("recommended_knowledge", self._index.get("recommended_knowledge", []))),
+                "loaded_knowledge": list(payload.get("loaded_knowledge", self._index.get("loaded_knowledge", []))),
                 "resume_ready": True,
             }
         )
@@ -643,6 +649,7 @@ class SessionStore:
         recap_records: list[dict[str, Any]] = []
         metasploit_records: list[dict[str, Any]] = []
         skill_recommendation_records: list[dict[str, Any]] = []
+        knowledge_recommendation_records: list[dict[str, Any]] = []
         resume_records: list[dict[str, Any]] = []
         control_records: list[dict[str, Any]] = []
         recent_events: list[dict[str, Any]] = []
@@ -694,6 +701,18 @@ class SessionStore:
                     step_index=payload.get("step_index"),
                     key="skill_recommendations",
                     value=skill_recommendation,
+                )
+                continue
+
+            if event_type == "knowledge_recommendations":
+                knowledge_recommendation = _summarize_knowledge_recommendation_event(payload, timestamp=timestamp, limit=limit)
+                knowledge_recommendation_records.append(knowledge_recommendation)
+                _attach_step_record(
+                    turn_by_step=turn_by_step,
+                    current_turn=last_turn,
+                    step_index=payload.get("step_index"),
+                    key="knowledge_recommendations",
+                    value=knowledge_recommendation,
                 )
                 continue
 
@@ -894,6 +913,17 @@ class SessionStore:
                 "latest_recommendation": skill_recommendation_records[-1] if skill_recommendation_records else None,
                 "recommendation_count": len(skill_recommendation_records),
             },
+            "knowledge": {
+                "recommended": list(session_index.get("recommended_knowledge", []))
+                if isinstance(session_index.get("recommended_knowledge"), list)
+                else [],
+                "loaded": list(session_index.get("loaded_knowledge", []))
+                if isinstance(session_index.get("loaded_knowledge"), list)
+                else [],
+                "recent_recommendations": knowledge_recommendation_records[-limit:],
+                "latest_recommendation": knowledge_recommendation_records[-1] if knowledge_recommendation_records else None,
+                "recommendation_count": len(knowledge_recommendation_records),
+            },
             "recent_turns": turn_records[-limit:],
             "recent_checkpoints": checkpoint_records[-limit:],
             "recent_human_gates": human_gate_records[-limit:],
@@ -979,6 +1009,8 @@ class SessionStore:
                 "last_control_reason": "",
                 "recommended_skills": [],
                 "loaded_skills": [],
+                "recommended_knowledge": [],
+                "loaded_knowledge": [],
                 "context_path": str(self.context_path),
                 "latest_context_at": "",
                 "latest_context_phase": "",
@@ -1366,6 +1398,35 @@ def _summarize_skill_recommendation_event(payload: dict[str, Any], *, timestamp:
         ],
     }
     record["summary"] = f"skill recommendations count={record['count']} top={top_skill or 'none'} reason={record['reason'] or 'runtime'}"
+    return record
+
+
+def _summarize_knowledge_recommendation_event(payload: dict[str, Any], *, timestamp: str, limit: int) -> dict[str, Any]:
+    recommendations = payload.get("recommendations") if isinstance(payload.get("recommendations"), list) else []
+    top_source_id = str(payload.get("top_source_id") or "")
+    if not top_source_id and recommendations and isinstance(recommendations[0], dict):
+        top_source_id = str(recommendations[0].get("source_id") or "")
+    record = {
+        "timestamp": timestamp,
+        "step_index": _coerce_int(payload.get("step_index")),
+        "phase": str(payload.get("phase") or ""),
+        "reason": str(payload.get("reason") or ""),
+        "top_source_id": top_source_id,
+        "count": int(payload.get("count") or len(recommendations)),
+        "recommendations": [
+            {
+                "source_id": str(item.get("source_id") or ""),
+                "title": str(item.get("title") or ""),
+                "score": float(item.get("score") or 0),
+                "trust_level": str(item.get("trust_level") or ""),
+                "ttl_state": str(item.get("ttl_state") or ""),
+                "summary": _preview_text(str(item.get("summary") or ""), limit=limit),
+            }
+            for item in recommendations[:limit]
+            if isinstance(item, dict)
+        ],
+    }
+    record["summary"] = f"knowledge recommendations count={record['count']} top={top_source_id or 'none'} reason={record['reason'] or 'runtime'}"
     return record
 
 

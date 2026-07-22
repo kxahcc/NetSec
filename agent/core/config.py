@@ -58,6 +58,8 @@ def load_app_config(path: str | Path) -> AppConfig:
             mcp_stdio_command=_string_tuple(run_raw.get("mcp_stdio_command")),
             auto_skill_search=bool(run_raw.get("auto_skill_search", True)),
             max_auto_skills=int(run_raw.get("max_auto_skills", 3)),
+            auto_knowledge_search=bool(run_raw.get("auto_knowledge_search", True)),
+            max_auto_knowledge=int(run_raw.get("max_auto_knowledge", 3)),
             interactive_attack_surface_selection=bool(run_raw.get("interactive_attack_surface_selection", True)),
             attack_surface_focus=str(run_raw.get("attack_surface_focus") or "").strip() or None,
             interactive_control_strategy_selection=bool(run_raw.get("interactive_control_strategy_selection", True)),

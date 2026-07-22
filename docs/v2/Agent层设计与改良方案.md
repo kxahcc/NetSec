@@ -1,0 +1,352 @@
+# NetSec Agent 层设计与改良方案
+
+状态：V2 设计文档  
+用途：统一说明前半段 Web 资产智能体、后半段 Host Pentest Agent、知识库、Skill、工具调用、MCP/函数调用与 Web 控制面的协作方式。  
+定位：这是给“agent 怎么工作”单独冻结的一份设计，不替代 `NetSec Agent V2系统需求与设计.md`，而是把 agent 层细节展开。
+
+## 1. 设计目标
+
+V2 的 agent 层不是单纯“加一个更大的模型”，也不是把一串脚本包装成自动化流程。它要解决的是：
+
+- 模型如何稳定地知道当前该看什么、用什么、停在哪一步。
+- 知识库、联网信息和 Skill 如何成为可维护的运行时能力，而不是散落在 prompt 里的文本。
+- 工具调用如何避免乱用、重复试错和上下文污染。
+- 旧 V1 Host Pentest Agent 如何补齐知识、Skill、工具路由和 Web 管理能力，同时不破坏 `present` legacy。
+- 前半段 Web 入口和后半段 Host 深测如何共享同一套语言、状态、证据和 UI。
+
+核心原则：
+
+```text
+LLM 负责判断，agent 基座负责记忆、工具、证据、边界和恢复。
+```
+
+## 2. 统一 agent 基座
+
+前半段和后半段不是两套割裂产品，而是同一套 agent substrate 的两个阶段。
+
+```mermaid
+flowchart TD
+  U["Operator / Web UI"] --> CP["Control Plane"]
+  CP --> W["Web Asset Intelligence Agent"]
+  CP --> H["Host Pentest Agent"]
+
+  CP --> K["Knowledge Gateway"]
+  CP --> S["Skill Registry / Distiller"]
+  CP --> E["Evidence / Session / Recovery"]
+  CP --> R["Readiness / Flow / Report"]
+  CP --> M["Model Provider / Key Config"]
+
+  W --> A["Discovery / Normalize / Boundary / Safe Validation"]
+  H --> V["V1 Host runtime adapter"]
+  A --> E
+  V --> E
+  K --> CP
+  S --> CP
+  R --> CP
+```
+
+统一之处不在“每个 agent 都长得一样”，而在于它们共享：
+
+- 同一套契约
+- 同一套证据模型
+- 同一套知识/Skill 语义
+- 同一套模型配置入口
+- 同一套 UI 视图
+
+## 3. 知识库：可维护、可引用、可停用
+
+知识库不是给模型喂长文，而是给模型喂“带出处的可执行认知”。
+
+### 3.1 知识源分层
+
+- 内置审核知识：`knowledge/`
+- 运行时可维护知识：`runtime/knowledge-sources/`
+- 联网临时知识：外部搜索结果，统一视为不可信上下文
+
+### 3.2 知识对象要求
+
+每个知识源都应该带：
+
+- `source_id`
+- `source_type`
+- `status`
+- `trust_level`
+- `ttl`
+- `uri`
+- `content_sha256`
+- `citation`
+- `applies_to`
+
+### 3.3 检索方式
+
+当前实现已经支持文件型 registry 和 catalog，后续生产态切到 PostgreSQL/pgvector，但 API 语义不变。
+
+检索流程建议固定为：
+
+1. 先按技术栈、阶段、服务、漏洞族过滤。
+2. 再按可信度、TTL、来源类型筛选。
+3. 再输出短片段和引用。
+4. 联网来源只做补充，不直接生成动作。
+
+### 3.4 对 LLM 的使用方式
+
+知识库进入上下文时，不直接塞全文，而是生成：
+
+- 结论摘要
+- 引用片段
+- 适用条件
+- 可信度/TTL
+
+这样模型知道“为什么看这个知识”，而不是只看到一堆文档标题。
+
+## 4. Skill：成功经验的可审计复用
+
+Skill 不是 checkpoint，也不是脚本包，而是“已验证经验”的可复用版本。
+
+### 4.1 生命周期
+
+`draft -> approved -> deprecated / rejected`
+
+### 4.2 生成方式
+
+成功路径结束后，Skill Distiller 会把：
+
+- 推理模式
+- 工具序列
+- 失败修复方式
+- 证据标准
+- 适用场景
+
+整理成 `SKILL.md` + `DISTILLATION.json`。
+
+### 4.3 运行时使用方式
+
+运行前和阶段切换时，agent 会做 Skill 推荐：
+
+- 按技术栈
+- 按服务类型
+- 按漏洞族
+- 按风险模式
+- 按当前阶段
+
+用户可在 Web UI 中选择，也可让系统自动推荐后再确认。
+
+### 4.4 与 checkpoint 的区别
+
+- checkpoint：恢复同一 run
+- Skill：复用到下一次新 run
+
+这是两条完全不同的数据线。
+
+## 5. 工具调用：MCP / 函数调用 / Policy / Parser
+
+工具调用是 agent 系统最容易“变成玩具”的部分，所以要分层。
+
+### 5.1 结构
+
+```text
+LLM
+  -> tool schema / function schema
+  -> tool_call
+  -> MCP / ToolRegistry
+  -> PolicyEngine / ScopeGuard / Gate
+  -> Executor
+  -> Parser / Observation
+  -> Evidence / Session
+```
+
+### 5.2 模型可见工具
+
+模型不应该一上来就看到全部内部工具，而是只看到当前阶段可见的能力：
+
+- `tool_search`
+- `tool_detail`
+- `resource_read`
+- `prompt_get`
+- `tool_call`
+
+这些 bootstrap 工具负责发现、查看和执行具体能力。
+
+### 5.3 执行链
+
+1. 模型先搜索能力。
+2. 必要时加载工具详情。
+3. 再发起 tool call。
+4. Policy 决定是否允许。
+5. Executor 执行。
+6. Parser 把结果变成结构化观察。
+7. 原始输出进证据，不只进 prompt。
+
+### 5.4 工具失败怎么处理
+
+失败不是简单报错结束，而是进入修复闭环：
+
+- 工具缺失
+- 参数不对
+- 权限不够
+- 目标不适用
+- 证据不足
+- 结果不稳定
+
+系统应优先让模型：
+
+1. 重新查工具能力
+2. 看工具 detail
+3. 结合知识/Skill 找修复方式
+4. 再试
+
+## 6. 用成熟框架还是自己写
+
+这里的建议不是“全盘自己写”或“全盘换框架”，而是分层。
+
+### 6.1 不该动的层
+
+这些层应该保持第一方、自有契约：
+
+- 控制面 API
+- 数据契约
+- 证据/恢复/审计
+- 资产图与 scope gate
+- Web UI
+
+### 6.2 可以替换的层
+
+这些层可以逐步接入成熟框架或图式编排：
+
+- planner / graph backend
+- sub-agent 路由
+- tool selection orchestration
+- memory / retrieval glue
+
+### 6.3 设计策略
+
+建议把 agent runtime 包成稳定适配层：
+
+- 当前可以继续用自写 loop，保留已验证语义。
+- 如果成熟框架在状态图、子 agent、记忆、工具路由上更省维护，再替换内部 backend。
+- 不把框架 API 直接暴露到控制面契约里，避免以后难迁移。
+
+可考虑的方向是：
+
+- 保留第一方 contracts / stores / policies
+- 允许 planner backend 可插拔
+- 让框架只负责“怎么跑”，不负责“数据长什么样”
+
+这样最稳。
+
+## 7. V1 Host Pentest Agent 的改良方向
+
+V1 的问题不是“不够能打”，而是它还缺少真正成熟 agent 必需的外围能力。
+
+### 7.1 要补的东西
+
+- 知识库接入
+- Skill 加载与推荐
+- 工具能力发现
+- 工具调用修复闭环
+- 更细的上下文裁剪
+- Web UI 管理入口
+- 可追溯的模型配置
+- 更完整的 recovery / resume / evidence sync 链路
+
+### 7.2 改良方式
+
+不破坏 V1 内核，只在外面加层：
+
+- 把运行时知识和 approved Skills 注入 prompt/context
+- 把工具调用改成“先发现、再选择、再执行、再复盘”
+- 把失败观察接到 critic / flow judge / repair loop
+- 把 run/session/evidence 通过 control plane 镜像出来
+
+### 7.3 与 `present` 的关系
+
+`present` 保持 legacy 冻结，不能因为 V2 升级而漂移。
+
+V2 只改：
+
+- 新入口
+- 新控制面
+- 新知识/Skill/Readiness/报告视图
+- 新 handoff 流程
+
+不改：
+
+- `present` 的旧输出语义
+- V1 的基本行为边界
+
+## 8. Web UI 如何管理前后两块
+
+Web UI 不只是看板，它是 agent 基座的可视化控制面。
+
+它应该统一管理：
+
+- Engagement / scope
+- 资产发现
+- Web surface
+- Readiness
+- 模型 provider/key
+- Knowledge catalog
+- Skill drafts / approved Skills
+- Host runs / recovery / evidence sync
+- 报告预览
+
+这意味着：
+
+- 前半段 Web Agent 的状态可见
+- 后半段 V1 Host Agent 的状态可见
+- 两边共享同一份事件、证据和报告语言
+
+用户不需要记两套系统。
+
+## 9. 一条标准 agent 流
+
+```mermaid
+sequenceDiagram
+  participant O as Operator
+  participant UI as Web UI
+  participant CP as Control Plane
+  participant K as Knowledge
+  participant S as Skill
+  participant A as Agent Runtime
+  participant T as Tool/MCP
+  participant E as Evidence/Session
+
+  O->>UI: Create engagement
+  UI->>CP: scope / provider / target
+  CP->>K: load relevant knowledge
+  CP->>S: recommend skills
+  CP->>A: build runtime context
+  A->>T: tool_search/tool_detail/tool_call
+  T->>E: write evidence
+  A->>CP: report observations / failures
+  CP->>UI: show readiness / flow / report
+```
+
+## 10. 推荐的实现顺序
+
+接下来最应该补的是这几块：
+
+1. V1/Host 运行时接入 Knowledge search。
+2. V1/Host 运行时接入 approved Skill 加载。
+3. 增强 tool_search / tool_detail / resource_read 的可见性。
+4. 强化失败归因和工具修复闭环。
+5. 把旧 Host runtime 事件、证据、恢复信息统一暴露到 Web UI。
+6. 再考虑是否把 planner / sub-agent backend 逐步切到更成熟的 graph 框架。
+
+## 11. 统一原则
+
+前半段和后半段必须保持统一的原因很简单：
+
+- 同一套知识
+- 同一套 Skill
+- 同一套模型配置
+- 同一套证据
+- 同一套审计
+- 同一套 UI
+
+差别只在阶段职责不同：
+
+- 前半段负责“发现和确认”
+- 后半段负责“验证和深测”
+
+这就是 V2 要达成的成熟 agent 架构。

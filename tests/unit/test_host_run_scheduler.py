@@ -4,6 +4,7 @@ import shutil
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -23,6 +24,9 @@ from netsec_control_plane.host_scheduler import (  # noqa: E402
     HostRunScheduler,
     LocalHostRunExecutor,
 )
+from netsec_control_plane.host_evidence import collect_host_run_evidence_sync_records  # noqa: E402
+from agent.storage.evidence import EvidenceStore  # noqa: E402
+from agent.storage.session import SessionStore  # noqa: E402
 from netsec_v2_contracts import (  # noqa: E402
     ContractViolation,
     HostRunRecord,
@@ -120,7 +124,118 @@ def test_scheduler_records_immediate_executor_failure_as_terminal_event() -> Non
     assert updated.exit_code == 127
     assert updated.completed_at is not None
     assert updated.last_message == "missing binary"
-    assert store.list_events(engagement_id)[-1].event_type == "host_run.completed"
+    events = store.list_events(engagement_id)
+    assert any(event.event_type == "host_run.completed" for event in events)
+    assert events[-1].event_type == "host_run.evidence_sync_failed"
+
+
+def test_scheduler_auto_syncs_host_evidence_after_run_completion() -> None:
+    with workspace_temp_dir("host-scheduler-auto-sync") as temp_dir:
+        run_root = temp_dir / "runtime" / "host-runs"
+        evidence_store = EvidenceStore(run_root, run_id="host-scheduler-sync-1")
+        run_dir = evidence_store.run_dir
+        evidence_store.write_tool_artifact(
+            "nmap",
+            "stdout",
+            "Nmap scan report for 10.0.0.5\n80/tcp open http Apache\n",
+        )
+        evidence_store.write_report_json({"headline": "Auto sync evidence summary"})
+
+        session = SessionStore.open_existing(run_dir, "host-scheduler-sync-1")
+        session.record_start(
+            config={"llm": {"provider": "deepseek_official", "model": "deepseek-chat"}},
+            intent={
+                "mode": "resume",
+                "planner": "llm_first",
+                "target_input_type": "host",
+                "selected_target": "www.example.test",
+            },
+            scope={
+                "allowed_hosts": ["example.test"],
+                "denied_hosts": [],
+                "allow_subnet_targets": False,
+                "max_hosts_per_run": 1,
+            },
+            tools=[{"tool_id": "nmap", "available": True}],
+            system_prompt="NetSec V2 operator prompt",
+        )
+        session.write_checkpoint(
+            {
+                "phase": "host_pentest",
+                "step_index": 4,
+                "event": "checkpoint.auto_sync",
+                "pending_actions": ["sync"],
+                "last_control_action": "sync",
+                "last_control_reason": "evidence capture",
+            }
+        )
+        session.write_recap(
+            {"kind": "structured_session_recap_v1", "headline": "Auto sync branch ready"},
+            phase="host_pentest",
+            step_index=4,
+        )
+
+        store, engagement_id, run_id = prepared_store()
+        current = store.get_host_run(engagement_id, run_id)
+        store.update_host_run(
+            current.model_copy(
+                update={
+                    "status": HostRunStatus.RUNNING,
+                    "execution_requested": True,
+                    "process_id": 3333,
+                    "log_artifact_uri": str(run_dir),
+                    "started_at": datetime.now(timezone.utc),
+                    "updated_at": datetime.now(timezone.utc),
+                }
+            ),
+            actor="operator",
+        )
+
+        scheduler = HostRunScheduler(store, executor=FakeExecutor(HostRunLaunchResult(status=HostRunStatus.RUNNING)))
+
+        class FakeProcess:
+            def wait(self) -> int:
+                return 0
+
+        scheduler._wait_and_record_completion(engagement_id, run_id, FakeProcess(), actor="operator")
+
+        events = store.list_events(engagement_id)
+        evidence_syncs = collect_host_run_evidence_sync_records(events)
+        updated = store.get_host_run(engagement_id, run_id)
+
+        assert updated.status is HostRunStatus.SUCCEEDED
+        assert updated.completed_at is not None
+        assert any(event.event_type == "host_run.evidence_synced" for event in events)
+        assert evidence_syncs
+        assert evidence_syncs[0].run_id == run_id
+        assert evidence_syncs[0].evidence_ref_count >= 2
+
+
+def test_scheduler_records_failed_evidence_sync_attempts() -> None:
+    with workspace_temp_dir("host-scheduler-sync-failed") as temp_dir:
+        run_dir = temp_dir / "runtime" / "host-runs" / "host-scheduler-sync-failed-1"
+        run_dir.mkdir(parents=True, exist_ok=True)
+        store, engagement_id, run_id = prepared_store()
+        scheduler = HostRunScheduler(
+            store,
+            executor=FakeExecutor(
+                HostRunLaunchResult(
+                    status=HostRunStatus.SUCCEEDED,
+                    exit_code=0,
+                    log_artifact_uri=str(run_dir),
+                    message="completed without synced artifacts",
+                )
+            ),
+        )
+
+        updated = scheduler.start_host_run(engagement_id, run_id, actor="operator")
+        events = store.list_events(engagement_id)
+
+        assert updated.status is HostRunStatus.SUCCEEDED
+        assert any(event.event_type == "host_run.completed" for event in events)
+        assert any(event.event_type == "host_run.evidence_sync_failed" for event in events)
+        failed_event = next(event for event in events if event.event_type == "host_run.evidence_sync_failed")
+        assert "no host evidence artifacts found" in str(failed_event.payload["reason"])
 
 
 def test_scheduler_rejects_non_prepared_runs() -> None:

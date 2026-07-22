@@ -23,9 +23,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore, ServerSettings, create_app, require_safe_bind  # noqa: E402
 from netsec_control_plane.model_config import LocalModelConfigStore, ModelProviderDefaults, ModelProviderUpdate  # noqa: E402
 from netsec_control_plane.host_scheduler import HostRunLaunch, HostRunLaunchResult  # noqa: E402
+from agent.storage.evidence import EvidenceStore  # noqa: E402
 from agent.storage.session import SessionStore  # noqa: E402
 from netsec_knowledge_service import KnowledgeCatalogStore, KnowledgeRegistry  # noqa: E402
 from netsec_skill_service import SkillDraftStore, SkillRegistry  # noqa: E402
+from netsec_web_intel_agent import DiscoveredAsset  # noqa: E402
 from netsec_v2_contracts import (  # noqa: E402
     AssetStatus,
     AssetType,
@@ -35,6 +37,9 @@ from netsec_v2_contracts import (  # noqa: E402
     EvidenceType,
     HostRunRecord,
     HostRunStatus,
+    PentestHandoff,
+    PentestTarget,
+    RunIsolation,
     TargetBinding,
     WebSurface,
 )
@@ -450,6 +455,152 @@ def test_control_plane_api_lists_stage1_evidence_refs() -> None:
     assert response.json()["evidence_refs"][0]["target_binding"]["domain"] == "www.example.test"
 
 
+def test_control_plane_api_syncs_host_evidence_into_evidence_and_report() -> None:
+    with workspace_temp_dir("api-host-evidence") as temp_dir:
+        run_root = temp_dir / "runtime" / "host-runs"
+        evidence_store = EvidenceStore(run_root, run_id="host-evidence-1")
+        run_dir = evidence_store.run_dir
+        evidence_store.write_tool_artifact(
+            "nmap",
+            "stdout",
+            "Nmap scan report for 10.0.0.5\n80/tcp open http Apache\n",
+        )
+        evidence_store.write_report_json({"headline": "Host evidence summary"})
+
+        session = SessionStore.open_existing(run_dir, "host-evidence-1")
+        session.record_start(
+            config={
+                "llm": {
+                    "provider": "deepseek_official",
+                    "model": "deepseek-chat",
+                    "base_url": "https://api.example.test",
+                    "api_path": "/chat/completions",
+                    "auth_env": "DEEPSEEK_API_KEY",
+                }
+            },
+            intent={
+                "mode": "resume",
+                "planner": "llm_first",
+                "target_input_type": "host",
+                "selected_target": "www.example.test",
+            },
+            scope={
+                "allowed_hosts": ["example.test"],
+                "denied_hosts": [],
+                "allow_subnet_targets": False,
+                "max_hosts_per_run": 1,
+            },
+            tools=[{"tool_id": "nmap", "available": True}],
+            system_prompt="NetSec V2 operator prompt",
+        )
+        checkpoint_payload = {
+            "phase": "host_pentest",
+            "step_index": 5,
+            "event": "checkpoint.resume",
+            "pending_actions": ["resume"],
+            "last_control_action": "resume",
+            "last_control_reason": "operator approved branch",
+            "recommended_skills": [{"name": "host-safe-recon"}],
+            "loaded_skills": [{"name": "host-safe-recon"}],
+        }
+        latest_checkpoint_path = session.write_checkpoint(checkpoint_payload)
+        session.write_recap(
+            {"kind": "structured_session_recap_v1", "headline": "Host branch ready"},
+            phase="host_pentest",
+            step_index=5,
+        )
+
+        store = InMemoryControlPlaneStore()
+        engagement = store.create_engagement(
+            EngagementCreateRequest(engagement_id="eng-host-evidence-api-1", root_domains=("example.test",))
+        )
+        discovered = store.ingest_discovered_assets(
+            engagement.engagement_id,
+            (
+                DiscoveredAsset(
+                    asset_type=AssetType.SUBDOMAIN,
+                    value="www.example.test",
+                    source_id="manual-1",
+                    source_type="operator_manual",
+                ),
+            ),
+        )
+        asset_id = discovered.assets[0].asset_id
+        store.approve_assets(engagement.engagement_id, (asset_id,), actor_id="operator")
+        record = store.get_engagement(engagement.engagement_id)
+        handoff = PentestHandoff(
+            handoff_id="handoff-host-evidence-1",
+            source_package_id="pkg-host-evidence-1",
+            target=PentestTarget(asset_id=asset_id, host="www.example.test"),
+            approved_asset_ids=(asset_id,),
+            scope_snapshot=record.scope_snapshot,
+            run_isolation=RunIsolation(
+                run_namespace="host-evidence-1",
+                evidence_namespace="evidence-host-evidence-1",
+                approval_queue_id="approval-host-evidence-1",
+            ),
+        )
+        host_run = HostRunRecord(
+            run_id="host-evidence-1",
+            engagement_id=engagement.engagement_id,
+            handoff=handoff,
+            invocation_command=("python", "-m", "agent", "run", "--target", "www.example.test"),
+        )
+        created = store.create_host_run(host_run, actor="operator")
+        store.update_host_run(
+            created.model_copy(
+                update={
+                    "log_artifact_uri": str(run_dir),
+                    "status": HostRunStatus.FAILED,
+                    "execution_requested": True,
+                    "last_message": "failed after evidence capture",
+                    "exit_code": 1,
+                    "started_at": datetime.now(timezone.utc),
+                    "completed_at": datetime.now(timezone.utc),
+                    "updated_at": datetime.now(timezone.utc),
+                }
+            ),
+            actor="operator",
+        )
+        client = TestClient(create_app(store=store))
+
+        sync = client.post(
+            f"/engagements/{engagement.engagement_id}/host-runs/host-evidence-1:sync-evidence",
+            json={"actor_id": "operator"},
+        )
+        sync_detail = client.get(
+            f"/engagements/{engagement.engagement_id}/host-runs/evidence-syncs/{sync.json()['sync']['sync_id']}"
+        )
+        sync_history = client.get(f"/engagements/{engagement.engagement_id}/host-runs/evidence-syncs")
+        sync_history_filtered = client.get(
+            f"/engagements/{engagement.engagement_id}/host-runs/evidence-syncs?run_id=host-evidence-1"
+        )
+        evidence = client.get(f"/engagements/{engagement.engagement_id}/evidence")
+        report = client.get(f"/engagements/{engagement.engagement_id}/report")
+
+        assert sync.status_code == 200
+        assert sync.json()["sync"]["evidence_ref_count"] >= 2
+        assert sync.json()["sync"]["raw_artifact_count"] >= 1
+        assert sync.json()["sync"]["artifacts"]
+        assert any(artifact["kind"] == "raw" for artifact in sync.json()["sync"]["artifacts"])
+        assert sync.json()["sync"]["latest_checkpoint"] == str(latest_checkpoint_path)
+        assert any(ref["stage"] == "host_pentest" for ref in sync.json()["sync"]["evidence_refs"])
+        assert sync_detail.status_code == 200
+        assert sync_detail.json()["sync"]["sync_id"] == sync.json()["sync"]["sync_id"]
+        assert sync_detail.json()["event"]["event_type"] == "host_run.evidence_synced"
+        assert sync_detail.json()["host_run"]["run_id"] == "host-evidence-1"
+        assert sync_detail.json()["recovery"]["flow"]["checkpoint_count"] >= 1
+        assert sync_history.status_code == 200
+        assert sync_history.json()["metrics"]["sync_count"] == 1
+        assert sync_history.json()["latest_sync"]["sync_id"] == sync.json()["sync"]["sync_id"]
+        assert sync_history.json()["latest_sync"]["artifacts"]
+        assert sync_history_filtered.json()["syncs"][0]["sync_id"] == sync.json()["sync"]["sync_id"]
+        assert sync_history_filtered.json()["syncs"][0]["artifacts"]
+        assert any(ref["stage"] == "host_pentest" for ref in evidence.json()["evidence_refs"])
+        assert "## Host evidence sync" in report.json()["markdown"]
+        assert "host_pentest" in report.json()["markdown"]
+
+
 def test_control_plane_api_returns_latest_web_assessment_status() -> None:
     store = InMemoryControlPlaneStore()
     engagement = store.create_engagement(
@@ -496,6 +647,137 @@ def test_control_plane_api_returns_latest_web_assessment_status() -> None:
     assert response.json()["web_surface"]["technologies"] == ["nginx"]
     assert response.json()["candidate_findings"][0]["category"] == "exposed-panel"
     assert response.json()["candidate_findings"][0]["evidence_refs"][0]["evidence_id"] == "evidence-finding-1"
+
+
+def test_control_plane_api_auto_distills_skill_after_successful_web_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    import netsec_control_plane.app as control_plane_app
+    from netsec_web_intel_agent import (
+        WebSurfaceProbeAssetResult,
+        WebSurfaceProbeCommand,
+        WebSurfaceProbeCommandResult,
+        WebSurfaceProbeRunResult,
+    )
+
+    with workspace_temp_dir("api-auto-skill-draft") as temp_dir:
+        approved_root = temp_dir / "approved-skills"
+        store = InMemoryControlPlaneStore()
+        engagement = store.create_engagement(
+            EngagementCreateRequest(engagement_id="eng-auto-skill-api-1", root_domains=("example.test",))
+        )
+        ingested = store.ingest_discovered_assets(
+            engagement.engagement_id,
+            (
+                DiscoveredAsset(
+                    asset_type=AssetType.SUBDOMAIN,
+                    value="www.example.test",
+                    source_id="manual-1",
+                    source_type="operator_manual",
+                ),
+            ),
+        )
+        asset_id = ingested.assets[0].asset_id
+        store.approve_assets(engagement.engagement_id, (asset_id,), actor_id="operator")
+
+        evidence_ref = EvidenceReference(
+            evidence_id="evidence-auto-draft-1",
+            stage=EvidenceStage.WEB_ASSET,
+            target_binding=TargetBinding(domain="www.example.test"),
+            artifact_uri="runtime/evidence/web-surface/run/asset/httpx.json",
+            artifact_hash="sha256:auto123",
+            evidence_type=EvidenceType.RAW_OUTPUT,
+        )
+        finding = CandidateFinding(
+            finding_id="finding-auto-draft-1",
+            title="Exposed admin panel",
+            category="exposed-panel",
+            severity_signal="medium",
+            evidence_refs=(evidence_ref,),
+        )
+
+        class FakeWebSurfaceProbeWorker:
+            def __init__(self, runner=None, artifact_store=None) -> None:  # type: ignore[no-untyped-def]
+                self.runner = runner
+                self.artifact_store = artifact_store
+
+            def run(self, assets, profile):  # type: ignore[no-untyped-def]
+                command = WebSurfaceProbeCommand(
+                    tool_name="httpx",
+                    asset_id=asset_id,
+                    argv=("httpx", "https://www.example.test"),
+                    safe_only=True,
+                )
+                command_result = WebSurfaceProbeCommandResult(
+                    command=command,
+                    exit_code=0,
+                    stdout='{"url":"https://www.example.test"}\n',
+                )
+                asset_result = WebSurfaceProbeAssetResult(
+                    asset_id=asset_id,
+                    target="https://www.example.test",
+                    planned_commands=(command,),
+                    command_results=(command_result,),
+                    web_surface=WebSurface(
+                        urls=("https://www.example.test",),
+                        technologies=("nginx",),
+                        services=("https",),
+                        admin_interfaces=("https://www.example.test/admin",),
+                        login_interfaces=("https://www.example.test/login",),
+                    ),
+                    relations=(),
+                    evidence_refs=(evidence_ref,),
+                )
+                return WebSurfaceProbeRunResult(
+                    run_id="probe-auto-skill-1",
+                    dry_run=False,
+                    asset_results=(asset_result,),
+                    planned_commands=(command,),
+                    command_results=(command_result,),
+                    web_surface=asset_result.web_surface,
+                    relations=(),
+                    candidate_findings=(finding,),
+                    evidence_refs=(evidence_ref,),
+                    warnings=(),
+                    truncated=False,
+                )
+
+        monkeypatch.setattr(control_plane_app, "WebSurfaceProbeWorker", FakeWebSurfaceProbeWorker)
+        client = TestClient(
+            create_app(
+                store=store,
+                skill_registry=SkillRegistry(root=temp_dir / "builtin-skills", extra_roots=(approved_root,)),
+                skill_draft_store=SkillDraftStore(draft_root=temp_dir / "drafts", approved_root=approved_root),
+            )
+        )
+
+        response = client.post(
+            f"/engagements/{engagement.engagement_id}/web-surface:probe",
+            json={
+                "asset_ids": [asset_id],
+                "actor_id": "web_asset_agent",
+                "profile": {
+                    "dry_run": False,
+                    "include_tlsx": False,
+                    "include_wafw00f": False,
+                    "include_cdncheck": False,
+                    "include_katana": False,
+                    "include_nuclei_safe": False,
+                    "include_naabu": False,
+                    "include_nmap": False,
+                },
+            },
+        )
+        drafts = client.get("/skills/drafts")
+        events = client.get(f"/engagements/{engagement.engagement_id}/events")
+
+        assert response.status_code == 200
+        assert drafts.status_code == 200
+        assert drafts.json()["drafts"]
+        assert drafts.json()["drafts"][0]["ready_for_review"] is True
+        assert any(event["event_type"] == "skill.auto_draft_created" for event in events.json()["events"])
+        auto_draft_event = next(event for event in events.json()["events"] if event["event_type"] == "skill.auto_draft_created")
+        assert auto_draft_event["payload"]["draft_path"]
+        assert auto_draft_event["payload"]["skill_name"] == drafts.json()["drafts"][0]["name"]
+        assert Path(auto_draft_event["payload"]["draft_path"]).exists()
 
 
 def test_control_plane_api_distills_approves_and_lists_runtime_skill() -> None:
@@ -1362,6 +1644,101 @@ def test_control_plane_api_updates_model_provider_without_returning_secret() -> 
         assert "secret-from-web" not in body_text
         assert "secret-from-web" not in model_store.config_path.read_text(encoding="utf-8")
         assert model_store.effective_environment()["MODEL_API_KEY"] == "secret-from-web"
+
+
+def test_control_plane_api_reports_engagement_readiness_without_returning_secret() -> None:
+    with workspace_temp_dir("api-readiness") as temp_dir:
+        model_store = LocalModelConfigStore(
+            ModelProviderDefaults(),
+            config_path=temp_dir / "config" / "model-provider.json",
+            secret_path=temp_dir / "secrets" / "model-provider.env",
+            environ={},
+        )
+        model_store.update(
+            ModelProviderUpdate(
+                provider="openai_compatible",
+                model="readiness-model",
+                base_url="https://models.example.test",
+                api_path="/v1/chat/completions",
+                auth_env="MODEL_API_KEY",
+                api_key="secret-from-web",
+                actor_id="operator",
+            )
+        )
+        client = TestClient(create_app(model_config_store=model_store))
+        client.post(
+            "/engagements",
+            json={
+                "engagement_id": "eng-readiness-api-1",
+                "root_domains": ["example.test"],
+                "risk_mode": "standard_verify",
+            },
+        )
+        ingested = client.post(
+            "/engagements/eng-readiness-api-1/assets:ingest",
+            json={
+                "discoveries": [
+                    {
+                        "asset_type": "subdomain",
+                        "value": "www.example.test",
+                        "source_id": "manual-1",
+                        "source_type": "operator_manual",
+                    }
+                ]
+            },
+        )
+        asset_id = ingested.json()["assets"][0]["asset_id"]
+        client.post(
+            "/engagements/eng-readiness-api-1/assets:approve",
+            json={"asset_ids": [asset_id], "actor_id": "operator"},
+        )
+        client.post(
+            "/engagements/eng-readiness-api-1/web-surface:probe",
+            json={
+                "asset_ids": [asset_id],
+                "actor_id": "operator",
+                "profile": {
+                    "dry_run": True,
+                    "include_tlsx": False,
+                    "include_wafw00f": False,
+                    "include_cdncheck": False,
+                },
+            },
+        )
+
+        readiness = client.get("/engagements/eng-readiness-api-1/readiness")
+        report = client.get("/engagements/eng-readiness-api-1/report")
+
+        assert readiness.status_code == 200
+        payload = readiness.json()
+        assert payload["schema_version"] == "netsec.readiness/1"
+        assert payload["engagement_id"] == "eng-readiness-api-1"
+        assert payload["ready_for_stage2"] is True
+        assert payload["metrics"]["model_provider_configured"] is True
+        assert payload["metrics"]["handoff_ready_asset_count"] == 1
+        assert {category["category_id"] for category in payload["categories"]} >= {
+            "control_plane",
+            "model_provider",
+            "kali_tools",
+            "engagement_flow",
+            "evidence_recovery",
+            "knowledge_skills",
+        }
+        knowledge_category = next(category for category in payload["categories"] if category["category_id"] == "knowledge_skills")
+        assert {check["check_id"] for check in knowledge_category["checks"]} >= {
+            "knowledge_sources",
+            "knowledge_sql_schema",
+            "hybrid_retrieval_dependency",
+            "approved_skills",
+            "skill_drafts",
+        }
+        assert any(hint["tool"] == "httpx" for hint in payload["install_hints"])
+        assert "secret-from-web" not in readiness.text
+
+        assert report.status_code == 200
+        assert "## Readiness and Kali validation" in report.json()["markdown"]
+        assert "readiness-model" in report.json()["markdown"]
+        assert "secret-from-web" not in report.text
 
 
 def test_control_plane_api_passes_configured_model_provider_to_host_invocation() -> None:

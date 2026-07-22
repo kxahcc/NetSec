@@ -73,6 +73,8 @@ class HostRunRecoverySessionIndex(BaseModel):
     last_control_reason: str = ""
     recommended_skills: list[dict[str, Any]] = Field(default_factory=list)
     loaded_skills: list[dict[str, Any]] = Field(default_factory=list)
+    recommended_knowledge: list[dict[str, Any]] = Field(default_factory=list)
+    loaded_knowledge: list[dict[str, Any]] = Field(default_factory=list)
     llm_provider: str = ""
     llm_model: str = ""
     llm_base_url: str = ""

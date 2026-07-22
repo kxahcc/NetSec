@@ -9,6 +9,13 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from netsec_v2_contracts import AgentEvent, Asset, EvidenceReference, HostRunRecord, ScopePolicySnapshot
 
+from .host_evidence import (
+    HostRunEvidenceSyncRecord,
+    collect_host_evidence_refs,
+    collect_host_run_evidence_sync_records,
+    merge_evidence_refs,
+)
+from .readiness import ReadinessResponse
 from .store import EngagementRecord, WebAssessmentRecord
 
 MAX_REPORT_ITEMS = 100
@@ -49,37 +56,52 @@ def build_engagement_report(
     host_runs: tuple[HostRunRecord, ...],
     events: tuple[AgentEvent, ...],
     flow_state: Any,
+    readiness: ReadinessResponse | None = None,
 ) -> EngagementReportResponse:
     flow = flow_state.model_dump(mode="json")
     generated_at = datetime.now(timezone.utc)
     evidence_refs = assessment.evidence_refs if assessment else ()
     candidate_findings = assessment.candidate_findings if assessment else ()
+    host_evidence_syncs = collect_host_run_evidence_sync_records(events)
+    host_evidence_refs = collect_host_evidence_refs(events)
+    all_evidence_refs = merge_evidence_refs(evidence_refs, host_evidence_refs)
+    host_syncs_by_run = _syncs_by_run(host_evidence_syncs)
     sections = (
         _scope_section(engagement.scope_snapshot),
         _asset_section(assets),
         _web_surface_section(assessment),
         _finding_section(candidate_findings),
-        _evidence_section(evidence_refs),
-        _host_run_section(host_runs),
+        _evidence_section(all_evidence_refs),
+        _host_run_section(host_runs, host_syncs_by_run=host_syncs_by_run),
+        _host_evidence_section(host_evidence_syncs),
         _remediation_section(assessment, flow),
         _flow_section(flow),
+        _readiness_section(readiness),
         _audit_section(events),
     )
     metrics = {
         **{key: value for key, value in flow.get("metrics", {}).items() if isinstance(value, (int, bool, str))},
         "event_count": len(events),
+        "host_evidence_sync_count": len(host_evidence_syncs),
+        "host_evidence_ref_count": len(host_evidence_refs),
+        "evidence_ref_count": len(all_evidence_refs),
         "report_section_count": len(sections),
+        "readiness_overall_status": readiness.overall_status if readiness else "unavailable",
+        "readiness_ready_for_kali_execution": readiness.ready_for_kali_execution if readiness else False,
+        "readiness_ready_for_stage2": readiness.ready_for_stage2 if readiness else False,
     }
     executive_summary = _executive_summary(
         assets=assets,
         assessment=assessment,
         host_runs=host_runs,
+        host_evidence_syncs=host_evidence_syncs,
         flow=flow,
     )
     safety_boundary = (
         "Stage 1 Web Asset Intelligence remains non-destructive and records candidate findings only.",
         "Stage 2 handoff requires approved assets covered by the latest Web surface assessment.",
         "Host Agent RCE, L4 and L5 actions remain under the V1 ScopeGuard, PolicyEngine and Human Gate.",
+        "Synced Host evidence stays target-bound and references run artifacts rather than embedding raw content.",
         "The report references target-bound evidence artifacts and does not embed raw tool output or secrets.",
     )
     source_sha256 = _sha256_json(
@@ -90,6 +112,7 @@ def build_engagement_report(
             "executive_summary": executive_summary,
             "safety_boundary": list(safety_boundary),
             "metrics": metrics,
+            "readiness": _stable_readiness_payload(readiness),
             "sections": [section.model_dump(mode="json") for section in sections],
         }
     )
@@ -126,6 +149,7 @@ def _executive_summary(
     assets: tuple[Asset, ...],
     assessment: WebAssessmentRecord | None,
     host_runs: tuple[HostRunRecord, ...],
+    host_evidence_syncs: tuple[HostRunEvidenceSyncRecord, ...],
     flow: dict[str, Any],
 ) -> str:
     approved_count = sum(1 for asset in assets if asset.status.value == "approved")
@@ -135,7 +159,7 @@ def _executive_summary(
         f"Current phase is {flow.get('current_phase', 'unknown')}. "
         f"The engagement contains {len(assets)} asset(s), {approved_count} approved asset(s), "
         f"{url_count} observed Web URL(s), {finding_count} non-destructive Web candidate finding(s), "
-        f"and {len(host_runs)} Host Agent run record(s)."
+        f"and {len(host_runs)} Host Agent run record(s), including {len(host_evidence_syncs)} synced host evidence package(s)."
     )
 
 
@@ -251,7 +275,7 @@ def _evidence_section(evidence_refs: tuple[EvidenceReference, ...]) -> ReportSec
     return ReportSection(
         section_id="evidence",
         title="Evidence references",
-        summary="Target-bound evidence references used by the report. Raw artifact content is not embedded.",
+        summary="Target-bound evidence references from Stage 1 Web assessment and synced Stage 2 Host evidence. Raw artifact content is not embedded.",
         items=_bounded_items(
             [
                 {
@@ -261,15 +285,20 @@ def _evidence_section(evidence_refs: tuple[EvidenceReference, ...]) -> ReportSec
                     "target": _target_label(ref),
                     "artifact_uri": ref.artifact_uri,
                     "artifact_hash": ref.artifact_hash,
+                    "observed_at": ref.observed_at.isoformat(),
                     "confidence": ref.confidence,
                 }
-                for ref in evidence_refs
+                for ref in sorted(evidence_refs, key=lambda ref: ref.observed_at, reverse=True)
             ]
         ),
     )
 
 
-def _host_run_section(host_runs: tuple[HostRunRecord, ...]) -> ReportSection:
+def _host_run_section(
+    host_runs: tuple[HostRunRecord, ...],
+    *,
+    host_syncs_by_run: dict[str, tuple[HostRunEvidenceSyncRecord, ...]] | None = None,
+) -> ReportSection:
     return ReportSection(
         section_id="host_runs",
         title="Host Pentest handoff and runs",
@@ -284,8 +313,54 @@ def _host_run_section(host_runs: tuple[HostRunRecord, ...]) -> ReportSection:
                     "skill_refs": list(run.handoff.skill_refs),
                     "process_id": run.process_id,
                     "log_artifact_uri": run.log_artifact_uri,
+                    "evidence_sync_count": len(host_syncs_by_run.get(run.run_id, ())) if host_syncs_by_run else 0,
+                    "latest_evidence_sync_at": _latest_sync_time(host_syncs_by_run.get(run.run_id, ())) if host_syncs_by_run else "",
                 }
                 for run in host_runs
+            ]
+        ),
+    )
+
+
+def _host_evidence_section(host_evidence_syncs: tuple[HostRunEvidenceSyncRecord, ...]) -> ReportSection:
+    if not host_evidence_syncs:
+        return ReportSection(
+            section_id="host_evidence",
+            title="Host evidence sync",
+            summary="No synced Host evidence has been recorded yet.",
+        )
+    return ReportSection(
+        section_id="host_evidence",
+        title="Host evidence sync",
+        summary="Synced Stage 2 evidence packages with target-bound artifact refs, session state, and checkpoint coverage.",
+        items=_bounded_items(
+            [
+                {
+                    "sync_id": sync.sync_id,
+                    "run_id": sync.run_id,
+                    "artifact_count": sync.artifact_count,
+                    "raw_artifact_count": sync.raw_artifact_count,
+                    "support_artifact_count": sync.support_artifact_count,
+                    "evidence_ref_count": sync.evidence_ref_count,
+                    "checkpoint_count": sync.checkpoint_count,
+                    "snapshot_ok": sync.snapshot_ok,
+                    "latest_checkpoint": sync.latest_checkpoint,
+                    "latest_recap_at": sync.latest_recap_at,
+                    "latest_recap_headline": sync.latest_recap_headline,
+                    "artifact_kinds": [artifact.kind for artifact in sync.artifacts[:6]],
+                    "artifact_preview": [
+                        {
+                            "kind": artifact.kind,
+                            "artifact_uri": artifact.artifact_uri,
+                            "evidence_type": artifact.evidence_type.value,
+                        }
+                        for artifact in sync.artifacts[:3]
+                    ],
+                    "synced_at": sync.synced_at.isoformat(),
+                    "source_sha256": sync.source_sha256,
+                    "warnings": list(sync.warnings),
+                }
+                for sync in host_evidence_syncs
             ]
         ),
     )
@@ -395,6 +470,52 @@ def _flow_section(flow: dict[str, Any]) -> ReportSection:
     )
 
 
+def _readiness_section(readiness: ReadinessResponse | None) -> ReportSection:
+    if readiness is None:
+        return ReportSection(
+            section_id="readiness",
+            title="Readiness and Kali validation",
+            summary="Readiness summary is not available for this report.",
+        )
+    overview: dict[str, Any] = {
+        "overall_status": readiness.overall_status,
+        "ready_for_kali_execution": readiness.ready_for_kali_execution,
+        "ready_for_stage2": readiness.ready_for_stage2,
+        "blockers": list(readiness.blockers[:5]),
+        "warnings": list(readiness.warnings[:5]),
+        "recommended_actions": list(readiness.recommended_actions[:5]),
+    }
+    category_items = [
+        {
+            "category": category.title,
+            "status": category.status,
+            "summary": category.summary,
+            "checks": ", ".join(f"{check.title}:{check.status}" for check in category.checks[:4]),
+        }
+        for category in readiness.categories
+    ]
+    install_items = [
+        {
+            "tool": hint.tool,
+            "stage": hint.stage,
+            "present": hint.present,
+            "install_hint": hint.install_hint,
+            "verify_command": hint.verify_command,
+        }
+        for hint in readiness.install_hints
+        if not hint.present
+    ][:12]
+    return ReportSection(
+        section_id="readiness",
+        title="Readiness and Kali validation",
+        summary=(
+            "Read-only deployment, toolchain, model, workflow, recovery, Knowledge and Skill checks. "
+            "This section does not imply extra authorization or execute tools."
+        ),
+        items=_bounded_items([overview, *category_items, *install_items]),
+    )
+
+
 def _audit_section(events: tuple[AgentEvent, ...]) -> ReportSection:
     tail = events[-20:]
     return ReportSection(
@@ -412,6 +533,22 @@ def _audit_section(events: tuple[AgentEvent, ...]) -> ReportSection:
             for event in tail
         ),
     )
+
+
+def _syncs_by_run(syncs: tuple[HostRunEvidenceSyncRecord, ...]) -> dict[str, tuple[HostRunEvidenceSyncRecord, ...]]:
+    grouped: dict[str, list[HostRunEvidenceSyncRecord]] = {}
+    for sync in syncs:
+        grouped.setdefault(sync.run_id, []).append(sync)
+    return {
+        run_id: tuple(sorted(records, key=lambda record: record.synced_at))
+        for run_id, records in grouped.items()
+    }
+
+
+def _latest_sync_time(syncs: tuple[HostRunEvidenceSyncRecord, ...]) -> str:
+    if not syncs:
+        return ""
+    return max(syncs, key=lambda record: record.synced_at).synced_at.isoformat()
 
 
 def _finding_priority(severity: str) -> str:
@@ -554,3 +691,11 @@ def _md_cell(value: Any) -> str:
     else:
         text = str(value)
     return text.replace("|", "\\|").replace("\n", " ")[:240]
+
+
+def _stable_readiness_payload(readiness: ReadinessResponse | None) -> dict[str, Any] | None:
+    if readiness is None:
+        return None
+    payload = readiness.model_dump(mode="json")
+    payload.pop("generated_at", None)
+    return payload

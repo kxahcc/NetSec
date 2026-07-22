@@ -261,6 +261,8 @@ class RunState:
     service_lifecycle: list[dict[str, Any]] = field(default_factory=list)
     loaded_skills: list[dict[str, Any]] = field(default_factory=list)
     recommended_skills: list[dict[str, Any]] = field(default_factory=list)
+    loaded_knowledge: list[dict[str, Any]] = field(default_factory=list)
+    recommended_knowledge: list[dict[str, Any]] = field(default_factory=list)
     phase_memory: dict[str, str] = field(default_factory=dict)
     completed_phases: list[str] = field(default_factory=list)
     next_actions: list[str] = field(default_factory=list)
@@ -310,6 +312,8 @@ class RunState:
         state.service_lifecycle = [dict(item) for item in data.get("service_lifecycle", [])]
         state.loaded_skills = [dict(item) for item in data.get("loaded_skills", [])]
         state.recommended_skills = [dict(item) for item in data.get("recommended_skills", [])]
+        state.loaded_knowledge = [dict(item) for item in data.get("loaded_knowledge", [])]
+        state.recommended_knowledge = [dict(item) for item in data.get("recommended_knowledge", [])]
         state.phase_memory = dict(data.get("phase_memory", {}))
         state.completed_phases = list(data.get("completed_phases", []))
         state.next_actions = list(data.get("next_actions", []))

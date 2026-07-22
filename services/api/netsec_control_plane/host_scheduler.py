@@ -16,7 +16,11 @@ from agent.storage.session import SessionStore
 from netsec_v2_contracts import ContractViolation, HostRunRecord, HostRunStatus
 from netsec_host_agent_adapter import build_v1_resume_invocation
 
+from .host_evidence import build_host_run_recovery_response, sync_host_run_evidence
 from .store import ControlPlaneStore
+
+HOST_EVIDENCE_SYNC_FAILED_EVENT = "host_run.evidence_sync_failed"
+HOST_EVIDENCE_SYNC_SKIPPED_EVENT = "host_run.evidence_sync_skipped"
 
 
 def utc_now() -> datetime:
@@ -220,6 +224,8 @@ class HostRunScheduler:
             event_type=event_type,
             payload={"log_artifact_uri": launch.result.log_artifact_uri},
         )
+        if _is_terminal(launch.result.status):
+            self._sync_host_evidence_if_available(saved.engagement_id, saved.run_id, actor=actor)
         if launch.process is not None:
             self._watch_process(saved.engagement_id, saved.run_id, launch.process, actor=actor)
         return saved
@@ -294,6 +300,40 @@ class HostRunScheduler:
             event_type="host_run.completed",
             payload={"exit_code": exit_code},
         )
+        self._sync_host_evidence_if_available(engagement_id, run_id, actor=actor)
+
+    def _sync_host_evidence_if_available(self, engagement_id: str, run_id: str, *, actor: str) -> None:
+        current = self.store.get_host_run(engagement_id, run_id)
+        if not current.log_artifact_uri:
+            self.store.append_event(
+                engagement_id,
+                event_type=HOST_EVIDENCE_SYNC_SKIPPED_EVENT,
+                actor=actor,
+                run_id=run_id,
+                payload={
+                    "run_id": run_id,
+                    "reason": "host run does not expose a log_artifact_uri",
+                    "status": current.status.value,
+                },
+            )
+            return
+        try:
+            recovery = build_host_run_recovery_response(engagement_id, current)
+            sync_host_run_evidence(self.store, engagement_id, current, actor=actor, recovery=recovery)
+        except (FileNotFoundError, OSError, ValueError) as exc:
+            self.store.append_event(
+                engagement_id,
+                event_type=HOST_EVIDENCE_SYNC_FAILED_EVENT,
+                actor=actor,
+                run_id=run_id,
+                payload={
+                    "run_id": run_id,
+                    "reason": str(exc),
+                    "log_artifact_uri": current.log_artifact_uri,
+                    "status": current.status.value,
+                },
+            )
+            return
 
 
 def _is_terminal(status: HostRunStatus) -> bool:

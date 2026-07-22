@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from uuid import uuid4
 import sys
 from pathlib import Path
@@ -17,8 +18,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 
 from netsec_control_plane import EngagementCreateRequest, ServerSettings, SqlControlPlaneStore, create_app  # noqa: E402
 from netsec_control_plane.host_scheduler import HostRunLaunch, HostRunLaunchResult  # noqa: E402
-from netsec_v2_contracts import AssetStatus, AssetType, HostRunRecord, HostRunStatus  # noqa: E402
+from agent.storage.evidence import EvidenceStore  # noqa: E402
+from agent.storage.session import SessionStore  # noqa: E402
 from netsec_web_intel_agent import DiscoveredAsset  # noqa: E402
+from netsec_v2_contracts import (  # noqa: E402
+    AssetStatus,
+    AssetType,
+    HostRunRecord,
+    HostRunStatus,
+    PentestHandoff,
+    PentestTarget,
+    RunIsolation,
+)
 
 
 class FakeHostRunExecutor:
@@ -51,6 +62,21 @@ def disposable_sqlite_path() -> Iterator[Path]:
                     candidate.unlink()
                 except PermissionError:
                     pass
+
+
+@contextmanager
+def workspace_temp_dir(prefix: str) -> Iterator[Path]:
+    root = Path(__file__).resolve().parents[2] / "artifacts" / "test-temp" / f"{prefix}-{uuid4().hex}"
+    root.mkdir(parents=True, exist_ok=False)
+    try:
+        yield root
+    finally:
+        try:
+            import shutil
+
+            shutil.rmtree(root, ignore_errors=True)
+        except OSError:
+            pass
 
 
 def test_sql_store_persists_assets_approvals_and_events() -> None:
@@ -372,5 +398,141 @@ def test_control_plane_api_persists_started_host_run_state_with_sql_store() -> N
         assert host_runs.json()["host_runs"][0]["status"] == "running"
         assert host_runs.json()["host_runs"][0]["process_id"] == 1357
         assert events_response.json()["events"][-1]["event_type"] == "host_run.started"
+
+
+def test_control_plane_api_persists_host_evidence_sync_events_with_sql_store() -> None:
+    with disposable_sqlite_path() as database_path, workspace_temp_dir("sql-host-evidence") as temp_dir:
+        database_url = sqlite_url(database_path)
+        settings = ServerSettings(database_url=database_url)
+        run_root = temp_dir / "runtime" / "host-runs"
+        evidence_store = EvidenceStore(run_root, run_id="sql-host-evidence-1")
+        run_dir = evidence_store.run_dir
+        evidence_store.write_tool_artifact(
+            "curl",
+            "stdout",
+            "HTTP/1.1 200 OK\nServer: Apache\n",
+        )
+        evidence_store.write_report_json({"headline": "SQL host evidence summary"})
+
+        session = SessionStore.open_existing(run_dir, "sql-host-evidence-1")
+        session.record_start(
+            config={"llm": {"provider": "deepseek_official", "model": "deepseek-chat"}},
+            intent={
+                "mode": "resume",
+                "planner": "llm_first",
+                "target_input_type": "host",
+                "selected_target": "www.example.test",
+            },
+            scope={
+                "allowed_hosts": ["example.test"],
+                "denied_hosts": [],
+                "allow_subnet_targets": False,
+                "max_hosts_per_run": 1,
+            },
+            tools=[{"tool_id": "curl", "available": True}],
+            system_prompt="NetSec V2 operator prompt",
+        )
+        session.write_checkpoint(
+            {
+                "phase": "host_pentest",
+                "step_index": 3,
+                "event": "checkpoint.sync",
+                "pending_actions": ["sync"],
+                "last_control_action": "sync",
+                "last_control_reason": "evidence capture",
+            }
+        )
+        session.write_recap(
+            {"kind": "structured_session_recap_v1", "headline": "SQL host branch ready"},
+            phase="host_pentest",
+            step_index=3,
+        )
+
+        client = TestClient(create_app(settings=settings))
+        client.post(
+            "/engagements",
+            json={
+                "engagement_id": "eng-api-host-evidence-sql-1",
+                "root_domains": ["example.test"],
+            },
+        )
+        ingested = client.post(
+            "/engagements/eng-api-host-evidence-sql-1/assets:ingest",
+            json={
+                "discoveries": [
+                    {
+                        "asset_type": "subdomain",
+                        "value": "www.example.test",
+                        "source_id": "manual-1",
+                        "source_type": "operator_manual",
+                    }
+                ]
+            },
+        )
+        asset_id = ingested.json()["assets"][0]["asset_id"]
+        client.post(
+            "/engagements/eng-api-host-evidence-sql-1/assets:approve",
+            json={"asset_ids": [asset_id], "actor_id": "operator"},
+        )
+        store = client.app.state.store
+        handoff = PentestHandoff(
+            handoff_id="handoff-sql-host-evidence-1",
+            source_package_id="pkg-sql-host-evidence-1",
+            target=PentestTarget(asset_id=asset_id, host="www.example.test"),
+            approved_asset_ids=(asset_id,),
+            scope_snapshot=store.get_engagement("eng-api-host-evidence-sql-1").scope_snapshot,
+            run_isolation=RunIsolation(
+                run_namespace="sql-host-evidence-1",
+                evidence_namespace="evidence-sql-host-evidence-1",
+                approval_queue_id="approval-sql-host-evidence-1",
+            ),
+        )
+        host_run = HostRunRecord(
+            run_id="sql-host-evidence-1",
+            engagement_id="eng-api-host-evidence-sql-1",
+            handoff=handoff,
+            invocation_command=("python", "-m", "agent", "run", "--target", "www.example.test"),
+        )
+        created = store.create_host_run(host_run, actor="operator")
+        store.update_host_run(
+            created.model_copy(
+                update={
+                    "log_artifact_uri": str(run_dir),
+                    "status": HostRunStatus.FAILED,
+                    "execution_requested": True,
+                    "last_message": "failed after evidence capture",
+                    "exit_code": 1,
+                    "started_at": datetime.now(timezone.utc),
+                    "completed_at": datetime.now(timezone.utc),
+                    "updated_at": datetime.now(timezone.utc),
+                }
+            ),
+            actor="operator",
+        )
+
+        sync = client.post(
+            "/engagements/eng-api-host-evidence-sql-1/host-runs/sql-host-evidence-1:sync-evidence",
+            json={"actor_id": "operator"},
+        )
+        sync_detail = client.get(
+            "/engagements/eng-api-host-evidence-sql-1/host-runs/evidence-syncs/"
+            f"{sync.json()['sync']['sync_id']}"
+        )
+        restarted_client = TestClient(create_app(settings=settings))
+        evidence = restarted_client.get("/engagements/eng-api-host-evidence-sql-1/evidence")
+        events_response = restarted_client.get("/engagements/eng-api-host-evidence-sql-1/events")
+        report = restarted_client.get("/engagements/eng-api-host-evidence-sql-1/report")
+
+        assert sync.status_code == 200
+        assert sync.json()["sync"]["artifacts"]
+        assert sync_detail.status_code == 200
+        assert sync_detail.json()["sync"]["sync_id"] == sync.json()["sync"]["sync_id"]
+        assert sync_detail.json()["event"]["event_type"] == "host_run.evidence_synced"
+        assert evidence.status_code == 200
+        assert report.status_code == 200
+        assert any(ref["stage"] == "host_pentest" for ref in evidence.json()["evidence_refs"])
+        assert any(event["event_type"] == "host_run.evidence_synced" for event in events_response.json()["events"])
+        assert events_response.json()["events"][-1]["payload"]["artifacts"]
+        assert "## Host evidence sync" in report.json()["markdown"]
         restarted_client.app.state.store.engine.dispose()
         client.app.state.store.engine.dispose()

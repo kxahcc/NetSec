@@ -131,6 +131,12 @@ def _apply_finding(state: RunState, finding: dict[str, Any], source_tool: str) -
     if finding_type == "skill_load_result":
         _apply_skill_load_hint(state, finding)
         return
+    if finding_type == "knowledge_search_result":
+        _apply_knowledge_search_hint(state, finding, source_tool)
+        return
+    if finding_type == "knowledge_load_result":
+        _apply_knowledge_load_hint(state, finding)
+        return
     if finding_type == "credential_candidate_result":
         _apply_credential_candidate_hint(state, finding)
         return
@@ -486,6 +492,61 @@ def _apply_skill_load_hint(state: RunState, finding: dict[str, Any]) -> None:
         state.loaded_skills.append(record)
     state.recommended_skills = [item for item in state.recommended_skills if item.get("name") != name]
     state.summary.notes.append(f"Loaded skill memory: {name}")
+
+
+def _apply_knowledge_search_hint(state: RunState, finding: dict[str, Any], source_tool: str) -> None:
+    count = int(finding.get("count") or 0)
+    if count:
+        state.summary.notes.append(f"{source_tool} found {count} reusable knowledge hit(s)")
+    results = finding.get("results") if isinstance(finding.get("results"), list) else []
+    if results:
+        recommendations: list[dict[str, Any]] = []
+        for item in results[:8]:
+            if not isinstance(item, dict):
+                continue
+            recommendations.append(
+                {
+                    "source_id": str(item.get("source_id") or ""),
+                    "title": str(item.get("title") or ""),
+                    "score": int(item.get("score") or 0),
+                    "source_kind": str(item.get("source_kind") or ""),
+                    "trust_level": str(item.get("trust_level") or ""),
+                    "ttl_state": str(item.get("ttl_state") or ""),
+                    "summary": str(item.get("summary") or ""),
+                    "chunk_preview": str(item.get("chunk_preview") or ""),
+                    "citation": dict(item.get("citation") or {}) if isinstance(item.get("citation"), dict) else {},
+                    "reasons": list(item.get("reasons") or []),
+                }
+            )
+        if recommendations:
+            state.recommended_knowledge = recommendations
+
+
+def _apply_knowledge_load_hint(state: RunState, finding: dict[str, Any]) -> None:
+    if not finding.get("loaded"):
+        return
+    knowledge = finding.get("knowledge") if isinstance(finding.get("knowledge"), dict) else {}
+    source = knowledge.get("source") if isinstance(knowledge.get("source"), dict) else {}
+    source_id = str(source.get("source_id") or finding.get("source_id") or "").strip()
+    if not source_id:
+        return
+    record = {
+        "source_id": source_id,
+        "title": str(source.get("title") or finding.get("title") or ""),
+        "source_kind": str(source.get("source_type") or finding.get("trust_level") or ""),
+        "trust_level": str(source.get("trust_level") or finding.get("trust_level") or ""),
+        "version": str(source.get("version") or ""),
+        "path": str(source.get("path") or ""),
+        "loaded_by": "knowledge_load",
+    }
+    for existing in state.loaded_knowledge:
+        if existing.get("source_id") == source_id:
+            existing.update(record)
+            break
+    else:
+        state.loaded_knowledge.append(record)
+    state.recommended_knowledge = [item for item in state.recommended_knowledge if item.get("source_id") != source_id]
+    state.summary.notes.append(f"Loaded knowledge memory: {source_id}")
 
 
 def _apply_credential_candidate_hint(state: RunState, finding: dict[str, Any]) -> None:

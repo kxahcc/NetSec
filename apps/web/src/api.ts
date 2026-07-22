@@ -65,8 +65,17 @@ export const api = {
       body: JSON.stringify(body),
     }),
   flowState: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/flow-state`),
+  readiness: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/readiness`),
   events: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/events`),
   evidence: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/evidence`),
+  hostEvidenceSyncs: (engagementId: string, runId?: string) =>
+    requestJson(
+      `/engagements/${encodeURIComponent(engagementId)}/host-runs/evidence-syncs${
+        runId ? `?run_id=${encodeURIComponent(runId)}` : ""
+      }`,
+    ),
+  hostEvidenceSyncDetail: (engagementId: string, syncId: string) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/host-runs/evidence-syncs/${encodeURIComponent(syncId)}`),
   report: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/report`),
   hostRuns: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/host-runs`),
   previewHandoff: (engagementId: string, body: unknown) =>
@@ -81,6 +90,11 @@ export const api = {
     }),
   startHostRun: (engagementId: string, runId: string, body: unknown) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/host-runs/${encodeURIComponent(runId)}:start`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  syncHostRunEvidence: (engagementId: string, runId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/host-runs/${encodeURIComponent(runId)}:sync-evidence`, {
       method: "POST",
       body: JSON.stringify(body),
     }),

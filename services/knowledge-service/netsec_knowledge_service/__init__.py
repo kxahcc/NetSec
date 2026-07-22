@@ -6,6 +6,7 @@ from .models import (
     KnowledgeCatalogEntry,
     KnowledgeCatalogResponse,
     KnowledgeChunk,
+    KnowledgeIndexRunRecord,
     KnowledgeCitation,
     KnowledgeQuery,
     KnowledgeReindexRequest,
@@ -20,21 +21,36 @@ from .models import (
     KnowledgeTrustLevel,
 )
 from .catalog import KnowledgeCatalogStore, knowledge_to_markdown
+from .retrieval import HybridKnowledgeRetrievalBackend, KnowledgeRetrievalBackend, KnowledgeSearchDocument, LexicalKnowledgeRetrievalBackend
 from .registry import KnowledgeRegistry, default_knowledge_root, default_runtime_knowledge_root, load_knowledge_file
+from .sql_store import KnowledgeSqlCatalogStore
+from .sql_schema import (
+    KNOWLEDGE_SQL_SCHEMA_VERSION,
+    PGVECTOR_EXTENSION_SQL,
+    initialize_knowledge_schema,
+    knowledge_schema_status,
+    knowledge_sql_metadata,
+    pgvector_embedding_column_sql,
+)
 
 __all__ = [
+    "HybridKnowledgeRetrievalBackend",
+    "KNOWLEDGE_SQL_SCHEMA_VERSION",
     "KNOWLEDGE_SCHEMA_VERSION",
     "KnowledgeApplicability",
     "KnowledgeCatalogEntry",
     "KnowledgeCatalogResponse",
     "KnowledgeCatalogStore",
     "KnowledgeChunk",
+    "KnowledgeIndexRunRecord",
     "KnowledgeCitation",
     "KnowledgeQuery",
     "KnowledgeReindexRequest",
     "KnowledgeReindexResponse",
     "KnowledgeRegistry",
+    "KnowledgeRetrievalBackend",
     "KnowledgeSearchHit",
+    "KnowledgeSearchDocument",
     "KnowledgeSearchResponse",
     "KnowledgeSource",
     "KnowledgeSourceStatusUpdateRequest",
@@ -42,8 +58,15 @@ __all__ = [
     "KnowledgeSourceUpsertRequest",
     "KnowledgeStatus",
     "KnowledgeTrustLevel",
+    "LexicalKnowledgeRetrievalBackend",
+    "PGVECTOR_EXTENSION_SQL",
     "default_knowledge_root",
     "default_runtime_knowledge_root",
+    "initialize_knowledge_schema",
+    "knowledge_schema_status",
+    "knowledge_sql_metadata",
     "knowledge_to_markdown",
     "load_knowledge_file",
+    "KnowledgeSqlCatalogStore",
+    "pgvector_embedding_column_sql",
 ]

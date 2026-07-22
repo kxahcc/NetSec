@@ -71,6 +71,7 @@ export interface EvidenceReference {
   target_binding: Record<string, string | number | null>;
   artifact_uri: string;
   artifact_hash?: string | null;
+  observed_at?: string | null;
   confidence: number;
 }
 
@@ -163,6 +164,48 @@ export interface FlowStateResponse {
   recommended_actions: string[];
   metrics: Record<string, string | number | boolean>;
   steps: FlowStateStep[];
+}
+
+export interface ReadinessCheck {
+  check_id: string;
+  title: string;
+  status: string;
+  summary: string;
+  detail: string;
+  remediation: string;
+  metadata: Record<string, unknown>;
+}
+
+export interface ReadinessCategory {
+  category_id: string;
+  title: string;
+  status: string;
+  summary: string;
+  checks: ReadinessCheck[];
+}
+
+export interface ReadinessInstallHint {
+  tool: string;
+  stage: string;
+  present: boolean;
+  install_hint: string;
+  verify_command: string;
+  resolved_path?: string | null;
+}
+
+export interface ReadinessResponse {
+  schema_version: string;
+  engagement_id: string;
+  generated_at: string;
+  overall_status: string;
+  ready_for_kali_execution: boolean;
+  ready_for_stage2: boolean;
+  blockers: string[];
+  warnings: string[];
+  recommended_actions: string[];
+  metrics: Record<string, string | number | boolean>;
+  categories: ReadinessCategory[];
+  install_hints: ReadinessInstallHint[];
 }
 
 export interface KnowledgeSource {
@@ -301,6 +344,8 @@ export interface HostRunRecoverySessionIndex {
   last_control_reason: string;
   recommended_skills: Array<Record<string, unknown>>;
   loaded_skills: Array<Record<string, unknown>>;
+  recommended_knowledge: Array<Record<string, unknown>>;
+  loaded_knowledge: Array<Record<string, unknown>>;
   llm_provider: string;
   llm_model: string;
   llm_base_url: string;
@@ -385,6 +430,57 @@ export interface HostRunResumeResponse {
   engagement_id: string;
   host_run: HostRunRecord;
   recovery: HostRunRecoveryResponse;
+}
+
+export interface HostRunEvidenceSyncRecord {
+  sync_id: string;
+  engagement_id: string;
+  run_id: string;
+  synced_at: string;
+  run_dir: string;
+  session_dir?: string | null;
+  session_available: boolean;
+  snapshot_ok: boolean;
+  snapshot_reason: string;
+  checkpoint_count: number;
+  latest_checkpoint: string;
+  latest_recap_at: string;
+  latest_recap_headline: string;
+  raw_artifact_count: number;
+  support_artifact_count: number;
+  artifact_count: number;
+  evidence_ref_count: number;
+  source_sha256: string;
+  warnings: string[];
+  artifacts: HostEvidenceArtifactSummary[];
+  evidence_refs: EvidenceReference[];
+}
+
+export interface HostRunEvidenceSyncResponse {
+  engagement_id: string;
+  host_run: HostRunRecord;
+  recovery: HostRunRecoveryResponse;
+  sync: HostRunEvidenceSyncRecord;
+  event: AgentEvent;
+}
+
+export interface HostRunEvidenceSyncListResponse {
+  engagement_id: string;
+  run_id?: string | null;
+  syncs: HostRunEvidenceSyncRecord[];
+  latest_sync?: HostRunEvidenceSyncRecord | null;
+  metrics: Record<string, string | number | boolean>;
+}
+
+export interface HostEvidenceArtifactSummary {
+  kind: string;
+  artifact_uri: string;
+  artifact_hash?: string | null;
+  evidence_type: string;
+  observed_at: string;
+  tool_id: string;
+  stream: string;
+  sequence: number;
 }
 
 export interface AgentEvent {

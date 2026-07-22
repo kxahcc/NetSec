@@ -26,6 +26,8 @@ run:
   flow_judge_max_chars: 5000
   auto_skill_search: true
   max_auto_skills: 3
+  auto_knowledge_search: true
+  max_auto_knowledge: 3
   require_human_gate_for:
     - rce
     - crash
