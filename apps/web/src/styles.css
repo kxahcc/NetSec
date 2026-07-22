@@ -858,6 +858,11 @@ tr:last-child td {
   margin-top: 0.22rem;
 }
 
+.action-summary {
+  display: block;
+  margin: 0.35rem 0;
+}
+
 tr.row-selected td {
   background: #f3f8ff;
 }

@@ -2,6 +2,9 @@
 
 from .models import (
     SCHEMA_VERSION,
+    AgentActionCandidate,
+    AgentActionCandidateStatus,
+    AgentActionRisk,
     AgentEvent,
     ApprovalDecision,
     ApprovalDecisionType,
@@ -43,6 +46,9 @@ from .schema import CONTRACT_MODELS, contract_json_schemas, contract_model_map
 
 __all__ = [
     "SCHEMA_VERSION",
+    "AgentActionCandidate",
+    "AgentActionCandidateStatus",
+    "AgentActionRisk",
     "AgentEvent",
     "ApprovalDecision",
     "ApprovalDecisionType",

@@ -5,6 +5,7 @@ from typing import Any, TypeAlias
 from pydantic import BaseModel
 
 from .models import (
+    AgentActionCandidate,
     AgentEvent,
     ApprovalDecision,
     Asset,
@@ -38,6 +39,7 @@ CONTRACT_MODELS: tuple[ContractModelType, ...] = (
     RunIsolation,
     PentestHandoff,
     HostRunRecord,
+    AgentActionCandidate,
     ApprovalDecision,
     AgentEvent,
 )

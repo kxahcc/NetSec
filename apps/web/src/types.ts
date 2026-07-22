@@ -619,6 +619,36 @@ export interface AgentEvent {
   created_at: string;
 }
 
+export interface AgentActionCandidate {
+  action_id: string;
+  engagement_id: string;
+  agent_role: string;
+  source_run_id?: string | null;
+  source_plan_id?: string | null;
+  source_action_id?: string | null;
+  action_type: string;
+  title: string;
+  status: string;
+  risk: string;
+  requires_user_confirmation: boolean;
+  auto_retry_eligible: boolean;
+  affected_asset_ids: string[];
+  affected_targets: string[];
+  tool_names: string[];
+  operator_action: string;
+  agent_instruction: string;
+  suggested_profile_updates: Record<string, unknown>;
+  suggested_readiness_checks: string[];
+  safety_notes: string[];
+  created_at: string;
+}
+
+export interface AgentActionCandidateListResponse {
+  engagement_id: string;
+  candidates: AgentActionCandidate[];
+  metrics: Record<string, number>;
+}
+
 export interface ReportResponse {
   report_id: string;
   markdown: string;

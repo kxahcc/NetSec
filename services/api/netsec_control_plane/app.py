@@ -53,6 +53,9 @@ from netsec_knowledge_service import (
 )
 from netsec_host_agent_adapter import V1RunInvocation, build_v1_run_invocation
 from netsec_v2_contracts import (
+    AgentActionCandidate,
+    AgentActionCandidateStatus,
+    AgentActionRisk,
     AgentEvent,
     ApprovalDecision,
     AssetRelation,
@@ -215,6 +218,14 @@ class EventListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     events: tuple[AgentEvent, ...]
+
+
+class AgentActionCandidateListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    candidates: tuple[AgentActionCandidate, ...] = Field(default_factory=tuple)
+    metrics: dict[str, int] = Field(default_factory=dict)
 
 
 class EvidenceListResponse(BaseModel):
@@ -858,6 +869,25 @@ def create_app(
     def list_events(engagement_id: str) -> EventListResponse:
         return EventListResponse(events=active_store.list_events(engagement_id))
 
+    @app.get("/engagements/{engagement_id}/agent-actions", response_model=AgentActionCandidateListResponse)
+    def list_agent_action_candidates(engagement_id: str) -> AgentActionCandidateListResponse:
+        active_store.get_engagement(engagement_id)
+        candidates = collect_agent_action_candidates(active_store.list_events(engagement_id))
+        return AgentActionCandidateListResponse(
+            engagement_id=engagement_id,
+            candidates=candidates,
+            metrics={
+                "total": len(candidates),
+                "awaiting_user": sum(
+                    1 for candidate in candidates if candidate.status is AgentActionCandidateStatus.AWAITING_USER
+                ),
+                "ready_for_retry": sum(
+                    1 for candidate in candidates if candidate.status is AgentActionCandidateStatus.READY_FOR_RETRY
+                ),
+                "auto_retry_eligible": sum(1 for candidate in candidates if candidate.auto_retry_eligible),
+            },
+        )
+
     @app.get("/engagements/{engagement_id}/evidence", response_model=EvidenceListResponse)
     def list_evidence(engagement_id: str) -> EvidenceListResponse:
         active_store.get_engagement(engagement_id)
@@ -1277,6 +1307,12 @@ def create_app(
             },
         )
         event = active_store.list_events(engagement_id)[-1]
+        _append_web_repair_action_candidates(
+            store=active_store,
+            engagement_id=engagement_id,
+            actor="agent_action_planner",
+            probe_run=probe_run,
+        )
         if not probe_run.dry_run and probe_run.evidence_refs:
             try:
                 _distill_skill_draft_from_web_assessment(
@@ -1488,6 +1524,119 @@ def _react_console_dist() -> Path:
 
 def _react_console_index() -> Path:
     return _react_console_dist() / "index.html"
+
+
+def collect_agent_action_candidates(events: tuple[AgentEvent, ...]) -> tuple[AgentActionCandidate, ...]:
+    candidates: dict[str, AgentActionCandidate] = {}
+    for event in events:
+        if event.event_type != "agent_action.candidates_created":
+            continue
+        for raw_candidate in _list_of_dicts(event.payload.get("candidates")):
+            try:
+                candidate = AgentActionCandidate.model_validate(raw_candidate)
+            except ValueError:
+                continue
+            candidates[candidate.action_id] = candidate
+    return tuple(sorted(candidates.values(), key=lambda item: (item.created_at, item.action_id), reverse=True))
+
+
+def _append_web_repair_action_candidates(
+    *,
+    store: ControlPlaneStore,
+    engagement_id: str,
+    actor: str,
+    probe_run: WebSurfaceProbeRunResult,
+) -> AgentEvent | None:
+    repair_plan = probe_run.repair_plan
+    if repair_plan is None or not repair_plan.actions:
+        return None
+    candidates = tuple(
+        _agent_action_candidate_from_web_repair_action(
+            engagement_id=engagement_id,
+            run_id=probe_run.run_id,
+            plan_id=repair_plan.plan_id,
+            action=action,
+            safety_notes=repair_plan.safety_notes,
+        )
+        for action in repair_plan.actions
+    )
+    return store.append_event(
+        engagement_id,
+        event_type="agent_action.candidates_created",
+        actor=actor,
+        run_id=probe_run.run_id,
+        payload={
+            "schema_version": "netsec.agent_action_candidates/1",
+            "source": "web_surface_repair_plan",
+            "source_run_id": probe_run.run_id,
+            "source_plan_id": repair_plan.plan_id,
+            "candidate_ids": [candidate.action_id for candidate in candidates],
+            "candidates": [candidate.model_dump(mode="json") for candidate in candidates],
+        },
+    )
+
+
+def _agent_action_candidate_from_web_repair_action(
+    *,
+    engagement_id: str,
+    run_id: str,
+    plan_id: str,
+    action: Any,
+    safety_notes: tuple[str, ...],
+) -> AgentActionCandidate:
+    status = (
+        AgentActionCandidateStatus.AWAITING_USER
+        if action.requires_user_confirmation
+        else (
+            AgentActionCandidateStatus.READY_FOR_RETRY
+            if action.auto_retry_eligible
+            else AgentActionCandidateStatus.PROPOSED
+        )
+    )
+    return AgentActionCandidate(
+        action_id=_agent_action_candidate_id(engagement_id, run_id, plan_id, action.action_id),
+        engagement_id=engagement_id,
+        agent_role="web_asset_intelligence",
+        source_run_id=run_id,
+        source_plan_id=plan_id,
+        source_action_id=action.action_id,
+        action_type=action.action_type,
+        title=action.title,
+        status=status,
+        risk=_agent_action_risk_from_safety_level(action.safety_level),
+        requires_user_confirmation=action.requires_user_confirmation,
+        auto_retry_eligible=action.auto_retry_eligible,
+        affected_asset_ids=action.affected_asset_ids,
+        affected_targets=action.affected_targets,
+        tool_names=action.tool_names,
+        operator_action=action.operator_action,
+        agent_instruction=action.agent_instruction,
+        suggested_profile_updates=action.suggested_profile_updates,
+        suggested_readiness_checks=action.suggested_readiness_checks,
+        safety_notes=safety_notes,
+    )
+
+
+def _agent_action_candidate_id(engagement_id: str, run_id: str, plan_id: str, source_action_id: str) -> str:
+    seed = "|".join((engagement_id, run_id, plan_id, source_action_id))
+    return f"agent_action_{hashlib.sha256(seed.encode('utf-8')).hexdigest()[:20]}"
+
+
+def _agent_action_risk_from_safety_level(safety_level: str) -> AgentActionRisk:
+    normalized = safety_level.lower()
+    if "policy" in normalized:
+        return AgentActionRisk.POLICY_REVIEW
+    if "local" in normalized:
+        return AgentActionRisk.LOCAL_ENVIRONMENT
+    if "high" in normalized:
+        return AgentActionRisk.HIGH_RISK_GATE
+    return AgentActionRisk.STAGE1_SAFE_PROFILE
+
+
+def _list_of_dicts(value: object) -> tuple[dict[str, Any], ...]:
+    if not isinstance(value, list):
+        return ()
+    return tuple(item for item in value if isinstance(item, dict))
 
 
 def _skill_summary(skill: NetSecSkill) -> SkillSummary:

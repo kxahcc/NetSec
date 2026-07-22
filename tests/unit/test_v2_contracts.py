@@ -9,6 +9,9 @@ from pydantic import ValidationError
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
 
 from netsec_v2_contracts import (  # noqa: E402
+    AgentActionCandidate,
+    AgentActionCandidateStatus,
+    AgentActionRisk,
     Asset,
     AssetAssessmentPackage,
     AssetStatus,
@@ -172,6 +175,38 @@ def test_host_run_record_binds_to_handoff_and_blocks_present_path() -> None:
         )
 
 
+def test_agent_action_candidate_preserves_user_gate_boundaries() -> None:
+    candidate = AgentActionCandidate(
+        action_id="agent-action-1",
+        engagement_id="eng-1",
+        agent_role="web_asset_intelligence",
+        action_type="install_or_configure_kali_tool",
+        title="Install missing tool",
+        status=AgentActionCandidateStatus.AWAITING_USER,
+        risk=AgentActionRisk.LOCAL_ENVIRONMENT,
+        requires_user_confirmation=True,
+        auto_retry_eligible=False,
+        operator_action="Install the missing tool and rerun readiness.",
+        agent_instruction="Wait for operator confirmation before retrying.",
+    )
+
+    assert candidate.status is AgentActionCandidateStatus.AWAITING_USER
+
+    with pytest.raises(ValidationError):
+        AgentActionCandidate(
+            action_id="agent-action-2",
+            engagement_id="eng-1",
+            agent_role="web_asset_intelligence",
+            action_type="unsafe_mix",
+            title="Invalid mixed gate",
+            status=AgentActionCandidateStatus.READY_FOR_RETRY,
+            requires_user_confirmation=True,
+            auto_retry_eligible=True,
+            operator_action="Approve and retry.",
+            agent_instruction="Retry immediately.",
+        )
+
+
 def test_contract_json_schema_export_includes_core_models() -> None:
     schemas = contract_json_schemas()
 
@@ -179,4 +214,5 @@ def test_contract_json_schema_export_includes_core_models() -> None:
     assert "WebServiceObservation" in schemas
     assert "PentestHandoff" in schemas
     assert "HostRunRecord" in schemas
+    assert "AgentActionCandidate" in schemas
     assert schemas["ScopePolicySnapshot"]["properties"]["schema_version"]["const"] == "v2.contracts/1"

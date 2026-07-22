@@ -99,6 +99,22 @@ class HostRunStatus(StrEnum):
     CANCELLED = "cancelled"
 
 
+class AgentActionCandidateStatus(StrEnum):
+    PROPOSED = "proposed"
+    AWAITING_USER = "awaiting_user"
+    READY_FOR_RETRY = "ready_for_retry"
+    REJECTED = "rejected"
+    COMPLETED = "completed"
+    SUPERSEDED = "superseded"
+
+
+class AgentActionRisk(StrEnum):
+    LOCAL_ENVIRONMENT = "local_environment"
+    STAGE1_SAFE_PROFILE = "stage1_safe_profile"
+    POLICY_REVIEW = "policy_review"
+    HIGH_RISK_GATE = "high_risk_gate"
+
+
 class LayeredQuotas(ContractModel):
     passive_candidates: int = Field(default=10_000, ge=0)
     dns_verification: int = Field(default=5_000, ge=0)
@@ -359,6 +375,39 @@ class HostRunRecord(ContractModel):
             raise ValueError("HostRunRecord engagement_id must match handoff scope snapshot")
         if self.run_id != self.handoff.run_isolation.run_namespace:
             raise ValueError("HostRunRecord run_id must match handoff run namespace")
+        return self
+
+
+class AgentActionCandidate(ContractModel):
+    schema_version: Literal["v2.contracts/1"] = SCHEMA_VERSION
+    action_id: str = Field(min_length=1)
+    engagement_id: str = Field(min_length=1)
+    agent_role: str = Field(min_length=1)
+    source_run_id: str | None = None
+    source_plan_id: str | None = None
+    source_action_id: str | None = None
+    action_type: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    status: AgentActionCandidateStatus = AgentActionCandidateStatus.PROPOSED
+    risk: AgentActionRisk = AgentActionRisk.STAGE1_SAFE_PROFILE
+    requires_user_confirmation: bool = False
+    auto_retry_eligible: bool = False
+    affected_asset_ids: tuple[str, ...] = Field(default_factory=tuple)
+    affected_targets: tuple[str, ...] = Field(default_factory=tuple)
+    tool_names: tuple[str, ...] = Field(default_factory=tuple)
+    operator_action: str = Field(min_length=1)
+    agent_instruction: str = Field(min_length=1)
+    suggested_profile_updates: dict[str, Any] = Field(default_factory=dict)
+    suggested_readiness_checks: tuple[str, ...] = Field(default_factory=tuple)
+    safety_notes: tuple[str, ...] = Field(default_factory=tuple)
+    created_at: datetime = Field(default_factory=utc_now)
+
+    @model_validator(mode="after")
+    def validate_action_gate(self) -> AgentActionCandidate:
+        if self.requires_user_confirmation and self.status is AgentActionCandidateStatus.READY_FOR_RETRY:
+            raise ValueError("actions requiring user confirmation cannot be ready_for_retry before approval")
+        if self.requires_user_confirmation and self.auto_retry_eligible:
+            raise ValueError("pre-approval action candidates cannot both require user confirmation and be auto retry eligible")
         return self
 
 

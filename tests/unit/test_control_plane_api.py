@@ -1111,6 +1111,146 @@ def test_control_plane_api_auto_distills_skill_after_successful_web_probe(monkey
         assert Path(auto_draft_event["payload"]["draft_path"]).exists()
 
 
+def test_control_plane_api_creates_agent_action_candidates_from_web_repair_plan(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import netsec_control_plane.app as control_plane_app
+    from netsec_web_intel_agent import (
+        WebSurfaceCommandFailure,
+        WebSurfaceProbeAssetResult,
+        WebSurfaceProbeCommand,
+        WebSurfaceProbeCommandResult,
+        WebSurfaceProbeRunResult,
+        WebSurfaceRepairAction,
+        WebSurfaceRepairPlan,
+    )
+
+    store = InMemoryControlPlaneStore()
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-agent-actions-api-1", root_domains=("example.test",))
+    )
+    ingested = store.ingest_discovered_assets(
+        engagement.engagement_id,
+        (
+            DiscoveredAsset(
+                asset_type=AssetType.SUBDOMAIN,
+                value="www.example.test",
+                source_id="manual-1",
+                source_type="operator_manual",
+            ),
+        ),
+    )
+    asset_id = ingested.assets[0].asset_id
+    store.approve_assets(engagement.engagement_id, (asset_id,), actor_id="operator")
+
+    class FakeWebSurfaceProbeWorker:
+        def __init__(self, runner=None, artifact_store=None) -> None:  # type: ignore[no-untyped-def]
+            self.runner = runner
+            self.artifact_store = artifact_store
+
+        def run(self, assets, profile, agent_context=None):  # type: ignore[no-untyped-def]
+            command = WebSurfaceProbeCommand(
+                tool_name="httpx",
+                asset_id=asset_id,
+                argv=("httpx", "-u", "https://www.example.test"),
+                safe_only=True,
+            )
+            command_result = WebSurfaceProbeCommandResult(
+                command=command,
+                exit_code=127,
+                stderr="binary 'httpx' was not found",
+            )
+            failure = WebSurfaceCommandFailure(
+                asset_id=asset_id,
+                target="https://www.example.test",
+                tool_name="httpx",
+                exit_code=127,
+                failure_category="missing_tool",
+                failure_reason="binary 'httpx' was not found",
+                repair_hint="Install or configure the missing Kali Web tool.",
+            )
+            repair_action = WebSurfaceRepairAction(
+                action_id="repair-action-1",
+                failure_category="missing_tool",
+                action_type="install_or_configure_kali_tool",
+                title="Install or configure the missing Web probing tool",
+                affected_asset_ids=(asset_id,),
+                affected_targets=("https://www.example.test",),
+                tool_names=("httpx",),
+                operator_action="Install httpx and rerun Web tool availability.",
+                agent_instruction="Wait for operator confirmation before retrying.",
+                safety_level="local_environment_change",
+                requires_user_confirmation=True,
+                auto_retry_eligible=False,
+                suggested_readiness_checks=("web_surface_tool_availability",),
+            )
+            repair_plan = WebSurfaceRepairPlan(
+                plan_id="webrepair-test-1",
+                status="requires_user_action",
+                failure_count=1,
+                action_count=1,
+                requires_user_confirmation=True,
+                auto_retry_eligible=False,
+                actions=(repair_action,),
+                resume_instruction="Apply local repair and rerun the same approved asset.",
+                safety_notes=("Repair actions do not approve assets or expand scope.",),
+            )
+            asset_result = WebSurfaceProbeAssetResult(
+                asset_id=asset_id,
+                target="https://www.example.test",
+                planned_commands=(command,),
+                command_results=(command_result,),
+                command_failures=(failure,),
+                repair_actions=(repair_action,),
+                web_surface=WebSurface(urls=("https://www.example.test",), services=("https",)),
+                warnings=("httpx exited 127",),
+            )
+            return WebSurfaceProbeRunResult(
+                run_id="probe-agent-action-1",
+                dry_run=False,
+                asset_results=(asset_result,),
+                planned_commands=(command,),
+                command_results=(command_result,),
+                command_failures=(failure,),
+                repair_plan=repair_plan,
+                web_surface=asset_result.web_surface,
+                warnings=("httpx exited 127",),
+                truncated=False,
+            )
+
+    monkeypatch.setattr(control_plane_app, "WebSurfaceProbeWorker", FakeWebSurfaceProbeWorker)
+    client = TestClient(create_app(store=store))
+
+    response = client.post(
+        f"/engagements/{engagement.engagement_id}/web-surface:probe",
+        json={
+            "asset_ids": [asset_id],
+            "actor_id": "web_asset_agent",
+            "profile": {
+                "dry_run": False,
+                "include_tlsx": False,
+                "include_wafw00f": False,
+                "include_cdncheck": False,
+            },
+        },
+    )
+    actions = client.get(f"/engagements/{engagement.engagement_id}/agent-actions")
+    events = client.get(f"/engagements/{engagement.engagement_id}/events")
+
+    assert response.status_code == 200
+    assert actions.status_code == 200
+    assert actions.json()["metrics"]["awaiting_user"] == 1
+    assert actions.json()["candidates"][0]["status"] == "awaiting_user"
+    assert actions.json()["candidates"][0]["risk"] == "local_environment"
+    assert actions.json()["candidates"][0]["requires_user_confirmation"] is True
+    assert actions.json()["candidates"][0]["tool_names"] == ["httpx"]
+    action_event = next(
+        event for event in events.json()["events"] if event["event_type"] == "agent_action.candidates_created"
+    )
+    assert action_event["payload"]["source"] == "web_surface_repair_plan"
+    assert action_event["payload"]["candidate_ids"] == [actions.json()["candidates"][0]["action_id"]]
+
+
 def test_control_plane_api_distills_approves_and_lists_runtime_skill() -> None:
     with workspace_temp_dir("api-skill-distiller") as temp_dir:
         store = InMemoryControlPlaneStore()

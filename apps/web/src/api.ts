@@ -67,6 +67,7 @@ export const api = {
   flowState: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/flow-state`),
   readiness: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/readiness`),
   events: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/events`),
+  agentActions: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-actions`),
   evidence: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/evidence`),
   hostEvidenceSyncs: (engagementId: string, runId?: string) =>
     requestJson(

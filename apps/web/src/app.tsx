@@ -4,6 +4,8 @@ import { api } from "./api";
 import { AssetGraphViz, FlowRibbon } from "./visuals";
 import type {
   AgentEvent,
+  AgentActionCandidate,
+  AgentActionCandidateListResponse,
   Asset,
   AssetGraphResponse,
   CandidateFinding,
@@ -106,6 +108,13 @@ function readinessTone(status?: string): string {
   if (status === "ok") return "ok";
   if (status === "blocked") return "danger";
   if (status === "warn" || status === "pending") return "warn";
+  return "neutral";
+}
+
+function actionStatusTone(status?: string): string {
+  if (status === "ready_for_retry" || status === "completed") return "ok";
+  if (status === "awaiting_user") return "warn";
+  if (status === "rejected") return "danger";
   return "neutral";
 }
 
@@ -239,6 +248,8 @@ export default function App() {
   const [recoveryCheckpointInput, setRecoveryCheckpointInput] = useState("latest");
   const [recoveryNotice, setRecoveryNotice] = useState("Select a Host run to inspect recovery state.");
   const [events, setEvents] = useState<AgentEvent[]>([]);
+  const [agentActions, setAgentActions] = useState<AgentActionCandidate[]>([]);
+  const [agentActionMetrics, setAgentActionMetrics] = useState<Record<string, number>>({});
   const [report, setReport] = useState<ReportResponse | null>(null);
   const [knowledgeHits, setKnowledgeHits] = useState<KnowledgeSearchHit[]>([]);
   const [knowledgeCatalog, setKnowledgeCatalog] = useState<KnowledgeCatalogEntry[]>([]);
@@ -470,6 +481,7 @@ export default function App() {
       hostEvidenceSyncPayload,
       hostRunPayload,
       eventPayload,
+      agentActionPayload,
       reportPayload,
     ] = await Promise.all([
       safe(api.listAssets(engagementId) as Promise<{ assets: Asset[] }>),
@@ -481,6 +493,7 @@ export default function App() {
       safe(api.hostEvidenceSyncs(engagementId) as Promise<HostRunEvidenceSyncListResponse>),
       safe(api.hostRuns(engagementId) as Promise<{ host_runs: HostRunRecord[] }>),
       safe(api.events(engagementId) as Promise<{ events: AgentEvent[] }>),
+      safe(api.agentActions(engagementId) as Promise<AgentActionCandidateListResponse>),
       safe(api.report(engagementId) as Promise<ReportResponse>),
     ]);
     if (assetsPayload) setAssets(assetsPayload.assets || []);
@@ -492,6 +505,10 @@ export default function App() {
     if (hostEvidenceSyncPayload) setHostEvidenceSyncs(hostEvidenceSyncPayload.syncs || []);
     if (hostRunPayload) setHostRuns(hostRunPayload.host_runs || []);
     if (eventPayload) setEvents(eventPayload.events || []);
+    if (agentActionPayload) {
+      setAgentActions(agentActionPayload.candidates || []);
+      setAgentActionMetrics(agentActionPayload.metrics || {});
+    }
     if (reportPayload) setReport(reportPayload);
     setBusy(false);
   }
@@ -1486,6 +1503,36 @@ export default function App() {
             </>
           ) : (
             <Empty>Run Web surface probe after asset approval to unlock Stage 2.</Empty>
+          )}
+        </Panel>
+
+        <Panel title="Agent Actions" eyebrow="Repair queue" span="span-4">
+          <div className="metric-grid">
+            <span>{agentActionMetrics.total || agentActions.length} total</span>
+            <span>{agentActionMetrics.awaiting_user || 0} awaiting user</span>
+            <span>{agentActionMetrics.ready_for_retry || 0} ready retry</span>
+            <span>{agentActionMetrics.auto_retry_eligible || 0} auto-safe</span>
+          </div>
+          {agentActions.length ? (
+            <ul className="compact-list">
+              {agentActions.slice(0, 5).map((action) => (
+                <li key={action.action_id}>
+                  <div className="worker-report-head">
+                    <strong>{action.title}</strong>
+                    <Badge tone={actionStatusTone(action.status)}>{action.status}</Badge>
+                  </div>
+                  <span className="muted action-summary">
+                    {compact(action.operator_action, 150)}
+                    {action.tool_names.length ? ` / tools: ${action.tool_names.join(", ")}` : ""}
+                  </span>
+                  <small>
+                    {action.agent_role} · {action.risk} · assets {action.affected_asset_ids.length || "-"}
+                  </small>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <Empty>No repair/action candidates yet. Failed Web Agent tools will create reviewable actions here.</Empty>
           )}
         </Panel>
 
