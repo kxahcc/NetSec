@@ -256,6 +256,26 @@ def test_control_plane_api_runs_engagement_asset_approval_and_selection_flow() -
         "targets.selected",
         "handoffs.previewed",
     ]
+    assert events.json()["engagement_id"] == "eng-1"
+    assert events.json()["event_count"] == 7
+    assert events.json()["next_cursor"] == events.json()["events"][-1]["event_id"]
+
+    first_page = client.get("/engagements/eng-1/events?limit=2").json()
+    next_page = client.get(f"/engagements/eng-1/events?after_event_id={first_page['next_cursor']}&limit=10").json()
+    recovered_tail = client.get("/engagements/eng-1/events?after_event_id=missing-cursor&limit=2").json()
+
+    assert first_page["event_count"] == 2
+    assert first_page["has_more"] is True
+    assert [event["event_type"] for event in next_page["events"]] == [
+        "assets.approved",
+        "targets.selected",
+        "web_surface.assessed",
+        "targets.selected",
+        "handoffs.previewed",
+    ]
+    assert recovered_tail["cursor_found"] is False
+    assert recovered_tail["truncated"] is True
+    assert [event["event_type"] for event in recovered_tail["events"]] == ["targets.selected", "handoffs.previewed"]
 
 
 def test_control_plane_api_plans_operator_intake_from_natural_language() -> None:
@@ -1233,6 +1253,54 @@ def test_control_plane_api_runtime_dispatch_skips_unsafe_worker_filter() -> None
     assert all(task.get("lease") is None for task in runtime["tasks"])
     assert any(event["event_type"] == "agent_runtime.dispatch_skipped" for event in events)
     assert any(event["event_type"] == "agent_runtime.dispatch_completed" for event in events)
+
+
+def test_control_plane_api_runs_bounded_safe_runtime_dispatch_loop() -> None:
+    client = TestClient(create_app())
+    client.post(
+        "/engagements",
+        json={"engagement_id": "eng-agent-runtime-dispatch-loop-1", "root_domains": ["example.test"]},
+    )
+    ingested = client.post(
+        "/engagements/eng-agent-runtime-dispatch-loop-1/assets:ingest",
+        json={
+            "discoveries": [
+                {
+                    "asset_type": "subdomain",
+                    "value": "www.example.test",
+                    "source_id": "manual-1",
+                    "source_type": "operator_manual",
+                }
+            ]
+        },
+    )
+    asset_id = ingested.json()["assets"][0]["asset_id"]
+    client.post(
+        "/engagements/eng-agent-runtime-dispatch-loop-1/assets:approve",
+        json={"asset_ids": [asset_id], "actor_id": "operator"},
+    )
+
+    looped = client.post(
+        "/engagements/eng-agent-runtime-dispatch-loop-1/agent-runtime:dispatch-loop",
+        json={
+            "max_rounds": 3,
+            "dispatch": {
+                "worker_kinds": ["web_surface", "safe_validation"],
+                "max_tasks": 1,
+                "dry_run": True,
+                "reason": "unit safe loop",
+            },
+        },
+    )
+    events = client.get("/engagements/eng-agent-runtime-dispatch-loop-1/events").json()["events"]
+
+    assert looped.status_code == 200
+    payload = looped.json()
+    assert payload["stop_reason"] in {"no_claimable_safe_worker", "max_rounds_reached"}
+    assert 1 <= payload["metrics"]["round_count"] <= 3
+    assert payload["metrics"]["executed_task_count"] >= 1
+    assert payload["dispatches"][0]["task_results"][0]["worker_kind"] == "web_surface"
+    assert any(event["event_type"] == "agent_runtime.dispatch_loop_completed" for event in events)
 
 
 def test_control_plane_api_creates_agent_action_from_blocked_runtime_worker_report() -> None:

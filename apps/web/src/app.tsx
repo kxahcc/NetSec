@@ -13,6 +13,8 @@ import type {
   AgentRuntimeSnapshot,
   AgentRuntimeTask,
   AgentRuntimeTaskCreateRequest,
+  AgentRuntimeDispatchLoopRequest,
+  AgentRuntimeDispatchLoopResponse,
   AgentRuntimeDispatchRequest,
   AgentRuntimeDispatchResponse,
   AgentRuntimeTaskHeartbeatRequest,
@@ -42,6 +44,7 @@ import type {
   ConversationMemorySnapshot,
   EngagementResponse,
   EngagementSummary,
+  EventListResponse,
   EvidenceReference,
   FlowEvalResponse,
   FlowStateResponse,
@@ -335,6 +338,17 @@ function evidenceStageCounts(rows: EvidenceReference[]): Record<string, number> 
     counts[stage] = (counts[stage] || 0) + 1;
     return counts;
   }, {});
+}
+
+function mergeEvents(existing: AgentEvent[], incoming: AgentEvent[]): AgentEvent[] {
+  const byId = new Map<string, AgentEvent>();
+  for (const event of [...existing, ...incoming]) {
+    byId.set(event.event_id, event);
+  }
+  return [...byId.values()].sort((left, right) => {
+    const byTime = new Date(left.created_at).getTime() - new Date(right.created_at).getTime();
+    return byTime || left.event_id.localeCompare(right.event_id);
+  });
 }
 
 function artifactKindCounts(rows: HostEvidenceArtifactSummary[] = []): Record<string, number> {
@@ -703,9 +717,15 @@ export default function App() {
     workerIdPrefix: "dispatcher",
     dryRun: true,
     ingestPassiveCandidates: true,
+    loopMaxRounds: "3",
+    loopStopOnNoClaims: true,
+    loopStopOnBlocker: true,
+    loopStopOnWaitingUser: true,
+    loopStopOnDeferred: true,
     reason: "dispatch safe runtime workers",
   });
   const [lastRuntimeDispatch, setLastRuntimeDispatch] = useState<AgentRuntimeDispatchResponse | null>(null);
+  const [lastRuntimeDispatchLoop, setLastRuntimeDispatchLoop] = useState<AgentRuntimeDispatchLoopResponse | null>(null);
   const [agentContextNotice, setAgentContextNotice] = useState("Load guidance to inspect the current autonomy envelope.");
   const [runtimeNotice, setRuntimeNotice] = useState("Create or select a runtime task to edit it from the web console.");
   const [memoryNotice, setMemoryNotice] = useState("Conversation memory is derived from the engagement event stream.");
@@ -724,6 +744,16 @@ export default function App() {
   const [recoveryCheckpointInput, setRecoveryCheckpointInput] = useState("latest");
   const [recoveryNotice, setRecoveryNotice] = useState("Select a Host run to inspect recovery state.");
   const [events, setEvents] = useState<AgentEvent[]>([]);
+  const [eventCursor, setEventCursor] = useState("");
+  const [liveEventsEnabled, setLiveEventsEnabled] = useState(true);
+  const [eventFeedStatus, setEventFeedStatus] = useState({
+    lastPollAt: "",
+    lastNewEventCount: 0,
+    totalEventCount: 0,
+    hasMore: false,
+    cursorFound: true,
+    error: "",
+  });
   const [agentActions, setAgentActions] = useState<AgentActionCandidate[]>([]);
   const [agentActionMetrics, setAgentActionMetrics] = useState<Record<string, number>>({});
   const [agentActionRetryPreview, setAgentActionRetryPreview] = useState<AgentActionRetryPreviewResponse | null>(null);
@@ -921,8 +951,19 @@ export default function App() {
       setAgentToolCatalog(null);
       setAgentRuntime(null);
       setLastRuntimeDispatch(null);
+      setLastRuntimeDispatchLoop(null);
       setConversationMemory(null);
       setQuotaState(null);
+      setEvents([]);
+      setEventCursor("");
+      setEventFeedStatus({
+        lastPollAt: "",
+        lastNewEventCount: 0,
+        totalEventCount: 0,
+        hasMore: false,
+        cursorFound: true,
+        error: "",
+      });
       setSelectedMemoryId("");
       setProposalEvaluation(null);
       setAgentContextNotice("Load guidance to inspect the current autonomy envelope.");
@@ -930,6 +971,40 @@ export default function App() {
       void refreshEngagement(currentEngagementId);
     }
   }, [currentEngagementId]);
+
+  useEffect(() => {
+    if (!currentEngagementId || !liveEventsEnabled) {
+      return;
+    }
+    let cancelled = false;
+    let inFlight = false;
+    const poll = async () => {
+      if (cancelled || inFlight) {
+        return;
+      }
+      inFlight = true;
+      try {
+        await pollEngagementEvents(currentEngagementId, eventCursor);
+      } catch (error) {
+        if (!cancelled) {
+          setEventFeedStatus((current) => ({
+            ...current,
+            lastPollAt: new Date().toISOString(),
+            error: error instanceof Error ? error.message : String(error),
+          }));
+        }
+      } finally {
+        inFlight = false;
+      }
+    };
+    const handle = window.setInterval(() => {
+      void poll();
+    }, 4000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(handle);
+    };
+  }, [currentEngagementId, eventCursor, liveEventsEnabled]);
 
   useEffect(() => {
     if (!agentRuntime?.tasks.length) {
@@ -1040,11 +1115,17 @@ export default function App() {
     if (draftPayload) setSkillDrafts(draftPayload.drafts || []);
   }
 
-  async function refreshEngagement(engagementId = currentEngagementId) {
+  async function refreshEngagement(
+    engagementId = currentEngagementId,
+    options: { silent?: boolean; includeEvents?: boolean } = {},
+  ) {
     if (!engagementId) {
       return;
     }
-    setBusy(true);
+    const includeEvents = options.includeEvents !== false;
+    if (!options.silent) {
+      setBusy(true);
+    }
     const [
       assetsPayload,
       flowPayload,
@@ -1074,7 +1155,7 @@ export default function App() {
       safe(api.conformance(engagementId) as Promise<ConformanceReportResponse>),
       safe(api.hostEvidenceSyncs(engagementId) as Promise<HostRunEvidenceSyncListResponse>),
       safe(api.hostRuns(engagementId) as Promise<{ host_runs: HostRunRecord[] }>),
-      safe(api.events(engagementId) as Promise<{ events: AgentEvent[] }>),
+      includeEvents ? safe(api.events(engagementId) as Promise<EventListResponse>) : Promise.resolve(null),
       safe(api.agentActions(engagementId) as Promise<AgentActionCandidateListResponse>),
       safe(api.report(engagementId) as Promise<ReportResponse>),
       safe(api.operatorIntakeHistory(engagementId) as Promise<OperatorIntakeHistoryResponse>),
@@ -1091,7 +1172,19 @@ export default function App() {
     if (conformancePayload) setConformance(conformancePayload);
     if (hostEvidenceSyncPayload) setHostEvidenceSyncs(hostEvidenceSyncPayload.syncs || []);
     if (hostRunPayload) setHostRuns(hostRunPayload.host_runs || []);
-    if (eventPayload) setEvents(eventPayload.events || []);
+    if (eventPayload) {
+      setEvents(eventPayload.events || []);
+      setEventCursor(eventPayload.next_cursor || eventPayload.events[eventPayload.events.length - 1]?.event_id || "");
+      setEventFeedStatus((current) => ({
+        ...current,
+        lastPollAt: new Date().toISOString(),
+        lastNewEventCount: eventPayload.event_count,
+        totalEventCount: eventPayload.total_event_count,
+        hasMore: eventPayload.has_more,
+        cursorFound: eventPayload.cursor_found,
+        error: "",
+      }));
+    }
     if (agentActionPayload) {
       setAgentActions(agentActionPayload.candidates || []);
       setAgentActionMetrics(agentActionPayload.metrics || {});
@@ -1110,7 +1203,32 @@ export default function App() {
       setQuotaState(quotaPayload);
       setQuotaForm((current) => ({ ...current, quotas: quotaFormFrom(quotaPayload.active_quotas) }));
     }
-    setBusy(false);
+    if (!options.silent) {
+      setBusy(false);
+    }
+  }
+
+  async function pollEngagementEvents(engagementId = currentEngagementId, cursor = eventCursor) {
+    if (!engagementId) {
+      return;
+    }
+    const payload = await api.events(engagementId, { afterEventId: cursor || null, limit: 200 }) as EventListResponse;
+    setEventFeedStatus({
+      lastPollAt: new Date().toISOString(),
+      lastNewEventCount: payload.event_count,
+      totalEventCount: payload.total_event_count,
+      hasMore: payload.has_more,
+      cursorFound: payload.cursor_found,
+      error: "",
+    });
+    if (payload.next_cursor) {
+      setEventCursor(payload.next_cursor);
+    }
+    if (!payload.events.length) {
+      return;
+    }
+    setEvents((current) => mergeEvents(current, payload.events));
+    await refreshEngagement(engagementId, { silent: true, includeEvents: false });
   }
 
   async function loadHostRunRecovery(engagementId = currentEngagementId, runId = selectedHostRunId) {
@@ -1371,6 +1489,19 @@ export default function App() {
     };
   }
 
+  function runtimeDispatchLoopRequest(): AgentRuntimeDispatchLoopRequest {
+    return {
+      actor_id: "runtime_dispatcher",
+      dispatch: runtimeDispatchRequest(),
+      max_rounds: optionalInt(runtimeDispatchForm.loopMaxRounds) ?? 3,
+      stop_on_no_claims: runtimeDispatchForm.loopStopOnNoClaims,
+      stop_on_blocker: runtimeDispatchForm.loopStopOnBlocker,
+      stop_on_waiting_user: runtimeDispatchForm.loopStopOnWaitingUser,
+      stop_on_deferred: runtimeDispatchForm.loopStopOnDeferred,
+      reason: runtimeDispatchForm.reason.trim() || "run bounded safe runtime dispatch loop",
+    };
+  }
+
   async function materializeAgentRuntimePlan() {
     if (!currentEngagementId) {
       throw new Error("Create or select an engagement first.");
@@ -1426,6 +1557,27 @@ export default function App() {
       `Dispatch ${compact(payload.dispatch_id, 24)} executed ${payload.executed_task_ids.length}/${payload.claimed_task_ids.length} claimed task(s).`,
     );
     setNotice(`Runtime dispatcher executed ${payload.executed_task_ids.length} safe worker task(s).`);
+    await refreshEngagement(currentEngagementId);
+  }
+
+  async function dispatchAgentRuntimeLoop() {
+    if (!currentEngagementId) {
+      throw new Error("Create or select an engagement first.");
+    }
+    const payload = (await api.dispatchAgentRuntimeLoop(
+      currentEngagementId,
+      runtimeDispatchLoopRequest(),
+    )) as AgentRuntimeDispatchLoopResponse;
+    setAgentRuntime(payload.snapshot);
+    setLastRuntimeDispatchLoop(payload);
+    const firstResult = payload.dispatches.find((dispatch) => dispatch.task_results.length)?.task_results[0];
+    if (firstResult) {
+      setSelectedRuntimeTaskId(firstResult.task_id);
+    }
+    setRuntimeNotice(
+      `Safe loop ${compact(payload.loop_id, 24)} stopped at ${payload.stop_reason}; rounds ${payload.dispatches.length}, executed ${String(payload.metrics.executed_task_count || 0)} task(s).`,
+    );
+    setNotice(`Runtime safe loop stopped at ${payload.stop_reason}.`);
     await refreshEngagement(currentEngagementId);
   }
 
@@ -3794,6 +3946,16 @@ export default function App() {
                       />
                     </label>
                     <label>
+                      Loop max rounds
+                      <input
+                        type="number"
+                        min="1"
+                        max="12"
+                        value={runtimeDispatchForm.loopMaxRounds}
+                        onChange={(event) => setRuntimeDispatchForm({ ...runtimeDispatchForm, loopMaxRounds: event.target.value })}
+                      />
+                    </label>
+                    <label>
                       Max active leases
                       <input
                         type="number"
@@ -3899,10 +4061,53 @@ export default function App() {
                       />
                       Ingest passive candidates
                     </label>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={runtimeDispatchForm.loopStopOnNoClaims}
+                        onChange={(event) =>
+                          setRuntimeDispatchForm({ ...runtimeDispatchForm, loopStopOnNoClaims: event.target.checked })
+                        }
+                      />
+                      Loop stops when idle
+                    </label>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={runtimeDispatchForm.loopStopOnBlocker}
+                        onChange={(event) =>
+                          setRuntimeDispatchForm({ ...runtimeDispatchForm, loopStopOnBlocker: event.target.checked })
+                        }
+                      />
+                      Loop stops on blocker
+                    </label>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={runtimeDispatchForm.loopStopOnWaitingUser}
+                        onChange={(event) =>
+                          setRuntimeDispatchForm({ ...runtimeDispatchForm, loopStopOnWaitingUser: event.target.checked })
+                        }
+                      />
+                      Loop stops for user
+                    </label>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={runtimeDispatchForm.loopStopOnDeferred}
+                        onChange={(event) =>
+                          setRuntimeDispatchForm({ ...runtimeDispatchForm, loopStopOnDeferred: event.target.checked })
+                        }
+                      />
+                      Loop stops on deferred
+                    </label>
                   </div>
                   <div className="button-row">
                     <button className="primary" onClick={() => runAction(dispatchAgentRuntimeTasks, "Runtime dispatch failed")}>
                       Dispatch safe workers
+                    </button>
+                    <button onClick={() => runAction(dispatchAgentRuntimeLoop, "Runtime safe loop failed")}>
+                      Run safe loop
                     </button>
                   </div>
                   {lastRuntimeDispatch ? (
@@ -3922,6 +4127,29 @@ export default function App() {
                             <br />
                             <span className="muted">{compact(result.summary, 160)}</span>
                             {result.blockers.length ? <p className="warning-box">{result.blockers.slice(0, 2).join(" / ")}</p> : null}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                  {lastRuntimeDispatchLoop ? (
+                    <div className="compact-list">
+                      <div className="summary-strip">
+                        <Badge tone={lastRuntimeDispatchLoop.stop_reason === "worker_blocker" ? "warn" : "ok"}>
+                          {lastRuntimeDispatchLoop.stop_reason}
+                        </Badge>
+                        <span>{lastRuntimeDispatchLoop.dispatches.length} round(s)</span>
+                        <span>{String(lastRuntimeDispatchLoop.metrics.executed_task_count || 0)} executed</span>
+                        <span>{lastRuntimeDispatchLoop.metrics.dry_run ? "dry-run" : "active safe"}</span>
+                      </div>
+                      <ul className="compact-list">
+                        {lastRuntimeDispatchLoop.dispatches.slice(-4).map((dispatch) => (
+                          <li key={dispatch.dispatch_id}>
+                            <strong>{compact(dispatch.dispatch_id, 24)}</strong>{" "}
+                            <span className="muted">
+                              {dispatch.executed_task_ids.length}/{dispatch.claimed_task_ids.length} executed ·{" "}
+                              {dispatch.task_results.map((result) => `${result.worker_kind}:${result.status}`).join(", ") || "no task"}
+                            </span>
                           </li>
                         ))}
                       </ul>
@@ -6224,7 +6452,34 @@ export default function App() {
           )}
         </Panel>
 
-        <Panel title="Audit events" eyebrow="Append-only trail" span="span-4">
+        <Panel title="Audit events" eyebrow="Append-only live trail" span="span-4">
+          <div className="summary-strip">
+            <span>{events.length} shown / {eventFeedStatus.totalEventCount || events.length} total</span>
+            <span>{eventFeedStatus.lastNewEventCount} new</span>
+            <Badge tone={liveEventsEnabled && !eventFeedStatus.error ? "ok" : eventFeedStatus.error ? "danger" : "neutral"}>
+              {liveEventsEnabled ? "live" : "paused"}
+            </Badge>
+            {eventFeedStatus.hasMore ? <Badge tone="warn">more</Badge> : null}
+            {!eventFeedStatus.cursorFound ? <Badge tone="warn">cursor reset</Badge> : null}
+          </div>
+          <div className="button-row">
+            <label className="checkbox-line">
+              <input
+                type="checkbox"
+                checked={liveEventsEnabled}
+                onChange={(event) => setLiveEventsEnabled(event.target.checked)}
+              />
+              Auto poll events
+            </label>
+            <button onClick={() => runAction(() => pollEngagementEvents(), "Event poll failed")} disabled={!currentEngagementId}>
+              Poll now
+            </button>
+          </div>
+          <p className="muted">
+            Cursor {compact(eventCursor, 24) || "-"}
+            {eventFeedStatus.lastPollAt ? ` · last poll ${new Date(eventFeedStatus.lastPollAt).toLocaleTimeString()}` : ""}
+            {eventFeedStatus.error ? ` · ${eventFeedStatus.error}` : ""}
+          </p>
           <ol className="event-list">
             {events.slice(-12).reverse().map((event) => (
               <li key={event.event_id}>

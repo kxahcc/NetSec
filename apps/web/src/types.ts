@@ -778,6 +778,27 @@ export interface AgentRuntimeDispatchResponse {
   snapshot: AgentRuntimeSnapshot;
 }
 
+export interface AgentRuntimeDispatchLoopRequest {
+  actor_id?: string;
+  dispatch?: AgentRuntimeDispatchRequest;
+  max_rounds?: number;
+  stop_on_no_claims?: boolean;
+  stop_on_blocker?: boolean;
+  stop_on_waiting_user?: boolean;
+  stop_on_deferred?: boolean;
+  reason?: string;
+}
+
+export interface AgentRuntimeDispatchLoopResponse {
+  engagement_id: string;
+  loop_id: string;
+  stop_reason: string;
+  dispatches: AgentRuntimeDispatchResponse[];
+  events: AgentEvent[];
+  metrics: Record<string, number | string | boolean>;
+  snapshot: AgentRuntimeSnapshot;
+}
+
 export interface AgentRuntimeTaskReleaseRequest {
   lease_id?: string;
   status?: string;
@@ -1528,6 +1549,18 @@ export interface AgentEvent {
   run_id?: string | null;
   payload: Record<string, unknown>;
   created_at: string;
+}
+
+export interface EventListResponse {
+  engagement_id: string;
+  events: AgentEvent[];
+  event_count: number;
+  total_event_count: number;
+  after_event_id?: string | null;
+  next_cursor?: string | null;
+  cursor_found: boolean;
+  has_more: boolean;
+  truncated: boolean;
 }
 
 export interface AgentActionCandidate {

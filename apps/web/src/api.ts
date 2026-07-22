@@ -137,6 +137,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  dispatchAgentRuntimeLoop: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime:dispatch-loop`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   updateAgentRuntimeTask: (engagementId: string, taskId: string, body: unknown) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/tasks/${encodeURIComponent(taskId)}:update`, {
       method: "POST",
@@ -188,7 +193,17 @@ export const api = {
       body: JSON.stringify(body),
     }),
   readiness: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/readiness`),
-  events: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/events`),
+  events: (engagementId: string, options: { afterEventId?: string | null; limit?: number } = {}) => {
+    const params = new URLSearchParams();
+    if (options.afterEventId) {
+      params.set("after_event_id", options.afterEventId);
+    }
+    if (options.limit) {
+      params.set("limit", String(options.limit));
+    }
+    const suffix = params.toString() ? `?${params.toString()}` : "";
+    return requestJson(`/engagements/${encodeURIComponent(engagementId)}/events${suffix}`);
+  },
   agentActions: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-actions`),
   approveAgentAction: (engagementId: string, actionId: string, body: unknown) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-actions/${encodeURIComponent(actionId)}:approve`, {

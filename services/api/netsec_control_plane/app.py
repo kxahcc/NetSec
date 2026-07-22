@@ -11,7 +11,7 @@ import sys
 from typing import Any, Literal
 from uuid import uuid4
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Query
 from fastapi.responses import JSONResponse
 from fastapi.responses import PlainTextResponse
 from fastapi.responses import RedirectResponse
@@ -321,7 +321,15 @@ class QuotaAdjustmentResponse(QuotaStateResponse):
 class EventListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    engagement_id: str
     events: tuple[AgentEvent, ...]
+    event_count: int = 0
+    total_event_count: int = 0
+    after_event_id: str | None = None
+    next_cursor: str | None = None
+    cursor_found: bool = True
+    has_more: bool = False
+    truncated: bool = False
 
 
 class AgentActionCandidateListResponse(BaseModel):
@@ -448,6 +456,31 @@ class AgentRuntimeDispatchResponse(BaseModel):
     executed_task_ids: tuple[str, ...] = Field(default_factory=tuple)
     skipped_task_ids: tuple[str, ...] = Field(default_factory=tuple)
     task_results: tuple[AgentRuntimeDispatchTaskResult, ...] = Field(default_factory=tuple)
+    events: tuple[AgentEvent, ...] = Field(default_factory=tuple)
+    metrics: dict[str, int | bool | str] = Field(default_factory=dict)
+    snapshot: AgentRuntimeSnapshot
+
+
+class AgentRuntimeDispatchLoopRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="runtime_dispatcher", min_length=1, max_length=120)
+    dispatch: AgentRuntimeDispatchRequest = Field(default_factory=AgentRuntimeDispatchRequest)
+    max_rounds: int = Field(default=3, ge=1, le=12)
+    stop_on_no_claims: bool = True
+    stop_on_blocker: bool = True
+    stop_on_waiting_user: bool = True
+    stop_on_deferred: bool = True
+    reason: str = Field(default="run bounded safe runtime dispatch loop", max_length=800)
+
+
+class AgentRuntimeDispatchLoopResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    loop_id: str
+    stop_reason: str
+    dispatches: tuple[AgentRuntimeDispatchResponse, ...] = Field(default_factory=tuple)
     events: tuple[AgentEvent, ...] = Field(default_factory=tuple)
     metrics: dict[str, int | bool | str] = Field(default_factory=dict)
     snapshot: AgentRuntimeSnapshot
@@ -2260,8 +2293,29 @@ def create_app(
         )
 
     @app.get("/engagements/{engagement_id}/events", response_model=EventListResponse)
-    def list_events(engagement_id: str) -> EventListResponse:
-        return EventListResponse(events=active_store.list_events(engagement_id))
+    def list_events(
+        engagement_id: str,
+        after_event_id: str | None = None,
+        limit: int = Query(default=1000, ge=1, le=5000),
+    ) -> EventListResponse:
+        active_store.get_engagement(engagement_id)
+        all_events = active_store.list_events(engagement_id)
+        selected_events, cursor_found, has_more, truncated = _select_events_after_cursor(
+            all_events,
+            after_event_id=after_event_id,
+            limit=limit,
+        )
+        return EventListResponse(
+            engagement_id=engagement_id,
+            events=selected_events,
+            event_count=len(selected_events),
+            total_event_count=len(all_events),
+            after_event_id=after_event_id,
+            next_cursor=(selected_events[-1].event_id if selected_events else after_event_id),
+            cursor_found=cursor_found,
+            has_more=has_more,
+            truncated=truncated,
+        )
 
     @app.get("/engagements/{engagement_id}/agent-actions", response_model=AgentActionCandidateListResponse)
     def list_agent_action_candidates(engagement_id: str) -> AgentActionCandidateListResponse:
@@ -3153,6 +3207,86 @@ def create_app(
                 "skipped_task_count": len(set(skipped_task_ids)),
                 "filtered_worker_kind_count": len(filtered_worker_kinds),
                 "dry_run": request.dry_run,
+            },
+            snapshot=current_engagement_agent_runtime(engagement_id),
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/agent-runtime:dispatch-loop",
+        response_model=AgentRuntimeDispatchLoopResponse,
+    )
+    def dispatch_engagement_agent_runtime_loop(
+        engagement_id: str,
+        request: AgentRuntimeDispatchLoopRequest,
+    ) -> AgentRuntimeDispatchLoopResponse:
+        active_store.get_engagement(engagement_id)
+        loop_id = f"runtime_dispatch_loop_{uuid4().hex}"
+        dispatches: list[AgentRuntimeDispatchResponse] = []
+        events: list[AgentEvent] = []
+        stop_reason = "max_rounds_reached"
+        for round_index in range(request.max_rounds):
+            dispatch_request = request.dispatch.model_copy(
+                update={
+                    "actor_id": request.actor_id,
+                    "reason": f"{request.reason}; loop_id={loop_id}; round={round_index + 1}",
+                }
+            )
+            dispatch = dispatch_engagement_agent_runtime_tasks(engagement_id, dispatch_request)
+            dispatches.append(dispatch)
+            events.extend(dispatch.events)
+            result_statuses = {result.status for result in dispatch.task_results}
+            has_blocker = any(result.blockers for result in dispatch.task_results)
+            if request.stop_on_no_claims and not dispatch.claimed_task_ids:
+                stop_reason = "no_claimable_safe_worker"
+                break
+            if request.stop_on_blocker and (has_blocker or result_statuses.intersection({"failed", "blocked"})):
+                stop_reason = "worker_blocker"
+                break
+            if request.stop_on_waiting_user and "waiting_user" in result_statuses:
+                stop_reason = "waiting_user"
+                break
+            if request.stop_on_deferred and "deferred" in result_statuses:
+                stop_reason = "deferred"
+                break
+        loop_event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.dispatch_loop_completed",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.agent_runtime_dispatch_loop/1",
+                "loop_id": loop_id,
+                "stop_reason": stop_reason,
+                "dispatch_ids": [dispatch.dispatch_id for dispatch in dispatches],
+                "round_count": len(dispatches),
+                "claimed_task_count": sum(len(dispatch.claimed_task_ids) for dispatch in dispatches),
+                "executed_task_count": sum(len(dispatch.executed_task_ids) for dispatch in dispatches),
+                "dry_run": request.dispatch.dry_run,
+            },
+        )
+        events.append(loop_event)
+        return AgentRuntimeDispatchLoopResponse(
+            engagement_id=engagement_id,
+            loop_id=loop_id,
+            stop_reason=stop_reason,
+            dispatches=tuple(dispatches),
+            events=tuple(events),
+            metrics={
+                "round_count": len(dispatches),
+                "claimed_task_count": sum(len(dispatch.claimed_task_ids) for dispatch in dispatches),
+                "executed_task_count": sum(len(dispatch.executed_task_ids) for dispatch in dispatches),
+                "blocked_result_count": sum(
+                    1
+                    for dispatch in dispatches
+                    for result in dispatch.task_results
+                    if result.status in {"failed", "blocked"} or result.blockers
+                ),
+                "waiting_user_result_count": sum(
+                    1 for dispatch in dispatches for result in dispatch.task_results if result.status == "waiting_user"
+                ),
+                "deferred_result_count": sum(
+                    1 for dispatch in dispatches for result in dispatch.task_results if result.status == "deferred"
+                ),
+                "dry_run": request.dispatch.dry_run,
             },
             snapshot=current_engagement_agent_runtime(engagement_id),
         )
@@ -5679,6 +5813,29 @@ def _runtime_dispatch_worker_kinds(requested: Iterable[str]) -> tuple[tuple[str,
     allowed = tuple(kind for kind in selected if kind in _SAFE_RUNTIME_DISPATCH_WORKERS)
     filtered = tuple(kind for kind in selected if kind not in _SAFE_RUNTIME_DISPATCH_WORKERS)
     return allowed, filtered
+
+
+def _select_events_after_cursor(
+    events: tuple[AgentEvent, ...],
+    *,
+    after_event_id: str | None,
+    limit: int,
+) -> tuple[tuple[AgentEvent, ...], bool, bool, bool]:
+    cursor = (after_event_id or "").strip()
+    start_index = 0
+    cursor_found = True
+    if cursor:
+        matching_index = next((index for index, event in enumerate(events) if event.event_id == cursor), None)
+        if matching_index is None:
+            cursor_found = False
+            start_index = max(0, len(events) - limit)
+        else:
+            start_index = matching_index + 1
+    remaining = events[start_index:]
+    selected = remaining[:limit]
+    has_more = len(remaining) > limit
+    truncated = has_more or (bool(cursor) and not cursor_found and start_index > 0)
+    return tuple(selected), cursor_found, has_more, truncated
 
 
 def _build_flow_state(
