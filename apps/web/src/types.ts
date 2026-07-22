@@ -628,6 +628,46 @@ export interface MCPConnectorProbeResponse {
   connector_config?: MCPConnectorConfigResponse | null;
 }
 
+export interface MCPExternalToolCallRequest {
+  agent_role?: "supervisor" | "web_asset_intelligence" | "host_pentest";
+  current_phase?: string | null;
+  target_asset_ids?: string[];
+  host_run_id?: string | null;
+  arguments?: Record<string, unknown>;
+  dry_run?: boolean;
+  confirmed?: boolean;
+  actor_id?: string;
+  reason?: string;
+  timeout_seconds?: number;
+  protocol_version?: string;
+  evidence_refs?: string[];
+  redact_response?: boolean;
+  max_response_chars?: number;
+}
+
+export interface MCPExternalToolCallResponse {
+  schema_version: "netsec.external_mcp_tool_call/1";
+  engagement_id: string;
+  server_id: string;
+  tool_name: string;
+  tool_id: string;
+  status: "dry_run" | "called" | "blocked" | "failed";
+  decision: "allow" | "needs_user_gate" | "block" | "dry_run";
+  callable: boolean;
+  dry_run: boolean;
+  confirmed: boolean;
+  agent_role: "supervisor" | "web_asset_intelligence" | "host_pentest";
+  current_phase: string;
+  arguments: Record<string, unknown>;
+  checks: MCPConnectorValidationCheck[];
+  resolved_tool?: AgentToolCapability | null;
+  result: Record<string, unknown>;
+  response_preview: string;
+  event?: AgentEvent | null;
+  error: string;
+  metrics: Record<string, string | number | boolean>;
+}
+
 export interface AgentToolCapabilityCatalog {
   schema_version: string;
   agent_role: string;

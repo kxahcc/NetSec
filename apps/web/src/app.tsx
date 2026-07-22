@@ -87,6 +87,7 @@ import type {
   MCPConnectorStatus,
   MCPConnectorUpdateRequest,
   MCPDiscoveredToolSchema,
+  MCPExternalToolCallResponse,
   MCPToolSchemaImportRequest,
   MCPToolSchemaMutationResponse,
   MCPToolSchemaReviewRequest,
@@ -319,6 +320,31 @@ function parseJsonObject(value: string, label: string): Record<string, unknown> 
   return record;
 }
 
+function exampleArgumentsFromJsonSchema(schema: Record<string, unknown>): string {
+  const properties = objectValue(schema.properties);
+  if (!properties || !Object.keys(properties).length) {
+    return "{}";
+  }
+  const required = Array.isArray(schema.required) ? schema.required.map((item) => String(item)) : [];
+  const example: Record<string, unknown> = {};
+  for (const [key, rawSpec] of Object.entries(properties)) {
+    const spec = objectValue(rawSpec) || {};
+    const type = String(spec.type || "");
+    if (type === "integer" || type === "number") {
+      example[key] = 0;
+    } else if (type === "boolean") {
+      example[key] = false;
+    } else if (type === "array") {
+      example[key] = [];
+    } else if (type === "object") {
+      example[key] = {};
+    } else {
+      example[key] = required.includes(key) ? `<${key}>` : "";
+    }
+  }
+  return JSON.stringify(example, null, 2);
+}
+
 function parseNumberRecord(value: string): Record<string, number> {
   const trimmed = value.trim();
   if (!trimmed) {
@@ -468,6 +494,14 @@ function mcpProbeTone(status?: string): string {
   if (status === "imported_pending_review") return "ok";
   if (status === "new" || status === "existing_changed") return "warn";
   if (status === "invalid") return "danger";
+  return "neutral";
+}
+
+function mcpExternalCallTone(status?: string): string {
+  if (status === "called") return "ok";
+  if (status === "dry_run") return "ready";
+  if (status === "blocked") return "danger";
+  if (status === "failed") return "warn";
   return "neutral";
 }
 
@@ -686,6 +720,16 @@ export default function App() {
     importDiscoveredSchemas: false,
   });
   const [mcpProbeResult, setMcpProbeResult] = useState<MCPConnectorProbeResponse | null>(null);
+  const [mcpToolCallForm, setMcpToolCallForm] = useState({
+    agentRole: "supervisor",
+    currentPhase: "report",
+    argumentsJson: "{\n  \"query\": \"example\"\n}",
+    dryRun: true,
+    confirmed: false,
+    timeoutSeconds: "30",
+    reason: "Operator-reviewed external MCP tool call.",
+  });
+  const [mcpToolCallResult, setMcpToolCallResult] = useState<MCPExternalToolCallResponse | null>(null);
   const [knowledgeForm, setKnowledgeForm] = useState({
     query: "web asset intelligence",
     sourceId: "operator-web-note",
@@ -1426,6 +1470,10 @@ export default function App() {
       requiresPolicyDecision: selectedMcpToolSchema.requires_policy_decision,
       notes: selectedMcpToolSchema.notes || "",
     });
+    setMcpToolCallForm((current) => ({
+      ...current,
+      argumentsJson: exampleArgumentsFromJsonSchema(selectedMcpToolSchema.input_schema || {}),
+    }));
   }, [selectedMcpToolSchema]);
 
   async function refreshGlobal() {
@@ -2735,6 +2783,10 @@ export default function App() {
       requiresPolicyDecision: false,
       notes: `Filled from read-only MCP probe; schema hash ${tool.schema_hash}. Review before exposure.`,
     });
+    setMcpToolCallForm((current) => ({
+      ...current,
+      argumentsJson: exampleArgumentsFromJsonSchema(tool.input_schema || {}),
+    }));
     setNotice(`Loaded discovered MCP schema ${tool.server_id}/${tool.tool_name} into the review form.`);
   }
 
@@ -2832,6 +2884,35 @@ export default function App() {
     setNotice(`Deleted MCP tool schema ${serverId}/${toolName}.`);
     if (currentEngagementId) {
       await inspectAgentToolCatalog();
+    }
+  }
+
+  async function callExternalMcpTool() {
+    if (!currentEngagementId) {
+      throw new Error("Create or select an engagement before calling an external MCP tool.");
+    }
+    const serverId = mcpConnectorForm.serverId.trim() || selectedMcpConnectorId;
+    const toolName = mcpToolSchemaForm.toolName.trim() || selectedMcpToolName;
+    if (!serverId || !toolName) {
+      throw new Error("Select an MCP connector and reviewed tool schema first.");
+    }
+    const timeoutSeconds = Number(mcpToolCallForm.timeoutSeconds || "30");
+    const payload = (await api.callExternalMcpTool(currentEngagementId, serverId, toolName, {
+      agent_role: MCP_AGENT_ROLES.includes(mcpToolCallForm.agentRole) ? mcpToolCallForm.agentRole : "supervisor",
+      current_phase: mcpToolCallForm.currentPhase.trim() || null,
+      target_asset_ids: selectedAssetIds,
+      arguments: parseJsonObject(mcpToolCallForm.argumentsJson, "External MCP call arguments"),
+      dry_run: mcpToolCallForm.dryRun,
+      confirmed: mcpToolCallForm.confirmed,
+      actor_id: "operator",
+      reason: mcpToolCallForm.reason.trim() || "Operator-reviewed external MCP tool call.",
+      timeout_seconds: Number.isFinite(timeoutSeconds) ? Math.max(1, Math.min(120, timeoutSeconds)) : 30,
+      redact_response: true,
+    })) as MCPExternalToolCallResponse;
+    setMcpToolCallResult(payload);
+    setNotice(`External MCP ${serverId}/${toolName}: ${payload.status} (${payload.decision}).`);
+    if (currentEngagementId) {
+      await refreshEngagement(currentEngagementId);
     }
   }
 
@@ -4362,6 +4443,119 @@ export default function App() {
                 </ul>
               </div>
             ) : null}
+            <details>
+              <summary>External MCP tool call</summary>
+              <p className="muted">
+                Calls go through the explicit external MCP channel, not the native Kali Tool Runtime. Default dry-run checks
+                connector/schema/role/phase gates without sending tools/call.
+              </p>
+              <div className="form-grid two-col">
+                <label>
+                  Agent role
+                  <select
+                    value={mcpToolCallForm.agentRole}
+                    onChange={(event) => setMcpToolCallForm({ ...mcpToolCallForm, agentRole: event.target.value })}
+                  >
+                    {MCP_AGENT_ROLES.map((role) => (
+                      <option key={role} value={role}>
+                        {role}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Current phase
+                  <input
+                    value={mcpToolCallForm.currentPhase}
+                    onChange={(event) => setMcpToolCallForm({ ...mcpToolCallForm, currentPhase: event.target.value })}
+                  />
+                </label>
+                <label>
+                  Timeout seconds
+                  <input
+                    type="number"
+                    min="1"
+                    max="120"
+                    value={mcpToolCallForm.timeoutSeconds}
+                    onChange={(event) => setMcpToolCallForm({ ...mcpToolCallForm, timeoutSeconds: event.target.value })}
+                  />
+                </label>
+                <label>
+                  Reason
+                  <input
+                    value={mcpToolCallForm.reason}
+                    onChange={(event) => setMcpToolCallForm({ ...mcpToolCallForm, reason: event.target.value })}
+                  />
+                </label>
+              </div>
+              <label>
+                Arguments JSON
+                <textarea
+                  spellCheck={false}
+                  value={mcpToolCallForm.argumentsJson}
+                  onChange={(event) => setMcpToolCallForm({ ...mcpToolCallForm, argumentsJson: event.target.value })}
+                />
+              </label>
+              <div className="checkbox-row">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={mcpToolCallForm.dryRun}
+                    onChange={(event) => setMcpToolCallForm({ ...mcpToolCallForm, dryRun: event.target.checked })}
+                  />
+                  Dry-run only
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={mcpToolCallForm.confirmed}
+                    onChange={(event) => setMcpToolCallForm({ ...mcpToolCallForm, confirmed: event.target.checked })}
+                  />
+                  Confirm external side effects
+                </label>
+              </div>
+              <div className="button-row">
+                <button onClick={() => runAction(callExternalMcpTool, "External MCP tool call failed")}>
+                  {mcpToolCallForm.dryRun ? "Preview external MCP call" : "Call approved external MCP tool"}
+                </button>
+              </div>
+              {mcpToolCallResult ? (
+                <div className="callout">
+                  <div className="worker-report-head">
+                    <strong>{mcpToolCallResult.tool_id}</strong>
+                    <Badge tone={mcpExternalCallTone(mcpToolCallResult.status)}>{mcpToolCallResult.status}</Badge>
+                  </div>
+                  <div className="summary-strip">
+                    <span>{mcpToolCallResult.decision}</span>
+                    <span>{mcpToolCallResult.callable ? "callable" : "not callable"}</span>
+                    <span>{mcpToolCallResult.dry_run ? "dry-run" : "tools/call sent"}</span>
+                    <span>{String(mcpToolCallResult.metrics.duration_ms || 0)} ms</span>
+                  </div>
+                  {mcpToolCallResult.error ? <p className="warning-box">{mcpToolCallResult.error}</p> : null}
+                  <ul className="compact-list">
+                    {mcpToolCallResult.checks.slice(0, 5).map((check) => (
+                      <li key={check.check_id}>
+                        <strong>{check.check_id}</strong>{" "}
+                        <Badge tone={check.status === "ok" ? "ok" : check.status === "blocked" ? "danger" : "warn"}>{check.status}</Badge>
+                        <br />
+                        <span className="muted">{compact(check.summary, 150)}</span>
+                        {check.status !== "ok" && check.remediation ? (
+                          <>
+                            <br />
+                            <span className="muted">Fix: {compact(check.remediation, 150)}</span>
+                          </>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                  {mcpToolCallResult.response_preview ? (
+                    <pre className="json-view">{compact(mcpToolCallResult.response_preview, 1800)}</pre>
+                  ) : null}
+                </div>
+              ) : (
+                <Empty>No external MCP call preview yet.</Empty>
+              )}
+            </details>
           </details>
         </Panel>
 

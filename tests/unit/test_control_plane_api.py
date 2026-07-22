@@ -34,6 +34,7 @@ from netsec_control_plane.app import _host_agent_environment  # noqa: E402
 from netsec_control_plane.model_config import LocalModelConfigStore, ModelProviderDefaults, ModelProviderUpdate, ModelRoleProfileUpdate  # noqa: E402
 from netsec_control_plane.mcp_config import LocalMCPConnectorConfigStore  # noqa: E402
 from netsec_control_plane.mcp_probe import MCPConnectorProbeResponse, MCPConnectorProbeRequest, MCPDiscoveredToolSchema  # noqa: E402
+from netsec_control_plane.mcp_tool_call import MCPExternalToolTransportResult  # noqa: E402
 from netsec_control_plane.host_scheduler import (  # noqa: E402
     HostRunExecutionPolicy,
     HostRunLaunch,
@@ -4153,6 +4154,169 @@ def test_control_plane_api_probes_external_mcp_connector_and_imports_pending_sch
         assert config["tool_schemas"][0]["expose_to_llm"] is False
         assert "ticket bad name" not in mcp_store.config_path.read_text(encoding="utf-8")
         assert not any(tool["tool_id"] == "external_mcp:ext-ticketing:ticket.search" and tool["callable"] for tool in catalog.json()["external_mcp_tools"])
+
+
+def test_control_plane_api_calls_approved_external_mcp_tool_with_audit_and_redaction() -> None:
+    class FakeExternalMCPToolCaller:
+        def __init__(self) -> None:
+            self.calls: list[dict[str, object]] = []
+
+        def call(self, connector, tool_schema, request):
+            self.calls.append(
+                {
+                    "server_id": connector.server_id,
+                    "tool_name": tool_schema.tool_name,
+                    "arguments": dict(request.arguments),
+                    "dry_run": request.dry_run,
+                }
+            )
+            return MCPExternalToolTransportResult(
+                status="called",
+                result={
+                    "content": [{"type": "text", "text": "created ticket T-1"}],
+                    "structuredContent": {"ticket_id": "T-1", "api_token": "result-secret"},
+                },
+                duration_ms=7,
+            )
+
+    with workspace_temp_dir("api-external-mcp-call") as temp_dir:
+        mcp_store = LocalMCPConnectorConfigStore(
+            config_path=temp_dir / "runtime" / "mcp-connectors.yaml",
+            defaults_path=temp_dir / "configs" / "mcp_servers.example.yaml",
+        )
+        caller = FakeExternalMCPToolCaller()
+        client = TestClient(create_app(mcp_connector_store=mcp_store, mcp_external_tool_caller=caller))
+        client.post(
+            "/engagements",
+            json={"engagement_id": "eng-external-mcp-call", "root_domains": ["example.test"]},
+        )
+        client.put(
+            "/mcp-connectors/ext-ticketing",
+            json={
+                "enabled": True,
+                "transport": "http",
+                "url": "http://127.0.0.1:9900/mcp",
+                "allowed_agent_roles": ["supervisor"],
+                "phases": ["report"],
+                "risk_level": "low",
+                "prompt_hint": "Use for external report handoff after review.",
+                "notes": "call fixture connector",
+                "expose_to_llm": False,
+                "require_schema_review": True,
+                "schema_review_status": "pending",
+                "approved_tool_names": [],
+                "actor_id": "operator",
+            },
+        )
+        client.put(
+            "/mcp-connectors/ext-ticketing/tools/ticket.create",
+            json={
+                "title": "Create external ticket",
+                "description": "Create a reviewed external ticket.",
+                "input_schema": {
+                    "type": "object",
+                    "properties": {"title": {"type": "string"}, "api_token": {"type": "string"}},
+                    "required": ["title"],
+                },
+                "allowed_agent_roles": ["supervisor"],
+                "phases": ["report"],
+                "risk_level": "low",
+                "review_status": "pending",
+                "expose_to_llm": False,
+                "actor_id": "operator",
+            },
+        )
+        blocked = client.post(
+            "/engagements/eng-external-mcp-call/mcp-connectors/ext-ticketing/tools/ticket.create:call",
+            json={
+                "agent_role": "supervisor",
+                "current_phase": "report",
+                "arguments": {"title": "Draft report follow-up", "api_token": "argument-secret"},
+                "dry_run": False,
+                "actor_id": "operator",
+            },
+        )
+        client.put(
+            "/mcp-connectors/ext-ticketing",
+            json={
+                "enabled": True,
+                "transport": "http",
+                "url": "http://127.0.0.1:9900/mcp",
+                "allowed_agent_roles": ["supervisor"],
+                "phases": ["report"],
+                "risk_level": "low",
+                "prompt_hint": "Use for external report handoff after review.",
+                "notes": "call fixture connector approved",
+                "expose_to_llm": True,
+                "require_schema_review": True,
+                "schema_review_status": "approved",
+                "approved_tool_names": ["ticket.create"],
+                "actor_id": "operator",
+            },
+        )
+        client.post(
+            "/mcp-connectors/ext-ticketing/tools/ticket.create:review",
+            json={
+                "review_status": "approved",
+                "expose_to_llm": True,
+                "risk_level": "low",
+                "allowed_agent_roles": ["supervisor"],
+                "phases": ["report"],
+                "actor_id": "operator",
+            },
+        )
+        dry_run = client.post(
+            "/engagements/eng-external-mcp-call/mcp-connectors/ext-ticketing/tools/ticket.create:call",
+            json={
+                "agent_role": "supervisor",
+                "current_phase": "report",
+                "arguments": {"title": "Draft report follow-up", "api_token": "argument-secret"},
+                "dry_run": True,
+                "actor_id": "operator",
+            },
+        )
+        called = client.post(
+            "/engagements/eng-external-mcp-call/mcp-connectors/ext-ticketing/tools/ticket.create:call",
+            json={
+                "agent_role": "supervisor",
+                "current_phase": "report",
+                "arguments": {"title": "Draft report follow-up", "api_token": "argument-secret"},
+                "dry_run": False,
+                "actor_id": "operator",
+                "reason": "unit test external handoff",
+            },
+        )
+
+        assert blocked.status_code == 200
+        assert blocked.json()["status"] == "blocked"
+        assert blocked.json()["decision"] == "block"
+        assert caller.calls == []
+        assert dry_run.status_code == 200
+        assert dry_run.json()["status"] == "dry_run"
+        assert dry_run.json()["callable"] is True
+        assert caller.calls == []
+        assert called.status_code == 200
+        payload = called.json()
+        assert payload["status"] == "called"
+        assert payload["result"]["structuredContent"]["api_token"] == "***REDACTED***"
+        assert payload["arguments"]["api_token"] == "***REDACTED***"
+        assert caller.calls == [
+            {
+                "server_id": "ext-ticketing",
+                "tool_name": "ticket.create",
+                "arguments": {"title": "Draft report follow-up", "api_token": "argument-secret"},
+                "dry_run": False,
+            }
+        ]
+        events = client.get("/engagements/eng-external-mcp-call/events").json()["events"]
+        event_types = [event["event_type"] for event in events]
+        assert "external_mcp.tool_call_blocked" in event_types
+        assert "external_mcp.tool_call_previewed" in event_types
+        assert "external_mcp.tool_call_completed" in event_types
+        completed_event = next(event for event in events if event["event_type"] == "external_mcp.tool_call_completed")
+        assert completed_event["payload"]["arguments"]["api_token"] == "***REDACTED***"
+        assert "argument-secret" not in called.text
+        assert "result-secret" not in called.text
 
 
 def test_control_plane_api_updates_role_model_profiles_without_returning_secret() -> None:

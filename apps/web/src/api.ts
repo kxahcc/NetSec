@@ -76,6 +76,16 @@ export const api = {
       method: "DELETE",
     });
   },
+  callExternalMcpTool: (engagementId: string, serverId: string, toolName: string, body: unknown) =>
+    requestJson(
+      `/engagements/${encodeURIComponent(engagementId)}/mcp-connectors/${encodeURIComponent(serverId)}/tools/${encodeURIComponent(
+        toolName,
+      )}:call`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+    ),
   createEngagement: (body: unknown) =>
     requestJson("/engagements", {
       method: "POST",

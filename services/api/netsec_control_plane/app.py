@@ -169,8 +169,11 @@ from .mcp_config import (
     MCPConnectorConfigResponse,
     MCPConnectorMutationResponse,
     MCPConnectorUpdate,
+    MCPConnectorDocument,
+    MCPConnectorValidationCheck,
     MCPToolSchemaImportRequest,
     MCPToolSchemaMutationResponse,
+    MCPToolSchemaDocument,
     MCPToolSchemaReviewRequest,
 )
 from .mcp_probe import (
@@ -179,6 +182,13 @@ from .mcp_probe import (
     MCPConnectorProbeResponse,
     MCPConnectorProber,
     mark_imported_discovered_tools,
+)
+from .mcp_tool_call import (
+    DefaultMCPExternalToolCaller,
+    MCPExternalToolCallRequest,
+    MCPExternalToolCallResponse,
+    MCPExternalToolCaller,
+    build_external_mcp_tool_call_response,
 )
 from .operator_intake import OperatorIntakeCommitRequest, OperatorIntakePlan, OperatorIntakeRequest
 from .operator_intake import build_operator_intake_plan
@@ -1336,6 +1346,7 @@ def create_app(
     model_config_store: LocalModelConfigStore | None = None,
     mcp_connector_store: LocalMCPConnectorConfigStore | None = None,
     mcp_connector_prober: MCPConnectorProber | None = None,
+    mcp_external_tool_caller: MCPExternalToolCaller | None = None,
 ) -> FastAPI:
     active_settings = settings or ServerSettings()
     require_safe_bind(active_settings)
@@ -1345,6 +1356,7 @@ def create_app(
     active_model_config_store = model_config_store or LocalModelConfigStore(active_settings.model_defaults)
     active_mcp_connector_store = mcp_connector_store or LocalMCPConnectorConfigStore()
     active_mcp_connector_prober = mcp_connector_prober or DefaultMCPConnectorProber()
+    active_mcp_external_tool_caller = mcp_external_tool_caller or DefaultMCPExternalToolCaller()
     active_knowledge_registry = knowledge_registry or KnowledgeRegistry()
     active_knowledge_sql_store = (
         KnowledgeSqlCatalogStore(active_settings.database_url) if active_settings.database_url else None
@@ -1377,6 +1389,7 @@ def create_app(
     app.state.model_config_store = active_model_config_store
     app.state.mcp_connector_store = active_mcp_connector_store
     app.state.mcp_connector_prober = active_mcp_connector_prober
+    app.state.mcp_external_tool_caller = active_mcp_external_tool_caller
     app.state.host_run_scheduler = active_host_scheduler
     _mount_operator_console(app)
 
@@ -2506,6 +2519,168 @@ def create_app(
                 actor_id=actor_id,
                 reason=reason,
             )
+        except ValueError as exc:
+            raise ContractViolation(str(exc)) from exc
+
+    @app.post(
+        "/engagements/{engagement_id}/mcp-connectors/{server_id}/tools/{tool_name}:call",
+        response_model=MCPExternalToolCallResponse,
+    )
+    def call_external_mcp_tool(
+        engagement_id: str,
+        server_id: str,
+        tool_name: str,
+        request: MCPExternalToolCallRequest,
+    ) -> MCPExternalToolCallResponse:
+        active_store.get_engagement(engagement_id)
+        try:
+            connector = active_mcp_connector_store.get_connector_document(server_id)
+            tool_schema = next(
+                (
+                    item
+                    for item in active_mcp_connector_store.list_tool_schema_documents(server_id)
+                    if item.tool_name == tool_name
+                ),
+                None,
+            )
+            if tool_schema is None:
+                raise ValueError(f"external MCP tool schema {server_id}/{tool_name} does not exist")
+            agent_context = _build_agent_context_response(
+                engagement_id,
+                AgentContextRequest(
+                    agent_role=request.agent_role,
+                    asset_ids=request.target_asset_ids,
+                    host_run_id=request.host_run_id,
+                    explicit_goal=request.reason,
+                    max_knowledge_hits=1,
+                    max_skill_recommendations=1,
+                    include_untrusted_knowledge=True,
+                    include_expired_knowledge=False,
+                ),
+                store=active_store,
+                model_config_store=active_model_config_store,
+                skill_registry=active_skill_registry,
+                knowledge_registry=active_knowledge_registry,
+                knowledge_sql_store=active_knowledge_sql_store,
+                knowledge_embedding_provider=active_knowledge_embedding_provider,
+                tools_path=active_settings.tools_path,
+                mcp_servers_path=active_mcp_connector_store.catalog_path(),
+            )
+            current_phase = request.current_phase or agent_context.current_phase
+            catalog = build_agent_tool_catalog(
+                agent_role=request.agent_role,
+                current_phase=current_phase,
+                tools_path=active_settings.tools_path,
+                mcp_servers_path=active_mcp_connector_store.catalog_path(),
+                allowed_tool_groups=("external_mcp",),
+                blocked_tool_groups=(),
+                max_tools=80,
+                include_hidden=False,
+                include_unregistered=False,
+            )
+            tool_id = f"external_mcp:{connector.server_id}:{tool_schema.tool_name}"
+            resolved_tool = next((item for item in catalog.external_mcp_tools if item.tool_id == tool_id), None)
+            checks: list[MCPConnectorValidationCheck] = [
+                MCPConnectorValidationCheck(
+                    check_id="external_mcp_explicit_channel",
+                    status="ok",
+                    summary=(
+                        "External MCP call uses the explicit reviewed connector channel, not the native Kali Tool Runtime."
+                    ),
+                    remediation="Use local native adapters for Kali shell/files/search/scanners; reserve MCP for external services.",
+                )
+            ]
+            callable_allowed = bool(resolved_tool and resolved_tool.callable)
+            if not callable_allowed:
+                checks.append(
+                    MCPConnectorValidationCheck(
+                        check_id="external_mcp_catalog_gate",
+                        status="blocked",
+                        summary=(
+                            resolved_tool.missing_reason
+                            if resolved_tool and resolved_tool.missing_reason
+                            else "External MCP tool is not callable in the current role/phase/review envelope."
+                        ),
+                        remediation=(
+                            resolved_tool.repair_hint
+                            if resolved_tool and resolved_tool.repair_hint
+                            else "Approve connector and tool schema, set expose_to_llm, role/phase allowlists, and approved_tool_names."
+                        ),
+                    )
+                )
+                response = build_external_mcp_tool_call_response(
+                    engagement_id=engagement_id,
+                    connector=connector,
+                    tool_schema=tool_schema,
+                    request=request,
+                    current_phase=current_phase,
+                    callable_allowed=False,
+                    resolved_tool=resolved_tool.model_dump(mode="json") if resolved_tool else None,
+                    checks=tuple(checks),
+                    blocked_decision="block",
+                    blocked_error="external MCP tool failed catalog gate",
+                )
+            elif not request.dry_run and _external_mcp_call_requires_confirmation(connector, tool_schema) and not request.confirmed:
+                checks.append(
+                    MCPConnectorValidationCheck(
+                        check_id="external_mcp_human_gate",
+                        status="blocked",
+                        summary="External MCP tool requires explicit confirmation before tools/call.",
+                        remediation="Set confirmed=true after reviewing connector, tool schema, arguments, and external side effects.",
+                    )
+                )
+                response = build_external_mcp_tool_call_response(
+                    engagement_id=engagement_id,
+                    connector=connector,
+                    tool_schema=tool_schema,
+                    request=request,
+                    current_phase=current_phase,
+                    callable_allowed=True,
+                    resolved_tool=resolved_tool.model_dump(mode="json"),
+                    checks=tuple(checks),
+                    blocked_decision="needs_user_gate",
+                    blocked_error="external MCP tool requires confirmation",
+                )
+            elif request.dry_run:
+                checks.append(
+                    MCPConnectorValidationCheck(
+                        check_id="external_mcp_dry_run",
+                        status="ok",
+                        summary="Dry-run completed; no external MCP tools/call was sent.",
+                        remediation="Set dry_run=false only after reviewing arguments and external side effects.",
+                    )
+                )
+                response = build_external_mcp_tool_call_response(
+                    engagement_id=engagement_id,
+                    connector=connector,
+                    tool_schema=tool_schema,
+                    request=request,
+                    current_phase=current_phase,
+                    callable_allowed=True,
+                    resolved_tool=resolved_tool.model_dump(mode="json"),
+                    checks=tuple(checks),
+                )
+            else:
+                transport_result = active_mcp_external_tool_caller.call(connector, tool_schema, request)
+                response = build_external_mcp_tool_call_response(
+                    engagement_id=engagement_id,
+                    connector=connector,
+                    tool_schema=tool_schema,
+                    request=request,
+                    current_phase=current_phase,
+                    callable_allowed=True,
+                    resolved_tool=resolved_tool.model_dump(mode="json"),
+                    checks=tuple(checks),
+                    transport_result=transport_result,
+                )
+            event = active_store.append_event(
+                engagement_id,
+                event_type=_external_mcp_tool_call_event_type(response),
+                actor=request.actor_id,
+                run_id=request.host_run_id,
+                payload=_external_mcp_tool_call_event_payload(response, request),
+            )
+            return response.model_copy(update={"event": event.model_dump(mode="json")})
         except ValueError as exc:
             raise ContractViolation(str(exc)) from exc
 
@@ -6833,6 +7008,66 @@ def _latest_event_of_type(events: tuple[AgentEvent, ...], event_type: str) -> Ag
 def _latest_event_of_types(events: tuple[AgentEvent, ...], event_types: tuple[str, ...]) -> AgentEvent | None:
     allowed = set(event_types)
     return next((event for event in reversed(events) if event.event_type in allowed), None)
+
+
+def _external_mcp_call_requires_confirmation(
+    connector: MCPConnectorDocument,
+    tool_schema: MCPToolSchemaDocument,
+) -> bool:
+    return (
+        connector.risk_level == "high"
+        or tool_schema.risk_level == "high"
+        or tool_schema.requires_human_gate
+        or tool_schema.requires_policy_decision
+    )
+
+
+def _external_mcp_tool_call_event_type(response: MCPExternalToolCallResponse) -> str:
+    if response.status == "dry_run":
+        return "external_mcp.tool_call_previewed"
+    if response.status == "blocked":
+        return "external_mcp.tool_call_blocked"
+    if response.status == "failed":
+        return "external_mcp.tool_call_failed"
+    return "external_mcp.tool_call_completed"
+
+
+def _external_mcp_tool_call_event_payload(
+    response: MCPExternalToolCallResponse,
+    request: MCPExternalToolCallRequest,
+) -> dict[str, Any]:
+    return {
+        "schema_version": response.schema_version,
+        "server_id": response.server_id,
+        "tool_name": response.tool_name,
+        "tool_id": response.tool_id,
+        "status": response.status,
+        "decision": response.decision,
+        "callable": response.callable,
+        "dry_run": response.dry_run,
+        "confirmed": response.confirmed,
+        "agent_role": response.agent_role,
+        "current_phase": response.current_phase,
+        "actor_id": request.actor_id,
+        "reason": request.reason,
+        "target_asset_ids": list(request.target_asset_ids),
+        "host_run_id": request.host_run_id,
+        "evidence_refs": list(request.evidence_refs),
+        "argument_keys": sorted(str(key) for key in response.arguments.keys()),
+        "arguments": response.arguments,
+        "checks": [
+            {
+                "check_id": check.check_id,
+                "status": check.status,
+                "summary": check.summary,
+                "remediation": check.remediation,
+            }
+            for check in response.checks[:8]
+        ],
+        "response_preview": response.response_preview[:2000],
+        "error": response.error,
+        "metrics": response.metrics,
+    }
 
 
 def _build_flow_state(
