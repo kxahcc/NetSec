@@ -15,6 +15,8 @@ import type {
   AgentRuntimeTaskCreateRequest,
   AgentRuntimeDispatchLoopRequest,
   AgentRuntimeDispatchLoopResponse,
+  AgentRuntimeDispatchJobListResponse,
+  AgentRuntimeDispatchJobRecord,
   AgentRuntimeDispatchRequest,
   AgentRuntimeDispatchResponse,
   AgentRuntimeTaskHeartbeatRequest,
@@ -726,6 +728,7 @@ export default function App() {
   });
   const [lastRuntimeDispatch, setLastRuntimeDispatch] = useState<AgentRuntimeDispatchResponse | null>(null);
   const [lastRuntimeDispatchLoop, setLastRuntimeDispatchLoop] = useState<AgentRuntimeDispatchLoopResponse | null>(null);
+  const [runtimeDispatchJobs, setRuntimeDispatchJobs] = useState<AgentRuntimeDispatchJobRecord[]>([]);
   const [agentContextNotice, setAgentContextNotice] = useState("Load guidance to inspect the current autonomy envelope.");
   const [runtimeNotice, setRuntimeNotice] = useState("Create or select a runtime task to edit it from the web console.");
   const [memoryNotice, setMemoryNotice] = useState("Conversation memory is derived from the engagement event stream.");
@@ -952,6 +955,7 @@ export default function App() {
       setAgentRuntime(null);
       setLastRuntimeDispatch(null);
       setLastRuntimeDispatchLoop(null);
+      setRuntimeDispatchJobs([]);
       setConversationMemory(null);
       setQuotaState(null);
       setEvents([]);
@@ -1134,6 +1138,7 @@ export default function App() {
       evidencePayload,
       readinessPayload,
       runtimePayload,
+      runtimeDispatchJobPayload,
       memoryPayload,
       conformancePayload,
       hostEvidenceSyncPayload,
@@ -1151,6 +1156,7 @@ export default function App() {
       safe(api.evidence(engagementId) as Promise<{ evidence_refs: EvidenceReference[] }>),
       safe(api.readiness(engagementId) as Promise<ReadinessResponse>),
       safe(api.agentRuntime(engagementId) as Promise<AgentRuntimeSnapshot>),
+      safe(api.agentRuntimeDispatchJobs(engagementId) as Promise<AgentRuntimeDispatchJobListResponse>),
       safe(api.conversationMemory(engagementId) as Promise<ConversationMemorySnapshot>),
       safe(api.conformance(engagementId) as Promise<ConformanceReportResponse>),
       safe(api.hostEvidenceSyncs(engagementId) as Promise<HostRunEvidenceSyncListResponse>),
@@ -1168,6 +1174,7 @@ export default function App() {
     if (evidencePayload) setEvidenceRefs(evidencePayload.evidence_refs || []);
     if (readinessPayload) setReadiness(readinessPayload);
     if (runtimePayload) setAgentRuntime(runtimePayload);
+    if (runtimeDispatchJobPayload) setRuntimeDispatchJobs(runtimeDispatchJobPayload.jobs || []);
     if (memoryPayload) setConversationMemory(memoryPayload);
     if (conformancePayload) setConformance(conformancePayload);
     if (hostEvidenceSyncPayload) setHostEvidenceSyncs(hostEvidenceSyncPayload.syncs || []);
@@ -4155,6 +4162,50 @@ export default function App() {
                       </ul>
                     </div>
                   ) : null}
+                  <h4>Dispatch job history</h4>
+                  <div className="table-shell compact-table">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Job</th>
+                          <th>Type</th>
+                          <th>Progress</th>
+                          <th>Stop / time</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {runtimeDispatchJobs.length ? (
+                          runtimeDispatchJobs.slice(0, 6).map((job) => (
+                            <tr key={job.job_id}>
+                              <td>
+                                <strong>{compact(job.job_id, 24)}</strong>
+                                <div className="muted">{job.actor}</div>
+                              </td>
+                              <td>
+                                <Badge tone={job.job_type === "dispatch_loop" ? "ok" : "neutral"}>{job.job_type}</Badge>
+                                {job.dry_run ? <Badge tone="warn">dry-run</Badge> : <Badge tone="ok">active safe</Badge>}
+                              </td>
+                              <td>
+                                {job.executed_task_count}/{job.claimed_task_count} executed
+                                <div className="muted">
+                                  {job.round_count ? `${job.round_count} round(s)` : `${job.task_result_count} result(s)`}
+                                  {job.skipped_task_count ? ` · ${job.skipped_task_count} skipped` : ""}
+                                </div>
+                              </td>
+                              <td>
+                                {job.stop_reason || job.status}
+                                <div className="muted">{new Date(job.updated_at).toLocaleString()}</div>
+                              </td>
+                            </tr>
+                          ))
+                        ) : (
+                          <tr>
+                            <td colSpan={4}>No dispatch jobs yet.</td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               </details>
               <details open>

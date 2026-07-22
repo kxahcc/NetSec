@@ -486,6 +486,35 @@ class AgentRuntimeDispatchLoopResponse(BaseModel):
     snapshot: AgentRuntimeSnapshot
 
 
+class AgentRuntimeDispatchJobRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    job_id: str
+    job_type: Literal["dispatch", "dispatch_loop"]
+    status: Literal["completed"] = "completed"
+    actor: str
+    created_at: datetime
+    updated_at: datetime
+    stop_reason: str = ""
+    dispatch_ids: tuple[str, ...] = Field(default_factory=tuple)
+    claimed_task_count: int = 0
+    executed_task_count: int = 0
+    skipped_task_count: int = 0
+    round_count: int = 0
+    task_result_count: int = 0
+    filtered_worker_kind_count: int = 0
+    dry_run: bool = True
+    event_ids: tuple[str, ...] = Field(default_factory=tuple)
+
+
+class AgentRuntimeDispatchJobListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    jobs: tuple[AgentRuntimeDispatchJobRecord, ...] = Field(default_factory=tuple)
+    metrics: dict[str, int] = Field(default_factory=dict)
+
+
 class EvidenceListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -3291,6 +3320,27 @@ def create_app(
             snapshot=current_engagement_agent_runtime(engagement_id),
         )
 
+    @app.get(
+        "/engagements/{engagement_id}/agent-runtime/dispatch-jobs",
+        response_model=AgentRuntimeDispatchJobListResponse,
+    )
+    def list_engagement_agent_runtime_dispatch_jobs(
+        engagement_id: str,
+        limit: int = Query(default=50, ge=1, le=500),
+    ) -> AgentRuntimeDispatchJobListResponse:
+        active_store.get_engagement(engagement_id)
+        jobs = _collect_runtime_dispatch_jobs(active_store.list_events(engagement_id), limit=limit)
+        return AgentRuntimeDispatchJobListResponse(
+            engagement_id=engagement_id,
+            jobs=jobs,
+            metrics={
+                "total": len(jobs),
+                "dispatch": sum(1 for job in jobs if job.job_type == "dispatch"),
+                "dispatch_loop": sum(1 for job in jobs if job.job_type == "dispatch_loop"),
+                "executed_task_count": sum(job.executed_task_count for job in jobs),
+            },
+        )
+
     def _runtime_task_by_id(engagement_id: str, task_id: str) -> AgentRuntimeTask:
         snapshot = current_engagement_agent_runtime(engagement_id)
         task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
@@ -5836,6 +5886,59 @@ def _select_events_after_cursor(
     has_more = len(remaining) > limit
     truncated = has_more or (bool(cursor) and not cursor_found and start_index > 0)
     return tuple(selected), cursor_found, has_more, truncated
+
+
+def _collect_runtime_dispatch_jobs(
+    events: tuple[AgentEvent, ...],
+    *,
+    limit: int,
+) -> tuple[AgentRuntimeDispatchJobRecord, ...]:
+    jobs: list[AgentRuntimeDispatchJobRecord] = []
+    for event in events:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if event.event_type == "agent_runtime.dispatch_completed":
+            dispatch_id = str(payload.get("dispatch_id") or "").strip()
+            if not dispatch_id:
+                continue
+            jobs.append(
+                AgentRuntimeDispatchJobRecord(
+                    job_id=dispatch_id,
+                    job_type="dispatch",
+                    actor=event.actor,
+                    created_at=event.created_at,
+                    updated_at=event.created_at,
+                    dispatch_ids=(dispatch_id,),
+                    claimed_task_count=len(payload.get("claimed_task_ids") or ()),
+                    executed_task_count=len(payload.get("executed_task_ids") or ()),
+                    skipped_task_count=len(payload.get("skipped_task_ids") or ()),
+                    task_result_count=int(payload.get("task_result_count") or 0),
+                    filtered_worker_kind_count=len(payload.get("filtered_worker_kinds") or ()),
+                    dry_run=bool(payload.get("dry_run", True)),
+                    event_ids=(event.event_id,),
+                )
+            )
+        elif event.event_type == "agent_runtime.dispatch_loop_completed":
+            loop_id = str(payload.get("loop_id") or "").strip()
+            if not loop_id:
+                continue
+            dispatch_ids = tuple(str(item) for item in (payload.get("dispatch_ids") or ()) if str(item).strip())
+            jobs.append(
+                AgentRuntimeDispatchJobRecord(
+                    job_id=loop_id,
+                    job_type="dispatch_loop",
+                    actor=event.actor,
+                    created_at=event.created_at,
+                    updated_at=event.created_at,
+                    stop_reason=str(payload.get("stop_reason") or ""),
+                    dispatch_ids=dispatch_ids,
+                    claimed_task_count=int(payload.get("claimed_task_count") or 0),
+                    executed_task_count=int(payload.get("executed_task_count") or 0),
+                    round_count=int(payload.get("round_count") or 0),
+                    dry_run=bool(payload.get("dry_run", True)),
+                    event_ids=(event.event_id,),
+                )
+            )
+    return tuple(sorted(jobs, key=lambda item: (item.updated_at, item.job_id), reverse=True)[:limit])
 
 
 def _build_flow_state(

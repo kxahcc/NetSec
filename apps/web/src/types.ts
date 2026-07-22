@@ -799,6 +799,31 @@ export interface AgentRuntimeDispatchLoopResponse {
   snapshot: AgentRuntimeSnapshot;
 }
 
+export interface AgentRuntimeDispatchJobRecord {
+  job_id: string;
+  job_type: "dispatch" | "dispatch_loop";
+  status: "completed";
+  actor: string;
+  created_at: string;
+  updated_at: string;
+  stop_reason: string;
+  dispatch_ids: string[];
+  claimed_task_count: number;
+  executed_task_count: number;
+  skipped_task_count: number;
+  round_count: number;
+  task_result_count: number;
+  filtered_worker_kind_count: number;
+  dry_run: boolean;
+  event_ids: string[];
+}
+
+export interface AgentRuntimeDispatchJobListResponse {
+  engagement_id: string;
+  jobs: AgentRuntimeDispatchJobRecord[];
+  metrics: Record<string, number>;
+}
+
 export interface AgentRuntimeTaskReleaseRequest {
   lease_id?: string;
   status?: string;

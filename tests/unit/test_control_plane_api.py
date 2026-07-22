@@ -1293,6 +1293,7 @@ def test_control_plane_api_runs_bounded_safe_runtime_dispatch_loop() -> None:
         },
     )
     events = client.get("/engagements/eng-agent-runtime-dispatch-loop-1/events").json()["events"]
+    jobs = client.get("/engagements/eng-agent-runtime-dispatch-loop-1/agent-runtime/dispatch-jobs").json()
 
     assert looped.status_code == 200
     payload = looped.json()
@@ -1301,6 +1302,10 @@ def test_control_plane_api_runs_bounded_safe_runtime_dispatch_loop() -> None:
     assert payload["metrics"]["executed_task_count"] >= 1
     assert payload["dispatches"][0]["task_results"][0]["worker_kind"] == "web_surface"
     assert any(event["event_type"] == "agent_runtime.dispatch_loop_completed" for event in events)
+    assert jobs["metrics"]["dispatch_loop"] == 1
+    assert jobs["metrics"]["dispatch"] >= 1
+    assert jobs["jobs"][0]["job_type"] == "dispatch_loop"
+    assert jobs["jobs"][0]["executed_task_count"] == payload["metrics"]["executed_task_count"]
 
 
 def test_control_plane_api_creates_agent_action_from_blocked_runtime_worker_report() -> None:

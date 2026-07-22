@@ -100,6 +100,8 @@ export const api = {
       body: JSON.stringify(body),
     }),
   agentRuntime: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime`),
+  agentRuntimeDispatchJobs: (engagementId: string, limit = 50) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/dispatch-jobs?limit=${encodeURIComponent(String(limit))}`),
   materializeAgentRuntimePlan: (engagementId: string, body: unknown) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime:materialize-plan`, {
       method: "POST",
