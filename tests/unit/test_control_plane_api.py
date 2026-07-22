@@ -263,6 +263,8 @@ def test_control_plane_api_runs_engagement_asset_approval_and_selection_flow() -
     first_page = client.get("/engagements/eng-1/events?limit=2").json()
     next_page = client.get(f"/engagements/eng-1/events?after_event_id={first_page['next_cursor']}&limit=10").json()
     recovered_tail = client.get("/engagements/eng-1/events?after_event_id=missing-cursor&limit=2").json()
+    streamed = client.get("/engagements/eng-1/events:stream?max_events=2&idle_timeout_seconds=0")
+    reset_stream = client.get("/engagements/eng-1/events:stream?after_event_id=missing-cursor&max_events=1&idle_timeout_seconds=0")
 
     assert first_page["event_count"] == 2
     assert first_page["has_more"] is True
@@ -276,6 +278,13 @@ def test_control_plane_api_runs_engagement_asset_approval_and_selection_flow() -
     assert recovered_tail["cursor_found"] is False
     assert recovered_tail["truncated"] is True
     assert [event["event_type"] for event in recovered_tail["events"]] == ["targets.selected", "handoffs.previewed"]
+    assert streamed.status_code == 200
+    assert streamed.headers["content-type"].startswith("text/event-stream")
+    assert "event: agent_event" in streamed.text
+    assert "event: stream_closed" in streamed.text
+    assert "web_surface.assessed" not in streamed.text
+    assert "event: cursor_reset" in reset_stream.text
+    assert "event: agent_event" in reset_stream.text
 
 
 def test_control_plane_api_plans_operator_intake_from_natural_language() -> None:

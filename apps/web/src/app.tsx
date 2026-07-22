@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { api } from "./api";
 import { AssetGraphViz, FlowRibbon } from "./visuals";
@@ -762,6 +762,8 @@ export default function App() {
   const [events, setEvents] = useState<AgentEvent[]>([]);
   const [eventCursor, setEventCursor] = useState("");
   const [liveEventsEnabled, setLiveEventsEnabled] = useState(true);
+  const [eventFeedTransport, setEventFeedTransport] = useState<"sse" | "poll">("sse");
+  const [eventStreamConnected, setEventStreamConnected] = useState(false);
   const [eventFeedStatus, setEventFeedStatus] = useState({
     lastPollAt: "",
     lastNewEventCount: 0,
@@ -782,6 +784,8 @@ export default function App() {
   const [skillDrafts, setSkillDrafts] = useState<SkillDraftSummary[]>([]);
   const [passiveTools, setPassiveTools] = useState<ToolAvailability[]>([]);
   const [webTools, setWebTools] = useState<ToolAvailability[]>([]);
+  const eventCursorRef = useRef("");
+  const silentRefreshTimerRef = useRef<number | null>(null);
 
   const selectedAssets = useMemo(
     () => assets.filter((asset) => selectedAssetIds.includes(asset.asset_id)),
@@ -975,6 +979,8 @@ export default function App() {
       setQuotaState(null);
       setEvents([]);
       setEventCursor("");
+      eventCursorRef.current = "";
+      setEventStreamConnected(false);
       setEventFeedStatus({
         lastPollAt: "",
         lastNewEventCount: 0,
@@ -992,7 +998,7 @@ export default function App() {
   }, [currentEngagementId]);
 
   useEffect(() => {
-    if (!currentEngagementId || !liveEventsEnabled) {
+    if (!currentEngagementId || !liveEventsEnabled || eventFeedTransport !== "poll") {
       return;
     }
     let cancelled = false;
@@ -1023,7 +1029,109 @@ export default function App() {
       cancelled = true;
       window.clearInterval(handle);
     };
-  }, [currentEngagementId, eventCursor, liveEventsEnabled]);
+  }, [currentEngagementId, eventCursor, eventFeedTransport, liveEventsEnabled]);
+
+  useEffect(() => {
+    if (!currentEngagementId || !liveEventsEnabled || eventFeedTransport !== "sse") {
+      setEventStreamConnected(false);
+      return;
+    }
+    if (typeof window === "undefined" || typeof window.EventSource === "undefined") {
+      setEventFeedStatus((current) => ({
+        ...current,
+        error: "EventSource is not available; switch to poll transport.",
+      }));
+      return;
+    }
+    let closed = false;
+    const source = new window.EventSource(
+      api.eventsStreamUrl(currentEngagementId, {
+        afterEventId: eventCursorRef.current || null,
+        maxEvents: 1000,
+        idleTimeoutSeconds: 120,
+        pollIntervalSeconds: 1,
+      }),
+    );
+    source.onopen = () => {
+      if (closed) {
+        return;
+      }
+      setEventStreamConnected(true);
+      setEventFeedStatus((current) => ({
+        ...current,
+        lastPollAt: new Date().toISOString(),
+        error: "",
+      }));
+    };
+    source.addEventListener("agent_event", (message) => {
+      const data = objectValue(JSON.parse(message.data));
+      const event = objectValue(data?.event) as unknown as AgentEvent | null;
+      const cursor = String(data?.cursor || event?.event_id || "");
+      if (!event?.event_id) {
+        return;
+      }
+      eventCursorRef.current = cursor || event.event_id;
+      setEventCursor(eventCursorRef.current);
+      setEvents((current) => mergeEvents(current, [event]));
+      setEventFeedStatus((current) => ({
+        ...current,
+        lastPollAt: new Date().toISOString(),
+        lastNewEventCount: 1,
+        totalEventCount: current.totalEventCount + 1,
+        hasMore: Boolean(data?.has_more),
+        cursorFound: true,
+        error: "",
+      }));
+      scheduleSilentEngagementRefresh(currentEngagementId);
+    });
+    source.addEventListener("cursor_reset", (message) => {
+      const data = objectValue(JSON.parse(message.data));
+      setEventFeedStatus((current) => ({
+        ...current,
+        lastPollAt: new Date().toISOString(),
+        lastNewEventCount: numberValue(data?.recovered_event_count, 0),
+        totalEventCount: numberValue(data?.total_event_count, current.totalEventCount),
+        hasMore: false,
+        cursorFound: false,
+        error: "",
+      }));
+    });
+    source.addEventListener("heartbeat", (message) => {
+      const data = objectValue(JSON.parse(message.data));
+      const cursor = String(data?.cursor || eventCursorRef.current || "");
+      if (cursor) {
+        eventCursorRef.current = cursor;
+        setEventCursor(cursor);
+      }
+      setEventFeedStatus((current) => ({
+        ...current,
+        lastPollAt: new Date().toISOString(),
+        totalEventCount: numberValue(data?.total_event_count, current.totalEventCount),
+        error: "",
+      }));
+    });
+    source.addEventListener("stream_closed", () => {
+      if (!closed) {
+        setEventStreamConnected(false);
+      }
+    });
+    source.onerror = () => {
+      if (closed) {
+        return;
+      }
+      setEventStreamConnected(false);
+      setEventFeedStatus((current) => ({
+        ...current,
+        lastPollAt: new Date().toISOString(),
+        error: "SSE stream interrupted; EventSource will retry or switch to poll.",
+      }));
+    };
+    return () => {
+      closed = true;
+      source.close();
+      setEventStreamConnected(false);
+    };
+  }, [currentEngagementId, eventFeedTransport, liveEventsEnabled]);
 
   useEffect(() => {
     if (!agentRuntime?.tasks.length) {
@@ -1212,7 +1320,9 @@ export default function App() {
     if (hostRunPayload) setHostRuns(hostRunPayload.host_runs || []);
     if (eventPayload) {
       setEvents(eventPayload.events || []);
-      setEventCursor(eventPayload.next_cursor || eventPayload.events[eventPayload.events.length - 1]?.event_id || "");
+      const nextCursor = eventPayload.next_cursor || eventPayload.events[eventPayload.events.length - 1]?.event_id || "";
+      eventCursorRef.current = nextCursor;
+      setEventCursor(nextCursor);
       setEventFeedStatus((current) => ({
         ...current,
         lastPollAt: new Date().toISOString(),
@@ -1260,6 +1370,7 @@ export default function App() {
       error: "",
     });
     if (payload.next_cursor) {
+      eventCursorRef.current = payload.next_cursor;
       setEventCursor(payload.next_cursor);
     }
     if (!payload.events.length) {
@@ -1267,6 +1378,19 @@ export default function App() {
     }
     setEvents((current) => mergeEvents(current, payload.events));
     await refreshEngagement(engagementId, { silent: true, includeEvents: false });
+  }
+
+  function scheduleSilentEngagementRefresh(engagementId = currentEngagementId) {
+    if (!engagementId || typeof window === "undefined") {
+      return;
+    }
+    if (silentRefreshTimerRef.current !== null) {
+      return;
+    }
+    silentRefreshTimerRef.current = window.setTimeout(() => {
+      silentRefreshTimerRef.current = null;
+      void refreshEngagement(engagementId, { silent: true, includeEvents: false });
+    }, 350);
   }
 
   async function loadHostRunRecovery(engagementId = currentEngagementId, runId = selectedHostRunId) {
@@ -6709,6 +6833,9 @@ export default function App() {
             <Badge tone={liveEventsEnabled && !eventFeedStatus.error ? "ok" : eventFeedStatus.error ? "danger" : "neutral"}>
               {liveEventsEnabled ? "live" : "paused"}
             </Badge>
+            <Badge tone={eventFeedTransport === "sse" && eventStreamConnected ? "ok" : eventFeedTransport === "sse" ? "warn" : "neutral"}>
+              {eventFeedTransport === "sse" ? (eventStreamConnected ? "sse connected" : "sse") : "poll"}
+            </Badge>
             {eventFeedStatus.hasMore ? <Badge tone="warn">more</Badge> : null}
             {!eventFeedStatus.cursorFound ? <Badge tone="warn">cursor reset</Badge> : null}
           </div>
@@ -6719,15 +6846,23 @@ export default function App() {
                 checked={liveEventsEnabled}
                 onChange={(event) => setLiveEventsEnabled(event.target.checked)}
               />
-              Auto poll events
+              Live events
             </label>
+            <select
+              value={eventFeedTransport}
+              onChange={(event) => setEventFeedTransport(event.target.value as "sse" | "poll")}
+              aria-label="Event feed transport"
+            >
+              <option value="sse">SSE stream</option>
+              <option value="poll">Poll fallback</option>
+            </select>
             <button onClick={() => runAction(() => pollEngagementEvents(), "Event poll failed")} disabled={!currentEngagementId}>
               Poll now
             </button>
           </div>
           <p className="muted">
             Cursor {compact(eventCursor, 24) || "-"}
-            {eventFeedStatus.lastPollAt ? ` · last poll ${new Date(eventFeedStatus.lastPollAt).toLocaleTimeString()}` : ""}
+            {eventFeedStatus.lastPollAt ? ` · last update ${new Date(eventFeedStatus.lastPollAt).toLocaleTimeString()}` : ""}
             {eventFeedStatus.error ? ` · ${eventFeedStatus.error}` : ""}
           </p>
           <ol className="event-list">

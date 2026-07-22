@@ -218,6 +218,31 @@ export const api = {
     const suffix = params.toString() ? `?${params.toString()}` : "";
     return requestJson(`/engagements/${encodeURIComponent(engagementId)}/events${suffix}`);
   },
+  eventsStreamUrl: (
+    engagementId: string,
+    options: {
+      afterEventId?: string | null;
+      maxEvents?: number;
+      idleTimeoutSeconds?: number;
+      pollIntervalSeconds?: number;
+    } = {},
+  ) => {
+    const params = new URLSearchParams();
+    if (options.afterEventId) {
+      params.set("after_event_id", options.afterEventId);
+    }
+    if (options.maxEvents) {
+      params.set("max_events", String(options.maxEvents));
+    }
+    if (options.idleTimeoutSeconds !== undefined) {
+      params.set("idle_timeout_seconds", String(options.idleTimeoutSeconds));
+    }
+    if (options.pollIntervalSeconds !== undefined) {
+      params.set("poll_interval_seconds", String(options.pollIntervalSeconds));
+    }
+    const suffix = params.toString() ? `?${params.toString()}` : "";
+    return `/engagements/${encodeURIComponent(engagementId)}/events:stream${suffix}`;
+  },
   agentActions: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-actions`),
   approveAgentAction: (engagementId: string, actionId: string, body: unknown) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-actions/${encodeURIComponent(actionId)}:approve`, {

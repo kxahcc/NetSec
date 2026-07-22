@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
+import time
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -15,6 +17,7 @@ from fastapi import FastAPI, Query
 from fastapi.responses import JSONResponse
 from fastapi.responses import PlainTextResponse
 from fastapi.responses import RedirectResponse
+from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -2417,6 +2420,90 @@ def create_app(
             cursor_found=cursor_found,
             has_more=has_more,
             truncated=truncated,
+        )
+
+    @app.get("/engagements/{engagement_id}/events:stream")
+    def stream_events(
+        engagement_id: str,
+        after_event_id: str | None = None,
+        max_events: int = Query(default=1000, ge=1, le=5000),
+        idle_timeout_seconds: float = Query(default=120.0, ge=0.0, le=300.0),
+        poll_interval_seconds: float = Query(default=1.0, ge=0.1, le=15.0),
+    ) -> StreamingResponse:
+        active_store.get_engagement(engagement_id)
+
+        async def event_generator():
+            cursor = after_event_id
+            sent_count = 0
+            idle_deadline = time.monotonic() + idle_timeout_seconds
+            cursor_reset_reported = False
+            while sent_count < max_events:
+                all_events = active_store.list_events(engagement_id)
+                selected_events, cursor_found, has_more, truncated = _select_events_after_cursor(
+                    all_events,
+                    after_event_id=cursor,
+                    limit=max_events - sent_count,
+                )
+                if cursor and not cursor_found and not cursor_reset_reported:
+                    cursor_reset_reported = True
+                    yield _sse_frame(
+                        "cursor_reset",
+                        {
+                            "engagement_id": engagement_id,
+                            "requested_cursor": cursor,
+                            "recovered_event_count": len(selected_events),
+                            "total_event_count": len(all_events),
+                            "truncated": truncated,
+                        },
+                    )
+                if selected_events:
+                    for event in selected_events:
+                        cursor = event.event_id
+                        sent_count += 1
+                        yield _sse_frame(
+                            "agent_event",
+                            {
+                                "engagement_id": engagement_id,
+                                "cursor": cursor,
+                                "event": event.model_dump(mode="json"),
+                                "sent_count": sent_count,
+                                "has_more": has_more,
+                            },
+                            event_id=cursor,
+                        )
+                    idle_deadline = time.monotonic() + idle_timeout_seconds
+                    if sent_count >= max_events:
+                        break
+                    continue
+                if idle_timeout_seconds <= 0 or time.monotonic() >= idle_deadline:
+                    break
+                yield _sse_frame(
+                    "heartbeat",
+                    {
+                        "engagement_id": engagement_id,
+                        "cursor": cursor,
+                        "total_event_count": len(all_events),
+                        "sent_count": sent_count,
+                    },
+                )
+                await asyncio.sleep(poll_interval_seconds)
+            yield _sse_frame(
+                "stream_closed",
+                {
+                    "engagement_id": engagement_id,
+                    "cursor": cursor,
+                    "sent_count": sent_count,
+                    "reason": "max_events" if sent_count >= max_events else "idle_timeout",
+                },
+            )
+
+        return StreamingResponse(
+            event_generator(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+            },
         )
 
     @app.get("/engagements/{engagement_id}/agent-actions", response_model=AgentActionCandidateListResponse)
@@ -6126,6 +6213,16 @@ def _select_events_after_cursor(
     has_more = len(remaining) > limit
     truncated = has_more or (bool(cursor) and not cursor_found and start_index > 0)
     return tuple(selected), cursor_found, has_more, truncated
+
+
+def _sse_frame(event: str, data: dict[str, Any], *, event_id: str | None = None) -> str:
+    lines = [f"event: {event}"]
+    if event_id:
+        lines.append(f"id: {event_id}")
+    encoded = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    for line in encoded.splitlines() or ("{}",):
+        lines.append(f"data: {line}")
+    return "\n".join(lines) + "\n\n"
 
 
 def _collect_runtime_dispatch_jobs(
