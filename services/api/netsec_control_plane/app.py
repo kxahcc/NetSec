@@ -90,6 +90,7 @@ from netsec_web_intel_agent import (
 )
 
 from .agent_actions import collect_agent_action_candidates
+from .conformance import ConformanceReportResponse, build_conformance_report
 from .engagements import EngagementCreateRequest
 from .flow_eval import FlowEvalRequest, FlowEvalResponse, run_flow_eval_scenario
 from .handoff import build_pentest_handoff
@@ -1306,6 +1307,43 @@ def create_app(
     def get_engagement_readiness(engagement_id: str) -> ReadinessResponse:
         return current_engagement_readiness(engagement_id)
 
+    @app.get("/engagements/{engagement_id}/conformance", response_model=ConformanceReportResponse)
+    def get_engagement_conformance(
+        engagement_id: str,
+        include_offline_eval: bool = True,
+    ) -> ConformanceReportResponse:
+        engagement = active_store.get_engagement(engagement_id)
+        assets = active_store.list_assets(engagement_id)
+        assessment = active_store.get_web_assessment(engagement_id)
+        host_runs = active_store.list_host_runs(engagement_id)
+        events = active_store.list_events(engagement_id)
+        try:
+            model_provider = active_model_config_store.get_status()
+        except ValueError:
+            model_provider = None
+        flow_state = _build_flow_state(
+            engagement_id,
+            assets=assets,
+            assessment=assessment,
+            host_runs=host_runs,
+            model_provider=model_provider,
+        )
+        offline_eval = (
+            _offline_eval_for_engagement(engagement)
+            if include_offline_eval
+            else None
+        )
+        return build_conformance_report(
+            engagement=engagement,
+            assets=assets,
+            assessment=assessment,
+            host_runs=host_runs,
+            events=events,
+            flow_state=flow_state,
+            readiness=current_engagement_readiness(engagement_id),
+            offline_eval=offline_eval,
+        )
+
     @app.get("/engagements/{engagement_id}/report", response_model=EngagementReportResponse)
     def get_engagement_report(engagement_id: str) -> EngagementReportResponse:
         return current_engagement_report(engagement_id)
@@ -1874,6 +1912,30 @@ def _react_console_dist() -> Path:
 
 def _react_console_index() -> Path:
     return _react_console_dist() / "index.html"
+
+
+def _offline_eval_for_engagement(engagement: EngagementRecord) -> FlowEvalResponse | None:
+    root = _first_domain_like_root(engagement.scope_snapshot.allowed_roots)
+    if not root:
+        return None
+    return run_flow_eval_scenario(
+        FlowEvalRequest(
+            engagement_id=f"{engagement.engagement_id}_conformance_eval",
+            root_domain=root,
+            risk_mode=engagement.scope_snapshot.risk_mode,
+        )
+    )
+
+
+def _first_domain_like_root(allowed_roots: tuple[str, ...]) -> str:
+    for root in allowed_roots:
+        value = str(root or "").strip()
+        if not value:
+            continue
+        if "/" in value or value.upper().startswith("AS"):
+            continue
+        return value
+    return ""
 
 
 def _record_web_surface_probe_assessment(

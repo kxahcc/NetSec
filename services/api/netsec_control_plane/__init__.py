@@ -2,6 +2,7 @@
 
 from .engagements import EngagementCreateRequest, create_scope_policy_snapshot
 from .app import create_app
+from .conformance import ConformanceCapability, ConformanceReportResponse, build_conformance_report
 from .flow_eval import FlowEvalRequest, FlowEvalResponse, run_flow_eval_scenario
 from .handoff import build_pentest_handoff
 from .host_scheduler import HostRunExecutionPolicy, HostRunExecutor, HostRunScheduler, LocalHostRunExecutor
@@ -34,6 +35,8 @@ __all__ = [
     "EngagementRecord",
     "FlowEvalRequest",
     "FlowEvalResponse",
+    "ConformanceCapability",
+    "ConformanceReportResponse",
     "InMemoryControlPlaneStore",
     "HostRunExecutionPolicy",
     "HostRunExecutor",
@@ -50,6 +53,7 @@ __all__ = [
     "ServerSettings",
     "SqlControlPlaneStore",
     "build_pentest_handoff",
+    "build_conformance_report",
     "create_control_plane_store",
     "create_app",
     "create_scope_policy_snapshot",

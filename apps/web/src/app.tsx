@@ -13,6 +13,7 @@ import type {
   Asset,
   AssetGraphResponse,
   CandidateFinding,
+  ConformanceReportResponse,
   EngagementResponse,
   EngagementSummary,
   EvidenceReference,
@@ -122,6 +123,13 @@ function actionStatusTone(status?: string): string {
   if (status === "ready_for_retry" || status === "completed") return "ok";
   if (status === "awaiting_user") return "warn";
   if (status === "rejected") return "danger";
+  return "neutral";
+}
+
+function conformanceTone(status?: string): string {
+  if (status === "aligned" || status === "met") return "ok";
+  if (status === "partially_aligned" || status === "partial" || status === "needs_runtime_validation") return "warn";
+  if (status === "at_risk" || status === "missing") return "danger";
   return "neutral";
 }
 
@@ -260,6 +268,7 @@ export default function App() {
   const [assetGraph, setAssetGraph] = useState<AssetGraphResponse | null>(null);
   const [flowState, setFlowState] = useState<FlowStateResponse | null>(null);
   const [flowEval, setFlowEval] = useState<FlowEvalResponse | null>(null);
+  const [conformance, setConformance] = useState<ConformanceReportResponse | null>(null);
   const [agentContext, setAgentContext] = useState<AgentContextResponse | null>(null);
   const [agentContextNotice, setAgentContextNotice] = useState("Load guidance to inspect the current autonomy envelope.");
   const [agentAutonomyOverride, setAgentAutonomyOverride] = useState("auto");
@@ -512,6 +521,7 @@ export default function App() {
       graphPayload,
       evidencePayload,
       readinessPayload,
+      conformancePayload,
       hostEvidenceSyncPayload,
       hostRunPayload,
       eventPayload,
@@ -524,6 +534,7 @@ export default function App() {
       safe(api.assetGraph(engagementId) as Promise<AssetGraphResponse>),
       safe(api.evidence(engagementId) as Promise<{ evidence_refs: EvidenceReference[] }>),
       safe(api.readiness(engagementId) as Promise<ReadinessResponse>),
+      safe(api.conformance(engagementId) as Promise<ConformanceReportResponse>),
       safe(api.hostEvidenceSyncs(engagementId) as Promise<HostRunEvidenceSyncListResponse>),
       safe(api.hostRuns(engagementId) as Promise<{ host_runs: HostRunRecord[] }>),
       safe(api.events(engagementId) as Promise<{ events: AgentEvent[] }>),
@@ -536,6 +547,7 @@ export default function App() {
     if (graphPayload) setAssetGraph(graphPayload);
     if (evidencePayload) setEvidenceRefs(evidencePayload.evidence_refs || []);
     if (readinessPayload) setReadiness(readinessPayload);
+    if (conformancePayload) setConformance(conformancePayload);
     if (hostEvidenceSyncPayload) setHostEvidenceSyncs(hostEvidenceSyncPayload.syncs || []);
     if (hostRunPayload) setHostRuns(hostRunPayload.host_runs || []);
     if (eventPayload) setEvents(eventPayload.events || []);
@@ -1578,6 +1590,69 @@ export default function App() {
             </>
           ) : (
             <Empty>Create an engagement to see stage gates and recommended actions.</Empty>
+          )}
+        </Panel>
+
+        <Panel title="Conformance" eyebrow="Expected vs implemented" span="span-4">
+          {conformance ? (
+            <>
+              <div className="summary-strip">
+                <Badge tone={conformanceTone(conformance.overall_status)}>{conformance.overall_status}</Badge>
+                <span>{conformance.alignment_score}% aligned</span>
+                <span>{String(conformance.metrics.met_count || 0)} met</span>
+                <span>{String(conformance.metrics.needs_runtime_validation_count || 0)} needs runtime</span>
+              </div>
+              <p className="muted">{conformance.summary}</p>
+              <button onClick={() => currentEngagementId && runAction(() => refreshEngagement(currentEngagementId), "Refresh conformance failed")}>
+                Refresh conformance
+              </button>
+              {conformance.top_gaps.length ? (
+                <div className="warning-box">
+                  {conformance.top_gaps.slice(0, 4).map((gap) => (
+                    <p key={gap}>{compact(gap, 180)}</p>
+                  ))}
+                </div>
+              ) : (
+                <Empty>No tracked conformance gaps in the current report.</Empty>
+              )}
+              <div className="compact-list">
+                {conformance.capabilities.map((capability) => (
+                  <details key={capability.capability_id}>
+                    <summary>
+                      <Badge tone={conformanceTone(capability.status)}>{capability.status}</Badge> {capability.title}
+                    </summary>
+                    <p>
+                      <strong>Expected:</strong> {capability.expected}
+                    </p>
+                    <p>
+                      <strong>Implemented:</strong> {capability.implemented_as}
+                    </p>
+                    {capability.gaps.length ? (
+                      <ul className="compact-list">
+                        {capability.gaps.slice(0, 3).map((gap) => (
+                          <li key={gap}>{compact(gap, 160)}</li>
+                        ))}
+                      </ul>
+                    ) : null}
+                    <p className="muted">
+                      Evidence: {capability.evidence.slice(0, 4).join(" / ") || "-"}
+                      <br />
+                      Refs: {capability.source_refs.join(", ")}
+                    </p>
+                  </details>
+                ))}
+              </div>
+              <details>
+                <summary>Maintenance notes</summary>
+                <ul className="compact-list">
+                  {conformance.maintenance_notes.map((note) => (
+                    <li key={note}>{note}</li>
+                  ))}
+                </ul>
+              </details>
+            </>
+          ) : (
+            <Empty>Create or select an engagement to compare implementation against the V2 target design.</Empty>
           )}
         </Panel>
 

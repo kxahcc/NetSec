@@ -69,6 +69,32 @@ export interface FlowEvalResponse {
   event_types: string[];
 }
 
+export interface ConformanceCapability {
+  capability_id: string;
+  title: string;
+  expected: string;
+  implemented_as: string;
+  status: string;
+  evidence: string[];
+  gaps: string[];
+  next_actions: string[];
+  source_refs: string[];
+  critical: boolean;
+}
+
+export interface ConformanceReportResponse {
+  schema_version: string;
+  engagement_id: string;
+  generated_at: string;
+  overall_status: string;
+  alignment_score: number;
+  summary: string;
+  capabilities: ConformanceCapability[];
+  top_gaps: string[];
+  maintenance_notes: string[];
+  metrics: Record<string, string | number | boolean>;
+}
+
 export interface ToolAvailability {
   binary: string;
   available: boolean;

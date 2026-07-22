@@ -55,6 +55,7 @@ AI 负责资产分析、路径规划、工具编排、失败归因和修复；�
 | R-V2-019 | 仓库拓扑必须清晰且目标无关 | `deploy/knowledge/packages/runtime` 等目录职责明确；固定 lab 清单不作为产品默认输入；生成物、运行物、参考资料和真实 scope/secrets 不进 git |
 | R-V2-020 | Host/V1 运行环境必须配置驱动 | Metasploit RPC、模型、OSINT 和集成参数从 `configs/`/Web runtime 配置下发，CLI/MCP/Web Host scheduler 行为一致，避免反复手工 `export` |
 | R-V2-021 | LLM 引导必须动态平衡自治与约束 | Agent Context Pack 提供阶段目标、自治模式、可探索空间、状态跃迁证据、漂移信号、停止条件和恢复动作，避免过度限制或完全放任 |
+| R-V2-022 | 系统必须能自检实现与设计目标的符合度 | Operator Console 和 API 能输出 expected-vs-implemented Conformance 报告，列出能力状态、证据、偏差、下一步和对应需求/计划/验收引用 |
 
 ## 4. 控制面架构
 
@@ -150,7 +151,7 @@ Agent 间只通过版本化 handoff schema、event schema 和 evidence reference
 
 ## 10. Web 产品
 
-首发 UI 以操作台为第一屏，不做营销页。核心页面包括 Engagement 创建与 Scope 配置、资产表格、资产关系图、来源追踪、批量审批、配额调整、Web surface、技术栈、WAF/CDN、漏洞候选、两阶段流程图、实时事件、Host run、checkpoint、分支、高风险审批、Evidence Explorer、Knowledge 管理、Skill 审核、模型配置和统一报告。Alpha Evidence Explorer 展示 Stage 1 Web assessment 的 target-bound evidence refs、artifact URI/hash、证据类型和可信度，也展示 Host evidence sync 历史、sync 详情、恢复胶囊、artifact 摘要和失败/恢复 Action Queue 入口。
+首发 UI 以操作台为第一屏，不做营销页。核心页面包括 Engagement 创建与 Scope 配置、资产表格、资产关系图、来源追踪、批量审批、配额调整、Web surface、技术栈、WAF/CDN、漏洞候选、两阶段流程图、实时事件、Host run、checkpoint、分支、高风险审批、Evidence Explorer、Knowledge 管理、Skill 审核、模型配置、Conformance 符合度报告和统一报告。Alpha Evidence Explorer 展示 Stage 1 Web assessment 的 target-bound evidence refs、artifact URI/hash、证据类型和可信度，也展示 Host evidence sync 历史、sync 详情、恢复胶囊、artifact 摘要和失败/恢复 Action Queue 入口。Conformance 报告面向开发维护和验收沟通，区分已满足、部分满足、缺失和需要 Kali/真实 LLM 实机验证的能力，避免 alpha/offline 能力被误判为生产完成。
 
 默认只绑定 `127.0.0.1`。非回环访问必须启用认证。模型供应商配置可在 Web 中编辑；key 进入本地 ignored secret 文件或后续 Keyring/Vault，不返回前端、不进入普通数据库字段、不写入命令行。API、OSINT、模型凭据最终由本地启动器从系统 Keyring/Vault 注入容器；数据库与前端不保存明文。
 
