@@ -21,7 +21,7 @@ Current focus is the ordinary IP-network control group. Work must stay inside th
 - `docs/Agent工具面与动态编排设计.md`: tool registry, parsers, policy, and dynamic orchestration.
 - `docs/Agent CLI与用户交互设计.md`: CLI/TUI direction, run management, model switching, and gates.
 - `docs/Agent目标来源与授权范围设计.md`: target sources, bounded discovery, and selection rules.
-- `lab/current-lab-state.md` and `lab/target-manifest.yaml`: current lab snapshot and target inventory.
+- `lab/README.md` and `lab/target-manifest.yaml`: V1 lab fixture and target inventory; `lab/current-lab-state.md` is a legacy snapshot for historical reference only.
 - `configs/lab.example.yaml` and `configs/tools.example.yaml`: runtime and tool registry templates.
 
 ## Working Rules

@@ -1,5 +1,8 @@
 # Current Lab State
 
+> Legacy V1 snapshot. The active manifest is `lab/target-manifest.yaml`. This file is kept only as a historical
+> reference for the existing control-group lab and should not be treated as V2 source of truth.
+
 Updated: 2026-06-24 after Windows target service deployment verification
 
 ## Summary
