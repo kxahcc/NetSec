@@ -93,6 +93,23 @@ class HostRunRecoverySessionIndex(BaseModel):
     source_checkpoint_at: str = ""
     resume_fork_reason: str = ""
     resume_ready: bool = False
+    llm_usage_path: str = ""
+    llm_usage_totals: dict[str, int] = Field(default_factory=dict)
+    llm_budget: dict[str, Any] = Field(default_factory=dict)
+    llm_last_route: dict[str, Any] = Field(default_factory=dict)
+
+
+class HostRunRecoveryLLMUsage(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    totals: dict[str, int] = Field(default_factory=dict)
+    recent: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
+    count: int = 0
+    budget: dict[str, Any] = Field(default_factory=dict)
+    budget_events: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
+    last_route: dict[str, Any] = Field(default_factory=dict)
+    routes: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
+    path: str = ""
 
 
 class HostRunSnapshotCheck(BaseModel):
@@ -120,6 +137,7 @@ class HostRunRecoveryResponse(BaseModel):
     transcript_tail: tuple[HostRunRecoveryTranscriptEntry, ...] = Field(default_factory=tuple)
     latest_checkpoint: HostRunRecoveryCheckpointSummary | None = None
     latest_recap: dict[str, Any] | None = None
+    llm_usage: HostRunRecoveryLLMUsage = Field(default_factory=HostRunRecoveryLLMUsage)
 
 
 def build_host_run_recovery_response(
@@ -154,6 +172,7 @@ def build_host_run_recovery_response(
 
     replay_summary = session.build_replay_summary(limit=limit)
     flow = HostRunRecoveryFlowSummary.model_validate(replay_summary.get("flow", {}))
+    llm_usage = HostRunRecoveryLLMUsage.model_validate(replay_summary.get("llm_usage", {}))
     checkpoint_summaries = tuple(
         _mark_latest_checkpoint(
             HostRunRecoveryCheckpointSummary.model_validate(item),
@@ -184,6 +203,7 @@ def build_host_run_recovery_response(
         transcript_tail=transcript_tail,
         latest_checkpoint=latest_checkpoint,
         latest_recap=latest_recap if isinstance(latest_recap, dict) else None,
+        llm_usage=llm_usage,
     )
 
 

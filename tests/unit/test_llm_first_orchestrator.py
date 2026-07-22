@@ -3882,6 +3882,85 @@ llm:
     assert budget_events[-1]["payload"]["feedback"]["type"] == "role_tool_budget_exhausted"
 
 
+def test_orchestrator_stops_before_next_llm_turn_when_v2_role_run_budget_is_exhausted(
+    tmp_path: Path,
+) -> None:
+    config = tmp_path / "lab.yaml"
+    config.write_text(
+        f"""
+lab:
+  name: test-lab
+  manifest:
+run:
+  mode: safe_recon
+  output_dir: {tmp_path.as_posix()}/runs
+  require_human_gate_for: [rce, crash]
+  tool_output_analysis_enabled: false
+  flow_judge_enabled: false
+scope:
+  allowed_hosts: [192.168.78.130]
+  denied_hosts: [192.168.78.2]
+  allow_subnet_targets: false
+  max_hosts_per_run: 1
+llm:
+  provider: deepseek_official
+  base_url: https://api.deepseek.com
+  api_path: /chat/completions
+  model: deepseek-v4-pro
+  auth_env: DEEPSEEK_API_KEY
+""",
+        encoding="utf-8",
+    )
+
+    class UsageReportingProvider(FakeProvider):
+        def chat(
+            self,
+            messages: list[dict[str, Any]],
+            tools: list[dict[str, Any]] | None = None,
+            temperature: float = 0.2,
+            tool_choice: str = "auto",
+        ) -> FakeLLMResult:
+            result = super().chat(messages, tools=tools, temperature=temperature, tool_choice=tool_choice)
+            return FakeLLMResult(
+                raw={
+                    "usage": {
+                        "prompt_tokens": 4,
+                        "completion_tokens": 6,
+                        "total_tokens": 10,
+                    }
+                },
+                message=result.message,
+                tool_calls=result.tool_calls,
+            )
+
+    agent_context = _minimal_v2_host_context()
+    agent_context["model_provider"]["per_run_token_budget"] = 1
+    context_file = tmp_path / "v2-agent-context.json"
+    context_file.write_text(json.dumps(agent_context, ensure_ascii=False, indent=2), encoding="utf-8")
+    provider = UsageReportingProvider()
+    orchestrator = RunOrchestrator(
+        config_path=str(config),
+        tools_path="configs/tools.example.yaml",
+        execute=False,
+        planner="deepseek",
+        provider=provider,
+        agent_context_file=str(context_file),
+    )
+
+    state = orchestrator.run(target="192.168.78.130", max_steps=2)
+
+    assert len(provider.calls) == 1
+    assert state.llm_turn_count == 1
+    transcript = orchestrator.session.load_transcript()
+    budget_events = [entry for entry in transcript if entry["event_type"] == "llm_run_token_budget_deferred"]
+    assert budget_events
+    assert budget_events[-1]["payload"]["feedback"]["type"] == "llm_run_token_budget_exhausted"
+    assert orchestrator.session.load_session_index()["llm_usage_totals"]["total_tokens"] == 10
+    usage_snapshot = orchestrator.session.load_llm_usage_snapshot()
+    assert usage_snapshot is not None
+    assert usage_snapshot["budget"]["status"] == "exhausted"
+
+
 def test_orchestrator_uses_v2_role_fallback_provider_route(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

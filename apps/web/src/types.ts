@@ -692,6 +692,21 @@ export interface HostRunRecoverySessionIndex {
   source_checkpoint_at: string;
   resume_fork_reason: string;
   resume_ready: boolean;
+  llm_usage_path?: string;
+  llm_usage_totals?: Record<string, number>;
+  llm_budget?: Record<string, unknown>;
+  llm_last_route?: Record<string, unknown>;
+}
+
+export interface HostRunRecoveryLLMUsage {
+  totals: Record<string, number>;
+  recent: Array<Record<string, unknown>>;
+  count: number;
+  budget: Record<string, unknown>;
+  budget_events: Array<Record<string, unknown>>;
+  last_route: Record<string, unknown>;
+  routes: Array<Record<string, unknown>>;
+  path: string;
 }
 
 export interface HostRunRecoveryFlowSummary {
@@ -752,6 +767,7 @@ export interface HostRunRecoveryResponse {
   transcript_tail: HostRunRecoveryTranscriptEntry[];
   latest_checkpoint?: HostRunRecoveryCheckpointSummary | null;
   latest_recap?: Record<string, unknown> | null;
+  llm_usage: HostRunRecoveryLLMUsage;
 }
 
 export interface HostRunResumeResponse {

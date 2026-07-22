@@ -18,8 +18,11 @@ def build_findings_report_material(state: RunState) -> tuple[dict[str, Any], str
 def write_run_reports(run_dir: Path, state: RunState, extra: dict[str, Any] | None = None) -> tuple[Path, Path]:
     payload = state.to_dict()
     llm_usage_totals = _load_llm_usage_totals(run_dir)
+    llm_usage_snapshot = _load_llm_usage_snapshot(run_dir)
     if llm_usage_totals:
         payload["llm_usage_totals"] = llm_usage_totals
+    if llm_usage_snapshot:
+        payload["llm_usage_snapshot"] = llm_usage_snapshot
     if extra:
         payload["extra"] = extra
     json_path = run_dir / "run-state.json"
@@ -29,14 +32,22 @@ def write_run_reports(run_dir: Path, state: RunState, extra: dict[str, Any] | No
     findings_md_path = run_dir / "findings-report.md"
     findings_input, findings_prompt, findings_markdown = build_findings_report_material(state)
     json_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    md_path.write_text(_markdown_report(state, llm_usage_totals=llm_usage_totals), encoding="utf-8")
+    md_path.write_text(
+        _markdown_report(state, llm_usage_totals=llm_usage_totals, llm_usage_snapshot=llm_usage_snapshot),
+        encoding="utf-8",
+    )
     findings_input_path.write_text(json.dumps(findings_input, ensure_ascii=False, indent=2), encoding="utf-8")
     findings_prompt_path.write_text(findings_prompt, encoding="utf-8")
     findings_md_path.write_text(findings_markdown, encoding="utf-8")
     return json_path, md_path
 
 
-def _markdown_report(state: RunState, *, llm_usage_totals: dict[str, int] | None = None) -> str:
+def _markdown_report(
+    state: RunState,
+    *,
+    llm_usage_totals: dict[str, int] | None = None,
+    llm_usage_snapshot: dict[str, Any] | None = None,
+) -> str:
     lines = [
         f"# NetSec Agent Run {state.run_id}",
         "",
@@ -70,6 +81,7 @@ def _markdown_report(state: RunState, *, llm_usage_totals: dict[str, int] | None
         "## LLM Usage",
         "",
         *_llm_usage_lines(llm_usage_totals or {}),
+        *_llm_usage_route_lines(llm_usage_snapshot or {}),
         "",
         "## Services",
         "",
@@ -862,6 +874,37 @@ def _llm_usage_lines(totals: dict[str, int]) -> list[str]:
     return lines or ["- Exact provider token usage was not recorded for this run."]
 
 
+def _llm_usage_route_lines(snapshot: dict[str, Any]) -> list[str]:
+    if not snapshot:
+        return []
+    lines: list[str] = []
+    budget = snapshot.get("budget") if isinstance(snapshot.get("budget"), dict) else {}
+    last_route = snapshot.get("last_route") if isinstance(snapshot.get("last_route"), dict) else {}
+    if budget:
+        lines.append(
+            f"- budget: `{budget.get('status', 'untracked')}` "
+            f"({budget.get('consumed_tokens', 0)}/{budget.get('limit_tokens', 'unbounded')} tokens)"
+        )
+    if last_route:
+        provider = str(last_route.get("provider") or "")
+        model = str(last_route.get("model") or "")
+        label = str(last_route.get("label") or "route")
+        lines.append(f"- last route: `{label}` {provider}/{model}".strip())
+        if last_route.get("fallback_used"):
+            lines.append("- fallback: `used`")
+    routes = snapshot.get("routes") if isinstance(snapshot.get("routes"), list) else []
+    if routes:
+        lines.append("- routes:")
+        for route in routes[-3:]:
+            if not isinstance(route, dict):
+                continue
+            lines.append(
+                f"  - {route.get('label', 'route')} · {route.get('provider', '')}/{route.get('model', '')} "
+                f"· step {route.get('step_index', 0)}"
+            )
+    return lines
+
+
 def _join_short(values: list[str]) -> str:
     text = "; ".join(str(value).replace("|", "\\|") for value in values if str(value).strip())
     if len(text) > 240:
@@ -949,6 +992,17 @@ def _load_llm_usage_totals(run_dir: Path) -> dict[str, int]:
         except (TypeError, ValueError):
             continue
     return totals
+
+
+def _load_llm_usage_snapshot(run_dir: Path) -> dict[str, Any]:
+    path = run_dir / "session" / "llm-usage.json"
+    if not path.exists():
+        return {}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
 
 
 def _is_validation_boundary(state: RunState) -> bool:

@@ -531,6 +531,115 @@ class RunOrchestrator:
         configured = int(getattr(self.app_config.run, "context_token_budget", 0) or 0)
         return configured if configured > 0 else None
 
+    def _llm_run_token_budget_limit(self) -> int | None:
+        limit = self._v2_role_budget_int("per_run_token_budget")
+        if limit and limit > 0:
+            return limit
+        return None
+
+    def _llm_budget_snapshot(self, *, extra_usage: dict[str, int] | None = None) -> dict[str, Any]:
+        limit = self._llm_run_token_budget_limit()
+        totals = _usage_totals_from_session(self.session.load_session_index())
+        if extra_usage:
+            totals = _merge_usage_for_runtime(totals, extra_usage)
+        consumed = _usage_total_tokens(totals)
+        remaining = max(0, limit - consumed) if limit is not None else None
+        status = "unbounded"
+        if limit is not None:
+            if consumed >= limit:
+                status = "exhausted"
+            elif consumed >= int(limit * 0.9):
+                status = "near_limit"
+            else:
+                status = "within_budget"
+        agent_role = ""
+        if isinstance(self.v2_agent_context, dict):
+            agent_role = str(self._v2_model_provider().get("role") or self.v2_agent_context.get("agent_role") or "")
+        return {
+            "kind": "llm_run_token_budget/1",
+            "limit_tokens": limit,
+            "consumed_tokens": consumed,
+            "remaining_tokens": remaining,
+            "status": status,
+            "totals": totals,
+            "role": agent_role,
+            "source": "v2_role_profile" if limit is not None else "runtime_unbounded",
+        }
+
+    def _llm_run_token_budget_feedback(
+        self,
+        state: RunState,
+        *,
+        purpose: str,
+        step_index: int,
+    ) -> dict[str, Any] | None:
+        budget = self._llm_budget_snapshot()
+        if budget.get("status") != "exhausted":
+            return None
+        return {
+            "type": "llm_run_token_budget_exhausted",
+            "status": "deferred",
+            "purpose": purpose,
+            "phase": state.phase,
+            "step_index": int(step_index or 0),
+            "limit_tokens": budget.get("limit_tokens"),
+            "consumed_tokens": budget.get("consumed_tokens"),
+            "remaining_tokens": budget.get("remaining_tokens"),
+            "totals": dict(budget.get("totals") or {}),
+            "reason": (
+                "The Host Pentest Agent role per-run LLM token budget is exhausted. "
+                "Pause before another model call so the operator can extend the role budget, "
+                "switch model route, or resume from a checkpoint branch."
+            ),
+            "recommended_action": "extend_model_budget_or_resume_from_checkpoint",
+        }
+
+    def _record_llm_run_token_budget_deferred(
+        self,
+        state: RunState,
+        scope: Scope,
+        feedback: dict[str, Any],
+    ) -> None:
+        action = "Extend Host Pentest role per_run_token_budget or resume from the latest checkpoint."
+        if action not in state.next_actions:
+            state.next_actions.append(action)
+        state.last_control_action = "llm_budget_deferred"
+        state.last_control_reason = str(feedback.get("reason") or "")
+        payload = {
+            "run_id": state.run_id,
+            "phase": state.phase,
+            "step_index": state.step_index,
+            "feedback": feedback,
+        }
+        self.store.record_event("llm_run_token_budget_deferred", payload)
+        self.session.record_event("llm_run_token_budget_deferred", payload)
+        self._emit("llm_run_token_budget_deferred", payload)
+        self._write_checkpoint(state, scope, event="llm_run_token_budget_deferred")
+
+    def _llm_route_payload(self, result: Any) -> dict[str, Any]:
+        metadata = llm_route_metadata(result)
+        if metadata:
+            return {
+                "label": metadata.get("label"),
+                "provider": metadata.get("provider"),
+                "model": metadata.get("model"),
+                "source": metadata.get("source"),
+                "route_index": metadata.get("route_index"),
+                "route_count": metadata.get("route_count"),
+                "fallback_used": bool(metadata.get("fallback_used")),
+                "failure_count": len(metadata.get("failures") or []),
+            }
+        return {
+            "label": "primary",
+            "provider": self.app_config.llm.provider,
+            "model": self.app_config.llm.model,
+            "source": "runtime_config",
+            "route_index": 0,
+            "route_count": 1,
+            "fallback_used": False,
+            "failure_count": 0,
+        }
+
     def _build_runtime_llm_provider(self) -> Any:
         primary_provider = build_provider(self.app_config.llm)
         routes = [
@@ -1014,6 +1123,14 @@ class RunOrchestrator:
         loop_steps = 0
         setattr(state, "_run_budget_start_turn", budget_start_turn)
         while loop_steps < max_steps:
+            llm_budget_feedback = self._llm_run_token_budget_feedback(
+                state,
+                purpose="planner_turn",
+                step_index=state.step_index,
+            )
+            if llm_budget_feedback is not None:
+                self._record_llm_run_token_budget_deferred(state, scope, llm_budget_feedback)
+                break
             pre_turn_event = self._maybe_operator_decision_branch(
                 state,
                 scope,
@@ -1088,6 +1205,8 @@ class RunOrchestrator:
             normalized_tool_calls = _normalized_tool_calls(result.tool_calls)
             assistant_message = _assistant_message_with_tool_calls(result.message, normalized_tool_calls)
             llm_usage = usage_from_result(result)
+            llm_route = self._llm_route_payload(result)
+            llm_budget = self._llm_budget_snapshot(extra_usage=llm_usage)
             self._emit(
                 "llm_step_completed",
                 {
@@ -1100,6 +1219,8 @@ class RunOrchestrator:
                     "phase": state.phase,
                     "tool_call_count": len(normalized_tool_calls),
                     "llm_usage": llm_usage,
+                    "llm_budget": llm_budget,
+                    "llm_route": llm_route,
                     "prompt_profile": prompt_profile,
                     "control_preview": str(assistant_message.get("content") or "")[:240],
                 },
@@ -1117,6 +1238,8 @@ class RunOrchestrator:
                     "message": assistant_message,
                     "tool_call_count": len(normalized_tool_calls),
                     "llm_usage": llm_usage,
+                    "llm_budget": llm_budget,
+                    "llm_route": llm_route,
                     "prompt_profile": prompt_profile,
                 },
             )
@@ -1143,6 +1266,8 @@ class RunOrchestrator:
                     ],
                     "tool_calls": list(normalized_tool_calls),
                     "llm_usage": llm_usage,
+                    "llm_budget": llm_budget,
+                    "llm_route": llm_route,
                     "pending_actions": list(state.next_actions),
                     "last_control_action": state.last_control_action,
                     "last_control_reason": state.last_control_reason,
@@ -1829,6 +1954,22 @@ class RunOrchestrator:
             )
             return
 
+        budget_feedback = self._llm_run_token_budget_feedback(
+            state,
+            purpose="findings_report",
+            step_index=state.step_index,
+        )
+        if budget_feedback is not None:
+            payload = {
+                "reason": "llm_token_budget_exhausted",
+                "path": "findings-report.md",
+                "feedback": budget_feedback,
+            }
+            self.store.record_event("llm_findings_report_skipped", payload)
+            self.session.record_event("llm_findings_report_skipped", payload)
+            self._emit("llm_findings_report_skipped", payload)
+            return
+
         messages = [
             {
                 "role": "system",
@@ -1865,6 +2006,8 @@ class RunOrchestrator:
                     phase=state.phase,
                     step_index=state.step_index,
                     usage=usage,
+                    budget=self._llm_budget_snapshot(extra_usage=usage),
+                    route=self._llm_route_payload(result),
                 )
             content = str((getattr(result, "message", {}) or {}).get("content") or "").strip()
             if not _looks_like_findings_report(content):
@@ -4197,6 +4340,49 @@ def _llm_config_runtime_configured(config: LLMConfig) -> bool:
     if provider.startswith("deepseek"):
         return bool(str(config.auth_env or "").strip() and os.environ.get(config.auth_env))
     return True
+
+
+def _usage_totals_from_session(session_index: dict[str, Any]) -> dict[str, int]:
+    raw = session_index.get("llm_usage_totals") if isinstance(session_index, dict) else {}
+    return _usage_ints(raw)
+
+
+def _merge_usage_for_runtime(existing: dict[str, int], usage: dict[str, int]) -> dict[str, int]:
+    totals = dict(existing)
+    for key, value in _usage_ints(usage).items():
+        totals[key] = int(totals.get(key, 0)) + int(value)
+    return totals
+
+
+def _usage_ints(value: Any) -> dict[str, int]:
+    if not isinstance(value, dict):
+        return {}
+    result: dict[str, int] = {}
+    for key, item in value.items():
+        if isinstance(item, bool):
+            continue
+        try:
+            result[str(key)] = int(item)
+        except (TypeError, ValueError):
+            continue
+    return result
+
+
+def _usage_total_tokens(usage: dict[str, int]) -> int:
+    if "total_tokens" in usage:
+        return max(0, int(usage.get("total_tokens") or 0))
+    preferred = (
+        "prompt_tokens",
+        "completion_tokens",
+        "input_tokens",
+        "output_tokens",
+        "cache_creation_input_tokens",
+        "cache_read_input_tokens",
+    )
+    total = sum(max(0, int(usage.get(key) or 0)) for key in preferred)
+    if total:
+        return total
+    return sum(max(0, int(value)) for value in usage.values())
 
 
 def _llm_route_failures(exc: Exception) -> list[dict[str, Any]]:

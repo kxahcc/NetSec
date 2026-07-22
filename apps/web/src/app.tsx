@@ -93,6 +93,20 @@ function compact(value: unknown, maxLength = 120): string {
   return text.length > maxLength ? `${text.slice(0, maxLength - 3)}...` : text;
 }
 
+function numberValue(value: unknown, fallback = 0): number {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number.parseInt(value, 10);
+    return Number.isFinite(parsed) ? parsed : fallback;
+  }
+  return fallback;
+}
+
+function tokenText(value: unknown): string {
+  const number = numberValue(value, -1);
+  return number >= 0 ? number.toLocaleString() : "-";
+}
+
 function blankToNull(value: string): string | null {
   const trimmed = value.trim();
   return trimmed ? trimmed : null;
@@ -188,6 +202,21 @@ function artifactKindCounts(rows: HostEvidenceArtifactSummary[] = []): Record<st
     counts[kind] = (counts[kind] || 0) + 1;
     return counts;
   }, {});
+}
+
+function llmBudgetTone(status?: string): string {
+  if (status === "within_budget" || status === "unbounded") return "ok";
+  if (status === "near_limit") return "warn";
+  if (status === "exhausted") return "danger";
+  return "neutral";
+}
+
+function llmRouteLabel(route?: Record<string, unknown> | null): string {
+  if (!route) return "-";
+  const provider = String(route.provider || "");
+  const model = String(route.model || "");
+  const label = String(route.label || "route");
+  return provider || model ? `${label}: ${provider}/${model}` : label || "-";
 }
 
 function readinessTone(status?: string): string {
@@ -3158,6 +3187,21 @@ export default function App() {
                   {hostRunRecovery.session_index.last_control_reason ? `— ${hostRunRecovery.session_index.last_control_reason}` : ""}
                 </p>
                 <p>
+                  LLM usage {tokenText(hostRunRecovery.llm_usage?.totals?.total_tokens)} tokens ·{" "}
+                  <Badge tone={llmBudgetTone(String(hostRunRecovery.llm_usage?.budget?.status || ""))}>
+                    {String(hostRunRecovery.llm_usage?.budget?.status || "untracked")}
+                  </Badge>{" "}
+                  remaining {tokenText(hostRunRecovery.llm_usage?.budget?.remaining_tokens)} / limit{" "}
+                  {tokenText(hostRunRecovery.llm_usage?.budget?.limit_tokens)}
+                </p>
+                <p>
+                  Route {llmRouteLabel(hostRunRecovery.llm_usage?.last_route)}
+                  {hostRunRecovery.llm_usage?.last_route?.fallback_used ? " · fallback used" : ""}
+                  {hostRunRecovery.llm_usage?.last_route?.failure_count
+                    ? ` · ${hostRunRecovery.llm_usage.last_route.failure_count} failed route(s)`
+                    : ""}
+                </p>
+                <p>
                   Snapshot {hostRunRecovery.snapshot_check?.ok ? "ok" : "pending"}
                   {hostRunRecovery.snapshot_check?.reason ? ` · ${hostRunRecovery.snapshot_check.reason}` : ""}
                   {hostRunRecovery.latest_recap ? ` · recap ${compact(latestRecapHeadline(hostRunRecovery), 48) || "available"}` : ""}
@@ -3194,6 +3238,36 @@ export default function App() {
                   </button>
                 </div>
                 <p className="muted">Use “latest” to resume from the most recent checkpoint, or pick one from the trail below.</p>
+              </div>
+
+              <h3>LLM budget and routes</h3>
+              <div className="compact-list">
+                {hostRunRecovery.llm_usage?.routes?.length ? (
+                  hostRunRecovery.llm_usage.routes.slice(-3).reverse().map((route, index) => (
+                    <p key={`${String(route.timestamp || index)}-${String(route.label || "route")}`}>
+                      <strong>{llmRouteLabel(route)}</strong>
+                      <span>
+                        {String(route.source || "runtime")} · step {String(route.step_index ?? "?")} ·{" "}
+                        {route.fallback_used ? "fallback" : "primary"}
+                      </span>
+                    </p>
+                  ))
+                ) : (
+                  <Empty>No LLM route telemetry yet.</Empty>
+                )}
+                {hostRunRecovery.llm_usage?.budget_events?.length ? (
+                  <p className="muted">
+                    Latest budget event:{" "}
+                    {compact(
+                      String(
+                        hostRunRecovery.llm_usage.budget_events[hostRunRecovery.llm_usage.budget_events.length - 1]?.reason ||
+                          hostRunRecovery.llm_usage.budget_events[hostRunRecovery.llm_usage.budget_events.length - 1]?.type ||
+                          "",
+                      ),
+                      160,
+                    )}
+                  </p>
+                ) : null}
               </div>
 
               <h3>Checkpoint trail</h3>

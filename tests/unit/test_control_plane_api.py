@@ -2391,6 +2391,8 @@ def test_control_plane_api_exposes_host_run_recovery_state() -> None:
         assert recovery["snapshot_check"]["ok"] is True
         assert recovery["flow"]["checkpoint_count"] == 1
         assert recovery["latest_checkpoint"]["is_latest"] is True
+        assert recovery["llm_usage"]["totals"] == {}
+        assert recovery["llm_usage"]["budget"].get("status", "untracked") == "untracked"
         assert recovery["transcript_tail"][-1]["event_type"] == "session_recap"
         assert recovery["latest_recap"]["recap"]["headline"] == "Recovered branch ready"
 

@@ -3,10 +3,12 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from agent.storage.session import SessionStore
 from netsec_v2_contracts import AgentEvent, Asset, EvidenceReference, HostRunRecord, ScopePolicySnapshot
 
 from .conformance import ConformanceReportResponse
@@ -312,6 +314,7 @@ def _host_run_section(
         items=_bounded_items(
             [
                 {
+                    **_host_run_llm_summary(run),
                     "run_id": run.run_id,
                     "status": run.status.value,
                     "target": _host_run_target(run),
@@ -326,6 +329,59 @@ def _host_run_section(
             ]
         ),
     )
+
+
+def _host_run_llm_summary(run: HostRunRecord) -> dict[str, Any]:
+    run_dir = _host_run_dir(run)
+    if run_dir is None:
+        return {
+            "llm_total_tokens": 0,
+            "llm_budget_status": "unavailable",
+            "llm_budget_remaining_tokens": None,
+            "llm_last_route": "",
+        }
+    try:
+        session = SessionStore.open_existing(run_dir, run.run_id)
+        snapshot = session.load_llm_usage_snapshot() or {}
+    except (OSError, json.JSONDecodeError):
+        snapshot = {}
+    totals = snapshot.get("totals") if isinstance(snapshot.get("totals"), dict) else {}
+    budget = snapshot.get("budget") if isinstance(snapshot.get("budget"), dict) else {}
+    route = snapshot.get("last_route") if isinstance(snapshot.get("last_route"), dict) else {}
+    return {
+        "llm_total_tokens": _int_value(totals.get("total_tokens")),
+        "llm_budget_status": str(budget.get("status") or "unavailable"),
+        "llm_budget_remaining_tokens": budget.get("remaining_tokens"),
+        "llm_last_route": _route_label(route),
+    }
+
+
+def _host_run_dir(run: HostRunRecord) -> Path | None:
+    uri = str(run.log_artifact_uri or "").strip()
+    if not uri:
+        return None
+    path = Path(uri)
+    if path.is_file():
+        path = path.parent
+    while path.name in {"session", "checkpoints", "snapshots"}:
+        path = path.parent
+    return path
+
+
+def _int_value(value: Any) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _route_label(route: dict[str, Any]) -> str:
+    provider = str(route.get("provider") or "").strip()
+    model = str(route.get("model") or "").strip()
+    label = str(route.get("label") or "").strip()
+    if provider or model:
+        return f"{label or 'route'}:{provider}/{model}".strip(":")
+    return label
 
 
 def _host_evidence_section(host_evidence_syncs: tuple[HostRunEvidenceSyncRecord, ...]) -> ReportSection:

@@ -37,6 +37,7 @@ class SessionStore:
         self.recap_path = self.session_dir / "recap.json"
         self.context_path = self.session_dir / "context.json"
         self.v2_agent_context_path = self.session_dir / "v2-agent-context.json"
+        self.llm_usage_path = self.session_dir / "llm-usage.json"
         self.metasploit_path = self.session_dir / "metasploit.json"
         self.kali_shell_path = self.session_dir / "kali-shell.json"
         self.latest_checkpoint_path = self.checkpoints_dir / "latest.json"
@@ -128,6 +129,10 @@ class SessionStore:
                 "v2_agent_context_path": str(self.v2_agent_context_path),
                 "v2_agent_context_snapshot": str(self.snapshots_dir / "v2-agent-context.json"),
                 "v2_agent_context_fingerprint": str(self._index.get("v2_agent_context_fingerprint", "")),
+                "llm_usage_path": str(self.llm_usage_path),
+                "llm_usage_totals": _usage_payload(self._index.get("llm_usage_totals")),
+                "llm_budget": _dict_payload(self._index.get("llm_budget")),
+                "llm_last_route": _dict_payload(self._index.get("llm_last_route")),
                 "config_snapshot_sha256": snapshot_hashes.get("config.json", ""),
                 "intent_snapshot_sha256": snapshot_hashes.get("intent.json", ""),
                 "scope_snapshot_sha256": snapshot_hashes.get("scope.json", ""),
@@ -391,6 +396,58 @@ class SessionStore:
             return None
         return json.loads(self.kali_shell_path.read_text(encoding="utf-8"))
 
+    def load_llm_usage_snapshot(self) -> dict[str, Any] | None:
+        if not self.llm_usage_path.exists():
+            return None
+        return json.loads(self.llm_usage_path.read_text(encoding="utf-8"))
+
+    def _write_llm_usage_snapshot(
+        self,
+        *,
+        source: str,
+        phase: str,
+        step_index: int,
+        usage: dict[str, int],
+        totals: dict[str, int],
+        budget: dict[str, Any],
+        route: dict[str, Any],
+    ) -> Path:
+        existing = self.load_llm_usage_snapshot() or {}
+        records = existing.get("records") if isinstance(existing.get("records"), list) else []
+        routes = existing.get("routes") if isinstance(existing.get("routes"), list) else []
+        record = {
+            "timestamp": utc_now(),
+            "source": str(source or ""),
+            "phase": str(phase or ""),
+            "step_index": int(step_index or 0),
+            "usage": _usage_payload(usage),
+            "budget": _dict_payload(budget),
+            "route": _dict_payload(route),
+        }
+        if record["usage"] or record["budget"] or record["route"]:
+            records.append(record)
+        if route:
+            routes.append(
+                {
+                    "timestamp": record["timestamp"],
+                    "source": str(source or ""),
+                    "phase": str(phase or ""),
+                    "step_index": int(step_index or 0),
+                    **_dict_payload(route),
+                }
+            )
+        snapshot = {
+            "run_id": self.run_id,
+            "updated_at": record["timestamp"],
+            "totals": _usage_payload(totals),
+            "budget": _dict_payload(budget) or _dict_payload(existing.get("budget")),
+            "last_route": _dict_payload(route) or _dict_payload(existing.get("last_route")),
+            "records": records[-300:],
+            "routes": routes[-100:],
+        }
+        self.llm_usage_path.write_text(json.dumps(_jsonable(snapshot), ensure_ascii=False, indent=2), encoding="utf-8")
+        return self.llm_usage_path
+
     def record_resume(self, checkpoint: dict[str, Any]) -> None:
         self._ensure_dirs()
         self.record_event(
@@ -452,13 +509,28 @@ class SessionStore:
         self._ensure_dirs()
         self.record_event("turn", payload)
         usage = _usage_payload(payload.get("llm_usage"))
+        budget = _dict_payload(payload.get("llm_budget"))
+        route = _dict_payload(payload.get("llm_route"))
         usage_totals = _merge_usage_totals(self._index.get("llm_usage_totals"), usage)
+        if usage or budget or route:
+            self._write_llm_usage_snapshot(
+                source="turn",
+                phase=str(payload.get("phase") or ""),
+                step_index=int(payload.get("step_index", 0) or 0),
+                usage=usage,
+                totals=usage_totals,
+                budget=budget,
+                route=route,
+            )
         self._update_index(
             {
                 **self._index,
                 "updated_at": utc_now(),
                 "turn_count": int(self._index.get("turn_count", 0)) + 1,
                 "llm_usage_totals": usage_totals,
+                "llm_usage_path": str(self.llm_usage_path),
+                "llm_budget": budget or _dict_payload(self._index.get("llm_budget")),
+                "llm_last_route": route or _dict_payload(self._index.get("llm_last_route")),
                 "latest_phase": str(payload.get("phase") or self._index.get("latest_phase", "")),
                 "latest_step_index": int(payload.get("step_index", self._index.get("latest_step_index", 0)) or 0),
                 "pending_actions": list(payload.get("pending_actions", self._index.get("pending_actions", []))),
@@ -479,10 +551,15 @@ class SessionStore:
         phase: str,
         step_index: int,
         usage: dict[str, int],
+        budget: dict[str, Any] | None = None,
+        route: dict[str, Any] | None = None,
     ) -> None:
         usage_payload = _usage_payload(usage)
         if not usage_payload:
             return
+        budget_payload = _dict_payload(budget)
+        route_payload = _dict_payload(route)
+        totals = _merge_usage_totals(self._index.get("llm_usage_totals"), usage_payload)
         self.record_event(
             "llm_usage",
             {
@@ -490,13 +567,27 @@ class SessionStore:
                 "phase": phase,
                 "step_index": int(step_index or 0),
                 "usage": usage_payload,
+                "budget": budget_payload,
+                "route": route_payload,
             },
+        )
+        self._write_llm_usage_snapshot(
+            source=source,
+            phase=phase,
+            step_index=step_index,
+            usage=usage_payload,
+            totals=totals,
+            budget=budget_payload,
+            route=route_payload,
         )
         self._update_index(
             {
                 **self._index,
                 "updated_at": utc_now(),
-                "llm_usage_totals": _merge_usage_totals(self._index.get("llm_usage_totals"), usage_payload),
+                "llm_usage_path": str(self.llm_usage_path),
+                "llm_usage_totals": totals,
+                "llm_budget": budget_payload or _dict_payload(self._index.get("llm_budget")),
+                "llm_last_route": route_payload or _dict_payload(self._index.get("llm_last_route")),
             }
         )
 
@@ -677,6 +768,7 @@ class SessionStore:
         limit = max(1, int(limit))
         transcript = self.load_transcript()
         session_index = self.load_session_index()
+        llm_usage_snapshot = self.load_llm_usage_snapshot() or {}
 
         event_counts: Counter[str] = Counter()
         planned_tool_counts: Counter[str] = Counter()
@@ -691,6 +783,8 @@ class SessionStore:
         context_snapshot_records: list[dict[str, Any]] = []
         llm_usage_records: list[dict[str, Any]] = []
         llm_usage_totals: dict[str, int] = {}
+        llm_route_records: list[dict[str, Any]] = []
+        llm_budget_records: list[dict[str, Any]] = []
         recap_records: list[dict[str, Any]] = []
         metasploit_records: list[dict[str, Any]] = []
         skill_recommendation_records: list[dict[str, Any]] = []
@@ -797,6 +891,31 @@ class SessionStore:
                     }
                     llm_usage_records.append(usage_record)
                     llm_usage_totals = _merge_usage_totals(llm_usage_totals, usage)
+                budget = _dict_payload(payload.get("budget"))
+                if budget:
+                    llm_budget_records.append({"timestamp": timestamp, **budget})
+                route = _dict_payload(payload.get("route"))
+                if route:
+                    llm_route_records.append({"timestamp": timestamp, **route})
+                continue
+
+            if event_type == "llm_provider_route_selected":
+                selected_route = _dict_payload(payload.get("selected_route"))
+                if selected_route:
+                    llm_route_records.append(
+                        {
+                            "timestamp": timestamp,
+                            "event_type": event_type,
+                            "failures": list(payload.get("failures", [])) if isinstance(payload.get("failures"), list) else [],
+                            **selected_route,
+                        }
+                    )
+                continue
+
+            if event_type == "llm_run_token_budget_deferred":
+                feedback = _dict_payload(payload.get("feedback"))
+                if feedback:
+                    llm_budget_records.append({"timestamp": timestamp, "event_type": event_type, **feedback})
                 continue
 
             if event_type == "tool_feedback":
@@ -922,9 +1041,22 @@ class SessionStore:
                 "executed": _counter_rows(executed_tool_counts),
             },
             "llm_usage": {
-                "totals": llm_usage_totals or _usage_payload(session_index.get("llm_usage_totals")),
+                "totals": llm_usage_totals or _usage_payload(llm_usage_snapshot.get("totals")) or _usage_payload(session_index.get("llm_usage_totals")),
                 "recent": llm_usage_records[-limit:],
                 "count": len(llm_usage_records),
+                "budget": _dict_payload(llm_usage_snapshot.get("budget")) or _dict_payload(session_index.get("llm_budget")),
+                "routes": (
+                    [
+                        dict(item)
+                        for item in llm_usage_snapshot.get("routes", [])
+                        if isinstance(item, dict)
+                    ][-limit:]
+                    if isinstance(llm_usage_snapshot.get("routes"), list)
+                    else llm_route_records[-limit:]
+                ),
+                "last_route": _dict_payload(llm_usage_snapshot.get("last_route")) or _dict_payload(session_index.get("llm_last_route")),
+                "budget_events": llm_budget_records[-limit:],
+                "path": str(self.llm_usage_path),
             },
             "context_budget": {
                 "latest": latest_context_budget,
@@ -1065,6 +1197,10 @@ class SessionStore:
                 "llm_base_url": "",
                 "llm_api_path": "",
                 "llm_auth_env": "",
+                "llm_usage_path": str(self.llm_usage_path),
+                "llm_usage_totals": {},
+                "llm_budget": {},
+                "llm_last_route": {},
                 "recap_path": "",
                 "latest_recap_at": "",
                 "latest_recap_phase": "",
@@ -1702,8 +1838,12 @@ def _preview_text(value: str, *, limit: int) -> str:
     return text[: limit - 3] + "..."
 
 
-def _maybe_json(value: str) -> Any:
-    text = value.strip()
+def _maybe_json(value: Any) -> Any:
+    if isinstance(value, (dict, list)):
+        return value
+    if value is None:
+        return None
+    text = str(value).strip()
     if not text:
         return None
     try:
@@ -1766,6 +1906,10 @@ def _usage_payload(value: Any) -> dict[str, int]:
             continue
         payload[str(key)] = number
     return payload
+
+
+def _dict_payload(value: Any) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
 
 
 def _merge_usage_totals(existing: Any, usage: dict[str, int]) -> dict[str, int]:

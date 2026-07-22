@@ -148,6 +148,50 @@ def test_session_store_records_llm_metadata_and_hashes(tmp_path: Path) -> None:
     assert "config.json" in metadata["snapshot_hashes"]
 
 
+def test_session_store_tracks_llm_usage_snapshot_and_routes(tmp_path: Path) -> None:
+    store = SessionStore(tmp_path / "run-usage", "run-usage")
+    intent = RunIntent(mode="safe_recon", target_input_type="direct_target", target="192.168.78.130")
+    store.record_start(
+        config={"llm": {"provider": "deepseek_official", "model": "deepseek-v4-pro", "base_url": "https://api.deepseek.com", "api_path": "/chat/completions", "auth_env": "DEEPSEEK_API_KEY"}},
+        intent=intent,
+        scope=Scope(("192.168.78.130",)),
+        tools=[],
+        system_prompt="system",
+    )
+    store.record_turn(
+        {
+            "step_index": 1,
+            "phase": "port_discovery",
+            "llm_usage": {"prompt_tokens": 4, "completion_tokens": 6, "total_tokens": 10},
+            "llm_budget": {
+                "kind": "llm_run_token_budget/1",
+                "limit_tokens": 100,
+                "consumed_tokens": 10,
+                "remaining_tokens": 90,
+                "status": "within_budget",
+            },
+            "llm_route": {
+                "label": "primary",
+                "provider": "deepseek_official",
+                "model": "deepseek-v4-pro",
+                "fallback_used": False,
+            },
+            "pending_actions": [],
+        }
+    )
+
+    snapshot = store.load_llm_usage_snapshot()
+    replay = store.build_replay_summary(limit=5)
+
+    assert snapshot is not None
+    assert snapshot["totals"]["total_tokens"] == 10
+    assert snapshot["budget"]["status"] == "within_budget"
+    assert snapshot["last_route"]["provider"] == "deepseek_official"
+    assert replay["llm_usage"]["totals"]["total_tokens"] == 10
+    assert replay["llm_usage"]["budget"]["status"] == "within_budget"
+    assert replay["llm_usage"]["last_route"]["provider"] == "deepseek_official"
+
+
 def test_session_store_persists_runtime_recap(tmp_path: Path) -> None:
     store = SessionStore(tmp_path / "run-recap", "run-recap")
     path = store.write_recap(
