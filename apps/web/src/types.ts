@@ -486,6 +486,31 @@ export interface MCPConnectorStatus extends AgentExternalMCPServerStatus {
   checks: MCPConnectorValidationCheck[];
 }
 
+export interface MCPToolSchemaStatus {
+  server_id: string;
+  tool_name: string;
+  title: string;
+  description: string;
+  input_schema: Record<string, unknown>;
+  output_schema: Record<string, unknown>;
+  allowed_agent_roles: string[];
+  phases: string[];
+  risk_level: "low" | "medium" | "high";
+  review_status: "not_started" | "pending" | "approved" | "rejected";
+  expose_to_llm: boolean;
+  requires_human_gate: boolean;
+  requires_policy_decision: boolean;
+  notes: string;
+  imported_at: string;
+  imported_by: string;
+  reviewed_at?: string | null;
+  reviewed_by: string;
+  schema_hash: string;
+  source: "runtime_config" | "example_default" | "generated_default";
+  availability: "pending_review" | "approved" | "rejected" | "blocked";
+  checks: MCPConnectorValidationCheck[];
+}
+
 export interface MCPConnectorConfigResponse {
   schema_version: string;
   config_path: string;
@@ -493,6 +518,7 @@ export interface MCPConnectorConfigResponse {
   catalog_path: string;
   source: "runtime_config" | "example_default" | "generated_default";
   connectors: MCPConnectorStatus[];
+  tool_schemas: MCPToolSchemaStatus[];
   metrics: Record<string, string | number | boolean>;
   warnings: string[];
 }
@@ -517,6 +543,41 @@ export interface MCPConnectorUpdateRequest {
 
 export interface MCPConnectorMutationResponse extends MCPConnectorConfigResponse {
   connector?: MCPConnectorStatus | null;
+  reason: string;
+}
+
+export interface MCPToolSchemaImportRequest {
+  title: string;
+  description: string;
+  input_schema: Record<string, unknown>;
+  output_schema?: Record<string, unknown>;
+  allowed_agent_roles: string[];
+  phases: string[];
+  risk_level: "low" | "medium" | "high";
+  review_status?: "not_started" | "pending" | "approved" | "rejected";
+  expose_to_llm: boolean;
+  requires_human_gate: boolean;
+  requires_policy_decision: boolean;
+  notes: string;
+  actor_id?: string;
+  reason?: string;
+}
+
+export interface MCPToolSchemaReviewRequest {
+  review_status: "not_started" | "pending" | "approved" | "rejected";
+  expose_to_llm: boolean;
+  risk_level?: "low" | "medium" | "high" | null;
+  allowed_agent_roles?: string[] | null;
+  phases?: string[] | null;
+  requires_human_gate?: boolean | null;
+  requires_policy_decision?: boolean | null;
+  notes?: string | null;
+  actor_id?: string;
+  reason?: string;
+}
+
+export interface MCPToolSchemaMutationResponse extends MCPConnectorConfigResponse {
+  tool_schema?: MCPToolSchemaStatus | null;
   reason: string;
 }
 

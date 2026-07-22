@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import hashlib
+import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -98,6 +100,73 @@ class MCPConnectorDocument(BaseModel):
         return stripped or None
 
 
+class MCPToolSchemaDocument(BaseModel):
+    """Operator-imported external MCP tool schema pending review."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    server_id: str = Field(min_length=1, max_length=160)
+    tool_name: str = Field(min_length=1, max_length=200)
+    title: str = Field(default="", max_length=240)
+    description: str = Field(default="", max_length=2000)
+    input_schema: dict[str, Any] = Field(default_factory=dict)
+    output_schema: dict[str, Any] = Field(default_factory=dict)
+    allowed_agent_roles: tuple[MCPAgentRole, ...] = Field(default_factory=tuple)
+    phases: tuple[str, ...] = Field(default_factory=tuple)
+    risk_level: MCPRiskLevel = "low"
+    review_status: MCPSchemaReviewStatus = "pending"
+    expose_to_llm: bool = False
+    requires_human_gate: bool = False
+    requires_policy_decision: bool = False
+    notes: str = Field(default="", max_length=1600)
+    imported_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    imported_by: str = Field(default="operator", min_length=1, max_length=120)
+    reviewed_at: datetime | None = None
+    reviewed_by: str = Field(default="", max_length=120)
+
+    @field_validator("server_id")
+    @classmethod
+    def _validate_server_id(cls, value: str) -> str:
+        return MCPConnectorDocument._validate_server_id(value)
+
+    @field_validator("tool_name")
+    @classmethod
+    def _validate_tool_name(cls, value: str) -> str:
+        tool_name = value.strip()
+        if not tool_name:
+            raise ValueError("tool_name is required")
+        allowed = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.:-/")
+        if any(char not in allowed for char in tool_name):
+            raise ValueError("tool_name may only contain letters, numbers, dot, underscore, colon, slash or dash")
+        return tool_name
+
+    @field_validator("allowed_agent_roles", mode="before")
+    @classmethod
+    def _coerce_agent_roles(cls, value: object) -> tuple[MCPAgentRole, ...]:
+        return MCPConnectorDocument._coerce_agent_roles(value)
+
+    @field_validator("phases", mode="before")
+    @classmethod
+    def _coerce_phases(cls, value: object) -> tuple[str, ...]:
+        return MCPConnectorDocument._coerce_string_tuple(value)
+
+    @field_validator("input_schema", "output_schema", mode="before")
+    @classmethod
+    def _coerce_schema_object(cls, value: object) -> dict[str, Any]:
+        if value in (None, ""):
+            return {}
+        if isinstance(value, dict):
+            return dict(value)
+        raise ValueError("schema must be a JSON object")
+
+    @field_validator("reviewed_at", mode="before")
+    @classmethod
+    def _empty_reviewed_at_to_none(cls, value: object) -> object | None:
+        if value in (None, ""):
+            return None
+        return value
+
+
 class MCPConnectorUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -133,6 +202,69 @@ class MCPConnectorUpdate(BaseModel):
         return MCPConnectorDocument._empty_url_to_none(value)
 
 
+class MCPToolSchemaImportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    title: str = Field(default="", max_length=240)
+    description: str = Field(default="", max_length=2000)
+    input_schema: dict[str, Any] = Field(default_factory=dict)
+    output_schema: dict[str, Any] = Field(default_factory=dict)
+    allowed_agent_roles: tuple[MCPAgentRole, ...] = Field(default_factory=tuple)
+    phases: tuple[str, ...] = Field(default_factory=tuple)
+    risk_level: MCPRiskLevel = "low"
+    review_status: MCPSchemaReviewStatus = "pending"
+    expose_to_llm: bool = False
+    requires_human_gate: bool = False
+    requires_policy_decision: bool = False
+    notes: str = Field(default="", max_length=1600)
+    actor_id: str = Field(default="operator", min_length=1, max_length=120)
+    reason: str = Field(default="import external MCP tool schema", max_length=800)
+
+    @field_validator("allowed_agent_roles", mode="before")
+    @classmethod
+    def _coerce_agent_roles(cls, value: object) -> tuple[MCPAgentRole, ...]:
+        return MCPConnectorDocument._coerce_agent_roles(value)
+
+    @field_validator("phases", mode="before")
+    @classmethod
+    def _coerce_phases(cls, value: object) -> tuple[str, ...]:
+        return MCPConnectorDocument._coerce_string_tuple(value)
+
+    @field_validator("input_schema", "output_schema", mode="before")
+    @classmethod
+    def _coerce_schema_object(cls, value: object) -> dict[str, Any]:
+        return MCPToolSchemaDocument._coerce_schema_object(value)
+
+
+class MCPToolSchemaReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    review_status: MCPSchemaReviewStatus
+    expose_to_llm: bool = False
+    risk_level: MCPRiskLevel | None = None
+    allowed_agent_roles: tuple[MCPAgentRole, ...] | None = None
+    phases: tuple[str, ...] | None = None
+    requires_human_gate: bool | None = None
+    requires_policy_decision: bool | None = None
+    notes: str | None = Field(default=None, max_length=1600)
+    actor_id: str = Field(default="operator", min_length=1, max_length=120)
+    reason: str = Field(default="review external MCP tool schema", max_length=800)
+
+    @field_validator("allowed_agent_roles", mode="before")
+    @classmethod
+    def _coerce_optional_agent_roles(cls, value: object) -> tuple[MCPAgentRole, ...] | None:
+        if value is None:
+            return None
+        return MCPConnectorDocument._coerce_agent_roles(value)
+
+    @field_validator("phases", mode="before")
+    @classmethod
+    def _coerce_optional_phases(cls, value: object) -> tuple[str, ...] | None:
+        if value is None:
+            return None
+        return MCPConnectorDocument._coerce_string_tuple(value)
+
+
 class MCPConnectorValidationCheck(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -145,6 +277,13 @@ class MCPConnectorValidationCheck(BaseModel):
 class MCPConnectorStatus(MCPConnectorDocument):
     availability: Literal["configured", "disabled", "invalid"] = "disabled"
     source: Literal["runtime_config", "example_default", "generated_default"] = "generated_default"
+    checks: tuple[MCPConnectorValidationCheck, ...] = Field(default_factory=tuple)
+
+
+class MCPToolSchemaStatus(MCPToolSchemaDocument):
+    schema_hash: str
+    source: Literal["runtime_config", "example_default", "generated_default"] = "generated_default"
+    availability: Literal["pending_review", "approved", "rejected", "blocked"] = "pending_review"
     checks: tuple[MCPConnectorValidationCheck, ...] = Field(default_factory=tuple)
 
 
@@ -163,6 +302,7 @@ class MCPConnectorConfigDocument(BaseModel):
         }
     )
     connectors: tuple[MCPConnectorDocument, ...] = Field(default_factory=tuple)
+    tool_schemas: tuple[MCPToolSchemaDocument, ...] = Field(default_factory=tuple)
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_by: str = Field(default="system", min_length=1, max_length=120)
 
@@ -176,12 +316,18 @@ class MCPConnectorConfigResponse(BaseModel):
     catalog_path: str
     source: Literal["runtime_config", "example_default", "generated_default"]
     connectors: tuple[MCPConnectorStatus, ...] = Field(default_factory=tuple)
+    tool_schemas: tuple[MCPToolSchemaStatus, ...] = Field(default_factory=tuple)
     metrics: dict[str, int | str | bool] = Field(default_factory=dict)
     warnings: tuple[str, ...] = Field(default_factory=tuple)
 
 
 class MCPConnectorMutationResponse(MCPConnectorConfigResponse):
     connector: MCPConnectorStatus | None = None
+    reason: str = ""
+
+
+class MCPToolSchemaMutationResponse(MCPConnectorConfigResponse):
+    tool_schema: MCPToolSchemaStatus | None = None
     reason: str = ""
 
 
@@ -204,12 +350,17 @@ class LocalMCPConnectorConfigStore:
     def response(self) -> MCPConnectorConfigResponse:
         document, source, warnings = self.get_document_with_source()
         statuses = tuple(self._status_for(connector, source=source) for connector in document.connectors)
+        tool_statuses = tuple(
+            self._tool_status_for(tool_schema, connectors=statuses, source=source)
+            for tool_schema in document.tool_schemas
+        )
         return MCPConnectorConfigResponse(
             config_path=str(self.config_path),
             defaults_path=str(self.defaults_path),
             catalog_path=self.catalog_path(),
             source=source,
             connectors=statuses,
+            tool_schemas=tool_statuses,
             metrics={
                 "connector_count": len(statuses),
                 "enabled_count": sum(1 for item in statuses if item.enabled),
@@ -217,6 +368,10 @@ class LocalMCPConnectorConfigStore:
                 "invalid_count": sum(1 for item in statuses if item.availability == "invalid"),
                 "llm_exposed_count": sum(1 for item in statuses if item.expose_to_llm),
                 "schema_approved_count": sum(1 for item in statuses if item.schema_review_status == "approved"),
+                "tool_schema_count": len(tool_statuses),
+                "tool_schema_pending_count": sum(1 for item in tool_statuses if item.review_status in {"not_started", "pending"}),
+                "tool_schema_approved_count": sum(1 for item in tool_statuses if item.review_status == "approved"),
+                "tool_schema_exposed_count": sum(1 for item in tool_statuses if item.expose_to_llm and item.review_status == "approved"),
             },
             warnings=tuple(warnings),
         )
@@ -246,6 +401,7 @@ class LocalMCPConnectorConfigStore:
         self._write_document(
             MCPConnectorConfigDocument(
                 connectors=tuple(sorted(connectors, key=lambda item: item.server_id)),
+                tool_schemas=document.tool_schemas,
                 updated_by=update.actor_id,
             )
         )
@@ -260,9 +416,124 @@ class LocalMCPConnectorConfigStore:
         normalized_id = MCPConnectorDocument(server_id=server_id).server_id
         document, _source, _warnings = self.get_document_with_source()
         connectors = tuple(connector for connector in document.connectors if connector.server_id != normalized_id)
-        self._write_document(MCPConnectorConfigDocument(connectors=connectors, updated_by=actor_id))
+        tool_schemas = tuple(tool for tool in document.tool_schemas if tool.server_id != normalized_id)
+        self._write_document(MCPConnectorConfigDocument(connectors=connectors, tool_schemas=tool_schemas, updated_by=actor_id))
         response = self.response()
         return MCPConnectorMutationResponse(**response.model_dump(mode="python"), connector=None, reason=reason)
+
+    def upsert_tool_schema(
+        self,
+        server_id: str,
+        tool_name: str,
+        request: MCPToolSchemaImportRequest,
+    ) -> MCPToolSchemaMutationResponse:
+        normalized_id = MCPConnectorDocument(server_id=server_id).server_id
+        normalized_tool = MCPToolSchemaDocument(server_id=normalized_id, tool_name=tool_name).tool_name
+        document, _source, _warnings = self.get_document_with_source()
+        _require_connector(document, normalized_id)
+        tool_schemas = [
+            tool for tool in document.tool_schemas
+            if not (tool.server_id == normalized_id and tool.tool_name == normalized_tool)
+        ]
+        tool_schema = MCPToolSchemaDocument(
+            server_id=normalized_id,
+            tool_name=normalized_tool,
+            title=request.title,
+            description=request.description,
+            input_schema=request.input_schema,
+            output_schema=request.output_schema,
+            allowed_agent_roles=request.allowed_agent_roles,
+            phases=request.phases,
+            risk_level=request.risk_level,
+            review_status=request.review_status,
+            expose_to_llm=request.expose_to_llm,
+            requires_human_gate=request.requires_human_gate,
+            requires_policy_decision=request.requires_policy_decision,
+            notes=request.notes,
+            imported_by=request.actor_id,
+        )
+        tool_schemas.append(tool_schema)
+        self._write_document(
+            MCPConnectorConfigDocument(
+                connectors=document.connectors,
+                tool_schemas=tuple(sorted(tool_schemas, key=lambda item: (item.server_id, item.tool_name))),
+                updated_by=request.actor_id,
+            )
+        )
+        response = self.response()
+        return MCPToolSchemaMutationResponse(
+            **response.model_dump(mode="python"),
+            tool_schema=_find_tool_status(response, normalized_id, normalized_tool),
+            reason=request.reason,
+        )
+
+    def review_tool_schema(
+        self,
+        server_id: str,
+        tool_name: str,
+        request: MCPToolSchemaReviewRequest,
+    ) -> MCPToolSchemaMutationResponse:
+        normalized_id = MCPConnectorDocument(server_id=server_id).server_id
+        normalized_tool = MCPToolSchemaDocument(server_id=normalized_id, tool_name=tool_name).tool_name
+        document, _source, _warnings = self.get_document_with_source()
+        _require_connector(document, normalized_id)
+        current = _find_tool_document(document, normalized_id, normalized_tool)
+        reviewed = current.model_copy(
+            update={
+                "review_status": request.review_status,
+                "expose_to_llm": request.expose_to_llm,
+                "risk_level": request.risk_level or current.risk_level,
+                "allowed_agent_roles": request.allowed_agent_roles if request.allowed_agent_roles is not None else current.allowed_agent_roles,
+                "phases": request.phases if request.phases is not None else current.phases,
+                "requires_human_gate": request.requires_human_gate if request.requires_human_gate is not None else current.requires_human_gate,
+                "requires_policy_decision": (
+                    request.requires_policy_decision
+                    if request.requires_policy_decision is not None
+                    else current.requires_policy_decision
+                ),
+                "notes": request.notes if request.notes is not None else current.notes,
+                "reviewed_at": datetime.now(timezone.utc),
+                "reviewed_by": request.actor_id,
+            }
+        )
+        tool_schemas = tuple(
+            reviewed if tool.server_id == normalized_id and tool.tool_name == normalized_tool else tool
+            for tool in document.tool_schemas
+        )
+        self._write_document(
+            MCPConnectorConfigDocument(
+                connectors=document.connectors,
+                tool_schemas=tool_schemas,
+                updated_by=request.actor_id,
+            )
+        )
+        response = self.response()
+        return MCPToolSchemaMutationResponse(
+            **response.model_dump(mode="python"),
+            tool_schema=_find_tool_status(response, normalized_id, normalized_tool),
+            reason=request.reason,
+        )
+
+    def delete_tool_schema(
+        self,
+        server_id: str,
+        tool_name: str,
+        *,
+        actor_id: str = "operator",
+        reason: str = "delete external MCP tool schema",
+    ) -> MCPToolSchemaMutationResponse:
+        normalized_id = MCPConnectorDocument(server_id=server_id).server_id
+        normalized_tool = MCPToolSchemaDocument(server_id=normalized_id, tool_name=tool_name).tool_name
+        document, _source, _warnings = self.get_document_with_source()
+        tool_schemas = tuple(
+            tool for tool in document.tool_schemas
+            if not (tool.server_id == normalized_id and tool.tool_name == normalized_tool)
+        )
+        self._write_document(
+            MCPConnectorConfigDocument(connectors=document.connectors, tool_schemas=tool_schemas, updated_by=actor_id)
+        )
+        response = self.response()
+        return MCPToolSchemaMutationResponse(**response.model_dump(mode="python"), tool_schema=None, reason=reason)
 
     def get_document_with_source(
         self,
@@ -290,7 +561,9 @@ class LocalMCPConnectorConfigStore:
             warnings.append(f"MCP connector config {path} is not a YAML object.")
             return MCPConnectorConfigDocument()
         raw_connectors = raw.get("connectors", raw.get("servers", ()))
+        raw_tool_schemas = raw.get("tool_schemas", raw.get("tools", ()))
         connectors: list[MCPConnectorDocument] = []
+        tool_schemas: list[MCPToolSchemaDocument] = []
         if not isinstance(raw_connectors, list):
             warnings.append(f"MCP connector config {path} does not contain a connectors/servers list.")
             raw_connectors = []
@@ -306,11 +579,25 @@ class LocalMCPConnectorConfigStore:
                 connectors.append(MCPConnectorDocument.model_validate(payload))
             except ValueError as exc:
                 warnings.append(f"Invalid MCP connector row in {path}: {exc}")
+        if not isinstance(raw_tool_schemas, list):
+            warnings.append(f"MCP connector config {path} contains a non-list tools/tool_schemas section.")
+            raw_tool_schemas = []
+        for item in raw_tool_schemas:
+            if not isinstance(item, dict):
+                warnings.append(f"MCP connector config {path} contains a non-object tool schema row.")
+                continue
+            payload = dict(item)
+            payload["tool_name"] = payload.pop("tool_name", payload.pop("name", ""))
+            try:
+                tool_schemas.append(MCPToolSchemaDocument.model_validate(payload))
+            except ValueError as exc:
+                warnings.append(f"Invalid MCP tool schema row in {path}: {exc}")
         return MCPConnectorConfigDocument(
             version=float(raw.get("version", 0.1) or 0.1),
             description=str(raw.get("description") or "Optional external MCP client connectors for NetSec Agent V2."),
             defaults=dict(raw.get("defaults") or {}),
             connectors=tuple(connectors),
+            tool_schemas=tuple(tool_schemas),
             updated_by=str(raw.get("updated_by") or "system"),
         )
 
@@ -324,6 +611,7 @@ class LocalMCPConnectorConfigStore:
             "updated_at": document.updated_at.isoformat(),
             "updated_by": document.updated_by,
             "servers": [self._connector_to_yaml(connector) for connector in document.connectors],
+            "tools": [self._tool_schema_to_yaml(tool_schema) for tool_schema in document.tool_schemas],
         }
         temp_path = self.config_path.with_suffix(self.config_path.suffix + ".tmp")
         temp_path.write_text(yaml.safe_dump(payload, allow_unicode=True, sort_keys=False), encoding="utf-8")
@@ -352,6 +640,28 @@ class LocalMCPConnectorConfigStore:
             payload["url"] = connector.url or ""
         return payload
 
+    def _tool_schema_to_yaml(self, tool_schema: MCPToolSchemaDocument) -> dict[str, object]:
+        return {
+            "server_id": tool_schema.server_id,
+            "name": tool_schema.tool_name,
+            "title": tool_schema.title,
+            "description": tool_schema.description,
+            "input_schema": tool_schema.input_schema,
+            "output_schema": tool_schema.output_schema,
+            "allowed_agent_roles": list(tool_schema.allowed_agent_roles),
+            "phases": list(tool_schema.phases),
+            "risk_level": tool_schema.risk_level,
+            "review_status": tool_schema.review_status,
+            "expose_to_llm": tool_schema.expose_to_llm,
+            "requires_human_gate": tool_schema.requires_human_gate,
+            "requires_policy_decision": tool_schema.requires_policy_decision,
+            "notes": tool_schema.notes,
+            "imported_at": tool_schema.imported_at.isoformat(),
+            "imported_by": tool_schema.imported_by,
+            "reviewed_at": tool_schema.reviewed_at.isoformat() if tool_schema.reviewed_at else "",
+            "reviewed_by": tool_schema.reviewed_by,
+        }
+
     def _status_for(
         self,
         connector: MCPConnectorDocument,
@@ -371,6 +681,33 @@ class LocalMCPConnectorConfigStore:
             **connector.model_dump(mode="python"),
             availability=availability,
             source=source,
+            checks=checks,
+        )
+
+    def _tool_status_for(
+        self,
+        tool_schema: MCPToolSchemaDocument,
+        *,
+        connectors: tuple[MCPConnectorStatus, ...],
+        source: Literal["runtime_config", "example_default", "generated_default"],
+    ) -> MCPToolSchemaStatus:
+        connector = next((item for item in connectors if item.server_id == tool_schema.server_id), None)
+        checks = _validate_tool_schema(tool_schema, connector)
+        blocked = any(check.status == "blocked" for check in checks)
+        availability: Literal["pending_review", "approved", "rejected", "blocked"]
+        if blocked:
+            availability = "blocked"
+        elif tool_schema.review_status == "approved":
+            availability = "approved"
+        elif tool_schema.review_status == "rejected":
+            availability = "rejected"
+        else:
+            availability = "pending_review"
+        return MCPToolSchemaStatus(
+            **tool_schema.model_dump(mode="python"),
+            schema_hash=_schema_hash(tool_schema),
+            source=source,
+            availability=availability,
             checks=checks,
         )
 
@@ -427,3 +764,104 @@ def _validate_connector(connector: MCPConnectorDocument) -> tuple[MCPConnectorVa
         )
     )
     return tuple(checks)
+
+
+def _validate_tool_schema(
+    tool_schema: MCPToolSchemaDocument,
+    connector: MCPConnectorStatus | None,
+) -> tuple[MCPConnectorValidationCheck, ...]:
+    checks: list[MCPConnectorValidationCheck] = []
+    checks.append(
+        MCPConnectorValidationCheck(
+            check_id="connector_link",
+            status="ok" if connector and connector.availability == "configured" else "blocked",
+            summary=(
+                f"Connector {tool_schema.server_id} is {connector.availability}."
+                if connector
+                else f"Connector {tool_schema.server_id} does not exist."
+            ),
+            remediation="Create, enable and validate the parent MCP connector before approving tool schemas.",
+        )
+    )
+    has_input_object = isinstance(tool_schema.input_schema, dict) and (
+        not tool_schema.input_schema or tool_schema.input_schema.get("type") in {None, "object"}
+    )
+    checks.append(
+        MCPConnectorValidationCheck(
+            check_id="input_schema_object",
+            status="ok" if has_input_object else "blocked",
+            summary=(
+                "Input schema is an object-compatible JSON schema."
+                if has_input_object
+                else "Input schema must be a JSON object schema."
+            ),
+            remediation="Import a JSON-schema object with properties before review.",
+        )
+    )
+    review_ok = tool_schema.review_status == "approved"
+    checks.append(
+        MCPConnectorValidationCheck(
+            check_id="tool_schema_review",
+            status="ok" if review_ok else ("blocked" if tool_schema.expose_to_llm else "warn"),
+            summary=f"Tool schema review_status={tool_schema.review_status}; expose_to_llm={tool_schema.expose_to_llm}.",
+            remediation="Approve schema review before exposing this external MCP tool to the LLM.",
+        )
+    )
+    if tool_schema.expose_to_llm:
+        connector_exposes = bool(connector and connector.expose_to_llm and connector.schema_review_status == "approved")
+        checks.append(
+            MCPConnectorValidationCheck(
+                check_id="connector_exposure_gate",
+                status="ok" if connector_exposes else "blocked",
+                summary=(
+                    "Parent connector exposure gate is approved."
+                    if connector_exposes
+                    else "Parent connector is not approved for LLM exposure."
+                ),
+                remediation="Set connector schema_review_status=approved and expose_to_llm=true before exposing tool schemas.",
+            )
+        )
+    return tuple(checks)
+
+
+def _schema_hash(tool_schema: MCPToolSchemaDocument) -> str:
+    payload = {
+        "server_id": tool_schema.server_id,
+        "tool_name": tool_schema.tool_name,
+        "input_schema": tool_schema.input_schema,
+        "output_schema": tool_schema.output_schema,
+    }
+    encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _require_connector(document: MCPConnectorConfigDocument, server_id: str) -> MCPConnectorDocument:
+    connector = next((item for item in document.connectors if item.server_id == server_id), None)
+    if connector is None:
+        raise ValueError(f"external MCP connector {server_id!r} does not exist")
+    return connector
+
+
+def _find_tool_document(
+    document: MCPConnectorConfigDocument,
+    server_id: str,
+    tool_name: str,
+) -> MCPToolSchemaDocument:
+    tool_schema = next(
+        (item for item in document.tool_schemas if item.server_id == server_id and item.tool_name == tool_name),
+        None,
+    )
+    if tool_schema is None:
+        raise ValueError(f"external MCP tool schema {server_id}/{tool_name} does not exist")
+    return tool_schema
+
+
+def _find_tool_status(
+    response: MCPConnectorConfigResponse,
+    server_id: str,
+    tool_name: str,
+) -> MCPToolSchemaStatus | None:
+    return next(
+        (item for item in response.tool_schemas if item.server_id == server_id and item.tool_name == tool_name),
+        None,
+    )

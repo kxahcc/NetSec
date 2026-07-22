@@ -85,6 +85,10 @@ import type {
   MCPConnectorMutationResponse,
   MCPConnectorStatus,
   MCPConnectorUpdateRequest,
+  MCPToolSchemaImportRequest,
+  MCPToolSchemaMutationResponse,
+  MCPToolSchemaReviewRequest,
+  MCPToolSchemaStatus,
   OperatorIntakeCommitResponse,
   OperatorIntakeHistoryResponse,
   OperatorIntakePlan,
@@ -300,6 +304,19 @@ function parseStringArrayJson(value: string, label: string): string[] {
   });
 }
 
+function parseJsonObject(value: string, label: string): Record<string, unknown> {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return {};
+  }
+  const parsed = JSON.parse(trimmed) as unknown;
+  const record = objectValue(parsed);
+  if (!record) {
+    throw new Error(`${label} must be a JSON object.`);
+  }
+  return record;
+}
+
 function parseNumberRecord(value: string): Record<string, number> {
   const trimmed = value.trim();
   if (!trimmed) {
@@ -435,6 +452,13 @@ function mcpConnectorTone(connector?: MCPConnectorStatus | null): string {
   return "neutral";
 }
 
+function mcpToolSchemaTone(schema?: MCPToolSchemaStatus | null): string {
+  if (!schema) return "neutral";
+  if (schema.availability === "approved") return "ok";
+  if (schema.availability === "blocked" || schema.availability === "rejected") return "danger";
+  return "warn";
+}
+
 function actionStatusTone(status?: string): string {
   if (status === "ready_for_retry" || status === "completed") return "ok";
   if (status === "awaiting_user") return "warn";
@@ -526,6 +550,7 @@ export default function App() {
   const [selectedModelRole, setSelectedModelRole] = useState<ModelAgentRole>("host_pentest");
   const [mcpConnectorConfig, setMcpConnectorConfig] = useState<MCPConnectorConfigResponse | null>(null);
   const [selectedMcpConnectorId, setSelectedMcpConnectorId] = useState("");
+  const [selectedMcpToolName, setSelectedMcpToolName] = useState("");
   const [currentEngagementId, setCurrentEngagementId] = useState(readStoredEngagementId);
   const [notice, setNotice] = useState("Ready.");
   const [knowledgeNotice, setKnowledgeNotice] = useState("Import or refresh runtime knowledge sources to manage the catalog.");
@@ -626,6 +651,21 @@ export default function App() {
     requireSchemaReview: true,
     schemaReviewStatus: "not_started",
     approvedToolNames: "",
+  });
+  const [mcpToolSchemaForm, setMcpToolSchemaForm] = useState({
+    toolName: "external.lookup",
+    title: "External lookup",
+    description: "Operator-reviewed external MCP tool schema.",
+    inputSchemaJson: "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"query\": {\"type\": \"string\"}\n  },\n  \"required\": [\"query\"]\n}",
+    outputSchemaJson: "{}",
+    allowedAgentRoles: "supervisor",
+    phases: "report",
+    riskLevel: "low",
+    reviewStatus: "pending",
+    exposeToLlm: false,
+    requiresHumanGate: false,
+    requiresPolicyDecision: false,
+    notes: "Imported schema is inert until reviewed and exposed.",
   });
   const [knowledgeForm, setKnowledgeForm] = useState({
     query: "web asset intelligence",
@@ -874,6 +914,13 @@ export default function App() {
   const selectedMcpConnector = useMemo(
     () => mcpConnectorConfig?.connectors.find((connector) => connector.server_id === selectedMcpConnectorId) || null,
     [mcpConnectorConfig, selectedMcpConnectorId],
+  );
+  const selectedMcpToolSchema = useMemo(
+    () =>
+      mcpConnectorConfig?.tool_schemas.find(
+        (schema) => schema.server_id === selectedMcpConnectorId && schema.tool_name === selectedMcpToolName,
+      ) || null,
+    [mcpConnectorConfig, selectedMcpConnectorId, selectedMcpToolName],
   );
   const hostModelProfile = useMemo(
     () => roleProfiles.find((profile) => profile.role === "host_pentest") || null,
@@ -1327,6 +1374,40 @@ export default function App() {
       approvedToolNames: selectedMcpConnector.approved_tool_names.join(", "),
     });
   }, [selectedMcpConnector]);
+
+  useEffect(() => {
+    if (!selectedMcpConnectorId || !mcpConnectorConfig?.tool_schemas.length) {
+      setSelectedMcpToolName("");
+      return;
+    }
+    const connectorSchemas = mcpConnectorConfig.tool_schemas.filter((schema) => schema.server_id === selectedMcpConnectorId);
+    setSelectedMcpToolName((current) =>
+      current && connectorSchemas.some((schema) => schema.tool_name === current)
+        ? current
+        : connectorSchemas[0]?.tool_name || "",
+    );
+  }, [mcpConnectorConfig, selectedMcpConnectorId]);
+
+  useEffect(() => {
+    if (!selectedMcpToolSchema) {
+      return;
+    }
+    setMcpToolSchemaForm({
+      toolName: selectedMcpToolSchema.tool_name,
+      title: selectedMcpToolSchema.title || selectedMcpToolSchema.tool_name,
+      description: selectedMcpToolSchema.description || "",
+      inputSchemaJson: JSON.stringify(selectedMcpToolSchema.input_schema || {}, null, 2),
+      outputSchemaJson: JSON.stringify(selectedMcpToolSchema.output_schema || {}, null, 2),
+      allowedAgentRoles: selectedMcpToolSchema.allowed_agent_roles.join(", "),
+      phases: selectedMcpToolSchema.phases.join(", "),
+      riskLevel: selectedMcpToolSchema.risk_level,
+      reviewStatus: selectedMcpToolSchema.review_status,
+      exposeToLlm: selectedMcpToolSchema.expose_to_llm,
+      requiresHumanGate: selectedMcpToolSchema.requires_human_gate,
+      requiresPolicyDecision: selectedMcpToolSchema.requires_policy_decision,
+      notes: selectedMcpToolSchema.notes || "",
+    });
+  }, [selectedMcpToolSchema]);
 
   async function refreshGlobal() {
     const [
@@ -2589,6 +2670,103 @@ export default function App() {
     }
   }
 
+  function mcpToolSchemaImportRequest(): MCPToolSchemaImportRequest {
+    const allowedRoles = splitListText(mcpToolSchemaForm.allowedAgentRoles);
+    const invalidRoles = allowedRoles.filter((role) => !MCP_AGENT_ROLES.includes(role));
+    if (invalidRoles.length) {
+      throw new Error(`Unsupported MCP tool schema Agent role(s): ${invalidRoles.join(", ")}.`);
+    }
+    return {
+      title: mcpToolSchemaForm.title,
+      description: mcpToolSchemaForm.description,
+      input_schema: parseJsonObject(mcpToolSchemaForm.inputSchemaJson, "MCP input schema"),
+      output_schema: parseJsonObject(mcpToolSchemaForm.outputSchemaJson, "MCP output schema"),
+      allowed_agent_roles: allowedRoles,
+      phases: splitListText(mcpToolSchemaForm.phases),
+      risk_level: mcpToolSchemaForm.riskLevel === "high" || mcpToolSchemaForm.riskLevel === "medium" ? mcpToolSchemaForm.riskLevel : "low",
+      review_status: MCP_SCHEMA_REVIEW_STATUSES.includes(mcpToolSchemaForm.reviewStatus)
+        ? (mcpToolSchemaForm.reviewStatus as MCPToolSchemaImportRequest["review_status"])
+        : "pending",
+      expose_to_llm: mcpToolSchemaForm.exposeToLlm,
+      requires_human_gate: mcpToolSchemaForm.requiresHumanGate,
+      requires_policy_decision: mcpToolSchemaForm.requiresPolicyDecision,
+      notes: mcpToolSchemaForm.notes,
+      actor_id: "operator",
+      reason: "operator imported external MCP tool schema from Web console",
+    };
+  }
+
+  function mcpToolSchemaReviewRequest(): MCPToolSchemaReviewRequest {
+    const importRequest = mcpToolSchemaImportRequest();
+    return {
+      review_status: importRequest.review_status || "pending",
+      expose_to_llm: importRequest.expose_to_llm,
+      risk_level: importRequest.risk_level,
+      allowed_agent_roles: importRequest.allowed_agent_roles,
+      phases: importRequest.phases,
+      requires_human_gate: importRequest.requires_human_gate,
+      requires_policy_decision: importRequest.requires_policy_decision,
+      notes: importRequest.notes,
+      actor_id: "operator",
+      reason: "operator reviewed external MCP tool schema from Web console",
+    };
+  }
+
+  async function importMcpToolSchema() {
+    const serverId = mcpConnectorForm.serverId.trim() || selectedMcpConnectorId;
+    const toolName = mcpToolSchemaForm.toolName.trim();
+    if (!serverId || !toolName) {
+      throw new Error("Select an MCP connector and tool name first.");
+    }
+    const payload = (await api.importMcpToolSchema(
+      serverId,
+      toolName,
+      mcpToolSchemaImportRequest(),
+    )) as MCPToolSchemaMutationResponse;
+    setMcpConnectorConfig(payload);
+    setSelectedMcpConnectorId(serverId);
+    setSelectedMcpToolName(payload.tool_schema?.tool_name || toolName);
+    setNotice(`Imported MCP tool schema ${serverId}/${toolName}; review ${payload.tool_schema?.review_status || "pending"}.`);
+    if (currentEngagementId) {
+      await inspectAgentToolCatalog();
+    }
+  }
+
+  async function reviewMcpToolSchema() {
+    const serverId = mcpConnectorForm.serverId.trim() || selectedMcpConnectorId;
+    const toolName = mcpToolSchemaForm.toolName.trim() || selectedMcpToolName;
+    if (!serverId || !toolName) {
+      throw new Error("Select an MCP tool schema first.");
+    }
+    const payload = (await api.reviewMcpToolSchema(
+      serverId,
+      toolName,
+      mcpToolSchemaReviewRequest(),
+    )) as MCPToolSchemaMutationResponse;
+    setMcpConnectorConfig(payload);
+    setSelectedMcpConnectorId(serverId);
+    setSelectedMcpToolName(payload.tool_schema?.tool_name || toolName);
+    setNotice(`Reviewed MCP tool schema ${serverId}/${toolName}; availability ${payload.tool_schema?.availability || "unknown"}.`);
+    if (currentEngagementId) {
+      await inspectAgentToolCatalog();
+    }
+  }
+
+  async function deleteMcpToolSchema() {
+    const serverId = mcpConnectorForm.serverId.trim() || selectedMcpConnectorId;
+    const toolName = mcpToolSchemaForm.toolName.trim() || selectedMcpToolName;
+    if (!serverId || !toolName) {
+      throw new Error("Select an MCP tool schema first.");
+    }
+    const payload = (await api.deleteMcpToolSchema(serverId, toolName)) as MCPToolSchemaMutationResponse;
+    setMcpConnectorConfig(payload);
+    setSelectedMcpToolName(payload.tool_schemas.find((schema) => schema.server_id === serverId)?.tool_name || "");
+    setNotice(`Deleted MCP tool schema ${serverId}/${toolName}.`);
+    if (currentEngagementId) {
+      await inspectAgentToolCatalog();
+    }
+  }
+
   async function saveRoleModelProfile() {
     const fallbackChain = parseFallbackRoutes(roleModelForm.fallbackChainJson);
     const request: ModelRoleProfileUpdateRequest = {
@@ -3834,6 +4012,169 @@ export default function App() {
               </ul>
             </div>
           ) : null}
+          <details>
+            <summary>External MCP tool schema review</summary>
+            <p className="muted">
+              Import concrete MCP tool schemas here. A schema is inert until the parent connector and the tool schema are both
+              approved and exposed.
+            </p>
+            <div className="summary-strip">
+              <span>{String(mcpConnectorConfig?.metrics.tool_schema_count || 0)} schema(s)</span>
+              <span>{String(mcpConnectorConfig?.metrics.tool_schema_pending_count || 0)} pending</span>
+              <span>{String(mcpConnectorConfig?.metrics.tool_schema_approved_count || 0)} approved</span>
+              <span>{String(mcpConnectorConfig?.metrics.tool_schema_exposed_count || 0)} exposed</span>
+            </div>
+            <div className="form-grid two-col">
+              <label>
+                Existing schema
+                <select value={selectedMcpToolName} onChange={(event) => setSelectedMcpToolName(event.target.value)}>
+                  <option value="">New schema...</option>
+                  {mcpConnectorConfig?.tool_schemas
+                    .filter((schema) => schema.server_id === selectedMcpConnectorId)
+                    .map((schema) => (
+                      <option key={`${schema.server_id}:${schema.tool_name}`} value={schema.tool_name}>
+                        {schema.tool_name} / {schema.availability}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <label>
+                Tool name
+                <input
+                  value={mcpToolSchemaForm.toolName}
+                  onChange={(event) => setMcpToolSchemaForm({ ...mcpToolSchemaForm, toolName: event.target.value })}
+                />
+              </label>
+              <label>
+                Title
+                <input
+                  value={mcpToolSchemaForm.title}
+                  onChange={(event) => setMcpToolSchemaForm({ ...mcpToolSchemaForm, title: event.target.value })}
+                />
+              </label>
+              <label>
+                Review status
+                <select
+                  value={mcpToolSchemaForm.reviewStatus}
+                  onChange={(event) => setMcpToolSchemaForm({ ...mcpToolSchemaForm, reviewStatus: event.target.value })}
+                >
+                  {MCP_SCHEMA_REVIEW_STATUSES.map((status) => (
+                    <option key={status} value={status}>
+                      {status}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Tool roles
+                <input
+                  value={mcpToolSchemaForm.allowedAgentRoles}
+                  onChange={(event) => setMcpToolSchemaForm({ ...mcpToolSchemaForm, allowedAgentRoles: event.target.value })}
+                />
+              </label>
+              <label>
+                Tool phases
+                <input
+                  value={mcpToolSchemaForm.phases}
+                  onChange={(event) => setMcpToolSchemaForm({ ...mcpToolSchemaForm, phases: event.target.value })}
+                />
+              </label>
+              <label>
+                Tool risk
+                <select
+                  value={mcpToolSchemaForm.riskLevel}
+                  onChange={(event) => setMcpToolSchemaForm({ ...mcpToolSchemaForm, riskLevel: event.target.value })}
+                >
+                  <option value="low">low</option>
+                  <option value="medium">medium</option>
+                  <option value="high">high</option>
+                </select>
+              </label>
+            </div>
+            <label>
+              Description
+              <textarea
+                value={mcpToolSchemaForm.description}
+                onChange={(event) => setMcpToolSchemaForm({ ...mcpToolSchemaForm, description: event.target.value })}
+              />
+            </label>
+            <label>
+              Input schema JSON
+              <textarea
+                spellCheck={false}
+                value={mcpToolSchemaForm.inputSchemaJson}
+                onChange={(event) => setMcpToolSchemaForm({ ...mcpToolSchemaForm, inputSchemaJson: event.target.value })}
+              />
+            </label>
+            <label>
+              Output schema JSON
+              <textarea
+                spellCheck={false}
+                value={mcpToolSchemaForm.outputSchemaJson}
+                onChange={(event) => setMcpToolSchemaForm({ ...mcpToolSchemaForm, outputSchemaJson: event.target.value })}
+              />
+            </label>
+            <div className="checkbox-row">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={mcpToolSchemaForm.exposeToLlm}
+                  onChange={(event) => setMcpToolSchemaForm({ ...mcpToolSchemaForm, exposeToLlm: event.target.checked })}
+                />
+                Expose schema to LLM
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={mcpToolSchemaForm.requiresHumanGate}
+                  onChange={(event) => setMcpToolSchemaForm({ ...mcpToolSchemaForm, requiresHumanGate: event.target.checked })}
+                />
+                Requires Human Gate
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={mcpToolSchemaForm.requiresPolicyDecision}
+                  onChange={(event) => setMcpToolSchemaForm({ ...mcpToolSchemaForm, requiresPolicyDecision: event.target.checked })}
+                />
+                Requires Policy decision
+              </label>
+            </div>
+            <label>
+              Tool schema notes
+              <textarea
+                value={mcpToolSchemaForm.notes}
+                onChange={(event) => setMcpToolSchemaForm({ ...mcpToolSchemaForm, notes: event.target.value })}
+              />
+            </label>
+            <div className="button-row">
+              <button onClick={() => runAction(importMcpToolSchema, "Import MCP tool schema failed")}>Import schema</button>
+              <button onClick={() => runAction(reviewMcpToolSchema, "Review MCP tool schema failed")}>Review schema</button>
+              <button onClick={() => runAction(deleteMcpToolSchema, "Delete MCP tool schema failed")}>Delete schema</button>
+            </div>
+            {selectedMcpToolSchema ? (
+              <div className="callout">
+                <div className="worker-report-head">
+                  <strong>{selectedMcpToolSchema.tool_name}</strong>
+                  <Badge tone={mcpToolSchemaTone(selectedMcpToolSchema)}>{selectedMcpToolSchema.availability}</Badge>
+                </div>
+                <p className="muted">
+                  hash {compact(selectedMcpToolSchema.schema_hash, 24)} · imported by {selectedMcpToolSchema.imported_by} · reviewed{" "}
+                  {selectedMcpToolSchema.reviewed_by || "-"}
+                </p>
+                <ul className="compact-list">
+                  {selectedMcpToolSchema.checks.slice(0, 4).map((check) => (
+                    <li key={check.check_id}>
+                      <strong>{check.check_id}</strong>{" "}
+                      <Badge tone={check.status === "ok" ? "ok" : check.status === "blocked" ? "danger" : "warn"}>{check.status}</Badge>
+                      <br />
+                      <span className="muted">{compact(check.summary, 150)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+          </details>
         </Panel>
 
         <Panel title="Flow State" eyebrow="Supervisor guidance" span="span-8">
@@ -3897,6 +4238,7 @@ export default function App() {
                         {String(activeAgentToolCatalog.metrics.enabled_external_mcp_server_count || 0)}/
                         {activeAgentToolCatalog.external_mcp_servers.length}
                       </span>
+                      <span>approved MCP tools {String(activeAgentToolCatalog.metrics.approved_external_mcp_tool_count || 0)}</span>
                       <span>missing {activeAgentToolCatalog.unavailable_tools.length}</span>
                       <span>unregistered {activeAgentToolCatalog.available_unregistered.length}</span>
                     </div>

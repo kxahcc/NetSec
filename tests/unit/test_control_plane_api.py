@@ -3958,6 +3958,60 @@ def test_control_plane_api_manages_external_mcp_connectors_and_tool_catalog() ->
             "/agent-tools:inspect",
             json={"agent_role": "supervisor", "current_phase": "report", "max_tools": 16},
         )
+        imported_tool = client.put(
+            "/mcp-connectors/ext-ticketing/tools/ticket.create",
+            json={
+                "title": "Create external ticket",
+                "description": "Create a reviewed ticket in an external system.",
+                "input_schema": {
+                    "type": "object",
+                    "properties": {
+                        "title": {"type": "string"},
+                        "body": {"type": "string"},
+                    },
+                    "required": ["title"],
+                },
+                "allowed_agent_roles": ["supervisor"],
+                "phases": ["report"],
+                "risk_level": "low",
+                "review_status": "pending",
+                "expose_to_llm": False,
+                "actor_id": "operator",
+            },
+        )
+        approved_connector = client.put(
+            "/mcp-connectors/ext-ticketing",
+            json={
+                "enabled": True,
+                "transport": "http",
+                "url": "http://127.0.0.1:9900/mcp",
+                "allowed_agent_roles": ["supervisor"],
+                "phases": ["report"],
+                "risk_level": "low",
+                "prompt_hint": "Use only for external report handoff after schema review.",
+                "notes": "unit test connector approved",
+                "expose_to_llm": True,
+                "require_schema_review": True,
+                "schema_review_status": "approved",
+                "approved_tool_names": ["ticket.create"],
+                "actor_id": "operator",
+            },
+        )
+        reviewed_tool = client.post(
+            "/mcp-connectors/ext-ticketing/tools/ticket.create:review",
+            json={
+                "review_status": "approved",
+                "expose_to_llm": True,
+                "risk_level": "low",
+                "allowed_agent_roles": ["supervisor"],
+                "phases": ["report"],
+                "actor_id": "operator",
+            },
+        )
+        approved_catalog = client.post(
+            "/agent-tools:inspect",
+            json={"agent_role": "supervisor", "current_phase": "report", "max_tools": 16},
+        )
         invalid = client.put(
             "/mcp-connectors/ext-broken",
             json={
@@ -3982,6 +4036,17 @@ def test_control_plane_api_manages_external_mcp_connectors_and_tool_catalog() ->
         assert catalog.json()["mcp_servers_path"] == str(mcp_store.config_path)
         assert any(server["server_id"] == "ext-ticketing" for server in catalog.json()["external_mcp_servers"])
         assert catalog.json()["metrics"]["enabled_external_mcp_server_count"] >= 1
+        assert imported_tool.status_code == 200
+        assert imported_tool.json()["tool_schema"]["availability"] == "pending_review"
+        assert imported_tool.json()["tool_schema"]["schema_hash"]
+        assert approved_connector.status_code == 200
+        assert approved_connector.json()["connector"]["schema_review_status"] == "approved"
+        assert reviewed_tool.status_code == 200
+        assert reviewed_tool.json()["tool_schema"]["availability"] == "approved"
+        assert approved_catalog.status_code == 200
+        approved_external_tools = approved_catalog.json()["external_mcp_tools"]
+        assert any(tool["tool_id"] == "external_mcp:ext-ticketing:ticket.create" and tool["callable"] for tool in approved_external_tools)
+        assert approved_catalog.json()["metrics"]["approved_external_mcp_tool_count"] >= 1
         assert invalid.status_code == 200
         assert invalid.json()["connector"]["availability"] == "invalid"
         assert "ext-broken" in mcp_store.config_path.read_text(encoding="utf-8")

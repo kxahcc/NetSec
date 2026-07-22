@@ -169,6 +169,9 @@ from .mcp_config import (
     MCPConnectorConfigResponse,
     MCPConnectorMutationResponse,
     MCPConnectorUpdate,
+    MCPToolSchemaImportRequest,
+    MCPToolSchemaMutationResponse,
+    MCPToolSchemaReviewRequest,
 )
 from .operator_intake import OperatorIntakeCommitRequest, OperatorIntakePlan, OperatorIntakeRequest
 from .operator_intake import build_operator_intake_plan
@@ -2394,6 +2397,54 @@ def create_app(
     ) -> MCPConnectorMutationResponse:
         try:
             return active_mcp_connector_store.delete(server_id, actor_id=actor_id, reason=reason)
+        except ValueError as exc:
+            raise ContractViolation(str(exc)) from exc
+
+    @app.put(
+        "/mcp-connectors/{server_id}/tools/{tool_name}",
+        response_model=MCPToolSchemaMutationResponse,
+    )
+    def import_mcp_tool_schema(
+        server_id: str,
+        tool_name: str,
+        request: MCPToolSchemaImportRequest,
+    ) -> MCPToolSchemaMutationResponse:
+        try:
+            return active_mcp_connector_store.upsert_tool_schema(server_id, tool_name, request)
+        except ValueError as exc:
+            raise ContractViolation(str(exc)) from exc
+
+    @app.post(
+        "/mcp-connectors/{server_id}/tools/{tool_name}:review",
+        response_model=MCPToolSchemaMutationResponse,
+    )
+    def review_mcp_tool_schema(
+        server_id: str,
+        tool_name: str,
+        request: MCPToolSchemaReviewRequest,
+    ) -> MCPToolSchemaMutationResponse:
+        try:
+            return active_mcp_connector_store.review_tool_schema(server_id, tool_name, request)
+        except ValueError as exc:
+            raise ContractViolation(str(exc)) from exc
+
+    @app.delete(
+        "/mcp-connectors/{server_id}/tools/{tool_name}",
+        response_model=MCPToolSchemaMutationResponse,
+    )
+    def delete_mcp_tool_schema(
+        server_id: str,
+        tool_name: str,
+        actor_id: str = Query(default="operator", min_length=1, max_length=120),
+        reason: str = Query(default="delete external MCP tool schema", max_length=800),
+    ) -> MCPToolSchemaMutationResponse:
+        try:
+            return active_mcp_connector_store.delete_tool_schema(
+                server_id,
+                tool_name,
+                actor_id=actor_id,
+                reason=reason,
+            )
         except ValueError as exc:
             raise ContractViolation(str(exc)) from exc
 

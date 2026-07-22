@@ -49,6 +49,22 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(body),
     }),
+  importMcpToolSchema: (serverId: string, toolName: string, body: unknown) =>
+    requestJson(`/mcp-connectors/${encodeURIComponent(serverId)}/tools/${encodeURIComponent(toolName)}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  reviewMcpToolSchema: (serverId: string, toolName: string, body: unknown) =>
+    requestJson(`/mcp-connectors/${encodeURIComponent(serverId)}/tools/${encodeURIComponent(toolName)}:review`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  deleteMcpToolSchema: (serverId: string, toolName: string, actorId = "operator", reason = "delete external MCP tool schema") => {
+    const params = new URLSearchParams({ actor_id: actorId, reason });
+    return requestJson(`/mcp-connectors/${encodeURIComponent(serverId)}/tools/${encodeURIComponent(toolName)}?${params.toString()}`, {
+      method: "DELETE",
+    });
+  },
   deleteMcpConnector: (serverId: string, actorId = "operator", reason = "delete external MCP connector") => {
     const params = new URLSearchParams({ actor_id: actorId, reason });
     return requestJson(`/mcp-connectors/${encodeURIComponent(serverId)}?${params.toString()}`, {
