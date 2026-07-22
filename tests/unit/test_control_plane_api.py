@@ -313,6 +313,163 @@ def test_control_plane_api_lists_and_recommends_approved_skills() -> None:
     assert "service:https" in recommended.json()["recommendations"][0]["reasons"]
 
 
+def test_control_plane_api_builds_stage1_agent_context_pack() -> None:
+    with workspace_temp_dir("api-agent-context-stage1") as temp_dir:
+        runtime_root = temp_dir / "runtime-knowledge"
+        registry = KnowledgeRegistry(root=temp_dir / "builtin-knowledge", extra_roots=(runtime_root,))
+        catalog = KnowledgeCatalogStore(runtime_root=runtime_root, registry=registry)
+        client = TestClient(create_app(knowledge_registry=registry, knowledge_catalog_store=catalog))
+        client.post(
+            "/knowledge/sources:upsert",
+            json={
+                "actor_id": "operator",
+                "source_id": "stage1-agent-context-note",
+                "title": "Stage1 Agent Context Note",
+                "body": (
+                    "# Stage1 Agent Context Note\n\n"
+                    "For Web Asset Intelligence, combine approved scope, web surface services, exposure candidates, "
+                    "evidence ids, and safe recon skills before any host handoff.\n"
+                ),
+                "source_type": "imported_file",
+                "status": "active",
+                "trust_level": "operator_reviewed",
+                "summary": "Operator-reviewed Stage1 agent context guidance.",
+                "tags": ["web", "stage1", "agent-context"],
+                "applies_to": {
+                    "technologies": ["generic-web"],
+                    "services": ["http", "https"],
+                    "vulnerability_families": ["exposure"],
+                    "asset_types": ["subdomain"],
+                    "stages": ["web_asset"],
+                },
+            },
+        )
+        client.post("/engagements", json={"engagement_id": "eng-agent-context-stage1", "root_domains": ["example.test"]})
+        ingested = client.post(
+            "/engagements/eng-agent-context-stage1/assets:ingest",
+            json={
+                "discoveries": [
+                    {
+                        "asset_type": "subdomain",
+                        "value": "www.example.test",
+                        "source_id": "manual-1",
+                        "source_type": "operator_manual",
+                    }
+                ]
+            },
+        )
+        asset_id = ingested.json()["assets"][0]["asset_id"]
+        client.post(
+            "/engagements/eng-agent-context-stage1/assets:approve",
+            json={"asset_ids": [asset_id], "actor_id": "operator"},
+        )
+        client.post(
+            "/engagements/eng-agent-context-stage1/web-surface:probe",
+            json={"asset_ids": [asset_id], "actor_id": "operator", "profile": {"dry_run": True}},
+        )
+
+        context = client.post(
+            "/engagements/eng-agent-context-stage1/agent-context",
+            json={
+                "agent_role": "web_asset_intelligence",
+                "explicit_goal": "Build the Stage1 Web attack-surface plan.",
+                "max_knowledge_hits": 3,
+                "max_skill_recommendations": 3,
+            },
+        )
+
+        payload = context.json()
+        assert context.status_code == 200
+        assert payload["schema_version"] == "netsec.agent_context/1"
+        assert payload["agent_role"] == "web_asset_intelligence"
+        assert payload["target_asset_ids"] == [asset_id]
+        assert payload["skill_recommendations"][0]["skill"]["name"] == "web-safe-recon"
+        assert payload["knowledge_hits"][0]["source"]["source_id"] == "stage1-agent-context-note"
+        assert "rce_exploit" in payload["safety_policy"]["blocked_tool_groups"]
+        assert "Build the Stage1 Web attack-surface plan." in payload["prompt_brief"]["task_prompt"]
+        assert payload["context_fingerprint"]
+
+
+def test_control_plane_api_builds_host_agent_context_pack_for_prepared_run() -> None:
+    with workspace_temp_dir("api-agent-context-host") as temp_dir:
+        runtime_root = temp_dir / "runtime-knowledge"
+        registry = KnowledgeRegistry(root=temp_dir / "builtin-knowledge", extra_roots=(runtime_root,))
+        catalog = KnowledgeCatalogStore(runtime_root=runtime_root, registry=registry)
+        client = TestClient(create_app(knowledge_registry=registry, knowledge_catalog_store=catalog))
+        client.post(
+            "/knowledge/sources:upsert",
+            json={
+                "actor_id": "operator",
+                "source_id": "host-agent-context-note",
+                "title": "Host Agent Context Note",
+                "body": (
+                    "# Host Agent Context Note\n\n"
+                    "For Host Pentest, keep proof loops target-bound, require callback or readback evidence for "
+                    "command primitive claims, and pause for high-risk approval.\n"
+                ),
+                "source_type": "imported_file",
+                "status": "active",
+                "trust_level": "operator_reviewed",
+                "summary": "Operator-reviewed Host Agent context guidance.",
+                "tags": ["host", "stage2", "agent-context"],
+                "applies_to": {
+                    "technologies": ["generic-web"],
+                    "services": ["http", "https"],
+                    "vulnerability_families": ["exposure"],
+                    "asset_types": ["subdomain"],
+                    "stages": ["host_pentest"],
+                },
+            },
+        )
+        client.post("/engagements", json={"engagement_id": "eng-agent-context-host", "root_domains": ["example.test"]})
+        ingested = client.post(
+            "/engagements/eng-agent-context-host/assets:ingest",
+            json={
+                "discoveries": [
+                    {
+                        "asset_type": "subdomain",
+                        "value": "www.example.test",
+                        "source_id": "manual-1",
+                        "source_type": "operator_manual",
+                    }
+                ]
+            },
+        )
+        asset_id = ingested.json()["assets"][0]["asset_id"]
+        client.post(
+            "/engagements/eng-agent-context-host/assets:approve",
+            json={"asset_ids": [asset_id], "actor_id": "operator"},
+        )
+        client.post(
+            "/engagements/eng-agent-context-host/web-surface:probe",
+            json={"asset_ids": [asset_id], "actor_id": "operator", "profile": {"dry_run": True}},
+        )
+        prepared = client.post(
+            "/engagements/eng-agent-context-host/host-runs:prepare",
+            json={"asset_ids": [asset_id], "actor_id": "operator", "max_steps": 3},
+        )
+        run_id = prepared.json()["host_runs"][0]["run_id"]
+
+        context = client.post(
+            "/engagements/eng-agent-context-host/agent-context",
+            json={
+                "agent_role": "auto",
+                "host_run_id": run_id,
+                "explicit_goal": "Continue the Host proof loop without losing evidence discipline.",
+                "max_knowledge_hits": 3,
+            },
+        )
+
+        payload = context.json()
+        assert context.status_code == 200
+        assert payload["agent_role"] == "host_pentest"
+        assert payload["host_run"]["run_id"] == run_id
+        assert payload["target_asset_ids"] == [asset_id]
+        assert payload["knowledge_hits"][0]["source"]["source_id"] == "host-agent-context-note"
+        assert "checkpoint_resume" in payload["safety_policy"]["human_gate_points"]
+        assert "Host run" in payload["prompt_brief"]["task_prompt"]
+
+
 def test_control_plane_api_runs_passive_discovery_and_ingests_candidates() -> None:
     client = TestClient(create_app())
     created = client.post(

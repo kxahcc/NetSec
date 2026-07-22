@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import hashlib
+import json
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -35,6 +38,7 @@ from netsec_knowledge_service import (
     KnowledgeReindexRequest,
     KnowledgeReindexResponse,
     KnowledgeRegistry,
+    KnowledgeSearchHit,
     KnowledgeSearchResponse,
     KnowledgeSource,
     KnowledgeSourceStatusUpdateRequest,
@@ -361,6 +365,63 @@ class KnowledgeIndexRunListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     index_runs: tuple[KnowledgeIndexRunRecord, ...] = Field(default_factory=tuple)
+
+
+class AgentContextRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    agent_role: Literal["auto", "supervisor", "web_asset_intelligence", "host_pentest"] = "auto"
+    asset_ids: tuple[str, ...] = Field(default_factory=tuple)
+    host_run_id: str | None = None
+    explicit_goal: str | None = None
+    max_knowledge_hits: int = Field(default=5, ge=1, le=10)
+    max_skill_recommendations: int = Field(default=5, ge=1, le=10)
+    include_untrusted_knowledge: bool = True
+    include_expired_knowledge: bool = False
+
+
+class AgentSafetyPolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    allowed_tool_groups: tuple[str, ...] = Field(default_factory=tuple)
+    blocked_tool_groups: tuple[str, ...] = Field(default_factory=tuple)
+    human_gate_points: tuple[str, ...] = Field(default_factory=tuple)
+    evidence_requirements: tuple[str, ...] = Field(default_factory=tuple)
+    usage_policy: str
+
+
+class AgentPromptBrief(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    system_prompt: str
+    task_prompt: str
+    phase_notes: tuple[str, ...] = Field(default_factory=tuple)
+    recommended_actions: tuple[str, ...] = Field(default_factory=tuple)
+    citations: tuple[KnowledgeSearchHit, ...] = Field(default_factory=tuple)
+
+
+class AgentContextResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal["netsec.agent_context/1"] = "netsec.agent_context/1"
+    engagement_id: str
+    agent_role: Literal["supervisor", "web_asset_intelligence", "host_pentest"]
+    current_phase: str
+    requested_goal: str | None = None
+    scope_snapshot: ScopePolicySnapshot
+    target_asset_ids: tuple[str, ...] = Field(default_factory=tuple)
+    target_assets: tuple[Asset, ...] = Field(default_factory=tuple)
+    host_run: HostRunRecord | None = None
+    flow_state: FlowStateResponse
+    web_assessment: WebAssessmentResponse
+    model_provider: ModelProviderStatus | None = None
+    skill_context: SkillRecommendationContext
+    skill_recommendations: tuple[SkillRecommendation, ...] = Field(default_factory=tuple)
+    knowledge_query: KnowledgeQuery
+    knowledge_hits: tuple[KnowledgeSearchHit, ...] = Field(default_factory=tuple)
+    safety_policy: AgentSafetyPolicy
+    prompt_brief: AgentPromptBrief
+    context_fingerprint: str
 
 
 class HandoffPreviewRequest(BaseModel):
@@ -1046,6 +1107,19 @@ def create_app(
             )
         return active_knowledge_registry.search(request)
 
+    @app.post("/engagements/{engagement_id}/agent-context", response_model=AgentContextResponse)
+    def build_agent_context(engagement_id: str, request: AgentContextRequest) -> AgentContextResponse:
+        return _build_agent_context_response(
+            engagement_id,
+            request,
+            store=active_store,
+            model_config_store=active_model_config_store,
+            skill_registry=active_skill_registry,
+            knowledge_registry=active_knowledge_registry,
+            knowledge_sql_store=active_knowledge_sql_store,
+            knowledge_embedding_provider=active_knowledge_embedding_provider,
+        )
+
     @app.post("/knowledge/sources:upsert", response_model=KnowledgeCatalogMutationResponse)
     def upsert_knowledge_source(request: KnowledgeSourceUpsertRequest) -> KnowledgeCatalogMutationResponse:
         try:
@@ -1351,6 +1425,121 @@ def _web_assessment_response(
     )
 
 
+def _build_agent_context_response(
+    engagement_id: str,
+    request: AgentContextRequest,
+    *,
+    store: ControlPlaneStore,
+    model_config_store: LocalModelConfigStore,
+    skill_registry: SkillRegistry,
+    knowledge_registry: KnowledgeRegistry,
+    knowledge_sql_store: KnowledgeSqlCatalogStore | None,
+    knowledge_embedding_provider: Any | None,
+) -> AgentContextResponse:
+    engagement = store.get_engagement(engagement_id)
+    assets = store.list_assets(engagement_id)
+    host_runs = store.list_host_runs(engagement_id)
+    assessment = store.get_web_assessment(engagement_id)
+    try:
+        model_provider = model_config_store.get_status()
+    except ValueError:
+        model_provider = None
+    flow_state = _build_flow_state(
+        engagement_id,
+        assets=assets,
+        assessment=assessment,
+        host_runs=host_runs,
+        model_provider=model_provider,
+    )
+    target_assets = _select_agent_context_assets(
+        engagement_id,
+        request.asset_ids,
+        assets=assets,
+        host_runs=host_runs,
+        current_phase=flow_state.current_phase,
+        preferred_host_run_id=request.host_run_id,
+    )
+    host_run = _select_agent_host_run(host_runs, request.host_run_id, target_assets)
+    agent_role = _resolve_agent_role(request.agent_role, flow_state.current_phase, host_run=host_run)
+    web_assessment = _web_assessment_response(engagement_id, assessment)
+    skill_context = _build_agent_skill_context(
+        target_assets=target_assets,
+        assessment=assessment,
+        host_run=host_run,
+        scope_snapshot=engagement.scope_snapshot,
+        current_phase=flow_state.current_phase,
+        max_results=request.max_skill_recommendations,
+    )
+    skill_recommendations = skill_registry.recommend(skill_context)
+    knowledge_query = _build_agent_knowledge_query(
+        request,
+        agent_role=agent_role,
+        target_assets=target_assets,
+        assessment=assessment,
+        host_run=host_run,
+        flow_state=flow_state,
+    )
+    knowledge_hits = _search_agent_knowledge(
+        knowledge_query,
+        knowledge_registry=knowledge_registry,
+        knowledge_sql_store=knowledge_sql_store,
+        knowledge_embedding_provider=knowledge_embedding_provider,
+    )
+    knowledge_hits = tuple(knowledge_hits[: request.max_knowledge_hits])
+    safety_policy = _build_agent_safety_policy(
+        agent_role=agent_role,
+        flow_state=flow_state,
+        host_run=host_run,
+    )
+    prompt_brief = _build_agent_prompt_brief(
+        engagement_id=engagement_id,
+        request=request,
+        agent_role=agent_role,
+        flow_state=flow_state,
+        target_assets=target_assets,
+        assessment=assessment,
+        host_run=host_run,
+        skill_recommendations=skill_recommendations,
+        knowledge_hits=knowledge_hits,
+        safety_policy=safety_policy,
+    )
+    payload_for_hash = {
+        "schema_version": "netsec.agent_context/1",
+        "engagement_id": engagement_id,
+        "agent_role": agent_role,
+        "requested_goal": request.explicit_goal,
+        "current_phase": flow_state.current_phase,
+        "target_asset_ids": [asset.asset_id for asset in target_assets],
+        "host_run_id": host_run.run_id if host_run else None,
+        "flow_state": flow_state.model_dump(mode="json"),
+        "web_assessment": web_assessment.model_dump(mode="json"),
+        "skill_recommendations": [rec.model_dump(mode="json") for rec in skill_recommendations],
+        "knowledge_hits": [hit.model_dump(mode="json") for hit in knowledge_hits],
+        "safety_policy": safety_policy.model_dump(mode="json"),
+        "prompt_brief": prompt_brief.model_dump(mode="json"),
+    }
+    return AgentContextResponse(
+        engagement_id=engagement_id,
+        agent_role=agent_role,
+        current_phase=flow_state.current_phase,
+        requested_goal=request.explicit_goal,
+        scope_snapshot=engagement.scope_snapshot,
+        target_asset_ids=tuple(asset.asset_id for asset in target_assets),
+        target_assets=target_assets,
+        host_run=host_run,
+        flow_state=flow_state,
+        web_assessment=web_assessment,
+        model_provider=model_provider,
+        skill_context=skill_context,
+        skill_recommendations=skill_recommendations,
+        knowledge_query=knowledge_query,
+        knowledge_hits=knowledge_hits,
+        safety_policy=safety_policy,
+        prompt_brief=prompt_brief,
+        context_fingerprint=_agent_context_fingerprint(payload_for_hash),
+    )
+
+
 def _engagement_summary(
     record: EngagementRecord,
     *,
@@ -1374,6 +1563,354 @@ def _engagement_summary(
         ready_for_handoff=flow_state.ready_for_handoff,
         metrics=flow_state.metrics,
     )
+
+
+def _resolve_agent_role(
+    requested_role: Literal["auto", "supervisor", "web_asset_intelligence", "host_pentest"],
+    current_phase: str,
+    *,
+    host_run: HostRunRecord | None,
+) -> Literal["supervisor", "web_asset_intelligence", "host_pentest"]:
+    if requested_role != "auto":
+        return "web_asset_intelligence" if requested_role == "web_asset_intelligence" else requested_role
+    if host_run is not None or current_phase in {"stage2_handoff", "host_run_start", "host_pentest_running", "host_run_review"}:
+        return "host_pentest"
+    if current_phase in {"asset_discovery", "scope_confirmation", "web_surface_assessment", "web_surface_coverage"}:
+        return "web_asset_intelligence"
+    return "supervisor"
+
+
+def _select_agent_context_assets(
+    engagement_id: str,
+    requested_asset_ids: tuple[str, ...],
+    *,
+    assets: tuple[Asset, ...],
+    host_runs: tuple[HostRunRecord, ...],
+    current_phase: str,
+    preferred_host_run_id: str | None,
+) -> tuple[Asset, ...]:
+    by_id = {asset.asset_id: asset for asset in assets}
+    if requested_asset_ids:
+        selected: list[Asset] = []
+        for asset_id in requested_asset_ids:
+            asset = by_id.get(asset_id)
+            if asset is None:
+                raise ContractViolation(f"unknown asset {asset_id}")
+            selected.append(asset)
+        return tuple(selected)
+    host_run = _select_agent_host_run(host_runs, preferred_host_run_id, ())
+    if host_run is not None:
+        target_asset = by_id.get(host_run.handoff.target.asset_id or "")
+        if target_asset is not None:
+            return (target_asset,)
+    approved_assets = tuple(asset for asset in assets if asset.status is AssetStatus.APPROVED)
+    if approved_assets:
+        if current_phase in {"stage2_handoff", "host_run_start", "host_pentest_running", "host_run_review"}:
+            return approved_assets
+        return approved_assets[:1]
+    return assets[:1]
+
+
+def _select_agent_host_run(
+    host_runs: tuple[HostRunRecord, ...],
+    requested_host_run_id: str | None,
+    target_assets: tuple[Asset, ...],
+) -> HostRunRecord | None:
+    if requested_host_run_id:
+        for host_run in host_runs:
+            if host_run.run_id == requested_host_run_id:
+                return host_run
+        raise ContractViolation(f"unknown host run {requested_host_run_id}")
+    target_asset_ids = {asset.asset_id for asset in target_assets}
+    for host_run in sorted(host_runs, key=_host_run_context_sort_key):
+        if host_run.handoff.target.asset_id and host_run.handoff.target.asset_id in target_asset_ids:
+            return host_run
+    if host_runs:
+        return sorted(host_runs, key=_host_run_context_sort_key)[0]
+    return None
+
+
+def _host_run_context_sort_key(record: HostRunRecord) -> tuple[int, datetime, str]:
+    priority = {
+        "running": 0,
+        "prepared": 1,
+        "queued": 2,
+        "succeeded": 3,
+        "failed": 4,
+        "cancelled": 5,
+    }
+    return (priority.get(record.status.value, 99), record.created_at, record.run_id)
+
+
+def _build_agent_skill_context(
+    *,
+    target_assets: tuple[Asset, ...],
+    assessment: WebAssessmentRecord | None,
+    host_run: HostRunRecord | None,
+    scope_snapshot: ScopePolicySnapshot,
+    current_phase: str,
+    max_results: int,
+) -> SkillRecommendationContext:
+    technologies = _unique_terms(
+        *(
+            [
+                *(assessment.web_surface.technologies if assessment else ()),
+                *(
+                    technology
+                    for observation in (assessment.web_surface.service_observations if assessment else ())
+                    for technology in observation.technologies
+                ),
+            ]
+        )
+    )
+    services = _unique_terms(
+        *(
+            [
+                *(assessment.web_surface.services if assessment else ()),
+                *(
+                    observation.service
+                    for observation in (assessment.web_surface.service_observations if assessment else ())
+                ),
+                *(
+                    str(findings.get("service"))
+                    for findings in (host_run.handoff.service_findings if host_run else ())
+                    if isinstance(findings, dict) and findings.get("service")
+                ),
+            ]
+        )
+    )
+    vulnerability_families = _unique_terms(
+        *(
+            [
+                *(finding.category for finding in (assessment.candidate_findings if assessment else ())),
+                *(
+                    str(finding.get("category"))
+                    for finding in (host_run.handoff.service_findings if host_run else ())
+                    if isinstance(finding, dict) and finding.get("category")
+                ),
+                *(
+                    finding.title
+                    for finding in (assessment.candidate_findings if assessment else ())
+                    if finding.title
+                ),
+            ]
+        )
+    )
+    asset_type = target_assets[0].asset_type if len(target_assets) == 1 else (target_assets[0].asset_type if target_assets else None)
+    risk_mode = host_run.handoff.risk_mode if host_run is not None else scope_snapshot.risk_mode
+    return SkillRecommendationContext(
+        technologies=technologies,
+        services=services,
+        vulnerability_families=vulnerability_families,
+        asset_type=asset_type,
+        risk_mode=risk_mode,
+        max_results=max_results,
+    )
+
+
+def _build_agent_knowledge_query(
+    request: AgentContextRequest,
+    *,
+    agent_role: str,
+    target_assets: tuple[Asset, ...],
+    assessment: WebAssessmentRecord | None,
+    host_run: HostRunRecord | None,
+    flow_state: FlowStateResponse,
+) -> KnowledgeQuery:
+    technologies = _unique_terms(
+        *(
+            [
+                *(assessment.web_surface.technologies if assessment else ()),
+                *(
+                    technology
+                    for observation in (assessment.web_surface.service_observations if assessment else ())
+                    for technology in observation.technologies
+                ),
+            ]
+        )
+    )
+    services = _unique_terms(
+        *(
+            [
+                *(assessment.web_surface.services if assessment else ()),
+                *(
+                    observation.service
+                    for observation in (assessment.web_surface.service_observations if assessment else ())
+                ),
+                *((host_run.handoff.target.service,) if host_run and host_run.handoff.target.service else ()),
+            ]
+        )
+    )
+    vulnerability_families = _unique_terms(
+        *(
+            [
+                *(finding.category for finding in (assessment.candidate_findings if assessment else ())),
+                *(finding.title for finding in (assessment.candidate_findings if assessment else ())),
+                *(
+                    str(finding.get("category"))
+                    for finding in (host_run.handoff.service_findings if host_run else ())
+                    if isinstance(finding, dict) and finding.get("category")
+                ),
+            ]
+        )
+    )
+    asset_types = _unique_terms(*(asset.asset_type.value for asset in target_assets))
+    role_stage = _agent_role_stage(agent_role)
+    query_parts = [
+        request.explicit_goal or "",
+        agent_role,
+        flow_state.current_phase,
+        role_stage,
+        *[asset.value for asset in target_assets],
+        *(assessment.web_surface.urls if assessment else ()),
+        *(assessment.web_surface.observed_paths if assessment else ()),
+        *(assessment.web_surface.api_endpoints if assessment else ()),
+        *(assessment.web_surface.admin_interfaces if assessment else ()),
+        *(assessment.web_surface.login_interfaces if assessment else ()),
+        *(assessment.web_surface.exposure_signals if assessment else ()),
+        *technologies,
+        *services,
+        *vulnerability_families,
+        *flow_state.recommended_actions,
+        *(host_run.handoff.skill_refs if host_run else ()),
+    ]
+    return KnowledgeQuery(
+        query=" ".join(part for part in query_parts if part).strip(),
+        technologies=technologies,
+        services=services,
+        vulnerability_families=vulnerability_families,
+        asset_types=asset_types,
+        stages=_unique_terms(role_stage, flow_state.current_phase),
+        tags=_unique_terms(agent_role, role_stage, "web" if agent_role == "web_asset_intelligence" else "host"),
+        include_untrusted=request.include_untrusted_knowledge,
+        include_expired=request.include_expired_knowledge,
+        max_results=request.max_knowledge_hits,
+    )
+
+
+def _search_agent_knowledge(
+    query: KnowledgeQuery,
+    *,
+    knowledge_registry: KnowledgeRegistry,
+    knowledge_sql_store: KnowledgeSqlCatalogStore | None,
+    knowledge_embedding_provider: Any | None,
+) -> tuple[KnowledgeSearchHit, ...]:
+    if knowledge_sql_store is not None and knowledge_sql_store.has_indexed_documents():
+        return knowledge_sql_store.search(query, embedding_provider=knowledge_embedding_provider).hits
+    return knowledge_registry.search(query).hits
+
+
+def _build_agent_safety_policy(
+    *,
+    agent_role: str,
+    flow_state: FlowStateResponse,
+    host_run: HostRunRecord | None,
+) -> AgentSafetyPolicy:
+    if agent_role == "web_asset_intelligence":
+        return AgentSafetyPolicy(
+            allowed_tool_groups=("passive_osint", "dns_resolution", "web_surface_safe_probe", "knowledge_lookup", "skill_lookup"),
+            blocked_tool_groups=("rce_exploit", "credential_attack", "impact_test", "post_exploitation", "blind_fuzzing"),
+            human_gate_points=("scope_confirmation", "web_surface_assessment", "stage2_handoff"),
+            evidence_requirements=(
+                "Banner, title, or single string matches are weak signals only.",
+                "Tool attempts are not success without current target-side evidence.",
+                "Every conclusion must keep source, TTL state, and evidence ids attached.",
+            ),
+            usage_policy=(
+                "Stage 1 remains non-destructive and target-bound. Candidate assets stay candidates until scope confirmation; "
+                "deeper exploitation and host control remain gated to Stage 2."
+            ),
+        )
+    return AgentSafetyPolicy(
+        allowed_tool_groups=("service_recheck", "safe_validation", "poc_validation", "session_management", "knowledge_lookup", "skill_lookup"),
+        blocked_tool_groups=("mass_spray", "credential_attack", "impact_test", "destructive_action"),
+        human_gate_points=("stage2_handoff", "high_risk_action_approval", "checkpoint_resume"),
+        evidence_requirements=(
+            "A command attempt is not success unless current callback, readback, session, or before/after evidence proves it.",
+            "High-risk actions must pause for user approval before execution.",
+            "Failure must be categorized by output, dependency, environment, or policy gate before retrying.",
+        ),
+        usage_policy=(
+            "Stage 2 only runs on approved and Web-assessed targets with explicit handoff. High-risk actions stay serial and "
+            "evidence-first."
+        ),
+    )
+
+
+def _build_agent_prompt_brief(
+    *,
+    engagement_id: str,
+    request: AgentContextRequest,
+    agent_role: str,
+    flow_state: FlowStateResponse,
+    target_assets: tuple[Asset, ...],
+    assessment: WebAssessmentRecord | None,
+    host_run: HostRunRecord | None,
+    skill_recommendations: tuple[SkillRecommendation, ...],
+    knowledge_hits: tuple[KnowledgeSearchHit, ...],
+    safety_policy: AgentSafetyPolicy,
+) -> AgentPromptBrief:
+    target_summary = ", ".join(f"{asset.asset_type.value}:{asset.value}" for asset in target_assets[:4]) or "no explicit target"
+    top_skill_names = ", ".join(rec.skill.name for rec in skill_recommendations[:3]) or "none"
+    top_knowledge_sources = ", ".join(hit.source.source_id for hit in knowledge_hits[:3]) or "none"
+    system_prompt = (
+        f"You are NetSec Agent acting as {agent_role} for engagement {engagement_id}. "
+        f"Work only inside approved scope and the current stage gates. {safety_policy.usage_policy}"
+    )
+    task_prompt_parts = [
+        request.explicit_goal or "",
+        f"Current phase: {flow_state.current_phase}.",
+        f"Target assets: {target_summary}.",
+        f"Recommended skills: {top_skill_names}.",
+        f"Relevant knowledge: {top_knowledge_sources}.",
+    ]
+    if assessment and assessment.web_surface.urls:
+        task_prompt_parts.append(f"Latest Web surface URLs: {', '.join(assessment.web_surface.urls[:4])}.")
+    if host_run is not None:
+        task_prompt_parts.append(f"Host run {host_run.run_id} is {host_run.status.value} with risk mode {host_run.handoff.risk_mode.value}.")
+    task_prompt_parts.append("Use evidence-backed reasoning, keep citations attached, and stop for gates.")
+    return AgentPromptBrief(
+        system_prompt=system_prompt,
+        task_prompt=" ".join(part for part in task_prompt_parts if part).strip(),
+        phase_notes=tuple(_dedupe_preserve_order([flow_state.current_phase, *flow_state.blockers[:3], *flow_state.recommended_actions[:3]])),
+        recommended_actions=flow_state.recommended_actions,
+        citations=knowledge_hits,
+    )
+
+
+def _agent_context_fingerprint(payload: dict[str, Any]) -> str:
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _agent_role_stage(agent_role: str) -> str:
+    if agent_role == "web_asset_intelligence":
+        return "web_asset"
+    if agent_role == "host_pentest":
+        return "host_pentest"
+    return "reporting"
+
+
+def _unique_terms(*values: object) -> tuple[str, ...]:
+    return tuple(
+        _dedupe_preserve_order(
+            str(value).strip().lower()
+            for value in values
+            if str(value).strip()
+        )
+    )
+
+
+def _dedupe_preserve_order(values: Iterable[object]) -> tuple[str, ...]:
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for raw in values:
+        value = str(raw).strip()
+        if not value or value in seen:
+            continue
+        seen.add(value)
+        ordered.append(value)
+    return tuple(ordered)
 
 
 def _build_flow_state(
