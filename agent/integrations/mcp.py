@@ -34,7 +34,12 @@ def registry_to_mcp_tools(
     include_bootstrap: bool = False,
     index_only: bool = False,
 ) -> list[dict[str, Any]]:
-    """Return MCP-compatible tool descriptors from the internal registry."""
+    """Return Tool Runtime descriptors from the internal registry.
+
+    The wire shape remains MCP-compatible so the legacy bridge and external
+    clients can reuse it, but V2 treats these as native Tool Runtime
+    capabilities by default.
+    """
 
     tools: list[dict[str, Any]] = list(mcp_bootstrap_tools()) if include_bootstrap else []
     registry_tools = _registry_index_tools(registry, phase=phase) if index_only else registry.to_deepseek_tools(phase=phase)
@@ -93,8 +98,8 @@ def mcp_bootstrap_tools() -> list[dict[str, Any]]:
         },
         {
             "name": "resource_read",
-            "title": "Read MCP Resource",
-            "description": "Read a NetSec MCP resource such as inventory, context, session, runs, or skills.",
+            "title": "Read Tool Runtime Resource",
+            "description": "Read a NetSec Tool Runtime resource such as inventory, context, session, runs, or skills.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -108,8 +113,8 @@ def mcp_bootstrap_tools() -> list[dict[str, Any]]:
         },
         {
             "name": "prompt_get",
-            "title": "Load MCP Prompt",
-            "description": "Load a NetSec MCP prompt such as tool, run, trace, or skill brief.",
+            "title": "Load Tool Runtime Prompt",
+            "description": "Load a NetSec Tool Runtime prompt such as tool, run, trace, or skill brief.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -124,7 +129,7 @@ def mcp_bootstrap_tools() -> list[dict[str, Any]]:
         {
             "name": "tool_call",
             "title": "Call Registered Kali Tool",
-            "description": "Call a registered Kali tool by tool_id through MCP. Policy and evidence still apply.",
+            "description": "Call a registered native Kali/tool adapter by tool_id. Policy and evidence still apply.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -163,7 +168,7 @@ def call_registered_tool(
     mode: str | None = None,
     require_human_gate_for: tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
-    """Execute a registry tool through the MCP tool service path."""
+    """Execute a registry tool through the native Tool Runtime service path."""
 
     config = load_app_config(config_path)
     apply_runtime_environment(config)
@@ -220,7 +225,7 @@ def call_registered_tool(
             if session_store is not None:
                 session_store.write_snapshot("tools.json", registry.list(include_hidden=True))
                 session_store.record_event(
-                    "mcp_tool_registration_enabled",
+                    "tool_runtime_tool_registration_enabled",
                     {
                         "tool_id": registered.id,
                         "binary": registered.binary,
@@ -229,7 +234,7 @@ def call_registered_tool(
                     },
                 )
             store.record_event(
-                "mcp_tool_registration_enabled",
+                "tool_runtime_tool_registration_enabled",
                 {
                     "tool_id": registered.id,
                     "binary": registered.binary,
@@ -288,7 +293,7 @@ def _unknown_tool_result(
     artifact_path = store.write_tool_artifact(f"unknown_tool_{_safe_artifact_name(tool_id)}", "stdout", stdout, suffix="json")
     output = ToolOutput(
         tool_id=tool_id,
-        command=("mcp", "tools/call", tool_id),
+        command=("tool-runtime", "tool_call", tool_id),
         status="invalid_arguments",
         returncode=1,
         stdout=stdout,
@@ -309,7 +314,7 @@ def _unknown_tool_result(
     store.record_tool_output(output)
     if session_store is not None:
         session_store.record_event(
-            "mcp_unknown_tool_call",
+            "tool_runtime_unknown_tool_call",
             {
                 "tool_id": tool_id,
                 "status": output.status,
@@ -355,7 +360,7 @@ def _hidden_tool_result(
         "type": "hidden_tool_call",
         "tool_id": tool_id,
         "status": "blocked",
-        "error": "This tool is hidden from model-facing MCP calls and reserved for operator-reviewed baseline use.",
+        "error": "This tool is hidden from model-facing Tool Runtime calls and reserved for operator-reviewed baseline use.",
         "guidance": (
             "Use visible generic capabilities instead: tool_search/tool_detail, local_file_write_artifact, "
             "python_probe_runner, kali_bash_exec/status/kill, target_shell_command, curl_http_probe, "
@@ -367,7 +372,7 @@ def _hidden_tool_result(
     artifact_path = store.write_tool_artifact(f"hidden_tool_{_safe_artifact_name(tool_id)}", "stdout", stdout, suffix="json")
     output = ToolOutput(
         tool_id=tool_id,
-        command=("mcp", "tools/call", tool_id),
+        command=("tool-runtime", "tool_call", tool_id),
         status="blocked",
         returncode=None,
         stdout=stdout,
@@ -471,7 +476,7 @@ def call_bootstrap_tool(
                 config_path=config_path,
                 tools_path=tools_path,
                 tool_id=nested_tool_id,
-                arguments={**nested_arguments, "reason": reason or "dynamic MCP tool_call"},
+                arguments={**nested_arguments, "reason": reason or "dynamic native tool_call"},
                 execute=execute,
                 confirmed=confirmed,
                 registry=registry,
@@ -514,7 +519,7 @@ def call_bootstrap_tool(
     decision = _bootstrap_decision(tool_id, arguments)
     if session_store is not None:
         session_store.record_event(
-            "mcp_bootstrap_tool_call",
+            "tool_runtime_bootstrap_tool_call",
             {
                 "tool_id": tool_id,
                 "status": status,
@@ -533,7 +538,7 @@ def call_bootstrap_tool(
         "structuredContent": {
             "tool": {
                 "id": tool_id,
-                "category": "mcp_bootstrap",
+                "category": "tool_runtime_bootstrap",
                 "risk_level": "dynamic" if tool_id == "tool_call" else "low",
                 "requires_human_gate": False,
             },
@@ -551,7 +556,7 @@ def call_bootstrap_tool(
 
 
 def mcp_tools_to_deepseek_tools(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Convert MCP tool descriptors to DeepSeek/OpenAI-style function tools."""
+    """Convert Tool Runtime/MCP-compatible descriptors to DeepSeek/OpenAI-style function tools."""
 
     converted: list[dict[str, Any]] = []
     for tool in tools:
@@ -981,7 +986,7 @@ def mcp_prompt_content(
                         {
                             "tool_service": {
                                 "kind": "capability_level_kali_tool_service",
-                                "call_path": "LLM -> MCP tools/list schema -> MCP tools/call -> registry -> policy -> executor -> parser -> evidence/session",
+                                "call_path": "LLM -> stable function tools -> Tool Runtime tool_call -> registry -> policy -> executor -> parser -> evidence/session",
                                 "cache_pattern": (
                                     "The main Agent prompt keeps a stable prefix and append-only deltas. "
                                     "Use tool_search/tool_detail/resource_read instead of expecting all schemas, state, or raw evidence in every turn."
@@ -1003,7 +1008,7 @@ def mcp_prompt_content(
                                     ),
                                     "target_shell_command": (
                                         "Target-evidence execution surface when explicit target metadata helps "
-                                        "produce L4/L5 proof; still executed through MCP tools/call."
+                                        "produce L4/L5 proof; still executed through Tool Runtime tool_call."
                                     ),
                                 },
                             },
@@ -1169,7 +1174,7 @@ def _bootstrap_annotations(tool_id: str) -> dict[str, Any]:
         "readOnlyHint": tool_id != "tool_call",
         "destructiveHint": False,
         "openWorldHint": False,
-        "category": "mcp_bootstrap",
+        "category": "tool_runtime_bootstrap",
         "riskLevel": "low",
         "requiresHumanGate": False,
         "requiresPolicyDecision": False,
@@ -1227,7 +1232,7 @@ def _unknown_tool_payload(tool_id: str, registry: ToolRegistry) -> dict[str, Any
             "Read it from netsec://current-context or use its guidance to choose a real registered tool."
         )
     else:
-        error = f"Unknown tool_id: {tool_id}. It is not registered and is not an MCP bootstrap tool."
+        error = f"Unknown tool_id: {tool_id}. It is not registered and is not a Tool Runtime bootstrap tool."
     return {
         "type": "unknown_tool_call",
         "tool_id": tool_id,
@@ -1266,21 +1271,21 @@ def _now() -> str:
 
 def _bootstrap_command(tool_id: str, arguments: dict[str, Any]) -> list[str]:
     if tool_id == "tool_call":
-        return ["mcp", "tools/call", str(arguments.get("tool_id") or "")]
+        return ["tool-runtime", "tool_call", str(arguments.get("tool_id") or "")]
     if tool_id == "resource_read":
-        return ["mcp", "resources/read", str(arguments.get("uri") or "")]
+        return ["tool-runtime", "resource_read", str(arguments.get("uri") or "")]
     if tool_id == "prompt_get":
-        return ["mcp", "prompts/get", str(arguments.get("name") or "")]
+        return ["tool-runtime", "prompt_get", str(arguments.get("name") or "")]
     if tool_id == "tool_detail":
-        return ["mcp", "tool/detail", str(arguments.get("tool_id") or "")]
-    return ["mcp", "tool/search", str(arguments.get("query") or "")]
+        return ["tool-runtime", "tool_detail", str(arguments.get("tool_id") or "")]
+    return ["tool-runtime", "tool_search", str(arguments.get("query") or "")]
 
 
 def _bootstrap_decision(tool_id: str, arguments: dict[str, Any]) -> PolicyDecision:
     return PolicyDecision(
         Decision.ALLOW,
-        ("Allowed by MCP bootstrap service; nested tool_call still evaluates registered tool policy.",),
-        ToolCall(tool_id, dict(arguments), reason=str(arguments.get("reason") or "mcp bootstrap")),
+        ("Allowed by Tool Runtime bootstrap service; nested tool_call still evaluates registered tool policy.",),
+        ToolCall(tool_id, dict(arguments), reason=str(arguments.get("reason") or "tool_runtime bootstrap")),
     )
 
 
@@ -1294,12 +1299,12 @@ def _bootstrap_summary(tool_id: str, payload: dict[str, Any], *, status: str) ->
         return f"Loaded tool detail for {tool.get('id', '')}."
     if tool_id == "resource_read":
         resource = payload.get("resource") if isinstance(payload.get("resource"), dict) else {}
-        return f"Read MCP resource {resource.get('uri', '')}."
+        return f"Read Tool Runtime resource {resource.get('uri', '')}."
     if tool_id == "prompt_get":
         prompt = payload.get("prompt") if isinstance(payload.get("prompt"), dict) else {}
-        return f"Loaded MCP prompt {prompt.get('name', '')}."
+        return f"Loaded Tool Runtime prompt {prompt.get('name', '')}."
     if tool_id == "tool_call":
-        return f"Executed nested registered tool {payload.get('tool_id', '')} through MCP tool_call."
+        return f"Executed nested registered tool {payload.get('tool_id', '')} through Tool Runtime tool_call."
     return f"{tool_id} completed."
 
 

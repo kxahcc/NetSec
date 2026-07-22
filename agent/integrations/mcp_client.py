@@ -161,6 +161,9 @@ class InProcessMCPToolClient:
         return
 
 
+NativeToolRuntimeClient = InProcessMCPToolClient
+
+
 class StdioMCPToolClient:
     kind = "stdio_mcp_tool_client"
 
@@ -596,7 +599,7 @@ def _tool_call_from_policy_payload(value: dict[str, Any], *, tool_id: str):
     return ToolCall(
         tool_id=tool_id,
         arguments=dict(value.get("arguments") or {}),
-        reason=str((value.get("arguments") or {}).get("reason") or "mcp tool call"),
+        reason=str((value.get("arguments") or {}).get("reason") or "tool_runtime tool call"),
     )
 
 

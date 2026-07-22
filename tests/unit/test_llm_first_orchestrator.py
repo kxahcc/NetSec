@@ -1609,7 +1609,7 @@ def test_dynamic_tool_call_expands_to_registered_tool_observation(tmp_path: Path
                                         {
                                             "tool_id": "nmap_service_scan",
                                             "arguments": {"target": "192.168.78.130", "ports": ["80"]},
-                                            "reason": "run a registered tool through dynamic MCP",
+                                            "reason": "run a registered tool through dynamic native tool_call",
                                         }
                                     ),
                                 },
@@ -1626,7 +1626,7 @@ def test_dynamic_tool_call_expands_to_registered_tool_observation(tmp_path: Path
                                     {
                                         "tool_id": "nmap_service_scan",
                                         "arguments": {"target": "192.168.78.130", "ports": ["80"]},
-                                        "reason": "run a registered tool through dynamic MCP",
+                                        "reason": "run a registered tool through dynamic native tool_call",
                                     }
                                 ),
                             },
@@ -3818,7 +3818,7 @@ llm:
                     "owns_attack_tools": True,
                     "target_asset_ids": ["asset-web-1"],
                     "host_run_id": "host-run-001",
-                    "input_contract": "PentestHandoff + V2 context + V1 MCP tool registry",
+                    "input_contract": "PentestHandoff + V2 context + native Tool Runtime catalog",
                     "output_contract": "V1 session/checkpoint/evidence sync + proof-layer transitions",
                     "next_action": "Continue evidence-driven proof loop with Skills, Knowledge and budget controls.",
                 },

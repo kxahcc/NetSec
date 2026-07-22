@@ -86,6 +86,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_doctor(args)
         if args.command == "config":
             return cmd_config(args)
+        if args.command == "tool-runtime":
+            return cmd_tool_runtime(args)
         if args.command == "mcp":
             return cmd_mcp(args)
         if args.command == "skills":
@@ -263,25 +265,11 @@ def build_parser() -> argparse.ArgumentParser:
     doctor.add_argument("--json", action="store_true", help="Print machine-readable doctor output")
     doctor.add_argument("--phase", help="Only check tools visible in a specific phase")
 
-    mcp = subparsers.add_parser("mcp", help="MCP integration utilities")
-    mcp_sub = mcp.add_subparsers(dest="mcp_command", required=True)
-    mcp_tools = mcp_sub.add_parser("tools", help="Print MCP-compatible tool descriptors")
-    mcp_tools.add_argument("--phase", help="Filter tools by attack-chain phase")
-    mcp_tools.add_argument("--full", action="store_true", help="Print full registered tool schemas instead of compact index descriptors")
-    mcp_tools.add_argument("--bootstrap-only", action="store_true", help="Print only MCP bootstrap tools")
-    mcp_tools.add_argument("--no-bootstrap", action="store_true", help="Do not include bootstrap tools in the descriptor list")
-    mcp_runtime = mcp_sub.add_parser("runtime", help="Print MCP runtime resources and run/session views")
-    mcp_runtime.add_argument("--json", action="store_true", help="Print machine-readable runtime output")
-    mcp_resources = mcp_sub.add_parser("resources", help="Print MCP resource descriptors")
-    mcp_resources.add_argument("--json", action="store_true", help="Print machine-readable resource descriptors")
-    mcp_resource = mcp_sub.add_parser("resource", help="Read one MCP resource payload")
-    mcp_resource.add_argument("uri", help="Resource URI, for example netsec://current-context")
-    mcp_resource.add_argument("--json", action="store_true", help="Print the raw MCP content wrapper")
-    mcp_prompts = mcp_sub.add_parser("prompts", help="Print MCP prompt descriptors")
-    mcp_prompts.add_argument("--json", action="store_true", help="Print machine-readable prompt descriptors")
-    mcp_prompt = mcp_sub.add_parser("prompt", help="Print a prompt content payload")
-    mcp_prompt.add_argument("name", help="Prompt name")
-    mcp_prompt.add_argument("--json", action="store_true", help="Print machine-readable prompt payload")
+    tool_runtime = subparsers.add_parser("tool-runtime", help="Inspect native Tool Runtime tools, resources, and prompts")
+    _add_tool_runtime_inspection_subcommands(tool_runtime, dest="tool_runtime_command", legacy_mcp=False)
+
+    mcp = subparsers.add_parser("mcp", help="Legacy MCP bridge diagnostics; normal V2 Host runs use native Tool Runtime")
+    mcp_sub = _add_tool_runtime_inspection_subcommands(mcp, dest="mcp_command", legacy_mcp=True)
     mcp_serve = mcp_sub.add_parser("serve", help="Start the minimal stdio MCP server")
     mcp_serve.add_argument("--execute", action="store_true", help="Execute approved tool calls instead of dry-run")
     mcp_serve.add_argument("--confirmed", action="store_true", help="Treat human gates as confirmed")
@@ -332,6 +320,34 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _add_tool_runtime_inspection_subcommands(
+    parser: argparse.ArgumentParser,
+    *,
+    dest: str,
+    legacy_mcp: bool,
+) -> Any:
+    subcommands = parser.add_subparsers(dest=dest, required=True)
+    label = "MCP-compatible" if legacy_mcp else "Tool Runtime"
+    tools = subcommands.add_parser("tools", help=f"Print {label} tool descriptors")
+    tools.add_argument("--phase", help="Filter tools by attack-chain phase")
+    tools.add_argument("--full", action="store_true", help="Print full registered tool schemas instead of compact index descriptors")
+    tools.add_argument("--bootstrap-only", action="store_true", help="Print only stable bootstrap tools")
+    tools.add_argument("--no-bootstrap", action="store_true", help="Do not include bootstrap tools in the descriptor list")
+    runtime = subcommands.add_parser("runtime", help="Print Tool Runtime resources and run/session views")
+    runtime.add_argument("--json", action="store_true", help="Print machine-readable runtime output")
+    resources = subcommands.add_parser("resources", help="Print Tool Runtime resource descriptors")
+    resources.add_argument("--json", action="store_true", help="Print machine-readable resource descriptors")
+    resource = subcommands.add_parser("resource", help="Read one Tool Runtime resource payload")
+    resource.add_argument("uri", help="Resource URI, for example netsec://current-context")
+    resource.add_argument("--json", action="store_true", help="Print the raw resource content wrapper")
+    prompts = subcommands.add_parser("prompts", help="Print Tool Runtime prompt descriptors")
+    prompts.add_argument("--json", action="store_true", help="Print machine-readable prompt descriptors")
+    prompt = subcommands.add_parser("prompt", help="Print a Tool Runtime prompt content payload")
+    prompt.add_argument("name", help="Prompt name")
+    prompt.add_argument("--json", action="store_true", help="Print machine-readable prompt payload")
+    return subcommands
+
+
 def _add_tool_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--tool-id", required=True, help="Registered tool id")
     parser.add_argument("--arguments", help="JSON tool arguments")
@@ -353,7 +369,10 @@ def _add_mcp_client_args(parser: argparse.ArgumentParser) -> None:
         "--tool-client",
         dest="tool_client_mode",
         choices=["native", "mcp_stdio", "mcp_http"],
-        help="Override run.tool_client_mode. Native is the default; MCP modes connect external MCP servers.",
+        help=(
+            "Override run.tool_client_mode. Native is the V2 default for Kali adapters; "
+            "mcp_stdio/mcp_http are legacy bridge diagnostics, not the normal local-tool path."
+        ),
     )
     parser.add_argument(
         "--mcp-client",
@@ -361,10 +380,10 @@ def _add_mcp_client_args(parser: argparse.ArgumentParser) -> None:
         choices=["in_process", "stdio", "remote_http"],
         help="Deprecated alias for --tool-client; in_process maps to native, stdio to mcp_stdio, remote_http to mcp_http.",
     )
-    parser.add_argument("--mcp-remote-url", help="Remote HTTP JSON-RPC MCP endpoint when --mcp-client remote_http")
+    parser.add_argument("--mcp-remote-url", help="HTTP JSON-RPC MCP bridge endpoint when --tool-client mcp_http")
     parser.add_argument(
         "--mcp-stdio-command",
-        help="Optional stdio MCP command prefix. Defaults to: python -m agent mcp serve",
+        help="Optional stdio MCP bridge command prefix. Defaults to diagnostic internal bridge: python -m agent mcp serve",
     )
 
 
@@ -942,7 +961,16 @@ def cmd_config(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_tool_runtime(args: argparse.Namespace) -> int:
+    args.mcp_command = args.tool_runtime_command
+    return _cmd_tool_runtime_inspection(args, legacy_mcp=False)
+
+
 def cmd_mcp(args: argparse.Namespace) -> int:
+    return _cmd_tool_runtime_inspection(args, legacy_mcp=True)
+
+
+def _cmd_tool_runtime_inspection(args: argparse.Namespace, *, legacy_mcp: bool) -> int:
     if args.mcp_command == "tools":
         registry = ToolRegistry.from_file(args.tools)
         tools = registry_to_mcp_tools(
@@ -962,8 +990,8 @@ def cmd_mcp(args: argparse.Namespace) -> int:
         if args.json:
             print(json.dumps(payload, ensure_ascii=False, indent=2))
             return 0
-        print("NetSec Agent MCP Runtime")
-        print("========================")
+        print("NetSec Agent MCP Bridge Runtime" if legacy_mcp else "NetSec Agent Tool Runtime")
+        print("================================" if legacy_mcp else "=========================")
         print(f"Runs: {payload['run_index']['run_count']}")
         if payload["run_index"]["latest_run_id"]:
             print(f"Latest run: {payload['run_index']['latest_run_id']}")
@@ -983,8 +1011,8 @@ def cmd_mcp(args: argparse.Namespace) -> int:
         if args.json:
             print(json.dumps(payload, ensure_ascii=False, indent=2))
         else:
-            print("NetSec Agent MCP Resources")
-            print("==========================")
+            print("NetSec Agent MCP Bridge Resources" if legacy_mcp else "NetSec Agent Tool Runtime Resources")
+            print("==================================" if legacy_mcp else "===================================")
             for item in payload["resources"]:
                 print(f"- {item.get('uri')}: {item.get('description')}")
         return 0
@@ -1002,8 +1030,8 @@ def cmd_mcp(args: argparse.Namespace) -> int:
         if args.json:
             print(json.dumps(payload, ensure_ascii=False, indent=2))
         else:
-            print("NetSec Agent MCP Prompts")
-            print("========================")
+            print("NetSec Agent MCP Bridge Prompts" if legacy_mcp else "NetSec Agent Tool Runtime Prompts")
+            print("================================" if legacy_mcp else "=================================")
             for item in payload["prompts"]:
                 print(f"- {item.get('name')}: {item.get('description')}")
         return 0

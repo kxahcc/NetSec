@@ -172,7 +172,7 @@ def normalize_dynamic_tool_call_arguments(arguments: dict[str, Any]) -> tuple[st
         nested_arguments = {key: value for key, value in data.items() if key not in wrapper_keys}
 
     if not reason:
-        reason = str(nested_arguments.pop("reason", "") or data.get("why") or "dynamic MCP tool_call").strip()
+        reason = str(nested_arguments.pop("reason", "") or data.get("why") or "dynamic native tool_call").strip()
     return nested_tool_id, nested_arguments, reason
 
 

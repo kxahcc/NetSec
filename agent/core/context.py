@@ -463,7 +463,7 @@ def prompt_delta_from_runtime(context: dict[str, Any]) -> dict[str, Any]:
     This is intentionally much smaller than ``prompt_context_from_runtime``.
     The model gets enough current state to keep moving, plus stable resource
     pointers it can explicitly read when detail is needed. Large state,
-    evidence, and transcript content stay in SessionStore/MCP resources.
+    evidence, and transcript content stay in SessionStore/Tool Runtime resources.
     """
 
     working = context.get("working_window") if isinstance(context.get("working_window"), dict) else {}

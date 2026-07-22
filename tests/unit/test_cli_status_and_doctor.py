@@ -189,7 +189,7 @@ llm:
             "",  # base_url
             "",  # api_path
             "",  # auth_env
-            "",  # mcp client mode in_process
+            "",  # tool runtime client native
             "5",  # mode full_lab
             "",  # target mode direct
             "",  # target default
@@ -270,7 +270,7 @@ llm:
             "",  # base_url
             "",  # api_path
             "",  # auth_env
-            "",  # mcp client mode in_process
+            "",  # tool runtime client native
             "5",  # mode full_lab
             "3",  # authorized scope target mode
             "10.134.87.0/24",  # authorized CIDR
@@ -490,7 +490,7 @@ llm:
             "",  # base_url
             "",  # api_path
             "",  # auth_env
-            "",  # mcp client mode in_process
+            "",  # tool runtime client native
             "",  # mode safe_recon
             "",  # target mode direct
             "",  # target default
@@ -553,7 +553,7 @@ llm:
             "",  # base_url
             "",  # api_path
             "",  # auth_env
-            "",  # mcp client mode in_process
+            "",  # tool runtime client native
             "2",  # mode standard_verify
             "1",  # target mode direct
             "",  # target default
@@ -740,7 +740,7 @@ llm:
     assert any(observation.tool_id == "metasploit_check" for observation in state.observations)
     transcript = "\n".join(json.dumps(item, ensure_ascii=False) for item in orchestrator.session.load_transcript())
     assert "human_gate_confirmed" in transcript
-    assert "mcp_tools_call" in transcript
+    assert "tool_runtime_tool_call" in transcript
 
 
 def test_report_includes_outcome_skills_gates_and_resume_guidance(tmp_path: Path) -> None:

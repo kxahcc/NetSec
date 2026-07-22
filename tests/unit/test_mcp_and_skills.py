@@ -21,7 +21,7 @@ from agent.integrations.mcp import (
     mcp_runtime_resources,
     registry_to_mcp_tools,
 )
-from agent.integrations.mcp_client import InProcessMCPToolClient
+from agent.integrations.mcp_client import NativeToolRuntimeClient
 from agent.integrations.skills import export_run_skill
 from agent.mcp_server import handle_request
 from agent.reports.writer import write_run_reports
@@ -334,7 +334,7 @@ def test_native_tool_runtime_client_lists_and_calls_tools(tmp_path: Path) -> Non
     store = EvidenceStore(tmp_path / "runs")
     session = SessionStore(store.run_dir, store.run_id)
 
-    client = InProcessMCPToolClient(
+    client = NativeToolRuntimeClient(
         config_path=str(config),
         tools_path="configs/tools.example.yaml",
         registry=registry,
@@ -734,7 +734,7 @@ def test_cli_mcp_tools_and_skills_list(tmp_path: Path, capsys) -> None:
     session.write_recap({"kind": "structured_session_recap_v1", "headline": "skill test"}, phase="report", step_index=1)
     export_run_skill(run_dir=run_dir, run_id="run-1", output_dir=skills_root, name="example-skill")
 
-    assert main(["--config", str(config), "mcp", "tools", "--phase", "service_enumeration"]) == 0
+    assert main(["--config", str(config), "tool-runtime", "tools", "--phase", "service_enumeration"]) == 0
     assert "nmap_service_scan" in capsys.readouterr().out
 
     assert main(["--config", str(config), "skills", "list", "--output-dir", str(skills_root)]) == 0
@@ -750,7 +750,7 @@ def test_cli_mcp_tools_and_skills_list(tmp_path: Path, capsys) -> None:
     assert "NetSec Agent Skill Load" in load_out
 
 
-def test_cli_mcp_runtime_command_outputs_resources(tmp_path: Path, capsys) -> None:
+def test_cli_mcp_runtime_json_command_outputs_resources(tmp_path: Path, capsys) -> None:
     config = _write_config(tmp_path)
     run_dir = tmp_path / "runs" / "run-1"
     run_dir.mkdir(parents=True)
@@ -771,7 +771,7 @@ def test_cli_mcp_runtime_command_outputs_resources(tmp_path: Path, capsys) -> No
     assert "current-session" in out
 
 
-def test_cli_mcp_runtime_command_outputs_resources(tmp_path: Path, capsys) -> None:
+def test_cli_mcp_runtime_text_command_outputs_resources(tmp_path: Path, capsys) -> None:
     config = _write_config(tmp_path)
     run_dir = tmp_path / "runs" / "run-1"
     run_dir.mkdir(parents=True)
@@ -788,8 +788,13 @@ def test_cli_mcp_runtime_command_outputs_resources(tmp_path: Path, capsys) -> No
 
     assert main(["--config", str(config), "mcp", "runtime"]) == 0
     out = capsys.readouterr().out
-    assert "NetSec Agent MCP Runtime" in out
+    assert "NetSec Agent MCP Bridge Runtime" in out
     assert "Latest run" in out
+
+    assert main(["--config", str(config), "tool-runtime", "runtime"]) == 0
+    tool_runtime_out = capsys.readouterr().out
+    assert "NetSec Agent Tool Runtime" in tool_runtime_out
+    assert "Latest run" in tool_runtime_out
 
 
 def test_cli_mcp_prompts_and_prompt_command(tmp_path: Path, capsys) -> None:
@@ -809,7 +814,7 @@ def test_cli_mcp_prompts_and_prompt_command(tmp_path: Path, capsys) -> None:
 
     assert main(["--config", str(config), "mcp", "prompts"]) == 0
     prompts_out = capsys.readouterr().out
-    assert "NetSec Agent MCP Prompts" in prompts_out
+    assert "NetSec Agent MCP Bridge Prompts" in prompts_out
 
     assert main(["--config", str(config), "mcp", "prompt", "netsec-run-brief"]) == 0
     prompt_out = capsys.readouterr().out

@@ -1089,7 +1089,7 @@ def test_resource_read_feedback_is_prompt_slimmed() -> None:
     )
     output = ToolOutput(
         tool_id="resource_read",
-        command=("mcp", "resources/read", "netsec://current-context"),
+        command=("tool-runtime", "resource_read", "netsec://current-context"),
         status="success",
         returncode=0,
         stdout=resource_text,
@@ -1107,7 +1107,7 @@ def test_resource_read_feedback_is_prompt_slimmed() -> None:
                 },
             },
         ),
-        summary="Read MCP resource netsec://current-context.",
+        summary="Read Tool Runtime resource netsec://current-context.",
         request_arguments={"uri": "netsec://current-context", "reason": "inspect state"},
     )
 

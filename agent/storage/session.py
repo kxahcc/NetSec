@@ -72,7 +72,7 @@ class SessionStore:
                     "kind": "append_only_transcript_cache_design_v1",
                     "stable_prefix": "system prompt + cache_prefix_message + bootstrap tool schema",
                     "dynamic_suffix": "append-only user deltas, assistant messages, tool compact feedback, event deltas",
-                        "detail_loading": "MCP resource_read/tool_search/tool_detail/prompt_get/knowledge_search/knowledge_load",
+                        "detail_loading": "Tool Runtime resource_read/tool_search/tool_detail/prompt_get/knowledge_search/knowledge_load",
                 },
             },
         )

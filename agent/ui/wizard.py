@@ -115,22 +115,23 @@ def run_start_wizard(config: AppConfig) -> StartOptions:
         auth_env = None
 
     print("")
-    mcp_client_mode = _choose(
-        _text("选择 MCP 工具服务连接方式", "Select MCP tool service client"),
+    tool_client_default = _map_legacy_tool_client_mode(config.run.tool_client_mode or config.run.mcp_client_mode) or "native"
+    tool_client_mode = _choose(
+        _text("选择 Tool Runtime 连接方式", "Select Tool Runtime client"),
         [
-            ("in_process", _text("进程内客户端，默认最快", "In-process client, fastest default")),
-            ("stdio", _text("独立 stdio MCP 子进程", "Standalone stdio MCP subprocess")),
-            ("remote_http", _text("远程 HTTP JSON-RPC MCP 服务", "Remote HTTP JSON-RPC MCP service")),
+            ("native", _text("内置 native adapters，V2 默认", "Built-in native adapters, V2 default")),
+            ("mcp_stdio", _text("legacy/诊断：stdio MCP bridge", "legacy/diagnostic: stdio MCP bridge")),
+            ("mcp_http", _text("legacy/诊断：HTTP MCP bridge", "legacy/diagnostic: HTTP MCP bridge")),
         ],
-        default=config.run.mcp_client_mode,
+        default=tool_client_default,
     )
     mcp_remote_url = None
     mcp_stdio_command = None
-    if mcp_client_mode == "remote_http":
-        mcp_remote_url = _prompt("MCP remote URL", default=config.run.mcp_remote_url or "http://127.0.0.1:8765")
-    elif mcp_client_mode == "stdio":
+    if tool_client_mode == "mcp_http":
+        mcp_remote_url = _prompt("MCP bridge HTTP URL", default=config.run.mcp_remote_url or "http://127.0.0.1:8765")
+    elif tool_client_mode == "mcp_stdio":
         mcp_stdio_command = _prompt(
-            _text("stdio MCP 命令，留空使用默认", "stdio MCP command, blank for default"),
+            _text("stdio MCP bridge 命令，留空使用默认诊断 bridge", "stdio MCP bridge command, blank for diagnostic default"),
             default=" ".join(config.run.mcp_stdio_command),
         ) or None
 
@@ -294,8 +295,8 @@ def run_start_wizard(config: AppConfig) -> StartOptions:
         base_url=base_url,
         api_path=api_path,
         auth_env=auth_env,
-        tool_client_mode=_map_legacy_tool_client_mode(mcp_client_mode),
-        mcp_client_mode=mcp_client_mode,
+        tool_client_mode=tool_client_mode,
+        mcp_client_mode=tool_client_mode,
         mcp_remote_url=mcp_remote_url,
         mcp_stdio_command=mcp_stdio_command,
         mode=mode,
