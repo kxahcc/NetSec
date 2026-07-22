@@ -57,6 +57,11 @@ from agent.core.targets import (
 )
 from agent.core.tool_output_analyst import ToolOutputAnalyst
 from agent.core.tool_registry import ToolRegistry
+from agent.core.v2_context import (
+    compose_v2_system_context,
+    load_v2_agent_context_file,
+    summarize_v2_agent_context,
+)
 from agent.core.work_orders import pending_discovery_work_orders, tool_satisfies_any_work_order
 from agent.integrations.mcp_client import MCPToolCallResult, build_mcp_tool_client, mcp_client_snapshot
 from agent.integrations.metasploit import MetasploitRPCClient, MetasploitRPCConfig, MetasploitRPCError
@@ -180,6 +185,7 @@ class RunOrchestrator:
         impact_goal: str | None = None,
         presentation_profile: str | None = None,
         tool_output_analyst: ToolOutputAnalyst | None = None,
+        agent_context_file: str | None = None,
     ) -> None:
         self.config_path = str(config_path)
         self.tools_path = str(tools_path)
@@ -227,6 +233,11 @@ class RunOrchestrator:
         self.presentation_profile = str(presentation_profile or "").strip() or None
         self.mcp_client: Any | None = None
         self._metasploit_rpc_preflight_cache: dict[str, Any] | None = None
+        self.agent_context_file = str(agent_context_file or os.environ.get("NETSEC_AGENT_CONTEXT_FILE") or "").strip()
+        self.v2_agent_context_raw = load_v2_agent_context_file(self.agent_context_file) if self.agent_context_file else None
+        self.v2_agent_context = summarize_v2_agent_context(self.v2_agent_context_raw)
+        if self.v2_agent_context is None:
+            self.v2_agent_context = self.session.load_v2_agent_context_snapshot()
 
     def run(
         self,
@@ -1711,7 +1722,7 @@ class RunOrchestrator:
         messages = [
             {
                 "role": "system",
-                "content": SYSTEM_PROMPT,
+                "content": self._system_prompt(),
             },
             {
                 "role": "user",
@@ -1737,7 +1748,7 @@ class RunOrchestrator:
 
     def _initial_messages(self, state: RunState, scope: Scope) -> list[dict[str, Any]]:
         return [
-            {"role": "system", "content": SYSTEM_PROMPT + "\n\n" + PLANNER_PROMPT},
+            {"role": "system", "content": self._system_prompt() + "\n\n" + PLANNER_PROMPT},
             self._cache_prefix_message(state, scope),
             {
                 "role": "user",
@@ -3366,8 +3377,31 @@ class RunOrchestrator:
             intent=state.intent,
             scope=scope,
             tools=self.registry.list(include_hidden=True),
-            system_prompt=SYSTEM_PROMPT,
+            system_prompt=self._system_prompt(),
         )
+        self._record_v2_agent_context_loaded(state)
+
+    def _system_prompt(self) -> str:
+        v2_context = compose_v2_system_context(self.v2_agent_context)
+        if not v2_context:
+            return SYSTEM_PROMPT
+        return SYSTEM_PROMPT + "\n\n" + v2_context
+
+    def _record_v2_agent_context_loaded(self, state: RunState) -> None:
+        if not self.v2_agent_context:
+            return
+        snapshot_path = self.session.record_v2_agent_context(self.v2_agent_context)
+        payload = {
+            "run_id": state.run_id,
+            "context_path": str(snapshot_path),
+            "source_file": str(self.v2_agent_context.get("context_file") or self.agent_context_file or ""),
+            "context_fingerprint": str(self.v2_agent_context.get("context_fingerprint") or ""),
+            "engagement_id": str(self.v2_agent_context.get("engagement_id") or ""),
+            "agent_role": str(self.v2_agent_context.get("agent_role") or ""),
+            "current_phase": str(self.v2_agent_context.get("current_phase") or ""),
+        }
+        self.store.record_event("v2_agent_context_loaded", payload)
+        self._emit("v2_agent_context_loaded", payload)
 
     def _refresh_skill_recommendations(self, state: RunState, scope: Scope, *, reason: str) -> None:
         _ = scope
@@ -3492,6 +3526,7 @@ class RunOrchestrator:
             state,
             scope,
             self.registry,
+            v2_agent_context=self.v2_agent_context,
             session_index=self.session.load_session_index(),
             kali_shell_state=self.session.load_kali_shell_state(),
             max_knowledge=self.app_config.run.max_auto_knowledge,

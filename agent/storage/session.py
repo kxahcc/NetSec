@@ -36,6 +36,7 @@ class SessionStore:
         self.session_path = self.session_dir / "session.json"
         self.recap_path = self.session_dir / "recap.json"
         self.context_path = self.session_dir / "context.json"
+        self.v2_agent_context_path = self.session_dir / "v2-agent-context.json"
         self.metasploit_path = self.session_dir / "metasploit.json"
         self.kali_shell_path = self.session_dir / "kali-shell.json"
         self.latest_checkpoint_path = self.checkpoints_dir / "latest.json"
@@ -124,6 +125,9 @@ class SessionStore:
                 "tools_snapshot": str(self.snapshots_dir / "tools.json"),
                 "prompt_snapshot": str(self.snapshots_dir / "prompt.json"),
                 "metadata_snapshot": str(self.snapshots_dir / "metadata.json"),
+                "v2_agent_context_path": str(self.v2_agent_context_path),
+                "v2_agent_context_snapshot": str(self.snapshots_dir / "v2-agent-context.json"),
+                "v2_agent_context_fingerprint": str(self._index.get("v2_agent_context_fingerprint", "")),
                 "config_snapshot_sha256": snapshot_hashes.get("config.json", ""),
                 "intent_snapshot_sha256": snapshot_hashes.get("intent.json", ""),
                 "scope_snapshot_sha256": snapshot_hashes.get("scope.json", ""),
@@ -248,6 +252,47 @@ class SessionStore:
         if not self.context_path.exists():
             return None
         return json.loads(self.context_path.read_text(encoding="utf-8"))
+
+    def record_v2_agent_context(self, payload: dict[str, Any]) -> Path:
+        self._ensure_dirs()
+        context = {
+            "run_id": self.run_id,
+            "created_at": utc_now(),
+            **_jsonable(payload),
+        }
+        self.v2_agent_context_path.write_text(json.dumps(context, ensure_ascii=False, indent=2), encoding="utf-8")
+        snapshot_path = self.write_snapshot("v2-agent-context.json", context)
+        fingerprint = str(context.get("context_fingerprint") or context.get("content_sha256") or "")
+        self.record_event(
+            "v2_agent_context",
+            {
+                "path": str(self.v2_agent_context_path),
+                "snapshot": str(snapshot_path),
+                "context_fingerprint": fingerprint,
+                "engagement_id": str(context.get("engagement_id") or ""),
+                "agent_role": str(context.get("agent_role") or ""),
+                "current_phase": str(context.get("current_phase") or ""),
+            },
+        )
+        self._update_index(
+            {
+                **self._index,
+                "updated_at": utc_now(),
+                "v2_agent_context_path": str(self.v2_agent_context_path),
+                "v2_agent_context_snapshot": str(snapshot_path),
+                "v2_agent_context_fingerprint": fingerprint,
+                "v2_agent_context_engagement_id": str(context.get("engagement_id") or ""),
+                "v2_agent_context_role": str(context.get("agent_role") or ""),
+                "v2_agent_context_phase": str(context.get("current_phase") or ""),
+            }
+        )
+        return self.v2_agent_context_path
+
+    def load_v2_agent_context_snapshot(self) -> dict[str, Any] | None:
+        for path in (self.v2_agent_context_path, self.snapshots_dir / "v2-agent-context.json"):
+            if path.exists():
+                return json.loads(path.read_text(encoding="utf-8"))
+        return None
 
     def write_metasploit_state(self, payload: dict[str, Any]) -> Path:
         self._ensure_dirs()

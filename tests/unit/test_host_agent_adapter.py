@@ -62,6 +62,25 @@ def test_adapter_builds_v1_run_command_without_present_path() -> None:
     assert invocation.handoff_context["scope_snapshot_id"] == "scope-1"
 
 
+def test_adapter_includes_v2_agent_context_file_without_secret_command_payload() -> None:
+    invocation = build_v1_run_invocation(
+        handoff(PentestTarget(asset_id="asset-1", ip="192.0.2.10", host="www.example.test", port=443, service="https")),
+        agent_context_file="runtime/host-runs/run-asset-1/v2-agent-context.json",
+        agent_context_fingerprint="ctx-sha",
+        max_steps=3,
+    )
+
+    assert "--agent-context-file" in invocation.command
+    assert "runtime/host-runs/run-asset-1/v2-agent-context.json" in invocation.command
+    assert invocation.agent_context_file == "runtime/host-runs/run-asset-1/v2-agent-context.json"
+    assert invocation.agent_context_fingerprint == "ctx-sha"
+    assert invocation.handoff_context["agent_context"] == {
+        "file": "runtime/host-runs/run-asset-1/v2-agent-context.json",
+        "fingerprint": "ctx-sha",
+        "schema_version": "netsec.agent_context/1",
+    }
+
+
 def test_adapter_builds_v1_resume_command_from_existing_run_context() -> None:
     original = build_v1_run_invocation(
         handoff(PentestTarget(asset_id="asset-1", ip="192.0.2.10", host="www.example.test", port=443, service="https")),
@@ -79,6 +98,22 @@ def test_adapter_builds_v1_resume_command_from_existing_run_context() -> None:
     assert "checkpoint-0002" in resumed.command
     assert "--target" not in resumed.command
     assert resumed.handoff_context["resume"]["checkpoint"] == "checkpoint-0002"
+
+
+def test_adapter_resume_preserves_v2_agent_context_file_from_base_command() -> None:
+    original = build_v1_run_invocation(
+        handoff(PentestTarget(asset_id="asset-1", ip="192.0.2.10", host="www.example.test", port=443, service="https")),
+        agent_context_file="runtime/host-runs/run-asset-1/v2-agent-context.json",
+    )
+    resumed = build_v1_resume_invocation(
+        handoff(PentestTarget(asset_id="asset-1", ip="192.0.2.10", host="www.example.test", port=443, service="https")),
+        checkpoint="checkpoint-0002",
+        base_command=original.command,
+    )
+
+    assert "--agent-context-file" in resumed.command
+    assert "runtime/host-runs/run-asset-1/v2-agent-context.json" in resumed.command
+    assert resumed.agent_context_file == "runtime/host-runs/run-asset-1/v2-agent-context.json"
 
 
 def test_adapter_uses_url_hostname_when_no_ip_or_host_exists() -> None:

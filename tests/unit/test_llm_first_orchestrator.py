@@ -3481,6 +3481,163 @@ llm:
     assert session.load_session_index()["latest_context_phase"] in {"initialized", "port_discovery", "report"}
 
 
+def test_orchestrator_consumes_v2_agent_context_pack_during_host_run(tmp_path: Path) -> None:
+    config = tmp_path / "lab.yaml"
+    config.write_text(
+        f"""
+lab:
+  name: test-lab
+  manifest:
+run:
+  mode: safe_recon
+  output_dir: {tmp_path.as_posix()}/runs
+  require_human_gate_for: [rce, crash]
+scope:
+  allowed_hosts: [192.168.78.130]
+  denied_hosts: [192.168.78.2]
+  allow_subnet_targets: false
+  max_hosts_per_run: 1
+llm:
+  provider: deepseek_official
+  base_url: https://api.deepseek.com
+  api_path: /chat/completions
+  model: deepseek-v4-pro
+  auth_env: DEEPSEEK_API_KEY
+""",
+        encoding="utf-8",
+    )
+    agent_context = {
+        "schema_version": "netsec.agent_context/1",
+        "context_fingerprint": "ctx-fingerprint-001",
+        "engagement_id": "eng-v2-host-context",
+        "agent_role": "host_pentest",
+        "current_phase": "host_pentest",
+        "requested_goal": "Validate approved Web handoff without bypassing V2 gates.",
+        "target_assets": [
+            {
+                "asset_id": "asset-web-1",
+                "asset_type": "subdomain",
+                "value": "www.example.test",
+                "status": "approved",
+                "ownership_confidence": "high",
+            }
+        ],
+        "host_run": {
+            "run_id": "host-run-001",
+            "status": "prepared",
+            "handoff": {
+                "handoff_id": "handoff-001",
+                "risk_mode": "standard_verify",
+                "target": {
+                    "asset_id": "asset-web-1",
+                    "ip": "192.168.78.130",
+                    "host": "www.example.test",
+                    "port": 443,
+                    "service": "https",
+                },
+                "approved_asset_ids": ["asset-web-1"],
+                "skill_refs": ["web-safe-recon"],
+                "evidence_refs": [{"evidence_id": "ev-httpx-1", "stage": "web_asset"}],
+                "hypotheses": [{"title": "Exposed admin interface"}],
+            },
+        },
+        "web_assessment": {
+            "web_surface": {
+                "urls": ["https://www.example.test/admin"],
+                "services": ["https:443"],
+                "technologies": ["nginx", "Spring"],
+                "admin_interfaces": ["/admin"],
+                "login_interfaces": ["/login"],
+            },
+            "candidate_findings": [
+                {
+                    "finding_id": "finding-admin",
+                    "title": "Admin interface exposed",
+                    "category": "exposure",
+                    "severity": "medium",
+                    "status": "candidate",
+                }
+            ],
+            "evidence_refs": [
+                {
+                    "evidence_id": "ev-httpx-1",
+                    "stage": "web_asset",
+                    "evidence_type": "http_probe",
+                    "summary": "HTTPX observed 200 response on admin path.",
+                }
+            ],
+        },
+        "skill_recommendations": [
+            {
+                "skill": {
+                    "name": "web-safe-recon",
+                    "version": "1.0.0",
+                    "status": "approved",
+                    "summary": "Continue from approved Web surface evidence.",
+                    "risk": "safe",
+                },
+                "score": 0.91,
+                "reasons": ["matched admin/login surface"],
+            }
+        ],
+        "knowledge_hits": [
+            {
+                "source": {
+                    "source_id": "kb-web-admin",
+                    "title": "Admin exposure playbook",
+                    "trust_level": "curated",
+                    "uri": "netsec://knowledge/web-admin",
+                },
+                "chunk": {"chunk_id": "chunk-1", "text_preview": "Check auth boundary and versioned services."},
+                "score": 0.88,
+            }
+        ],
+        "safety_policy": {
+            "allowed_tool_groups": ["recon", "fingerprint", "safe_validation"],
+            "blocked_tool_groups": ["rce", "impact"],
+            "human_gate_points": ["rce", "credential", "impact"],
+            "evidence_requirements": ["Do not treat banner evidence as control."],
+            "usage_policy": "Use V2 context only as planning memory.",
+        },
+        "prompt_brief": {
+            "task_prompt": "Start from the approved Web handoff and verify target-side facts first.",
+            "phase_notes": ["Web Agent already observed admin and login surfaces."],
+            "recommended_actions": ["Re-check service fingerprint before PoC selection."],
+            "citations": [{"source_id": "kb-web-admin", "chunk_id": "chunk-1"}],
+        },
+    }
+    context_file = tmp_path / "v2-agent-context.json"
+    context_file.write_text(json.dumps(agent_context, ensure_ascii=False, indent=2), encoding="utf-8")
+    provider = FakeProvider()
+    orchestrator = RunOrchestrator(
+        config_path=str(config),
+        tools_path="configs/tools.example.yaml",
+        execute=False,
+        planner="deepseek",
+        provider=provider,
+        agent_context_file=str(context_file),
+    )
+
+    orchestrator.run(target="192.168.78.130", max_steps=1)
+
+    first_system_prompt = provider.calls[0]["messages"][0]["content"]
+    assert "V2 Agent Context Bridge" in first_system_prompt
+    assert "eng-v2-host-context" in first_system_prompt
+    assert "ctx-fingerprint-001" in first_system_prompt
+    session_context = orchestrator.session.load_v2_agent_context_snapshot()
+    assert session_context is not None
+    assert session_context["context_fingerprint"] == "ctx-fingerprint-001"
+    runtime_context = orchestrator.session.load_context_snapshot()["decision_context"]
+    bridge = runtime_context["stable_prefix"]["v2_agent_context_bridge"]
+    assert bridge["context_fingerprint"] == "ctx-fingerprint-001"
+    assert bridge["host_run"]["target"]["host"] == "www.example.test"
+    working_context = runtime_context["working_window"]["v2_agent_context"]
+    assert working_context["web_surface"]["admin_interfaces"] == ["/admin"]
+    assert working_context["skills"][0]["name"] == "web-safe-recon"
+    transcript_events = [entry["event_type"] for entry in orchestrator.session.load_transcript()]
+    assert "v2_agent_context" in transcript_events
+
+
 def test_orchestrator_auto_skill_recommendations_are_persisted(tmp_path: Path) -> None:
     config = tmp_path / "lab.yaml"
     config.write_text(

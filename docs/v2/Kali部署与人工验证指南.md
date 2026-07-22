@@ -62,9 +62,10 @@ bash -n deploy/scripts/kali/bootstrap-v2-control-plane.sh
 cp configs/lab.example.yaml configs/lab.local.yaml
 ```
 
-在 `configs/lab.local.yaml` 中维护 `scope` 和 `integrations.metasploit`。Metasploit 密码建议放在环境变量或后续 Keyring/Vault：
+在 `configs/lab.local.yaml` 中维护 `scope` 和 `integrations.metasploit`。本地托管的 Metasploit RPC 默认使用 `username: msf`、`password: netsec-pass`、`port: 55552`；如果你要覆盖默认密码，再设置 `password_env` 对应的环境变量：
 
 ```bash
+# 可选：只有覆盖 configs/lab.local.yaml 中的 password 时才需要
 export MSF_RPC_PASS='<local-msf-rpc-password>'
 python -m netsec_control_plane --host 127.0.0.1 --port 8765 --runtime-config configs/lab.local.yaml
 ```

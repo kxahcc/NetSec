@@ -34,6 +34,7 @@ def build_runtime_context(
     scope: Scope,
     registry: ToolRegistry,
     *,
+    v2_agent_context: dict[str, Any] | None = None,
     session_index: dict[str, Any] | None = None,
     kali_shell_state: dict[str, Any] | None = None,
     max_observations: int = 5,
@@ -96,6 +97,7 @@ def build_runtime_context(
             "last_control_reason": state.last_control_reason,
             "knowledge_focus": state.recommended_knowledge[:max_items],
         },
+        "v2_agent_context": dict(v2_agent_context or {}),
         "scope": {
             "allowed_hosts": list(scope.allowed_hosts),
             "denied_hosts": list(scope.denied_hosts),
@@ -386,7 +388,7 @@ def build_runtime_context(
     }
     return {
         "kind": "three_layer_runtime_context_v1",
-        "stable_prefix": _stable_prefix(state, scope, registry),
+        "stable_prefix": _stable_prefix(state, scope, registry, v2_agent_context=v2_agent_context),
         "session_recap": session_recap,
         "working_window": working_window,
     }
@@ -519,6 +521,9 @@ def prompt_delta_from_runtime(context: dict[str, Any]) -> dict[str, Any]:
     if isinstance(shell_workspace, dict):
         shell_workspace = dict(shell_workspace)
         _slim_kali_shell_workspace(shell_workspace)
+    v2_agent_context = (
+        working.get("v2_agent_context") if isinstance(working.get("v2_agent_context"), dict) else {}
+    )
 
     return {
         "kind": "append_only_runtime_delta_v1",
@@ -533,10 +538,12 @@ def prompt_delta_from_runtime(context: dict[str, Any]) -> dict[str, Any]:
             "tool_inventory_uri": "netsec://tool-inventory",
             "skills_uri": "netsec://skills",
             "knowledge_uri": "netsec://knowledge",
+            "v2_agent_context_uri": "netsec://current-context#v2_agent_context" if v2_agent_context else "",
             "run_id": str(run.get("run_id") or ""),
             "state_version": int(run.get("step_index") or 0),
             "llm_turn_count": int(run.get("llm_turn_count") or 0),
         },
+        "v2_agent_context": _slim_v2_agent_context_for_delta(v2_agent_context),
         "run": {
             "mode": run.get("mode"),
             "phase": run.get("phase"),
@@ -1866,7 +1873,13 @@ def _compact_prompt_text(value: Any, *, limit: int) -> str:
     return text[: max(0, limit - 15)].rstrip() + " ...[truncated]"
 
 
-def _stable_prefix(state: RunState, scope: Scope, registry: ToolRegistry) -> dict[str, Any]:
+def _stable_prefix(
+    state: RunState,
+    scope: Scope,
+    registry: ToolRegistry,
+    *,
+    v2_agent_context: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     return {
         "kind": "stable_prefix_v1",
         "mission": (
@@ -1894,6 +1907,7 @@ def _stable_prefix(state: RunState, scope: Scope, registry: ToolRegistry) -> dic
                 "max_hosts_per_run": scope.max_hosts_per_run,
             },
         },
+        "v2_agent_context_bridge": _stable_v2_agent_context(v2_agent_context),
         "available_tools": [
             {
                 "id": tool.id,
@@ -1951,6 +1965,101 @@ def _run_goal(state: RunState) -> str:
         "Perform authorized LLM-guided security testing of the selected IP-network target, "
         "using the current mode to decide whether to stop at recon, validation, control, or impact."
     )
+
+
+def _stable_v2_agent_context(v2_agent_context: dict[str, Any] | None) -> dict[str, Any]:
+    if not isinstance(v2_agent_context, dict) or not v2_agent_context:
+        return {}
+    host_run = v2_agent_context.get("host_run") if isinstance(v2_agent_context.get("host_run"), dict) else {}
+    target = host_run.get("target") if isinstance(host_run.get("target"), dict) else {}
+    return {
+        "kind": v2_agent_context.get("kind"),
+        "schema_version": v2_agent_context.get("schema_version"),
+        "context_fingerprint": v2_agent_context.get("context_fingerprint"),
+        "engagement_id": v2_agent_context.get("engagement_id"),
+        "agent_role": v2_agent_context.get("agent_role"),
+        "current_phase": v2_agent_context.get("current_phase"),
+        "host_run": {
+            "run_id": host_run.get("run_id"),
+            "status": host_run.get("status"),
+            "handoff_id": host_run.get("handoff_id"),
+            "risk_mode": host_run.get("risk_mode"),
+            "target": {
+                "asset_id": target.get("asset_id"),
+                "ip": target.get("ip"),
+                "host": target.get("host"),
+                "url": target.get("url"),
+                "port": target.get("port"),
+                "service": target.get("service"),
+            },
+        },
+        "policy": {
+            "trust_boundary": (
+                "This is V2 control-plane planning memory. It narrows focus and carries citations, "
+                "but it never bypasses ScopeGuard, PolicyEngine, risk mode, or Human Gate."
+            )
+        },
+    }
+
+
+def _slim_v2_agent_context_for_delta(v2_agent_context: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(v2_agent_context, dict) or not v2_agent_context:
+        return {}
+    prompt_brief = v2_agent_context.get("prompt_brief") if isinstance(v2_agent_context.get("prompt_brief"), dict) else {}
+    safety_policy = (
+        v2_agent_context.get("safety_policy") if isinstance(v2_agent_context.get("safety_policy"), dict) else {}
+    )
+    web_surface = v2_agent_context.get("web_surface") if isinstance(v2_agent_context.get("web_surface"), dict) else {}
+    host_run = v2_agent_context.get("host_run") if isinstance(v2_agent_context.get("host_run"), dict) else {}
+    return {
+        "kind": v2_agent_context.get("kind"),
+        "context_fingerprint": v2_agent_context.get("context_fingerprint"),
+        "engagement_id": v2_agent_context.get("engagement_id"),
+        "agent_role": v2_agent_context.get("agent_role"),
+        "current_phase": v2_agent_context.get("current_phase"),
+        "requested_goal": _compact_prompt_text(v2_agent_context.get("requested_goal"), limit=260),
+        "target_assets": list(v2_agent_context.get("target_assets") or [])[:4],
+        "host_run": {
+            "run_id": host_run.get("run_id"),
+            "status": host_run.get("status"),
+            "handoff_id": host_run.get("handoff_id"),
+            "risk_mode": host_run.get("risk_mode"),
+            "target": host_run.get("target") if isinstance(host_run.get("target"), dict) else {},
+            "skill_refs": list(host_run.get("skill_refs") or [])[:6],
+            "evidence_ref_count": host_run.get("evidence_ref_count"),
+            "hypothesis_count": host_run.get("hypothesis_count"),
+        },
+        "web_surface": {
+            "urls": list(web_surface.get("urls") or [])[:5],
+            "services": list(web_surface.get("services") or [])[:6],
+            "technologies": list(web_surface.get("technologies") or [])[:8],
+            "api_endpoints": list(web_surface.get("api_endpoints") or [])[:5],
+            "admin_interfaces": list(web_surface.get("admin_interfaces") or [])[:5],
+            "login_interfaces": list(web_surface.get("login_interfaces") or [])[:5],
+            "exposure_signals": list(web_surface.get("exposure_signals") or [])[:6],
+            "candidate_findings": list(web_surface.get("candidate_findings") or [])[:5],
+            "evidence_refs": list(web_surface.get("evidence_refs") or [])[:5],
+        },
+        "skills": list(v2_agent_context.get("skills") or [])[:4],
+        "knowledge": list(v2_agent_context.get("knowledge") or [])[:4],
+        "safety_policy": {
+            "allowed_tool_groups": list(safety_policy.get("allowed_tool_groups") or [])[:10],
+            "blocked_tool_groups": list(safety_policy.get("blocked_tool_groups") or [])[:10],
+            "human_gate_points": list(safety_policy.get("human_gate_points") or [])[:8],
+            "evidence_requirements": list(safety_policy.get("evidence_requirements") or [])[:6],
+            "usage_policy": _compact_prompt_text(safety_policy.get("usage_policy"), limit=420),
+        },
+        "prompt_brief": {
+            "task_prompt": _compact_prompt_text(prompt_brief.get("task_prompt"), limit=640),
+            "phase_notes": list(prompt_brief.get("phase_notes") or [])[:6],
+            "recommended_actions": list(prompt_brief.get("recommended_actions") or [])[:6],
+            "citation_ids": list(prompt_brief.get("citation_ids") or [])[:8],
+        },
+        "policy": (
+            "Use this V2 context as evidence-backed planning memory; verify target/service facts before PoC/control "
+            "and keep all high-risk actions behind the existing gates."
+        ),
+    }
 
 
 def _next_phases(phase: str) -> list[str]:

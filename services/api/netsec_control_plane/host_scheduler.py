@@ -131,8 +131,7 @@ class LocalHostRunExecutor:
         return None
 
     def _log_dir(self, run_id: str) -> Path:
-        safe_run_id = re.sub(r"[^A-Za-z0-9_.-]+", "-", run_id).strip("-") or "host-run"
-        return self.policy.runtime_root / safe_run_id
+        return self.policy.runtime_root / safe_host_run_id(run_id)
 
     def _environment(self) -> Mapping[str, str] | None:
         if self.env_provider is None:
@@ -258,6 +257,9 @@ class HostRunScheduler:
             return self.executor.policy.runtime_root
         return HostRunExecutionPolicy().runtime_root
 
+    def agent_context_file_path(self, run_id: str) -> Path:
+        return self.policy_runtime_root() / safe_host_run_id(run_id) / "v2-agent-context.json"
+
     def _watch_process(
         self,
         engagement_id: str,
@@ -338,3 +340,7 @@ class HostRunScheduler:
 
 def _is_terminal(status: HostRunStatus) -> bool:
     return status in {HostRunStatus.SUCCEEDED, HostRunStatus.FAILED, HostRunStatus.CANCELLED}
+
+
+def safe_host_run_id(run_id: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_.-]+", "-", run_id).strip("-") or "host-run"

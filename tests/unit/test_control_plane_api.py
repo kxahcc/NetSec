@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib
+import json
 import shutil
 import sys
 from collections.abc import Iterator
@@ -23,7 +24,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore, ServerSettings, create_app, require_safe_bind  # noqa: E402
 from netsec_control_plane.app import _host_agent_environment  # noqa: E402
 from netsec_control_plane.model_config import LocalModelConfigStore, ModelProviderDefaults, ModelProviderUpdate  # noqa: E402
-from netsec_control_plane.host_scheduler import HostRunLaunch, HostRunLaunchResult  # noqa: E402
+from netsec_control_plane.host_scheduler import (  # noqa: E402
+    HostRunExecutionPolicy,
+    HostRunLaunch,
+    HostRunLaunchResult,
+    LocalHostRunExecutor,
+)
 from agent.storage.evidence import EvidenceStore  # noqa: E402
 from agent.storage.session import SessionStore  # noqa: E402
 from netsec_knowledge_service import (  # noqa: E402
@@ -1573,76 +1579,94 @@ def test_control_plane_api_blocks_handoff_for_assets_missing_web_assessment_cove
 
 
 def test_control_plane_api_prepares_host_runs_from_approved_assets() -> None:
-    client = TestClient(create_app())
-    client.post(
-        "/engagements",
-        json={
-            "engagement_id": "eng-hostrun-api-1",
-            "root_domains": ["example.test"],
-            "risk_mode": "standard_verify",
-        },
-    )
-    ingested = client.post(
-        "/engagements/eng-hostrun-api-1/assets:ingest",
-        json={
-            "discoveries": [
-                {
-                    "asset_type": "subdomain",
-                    "value": "www.example.test",
-                    "source_id": "manual-1",
-                    "source_type": "operator_manual",
-                }
-            ]
-        },
-    )
-    asset_id = ingested.json()["assets"][0]["asset_id"]
-    client.post(
-        "/engagements/eng-hostrun-api-1/assets:approve",
-        json={"asset_ids": [asset_id], "actor_id": "operator"},
-    )
-    blocked_prepare = client.post(
-        "/engagements/eng-hostrun-api-1/host-runs:prepare",
-        json={
-            "asset_ids": [asset_id],
-            "actor_id": "operator",
-            "reason": "operator staged host run",
-            "skill_refs": ["web-safe-recon"],
-            "max_steps": 3,
-        },
-    )
-    client.post(
-        "/engagements/eng-hostrun-api-1/web-surface:probe",
-        json={
-            "asset_ids": [asset_id],
-            "actor_id": "operator",
-            "profile": {
-                "dry_run": True,
-                "include_tlsx": False,
-                "include_wafw00f": False,
-                "include_cdncheck": False,
+    with workspace_temp_dir("api-hostrun-context") as temp_dir:
+        executor = LocalHostRunExecutor(
+            policy=HostRunExecutionPolicy(runtime_root=temp_dir / "runtime" / "host-runs")
+        )
+        client = TestClient(create_app(host_run_executor=executor))
+        client.post(
+            "/engagements",
+            json={
+                "engagement_id": "eng-hostrun-api-1",
+                "root_domains": ["example.test"],
+                "risk_mode": "standard_verify",
             },
-        },
-    )
+        )
+        ingested = client.post(
+            "/engagements/eng-hostrun-api-1/assets:ingest",
+            json={
+                "discoveries": [
+                    {
+                        "asset_type": "subdomain",
+                        "value": "www.example.test",
+                        "source_id": "manual-1",
+                        "source_type": "operator_manual",
+                    }
+                ]
+            },
+        )
+        asset_id = ingested.json()["assets"][0]["asset_id"]
+        client.post(
+            "/engagements/eng-hostrun-api-1/assets:approve",
+            json={"asset_ids": [asset_id], "actor_id": "operator"},
+        )
+        blocked_prepare = client.post(
+            "/engagements/eng-hostrun-api-1/host-runs:prepare",
+            json={
+                "asset_ids": [asset_id],
+                "actor_id": "operator",
+                "reason": "operator staged host run",
+                "skill_refs": ["web-safe-recon"],
+                "max_steps": 3,
+            },
+        )
+        client.post(
+            "/engagements/eng-hostrun-api-1/web-surface:probe",
+            json={
+                "asset_ids": [asset_id],
+                "actor_id": "operator",
+                "profile": {
+                    "dry_run": True,
+                    "include_tlsx": False,
+                    "include_wafw00f": False,
+                    "include_cdncheck": False,
+                },
+            },
+        )
 
-    prepared = client.post(
-        "/engagements/eng-hostrun-api-1/host-runs:prepare",
-        json={
-            "asset_ids": [asset_id],
-            "actor_id": "operator",
-            "reason": "operator staged host run",
-            "skill_refs": ["web-safe-recon"],
-            "max_steps": 3,
-        },
-    )
-    listed = client.get("/engagements/eng-hostrun-api-1/host-runs")
+        prepared = client.post(
+            "/engagements/eng-hostrun-api-1/host-runs:prepare",
+            json={
+                "asset_ids": [asset_id],
+                "actor_id": "operator",
+                "reason": "operator staged host run",
+                "skill_refs": ["web-safe-recon"],
+                "max_steps": 3,
+            },
+        )
+        listed = client.get("/engagements/eng-hostrun-api-1/host-runs")
 
-    assert blocked_prepare.status_code == 400
-    assert prepared.status_code == 200
-    assert prepared.json()["host_runs"][0]["status"] == "prepared"
-    assert prepared.json()["host_runs"][0]["execution_requested"] is False
-    assert prepared.json()["host_runs"][0]["handoff"]["skill_refs"] == ["web-safe-recon"]
-    assert "present" not in prepared.json()["host_runs"][0]["invocation_command"]
-    assert listed.json()["host_runs"][0]["run_id"] == prepared.json()["host_runs"][0]["run_id"]
+        assert blocked_prepare.status_code == 400
+        assert prepared.status_code == 200
+        assert prepared.json()["host_runs"][0]["status"] == "prepared"
+        assert prepared.json()["host_runs"][0]["execution_requested"] is False
+        assert prepared.json()["host_runs"][0]["handoff"]["skill_refs"] == ["web-safe-recon"]
+        assert "present" not in prepared.json()["host_runs"][0]["invocation_command"]
+        invocation = prepared.json()["invocations"][0]
+        assert "--agent-context-file" in invocation["command"]
+        context_file = Path(invocation["agent_context_file"])
+        assert context_file.exists()
+        assert temp_dir in context_file.parents
+        context_payload = json.loads(context_file.read_text(encoding="utf-8"))
+        assert context_payload["schema_version"] == "netsec.agent_context/1"
+        assert context_payload["agent_role"] == "host_pentest"
+        assert context_payload["host_run"]["run_id"] == prepared.json()["host_runs"][0]["run_id"]
+        assert context_payload["context_fingerprint"] == invocation["agent_context_fingerprint"]
+        assert prepared.json()["event"]["payload"]["agent_context_files"] == [str(context_file)]
+        assert prepared.json()["event"]["payload"]["agent_context_fingerprints"] == [
+            context_payload["context_fingerprint"]
+        ]
+        assert listed.json()["host_runs"][0]["run_id"] == prepared.json()["host_runs"][0]["run_id"]
 
 
 def test_control_plane_api_prepares_isolated_host_runs_for_multiple_assets() -> None:

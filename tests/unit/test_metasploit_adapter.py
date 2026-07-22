@@ -73,6 +73,7 @@ integrations:
     uri: /api/
     username: netsec
     password_env: NETSEC_TEST_MSF_PASS
+    password: netsec-pass
     workspace: netsec-test
     timeout_seconds: 77
 """,
@@ -91,6 +92,19 @@ integrations:
     assert rpc.workspace == "netsec-test"
     assert rpc.timeout_seconds == 77
     assert rpc.password == "configured-secret"
+
+
+def test_example_config_provides_local_metasploit_rpc_default_password(monkeypatch) -> None:
+    for key in ("MSF_RPC_PASS", "NETSEC_MSF_ADAPTER", "NETSEC_MSF_AUTO_START"):
+        monkeypatch.delenv(key, raising=False)
+
+    applied = apply_runtime_environment(load_app_config("configs/lab.example.yaml"))
+    rpc = MetasploitRPCConfig.from_env()
+
+    assert applied["MSF_RPC_PASS"] == "***"
+    assert rpc.username == "msf"
+    assert rpc.port == 55552
+    assert rpc.password == "netsec-pass"
 
 
 def test_metasploit_exploit_quotes_windows_cmd_option_and_uses_line_script() -> None:

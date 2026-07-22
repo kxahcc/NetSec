@@ -1304,8 +1304,25 @@ def create_app(
     @app.post("/engagements/{engagement_id}/host-runs:prepare", response_model=HostRunPrepareResponse)
     def prepare_host_runs(engagement_id: str, request: HandoffPreviewRequest) -> HostRunPrepareResponse:
         built = _build_stage2_handoffs(active_store, engagement_id, request, model_config_store=active_model_config_store)
-        host_runs = tuple(
-            active_store.create_host_run(
+        host_runs: list[HostRunRecord] = []
+        invocations: list[V1RunInvocation] = []
+        context_files: list[str] = []
+        context_fingerprints: list[str] = []
+        for handoff in built.handoffs:
+            context_file = active_host_scheduler.agent_context_file_path(handoff.run_isolation.run_namespace)
+            invocation = build_v1_run_invocation(
+                handoff,
+                config_path=request.config_path,
+                tools_path=request.tools_path,
+                max_steps=request.max_steps,
+                provider=built.model_provider.provider,
+                model=built.model_provider.model,
+                base_url=built.model_provider.base_url,
+                api_path=built.model_provider.api_path,
+                auth_env=built.model_provider.auth_env,
+                agent_context_file=str(context_file),
+            )
+            record = active_store.create_host_run(
                 HostRunRecord(
                     run_id=handoff.run_isolation.run_namespace,
                     engagement_id=engagement_id,
@@ -1315,8 +1332,41 @@ def create_app(
                 ),
                 actor=request.actor_id,
             )
-            for handoff, invocation in zip(built.handoffs, built.invocations, strict=True)
-        )
+            context = _build_agent_context_response(
+                engagement_id,
+                AgentContextRequest(
+                    agent_role="host_pentest",
+                    asset_ids=(handoff.target.asset_id,),
+                    host_run_id=record.run_id,
+                    explicit_goal=request.reason or "Start Host Pentest Agent from approved V2 handoff",
+                    include_untrusted_knowledge=True,
+                    include_expired_knowledge=False,
+                ),
+                store=active_store,
+                model_config_store=active_model_config_store,
+                skill_registry=active_skill_registry,
+                knowledge_registry=active_knowledge_registry,
+                knowledge_sql_store=active_knowledge_sql_store,
+                knowledge_embedding_provider=active_knowledge_embedding_provider,
+            )
+            _write_host_agent_context_file(context_file, context)
+            invocation = build_v1_run_invocation(
+                handoff,
+                config_path=request.config_path,
+                tools_path=request.tools_path,
+                max_steps=request.max_steps,
+                provider=built.model_provider.provider,
+                model=built.model_provider.model,
+                base_url=built.model_provider.base_url,
+                api_path=built.model_provider.api_path,
+                auth_env=built.model_provider.auth_env,
+                agent_context_file=str(context_file),
+                agent_context_fingerprint=context.context_fingerprint,
+            )
+            host_runs.append(record)
+            invocations.append(invocation)
+            context_files.append(str(context_file))
+            context_fingerprints.append(context.context_fingerprint)
         event = active_store.append_event(
             engagement_id,
             event_type="host_runs.prepared",
@@ -1326,6 +1376,8 @@ def create_app(
                 "handoff_ids": [record.handoff.handoff_id for record in host_runs],
                 "execution_requested": False,
                 "model_provider": built.model_provider.model_dump(mode="json"),
+                "agent_context_files": context_files,
+                "agent_context_fingerprints": context_fingerprints,
             },
         )
         return HostRunPrepareResponse(
@@ -1333,9 +1385,9 @@ def create_app(
             target_selection=built.target_selection,
             package=built.package,
             handoffs=built.handoffs,
-            invocations=built.invocations,
+            invocations=tuple(invocations),
             model_provider=built.model_provider,
-            host_runs=host_runs,
+            host_runs=tuple(host_runs),
             event=event,
         )
 
@@ -1916,6 +1968,15 @@ def _build_agent_prompt_brief(
 def _agent_context_fingerprint(payload: dict[str, Any]) -> str:
     encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
+
+
+def _write_host_agent_context_file(path: Path, context: AgentContextResponse) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(context.model_dump(mode="json"), ensure_ascii=False, indent=2, sort_keys=True),
+        encoding="utf-8",
+    )
+    return path
 
 
 def _agent_role_stage(agent_role: str) -> str:

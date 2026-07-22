@@ -111,7 +111,7 @@ Host run 在控制面中分为 `prepared` 与 `start` 两个显式用户动作�
 
 模型 provider 元数据由 Web/API 配置并映射到 V1 CLI 的 `--provider`、`--model`、`--base-url`、`--api-path`、`--auth-env` 参数；API key 作为本地 runtime secret 注入 Host Agent 子进程环境，不写入 invocation 命令。
 
-Host Agent 的成熟化改良包括配置驱动的 integration 环境。Metasploit RPC 默认通过 `configs/lab.example.yaml` 的 `integrations.metasploit` 声明 adapter、host、port、uri、ssl、username、workspace、timeout、auto-start 和 password env；控制面可通过 `--runtime-config <path>` 读取本地复制配置。CLI、MCP 和 Web Host scheduler 都先应用该配置，再允许临时参数或 Web secret 覆盖。这样操作者可以在本地配置或 Web/launcher secret 注入中维护 Metasploit、模型与后续 OSINT 凭据，避免每次手工 export，同时保留 ScopeGuard、PolicyEngine、Risk Mode 和 Human Gate。
+Host Agent 的成熟化改良包括配置驱动的 integration 环境。Metasploit RPC 默认通过 `configs/lab.example.yaml` 的 `integrations.metasploit` 声明 adapter、host、port、uri、ssl、username、password、workspace、timeout、auto-start 和可选 password env；本地实验默认密码为 `netsec-pass`，如环境变量存在则覆盖配置值。控制面可通过 `--runtime-config <path>` 读取本地复制配置。CLI、MCP 和 Web Host scheduler 都先应用该配置，再允许临时参数或 Web secret 覆盖。这样操作者可以在本地配置或 Web/launcher secret 注入中维护 Metasploit、模型与后续 OSINT 凭据，避免每次手工 export，同时保留 ScopeGuard、PolicyEngine、Risk Mode 和 Human Gate。
 
 `present` 始终调用冻结的 V1 legacy runtime，行为与输出保持不变。
 

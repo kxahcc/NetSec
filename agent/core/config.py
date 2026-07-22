@@ -152,9 +152,9 @@ def apply_runtime_environment(app_config: AppConfig, *, overwrite: bool = True) 
         set_env("MSF_RPC_USER", msf.username)
         set_env("MSF_WORKSPACE", msf.workspace)
         set_env("MSF_RPC_TIMEOUT", msf.timeout_seconds)
-        if msf.password:
-            set_env("MSF_RPC_PASS", msf.password, secret=True)
-        elif msf.password_env and os.environ.get(msf.password_env):
+        if msf.password_env and os.environ.get(msf.password_env):
             set_env("MSF_RPC_PASS", os.environ[msf.password_env], secret=True)
+        elif msf.password:
+            set_env("MSF_RPC_PASS", msf.password, secret=True)
 
     return applied

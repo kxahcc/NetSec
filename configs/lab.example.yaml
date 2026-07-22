@@ -79,9 +79,8 @@ integrations:
     ssl: false
     uri: /api/
     username: msf
-    # Keep real passwords in the local environment, system Keyring, or ignored
-    # runtime secret file. If this env var is set, NetSec copies it into
-    # MSF_RPC_PASS before launching Host Agent tools.
+    # Local lab default for the managed loopback msfrpcd. If password_env is
+    # set in the environment, it overrides this value for private deployments.
     password_env: MSF_RPC_PASS
     password: netsec-pass
     workspace: netsec-agent

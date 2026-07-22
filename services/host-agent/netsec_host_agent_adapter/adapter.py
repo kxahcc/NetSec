@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 from urllib.parse import urlparse
 
@@ -18,6 +19,8 @@ class V1RunInvocation(BaseModel):
     evidence_namespace: str = Field(min_length=1)
     command: tuple[str, ...]
     handoff_context: dict[str, Any]
+    agent_context_file: str | None = None
+    agent_context_fingerprint: str | None = None
 
 
 def select_v1_direct_target(handoff: PentestHandoff) -> str:
@@ -48,6 +51,8 @@ def build_v1_run_invocation(
     base_url: str | None = None,
     api_path: str | None = None,
     auth_env: str | None = None,
+    agent_context_file: str | None = None,
+    agent_context_fingerprint: str | None = None,
     live: bool = False,
     rich: bool = False,
 ) -> V1RunInvocation:
@@ -88,11 +93,14 @@ def build_v1_run_invocation(
     focus = _attack_surface_focus(handoff)
     if focus:
         command.extend(["--attack-surface-focus", focus])
+    if agent_context_file:
+        command.extend(["--agent-context-file", agent_context_file])
     if live:
         command.append("--live")
     if rich:
         command.append("--rich")
 
+    resolved_agent_context_file = _extract_option(command, "--agent-context-file") or agent_context_file
     return V1RunInvocation(
         handoff_id=handoff.handoff_id,
         target=target,
@@ -112,7 +120,14 @@ def build_v1_run_invocation(
             "evidence_refs": [item.model_dump(mode="json") for item in handoff.evidence_refs],
             "skill_refs": list(handoff.skill_refs),
             "run_isolation": handoff.run_isolation.model_dump(mode="json"),
+            "agent_context": {
+                "file": resolved_agent_context_file or "",
+                "fingerprint": agent_context_fingerprint or "",
+                "schema_version": "netsec.agent_context/1" if resolved_agent_context_file else "",
+            },
         },
+        agent_context_file=resolved_agent_context_file,
+        agent_context_fingerprint=agent_context_fingerprint,
     )
 
 
@@ -130,6 +145,8 @@ def build_v1_resume_invocation(
     base_url: str | None = None,
     api_path: str | None = None,
     auth_env: str | None = None,
+    agent_context_file: str | None = None,
+    agent_context_fingerprint: str | None = None,
     live: bool = False,
     rich: bool = False,
 ) -> V1RunInvocation:
@@ -158,11 +175,13 @@ def build_v1_resume_invocation(
             base_url=base_url,
             api_path=api_path,
             auth_env=auth_env,
+            agent_context_file=agent_context_file,
             max_steps=max_steps,
             live=live,
             rich=rich,
         )
 
+    resolved_agent_context_file = _extract_option(command, "--agent-context-file") or agent_context_file
     return V1RunInvocation(
         handoff_id=handoff.handoff_id,
         target=target,
@@ -186,7 +205,14 @@ def build_v1_resume_invocation(
             "evidence_refs": [item.model_dump(mode="json") for item in handoff.evidence_refs],
             "skill_refs": list(handoff.skill_refs),
             "run_isolation": handoff.run_isolation.model_dump(mode="json"),
+            "agent_context": {
+                "file": resolved_agent_context_file or "",
+                "fingerprint": agent_context_fingerprint or "",
+                "schema_version": "netsec.agent_context/1" if resolved_agent_context_file else "",
+            },
         },
+        agent_context_file=resolved_agent_context_file,
+        agent_context_fingerprint=agent_context_fingerprint,
     )
 
 
@@ -239,6 +265,7 @@ def _default_resume_command(
     base_url: str | None,
     api_path: str | None,
     auth_env: str | None,
+    agent_context_file: str | None,
     max_steps: int | None,
     live: bool,
     rich: bool,
@@ -267,6 +294,8 @@ def _default_resume_command(
         command.extend(["--api-path", api_path])
     if auth_env:
         command.extend(["--auth-env", auth_env])
+    if agent_context_file:
+        command.extend(["--agent-context-file", agent_context_file])
     if max_steps is not None:
         command.extend(["--max-steps", str(max_steps)])
     if live:
@@ -298,6 +327,13 @@ def _strip_run_only_args(args: list[str]) -> list[str]:
         stripped.append(item)
         index += 1
     return stripped
+
+
+def _extract_option(command: Sequence[str], option: str) -> str | None:
+    for index, item in enumerate(command):
+        if item == option and index + 1 < len(command):
+            return command[index + 1]
+    return None
 
 
 def _remove_resume_checkpoint(args: list[str]) -> list[str]:
