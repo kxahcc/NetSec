@@ -1202,6 +1202,7 @@ def test_control_plane_api_creates_agent_action_from_blocked_runtime_worker_repo
         f"/engagements/eng-agent-runtime-report-action-1/agent-runtime/tasks/{task_id}:worker-report",
         json=body,
     )
+    report = client.get("/engagements/eng-agent-runtime-report-action-1/report")
     events = client.get("/engagements/eng-agent-runtime-report-action-1/events").json()["events"]
     candidate_events = [event for event in events if event["event_type"] == "agent_action.candidates_created"]
 
@@ -1221,6 +1222,11 @@ def test_control_plane_api_creates_agent_action_from_blocked_runtime_worker_repo
     assert candidate["suggested_profile_updates"]["runtime.blocker_category"] == "local_environment"
     assert candidate_events[-1]["payload"]["source"] == "runtime_worker_report"
     assert candidate_events[-1]["payload"]["source_task_id"] == task_id
+    assert report.status_code == 200
+    assert report.json()["metrics"]["agent_action_count"] == 1
+    assert report.json()["metrics"]["runtime_worker_action_count"] == 1
+    assert "## Agent action queue" in report.json()["markdown"]
+    assert "repair_runtime_environment" in report.json()["markdown"]
 
 
 def test_control_plane_api_supports_runtime_task_lease_heartbeat_release_and_retry() -> None:

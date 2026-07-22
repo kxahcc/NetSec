@@ -18,6 +18,7 @@ from .host_evidence import (
     collect_host_run_evidence_sync_records,
     merge_evidence_refs,
 )
+from .agent_actions import collect_agent_action_candidates
 from .readiness import ReadinessResponse
 from .store import EngagementRecord, WebAssessmentRecord
 
@@ -70,6 +71,7 @@ def build_engagement_report(
     host_evidence_refs = collect_host_evidence_refs(events)
     all_evidence_refs = merge_evidence_refs(evidence_refs, host_evidence_refs)
     host_syncs_by_run = _syncs_by_run(host_evidence_syncs)
+    agent_actions = collect_agent_action_candidates(events)
     sections = (
         _scope_section(engagement.scope_snapshot),
         _asset_section(assets),
@@ -78,6 +80,7 @@ def build_engagement_report(
         _evidence_section(all_evidence_refs),
         _host_run_section(host_runs, host_syncs_by_run=host_syncs_by_run),
         _host_evidence_section(host_evidence_syncs),
+        _agent_action_section(agent_actions),
         _remediation_section(assessment, flow),
         _flow_section(flow),
         _readiness_section(readiness),
@@ -90,6 +93,14 @@ def build_engagement_report(
         "host_evidence_sync_count": len(host_evidence_syncs),
         "host_evidence_ref_count": len(host_evidence_refs),
         "evidence_ref_count": len(all_evidence_refs),
+        "agent_action_count": len(agent_actions),
+        "agent_action_awaiting_user_count": _agent_action_status_count(agent_actions, "awaiting_user"),
+        "agent_action_ready_for_retry_count": _agent_action_status_count(agent_actions, "ready_for_retry"),
+        "agent_action_completed_count": _agent_action_status_count(agent_actions, "completed"),
+        "agent_action_rejected_count": _agent_action_status_count(agent_actions, "rejected"),
+        "runtime_worker_action_count": sum(
+            1 for action in agent_actions if (action.source_plan_id or "").startswith("runtime-task:")
+        ),
         "report_section_count": len(sections),
         "readiness_overall_status": readiness.overall_status if readiness else "unavailable",
         "readiness_ready_for_kali_execution": readiness.ready_for_kali_execution if readiness else False,
@@ -102,6 +113,7 @@ def build_engagement_report(
         assessment=assessment,
         host_runs=host_runs,
         host_evidence_syncs=host_evidence_syncs,
+        agent_actions=agent_actions,
         flow=flow,
     )
     safety_boundary = (
@@ -158,16 +170,19 @@ def _executive_summary(
     assessment: WebAssessmentRecord | None,
     host_runs: tuple[HostRunRecord, ...],
     host_evidence_syncs: tuple[HostRunEvidenceSyncRecord, ...],
+    agent_actions: tuple[Any, ...],
     flow: dict[str, Any],
 ) -> str:
     approved_count = sum(1 for asset in assets if asset.status.value == "approved")
     url_count = len(assessment.web_surface.urls) if assessment else 0
     finding_count = len(assessment.candidate_findings) if assessment else 0
+    open_action_count = sum(1 for action in agent_actions if action.status.value in {"awaiting_user", "ready_for_retry", "proposed"})
     return (
         f"Current phase is {flow.get('current_phase', 'unknown')}. "
         f"The engagement contains {len(assets)} asset(s), {approved_count} approved asset(s), "
         f"{url_count} observed Web URL(s), {finding_count} non-destructive Web candidate finding(s), "
-        f"and {len(host_runs)} Host Agent run record(s), including {len(host_evidence_syncs)} synced host evidence package(s)."
+        f"{len(host_runs)} Host Agent run record(s), {len(host_evidence_syncs)} synced host evidence package(s), "
+        f"and {open_action_count} open agent action(s) for repair, retry, approval or recovery."
     )
 
 
@@ -428,6 +443,47 @@ def _host_evidence_section(host_evidence_syncs: tuple[HostRunEvidenceSyncRecord,
     )
 
 
+def _agent_action_section(agent_actions: tuple[Any, ...]) -> ReportSection:
+    if not agent_actions:
+        return ReportSection(
+            section_id="agent_actions",
+            title="Agent action queue",
+            summary="No Agent Action candidates are currently recorded.",
+        )
+    open_count = sum(
+        1 for action in agent_actions if action.status.value in {"awaiting_user", "ready_for_retry", "proposed"}
+    )
+    runtime_count = sum(1 for action in agent_actions if (action.source_plan_id or "").startswith("runtime-task:"))
+    items = [
+        {
+            "action_id": action.action_id,
+            "status": action.status.value,
+            "risk": action.risk.value,
+            "agent_role": action.agent_role,
+            "action_type": action.action_type,
+            "source": action.source_plan_id or action.source_run_id or action.source_action_id,
+            "requires_user_confirmation": action.requires_user_confirmation,
+            "auto_retry_eligible": action.auto_retry_eligible,
+            "retry_after_action": action.retry_after_action,
+            "affected_targets": list(action.affected_targets[:5]),
+            "tools": list(action.tool_names[:8]),
+            "operator_action": action.operator_action,
+            "readiness_checks": list(action.suggested_readiness_checks[:8]),
+            "decision_reason": action.decision_reason,
+        }
+        for action in agent_actions
+    ]
+    return ReportSection(
+        section_id="agent_actions",
+        title="Agent action queue",
+        summary=(
+            f"{len(agent_actions)} action candidate(s) recorded, including {open_count} open action(s) "
+            f"and {runtime_count} generated from runtime worker reports."
+        ),
+        items=_bounded_items(items),
+    )
+
+
 def _remediation_section(assessment: WebAssessmentRecord | None, flow: dict[str, Any]) -> ReportSection:
     items: list[dict[str, Any]] = []
     if assessment is None:
@@ -643,6 +699,10 @@ def _syncs_by_run(syncs: tuple[HostRunEvidenceSyncRecord, ...]) -> dict[str, tup
         run_id: tuple(sorted(records, key=lambda record: record.synced_at))
         for run_id, records in grouped.items()
     }
+
+
+def _agent_action_status_count(agent_actions: tuple[Any, ...], status: str) -> int:
+    return sum(1 for action in agent_actions if action.status.value == status)
 
 
 def _latest_sync_time(syncs: tuple[HostRunEvidenceSyncRecord, ...]) -> str:
