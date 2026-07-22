@@ -124,6 +124,84 @@ export interface WebAssessmentResponse {
   updated_at?: string | null;
 }
 
+export interface WebAgentContextSummary {
+  schema_version: string;
+  context_fingerprint: string;
+  engagement_id: string;
+  agent_role: string;
+  current_phase: string;
+  target_asset_ids: string[];
+  target_asset_values: string[];
+  skill_names: string[];
+  knowledge_source_ids: string[];
+  allowed_tool_groups: string[];
+  blocked_tool_groups: string[];
+  human_gate_points: string[];
+  evidence_requirements: string[];
+  recommended_actions: string[];
+  task_prompt: string;
+  warnings: string[];
+}
+
+export interface WebSurfaceProbeCommand {
+  tool_name: string;
+  asset_id: string;
+  argv: string[];
+  stdin?: string | null;
+  env_keys: string[];
+  safe_only: boolean;
+  evidence_hint?: string | null;
+}
+
+export interface WebSurfaceCommandFailure {
+  asset_id: string;
+  target: string;
+  tool_name: string;
+  exit_code: number;
+  timed_out: boolean;
+  failure_category: string;
+  failure_reason: string;
+  repair_hint: string;
+  stderr_preview: string;
+}
+
+export interface WebAgentWorkerReport {
+  worker_name: string;
+  status: string;
+  asset_id?: string | null;
+  context_fingerprint?: string | null;
+  planned_command_count: number;
+  executed_command_count: number;
+  failure_count: number;
+  warning_count: number;
+  finding_count: number;
+  evidence_ref_count: number;
+  recommended_next_steps: string[];
+}
+
+export interface WebSurfaceProbeRunResult {
+  run_id: string;
+  dry_run: boolean;
+  agent_context?: WebAgentContextSummary | null;
+  planned_commands: WebSurfaceProbeCommand[];
+  command_results: Array<Record<string, unknown>>;
+  command_failures: WebSurfaceCommandFailure[];
+  worker_reports: WebAgentWorkerReport[];
+  web_surface: WebSurface;
+  candidate_findings: CandidateFinding[];
+  evidence_refs: EvidenceReference[];
+  warnings: string[];
+  truncated: boolean;
+}
+
+export interface WebSurfaceProbeResponse {
+  engagement_id: string;
+  run: WebSurfaceProbeRunResult;
+  web_surface: WebSurface;
+  relations: Record<string, unknown>[];
+  event: AgentEvent;
+}
+
 export interface AssetGraphNode {
   node_id: string;
   node_type: string;

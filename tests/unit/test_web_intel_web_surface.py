@@ -16,6 +16,7 @@ from netsec_web_intel_agent import (  # noqa: E402
     WebSurfaceProbeCommandResult,
     WebSurfaceProbeProfile,
     WebSurfaceProbeWorker,
+    classify_web_surface_command_failure,
     parse_httpx_jsonl,
     parse_katana_jsonl,
     parse_naabu_jsonl,
@@ -37,6 +38,15 @@ class FakeWebSurfaceRunner:
             exit_code=0,
             stdout=self.outputs.get(command.tool_name, ""),
         )
+
+
+class FailingWebSurfaceRunner:
+    def __init__(self, *, exit_code: int = 127, stderr: str = "binary 'httpx' was not found") -> None:
+        self.exit_code = exit_code
+        self.stderr = stderr
+
+    def run(self, command: WebSurfaceProbeCommand) -> WebSurfaceProbeCommandResult:
+        return WebSurfaceProbeCommandResult(command=command, exit_code=self.exit_code, stderr=self.stderr)
 
 
 def approved_asset(asset_type: AssetType = AssetType.SUBDOMAIN, value: str = "www.example.test") -> Asset:
@@ -67,6 +77,94 @@ def test_web_surface_probe_dry_run_plans_safe_commands_without_execution() -> No
     assert all(command.safe_only for command in result.planned_commands)
     assert all(command.argv[0] in {"httpx", "tlsx", "wafw00f", "cdncheck"} for command in result.planned_commands)
     assert result.command_results == ()
+
+
+def test_web_surface_probe_consumes_agent_context_as_planning_memory() -> None:
+    context = {
+        "schema_version": "netsec.agent_context/1",
+        "context_fingerprint": "ctx-web-001",
+        "engagement_id": "eng-web-ctx",
+        "agent_role": "web_asset_intelligence",
+        "current_phase": "web_surface_assessment",
+        "target_asset_ids": ["asset-web-1"],
+        "target_assets": [
+            {"asset_id": "asset-web-1", "asset_type": "subdomain", "value": "www.example.test", "status": "approved"}
+        ],
+        "skill_recommendations": [{"skill": {"name": "web-safe-recon"}}],
+        "knowledge_hits": [{"source": {"source_id": "kb-web-safe"}}],
+        "safety_policy": {
+            "allowed_tool_groups": ["web_surface_safe_probe"],
+            "blocked_tool_groups": ["rce_exploit"],
+            "human_gate_points": ["stage2_handoff"],
+            "evidence_requirements": ["Do not treat banner evidence as control."],
+        },
+        "prompt_brief": {
+            "task_prompt": "Probe approved Web surface only.",
+            "recommended_actions": ["Run httpx before safe templates."],
+        },
+    }
+
+    result = WebSurfaceProbeWorker().run(
+        (approved_asset(),),
+        profile=WebSurfaceProbeProfile(dry_run=True),
+        agent_context=context,
+    )
+
+    assert result.agent_context is not None
+    assert result.agent_context.context_fingerprint == "ctx-web-001"
+    assert result.agent_context.skill_names == ("web-safe-recon",)
+    assert result.agent_context.knowledge_source_ids == ("kb-web-safe",)
+    assert result.asset_results[0].agent_context_fingerprint == "ctx-web-001"
+    assert result.worker_reports[0].worker_name == "web_surface_probe"
+    assert result.worker_reports[0].context_fingerprint == "ctx-web-001"
+
+
+def test_web_surface_probe_records_agent_context_target_mismatch_without_expanding_scope() -> None:
+    context = {
+        "schema_version": "netsec.agent_context/1",
+        "context_fingerprint": "ctx-web-002",
+        "agent_role": "web_asset_intelligence",
+        "target_asset_ids": ["asset-other"],
+    }
+
+    result = WebSurfaceProbeWorker().run(
+        (approved_asset(),),
+        profile=WebSurfaceProbeProfile(dry_run=True),
+        agent_context=context,
+    )
+
+    assert any("target mismatch" in warning for warning in result.warnings)
+    assert result.asset_results[0].warnings == (
+        "asset asset-web-1 is outside the supplied Agent Context target_asset_ids",
+    )
+
+
+def test_web_surface_command_failures_are_classified_for_repair() -> None:
+    runner = FailingWebSurfaceRunner(exit_code=127, stderr="binary 'httpx' was not found")
+    result = WebSurfaceProbeWorker(runner=runner).run(
+        (approved_asset(),),
+        profile=WebSurfaceProbeProfile(
+            dry_run=False,
+            include_tlsx=False,
+            include_wafw00f=False,
+            include_cdncheck=False,
+        ),
+    )
+
+    assert result.command_failures[0].failure_category == "missing_tool"
+    assert "Install or configure" in result.command_failures[0].repair_hint
+    assert result.worker_reports[0].status == "degraded"
+
+    timeout_failure = classify_web_surface_command_failure(
+        WebSurfaceProbeCommandResult(
+            command=WebSurfaceProbeCommand(tool_name="httpx", asset_id="asset-web-1", argv=("httpx", "-u", "x")),
+            exit_code=124,
+            timed_out=True,
+        ),
+        asset=approved_asset(),
+        target="www.example.test",
+    )
+    assert timeout_failure.failure_category == "timeout"
 
 
 def test_web_surface_probe_can_plan_explicit_port_service_tools() -> None:

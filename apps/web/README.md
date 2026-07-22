@@ -1,14 +1,14 @@
 # NetSec V2 Web UI
 
-Planned stack: React + Vite + TypeScript + TanStack Query, using shared contracts generated from `packages/contracts`.
+Current stack: React + Vite + TypeScript. Shared contract generation from `packages/contracts` remains planned; the current alpha keeps explicit TypeScript API types in `src/types.ts`.
 
 Current bootstrap:
 
 | Component | Status |
 | --- | --- |
-| `operator-console.html` | Static first-party console mounted by the FastAPI control plane at `/console/operator-console.html` |
-| `operator-console.js` | Drives Engagement creation, Flow State guidance, model provider/key configuration, candidate asset ingestion, multi-asset approval/rejection, Asset Graph review, Knowledge Gateway search and runtime catalog management, Web Security Candidates review, approved-only Web surface probe with optional katana/Nuclei safe/naabu/Nmap switches, Skill recommendation/draft review/approval, Web-assessment-gated handoff preview, Host run prepare/start, Report Preview/Markdown download, and event refresh through the API |
-| React/Vite app | Planned next step; this static console keeps the human-in-the-loop flow testable before the full frontend build pipeline lands |
+| React/Vite app | Primary alpha operator console in `src/app.tsx`; covers Engagement, Flow State, Readiness, Assets, Asset Graph, Web Assessment, Knowledge, Skills, Evidence, Host runs/recovery and Reports |
+| `operator-console.html` | Legacy static first-party console mounted by the FastAPI control plane at `/console/operator-console.html`; kept as a lightweight fallback while React matures |
+| `operator-console.js` | Legacy static console controller; avoid expanding it unless needed for compatibility |
 
 First screen should be the operator console, not a landing page. Planned views:
 
@@ -18,7 +18,7 @@ First screen should be the operator console, not a landing page. Planned views:
 | Flow State | Supervisor guidance with current phase, stage gates, blockers, metrics and recommended next actions |
 | Model Provider | Configure provider/model/base URL/API path/auth env/key for Host Agent runs without returning secrets to the browser |
 | Assets | Table, multi-select approval/rejection, Asset Graph alpha, source trace, ownership confidence |
-| Web Surface | Approved-only dry-run/executed safe probe commands, HTTP liveness, redirects, optional katana/Nuclei safe/naabu/Nmap probes, URL/path/API/admin/login/exposure classification, Web service observations, `hosts_service` relations, technology stack, WAF/CDN, Web Security Candidates, safe findings; screenshots remain a planned worker |
+| Web Surface | Approved-only dry-run/executed safe probe commands, HTTP liveness, redirects, optional katana/Nuclei safe/naabu/Nmap probes, URL/path/API/admin/login/exposure classification, Web service observations, `hosts_service` relations, technology stack, WAF/CDN, Web Security Candidates, safe findings, latest Web Agent context fingerprint, worker reports and command failure attribution; screenshots remain a planned worker |
 | Runs | Two-stage flow, Host Pentest run isolation, checkpoint and branch management |
 | Approvals | Scope, quota, target selection, high-risk action gates |
 | Evidence | Evidence Explorer with Stage 1 target-bound references, artifact URI/hash, confidence and raw artifact pointers; Host evidence sync remains planned |

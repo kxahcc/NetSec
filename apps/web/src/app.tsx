@@ -33,6 +33,7 @@ import type {
   SkillSummary,
   ToolAvailability,
   WebAssessmentResponse,
+  WebSurfaceProbeResponse,
 } from "./types";
 
 const STORAGE_KEY = "netsec.v2.currentEngagementId";
@@ -222,6 +223,7 @@ export default function App() {
   const [selectedAssetIds, setSelectedAssetIds] = useState<string[]>([]);
   const [selectedSkillRefs, setSelectedSkillRefs] = useState<string[]>([]);
   const [webAssessment, setWebAssessment] = useState<WebAssessmentResponse | null>(null);
+  const [lastWebProbe, setLastWebProbe] = useState<WebSurfaceProbeResponse | null>(null);
   const [assetGraph, setAssetGraph] = useState<AssetGraphResponse | null>(null);
   const [flowState, setFlowState] = useState<FlowStateResponse | null>(null);
   const [readiness, setReadiness] = useState<ReadinessResponse | null>(null);
@@ -395,6 +397,7 @@ export default function App() {
 
   useEffect(() => {
     if (currentEngagementId) {
+      setLastWebProbe(null);
       void refreshEngagement(currentEngagementId);
     }
   }, [currentEngagementId]);
@@ -713,7 +716,7 @@ export default function App() {
 
   async function runWebSurfaceProbe() {
     if (!currentEngagementId || !selectedAssetIds.length) throw new Error("Select approved assets first.");
-    await api.probeWebSurface(currentEngagementId, {
+    const payload = (await api.probeWebSurface(currentEngagementId, {
       actor_id: "web_asset_agent",
       asset_ids: selectedAssetIds,
       profile: {
@@ -727,7 +730,8 @@ export default function App() {
         include_naabu: probeForm.includeNaabu,
         include_nmap: probeForm.includeNmap,
       },
-    });
+    })) as WebSurfaceProbeResponse;
+    setLastWebProbe(payload);
     await afterMutation("Web surface probe completed.");
   }
 
@@ -1376,6 +1380,47 @@ export default function App() {
                 <span>{webAssessment.candidate_findings.length} candidates</span>
                 <span>{webAssessment.evidence_refs.length} evidence refs</span>
               </div>
+              {lastWebProbe ? (
+                <div className="agent-run-card">
+                  <div>
+                    <span className="eyebrow">Latest Web Agent run</span>
+                    <p className="muted">
+                      {lastWebProbe.run.run_id} · context{" "}
+                      {compact(lastWebProbe.run.agent_context?.context_fingerprint || "-", 18)}
+                    </p>
+                  </div>
+                  <div className="worker-report-grid">
+                    {lastWebProbe.run.worker_reports.slice(0, 4).map((report, index) => (
+                      <div className="worker-report" key={`${report.worker_name}-${report.asset_id || "run"}-${index}`}>
+                        <div className="worker-report-head">
+                          <strong>{report.worker_name}</strong>
+                          <Badge tone={report.status}>{report.status}</Badge>
+                        </div>
+                        <small>
+                          planned {report.planned_command_count} / executed {report.executed_command_count} / failures{" "}
+                          {report.failure_count}
+                        </small>
+                        {report.recommended_next_steps.length ? (
+                          <p className="muted">{report.recommended_next_steps.slice(0, 2).join(" / ")}</p>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                  {lastWebProbe.run.command_failures.length ? (
+                    <>
+                      <h3>Failure attribution</h3>
+                      <ul className="compact-list">
+                        {lastWebProbe.run.command_failures.slice(0, 4).map((failure) => (
+                          <li key={`${failure.asset_id}-${failure.tool_name}-${failure.failure_category}`}>
+                            <strong>{failure.tool_name}</strong>{" "}
+                            <Badge tone="warn">{failure.failure_category}</Badge> {compact(failure.repair_hint, 140)}
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  ) : null}
+                </div>
+              ) : null}
               <h3>Technologies</h3>
               <p className="muted">{webAssessment.web_surface.technologies.join(", ") || "-"}</p>
               <h3>Attack surface</h3>

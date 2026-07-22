@@ -1228,11 +1228,28 @@ def create_app(
         if naabu_selected or nmap_selected:
             require_quota_available(record.scope_snapshot.quotas, "port_scan", requested=len(request.asset_ids))
         assets = tuple(active_store.get_asset(engagement_id, asset_id) for asset_id in request.asset_ids)
+        agent_context = _build_agent_context_response(
+            engagement_id,
+            AgentContextRequest(
+                agent_role="web_asset_intelligence",
+                asset_ids=request.asset_ids,
+                explicit_goal="Run non-destructive Web surface assessment for approved assets",
+                include_untrusted_knowledge=True,
+                include_expired_knowledge=False,
+            ),
+            store=active_store,
+            model_config_store=active_model_config_store,
+            skill_registry=active_skill_registry,
+            knowledge_registry=active_knowledge_registry,
+            knowledge_sql_store=active_knowledge_sql_store,
+            knowledge_embedding_provider=active_knowledge_embedding_provider,
+        )
         runner = None if request.profile.dry_run else LocalWebSurfaceCommandRunner()
         artifact_store = None if request.profile.dry_run else WebSurfaceArtifactStore()
         probe_run = WebSurfaceProbeWorker(runner=runner, artifact_store=artifact_store).run(
             assets,
             profile=request.profile,
+            agent_context=agent_context.model_dump(mode="json"),
         )
         assessed_asset_ids = tuple(result.asset_id for result in probe_run.asset_results)
         assessment = active_store.record_web_assessment(
@@ -1250,6 +1267,10 @@ def create_app(
                 "dry_run": probe_run.dry_run,
                 "planned_command_count": len(probe_run.planned_commands),
                 "command_result_count": len(probe_run.command_results),
+                "command_failures": [failure.model_dump(mode="json") for failure in probe_run.command_failures],
+                "worker_reports": [report.model_dump(mode="json") for report in probe_run.worker_reports],
+                "agent_context_fingerprint": agent_context.context_fingerprint,
+                "agent_context_role": agent_context.agent_role,
                 "warnings": list(probe_run.warnings),
                 "truncated": probe_run.truncated,
             },

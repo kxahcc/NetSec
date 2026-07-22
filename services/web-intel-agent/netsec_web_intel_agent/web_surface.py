@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-import json
 import hashlib
+import json
 import shutil
 import subprocess
 import xml.etree.ElementTree as ET
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urlsplit
@@ -117,6 +117,57 @@ class WebSurfaceProbeCommandResult(BaseModel):
     stderr_truncated: bool = False
 
 
+class WebAgentContextSummary(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    schema_version: str = ""
+    context_fingerprint: str = ""
+    engagement_id: str = ""
+    agent_role: str = ""
+    current_phase: str = ""
+    target_asset_ids: tuple[str, ...] = Field(default_factory=tuple)
+    target_asset_values: tuple[str, ...] = Field(default_factory=tuple)
+    skill_names: tuple[str, ...] = Field(default_factory=tuple)
+    knowledge_source_ids: tuple[str, ...] = Field(default_factory=tuple)
+    allowed_tool_groups: tuple[str, ...] = Field(default_factory=tuple)
+    blocked_tool_groups: tuple[str, ...] = Field(default_factory=tuple)
+    human_gate_points: tuple[str, ...] = Field(default_factory=tuple)
+    evidence_requirements: tuple[str, ...] = Field(default_factory=tuple)
+    recommended_actions: tuple[str, ...] = Field(default_factory=tuple)
+    task_prompt: str = ""
+    warnings: tuple[str, ...] = Field(default_factory=tuple)
+
+
+class WebSurfaceCommandFailure(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    asset_id: str
+    target: str
+    tool_name: str
+    exit_code: int
+    timed_out: bool = False
+    failure_category: str
+    failure_reason: str
+    repair_hint: str
+    stderr_preview: str = ""
+
+
+class WebAgentWorkerReport(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    worker_name: str
+    status: str
+    asset_id: str | None = None
+    context_fingerprint: str | None = None
+    planned_command_count: int = 0
+    executed_command_count: int = 0
+    failure_count: int = 0
+    warning_count: int = 0
+    finding_count: int = 0
+    evidence_ref_count: int = 0
+    recommended_next_steps: tuple[str, ...] = Field(default_factory=tuple)
+
+
 class WebSurfaceToolAvailability(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -130,8 +181,11 @@ class WebSurfaceProbeAssetResult(BaseModel):
 
     asset_id: str
     target: str
+    agent_context_fingerprint: str | None = None
     planned_commands: tuple[WebSurfaceProbeCommand, ...] = Field(default_factory=tuple)
     command_results: tuple[WebSurfaceProbeCommandResult, ...] = Field(default_factory=tuple)
+    command_failures: tuple[WebSurfaceCommandFailure, ...] = Field(default_factory=tuple)
+    worker_reports: tuple[WebAgentWorkerReport, ...] = Field(default_factory=tuple)
     web_surface: WebSurface = Field(default_factory=WebSurface)
     relations: tuple[AssetRelation, ...] = Field(default_factory=tuple)
     candidate_findings: tuple[CandidateFinding, ...] = Field(default_factory=tuple)
@@ -144,9 +198,12 @@ class WebSurfaceProbeRunResult(BaseModel):
 
     run_id: str = Field(min_length=1)
     dry_run: bool
+    agent_context: WebAgentContextSummary | None = None
     asset_results: tuple[WebSurfaceProbeAssetResult, ...] = Field(default_factory=tuple)
     planned_commands: tuple[WebSurfaceProbeCommand, ...] = Field(default_factory=tuple)
     command_results: tuple[WebSurfaceProbeCommandResult, ...] = Field(default_factory=tuple)
+    command_failures: tuple[WebSurfaceCommandFailure, ...] = Field(default_factory=tuple)
+    worker_reports: tuple[WebAgentWorkerReport, ...] = Field(default_factory=tuple)
     web_surface: WebSurface = Field(default_factory=WebSurface)
     relations: tuple[AssetRelation, ...] = Field(default_factory=tuple)
     candidate_findings: tuple[CandidateFinding, ...] = Field(default_factory=tuple)
@@ -312,27 +369,52 @@ class WebSurfaceProbeWorker:
         assets: Sequence[Asset],
         *,
         profile: WebSurfaceProbeProfile | None = None,
+        agent_context: WebAgentContextSummary | Mapping[str, Any] | None = None,
     ) -> WebSurfaceProbeRunResult:
         active_profile = profile or WebSurfaceProbeProfile()
+        context_summary = summarize_web_agent_context(agent_context)
         require_stage1_action_allowed("web_surface_probe")
         run_id = f"web_surface_{uuid4().hex}"
         approved_assets = _approved_assets(assets)
         max_assets = active_profile.max_assets if active_profile.max_assets is not None else len(approved_assets)
         truncated = len(approved_assets) > max_assets
         selected_assets = approved_assets[:max_assets]
-        warnings = []
+        warnings = list(context_summary.warnings if context_summary is not None else ())
         if truncated:
             warnings.append(f"web surface asset quota truncated {len(approved_assets)} assets to {max_assets}")
+        context_asset_ids = set(context_summary.target_asset_ids) if context_summary is not None else set()
+        if context_asset_ids:
+            out_of_context_asset_ids = [asset.asset_id for asset in selected_assets if asset.asset_id not in context_asset_ids]
+            if out_of_context_asset_ids:
+                warnings.append(
+                    "agent context target mismatch for assets: " + ", ".join(out_of_context_asset_ids[:8])
+                )
 
         asset_results = tuple(
-            self._probe_asset(asset, profile=active_profile, run_id=run_id) for asset in selected_assets
+            self._probe_asset(asset, profile=active_profile, run_id=run_id, agent_context=context_summary)
+            for asset in selected_assets
+        )
+        command_failures = tuple(failure for result in asset_results for failure in result.command_failures)
+        worker_reports = tuple(
+            [
+                _run_worker_report(
+                    asset_results=asset_results,
+                    context_summary=context_summary,
+                    warnings=tuple(warnings),
+                    truncated=truncated,
+                ),
+                *(report for result in asset_results for report in result.worker_reports),
+            ]
         )
         return WebSurfaceProbeRunResult(
             run_id=run_id,
             dry_run=active_profile.dry_run,
+            agent_context=context_summary,
             asset_results=asset_results,
             planned_commands=tuple(command for result in asset_results for command in result.planned_commands),
             command_results=tuple(command for result in asset_results for command in result.command_results),
+            command_failures=command_failures,
+            worker_reports=worker_reports,
             web_surface=_merge_web_surfaces(result.web_surface for result in asset_results),
             relations=tuple(relation for result in asset_results for relation in result.relations),
             candidate_findings=tuple(finding for result in asset_results for finding in result.candidate_findings),
@@ -347,31 +429,88 @@ class WebSurfaceProbeWorker:
         *,
         profile: WebSurfaceProbeProfile,
         run_id: str,
+        agent_context: WebAgentContextSummary | None,
     ) -> WebSurfaceProbeAssetResult:
+        context_fingerprint = agent_context.context_fingerprint if agent_context is not None else None
+        context_warnings: list[str] = []
+        if agent_context is not None and agent_context.target_asset_ids and asset.asset_id not in agent_context.target_asset_ids:
+            context_warnings.append(
+                f"asset {asset.asset_id} is outside the supplied Agent Context target_asset_ids"
+            )
         try:
             target = web_probe_target(asset)
         except ContractViolation as exc:
-            return WebSurfaceProbeAssetResult(asset_id=asset.asset_id, target=asset.value, warnings=(str(exc),))
+            warnings = (*context_warnings, str(exc))
+            return WebSurfaceProbeAssetResult(
+                asset_id=asset.asset_id,
+                target=asset.value,
+                agent_context_fingerprint=context_fingerprint,
+                worker_reports=(
+                    _asset_worker_report(
+                        asset_id=asset.asset_id,
+                        context_summary=agent_context,
+                        planned_command_count=0,
+                        executed_command_count=0,
+                        failure_count=1,
+                        warning_count=len(warnings),
+                        finding_count=0,
+                        evidence_ref_count=0,
+                    ),
+                ),
+                warnings=warnings,
+            )
         commands = tuple(_commands_for_asset(asset, target, profile=profile))
         if profile.dry_run:
+            warnings = tuple(context_warnings)
+            surface = _surface_from_target(target)
             return WebSurfaceProbeAssetResult(
                 asset_id=asset.asset_id,
                 target=target,
+                agent_context_fingerprint=context_fingerprint,
                 planned_commands=commands,
-                web_surface=_surface_from_target(target),
-                relations=_relations_for_asset_surface(asset, _surface_from_target(target)),
+                worker_reports=(
+                    _asset_worker_report(
+                        asset_id=asset.asset_id,
+                        context_summary=agent_context,
+                        planned_command_count=len(commands),
+                        executed_command_count=0,
+                        failure_count=0,
+                        warning_count=len(warnings),
+                        finding_count=0,
+                        evidence_ref_count=0,
+                    ),
+                ),
+                web_surface=surface,
+                relations=_relations_for_asset_surface(asset, surface),
+                warnings=warnings,
             )
         if self.runner is None:
+            warnings = (*context_warnings, "web surface runner is required when dry_run is false")
+            surface = _surface_from_target(target)
             return WebSurfaceProbeAssetResult(
                 asset_id=asset.asset_id,
                 target=target,
+                agent_context_fingerprint=context_fingerprint,
                 planned_commands=commands,
-                warnings=("web surface runner is required when dry_run is false",),
-                web_surface=_surface_from_target(target),
-                relations=_relations_for_asset_surface(asset, _surface_from_target(target)),
+                worker_reports=(
+                    _asset_worker_report(
+                        asset_id=asset.asset_id,
+                        context_summary=agent_context,
+                        planned_command_count=len(commands),
+                        executed_command_count=0,
+                        failure_count=1,
+                        warning_count=len(warnings),
+                        finding_count=0,
+                        evidence_ref_count=0,
+                    ),
+                ),
+                warnings=warnings,
+                web_surface=surface,
+                relations=_relations_for_asset_surface(asset, surface),
             )
         results: list[WebSurfaceProbeCommandResult] = []
-        warnings: list[str] = []
+        warnings: list[str] = list(context_warnings)
+        failures: list[WebSurfaceCommandFailure] = []
         evidence_refs: list[EvidenceReference] = []
         surface_fragments: list[WebSurface] = [_surface_from_target(target)]
         findings: list[CandidateFinding] = []
@@ -379,7 +518,12 @@ class WebSurfaceProbeWorker:
             result = self.runner.run(command)
             results.append(result)
             if result.exit_code != 0:
-                warnings.append(f"{command.tool_name} exited {result.exit_code} for {target}: {result.stderr.strip()}")
+                failure = classify_web_surface_command_failure(result, asset=asset, target=target)
+                failures.append(failure)
+                warnings.append(
+                    f"{command.tool_name} exited {result.exit_code} for {target} "
+                    f"({failure.failure_category}): {failure.repair_hint}"
+                )
             artifact: WebSurfaceArtifact | None = None
             command_evidence_ref: EvidenceReference | None = None
             if result.stdout or result.stderr:
@@ -406,14 +550,94 @@ class WebSurfaceProbeWorker:
         return WebSurfaceProbeAssetResult(
             asset_id=asset.asset_id,
             target=target,
+            agent_context_fingerprint=context_fingerprint,
             planned_commands=commands,
             command_results=tuple(results),
+            command_failures=tuple(failures),
+            worker_reports=(
+                _asset_worker_report(
+                    asset_id=asset.asset_id,
+                    context_summary=agent_context,
+                    planned_command_count=len(commands),
+                    executed_command_count=len(results),
+                    failure_count=len(failures),
+                    warning_count=len(warnings),
+                    finding_count=len(findings),
+                    evidence_ref_count=len(evidence_refs),
+                ),
+            ),
             web_surface=web_surface,
             relations=_relations_for_asset_surface(asset, web_surface),
             candidate_findings=tuple(findings),
             evidence_refs=tuple(evidence_refs),
             warnings=tuple(warnings),
         )
+
+
+def summarize_web_agent_context(
+    agent_context: WebAgentContextSummary | Mapping[str, Any] | None,
+) -> WebAgentContextSummary | None:
+    """Build a compact Web Agent runtime view of the control-plane context pack.
+
+    The context pack is planning memory: it carries scope, Knowledge, Skills,
+    citations, and safety policy, but it does not replace asset approval or
+    Stage 1 policy checks.
+    """
+
+    if agent_context is None:
+        return None
+    if isinstance(agent_context, WebAgentContextSummary):
+        return agent_context
+    payload = dict(agent_context)
+    warnings: list[str] = []
+    schema_version = str(payload.get("schema_version") or "")
+    agent_role = str(payload.get("agent_role") or "")
+    if schema_version and schema_version != "netsec.agent_context/1":
+        warnings.append(f"unsupported Agent Context schema {schema_version}")
+    if agent_role and agent_role != "web_asset_intelligence":
+        warnings.append(f"Agent Context role is {agent_role}, expected web_asset_intelligence")
+
+    safety_policy = _dict(payload.get("safety_policy"))
+    prompt_brief = _dict(payload.get("prompt_brief"))
+    return WebAgentContextSummary(
+        schema_version=schema_version,
+        context_fingerprint=str(payload.get("context_fingerprint") or ""),
+        engagement_id=str(payload.get("engagement_id") or ""),
+        agent_role=agent_role,
+        current_phase=str(payload.get("current_phase") or ""),
+        target_asset_ids=_target_asset_ids_from_context(payload),
+        target_asset_values=_target_asset_values_from_context(payload),
+        skill_names=_skill_names_from_context(payload),
+        knowledge_source_ids=_knowledge_source_ids_from_context(payload),
+        allowed_tool_groups=_strings(safety_policy.get("allowed_tool_groups"), limit=16),
+        blocked_tool_groups=_strings(safety_policy.get("blocked_tool_groups"), limit=16),
+        human_gate_points=_strings(safety_policy.get("human_gate_points"), limit=12),
+        evidence_requirements=_strings(safety_policy.get("evidence_requirements"), limit=8, chars=260),
+        recommended_actions=_strings(prompt_brief.get("recommended_actions"), limit=8, chars=220),
+        task_prompt=_clip(prompt_brief.get("task_prompt"), 800),
+        warnings=tuple(warnings),
+    )
+
+
+def classify_web_surface_command_failure(
+    result: WebSurfaceProbeCommandResult,
+    *,
+    asset: Asset,
+    target: str,
+) -> WebSurfaceCommandFailure:
+    category, hint = _web_command_failure_category(result)
+    reason = result.stderr.strip() or result.stdout.strip() or f"exit_code={result.exit_code}"
+    return WebSurfaceCommandFailure(
+        asset_id=asset.asset_id,
+        target=target,
+        tool_name=result.command.tool_name,
+        exit_code=result.exit_code,
+        timed_out=result.timed_out,
+        failure_category=category,
+        failure_reason=_clip(reason, 500),
+        repair_hint=hint,
+        stderr_preview=_clip(result.stderr, 500),
+    )
 
 
 class ParsedWebSurfaceResult(BaseModel):
@@ -1202,6 +1426,179 @@ def _classify_web_url(url: str) -> dict[str, list[str]]:
 
 def _matches_any(value: str, needles: tuple[str, ...]) -> bool:
     return any(needle in value for needle in needles)
+
+
+def _run_worker_report(
+    *,
+    asset_results: tuple[WebSurfaceProbeAssetResult, ...],
+    context_summary: WebAgentContextSummary | None,
+    warnings: tuple[str, ...],
+    truncated: bool,
+) -> WebAgentWorkerReport:
+    planned = sum(len(result.planned_commands) for result in asset_results)
+    executed = sum(len(result.command_results) for result in asset_results)
+    failures = sum(len(result.command_failures) for result in asset_results)
+    findings = sum(len(result.candidate_findings) for result in asset_results)
+    evidence_refs = sum(len(result.evidence_refs) for result in asset_results)
+    status = "succeeded"
+    next_steps: list[str] = []
+    if not asset_results:
+        status = "blocked"
+        next_steps.append("Approve at least one in-scope asset before Web surface probing.")
+    elif failures or warnings or truncated:
+        status = "degraded"
+    if failures:
+        next_steps.append("Review structured command_failures before retrying or enabling additional tools.")
+    if context_summary is None:
+        next_steps.append("Load an Agent Context Pack before autonomous Web worker execution.")
+    return WebAgentWorkerReport(
+        worker_name="web_surface_probe",
+        status=status,
+        context_fingerprint=context_summary.context_fingerprint if context_summary is not None else None,
+        planned_command_count=planned,
+        executed_command_count=executed,
+        failure_count=failures,
+        warning_count=len(warnings) + sum(len(result.warnings) for result in asset_results),
+        finding_count=findings,
+        evidence_ref_count=evidence_refs,
+        recommended_next_steps=tuple(_dedupe(next_steps)),
+    )
+
+
+def _asset_worker_report(
+    *,
+    asset_id: str,
+    context_summary: WebAgentContextSummary | None,
+    planned_command_count: int,
+    executed_command_count: int,
+    failure_count: int,
+    warning_count: int,
+    finding_count: int,
+    evidence_ref_count: int,
+) -> WebAgentWorkerReport:
+    status = "succeeded"
+    next_steps: list[str] = []
+    if failure_count:
+        status = "degraded"
+        next_steps.append("Repair local tool/runtime issue or reduce the tool profile before retrying this asset.")
+    elif planned_command_count and executed_command_count == 0:
+        status = "planned"
+    if warning_count:
+        status = "degraded" if status == "succeeded" else status
+    return WebAgentWorkerReport(
+        worker_name="web_surface_asset_probe",
+        status=status,
+        asset_id=asset_id,
+        context_fingerprint=context_summary.context_fingerprint if context_summary is not None else None,
+        planned_command_count=planned_command_count,
+        executed_command_count=executed_command_count,
+        failure_count=failure_count,
+        warning_count=warning_count,
+        finding_count=finding_count,
+        evidence_ref_count=evidence_ref_count,
+        recommended_next_steps=tuple(_dedupe(next_steps)),
+    )
+
+
+def _web_command_failure_category(result: WebSurfaceProbeCommandResult) -> tuple[str, str]:
+    stderr = result.stderr.lower()
+    stdout = result.stdout.lower()
+    combined = f"{stderr}\n{stdout}"
+    if result.timed_out or result.exit_code == 124:
+        return "timeout", "Increase timeout only if scope/rate limits allow it; otherwise narrow the asset/tool profile."
+    if result.exit_code == 126 or "not allowed" in combined:
+        return "policy_blocked", "Keep Stage 1 non-destructive; adjust only reviewed allowlist/tool policy."
+    if result.exit_code == 127 or "not found" in combined or "no such file" in combined:
+        return "missing_tool", "Install or configure the missing Kali Web tool, then rerun readiness/tool availability checks."
+    if "rate limit" in combined or "too many requests" in combined or "429" in combined:
+        return "rate_limited", "Back off, lower concurrency/rate, or switch to passive/less noisy discovery."
+    if "could not resolve" in combined or "no such host" in combined or "name resolution" in combined:
+        return "dns_resolution", "Re-check DNS resolution, split-horizon requirements, and approved resolver configuration."
+    if "connection refused" in combined or "connection reset" in combined:
+        return "connection_failure", "Re-check HTTP liveness and avoid deeper validation until the service is reachable."
+    if "tls" in combined or "certificate" in combined or "handshake" in combined:
+        return "tls_handshake", "Retry with TLS-aware probing and preserve certificate evidence before drawing conclusions."
+    if "template" in combined and ("not found" in combined or "no templates" in combined or "parse" in combined):
+        return "scanner_template_error", "Fix safe-template paths or template version; do not replace with intrusive templates."
+    if "permission denied" in combined:
+        return "local_permission", "Fix local Kali file or binary permissions; this is not target-side evidence."
+    return "tool_runtime_error", "Classify the local/tool output before retrying; do not treat attempted execution as a finding."
+
+
+def _target_asset_ids_from_context(payload: Mapping[str, Any]) -> tuple[str, ...]:
+    ids = list(_strings(payload.get("target_asset_ids"), limit=64))
+    if ids:
+        return tuple(ids)
+    for asset in _list(payload.get("target_assets")):
+        asset_id = str(_dict(asset).get("asset_id") or "").strip()
+        if asset_id:
+            ids.append(asset_id)
+    return tuple(_dedupe(ids))
+
+
+def _target_asset_values_from_context(payload: Mapping[str, Any]) -> tuple[str, ...]:
+    values: list[str] = []
+    for asset in _list(payload.get("target_assets")):
+        value = str(_dict(asset).get("value") or "").strip()
+        if value:
+            values.append(value)
+    return tuple(_dedupe(values))
+
+
+def _skill_names_from_context(payload: Mapping[str, Any]) -> tuple[str, ...]:
+    names: list[str] = []
+    for item in _list(payload.get("skill_recommendations")):
+        rec = _dict(item)
+        skill = _dict(rec.get("skill"))
+        name = str(skill.get("name") or rec.get("name") or "").strip()
+        if name:
+            names.append(name)
+    for item in _list(payload.get("skills")):
+        skill = _dict(item)
+        name = str(skill.get("name") or "").strip()
+        if name:
+            names.append(name)
+    return tuple(_dedupe(names))
+
+
+def _knowledge_source_ids_from_context(payload: Mapping[str, Any]) -> tuple[str, ...]:
+    source_ids: list[str] = []
+    for item in _list(payload.get("knowledge_hits")):
+        hit = _dict(item)
+        source = _dict(hit.get("source"))
+        source_id = str(source.get("source_id") or hit.get("source_id") or "").strip()
+        if source_id:
+            source_ids.append(source_id)
+    for item in _list(payload.get("knowledge")):
+        hit = _dict(item)
+        source_id = str(hit.get("source_id") or "").strip()
+        if source_id:
+            source_ids.append(source_id)
+    return tuple(_dedupe(source_ids))
+
+
+def _dict(value: Any) -> dict[str, Any]:
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _list(value: Any) -> list[Any]:
+    if isinstance(value, list):
+        return list(value)
+    if isinstance(value, tuple):
+        return list(value)
+    return []
+
+
+def _strings(value: Any, *, limit: int, chars: int = 160) -> tuple[str, ...]:
+    strings = [_clip(item, chars) for item in _list(value)[:limit] if str(item).strip()]
+    return tuple(_dedupe(strings))
+
+
+def _clip(value: Any, limit: int) -> str:
+    text = " ".join(str(value or "").split())
+    if len(text) <= limit:
+        return text
+    return text[: max(0, limit - 15)].rstrip() + " ...[truncated]"
 
 
 def _safe_path_part(value: str) -> str:

@@ -1030,7 +1030,7 @@ def test_control_plane_api_auto_distills_skill_after_successful_web_probe(monkey
                 self.runner = runner
                 self.artifact_store = artifact_store
 
-            def run(self, assets, profile):  # type: ignore[no-untyped-def]
+            def run(self, assets, profile, agent_context=None):  # type: ignore[no-untyped-def]
                 command = WebSurfaceProbeCommand(
                     tool_name="httpx",
                     asset_id=asset_id,
@@ -1510,6 +1510,10 @@ def test_control_plane_api_runs_web_surface_probe_for_approved_assets_and_enrich
 
     assert probed.status_code == 200
     assert probed.json()["run"]["dry_run"] is True
+    assert probed.json()["run"]["agent_context"]["agent_role"] == "web_asset_intelligence"
+    assert probed.json()["run"]["agent_context"]["context_fingerprint"]
+    assert probed.json()["run"]["worker_reports"][0]["worker_name"] == "web_surface_probe"
+    assert probed.json()["run"]["worker_reports"][0]["context_fingerprint"] == probed.json()["run"]["agent_context"]["context_fingerprint"]
     assert [command["tool_name"] for command in probed.json()["run"]["planned_commands"]] == ["httpx", "httpx"]
     assert "https://www.example.test" in probed.json()["web_surface"]["urls"]
     assert probed.json()["relations"][0]["relation_type"] == "hosts_service"
@@ -1517,7 +1521,9 @@ def test_control_plane_api_runs_web_surface_probe_for_approved_assets_and_enrich
     assert "https://www.example.test" in preview.json()["package"]["web_surface"]["urls"]
     assert preview.json()["package"]["relations"][0]["relation_type"] == "hosts_service"
     assert preview.json()["handoffs"][0]["service_findings"][0]["service_id"].startswith("websvc_")
-    assert "web_surface.assessed" in [event["event_type"] for event in events.json()["events"]]
+    assessed_event = next(event for event in events.json()["events"] if event["event_type"] == "web_surface.assessed")
+    assert assessed_event["payload"]["agent_context_fingerprint"] == probed.json()["run"]["agent_context"]["context_fingerprint"]
+    assert assessed_event["payload"]["worker_reports"][0]["worker_name"] == "web_surface_probe"
 
 
 def test_control_plane_api_blocks_handoff_for_assets_missing_web_assessment_coverage() -> None:
