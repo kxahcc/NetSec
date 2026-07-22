@@ -15,6 +15,7 @@ import type {
   AgentRuntimeTaskCreateRequest,
   AgentRuntimeDispatchLoopRequest,
   AgentRuntimeDispatchLoopResponse,
+  AgentRuntimeDispatchDecision,
   AgentRuntimeDispatchJobListResponse,
   AgentRuntimeDispatchJobRecord,
   AgentRuntimeWorkerPoolStatusResponse,
@@ -520,6 +521,14 @@ function runtimeTaskTone(status?: string): string {
   return "neutral";
 }
 
+function runtimeDecisionTone(severity?: string): string {
+  if (severity === "ok") return "ok";
+  if (severity === "idle") return "neutral";
+  if (severity === "review" || severity === "action_required") return "warn";
+  if (severity === "blocked") return "danger";
+  return "neutral";
+}
+
 function conformanceTone(status?: string): string {
   if (status === "aligned" || status === "met") return "ok";
   if (status === "partially_aligned" || status === "partial" || status === "needs_runtime_validation") return "warn";
@@ -559,6 +568,54 @@ async function safe<T>(promise: Promise<T>): Promise<T | null> {
 
 function Badge({ children, tone = "neutral" }: { children: React.ReactNode; tone?: string }) {
   return <span className={`badge ${tone}`}>{children}</span>;
+}
+
+function RuntimeDecisionCard({ decision, compactMode = false }: { decision?: AgentRuntimeDispatchDecision | null; compactMode?: boolean }) {
+  if (!decision) {
+    return null;
+  }
+  const categories = [
+    ...decision.blocker_categories.slice(0, 3),
+    ...decision.deferred_lanes.slice(0, 2),
+    ...decision.missing_required_tool_ids.slice(0, 2).map((tool) => `missing:${tool}`),
+  ];
+  return (
+    <div className="callout">
+      <div className="worker-report-head">
+        <strong>Runtime decision</strong>
+        <div className="summary-strip">
+          <Badge tone={runtimeDecisionTone(decision.severity)}>{decision.severity}</Badge>
+          <span>{decision.problem_count} problem(s)</span>
+          <span>{decision.auto_retry_candidate_count} retry cue(s)</span>
+          {decision.requires_user_attention ? <Badge tone="warn">needs review</Badge> : null}
+        </div>
+      </div>
+      <p className="muted">{compact(decision.summary, compactMode ? 180 : 260)}</p>
+      {decision.next_action ? <p className="warning-box">{compact(decision.next_action, compactMode ? 180 : 260)}</p> : null}
+      {categories.length ? (
+        <div className="summary-strip">
+          {categories.map((category) => (
+            <Badge key={category} tone="warn">
+              {compact(category, 36)}
+            </Badge>
+          ))}
+        </div>
+      ) : null}
+      {!compactMode && decision.task_cues.length ? (
+        <ul className="compact-list">
+          {decision.task_cues.slice(0, 3).map((cue, index) => (
+            <li key={`${String(cue.task_id || "cue")}-${index}`}>
+              <strong>{compact(cue.worker_kind || cue.task_id || "worker", 38)}</strong>{" "}
+              <Badge tone={runtimeTaskTone(String(cue.status || ""))}>{String(cue.status || "unknown")}</Badge>{" "}
+              {cue.action_type ? <Badge tone="ready">{compact(cue.action_type, 38)}</Badge> : null}
+              <br />
+              <span className="muted">{compact(cue.next_action || cue.summary || "", 180)}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
 }
 
 function Panel({
@@ -5118,6 +5175,7 @@ export default function App() {
                   {runtimeWorkerPool?.next_action ||
                     "Configure the desired worker-pool state. A future daemon can consume this policy; today the Web tick runs the bounded safe loop explicitly."}
                 </p>
+                <RuntimeDecisionCard decision={runtimeWorkerPool?.latest_decision} compactMode />
                 <div className="form-grid three-col">
                   <label>
                     Tick interval seconds
@@ -5836,6 +5894,7 @@ export default function App() {
                         <span>{lastRuntimeDispatch.skipped_task_ids.length} skipped</span>
                         <span>{lastRuntimeDispatch.metrics.dry_run ? "dry-run" : "active safe"}</span>
                       </div>
+                      <RuntimeDecisionCard decision={lastRuntimeDispatch.decision} />
                       <ul className="compact-list">
                         {lastRuntimeDispatch.task_results.slice(0, 4).map((result) => (
                           <li key={`${lastRuntimeDispatch.dispatch_id}-${result.task_id}`}>
@@ -5858,6 +5917,7 @@ export default function App() {
                         <span>{String(lastRuntimeDispatchLoop.metrics.executed_task_count || 0)} executed</span>
                         <span>{lastRuntimeDispatchLoop.metrics.dry_run ? "dry-run" : "active safe"}</span>
                       </div>
+                      <RuntimeDecisionCard decision={lastRuntimeDispatchLoop.decision} compactMode />
                       <ul className="compact-list">
                         {lastRuntimeDispatchLoop.dispatches.slice(-4).map((dispatch) => (
                           <li key={dispatch.dispatch_id}>
@@ -5893,6 +5953,7 @@ export default function App() {
                               <td>
                                 <Badge tone={job.job_type === "dispatch_loop" ? "ok" : "neutral"}>{job.job_type}</Badge>
                                 {job.dry_run ? <Badge tone="warn">dry-run</Badge> : <Badge tone="ok">active safe</Badge>}
+                                <Badge tone={runtimeDecisionTone(job.decision.severity)}>{job.decision.severity}</Badge>
                               </td>
                               <td>
                                 {job.executed_task_count}/{job.claimed_task_count} executed
@@ -5903,6 +5964,7 @@ export default function App() {
                               </td>
                               <td>
                                 {job.stop_reason || job.status}
+                                {job.decision.next_action ? <div className="muted">{compact(job.decision.next_action, 96)}</div> : null}
                                 <div className="muted">{new Date(job.updated_at).toLocaleString()}</div>
                               </td>
                             </tr>

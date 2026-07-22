@@ -1246,6 +1246,13 @@ def test_control_plane_api_dispatches_safe_web_surface_runtime_worker() -> None:
     assert payload["task_results"][0]["context_fingerprint"]
     assert payload["task_results"][0]["context_plan_summary"]["schema_version"] == "netsec.agent_context_plan/1"
     assert payload["task_results"][0]["context_plan_summary"]["tool_preflight"]["bootstrap_tool_count"] >= 1
+    assert payload["decision"]["schema_version"] == "netsec.agent_runtime_dispatch_decision/1"
+    assert payload["decision"]["severity"] in {"ok", "review"}
+    assert payload["decision"]["stop_reason_hint"] in {"continue", "deferred"}
+    assert payload["decision"]["context_fingerprints"] == [payload["task_results"][0]["context_fingerprint"]]
+    if payload["decision"]["missing_required_tool_ids"]:
+        assert payload["decision"]["severity"] == "review"
+        assert payload["decision"]["problem_count"] >= len(payload["decision"]["missing_required_tool_ids"])
     assert payload["task_results"][0]["metrics"]["dry_run"] is True
     assert "missing_required_tool_count" in payload["task_results"][0]["metrics"]
     assert payload["task_results"][0]["metrics"]["planned_command_count"] >= 1
@@ -1294,6 +1301,8 @@ def test_control_plane_api_runtime_dispatch_skips_unsafe_worker_filter() -> None
     assert payload["metrics"]["executed_task_count"] == 0
     assert payload["metrics"]["filtered_worker_kind_count"] == 1
     assert payload["task_results"] == []
+    assert payload["decision"]["severity"] == "blocked"
+    assert payload["decision"]["recommended_action_types"] == ["review_operator_gate"]
     assert all(task.get("lease") is None for task in runtime["tasks"])
     assert any(event["event_type"] == "agent_runtime.dispatch_skipped" for event in events)
     assert any(event["event_type"] == "agent_runtime.dispatch_completed" for event in events)
@@ -1341,6 +1350,10 @@ def test_control_plane_api_context_planned_knowledge_worker_defers_when_rag_empt
         assert payload["task_results"][0]["context_fingerprint"]
         assert payload["task_results"][0]["context_plan_summary"]["retrieval_lanes"][0]["lane"] == "knowledge"
         assert payload["task_results"][0]["metrics"]["knowledge_lane_empty"] is True
+        assert payload["decision"]["severity"] == "review"
+        assert payload["decision"]["blocker_categories"] == ["knowledge_skill"]
+        assert payload["decision"]["recommended_action_types"] == ["repair_knowledge_or_skill_context"]
+        assert payload["decision"]["deferred_lanes"][0].startswith("knowledge:")
         assert any(event["event_type"] == "agent_runtime.worker_context_planned" for event in events)
         assert any(event["event_type"] == "agent_runtime.knowledge_retrieved" for event in events)
         worker_report = next(event for event in events if event["event_type"] == "agent_runtime.worker_reported")
@@ -1404,11 +1417,15 @@ def test_control_plane_api_runs_bounded_safe_runtime_dispatch_loop() -> None:
     assert 1 <= payload["metrics"]["round_count"] <= 3
     assert payload["metrics"]["executed_task_count"] >= 1
     assert payload["dispatches"][0]["task_results"][0]["worker_kind"] == "web_surface"
+    assert payload["decision"]["schema_version"] == "netsec.agent_runtime_dispatch_decision/1"
+    assert payload["decision"]["severity"] in {"ok", "idle", "review"}
+    assert payload["dispatches"][0]["decision"]["severity"] in {"ok", "review"}
     assert any(event["event_type"] == "agent_runtime.dispatch_loop_completed" for event in events)
     assert jobs["metrics"]["dispatch_loop"] == 1
     assert jobs["metrics"]["dispatch"] >= 1
     assert jobs["jobs"][0]["job_type"] == "dispatch_loop"
     assert jobs["jobs"][0]["executed_task_count"] == payload["metrics"]["executed_task_count"]
+    assert jobs["jobs"][0]["decision"]["stop_reason_hint"] == payload["stop_reason"]
 
 
 def _write_worker_pool_service_preflight_fixture(root: Path, engagement_id: str) -> tuple[Path, Path, Path]:
@@ -1517,7 +1534,9 @@ def test_control_plane_api_controls_runtime_worker_pool_policy_and_tick() -> Non
     assert configured["policy"]["tick_interval_seconds"] == 5
     assert ticked["executed"] is True
     assert ticked["loop"]["metrics"]["executed_task_count"] == 1
+    assert ticked["loop"]["decision"]["severity"] in {"ok", "idle", "review"}
     assert ticked["status"]["latest_job"]["job_type"] == "dispatch_loop"
+    assert ticked["status"]["latest_decision"]["schema_version"] == "netsec.agent_runtime_dispatch_decision/1"
     assert paused["desired_state"] == "paused"
     assert paused_tick["executed"] is False
     assert paused_tick["skipped_reason"] == "worker_pool_paused"

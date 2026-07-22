@@ -1012,9 +1012,32 @@ export interface AgentRuntimeDispatchTaskResult {
   blockers: string[];
   evidence_refs: string[];
   artifact_refs: string[];
+  context_fingerprint: string;
+  context_plan_summary: Record<string, unknown>;
+  context_recommended_actions: string[];
   metrics: Record<string, number | string | boolean>;
+  metadata: Record<string, unknown>;
   event_ids: string[];
   skipped_reason: string;
+}
+
+export interface AgentRuntimeDispatchDecision {
+  schema_version: "netsec.agent_runtime_dispatch_decision/1";
+  severity: "ok" | "idle" | "review" | "action_required" | "blocked";
+  summary: string;
+  next_action: string;
+  stop_reason_hint: string;
+  requires_user_attention: boolean;
+  auto_retry_candidate_count: number;
+  problem_count: number;
+  blocker_categories: string[];
+  failure_categories: string[];
+  recommended_action_types: string[];
+  missing_required_tool_ids: string[];
+  gated_tool_ids: string[];
+  deferred_lanes: string[];
+  context_fingerprints: string[];
+  task_cues: Array<Record<string, unknown>>;
 }
 
 export interface AgentRuntimeDispatchResponse {
@@ -1025,6 +1048,7 @@ export interface AgentRuntimeDispatchResponse {
   executed_task_ids: string[];
   skipped_task_ids: string[];
   task_results: AgentRuntimeDispatchTaskResult[];
+  decision: AgentRuntimeDispatchDecision;
   events: AgentEvent[];
   metrics: Record<string, number | string | boolean>;
   snapshot: AgentRuntimeSnapshot;
@@ -1046,6 +1070,7 @@ export interface AgentRuntimeDispatchLoopResponse {
   loop_id: string;
   stop_reason: string;
   dispatches: AgentRuntimeDispatchResponse[];
+  decision: AgentRuntimeDispatchDecision;
   events: AgentEvent[];
   metrics: Record<string, number | string | boolean>;
   snapshot: AgentRuntimeSnapshot;
@@ -1067,6 +1092,7 @@ export interface AgentRuntimeDispatchJobRecord {
   task_result_count: number;
   filtered_worker_kind_count: number;
   dry_run: boolean;
+  decision: AgentRuntimeDispatchDecision;
   event_ids: string[];
 }
 
@@ -1097,6 +1123,7 @@ export interface AgentRuntimeWorkerPoolStatusResponse {
   latest_config_event?: AgentEvent | null;
   latest_tick_event?: AgentEvent | null;
   latest_job?: AgentRuntimeDispatchJobRecord | null;
+  latest_decision: AgentRuntimeDispatchDecision;
   active_lease_count: number;
   open_task_count: number;
   blocker_count: number;

@@ -482,8 +482,30 @@ class AgentRuntimeDispatchTaskResult(BaseModel):
     context_plan_summary: dict[str, Any] = Field(default_factory=dict)
     context_recommended_actions: tuple[str, ...] = Field(default_factory=tuple)
     metrics: dict[str, int | float | str | bool] = Field(default_factory=dict)
+    metadata: dict[str, Any] = Field(default_factory=dict)
     event_ids: tuple[str, ...] = Field(default_factory=tuple)
     skipped_reason: str = ""
+
+
+class AgentRuntimeDispatchDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal["netsec.agent_runtime_dispatch_decision/1"] = "netsec.agent_runtime_dispatch_decision/1"
+    severity: Literal["ok", "idle", "review", "action_required", "blocked"] = "ok"
+    summary: str = ""
+    next_action: str = ""
+    stop_reason_hint: str = ""
+    requires_user_attention: bool = False
+    auto_retry_candidate_count: int = 0
+    problem_count: int = 0
+    blocker_categories: tuple[str, ...] = Field(default_factory=tuple)
+    failure_categories: tuple[str, ...] = Field(default_factory=tuple)
+    recommended_action_types: tuple[str, ...] = Field(default_factory=tuple)
+    missing_required_tool_ids: tuple[str, ...] = Field(default_factory=tuple)
+    gated_tool_ids: tuple[str, ...] = Field(default_factory=tuple)
+    deferred_lanes: tuple[str, ...] = Field(default_factory=tuple)
+    context_fingerprints: tuple[str, ...] = Field(default_factory=tuple)
+    task_cues: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
 
 
 class AgentRuntimeDispatchResponse(BaseModel):
@@ -496,6 +518,7 @@ class AgentRuntimeDispatchResponse(BaseModel):
     executed_task_ids: tuple[str, ...] = Field(default_factory=tuple)
     skipped_task_ids: tuple[str, ...] = Field(default_factory=tuple)
     task_results: tuple[AgentRuntimeDispatchTaskResult, ...] = Field(default_factory=tuple)
+    decision: AgentRuntimeDispatchDecision = Field(default_factory=AgentRuntimeDispatchDecision)
     events: tuple[AgentEvent, ...] = Field(default_factory=tuple)
     metrics: dict[str, int | bool | str] = Field(default_factory=dict)
     snapshot: AgentRuntimeSnapshot
@@ -521,6 +544,7 @@ class AgentRuntimeDispatchLoopResponse(BaseModel):
     loop_id: str
     stop_reason: str
     dispatches: tuple[AgentRuntimeDispatchResponse, ...] = Field(default_factory=tuple)
+    decision: AgentRuntimeDispatchDecision = Field(default_factory=AgentRuntimeDispatchDecision)
     events: tuple[AgentEvent, ...] = Field(default_factory=tuple)
     metrics: dict[str, int | bool | str] = Field(default_factory=dict)
     snapshot: AgentRuntimeSnapshot
@@ -544,6 +568,7 @@ class AgentRuntimeDispatchJobRecord(BaseModel):
     task_result_count: int = 0
     filtered_worker_kind_count: int = 0
     dry_run: bool = True
+    decision: AgentRuntimeDispatchDecision = Field(default_factory=AgentRuntimeDispatchDecision)
     event_ids: tuple[str, ...] = Field(default_factory=tuple)
 
 
@@ -580,6 +605,7 @@ class AgentRuntimeWorkerPoolStatusResponse(BaseModel):
     latest_config_event: AgentEvent | None = None
     latest_tick_event: AgentEvent | None = None
     latest_job: AgentRuntimeDispatchJobRecord | None = None
+    latest_decision: AgentRuntimeDispatchDecision = Field(default_factory=AgentRuntimeDispatchDecision)
     active_lease_count: int = 0
     open_task_count: int = 0
     blocker_count: int = 0
@@ -3809,6 +3835,14 @@ def create_app(
         dispatch_id = f"runtime_dispatch_{uuid4().hex}"
         worker_kinds, filtered_worker_kinds = _runtime_dispatch_worker_kinds(request.worker_kinds)
         if request.worker_kinds and not worker_kinds:
+            decision = _runtime_dispatch_decision(
+                dispatch_id=dispatch_id,
+                task_results=(),
+                claimed_task_ids=(),
+                skipped_task_ids=(),
+                filtered_worker_kinds=filtered_worker_kinds,
+                dry_run=request.dry_run,
+            )
             skipped_event = active_store.append_event(
                 engagement_id,
                 event_type="agent_runtime.dispatch_skipped",
@@ -3834,18 +3868,22 @@ def create_app(
                     "dry_run": request.dry_run,
                     "task_result_count": 0,
                     "filtered_worker_kinds": list(filtered_worker_kinds),
+                    "decision": decision.model_dump(mode="json"),
                 },
             )
             return AgentRuntimeDispatchResponse(
                 engagement_id=engagement_id,
                 dispatch_id=dispatch_id,
                 tick_id="",
+                decision=decision,
                 events=(skipped_event, completed_event),
                 metrics={
                     "claimed_task_count": 0,
                     "executed_task_count": 0,
                     "skipped_task_count": 0,
                     "filtered_worker_kind_count": len(filtered_worker_kinds),
+                    "problem_count": decision.problem_count,
+                    "requires_user_attention": decision.requires_user_attention,
                     "dry_run": request.dry_run,
                 },
                 snapshot=current_engagement_agent_runtime(engagement_id),
@@ -3903,6 +3941,14 @@ def create_app(
                 executed_task_ids.append(task.task_id)
             else:
                 skipped_task_ids.append(task.task_id)
+        decision = _runtime_dispatch_decision(
+            dispatch_id=dispatch_id,
+            task_results=tuple(results),
+            claimed_task_ids=tick.claimed_task_ids,
+            skipped_task_ids=tuple(skipped_task_ids),
+            filtered_worker_kinds=filtered_worker_kinds,
+            dry_run=request.dry_run,
+        )
         completed_event = active_store.append_event(
             engagement_id,
             event_type="agent_runtime.dispatch_completed",
@@ -3917,6 +3963,7 @@ def create_app(
                 "dry_run": request.dry_run,
                 "task_result_count": len(results),
                 "filtered_worker_kinds": list(filtered_worker_kinds),
+                "decision": decision.model_dump(mode="json"),
             },
         )
         events.append(completed_event)
@@ -3928,12 +3975,15 @@ def create_app(
             executed_task_ids=tuple(executed_task_ids),
             skipped_task_ids=tuple(_dedupe_preserve_order(skipped_task_ids)),
             task_results=tuple(results),
+            decision=decision,
             events=tuple(events),
             metrics={
                 "claimed_task_count": len(tick.claimed_task_ids),
                 "executed_task_count": len(executed_task_ids),
                 "skipped_task_count": len(set(skipped_task_ids)),
                 "filtered_worker_kind_count": len(filtered_worker_kinds),
+                "problem_count": decision.problem_count,
+                "requires_user_attention": decision.requires_user_attention,
                 "dry_run": request.dry_run,
             },
             snapshot=current_engagement_agent_runtime(engagement_id),
@@ -3976,6 +4026,12 @@ def create_app(
             if request.stop_on_deferred and "deferred" in result_statuses:
                 stop_reason = "deferred"
                 break
+        decision = _runtime_dispatch_loop_decision(
+            loop_id=loop_id,
+            stop_reason=stop_reason,
+            dispatches=tuple(dispatches),
+            dry_run=request.dispatch.dry_run,
+        )
         loop_event = active_store.append_event(
             engagement_id,
             event_type="agent_runtime.dispatch_loop_completed",
@@ -3989,6 +4045,7 @@ def create_app(
                 "claimed_task_count": sum(len(dispatch.claimed_task_ids) for dispatch in dispatches),
                 "executed_task_count": sum(len(dispatch.executed_task_ids) for dispatch in dispatches),
                 "dry_run": request.dispatch.dry_run,
+                "decision": decision.model_dump(mode="json"),
             },
         )
         events.append(loop_event)
@@ -3997,6 +4054,7 @@ def create_app(
             loop_id=loop_id,
             stop_reason=stop_reason,
             dispatches=tuple(dispatches),
+            decision=decision,
             events=tuple(events),
             metrics={
                 "round_count": len(dispatches),
@@ -4014,6 +4072,8 @@ def create_app(
                 "deferred_result_count": sum(
                     1 for dispatch in dispatches for result in dispatch.task_results if result.status == "deferred"
                 ),
+                "problem_count": decision.problem_count,
+                "requires_user_attention": decision.requires_user_attention,
                 "dry_run": request.dispatch.dry_run,
             },
             snapshot=current_engagement_agent_runtime(engagement_id),
@@ -4353,6 +4413,12 @@ def create_app(
             latest_config_event=latest_config_event,
             latest_tick_event=latest_tick_event,
             latest_job=latest_job,
+            latest_decision=latest_job.decision if latest_job is not None else AgentRuntimeDispatchDecision(
+                severity="idle" if desired_state != "running" else "ok",
+                summary=f"Worker Pool desired_state={desired_state}; no dispatch job has completed yet.",
+                next_action=next_action,
+                stop_reason_hint="no_dispatch_job",
+            ),
             active_lease_count=active_lease_count,
             open_task_count=len(open_tasks),
             blocker_count=blocker_count,
@@ -4562,6 +4628,7 @@ def create_app(
                 context_plan_summary=execution.context_plan_summary,
                 context_recommended_actions=execution.context_recommended_actions,
                 metrics=execution.metrics,
+                metadata=execution.metadata,
                 event_ids=tuple(event.event_id for event in result_events),
             ),
             result_events,
@@ -7230,6 +7297,392 @@ def _sse_frame(event: str, data: dict[str, Any], *, event_id: str | None = None)
     return "\n".join(lines) + "\n\n"
 
 
+def _runtime_dispatch_decision(
+    *,
+    dispatch_id: str,
+    task_results: tuple[AgentRuntimeDispatchTaskResult, ...],
+    claimed_task_ids: tuple[str, ...],
+    skipped_task_ids: tuple[str, ...],
+    filtered_worker_kinds: tuple[str, ...],
+    dry_run: bool,
+) -> AgentRuntimeDispatchDecision:
+    del dry_run
+    if not task_results:
+        if filtered_worker_kinds:
+            filtered = ", ".join(filtered_worker_kinds[:5])
+            return AgentRuntimeDispatchDecision(
+                severity="blocked",
+                summary=f"Dispatch {dispatch_id} did not execute because requested worker kinds are outside the safe dispatcher: {filtered}.",
+                next_action="Use Host run Start/Human Gate for Host or high-risk work; keep worker-pool dispatch limited to safe non-Host workers.",
+                stop_reason_hint="unsafe_worker_filtered",
+                requires_user_attention=True,
+                problem_count=len(filtered_worker_kinds),
+                blocker_categories=("operator_gate",),
+                recommended_action_types=("review_operator_gate",),
+            )
+        if not claimed_task_ids:
+            return AgentRuntimeDispatchDecision(
+                severity="idle",
+                summary=f"Dispatch {dispatch_id} found no claimable safe worker tasks.",
+                next_action="Materialize a worker plan, approve candidate assets, or adjust dispatch filters before the next tick.",
+                stop_reason_hint="no_claimable_safe_worker",
+            )
+        return AgentRuntimeDispatchDecision(
+            severity="review",
+            summary=f"Dispatch {dispatch_id} claimed tasks but returned no worker results.",
+            next_action="Inspect leases and runner heartbeat; release stale leases or wait for workers to report.",
+            stop_reason_hint="claimed_without_report",
+            requires_user_attention=True,
+            problem_count=len(claimed_task_ids),
+            blocker_categories=("runtime_retry",),
+            recommended_action_types=("retry_runtime_task",),
+        )
+
+    blocker_categories: list[str] = []
+    failure_categories: list[str] = []
+    recommended_action_types: list[str] = []
+    missing_required_tool_ids: list[str] = []
+    gated_tool_ids: list[str] = []
+    deferred_lanes: list[str] = []
+    context_fingerprints: list[str] = []
+    task_cues: list[dict[str, Any]] = []
+    auto_retry_candidate_count = 0
+
+    for result in task_results:
+        metadata = result.metadata if isinstance(result.metadata, dict) else {}
+        failure_category = str(metadata.get("failure_category") or "").strip()
+        categories = tuple(
+            _runtime_dispatch_blocker_categories_for_result(result, fallback_failure_category=failure_category)
+        )
+        for category in categories:
+            blocker_categories.append(category)
+            recommended_action_types.append(_runtime_dispatch_action_type_for_category(category))
+        if failure_category:
+            failure_categories.append(failure_category)
+        for raw in metadata.get("failure_categories") or ():
+            failure_categories.append(str(raw))
+        if result.context_fingerprint:
+            context_fingerprints.append(result.context_fingerprint)
+        tool_preflight = _runtime_dispatch_dict(result.context_plan_summary.get("tool_preflight"))
+        missing_required_tool_ids.extend(str(tool_id) for tool_id in tool_preflight.get("missing_required_tool_ids") or ())
+        gated_tool_ids.extend(str(tool_id) for tool_id in tool_preflight.get("gated_tool_ids") or ())
+        result_deferred_lanes = (
+            _runtime_dispatch_deferred_lanes(result)
+            if result.status in {"deferred", "failed", "blocked", "waiting_user"}
+            else ()
+        )
+        deferred_lanes.extend(result_deferred_lanes)
+        if result.status in {"failed", "blocked"} or result.blockers or result.status in {"waiting_user", "deferred"}:
+            cue_category = categories[0] if categories else _runtime_dispatch_status_category(result.status)
+            task_cues.append(
+                {
+                    "task_id": result.task_id,
+                    "worker_kind": result.worker_kind,
+                    "agent_role": result.agent_role,
+                    "status": result.status,
+                    "category": cue_category,
+                    "action_type": _runtime_dispatch_action_type_for_category(cue_category),
+                    "failure_category": failure_category,
+                    "summary": result.summary[:300],
+                    "next_action": _runtime_dispatch_result_next_action(result),
+                    "missing_required_tool_count": len(tool_preflight.get("missing_required_tool_ids") or ()),
+                    "gated_tool_count": len(tool_preflight.get("gated_tool_ids") or ()),
+                    "deferred_lanes": list(result_deferred_lanes),
+                }
+            )
+        if result.status in {"failed", "deferred"} and not _runtime_dispatch_truthy(metadata.get("requires_user_confirmation")):
+            auto_retry_candidate_count += 1
+
+    statuses = {result.status for result in task_results}
+    has_hard_blocker = any(result.status in {"failed", "blocked"} for result in task_results)
+    unique_missing_required_tool_ids = tuple(_dedupe_preserve_order(missing_required_tool_ids))
+    unique_gated_tool_ids = tuple(_dedupe_preserve_order(gated_tool_ids))
+    unique_deferred_lanes = tuple(_dedupe_preserve_order(deferred_lanes))
+    problem_count = (
+        len(task_cues)
+        + len(filtered_worker_kinds)
+        + len(unique_missing_required_tool_ids)
+        + len(unique_gated_tool_ids)
+        + len(unique_deferred_lanes)
+    )
+    requires_user_attention = (
+        has_hard_blocker
+        or "waiting_user" in statuses
+        or "deferred" in statuses
+        or bool(filtered_worker_kinds)
+        or bool(unique_missing_required_tool_ids)
+        or bool(unique_gated_tool_ids)
+    )
+    if has_hard_blocker:
+        severity: Literal["ok", "idle", "review", "action_required", "blocked"] = "blocked"
+        stop_reason_hint = "worker_blocker"
+    elif "waiting_user" in statuses:
+        severity = "action_required"
+        stop_reason_hint = "waiting_user"
+    elif "deferred" in statuses or unique_deferred_lanes or unique_missing_required_tool_ids or unique_gated_tool_ids:
+        severity = "review"
+        stop_reason_hint = "deferred"
+    else:
+        severity = "ok"
+        stop_reason_hint = "continue"
+
+    next_action = _runtime_dispatch_next_action(
+        severity=severity,
+        blocker_categories=tuple(_dedupe_preserve_order(blocker_categories)),
+        missing_required_tool_ids=unique_missing_required_tool_ids,
+        gated_tool_ids=unique_gated_tool_ids,
+        deferred_lanes=unique_deferred_lanes,
+    )
+    return AgentRuntimeDispatchDecision(
+        severity=severity,
+        summary=_runtime_dispatch_decision_summary(
+            dispatch_id=dispatch_id,
+            task_results=task_results,
+            severity=severity,
+            claimed_task_ids=claimed_task_ids,
+            skipped_task_ids=skipped_task_ids,
+            filtered_worker_kinds=filtered_worker_kinds,
+        ),
+        next_action=next_action,
+        stop_reason_hint=stop_reason_hint,
+        requires_user_attention=requires_user_attention,
+        auto_retry_candidate_count=auto_retry_candidate_count,
+        problem_count=problem_count,
+        blocker_categories=tuple(_dedupe_preserve_order(blocker_categories)),
+        failure_categories=tuple(_dedupe_preserve_order(failure_categories)),
+        recommended_action_types=tuple(_dedupe_preserve_order(recommended_action_types)),
+        missing_required_tool_ids=unique_missing_required_tool_ids,
+        gated_tool_ids=unique_gated_tool_ids,
+        deferred_lanes=unique_deferred_lanes,
+        context_fingerprints=tuple(_dedupe_preserve_order(context_fingerprints)),
+        task_cues=tuple(task_cues[:8]),
+    )
+
+
+def _runtime_dispatch_loop_decision(
+    *,
+    loop_id: str,
+    stop_reason: str,
+    dispatches: tuple[AgentRuntimeDispatchResponse, ...],
+    dry_run: bool,
+) -> AgentRuntimeDispatchDecision:
+    del dry_run
+    if not dispatches:
+        return AgentRuntimeDispatchDecision(
+            severity="idle",
+            summary=f"Dispatch loop {loop_id} did not run any dispatch round.",
+            next_action="Check worker-pool policy and run a manual tick after safe worker tasks are materialized.",
+            stop_reason_hint=stop_reason or "no_dispatch_round",
+        )
+    severity_order = {"ok": 0, "idle": 1, "review": 2, "action_required": 3, "blocked": 4}
+    selected_severity = max((dispatch.decision.severity for dispatch in dispatches), key=lambda item: severity_order.get(item, 0))
+    blocker_categories = tuple(
+        _dedupe_preserve_order(category for dispatch in dispatches for category in dispatch.decision.blocker_categories)
+    )
+    missing_required_tool_ids = tuple(
+        _dedupe_preserve_order(tool_id for dispatch in dispatches for tool_id in dispatch.decision.missing_required_tool_ids)
+    )
+    gated_tool_ids = tuple(
+        _dedupe_preserve_order(tool_id for dispatch in dispatches for tool_id in dispatch.decision.gated_tool_ids)
+    )
+    deferred_lanes = tuple(
+        _dedupe_preserve_order(lane for dispatch in dispatches for lane in dispatch.decision.deferred_lanes)
+    )
+    task_cues = tuple(cue for dispatch in dispatches for cue in dispatch.decision.task_cues)[:8]
+    return AgentRuntimeDispatchDecision(
+        severity=selected_severity,  # type: ignore[arg-type]
+        summary=(
+            f"Dispatch loop {loop_id} stopped with {len(dispatches)} round(s), "
+            f"{sum(len(dispatch.executed_task_ids) for dispatch in dispatches)} executed task(s), "
+            f"stop_reason={stop_reason}."
+        ),
+        next_action=_runtime_dispatch_next_action(
+            severity=selected_severity,  # type: ignore[arg-type]
+            blocker_categories=blocker_categories,
+            missing_required_tool_ids=missing_required_tool_ids,
+            gated_tool_ids=gated_tool_ids,
+            deferred_lanes=deferred_lanes,
+        ),
+        stop_reason_hint=stop_reason,
+        requires_user_attention=any(dispatch.decision.requires_user_attention for dispatch in dispatches),
+        auto_retry_candidate_count=sum(dispatch.decision.auto_retry_candidate_count for dispatch in dispatches),
+        problem_count=sum(dispatch.decision.problem_count for dispatch in dispatches),
+        blocker_categories=blocker_categories,
+        failure_categories=tuple(
+            _dedupe_preserve_order(category for dispatch in dispatches for category in dispatch.decision.failure_categories)
+        ),
+        recommended_action_types=tuple(
+            _dedupe_preserve_order(action for dispatch in dispatches for action in dispatch.decision.recommended_action_types)
+        ),
+        missing_required_tool_ids=missing_required_tool_ids,
+        gated_tool_ids=gated_tool_ids,
+        deferred_lanes=deferred_lanes,
+        context_fingerprints=tuple(
+            _dedupe_preserve_order(fingerprint for dispatch in dispatches for fingerprint in dispatch.decision.context_fingerprints)
+        ),
+        task_cues=task_cues,
+    )
+
+
+def _runtime_dispatch_blocker_categories_for_result(
+    result: AgentRuntimeDispatchTaskResult,
+    *,
+    fallback_failure_category: str,
+) -> tuple[str, ...]:
+    categories: list[str] = []
+    if fallback_failure_category:
+        categories.append(_runtime_dispatch_normalize_category(fallback_failure_category))
+    if result.status == "waiting_user":
+        categories.append("operator_gate")
+    if result.status == "deferred":
+        if bool(result.metrics.get("knowledge_lane_empty")) or bool(result.metrics.get("skill_lane_empty")):
+            categories.append("knowledge_skill")
+        elif int(result.metrics.get("candidate_without_evidence_count") or 0) or int(
+            result.metrics.get("stage1_candidate_without_evidence_count") or 0
+        ):
+            categories.append("evidence_gap")
+        else:
+            categories.append("runtime_retry")
+    if result.status in {"failed", "blocked"} and not categories:
+        categories.append("runtime_retry")
+    if result.blockers and not categories:
+        categories.append(_runtime_dispatch_status_category(result.status))
+    return tuple(_dedupe_preserve_order(categories))
+
+
+def _runtime_dispatch_deferred_lanes(result: AgentRuntimeDispatchTaskResult) -> tuple[str, ...]:
+    lanes = result.context_plan_summary.get("retrieval_lanes")
+    if not isinstance(lanes, list):
+        return ()
+    deferred: list[str] = []
+    for lane in lanes:
+        if not isinstance(lane, dict):
+            continue
+        status = str(lane.get("status") or "")
+        name = str(lane.get("lane") or "")
+        if name and status in {"empty", "degraded", "blocked", "review"}:
+            deferred.append(f"{name}:{status}")
+    return tuple(_dedupe_preserve_order(deferred))
+
+
+def _runtime_dispatch_result_next_action(result: AgentRuntimeDispatchTaskResult) -> str:
+    if result.context_recommended_actions:
+        return result.context_recommended_actions[0]
+    metadata_updates = result.metadata.get("suggested_profile_updates") if isinstance(result.metadata, dict) else None
+    if isinstance(metadata_updates, dict) and metadata_updates:
+        return "Review suggested profile updates and retry or fork the runtime task."
+    if result.blockers:
+        return result.blockers[0]
+    return result.summary[:180]
+
+
+def _runtime_dispatch_status_category(status: str) -> str:
+    return {
+        "waiting_user": "operator_gate",
+        "deferred": "runtime_retry",
+        "failed": "runtime_retry",
+        "blocked": "runtime_retry",
+    }.get(status, "runtime_retry")
+
+
+def _runtime_dispatch_normalize_category(value: str) -> str:
+    normalized = str(value or "").strip().lower().replace("-", "_")
+    if normalized in {"missing_tool", "tool_missing", "local", "local_env", "dependency", "tooling", "environment", "timeout", "rate_limited"}:
+        return "local_environment"
+    if normalized in {"knowledge", "rag", "skill", "playbook", "knowledge_skill"}:
+        return "knowledge_skill"
+    if normalized in {"evidence", "proof", "citation", "evidence_gap", "evidence_judge"}:
+        return "evidence_gap"
+    if normalized in {"scope", "policy", "ownership", "boundary", "scope_policy"}:
+        return "scope_policy"
+    if normalized in {"human_gate", "approval", "operator", "user", "operator_gate"}:
+        return "operator_gate"
+    if normalized in {"provider", "llm", "model", "credential", "api_key", "model_provider"}:
+        return "model_provider"
+    if normalized in {"quota", "budget", "capacity", "rate_limit", "quota_capacity"}:
+        return "quota_capacity"
+    if normalized in {"host", "host_runtime", "v1"}:
+        return "host_runtime"
+    return normalized or "runtime_retry"
+
+
+def _runtime_dispatch_dict(value: Any) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _runtime_dispatch_truthy(value: Any) -> bool:
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "y", "on"}
+    return bool(value)
+
+
+def _runtime_dispatch_action_type_for_category(category: str) -> str:
+    return {
+        "local_environment": "repair_runtime_environment",
+        "model_provider": "repair_model_provider",
+        "quota_capacity": "adjust_runtime_quota",
+        "scope_policy": "review_scope_or_policy",
+        "operator_gate": "review_operator_gate",
+        "knowledge_skill": "repair_knowledge_or_skill_context",
+        "evidence_gap": "collect_or_review_evidence",
+        "host_runtime": "inspect_host_runtime",
+    }.get(category, "retry_runtime_task")
+
+
+def _runtime_dispatch_next_action(
+    *,
+    severity: Literal["ok", "idle", "review", "action_required", "blocked"],
+    blocker_categories: tuple[str, ...],
+    missing_required_tool_ids: tuple[str, ...],
+    gated_tool_ids: tuple[str, ...],
+    deferred_lanes: tuple[str, ...],
+) -> str:
+    if severity == "idle":
+        return "No safe worker is ready; materialize the worker plan or resolve scope/asset prerequisites."
+    if "local_environment" in blocker_categories or missing_required_tool_ids:
+        missing = ", ".join(missing_required_tool_ids[:5]) or "worker tool dependencies"
+        return f"Repair the native Tool Runtime/Kali environment for {missing}, then retry or fork the affected runtime task."
+    if "knowledge_skill" in blocker_categories or any(lane.startswith(("knowledge:", "skill:")) for lane in deferred_lanes):
+        return "Import/reindex Knowledge, publish matching Skills, or enable reviewed Knowledge Gateway search before retrying retrieval."
+    if "evidence_gap" in blocker_categories:
+        return "Open Evidence Explorer, collect target-bound proof, or downgrade the candidate before retrying the worker."
+    if "scope_policy" in blocker_categories:
+        return "Review asset ownership, CDN/WAF/shared-IP state, scope snapshot, and quota before continuing."
+    if "operator_gate" in blocker_categories or gated_tool_ids:
+        gated = ", ".join(gated_tool_ids[:5]) or "the pending gate"
+        return f"Resolve the operator gate for {gated}; keep high-risk Host actions on the explicit Start/Human Gate path."
+    if severity == "review":
+        return "Review deferred context lanes and worker cues, then retry the same task or fork a better-scoped task."
+    if severity == "blocked":
+        return "Open Agent Actions, repair the highest-confidence blocker, then retry or fork the runtime task."
+    return "Continue with the next safe worker-pool tick, or move to target selection/Host handoff when Stage 1 evidence is sufficient."
+
+
+def _runtime_dispatch_decision_summary(
+    *,
+    dispatch_id: str,
+    task_results: tuple[AgentRuntimeDispatchTaskResult, ...],
+    severity: str,
+    claimed_task_ids: tuple[str, ...],
+    skipped_task_ids: tuple[str, ...],
+    filtered_worker_kinds: tuple[str, ...],
+) -> str:
+    status_counts: dict[str, int] = {}
+    for result in task_results:
+        status_counts[result.status] = status_counts.get(result.status, 0) + 1
+    status_summary = ", ".join(f"{status}:{count}" for status, count in sorted(status_counts.items())) or "no results"
+    extras: list[str] = []
+    if skipped_task_ids:
+        extras.append(f"skipped={len(set(skipped_task_ids))}")
+    if filtered_worker_kinds:
+        extras.append(f"filtered={','.join(filtered_worker_kinds[:4])}")
+    extra_text = f" ({'; '.join(extras)})" if extras else ""
+    return (
+        f"Dispatch {dispatch_id} classified {len(task_results)} worker result(s) as {severity}; "
+        f"claimed={len(claimed_task_ids)}; statuses={status_summary}{extra_text}."
+    )
+
+
 def _collect_runtime_dispatch_jobs(
     events: tuple[AgentEvent, ...],
     *,
@@ -7242,6 +7695,7 @@ def _collect_runtime_dispatch_jobs(
             dispatch_id = str(payload.get("dispatch_id") or "").strip()
             if not dispatch_id:
                 continue
+            decision = _runtime_dispatch_decision_from_payload(payload)
             jobs.append(
                 AgentRuntimeDispatchJobRecord(
                     job_id=dispatch_id,
@@ -7256,6 +7710,7 @@ def _collect_runtime_dispatch_jobs(
                     task_result_count=int(payload.get("task_result_count") or 0),
                     filtered_worker_kind_count=len(payload.get("filtered_worker_kinds") or ()),
                     dry_run=bool(payload.get("dry_run", True)),
+                    decision=decision,
                     event_ids=(event.event_id,),
                 )
             )
@@ -7264,6 +7719,7 @@ def _collect_runtime_dispatch_jobs(
             if not loop_id:
                 continue
             dispatch_ids = tuple(str(item) for item in (payload.get("dispatch_ids") or ()) if str(item).strip())
+            decision = _runtime_dispatch_decision_from_payload(payload)
             jobs.append(
                 AgentRuntimeDispatchJobRecord(
                     job_id=loop_id,
@@ -7277,10 +7733,63 @@ def _collect_runtime_dispatch_jobs(
                     executed_task_count=int(payload.get("executed_task_count") or 0),
                     round_count=int(payload.get("round_count") or 0),
                     dry_run=bool(payload.get("dry_run", True)),
+                    decision=decision,
                     event_ids=(event.event_id,),
                 )
             )
     return tuple(sorted(jobs, key=lambda item: (item.updated_at, item.job_id), reverse=True)[:limit])
+
+
+def _runtime_dispatch_decision_from_payload(payload: dict[str, Any]) -> AgentRuntimeDispatchDecision:
+    raw_decision = payload.get("decision")
+    if isinstance(raw_decision, dict):
+        try:
+            return AgentRuntimeDispatchDecision.model_validate(raw_decision)
+        except Exception:
+            pass
+    stop_reason = str(payload.get("stop_reason") or "")
+    task_result_count = int(payload.get("task_result_count") or 0)
+    claimed_count = len(payload.get("claimed_task_ids") or ())
+    executed_count = len(payload.get("executed_task_ids") or ())
+    if stop_reason:
+        severity: Literal["ok", "idle", "review", "action_required", "blocked"] = (
+            "blocked"
+            if stop_reason == "worker_blocker"
+            else "action_required"
+            if stop_reason == "waiting_user"
+            else "review"
+            if stop_reason == "deferred"
+            else "idle"
+            if stop_reason == "no_claimable_safe_worker"
+            else "ok"
+        )
+        return AgentRuntimeDispatchDecision(
+            severity=severity,
+            summary=f"Legacy dispatch-loop event stopped with stop_reason={stop_reason}.",
+            next_action=_runtime_dispatch_next_action(
+                severity=severity,
+                blocker_categories=(),
+                missing_required_tool_ids=(),
+                gated_tool_ids=(),
+                deferred_lanes=(),
+            ),
+            stop_reason_hint=stop_reason,
+            requires_user_attention=severity in {"blocked", "action_required"},
+            problem_count=1 if severity in {"blocked", "action_required", "review"} else 0,
+        )
+    if task_result_count or claimed_count or executed_count:
+        return AgentRuntimeDispatchDecision(
+            severity="ok",
+            summary=f"Legacy dispatch event reported {task_result_count} result(s), claimed={claimed_count}, executed={executed_count}.",
+            next_action="Continue with the next safe worker-pool tick, or inspect worker reports if progress stalls.",
+            stop_reason_hint="legacy_event",
+        )
+    return AgentRuntimeDispatchDecision(
+        severity="idle",
+        summary="Legacy dispatch event did not include decision details.",
+        next_action="Run a new dispatch to generate structured decision metadata.",
+        stop_reason_hint="legacy_event_without_decision",
+    )
 
 
 def _collect_worker_pool_runners(
