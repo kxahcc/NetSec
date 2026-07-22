@@ -1,0 +1,143 @@
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import dataclass
+from typing import Any, Protocol
+from urllib import request as urllib_request
+from urllib.parse import quote
+
+
+class JsonHttpClient(Protocol):
+    def post_json(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+        ...
+
+    def get_json(self, path: str) -> dict[str, Any]:
+        ...
+
+
+@dataclass(frozen=True)
+class WorkerPoolRunnerConfig:
+    control_plane_url: str
+    engagement_id: str
+    actor_id: str = "worker_pool_runner"
+    force: bool = False
+    interval_seconds: float = 10.0
+    max_ticks: int = 1
+    stop_on_skipped: bool = True
+    reason: str = "external worker-pool runner tick"
+
+
+@dataclass(frozen=True)
+class WorkerPoolRunnerSummary:
+    engagement_id: str
+    control_plane_url: str
+    tick_count: int
+    executed_count: int
+    skipped_count: int
+    last_tick_id: str
+    last_skipped_reason: str
+    last_desired_state: str
+    last_loop_id: str
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "engagement_id": self.engagement_id,
+            "control_plane_url": self.control_plane_url,
+            "tick_count": self.tick_count,
+            "executed_count": self.executed_count,
+            "skipped_count": self.skipped_count,
+            "last_tick_id": self.last_tick_id,
+            "last_skipped_reason": self.last_skipped_reason,
+            "last_desired_state": self.last_desired_state,
+            "last_loop_id": self.last_loop_id,
+        }
+
+
+class UrlLibJsonHttpClient:
+    def __init__(self, base_url: str, *, timeout_seconds: float = 30.0) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.timeout_seconds = timeout_seconds
+
+    def post_json(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+        body = json.dumps(payload).encode("utf-8")
+        req = urllib_request.Request(
+            f"{self.base_url}{path}",
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib_request.urlopen(req, timeout=self.timeout_seconds) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    def get_json(self, path: str) -> dict[str, Any]:
+        req = urllib_request.Request(f"{self.base_url}{path}", method="GET")
+        with urllib_request.urlopen(req, timeout=self.timeout_seconds) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+
+def run_worker_pool_runner(
+    config: WorkerPoolRunnerConfig,
+    *,
+    client: JsonHttpClient | None = None,
+    sleeper: Any = time.sleep,
+) -> WorkerPoolRunnerSummary:
+    if not config.engagement_id.strip():
+        raise ValueError("engagement_id is required")
+    if config.max_ticks < 0:
+        raise ValueError("max_ticks must be >= 0; use 0 for continuous mode")
+    if config.interval_seconds < 0:
+        raise ValueError("interval_seconds must be >= 0")
+    http = client or UrlLibJsonHttpClient(config.control_plane_url)
+    engagement = quote(config.engagement_id, safe="")
+    tick_path = f"/engagements/{engagement}/agent-runtime/worker-pool:tick"
+    status_path = f"/engagements/{engagement}/agent-runtime/worker-pool"
+    tick_count = 0
+    executed_count = 0
+    skipped_count = 0
+    last_tick_id = ""
+    last_skipped_reason = ""
+    last_desired_state = ""
+    last_loop_id = ""
+    while config.max_ticks == 0 or tick_count < config.max_ticks:
+        tick = http.post_json(
+            tick_path,
+            {
+                "actor_id": config.actor_id,
+                "force": config.force,
+                "reason": config.reason,
+            },
+        )
+        tick_count += 1
+        last_tick_id = str(tick.get("tick_id") or "")
+        if bool(tick.get("executed")):
+            executed_count += 1
+            loop = tick.get("loop") if isinstance(tick.get("loop"), dict) else {}
+            last_loop_id = str(loop.get("loop_id") or "")
+        else:
+            skipped_count += 1
+            last_skipped_reason = str(tick.get("skipped_reason") or "")
+            if config.stop_on_skipped:
+                status = tick.get("status") if isinstance(tick.get("status"), dict) else {}
+                last_desired_state = str(status.get("desired_state") or "")
+                break
+        status = tick.get("status") if isinstance(tick.get("status"), dict) else {}
+        last_desired_state = str(status.get("desired_state") or "")
+        if config.max_ticks != 0 and tick_count >= config.max_ticks:
+            break
+        if config.interval_seconds:
+            sleeper(config.interval_seconds)
+    if not last_desired_state:
+        status = http.get_json(status_path)
+        last_desired_state = str(status.get("desired_state") or "")
+    return WorkerPoolRunnerSummary(
+        engagement_id=config.engagement_id,
+        control_plane_url=config.control_plane_url.rstrip("/"),
+        tick_count=tick_count,
+        executed_count=executed_count,
+        skipped_count=skipped_count,
+        last_tick_id=last_tick_id,
+        last_skipped_reason=last_skipped_reason,
+        last_desired_state=last_desired_state,
+        last_loop_id=last_loop_id,
+    )

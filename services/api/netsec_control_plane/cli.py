@@ -15,6 +15,7 @@ from .app import create_app
 from .flow_eval import FlowEvalRequest, run_flow_eval_scenario
 from .model_config import ModelProviderDefaults, model_defaults_from_env
 from .server import ServerSettings, require_safe_bind
+from .worker_pool_runner import WorkerPoolRunnerConfig, run_worker_pool_runner
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -111,6 +112,48 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         help="Subdomain fixture for --run-flow-eval. May be passed multiple times.",
     )
+    parser.add_argument(
+        "--worker-pool-run",
+        metavar="ENGAGEMENT_ID",
+        help="Run an external safe worker-pool runner for an existing engagement instead of starting the server.",
+    )
+    parser.add_argument(
+        "--control-plane-url",
+        default=os.getenv("NETSEC_V2_CONTROL_PLANE_URL", "http://127.0.0.1:8765"),
+        help="Control-plane URL used by --worker-pool-run.",
+    )
+    parser.add_argument(
+        "--worker-pool-actor-id",
+        default=os.getenv("NETSEC_V2_WORKER_POOL_ACTOR_ID", "worker_pool_runner"),
+        help="Actor id recorded in worker-pool tick events.",
+    )
+    parser.add_argument(
+        "--worker-pool-force-tick",
+        action="store_true",
+        help="Force a worker-pool tick even if the policy is disabled or paused.",
+    )
+    parser.add_argument(
+        "--worker-pool-max-ticks",
+        type=int,
+        default=int(os.getenv("NETSEC_V2_WORKER_POOL_MAX_TICKS", "1")),
+        help="Maximum runner ticks. Use 0 for continuous mode.",
+    )
+    parser.add_argument(
+        "--worker-pool-interval",
+        type=float,
+        default=float(os.getenv("NETSEC_V2_WORKER_POOL_INTERVAL", "10")),
+        help="Seconds between runner ticks in loop mode.",
+    )
+    parser.add_argument(
+        "--worker-pool-continue-on-skip",
+        action="store_true",
+        help="Continue polling even when a tick is skipped because the pool is disabled or paused.",
+    )
+    parser.add_argument(
+        "--worker-pool-reason",
+        default=os.getenv("NETSEC_V2_WORKER_POOL_REASON", "external worker-pool runner tick"),
+        help="Reason written to worker-pool tick events.",
+    )
     return parser
 
 
@@ -155,6 +198,26 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(json.dumps(result.model_dump(mode="json"), ensure_ascii=False, indent=2))
         return 0 if result.status == "passed" else 1
+
+    if args.worker_pool_run:
+        try:
+            summary = run_worker_pool_runner(
+                WorkerPoolRunnerConfig(
+                    control_plane_url=args.control_plane_url,
+                    engagement_id=args.worker_pool_run,
+                    actor_id=args.worker_pool_actor_id,
+                    force=args.worker_pool_force_tick,
+                    interval_seconds=args.worker_pool_interval,
+                    max_ticks=args.worker_pool_max_ticks,
+                    stop_on_skipped=not args.worker_pool_continue_on_skip,
+                    reason=args.worker_pool_reason,
+                )
+            )
+        except Exception as exc:
+            print(f"Worker-pool runner failed: {exc}", file=sys.stderr)
+            return 1
+        print(json.dumps(summary.as_dict(), ensure_ascii=False, indent=2))
+        return 0
 
     settings = settings_from_args(args)
     try:

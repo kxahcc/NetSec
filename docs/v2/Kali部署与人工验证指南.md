@@ -190,6 +190,38 @@ curl http://127.0.0.1:8765/web-intel/passive-discovery/tools
 curl http://127.0.0.1:8765/model-provider
 ```
 
+### 4.1 可选：启动外部 Worker Pool runner
+
+V2 当前已经有事件溯源的 Worker Pool Control。控制面负责保存 policy、展示状态、写审计事件；外部 runner 负责按 policy 调用安全 worker-pool tick。这个 runner 只执行 Stage 1 安全非 Host worker，不会自动启动 Host Pentest、RCE、L4 或 L5。
+
+先在 Web 的 `Agent Runtime Board -> Worker Pool Control` 中保存策略：
+
+- `Enabled`：开启 worker pool。
+- `Paused`：取消勾选后进入 running。
+- `Dispatch safe workers` 区域：配置 worker kinds、dry-run、max tasks、loop max rounds 和停止条件。
+
+然后在 Kali 另开一个终端运行一次 tick：
+
+```bash
+source .venv/bin/activate
+python -m netsec_control_plane \
+  --worker-pool-run <ENGAGEMENT_ID> \
+  --control-plane-url http://127.0.0.1:8765 \
+  --worker-pool-max-ticks 1
+```
+
+如果需要在本地实验中持续轮询，可设定最大 tick 数和间隔：
+
+```bash
+python -m netsec_control_plane \
+  --worker-pool-run <ENGAGEMENT_ID> \
+  --control-plane-url http://127.0.0.1:8765 \
+  --worker-pool-max-ticks 20 \
+  --worker-pool-interval 10
+```
+
+如果 policy 处于 disabled 或 paused，runner 默认会在第一次 skipped tick 后停止。确实需要人工强制验证控制链路时，可以加 `--worker-pool-force-tick`；该动作仍然只会走 safe worker dispatcher，并会在审计事件中留痕。
+
 可选：用 API 更新某个角色模型 Profile。示例会让 Host Pentest Agent 使用独立 auth env，并保留一个 Ollama fallback；`api_key` 仍是 write-only：
 
 ```bash

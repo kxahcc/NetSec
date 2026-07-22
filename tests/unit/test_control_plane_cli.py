@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 
 from netsec_control_plane.cli import build_parser, main, settings_from_args  # noqa: E402
 from netsec_control_plane.server import require_safe_bind  # noqa: E402
+from netsec_control_plane.worker_pool_runner import WorkerPoolRunnerConfig, run_worker_pool_runner  # noqa: E402
 
 
 def test_control_plane_cli_defaults_to_loopback() -> None:
@@ -109,3 +110,91 @@ def test_control_plane_cli_accepts_knowledge_embedding_overrides() -> None:
     assert settings.knowledge_embedding.base_url == "http://127.0.0.1:11434"
     assert settings.knowledge_embedding.dimension == 1024
     assert settings.knowledge_embedding.batch_size == 8
+
+
+class _FakeWorkerPoolClient:
+    def __init__(self, responses: list[dict[str, object]]) -> None:
+        self.responses = responses
+        self.posted: list[tuple[str, dict[str, object]]] = []
+        self.got: list[str] = []
+
+    def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+        self.posted.append((path, payload))
+        return self.responses.pop(0)
+
+    def get_json(self, path: str) -> dict[str, object]:
+        self.got.append(path)
+        return {"desired_state": "running"}
+
+
+def test_worker_pool_runner_ticks_until_skip() -> None:
+    client = _FakeWorkerPoolClient(
+        [
+            {
+                "tick_id": "tick-1",
+                "executed": True,
+                "loop": {"loop_id": "loop-1"},
+                "status": {"desired_state": "running"},
+            },
+            {
+                "tick_id": "tick-2",
+                "executed": False,
+                "skipped_reason": "worker_pool_paused",
+                "status": {"desired_state": "paused"},
+            },
+        ]
+    )
+
+    summary = run_worker_pool_runner(
+        WorkerPoolRunnerConfig(
+            control_plane_url="http://127.0.0.1:8765/",
+            engagement_id="eng runner 1",
+            interval_seconds=0,
+            max_ticks=5,
+        ),
+        client=client,
+    )
+
+    assert summary.tick_count == 2
+    assert summary.executed_count == 1
+    assert summary.skipped_count == 1
+    assert summary.last_loop_id == "loop-1"
+    assert summary.last_desired_state == "paused"
+    assert client.posted[0][0] == "/engagements/eng%20runner%201/agent-runtime/worker-pool:tick"
+    assert client.posted[0][1]["actor_id"] == "worker_pool_runner"
+
+
+def test_control_plane_cli_accepts_worker_pool_runner_mode(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    calls: list[WorkerPoolRunnerConfig] = []
+
+    def fake_runner(config: WorkerPoolRunnerConfig):
+        calls.append(config)
+
+        class _Summary:
+            def as_dict(self) -> dict[str, object]:
+                return {"engagement_id": config.engagement_id, "tick_count": config.max_ticks}
+
+        return _Summary()
+
+    monkeypatch.setattr("netsec_control_plane.cli.run_worker_pool_runner", fake_runner)
+
+    exit_code = main(
+        [
+            "--worker-pool-run",
+            "eng-cli-worker-pool-1",
+            "--control-plane-url",
+            "http://127.0.0.1:8765",
+            "--worker-pool-max-ticks",
+            "2",
+            "--worker-pool-interval",
+            "0",
+            "--worker-pool-force-tick",
+        ]
+    )
+    output = capsys.readouterr().out
+
+    assert exit_code == 0
+    assert calls[0].engagement_id == "eng-cli-worker-pool-1"
+    assert calls[0].max_ticks == 2
+    assert calls[0].force is True
+    assert '"tick_count": 2' in output
