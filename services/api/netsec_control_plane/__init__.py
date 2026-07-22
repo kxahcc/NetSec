@@ -2,6 +2,7 @@
 
 from .engagements import EngagementCreateRequest, create_scope_policy_snapshot
 from .app import create_app
+from .flow_eval import FlowEvalRequest, FlowEvalResponse, run_flow_eval_scenario
 from .handoff import build_pentest_handoff
 from .host_scheduler import HostRunExecutionPolicy, HostRunExecutor, HostRunScheduler, LocalHostRunExecutor
 from .model_config import (
@@ -31,6 +32,8 @@ __all__ = [
     "ControlPlaneStore",
     "EngagementCreateRequest",
     "EngagementRecord",
+    "FlowEvalRequest",
+    "FlowEvalResponse",
     "InMemoryControlPlaneStore",
     "HostRunExecutionPolicy",
     "HostRunExecutor",
@@ -53,4 +56,5 @@ __all__ = [
     "model_defaults_from_env",
     "require_safe_bind",
     "resolve_model_provider_status",
+    "run_flow_eval_scenario",
 ]

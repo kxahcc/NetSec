@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 from pathlib import Path
@@ -11,6 +12,7 @@ if str(_KNOWLEDGE_SERVICE_ROOT) not in sys.path:
 from netsec_knowledge_service import KnowledgeEmbeddingConfig
 
 from .app import create_app
+from .flow_eval import FlowEvalRequest, run_flow_eval_scenario
 from .model_config import ModelProviderDefaults, model_defaults_from_env
 from .server import ServerSettings, require_safe_bind
 
@@ -93,6 +95,22 @@ def build_parser() -> argparse.ArgumentParser:
         default=int(os.getenv("NETSEC_V2_KNOWLEDGE_EMBEDDING_BATCH_SIZE", "32")),
         help="Batch size used when embedding Knowledge chunks during reindex.",
     )
+    parser.add_argument(
+        "--run-flow-eval",
+        choices=("domain_to_host_handoff_dry_run",),
+        help="Run an isolated offline V2 flow evaluation and exit instead of starting the server.",
+    )
+    parser.add_argument(
+        "--flow-eval-root-domain",
+        default=os.getenv("NETSEC_V2_FLOW_EVAL_ROOT_DOMAIN", "example.test"),
+        help="Root domain used by --run-flow-eval.",
+    )
+    parser.add_argument(
+        "--flow-eval-subdomain",
+        action="append",
+        default=[],
+        help="Subdomain fixture for --run-flow-eval. May be passed multiple times.",
+    )
     return parser
 
 
@@ -127,6 +145,17 @@ def settings_from_args(args: argparse.Namespace) -> ServerSettings:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.run_flow_eval:
+        result = run_flow_eval_scenario(
+            FlowEvalRequest(
+                scenario=args.run_flow_eval,
+                root_domain=args.flow_eval_root_domain,
+                discovered_subdomains=tuple(args.flow_eval_subdomain or ()),
+            )
+        )
+        print(json.dumps(result.model_dump(mode="json"), ensure_ascii=False, indent=2))
+        return 0 if result.status == "passed" else 1
+
     settings = settings_from_args(args)
     try:
         require_safe_bind(settings)

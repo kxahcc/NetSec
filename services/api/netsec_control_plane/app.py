@@ -91,6 +91,7 @@ from netsec_web_intel_agent import (
 
 from .agent_actions import collect_agent_action_candidates
 from .engagements import EngagementCreateRequest
+from .flow_eval import FlowEvalRequest, FlowEvalResponse, run_flow_eval_scenario
 from .handoff import build_pentest_handoff
 from .host_evidence import (
     HostRunEvidenceSyncRecord,
@@ -893,6 +894,10 @@ def create_app(
             "port": active_settings.port,
             "auth_enabled": active_settings.auth_enabled,
         }
+
+    @app.post("/flow-evals:run", response_model=FlowEvalResponse)
+    def run_flow_eval(request: FlowEvalRequest) -> FlowEvalResponse:
+        return run_flow_eval_scenario(request)
 
     @app.get("/model-provider", response_model=ModelProviderStatusResponse)
     def model_provider_status() -> ModelProviderStatusResponse:

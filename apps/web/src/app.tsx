@@ -16,6 +16,7 @@ import type {
   EngagementResponse,
   EngagementSummary,
   EvidenceReference,
+  FlowEvalResponse,
   FlowStateResponse,
   HealthStatus,
   HandoffPreviewResponse,
@@ -258,6 +259,7 @@ export default function App() {
   const [lastWebProbe, setLastWebProbe] = useState<WebSurfaceProbeResponse | null>(null);
   const [assetGraph, setAssetGraph] = useState<AssetGraphResponse | null>(null);
   const [flowState, setFlowState] = useState<FlowStateResponse | null>(null);
+  const [flowEval, setFlowEval] = useState<FlowEvalResponse | null>(null);
   const [agentContext, setAgentContext] = useState<AgentContextResponse | null>(null);
   const [agentContextNotice, setAgentContextNotice] = useState("Load guidance to inspect the current autonomy envelope.");
   const [agentAutonomyOverride, setAgentAutonomyOverride] = useState("auto");
@@ -614,6 +616,27 @@ export default function App() {
     setProposalEvaluation(payload);
     setAgentContextNotice(
       `Proposal ${payload.decision}: ${payload.action_cue} / ${payload.autonomy_mode} / ${compact(payload.agent_context_fingerprint, 16)}.`,
+    );
+  }
+
+  async function runOfflineFlowEval() {
+    const rootDomain = csv(engagementForm.rootDomains)[0] || "example.test";
+    const subdomains = assetForm.assetType === "subdomain" && assetForm.value.trim() ? [assetForm.value.trim()] : [];
+    const payload = (await api.runFlowEval({
+      scenario: "domain_to_host_handoff_dry_run",
+      root_domain: rootDomain,
+      discovered_subdomains: subdomains,
+      risk_mode: engagementForm.riskMode,
+      include_katana: probeForm.includeKatana,
+      include_nuclei_safe: probeForm.includeNucleiSafe,
+      include_naabu: probeForm.includeNaabu,
+      include_nmap: probeForm.includeNmap,
+    })) as FlowEvalResponse;
+    setFlowEval(payload);
+    setNotice(
+      `Offline flow eval ${payload.status}: ${payload.metrics.step_count || 0} step(s), ${
+        payload.metrics.assertion_count || 0
+      } assertion(s).`,
     );
   }
 
@@ -1555,6 +1578,64 @@ export default function App() {
             </>
           ) : (
             <Empty>Create an engagement to see stage gates and recommended actions.</Empty>
+          )}
+        </Panel>
+
+        <Panel title="Offline Flow Eval" eyebrow="Development validation" span="span-4">
+          <p className="muted">
+            Run an isolated in-memory scenario to verify domain → Web surface → Host handoff flow without real LLM
+            calls or Kali tools.
+          </p>
+          <button className="primary" onClick={() => runAction(runOfflineFlowEval, "Offline flow eval failed")}>
+            Run flow eval
+          </button>
+          {flowEval ? (
+            <>
+              <div className="summary-strip">
+                <Badge tone={flowEval.status === "passed" ? "ok" : flowEval.status === "warning" ? "warn" : "danger"}>
+                  {flowEval.status}
+                </Badge>
+                <span>{flowEval.mutation_mode}</span>
+                <span>{String(flowEval.metrics.step_count || 0)} steps</span>
+                <span>{String(flowEval.metrics.assertion_count || 0)} assertions</span>
+              </div>
+              <p className="muted">{flowEval.summary}</p>
+              <ol className="flow-steps compact-list">
+                {flowEval.steps.map((step) => (
+                  <li key={step.step_id}>
+                    <Badge tone={step.status === "passed" ? "ok" : step.status === "warning" ? "warn" : "danger"}>
+                      {step.status}
+                    </Badge>
+                    <strong>{step.title}</strong>
+                    <span>{step.summary}</span>
+                    <details>
+                      <summary>Assertions and artifacts</summary>
+                      <ul className="compact-list">
+                        {step.assertions.map((assertion) => (
+                          <li key={assertion.assertion_id}>
+                            <Badge tone={assertion.status === "passed" ? "ok" : assertion.status === "warning" ? "warn" : "danger"}>
+                              {assertion.status}
+                            </Badge>
+                            {assertion.message}
+                            <br />
+                            <span className="muted">
+                              expected={compact(assertion.expected, 80)} / observed={compact(assertion.observed, 120)}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                      <pre>{compact(json(step.artifacts), 1200)}</pre>
+                    </details>
+                  </li>
+                ))}
+              </ol>
+              <details>
+                <summary>Eval event lineage</summary>
+                <pre>{flowEval.event_types.join("\n")}</pre>
+              </details>
+            </>
+          ) : (
+            <Empty>No offline eval has been run in this browser session.</Empty>
           )}
         </Panel>
 

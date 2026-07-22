@@ -40,6 +40,35 @@ export interface EngagementSummary extends EngagementResponse {
   metrics: Record<string, string | number | boolean>;
 }
 
+export interface FlowEvalAssertion {
+  assertion_id: string;
+  status: string;
+  expected: string;
+  observed: string;
+  message: string;
+  severity: string;
+}
+
+export interface FlowEvalStepResult {
+  step_id: string;
+  title: string;
+  status: string;
+  summary: string;
+  assertions: FlowEvalAssertion[];
+  artifacts: Record<string, unknown>;
+}
+
+export interface FlowEvalResponse {
+  eval_id: string;
+  scenario: string;
+  mutation_mode: string;
+  status: string;
+  summary: string;
+  steps: FlowEvalStepResult[];
+  metrics: Record<string, string | number | boolean>;
+  event_types: string[];
+}
+
 export interface ToolAvailability {
   binary: string;
   available: boolean;
