@@ -94,6 +94,18 @@ export const api = {
       body: JSON.stringify(body),
     }),
   agentRuntime: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime`),
+  conversationMemory: (engagementId: string) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/conversation-memory`),
+  queryConversationMemory: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/conversation-memory:query`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  annotateConversationMemory: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/conversation-memory:annotate`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   createAgentRuntimeTask: (engagementId: string, body: unknown) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/tasks`, {
       method: "POST",

@@ -101,6 +101,14 @@ from .agent_runtime import (
     task_from_create_request,
 )
 from .conformance import ConformanceReportResponse, build_conformance_report
+from .conversation_memory import (
+    ConversationMemoryAnnotateRequest,
+    ConversationMemoryMutationResponse,
+    ConversationMemoryQuery,
+    ConversationMemorySnapshot,
+    annotation_from_request,
+    build_conversation_memory_snapshot,
+)
 from .engagements import EngagementCreateRequest
 from .flow_eval import FlowEvalRequest, FlowEvalResponse, run_flow_eval_scenario
 from .handoff import build_pentest_handoff
@@ -591,6 +599,7 @@ class AgentContextResponse(BaseModel):
     operator_intake: OperatorIntakePlan | None = None
     conversation_tail: tuple[OperatorConversationTurn, ...] = Field(default_factory=tuple)
     context_cache: AgentContextCacheSnapshot
+    conversation_memory: ConversationMemorySnapshot
     model_provider: RoleModelProviderStatus | None = None
     runtime_context: AgentRuntimeContext
     tool_catalog: AgentToolCapabilityCatalog
@@ -1102,6 +1111,75 @@ def create_app(
     @app.get("/engagements/{engagement_id}/agent-runtime", response_model=AgentRuntimeSnapshot)
     def get_engagement_agent_runtime(engagement_id: str) -> AgentRuntimeSnapshot:
         return current_engagement_agent_runtime(engagement_id)
+
+    def current_engagement_conversation_memory(
+        engagement_id: str,
+        request: ConversationMemoryQuery | None = None,
+    ) -> ConversationMemorySnapshot:
+        active_store.get_engagement(engagement_id)
+        return build_conversation_memory_snapshot(
+            engagement_id=engagement_id,
+            events=active_store.list_events(engagement_id),
+            query=request or ConversationMemoryQuery(),
+        )
+
+    @app.get("/engagements/{engagement_id}/conversation-memory", response_model=ConversationMemorySnapshot)
+    def get_engagement_conversation_memory(engagement_id: str) -> ConversationMemorySnapshot:
+        return current_engagement_conversation_memory(engagement_id)
+
+    @app.post("/engagements/{engagement_id}/conversation-memory:query", response_model=ConversationMemorySnapshot)
+    def query_engagement_conversation_memory(
+        engagement_id: str,
+        request: ConversationMemoryQuery,
+    ) -> ConversationMemorySnapshot:
+        return current_engagement_conversation_memory(engagement_id, request)
+
+    @app.post(
+        "/engagements/{engagement_id}/conversation-memory:annotate",
+        response_model=ConversationMemoryMutationResponse,
+    )
+    def annotate_engagement_conversation_memory(
+        engagement_id: str,
+        request: ConversationMemoryAnnotateRequest,
+    ) -> ConversationMemoryMutationResponse:
+        before = current_engagement_conversation_memory(
+            engagement_id,
+            ConversationMemoryQuery(max_items=200, include_deferred=True),
+        )
+        source = next(
+            (
+                item
+                for item in before.items
+                if item.memory_id == request.source_memory_id or item.source_event_id == request.source_event_id
+            ),
+            None,
+        )
+        if source is None:
+            raise ContractViolation("unknown conversation memory item for this engagement")
+        normalized_request = request.model_copy(
+            update={
+                "source_memory_id": source.memory_id,
+                "source_event_id": source.source_event_id,
+            }
+        )
+        annotation = annotation_from_request(engagement_id=engagement_id, request=normalized_request)
+        event = active_store.append_event(
+            engagement_id,
+            event_type="conversation_memory.annotated",
+            actor=request.actor_id,
+            payload={
+                "annotation": annotation.model_dump(mode="json"),
+                "source_memory_id": source.memory_id,
+                "source_event_id": source.source_event_id,
+                "label": request.label,
+            },
+        )
+        return ConversationMemoryMutationResponse(
+            engagement_id=engagement_id,
+            annotation=annotation,
+            event=event,
+            snapshot=current_engagement_conversation_memory(engagement_id),
+        )
 
     @app.post("/engagements/{engagement_id}/agent-runtime/tasks", response_model=AgentRuntimeMutationResponse)
     def create_engagement_agent_runtime_task(
@@ -3145,6 +3223,21 @@ def _build_agent_context_response(
         model_provider = model_config_store.get_role_status(agent_role)
     except ValueError:
         model_provider = None
+    max_memory_tokens = 6000
+    if model_provider and model_provider.max_context_tokens:
+        max_memory_tokens = max(1024, min(8000, model_provider.max_context_tokens // 5))
+    conversation_memory = build_conversation_memory_snapshot(
+        engagement_id=engagement_id,
+        events=events,
+        query=ConversationMemoryQuery(
+            agent_role=agent_role,
+            asset_ids=tuple(asset.asset_id for asset in target_assets),
+            host_run_id=host_run.run_id if host_run else None,
+            max_items=40,
+            max_memory_tokens=max_memory_tokens,
+            include_deferred=True,
+        ),
+    )
     web_assessment = _web_assessment_response(engagement_id, assessment)
     skill_context = _build_agent_skill_context(
         target_assets=target_assets,
@@ -3209,6 +3302,7 @@ def _build_agent_context_response(
         operator_intake=intake_history.latest_plan,
         conversation_tail=intake_history.conversation_tail,
         context_cache=intake_history.context_cache,
+        conversation_memory=conversation_memory,
         tool_catalog=tool_catalog,
     )
     runtime_context = build_agent_runtime_context_from_payload(
@@ -3226,6 +3320,7 @@ def _build_agent_context_response(
             "operator_intake": intake_history.latest_plan.model_dump(mode="json") if intake_history.latest_plan else None,
             "conversation_tail": [turn.model_dump(mode="json") for turn in intake_history.conversation_tail],
             "context_cache": intake_history.context_cache.model_dump(mode="json"),
+            "conversation_memory": conversation_memory.model_dump(mode="json"),
             "skill_recommendations": [rec.model_dump(mode="json") for rec in skill_recommendations],
             "knowledge_hits": [hit.model_dump(mode="json") for hit in knowledge_hits],
             "model_provider": model_provider.model_dump(mode="json") if model_provider else None,
@@ -3249,6 +3344,7 @@ def _build_agent_context_response(
         "operator_intake": intake_history.latest_plan.model_dump(mode="json") if intake_history.latest_plan else None,
         "conversation_tail": [turn.model_dump(mode="json") for turn in intake_history.conversation_tail],
         "context_cache": intake_history.context_cache.model_dump(mode="json"),
+        "conversation_memory": conversation_memory.model_dump(mode="json"),
         "skill_recommendations": [rec.model_dump(mode="json") for rec in skill_recommendations],
         "knowledge_hits": [hit.model_dump(mode="json") for hit in knowledge_hits],
         "model_provider": model_provider.model_dump(mode="json") if model_provider else None,
@@ -3274,6 +3370,7 @@ def _build_agent_context_response(
         operator_intake=intake_history.latest_plan,
         conversation_tail=intake_history.conversation_tail,
         context_cache=intake_history.context_cache,
+        conversation_memory=conversation_memory,
         model_provider=model_provider,
         runtime_context=runtime_context,
         tool_catalog=tool_catalog,
@@ -4071,6 +4168,7 @@ def _build_agent_prompt_brief(
     operator_intake: OperatorIntakePlan | None = None,
     conversation_tail: tuple[OperatorConversationTurn, ...] = (),
     context_cache: AgentContextCacheSnapshot | None = None,
+    conversation_memory: ConversationMemorySnapshot | None = None,
     tool_catalog: AgentToolCapabilityCatalog | None = None,
 ) -> AgentPromptBrief:
     target_summary = ", ".join(f"{asset.asset_type.value}:{asset.value}" for asset in target_assets[:4]) or "no explicit target"
@@ -4117,6 +4215,18 @@ def _build_agent_prompt_brief(
     if conversation_tail:
         recent_turns = " | ".join(_compact_event_text(turn.summary, 140) for turn in conversation_tail[-3:])
         task_prompt_parts.append(f"Recent conversation/state tail: {recent_turns}.")
+    if conversation_memory is not None:
+        retained_memory = " | ".join(
+            _compact_event_text(item.summary, 150) for item in conversation_memory.retained_items[:5]
+        )
+        task_prompt_parts.append(
+            f"Conversation memory: key={conversation_memory.cache.cache_key}; "
+            f"retained={conversation_memory.metrics.get('retained_item_count', 0)}/"
+            f"{conversation_memory.metrics.get('filtered_item_count', 0)} items; "
+            f"tokens={conversation_memory.metrics.get('retained_tokens', 0)}/"
+            f"{conversation_memory.query.max_memory_tokens}; summaries={retained_memory or 'none'}."
+        )
+        task_prompt_parts.extend(conversation_memory.cache.invalidation_signals[:2])
     if tool_catalog is not None:
         tool_groups = ", ".join(
             f"{group.tool_group}:{group.callable}/{group.total}" for group in tool_catalog.group_summaries[:6]

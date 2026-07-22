@@ -62,6 +62,7 @@ def summarize_v2_agent_context(payload: dict[str, Any] | None) -> dict[str, Any]
     operator_intake = _operator_intake_summary(payload.get("operator_intake"))
     conversation_tail = _operator_conversation_tail(payload.get("conversation_tail"))
     context_cache = _context_cache_summary(payload.get("context_cache"))
+    conversation_memory = _conversation_memory_summary(payload.get("conversation_memory"))
     runtime_context = _runtime_context_summary(payload.get("runtime_context"))
     tool_catalog = _tool_catalog_summary(payload.get("tool_catalog"))
     return {
@@ -77,6 +78,7 @@ def summarize_v2_agent_context(payload: dict[str, Any] | None) -> dict[str, Any]
         "operator_intake": operator_intake,
         "conversation_tail": conversation_tail,
         "context_cache": context_cache,
+        "conversation_memory": conversation_memory,
         "runtime_context": runtime_context,
         "tool_catalog": tool_catalog,
         "target_assets": _target_assets(payload.get("target_assets")),
@@ -164,6 +166,7 @@ def compose_v2_system_context(summary: dict[str, Any] | None) -> str:
     runtime_policy = _dict(summary.get("runtime_policy"))
     operator_intake = _dict(summary.get("operator_intake"))
     context_cache = _dict(summary.get("context_cache"))
+    conversation_memory = _dict(summary.get("conversation_memory"))
     runtime_context = _dict(summary.get("runtime_context"))
     runtime_window = _dict(runtime_context.get("context_window"))
     tool_catalog = _dict(summary.get("tool_catalog"))
@@ -179,6 +182,9 @@ def compose_v2_system_context(summary: dict[str, Any] | None) -> str:
         f"- host_run={host_run.get('run_id') or 'none'} risk_mode={host_run.get('risk_mode') or 'unknown'} context_fingerprint={summary.get('context_fingerprint') or ''}",
         f"- operator_intake plan={operator_intake.get('plan_id') or 'none'} start={operator_intake.get('start_phase') or 'unknown'} intent={operator_intake.get('inferred_intent') or 'unknown'} goal={operator_intake.get('normalized_goal') or summary.get('requested_goal') or ''}",
         f"- context_cache key={context_cache.get('cache_key') or 'none'} enabled={context_cache.get('enabled')} start_hint={context_cache.get('start_phase_hint') or 'unknown'} invalidation={'; '.join(_strings(context_cache.get('invalidation_signals'), limit=3, chars=180))}",
+        f"- conversation_memory key={conversation_memory.get('cache_key') or 'none'} retained={conversation_memory.get('retained_item_count') or 0}/{conversation_memory.get('filtered_item_count') or 0} tokens={conversation_memory.get('retained_tokens') or 0}/{conversation_memory.get('max_memory_tokens') or 'default'} overflow={conversation_memory.get('overflow_state') or 'unknown'}",
+        f"- memory_state={' | '.join(_strings(conversation_memory.get('top_summaries'), limit=4, chars=180))}",
+        f"- memory_invalidation={'; '.join(_strings(conversation_memory.get('invalidation_signals'), limit=3, chars=180))}",
         f"- recent_state={' | '.join(str(item.get('summary') or '') for item in conversation_tail[-3:] if isinstance(item, dict))}",
         f"- runtime task={runtime_context.get('current_task_id') or 'none'} session={runtime_context.get('session_id') or 'none'} worker={runtime_context.get('worker_kind') or 'unknown'} window={runtime_window.get('overflow_state') or 'unknown'} retained={runtime_window.get('retained_tokens') or 0}/{runtime_window.get('max_context_tokens') or 'default'}",
         f"- runtime_workers={', '.join(_runtime_worker_labels(runtime_context.get('worker_plan'), limit=6))}",
@@ -336,6 +342,67 @@ def _context_cache_summary(value: Any) -> dict[str, Any]:
         "cache_policy": _dict(cache.get("cache_policy")),
         "reusable_summaries": _strings(cache.get("reusable_summaries"), limit=8, chars=260),
         "invalidation_signals": _strings(cache.get("invalidation_signals"), limit=8, chars=220),
+    }
+
+
+def _conversation_memory_summary(value: Any) -> dict[str, Any]:
+    memory = _dict(value)
+    query = _dict(memory.get("query"))
+    cache = _dict(memory.get("cache"))
+    metrics = _dict(memory.get("metrics"))
+    retained_items = [_memory_item_summary(item) for item in _list(memory.get("retained_items"))[:10]]
+    segments = [_memory_segment_summary(item) for item in _list(memory.get("segments"))[:8]]
+    return {
+        "schema_version": str(memory.get("schema_version") or ""),
+        "strategy": str(memory.get("strategy") or ""),
+        "cache_key": str(cache.get("cache_key") or ""),
+        "agent_role": str(query.get("agent_role") or ""),
+        "max_memory_tokens": _int_or_none(query.get("max_memory_tokens")) or 0,
+        "filtered_item_count": _int_or_none(metrics.get("filtered_item_count")) or 0,
+        "retained_item_count": _int_or_none(metrics.get("retained_item_count")) or len(retained_items),
+        "deferred_item_count": _int_or_none(metrics.get("deferred_item_count")) or 0,
+        "retained_tokens": _int_or_none(metrics.get("retained_tokens")) or 0,
+        "overflow_state": str(metrics.get("overflow_state") or "ok"),
+        "top_summaries": [item["summary"] for item in retained_items[:6]],
+        "items": retained_items,
+        "segments": segments,
+        "reusable_summaries": _strings(cache.get("reusable_summaries"), limit=8, chars=220),
+        "invalidation_signals": _strings(cache.get("invalidation_signals"), limit=6, chars=240),
+        "warnings": _strings(memory.get("warnings"), limit=6, chars=220),
+        "recommended_actions": _strings(memory.get("recommended_actions"), limit=6, chars=220),
+    }
+
+
+def _memory_item_summary(value: Any) -> dict[str, Any]:
+    item = _dict(value)
+    annotations = _list(item.get("annotations"))
+    return {
+        "memory_id": str(item.get("memory_id") or ""),
+        "source_event_id": str(item.get("source_event_id") or ""),
+        "role": str(item.get("role") or ""),
+        "event_type": str(item.get("event_type") or ""),
+        "channel": str(item.get("channel") or ""),
+        "priority": str(item.get("priority") or ""),
+        "summary": _clip(item.get("summary"), 240),
+        "retention_reason": _clip(item.get("retention_reason"), 220),
+        "token_estimate": _int_or_none(item.get("token_estimate")) or 0,
+        "tags": _strings(item.get("tags"), limit=8, chars=100),
+        "refs": _strings(item.get("refs"), limit=8, chars=120),
+        "annotation_labels": _strings([_dict(annotation).get("label") for annotation in annotations], limit=5, chars=80),
+    }
+
+
+def _memory_segment_summary(value: Any) -> dict[str, Any]:
+    segment = _dict(value)
+    return {
+        "segment_id": str(segment.get("segment_id") or ""),
+        "title": _clip(segment.get("title"), 180),
+        "priority": str(segment.get("priority") or ""),
+        "summary": _clip(segment.get("summary"), 260),
+        "item_count": len(_list(segment.get("item_ids"))),
+        "token_estimate": _int_or_none(segment.get("token_estimate")) or 0,
+        "refs": _strings(segment.get("refs"), limit=8, chars=120),
+        "reason": _clip(segment.get("reason"), 220),
     }
 
 

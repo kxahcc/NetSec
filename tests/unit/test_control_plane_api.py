@@ -32,6 +32,7 @@ from netsec_control_plane.host_scheduler import (  # noqa: E402
     LocalHostRunExecutor,
 )
 from netsec_control_plane.recovery import build_host_run_recovery_response  # noqa: E402
+from netsec_control_plane.conversation_memory import ConversationMemoryQuery, build_conversation_memory_snapshot  # noqa: E402
 from agent.storage.evidence import EvidenceStore  # noqa: E402
 from agent.storage.session import SessionStore  # noqa: E402
 from netsec_knowledge_service import (  # noqa: E402
@@ -53,6 +54,7 @@ from netsec_v2_contracts import (  # noqa: E402
     EvidenceReference,
     EvidenceStage,
     EvidenceType,
+    AgentEvent,
     HostRunRecord,
     HostRunStatus,
     PentestHandoff,
@@ -346,6 +348,8 @@ def test_control_plane_api_persists_operator_intake_memory_in_agent_context() ->
     context_payload = context.json()
     assert context_payload["operator_intake"]["plan_id"] == plan["plan_id"]
     assert context_payload["context_cache"]["cache_key"] == history_payload["context_cache"]["cache_key"]
+    assert context_payload["conversation_memory"]["cache"]["cache_key"]
+    assert context_payload["conversation_memory"]["retained_items"]
     assert context_payload["conversation_tail"][-1]["event_type"] == "operator_intake.committed"
     assert context_payload["requested_goal"] == plan["normalized_goal"]
     assert context_payload["agent_role"] == plan["runtime_config"]["selected_entry_role"]
@@ -353,6 +357,116 @@ def test_control_plane_api_persists_operator_intake_memory_in_agent_context() ->
     assert "Original operator intake" in context_payload["prompt_brief"]["task_prompt"]
     assert plan["normalized_goal"] in context_payload["prompt_brief"]["task_prompt"]
     assert context_payload["context_fingerprint"]
+
+
+def test_control_plane_api_exposes_conversation_memory_query_and_annotation() -> None:
+    client = TestClient(create_app())
+    client.post(
+        "/engagements",
+        json={"engagement_id": "eng-memory-1", "root_domains": ["example.test"], "risk_mode": "standard_verify"},
+    )
+    ingested = client.post(
+        "/engagements/eng-memory-1/assets:ingest",
+        json={
+            "discoveries": [
+                {
+                    "asset_type": "subdomain",
+                    "value": "www.example.test",
+                    "source_id": "manual-1",
+                    "source_type": "operator_manual",
+                }
+            ]
+        },
+    )
+    asset_id = ingested.json()["assets"][0]["asset_id"]
+    client.post("/engagements/eng-memory-1/assets:approve", json={"asset_ids": [asset_id], "actor_id": "operator"})
+    client.post("/engagements/eng-memory-1/web-surface:probe", json={"asset_ids": [asset_id], "actor_id": "operator", "profile": {"dry_run": True}})
+
+    memory = client.get("/engagements/eng-memory-1/conversation-memory")
+    assert memory.status_code == 200
+    payload = memory.json()
+    assert payload["schema_version"] == "netsec.conversation_memory/1"
+    assert payload["items"]
+    assert payload["retained_items"]
+    assert payload["segments"]
+    assert payload["cache"]["cache_key"]
+    assert any(item["priority"] == "pinned" for item in payload["retained_items"])
+
+    queried = client.post(
+        "/engagements/eng-memory-1/conversation-memory:query",
+        json={"query": "Web surface", "max_items": 8, "include_deferred": False},
+    )
+    assert queried.status_code == 200
+    assert queried.json()["items"]
+
+    selected_memory_id = payload["retained_items"][0]["memory_id"]
+    annotated = client.post(
+        "/engagements/eng-memory-1/conversation-memory:annotate",
+        json={
+            "source_memory_id": selected_memory_id,
+            "actor_id": "operator",
+            "label": "important_memory",
+            "note": "Keep this memory pinned for later host handoff decisions.",
+            "pin": True,
+            "tags": ["pinned", "handoff"],
+        },
+    )
+    assert annotated.status_code == 200
+    assert annotated.json()["annotation"]["priority_override"] == "pinned"
+    assert any(event["event_type"] == "conversation_memory.annotated" for event in client.get("/engagements/eng-memory-1/events").json()["events"])
+
+    refreshed = client.get("/engagements/eng-memory-1/conversation-memory").json()
+    assert any(
+        item["memory_id"] == selected_memory_id and any(annotation["label"] == "important_memory" for annotation in item["annotations"])
+        for item in refreshed["retained_items"]
+    )
+
+
+def test_conversation_memory_prioritizes_role_specific_channels() -> None:
+    events = (
+        AgentEvent(
+            event_id="event-web-surface",
+            engagement_id="eng-memory-role-1",
+            event_type="web_surface.assessed",
+            actor="system",
+            run_id="run-web",
+            payload={
+                "asset_ids": ["asset-web"],
+                "url_count": 3,
+                "service_count": 2,
+                "technology_count": 1,
+                "finding_count": 0,
+            },
+            created_at=datetime(2026, 7, 22, 10, 0, tzinfo=timezone.utc),
+        ),
+        AgentEvent(
+            event_id="event-host-run",
+            engagement_id="eng-memory-role-1",
+            event_type="host_run.started",
+            actor="system",
+            run_id="run-host",
+            payload={
+                "run_id": "run-host",
+                "status": "running",
+                "process_id": 1234,
+            },
+            created_at=datetime(2026, 7, 22, 10, 1, tzinfo=timezone.utc),
+        ),
+    )
+    web_snapshot = build_conversation_memory_snapshot(
+        engagement_id="eng-memory-role-1",
+        events=events,
+        query=ConversationMemoryQuery(agent_role="web_asset_intelligence"),
+    )
+    host_snapshot = build_conversation_memory_snapshot(
+        engagement_id="eng-memory-role-1",
+        events=events,
+        query=ConversationMemoryQuery(agent_role="host_pentest"),
+    )
+
+    assert web_snapshot.retained_items[0].channel == "web_surface"
+    assert host_snapshot.retained_items[0].channel == "host_run"
+    assert host_snapshot.cache.token_policy["agent_role"] == "host_pentest"
 
 
 def test_non_loopback_bind_requires_authentication() -> None:

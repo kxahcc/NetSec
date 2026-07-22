@@ -601,6 +601,109 @@ export interface AgentRuntimeMutationResponse {
   snapshot: AgentRuntimeSnapshot;
 }
 
+export interface ConversationMemoryQuery {
+  agent_role?: "auto" | "supervisor" | "web_asset_intelligence" | "host_pentest";
+  query?: string;
+  asset_ids?: string[];
+  host_run_id?: string | null;
+  tags?: string[];
+  max_items?: number;
+  max_memory_tokens?: number;
+  include_deferred?: boolean;
+  include_annotations?: boolean;
+}
+
+export interface ConversationMemoryAnnotation {
+  annotation_id: string;
+  source_memory_id: string;
+  source_event_id?: string | null;
+  actor_id: string;
+  label: string;
+  note: string;
+  priority_override?: string | null;
+  tags: string[];
+  created_at: string;
+}
+
+export interface ConversationMemoryItem {
+  memory_id: string;
+  engagement_id: string;
+  source_event_id: string;
+  role: "operator" | "agent" | "system" | "tool";
+  actor: string;
+  event_type: string;
+  channel: string;
+  summary: string;
+  detail: string;
+  priority: "pinned" | "hot" | "warm" | "deferred" | "archived";
+  retained: boolean;
+  retention_reason: string;
+  token_estimate: number;
+  tags: string[];
+  refs: string[];
+  target_asset_ids: string[];
+  host_run_id?: string | null;
+  plan_id?: string | null;
+  annotations: ConversationMemoryAnnotation[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ConversationMemorySegment {
+  segment_id: string;
+  title: string;
+  priority: string;
+  summary: string;
+  item_ids: string[];
+  token_estimate: number;
+  refs: string[];
+  reason: string;
+}
+
+export interface ConversationMemoryCacheSnapshot {
+  cache_key: string;
+  enabled: boolean;
+  source_event_ids: string[];
+  source_annotation_ids: string[];
+  token_policy: Record<string, unknown>;
+  reusable_summaries: string[];
+  invalidation_signals: string[];
+}
+
+export interface ConversationMemorySnapshot {
+  schema_version: string;
+  engagement_id: string;
+  generated_at: string;
+  strategy: string;
+  query: ConversationMemoryQuery;
+  items: ConversationMemoryItem[];
+  retained_items: ConversationMemoryItem[];
+  deferred_items: ConversationMemoryItem[];
+  segments: ConversationMemorySegment[];
+  cache: ConversationMemoryCacheSnapshot;
+  metrics: Record<string, string | number | boolean>;
+  warnings: string[];
+  recommended_actions: string[];
+}
+
+export interface ConversationMemoryAnnotateRequest {
+  source_memory_id?: string | null;
+  source_event_id?: string | null;
+  actor_id?: string;
+  label: string;
+  note?: string;
+  priority_override?: "pinned" | "hot" | "warm" | "deferred" | "archived" | null;
+  pin?: boolean;
+  tags?: string[];
+}
+
+export interface ConversationMemoryMutationResponse {
+  engagement_id: string;
+  annotation: ConversationMemoryAnnotation;
+  event: AgentEvent;
+  snapshot: ConversationMemorySnapshot;
+}
+
 export interface AgentGuidancePolicy {
   autonomy_mode: string;
   hard_boundaries: string[];
@@ -631,6 +734,7 @@ export interface AgentContextResponse {
   operator_intake?: OperatorIntakePlan | null;
   conversation_tail: OperatorConversationTurn[];
   context_cache: AgentContextCacheSnapshot;
+  conversation_memory: ConversationMemorySnapshot;
   model_provider?: RoleModelProviderStatus | null;
   runtime_context: AgentRuntimeContext;
   skill_context: Record<string, unknown>;

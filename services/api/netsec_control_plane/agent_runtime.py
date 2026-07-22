@@ -504,6 +504,40 @@ def build_agent_runtime_context_window(
             reason="RAG/Skill context is curated and citation-bound.",
         ),
         _section(
+            "conversation_memory",
+            "Conversation memory and cache hints",
+            "ConversationMemorySnapshot",
+            "retrieved",
+            {
+                "cache": _dict(_dict(latest.get("conversation_memory")).get("cache")),
+                "metrics": _dict(_dict(latest.get("conversation_memory")).get("metrics")),
+                "segments": [
+                    {
+                        "title": segment.get("title"),
+                        "priority": segment.get("priority"),
+                        "item_count": len(_list(segment.get("item_ids"))),
+                    }
+                    for segment in _list(_dict(latest.get("conversation_memory")).get("segments"))[:8]
+                    if isinstance(segment, dict)
+                ],
+                "retained_memory": [
+                    {
+                        "event_type": item.get("event_type"),
+                        "priority": item.get("priority"),
+                        "summary": item.get("summary"),
+                    }
+                    for item in _list(_dict(latest.get("conversation_memory")).get("retained_items"))[:8]
+                    if isinstance(item, dict)
+                ],
+            },
+            refs=tuple(
+                str(item.get("memory_id"))
+                for item in _list(_dict(latest.get("conversation_memory")).get("retained_items"))[:12]
+                if isinstance(item, dict) and item.get("memory_id")
+            ),
+            reason="Event-sourced memory keeps operator decisions, run state, and prompt-cache invalidation explicit.",
+        ),
+        _section(
             "tool_catalog",
             "Phase-scoped tool catalog",
             "AgentToolCapabilityCatalog",

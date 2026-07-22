@@ -20,6 +20,10 @@ import type {
   AssetGraphResponse,
   CandidateFinding,
   ConformanceReportResponse,
+  ConversationMemoryQuery,
+  ConversationMemoryItem,
+  ConversationMemoryMutationResponse,
+  ConversationMemorySnapshot,
   EngagementResponse,
   EngagementSummary,
   EvidenceReference,
@@ -481,6 +485,20 @@ export default function App() {
   const [agentContext, setAgentContext] = useState<AgentContextResponse | null>(null);
   const [agentToolCatalog, setAgentToolCatalog] = useState<AgentToolCapabilityCatalog | null>(null);
   const [agentRuntime, setAgentRuntime] = useState<AgentRuntimeSnapshot | null>(null);
+  const [conversationMemory, setConversationMemory] = useState<ConversationMemorySnapshot | null>(null);
+  const [selectedMemoryId, setSelectedMemoryId] = useState("");
+  const [memoryForm, setMemoryForm] = useState({
+    agentRole: "auto" as NonNullable<ConversationMemoryQuery["agent_role"]>,
+    query: "",
+    tags: "",
+    maxItems: "32",
+    maxMemoryTokens: "6000",
+    includeDeferred: true,
+    label: "operator_note",
+    note: "",
+    priorityOverride: "",
+    pin: false,
+  });
   const [selectedRuntimeTaskId, setSelectedRuntimeTaskId] = useState("");
   const [runtimeTaskDraft, setRuntimeTaskDraft] = useState({
     agentRole: "web_asset_intelligence",
@@ -504,6 +522,7 @@ export default function App() {
   });
   const [agentContextNotice, setAgentContextNotice] = useState("Load guidance to inspect the current autonomy envelope.");
   const [runtimeNotice, setRuntimeNotice] = useState("Create or select a runtime task to edit it from the web console.");
+  const [memoryNotice, setMemoryNotice] = useState("Conversation memory is derived from the engagement event stream.");
   const [agentAutonomyOverride, setAgentAutonomyOverride] = useState("auto");
   const [proposalEvaluation, setProposalEvaluation] = useState<AgentProposalEvaluationResponse | null>(null);
   const [readiness, setReadiness] = useState<ReadinessResponse | null>(null);
@@ -649,6 +668,13 @@ export default function App() {
     () => (selectedRuntimeTask ? objectValue(selectedRuntimeTask.metadata) : null),
     [selectedRuntimeTask],
   );
+  const selectedMemoryItem = useMemo(
+    () =>
+      conversationMemory?.items.find((item) => item.memory_id === selectedMemoryId) ||
+      conversationMemory?.retained_items.find((item) => item.memory_id === selectedMemoryId) ||
+      null,
+    [conversationMemory, selectedMemoryId],
+  );
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -706,8 +732,11 @@ export default function App() {
       setAgentContext(null);
       setAgentToolCatalog(null);
       setAgentRuntime(null);
+      setConversationMemory(null);
+      setSelectedMemoryId("");
       setProposalEvaluation(null);
       setAgentContextNotice("Load guidance to inspect the current autonomy envelope.");
+      setMemoryNotice("Conversation memory is derived from the engagement event stream.");
       void refreshEngagement(currentEngagementId);
     }
   }, [currentEngagementId]);
@@ -727,6 +756,20 @@ export default function App() {
       return agentRuntime.tasks[0]?.task_id || "";
     });
   }, [agentRuntime]);
+
+  useEffect(() => {
+    if (!conversationMemory?.items.length && !conversationMemory?.retained_items.length) {
+      setSelectedMemoryId("");
+      return;
+    }
+    const memoryItems = conversationMemory.retained_items.length ? conversationMemory.retained_items : conversationMemory.items;
+    setSelectedMemoryId((current) => {
+      if (current && memoryItems.some((item) => item.memory_id === current)) {
+        return current;
+      }
+      return memoryItems[0]?.memory_id || "";
+    });
+  }, [conversationMemory]);
 
   useEffect(() => {
     if (currentEngagementId && selectedHostRunId) {
@@ -820,6 +863,7 @@ export default function App() {
       evidencePayload,
       readinessPayload,
       runtimePayload,
+      memoryPayload,
       conformancePayload,
       hostEvidenceSyncPayload,
       hostRunPayload,
@@ -835,6 +879,7 @@ export default function App() {
       safe(api.evidence(engagementId) as Promise<{ evidence_refs: EvidenceReference[] }>),
       safe(api.readiness(engagementId) as Promise<ReadinessResponse>),
       safe(api.agentRuntime(engagementId) as Promise<AgentRuntimeSnapshot>),
+      safe(api.conversationMemory(engagementId) as Promise<ConversationMemorySnapshot>),
       safe(api.conformance(engagementId) as Promise<ConformanceReportResponse>),
       safe(api.hostEvidenceSyncs(engagementId) as Promise<HostRunEvidenceSyncListResponse>),
       safe(api.hostRuns(engagementId) as Promise<{ host_runs: HostRunRecord[] }>),
@@ -850,6 +895,7 @@ export default function App() {
     if (evidencePayload) setEvidenceRefs(evidencePayload.evidence_refs || []);
     if (readinessPayload) setReadiness(readinessPayload);
     if (runtimePayload) setAgentRuntime(runtimePayload);
+    if (memoryPayload) setConversationMemory(memoryPayload);
     if (conformancePayload) setConformance(conformancePayload);
     if (hostEvidenceSyncPayload) setHostEvidenceSyncs(hostEvidenceSyncPayload.syncs || []);
     if (hostRunPayload) setHostRuns(hostRunPayload.host_runs || []);
@@ -1088,6 +1134,73 @@ export default function App() {
 
   async function updateSelectedRuntimeTaskStatus(status: string) {
     await updateAgentRuntimeTask(selectedRuntimeTaskId, status);
+  }
+
+  function memoryQueryRequest(): ConversationMemoryQuery {
+    const resolvedRole = memoryForm.agentRole === "auto" ? (selectedHostRunId ? "host_pentest" : "auto") : memoryForm.agentRole;
+    return {
+      agent_role: resolvedRole,
+      query: memoryForm.query.trim(),
+      asset_ids: selectedAssetIds,
+      host_run_id: selectedHostRunId || null,
+      tags: splitListText(memoryForm.tags),
+      max_items: optionalInt(memoryForm.maxItems) ?? 32,
+      max_memory_tokens: optionalInt(memoryForm.maxMemoryTokens) ?? 6000,
+      include_deferred: memoryForm.includeDeferred,
+      include_annotations: true,
+    };
+  }
+
+  function selectMemoryItem(item: ConversationMemoryItem) {
+    setSelectedMemoryId(item.memory_id);
+    setMemoryForm((current) => ({
+      ...current,
+      note: item.summary,
+      label: item.priority === "pinned" ? "pinned_memory" : item.priority === "hot" ? "hot_memory" : current.label,
+    }));
+    setMemoryNotice(`Loaded ${compact(item.memory_id, 24)} into the memory editor.`);
+  }
+
+  async function queryConversationMemory() {
+    if (!currentEngagementId) {
+      throw new Error("Create or select an engagement first.");
+    }
+    const payload = (await api.queryConversationMemory(currentEngagementId, memoryQueryRequest())) as ConversationMemorySnapshot;
+    setConversationMemory(payload);
+    setMemoryNotice(
+      `Memory query returned ${payload.metrics.retained_item_count || 0} retained item(s) / ${payload.metrics.deferred_item_count || 0} deferred.`,
+    );
+    setNotice("Conversation memory refreshed.");
+  }
+
+  async function annotateConversationMemory() {
+    if (!currentEngagementId || !selectedMemoryItem) {
+      throw new Error("Select a conversation memory item first.");
+    }
+    const body = {
+      source_memory_id: selectedMemoryItem.memory_id,
+      source_event_id: selectedMemoryItem.source_event_id,
+      actor_id: "operator",
+      label: memoryForm.label.trim() || "operator_note",
+      note: memoryForm.note.trim(),
+      priority_override: memoryForm.priorityOverride || null,
+      pin: memoryForm.pin,
+      tags: splitListText(memoryForm.tags),
+    } as const;
+    const payload = (await api.annotateConversationMemory(currentEngagementId, body)) as ConversationMemoryMutationResponse;
+    setConversationMemory(payload.snapshot);
+    setMemoryNotice(`Annotated ${compact(payload.annotation.source_memory_id, 24)} as ${payload.annotation.label}.`);
+    setNotice(`Conversation memory annotated for ${selectedMemoryItem.memory_id}.`);
+    await refreshEngagement(currentEngagementId);
+  }
+
+  async function refreshConversationMemory() {
+    if (!currentEngagementId) {
+      return;
+    }
+    const payload = (await api.conversationMemory(currentEngagementId)) as ConversationMemorySnapshot;
+    setConversationMemory(payload);
+    setMemoryNotice(`Conversation memory refreshed: ${payload.metrics.retained_item_count || 0} retained item(s).`);
   }
 
   async function runOfflineFlowEval() {
@@ -3155,6 +3268,245 @@ export default function App() {
             </>
           ) : (
             <Empty>Load an engagement to inspect task, session, and context window state.</Empty>
+          )}
+        </Panel>
+
+        <Panel title="Conversation Memory" eyebrow="Derived memory + annotation" span="span-4">
+          {conversationMemory ? (
+            <>
+              <div className="summary-strip">
+                <Badge tone={conversationMemory.metrics.overflow_state === "ok" ? "ok" : "warn"}>
+                  {conversationMemory.metrics.overflow_state}
+                </Badge>
+                <span>{conversationMemory.query.agent_role}</span>
+                <span>{conversationMemory.metrics.retained_item_count || 0} retained</span>
+                <span>{conversationMemory.metrics.deferred_item_count || 0} deferred</span>
+                <span>{conversationMemory.cache.cache_key.slice(0, 12) || "cache"}</span>
+              </div>
+              <div className="callout">
+                <div className="worker-report-head">
+                  <strong>Memory query</strong>
+                  <div className="button-row">
+                    <button className="mini" onClick={() => runAction(queryConversationMemory, "Query memory failed")}>
+                      Query
+                    </button>
+                    <button className="mini" onClick={() => runAction(refreshConversationMemory, "Refresh memory failed")}>
+                      Refresh
+                    </button>
+                    <button
+                      className="mini"
+                      onClick={() =>
+                        setMemoryForm((current) => ({
+                          ...current,
+                          query: selectedMemoryItem?.summary || current.query,
+                          tags: selectedMemoryItem?.tags.join(", ") || current.tags,
+                        }))
+                      }
+                    >
+                      Use selected
+                    </button>
+                  </div>
+                </div>
+                <div className="form-grid one-col compact-form">
+                  <label>
+                    Query
+                    <input value={memoryForm.query} onChange={(event) => setMemoryForm({ ...memoryForm, query: event.target.value })} />
+                  </label>
+                  <label>
+                    Agent role
+                    <select
+                      value={memoryForm.agentRole}
+                      onChange={(event) =>
+                        setMemoryForm({
+                          ...memoryForm,
+                          agentRole: event.target.value as NonNullable<ConversationMemoryQuery["agent_role"]>,
+                        })
+                      }
+                    >
+                      <option value="auto">auto</option>
+                      <option value="supervisor">supervisor</option>
+                      <option value="web_asset_intelligence">web_asset_intelligence</option>
+                      <option value="host_pentest">host_pentest</option>
+                    </select>
+                  </label>
+                  <div className="form-grid two-col">
+                    <label>
+                      Tags
+                      <input
+                        placeholder="comma separated"
+                        value={memoryForm.tags}
+                        onChange={(event) => setMemoryForm({ ...memoryForm, tags: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Max items
+                      <input
+                        type="number"
+                        min="1"
+                        max="200"
+                        value={memoryForm.maxItems}
+                        onChange={(event) => setMemoryForm({ ...memoryForm, maxItems: event.target.value })}
+                      />
+                    </label>
+                  </div>
+                  <div className="form-grid two-col">
+                    <label>
+                      Max tokens
+                      <input
+                        type="number"
+                        min="512"
+                        value={memoryForm.maxMemoryTokens}
+                        onChange={(event) => setMemoryForm({ ...memoryForm, maxMemoryTokens: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Label
+                      <input value={memoryForm.label} onChange={(event) => setMemoryForm({ ...memoryForm, label: event.target.value })} />
+                    </label>
+                  </div>
+                  <label>
+                    Note
+                    <textarea
+                      rows={3}
+                      value={memoryForm.note}
+                      onChange={(event) => setMemoryForm({ ...memoryForm, note: event.target.value })}
+                    />
+                  </label>
+                  <div className="checkbox-row">
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={memoryForm.includeDeferred}
+                        onChange={(event) => setMemoryForm({ ...memoryForm, includeDeferred: event.target.checked })}
+                      />
+                      include deferred
+                    </label>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={memoryForm.pin}
+                        onChange={(event) => setMemoryForm({ ...memoryForm, pin: event.target.checked })}
+                      />
+                      pin annotation
+                    </label>
+                  </div>
+                  <label>
+                    Priority override
+                    <select
+                      value={memoryForm.priorityOverride}
+                      onChange={(event) => setMemoryForm({ ...memoryForm, priorityOverride: event.target.value })}
+                    >
+                      <option value="">No override</option>
+                      <option value="pinned">pinned</option>
+                      <option value="hot">hot</option>
+                      <option value="warm">warm</option>
+                      <option value="deferred">deferred</option>
+                      <option value="archived">archived</option>
+                    </select>
+                  </label>
+                </div>
+                <p className="muted">{memoryNotice}</p>
+              </div>
+              <details open>
+                <summary>Segments</summary>
+                <ul className="compact-list">
+                  {conversationMemory.segments.slice(0, 6).map((segment) => (
+                    <li key={segment.segment_id}>
+                      <div className="summary-strip">
+                        <strong>{segment.title}</strong>
+                        <Badge tone={segment.priority === "pinned" || segment.priority === "hot" ? "ok" : "warn"}>
+                          {segment.priority}
+                        </Badge>
+                        <span>{segment.item_ids.length} items</span>
+                      </div>
+                      <p className="muted">{compact(segment.summary, 150)}</p>
+                    </li>
+                  ))}
+                  {!conversationMemory.segments.length && <Empty>No segments yet.</Empty>}
+                </ul>
+              </details>
+              <details open>
+                <summary>Memory items</summary>
+                <ul className="compact-list">
+                  {conversationMemory.retained_items.slice(0, 8).map((item) => (
+                    <li key={item.memory_id} className={item.memory_id === selectedMemoryId ? "row-selected" : ""}>
+                      <div className="summary-strip">
+                        <strong>{compact(item.summary, 50)}</strong>
+                        <Badge tone={item.priority === "pinned" || item.priority === "hot" ? "ok" : item.priority === "warm" ? "warn" : "neutral"}>
+                          {item.priority}
+                        </Badge>
+                        <span>{item.channel}</span>
+                      </div>
+                      <p className="muted">
+                        {compact(item.retention_reason, 90)} · {item.token_estimate} tokens
+                      </p>
+                      <div className="button-row">
+                        <button className="mini" onClick={() => selectMemoryItem(item)}>
+                          Select
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                  {!conversationMemory.retained_items.length && <Empty>No retained memory items.</Empty>}
+                </ul>
+              </details>
+              <details open>
+                <summary>Selected memory</summary>
+                {selectedMemoryItem ? (
+                  <div className="callout">
+                    <div className="summary-strip">
+                      <Badge tone={selectedMemoryItem.priority === "pinned" || selectedMemoryItem.priority === "hot" ? "ok" : "warn"}>
+                        {selectedMemoryItem.priority}
+                      </Badge>
+                      <span>{selectedMemoryItem.event_type}</span>
+                      <span>{selectedMemoryItem.channel}</span>
+                    </div>
+                    <p>{selectedMemoryItem.summary}</p>
+                    <p className="muted">{selectedMemoryItem.detail}</p>
+                    <div className="compact-list">
+                      <p className="muted">Refs: {selectedMemoryItem.refs.join(", ") || "-"}</p>
+                      <p className="muted">Tags: {selectedMemoryItem.tags.join(", ") || "-"}</p>
+                      <p className="muted">Annotations: {selectedMemoryItem.annotations.map((item) => item.label).join(", ") || "-"}</p>
+                    </div>
+                    <div className="button-row">
+                      <button className="primary" onClick={() => runAction(annotateConversationMemory, "Annotate memory failed")}>
+                        Save annotation
+                      </button>
+                      <button
+                        onClick={() =>
+                          setMemoryForm((current) => ({
+                            ...current,
+                            label: selectedMemoryItem.priority === "pinned" ? "pinned_memory" : current.label,
+                            note: selectedMemoryItem.summary,
+                            tags: selectedMemoryItem.tags.join(", "),
+                          }))
+                        }
+                      >
+                        Load into editor
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <Empty>Select a memory item.</Empty>
+                )}
+              </details>
+              <details>
+                <summary>Deferred items</summary>
+                <ul className="compact-list">
+                  {conversationMemory.deferred_items.slice(0, 6).map((item) => (
+                    <li key={item.memory_id}>
+                      <strong>{compact(item.summary, 60)}</strong>
+                      <br />
+                      <span className="muted">
+                        {item.retention_reason} · {item.token_estimate} tokens
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            </>
+          ) : (
+            <Empty>Load an engagement to inspect conversation memory state.</Empty>
           )}
         </Panel>
 
