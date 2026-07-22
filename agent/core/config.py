@@ -69,8 +69,9 @@ def load_app_config(path: str | Path) -> AppConfig:
             transcript_compaction_high_watermark_tokens=int(
                 run_raw.get("transcript_compaction_high_watermark_tokens", 64000)
             ),
-            tool_schema_mode=str(run_raw.get("tool_schema_mode", "mcp_dynamic")),
-            mcp_client_mode=str(run_raw.get("mcp_client_mode", "in_process")),
+            tool_schema_mode=str(run_raw.get("tool_schema_mode", "native_dynamic")),
+            tool_client_mode=str(run_raw.get("tool_client_mode") or run_raw.get("mcp_client_mode") or "native"),
+            mcp_client_mode=str(run_raw.get("mcp_client_mode") or run_raw.get("tool_client_mode") or "native"),
             mcp_remote_url=str(run_raw.get("mcp_remote_url") or "").strip() or None,
             mcp_stdio_command=_string_tuple(run_raw.get("mcp_stdio_command")),
             auto_skill_search=bool(run_raw.get("auto_skill_search", True)),

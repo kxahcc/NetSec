@@ -1,0 +1,34 @@
+version: 0.1
+description: Optional external MCP client connectors for NetSec Agent V2.
+
+# NetSec V2 treats Kali shell, local files, web search, scanners, Metasploit,
+# Knowledge and Skills as platform/native tools. MCP is reserved for external
+# user-provided services that should be connected through an MCP client, then
+# reviewed before their concrete tools become visible to an Agent role.
+
+defaults:
+  expose_to_llm: false
+  require_schema_review: true
+  require_role_allowlist: true
+  audit_events: true
+
+servers:
+  - id: example-filesystem-readonly
+    enabled: false
+    transport: stdio
+    command: ["npx", "-y", "@modelcontextprotocol/server-filesystem", "/tmp/netsec-mcp-readonly"]
+    allowed_agent_roles: ["supervisor"]
+    phases: ["report"]
+    risk_level: low
+    prompt_hint: "Use only for operator-provided external reference files after schema review."
+    notes: "Disabled example. Do not use for NetSec repo/runtime files; those remain native local_file_* tools."
+
+  - id: example-ticketing
+    enabled: false
+    transport: http
+    url: "http://127.0.0.1:9900/mcp"
+    allowed_agent_roles: ["supervisor"]
+    phases: ["report"]
+    risk_level: low
+    prompt_hint: "Use only for external workflow integration after authentication and tool schema approval."
+    notes: "Disabled example for future issue tracker / report handoff integration."

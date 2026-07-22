@@ -24,7 +24,7 @@ from agent.storage.evidence import EvidenceStore
 from agent.storage.session import SessionStore
 
 
-class MCPToolCallResult:
+class ToolRuntimeCallResult:
     def __init__(
         self,
         *,
@@ -39,8 +39,11 @@ class MCPToolCallResult:
         self.tool = tool
 
 
+MCPToolCallResult = ToolRuntimeCallResult
+
+
 class InProcessMCPToolClient:
-    kind = "in_process_mcp_tool_client"
+    kind = "native_tool_runtime_client"
 
     def __init__(
         self,
@@ -72,12 +75,12 @@ class InProcessMCPToolClient:
         if not tools and phase:
             tools = registry_to_mcp_tools(self.registry, phase=None)
         self.session.record_event(
-            "mcp_tools_list",
+            "tool_runtime_tools_list",
             {
                 "phase": phase,
                 "tool_count": len(tools),
                 "tool_ids": [str(tool.get("name") or "") for tool in tools],
-                "schema_strategy": "mcp_in_process",
+                "schema_strategy": "native_registry_index",
             },
         )
         return tools
@@ -85,12 +88,12 @@ class InProcessMCPToolClient:
     def list_model_tools(self, *, phase: str | None = None, dynamic_bootstrap: bool = False) -> list[dict[str, Any]]:
         if dynamic_bootstrap:
             self.session.record_event(
-                "mcp_tools_list",
+                "tool_runtime_tools_list",
                 {
                     "phase": phase,
                     "tool_count": 5,
                     "tool_ids": ["tool_search", "tool_detail", "resource_read", "prompt_get", "tool_call"],
-                    "schema_strategy": "mcp_bootstrap_dynamic",
+                    "schema_strategy": "native_bootstrap_dynamic",
                 },
             )
             return mcp_bootstrap_model_tools()
@@ -117,6 +120,8 @@ class InProcessMCPToolClient:
             store=None,
             session=self.session,
             registry=self.registry,
+            event_type="tool_runtime_tool_call",
+            method_label="native/tool_call",
         )
 
     def read_resource(self, uri: str) -> dict[str, Any] | None:
@@ -126,7 +131,7 @@ class InProcessMCPToolClient:
             tools_path=self.tools_path,
             registry=self.registry,
         )
-        self.session.record_event("mcp_resources_read", {"uri": uri, "found": content is not None})
+        self.session.record_event("tool_runtime_resource_read", {"uri": uri, "found": content is not None})
         return content
 
     def get_prompt(self, name: str) -> dict[str, Any] | None:
@@ -136,13 +141,14 @@ class InProcessMCPToolClient:
             tools_path=self.tools_path,
             registry=self.registry,
         )
-        self.session.record_event("mcp_prompts_get", {"name": name, "found": content is not None})
+        self.session.record_event("tool_runtime_prompt_get", {"name": name, "found": content is not None})
         return content
 
     def snapshot(self) -> dict[str, Any]:
         return {
             "kind": self.kind,
-            "transport": "in_process",
+            "transport": "native_in_process",
+            "tool_runtime_model": "builtin_functions_plus_native_adapters",
             "config_path": self.config_path,
             "tools_path": self.tools_path,
             "mode": self.mode,
@@ -457,8 +463,8 @@ def build_mcp_tool_client(
     stdio_command: tuple[str, ...] = (),
     remote_url: str | None = None,
 ) -> InProcessMCPToolClient | StdioMCPToolClient | RemoteHTTPMCPToolClient:
-    normalized = str(client_mode or "in_process").strip().lower()
-    if normalized == "stdio":
+    normalized = str(client_mode or "native").strip().lower()
+    if normalized in {"mcp_stdio", "stdio"}:
         return StdioMCPToolClient(
             config_path=config_path,
             tools_path=tools_path,
@@ -472,9 +478,9 @@ def build_mcp_tool_client(
             confirmed=confirmed,
             command=stdio_command,
         )
-    if normalized == "remote_http":
+    if normalized in {"mcp_http", "remote_http"}:
         if not remote_url:
-            raise ValueError("run.mcp_remote_url is required when run.mcp_client_mode is remote_http.")
+            raise ValueError("run.mcp_remote_url is required when run.tool_client_mode is mcp_http.")
         return RemoteHTTPMCPToolClient(
             config_path=config_path,
             tools_path=tools_path,
@@ -488,8 +494,8 @@ def build_mcp_tool_client(
             confirmed=confirmed,
             url=remote_url,
         )
-    if normalized != "in_process":
-        raise ValueError("run.mcp_client_mode must be one of: in_process, stdio, remote_http")
+    if normalized not in {"native", "in_process"}:
+        raise ValueError("run.tool_client_mode must be one of: native, mcp_stdio, mcp_http")
     return InProcessMCPToolClient(
         config_path=config_path,
         tools_path=tools_path,
@@ -512,6 +518,10 @@ def mcp_client_snapshot(client: Any) -> dict[str, Any]:
     return {"kind": str(type(client).__name__)}
 
 
+build_tool_runtime_client = build_mcp_tool_client
+tool_runtime_client_snapshot = mcp_client_snapshot
+
+
 def _result_from_payload(
     result: dict[str, Any],
     *,
@@ -519,6 +529,8 @@ def _result_from_payload(
     store: EvidenceStore | None,
     session: SessionStore,
     registry: ToolRegistry,
+    event_type: str = "mcp_tools_call",
+    method_label: str = "tools/call",
 ) -> MCPToolCallResult:
     structured = result.get("structuredContent") if isinstance(result.get("structuredContent"), dict) else {}
     output = _tool_output_from_structured(structured.get("output"))
@@ -530,7 +542,7 @@ def _result_from_payload(
         store.record_tool_output(output)
     _sync_registered_tools(output, registry=registry, session=session, store=store)
     session.record_event(
-        "mcp_tools_call",
+        event_type,
         {
             "tool_id": tool_id,
             "is_error": bool(result.get("isError")),
@@ -538,15 +550,15 @@ def _result_from_payload(
             "status": output.status,
             "risk_level": str(tool.get("risk_level") or ""),
             "requires_human_gate": bool(tool.get("requires_human_gate", False)),
-            "mcp_method": "tools/call",
+            "method": method_label,
         },
     )
-    return MCPToolCallResult(raw=result, output=output, decision=decision, tool=tool)
+    return ToolRuntimeCallResult(raw=result, output=output, decision=decision, tool=tool)
 
 
 def _tool_output_from_structured(value: Any) -> ToolOutput:
     if not isinstance(value, dict):
-        raise ValueError("MCP tools/call result did not include structured output.")
+        raise ValueError("Tool Runtime call result did not include structured output.")
     return ToolOutput(
         tool_id=str(value.get("tool_id") or ""),
         command=tuple(str(item) for item in value.get("command") or ()),
@@ -607,7 +619,7 @@ def _sync_registered_tools(
         registered = registry.register_from_mapping(spec)
         session.write_snapshot("tools.json", registry.list(include_hidden=True))
         session.record_event(
-            "mcp_client_tool_registration_enabled",
+            "tool_runtime_tool_registration_enabled",
             {
                 "tool_id": registered.id,
                 "binary": registered.binary,
@@ -617,7 +629,7 @@ def _sync_registered_tools(
         )
         if store is not None:
             store.record_event(
-                "mcp_client_tool_registration_enabled",
+                "tool_runtime_tool_registration_enabled",
                 {
                     "tool_id": registered.id,
                     "binary": registered.binary,

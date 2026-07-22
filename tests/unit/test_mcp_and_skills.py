@@ -328,7 +328,7 @@ def test_mcp_call_normalizes_model_argument_variants_before_policy_and_execution
     assert any("smb-vuln-ms17-010" in item for item in nmap_output["command"])
 
 
-def test_in_process_mcp_client_lists_and_calls_tools(tmp_path: Path) -> None:
+def test_native_tool_runtime_client_lists_and_calls_tools(tmp_path: Path) -> None:
     config = _write_config(tmp_path)
     registry = ToolRegistry.from_file("configs/tools.example.yaml")
     store = EvidenceStore(tmp_path / "runs")
@@ -358,8 +358,8 @@ def test_in_process_mcp_client_lists_and_calls_tools(tmp_path: Path) -> None:
     assert result.decision is not None
     assert result.decision.decision == Decision.ALLOW
     transcript = session.load_transcript()
-    assert any(entry["event_type"] == "mcp_tools_list" for entry in transcript)
-    assert any(entry["event_type"] == "mcp_tools_call" for entry in transcript)
+    assert any(entry["event_type"] == "tool_runtime_tools_list" for entry in transcript)
+    assert any(entry["event_type"] == "tool_runtime_tool_call" for entry in transcript)
 
 
 def test_stdio_mcp_client_spawns_detached_subprocess(tmp_path: Path, monkeypatch) -> None:

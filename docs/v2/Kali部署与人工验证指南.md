@@ -235,10 +235,21 @@ deploy/scripts/kali/install-worker-pool-user-service.sh <ENGAGEMENT_ID> \
   --url http://127.0.0.1:8765 \
   --interval 10
 
+deploy/scripts/kali/check-worker-pool-service.sh <ENGAGEMENT_ID> \
+  --repo "$PWD" \
+  --url http://127.0.0.1:8765
+
 systemctl --user start netsec-v2-worker-pool@<ENGAGEMENT_ID>.service
 systemctl --user status netsec-v2-worker-pool@<ENGAGEMENT_ID>.service
 journalctl --user -u netsec-v2-worker-pool@<ENGAGEMENT_ID>.service -f
+
+deploy/scripts/kali/check-worker-pool-service.sh <ENGAGEMENT_ID> \
+  --repo "$PWD" \
+  --url http://127.0.0.1:8765 \
+  --require-online-runner
 ```
+
+`check-worker-pool-service.sh` 是只读预检：它不会启动 service、不会 tick worker pool、不会扫描目标，也不会修改 Engagement。第一次运行用于确认仓库资产、venv Python、用户级 service/env 文件、控制面和 Worker Pool policy；service 启动后加 `--require-online-runner`，用于确认 Web `External runners` 已能看到在线 heartbeat。
 
 该 service 使用 `KillSignal=SIGINT`，所以 `systemctl --user stop ...` 也会触发 runner 的 graceful stop heartbeat。确认 Web 的 `External runners` 出现对应 runner id 后，再开启/取消暂停 Worker Pool Control。
 

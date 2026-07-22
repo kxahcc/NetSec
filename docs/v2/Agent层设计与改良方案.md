@@ -441,3 +441,17 @@ LLM 看到的是可行动摘要，而不是无限长历史：
 - 将 conversation tail 升级为可检索、可标注、可裁剪的一等 memory store。
 - 将 Knowledge/Skill retrieval、tool catalog、runtime budget 与真实 LLM prompt cache 合并为统一 token 策略。
 - 在 Kali + 真实 LLM + MCP 工具调用下校准 worker 输出 schema、失败归因和工具修复闭环。
+## 14. 2026-07-23 工具体系纠偏：内置 Tool Runtime 与外部 MCP Client
+
+V2 不再把本地 Kali 工具默认理解为“内部 MCP Server”。成熟 Agent 产品的默认形态应是：平台内置 function tools 与 native adapters，MCP 作为用户可配置的外部 Server 连接能力。
+
+新的边界如下：
+
+- `tool_search`、`tool_detail`、`resource_read`、`prompt_get`、`tool_call` 是模型可见的 bootstrap function tools。
+- Kali shell、文件读写、Web 搜索、Nmap、Nuclei、httpx、Katana、Metasploit、target shell、Knowledge、Skill 等是 NetSec 平台内置/native adapters。
+- 所有 native adapters 统一经过 ToolRegistry、ScopeGuard、PolicyEngine、Parser、EvidenceStore、SessionStore 和 proposal pre-flight。
+- MCP 保留为 external connector：用户可以配置 stdio/http MCP Server，但其 tool schema 必须经过角色、阶段、风险和可见性审核后才进入模型目录。
+- Host Pentest Agent 的正常 V2 路径也迁移到 `native_dynamic` / `native` Tool Runtime；旧 MCP 参数只作为旧配置读取别名。
+- `present` legacy 冻结，不作为 V2 工具体系设计依据。
+
+这条纠偏的目标是让 LLM 的工具心智模型更接近 Claude/Codex/PentAGI/Strix 这类成熟 Agent 产品：内置能力稳定、上下文可控、外部扩展可插拔但不失控。

@@ -16,6 +16,7 @@ from .flow_eval import FlowEvalRequest, run_flow_eval_scenario
 from .model_config import ModelProviderDefaults, model_defaults_from_env
 from .server import ServerSettings, require_safe_bind
 from .worker_pool_runner import WorkerPoolRunnerConfig, run_worker_pool_runner
+from .worker_pool_service_preflight import WorkerPoolServicePreflightConfig, run_worker_pool_service_preflight
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -118,6 +119,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run an external safe worker-pool runner for an existing engagement instead of starting the server.",
     )
     parser.add_argument(
+        "--worker-pool-preflight",
+        metavar="ENGAGEMENT_ID",
+        help="Run a read-only Kali worker-pool service preflight for an existing engagement and exit.",
+    )
+    parser.add_argument(
         "--control-plane-url",
         default=os.getenv("NETSEC_V2_CONTROL_PLANE_URL", "http://127.0.0.1:8765"),
         help="Control-plane URL used by --worker-pool-run.",
@@ -158,6 +164,31 @@ def build_parser() -> argparse.ArgumentParser:
         "--worker-pool-disable-heartbeat",
         action="store_true",
         help="Disable worker-pool runner heartbeat events. Useful only for compatibility/debugging.",
+    )
+    parser.add_argument(
+        "--worker-pool-preflight-repo",
+        default=os.getenv("NETSEC_V2_REPO", ""),
+        help="Repository root used by --worker-pool-preflight. Defaults to the current directory.",
+    )
+    parser.add_argument(
+        "--worker-pool-preflight-home",
+        default=os.getenv("NETSEC_V2_PREFLIGHT_HOME", ""),
+        help="Home directory used to check user-level systemd/env files. Defaults to the current user's home.",
+    )
+    parser.add_argument(
+        "--worker-pool-preflight-python",
+        default=os.getenv("NETSEC_V2_PYTHON", ""),
+        help="Python executable expected to run the worker service. Defaults to <repo>/.venv/bin/python.",
+    )
+    parser.add_argument(
+        "--worker-pool-require-online-runner",
+        action="store_true",
+        help="Treat missing online runner heartbeat as blocked during --worker-pool-preflight.",
+    )
+    parser.add_argument(
+        "--worker-pool-skip-systemd-check",
+        action="store_true",
+        help="Skip systemctl --user status during --worker-pool-preflight.",
     )
     parser.add_argument(
         "--worker-pool-reason",
@@ -230,6 +261,29 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print(json.dumps(summary.as_dict(), ensure_ascii=False, indent=2))
         return 130 if getattr(summary, "interrupted", False) else 0
+
+    if args.worker_pool_preflight:
+        try:
+            summary = run_worker_pool_service_preflight(
+                WorkerPoolServicePreflightConfig(
+                    control_plane_url=args.control_plane_url,
+                    engagement_id=args.worker_pool_preflight,
+                    repo_root=Path(args.worker_pool_preflight_repo or Path.cwd()),
+                    home_dir=Path(args.worker_pool_preflight_home).expanduser()
+                    if args.worker_pool_preflight_home
+                    else Path.home(),
+                    python_bin=Path(args.worker_pool_preflight_python).expanduser()
+                    if args.worker_pool_preflight_python
+                    else None,
+                    require_online_runner=args.worker_pool_require_online_runner,
+                    check_systemd=not args.worker_pool_skip_systemd_check,
+                )
+            )
+        except Exception as exc:
+            print(f"Worker-pool service preflight failed: {exc}", file=sys.stderr)
+            return 1
+        print(json.dumps(summary.as_dict(), ensure_ascii=False, indent=2))
+        return 1 if summary.overall_status == "blocked" else 0
 
     settings = settings_from_args(args)
     try:

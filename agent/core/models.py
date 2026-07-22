@@ -31,8 +31,9 @@ class RunConfig:
     transcript_compaction_message_threshold: int = 48
     transcript_compaction_recent_messages: int = 24
     transcript_compaction_high_watermark_tokens: int = 64000
-    tool_schema_mode: str = "mcp_dynamic"
-    mcp_client_mode: str = "in_process"
+    tool_schema_mode: str = "native_dynamic"
+    tool_client_mode: str = "native"
+    mcp_client_mode: str = "native"
     mcp_remote_url: str | None = None
     mcp_stdio_command: tuple[str, ...] = ()
     auto_skill_search: bool = True

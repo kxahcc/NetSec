@@ -3172,6 +3172,7 @@ def create_app(
             agent_role=agent_role,
             current_phase=request.current_phase or "report",
             tools_path=request.tools_path or active_settings.tools_path,
+            mcp_servers_path=request.mcp_servers_path or "configs/mcp_servers.example.yaml",
             allowed_tool_groups=request.allowed_tool_groups,
             blocked_tool_groups=request.blocked_tool_groups,
             max_tools=request.max_tools,
@@ -3204,6 +3205,7 @@ def create_app(
             knowledge_sql_store=active_knowledge_sql_store,
             knowledge_embedding_provider=active_knowledge_embedding_provider,
             tools_path=request.tools_path or active_settings.tools_path,
+            mcp_servers_path=request.mcp_servers_path or "configs/mcp_servers.example.yaml",
         )
         return context.tool_catalog
 
@@ -5248,6 +5250,7 @@ def _build_agent_context_response(
     knowledge_sql_store: KnowledgeSqlCatalogStore | None,
     knowledge_embedding_provider: Any | None,
     tools_path: str = "configs/tools.example.yaml",
+    mcp_servers_path: str = "configs/mcp_servers.example.yaml",
 ) -> AgentContextResponse:
     engagement = store.get_engagement(engagement_id)
     events = store.list_events(engagement_id)
@@ -5340,6 +5343,7 @@ def _build_agent_context_response(
         agent_role=agent_role,
         current_phase=flow_state.current_phase,
         tools_path=tools_path,
+        mcp_servers_path=mcp_servers_path,
         allowed_tool_groups=safety_policy.allowed_tool_groups,
         blocked_tool_groups=safety_policy.blocked_tool_groups,
         include_hidden=False,

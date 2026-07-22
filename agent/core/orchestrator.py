@@ -64,7 +64,7 @@ from agent.core.v2_context import (
     summarize_v2_agent_context,
 )
 from agent.core.work_orders import pending_discovery_work_orders, tool_satisfies_any_work_order
-from agent.integrations.mcp_client import MCPToolCallResult, build_mcp_tool_client, mcp_client_snapshot
+from agent.integrations.mcp_client import ToolRuntimeCallResult, build_tool_runtime_client, tool_runtime_client_snapshot
 from agent.integrations.metasploit import MetasploitRPCClient, MetasploitRPCConfig, MetasploitRPCError
 from agent.llm.base import usage_from_result
 from agent.llm.fallback import FallbackLLMProvider, LLMFallbackExhaustedError, LLMRoute, llm_route_metadata
@@ -238,7 +238,7 @@ class RunOrchestrator:
             str(impact_goal or self.app_config.run.impact_goal or "").strip()
         )
         self.presentation_profile = str(presentation_profile or "").strip() or None
-        self.mcp_client: Any | None = None
+        self.tool_runtime_client: Any | None = None
         self._metasploit_rpc_preflight_cache: dict[str, Any] | None = None
 
     def run(
@@ -339,7 +339,7 @@ class RunOrchestrator:
         if fork_from_checkpoint:
             self.store = EvidenceStore(self.app_config.run.output_dir)
             self.session = SessionStore(self.store.run_dir, self.store.run_id)
-            self.mcp_client = None
+            self.tool_runtime_client = None
 
         snapshot_status = source_session.verify_snapshots()
         if not snapshot_status.get("ok", False):
@@ -1159,9 +1159,9 @@ class RunOrchestrator:
                 },
             )
             tool_schema_mode = self.app_config.run.tool_schema_mode
-            tools = self._mcp_client_for(scope).list_model_tools(
+            tools = self._tool_runtime_client_for(scope).list_model_tools(
                 phase=None,
-                dynamic_bootstrap=tool_schema_mode == "mcp_dynamic",
+                dynamic_bootstrap=tool_schema_mode in {"native_dynamic", "mcp_dynamic"},
             )
             context_pack = self._build_context_pack(
                 state,
@@ -2041,9 +2041,9 @@ class RunOrchestrator:
     def _model_next_tool(self, state: RunState) -> ToolCall | None:
         provider = self.provider
         scope = self._scope_for_intent(state.intent)
-        tools = self._mcp_client_for(scope).list_model_tools(
+        tools = self._tool_runtime_client_for(scope).list_model_tools(
             phase=None,
-            dynamic_bootstrap=self.app_config.run.tool_schema_mode == "mcp_dynamic",
+            dynamic_bootstrap=self.app_config.run.tool_schema_mode in {"native_dynamic", "mcp_dynamic"},
         )
         messages = [
             {
@@ -3409,7 +3409,7 @@ class RunOrchestrator:
                 self.store.record_tool_output(output)
                 return output
             self.session.record_event(
-                "mcp_dynamic_tool_call_expanded",
+                "tool_runtime_dynamic_tool_call_expanded",
                 {
                     "wrapper_tool_id": tool_id,
                     "nested_tool_id": nested_tool_id,
@@ -3428,7 +3428,7 @@ class RunOrchestrator:
                 state,
                 scope,
                 nested_tool_id,
-                {**nested_arguments, "reason": reason or "dynamic MCP tool_call"},
+                {**nested_arguments, "reason": reason or "dynamic native tool_call"},
             )
         if str(tool_id or "").startswith("metasploit_"):
             arguments = _force_metasploit_rpc_adapter(arguments)
@@ -3592,7 +3592,7 @@ class RunOrchestrator:
             if proposal_preflight is not None:
                 return proposal_preflight
         try:
-            result = self._mcp_client_for(scope).call_tool(tool_id=tool_id, arguments=arguments)
+            result = self._tool_runtime_client_for(scope).call_tool(tool_id=tool_id, arguments=arguments)
         except Exception as exc:  # noqa: BLE001 - tool-channel failures should be recoverable feedback.
             output = _tool_execution_exception_output(tool_id, arguments, exc)
             self.store.record_tool_output(output)
@@ -3601,7 +3601,7 @@ class RunOrchestrator:
                 "status": output.status,
                 "exception_type": type(exc).__name__,
                 "error": str(exc)[:500],
-                "via": "mcp",
+                "via": "tool_runtime",
                 "phase": state.phase if state else "",
             }
             self.store.record_event("tool_execution_exception", payload)
@@ -3612,8 +3612,8 @@ class RunOrchestrator:
         decision = result.decision
         if decision and decision.decision == Decision.REQUIRE_CONFIRMATION and not self.confirmed:
             reasons = decision.reasons
-            self.store.record_event("human_gate_required", {"tool_id": tool_id, "reasons": reasons, "via": "mcp"})
-            self.session.record_event("human_gate_required", {"tool_id": tool_id, "reasons": list(reasons), "via": "mcp"})
+            self.store.record_event("human_gate_required", {"tool_id": tool_id, "reasons": reasons, "via": "tool_runtime"})
+            self.session.record_event("human_gate_required", {"tool_id": tool_id, "reasons": list(reasons), "via": "tool_runtime"})
             self._emit("human_gate_required", {"tool_id": tool_id, "reasons": list(reasons)})
             if self.confirmation_callback is not None:
                 confirmed = self.confirmation_callback(
@@ -3625,12 +3625,12 @@ class RunOrchestrator:
                         "target": _gate_target(arguments, state),
                         "reasons": list(reasons),
                         "arguments": dict(arguments),
-                        "via": "mcp",
+                        "via": "tool_runtime",
                     }
                 )
                 if confirmed:
-                    self.store.record_event("human_gate_confirmed", {"tool_id": tool_id, "reasons": reasons, "via": "mcp"})
-                    self.session.record_event("human_gate_confirmed", {"tool_id": tool_id, "reasons": list(reasons), "via": "mcp"})
+                    self.store.record_event("human_gate_confirmed", {"tool_id": tool_id, "reasons": reasons, "via": "tool_runtime"})
+                    self.session.record_event("human_gate_confirmed", {"tool_id": tool_id, "reasons": list(reasons), "via": "tool_runtime"})
                     if state is not None:
                         gate = record_human_gate(
                             state,
@@ -3654,7 +3654,7 @@ class RunOrchestrator:
                         },
                     )
                     try:
-                        result = self._mcp_client_for(scope).call_tool(
+                        result = self._tool_runtime_client_for(scope).call_tool(
                             tool_id=tool_id,
                             arguments=arguments,
                             confirmed=True,
@@ -3667,7 +3667,7 @@ class RunOrchestrator:
                             "status": output.status,
                             "exception_type": type(exc).__name__,
                             "error": str(exc)[:500],
-                            "via": "mcp_confirmed_retry",
+                            "via": "tool_runtime_confirmed_retry",
                             "phase": state.phase if state else "",
                         }
                         self.store.record_event("tool_execution_exception", payload)
@@ -3676,9 +3676,9 @@ class RunOrchestrator:
                         return output
                     self._emit_policy_from_mcp_result(tool_id, result)
                 else:
-                    self.store.record_event("human_gate_declined", {"tool_id": tool_id, "reasons": reasons, "via": "mcp"})
-                    self.session.record_event("human_gate_declined", {"tool_id": tool_id, "reasons": list(reasons), "via": "mcp"})
-        self._emit("tool_execution_started", {"tool_id": tool_id, "execute": self.execute, "via": "mcp"})
+                    self.store.record_event("human_gate_declined", {"tool_id": tool_id, "reasons": reasons, "via": "tool_runtime"})
+                    self.session.record_event("human_gate_declined", {"tool_id": tool_id, "reasons": list(reasons), "via": "tool_runtime"})
+        self._emit("tool_execution_started", {"tool_id": tool_id, "execute": self.execute, "via": "tool_runtime"})
         self._apply_runtime_tool_registration(result.output)
         return result.output
 
@@ -3916,7 +3916,7 @@ class RunOrchestrator:
                 "run_state": state.to_dict(),
                 "decision_context": self._build_context_pack(state, scope),
                 "tool_registry": self.registry.serialized(include_hidden=True),
-                "mcp_client": mcp_client_snapshot(self._mcp_client_for(scope)),
+                "tool_runtime_client": tool_runtime_client_snapshot(self._tool_runtime_client_for(scope)),
                 **self._runtime_memory_snapshot(state),
             }
         )
@@ -4136,17 +4136,17 @@ class RunOrchestrator:
         raw_tools = payload.get("tool_registry")
         if isinstance(raw_tools, list) and raw_tools:
             self.registry = ToolRegistry.from_serialized([dict(item) for item in raw_tools if isinstance(item, dict)])
-            self.mcp_client = None
+            self.tool_runtime_client = None
 
     def _emit(self, event_type: str, payload: dict[str, Any]) -> None:
         if self.event_sink is None:
             return
         self.event_sink(event_type, payload)
 
-    def _mcp_client_for(self, scope: Scope) -> Any:
-        if self.mcp_client is None or self.mcp_client.scope != scope:
-            self.mcp_client = build_mcp_tool_client(
-                client_mode=self.app_config.run.mcp_client_mode,
+    def _tool_runtime_client_for(self, scope: Scope) -> Any:
+        if self.tool_runtime_client is None or self.tool_runtime_client.scope != scope:
+            self.tool_runtime_client = build_tool_runtime_client(
+                client_mode=getattr(self.app_config.run, "tool_client_mode", None) or self.app_config.run.mcp_client_mode,
                 config_path=self.config_path,
                 tools_path=self.tools_path,
                 registry=self.registry,
@@ -4160,9 +4160,9 @@ class RunOrchestrator:
                 stdio_command=self.app_config.run.mcp_stdio_command,
                 remote_url=self.app_config.run.mcp_remote_url,
             )
-        return self.mcp_client
+        return self.tool_runtime_client
 
-    def _emit_policy_from_mcp_result(self, tool_id: str, result: MCPToolCallResult) -> None:
+    def _emit_policy_from_mcp_result(self, tool_id: str, result: ToolRuntimeCallResult) -> None:
         decision = result.decision
         self._emit(
             "tool_policy",
@@ -4171,7 +4171,7 @@ class RunOrchestrator:
                 "decision": decision.decision.value if decision else "",
                 "risk_level": str(result.tool.get("risk_level") or ""),
                 "reasons": list(decision.reasons) if decision else [],
-                "via": "mcp",
+                "via": "tool_runtime",
             },
         )
 
@@ -7550,7 +7550,7 @@ def _invalid_tool_call_output(tool_id: str, arguments: dict[str, Any], error: st
     request_arguments = redacted if isinstance(redacted, dict) else {}
     payload = {
         "type": "tool_call_argument_repair_needed",
-        "legacy_type": "mcp_dynamic_tool_call_error",
+        "compat_type": "mcp_dynamic_tool_call_error",
         "tool_id": tool_id,
         "status": "invalid_arguments",
         "failure_class": "invalid_dynamic_tool_call_json",

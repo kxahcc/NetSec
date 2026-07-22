@@ -1,0 +1,302 @@
+from __future__ import annotations
+
+import os
+import subprocess
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Literal, Protocol
+from urllib.parse import quote
+
+from .worker_pool_runner import JsonHttpClient, UrlLibJsonHttpClient
+
+PreflightStatus = Literal["ok", "warn", "blocked"]
+
+
+class ServiceStatusProvider(Protocol):
+    def __call__(self, unit_name: str) -> dict[str, Any]:
+        ...
+
+
+@dataclass(frozen=True)
+class WorkerPoolServicePreflightConfig:
+    engagement_id: str
+    control_plane_url: str = "http://127.0.0.1:8765"
+    repo_root: Path = field(default_factory=lambda: Path.cwd())
+    home_dir: Path = field(default_factory=Path.home)
+    python_bin: Path | None = None
+    stale_after_seconds: int = 120
+    require_online_runner: bool = False
+    check_systemd: bool = True
+
+
+@dataclass(frozen=True)
+class WorkerPoolServicePreflightCheck:
+    check_id: str
+    status: PreflightStatus
+    summary: str
+    remediation: str = ""
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "check_id": self.check_id,
+            "status": self.status,
+            "summary": self.summary,
+            "remediation": self.remediation,
+            "metadata": self.metadata,
+        }
+
+
+@dataclass(frozen=True)
+class WorkerPoolServicePreflightSummary:
+    engagement_id: str
+    control_plane_url: str
+    overall_status: PreflightStatus
+    ready_for_service_start: bool
+    ready_for_background_execution: bool
+    checks: tuple[WorkerPoolServicePreflightCheck, ...]
+    metrics: dict[str, int | bool | str]
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "schema_version": "netsec.worker_pool_service_preflight/1",
+            "engagement_id": self.engagement_id,
+            "control_plane_url": self.control_plane_url,
+            "overall_status": self.overall_status,
+            "ready_for_service_start": self.ready_for_service_start,
+            "ready_for_background_execution": self.ready_for_background_execution,
+            "checks": [check.as_dict() for check in self.checks],
+            "metrics": self.metrics,
+        }
+
+
+def run_worker_pool_service_preflight(
+    config: WorkerPoolServicePreflightConfig,
+    *,
+    client: JsonHttpClient | None = None,
+    service_status_provider: ServiceStatusProvider | None = None,
+) -> WorkerPoolServicePreflightSummary:
+    if not config.engagement_id.strip():
+        raise ValueError("engagement_id is required")
+    repo_root = config.repo_root.expanduser().resolve()
+    home_dir = config.home_dir.expanduser().resolve()
+    python_bin = (config.python_bin or repo_root / ".venv" / "bin" / "python").expanduser()
+    http = client or UrlLibJsonHttpClient(config.control_plane_url)
+    checks: list[WorkerPoolServicePreflightCheck] = []
+
+    source_paths = {
+        "repo_root": repo_root,
+        "pyproject": repo_root / "pyproject.toml",
+        "service_template": repo_root / "deploy" / "systemd" / "netsec-v2-worker-pool@.service",
+        "service_wrapper": repo_root / "deploy" / "scripts" / "kali" / "run-worker-pool-service.sh",
+        "service_installer": repo_root / "deploy" / "scripts" / "kali" / "install-worker-pool-user-service.sh",
+    }
+    missing_sources = tuple(name for name, path in source_paths.items() if not path.exists())
+    checks.append(
+        WorkerPoolServicePreflightCheck(
+            check_id="source_assets",
+            status="ok" if not missing_sources else "blocked",
+            summary=(
+                "Worker-pool service source assets are present."
+                if not missing_sources
+                else f"Missing source asset(s): {', '.join(missing_sources)}."
+            ),
+            remediation="Transfer the full tracked repository to Kali and rerun bootstrap before installing the service.",
+            metadata={name: str(path) for name, path in source_paths.items()},
+        )
+    )
+    checks.append(
+        WorkerPoolServicePreflightCheck(
+            check_id="python_venv",
+            status="ok" if python_bin.exists() else "blocked",
+            summary=f"Python runner executable {'exists' if python_bin.exists() else 'is missing'}: {python_bin}.",
+            remediation="Run deploy/scripts/kali/bootstrap-v2-control-plane.sh from the repository root.",
+            metadata={"python_bin": str(python_bin)},
+        )
+    )
+
+    installed_service = home_dir / ".config" / "systemd" / "user" / "netsec-v2-worker-pool@.service"
+    env_file = home_dir / ".config" / "netsec-agent" / "v2-worker-pool" / f"{config.engagement_id}.env"
+    checks.append(
+        WorkerPoolServicePreflightCheck(
+            check_id="user_service_installed",
+            status="ok" if installed_service.exists() else "warn",
+            summary=(
+                f"User service template is installed at {installed_service}."
+                if installed_service.exists()
+                else f"User service template is not installed at {installed_service}."
+            ),
+            remediation="Run deploy/scripts/kali/install-worker-pool-user-service.sh <ENGAGEMENT_ID> --repo \"$PWD\".",
+            metadata={"service_path": str(installed_service)},
+        )
+    )
+    checks.append(
+        WorkerPoolServicePreflightCheck(
+            check_id="service_environment",
+            status="ok" if env_file.exists() else "warn",
+            summary=(
+                f"Per-engagement service environment exists at {env_file}."
+                if env_file.exists()
+                else f"Per-engagement service environment is missing at {env_file}."
+            ),
+            remediation="Re-run install-worker-pool-user-service.sh for this engagement id.",
+            metadata={"env_file": str(env_file)},
+        )
+    )
+
+    health = _safe_get_json(http, "/health")
+    checks.append(
+        WorkerPoolServicePreflightCheck(
+            check_id="control_plane_health",
+            status="ok" if health.ok else "blocked",
+            summary=(
+                f"Control plane is reachable at {config.control_plane_url}."
+                if health.ok
+                else f"Control plane is not reachable at {config.control_plane_url}: {health.error}"
+            ),
+            remediation="Start python -m netsec_control_plane on 127.0.0.1:8765 before starting the worker service.",
+            metadata={"response": health.data if health.ok else {}, "error": health.error},
+        )
+    )
+
+    engagement = quote(config.engagement_id, safe="")
+    worker_pool = _safe_get_json(http, f"/engagements/{engagement}/agent-runtime/worker-pool")
+    runners = _safe_get_json(
+        http,
+        f"/engagements/{engagement}/agent-runtime/worker-pool/runners?stale_after_seconds={config.stale_after_seconds}",
+    )
+    checks.append(
+        WorkerPoolServicePreflightCheck(
+            check_id="engagement_worker_pool",
+            status="ok" if worker_pool.ok else "blocked",
+            summary=(
+                f"Engagement worker-pool endpoint is reachable; desired_state={worker_pool.data.get('desired_state')}."
+                if worker_pool.ok
+                else f"Engagement worker-pool endpoint is not reachable: {worker_pool.error}"
+            ),
+            remediation="Create the Engagement in the Web console, then save Worker Pool Control policy.",
+            metadata={"response": worker_pool.data if worker_pool.ok else {}, "error": worker_pool.error},
+        )
+    )
+    desired_state = str(worker_pool.data.get("desired_state") or "unknown") if worker_pool.ok else "unknown"
+    checks.append(
+        WorkerPoolServicePreflightCheck(
+            check_id="worker_pool_policy_state",
+            status="ok" if desired_state == "running" else ("warn" if worker_pool.ok else "blocked"),
+            summary=f"Worker Pool Control desired_state is {desired_state}.",
+            remediation="In Web, enable Worker Pool Control and clear Paused before expecting the runner to execute safe workers.",
+            metadata={"desired_state": desired_state},
+        )
+    )
+
+    runner_metrics = runners.data.get("metrics", {}) if runners.ok and isinstance(runners.data, dict) else {}
+    online_count = int(runner_metrics.get("online_runner_count") or 0)
+    runner_count = int(runner_metrics.get("runner_count") or 0)
+    runner_status: PreflightStatus = "ok" if online_count else ("blocked" if config.require_online_runner else "warn")
+    checks.append(
+        WorkerPoolServicePreflightCheck(
+            check_id="runner_heartbeat",
+            status=runner_status if runners.ok else "warn",
+            summary=(
+                f"{online_count}/{runner_count} worker-pool runner(s) are online."
+                if runners.ok
+                else f"Runner heartbeat endpoint is not reachable: {runners.error}"
+            ),
+            remediation="Start systemctl --user start netsec-v2-worker-pool@<ENGAGEMENT_ID>.service and refresh External runners.",
+            metadata={"response": runners.data if runners.ok else {}, "error": runners.error},
+        )
+    )
+
+    if config.check_systemd:
+        unit_name = f"netsec-v2-worker-pool@{config.engagement_id}.service"
+        provider = service_status_provider or _systemd_user_status
+        service_status = _safe_service_status(provider, unit_name)
+        checks.append(
+            WorkerPoolServicePreflightCheck(
+                check_id="systemd_user_service",
+                status=(
+                    "ok"
+                    if service_status.get("active") is True
+                    else ("warn" if service_status.get("available") is True else "warn")
+                ),
+                summary=str(service_status.get("summary") or "systemd user service status is unavailable."),
+                remediation="Use systemctl --user status/start/stop netsec-v2-worker-pool@<ENGAGEMENT_ID>.service on Kali.",
+                metadata=service_status,
+            )
+        )
+
+    blocked = tuple(check for check in checks if check.status == "blocked")
+    warned = tuple(check for check in checks if check.status == "warn")
+    overall: PreflightStatus = "blocked" if blocked else ("warn" if warned else "ok")
+    ready_for_service_start = not blocked and installed_service.exists() and env_file.exists()
+    ready_for_background_execution = ready_for_service_start and desired_state == "running" and online_count > 0
+    return WorkerPoolServicePreflightSummary(
+        engagement_id=config.engagement_id,
+        control_plane_url=config.control_plane_url.rstrip("/"),
+        overall_status=overall,
+        ready_for_service_start=ready_for_service_start,
+        ready_for_background_execution=ready_for_background_execution,
+        checks=tuple(checks),
+        metrics={
+            "check_count": len(checks),
+            "blocked_count": len(blocked),
+            "warning_count": len(warned),
+            "source_assets_missing_count": len(missing_sources),
+            "service_installed": installed_service.exists(),
+            "env_file_present": env_file.exists(),
+            "control_plane_reachable": health.ok,
+            "worker_pool_desired_state": desired_state,
+            "runner_count": runner_count,
+            "online_runner_count": online_count,
+            "require_online_runner": config.require_online_runner,
+        },
+    )
+
+
+@dataclass(frozen=True)
+class _HttpResult:
+    ok: bool
+    data: dict[str, Any]
+    error: str = ""
+
+
+def _safe_get_json(client: JsonHttpClient, path: str) -> _HttpResult:
+    try:
+        payload = client.get_json(path)
+    except Exception as exc:
+        return _HttpResult(ok=False, data={}, error=str(exc))
+    if not isinstance(payload, dict):
+        return _HttpResult(ok=False, data={}, error="response was not a JSON object")
+    return _HttpResult(ok=True, data=payload)
+
+
+def _safe_service_status(provider: ServiceStatusProvider, unit_name: str) -> dict[str, Any]:
+    try:
+        return provider(unit_name)
+    except Exception as exc:
+        return {
+            "available": False,
+            "active": False,
+            "unit": unit_name,
+            "summary": f"systemd user service status check failed: {exc}",
+            "error": str(exc),
+        }
+
+
+def _systemd_user_status(unit_name: str) -> dict[str, Any]:
+    systemctl = os.environ.get("SYSTEMCTL", "systemctl")
+    probe = subprocess.run(
+        [systemctl, "--user", "is-active", unit_name],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    state = (probe.stdout or probe.stderr or "").strip() or f"exit-{probe.returncode}"
+    return {
+        "available": probe.returncode in {0, 3},
+        "active": probe.returncode == 0,
+        "unit": unit_name,
+        "state": state,
+        "summary": f"systemd user unit {unit_name} is {state}.",
+        "returncode": probe.returncode,
+    }

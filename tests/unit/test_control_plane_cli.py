@@ -15,6 +15,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 from netsec_control_plane.cli import build_parser, main, settings_from_args  # noqa: E402
 from netsec_control_plane.server import require_safe_bind  # noqa: E402
 from netsec_control_plane.worker_pool_runner import WorkerPoolRunnerConfig, run_worker_pool_runner  # noqa: E402
+from netsec_control_plane.worker_pool_service_preflight import (  # noqa: E402
+    WorkerPoolServicePreflightCheck,
+    WorkerPoolServicePreflightConfig,
+    WorkerPoolServicePreflightSummary,
+    run_worker_pool_service_preflight,
+)
 
 
 def test_control_plane_cli_defaults_to_loopback() -> None:
@@ -129,6 +135,71 @@ class _FakeWorkerPoolClient:
     def get_json(self, path: str) -> dict[str, object]:
         self.got.append(path)
         return {"desired_state": "running"}
+
+
+class _FakePreflightClient:
+    def __init__(
+        self,
+        *,
+        desired_state: str = "running",
+        online_runner_count: int = 1,
+        runner_count: int = 1,
+        fail_health: bool = False,
+    ) -> None:
+        self.desired_state = desired_state
+        self.online_runner_count = online_runner_count
+        self.runner_count = runner_count
+        self.fail_health = fail_health
+        self.got: list[str] = []
+
+    def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+        raise AssertionError("worker-pool service preflight must be read-only")
+
+    def get_json(self, path: str) -> dict[str, object]:
+        self.got.append(path)
+        if path == "/health":
+            if self.fail_health:
+                raise RuntimeError("control plane offline")
+            return {"status": "ok"}
+        if path.endswith("/agent-runtime/worker-pool"):
+            return {"desired_state": self.desired_state}
+        if "/agent-runtime/worker-pool/runners" in path:
+            return {
+                "runners": [],
+                "metrics": {
+                    "runner_count": self.runner_count,
+                    "online_runner_count": self.online_runner_count,
+                },
+            }
+        raise AssertionError(f"unexpected preflight GET path: {path}")
+
+
+def _write_worker_pool_preflight_repo(root: Path) -> Path:
+    (root / "deploy" / "systemd").mkdir(parents=True)
+    (root / "deploy" / "scripts" / "kali").mkdir(parents=True)
+    (root / ".venv" / "bin").mkdir(parents=True)
+    (root / "pyproject.toml").write_text("[project]\nname='netsec-test'\n", encoding="utf-8")
+    (root / "deploy" / "systemd" / "netsec-v2-worker-pool@.service").write_text("[Service]\n", encoding="utf-8")
+    (root / "deploy" / "scripts" / "kali" / "run-worker-pool-service.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+    (root / "deploy" / "scripts" / "kali" / "install-worker-pool-user-service.sh").write_text(
+        "#!/usr/bin/env bash\n",
+        encoding="utf-8",
+    )
+    (root / ".venv" / "bin" / "python").write_text("#!/usr/bin/env python\n", encoding="utf-8")
+    return root / ".venv" / "bin" / "python"
+
+
+def _write_worker_pool_service_home(root: Path, engagement_id: str) -> None:
+    (root / ".config" / "systemd" / "user").mkdir(parents=True)
+    (root / ".config" / "netsec-agent" / "v2-worker-pool").mkdir(parents=True)
+    (root / ".config" / "systemd" / "user" / "netsec-v2-worker-pool@.service").write_text(
+        "[Service]\n",
+        encoding="utf-8",
+    )
+    (root / ".config" / "netsec-agent" / "v2-worker-pool" / f"{engagement_id}.env").write_text(
+        "NETSEC_V2_CONTROL_PLANE_URL=http://127.0.0.1:8765\n",
+        encoding="utf-8",
+    )
 
 
 def test_worker_pool_runner_ticks_until_skip() -> None:
@@ -281,3 +352,172 @@ def test_control_plane_cli_returns_130_when_worker_pool_runner_is_interrupted(
 
     assert exit_code == 130
     assert '"stop_reason": "operator_interrupt"' in output
+
+
+def test_worker_pool_service_preflight_reports_ready_background_execution(tmp_path: Path) -> None:
+    engagement_id = "eng-preflight-ok-1"
+    python_bin = _write_worker_pool_preflight_repo(tmp_path / "repo")
+    home_dir = tmp_path / "home"
+    _write_worker_pool_service_home(home_dir, engagement_id)
+
+    summary = run_worker_pool_service_preflight(
+        WorkerPoolServicePreflightConfig(
+            engagement_id=engagement_id,
+            repo_root=tmp_path / "repo",
+            home_dir=home_dir,
+            python_bin=python_bin,
+            check_systemd=True,
+        ),
+        client=_FakePreflightClient(desired_state="running", online_runner_count=1, runner_count=1),
+        service_status_provider=lambda unit_name: {
+            "available": True,
+            "active": True,
+            "unit": unit_name,
+            "summary": f"{unit_name} active",
+        },
+    )
+
+    assert summary.overall_status == "ok"
+    assert summary.ready_for_service_start is True
+    assert summary.ready_for_background_execution is True
+    assert summary.metrics["online_runner_count"] == 1
+    assert {check.check_id for check in summary.checks} >= {
+        "source_assets",
+        "python_venv",
+        "control_plane_health",
+        "runner_heartbeat",
+        "systemd_user_service",
+    }
+
+
+def test_worker_pool_service_preflight_warns_before_runner_is_online(tmp_path: Path) -> None:
+    engagement_id = "eng-preflight-warn-1"
+    python_bin = _write_worker_pool_preflight_repo(tmp_path / "repo")
+    home_dir = tmp_path / "home"
+    _write_worker_pool_service_home(home_dir, engagement_id)
+
+    summary = run_worker_pool_service_preflight(
+        WorkerPoolServicePreflightConfig(
+            engagement_id=engagement_id,
+            repo_root=tmp_path / "repo",
+            home_dir=home_dir,
+            python_bin=python_bin,
+            require_online_runner=False,
+            check_systemd=False,
+        ),
+        client=_FakePreflightClient(desired_state="running", online_runner_count=0, runner_count=0),
+    )
+
+    assert summary.overall_status == "warn"
+    assert summary.ready_for_service_start is True
+    assert summary.ready_for_background_execution is False
+    assert summary.metrics["warning_count"] == 1
+
+
+def test_worker_pool_service_preflight_can_require_online_runner(tmp_path: Path) -> None:
+    engagement_id = "eng-preflight-blocked-runner-1"
+    python_bin = _write_worker_pool_preflight_repo(tmp_path / "repo")
+    home_dir = tmp_path / "home"
+    _write_worker_pool_service_home(home_dir, engagement_id)
+
+    summary = run_worker_pool_service_preflight(
+        WorkerPoolServicePreflightConfig(
+            engagement_id=engagement_id,
+            repo_root=tmp_path / "repo",
+            home_dir=home_dir,
+            python_bin=python_bin,
+            require_online_runner=True,
+            check_systemd=False,
+        ),
+        client=_FakePreflightClient(desired_state="running", online_runner_count=0, runner_count=1),
+    )
+
+    assert summary.overall_status == "blocked"
+    assert summary.ready_for_service_start is False
+    assert summary.ready_for_background_execution is False
+    assert summary.metrics["blocked_count"] == 1
+
+
+def test_control_plane_cli_accepts_worker_pool_service_preflight(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    calls: list[WorkerPoolServicePreflightConfig] = []
+
+    def fake_preflight(config: WorkerPoolServicePreflightConfig):
+        calls.append(config)
+        return WorkerPoolServicePreflightSummary(
+            engagement_id=config.engagement_id,
+            control_plane_url=config.control_plane_url,
+            overall_status="warn",
+            ready_for_service_start=True,
+            ready_for_background_execution=False,
+            checks=(
+                WorkerPoolServicePreflightCheck(
+                    check_id="runner_heartbeat",
+                    status="warn",
+                    summary="No online runner yet.",
+                ),
+            ),
+            metrics={"warning_count": 1},
+        )
+
+    monkeypatch.setattr("netsec_control_plane.cli.run_worker_pool_service_preflight", fake_preflight)
+
+    exit_code = main(
+        [
+            "--worker-pool-preflight",
+            "eng-cli-preflight-1",
+            "--control-plane-url",
+            "http://127.0.0.1:8765",
+            "--worker-pool-preflight-repo",
+            str(tmp_path / "repo"),
+            "--worker-pool-preflight-home",
+            str(tmp_path / "home"),
+            "--worker-pool-preflight-python",
+            str(tmp_path / "repo" / ".venv" / "bin" / "python"),
+            "--worker-pool-require-online-runner",
+            "--worker-pool-skip-systemd-check",
+        ]
+    )
+    output = capsys.readouterr().out
+
+    assert exit_code == 0
+    assert calls[0].engagement_id == "eng-cli-preflight-1"
+    assert calls[0].repo_root == tmp_path / "repo"
+    assert calls[0].home_dir == tmp_path / "home"
+    assert calls[0].require_online_runner is True
+    assert calls[0].check_systemd is False
+    assert '"schema_version": "netsec.worker_pool_service_preflight/1"' in output
+    assert '"overall_status": "warn"' in output
+
+
+def test_control_plane_cli_blocks_on_worker_pool_service_preflight_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def fake_preflight(config: WorkerPoolServicePreflightConfig):
+        return WorkerPoolServicePreflightSummary(
+            engagement_id=config.engagement_id,
+            control_plane_url=config.control_plane_url,
+            overall_status="blocked",
+            ready_for_service_start=False,
+            ready_for_background_execution=False,
+            checks=(
+                WorkerPoolServicePreflightCheck(
+                    check_id="control_plane_health",
+                    status="blocked",
+                    summary="Control plane is offline.",
+                ),
+            ),
+            metrics={"blocked_count": 1},
+        )
+
+    monkeypatch.setattr("netsec_control_plane.cli.run_worker_pool_service_preflight", fake_preflight)
+
+    exit_code = main(["--worker-pool-preflight", "eng-cli-preflight-blocked-1"])
+    output = capsys.readouterr().out
+
+    assert exit_code == 1
+    assert '"overall_status": "blocked"' in output

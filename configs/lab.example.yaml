@@ -14,7 +14,8 @@ run:
   transcript_compaction_message_threshold: 48
   transcript_compaction_recent_messages: 24
   transcript_compaction_high_watermark_tokens: 64000
-  tool_schema_mode: mcp_dynamic
+  tool_schema_mode: native_dynamic
+  tool_client_mode: native
   interactive_attack_surface_selection: true
   attack_surface_focus:
   interactive_control_strategy_selection: true

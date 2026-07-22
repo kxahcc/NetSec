@@ -350,10 +350,16 @@ def _add_msf_args(parser: argparse.ArgumentParser) -> None:
 
 def _add_mcp_client_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
+        "--tool-client",
+        dest="tool_client_mode",
+        choices=["native", "mcp_stdio", "mcp_http"],
+        help="Override run.tool_client_mode. Native is the default; MCP modes connect external MCP servers.",
+    )
+    parser.add_argument(
         "--mcp-client",
         dest="mcp_client_mode",
         choices=["in_process", "stdio", "remote_http"],
-        help="Override run.mcp_client_mode for the main Agent tool service client",
+        help="Deprecated alias for --tool-client; in_process maps to native, stdio to mcp_stdio, remote_http to mcp_http.",
     )
     parser.add_argument("--mcp-remote-url", help="Remote HTTP JSON-RPC MCP endpoint when --mcp-client remote_http")
     parser.add_argument(
@@ -557,6 +563,10 @@ def cmd_start(args: argparse.Namespace) -> int:
         "base_url": payload["base_url"],
         "api_path": payload["api_path"],
         "auth_env": payload["auth_env"],
+        "tool_client_mode": payload.get("tool_client_mode"),
+        "mcp_client_mode": payload.get("mcp_client_mode"),
+        "mcp_remote_url": payload.get("mcp_remote_url"),
+        "mcp_stdio_command": payload.get("mcp_stdio_command"),
         "mode": payload["mode"],
         "execute": payload["execute"],
         "confirmed": payload["confirmed"],
@@ -612,6 +622,10 @@ def cmd_present(args: argparse.Namespace) -> int:
         "base_url": payload["base_url"],
         "api_path": payload["api_path"],
         "auth_env": payload["auth_env"],
+        "tool_client_mode": payload.get("tool_client_mode"),
+        "mcp_client_mode": payload.get("mcp_client_mode"),
+        "mcp_remote_url": payload.get("mcp_remote_url"),
+        "mcp_stdio_command": payload.get("mcp_stdio_command"),
         "mode": payload["mode"],
         "execute": payload["execute"],
         "confirmed": payload["confirmed"],
@@ -1242,8 +1256,18 @@ def _override_run_config(run_config, args: argparse.Namespace):
     if mode:
         payload["mode"] = mode
     mcp_client_mode = getattr(args, "mcp_client_mode", None)
+    tool_client_mode = getattr(args, "tool_client_mode", None)
+    if tool_client_mode:
+        payload["tool_client_mode"] = tool_client_mode
+        payload["mcp_client_mode"] = tool_client_mode
     if mcp_client_mode:
-        payload["mcp_client_mode"] = mcp_client_mode
+        mapped_mode = {
+            "in_process": "native",
+            "stdio": "mcp_stdio",
+            "remote_http": "mcp_http",
+        }.get(mcp_client_mode, mcp_client_mode)
+        payload["tool_client_mode"] = mapped_mode
+        payload["mcp_client_mode"] = mapped_mode
     mcp_remote_url = getattr(args, "mcp_remote_url", None)
     if mcp_remote_url:
         payload["mcp_remote_url"] = mcp_remote_url

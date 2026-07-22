@@ -37,3 +37,18 @@ def test_worker_pool_user_service_installer_does_not_start_without_flag() -> Non
     assert "systemctl --user enable --now" in installer
     assert "systemctl --user daemon-reload" in installer
     assert "Worker Pool Control -> External runners" in installer
+
+
+def test_worker_pool_service_preflight_script_is_read_only() -> None:
+    checker = (REPO_ROOT / "deploy" / "scripts" / "kali" / "check-worker-pool-service.sh").read_text(
+        encoding="utf-8"
+    )
+
+    assert "--worker-pool-preflight" in checker
+    assert "--worker-pool-preflight-repo" in checker
+    assert "--worker-pool-preflight-python" in checker
+    assert "--worker-pool-require-online-runner" in checker
+    assert "--worker-pool-run " not in checker
+    assert "systemctl --user start" not in checker
+    assert "systemctl --user enable" not in checker
+    assert "agent-runtime/worker-pool:tick" not in checker

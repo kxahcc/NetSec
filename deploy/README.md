@@ -20,6 +20,7 @@ Current alpha deployment path:
 | `deploy/systemd/netsec-v2-worker-pool@.service` | User-level systemd template for safe Worker Pool runner processes |
 | `deploy/scripts/kali/install-worker-pool-user-service.sh` | Install the worker-pool user service and per-engagement environment file on Kali |
 | `deploy/scripts/kali/run-worker-pool-service.sh` | Wrapper used by systemd to run the heartbeat-enabled safe runner |
+| `deploy/scripts/kali/check-worker-pool-service.sh` | Read-only preflight for service assets, control-plane reachability, policy, runner heartbeat, and user systemd status |
 | `docs/v2/Kali部署与人工验证指南.md` | Operator-facing deployment and manual validation guide |
 
 The alpha control plane can run with the default in-memory store or a SQLAlchemy database URL, for example

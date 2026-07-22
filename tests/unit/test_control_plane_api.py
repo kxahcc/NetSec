@@ -1966,9 +1966,15 @@ def test_control_plane_api_exposes_agent_tool_capability_catalog() -> None:
     payload = response.json()
     assert payload["schema_version"] == "netsec.agent_tool_catalog/1"
     assert payload["agent_role"] == "web_asset_intelligence"
+    assert payload["tool_runtime_model"] == "builtin_function_tools_plus_native_kali_adapters_with_optional_external_mcp_clients"
     assert any(tool["tool_id"] == "tool_call" for tool in payload["bootstrap_tools"])
+    assert all(tool["tool_interface"] == "builtin_function" for tool in payload["bootstrap_tools"])
     assert any(tool["tool_id"] == "v2_httpx_probe" for tool in payload["callable_tools"] + payload["unavailable_tools"])
+    assert any(tool["tool_interface"] == "native_adapter" for tool in payload["callable_tools"] + payload["unavailable_tools"])
+    assert payload["external_mcp_servers"]
+    assert payload["metrics"]["external_mcp_server_count"] >= 1
     assert payload["discovery_strategy"]
+    assert "optional_external_mcp_clients" in payload["tool_runtime_model"]
     assert payload["prompt_instructions"]
 
 

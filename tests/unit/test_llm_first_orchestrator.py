@@ -852,7 +852,7 @@ llm:
     assert any(entry["event_type"] == "prompt_profile" for entry in transcript)
     profile = next(entry["payload"] for entry in transcript if entry["event_type"] == "prompt_profile")
     assert profile["kind"] == "prompt_profile_v2_append_only"
-    assert profile["tool_schema_strategy"] == "mcp_dynamic"
+    assert profile["tool_schema_strategy"] == "native_dynamic"
     assert "stable_prefix_total" in profile["components"]
     assert "append_only_history" in profile["components"]
 
@@ -1677,7 +1677,7 @@ llm:
     assert [observation.tool_id for observation in state.observations] == ["nmap_service_scan"]
     assert state.observations[0].status == "dry_run"
     transcript = orchestrator.session.load_transcript()
-    assert any(entry["event_type"] == "mcp_dynamic_tool_call_expanded" for entry in transcript)
+    assert any(entry["event_type"] == "tool_runtime_dynamic_tool_call_expanded" for entry in transcript)
 
 
 def test_dynamic_tool_call_accepts_name_and_json_argument_string(tmp_path: Path) -> None:
@@ -2035,14 +2035,14 @@ llm:
     intent = RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130")
     scope = orchestrator._scope_for_intent(intent)
 
-    class ExplodingMCPClient:
+    class ExplodingToolRuntimeClient:
         def __init__(self) -> None:
             self.scope = scope
 
         def call_tool(self, **_: Any) -> Any:
-            raise RuntimeError("simulated stdio MCP channel failure")
+            raise RuntimeError("simulated tool runtime channel failure")
 
-    orchestrator.mcp_client = ExplodingMCPClient()
+    orchestrator.tool_runtime_client = ExplodingToolRuntimeClient()
 
     output = orchestrator._execute_tool(
         None,
@@ -2055,7 +2055,7 @@ llm:
     assert output.status == "failed"
     assert output.parsed_findings[0]["type"] == "tool_execution_exception"
     assert output.parsed_findings[0]["exception_type"] == "RuntimeError"
-    assert "simulated stdio MCP channel failure" in output.stderr
+    assert "simulated tool runtime channel failure" in output.stderr
     transcript = orchestrator.session.load_transcript()
     assert any(entry["event_type"] == "tool_execution_exception" for entry in transcript)
 
@@ -4183,8 +4183,8 @@ llm:
     )
     monkeypatch.setattr(
         orchestrator,
-        "_mcp_client_for",
-        lambda _scope: pytest.fail("MCP should not run when V2 proposal preflight defers the tool"),
+        "_tool_runtime_client_for",
+        lambda _scope: pytest.fail("Tool Runtime should not run when V2 proposal preflight defers the tool"),
     )
     state = RunState(
         run_id="run-preflight",
@@ -4612,10 +4612,10 @@ llm:
     checkpoint = orchestrator.session.load_latest_checkpoint()
     assert checkpoint is not None
     assert any(item["id"] == "feroxbuster_content_discovery" for item in checkpoint["tool_registry"])
-    assert checkpoint["mcp_client"]["kind"] == "in_process_mcp_tool_client"
+    assert checkpoint["tool_runtime_client"]["kind"] == "native_tool_runtime_client"
 
 
-def test_orchestrator_main_loop_uses_mcp_tool_service(tmp_path: Path) -> None:
+def test_orchestrator_main_loop_uses_native_tool_runtime(tmp_path: Path) -> None:
     config = tmp_path / "lab.yaml"
     config.write_text(
         f"""
@@ -4654,11 +4654,11 @@ llm:
     assert state.observations
     assert provider.calls[0]["tools"]
     transcript = orchestrator.session.load_transcript()
-    assert any(entry["event_type"] == "mcp_tools_list" for entry in transcript)
-    assert any(entry["event_type"] == "mcp_tools_call" for entry in transcript)
+    assert any(entry["event_type"] == "tool_runtime_tools_list" for entry in transcript)
+    assert any(entry["event_type"] == "tool_runtime_tool_call" for entry in transcript)
     checkpoint = orchestrator.session.load_latest_checkpoint()
     assert checkpoint is not None
-    assert checkpoint["mcp_client"]["kind"] == "in_process_mcp_tool_client"
+    assert checkpoint["tool_runtime_client"]["kind"] == "native_tool_runtime_client"
 
 
 def test_attack_surface_focus_guidance_does_not_block_control_tool(tmp_path: Path) -> None:

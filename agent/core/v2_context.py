@@ -521,6 +521,9 @@ def _tool_capability_summary(value: Any) -> dict[str, Any]:
     return {
         "tool_id": str(tool.get("tool_id") or ""),
         "source": str(tool.get("source") or ""),
+        "tool_interface": str(tool.get("tool_interface") or ""),
+        "transport": str(tool.get("transport") or ""),
+        "execution_owner": str(tool.get("execution_owner") or ""),
         "binary": str(tool.get("binary") or ""),
         "category": str(tool.get("category") or ""),
         "tool_group": str(tool.get("tool_group") or ""),
@@ -533,6 +536,7 @@ def _tool_capability_summary(value: Any) -> dict[str, Any]:
         "repair_hint": _clip(tool.get("repair_hint"), 220),
         "usage_hint": _clip(tool.get("usage_hint"), 260),
         "mcp_name": str(tool.get("mcp_name") or ""),
+        "external_mcp_server_id": str(tool.get("external_mcp_server_id") or ""),
     }
 
 

@@ -4,6 +4,7 @@ import shutil
 from pathlib import Path
 from typing import Any, Literal
 
+import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from agent.core.tool_discovery import compact_tool_inventory, discover_known_tools
@@ -12,6 +13,16 @@ from agent.integrations.mcp import mcp_bootstrap_tools
 
 
 AgentToolRole = Literal["supervisor", "web_asset_intelligence", "host_pentest"]
+ToolRuntimeInterface = Literal["builtin_function", "native_adapter", "external_mcp_client"]
+ToolRuntimeTransport = Literal[
+    "in_process",
+    "local_subprocess",
+    "mcp_stdio",
+    "mcp_http",
+    "http_service",
+    "none",
+]
+ToolExecutionOwner = Literal["control_plane", "host_runtime", "external_mcp_server", "operator"]
 
 
 class AgentToolCapability(BaseModel):
@@ -19,7 +30,10 @@ class AgentToolCapability(BaseModel):
 
     tool_id: str
     title: str
-    source: Literal["mcp_bootstrap", "v1_registry", "v2_web_runner", "known_kali"]
+    source: Literal["mcp_bootstrap", "v1_registry", "v2_web_runner", "known_kali", "external_mcp"]
+    tool_interface: ToolRuntimeInterface = "native_adapter"
+    transport: ToolRuntimeTransport = "in_process"
+    execution_owner: ToolExecutionOwner = "control_plane"
     binary: str
     category: str
     tool_group: str
@@ -41,6 +55,7 @@ class AgentToolCapability(BaseModel):
     notes: str = ""
     usage_hint: str = ""
     mcp_name: str | None = None
+    external_mcp_server_id: str | None = None
 
 
 class AgentToolGroupSummary(BaseModel):
@@ -69,11 +84,28 @@ class AgentToolCatalogRequest(BaseModel):
         "operator_gated",
     ] | None = None
     tools_path: str | None = None
+    mcp_servers_path: str | None = None
     allowed_tool_groups: tuple[str, ...] = Field(default_factory=tuple)
     blocked_tool_groups: tuple[str, ...] = Field(default_factory=tuple)
     max_tools: int = Field(default=32, ge=1, le=80)
     include_hidden: bool = False
     include_unregistered: bool = True
+
+
+class AgentExternalMCPServerStatus(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    server_id: str
+    enabled: bool = False
+    transport: Literal["stdio", "http"] = "stdio"
+    command: tuple[str, ...] = Field(default_factory=tuple)
+    url: str | None = None
+    allowed_agent_roles: tuple[AgentToolRole, ...] = Field(default_factory=tuple)
+    phases: tuple[str, ...] = Field(default_factory=tuple)
+    risk_level: str = "low"
+    availability: Literal["configured", "disabled", "invalid"] = "disabled"
+    prompt_hint: str = ""
+    notes: str = ""
 
 
 class AgentToolCapabilityCatalog(BaseModel):
@@ -83,12 +115,16 @@ class AgentToolCapabilityCatalog(BaseModel):
     agent_role: AgentToolRole
     current_phase: str
     tools_path: str
+    mcp_servers_path: str
     phase_filters: tuple[str, ...] = Field(default_factory=tuple)
     discovery_strategy: str
+    tool_runtime_model: str
     bootstrap_tools: tuple[AgentToolCapability, ...] = Field(default_factory=tuple)
     callable_tools: tuple[AgentToolCapability, ...] = Field(default_factory=tuple)
     unavailable_tools: tuple[AgentToolCapability, ...] = Field(default_factory=tuple)
     available_unregistered: tuple[AgentToolCapability, ...] = Field(default_factory=tuple)
+    external_mcp_servers: tuple[AgentExternalMCPServerStatus, ...] = Field(default_factory=tuple)
+    external_mcp_tools: tuple[AgentToolCapability, ...] = Field(default_factory=tuple)
     group_summaries: tuple[AgentToolGroupSummary, ...] = Field(default_factory=tuple)
     prompt_instructions: tuple[str, ...] = Field(default_factory=tuple)
     warnings: tuple[str, ...] = Field(default_factory=tuple)
@@ -100,6 +136,7 @@ def build_agent_tool_catalog(
     agent_role: AgentToolRole,
     current_phase: str,
     tools_path: str = "configs/tools.example.yaml",
+    mcp_servers_path: str = "configs/mcp_servers.example.yaml",
     allowed_tool_groups: tuple[str, ...] = (),
     blocked_tool_groups: tuple[str, ...] = (),
     max_tools: int = 32,
@@ -111,6 +148,14 @@ def build_agent_tool_catalog(
     phase_filters = _phase_filters(agent_role, current_phase)
     availability = _binary_availability(registry, include_hidden=True, warnings=warnings)
     bootstrap_tools = tuple(_bootstrap_capability(item) for item in mcp_bootstrap_tools())
+    external_mcp_servers = _load_external_mcp_servers(mcp_servers_path, warnings)
+    external_mcp_tools = _external_mcp_capabilities(
+        external_mcp_servers,
+        agent_role=agent_role,
+        phase_filters=phase_filters,
+        allowed_tool_groups=allowed_tool_groups,
+        blocked_tool_groups=blocked_tool_groups,
+    )
     native_tools = _native_v2_capabilities(
         agent_role=agent_role,
         current_phase=current_phase,
@@ -138,21 +183,26 @@ def build_agent_tool_catalog(
     callable_tools = tuple(tool for tool in deduped_target_tools if tool.callable)[:max_tools]
     unavailable_tools = tuple(tool for tool in deduped_target_tools if not tool.callable and tool.availability == "missing")[:max_tools]
     available_unregistered = tuple(tool for tool in unregistered if tool.callable or tool.availability == "available")[:max_tools]
-    group_summaries = _group_summaries((*callable_tools, *unavailable_tools, *available_unregistered))
+    group_summaries = _group_summaries((*callable_tools, *unavailable_tools, *available_unregistered, *external_mcp_tools))
     return AgentToolCapabilityCatalog(
         agent_role=agent_role,
         current_phase=current_phase,
         tools_path=tools_path,
+        mcp_servers_path=mcp_servers_path,
         phase_filters=phase_filters,
         discovery_strategy=(
-            "Use MCP bootstrap tools first: search capabilities, inspect exact schemas, read resources/prompts, "
-            "then call a registered tool through tool_call. Native V2 Web tools are planner/executor capabilities "
-            "owned by the control plane; V1 registry tools are Host runtime MCP capabilities."
+            "Expose a compact set of built-in function tools first: search capabilities, inspect exact schemas, "
+            "read resources/prompts, then call a registered native adapter through tool_call. Kali tools are "
+            "platform-owned native adapters with policy/parser/evidence metadata. External MCP is an optional "
+            "client connector layer for operator-provided MCP servers, not the default way to wrap local Kali tools."
         ),
+        tool_runtime_model="builtin_function_tools_plus_native_kali_adapters_with_optional_external_mcp_clients",
         bootstrap_tools=bootstrap_tools,
         callable_tools=callable_tools,
         unavailable_tools=unavailable_tools,
         available_unregistered=available_unregistered,
+        external_mcp_servers=external_mcp_servers,
+        external_mcp_tools=external_mcp_tools[:max_tools],
         group_summaries=group_summaries,
         prompt_instructions=_prompt_instructions(agent_role),
         warnings=tuple(_dedupe_strings(warnings)),
@@ -161,6 +211,9 @@ def build_agent_tool_catalog(
             "callable_tool_count": len(callable_tools),
             "unavailable_tool_count": len(unavailable_tools),
             "available_unregistered_count": len(available_unregistered),
+            "external_mcp_server_count": len(external_mcp_servers),
+            "enabled_external_mcp_server_count": sum(1 for server in external_mcp_servers if server.enabled),
+            "external_mcp_tool_count": len(external_mcp_tools),
             "group_count": len(group_summaries),
         },
     )
@@ -174,6 +227,111 @@ def _load_registry(tools_path: str, warnings: list[str]) -> ToolRegistry:
         registry = ToolRegistry([])
         registry.ensure_builtin_tools()
         return registry
+
+
+def _load_external_mcp_servers(path: str, warnings: list[str]) -> tuple[AgentExternalMCPServerStatus, ...]:
+    config_path = Path(path)
+    if not config_path.exists():
+        return ()
+    try:
+        raw = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError) as exc:
+        warnings.append(f"External MCP server config {path!r} could not be loaded: {exc}.")
+        return ()
+    servers = raw.get("servers") if isinstance(raw, dict) else None
+    if not isinstance(servers, list):
+        warnings.append(f"External MCP server config {path!r} does not contain a servers list.")
+        return ()
+    statuses: list[AgentExternalMCPServerStatus] = []
+    for item in servers:
+        if not isinstance(item, dict):
+            continue
+        server_id = str(item.get("id") or item.get("server_id") or "").strip()
+        if not server_id:
+            warnings.append(f"External MCP server config {path!r} contains a server without id.")
+            continue
+        enabled = bool(item.get("enabled", False))
+        transport = str(item.get("transport") or "stdio").strip().lower()
+        if transport not in {"stdio", "http"}:
+            statuses.append(
+                AgentExternalMCPServerStatus(
+                    server_id=server_id,
+                    enabled=enabled,
+                    transport="stdio",
+                    availability="invalid",
+                    notes=f"Invalid transport {transport!r}; expected stdio or http.",
+                )
+            )
+            continue
+        command = _string_tuple(item.get("command"))
+        url = str(item.get("url") or "").strip() or None
+        has_connector = (transport == "stdio" and bool(command)) or (transport == "http" and bool(url))
+        availability = "configured" if enabled and has_connector else ("disabled" if not enabled else "invalid")
+        statuses.append(
+            AgentExternalMCPServerStatus(
+                server_id=server_id,
+                enabled=enabled,
+                transport=transport,  # type: ignore[arg-type]
+                command=command,
+                url=url,
+                allowed_agent_roles=_agent_role_tuple(item.get("allowed_agent_roles")),
+                phases=_string_tuple(item.get("phases")),
+                risk_level=str(item.get("risk_level") or "low"),
+                availability=availability,  # type: ignore[arg-type]
+                prompt_hint=str(item.get("prompt_hint") or ""),
+                notes=str(item.get("notes") or ""),
+            )
+        )
+    return tuple(statuses)
+
+
+def _external_mcp_capabilities(
+    servers: tuple[AgentExternalMCPServerStatus, ...],
+    *,
+    agent_role: AgentToolRole,
+    phase_filters: tuple[str, ...],
+    allowed_tool_groups: tuple[str, ...],
+    blocked_tool_groups: tuple[str, ...],
+) -> tuple[AgentToolCapability, ...]:
+    rows: list[AgentToolCapability] = []
+    allowed_group, restriction = _allowed_by_groups("external_mcp", allowed_tool_groups, blocked_tool_groups)
+    for server in servers:
+        role_allowed = not server.allowed_agent_roles or agent_role in server.allowed_agent_roles
+        phase_allowed = not server.phases or _phase_matches(server.phases, phase_filters)
+        configured = server.enabled and server.availability == "configured" and role_allowed and phase_allowed
+        rows.append(
+            AgentToolCapability(
+                tool_id=f"external_mcp:{server.server_id}",
+                title=f"External MCP client connector: {server.server_id}",
+                source="external_mcp",
+                tool_interface="external_mcp_client",
+                transport="mcp_stdio" if server.transport == "stdio" else "mcp_http",
+                execution_owner="external_mcp_server",
+                binary="external",
+                category="external_mcp",
+                tool_group="external_mcp",
+                phases=server.phases or ("all",),
+                risk_level=server.risk_level,
+                availability="unknown" if configured else ("missing" if server.enabled else "internal"),
+                callable=False,
+                visible_to_llm=False,
+                missing_reason=None if configured else _external_mcp_missing_reason(server, role_allowed, phase_allowed),
+                repair_hint=restriction
+                or "Enable and validate this MCP connector, then import its concrete tool schemas before exposing them to the LLM.",
+                requires_adapter=True,
+                input_keys=("server_id", "tool_name", "arguments"),
+                output_parser="external_mcp_result_parser",
+                retry_strategies=("refresh_mcp_tool_list", "disable_external_connector", "switch_native_adapter"),
+                notes=server.notes
+                or "Optional user-provided MCP server. Local Kali tools should remain native NetSec adapters unless this is a genuinely external service.",
+                usage_hint=server.prompt_hint
+                or "External MCP tools are connector extensions; prefer built-in/native NetSec tools for Kali shell, files, search, and scanners.",
+                external_mcp_server_id=server.server_id,
+            )
+        )
+    if not allowed_group:
+        return tuple(row.model_copy(update={"repair_hint": restriction, "availability": "missing"}) for row in rows)
+    return tuple(rows)
 
 
 def _binary_availability(
@@ -200,6 +358,9 @@ def _bootstrap_capability(item: dict[str, Any]) -> AgentToolCapability:
         tool_id=name,
         title=str(item.get("title") or _title(name)),
         source="mcp_bootstrap",
+        tool_interface="builtin_function",
+        transport="in_process",
+        execution_owner="control_plane",
         binary="internal",
         category="mcp_bootstrap",
         tool_group="tool_orchestration",
@@ -290,6 +451,9 @@ def _native_capability(
         tool_id=str(spec["tool_id"]),
         title=str(spec["title"]),
         source="v2_web_runner",
+        tool_interface="native_adapter",
+        transport="local_subprocess" if binary != "internal" else "in_process",
+        execution_owner="control_plane",
         binary=binary,
         category="web_asset_intelligence",
         tool_group=tool_group,
@@ -334,6 +498,9 @@ def _registry_capabilities(
                 tool_id=tool.id,
                 title=_title(tool.id),
                 source="v1_registry",
+                tool_interface="native_adapter",
+                transport="in_process",
+                execution_owner="host_runtime",
                 binary=tool.binary,
                 category=tool.category,
                 tool_group=tool_group,
@@ -354,7 +521,7 @@ def _registry_capabilities(
                 retry_strategies=tool.retry_strategies,
                 notes=tool.notes or "",
                 usage_hint=_registry_usage_hint(tool.id, tool_group),
-                mcp_name=tool.id,
+                mcp_name=None,
             )
         )
     return tuple(rows)
@@ -372,6 +539,9 @@ def _available_unregistered_capabilities(registry: ToolRegistry, *, max_unregist
                 tool_id=f"unregistered:{binary}",
                 title=f"Available unregistered: {binary}",
                 source="known_kali",
+                tool_interface="native_adapter",
+                transport="local_subprocess",
+                execution_owner="operator",
                 binary=binary,
                 category=str(item.get("category") or "unknown"),
                 tool_group=_tool_group_for_registry_tool(binary, str(item.get("category") or "")),
@@ -394,6 +564,9 @@ def _available_unregistered_capabilities(registry: ToolRegistry, *, max_unregist
                 tool_id=f"helper:{binary}",
                 title=f"Specialized helper: {binary}",
                 source="known_kali",
+                tool_interface="native_adapter",
+                transport="local_subprocess",
+                execution_owner="operator",
                 binary=binary,
                 category=str(item.get("category") or "helper"),
                 tool_group="custom_probe",
@@ -581,6 +754,44 @@ def _dedupe_strings(values: Any) -> list[str]:
         seen.add(text)
         result.append(text)
     return result
+
+
+def _string_tuple(value: Any) -> tuple[str, ...]:
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        return tuple(part.strip() for part in value.split() if part.strip())
+    if isinstance(value, (list, tuple, set)):
+        return tuple(str(item).strip() for item in value if str(item).strip())
+    return (str(value).strip(),) if str(value).strip() else ()
+
+
+def _agent_role_tuple(value: Any) -> tuple[AgentToolRole, ...]:
+    roles: list[AgentToolRole] = []
+    for item in _string_tuple(value):
+        if item in {"supervisor", "web_asset_intelligence", "host_pentest"}:
+            roles.append(item)  # type: ignore[arg-type]
+    return tuple(roles)
+
+
+def _external_mcp_missing_reason(
+    server: AgentExternalMCPServerStatus,
+    role_allowed: bool,
+    phase_allowed: bool,
+) -> str | None:
+    if not server.enabled:
+        return "external MCP server is configured but disabled"
+    if server.availability == "invalid":
+        if server.transport == "stdio" and not server.command:
+            return "stdio MCP connector requires a command"
+        if server.transport == "http" and not server.url:
+            return "http MCP connector requires a url"
+        return "external MCP connector configuration is invalid"
+    if not role_allowed:
+        return "external MCP connector is not allowed for this Agent role"
+    if not phase_allowed:
+        return "external MCP connector is not allowed for this phase"
+    return None
 
 
 def _dict(value: Any) -> dict[str, Any]:

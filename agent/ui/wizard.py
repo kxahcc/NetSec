@@ -20,6 +20,7 @@ class StartOptions:
     base_url: str | None
     api_path: str | None
     auth_env: str | None
+    tool_client_mode: str | None
     mcp_client_mode: str | None
     mcp_remote_url: str | None
     mcp_stdio_command: str | None
@@ -293,6 +294,7 @@ def run_start_wizard(config: AppConfig) -> StartOptions:
         base_url=base_url,
         api_path=api_path,
         auth_env=auth_env,
+        tool_client_mode=_map_legacy_tool_client_mode(mcp_client_mode),
         mcp_client_mode=mcp_client_mode,
         mcp_remote_url=mcp_remote_url,
         mcp_stdio_command=mcp_stdio_command,
@@ -431,6 +433,16 @@ def _resume_checkpoint_summaries(
     ]
 
 
+def _map_legacy_tool_client_mode(value: str | None) -> str | None:
+    if not value:
+        return None
+    return {
+        "in_process": "native",
+        "stdio": "mcp_stdio",
+        "remote_http": "mcp_http",
+    }.get(value, value)
+
+
 def options_to_run_kwargs(options: StartOptions) -> dict[str, Any]:
     return {
         "provider": options.provider,
@@ -438,6 +450,7 @@ def options_to_run_kwargs(options: StartOptions) -> dict[str, Any]:
         "base_url": options.base_url,
         "api_path": options.api_path,
         "auth_env": options.auth_env,
+        "tool_client_mode": options.tool_client_mode,
         "mcp_client_mode": options.mcp_client_mode,
         "mcp_remote_url": options.mcp_remote_url,
         "mcp_stdio_command": options.mcp_stdio_command,
