@@ -139,6 +139,7 @@ def build_readiness_summary(
         action for action in runtime_worker_actions if action.status.value in {"proposed", "awaiting_user", "ready_for_retry"}
     )
     worker_pool_runners = _worker_pool_runner_status(events)
+    latest_dispatch_decision = _latest_runtime_dispatch_decision(events)
 
     categories = (
         _category(
@@ -470,6 +471,53 @@ def build_readiness_summary(
             ),
         ),
         _category(
+            "worker_pool_decision",
+            "Worker pool dispatch decision",
+            (
+                _check(
+                    "latest_dispatch_decision",
+                    "Latest safe-worker dispatch decision",
+                    _dispatch_decision_status(latest_dispatch_decision),
+                    _dispatch_decision_summary(latest_dispatch_decision),
+                    remediation=_dispatch_decision_remediation(latest_dispatch_decision),
+                    metadata=_dispatch_decision_metadata(latest_dispatch_decision),
+                ),
+                _check(
+                    "dispatch_missing_tools",
+                    "Dispatch Tool Runtime repair cues",
+                    "warn" if latest_dispatch_decision["missing_required_tool_ids"] else "ok",
+                    (
+                        f"{len(latest_dispatch_decision['missing_required_tool_ids'])} missing tool(s) were observed in the latest dispatch context: "
+                        f"{', '.join(latest_dispatch_decision['missing_required_tool_ids'][:8])}."
+                        if latest_dispatch_decision["missing_required_tool_ids"]
+                        else "Latest dispatch decision does not report missing required Tool Runtime tools."
+                    ),
+                    remediation="Install or configure the missing native Kali tools, then rerun Agent Context preflight or Worker Pool tick.",
+                    metadata={
+                        "missing_required_tool_ids": latest_dispatch_decision["missing_required_tool_ids"],
+                        "gated_tool_ids": latest_dispatch_decision["gated_tool_ids"],
+                    },
+                ),
+                _check(
+                    "dispatch_context_lanes",
+                    "Dispatch Knowledge/Skill/Evidence context lanes",
+                    "warn" if latest_dispatch_decision["deferred_lanes"] else "ok",
+                    (
+                        f"{len(latest_dispatch_decision['deferred_lanes'])} context lane(s) need review: "
+                        f"{', '.join(latest_dispatch_decision['deferred_lanes'][:8])}."
+                        if latest_dispatch_decision["deferred_lanes"]
+                        else "Latest dispatch decision does not report deferred Knowledge/Skill/conversation lanes."
+                    ),
+                    remediation="Import/reindex Knowledge, approve matching Skills, or collect target-bound evidence before retrying deferred workers.",
+                    metadata={
+                        "deferred_lanes": latest_dispatch_decision["deferred_lanes"],
+                        "blocker_categories": latest_dispatch_decision["blocker_categories"],
+                        "recommended_action_types": latest_dispatch_decision["recommended_action_types"],
+                    },
+                ),
+            ),
+        ),
+        _category(
             "evidence_recovery",
             "Evidence, recovery and reporting",
             (
@@ -520,7 +568,13 @@ def build_readiness_summary(
         ]
     )[:10]
     ready_for_stage2 = bool(approved_assessed and model_configured)
-    ready_for_kali_execution = bool(safe_bind and model_configured and not missing_core_tools)
+    ready_for_kali_execution = bool(
+        safe_bind
+        and model_configured
+        and not missing_core_tools
+        and not latest_dispatch_decision["missing_required_tool_ids"]
+        and latest_dispatch_decision["severity"] != "blocked"
+    )
     overall_status: ReadinessStatus
     if blockers:
         overall_status = "blocked"
@@ -562,6 +616,10 @@ def build_readiness_summary(
             "worker_pool_runner_count": int(worker_pool_runners["runner_count"]),
             "online_worker_pool_runner_count": int(worker_pool_runners["online_runner_count"]),
             "error_worker_pool_runner_count": int(worker_pool_runners["error_runner_count"]),
+            "latest_dispatch_decision_severity": str(latest_dispatch_decision["severity"]),
+            "latest_dispatch_decision_problem_count": int(latest_dispatch_decision["problem_count"]),
+            "latest_dispatch_missing_tool_count": len(latest_dispatch_decision["missing_required_tool_ids"]),
+            "latest_dispatch_deferred_lane_count": len(latest_dispatch_decision["deferred_lanes"]),
             "model_provider_configured": model_configured,
             "role_model_profile_count": role_count,
             "role_model_configured_count": role_ready_count,
@@ -621,6 +679,129 @@ def _worker_pool_runner_status(events: tuple[AgentEvent, ...], *, stale_after_se
         "error_runner_ids": error_ids[:8],
         "runners": sorted(rows, key=lambda row: str(row["last_seen_at"]), reverse=True)[:8],
         "stale_after_seconds": stale_after_seconds,
+    }
+
+
+def _latest_runtime_dispatch_decision(events: tuple[AgentEvent, ...]) -> dict[str, Any]:
+    for event in reversed(events):
+        if event.event_type not in {"agent_runtime.dispatch_loop_completed", "agent_runtime.dispatch_completed"}:
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        decision = payload.get("decision")
+        if isinstance(decision, dict):
+            return _normalize_dispatch_decision(decision, event=event)
+        return _normalize_dispatch_decision(
+            {
+                "severity": "idle",
+                "summary": f"Legacy {event.event_type} event has no structured dispatch decision.",
+                "next_action": "Run a new Worker Pool tick to generate structured dispatch decision metadata.",
+                "stop_reason_hint": str(payload.get("stop_reason") or "legacy_event_without_decision"),
+            },
+            event=event,
+        )
+    return _normalize_dispatch_decision(
+        {
+            "severity": "idle",
+            "summary": "No Worker Pool dispatch decision has been recorded yet.",
+            "next_action": "Materialize a worker plan and run a safe Worker Pool tick when ready.",
+            "stop_reason_hint": "no_dispatch_decision",
+        },
+        event=None,
+    )
+
+
+def _normalize_dispatch_decision(decision: dict[str, Any], *, event: AgentEvent | None) -> dict[str, Any]:
+    severity = str(decision.get("severity") or "idle")
+    if severity not in {"ok", "idle", "review", "action_required", "blocked"}:
+        severity = "review"
+    return {
+        "schema_version": str(decision.get("schema_version") or "netsec.agent_runtime_dispatch_decision/1"),
+        "severity": severity,
+        "summary": str(decision.get("summary") or "No dispatch decision summary was provided."),
+        "next_action": str(decision.get("next_action") or "Review Worker Pool state before continuing."),
+        "stop_reason_hint": str(decision.get("stop_reason_hint") or ""),
+        "requires_user_attention": bool(decision.get("requires_user_attention", severity in {"review", "action_required", "blocked"})),
+        "auto_retry_candidate_count": _int(decision.get("auto_retry_candidate_count")),
+        "problem_count": _int(decision.get("problem_count")),
+        "blocker_categories": _string_list(decision.get("blocker_categories")),
+        "failure_categories": _string_list(decision.get("failure_categories")),
+        "recommended_action_types": _string_list(decision.get("recommended_action_types")),
+        "missing_required_tool_ids": _string_list(decision.get("missing_required_tool_ids")),
+        "gated_tool_ids": _string_list(decision.get("gated_tool_ids")),
+        "deferred_lanes": _string_list(decision.get("deferred_lanes")),
+        "context_fingerprints": _string_list(decision.get("context_fingerprints")),
+        "task_cues": tuple(item for item in (decision.get("task_cues") or ()) if isinstance(item, dict))[:8],
+        "event_id": event.event_id if event else "",
+        "event_type": event.event_type if event else "",
+        "created_at": event.created_at.isoformat() if event else "",
+    }
+
+
+def _int(value: Any) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _string_list(value: Any) -> list[str]:
+    if not isinstance(value, (list, tuple)):
+        return []
+    return _dedupe([str(item).strip() for item in value if str(item).strip()])
+
+
+def _dispatch_decision_status(decision: dict[str, Any]) -> ReadinessStatus:
+    severity = str(decision.get("severity") or "idle")
+    if severity == "blocked":
+        return "blocked"
+    if severity in {"review", "action_required"}:
+        return "warn"
+    if severity == "idle":
+        return "pending"
+    return "ok"
+
+
+def _dispatch_decision_summary(decision: dict[str, Any]) -> str:
+    severity = str(decision.get("severity") or "idle")
+    problem_count = _int(decision.get("problem_count"))
+    summary = str(decision.get("summary") or "")
+    return f"{severity}: {summary} ({problem_count} problem cue(s))."
+
+
+def _dispatch_decision_remediation(decision: dict[str, Any]) -> str:
+    missing = _string_list(decision.get("missing_required_tool_ids"))
+    categories = set(_string_list(decision.get("blocker_categories")))
+    lanes = _string_list(decision.get("deferred_lanes"))
+    if missing:
+        return "Install/configure missing native Kali tools, then rerun Worker Pool service preflight or a safe Worker Pool tick."
+    if "knowledge_skill" in categories or any(lane.startswith(("knowledge:", "skill:")) for lane in lanes):
+        return "Update Knowledge/Skill sources, rebuild retrieval, approve matching Skills, then retry the deferred worker."
+    if "evidence_gap" in categories:
+        return "Open Evidence Explorer, collect target-bound proof, or downgrade the claim before retrying."
+    if "operator_gate" in categories:
+        return "Resolve the operator gate in the Web console; keep Host/RCE/L4/L5 on explicit Human Gate paths."
+    if str(decision.get("severity") or "") == "idle":
+        return "Materialize safe runtime tasks or approve Stage 1 assets before expecting Worker Pool progress."
+    return str(decision.get("next_action") or "Review latest Worker Pool decision before continuing.")
+
+
+def _dispatch_decision_metadata(decision: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "event_id": decision["event_id"],
+        "event_type": decision["event_type"],
+        "created_at": decision["created_at"],
+        "severity": decision["severity"],
+        "stop_reason_hint": decision["stop_reason_hint"],
+        "requires_user_attention": decision["requires_user_attention"],
+        "problem_count": decision["problem_count"],
+        "blocker_categories": decision["blocker_categories"],
+        "failure_categories": decision["failure_categories"],
+        "recommended_action_types": decision["recommended_action_types"],
+        "missing_required_tool_ids": decision["missing_required_tool_ids"],
+        "gated_tool_ids": decision["gated_tool_ids"],
+        "deferred_lanes": decision["deferred_lanes"],
+        "context_fingerprints": decision["context_fingerprints"],
+        "task_cues": decision["task_cues"],
     }
 
 

@@ -72,6 +72,7 @@ def build_engagement_report(
     all_evidence_refs = merge_evidence_refs(evidence_refs, host_evidence_refs)
     host_syncs_by_run = _syncs_by_run(host_evidence_syncs)
     agent_actions = collect_agent_action_candidates(events)
+    dispatch_decisions = _runtime_dispatch_decisions(events)
     sections = (
         _scope_section(engagement.scope_snapshot),
         _asset_section(assets),
@@ -81,6 +82,7 @@ def build_engagement_report(
         _host_run_section(host_runs, host_syncs_by_run=host_syncs_by_run),
         _host_evidence_section(host_evidence_syncs),
         _agent_action_section(agent_actions),
+        _runtime_dispatch_decision_section(dispatch_decisions),
         _remediation_section(assessment, flow),
         _flow_section(flow),
         _readiness_section(readiness),
@@ -101,6 +103,10 @@ def build_engagement_report(
         "runtime_worker_action_count": sum(
             1 for action in agent_actions if (action.source_plan_id or "").startswith("runtime-task:")
         ),
+        "runtime_dispatch_decision_count": len(dispatch_decisions),
+        "latest_runtime_dispatch_decision_severity": dispatch_decisions[0]["severity"] if dispatch_decisions else "unavailable",
+        "latest_runtime_dispatch_problem_count": int(dispatch_decisions[0]["problem_count"]) if dispatch_decisions else 0,
+        "latest_runtime_dispatch_missing_tool_count": len(dispatch_decisions[0]["missing_required_tool_ids"]) if dispatch_decisions else 0,
         "report_section_count": len(sections),
         "readiness_overall_status": readiness.overall_status if readiness else "unavailable",
         "readiness_ready_for_kali_execution": readiness.ready_for_kali_execution if readiness else False,
@@ -482,6 +488,152 @@ def _agent_action_section(agent_actions: tuple[Any, ...]) -> ReportSection:
         ),
         items=_bounded_items(items),
     )
+
+
+def _runtime_dispatch_decisions(events: tuple[AgentEvent, ...], *, limit: int = 12) -> tuple[dict[str, Any], ...]:
+    decisions: list[dict[str, Any]] = []
+    for event in reversed(events):
+        if event.event_type not in {"agent_runtime.dispatch_loop_completed", "agent_runtime.dispatch_completed"}:
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        raw_decision = payload.get("decision")
+        if isinstance(raw_decision, dict):
+            decision = _normalize_runtime_dispatch_decision(raw_decision, event=event, payload=payload)
+        else:
+            decision = _normalize_runtime_dispatch_decision(
+                {
+                    "severity": "idle",
+                    "summary": f"Legacy {event.event_type} event has no structured dispatch decision.",
+                    "next_action": "Run a new Worker Pool dispatch to produce structured decision metadata.",
+                    "stop_reason_hint": str(payload.get("stop_reason") or "legacy_event_without_decision"),
+                },
+                event=event,
+                payload=payload,
+            )
+        decisions.append(decision)
+        if len(decisions) >= limit:
+            break
+    return tuple(decisions)
+
+
+def _normalize_runtime_dispatch_decision(
+    decision: dict[str, Any],
+    *,
+    event: AgentEvent,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    severity = str(decision.get("severity") or "idle").strip()
+    if severity not in {"ok", "idle", "review", "action_required", "blocked"}:
+        severity = "review"
+    dispatch_ids = _string_list(payload.get("dispatch_ids"))
+    dispatch_id = str(payload.get("dispatch_id") or "").strip()
+    if dispatch_id:
+        dispatch_ids = _dedupe_strings([dispatch_id, *dispatch_ids])
+    task_cues = tuple(item for item in (decision.get("task_cues") or ()) if isinstance(item, dict))[:8]
+    return {
+        "schema_version": str(decision.get("schema_version") or "netsec.agent_runtime_dispatch_decision/1"),
+        "severity": severity,
+        "summary": str(decision.get("summary") or "No Worker Pool dispatch decision summary was provided."),
+        "next_action": str(decision.get("next_action") or "Review Worker Pool state before continuing."),
+        "stop_reason_hint": str(decision.get("stop_reason_hint") or payload.get("stop_reason") or ""),
+        "requires_user_attention": bool(
+            decision.get("requires_user_attention", severity in {"review", "action_required", "blocked"})
+        ),
+        "auto_retry_candidate_count": _int_value(decision.get("auto_retry_candidate_count")),
+        "problem_count": _int_value(decision.get("problem_count")),
+        "blocker_categories": _string_list(decision.get("blocker_categories")),
+        "failure_categories": _string_list(decision.get("failure_categories")),
+        "recommended_action_types": _string_list(decision.get("recommended_action_types")),
+        "missing_required_tool_ids": _string_list(decision.get("missing_required_tool_ids")),
+        "gated_tool_ids": _string_list(decision.get("gated_tool_ids")),
+        "deferred_lanes": _string_list(decision.get("deferred_lanes")),
+        "context_fingerprints": _string_list(decision.get("context_fingerprints")),
+        "task_cues": task_cues,
+        "event_id": event.event_id,
+        "event_type": event.event_type,
+        "created_at": event.created_at.isoformat(),
+        "loop_id": str(payload.get("loop_id") or "").strip(),
+        "dispatch_id": dispatch_id,
+        "dispatch_ids": dispatch_ids,
+        "round_count": _int_value(payload.get("round_count")),
+        "claimed_task_count": _count_payload_items(payload, "claimed_task_ids", "claimed_task_count"),
+        "executed_task_count": _count_payload_items(payload, "executed_task_ids", "executed_task_count"),
+        "skipped_task_count": _count_payload_items(payload, "skipped_task_ids", "skipped_task_count"),
+        "task_result_count": _int_value(payload.get("task_result_count")),
+        "dry_run": bool(payload.get("dry_run", True)),
+    }
+
+
+def _runtime_dispatch_decision_section(decisions: tuple[dict[str, Any], ...]) -> ReportSection:
+    if not decisions:
+        return ReportSection(
+            section_id="runtime_dispatch_decisions",
+            title="Worker Pool dispatch decisions",
+            summary="No Worker Pool dispatch decision has been recorded yet.",
+        )
+    latest = decisions[0]
+    items = [
+        {
+            "severity": decision["severity"],
+            "event_type": decision["event_type"],
+            "created_at": decision["created_at"],
+            "dispatch": decision["loop_id"] or decision["dispatch_id"] or ", ".join(decision["dispatch_ids"][:3]),
+            "stop_reason_hint": decision["stop_reason_hint"],
+            "problem_count": decision["problem_count"],
+            "missing_required_tool_ids": decision["missing_required_tool_ids"][:8],
+            "deferred_lanes": decision["deferred_lanes"][:8],
+            "blocker_categories": decision["blocker_categories"][:8],
+            "recommended_action_types": decision["recommended_action_types"][:8],
+            "next_action": decision["next_action"],
+            "task_cues": _task_cue_summary(decision["task_cues"]),
+            "context_fingerprints": decision["context_fingerprints"][:4],
+        }
+        for decision in decisions
+    ]
+    return ReportSection(
+        section_id="runtime_dispatch_decisions",
+        title="Worker Pool dispatch decisions",
+        summary=(
+            f"{len(decisions)} recent Worker Pool dispatch decision(s). Latest severity is "
+            f"{latest['severity']} with {latest['problem_count']} problem cue(s)."
+        ),
+        items=_bounded_items(items),
+    )
+
+
+def _count_payload_items(payload: dict[str, Any], list_key: str, count_key: str) -> int:
+    value = payload.get(list_key)
+    if isinstance(value, (list, tuple)):
+        return len(value)
+    return _int_value(payload.get(count_key))
+
+
+def _string_list(value: Any) -> list[str]:
+    if not isinstance(value, (list, tuple)):
+        return []
+    return _dedupe_strings(str(item).strip() for item in value if str(item).strip())
+
+
+def _dedupe_strings(values: Any) -> list[str]:
+    seen: set[str] = set()
+    deduped: list[str] = []
+    for value in values:
+        text = str(value).strip()
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        deduped.append(text)
+    return deduped
+
+
+def _task_cue_summary(cues: tuple[dict[str, Any], ...]) -> list[str]:
+    summaries: list[str] = []
+    for cue in cues[:6]:
+        task_id = str(cue.get("task_id") or cue.get("worker_kind") or "task").strip()
+        status = str(cue.get("status") or cue.get("failure_category") or cue.get("blocker_category") or "review").strip()
+        hint = str(cue.get("summary") or cue.get("recommended_action") or cue.get("failure_category") or "").strip()
+        summaries.append(f"{task_id}:{status}" + (f" - {hint[:120]}" if hint else ""))
+    return summaries
 
 
 def _remediation_section(assessment: WebAssessmentRecord | None, flow: dict[str, Any]) -> ReportSection:

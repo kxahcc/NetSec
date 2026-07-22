@@ -1509,6 +1509,8 @@ def test_control_plane_api_controls_runtime_worker_pool_policy_and_tick() -> Non
         "/engagements/eng-agent-runtime-worker-pool-1/agent-runtime/worker-pool:tick",
         json={"reason": "run worker pool once"},
     ).json()
+    readiness_after_tick = client.get("/engagements/eng-agent-runtime-worker-pool-1/readiness")
+    report_after_tick = client.get("/engagements/eng-agent-runtime-worker-pool-1/report")
     paused = client.put(
         "/engagements/eng-agent-runtime-worker-pool-1/agent-runtime/worker-pool",
         json={
@@ -1537,6 +1539,23 @@ def test_control_plane_api_controls_runtime_worker_pool_policy_and_tick() -> Non
     assert ticked["loop"]["decision"]["severity"] in {"ok", "idle", "review"}
     assert ticked["status"]["latest_job"]["job_type"] == "dispatch_loop"
     assert ticked["status"]["latest_decision"]["schema_version"] == "netsec.agent_runtime_dispatch_decision/1"
+    assert readiness_after_tick.status_code == 200
+    readiness_payload = readiness_after_tick.json()
+    decision_category = next(
+        category for category in readiness_payload["categories"] if category["category_id"] == "worker_pool_decision"
+    )
+    assert readiness_payload["metrics"]["latest_dispatch_decision_severity"] in {"ok", "idle", "review"}
+    assert {check["check_id"] for check in decision_category["checks"]} >= {
+        "latest_dispatch_decision",
+        "dispatch_missing_tools",
+        "dispatch_context_lanes",
+    }
+    assert report_after_tick.status_code == 200
+    report_payload = report_after_tick.json()
+    assert report_payload["metrics"]["runtime_dispatch_decision_count"] >= 1
+    assert report_payload["metrics"]["latest_runtime_dispatch_decision_severity"] in {"ok", "idle", "review"}
+    assert "runtime_dispatch_decisions" in {section["section_id"] for section in report_payload["sections"]}
+    assert "Worker Pool dispatch decisions" in report_payload["markdown"]
     assert paused["desired_state"] == "paused"
     assert paused_tick["executed"] is False
     assert paused_tick["skipped_reason"] == "worker_pool_paused"
