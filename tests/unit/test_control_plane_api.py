@@ -32,6 +32,7 @@ from netsec_control_plane.agent_runtime import (  # noqa: E402
 )
 from netsec_control_plane.app import _host_agent_environment  # noqa: E402
 from netsec_control_plane.model_config import LocalModelConfigStore, ModelProviderDefaults, ModelProviderUpdate, ModelRoleProfileUpdate  # noqa: E402
+from netsec_control_plane.mcp_config import LocalMCPConnectorConfigStore  # noqa: E402
 from netsec_control_plane.host_scheduler import (  # noqa: E402
     HostRunExecutionPolicy,
     HostRunLaunch,
@@ -3924,6 +3925,69 @@ def test_control_plane_api_updates_model_provider_without_returning_secret() -> 
             "skill_distiller",
             "evidence_judge",
         }
+
+
+def test_control_plane_api_manages_external_mcp_connectors_and_tool_catalog() -> None:
+    with workspace_temp_dir("api-mcp-connectors") as temp_dir:
+        mcp_store = LocalMCPConnectorConfigStore(
+            config_path=temp_dir / "runtime" / "mcp-connectors.yaml",
+            defaults_path=temp_dir / "configs" / "mcp_servers.example.yaml",
+        )
+        client = TestClient(create_app(mcp_connector_store=mcp_store))
+
+        initial = client.get("/mcp-connectors")
+        updated = client.put(
+            "/mcp-connectors/ext-ticketing",
+            json={
+                "enabled": True,
+                "transport": "http",
+                "url": "http://127.0.0.1:9900/mcp",
+                "allowed_agent_roles": ["supervisor"],
+                "phases": ["report"],
+                "risk_level": "low",
+                "prompt_hint": "Use only for external report handoff after schema review.",
+                "notes": "unit test connector",
+                "expose_to_llm": False,
+                "require_schema_review": True,
+                "schema_review_status": "pending",
+                "approved_tool_names": [],
+                "actor_id": "operator",
+            },
+        )
+        catalog = client.post(
+            "/agent-tools:inspect",
+            json={"agent_role": "supervisor", "current_phase": "report", "max_tools": 16},
+        )
+        invalid = client.put(
+            "/mcp-connectors/ext-broken",
+            json={
+                "enabled": True,
+                "transport": "stdio",
+                "command": [],
+                "allowed_agent_roles": ["supervisor"],
+                "phases": ["report"],
+                "risk_level": "low",
+                "schema_review_status": "not_started",
+            },
+        )
+        deleted = client.delete("/mcp-connectors/ext-ticketing?actor_id=operator&reason=cleanup")
+
+        assert initial.status_code == 200
+        assert initial.json()["source"] == "generated_default"
+        assert updated.status_code == 200
+        assert updated.json()["source"] == "runtime_config"
+        assert updated.json()["connector"]["server_id"] == "ext-ticketing"
+        assert updated.json()["connector"]["availability"] == "configured"
+        assert catalog.status_code == 200
+        assert catalog.json()["mcp_servers_path"] == str(mcp_store.config_path)
+        assert any(server["server_id"] == "ext-ticketing" for server in catalog.json()["external_mcp_servers"])
+        assert catalog.json()["metrics"]["enabled_external_mcp_server_count"] >= 1
+        assert invalid.status_code == 200
+        assert invalid.json()["connector"]["availability"] == "invalid"
+        assert "ext-broken" in mcp_store.config_path.read_text(encoding="utf-8")
+        assert any(check["check_id"] == "stdio_command" and check["status"] == "blocked" for check in invalid.json()["connector"]["checks"])
+        assert deleted.status_code == 200
+        assert not any(connector["server_id"] == "ext-ticketing" for connector in deleted.json()["connectors"])
 
 
 def test_control_plane_api_updates_role_model_profiles_without_returning_secret() -> None:

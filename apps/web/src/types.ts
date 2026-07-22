@@ -468,6 +468,58 @@ export interface AgentExternalMCPServerStatus {
   notes: string;
 }
 
+export interface MCPConnectorValidationCheck {
+  check_id: string;
+  status: "ok" | "warn" | "blocked";
+  summary: string;
+  remediation: string;
+}
+
+export interface MCPConnectorStatus extends AgentExternalMCPServerStatus {
+  expose_to_llm: boolean;
+  require_schema_review: boolean;
+  schema_review_status: "not_started" | "pending" | "approved" | "rejected";
+  approved_tool_names: string[];
+  updated_at: string;
+  updated_by: string;
+  source: "runtime_config" | "example_default" | "generated_default";
+  checks: MCPConnectorValidationCheck[];
+}
+
+export interface MCPConnectorConfigResponse {
+  schema_version: string;
+  config_path: string;
+  defaults_path: string;
+  catalog_path: string;
+  source: "runtime_config" | "example_default" | "generated_default";
+  connectors: MCPConnectorStatus[];
+  metrics: Record<string, string | number | boolean>;
+  warnings: string[];
+}
+
+export interface MCPConnectorUpdateRequest {
+  enabled: boolean;
+  transport: "stdio" | "http";
+  command: string[];
+  url?: string | null;
+  allowed_agent_roles: string[];
+  phases: string[];
+  risk_level: "low" | "medium" | "high";
+  prompt_hint: string;
+  notes: string;
+  expose_to_llm: boolean;
+  require_schema_review: boolean;
+  schema_review_status: "not_started" | "pending" | "approved" | "rejected";
+  approved_tool_names: string[];
+  actor_id?: string;
+  reason?: string;
+}
+
+export interface MCPConnectorMutationResponse extends MCPConnectorConfigResponse {
+  connector?: MCPConnectorStatus | null;
+  reason: string;
+}
+
 export interface AgentToolCapabilityCatalog {
   schema_version: string;
   agent_role: string;

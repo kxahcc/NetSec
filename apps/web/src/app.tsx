@@ -81,6 +81,10 @@ import type {
   ModelProviderRoute,
   ModelRoleProfileStatusResponse,
   ModelRoleProfileUpdateRequest,
+  MCPConnectorConfigResponse,
+  MCPConnectorMutationResponse,
+  MCPConnectorStatus,
+  MCPConnectorUpdateRequest,
   OperatorIntakeCommitResponse,
   OperatorIntakeHistoryResponse,
   OperatorIntakePlan,
@@ -103,6 +107,8 @@ const AUTONOMY_MODES = ["auto", "bounded_exploration", "balanced_verification", 
 const CLAIM_LEVELS = ["none", "candidate", "attempted", "vulnerability", "rce", "command_primitive", "l4", "l5"];
 const KNOWLEDGE_STATUSES = ["active", "draft", "disabled", "deprecated", "rejected"];
 const SKILL_SUCCESS_LEVELS = ["stage1_candidate", "l3_candidate", "command_primitive", "l4_control", "l5_impact"];
+const MCP_AGENT_ROLES = ["supervisor", "web_asset_intelligence", "host_pentest"];
+const MCP_SCHEMA_REVIEW_STATUSES = ["not_started", "pending", "approved", "rejected"];
 const MODEL_AGENT_ROLES: ModelAgentRole[] = [
   "supervisor",
   "web_asset_intelligence",
@@ -276,6 +282,24 @@ function parseFallbackRoutes(value: string): ModelProviderRoute[] {
   });
 }
 
+function parseStringArrayJson(value: string, label: string): string[] {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return [];
+  }
+  const parsed = JSON.parse(trimmed) as unknown;
+  if (!Array.isArray(parsed)) {
+    throw new Error(`${label} must be a JSON array.`);
+  }
+  return parsed.map((item, index) => {
+    const text = String(item).trim();
+    if (!text) {
+      throw new Error(`${label} item ${index + 1} is empty.`);
+    }
+    return text;
+  });
+}
+
 function parseNumberRecord(value: string): Record<string, number> {
   const trimmed = value.trim();
   if (!trimmed) {
@@ -403,6 +427,14 @@ function roleProfileTone(profile?: RoleModelProviderStatus | null): string {
   return "danger";
 }
 
+function mcpConnectorTone(connector?: MCPConnectorStatus | null): string {
+  if (!connector) return "neutral";
+  if (connector.availability === "configured") return "ok";
+  if (connector.availability === "invalid") return "danger";
+  if (connector.enabled) return "warn";
+  return "neutral";
+}
+
 function actionStatusTone(status?: string): string {
   if (status === "ready_for_retry" || status === "completed") return "ok";
   if (status === "awaiting_user") return "warn";
@@ -492,6 +524,8 @@ export default function App() {
   const [modelProvider, setModelProvider] = useState<ModelProviderStatus | null>(null);
   const [roleProfiles, setRoleProfiles] = useState<RoleModelProviderStatus[]>([]);
   const [selectedModelRole, setSelectedModelRole] = useState<ModelAgentRole>("host_pentest");
+  const [mcpConnectorConfig, setMcpConnectorConfig] = useState<MCPConnectorConfigResponse | null>(null);
+  const [selectedMcpConnectorId, setSelectedMcpConnectorId] = useState("");
   const [currentEngagementId, setCurrentEngagementId] = useState(readStoredEngagementId);
   const [notice, setNotice] = useState("Ready.");
   const [knowledgeNotice, setKnowledgeNotice] = useState("Import or refresh runtime knowledge sources to manage the catalog.");
@@ -576,6 +610,22 @@ export default function App() {
     maxToolCalls: "",
     fallbackChainJson: "[]",
     notes: "",
+  });
+  const [mcpConnectorForm, setMcpConnectorForm] = useState({
+    serverId: "external-reference",
+    enabled: false,
+    transport: "stdio",
+    commandJson: "[\"npx\", \"-y\", \"@modelcontextprotocol/server-filesystem\", \"/tmp/netsec-mcp-readonly\"]",
+    url: "http://127.0.0.1:9900/mcp",
+    allowedAgentRoles: "supervisor",
+    phases: "report",
+    riskLevel: "low",
+    promptHint: "Use only after operator review of external MCP tool schemas.",
+    notes: "External MCP connector metadata; local Kali tools stay native NetSec adapters.",
+    exposeToLlm: false,
+    requireSchemaReview: true,
+    schemaReviewStatus: "not_started",
+    approvedToolNames: "",
   });
   const [knowledgeForm, setKnowledgeForm] = useState({
     query: "web asset intelligence",
@@ -820,6 +870,10 @@ export default function App() {
   const selectedRoleProfile = useMemo(
     () => roleProfiles.find((profile) => profile.role === selectedModelRole) || null,
     [roleProfiles, selectedModelRole],
+  );
+  const selectedMcpConnector = useMemo(
+    () => mcpConnectorConfig?.connectors.find((connector) => connector.server_id === selectedMcpConnectorId) || null,
+    [mcpConnectorConfig, selectedMcpConnectorId],
   );
   const hostModelProfile = useMemo(
     () => roleProfiles.find((profile) => profile.role === "host_pentest") || null,
@@ -1240,10 +1294,45 @@ export default function App() {
     });
   }, [selectedRoleProfile]);
 
+  useEffect(() => {
+    if (!mcpConnectorConfig?.connectors.length) {
+      setSelectedMcpConnectorId("");
+      return;
+    }
+    setSelectedMcpConnectorId((current) =>
+      current && mcpConnectorConfig.connectors.some((connector) => connector.server_id === current)
+        ? current
+        : mcpConnectorConfig.connectors[0]?.server_id || "",
+    );
+  }, [mcpConnectorConfig]);
+
+  useEffect(() => {
+    if (!selectedMcpConnector) {
+      return;
+    }
+    setMcpConnectorForm({
+      serverId: selectedMcpConnector.server_id,
+      enabled: selectedMcpConnector.enabled,
+      transport: selectedMcpConnector.transport,
+      commandJson: JSON.stringify(selectedMcpConnector.command || [], null, 2),
+      url: selectedMcpConnector.url || "",
+      allowedAgentRoles: selectedMcpConnector.allowed_agent_roles.join(", "),
+      phases: selectedMcpConnector.phases.join(", "),
+      riskLevel: selectedMcpConnector.risk_level,
+      promptHint: selectedMcpConnector.prompt_hint || "",
+      notes: selectedMcpConnector.notes || "",
+      exposeToLlm: selectedMcpConnector.expose_to_llm,
+      requireSchemaReview: selectedMcpConnector.require_schema_review,
+      schemaReviewStatus: selectedMcpConnector.schema_review_status,
+      approvedToolNames: selectedMcpConnector.approved_tool_names.join(", "),
+    });
+  }, [selectedMcpConnector]);
+
   async function refreshGlobal() {
     const [
       healthPayload,
       modelPayload,
+      mcpConnectorPayload,
       engagementPayload,
       passiveToolPayload,
       webToolPayload,
@@ -1254,6 +1343,7 @@ export default function App() {
     ] = await Promise.all([
       safe(api.health() as Promise<HealthStatus>),
       safe(api.modelProvider() as Promise<ModelProviderStatusResponse>),
+      safe(api.mcpConnectors() as Promise<MCPConnectorConfigResponse>),
       safe(api.listEngagements() as Promise<{ engagements: EngagementSummary[] }>),
       safe(api.passiveDiscoveryTools() as Promise<{ tools: ToolAvailability[] }>),
       safe(api.webSurfaceTools() as Promise<{ tools: ToolAvailability[] }>),
@@ -1267,6 +1357,7 @@ export default function App() {
       setModelProvider(modelPayload.model_provider);
       setRoleProfiles(modelPayload.role_profiles || []);
     }
+    if (mcpConnectorPayload) setMcpConnectorConfig(mcpConnectorPayload);
     if (engagementPayload) setEngagements(engagementPayload.engagements || []);
     if (passiveToolPayload) setPassiveTools(passiveToolPayload.tools || []);
     if (webToolPayload) setWebTools(webToolPayload.tools || []);
@@ -2443,6 +2534,61 @@ export default function App() {
     setNotice("Saved model provider metadata and runtime secret.");
   }
 
+  function mcpConnectorUpdateRequest(): MCPConnectorUpdateRequest {
+    const allowedRoles = splitListText(mcpConnectorForm.allowedAgentRoles);
+    const invalidRoles = allowedRoles.filter((role) => !MCP_AGENT_ROLES.includes(role));
+    if (invalidRoles.length) {
+      throw new Error(`Unsupported MCP connector Agent role(s): ${invalidRoles.join(", ")}.`);
+    }
+    return {
+      enabled: mcpConnectorForm.enabled,
+      transport: mcpConnectorForm.transport === "http" ? "http" : "stdio",
+      command: mcpConnectorForm.transport === "stdio" ? parseStringArrayJson(mcpConnectorForm.commandJson, "MCP command") : [],
+      url: mcpConnectorForm.transport === "http" ? blankToNull(mcpConnectorForm.url) : null,
+      allowed_agent_roles: allowedRoles,
+      phases: splitListText(mcpConnectorForm.phases),
+      risk_level: mcpConnectorForm.riskLevel === "high" || mcpConnectorForm.riskLevel === "medium" ? mcpConnectorForm.riskLevel : "low",
+      prompt_hint: mcpConnectorForm.promptHint,
+      notes: mcpConnectorForm.notes,
+      expose_to_llm: mcpConnectorForm.exposeToLlm,
+      require_schema_review: mcpConnectorForm.requireSchemaReview,
+      schema_review_status: MCP_SCHEMA_REVIEW_STATUSES.includes(mcpConnectorForm.schemaReviewStatus)
+        ? (mcpConnectorForm.schemaReviewStatus as MCPConnectorUpdateRequest["schema_review_status"])
+        : "not_started",
+      approved_tool_names: splitListText(mcpConnectorForm.approvedToolNames),
+      actor_id: "operator",
+      reason: "operator updated external MCP connector from Web console",
+    };
+  }
+
+  async function saveMcpConnector() {
+    const serverId = mcpConnectorForm.serverId.trim();
+    if (!serverId) {
+      throw new Error("MCP connector id is required.");
+    }
+    const payload = (await api.updateMcpConnector(serverId, mcpConnectorUpdateRequest())) as MCPConnectorMutationResponse;
+    setMcpConnectorConfig(payload);
+    setSelectedMcpConnectorId(payload.connector?.server_id || serverId);
+    setNotice(`Saved external MCP connector ${serverId}; availability ${payload.connector?.availability || "unknown"}.`);
+    if (currentEngagementId) {
+      await inspectAgentToolCatalog();
+    }
+  }
+
+  async function deleteMcpConnector() {
+    const serverId = mcpConnectorForm.serverId.trim() || selectedMcpConnectorId;
+    if (!serverId) {
+      throw new Error("Select an MCP connector first.");
+    }
+    const payload = (await api.deleteMcpConnector(serverId)) as MCPConnectorMutationResponse;
+    setMcpConnectorConfig(payload);
+    setSelectedMcpConnectorId(payload.connectors[0]?.server_id || "");
+    setNotice(`Deleted external MCP connector ${serverId}.`);
+    if (currentEngagementId) {
+      await inspectAgentToolCatalog();
+    }
+  }
+
   async function saveRoleModelProfile() {
     const fallbackChain = parseFallbackRoutes(roleModelForm.fallbackChainJson);
     const request: ModelRoleProfileUpdateRequest = {
@@ -3503,6 +3649,191 @@ export default function App() {
           <button onClick={() => runAction(saveRoleModelProfile, "Save role model profile failed")}>
             Save role model profile
           </button>
+
+          <h3>External MCP connectors</h3>
+          <p className="muted">
+            MCP is only for operator-provided external services. Kali shell, files, scanners, web search, Knowledge and Skills
+            remain native Tool Runtime capabilities.
+          </p>
+          <div className="summary-strip">
+            <Badge tone={mcpConnectorConfig?.source === "runtime_config" ? "ok" : "neutral"}>
+              {mcpConnectorConfig?.source || "loading"}
+            </Badge>
+            <span>{String(mcpConnectorConfig?.metrics.connector_count || 0)} connector(s)</span>
+            <span>{String(mcpConnectorConfig?.metrics.enabled_count || 0)} enabled</span>
+            <span>{String(mcpConnectorConfig?.metrics.configured_count || 0)} configured</span>
+            <span>{String(mcpConnectorConfig?.metrics.invalid_count || 0)} invalid</span>
+          </div>
+          <p className="muted">
+            Catalog path {compact(mcpConnectorConfig?.catalog_path, 58)} · runtime config{" "}
+            {compact(mcpConnectorConfig?.config_path, 58)}
+          </p>
+          <div className="form-grid two-col">
+            <label>
+              Existing connector
+              <select value={selectedMcpConnectorId} onChange={(event) => setSelectedMcpConnectorId(event.target.value)}>
+                <option value="">New connector...</option>
+                {mcpConnectorConfig?.connectors.map((connector) => (
+                  <option key={connector.server_id} value={connector.server_id}>
+                    {connector.server_id} / {connector.availability}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Connector ID
+              <input
+                value={mcpConnectorForm.serverId}
+                onChange={(event) => setMcpConnectorForm({ ...mcpConnectorForm, serverId: event.target.value })}
+              />
+            </label>
+            <label>
+              Transport
+              <select
+                value={mcpConnectorForm.transport}
+                onChange={(event) => setMcpConnectorForm({ ...mcpConnectorForm, transport: event.target.value })}
+              >
+                <option value="stdio">stdio</option>
+                <option value="http">http</option>
+              </select>
+            </label>
+            <label>
+              Risk
+              <select
+                value={mcpConnectorForm.riskLevel}
+                onChange={(event) => setMcpConnectorForm({ ...mcpConnectorForm, riskLevel: event.target.value })}
+              >
+                <option value="low">low</option>
+                <option value="medium">medium</option>
+                <option value="high">high</option>
+              </select>
+            </label>
+            <label>
+              Allowed roles
+              <input
+                placeholder="supervisor, web_asset_intelligence, host_pentest"
+                value={mcpConnectorForm.allowedAgentRoles}
+                onChange={(event) => setMcpConnectorForm({ ...mcpConnectorForm, allowedAgentRoles: event.target.value })}
+              />
+            </label>
+            <label>
+              Phases
+              <input
+                placeholder="report, asset_discovery"
+                value={mcpConnectorForm.phases}
+                onChange={(event) => setMcpConnectorForm({ ...mcpConnectorForm, phases: event.target.value })}
+              />
+            </label>
+          </div>
+          {mcpConnectorForm.transport === "stdio" ? (
+            <label>
+              stdio command JSON
+              <textarea
+                spellCheck={false}
+                value={mcpConnectorForm.commandJson}
+                onChange={(event) => setMcpConnectorForm({ ...mcpConnectorForm, commandJson: event.target.value })}
+              />
+            </label>
+          ) : (
+            <label>
+              MCP HTTP URL
+              <input
+                value={mcpConnectorForm.url}
+                onChange={(event) => setMcpConnectorForm({ ...mcpConnectorForm, url: event.target.value })}
+              />
+            </label>
+          )}
+          <div className="form-grid two-col">
+            <label>
+              Schema review
+              <select
+                value={mcpConnectorForm.schemaReviewStatus}
+                onChange={(event) => setMcpConnectorForm({ ...mcpConnectorForm, schemaReviewStatus: event.target.value })}
+              >
+                {MCP_SCHEMA_REVIEW_STATUSES.map((status) => (
+                  <option key={status} value={status}>
+                    {status}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Approved tool names
+              <input
+                placeholder="blank until schema review"
+                value={mcpConnectorForm.approvedToolNames}
+                onChange={(event) => setMcpConnectorForm({ ...mcpConnectorForm, approvedToolNames: event.target.value })}
+              />
+            </label>
+          </div>
+          <div className="checkbox-row">
+            <label>
+              <input
+                type="checkbox"
+                checked={mcpConnectorForm.enabled}
+                onChange={(event) => setMcpConnectorForm({ ...mcpConnectorForm, enabled: event.target.checked })}
+              />
+              Enabled
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={mcpConnectorForm.requireSchemaReview}
+                onChange={(event) => setMcpConnectorForm({ ...mcpConnectorForm, requireSchemaReview: event.target.checked })}
+              />
+              Require schema review
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={mcpConnectorForm.exposeToLlm}
+                onChange={(event) => setMcpConnectorForm({ ...mcpConnectorForm, exposeToLlm: event.target.checked })}
+              />
+              Expose reviewed tools to LLM
+            </label>
+          </div>
+          <label>
+            Prompt hint
+            <input
+              value={mcpConnectorForm.promptHint}
+              onChange={(event) => setMcpConnectorForm({ ...mcpConnectorForm, promptHint: event.target.value })}
+            />
+          </label>
+          <label>
+            Connector notes
+            <textarea
+              value={mcpConnectorForm.notes}
+              onChange={(event) => setMcpConnectorForm({ ...mcpConnectorForm, notes: event.target.value })}
+            />
+          </label>
+          <div className="button-row">
+            <button onClick={() => runAction(saveMcpConnector, "Save MCP connector failed")}>Save MCP connector</button>
+            <button onClick={() => runAction(deleteMcpConnector, "Delete MCP connector failed")}>Delete selected connector</button>
+            <button onClick={() => runAction(refreshGlobal, "Refresh MCP connectors failed")}>Refresh connectors</button>
+          </div>
+          {selectedMcpConnector ? (
+            <div className="callout">
+              <div className="worker-report-head">
+                <strong>{selectedMcpConnector.server_id}</strong>
+                <Badge tone={mcpConnectorTone(selectedMcpConnector)}>{selectedMcpConnector.availability}</Badge>
+              </div>
+              <ul className="compact-list">
+                {selectedMcpConnector.checks.slice(0, 4).map((check) => (
+                  <li key={check.check_id}>
+                    <strong>{check.check_id}</strong> <Badge tone={check.status === "ok" ? "ok" : check.status === "blocked" ? "danger" : "warn"}>{check.status}</Badge>
+                    <br />
+                    <span className="muted">{compact(check.summary, 150)}</span>
+                    {check.status !== "ok" && check.remediation ? (
+                      <>
+                        <br />
+                        <span className="muted">Fix: {compact(check.remediation, 150)}</span>
+                      </>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
         </Panel>
 
         <Panel title="Flow State" eyebrow="Supervisor guidance" span="span-8">

@@ -43,6 +43,18 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(body),
     }),
+  mcpConnectors: () => requestJson("/mcp-connectors"),
+  updateMcpConnector: (serverId: string, body: unknown) =>
+    requestJson(`/mcp-connectors/${encodeURIComponent(serverId)}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  deleteMcpConnector: (serverId: string, actorId = "operator", reason = "delete external MCP connector") => {
+    const params = new URLSearchParams({ actor_id: actorId, reason });
+    return requestJson(`/mcp-connectors/${encodeURIComponent(serverId)}?${params.toString()}`, {
+      method: "DELETE",
+    });
+  },
   createEngagement: (body: unknown) =>
     requestJson("/engagements", {
       method: "POST",

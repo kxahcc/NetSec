@@ -164,6 +164,12 @@ from .model_config import (
     ModelRoleProfileUpdate,
     RoleModelProviderStatus,
 )
+from .mcp_config import (
+    LocalMCPConnectorConfigStore,
+    MCPConnectorConfigResponse,
+    MCPConnectorMutationResponse,
+    MCPConnectorUpdate,
+)
 from .operator_intake import OperatorIntakeCommitRequest, OperatorIntakePlan, OperatorIntakeRequest
 from .operator_intake import build_operator_intake_plan
 from .readiness import ReadinessResponse, build_readiness_summary
@@ -1318,6 +1324,7 @@ def create_app(
     knowledge_catalog_store: KnowledgeCatalogStore | None = None,
     host_run_executor: HostRunExecutor | None = None,
     model_config_store: LocalModelConfigStore | None = None,
+    mcp_connector_store: LocalMCPConnectorConfigStore | None = None,
 ) -> FastAPI:
     active_settings = settings or ServerSettings()
     require_safe_bind(active_settings)
@@ -1325,6 +1332,7 @@ def create_app(
     active_skill_registry = skill_registry or SkillRegistry()
     active_skill_draft_store = skill_draft_store or SkillDraftStore()
     active_model_config_store = model_config_store or LocalModelConfigStore(active_settings.model_defaults)
+    active_mcp_connector_store = mcp_connector_store or LocalMCPConnectorConfigStore()
     active_knowledge_registry = knowledge_registry or KnowledgeRegistry()
     active_knowledge_sql_store = (
         KnowledgeSqlCatalogStore(active_settings.database_url) if active_settings.database_url else None
@@ -1355,6 +1363,7 @@ def create_app(
     app.state.knowledge_sql_store = active_knowledge_sql_store
     app.state.knowledge_catalog_store = active_knowledge_catalog_store
     app.state.model_config_store = active_model_config_store
+    app.state.mcp_connector_store = active_mcp_connector_store
     app.state.host_run_scheduler = active_host_scheduler
     _mount_operator_console(app)
 
@@ -1405,6 +1414,7 @@ def create_app(
                 agent_role="web_asset_intelligence",
                 current_phase=flow_state.current_phase,
                 tools_path=active_settings.tools_path,
+                mcp_servers_path=active_mcp_connector_store.catalog_path(),
                 allowed_tool_groups=web_tool_safety.allowed_tool_groups,
                 blocked_tool_groups=web_tool_safety.blocked_tool_groups,
                 include_hidden=False,
@@ -1414,6 +1424,7 @@ def create_app(
                 agent_role="host_pentest",
                 current_phase=flow_state.current_phase,
                 tools_path=active_settings.tools_path,
+                mcp_servers_path=active_mcp_connector_store.catalog_path(),
                 allowed_tool_groups=host_tool_safety.allowed_tool_groups,
                 blocked_tool_groups=host_tool_safety.blocked_tool_groups,
                 include_hidden=False,
@@ -2361,6 +2372,31 @@ def create_app(
             role_profiles=role_profiles,
         )
 
+    @app.get("/mcp-connectors", response_model=MCPConnectorConfigResponse)
+    def list_mcp_connectors() -> MCPConnectorConfigResponse:
+        return active_mcp_connector_store.response()
+
+    @app.put("/mcp-connectors/{server_id}", response_model=MCPConnectorMutationResponse)
+    def upsert_mcp_connector(
+        server_id: str,
+        request: MCPConnectorUpdate,
+    ) -> MCPConnectorMutationResponse:
+        try:
+            return active_mcp_connector_store.upsert(server_id, request)
+        except ValueError as exc:
+            raise ContractViolation(str(exc)) from exc
+
+    @app.delete("/mcp-connectors/{server_id}", response_model=MCPConnectorMutationResponse)
+    def delete_mcp_connector(
+        server_id: str,
+        actor_id: str = Query(default="operator", min_length=1, max_length=120),
+        reason: str = Query(default="delete external MCP connector", max_length=800),
+    ) -> MCPConnectorMutationResponse:
+        try:
+            return active_mcp_connector_store.delete(server_id, actor_id=actor_id, reason=reason)
+        except ValueError as exc:
+            raise ContractViolation(str(exc)) from exc
+
     @app.get("/", include_in_schema=False)
     def operator_console_root() -> RedirectResponse:
         return RedirectResponse(
@@ -2793,6 +2829,7 @@ def create_app(
             knowledge_sql_store=active_knowledge_sql_store,
             knowledge_embedding_provider=active_knowledge_embedding_provider,
             tools_path=active_settings.tools_path,
+            mcp_servers_path=active_mcp_connector_store.catalog_path(),
         )
         probe_run = WebSurfaceProbeWorker(
             runner=LocalWebSurfaceCommandRunner(),
@@ -3209,7 +3246,7 @@ def create_app(
             agent_role=agent_role,
             current_phase=request.current_phase or "report",
             tools_path=request.tools_path or active_settings.tools_path,
-            mcp_servers_path=request.mcp_servers_path or "configs/mcp_servers.example.yaml",
+            mcp_servers_path=request.mcp_servers_path or active_mcp_connector_store.catalog_path(),
             allowed_tool_groups=request.allowed_tool_groups,
             blocked_tool_groups=request.blocked_tool_groups,
             max_tools=request.max_tools,
@@ -3242,7 +3279,7 @@ def create_app(
             knowledge_sql_store=active_knowledge_sql_store,
             knowledge_embedding_provider=active_knowledge_embedding_provider,
             tools_path=request.tools_path or active_settings.tools_path,
-            mcp_servers_path=request.mcp_servers_path or "configs/mcp_servers.example.yaml",
+            mcp_servers_path=request.mcp_servers_path or active_mcp_connector_store.catalog_path(),
         )
         return context.tool_catalog
 
@@ -3258,6 +3295,7 @@ def create_app(
             knowledge_sql_store=active_knowledge_sql_store,
             knowledge_embedding_provider=active_knowledge_embedding_provider,
             tools_path=active_settings.tools_path,
+            mcp_servers_path=active_mcp_connector_store.catalog_path(),
         )
 
     @app.post(
@@ -3288,6 +3326,7 @@ def create_app(
             knowledge_sql_store=active_knowledge_sql_store,
             knowledge_embedding_provider=active_knowledge_embedding_provider,
             tools_path=active_settings.tools_path,
+            mcp_servers_path=active_mcp_connector_store.catalog_path(),
         )
         return _evaluate_agent_proposal(
             engagement_id=engagement_id,
@@ -3386,6 +3425,7 @@ def create_app(
             knowledge_sql_store=active_knowledge_sql_store,
             knowledge_embedding_provider=active_knowledge_embedding_provider,
             tools_path=active_settings.tools_path,
+            mcp_servers_path=active_mcp_connector_store.catalog_path(),
         )
         runner = None if request.profile.dry_run else LocalWebSurfaceCommandRunner()
         artifact_store = None if request.profile.dry_run else WebSurfaceArtifactStore()
@@ -4242,6 +4282,7 @@ def create_app(
             knowledge_sql_store=active_knowledge_sql_store,
             knowledge_embedding_provider=active_knowledge_embedding_provider,
             tools_path=active_settings.tools_path,
+            mcp_servers_path=active_mcp_connector_store.catalog_path(),
         )
         event = active_store.append_event(
             engagement_id,
@@ -4453,6 +4494,7 @@ def create_app(
                 knowledge_sql_store=active_knowledge_sql_store,
                 knowledge_embedding_provider=active_knowledge_embedding_provider,
                 tools_path=request.tools_path,
+                mcp_servers_path=active_mcp_connector_store.catalog_path(),
             )
             _write_host_agent_context_file(context_file, context)
             invocation = build_v1_run_invocation(
