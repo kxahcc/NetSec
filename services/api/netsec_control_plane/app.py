@@ -89,6 +89,7 @@ from netsec_web_intel_agent import (
     WebSurfaceToolAvailability,
 )
 
+from .agent_actions import collect_agent_action_candidates
 from .engagements import EngagementCreateRequest
 from .handoff import build_pentest_handoff
 from .host_evidence import (
@@ -1784,29 +1785,6 @@ def _record_web_surface_probe_assessment(
     return assessment, store.list_events(engagement_id)[-1]
 
 
-def collect_agent_action_candidates(events: tuple[AgentEvent, ...]) -> tuple[AgentActionCandidate, ...]:
-    candidates: dict[str, AgentActionCandidate] = {}
-    for event in events:
-        if event.event_type == "agent_action.candidates_created":
-            for raw_candidate in _list_of_dicts(event.payload.get("candidates")):
-                try:
-                    candidate = AgentActionCandidate.model_validate(raw_candidate)
-                except ValueError:
-                    continue
-                candidates[candidate.action_id] = candidate
-            continue
-        if event.event_type in {"agent_action.approved", "agent_action.rejected", "agent_action.completed"}:
-            raw_candidate = event.payload.get("candidate")
-            if not isinstance(raw_candidate, dict):
-                continue
-            try:
-                candidate = AgentActionCandidate.model_validate(raw_candidate)
-            except ValueError:
-                continue
-            candidates[candidate.action_id] = candidate
-    return tuple(sorted(candidates.values(), key=lambda item: (item.created_at, item.action_id), reverse=True))
-
-
 def _decide_agent_action_candidate(
     *,
     store: ControlPlaneStore,
@@ -2126,12 +2104,6 @@ def _agent_action_risk_from_safety_level(safety_level: str) -> AgentActionRisk:
     if "high" in normalized:
         return AgentActionRisk.HIGH_RISK_GATE
     return AgentActionRisk.STAGE1_SAFE_PROFILE
-
-
-def _list_of_dicts(value: object) -> tuple[dict[str, Any], ...]:
-    if not isinstance(value, list):
-        return ()
-    return tuple(item for item in value if isinstance(item, dict))
 
 
 def _skill_summary(skill: NetSecSkill) -> SkillSummary:

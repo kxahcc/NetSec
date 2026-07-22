@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowl
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
 from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore, ServerSettings, create_app, require_safe_bind  # noqa: E402
+from netsec_control_plane.agent_actions import append_host_run_action_candidates  # noqa: E402
 from netsec_control_plane.app import _host_agent_environment  # noqa: E402
 from netsec_control_plane.model_config import LocalModelConfigStore, ModelProviderDefaults, ModelProviderUpdate  # noqa: E402
 from netsec_control_plane.host_scheduler import (  # noqa: E402
@@ -30,6 +31,7 @@ from netsec_control_plane.host_scheduler import (  # noqa: E402
     HostRunLaunchResult,
     LocalHostRunExecutor,
 )
+from netsec_control_plane.recovery import build_host_run_recovery_response  # noqa: E402
 from agent.storage.evidence import EvidenceStore  # noqa: E402
 from agent.storage.session import SessionStore  # noqa: E402
 from netsec_knowledge_service import (  # noqa: E402
@@ -2284,6 +2286,21 @@ def test_control_plane_api_exposes_host_run_recovery_state() -> None:
         assert recovery["latest_checkpoint"]["is_latest"] is True
         assert recovery["transcript_tail"][-1]["event_type"] == "session_recap"
         assert recovery["latest_recap"]["recap"]["headline"] == "Recovered branch ready"
+
+        append_host_run_action_candidates(
+            store,
+            engagement_id,
+            updated,
+            actor="host_agent_supervisor",
+            recovery=build_host_run_recovery_response(engagement_id, updated),
+        )
+        actions = client.get(f"/engagements/{engagement_id}/agent-actions")
+
+        assert actions.status_code == 200
+        assert actions.json()["metrics"]["awaiting_user"] == 1
+        assert actions.json()["candidates"][0]["agent_role"] == "host_pentest"
+        assert actions.json()["candidates"][0]["action_type"] == "prepare_host_resume"
+        assert actions.json()["candidates"][0]["source_run_id"] == run_id
 
         resume = client.post(
             f"/engagements/{engagement_id}/host-runs/{run_id}:prepare-resume",

@@ -24,6 +24,7 @@ from netsec_control_plane.host_scheduler import (  # noqa: E402
     HostRunScheduler,
     LocalHostRunExecutor,
 )
+from netsec_control_plane.agent_actions import collect_agent_action_candidates  # noqa: E402
 from netsec_control_plane.host_evidence import collect_host_run_evidence_sync_records  # noqa: E402
 from agent.storage.evidence import EvidenceStore  # noqa: E402
 from agent.storage.session import SessionStore  # noqa: E402
@@ -126,7 +127,11 @@ def test_scheduler_records_immediate_executor_failure_as_terminal_event() -> Non
     assert updated.last_message == "missing binary"
     events = store.list_events(engagement_id)
     assert any(event.event_type == "host_run.completed" for event in events)
-    assert events[-1].event_type == "host_run.evidence_sync_failed"
+    assert any(event.event_type == "host_run.evidence_sync_failed" for event in events)
+    candidates = collect_agent_action_candidates(events)
+    assert {candidate.action_type for candidate in candidates} == {"sync_host_evidence", "inspect_host_recovery"}
+    assert all(candidate.agent_role == "host_pentest" for candidate in candidates)
+    assert all(candidate.source_run_id == run_id for candidate in candidates)
 
 
 def test_scheduler_auto_syncs_host_evidence_after_run_completion() -> None:
@@ -236,6 +241,70 @@ def test_scheduler_records_failed_evidence_sync_attempts() -> None:
         assert any(event.event_type == "host_run.evidence_sync_failed" for event in events)
         failed_event = next(event for event in events if event.event_type == "host_run.evidence_sync_failed")
         assert "no host evidence artifacts found" in str(failed_event.payload["reason"])
+        candidates = collect_agent_action_candidates(events)
+        assert any(candidate.action_type == "sync_host_evidence" for candidate in candidates)
+        assert any(candidate.risk == "local_environment" for candidate in candidates)
+
+
+def test_scheduler_creates_resume_action_when_failed_run_has_checkpoint() -> None:
+    with workspace_temp_dir("host-scheduler-resume-action") as temp_dir:
+        run_dir = temp_dir / "runtime" / "host-runs" / "host-scheduler-resume-action-1"
+        session = SessionStore(run_dir, "host-scheduler-1")
+        session.record_start(
+            config={"llm": {"provider": "deepseek_official", "model": "deepseek-chat"}},
+            intent={
+                "mode": "resume",
+                "planner": "llm_first",
+                "target_input_type": "host",
+                "selected_target": "www.example.test",
+            },
+            scope={
+                "allowed_hosts": ["example.test"],
+                "denied_hosts": [],
+                "allow_subnet_targets": False,
+                "max_hosts_per_run": 1,
+            },
+            tools=[{"tool_id": "nmap", "available": True}],
+            system_prompt="NetSec V2 operator prompt",
+        )
+        session.write_checkpoint(
+            {
+                "phase": "host_pentest",
+                "step_index": 7,
+                "event": "checkpoint.before_failure",
+                "pending_actions": ["resume"],
+                "last_control_action": "resume",
+                "last_control_reason": "failed after bounded proof loop",
+            }
+        )
+        latest_checkpoint = session.load_latest_checkpoint()
+        assert latest_checkpoint is not None
+
+        store, engagement_id, run_id = prepared_store()
+        scheduler = HostRunScheduler(
+            store,
+            executor=FakeExecutor(
+                HostRunLaunchResult(
+                    status=HostRunStatus.FAILED,
+                    exit_code=1,
+                    log_artifact_uri=str(run_dir),
+                    message="failed after checkpoint",
+                )
+            ),
+        )
+
+        scheduler.start_host_run(engagement_id, run_id, actor="operator")
+
+        candidates = collect_agent_action_candidates(store.list_events(engagement_id))
+        resume = next(candidate for candidate in candidates if candidate.action_type == "prepare_host_resume")
+
+        assert resume.agent_role == "host_pentest"
+        assert resume.source_run_id == run_id
+        assert resume.status == "awaiting_user"
+        assert resume.risk == "high_risk_gate"
+        assert resume.requires_user_confirmation is True
+        assert resume.retry_after_action is False
+        assert resume.suggested_profile_updates["host_resume.checkpoint"] == latest_checkpoint["checkpoint_id"]
 
 
 def test_scheduler_rejects_non_prepared_runs() -> None:

@@ -16,6 +16,7 @@ from agent.storage.session import SessionStore
 from netsec_v2_contracts import ContractViolation, HostRunRecord, HostRunStatus
 from netsec_host_agent_adapter import build_v1_resume_invocation
 
+from .agent_actions import append_host_run_action_candidates
 from .host_evidence import build_host_run_recovery_response, sync_host_run_evidence
 from .store import ControlPlaneStore
 
@@ -307,7 +308,7 @@ class HostRunScheduler:
     def _sync_host_evidence_if_available(self, engagement_id: str, run_id: str, *, actor: str) -> None:
         current = self.store.get_host_run(engagement_id, run_id)
         if not current.log_artifact_uri:
-            self.store.append_event(
+            event = self.store.append_event(
                 engagement_id,
                 event_type=HOST_EVIDENCE_SYNC_SKIPPED_EVENT,
                 actor=actor,
@@ -318,12 +319,28 @@ class HostRunScheduler:
                     "status": current.status.value,
                 },
             )
+            append_host_run_action_candidates(
+                self.store,
+                engagement_id,
+                current,
+                actor=actor,
+                evidence_sync_event=event,
+            )
             return
+        recovery = None
         try:
             recovery = build_host_run_recovery_response(engagement_id, current)
-            sync_host_run_evidence(self.store, engagement_id, current, actor=actor, recovery=recovery)
+            sync_response = sync_host_run_evidence(self.store, engagement_id, current, actor=actor, recovery=recovery)
+            append_host_run_action_candidates(
+                self.store,
+                engagement_id,
+                current,
+                actor=actor,
+                recovery=recovery,
+                evidence_sync_event=sync_response.event,
+            )
         except (FileNotFoundError, OSError, ValueError) as exc:
-            self.store.append_event(
+            event = self.store.append_event(
                 engagement_id,
                 event_type=HOST_EVIDENCE_SYNC_FAILED_EVENT,
                 actor=actor,
@@ -334,6 +351,14 @@ class HostRunScheduler:
                     "log_artifact_uri": current.log_artifact_uri,
                     "status": current.status.value,
                 },
+            )
+            append_host_run_action_candidates(
+                self.store,
+                engagement_id,
+                current,
+                actor=actor,
+                recovery=recovery,
+                evidence_sync_event=event,
             )
             return
 

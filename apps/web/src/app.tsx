@@ -120,6 +120,11 @@ function actionStatusTone(status?: string): string {
   return "neutral";
 }
 
+function hostActionCheckpoint(action: AgentActionCandidate): string {
+  const checkpoint = action.suggested_profile_updates?.["host_resume.checkpoint"];
+  return typeof checkpoint === "string" && checkpoint.trim() ? checkpoint : "latest";
+}
+
 function json(value: unknown): string {
   return JSON.stringify(value, null, 2);
 }
@@ -997,6 +1002,54 @@ export default function App() {
     );
   }
 
+  async function focusHostAgentAction(action: AgentActionCandidate) {
+    if (!currentEngagementId || !action.source_run_id) {
+      throw new Error("Host action is not bound to a Host run.");
+    }
+    setSelectedHostRunId(action.source_run_id);
+    await loadHostRunRecovery(currentEngagementId, action.source_run_id);
+    setNotice(`Focused Host run ${action.source_run_id} for ${compact(action.title, 72)}.`);
+  }
+
+  async function prepareResumeFromHostAction(action: AgentActionCandidate) {
+    if (!currentEngagementId || !action.source_run_id) {
+      throw new Error("Host resume action is not bound to a Host run.");
+    }
+    const checkpoint = hostActionCheckpoint(action);
+    const checkpointArg = checkpoint && checkpoint !== "latest" ? checkpoint : null;
+    const payload = (await api.prepareResumeHostRun(currentEngagementId, action.source_run_id, {
+      actor_id: "operator",
+      checkpoint: checkpointArg,
+    })) as HostRunResumeResponse;
+    setSelectedHostRunId(action.source_run_id);
+    setRecoveryCheckpointInput(checkpoint || "latest");
+    setHostRuns((current) => current.map((run) => (run.run_id === payload.host_run.run_id ? payload.host_run : run)));
+    setHostRunRecovery(payload.recovery);
+    await api.completeAgentAction(currentEngagementId, action.action_id, {
+      actor_id: "operator",
+      reason: `Prepared Host resume from ${checkpointArg || "latest"} via Agent Action queue.`,
+    });
+    await afterMutation(`Prepared Host resume for ${payload.host_run.run_id} from ${checkpointArg || "latest"}.`);
+  }
+
+  async function syncHostEvidenceFromAction(action: AgentActionCandidate) {
+    if (!currentEngagementId || !action.source_run_id) {
+      throw new Error("Host evidence action is not bound to a Host run.");
+    }
+    const payload = (await api.syncHostRunEvidence(currentEngagementId, action.source_run_id, {
+      actor_id: "operator",
+    })) as HostRunEvidenceSyncResponse;
+    setSelectedHostRunId(action.source_run_id);
+    setHostRunRecovery(payload.recovery);
+    setSelectedHostEvidenceSyncDetail(payload);
+    setSelectedHostEvidenceSyncId(payload.sync.sync_id);
+    await api.completeAgentAction(currentEngagementId, action.action_id, {
+      actor_id: "operator",
+      reason: `Synced ${payload.sync.evidence_ref_count} Host evidence reference(s) via Agent Action queue.`,
+    });
+    await afterMutation(`Synced Host evidence for ${payload.host_run.run_id}.`);
+  }
+
   async function runAction(action: () => Promise<void>, failurePrefix = "Action failed") {
     setBusy(true);
     try {
@@ -1575,6 +1628,8 @@ export default function App() {
             <ul className="compact-list">
               {agentActions.slice(0, 5).map((action) => {
                 const terminal = ["completed", "rejected", "superseded"].includes(action.status);
+                const isHostAction = action.agent_role === "host_pentest" && Boolean(action.source_run_id);
+                const isWebRetryAction = action.agent_role === "web_asset_intelligence";
                 return (
                 <li key={action.action_id}>
                   <div className="worker-report-head">
@@ -1607,26 +1662,58 @@ export default function App() {
                       >
                         Complete
                       </button>
-                      <button
-                        disabled={busy || action.status !== "ready_for_retry"}
-                        onClick={() => runAction(() => previewAgentActionRetry(action), "Retry preview failed")}
-                      >
-                        Preview retry
-                      </button>
-                      <button
-                        className="primary"
-                        disabled={busy || action.status !== "ready_for_retry"}
-                        onClick={() => runAction(() => runAgentActionRetry(action), "Safe retry failed")}
-                      >
-                        Run safe retry
-                      </button>
+                      {isWebRetryAction ? (
+                        <>
+                          <button
+                            disabled={busy || action.status !== "ready_for_retry"}
+                            onClick={() => runAction(() => previewAgentActionRetry(action), "Retry preview failed")}
+                          >
+                            Preview retry
+                          </button>
+                          <button
+                            className="primary"
+                            disabled={busy || action.status !== "ready_for_retry"}
+                            onClick={() => runAction(() => runAgentActionRetry(action), "Safe retry failed")}
+                          >
+                            Run safe retry
+                          </button>
+                        </>
+                      ) : null}
+                      {isHostAction ? (
+                        <>
+                          <button
+                            disabled={busy}
+                            onClick={() => runAction(() => focusHostAgentAction(action), "Focus Host run failed")}
+                          >
+                            Focus Host run
+                          </button>
+                          {action.action_type === "prepare_host_resume" ? (
+                            <button
+                              className="primary"
+                              disabled={busy || terminal}
+                              onClick={() => runAction(() => prepareResumeFromHostAction(action), "Prepare Host resume failed")}
+                            >
+                              Prepare resume
+                            </button>
+                          ) : null}
+                          {action.action_type === "sync_host_evidence" ? (
+                            <button
+                              className="primary"
+                              disabled={busy || terminal}
+                              onClick={() => runAction(() => syncHostEvidenceFromAction(action), "Sync Host evidence failed")}
+                            >
+                              Sync evidence
+                            </button>
+                          ) : null}
+                        </>
+                      ) : null}
                     </div>
                   </li>
                 );
               })}
             </ul>
           ) : (
-            <Empty>No repair/action candidates yet. Failed Web Agent tools will create reviewable actions here.</Empty>
+            <Empty>No repair/action candidates yet. Failed Web or Host Agent steps will create reviewable actions here.</Empty>
           )}
           {agentActionRetryPreview ? (
             <div className="retry-preview">

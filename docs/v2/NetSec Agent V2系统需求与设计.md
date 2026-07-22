@@ -143,12 +143,12 @@ Agent 间只通过版本化 handoff schema、event schema 和 evidence reference
 - 工具上下文裁剪：只向模型暴露当前阶段可用、已授权、配额允许且与目标相关的工具能力。
 - 知识与 Skill 检索边界：按技术栈、服务、漏洞族、风险模式、证据要求和新鲜度过滤，并携带来源引用。
 - 失败归因与修复闭环：区分工具缺失、参数错误、网络失败、依赖缺失、目标不适用、证据不足和策略阻断。
-- 修复动作候选与决策队列：失败归因先沉淀为 `repair_plan` 和 `AgentActionCandidate`，标明需用户确认、可安全重试、profile/readiness 建议和恢复指令；用户可对候选动作 approve、reject 或 mark completed，所有变化写入 append-only 事件；ready 动作可生成只读 retry preview，预先检查资产状态、配额、工具可用性和 dry-run 命令规划；用户显式触发 safe retry 后才执行 Stage 1 非破坏性 Web probe，并把新证据、新失败和状态变化继续写入审计事件；当前仍不自动扩大 scope、不自动改本地环境、不自动越过 preview/用户动作执行 retry。
+- 修复动作候选与决策队列：失败归因先沉淀为 `repair_plan` 和 `AgentActionCandidate`，标明需用户确认、可安全重试、profile/readiness 建议和恢复指令；用户可对候选动作 approve、reject 或 mark completed，所有变化写入 append-only 事件；ready Web 动作可生成只读 retry preview，预先检查资产状态、配额、工具可用性和 dry-run 命令规划；用户显式触发 safe retry 后才执行 Stage 1 非破坏性 Web probe，并把新证据、新失败和状态变化继续写入审计事件；Host 终态失败、证据同步失败/跳过和可恢复 checkpoint 会进入同一 Action Queue，提供 Focus Host run、Sync evidence、Prepare resume 等操作员动作，但 Host 的再次启动、RCE/L4/L5 仍保持原有人机门控；当前仍不自动扩大 scope、不自动改本地环境、不自动越过 preview/用户动作执行 retry。
 - 多 Agent 交互约束：worker 输出结构化事实、候选、证据引用和不确定性，Supervisor 决策是否进入下一阶段或请求用户确认。
 
 ## 10. Web 产品
 
-首发 UI 以操作台为第一屏，不做营销页。核心页面包括 Engagement 创建与 Scope 配置、资产表格、资产关系图、来源追踪、批量审批、配额调整、Web surface、技术栈、WAF/CDN、漏洞候选、两阶段流程图、实时事件、Host run、checkpoint、分支、高风险审批、Evidence Explorer、Knowledge 管理、Skill 审核、模型配置和统一报告。Alpha Evidence Explorer 先展示 Stage 1 Web assessment 的 target-bound evidence refs、artifact URI/hash、证据类型和可信度；Host Agent 证据回传后接入同一视图。
+首发 UI 以操作台为第一屏，不做营销页。核心页面包括 Engagement 创建与 Scope 配置、资产表格、资产关系图、来源追踪、批量审批、配额调整、Web surface、技术栈、WAF/CDN、漏洞候选、两阶段流程图、实时事件、Host run、checkpoint、分支、高风险审批、Evidence Explorer、Knowledge 管理、Skill 审核、模型配置和统一报告。Alpha Evidence Explorer 展示 Stage 1 Web assessment 的 target-bound evidence refs、artifact URI/hash、证据类型和可信度，也展示 Host evidence sync 历史、sync 详情、恢复胶囊、artifact 摘要和失败/恢复 Action Queue 入口。
 
 默认只绑定 `127.0.0.1`。非回环访问必须启用认证。模型供应商配置可在 Web 中编辑；key 进入本地 ignored secret 文件或后续 Keyring/Vault，不返回前端、不进入普通数据库字段、不写入命令行。API、OSINT、模型凭据最终由本地启动器从系统 Keyring/Vault 注入容器；数据库与前端不保存明文。
 
