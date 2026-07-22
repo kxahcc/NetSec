@@ -26,6 +26,11 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(body),
     }),
+  updateModelRoleProfile: (role: string, body: unknown) =>
+    requestJson(`/model-provider/roles/${encodeURIComponent(role)}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
   createEngagement: (body: unknown) =>
     requestJson("/engagements", {
       method: "POST",

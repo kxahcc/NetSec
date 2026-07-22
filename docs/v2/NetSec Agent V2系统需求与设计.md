@@ -111,7 +111,7 @@ V1 继续负责端口/服务复核、漏洞假设、Metasploit/PoC、proof-loop�
 
 Host run 在控制面中分为 `prepared` 与 `start` 两个显式用户动作。`prepared` 只生成 `PentestHandoff`、V1 invocation、隔离 namespace 和审计事件；`start` 才由 scheduler 启动 V1 进程。V2 默认 `handoffs:preview` 与 `host-runs:prepare` 要求目标资产已批准且已被 Web surface assessment 覆盖。V2 scheduler 不追加 `--execute` 或 `--confirmed`，也不允许从 V2 启动 `present` legacy path。高风险执行仍由 V1 的 Risk Mode、PolicyEngine、ScopeGuard 和 Human Gate 决定。
 
-模型 provider 元数据由 Web/API 配置并映射到 V1 CLI 的 `--provider`、`--model`、`--base-url`、`--api-path`、`--auth-env` 参数；API key 作为本地 runtime secret 注入 Host Agent 子进程环境，不写入 invocation 命令。
+模型 provider 元数据由 Web/API 配置并映射到 V1 CLI 的 `--provider`、`--model`、`--base-url`、`--api-path`、`--auth-env` 参数；API key 作为本地 runtime secret 注入 Host Agent 子进程环境，不写入 invocation 命令。V2 模型配置采用“全局默认 + 角色 Profile”的结构：Supervisor、Web Asset Intelligence、Host Pentest、Knowledge、Skill Distiller、Evidence Judge 均可配置 provider/model/base URL/API path/auth env、temperature、上下文/输出 token 限制、每 run token 预算、工具调用上限和 fallback chain。角色默认继承全局 provider，允许覆盖部分字段或使用完全独立 route；控制面只返回 env 名称、configured 状态、有效 route、预算和 fallback 健康，不返回 key 值。Host handoff、Agent Context Pack、Readiness 和 Web 控制台均以角色级 resolved profile 为准，使模型能力、预算和运行 gate 与具体 Agent 职责绑定。
 
 Host Agent 的成熟化改良包括配置驱动的 integration 环境。Metasploit RPC 默认通过 `configs/lab.example.yaml` 的 `integrations.metasploit` 声明 adapter、host、port、uri、ssl、username、password、workspace、timeout、auto-start 和可选 password env；本地实验默认密码为 `netsec-pass`，如环境变量存在则覆盖配置值。控制面可通过 `--runtime-config <path>` 读取本地复制配置。CLI、MCP 和 Web Host scheduler 都先应用该配置，再允许临时参数或 Web secret 覆盖。这样操作者可以在本地配置或 Web/launcher secret 注入中维护 Metasploit、模型与后续 OSINT 凭据，避免每次手工 export，同时保留 ScopeGuard、PolicyEngine、Risk Mode 和 Human Gate。
 

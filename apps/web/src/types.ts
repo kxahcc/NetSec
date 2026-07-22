@@ -18,6 +18,77 @@ export interface ModelProviderStatus {
   secret_configured_by?: string | null;
 }
 
+export type ModelAgentRole =
+  | "supervisor"
+  | "web_asset_intelligence"
+  | "host_pentest"
+  | "knowledge"
+  | "skill_distiller"
+  | "evidence_judge";
+
+export interface ModelProviderRoute {
+  provider: string;
+  model: string;
+  base_url: string | null;
+  api_path: string | null;
+  auth_env: string | null;
+  label: string;
+  reason: string;
+}
+
+export interface RoleModelProviderStatus extends ModelProviderStatus {
+  role: ModelAgentRole;
+  inherit_default: boolean;
+  inherited_from_default: boolean;
+  profile_provider: string | null;
+  profile_model: string | null;
+  profile_base_url: string | null;
+  profile_api_path: string | null;
+  profile_auth_env: string | null;
+  selected_route: string;
+  primary_configured: boolean;
+  fallback_count: number;
+  fallback_configured_count: number;
+  fallback_routes: ModelProviderRoute[];
+  fallback_chain: ModelProviderStatus[];
+  temperature: number | null;
+  max_context_tokens: number | null;
+  max_output_tokens: number | null;
+  per_run_token_budget: number | null;
+  max_tool_calls: number | null;
+  notes: string;
+}
+
+export interface ModelProviderStatusResponse {
+  model_provider: ModelProviderStatus;
+  role_profiles: RoleModelProviderStatus[];
+}
+
+export interface ModelRoleProfileUpdateRequest {
+  inherit_default: boolean;
+  provider?: string | null;
+  model?: string | null;
+  base_url?: string | null;
+  api_path?: string | null;
+  auth_env?: string | null;
+  temperature?: number | null;
+  max_context_tokens?: number | null;
+  max_output_tokens?: number | null;
+  per_run_token_budget?: number | null;
+  max_tool_calls?: number | null;
+  fallback_chain?: ModelProviderRoute[];
+  notes?: string;
+  api_key?: string | null;
+  clear_api_key?: boolean;
+  actor_id?: string;
+}
+
+export interface ModelRoleProfileStatusResponse {
+  model_provider: ModelProviderStatus;
+  role_profile: RoleModelProviderStatus;
+  role_profiles: RoleModelProviderStatus[];
+}
+
 export interface ScopeSnapshotSummary {
   snapshot_id: string;
   engagement_id: string;
@@ -231,7 +302,7 @@ export interface AgentContextResponse {
   host_run?: HostRunRecord | null;
   flow_state: FlowStateResponse;
   web_assessment: WebAssessmentResponse;
-  model_provider?: ModelProviderStatus | null;
+  model_provider?: RoleModelProviderStatus | null;
   skill_context: Record<string, unknown>;
   skill_recommendations: SkillRecommendation[];
   knowledge_query: Record<string, unknown>;
@@ -840,6 +911,7 @@ export interface AssetGraphResponse {
 }
 
 export interface HandoffPreviewResponse {
+  engagement_id?: string;
   handoffs: Array<{
     target: {
       asset_id: string;
@@ -852,4 +924,5 @@ export interface HandoffPreviewResponse {
   invocations: Array<{
     command: string[];
   }>;
+  model_provider?: RoleModelProviderStatus;
 }

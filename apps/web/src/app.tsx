@@ -33,9 +33,15 @@ import type {
   KnowledgeIndexRunListResponse,
   KnowledgeSearchHit,
   KnowledgeSearchResponse,
+  ModelAgentRole,
   ModelProviderStatus,
+  ModelProviderStatusResponse,
+  ModelProviderRoute,
+  ModelRoleProfileStatusResponse,
+  ModelRoleProfileUpdateRequest,
   ReadinessResponse,
   ReportResponse,
+  RoleModelProviderStatus,
   SkillDraftSummary,
   SkillRecommendation,
   SkillSummary,
@@ -50,6 +56,23 @@ const AUTONOMY_MODES = ["auto", "bounded_exploration", "balanced_verification", 
 const CLAIM_LEVELS = ["none", "candidate", "attempted", "vulnerability", "rce", "command_primitive", "l4", "l5"];
 const KNOWLEDGE_STATUSES = ["active", "draft", "disabled", "deprecated", "rejected"];
 const SKILL_SUCCESS_LEVELS = ["stage1_candidate", "l3_candidate", "command_primitive", "l4_control", "l5_impact"];
+const MODEL_AGENT_ROLES: ModelAgentRole[] = [
+  "supervisor",
+  "web_asset_intelligence",
+  "host_pentest",
+  "knowledge",
+  "skill_distiller",
+  "evidence_judge",
+];
+
+const ROLE_LABELS: Record<ModelAgentRole, string> = {
+  supervisor: "Supervisor",
+  web_asset_intelligence: "Web Asset Agent",
+  host_pentest: "Host Pentest Agent",
+  knowledge: "Knowledge",
+  skill_distiller: "Skill Distiller",
+  evidence_judge: "Evidence Judge",
+};
 
 function readStoredEngagementId(): string {
   if (typeof window === "undefined") {
@@ -68,6 +91,61 @@ function csv(value: string): string[] {
 function compact(value: unknown, maxLength = 120): string {
   const text = String(value ?? "-");
   return text.length > maxLength ? `${text.slice(0, maxLength - 3)}...` : text;
+}
+
+function blankToNull(value: string): string | null {
+  const trimmed = value.trim();
+  return trimmed ? trimmed : null;
+}
+
+function optionalInt(value: string): number | null {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isFinite(parsed) || String(parsed) !== trimmed) {
+    throw new Error(`Expected an integer value, got ${trimmed}.`);
+  }
+  return parsed;
+}
+
+function optionalFloat(value: string): number | null {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const parsed = Number.parseFloat(trimmed);
+  if (!Number.isFinite(parsed)) {
+    throw new Error(`Expected a number value, got ${trimmed}.`);
+  }
+  return parsed;
+}
+
+function parseFallbackRoutes(value: string): ModelProviderRoute[] {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return [];
+  }
+  const parsed = JSON.parse(trimmed) as unknown;
+  if (!Array.isArray(parsed)) {
+    throw new Error("Fallback chain must be a JSON array.");
+  }
+  return parsed.map((item, index) => {
+    const route = objectValue(item);
+    if (!route || !route.provider || !route.model) {
+      throw new Error(`Fallback route ${index + 1} must include provider and model.`);
+    }
+    return {
+      provider: String(route.provider),
+      model: String(route.model),
+      base_url: typeof route.base_url === "string" && route.base_url.trim() ? route.base_url : null,
+      api_path: typeof route.api_path === "string" && route.api_path.trim() ? route.api_path : null,
+      auth_env: typeof route.auth_env === "string" && route.auth_env.trim() ? route.auth_env : null,
+      label: typeof route.label === "string" ? route.label : "",
+      reason: typeof route.reason === "string" ? route.reason : "",
+    };
+  });
 }
 
 function targetLabel(binding: Record<string, string | number | null> = {}): string {
@@ -117,6 +195,13 @@ function readinessTone(status?: string): string {
   if (status === "blocked") return "danger";
   if (status === "warn" || status === "pending") return "warn";
   return "neutral";
+}
+
+function roleProfileTone(profile?: RoleModelProviderStatus | null): string {
+  if (!profile) return "neutral";
+  if (profile.configured) return "ok";
+  if (profile.fallback_configured_count > 0) return "warn";
+  return "danger";
 }
 
 function actionStatusTone(status?: string): string {
@@ -185,6 +270,8 @@ function Empty({ children }: { children: React.ReactNode }) {
 export default function App() {
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [modelProvider, setModelProvider] = useState<ModelProviderStatus | null>(null);
+  const [roleProfiles, setRoleProfiles] = useState<RoleModelProviderStatus[]>([]);
+  const [selectedModelRole, setSelectedModelRole] = useState<ModelAgentRole>("host_pentest");
   const [currentEngagementId, setCurrentEngagementId] = useState(readStoredEngagementId);
   const [notice, setNotice] = useState("Ready.");
   const [knowledgeNotice, setKnowledgeNotice] = useState("Import or refresh runtime knowledge sources to manage the catalog.");
@@ -228,6 +315,23 @@ export default function App() {
     apiPath: "",
     authEnv: "DEEPSEEK_API_KEY",
     apiKey: "",
+  });
+  const [roleModelForm, setRoleModelForm] = useState({
+    inheritDefault: true,
+    provider: "",
+    model: "",
+    baseUrl: "",
+    apiPath: "",
+    authEnv: "",
+    apiKey: "",
+    clearApiKey: false,
+    temperature: "",
+    maxContextTokens: "",
+    maxOutputTokens: "",
+    perRunTokenBudget: "",
+    maxToolCalls: "",
+    fallbackChainJson: "[]",
+    notes: "",
   });
   const [knowledgeForm, setKnowledgeForm] = useState({
     query: "web asset intelligence",
@@ -307,6 +411,15 @@ export default function App() {
     () => engagements.find((engagement) => engagement.engagement_id === currentEngagementId) || null,
     [engagements, currentEngagementId],
   );
+  const selectedRoleProfile = useMemo(
+    () => roleProfiles.find((profile) => profile.role === selectedModelRole) || null,
+    [roleProfiles, selectedModelRole],
+  );
+  const hostModelProfile = useMemo(
+    () => roleProfiles.find((profile) => profile.role === "host_pentest") || null,
+    [roleProfiles],
+  );
+  const hostModelReady = Boolean(hostModelProfile?.configured ?? modelProvider?.configured);
   const selectedHostRun = useMemo(
     () => hostRuns.find((run) => run.run_id === selectedHostRunId) || null,
     [hostRuns, selectedHostRunId],
@@ -476,6 +589,29 @@ export default function App() {
     }));
   }, [modelProvider]);
 
+  useEffect(() => {
+    if (!selectedRoleProfile) {
+      return;
+    }
+    setRoleModelForm({
+      inheritDefault: selectedRoleProfile.inherit_default,
+      provider: selectedRoleProfile.profile_provider || "",
+      model: selectedRoleProfile.profile_model || "",
+      baseUrl: selectedRoleProfile.profile_base_url || "",
+      apiPath: selectedRoleProfile.profile_api_path || "",
+      authEnv: selectedRoleProfile.profile_auth_env || "",
+      apiKey: "",
+      clearApiKey: false,
+      temperature: selectedRoleProfile.temperature === null ? "" : String(selectedRoleProfile.temperature),
+      maxContextTokens: selectedRoleProfile.max_context_tokens === null ? "" : String(selectedRoleProfile.max_context_tokens),
+      maxOutputTokens: selectedRoleProfile.max_output_tokens === null ? "" : String(selectedRoleProfile.max_output_tokens),
+      perRunTokenBudget: selectedRoleProfile.per_run_token_budget === null ? "" : String(selectedRoleProfile.per_run_token_budget),
+      maxToolCalls: selectedRoleProfile.max_tool_calls === null ? "" : String(selectedRoleProfile.max_tool_calls),
+      fallbackChainJson: JSON.stringify(selectedRoleProfile.fallback_routes || [], null, 2),
+      notes: selectedRoleProfile.notes || "",
+    });
+  }, [selectedRoleProfile]);
+
   async function refreshGlobal() {
     const [
       healthPayload,
@@ -489,7 +625,7 @@ export default function App() {
       draftPayload,
     ] = await Promise.all([
       safe(api.health() as Promise<HealthStatus>),
-      safe(api.modelProvider() as Promise<{ model_provider: ModelProviderStatus }>),
+      safe(api.modelProvider() as Promise<ModelProviderStatusResponse>),
       safe(api.listEngagements() as Promise<{ engagements: EngagementSummary[] }>),
       safe(api.passiveDiscoveryTools() as Promise<{ tools: ToolAvailability[] }>),
       safe(api.webSurfaceTools() as Promise<{ tools: ToolAvailability[] }>),
@@ -499,7 +635,10 @@ export default function App() {
       safe(api.skillDrafts() as Promise<{ drafts: SkillDraftSummary[] }>),
     ]);
     if (healthPayload) setHealth(healthPayload);
-    if (modelPayload) setModelProvider(modelPayload.model_provider);
+    if (modelPayload) {
+      setModelProvider(modelPayload.model_provider);
+      setRoleProfiles(modelPayload.role_profiles || []);
+    }
     if (engagementPayload) setEngagements(engagementPayload.engagements || []);
     if (passiveToolPayload) setPassiveTools(passiveToolPayload.tools || []);
     if (webToolPayload) setWebTools(webToolPayload.tools || []);
@@ -792,10 +931,38 @@ export default function App() {
       auth_env: modelForm.authEnv || null,
       api_key: modelForm.apiKey || null,
       actor_id: "operator",
-    })) as { model_provider: ModelProviderStatus };
+    })) as ModelProviderStatusResponse;
     setModelProvider(payload.model_provider);
+    setRoleProfiles(payload.role_profiles || []);
     setModelForm((current) => ({ ...current, apiKey: "" }));
     setNotice("Saved model provider metadata and runtime secret.");
+  }
+
+  async function saveRoleModelProfile() {
+    const fallbackChain = parseFallbackRoutes(roleModelForm.fallbackChainJson);
+    const request: ModelRoleProfileUpdateRequest = {
+      inherit_default: roleModelForm.inheritDefault,
+      provider: blankToNull(roleModelForm.provider),
+      model: blankToNull(roleModelForm.model),
+      base_url: blankToNull(roleModelForm.baseUrl),
+      api_path: blankToNull(roleModelForm.apiPath),
+      auth_env: blankToNull(roleModelForm.authEnv),
+      temperature: optionalFloat(roleModelForm.temperature),
+      max_context_tokens: optionalInt(roleModelForm.maxContextTokens),
+      max_output_tokens: optionalInt(roleModelForm.maxOutputTokens),
+      per_run_token_budget: optionalInt(roleModelForm.perRunTokenBudget),
+      max_tool_calls: optionalInt(roleModelForm.maxToolCalls),
+      fallback_chain: fallbackChain,
+      notes: roleModelForm.notes,
+      api_key: roleModelForm.apiKey || null,
+      clear_api_key: roleModelForm.clearApiKey,
+      actor_id: "operator",
+    };
+    const payload = (await api.updateModelRoleProfile(selectedModelRole, request)) as ModelRoleProfileStatusResponse;
+    setModelProvider(payload.model_provider);
+    setRoleProfiles(payload.role_profiles || []);
+    setRoleModelForm((current) => ({ ...current, apiKey: "", clearApiKey: false }));
+    setNotice(`Saved ${ROLE_LABELS[selectedModelRole]} model profile without exposing secrets.`);
   }
 
   async function ingestCandidateAsset() {
@@ -1182,8 +1349,12 @@ export default function App() {
         </div>
         <div className="status-grid">
           <Badge tone={health?.status === "ok" ? "ok" : "warn"}>{health ? `${health.host}:${health.port}` : "API ..."}</Badge>
-          <Badge tone={modelProvider?.configured ? "ok" : "warn"}>
-            {modelProvider ? `${modelProvider.provider}/${modelProvider.model}` : "model ..."}
+          <Badge tone={hostModelReady ? "ok" : "warn"}>
+            {hostModelProfile
+              ? `host: ${hostModelProfile.provider}/${hostModelProfile.model}`
+              : modelProvider
+                ? `${modelProvider.provider}/${modelProvider.model}`
+                : "model ..."}
           </Badge>
           <Badge tone={flowState?.ready_for_handoff ? "ok" : "neutral"}>{flowState?.current_phase || "no engagement"}</Badge>
           <Badge tone={readinessTone(readiness?.overall_status)}>{readiness?.overall_status || "readiness ..."}</Badge>
@@ -1308,6 +1479,178 @@ export default function App() {
             </label>
           </div>
           <button onClick={() => runAction(saveModelProvider, "Save model provider failed")}>Save model config</button>
+
+          <h3>Role model profiles</h3>
+          <div className="summary-strip">
+            {roleProfiles.length ? (
+              roleProfiles.map((profile) => (
+                <button
+                  className="mini"
+                  key={profile.role}
+                  onClick={() => setSelectedModelRole(profile.role)}
+                  title={profile.notes || profile.role}
+                >
+                  {ROLE_LABELS[profile.role]}{" "}
+                  <Badge tone={roleProfileTone(profile)}>
+                    {profile.selected_route}:{profile.provider}/{profile.model}
+                  </Badge>
+                </button>
+              ))
+            ) : (
+              <span className="muted">Role profiles will appear after the API loads.</span>
+            )}
+          </div>
+          {selectedRoleProfile && (
+            <div className="callout">
+              <strong>{ROLE_LABELS[selectedRoleProfile.role]}</strong> 路 route {selectedRoleProfile.selected_route} 路{" "}
+              {selectedRoleProfile.configured ? "configured" : "needs key/provider"}
+              <br />
+              Budget: {selectedRoleProfile.per_run_token_budget || "-"} tokens 路 tool calls{" "}
+              {selectedRoleProfile.max_tool_calls ?? "-"} 路 fallback {selectedRoleProfile.fallback_configured_count}/
+              {selectedRoleProfile.fallback_count}
+            </div>
+          )}
+          <div className="form-grid two-col">
+            <label>
+              Role
+              <select
+                value={selectedModelRole}
+                onChange={(event) => setSelectedModelRole(event.target.value as ModelAgentRole)}
+              >
+                {MODEL_AGENT_ROLES.map((role) => (
+                  <option key={role} value={role}>
+                    {ROLE_LABELS[role]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Inherit global route
+              <select
+                value={roleModelForm.inheritDefault ? "true" : "false"}
+                onChange={(event) => setRoleModelForm({ ...roleModelForm, inheritDefault: event.target.value === "true" })}
+              >
+                <option value="true">Inherit default, allow role overrides</option>
+                <option value="false">Use independent role route</option>
+              </select>
+            </label>
+            <label>
+              Role provider
+              <input
+                placeholder={roleModelForm.inheritDefault ? "blank = inherit global provider" : "required"}
+                value={roleModelForm.provider}
+                onChange={(event) => setRoleModelForm({ ...roleModelForm, provider: event.target.value })}
+              />
+            </label>
+            <label>
+              Role model
+              <input
+                placeholder={roleModelForm.inheritDefault ? "blank = inherit global model" : "required"}
+                value={roleModelForm.model}
+                onChange={(event) => setRoleModelForm({ ...roleModelForm, model: event.target.value })}
+              />
+            </label>
+            <label>
+              Role base URL
+              <input value={roleModelForm.baseUrl} onChange={(event) => setRoleModelForm({ ...roleModelForm, baseUrl: event.target.value })} />
+            </label>
+            <label>
+              Role API path
+              <input value={roleModelForm.apiPath} onChange={(event) => setRoleModelForm({ ...roleModelForm, apiPath: event.target.value })} />
+            </label>
+            <label>
+              Role auth env
+              <input
+                placeholder={roleModelForm.inheritDefault ? "blank = inherit global env" : "e.g. HOST_MODEL_KEY"}
+                value={roleModelForm.authEnv}
+                onChange={(event) => setRoleModelForm({ ...roleModelForm, authEnv: event.target.value })}
+              />
+            </label>
+            <label>
+              Role API key
+              <input
+                type="password"
+                placeholder="write-only; never returned by API"
+                value={roleModelForm.apiKey}
+                onChange={(event) => setRoleModelForm({ ...roleModelForm, apiKey: event.target.value })}
+              />
+            </label>
+            <label>
+              Temperature
+              <input
+                type="number"
+                min="0"
+                max="2"
+                step="0.05"
+                value={roleModelForm.temperature}
+                onChange={(event) => setRoleModelForm({ ...roleModelForm, temperature: event.target.value })}
+              />
+            </label>
+            <label>
+              Max context tokens
+              <input
+                type="number"
+                min="1024"
+                value={roleModelForm.maxContextTokens}
+                onChange={(event) => setRoleModelForm({ ...roleModelForm, maxContextTokens: event.target.value })}
+              />
+            </label>
+            <label>
+              Max output tokens
+              <input
+                type="number"
+                min="128"
+                value={roleModelForm.maxOutputTokens}
+                onChange={(event) => setRoleModelForm({ ...roleModelForm, maxOutputTokens: event.target.value })}
+              />
+            </label>
+            <label>
+              Per-run token budget
+              <input
+                type="number"
+                min="1024"
+                value={roleModelForm.perRunTokenBudget}
+                onChange={(event) => setRoleModelForm({ ...roleModelForm, perRunTokenBudget: event.target.value })}
+              />
+            </label>
+            <label>
+              Max tool calls
+              <input
+                type="number"
+                min="0"
+                value={roleModelForm.maxToolCalls}
+                onChange={(event) => setRoleModelForm({ ...roleModelForm, maxToolCalls: event.target.value })}
+              />
+            </label>
+            <label>
+              Clear role key on save
+              <select
+                value={roleModelForm.clearApiKey ? "true" : "false"}
+                onChange={(event) => setRoleModelForm({ ...roleModelForm, clearApiKey: event.target.value === "true" })}
+              >
+                <option value="false">Keep current secret</option>
+                <option value="true">Clear secret for role auth env</option>
+              </select>
+            </label>
+          </div>
+          <label>
+            Fallback chain JSON
+            <textarea
+              spellCheck={false}
+              value={roleModelForm.fallbackChainJson}
+              onChange={(event) => setRoleModelForm({ ...roleModelForm, fallbackChainJson: event.target.value })}
+            />
+          </label>
+          <label>
+            Role notes
+            <textarea
+              value={roleModelForm.notes}
+              onChange={(event) => setRoleModelForm({ ...roleModelForm, notes: event.target.value })}
+            />
+          </label>
+          <button onClick={() => runAction(saveRoleModelProfile, "Save role model profile failed")}>
+            Save role model profile
+          </button>
         </Panel>
 
         <Panel title="Flow State" eyebrow="Supervisor guidance" span="span-8">
@@ -2447,9 +2790,9 @@ export default function App() {
         </Panel>
 
         <Panel title="Evidence & Host runs" eyebrow="Stage 2" span="span-6">
-          {!modelProvider?.configured && (
+          {!hostModelReady && (
             <div className="warning-box">
-              Configure the model provider before starting real Host Agent runs. Prepared runs remain reviewable.
+              Configure the Host Pentest Agent model profile before starting real Host Agent runs. Prepared runs remain reviewable.
             </div>
           )}
           {selectedSkillRefs.length > 0 && (
@@ -2486,7 +2829,7 @@ export default function App() {
                       <td>
                         <button
                           className="mini"
-                          disabled={run.status !== "prepared" || !modelProvider?.configured}
+                          disabled={run.status !== "prepared" || !hostModelReady}
                           onClick={() => runAction(() => startHostRun(run.run_id), "Start Host run failed")}
                         >
                           Start

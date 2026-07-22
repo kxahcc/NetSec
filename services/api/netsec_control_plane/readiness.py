@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from netsec_v2_contracts import AgentEvent, Asset, HostRunRecord
 
 from .host_evidence import collect_host_run_evidence_sync_records
-from .model_config import ModelProviderStatus
+from .model_config import RoleModelProviderStatus, ModelProviderStatus
 from .server import LOOPBACK_HOSTS, ServerSettings
 from .store import EngagementRecord, WebAssessmentRecord
 
@@ -86,6 +86,7 @@ def build_readiness_summary(
     skill_draft_count: int,
     knowledge_source_count: int,
     knowledge_schema_status: dict[str, Any] | None = None,
+    role_profiles: tuple[RoleModelProviderStatus, ...] = (),
 ) -> ReadinessResponse:
     """Build a read-only deployment and flow readiness summary.
 
@@ -117,6 +118,8 @@ def build_readiness_summary(
     evidence_ref_count = len(assessment.evidence_refs) if assessment else 0
     host_evidence_ref_count = sum(sync.evidence_ref_count for sync in syncs)
     model_configured = bool(model_provider and model_provider.configured)
+    role_ready_count = sum(1 for profile in role_profiles if profile.configured)
+    role_count = len(role_profiles)
     safe_bind = settings.host in LOOPBACK_HOSTS or settings.auth_enabled
     hybrid_retrieval_ready = _python_package_available("sklearn")
     knowledge_schema_check = _knowledge_schema_status(knowledge_schema_status)
@@ -177,6 +180,34 @@ def build_readiness_summary(
                         "model": model_provider.model if model_provider else "invalid",
                         "configured": model_configured,
                         "secret_configured_by": model_provider.secret_configured_by if model_provider else "",
+                    },
+                ),
+                _check(
+                    "role_model_profiles",
+                    "Role model profiles",
+                    "ok" if role_profiles and role_ready_count == role_count else ("warn" if role_profiles else "pending"),
+                    (
+                        f"{role_ready_count}/{role_count} role model profile(s) have a configured primary or fallback route."
+                        if role_profiles
+                        else "Role-level model profiles are not available in this readiness run."
+                    ),
+                    remediation="Configure role-level provider/model/budget/fallback policies from the Web console before multi-Agent beta runs.",
+                    metadata={
+                        "role_count": role_count,
+                        "role_ready_count": role_ready_count,
+                        "roles": [
+                            {
+                                "role": profile.role,
+                                "provider": profile.provider,
+                                "model": profile.model,
+                                "configured": profile.configured,
+                                "selected_route": profile.selected_route,
+                                "fallback_configured_count": profile.fallback_configured_count,
+                                "per_run_token_budget": profile.per_run_token_budget,
+                                "max_tool_calls": profile.max_tool_calls,
+                            }
+                            for profile in role_profiles
+                        ],
                     },
                 ),
             ),
@@ -388,6 +419,8 @@ def build_readiness_summary(
             "missing_tool_count": len(missing_tools),
             "missing_core_tool_count": len(missing_core_tools),
             "model_provider_configured": model_configured,
+            "role_model_profile_count": role_count,
+            "role_model_configured_count": role_ready_count,
             "knowledge_source_count": knowledge_source_count,
             "approved_skill_count": approved_skill_count,
             "skill_draft_count": skill_draft_count,

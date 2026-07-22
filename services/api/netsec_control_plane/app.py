@@ -106,9 +106,12 @@ from .host_evidence import (
 from .host_scheduler import HostRunExecutor, HostRunScheduler, LocalHostRunExecutor
 from .model_config import (
     LocalModelConfigStore,
+    ModelAgentRole,
     ModelProviderOverrides,
     ModelProviderStatus,
     ModelProviderUpdate,
+    ModelRoleProfileUpdate,
+    RoleModelProviderStatus,
 )
 from .readiness import ReadinessResponse, build_readiness_summary
 from .recovery import HostRunRecoveryResponse, build_host_run_recovery_response
@@ -517,7 +520,7 @@ class AgentContextResponse(BaseModel):
     host_run: HostRunRecord | None = None
     flow_state: FlowStateResponse
     web_assessment: WebAssessmentResponse
-    model_provider: ModelProviderStatus | None = None
+    model_provider: RoleModelProviderStatus | None = None
     skill_context: SkillRecommendationContext
     skill_recommendations: tuple[SkillRecommendation, ...] = Field(default_factory=tuple)
     knowledge_query: KnowledgeQuery
@@ -643,7 +646,7 @@ class HandoffPreviewResponse(BaseModel):
     package: AssetAssessmentPackage
     handoffs: tuple[PentestHandoff, ...]
     invocations: tuple[V1RunInvocation, ...]
-    model_provider: ModelProviderStatus
+    model_provider: RoleModelProviderStatus
     event: AgentEvent
 
 
@@ -655,7 +658,7 @@ class HostRunPrepareResponse(BaseModel):
     package: AssetAssessmentPackage
     handoffs: tuple[PentestHandoff, ...]
     invocations: tuple[V1RunInvocation, ...]
-    model_provider: ModelProviderStatus
+    model_provider: RoleModelProviderStatus
     host_runs: tuple[HostRunRecord, ...]
     event: AgentEvent
 
@@ -715,10 +718,23 @@ class ModelProviderStatusResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     model_provider: ModelProviderStatus
+    role_profiles: tuple[RoleModelProviderStatus, ...] = Field(default_factory=tuple)
 
 
 class ModelProviderUpdateRequest(ModelProviderUpdate):
     pass
+
+
+class ModelRoleProfileUpdateRequest(ModelRoleProfileUpdate):
+    pass
+
+
+class ModelRoleProfileStatusResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    model_provider: ModelProviderStatus
+    role_profile: RoleModelProviderStatus
+    role_profiles: tuple[RoleModelProviderStatus, ...] = Field(default_factory=tuple)
 
 
 @dataclass(frozen=True)
@@ -727,7 +743,7 @@ class Stage2HandoffBuild:
     package: AssetAssessmentPackage
     handoffs: tuple[PentestHandoff, ...]
     invocations: tuple[V1RunInvocation, ...]
-    model_provider: ModelProviderStatus
+    model_provider: RoleModelProviderStatus
 
 
 HOST_AGENT_INTEGRATION_ENV_KEYS = (
@@ -817,9 +833,11 @@ def create_app(
         events = active_store.list_events(engagement_id)
         model_provider_error = None
         try:
-            model_provider = active_model_config_store.get_status()
+            model_provider = active_model_config_store.get_role_status("host_pentest")
+            role_profiles = active_model_config_store.list_role_statuses()
         except ValueError as exc:
             model_provider = None
+            role_profiles = ()
             model_provider_error = str(exc)
         flow_state = _build_flow_state(
             engagement_id,
@@ -847,6 +865,7 @@ def create_app(
             flow_state=flow_state,
             model_provider=model_provider,
             model_provider_error=model_provider_error,
+            role_profiles=role_profiles,
             passive_tools=LocalPassiveCommandRunner().inspect_tools(),
             web_surface_tools=LocalWebSurfaceCommandRunner().inspect_tools(),
             approved_skill_count=len(active_skill_registry.list_skills(statuses=(SkillStatus.APPROVED,))),
@@ -862,7 +881,7 @@ def create_app(
         host_runs = active_store.list_host_runs(engagement_id)
         events = active_store.list_events(engagement_id)
         try:
-            model_provider = active_model_config_store.get_status()
+            model_provider = active_model_config_store.get_role_status("host_pentest")
         except ValueError:
             model_provider = None
         flow_state = _build_flow_state(
@@ -915,17 +934,39 @@ def create_app(
     def model_provider_status() -> ModelProviderStatusResponse:
         try:
             status = active_model_config_store.get_status()
+            role_profiles = active_model_config_store.list_role_statuses()
         except ValueError as exc:
             raise ContractViolation(str(exc)) from exc
-        return ModelProviderStatusResponse(model_provider=status)
+        return ModelProviderStatusResponse(model_provider=status, role_profiles=role_profiles)
 
     @app.put("/model-provider", response_model=ModelProviderStatusResponse)
     def update_model_provider(request: ModelProviderUpdateRequest) -> ModelProviderStatusResponse:
         try:
             status = active_model_config_store.update(ModelProviderUpdate.model_validate(request.model_dump()))
+            role_profiles = active_model_config_store.list_role_statuses()
         except ValueError as exc:
             raise ContractViolation(str(exc)) from exc
-        return ModelProviderStatusResponse(model_provider=status)
+        return ModelProviderStatusResponse(model_provider=status, role_profiles=role_profiles)
+
+    @app.put("/model-provider/roles/{role}", response_model=ModelRoleProfileStatusResponse)
+    def update_model_role_profile(
+        role: ModelAgentRole,
+        request: ModelRoleProfileUpdateRequest,
+    ) -> ModelRoleProfileStatusResponse:
+        try:
+            role_profile = active_model_config_store.update_role_profile(
+                role,
+                ModelRoleProfileUpdate.model_validate(request.model_dump()),
+            )
+            status = active_model_config_store.get_status()
+            role_profiles = active_model_config_store.list_role_statuses()
+        except ValueError as exc:
+            raise ContractViolation(str(exc)) from exc
+        return ModelRoleProfileStatusResponse(
+            model_provider=status,
+            role_profile=role_profile,
+            role_profiles=role_profiles,
+        )
 
     @app.get("/", include_in_schema=False)
     def operator_console_root() -> RedirectResponse:
@@ -936,7 +977,7 @@ def create_app(
     @app.get("/engagements", response_model=EngagementListResponse)
     def list_engagements() -> EngagementListResponse:
         try:
-            model_provider = active_model_config_store.get_status()
+            model_provider = active_model_config_store.get_role_status("host_pentest")
         except ValueError:
             model_provider = None
         summaries = tuple(
@@ -1303,7 +1344,7 @@ def create_app(
     def get_flow_state(engagement_id: str) -> FlowStateResponse:
         active_store.get_engagement(engagement_id)
         try:
-            model_provider = active_model_config_store.get_status()
+            model_provider = active_model_config_store.get_role_status("host_pentest")
         except ValueError:
             model_provider = None
         return _build_flow_state(
@@ -1329,7 +1370,7 @@ def create_app(
         host_runs = active_store.list_host_runs(engagement_id)
         events = active_store.list_events(engagement_id)
         try:
-            model_provider = active_model_config_store.get_status()
+            model_provider = active_model_config_store.get_role_status("host_pentest")
         except ValueError:
             model_provider = None
         flow_state = _build_flow_state(
@@ -2370,15 +2411,15 @@ def _build_agent_context_response(
     host_runs = store.list_host_runs(engagement_id)
     assessment = store.get_web_assessment(engagement_id)
     try:
-        model_provider = model_config_store.get_status()
+        flow_model_provider = model_config_store.get_role_status("host_pentest")
     except ValueError:
-        model_provider = None
+        flow_model_provider = None
     flow_state = _build_flow_state(
         engagement_id,
         assets=assets,
         assessment=assessment,
         host_runs=host_runs,
-        model_provider=model_provider,
+        model_provider=flow_model_provider,
     )
     target_assets = _select_agent_context_assets(
         engagement_id,
@@ -2390,6 +2431,10 @@ def _build_agent_context_response(
     )
     host_run = _select_agent_host_run(host_runs, request.host_run_id, target_assets)
     agent_role = _resolve_agent_role(request.agent_role, flow_state.current_phase, host_run=host_run)
+    try:
+        model_provider = model_config_store.get_role_status(agent_role)
+    except ValueError:
+        model_provider = None
     web_assessment = _web_assessment_response(engagement_id, assessment)
     skill_context = _build_agent_skill_context(
         target_assets=target_assets,
@@ -2455,6 +2500,7 @@ def _build_agent_context_response(
         "web_assessment": web_assessment.model_dump(mode="json"),
         "skill_recommendations": [rec.model_dump(mode="json") for rec in skill_recommendations],
         "knowledge_hits": [hit.model_dump(mode="json") for hit in knowledge_hits],
+        "model_provider": model_provider.model_dump(mode="json") if model_provider else None,
         "safety_policy": safety_policy.model_dump(mode="json"),
         "guidance_policy": guidance_policy.model_dump(mode="json"),
         "prompt_brief": prompt_brief.model_dump(mode="json"),
@@ -3611,7 +3657,7 @@ def _build_stage2_handoffs(
         for asset in selection.selected_assets
     )
     try:
-        model_provider = model_config_store.get_status(request.model_overrides)
+        model_provider = model_config_store.get_role_status("host_pentest", request.model_overrides)
     except ValueError as exc:
         raise ContractViolation(str(exc)) from exc
     invocations = tuple(

@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore, ServerSettings, create_app, require_safe_bind  # noqa: E402
 from netsec_control_plane.agent_actions import append_host_run_action_candidates  # noqa: E402
 from netsec_control_plane.app import _host_agent_environment  # noqa: E402
-from netsec_control_plane.model_config import LocalModelConfigStore, ModelProviderDefaults, ModelProviderUpdate  # noqa: E402
+from netsec_control_plane.model_config import LocalModelConfigStore, ModelProviderDefaults, ModelProviderUpdate, ModelRoleProfileUpdate  # noqa: E402
 from netsec_control_plane.host_scheduler import (  # noqa: E402
     HostRunExecutionPolicy,
     HostRunLaunch,
@@ -2463,6 +2463,88 @@ def test_control_plane_api_updates_model_provider_without_returning_secret() -> 
         assert "secret-from-web" not in body_text
         assert "secret-from-web" not in model_store.config_path.read_text(encoding="utf-8")
         assert model_store.effective_environment()["MODEL_API_KEY"] == "secret-from-web"
+        assert {profile["role"] for profile in updated.json()["role_profiles"]} >= {
+            "supervisor",
+            "web_asset_intelligence",
+            "host_pentest",
+            "knowledge",
+            "skill_distiller",
+            "evidence_judge",
+        }
+
+
+def test_control_plane_api_updates_role_model_profiles_without_returning_secret() -> None:
+    with workspace_temp_dir("api-role-model-provider") as temp_dir:
+        model_store = LocalModelConfigStore(
+            ModelProviderDefaults(),
+            config_path=temp_dir / "config" / "model-provider.json",
+            secret_path=temp_dir / "secrets" / "model-provider.env",
+            environ={},
+        )
+        model_store.update(
+            ModelProviderUpdate(
+                provider="openai_compatible",
+                model="default-model",
+                base_url="https://models.example.test",
+                api_path="/v1/chat/completions",
+                auth_env="DEFAULT_MODEL_KEY",
+                api_key="default-secret",
+                actor_id="operator",
+            )
+        )
+        client = TestClient(create_app(model_config_store=model_store))
+
+        updated = client.put(
+            "/model-provider/roles/host_pentest",
+            json={
+                "inherit_default": False,
+                "provider": "openai_compatible",
+                "model": "host-specialist",
+                "base_url": "https://host-models.example.test",
+                "api_path": "/v1/chat/completions",
+                "auth_env": "HOST_MODEL_KEY",
+                "api_key": "host-secret",
+                "temperature": 0.1,
+                "max_context_tokens": 131072,
+                "max_output_tokens": 6144,
+                "per_run_token_budget": 1500000,
+                "max_tool_calls": 256,
+                "fallback_chain": [
+                    {
+                        "provider": "ollama",
+                        "model": "DeepHat-V1-7B",
+                        "base_url": "http://127.0.0.1:11434",
+                        "label": "local fallback",
+                    }
+                ],
+                "notes": "Host proof-loop specialist.",
+                "actor_id": "operator",
+            },
+        )
+        body_text = updated.text
+
+        assert updated.status_code == 200
+        role = updated.json()["role_profile"]
+        assert role["role"] == "host_pentest"
+        assert role["inherit_default"] is False
+        assert role["profile_provider"] == "openai_compatible"
+        assert role["profile_model"] == "host-specialist"
+        assert role["profile_auth_env"] == "HOST_MODEL_KEY"
+        assert role["provider"] == "openai_compatible"
+        assert role["model"] == "host-specialist"
+        assert role["configured"] is True
+        assert role["selected_route"] == "primary"
+        assert role["fallback_count"] == 1
+        assert role["fallback_routes"][0]["model"] == "DeepHat-V1-7B"
+        assert role["per_run_token_budget"] == 1500000
+        assert "host-secret" not in body_text
+        assert "default-secret" not in body_text
+        config_text = model_store.config_path.read_text(encoding="utf-8")
+        assert "host-secret" not in config_text
+        assert "default-secret" not in config_text
+        env = model_store.effective_environment()
+        assert env["DEFAULT_MODEL_KEY"] == "default-secret"
+        assert env["HOST_MODEL_KEY"] == "host-secret"
 
 
 def test_control_plane_api_reports_engagement_readiness_without_returning_secret() -> None:
@@ -2551,6 +2633,13 @@ def test_control_plane_api_reports_engagement_readiness_without_returning_secret
             "approved_skills",
             "skill_drafts",
         }
+        model_category = next(category for category in payload["categories"] if category["category_id"] == "model_provider")
+        assert {check["check_id"] for check in model_category["checks"]} >= {
+            "model_config",
+            "role_model_profiles",
+        }
+        assert payload["metrics"]["role_model_profile_count"] >= 6
+        assert payload["metrics"]["role_model_configured_count"] >= 6
         assert any(hint["tool"] == "httpx" for hint in payload["install_hints"])
         assert "secret-from-web" not in readiness.text
 
@@ -2637,6 +2726,94 @@ def test_control_plane_api_passes_configured_model_provider_to_host_invocation()
         assert "--auth-env" in command
         assert "MODEL_API_KEY" in command
         assert "secret-from-web" not in command
+
+
+def test_control_plane_api_uses_host_role_model_profile_for_handoff_and_context() -> None:
+    with workspace_temp_dir("api-host-role-model") as temp_dir:
+        model_store = LocalModelConfigStore(
+            ModelProviderDefaults(),
+            config_path=temp_dir / "config" / "model-provider.json",
+            secret_path=temp_dir / "secrets" / "model-provider.env",
+            environ={},
+        )
+        model_store.update_role_profile(
+            "host_pentest",
+            ModelRoleProfileUpdate(
+                inherit_default=False,
+                provider="openai_compatible",
+                model="host-specialist",
+                base_url="https://host-models.example.test",
+                api_path="/v1/chat/completions",
+                auth_env="HOST_MODEL_KEY",
+                api_key="host-secret",
+                temperature=0.1,
+                max_context_tokens=131072,
+                max_output_tokens=6144,
+                per_run_token_budget=1500000,
+                max_tool_calls=256,
+                actor_id="operator",
+            ),
+        )
+        client = TestClient(create_app(model_config_store=model_store))
+        client.post(
+            "/engagements",
+            json={
+                "engagement_id": "eng-host-role-model-api-1",
+                "root_domains": ["example.test"],
+            },
+        )
+        ingested = client.post(
+            "/engagements/eng-host-role-model-api-1/assets:ingest",
+            json={
+                "discoveries": [
+                    {
+                        "asset_type": "subdomain",
+                        "value": "www.example.test",
+                        "source_id": "manual-1",
+                        "source_type": "operator_manual",
+                    }
+                ]
+            },
+        )
+        asset_id = ingested.json()["assets"][0]["asset_id"]
+        client.post(
+            "/engagements/eng-host-role-model-api-1/assets:approve",
+            json={"asset_ids": [asset_id], "actor_id": "operator"},
+        )
+        client.post(
+            "/engagements/eng-host-role-model-api-1/web-surface:probe",
+            json={
+                "asset_ids": [asset_id],
+                "actor_id": "operator",
+                "profile": {
+                    "dry_run": True,
+                    "include_tlsx": False,
+                    "include_wafw00f": False,
+                    "include_cdncheck": False,
+                },
+            },
+        )
+
+        prepared = client.post(
+            "/engagements/eng-host-role-model-api-1/host-runs:prepare",
+            json={"asset_ids": [asset_id], "actor_id": "operator", "max_steps": 3},
+        )
+        context = client.post(
+            "/engagements/eng-host-role-model-api-1/agent-context",
+            json={"agent_role": "host_pentest", "asset_ids": [asset_id]},
+        )
+
+        command = prepared.json()["host_runs"][0]["invocation_command"]
+        assert prepared.status_code == 200
+        assert "host-specialist" in command
+        assert "https://host-models.example.test" in command
+        assert "HOST_MODEL_KEY" in command
+        assert "host-secret" not in prepared.text
+        assert context.status_code == 200
+        assert context.json()["model_provider"]["role"] == "host_pentest"
+        assert context.json()["model_provider"]["model"] == "host-specialist"
+        assert context.json()["model_provider"]["per_run_token_budget"] == 1500000
+        assert "host-secret" not in context.text
 
 
 def test_control_plane_api_reports_invalid_local_model_config_as_contract_error() -> None:

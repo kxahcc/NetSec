@@ -107,7 +107,7 @@ go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest
 export PATH="$PATH:$HOME/go/bin"
 ```
 
-常用 API/OSINT/model key 建议先通过 Web 界面配置模型 key；Knowledge Gateway 当前支持只读检索、运行时 catalog 和可选 embedding 索引，OSINT key 后续仍会接入 Knowledge/Connector 配置。当前可先用环境变量准备：
+常用 API/OSINT/model key 建议先通过 Web 界面配置模型 key。当前 Web 已支持全局默认模型与角色级模型 Profile：Supervisor、Web Asset Intelligence、Host Pentest、Knowledge、Skill Distiller、Evidence Judge 可分别配置 provider/model/base URL/API path/auth env/key、预算、工具调用上限和 fallback chain；key 只写入本地 ignored secret，不会回显。Knowledge Gateway 当前支持只读检索、运行时 catalog 和可选 embedding 索引，OSINT key 后续仍会接入 Knowledge/Connector 配置。当前也可先用环境变量准备：
 
 ```bash
 export DEEPSEEK_API_KEY="..."
@@ -184,10 +184,33 @@ python -m netsec_control_plane \
 curl http://127.0.0.1:8765/web-intel/passive-discovery/tools
 ```
 
-可选：检查模型配置状态。响应只会显示 env 名称和 configured 状态，不会返回 key：
+可选：检查模型配置状态。响应只会显示 env 名称、configured 状态、角色预算和 fallback 健康，不会返回 key：
 
 ```bash
 curl http://127.0.0.1:8765/model-provider
+```
+
+可选：用 API 更新某个角色模型 Profile。示例会让 Host Pentest Agent 使用独立 auth env，并保留一个 Ollama fallback；`api_key` 仍是 write-only：
+
+```bash
+curl -X PUT http://127.0.0.1:8765/model-provider/roles/host_pentest \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "inherit_default": false,
+    "provider": "deepseek_official",
+    "model": "deepseek-v4-pro",
+    "base_url": "https://api.deepseek.com",
+    "api_path": "/chat/completions",
+    "auth_env": "HOST_MODEL_KEY",
+    "api_key": "...",
+    "temperature": 0.1,
+    "per_run_token_budget": 1500000,
+    "max_tool_calls": 256,
+    "fallback_chain": [
+      {"provider": "ollama", "model": "DeepHat-V1-7B", "base_url": "http://127.0.0.1:11434", "api_path": "/api/chat", "auth_env": null, "label": "local fallback", "reason": "offline Kali fallback"}
+    ],
+    "actor_id": "operator"
+  }'
 ```
 
 创建 Engagement 后，可检查只读部署与流程 readiness。该接口只汇总状态，不执行工具、不写事件、不改变 gate：
@@ -206,7 +229,7 @@ curl http://127.0.0.1:8765/engagements/<engagement_id>/readiness
 | --- | --- | --- |
 | 1 | 创建 Engagement，输入授权 root domain | 页面显示 `ScopePolicySnapshot`，事件流出现 `engagement.created` |
 | 2 | 检查 Flow State | current phase 为 `asset_discovery`，recommended actions 提示运行 passive discovery 或导入候选资产 |
-| 3 | 检查 Readiness 面板并在 `Model Provider` 面板配置 provider/model/base URL/API path/auth env/key | Readiness 显示 loopback/auth、数据库、模型 key、Kali 工具、Stage2 gate、evidence/recovery、Knowledge/Skill 状态；key 不出现在响应、事件或命令中 |
+| 3 | 检查 Readiness 面板并在 `Model Provider` 面板配置全局 provider/model/base URL/API path/auth env/key；按需配置 Host/Web/Knowledge 等 Role model profiles | Readiness 显示 loopback/auth、数据库、全局与角色模型 key、Kali 工具、Stage2 gate、evidence/recovery、Knowledge/Skill 状态；key 不出现在响应、事件或命令中 |
 | 4 | 点击 `Run passive discovery` | Handoff 面板显示 dry-run planned commands；资产表出现 scope seed candidates；事件流出现 `passive_discovery.completed` 和 `assets.ingested`；Flow State 推进到 scope confirmation |
 | 5 | 点击 `Recommend skills` | Skill 面板展示 approved Skill 推荐，例如 `web-safe-recon`，用户可勾选 |
 | 6 | 可选：手工导入额外候选资产，例如 `www.example.test` | 资产表出现 `candidate`，事件流出现新的 `assets.ingested` |
