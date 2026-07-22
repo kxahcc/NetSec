@@ -491,6 +491,19 @@ export interface AgentRuntimeWorkerDescriptor {
   notes: string[];
 }
 
+export interface AgentRuntimeTaskLease {
+  lease_id: string;
+  task_id: string;
+  worker_id: string;
+  holder_id: string;
+  status: "active" | "released" | "expired";
+  acquired_at: string;
+  heartbeat_at: string;
+  expires_at: string;
+  heartbeat_count: number;
+  release_reason: string;
+}
+
 export interface AgentRuntimeTask {
   task_id: string;
   engagement_id: string;
@@ -508,6 +521,10 @@ export interface AgentRuntimeTask {
   context_fingerprint: string;
   session_id: string;
   priority: number;
+  attempt: number;
+  branch_id: string;
+  source_task_id?: string | null;
+  lease?: AgentRuntimeTaskLease | null;
   next_action: string;
   blockers: string[];
   evidence_refs: string[];
@@ -590,6 +607,41 @@ export interface AgentRuntimeTaskUpdateRequest {
   blockers?: string[];
   evidence_refs?: string[];
   context_fingerprint?: string;
+  actor_id?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface AgentRuntimeTaskLeaseRequest {
+  worker_id?: string;
+  holder_id?: string;
+  ttl_seconds?: number;
+  actor_id?: string;
+  note?: string;
+}
+
+export interface AgentRuntimeTaskHeartbeatRequest {
+  lease_id: string;
+  holder_id?: string;
+  ttl_seconds?: number;
+  actor_id?: string;
+  message?: string;
+}
+
+export interface AgentRuntimeTaskReleaseRequest {
+  lease_id?: string;
+  status?: string;
+  actor_id?: string;
+  reason?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface AgentRuntimeTaskRetryRequest {
+  branch_mode?: "retry" | "resume" | "fork";
+  status?: string;
+  title?: string;
+  objective?: string;
+  next_action?: string;
+  reason?: string;
   actor_id?: string;
   metadata?: Record<string, unknown>;
 }

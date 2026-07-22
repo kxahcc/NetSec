@@ -856,6 +856,96 @@ def test_control_plane_api_exposes_agent_runtime_board_and_task_updates() -> Non
     assert any(event["event_type"] == "agent_runtime.task_updated" for event in client.get("/engagements/eng-agent-runtime-1/events").json()["events"])
 
 
+def test_control_plane_api_supports_runtime_task_lease_heartbeat_release_and_retry() -> None:
+    client = TestClient(create_app())
+    client.post(
+        "/engagements",
+        json={"engagement_id": "eng-agent-runtime-lease-1", "root_domains": ["example.test"], "risk_mode": "full_lab"},
+    )
+    ingested = client.post(
+        "/engagements/eng-agent-runtime-lease-1/assets:ingest",
+        json={
+            "discoveries": [
+                {
+                    "asset_type": "subdomain",
+                    "value": "www.example.test",
+                    "source_id": "manual-1",
+                    "source_type": "operator_manual",
+                }
+            ]
+        },
+    )
+    asset_id = ingested.json()["assets"][0]["asset_id"]
+    client.post("/engagements/eng-agent-runtime-lease-1/assets:approve", json={"asset_ids": [asset_id], "actor_id": "operator"})
+    client.post("/engagements/eng-agent-runtime-lease-1/web-surface:probe", json={"asset_ids": [asset_id], "actor_id": "operator", "profile": {"dry_run": True}})
+    created = client.post(
+        "/engagements/eng-agent-runtime-lease-1/agent-runtime/tasks",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "title": "Leaseable task",
+            "objective": "Exercise runtime scheduler lease flow.",
+            "target_asset_ids": [asset_id],
+            "priority": 80,
+            "actor_id": "operator",
+        },
+    )
+    task_id = created.json()["task"]["task_id"]
+
+    leased = client.post(
+        f"/engagements/eng-agent-runtime-lease-1/agent-runtime/tasks/{task_id}:lease",
+        json={"holder_id": "worker-a", "ttl_seconds": 120, "actor_id": "operator", "note": "lease for scheduler smoke"},
+    )
+    assert leased.status_code == 200
+    assert leased.json()["task"]["lease"]["status"] == "active"
+
+    heartbeat = client.post(
+        f"/engagements/eng-agent-runtime-lease-1/agent-runtime/tasks/{task_id}:heartbeat",
+        json={
+            "lease_id": leased.json()["task"]["lease"]["lease_id"],
+            "holder_id": "worker-a",
+            "ttl_seconds": 120,
+            "actor_id": "operator",
+            "message": "still working",
+        },
+    )
+    assert heartbeat.status_code == 200
+    assert heartbeat.json()["task"]["lease"]["heartbeat_count"] == 1
+
+    released = client.post(
+        f"/engagements/eng-agent-runtime-lease-1/agent-runtime/tasks/{task_id}:release",
+        json={
+            "lease_id": heartbeat.json()["task"]["lease"]["lease_id"],
+            "status": "ready",
+            "actor_id": "operator",
+            "reason": "release after heartbeat smoke",
+        },
+    )
+    assert released.status_code == 200
+    assert released.json()["task"]["lease"]["status"] == "released"
+    assert released.json()["task"]["status"] == "ready"
+
+    branched = client.post(
+        f"/engagements/eng-agent-runtime-lease-1/agent-runtime/tasks/{task_id}:retry",
+        json={
+            "branch_mode": "fork",
+            "title": "Forked leaseable task",
+            "reason": "retry via fork branch",
+            "actor_id": "operator",
+        },
+    )
+    assert branched.status_code == 200
+    assert branched.json()["task"]["branch_id"]
+    assert branched.json()["task"]["source_task_id"] == task_id
+    assert branched.json()["task"]["attempt"] == 2
+
+    runtime = client.get("/engagements/eng-agent-runtime-lease-1/agent-runtime").json()
+    assert runtime["metrics"]["active_lease_count"] == 0
+    assert runtime["metrics"]["branched_task_count"] >= 1
+    assert any(task["task_id"] == branched.json()["task"]["task_id"] for task in runtime["tasks"])
+    assert any(event["event_type"] == "agent_runtime.task_leased" for event in client.get("/engagements/eng-agent-runtime-lease-1/events").json()["events"])
+    assert any(event["event_type"] == "agent_runtime.task_released" for event in client.get("/engagements/eng-agent-runtime-lease-1/events").json()["events"])
+
+
 def test_control_plane_api_evaluates_agent_proposals_against_autonomy_envelope() -> None:
     client = TestClient(create_app())
     client.post(

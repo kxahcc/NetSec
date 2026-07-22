@@ -94,11 +94,19 @@ from .agent_runtime import (
     AgentRuntimeContext,
     AgentRuntimeMutationResponse,
     AgentRuntimeSnapshot,
+    AgentRuntimeTaskHeartbeatRequest,
     AgentRuntimeTaskCreateRequest,
+    AgentRuntimeTaskLeaseRequest,
+    AgentRuntimeTaskReleaseRequest,
+    AgentRuntimeTaskRetryRequest,
     AgentRuntimeTaskUpdateRequest,
     build_agent_runtime_context_from_payload,
     build_agent_runtime_snapshot,
+    task_from_retry_request,
     task_from_create_request,
+    task_with_heartbeat,
+    task_with_lease,
+    task_with_release,
 )
 from .conformance import ConformanceReportResponse, build_conformance_report
 from .conversation_memory import (
@@ -1256,6 +1264,176 @@ def create_app(
         return AgentRuntimeMutationResponse(
             engagement_id=engagement_id,
             task=updated_task,
+            event=event,
+            snapshot=current_engagement_agent_runtime(engagement_id),
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:lease",
+        response_model=AgentRuntimeMutationResponse,
+    )
+    def lease_engagement_agent_runtime_task(
+        engagement_id: str,
+        task_id: str,
+        request: AgentRuntimeTaskLeaseRequest,
+    ) -> AgentRuntimeMutationResponse:
+        snapshot = current_engagement_agent_runtime(engagement_id)
+        task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
+        if task is None:
+            raise ContractViolation(f"unknown agent runtime task {task_id}")
+        if task.status in {"completed", "failed"}:
+            raise ContractViolation("completed or failed tasks cannot be leased")
+        current_lease = task.lease
+        if current_lease is not None and current_lease.status == "active" and current_lease.expires_at > datetime.now(timezone.utc):
+            raise ContractViolation(f"task {task_id} already has an active lease")
+        leased_task = task_with_lease(task, request)
+        event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.task_leased",
+            actor=request.actor_id,
+            payload={
+                "task_id": task_id,
+                "lease": leased_task.lease.model_dump(mode="json") if leased_task.lease else None,
+                "worker_id": request.worker_id or task.worker_kind,
+                "holder_id": request.holder_id,
+                "note": request.note,
+            },
+        )
+        return AgentRuntimeMutationResponse(
+            engagement_id=engagement_id,
+            task=leased_task,
+            event=event,
+            snapshot=current_engagement_agent_runtime(engagement_id),
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:heartbeat",
+        response_model=AgentRuntimeMutationResponse,
+    )
+    def heartbeat_engagement_agent_runtime_task(
+        engagement_id: str,
+        task_id: str,
+        request: AgentRuntimeTaskHeartbeatRequest,
+    ) -> AgentRuntimeMutationResponse:
+        snapshot = current_engagement_agent_runtime(engagement_id)
+        task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
+        if task is None:
+            raise ContractViolation(f"unknown agent runtime task {task_id}")
+        if task.lease is None:
+            raise ContractViolation(f"task {task_id} has no active lease to heartbeat")
+        if request.lease_id and request.lease_id != task.lease.lease_id:
+            raise ContractViolation(f"task {task_id} lease id does not match")
+        if task.lease.status != "active":
+            raise ContractViolation(f"task {task_id} lease is not active")
+        if task.lease.expires_at <= datetime.now(timezone.utc):
+            raise ContractViolation(f"task {task_id} lease already expired")
+        updated_task = task_with_heartbeat(task, request)
+        event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.task_heartbeat",
+            actor=request.actor_id,
+            payload={
+                "task_id": task_id,
+                "lease": updated_task.lease.model_dump(mode="json") if updated_task.lease else None,
+                "message": request.message,
+            },
+        )
+        return AgentRuntimeMutationResponse(
+            engagement_id=engagement_id,
+            task=updated_task,
+            event=event,
+            snapshot=current_engagement_agent_runtime(engagement_id),
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:release",
+        response_model=AgentRuntimeMutationResponse,
+    )
+    def release_engagement_agent_runtime_task(
+        engagement_id: str,
+        task_id: str,
+        request: AgentRuntimeTaskReleaseRequest,
+    ) -> AgentRuntimeMutationResponse:
+        snapshot = current_engagement_agent_runtime(engagement_id)
+        task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
+        if task is None:
+            raise ContractViolation(f"unknown agent runtime task {task_id}")
+        if task.lease is not None and request.lease_id and request.lease_id != task.lease.lease_id:
+            raise ContractViolation(f"task {task_id} lease id does not match")
+        released_task = task_with_release(task, request)
+        event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.task_released",
+            actor=request.actor_id,
+            payload={
+                "task_id": task_id,
+                "status": released_task.status,
+                "lease": released_task.lease.model_dump(mode="json") if released_task.lease else None,
+                "reason": request.reason,
+                "metadata": request.metadata,
+            },
+        )
+        return AgentRuntimeMutationResponse(
+            engagement_id=engagement_id,
+            task=released_task,
+            event=event,
+            snapshot=current_engagement_agent_runtime(engagement_id),
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:retry",
+        response_model=AgentRuntimeMutationResponse,
+    )
+    def retry_engagement_agent_runtime_task(
+        engagement_id: str,
+        task_id: str,
+        request: AgentRuntimeTaskRetryRequest,
+    ) -> AgentRuntimeMutationResponse:
+        snapshot = current_engagement_agent_runtime(engagement_id)
+        source = next((item for item in snapshot.tasks if item.task_id == task_id), None)
+        if source is None:
+            raise ContractViolation(f"unknown agent runtime task {task_id}")
+        retry_task = task_from_retry_request(source, request, engagement_id=engagement_id)
+        source_update = source.model_copy(
+            update={
+                "status": "deferred" if request.branch_mode != "resume" else "ready",
+                "next_action": request.reason or source.next_action,
+                "updated_at": datetime.now(timezone.utc),
+                "metadata": {
+                    **source.metadata,
+                    "retry_branch_id": retry_task.branch_id,
+                    "retry_task_id": retry_task.task_id,
+                    "retry_reason": request.reason,
+                },
+            }
+        )
+        active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.task_updated",
+            actor=request.actor_id,
+            payload={
+                "task_id": source.task_id,
+                "update": {
+                    "status": source_update.status,
+                    "next_action": source_update.next_action,
+                    "metadata": {
+                        "retry_branch_id": retry_task.branch_id,
+                        "retry_task_id": retry_task.task_id,
+                        "retry_reason": request.reason,
+                    },
+                    "summary": request.reason or f"Created {request.branch_mode} branch {retry_task.task_id}.",
+                },
+            },
+        )
+        event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.task_created",
+            actor=request.actor_id,
+            payload={"task": retry_task.model_dump(mode="json")},
+        )
+        return AgentRuntimeMutationResponse(
+            engagement_id=engagement_id,
+            task=retry_task,
             event=event,
             snapshot=current_engagement_agent_runtime(engagement_id),
         )

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -114,6 +114,21 @@ class AgentRuntimeWorkerDescriptor(BaseModel):
     notes: tuple[str, ...] = Field(default_factory=tuple)
 
 
+class AgentRuntimeTaskLease(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    lease_id: str
+    task_id: str
+    worker_id: str
+    holder_id: str
+    status: Literal["active", "released", "expired"] = "active"
+    acquired_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    heartbeat_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    expires_at: datetime
+    heartbeat_count: int = Field(default=0, ge=0)
+    release_reason: str = ""
+
+
 class AgentRuntimeTask(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -133,6 +148,10 @@ class AgentRuntimeTask(BaseModel):
     context_fingerprint: str = ""
     session_id: str = ""
     priority: int = Field(default=50, ge=0, le=100)
+    attempt: int = Field(default=1, ge=1)
+    branch_id: str = ""
+    source_task_id: str | None = None
+    lease: AgentRuntimeTaskLease | None = None
     next_action: str = ""
     blockers: tuple[str, ...] = Field(default_factory=tuple)
     evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
@@ -208,6 +227,49 @@ class AgentRuntimeTaskUpdateRequest(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
+class AgentRuntimeTaskLeaseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    worker_id: str = Field(default="", max_length=180)
+    holder_id: str = Field(default="operator", min_length=1, max_length=120)
+    ttl_seconds: int = Field(default=1800, ge=30, le=86400)
+    actor_id: str = Field(default="operator", min_length=1, max_length=120)
+    note: str = Field(default="", max_length=600)
+
+
+class AgentRuntimeTaskHeartbeatRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    lease_id: str = Field(min_length=1, max_length=180)
+    holder_id: str = Field(default="", max_length=120)
+    ttl_seconds: int = Field(default=1800, ge=30, le=86400)
+    actor_id: str = Field(default="operator", min_length=1, max_length=120)
+    message: str = Field(default="", max_length=600)
+
+
+class AgentRuntimeTaskReleaseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    lease_id: str = Field(default="", max_length=180)
+    status: AgentRuntimeTaskStatus = "ready"
+    actor_id: str = Field(default="operator", min_length=1, max_length=120)
+    reason: str = Field(default="", max_length=800)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class AgentRuntimeTaskRetryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    branch_mode: Literal["retry", "resume", "fork"] = "retry"
+    status: AgentRuntimeTaskStatus = "ready"
+    title: str = Field(default="", max_length=180)
+    objective: str = Field(default="", max_length=1200)
+    next_action: str = Field(default="", max_length=1200)
+    reason: str = Field(default="", max_length=800)
+    actor_id: str = Field(default="operator", min_length=1, max_length=120)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
 class AgentRuntimeMutationResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -265,7 +327,9 @@ def build_agent_runtime_snapshot(
         current_phase=current_phase,
         context_window=context_window,
     )
-    tasks = _link_child_tasks((*derived_tasks, *explicit_tasks))
+    tasks = _apply_task_runtime_events((*derived_tasks, *explicit_tasks), events=events)
+    tasks = _expire_stale_task_leases(tasks, now=datetime.now(timezone.utc))
+    tasks = _link_child_tasks(tasks)
     sessions = _sessions_from_tasks(
         engagement_id=engagement_id,
         tasks=tasks,
@@ -301,6 +365,9 @@ def build_agent_runtime_snapshot(
             "session_count": len(sessions),
             "worker_count": len(workers),
             "host_run_count": len(host_runs),
+            "active_lease_count": sum(1 for task in tasks if task.lease is not None and task.lease.status == "active"),
+            "expired_lease_count": sum(1 for task in tasks if task.lease is not None and task.lease.status == "expired"),
+            "branched_task_count": sum(1 for task in tasks if task.source_task_id or task.branch_id),
             "context_estimated_input_tokens": context_window.estimated_input_tokens,
             "context_overflow_state": context_window.overflow_state,
         },
@@ -395,6 +462,157 @@ def task_from_create_request(
         priority=request.priority,
         next_action="Schedule this task when dependencies, scope, and resource budget are ready.",
         metadata=request.metadata,
+    )
+
+
+def task_with_lease(
+    task: AgentRuntimeTask,
+    request: AgentRuntimeTaskLeaseRequest,
+    *,
+    now: datetime | None = None,
+) -> AgentRuntimeTask:
+    timestamp = now or datetime.now(timezone.utc)
+    worker_id = request.worker_id.strip() or task.worker_kind
+    lease = AgentRuntimeTaskLease(
+        lease_id=_task_id("lease", task.task_id, request.holder_id, uuid4().hex[:8]),
+        task_id=task.task_id,
+        worker_id=worker_id,
+        holder_id=request.holder_id,
+        status="active",
+        acquired_at=timestamp,
+        heartbeat_at=timestamp,
+        expires_at=timestamp + timedelta(seconds=request.ttl_seconds),
+    )
+    return task.model_copy(
+        update={
+            "status": "running",
+            "lease": lease,
+            "updated_at": timestamp,
+            "metadata": {
+                **task.metadata,
+                "lease_id": lease.lease_id,
+                "lease_holder_id": lease.holder_id,
+                "lease_worker_id": lease.worker_id,
+                "lease_status": lease.status,
+                "lease_note": request.note,
+            },
+        }
+    )
+
+
+def task_with_heartbeat(
+    task: AgentRuntimeTask,
+    request: AgentRuntimeTaskHeartbeatRequest,
+    *,
+    now: datetime | None = None,
+) -> AgentRuntimeTask:
+    timestamp = now or datetime.now(timezone.utc)
+    lease = task.lease
+    if lease is None:
+        lease = AgentRuntimeTaskLease(
+            lease_id=request.lease_id,
+            task_id=task.task_id,
+            worker_id=str(task.metadata.get("lease_worker_id") or task.worker_kind),
+            holder_id=request.holder_id or str(task.metadata.get("lease_holder_id") or request.actor_id),
+            status="active",
+            acquired_at=timestamp,
+            heartbeat_at=timestamp,
+            expires_at=timestamp + timedelta(seconds=request.ttl_seconds),
+        )
+    else:
+        lease = lease.model_copy(
+            update={
+                "status": "active",
+                "holder_id": request.holder_id or lease.holder_id,
+                "heartbeat_at": timestamp,
+                "expires_at": timestamp + timedelta(seconds=request.ttl_seconds),
+                "heartbeat_count": lease.heartbeat_count + 1,
+            }
+        )
+    return task.model_copy(
+        update={
+            "status": "running",
+            "lease": lease,
+            "updated_at": timestamp,
+            "metadata": {
+                **task.metadata,
+                "lease_id": lease.lease_id,
+                "lease_holder_id": lease.holder_id,
+                "lease_status": lease.status,
+                "last_heartbeat_message": request.message,
+                "last_heartbeat_at": timestamp.isoformat(),
+            },
+        }
+    )
+
+
+def task_with_release(
+    task: AgentRuntimeTask,
+    request: AgentRuntimeTaskReleaseRequest,
+    *,
+    now: datetime | None = None,
+) -> AgentRuntimeTask:
+    timestamp = now or datetime.now(timezone.utc)
+    lease = task.lease
+    if lease is not None:
+        lease = lease.model_copy(
+            update={
+                "status": "released",
+                "heartbeat_at": timestamp,
+                "release_reason": request.reason,
+            }
+        )
+    return task.model_copy(
+        update={
+            "status": request.status,
+            "lease": lease,
+            "updated_at": timestamp,
+            "metadata": {
+                **task.metadata,
+                **request.metadata,
+                "lease_status": "released",
+                "lease_release_reason": request.reason,
+                "lease_released_at": timestamp.isoformat(),
+            },
+        }
+    )
+
+
+def task_from_retry_request(
+    source: AgentRuntimeTask,
+    request: AgentRuntimeTaskRetryRequest,
+    *,
+    engagement_id: str,
+) -> AgentRuntimeTask:
+    branch_id = _task_id("branch", request.branch_mode, source.task_id, uuid4().hex[:8])
+    title_prefix = {"retry": "Retry", "resume": "Resume", "fork": "Fork"}[request.branch_mode]
+    return source.model_copy(
+        update={
+            "task_id": _task_id(request.branch_mode, source.agent_role, source.worker_kind, uuid4().hex[:10]),
+            "engagement_id": engagement_id,
+            "title": request.title.strip() or f"{title_prefix}: {source.title}",
+            "objective": request.objective.strip() or source.objective,
+            "status": request.status,
+            "parent_task_id": source.parent_task_id,
+            "child_task_ids": (),
+            "attempt": source.attempt + 1,
+            "branch_id": branch_id,
+            "source_task_id": source.task_id,
+            "lease": None,
+            "next_action": request.next_action.strip()
+            or f"{title_prefix} branch from {source.task_id}; review prior blockers and continue with fresh context.",
+            "blockers": (),
+            "created_at": datetime.now(timezone.utc),
+            "updated_at": datetime.now(timezone.utc),
+            "metadata": {
+                **source.metadata,
+                **request.metadata,
+                "branch_mode": request.branch_mode,
+                "branch_id": branch_id,
+                "source_task_id": source.task_id,
+                "branch_reason": request.reason,
+            },
+        }
     )
 
 
@@ -820,11 +1038,24 @@ def _explicit_tasks_from_events(
             task = _task_from_event_payload(engagement_id, event.payload.get("task"), current_phase, context_window)
             if task is not None:
                 by_id[task.task_id] = task
-        elif event.event_type == "agent_runtime.task_updated":
-            task_id = str(event.payload.get("task_id") or "")
-            current = by_id.get(task_id)
-            if current is None:
-                continue
+    return tuple(sorted(by_id.values(), key=lambda task: (task.priority * -1, task.created_at, task.task_id)))
+
+
+def _apply_task_runtime_events(
+    tasks: tuple[AgentRuntimeTask, ...],
+    *,
+    events: tuple[AgentEvent, ...],
+) -> tuple[AgentRuntimeTask, ...]:
+    by_id = {task.task_id: task for task in tasks}
+    for event in events:
+        event_type = event.event_type
+        if not event_type.startswith("agent_runtime.task_"):
+            continue
+        task_id = str(event.payload.get("task_id") or "")
+        current = by_id.get(task_id)
+        if current is None:
+            continue
+        if event_type == "agent_runtime.task_updated":
             update = _dict(event.payload.get("update"))
             by_id[task_id] = current.model_copy(
                 update={
@@ -837,7 +1068,97 @@ def _explicit_tasks_from_events(
                     "metadata": {**current.metadata, **_dict(update.get("metadata")), "last_summary": update.get("summary") or ""},
                 }
             )
-    return tuple(sorted(by_id.values(), key=lambda task: (task.priority * -1, task.created_at, task.task_id)))
+        elif event_type == "agent_runtime.task_leased":
+            lease = _lease_from_payload(event.payload.get("lease"))
+            if lease is None:
+                continue
+            by_id[task_id] = current.model_copy(
+                update={
+                    "status": "running",
+                    "lease": lease,
+                    "updated_at": event.created_at,
+                    "metadata": {
+                        **current.metadata,
+                        "lease_id": lease.lease_id,
+                        "lease_holder_id": lease.holder_id,
+                        "lease_worker_id": lease.worker_id,
+                        "lease_status": lease.status,
+                        "lease_note": str(event.payload.get("note") or ""),
+                    },
+                }
+            )
+        elif event_type == "agent_runtime.task_heartbeat":
+            lease = _lease_from_payload(event.payload.get("lease"))
+            if lease is None:
+                continue
+            by_id[task_id] = current.model_copy(
+                update={
+                    "status": "running",
+                    "lease": lease,
+                    "updated_at": event.created_at,
+                    "metadata": {
+                        **current.metadata,
+                        "lease_id": lease.lease_id,
+                        "lease_holder_id": lease.holder_id,
+                        "lease_status": lease.status,
+                        "last_heartbeat_message": str(event.payload.get("message") or ""),
+                        "last_heartbeat_at": lease.heartbeat_at.isoformat(),
+                    },
+                }
+            )
+        elif event_type == "agent_runtime.task_released":
+            lease = _lease_from_payload(event.payload.get("lease"))
+            status = event.payload.get("status") or current.status
+            by_id[task_id] = current.model_copy(
+                update={
+                    "status": status,
+                    "lease": lease,
+                    "updated_at": event.created_at,
+                    "metadata": {
+                        **current.metadata,
+                        **_dict(event.payload.get("metadata")),
+                        "lease_status": "released",
+                        "lease_release_reason": str(event.payload.get("reason") or ""),
+                        "lease_released_at": event.created_at.isoformat(),
+                    },
+                }
+            )
+    return tuple(sorted(by_id.values(), key=lambda task: (-task.priority, task.created_at, task.task_id)))
+
+
+def _expire_stale_task_leases(
+    tasks: tuple[AgentRuntimeTask, ...],
+    *,
+    now: datetime,
+) -> tuple[AgentRuntimeTask, ...]:
+    expired: list[AgentRuntimeTask] = []
+    for task in tasks:
+        lease = task.lease
+        if lease is None or lease.status != "active" or lease.expires_at > now:
+            expired.append(task)
+            continue
+        expired_lease = lease.model_copy(update={"status": "expired", "release_reason": "lease expired without heartbeat"})
+        expired.append(
+            task.model_copy(
+                update={
+                    "status": "ready" if task.status == "running" else task.status,
+                    "lease": expired_lease,
+                    "metadata": {
+                        **task.metadata,
+                        "lease_status": "expired",
+                        "lease_release_reason": "lease expired without heartbeat",
+                    },
+                }
+            )
+        )
+    return tuple(expired)
+
+
+def _lease_from_payload(value: Any) -> AgentRuntimeTaskLease | None:
+    try:
+        return AgentRuntimeTaskLease.model_validate(value)
+    except Exception:
+        return None
 
 
 def _task_from_event_payload(
@@ -1001,6 +1322,8 @@ def _runtime_warnings(
         warnings.append(f"context window is {context_window.overflow_state}; defer raw artifacts and load details on demand")
     if any(task.status == "blocked" for task in tasks):
         warnings.append("one or more Agent runtime tasks are blocked")
+    if any(task.lease is not None and task.lease.status == "expired" for task in tasks):
+        warnings.append("one or more Agent runtime leases expired; review retry/resume before assuming a worker is still progressing")
     if any(worker.owns_attack_tools and worker.status == "running" for worker in workers):
         warnings.append("an attack-tool owning worker is running; keep high-risk target-facing actions serial")
     warnings.extend(str(item) for item in flow.get("blockers") or ())
@@ -1022,6 +1345,8 @@ def _runtime_recommended_actions(
         actions.append("Use resource_read/tool_detail/knowledge_load instead of injecting raw logs or full schemas into the next prompt.")
     if any(worker.worker_kind == "host_pentest" and worker.status == "ready" for worker in workers):
         actions.append("Start selected Host run only after reviewing handoff, tool catalog, model budget, and Human Gate posture.")
+    if any(task.lease is not None and task.lease.status == "expired" for task in tasks):
+        actions.append("Create a retry/resume branch for expired runtime work instead of overwriting prior task history.")
     return tuple(_dedupe(actions)[:12])
 
 

@@ -116,6 +116,26 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  leaseAgentRuntimeTask: (engagementId: string, taskId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/tasks/${encodeURIComponent(taskId)}:lease`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  heartbeatAgentRuntimeTask: (engagementId: string, taskId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/tasks/${encodeURIComponent(taskId)}:heartbeat`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  releaseAgentRuntimeTask: (engagementId: string, taskId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/tasks/${encodeURIComponent(taskId)}:release`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  retryAgentRuntimeTask: (engagementId: string, taskId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/tasks/${encodeURIComponent(taskId)}:retry`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   inspectAgentTools: (body: unknown) =>
     requestJson("/agent-tools:inspect", {
       method: "POST",

@@ -11,6 +11,10 @@ import type {
   AgentRuntimeSnapshot,
   AgentRuntimeTask,
   AgentRuntimeTaskCreateRequest,
+  AgentRuntimeTaskHeartbeatRequest,
+  AgentRuntimeTaskLeaseRequest,
+  AgentRuntimeTaskReleaseRequest,
+  AgentRuntimeTaskRetryRequest,
   AgentRuntimeTaskUpdateRequest,
   AgentActionCandidate,
   AgentActionCandidateListResponse,
@@ -519,6 +523,18 @@ export default function App() {
     blockers: "",
     evidenceRefs: "",
     contextFingerprint: "",
+  });
+  const [runtimeLeaseForm, setRuntimeLeaseForm] = useState({
+    holderId: "operator",
+    workerId: "",
+    ttlSeconds: "1800",
+    note: "",
+    heartbeatMessage: "",
+    releaseStatus: "ready",
+    releaseReason: "",
+    branchMode: "retry",
+    branchTitle: "",
+    branchReason: "",
   });
   const [agentContextNotice, setAgentContextNotice] = useState("Load guidance to inspect the current autonomy envelope.");
   const [runtimeNotice, setRuntimeNotice] = useState("Create or select a runtime task to edit it from the web console.");
@@ -1069,6 +1085,16 @@ export default function App() {
       evidenceRefs: task.evidence_refs.join(", "),
       contextFingerprint: task.context_fingerprint,
     });
+    setRuntimeLeaseForm((current) => ({
+      ...current,
+      holderId: task.lease?.holder_id || current.holderId,
+      workerId: task.lease?.worker_id || task.worker_kind,
+      ttlSeconds: task.lease ? String(Math.max(30, Math.round((new Date(task.lease.expires_at).getTime() - new Date(task.lease.heartbeat_at).getTime()) / 1000) || 1800)) : current.ttlSeconds,
+      note: task.lease?.release_reason || current.note,
+      releaseStatus: task.status,
+      branchTitle: `Retry: ${task.title}`,
+      branchReason: task.next_action || current.branchReason,
+    }));
     setRuntimeNotice(`Loaded ${compact(task.task_id, 24)} into the task editor.`);
   }
 
@@ -1134,6 +1160,96 @@ export default function App() {
 
   async function updateSelectedRuntimeTaskStatus(status: string) {
     await updateAgentRuntimeTask(selectedRuntimeTaskId, status);
+  }
+
+  function requireSelectedRuntimeTask(): AgentRuntimeTask {
+    if (!selectedRuntimeTask) {
+      throw new Error("Select a runtime task first.");
+    }
+    return selectedRuntimeTask;
+  }
+
+  async function leaseSelectedRuntimeTask() {
+    if (!currentEngagementId) {
+      throw new Error("Create or select an engagement first.");
+    }
+    const task = requireSelectedRuntimeTask();
+    const body: AgentRuntimeTaskLeaseRequest = {
+      holder_id: runtimeLeaseForm.holderId.trim() || "operator",
+      worker_id: runtimeLeaseForm.workerId.trim() || task.worker_kind,
+      ttl_seconds: optionalInt(runtimeLeaseForm.ttlSeconds) ?? 1800,
+      actor_id: "operator",
+      note: runtimeLeaseForm.note.trim(),
+    };
+    const payload = (await api.leaseAgentRuntimeTask(currentEngagementId, task.task_id, body)) as AgentRuntimeMutationResponse;
+    setAgentRuntime(payload.snapshot);
+    setSelectedRuntimeTaskId(payload.task.task_id);
+    setRuntimeNotice(`Leased ${compact(payload.task.task_id, 24)} to ${payload.task.lease?.holder_id || body.holder_id}.`);
+    setNotice("Runtime task lease acquired.");
+    await refreshEngagement(currentEngagementId);
+  }
+
+  async function heartbeatSelectedRuntimeTask() {
+    if (!currentEngagementId) {
+      throw new Error("Create or select an engagement first.");
+    }
+    const task = requireSelectedRuntimeTask();
+    if (!task.lease?.lease_id) {
+      throw new Error("Selected task has no active lease.");
+    }
+    const body: AgentRuntimeTaskHeartbeatRequest = {
+      lease_id: task.lease.lease_id,
+      holder_id: runtimeLeaseForm.holderId.trim() || task.lease.holder_id,
+      ttl_seconds: optionalInt(runtimeLeaseForm.ttlSeconds) ?? 1800,
+      actor_id: "operator",
+      message: runtimeLeaseForm.heartbeatMessage.trim(),
+    };
+    const payload = (await api.heartbeatAgentRuntimeTask(currentEngagementId, task.task_id, body)) as AgentRuntimeMutationResponse;
+    setAgentRuntime(payload.snapshot);
+    setRuntimeNotice(`Heartbeat accepted for ${compact(task.task_id, 24)}.`);
+    setNotice("Runtime task heartbeat recorded.");
+    await refreshEngagement(currentEngagementId);
+  }
+
+  async function releaseSelectedRuntimeTask() {
+    if (!currentEngagementId) {
+      throw new Error("Create or select an engagement first.");
+    }
+    const task = requireSelectedRuntimeTask();
+    const body: AgentRuntimeTaskReleaseRequest = {
+      lease_id: task.lease?.lease_id || "",
+      status: runtimeLeaseForm.releaseStatus,
+      actor_id: "operator",
+      reason: runtimeLeaseForm.releaseReason.trim(),
+      metadata: { released_from_web: true },
+    };
+    const payload = (await api.releaseAgentRuntimeTask(currentEngagementId, task.task_id, body)) as AgentRuntimeMutationResponse;
+    setAgentRuntime(payload.snapshot);
+    setRuntimeNotice(`Released ${compact(task.task_id, 24)} as ${payload.task.status}.`);
+    setNotice("Runtime task lease released.");
+    await refreshEngagement(currentEngagementId);
+  }
+
+  async function branchSelectedRuntimeTask() {
+    if (!currentEngagementId) {
+      throw new Error("Create or select an engagement first.");
+    }
+    const task = requireSelectedRuntimeTask();
+    const body: AgentRuntimeTaskRetryRequest = {
+      branch_mode: runtimeLeaseForm.branchMode as AgentRuntimeTaskRetryRequest["branch_mode"],
+      status: "ready",
+      title: runtimeLeaseForm.branchTitle.trim(),
+      reason: runtimeLeaseForm.branchReason.trim() || runtimeLeaseForm.releaseReason.trim(),
+      actor_id: "operator",
+      metadata: { created_from_web: true },
+    };
+    const payload = (await api.retryAgentRuntimeTask(currentEngagementId, task.task_id, body)) as AgentRuntimeMutationResponse;
+    setAgentRuntime(payload.snapshot);
+    setSelectedRuntimeTaskId(payload.task.task_id);
+    focusRuntimeTask(payload.task);
+    setRuntimeNotice(`Created ${body.branch_mode} branch ${compact(payload.task.task_id, 24)}.`);
+    setNotice("Runtime branch task created.");
+    await refreshEngagement(currentEngagementId);
   }
 
   function memoryQueryRequest(): ConversationMemoryQuery {
@@ -2894,6 +3010,8 @@ export default function App() {
                 </Badge>
                 <span>{agentRuntime.current_phase}</span>
                 <span>{agentRuntime.tasks.length} tasks</span>
+                <span>{String(agentRuntime.metrics.active_lease_count || 0)} active leases</span>
+                <span>{String(agentRuntime.metrics.branched_task_count || 0)} branches</span>
                 <span>{agentRuntime.sessions.length} sessions</span>
                 <span>{agentRuntime.workers.length} workers</span>
                 <span>{compact(agentRuntime.current_task_id, 18)}</span>
@@ -3077,8 +3195,10 @@ export default function App() {
                       <span>{selectedRuntimeTask.agent_role}</span>
                       <span>{selectedRuntimeTask.worker_kind}</span>
                       <span>priority {selectedRuntimeTask.priority}</span>
+                      <span>attempt {selectedRuntimeTask.attempt}</span>
                       <span>phase {selectedRuntimeTask.phase}</span>
                       <span>session {compact(selectedRuntimeTask.session_id, 18)}</span>
+                      {selectedRuntimeTask.lease ? <Badge tone={selectedRuntimeTask.lease.status === "active" ? "ok" : "warn"}>lease {selectedRuntimeTask.lease.status}</Badge> : null}
                     </div>
                     <p className="muted">{runtimeTaskSummary(selectedRuntimeTask) || "No task summary yet."}</p>
                     <div className="two-column-list">
@@ -3102,6 +3222,18 @@ export default function App() {
                           </li>
                           <li>
                             <strong>Context</strong> {compact(selectedRuntimeTask.context_fingerprint || "-", 24)}
+                          </li>
+                          <li>
+                            <strong>Branch</strong>{" "}
+                            {selectedRuntimeTask.branch_id
+                              ? `${compact(selectedRuntimeTask.branch_id, 24)} from ${compact(selectedRuntimeTask.source_task_id || "-", 24)}`
+                              : "-"}
+                          </li>
+                          <li>
+                            <strong>Lease</strong>{" "}
+                            {selectedRuntimeTask.lease
+                              ? `${selectedRuntimeTask.lease.status} / ${compact(selectedRuntimeTask.lease.holder_id, 18)} / expires ${new Date(selectedRuntimeTask.lease.expires_at).toLocaleString()}`
+                              : "-"}
                           </li>
                           {selectedRuntimeTaskMetadata?.last_summary ? (
                             <li>
@@ -3193,6 +3325,102 @@ export default function App() {
                         <p className="muted">{runtimeNotice}</p>
                       </div>
                     </div>
+                    <details open>
+                      <summary>Scheduler lease / retry controls</summary>
+                      <div className="form-grid two-col compact-form">
+                        <label>
+                          Holder
+                          <input
+                            value={runtimeLeaseForm.holderId}
+                            onChange={(event) => setRuntimeLeaseForm({ ...runtimeLeaseForm, holderId: event.target.value })}
+                          />
+                        </label>
+                        <label>
+                          Worker id
+                          <input
+                            placeholder={selectedRuntimeTask.worker_kind}
+                            value={runtimeLeaseForm.workerId}
+                            onChange={(event) => setRuntimeLeaseForm({ ...runtimeLeaseForm, workerId: event.target.value })}
+                          />
+                        </label>
+                        <label>
+                          TTL seconds
+                          <input
+                            type="number"
+                            min="30"
+                            value={runtimeLeaseForm.ttlSeconds}
+                            onChange={(event) => setRuntimeLeaseForm({ ...runtimeLeaseForm, ttlSeconds: event.target.value })}
+                          />
+                        </label>
+                        <label>
+                          Release status
+                          <select
+                            value={runtimeLeaseForm.releaseStatus}
+                            onChange={(event) => setRuntimeLeaseForm({ ...runtimeLeaseForm, releaseStatus: event.target.value })}
+                          >
+                            {RUNTIME_TASK_STATUSES.map((status) => (
+                              <option key={status} value={status}>
+                                {status}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label>
+                          Lease note
+                          <input
+                            value={runtimeLeaseForm.note}
+                            onChange={(event) => setRuntimeLeaseForm({ ...runtimeLeaseForm, note: event.target.value })}
+                          />
+                        </label>
+                        <label>
+                          Heartbeat message
+                          <input
+                            value={runtimeLeaseForm.heartbeatMessage}
+                            onChange={(event) => setRuntimeLeaseForm({ ...runtimeLeaseForm, heartbeatMessage: event.target.value })}
+                          />
+                        </label>
+                        <label>
+                          Release / branch reason
+                          <input
+                            value={runtimeLeaseForm.releaseReason}
+                            onChange={(event) => setRuntimeLeaseForm({ ...runtimeLeaseForm, releaseReason: event.target.value })}
+                          />
+                        </label>
+                        <label>
+                          Branch mode
+                          <select
+                            value={runtimeLeaseForm.branchMode}
+                            onChange={(event) => setRuntimeLeaseForm({ ...runtimeLeaseForm, branchMode: event.target.value })}
+                          >
+                            <option value="retry">retry</option>
+                            <option value="resume">resume</option>
+                            <option value="fork">fork</option>
+                          </select>
+                        </label>
+                        <label>
+                          Branch title
+                          <input
+                            placeholder={`Retry: ${selectedRuntimeTask.title}`}
+                            value={runtimeLeaseForm.branchTitle}
+                            onChange={(event) => setRuntimeLeaseForm({ ...runtimeLeaseForm, branchTitle: event.target.value })}
+                          />
+                        </label>
+                      </div>
+                      <div className="button-row">
+                        <button className="primary" onClick={() => runAction(leaseSelectedRuntimeTask, "Lease runtime task failed")}>
+                          Acquire lease
+                        </button>
+                        <button onClick={() => runAction(heartbeatSelectedRuntimeTask, "Heartbeat runtime task failed")}>
+                          Heartbeat
+                        </button>
+                        <button onClick={() => runAction(releaseSelectedRuntimeTask, "Release runtime task failed")}>
+                          Release
+                        </button>
+                        <button onClick={() => runAction(branchSelectedRuntimeTask, "Create runtime branch failed")}>
+                          Retry / resume / fork
+                        </button>
+                      </div>
+                    </details>
                   </div>
                 ) : (
                   <Empty>Select a task to inspect and update it.</Empty>
@@ -3207,10 +3435,12 @@ export default function App() {
                         <div className="summary-strip">
                           <strong>{task.title}</strong>
                           <Badge tone={runtimeTaskTone(task.status)}>{task.status}</Badge>
+                          {task.lease ? <Badge tone={task.lease.status === "active" ? "ok" : "warn"}>{task.lease.status}</Badge> : null}
+                          {task.branch_id ? <Badge tone="neutral">branch</Badge> : null}
                           {task.task_id === selectedRuntimeTaskId && <Badge tone="ok">selected</Badge>}
                         </div>
                         <p className="muted">
-                          {compact(task.objective, 130)} · {task.worker_kind} · {compact(task.next_action, 120)}
+                          {compact(task.objective, 130)} · {task.worker_kind} · attempt {task.attempt} · {compact(task.next_action, 120)}
                         </p>
                         <div className="button-row">
                           <button className="mini" onClick={() => setSelectedRuntimeTaskId(task.task_id)}>
