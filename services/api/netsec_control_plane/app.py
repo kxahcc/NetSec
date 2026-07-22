@@ -1039,6 +1039,11 @@ def create_app(
 
     @app.post("/knowledge:search", response_model=KnowledgeSearchResponse)
     def search_knowledge(request: KnowledgeQuery) -> KnowledgeSearchResponse:
+        if active_knowledge_sql_store is not None and active_knowledge_sql_store.has_indexed_documents():
+            return active_knowledge_sql_store.search(
+                request,
+                embedding_provider=active_knowledge_embedding_provider,
+            )
         return active_knowledge_registry.search(request)
 
     @app.post("/knowledge/sources:upsert", response_model=KnowledgeCatalogMutationResponse)

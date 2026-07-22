@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from collections.abc import Sequence
 from typing import Protocol
 
+from .embeddings import cosine_similarity
 from .models import (
     KnowledgeChunk,
     KnowledgeCitation,
@@ -21,6 +23,7 @@ class KnowledgeSearchDocument:
     source: KnowledgeSource
     chunk: KnowledgeChunk
     ttl_state: str
+    embedding: tuple[float, ...] | None = None
 
 
 class KnowledgeRetrievalBackend(Protocol):
@@ -114,6 +117,64 @@ class HybridKnowledgeRetrievalBackend:
         return _sort_hits(list(merged.values()), max_results=query.max_results)
 
 
+class EmbeddingKnowledgeRetrievalBackend:
+    """Vector-aware retrieval backend for SQL/pgvector-ready knowledge indexes.
+
+    The backend deliberately keeps lexical and local TF-IDF ranking in the loop. Embeddings improve recall and ordering,
+    while exact identifiers such as CVE IDs, tool names, services, stages, and tags continue to be strong deterministic
+    signals.
+    """
+
+    def __init__(
+        self,
+        *,
+        query_embedding: Sequence[float] | None,
+        fallback_backend: KnowledgeRetrievalBackend | None = None,
+        embedding_weight: int = 45,
+        min_similarity: float = 0.01,
+    ) -> None:
+        self.query_embedding = tuple(float(item) for item in query_embedding) if query_embedding else None
+        self.fallback_backend = fallback_backend or HybridKnowledgeRetrievalBackend()
+        self.embedding_weight = max(1, int(embedding_weight))
+        self.min_similarity = max(0.0, float(min_similarity))
+
+    def search(
+        self,
+        query: KnowledgeQuery,
+        documents: tuple[KnowledgeSearchDocument, ...],
+    ) -> tuple[KnowledgeSearchHit, ...]:
+        fallback_hits = {_hit_key(hit): hit for hit in self.fallback_backend.search(query, documents)}
+        embedding_scores = _embedding_semantic_scores(
+            self.query_embedding,
+            documents,
+            weight=self.embedding_weight,
+            min_similarity=self.min_similarity,
+        )
+        if not embedding_scores:
+            return _sort_hits(list(fallback_hits.values()), max_results=query.max_results)
+
+        merged: dict[tuple[str, str], KnowledgeSearchHit] = dict(fallback_hits)
+        for document, embedding_score, embedding_similarity in embedding_scores:
+            key = (document.source.source_id, document.chunk.chunk_id)
+            embedding_reason = f"semantic_embedding:{embedding_similarity:.3f}"
+            if key in merged:
+                current = merged[key]
+                merged[key] = current.model_copy(
+                    update={
+                        "score": int(current.score) + embedding_score,
+                        "reasons": tuple(dict.fromkeys([*current.reasons, embedding_reason])),
+                    }
+                )
+                continue
+            source_score, source_reasons = _score_source(document.source, query)
+            merged[key] = _hit(
+                document,
+                score=source_score + embedding_score,
+                reasons=tuple(dict.fromkeys([*source_reasons, embedding_reason])),
+            )
+        return _sort_hits(list(merged.values()), max_results=query.max_results)
+
+
 def _tfidf_semantic_scores(
     query: KnowledgeQuery,
     documents: tuple[KnowledgeSearchDocument, ...],
@@ -145,6 +206,28 @@ def _tfidf_semantic_scores(
     rows: list[tuple[KnowledgeSearchDocument, int, float]] = []
     for document, similarity in zip(documents, similarities, strict=False):
         score = int(round(float(similarity) * weight))
+        if score > 0:
+            rows.append((document, score, float(similarity)))
+    return tuple(rows)
+
+
+def _embedding_semantic_scores(
+    query_embedding: Sequence[float] | None,
+    documents: tuple[KnowledgeSearchDocument, ...],
+    *,
+    weight: int,
+    min_similarity: float,
+) -> tuple[tuple[KnowledgeSearchDocument, int, float], ...]:
+    if not query_embedding:
+        return ()
+    rows: list[tuple[KnowledgeSearchDocument, int, float]] = []
+    for document in documents:
+        if not document.embedding or len(document.embedding) != len(query_embedding):
+            continue
+        similarity = cosine_similarity(query_embedding, document.embedding)
+        if similarity < min_similarity:
+            continue
+        score = int(round(similarity * weight))
         if score > 0:
             rows.append((document, score, float(similarity)))
     return tuple(rows)

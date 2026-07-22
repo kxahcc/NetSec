@@ -347,3 +347,57 @@ def test_knowledge_sql_catalog_store_can_write_chunk_embeddings(tmp_path: Path) 
     assert runs[0].metadata["embedding_status"] == "built"
     assert runs[0].metadata["embedding_dimension"] == 24
     assert schema["latest_index_run"]["embedding_count"] == runs[0].embedding_count
+
+
+def test_knowledge_sql_catalog_store_search_uses_stored_embeddings(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime-knowledge"
+    provider = HashEmbeddingProvider(dimension=64)
+    registry = KnowledgeRegistry(root=tmp_path / "builtin", extra_roots=(runtime_root,))
+    sql_store = KnowledgeSqlCatalogStore(create_engine("sqlite+pysqlite:///:memory:", future=True))
+    store = KnowledgeCatalogStore(
+        runtime_root=runtime_root,
+        registry=registry,
+        sql_store=sql_store,
+        embedding_provider=provider,
+        embedding_batch_size=2,
+    )
+
+    store.upsert_source(
+        KnowledgeSourceUpsertRequest(
+            actor_id="operator",
+            source_id="web-ownership-playbook",
+            title="Web Ownership Playbook",
+            body=(
+                "# Web Ownership Playbook\n\n"
+                "Correlate approved Web surface evidence, DNS ownership, WAF signals, screenshots, "
+                "API routes, management paths, and target-bound citations before handoff.\n"
+            ),
+            source_type="imported_file",
+            status="active",
+            trust_level="operator_reviewed",
+            summary="Web asset ownership and safe validation guidance.",
+            tags=("web", "stage1", "ownership"),
+        )
+    )
+    store.upsert_source(
+        KnowledgeSourceUpsertRequest(
+            actor_id="operator",
+            source_id="host-kerberos-note",
+            title="Host Kerberos Note",
+            body="# Host Kerberos Note\n\nReview Kerberos ticket behavior, SMB exposure, and domain host evidence.\n",
+            source_type="imported_file",
+            status="active",
+            trust_level="operator_reviewed",
+            summary="Host service note.",
+            tags=("host", "stage2"),
+        )
+    )
+
+    response = sql_store.search(
+        KnowledgeQuery(query="approved web surface ownership waf api management path", max_results=5),
+        embedding_provider=provider,
+    )
+
+    assert response.hits
+    assert response.hits[0].source.source_id == "web-ownership-playbook"
+    assert any(reason.startswith("semantic_embedding:") for reason in response.hits[0].reasons)

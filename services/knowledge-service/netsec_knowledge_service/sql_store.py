@@ -10,8 +10,23 @@ from sqlalchemy import create_engine, delete, insert, select
 from sqlalchemy.engine import Engine
 
 from .embeddings import KnowledgeEmbeddingProvider, batched_embeddings
-from .models import KnowledgeChunk, KnowledgeIndexRunRecord, KnowledgeReindexResponse, KnowledgeSource, KnowledgeStatus
+from .models import (
+    KnowledgeChunk,
+    KnowledgeIndexRunRecord,
+    KnowledgeQuery,
+    KnowledgeReindexResponse,
+    KnowledgeSearchResponse,
+    KnowledgeSource,
+    KnowledgeStatus,
+    KnowledgeTrustLevel,
+)
 from .registry import KnowledgeRegistry, _utc_now
+from .retrieval import (
+    EmbeddingKnowledgeRetrievalBackend,
+    HybridKnowledgeRetrievalBackend,
+    KnowledgeRetrievalBackend,
+    KnowledgeSearchDocument,
+)
 from .sql_schema import (
     initialize_knowledge_schema,
     knowledge_chunks,
@@ -219,6 +234,26 @@ class KnowledgeSqlCatalogStore:
                 documents.append((source, chunks))
         return tuple(documents)
 
+    def search(
+        self,
+        query: KnowledgeQuery,
+        *,
+        embedding_provider: KnowledgeEmbeddingProvider | None = None,
+        retrieval_backend: KnowledgeRetrievalBackend | None = None,
+    ) -> KnowledgeSearchResponse:
+        documents = self._search_documents(query, embedding_provider=embedding_provider)
+        query_embedding = _query_embedding_or_none(query, embedding_provider) if any(
+            document.embedding for document in documents
+        ) else None
+        backend = retrieval_backend
+        if backend is None:
+            backend = (
+                EmbeddingKnowledgeRetrievalBackend(query_embedding=query_embedding)
+                if query_embedding is not None
+                else HybridKnowledgeRetrievalBackend()
+            )
+        return KnowledgeSearchResponse(query=query, hits=backend.search(query, documents))
+
     def list_index_runs(self) -> tuple[KnowledgeIndexRunRecord, ...]:
         with self.engine.begin() as conn:
             rows = conn.execute(
@@ -241,6 +276,74 @@ class KnowledgeSqlCatalogStore:
                 )
                 for row in rows
             )
+
+    def has_indexed_documents(self) -> bool:
+        with self.engine.begin() as conn:
+            return (
+                conn.execute(
+                    select(knowledge_chunks.c.chunk_id)
+                    .select_from(
+                        knowledge_chunks.join(
+                            knowledge_sources,
+                            (knowledge_chunks.c.source_id == knowledge_sources.c.source_id)
+                            & (knowledge_chunks.c.version == knowledge_sources.c.version),
+                        )
+                    )
+                    .limit(1)
+                ).first()
+                is not None
+            )
+
+    def _search_documents(
+        self,
+        query: KnowledgeQuery,
+        *,
+        embedding_provider: KnowledgeEmbeddingProvider | None,
+    ) -> tuple[KnowledgeSearchDocument, ...]:
+        now = _utc_now()
+        documents: list[KnowledgeSearchDocument] = []
+        with self.engine.begin() as conn:
+            source_rows = conn.execute(
+                select(knowledge_sources).order_by(
+                    knowledge_sources.c.source_type,
+                    knowledge_sources.c.source_id,
+                    knowledge_sources.c.version,
+                )
+            ).mappings()
+            for row in source_rows:
+                source = KnowledgeSource.model_validate(row["source_json"])
+                if source.status is not KnowledgeStatus.ACTIVE:
+                    continue
+                if query.source_types and source.source_type not in query.source_types:
+                    continue
+                if not query.include_untrusted and source.trust_level is KnowledgeTrustLevel.NETWORK_UNTRUSTED:
+                    continue
+                ttl_state = source.ttl_state(as_of=now)
+                if ttl_state == "expired" and not query.include_expired:
+                    continue
+
+                embedding_by_chunk = _embedding_rows_by_chunk(
+                    conn.execute(_embedding_select_for(source, embedding_provider=embedding_provider)).mappings()
+                )
+                chunk_rows = conn.execute(
+                    select(knowledge_chunks)
+                    .where(
+                        knowledge_chunks.c.source_id == source.source_id,
+                        knowledge_chunks.c.version == source.version,
+                    )
+                    .order_by(knowledge_chunks.c.ordinal)
+                ).mappings()
+                for chunk_row in chunk_rows:
+                    chunk = KnowledgeChunk.model_validate(chunk_row["chunk_json"])
+                    documents.append(
+                        KnowledgeSearchDocument(
+                            source=source,
+                            chunk=chunk,
+                            ttl_state=ttl_state,
+                            embedding=embedding_by_chunk.get(chunk.chunk_id),
+                        )
+                    )
+        return tuple(documents)
 
 
 def _coerce_datetime(value: Any) -> datetime:
@@ -297,3 +400,78 @@ def _embedding_dimension(embeddings: dict[tuple[str, str, str], list[float]] | N
     for vector in embeddings.values():
         return len(vector)
     return 0
+
+
+def _embedding_select_for(source: KnowledgeSource, *, embedding_provider: KnowledgeEmbeddingProvider | None):
+    statement = (
+        select(knowledge_embeddings)
+        .where(
+            knowledge_embeddings.c.source_id == source.source_id,
+            knowledge_embeddings.c.version == source.version,
+        )
+        .order_by(
+            knowledge_embeddings.c.chunk_id,
+            knowledge_embeddings.c.created_at.desc(),
+            knowledge_embeddings.c.provider,
+            knowledge_embeddings.c.model,
+        )
+    )
+    if embedding_provider is not None:
+        statement = statement.where(
+            knowledge_embeddings.c.provider == embedding_provider.provider_name,
+            knowledge_embeddings.c.model == embedding_provider.model,
+        )
+    return statement
+
+
+def _embedding_rows_by_chunk(rows: Any) -> dict[str, tuple[float, ...]]:
+    embeddings: dict[str, tuple[float, ...]] = {}
+    for row in rows:
+        chunk_id = str(row["chunk_id"])
+        if chunk_id in embeddings:
+            continue
+        vector = _coerce_embedding(row["embedding_json"])
+        if vector is not None:
+            embeddings[chunk_id] = vector
+    return embeddings
+
+
+def _coerce_embedding(value: Any) -> tuple[float, ...] | None:
+    if not isinstance(value, (list, tuple)) or not value:
+        return None
+    try:
+        return tuple(float(item) for item in value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _query_embedding_or_none(
+    query: KnowledgeQuery,
+    embedding_provider: KnowledgeEmbeddingProvider | None,
+) -> tuple[float, ...] | None:
+    if embedding_provider is None:
+        return None
+    query_text = _query_embedding_text(query)
+    if not query_text.strip():
+        return None
+    try:
+        vectors = embedding_provider.embed_texts((query_text,))
+    except Exception:
+        return None
+    return vectors[0] if vectors else None
+
+
+def _query_embedding_text(query: KnowledgeQuery) -> str:
+    return " ".join(
+        part
+        for part in (
+            query.query,
+            " ".join(query.technologies),
+            " ".join(query.services),
+            " ".join(query.vulnerability_families),
+            " ".join(query.asset_types),
+            " ".join(query.stages),
+            " ".join(query.tags),
+        )
+        if part
+    )[:4000]

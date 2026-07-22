@@ -31,7 +31,13 @@ from .embeddings import (
     cosine_similarity,
     embedding_provider_from_config,
 )
-from .retrieval import HybridKnowledgeRetrievalBackend, KnowledgeRetrievalBackend, KnowledgeSearchDocument, LexicalKnowledgeRetrievalBackend
+from .retrieval import (
+    EmbeddingKnowledgeRetrievalBackend,
+    HybridKnowledgeRetrievalBackend,
+    KnowledgeRetrievalBackend,
+    KnowledgeSearchDocument,
+    LexicalKnowledgeRetrievalBackend,
+)
 from .registry import KnowledgeRegistry, default_knowledge_root, default_runtime_knowledge_root, load_knowledge_file
 from .sql_store import KnowledgeSqlCatalogStore
 from .sql_schema import (
@@ -45,6 +51,7 @@ from .sql_schema import (
 
 __all__ = [
     "HybridKnowledgeRetrievalBackend",
+    "EmbeddingKnowledgeRetrievalBackend",
     "HashEmbeddingProvider",
     "KNOWLEDGE_SQL_SCHEMA_VERSION",
     "KNOWLEDGE_SCHEMA_VERSION",
