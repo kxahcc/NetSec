@@ -3882,6 +3882,84 @@ llm:
     assert budget_events[-1]["payload"]["feedback"]["type"] == "role_tool_budget_exhausted"
 
 
+def test_orchestrator_uses_v2_role_fallback_provider_route(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = tmp_path / "lab.yaml"
+    config.write_text(
+        f"""
+lab:
+  name: test-lab
+  manifest:
+run:
+  mode: safe_recon
+  output_dir: {tmp_path.as_posix()}/runs
+  require_human_gate_for: [rce, crash]
+  tool_output_analysis_enabled: false
+  flow_judge_enabled: false
+scope:
+  allowed_hosts: [192.168.78.130]
+  denied_hosts: [192.168.78.2]
+  allow_subnet_targets: false
+  max_hosts_per_run: 1
+llm:
+  provider: deepseek_official
+  base_url: https://api.deepseek.com
+  api_path: /chat/completions
+  model: deepseek-v4-pro
+  auth_env: DEEPSEEK_API_KEY
+""",
+        encoding="utf-8",
+    )
+    agent_context = _minimal_v2_host_context()
+    context_file = tmp_path / "v2-agent-context.json"
+    context_file.write_text(json.dumps(agent_context, ensure_ascii=False, indent=2), encoding="utf-8")
+    built_routes: list[tuple[str, str]] = []
+    route_calls: list[str] = []
+
+    class FailingDeepSeekProvider:
+        def chat(self, messages, tools=None, temperature=0.2, tool_choice="auto"):
+            route_calls.append("deepseek_official")
+            raise RuntimeError("LLM API HTTP 503: upstream unavailable")
+
+    class SuccessfulOllamaProvider(FakeProvider):
+        def chat(self, messages, tools=None, temperature=0.2, tool_choice="auto"):
+            route_calls.append("ollama")
+            return super().chat(messages, tools=tools, temperature=temperature, tool_choice=tool_choice)
+
+    def fake_build_provider(config):
+        built_routes.append((config.provider, config.model))
+        if str(config.provider).startswith("deepseek"):
+            return FailingDeepSeekProvider()
+        if str(config.provider).startswith("ollama"):
+            return SuccessfulOllamaProvider()
+        raise AssertionError(f"unexpected provider route: {config.provider}")
+
+    monkeypatch.setattr("agent.core.orchestrator.build_provider", fake_build_provider)
+
+    orchestrator = RunOrchestrator(
+        config_path=str(config),
+        tools_path="configs/tools.example.yaml",
+        execute=False,
+        planner="deepseek",
+        agent_context_file=str(context_file),
+    )
+
+    state = orchestrator.run(target="192.168.78.130", max_steps=1)
+
+    assert state.step_index >= 1
+    assert ("ollama", "DeepHat-V1-7B") in built_routes
+    assert route_calls[:2] == ["deepseek_official", "ollama"]
+    transcript = orchestrator.session.load_transcript()
+    route_events = [entry for entry in transcript if entry["event_type"] == "llm_provider_route_selected"]
+    assert route_events
+    selected = route_events[-1]["payload"]["selected_route"]
+    assert selected["label"] == "fallback_1"
+    assert selected["provider"] == "ollama"
+    assert route_events[-1]["payload"]["failures"][0]["provider"] == "deepseek_official"
+
+
 def test_orchestrator_v2_preflight_defers_success_claim_without_evidence(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

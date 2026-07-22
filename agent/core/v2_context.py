@@ -246,6 +246,8 @@ def _model_provider_summary(value: Any) -> dict[str, Any]:
             {
                 "provider": str(item.get("provider") or ""),
                 "model": str(item.get("model") or ""),
+                "base_url": _clip(item.get("base_url"), 260),
+                "api_path": _clip(item.get("api_path"), 120),
                 "configured": bool(item.get("configured")) if "configured" in item else False,
                 "auth_env": str(item.get("auth_env") or ""),
                 "source": str(item.get("source") or ""),

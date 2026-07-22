@@ -67,6 +67,7 @@ from agent.core.work_orders import pending_discovery_work_orders, tool_satisfies
 from agent.integrations.mcp_client import MCPToolCallResult, build_mcp_tool_client, mcp_client_snapshot
 from agent.integrations.metasploit import MetasploitRPCClient, MetasploitRPCConfig, MetasploitRPCError
 from agent.llm.base import usage_from_result
+from agent.llm.fallback import FallbackLLMProvider, LLMFallbackExhaustedError, LLMRoute, llm_route_metadata
 from agent.llm.factory import build_provider
 from agent.reports.writer import build_findings_report_material, write_run_reports
 from agent.storage.evidence import EvidenceStore
@@ -201,7 +202,13 @@ class RunOrchestrator:
         self.execute = execute
         self.confirmed = confirmed
         self.planner = planner
-        self.provider = provider or build_provider(self.app_config.llm)
+        self.event_sink = event_sink
+        self.agent_context_file = str(agent_context_file or os.environ.get("NETSEC_AGENT_CONTEXT_FILE") or "").strip()
+        self.v2_agent_context_raw = load_v2_agent_context_file(self.agent_context_file) if self.agent_context_file else None
+        self.v2_agent_context = summarize_v2_agent_context(self.v2_agent_context_raw)
+        if self.v2_agent_context is None:
+            self.v2_agent_context = self.session.load_v2_agent_context_snapshot()
+        self.provider = provider or self._build_runtime_llm_provider()
         self.tool_output_analyst = tool_output_analyst or ToolOutputAnalyst(
             self.provider,
             enabled=bool(self.app_config.run.tool_output_analysis_enabled),
@@ -213,7 +220,6 @@ class RunOrchestrator:
             enabled=bool(self.app_config.run.flow_judge_enabled),
             max_chars=int(self.app_config.run.flow_judge_max_chars),
         )
-        self.event_sink = event_sink
         self.confirmation_callback = confirmation_callback
         self.attack_surface_selector = attack_surface_selector
         self.attack_surface_focus_query = (
@@ -234,11 +240,6 @@ class RunOrchestrator:
         self.presentation_profile = str(presentation_profile or "").strip() or None
         self.mcp_client: Any | None = None
         self._metasploit_rpc_preflight_cache: dict[str, Any] | None = None
-        self.agent_context_file = str(agent_context_file or os.environ.get("NETSEC_AGENT_CONTEXT_FILE") or "").strip()
-        self.v2_agent_context_raw = load_v2_agent_context_file(self.agent_context_file) if self.agent_context_file else None
-        self.v2_agent_context = summarize_v2_agent_context(self.v2_agent_context_raw)
-        if self.v2_agent_context is None:
-            self.v2_agent_context = self.session.load_v2_agent_context_snapshot()
 
     def run(
         self,
@@ -529,6 +530,108 @@ class RunOrchestrator:
             return role_budget
         configured = int(getattr(self.app_config.run, "context_token_budget", 0) or 0)
         return configured if configured > 0 else None
+
+    def _build_runtime_llm_provider(self) -> Any:
+        primary_provider = build_provider(self.app_config.llm)
+        routes = [
+            LLMRoute(
+                label=self._v2_selected_model_route_label(),
+                provider_name=self.app_config.llm.provider,
+                model=self.app_config.llm.model,
+                source="runtime_config",
+                provider=primary_provider,
+                configured=self._v2_selected_model_route_configured(),
+            )
+        ]
+        seen = {_llm_config_identity(self.app_config.llm)}
+        for index, route in enumerate(self._v2_model_fallback_chain(), start=1):
+            label = str(route.get("label") or f"fallback_{index}").strip() or f"fallback_{index}"
+            route_config = _llm_config_from_route(self.app_config.llm, route)
+            identity = _llm_config_identity(route_config)
+            if identity in seen:
+                continue
+            seen.add(identity)
+            try:
+                provider = build_provider(route_config)
+            except Exception as exc:  # noqa: BLE001 - invalid fallback routes should not break primary route startup.
+                self._record_llm_route_setup_event(
+                    "llm_provider_route_skipped",
+                    {
+                        "label": label,
+                        "provider": route_config.provider,
+                        "model": route_config.model,
+                        "source": str(route.get("source") or ""),
+                        "reason": "unsupported_or_invalid_provider",
+                        "error_type": type(exc).__name__,
+                        "error": str(exc)[:500],
+                    },
+                )
+                continue
+            routes.append(
+                LLMRoute(
+                    label=label,
+                    provider_name=route_config.provider,
+                    model=route_config.model,
+                    source=str(route.get("source") or ""),
+                    provider=provider,
+                    configured=_route_configured(route, default=True),
+                )
+            )
+        if len(routes) == 1:
+            return primary_provider
+        payload = {
+            "route_count": len(routes),
+            "routes": [
+                {
+                    "label": route.label,
+                    "provider": route.provider_name,
+                    "model": route.model,
+                    "source": route.source,
+                    "configured": route.configured,
+                }
+                for route in routes
+            ],
+        }
+        self._record_llm_route_setup_event("llm_provider_routes_loaded", payload)
+        return FallbackLLMProvider(routes)
+
+    def _v2_model_provider(self) -> dict[str, Any]:
+        if not isinstance(self.v2_agent_context, dict):
+            return {}
+        model_provider = self.v2_agent_context.get("model_provider")
+        return dict(model_provider) if isinstance(model_provider, dict) else {}
+
+    def _v2_selected_model_route_label(self) -> str:
+        selected = str(self._v2_model_provider().get("selected_route") or "").strip()
+        return selected or "primary"
+
+    def _v2_selected_model_route_configured(self) -> bool:
+        model_provider = self._v2_model_provider()
+        if "configured" not in model_provider:
+            return _llm_config_runtime_configured(self.app_config.llm)
+        return bool(model_provider.get("configured"))
+
+    def _v2_model_fallback_chain(self) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+        chain = self._v2_model_provider().get("fallback_chain")
+        if isinstance(chain, list):
+            rows.extend(dict(item) for item in chain if isinstance(item, dict))
+        local_fallback = self.app_config.llm.local_fallback
+        if isinstance(local_fallback, dict) and local_fallback:
+            rows.append(
+                {
+                    **local_fallback,
+                    "label": str(local_fallback.get("label") or "local_fallback"),
+                    "source": str(local_fallback.get("source") or "runtime_config.local_fallback"),
+                    "configured": local_fallback.get("configured", True),
+                }
+            )
+        return rows[:4]
+
+    def _record_llm_route_setup_event(self, event_type: str, payload: dict[str, Any]) -> None:
+        self.store.record_event(event_type, payload)
+        self.session.record_event(event_type, payload)
+        self._emit(event_type, payload)
 
     def _role_tool_budget_feedback(
         self,
@@ -3943,7 +4046,15 @@ class RunOrchestrator:
         max_attempts = max(1, max_attempts)
         for attempt in range(1, max_attempts + 1):
             try:
-                return provider.chat(messages=messages, tools=tools)
+                result = provider.chat(messages=messages, tools=tools)
+                self._record_llm_route_result(
+                    result,
+                    state=state,
+                    purpose=purpose,
+                    step_index=step_index,
+                    attempt=attempt,
+                )
+                return result
             except Exception as exc:
                 retryable, category = _retryable_llm_error(exc)
                 if not retryable or attempt >= max_attempts:
@@ -3957,6 +4068,7 @@ class RunOrchestrator:
                             "error_type": type(exc).__name__,
                             "error": str(exc)[:500],
                             "category": category,
+                            "route_failures": _llm_route_failures(exc),
                             "final": True,
                         }
                         self.store.record_event("llm_api_retry_exhausted", payload)
@@ -3975,11 +4087,43 @@ class RunOrchestrator:
                     "error_type": type(exc).__name__,
                     "error": str(exc)[:500],
                     "category": category,
+                    "route_failures": _llm_route_failures(exc),
                 }
                 self.store.record_event("llm_api_retry", payload)
                 self.session.record_event("llm_api_retry", payload)
                 self._emit("llm_api_retry", payload)
                 time.sleep(delay)
+
+    def _record_llm_route_result(
+        self,
+        result: Any,
+        *,
+        state: RunState | None,
+        purpose: str,
+        step_index: int,
+        attempt: int,
+    ) -> None:
+        metadata = llm_route_metadata(result)
+        if not metadata or not metadata.get("fallback_used"):
+            return
+        payload = {
+            "purpose": purpose,
+            "attempt": attempt,
+            "phase": state.phase if state else "",
+            "step_index": step_index,
+            "selected_route": {
+                "label": metadata.get("label"),
+                "provider": metadata.get("provider"),
+                "model": metadata.get("model"),
+                "source": metadata.get("source"),
+                "route_index": metadata.get("route_index"),
+                "route_count": metadata.get("route_count"),
+            },
+            "failures": list(metadata.get("failures") or [])[:4],
+        }
+        self.store.record_event("llm_provider_route_selected", payload)
+        self.session.record_event("llm_provider_route_selected", payload)
+        self._emit("llm_provider_route_selected", payload)
 
 
 def _gate_target(arguments: dict[str, Any], state: RunState | None) -> str:
@@ -3989,6 +4133,76 @@ def _gate_target(arguments: dict[str, Any], state: RunState | None) -> str:
     if state is not None:
         return str(state.selected_target or state.intent.selected_target or state.intent.target or "")
     return ""
+
+
+def _llm_config_identity(config: LLMConfig) -> tuple[str, str, str, str, str]:
+    return (
+        str(config.provider or "").strip().lower(),
+        str(config.model or "").strip(),
+        str(config.base_url or "").rstrip("/"),
+        "/" + str(config.api_path or "").lstrip("/"),
+        str(config.auth_env or "").strip(),
+    )
+
+
+def _llm_config_from_route(base: LLMConfig, route: dict[str, Any]) -> LLMConfig:
+    provider = str(route.get("provider") or base.provider or "").strip()
+    model = str(route.get("model") or base.model or "").strip()
+    base_url = str(route.get("base_url") or _default_llm_base_url(provider) or base.base_url or "").strip()
+    api_path = str(route.get("api_path") or _default_llm_api_path(provider) or base.api_path or "").strip()
+    auth_env = str(route.get("auth_env") or _default_llm_auth_env(provider) or base.auth_env or "").strip()
+    return replace(
+        base,
+        provider=provider or base.provider,
+        model=model or base.model,
+        base_url=base_url or base.base_url,
+        api_path=api_path or base.api_path,
+        auth_env=auth_env,
+    )
+
+
+def _default_llm_base_url(provider: str) -> str | None:
+    normalized = str(provider or "").strip().lower()
+    if normalized.startswith("ollama") or normalized in {"local", "deephat"}:
+        return "http://127.0.0.1:11434"
+    if normalized.startswith("deepseek"):
+        return "https://api.deepseek.com"
+    return None
+
+
+def _default_llm_api_path(provider: str) -> str | None:
+    normalized = str(provider or "").strip().lower()
+    if normalized.startswith("ollama") or normalized in {"local", "deephat"}:
+        return "/api/chat"
+    if normalized.startswith("deepseek"):
+        return "/chat/completions"
+    return None
+
+
+def _default_llm_auth_env(provider: str) -> str | None:
+    normalized = str(provider or "").strip().lower()
+    if normalized.startswith("deepseek"):
+        return "DEEPSEEK_API_KEY"
+    return ""
+
+
+def _route_configured(route: dict[str, Any], *, default: bool) -> bool:
+    if "configured" not in route:
+        return default
+    return bool(route.get("configured"))
+
+
+def _llm_config_runtime_configured(config: LLMConfig) -> bool:
+    provider = str(config.provider or "").strip().lower()
+    if provider.startswith("deepseek"):
+        return bool(str(config.auth_env or "").strip() and os.environ.get(config.auth_env))
+    return True
+
+
+def _llm_route_failures(exc: Exception) -> list[dict[str, Any]]:
+    if isinstance(exc, LLMFallbackExhaustedError):
+        return [dict(item) for item in exc.failures][:4]
+    return []
 
 
 def _normalized_tool_calls(raw_tool_calls: Any) -> tuple[dict[str, Any], ...]:
@@ -4106,6 +4320,11 @@ def _compact_tool_call_payload_for_history(value: Any) -> Any:
 
 
 def _retryable_llm_error(exc: Exception) -> tuple[bool, str]:
+    if isinstance(exc, LLMFallbackExhaustedError):
+        if exc.last_error is not None:
+            retryable, category = _retryable_llm_error(exc.last_error)
+            return retryable, f"fallback_exhausted:{category}"
+        return False, "fallback_exhausted_no_available_route"
     if isinstance(exc, (ConnectionResetError, TimeoutError)):
         return True, "connection_reset_or_timeout"
     if isinstance(exc, urllib.error.URLError):

@@ -1,0 +1,119 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+from agent.llm.base import LLMProvider, LLMResult
+
+
+@dataclass(frozen=True)
+class LLMRoute:
+    label: str
+    provider_name: str
+    model: str
+    source: str
+    provider: LLMProvider
+    configured: bool = True
+
+
+class LLMFallbackExhaustedError(RuntimeError):
+    def __init__(self, failures: list[dict[str, Any]], last_error: Exception | None = None) -> None:
+        self.failures = tuple(failures)
+        self.last_error = last_error
+        summary = "; ".join(
+            f"{item.get('label') or 'route'}:{item.get('error_type') or item.get('status')}"
+            for item in failures[-4:]
+        )
+        super().__init__(f"All LLM provider routes failed or were unavailable: {summary}")
+
+
+class FallbackLLMProvider:
+    """Route LLM calls through a primary provider and configured fallbacks.
+
+    The wrapper is intentionally provider-protocol compatible, so existing
+    planner, judge and analyst code can keep calling ``provider.chat(...)``.
+    Route metadata is attached to the returned ``LLMResult.raw`` under the
+    private ``_netsec_llm_route`` key for audit/event recording by the runtime.
+    """
+
+    def __init__(self, routes: list[LLMRoute]) -> None:
+        if not routes:
+            raise ValueError("FallbackLLMProvider requires at least one route")
+        self.routes = tuple(routes)
+        self.config = getattr(routes[0].provider, "config", None)
+        self.last_route_metadata: dict[str, Any] = {}
+
+    def chat(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        temperature: float = 0.2,
+        tool_choice: str = "auto",
+    ) -> LLMResult:
+        failures: list[dict[str, Any]] = []
+        last_error: Exception | None = None
+        for index, route in enumerate(self.routes):
+            if not route.configured:
+                failures.append(
+                    {
+                        "label": route.label,
+                        "provider": route.provider_name,
+                        "model": route.model,
+                        "source": route.source,
+                        "status": "skipped_unconfigured",
+                    }
+                )
+                continue
+            try:
+                result = route.provider.chat(
+                    messages=messages,
+                    tools=tools,
+                    temperature=temperature,
+                    tool_choice=tool_choice,
+                )
+            except Exception as exc:  # noqa: BLE001 - provider fallback must capture arbitrary provider errors.
+                last_error = exc
+                failures.append(
+                    {
+                        "label": route.label,
+                        "provider": route.provider_name,
+                        "model": route.model,
+                        "source": route.source,
+                        "error_type": type(exc).__name__,
+                        "error": str(exc)[:500],
+                    }
+                )
+                continue
+            metadata = {
+                "label": route.label,
+                "provider": route.provider_name,
+                "model": route.model,
+                "source": route.source,
+                "route_index": index,
+                "route_count": len(self.routes),
+                "fallback_used": index > 0 or bool(failures),
+                "failures": failures,
+            }
+            self.last_route_metadata = metadata
+            return _attach_route_metadata(result, metadata)
+        raise LLMFallbackExhaustedError(failures, last_error=last_error)
+
+
+def llm_route_metadata(result: Any) -> dict[str, Any]:
+    raw = getattr(result, "raw", None)
+    if not isinstance(raw, dict):
+        return {}
+    metadata = raw.get("_netsec_llm_route")
+    return dict(metadata) if isinstance(metadata, dict) else {}
+
+
+def _attach_route_metadata(result: Any, metadata: dict[str, Any]) -> LLMResult:
+    raw_value = getattr(result, "raw", {})
+    raw = dict(raw_value) if isinstance(raw_value, dict) else {"raw": raw_value}
+    raw["_netsec_llm_route"] = metadata
+    return LLMResult(
+        raw=raw,
+        message=dict(getattr(result, "message", {}) or {}),
+        tool_calls=tuple(getattr(result, "tool_calls", ()) or ()),
+        usage=dict(getattr(result, "usage", {}) or {}),
+    )
