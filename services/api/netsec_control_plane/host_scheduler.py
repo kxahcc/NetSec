@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -148,9 +149,16 @@ class LocalHostRunExecutor:
 
 
 class HostRunScheduler:
-    def __init__(self, store: ControlPlaneStore, *, executor: HostRunExecutor | None = None) -> None:
+    def __init__(
+        self,
+        store: ControlPlaneStore,
+        *,
+        executor: HostRunExecutor | None = None,
+        process_terminator: Callable[[int], str] | None = None,
+    ) -> None:
         self.store = store
         self.executor = executor or LocalHostRunExecutor()
+        self.process_terminator = process_terminator or terminate_process_id
 
     def prepare_resume_host_run(
         self,
@@ -230,6 +238,48 @@ class HostRunScheduler:
             self._watch_process(saved.engagement_id, saved.run_id, launch.process, actor=actor)
         return saved
 
+    def cancel_host_run(
+        self,
+        engagement_id: str,
+        run_id: str,
+        *,
+        actor: str = "operator",
+        reason: str = "operator cancelled Host run",
+        terminate_process: bool = True,
+    ) -> HostRunRecord:
+        record = self.store.get_host_run(engagement_id, run_id)
+        if _is_terminal(record.status):
+            raise ContractViolation(f"host run {run_id} is already terminal: {record.status.value}")
+        termination_message = ""
+        if record.status is HostRunStatus.RUNNING and terminate_process and record.process_id:
+            termination_message = self.process_terminator(record.process_id)
+        now = utc_now()
+        updated = record.model_copy(
+            update={
+                "status": HostRunStatus.CANCELLED,
+                "last_message": (
+                    f"Host run cancelled by {actor}: {reason}"
+                    + (f" ({termination_message})" if termination_message else "")
+                ),
+                "completed_at": now,
+                "updated_at": now,
+            }
+        )
+        saved = self.store.update_host_run(
+            updated,
+            actor=actor,
+            event_type="host_run.cancelled",
+            payload={
+                "reason": reason,
+                "previous_status": record.status.value,
+                "terminate_process": terminate_process,
+                "process_id": record.process_id,
+                "termination_message": termination_message,
+            },
+        )
+        self._sync_host_evidence_if_available(engagement_id, run_id, actor=actor)
+        return saved
+
     def _session_for(self, run_id: str, log_artifact_uri: str | None = None) -> SessionStore:
         if log_artifact_uri:
             run_dir = Path(log_artifact_uri)
@@ -286,8 +336,23 @@ class HostRunScheduler:
     ) -> None:
         exit_code = process.wait()
         now = utc_now()
-        status = HostRunStatus.SUCCEEDED if exit_code == 0 else HostRunStatus.FAILED
         current = self.store.get_host_run(engagement_id, run_id)
+        if current.status is HostRunStatus.CANCELLED:
+            self.store.append_event(
+                engagement_id,
+                event_type="host_run.cancelled_process_exited",
+                actor=actor,
+                run_id=run_id,
+                payload={
+                    "run_id": run_id,
+                    "exit_code": exit_code,
+                    "status": current.status.value,
+                    "message": "Host Agent process exited after cancellation; terminal cancelled status preserved.",
+                },
+            )
+            self._sync_host_evidence_if_available(engagement_id, run_id, actor=actor)
+            return
+        status = HostRunStatus.SUCCEEDED if exit_code == 0 else HostRunStatus.FAILED
         updated = current.model_copy(
             update={
                 "status": status,
@@ -365,6 +430,18 @@ class HostRunScheduler:
 
 def _is_terminal(status: HostRunStatus) -> bool:
     return status in {HostRunStatus.SUCCEEDED, HostRunStatus.FAILED, HostRunStatus.CANCELLED}
+
+
+def terminate_process_id(process_id: int) -> str:
+    try:
+        os.kill(process_id, signal.SIGTERM)
+    except ProcessLookupError:
+        return "process was already absent"
+    except PermissionError as exc:
+        raise ContractViolation(f"permission denied terminating Host run process {process_id}") from exc
+    except OSError as exc:
+        raise ContractViolation(f"failed to terminate Host run process {process_id}: {exc}") from exc
+    return f"sent SIGTERM to process {process_id}"
 
 
 def safe_host_run_id(run_id: str) -> str:

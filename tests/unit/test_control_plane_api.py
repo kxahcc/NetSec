@@ -3415,6 +3415,78 @@ def test_control_plane_api_starts_prepared_host_run_with_explicit_operator_actio
     assert events.json()["events"][-1]["event_type"] == "host_run.started"
 
 
+def test_control_plane_api_cancels_prepared_host_run_with_audit_event() -> None:
+    client = TestClient(create_app())
+    client.post(
+        "/engagements",
+        json={
+            "engagement_id": "eng-hostrun-cancel-api-1",
+            "root_domains": ["example.test"],
+            "risk_mode": "standard_verify",
+        },
+    )
+    ingested = client.post(
+        "/engagements/eng-hostrun-cancel-api-1/assets:ingest",
+        json={
+            "discoveries": [
+                {
+                    "asset_type": "subdomain",
+                    "value": "www.example.test",
+                    "source_id": "manual-1",
+                    "source_type": "operator_manual",
+                }
+            ]
+        },
+    )
+    asset_id = ingested.json()["assets"][0]["asset_id"]
+    client.post(
+        "/engagements/eng-hostrun-cancel-api-1/assets:approve",
+        json={"asset_ids": [asset_id], "actor_id": "operator"},
+    )
+    client.post(
+        "/engagements/eng-hostrun-cancel-api-1/web-surface:probe",
+        json={
+            "asset_ids": [asset_id],
+            "actor_id": "operator",
+            "profile": {
+                "dry_run": True,
+                "include_tlsx": False,
+                "include_wafw00f": False,
+                "include_cdncheck": False,
+            },
+        },
+    )
+    prepared = client.post(
+        "/engagements/eng-hostrun-cancel-api-1/host-runs:prepare",
+        json={"asset_ids": [asset_id], "actor_id": "operator", "max_steps": 3},
+    )
+    run_id = prepared.json()["host_runs"][0]["run_id"]
+
+    cancelled = client.post(
+        f"/engagements/eng-hostrun-cancel-api-1/host-runs/{run_id}:cancel",
+        json={
+            "actor_id": "operator",
+            "reason": "operator cancelled before start",
+            "terminate_process": True,
+        },
+    )
+    duplicate = client.post(
+        f"/engagements/eng-hostrun-cancel-api-1/host-runs/{run_id}:cancel",
+        json={"actor_id": "operator", "reason": "duplicate cancel"},
+    )
+    listed = client.get("/engagements/eng-hostrun-cancel-api-1/host-runs")
+    events = client.get("/engagements/eng-hostrun-cancel-api-1/events").json()["events"]
+    cancel_event = next(event for event in events if event["event_type"] == "host_run.cancelled")
+
+    assert cancelled.status_code == 200
+    assert cancelled.json()["host_run"]["status"] == "cancelled"
+    assert "operator cancelled before start" in cancelled.json()["host_run"]["last_message"]
+    assert listed.json()["host_runs"][0]["status"] == "cancelled"
+    assert duplicate.status_code == 400
+    assert cancel_event["payload"]["previous_status"] == "prepared"
+    assert cancel_event["payload"]["process_id"] is None
+
+
 def test_control_plane_api_exposes_host_run_recovery_state() -> None:
     with workspace_temp_dir("api-hostrun-recovery") as temp_dir:
         store = InMemoryControlPlaneStore()

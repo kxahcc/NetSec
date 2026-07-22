@@ -1461,6 +1461,17 @@ export interface HostRunRecord {
   completed_at?: string | null;
 }
 
+export interface HostRunCancelRequest {
+  actor_id?: string;
+  reason?: string;
+  terminate_process?: boolean;
+}
+
+export interface HostRunCancelResponse {
+  engagement_id: string;
+  host_run: HostRunRecord;
+}
+
 export interface HostRunRecoverySessionIndex {
   run_id: string;
   created_at: string;

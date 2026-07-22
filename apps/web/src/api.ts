@@ -297,6 +297,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  cancelHostRun: (engagementId: string, runId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/host-runs/${encodeURIComponent(runId)}:cancel`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   syncHostRunEvidence: (engagementId: string, runId: string, body: unknown) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/host-runs/${encodeURIComponent(runId)}:sync-evidence`, {
       method: "POST",

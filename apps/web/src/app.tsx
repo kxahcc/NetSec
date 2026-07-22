@@ -60,6 +60,7 @@ import type {
   HostRunEvidenceSyncResponse,
   HostRunEvidenceSyncListResponse,
   HostEvidenceArtifactSummary,
+  HostRunCancelResponse,
   HostRunRecoveryResponse,
   HostRunRecord,
   HostRunResumeResponse,
@@ -132,6 +133,8 @@ const RUNTIME_TASK_STATUSES = [
   "failed",
   "cancelled",
 ];
+
+const TERMINAL_HOST_RUN_STATUSES = new Set(["succeeded", "failed", "cancelled"]);
 
 const ROLE_LABELS: Record<ModelAgentRole, string> = {
   supervisor: "Supervisor",
@@ -2520,6 +2523,21 @@ export default function App() {
     if (!currentEngagementId) throw new Error("Create or select an engagement first.");
     await api.startHostRun(currentEngagementId, runId, { actor_id: "operator" });
     await afterMutation(`Started Host run ${runId}.`);
+  }
+
+  async function cancelHostRun(runId: string, terminateProcess = true) {
+    if (!currentEngagementId) throw new Error("Create or select an engagement first.");
+    const payload = (await api.cancelHostRun(currentEngagementId, runId, {
+      actor_id: "operator",
+      reason: "operator cancelled Host run from Web console",
+      terminate_process: terminateProcess,
+    })) as HostRunCancelResponse;
+    setHostRuns((current) => current.map((run) => (run.run_id === payload.host_run.run_id ? payload.host_run : run)));
+    if (selectedHostRunId === payload.host_run.run_id) {
+      setHostRunRecovery(null);
+      setRecoveryNotice(`Cancelled Host run ${payload.host_run.run_id}. Refresh recovery once evidence sync settles.`);
+    }
+    await afterMutation(`Cancelled Host run ${runId}.`);
   }
 
   function buildKnowledgeRequest(useContext: boolean) {
@@ -6373,6 +6391,13 @@ export default function App() {
                         >
                           Start
                         </button>
+                        <button
+                          className="mini danger"
+                          disabled={TERMINAL_HOST_RUN_STATUSES.has(run.status)}
+                          onClick={() => runAction(() => cancelHostRun(run.run_id), "Cancel Host run failed")}
+                        >
+                          Cancel
+                        </button>
                       </td>
                     </tr>
                   ))
@@ -6745,6 +6770,15 @@ export default function App() {
                     disabled={!selectedHostRun?.log_artifact_uri}
                   >
                     Sync evidence
+                  </button>
+                  <button
+                    className="danger"
+                    onClick={() =>
+                      selectedHostRunId && runAction(() => cancelHostRun(selectedHostRunId), "Cancel Host run failed")
+                    }
+                    disabled={!selectedHostRun || TERMINAL_HOST_RUN_STATUSES.has(selectedHostRun.status)}
+                  >
+                    Cancel run
                   </button>
                 </div>
                 <p className="muted">Use “latest” to resume from the most recent checkpoint, or pick one from the trail below.</p>

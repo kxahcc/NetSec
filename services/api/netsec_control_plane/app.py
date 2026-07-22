@@ -1044,6 +1044,21 @@ class HostRunStartResponse(BaseModel):
     host_run: HostRunRecord
 
 
+class HostRunCancelRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="operator", min_length=1)
+    reason: str = Field(default="operator cancelled Host run", max_length=800)
+    terminate_process: bool = True
+
+
+class HostRunCancelResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    host_run: HostRunRecord
+
+
 class HostRunResumeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -4259,6 +4274,21 @@ def create_app(
         )
         return HostRunStartResponse(engagement_id=engagement_id, host_run=record)
 
+    @app.post("/engagements/{engagement_id}/host-runs/{run_id}:cancel", response_model=HostRunCancelResponse)
+    def cancel_host_run(
+        engagement_id: str,
+        run_id: str,
+        request: HostRunCancelRequest,
+    ) -> HostRunCancelResponse:
+        record = active_host_scheduler.cancel_host_run(
+            engagement_id,
+            run_id,
+            actor=request.actor_id,
+            reason=request.reason,
+            terminate_process=request.terminate_process,
+        )
+        return HostRunCancelResponse(engagement_id=engagement_id, host_run=record)
+
     @app.post("/engagements/{engagement_id}/host-runs/{run_id}:prepare-resume", response_model=HostRunResumeResponse)
     def prepare_resume_host_run(
         engagement_id: str,
@@ -4884,6 +4914,11 @@ def _operator_event_summary(event: AgentEvent) -> str:
         return f"Host run started: {payload.get('run_id') or event.run_id}; status={payload.get('status')}; process_id={payload.get('process_id')}."
     if event_type == "host_run.completed":
         return f"Host run completed: {payload.get('run_id') or event.run_id}; status={payload.get('status')}; exit_code={payload.get('exit_code')}."
+    if event_type == "host_run.cancelled":
+        return (
+            f"Host run cancelled: {payload.get('run_id') or event.run_id}; "
+            f"previous_status={payload.get('previous_status')}; terminate_process={payload.get('terminate_process')}."
+        )
     if event_type.startswith("host_run.evidence_sync"):
         return f"Host evidence sync event: {event_type}; run={payload.get('run_id') or event.run_id}; evidence={payload.get('evidence_ref_count', 0)}."
     if event_type == "agent_action.candidates_created":

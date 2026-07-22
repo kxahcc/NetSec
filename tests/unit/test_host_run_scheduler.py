@@ -134,6 +134,101 @@ def test_scheduler_records_immediate_executor_failure_as_terminal_event() -> Non
     assert all(candidate.source_run_id == run_id for candidate in candidates)
 
 
+def test_scheduler_cancels_prepared_run_without_process_termination() -> None:
+    store, engagement_id, run_id = prepared_store()
+    terminated: list[int] = []
+    scheduler = HostRunScheduler(
+        store,
+        executor=FakeExecutor(HostRunLaunchResult(status=HostRunStatus.RUNNING, process_id=111)),
+        process_terminator=lambda process_id: terminated.append(process_id) or "terminated",
+    )
+
+    updated = scheduler.cancel_host_run(
+        engagement_id,
+        run_id,
+        actor="operator",
+        reason="operator changed selected target",
+    )
+
+    events = store.list_events(engagement_id)
+    cancel_event = next(event for event in events if event.event_type == "host_run.cancelled")
+
+    assert updated.status is HostRunStatus.CANCELLED
+    assert updated.completed_at is not None
+    assert "operator changed selected target" in (updated.last_message or "")
+    assert terminated == []
+    assert cancel_event.payload["previous_status"] == "prepared"
+    assert cancel_event.payload["terminate_process"] is True
+    assert cancel_event.payload["process_id"] is None
+
+
+def test_scheduler_cancels_running_run_and_terminates_process() -> None:
+    store, engagement_id, run_id = prepared_store()
+    current = store.get_host_run(engagement_id, run_id)
+    store.update_host_run(
+        current.model_copy(
+            update={
+                "status": HostRunStatus.RUNNING,
+                "execution_requested": True,
+                "process_id": 43210,
+                "started_at": datetime.now(timezone.utc),
+                "updated_at": datetime.now(timezone.utc),
+            }
+        ),
+        actor="operator",
+    )
+    terminated: list[int] = []
+    scheduler = HostRunScheduler(
+        store,
+        executor=FakeExecutor(HostRunLaunchResult(status=HostRunStatus.RUNNING)),
+        process_terminator=lambda process_id: terminated.append(process_id) or f"fake SIGTERM {process_id}",
+    )
+
+    updated = scheduler.cancel_host_run(engagement_id, run_id, actor="operator", reason="stop noisy host run")
+
+    events = store.list_events(engagement_id)
+    cancel_event = next(event for event in events if event.event_type == "host_run.cancelled")
+
+    assert updated.status is HostRunStatus.CANCELLED
+    assert updated.process_id == 43210
+    assert terminated == [43210]
+    assert "fake SIGTERM 43210" in (updated.last_message or "")
+    assert cancel_event.payload["previous_status"] == "running"
+    assert cancel_event.payload["termination_message"] == "fake SIGTERM 43210"
+
+
+def test_scheduler_preserves_cancelled_status_when_process_exits_after_cancel() -> None:
+    store, engagement_id, run_id = prepared_store()
+    current = store.get_host_run(engagement_id, run_id)
+    cancelled = current.model_copy(
+        update={
+            "status": HostRunStatus.CANCELLED,
+            "execution_requested": True,
+            "process_id": 2222,
+            "completed_at": datetime.now(timezone.utc),
+            "updated_at": datetime.now(timezone.utc),
+        }
+    )
+    store.update_host_run(cancelled, actor="operator")
+    scheduler = HostRunScheduler(store, executor=FakeExecutor(HostRunLaunchResult(status=HostRunStatus.RUNNING)))
+
+    class FakeProcess:
+        def wait(self) -> int:
+            return 143
+
+    scheduler._wait_and_record_completion(engagement_id, run_id, FakeProcess(), actor="operator")
+
+    updated = store.get_host_run(engagement_id, run_id)
+    events = store.list_events(engagement_id)
+
+    assert updated.status is HostRunStatus.CANCELLED
+    assert updated.exit_code is None
+    assert any(event.event_type == "host_run.cancelled_process_exited" for event in events)
+    assert not any(
+        event.event_type == "host_run.completed" and event.payload.get("exit_code") == 143 for event in events
+    )
+
+
 def test_scheduler_auto_syncs_host_evidence_after_run_completion() -> None:
     with workspace_temp_dir("host-scheduler-auto-sync") as temp_dir:
         run_root = temp_dir / "runtime" / "host-runs"

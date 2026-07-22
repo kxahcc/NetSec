@@ -73,6 +73,12 @@ button.primary {
   color: #fff;
 }
 
+button.danger {
+  border-color: #fecaca;
+  background: #fff7f7;
+  color: var(--danger);
+}
+
 button.mini {
   min-height: 28px;
   padding: 0.28rem 0.48rem;
