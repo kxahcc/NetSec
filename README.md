@@ -28,13 +28,13 @@ Domain / CIDR / ASN
 | `deploy/` | Deployment material, migrations, compose/local launcher plans, and `deploy/scripts/` for host/Kali bootstrap helpers. | Tracked source only |
 | `knowledge/` | Reviewed built-in seed knowledge that is safe to ship. Runtime imports, embeddings, and web pages live in DB/runtime storage. | Approved seed material tracked |
 | `skills/` | Built-in approved Skills. Runtime drafts and generated Skills stay under ignored runtime storage until reviewed. | Approved Skills tracked |
-| `tests/` | Unit tests and sanitized fixtures. Legacy fixed-lab data, when needed for tests, lives under `tests/fixtures/legacy-lab/`. | Tracked source and sanitized fixtures |
+| `tests/` | Unit tests and sanitized fixtures. Tests may generate temporary target manifests at runtime; fixed lab inventories are not tracked. | Tracked source and sanitized fixtures |
 | `docs/v2/` | V2 SDD, implementation ledger, status, ADRs, contracts, threat model, and acceptance matrix. | Tracked source of truth |
 | `runtime/` | Generated runtime state, knowledge cache, approved runtime Skills, DB scratch files, evidence staging. | Ignored |
 | `artifacts/` | Run outputs, reports, evidence artifacts, bundles, debug material. | Ignored |
 | `ref/` | External references and intermediate development material. | Ignored |
 
-Top-level `lab/` and `scripts/` are intentionally not product roots. Fixed target inventories must be passed through runtime configuration, Web-approved scope, Knowledge/Evidence records, or sanitized test fixtures.
+Top-level `lab/` and `scripts/` are intentionally not product roots. Fixed target inventories must be passed through local runtime configuration, Web-approved scope, or Knowledge/Evidence records, and must not be tracked as repository files.
 
 For real labs, copy `configs/lab.example.yaml` to an ignored local file such as `configs/lab.local.yaml` and pass it with `--runtime-config`.
 

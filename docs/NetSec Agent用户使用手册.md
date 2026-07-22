@@ -59,16 +59,21 @@ cd ~/Desktop/netsec
 建议保留以下目录和文件：
 
 - `agent/`
+- `apps/`
 - `configs/`
+- `deploy/`
 - `docs/`
-- `lab/`
-- `scripts/`
+- `knowledge/`
+- `packages/`
+- `services/`
+- `skills/`
 - `tests/`
 - `requirements.txt`
 - `pyproject.toml`
-- `项目需求与设计文档.md`
+- `README.md`
+- `THIRD_PARTY_NOTICES.md`
 
-`artifacts/` 可以同步，也可以让 Kali 首次运行时重新生成。若要恢复历史 run、skills 或报告，则需要同步 `artifacts/runs/` 和 `artifacts/skills/`。
+`artifacts/`、`runtime/` 和 `ref/` 默认不作为源码同步内容。若要恢复历史 run、证据、Skill 草稿或报告，应走运行态备份/恢复流程，而不是把旧实验状态写进仓库。
 
 ### 3.2 创建 Python 虚拟环境
 
@@ -405,7 +410,7 @@ netsec-agent start
 | 选项 | 你需要输入什么 | 适用情况 |
 | --- | --- | --- |
 | Direct target IP/host | 例如 `192.168.78.130` | 已经知道测试哪个目标 |
-| Read manifest | 例如 `tests/fixtures/legacy-lab/target-manifest.yaml` 或本地自建 manifest | 兼容旧式目标清单输入；V2 推荐通过 Web Scope/资产审批产生 handoff |
+| Read manifest | 本地自建且未提交的 manifest | 兼容旧式目标清单输入；V2 推荐通过 Web Scope/资产审批产生 handoff |
 | Scan authorized scope and choose target | 例如 `192.168.78.0/24` | 先发现候选目标，再由你确认 |
 
 之后向导会显示当前 allowed hosts、denied hosts 和 mode policy，让你确认 scope 与风险模式。这个确认只是确认“本次任务配置正确”，不会绕过 policy。
@@ -485,7 +490,7 @@ python -m agent run --target 192.168.78.130 --mode safe_recon --execute --live -
 ### 8.2 Manifest 目标
 
 ```bash
-python -m agent run --manifest tests/fixtures/legacy-lab/target-manifest.yaml --mode safe_recon --execute --live --rich
+python -m agent run --manifest configs/my-authorized-targets.local.yaml --mode safe_recon --execute --live --rich
 ```
 
 适合把靶机和服务信息记录在结构化文件中。

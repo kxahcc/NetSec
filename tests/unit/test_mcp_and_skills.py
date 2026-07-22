@@ -85,7 +85,7 @@ def _write_config(tmp_path: Path, *, mode: str = "safe_recon") -> Path:
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: {mode}
   output_dir: {tmp_path.as_posix()}/runs

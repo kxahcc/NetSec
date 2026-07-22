@@ -188,7 +188,7 @@ python -m agent list-tools --phase service_enumeration
 python -m agent list-tools --phase service_enumeration --json | grep -A 5 pd-httpx
 ```
 
-把输出发回后，记录到本地运行证据、Knowledge 条目或脱敏测试 fixture；仓库不再维护固定 `lab/current-lab-state.md`。
+把输出发回后，记录到本地运行证据、Knowledge 条目或运行态数据库；仓库不再维护固定 lab 状态文件。
 
 ## 11. 修复步骤
 

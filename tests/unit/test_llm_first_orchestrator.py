@@ -135,7 +135,7 @@ def test_bounded_discovery_falls_back_when_fast_sweep_finds_no_candidates(
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: safe_recon
   output_dir: {tmp_path.as_posix()}/runs
@@ -658,7 +658,7 @@ def test_llm_loop_uses_cacheable_prefix_and_slim_prompt_context(tmp_path: Path) 
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: full_lab
   output_dir: {tmp_path.as_posix()}/runs
@@ -737,7 +737,7 @@ def test_transcript_compaction_keeps_tool_call_blocks_intact(tmp_path: Path) -> 
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: full_lab
   output_dir: {tmp_path.as_posix()}/runs
@@ -832,7 +832,7 @@ def test_transcript_compaction_does_not_rewrite_history_before_high_watermark(tm
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: full_lab
   output_dir: {tmp_path.as_posix()}/runs
@@ -890,7 +890,7 @@ def test_full_lab_premature_report_redirects_to_rce_confirmation(tmp_path: Path)
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: full_lab
   output_dir: {tmp_path.as_posix()}/runs
@@ -951,7 +951,7 @@ def test_full_lab_same_rce_phase_report_is_deferred_when_surfaces_remain(tmp_pat
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: full_lab
   output_dir: {tmp_path.as_posix()}/runs
@@ -1014,7 +1014,7 @@ def test_full_lab_final_budget_records_active_paths_without_all_exhausted(tmp_pa
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: full_lab
   output_dir: {tmp_path.as_posix()}/runs
@@ -1089,7 +1089,7 @@ def test_full_lab_same_rce_phase_report_is_not_deferred_for_l2_only_candidates(t
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: full_lab
   output_dir: {tmp_path.as_posix()}/runs
@@ -1149,7 +1149,7 @@ def test_full_lab_rce_report_not_deferred_for_stale_l3_without_active_work(tmp_p
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: full_lab
   output_dir: {tmp_path.as_posix()}/runs
@@ -1219,7 +1219,7 @@ def test_full_lab_l4_report_redirects_to_impact_validation_until_l5(tmp_path: Pa
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: full_lab
   output_dir: {tmp_path.as_posix()}/runs
@@ -1273,7 +1273,7 @@ def test_orchestrator_answers_every_tool_call_id_before_next_llm_turn(tmp_path: 
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: full_lab
   output_dir: {tmp_path.as_posix()}/runs
@@ -1315,7 +1315,7 @@ def test_orchestrator_rehydrates_detached_tool_calls_into_assistant_message(tmp_
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: full_lab
   output_dir: {tmp_path.as_posix()}/runs
@@ -1360,7 +1360,7 @@ def test_orchestrator_skips_unexecuted_tool_call_ids_after_control_tool_call(tmp
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: full_lab
   output_dir: {tmp_path.as_posix()}/runs
@@ -1403,7 +1403,7 @@ def test_default_orchestrator_uses_llm_first_tool_call(tmp_path: Path) -> None:
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: safe_recon
   output_dir: {tmp_path.as_posix()}/runs
@@ -1518,7 +1518,7 @@ def test_dynamic_tool_call_expands_to_registered_tool_observation(tmp_path: Path
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: safe_recon
   output_dir: {tmp_path.as_posix()}/runs
@@ -1615,7 +1615,7 @@ def test_dynamic_tool_call_accepts_name_and_json_argument_string(tmp_path: Path)
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: safe_recon
   output_dir: {tmp_path.as_posix()}/runs
@@ -1695,7 +1695,7 @@ def test_dynamic_tool_call_repairs_shell_regex_backslash_arguments(tmp_path: Pat
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: full_lab
   output_dir: {tmp_path.as_posix()}/runs
@@ -1779,7 +1779,7 @@ def test_unknown_context_concept_tool_call_returns_feedback_without_abort(tmp_pa
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: full_lab
   output_dir: {tmp_path.as_posix()}/runs
@@ -1830,7 +1830,7 @@ def test_dynamic_tool_call_unknown_nested_tool_returns_feedback_without_abort(tm
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: full_lab
   output_dir: {tmp_path.as_posix()}/runs
@@ -1880,7 +1880,7 @@ def test_tool_channel_exception_returns_feedback_without_abort(tmp_path: Path) -
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: full_lab
   output_dir: {tmp_path.as_posix()}/runs
@@ -1989,7 +1989,7 @@ def test_rce_phase_defers_report_artifact_until_l4_control(tmp_path: Path) -> No
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: full_lab
   output_dir: {tmp_path.as_posix()}/runs
@@ -2053,7 +2053,7 @@ def test_premature_report_artifact_guard_catches_assessment_and_evidence_summari
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: full_lab
   output_dir: {tmp_path.as_posix()}/runs
@@ -2107,7 +2107,7 @@ def test_premature_shell_report_write_guard_catches_evidence_summary_redirect(tm
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: full_lab
   output_dir: {tmp_path.as_posix()}/runs
@@ -2158,7 +2158,7 @@ def test_budget_guard_defers_low_priority_action_after_positive_l3(tmp_path: Pat
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: full_lab
   output_dir: {tmp_path.as_posix()}/runs
@@ -2211,7 +2211,7 @@ def test_active_control_proof_attempt_defers_unrelated_enumeration(tmp_path: Pat
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: full_lab
   output_dir: {tmp_path.as_posix()}/runs
@@ -2275,7 +2275,7 @@ def test_primary_proof_loop_required_after_validated_exploit_no_session_defers_b
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: full_lab
   output_dir: {tmp_path.as_posix()}/runs
@@ -2371,7 +2371,7 @@ def test_primary_proof_loop_allows_generic_proof_actions_after_no_session(
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: full_lab
   output_dir: {tmp_path.as_posix()}/runs
@@ -2441,7 +2441,7 @@ def test_primary_proof_loop_uses_latest_generic_stage_feedback(tmp_path: Path) -
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: full_lab
   output_dir: {tmp_path.as_posix()}/runs
@@ -2540,7 +2540,7 @@ def test_primary_proof_loop_allows_stage_repair_tools(tmp_path: Path, tool_id: s
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: full_lab
   output_dir: {tmp_path.as_posix()}/runs
@@ -2608,21 +2608,21 @@ llm:
         (
             "python_probe_runner",
             {
-                "script_ref": "artifacts/runs/run/scripts/proof_writer.py",
+                "script_ref": "artifacts/runs/run/proof/proof_writer.py",
                 "argv": ["192.168.78.130", "61616", "whoami"],
             },
         ),
         (
             "local_file_write_artifact",
             {
-                "path": "scripts/proof_writer.py",
+                "path": "proof/proof_writer.py",
                 "content": "print('proof helper')",
             },
         ),
         (
             "local_file_read",
             {
-                "path": "artifacts/runs/run/scripts/proof_writer.py",
+                "path": "artifacts/runs/run/proof/proof_writer.py",
             },
         ),
         (
@@ -2647,7 +2647,7 @@ def test_active_control_proof_attempt_allows_proof_followups_and_alternate_paths
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: full_lab
   output_dir: {tmp_path.as_posix()}/runs
@@ -2729,7 +2729,7 @@ def test_active_control_proof_attempt_defers_credential_drift_until_proof_loop_c
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: full_lab
   output_dir: {tmp_path.as_posix()}/runs
@@ -2793,7 +2793,7 @@ def test_active_control_proof_attempt_stale_attempt_unblocks_alternate_actions(t
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: full_lab
   output_dir: {tmp_path.as_posix()}/runs
@@ -2861,7 +2861,7 @@ def test_budget_guard_allows_l4_proof_observation_inside_reserved_budget(tmp_pat
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: full_lab
   output_dir: {tmp_path.as_posix()}/runs
@@ -2914,7 +2914,7 @@ def test_budget_guard_allows_session_and_listener_state_checks_inside_reserved_b
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: full_lab
   output_dir: {tmp_path.as_posix()}/runs
@@ -2972,7 +2972,7 @@ def test_budget_guard_allows_listener_log_read_inside_reserved_budget(tmp_path: 
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: full_lab
   output_dir: {tmp_path.as_posix()}/runs
@@ -3028,7 +3028,7 @@ def test_control_noop_guard_defers_budget_burn_shell_after_l3(tmp_path: Path) ->
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: full_lab
   output_dir: {tmp_path.as_posix()}/runs
@@ -3080,7 +3080,7 @@ def test_dynamic_tool_call_error_guides_artifact_for_multiline_code(tmp_path: Pa
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: full_lab
   output_dir: {tmp_path.as_posix()}/runs
@@ -3131,7 +3131,7 @@ def test_orchestrator_treats_control_tool_call_as_control_gate(tmp_path: Path) -
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: safe_recon
   output_dir: {tmp_path.as_posix()}/runs
@@ -3178,7 +3178,7 @@ def test_llm_connection_reset_is_retried_and_recorded(tmp_path: Path, monkeypatc
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: safe_recon
   output_dir: {tmp_path.as_posix()}/runs
@@ -3222,7 +3222,7 @@ def test_llm_http_503_is_retried_and_recorded(tmp_path: Path, monkeypatch: Any) 
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: safe_recon
   output_dir: {tmp_path.as_posix()}/runs
@@ -3264,7 +3264,7 @@ def test_llm_temporary_dns_failure_is_retried_and_recorded(tmp_path: Path, monke
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: safe_recon
   output_dir: {tmp_path.as_posix()}/runs
@@ -3305,7 +3305,7 @@ def test_orchestrator_routes_request_human_gate_tool_call_through_control_path(t
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: safe_recon
   output_dir: {tmp_path.as_posix()}/runs
@@ -3349,7 +3349,7 @@ def test_orchestrator_recovers_control_action_from_json_function_name(tmp_path: 
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: full_lab
   output_dir: {tmp_path.as_posix()}/runs
@@ -3391,7 +3391,7 @@ def test_control_gate_tool_call_uses_interactive_confirmation_callback(tmp_path:
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: rce_confirm
   output_dir: {tmp_path.as_posix()}/runs
@@ -3443,7 +3443,7 @@ def test_orchestrator_persists_context_snapshot_during_run(tmp_path: Path) -> No
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: safe_recon
   output_dir: {tmp_path.as_posix()}/runs
@@ -3487,7 +3487,7 @@ def test_orchestrator_auto_skill_recommendations_are_persisted(tmp_path: Path) -
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: safe_recon
   output_dir: {tmp_path.as_posix()}/runs
@@ -3550,7 +3550,7 @@ def test_heuristic_planner_remains_explicit_fallback(tmp_path: Path) -> None:
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: safe_recon
   output_dir: {tmp_path.as_posix()}/runs
@@ -3591,7 +3591,7 @@ def test_orchestrator_resume_continues_existing_run_from_checkpoint(tmp_path: Pa
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: safe_recon
   output_dir: {tmp_path.as_posix()}/runs
@@ -3653,7 +3653,7 @@ def test_orchestrator_resume_from_non_latest_checkpoint_forks_new_run(tmp_path: 
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: safe_recon
   output_dir: {tmp_path.as_posix()}/runs
@@ -3728,7 +3728,7 @@ def test_orchestrator_resume_can_override_mode_from_checkpoint(tmp_path: Path) -
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: safe_recon
   output_dir: {tmp_path.as_posix()}/runs
@@ -3787,7 +3787,7 @@ def test_orchestrator_runtime_tool_registration_updates_next_turn_tools(tmp_path
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: safe_recon
   output_dir: {tmp_path.as_posix()}/runs
@@ -3864,7 +3864,7 @@ def test_orchestrator_main_loop_uses_mcp_tool_service(tmp_path: Path) -> None:
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: safe_recon
   output_dir: {tmp_path.as_posix()}/runs
@@ -4900,7 +4900,7 @@ def _write_focus_test_config(tmp_path: Path, *, mode: str) -> Path:
         f"""
 lab:
   name: test-lab
-  manifest: tests/fixtures/legacy-lab/target-manifest.yaml
+  manifest:
 run:
   mode: {mode}
   output_dir: {tmp_path.as_posix()}/runs

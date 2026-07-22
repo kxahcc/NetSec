@@ -75,7 +75,7 @@ docs/v2/                  # SDD、计划、ADR、状态与验收
 
 当前仓库可逐步演进到该结构；V1 `agent/` 保持 Host Pentest Agent 原语义，但内部不合理的硬编码、手工环境依赖和不成熟 Agent 设计可以在 V2 分支中改良。`present` 是兼容保护边界，必须单独回归。
 
-仓库拓扑保持目标无关：固定靶机清单不再放在顶层 `lab/` 作为默认运行来源；历史或测试需要的旧实验数据进入 `tests/fixtures/legacy-lab/` 或 `docs/archive/`，真实授权范围进入本地复制配置、Web Scope 配置、Knowledge/Evidence 记录或运行态数据库。部署脚本归属于 `deploy/scripts/`，运行态 DB、证据、缓存、Skill 草稿、联网页面和模型缓存归属于 ignored `runtime/`、`artifacts/` 或外部存储。
+仓库拓扑保持目标无关：固定靶机清单不再放在顶层 `lab/`、测试 fixture 或历史 archive 中作为默认运行来源；真实授权范围进入本地复制配置、Web Scope 配置、Knowledge/Evidence 记录或运行态数据库。测试如需 manifest，应在临时目录运行时生成脱敏样例。部署脚本归属于 `deploy/scripts/`，运行态 DB、证据、缓存、Skill 草稿、联网页面和模型缓存归属于 ignored `runtime/`、`artifacts/` 或外部存储。
 
 ## 5. Web Asset Intelligence Agent
 

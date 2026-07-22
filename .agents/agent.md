@@ -21,11 +21,10 @@ This file is the first stop for AI contributors working in this repository.
 
 ## Repository boundaries
 
-- `configs/` contains target-agnostic templates and integration defaults. Real scope, secrets, and customer/lab target inventories belong in local copied configs, Web runtime state, ignored secret files, Knowledge/Evidence records, or sanitized test fixtures.
+- `configs/` contains target-agnostic templates and integration defaults. Real scope, secrets, and target inventories belong in local copied configs, Web runtime state, ignored secret files, or Knowledge/Evidence records.
 - `deploy/` owns deployment assets and helper scripts. Use `deploy/scripts/host/` for Windows packaging helpers and `deploy/scripts/kali/` for Kali bootstrap/check scripts.
 - `knowledge/` contains reviewed built-in seed knowledge only. Runtime imports, network pages, embeddings, and indexes belong in PostgreSQL/pgvector or ignored runtime storage.
 - `skills/` contains approved built-in Skills only. Generated drafts stay in ignored runtime storage until reviewed and published.
-- `tests/fixtures/legacy-lab/` may keep sanitized legacy fixture data needed by tests. Product code must not default to it.
 - `runtime/`, `artifacts/`, `ref/`, caches, logs, DB files, model caches, `.egg-info`, and secrets stay out of git.
 
 ## Implementation expectations
