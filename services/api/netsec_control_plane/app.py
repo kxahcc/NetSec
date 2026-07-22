@@ -142,6 +142,7 @@ from .conversation_memory import (
     annotation_from_request,
     build_conversation_memory_snapshot,
 )
+from .context_planner import AgentContextPackPlan, build_agent_context_plan
 from .engagements import EngagementCreateRequest
 from .flow_eval import FlowEvalRequest, FlowEvalResponse, run_flow_eval_scenario
 from .handoff import build_pentest_handoff
@@ -1010,6 +1011,7 @@ class AgentContextResponse(BaseModel):
     context_cache: AgentContextCacheSnapshot
     conversation_memory: ConversationMemorySnapshot
     model_provider: RoleModelProviderStatus | None = None
+    context_plan: AgentContextPackPlan
     runtime_context: AgentRuntimeContext
     tool_catalog: AgentToolCapabilityCatalog
     skill_context: SkillRecommendationContext
@@ -3585,6 +3587,35 @@ def create_app(
             mcp_servers_path=active_mcp_connector_store.catalog_path(),
         )
 
+    @app.get("/engagements/{engagement_id}/agent-context/preflight", response_model=AgentContextResponse)
+    def build_agent_context_preflight(
+        engagement_id: str,
+        agent_role: Literal["auto", "supervisor", "web_asset_intelligence", "host_pentest"] = "auto",
+        asset_ids: tuple[str, ...] = Query(default=()),
+        host_run_id: str | None = None,
+    ) -> AgentContextResponse:
+        return _build_agent_context_response(
+            engagement_id,
+            AgentContextRequest(
+                agent_role=agent_role,
+                asset_ids=asset_ids,
+                host_run_id=host_run_id,
+                explicit_goal="Read-only Agent Context preflight for Worker Pool or Host runtime startup.",
+                max_knowledge_hits=1,
+                max_skill_recommendations=1,
+                include_untrusted_knowledge=True,
+                include_expired_knowledge=False,
+            ),
+            store=active_store,
+            model_config_store=active_model_config_store,
+            skill_registry=active_skill_registry,
+            knowledge_registry=active_knowledge_registry,
+            knowledge_sql_store=active_knowledge_sql_store,
+            knowledge_embedding_provider=active_knowledge_embedding_provider,
+            tools_path=active_settings.tools_path,
+            mcp_servers_path=active_mcp_connector_store.catalog_path(),
+        )
+
     @app.post(
         "/engagements/{engagement_id}/agent-proposals:evaluate",
         response_model=AgentProposalEvaluationResponse,
@@ -4218,6 +4249,26 @@ def create_app(
             worker_pool_path = f"/engagements/{self.encoded_engagement_id}/agent-runtime/worker-pool"
             if path == worker_pool_path:
                 return _runtime_worker_pool_status(self.target_engagement_id).model_dump(mode="json")
+            if path == f"/engagements/{self.encoded_engagement_id}/agent-context/preflight":
+                return _build_agent_context_response(
+                    self.target_engagement_id,
+                    AgentContextRequest(
+                        agent_role="auto",
+                        explicit_goal="Read-only Agent Context preflight for Worker Pool service startup.",
+                        max_knowledge_hits=1,
+                        max_skill_recommendations=1,
+                        include_untrusted_knowledge=True,
+                        include_expired_knowledge=False,
+                    ),
+                    store=active_store,
+                    model_config_store=active_model_config_store,
+                    skill_registry=active_skill_registry,
+                    knowledge_registry=active_knowledge_registry,
+                    knowledge_sql_store=active_knowledge_sql_store,
+                    knowledge_embedding_provider=active_knowledge_embedding_provider,
+                    tools_path=active_settings.tools_path,
+                    mcp_servers_path=active_mcp_connector_store.catalog_path(),
+                ).model_dump(mode="json")
             if path.startswith(f"{worker_pool_path}/runners"):
                 parsed = urlparse(path)
                 params = parse_qs(parsed.query)
@@ -5796,6 +5847,24 @@ def _build_agent_context_response(
         include_hidden=False,
         include_unregistered=True,
     )
+    context_plan = build_agent_context_plan(
+        engagement_id=engagement_id,
+        agent_role=agent_role,
+        current_phase=flow_state.current_phase,
+        explicit_goal=effective_request.explicit_goal,
+        target_assets=target_assets,
+        assessment=assessment,
+        host_run=host_run,
+        knowledge_query=knowledge_query,
+        knowledge_hits=knowledge_hits,
+        skill_context=skill_context,
+        skill_recommendations=skill_recommendations,
+        tool_catalog=tool_catalog,
+        safety_policy=safety_policy,
+        guidance_policy=guidance_policy,
+        model_provider=model_provider,
+        conversation_memory=conversation_memory,
+    )
     prompt_brief = _build_agent_prompt_brief(
         engagement_id=engagement_id,
         request=effective_request,
@@ -5813,6 +5882,7 @@ def _build_agent_context_response(
         context_cache=intake_history.context_cache,
         conversation_memory=conversation_memory,
         tool_catalog=tool_catalog,
+        context_plan=context_plan,
     )
     runtime_context = build_agent_runtime_context_from_payload(
         {
@@ -5833,6 +5903,7 @@ def _build_agent_context_response(
             "skill_recommendations": [rec.model_dump(mode="json") for rec in skill_recommendations],
             "knowledge_hits": [hit.model_dump(mode="json") for hit in knowledge_hits],
             "model_provider": model_provider.model_dump(mode="json") if model_provider else None,
+            "context_plan": context_plan.model_dump(mode="json"),
             "tool_catalog": tool_catalog.model_dump(mode="json"),
             "safety_policy": safety_policy.model_dump(mode="json"),
             "guidance_policy": guidance_policy.model_dump(mode="json"),
@@ -5857,6 +5928,7 @@ def _build_agent_context_response(
         "skill_recommendations": [rec.model_dump(mode="json") for rec in skill_recommendations],
         "knowledge_hits": [hit.model_dump(mode="json") for hit in knowledge_hits],
         "model_provider": model_provider.model_dump(mode="json") if model_provider else None,
+        "context_plan": context_plan.model_dump(mode="json"),
         "tool_catalog": tool_catalog.model_dump(mode="json"),
         "safety_policy": safety_policy.model_dump(mode="json"),
         "guidance_policy": guidance_policy.model_dump(mode="json"),
@@ -5881,6 +5953,7 @@ def _build_agent_context_response(
         context_cache=intake_history.context_cache,
         conversation_memory=conversation_memory,
         model_provider=model_provider,
+        context_plan=context_plan,
         runtime_context=runtime_context,
         tool_catalog=tool_catalog,
         skill_context=skill_context,
@@ -6721,6 +6794,7 @@ def _build_agent_prompt_brief(
     context_cache: AgentContextCacheSnapshot | None = None,
     conversation_memory: ConversationMemorySnapshot | None = None,
     tool_catalog: AgentToolCapabilityCatalog | None = None,
+    context_plan: AgentContextPackPlan | None = None,
 ) -> AgentPromptBrief:
     target_summary = ", ".join(f"{asset.asset_type.value}:{asset.value}" for asset in target_assets[:4]) or "no explicit target"
     top_skill_names = ", ".join(rec.skill.name for rec in skill_recommendations[:3]) or "none"
@@ -6787,6 +6861,15 @@ def _build_agent_prompt_brief(
             f"Tool catalog: strategy={tool_catalog.discovery_strategy}; groups={tool_groups}; missing={missing_tools}."
         )
         task_prompt_parts.extend(tool_catalog.prompt_instructions[:3])
+    if context_plan is not None:
+        lane_status = ", ".join(f"{lane.lane}:{lane.status}" for lane in context_plan.retrieval_lanes[:4])
+        missing_required = ", ".join(context_plan.tool_preflight.missing_required_tool_ids[:6]) or "none"
+        task_prompt_parts.append(
+            f"Context plan: strategy={context_plan.planner_strategy}; lanes={lane_status}; "
+            f"missing_required_tools={missing_required}."
+        )
+        task_prompt_parts.extend(context_plan.llm_contract.must_do[:3])
+        task_prompt_parts.extend(context_plan.recommended_actions[:2])
     if assessment and assessment.web_surface.urls:
         task_prompt_parts.append(f"Latest Web surface URLs: {', '.join(assessment.web_surface.urls[:4])}.")
     if host_run is not None:

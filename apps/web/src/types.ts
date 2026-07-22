@@ -1375,6 +1375,77 @@ export interface AgentGuidancePolicy {
   rationale: string;
 }
 
+export interface AgentContextRetrievalLane {
+  lane: string;
+  mode: string;
+  status: string;
+  query_focus: string[];
+  selected_refs: string[];
+  trust_notes: string[];
+  token_budget_hint: number;
+  load_policy: string;
+  next_action: string;
+}
+
+export interface AgentContextToolPreflightItem {
+  tool_id: string;
+  source: string;
+  tool_interface: string;
+  execution_owner: string;
+  tool_group: string;
+  risk_level: string;
+  availability: string;
+  callable: boolean;
+  requires_human_gate: boolean;
+  status: string;
+  usage_hint: string;
+  repair_hint: string;
+}
+
+export interface AgentContextToolPreflight {
+  strategy: string;
+  native_tool_runtime_policy: string;
+  external_mcp_policy: string;
+  bootstrap_tool_ids: string[];
+  native_callable_tool_ids: string[];
+  external_mcp_tool_ids: string[];
+  missing_required_tool_ids: string[];
+  gated_tool_ids: string[];
+  checks: AgentContextToolPreflightItem[];
+  warnings: string[];
+}
+
+export interface AgentContextLLMContract {
+  model_route: string;
+  context_budget_tokens: number;
+  retrieval_budget_tokens: number;
+  must_do: string[];
+  may_do: string[];
+  must_not_do: string[];
+  citation_policy: string;
+  tool_call_policy: string;
+  state_control_policy: string;
+}
+
+export interface AgentContextPackPlan {
+  schema_version: string;
+  engagement_id: string;
+  agent_role: string;
+  current_phase: string;
+  objective: string;
+  planner_strategy: string;
+  query_focus: string[];
+  context_priority_order: string[];
+  retrieval_lanes: AgentContextRetrievalLane[];
+  tool_preflight: AgentContextToolPreflight;
+  llm_contract: AgentContextLLMContract;
+  worker_focus: string[];
+  required_context_sections: string[];
+  cache_keys: string[];
+  warnings: string[];
+  recommended_actions: string[];
+}
+
 export interface AgentContextResponse {
   schema_version: string;
   engagement_id: string;
@@ -1392,6 +1463,7 @@ export interface AgentContextResponse {
   context_cache: AgentContextCacheSnapshot;
   conversation_memory: ConversationMemorySnapshot;
   model_provider?: RoleModelProviderStatus | null;
+  context_plan: AgentContextPackPlan;
   runtime_context: AgentRuntimeContext;
   skill_context: Record<string, unknown>;
   skill_recommendations: SkillRecommendation[];

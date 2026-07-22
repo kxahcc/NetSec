@@ -837,12 +837,20 @@ def test_control_plane_api_builds_stage1_agent_context_pack() -> None:
         assert payload["runtime_context"]["schema_version"] == "netsec.agent_runtime_context/1"
         assert payload["runtime_context"]["worker_kind"] == "web_surface"
         assert payload["runtime_context"]["context_window"]["sections"]
+        assert payload["context_plan"]["schema_version"] == "netsec.agent_context_plan/1"
+        assert payload["context_plan"]["agent_role"] == "web_asset_intelligence"
+        assert payload["context_plan"]["retrieval_lanes"][0]["lane"] == "knowledge"
+        assert "native Tool Runtime" in payload["context_plan"]["tool_preflight"]["native_tool_runtime_policy"]
+        assert "external MCP" in payload["context_plan"]["tool_preflight"]["external_mcp_policy"]
+        assert any("tool_search" == tool for tool in payload["context_plan"]["tool_preflight"]["bootstrap_tool_ids"])
+        assert any("anchor" in item.lower() for item in payload["context_plan"]["llm_contract"]["must_do"])
         assert payload["tool_catalog"]["schema_version"] == "netsec.agent_tool_catalog/1"
         assert payload["tool_catalog"]["agent_role"] == "web_asset_intelligence"
         assert any(tool["tool_id"] == "tool_search" for tool in payload["tool_catalog"]["bootstrap_tools"])
         assert payload["tool_catalog"]["group_summaries"]
         assert "Build the Stage1 Web attack-surface plan." in payload["prompt_brief"]["task_prompt"]
         assert "bounded_exploration" in payload["prompt_brief"]["task_prompt"]
+        assert "Context plan:" in payload["prompt_brief"]["task_prompt"]
         assert "Tool catalog:" in payload["prompt_brief"]["task_prompt"]
         assert payload["context_fingerprint"]
 
@@ -937,6 +945,17 @@ def test_control_plane_api_builds_host_agent_context_pack_for_prepared_run() -> 
         assert any("High-risk ideas may be proposed" in item for item in payload["guidance_policy"]["soft_constraints"])
         assert payload["runtime_context"]["worker_kind"] == "host_pentest"
         assert payload["runtime_context"]["context_window"]["overflow_state"] in {"ok", "watch", "compress", "blocked"}
+        assert payload["context_plan"]["agent_role"] == "host_pentest"
+        assert "kali_bash_exec" in payload["context_plan"]["tool_preflight"]["native_callable_tool_ids"]
+        planned_host_tool_ids = {
+            *payload["context_plan"]["tool_preflight"]["native_callable_tool_ids"],
+            *payload["context_plan"]["tool_preflight"]["missing_required_tool_ids"],
+            *payload["context_plan"]["tool_preflight"]["gated_tool_ids"],
+            *(check["tool_id"] for check in payload["context_plan"]["tool_preflight"]["checks"]),
+        }
+        assert "metasploit_module_search" in planned_host_tool_ids
+        assert "Tool Runtime" in payload["context_plan"]["llm_contract"]["tool_call_policy"]
+        assert any("service facts" in item for item in payload["context_plan"]["llm_contract"]["must_do"])
         assert payload["tool_catalog"]["agent_role"] == "host_pentest"
         assert any(tool["tool_id"] == "kali_bash_exec" for tool in payload["tool_catalog"]["callable_tools"])
         assert "Host run" in payload["prompt_brief"]["task_prompt"]
@@ -1566,11 +1585,13 @@ def _assert_worker_pool_service_preflight_endpoint_is_read_only(
     assert payload["ready_for_background_execution"] is True
     assert payload["metrics"]["worker_pool_desired_state"] == "running"
     assert payload["metrics"]["online_runner_count"] == 1
+    assert payload["metrics"]["agent_context_plan_ready"] is True
     assert {check["check_id"] for check in payload["checks"]} >= {
         "source_assets",
         "python_venv",
         "control_plane_health",
         "engagement_worker_pool",
+        "agent_context_plan",
         "runner_heartbeat",
     }
     assert [event["event_id"] for event in after_events] == [event["event_id"] for event in before_events]

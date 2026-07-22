@@ -65,6 +65,7 @@ def summarize_v2_agent_context(payload: dict[str, Any] | None) -> dict[str, Any]
     conversation_memory = _conversation_memory_summary(payload.get("conversation_memory"))
     runtime_context = _runtime_context_summary(payload.get("runtime_context"))
     tool_catalog = _tool_catalog_summary(payload.get("tool_catalog"))
+    context_plan = _context_plan_summary(payload.get("context_plan"))
     return {
         "kind": AGENT_CONTEXT_SUMMARY_KIND,
         "schema_version": str(payload.get("schema_version") or ""),
@@ -81,6 +82,7 @@ def summarize_v2_agent_context(payload: dict[str, Any] | None) -> dict[str, Any]
         "conversation_memory": conversation_memory,
         "runtime_context": runtime_context,
         "tool_catalog": tool_catalog,
+        "context_plan": context_plan,
         "target_assets": _target_assets(payload.get("target_assets")),
         "host_run": {
             "run_id": str(host_run.get("run_id") or ""),
@@ -170,6 +172,9 @@ def compose_v2_system_context(summary: dict[str, Any] | None) -> str:
     runtime_context = _dict(summary.get("runtime_context"))
     runtime_window = _dict(runtime_context.get("context_window"))
     tool_catalog = _dict(summary.get("tool_catalog"))
+    context_plan = _dict(summary.get("context_plan"))
+    tool_preflight = _dict(context_plan.get("tool_preflight"))
+    llm_contract = _dict(context_plan.get("llm_contract"))
     conversation_tail = _list(summary.get("conversation_tail"))
     role_budget = _dict(runtime_policy.get("role_budget"))
     hard_boundaries = "; ".join(_strings(guidance_policy.get("hard_boundaries"), limit=3, chars=220))
@@ -190,6 +195,11 @@ def compose_v2_system_context(summary: dict[str, Any] | None) -> str:
         f"- runtime_workers={', '.join(_runtime_worker_labels(runtime_context.get('worker_plan'), limit=6))}",
         f"- tool_catalog callable={tool_catalog.get('callable_tool_count') or 0} missing={tool_catalog.get('missing_tool_count') or 0} top={', '.join(_strings(tool_catalog.get('top_callable_tools'), limit=8, chars=80))}",
         f"- tool_strategy={tool_catalog.get('discovery_strategy') or ''}",
+        f"- context_plan strategy={context_plan.get('planner_strategy') or ''}",
+        f"- retrieval_lanes={', '.join(_context_lane_labels(context_plan.get('retrieval_lanes'), limit=4))}",
+        f"- tool_preflight native={len(_list(tool_preflight.get('native_callable_tool_ids')))} external_mcp={len(_list(tool_preflight.get('external_mcp_tool_ids')))} missing={', '.join(_strings(tool_preflight.get('missing_required_tool_ids'), limit=6, chars=80)) or 'none'} gated={', '.join(_strings(tool_preflight.get('gated_tool_ids'), limit=6, chars=80)) or 'none'}",
+        f"- llm_contract must_do={'; '.join(_strings(llm_contract.get('must_do'), limit=3, chars=220))}",
+        f"- llm_contract tool_policy={llm_contract.get('tool_call_policy') or ''}",
         f"- autonomy_mode={guidance_policy.get('autonomy_mode') or 'unknown'}; explore inside the envelope, use drift/stall signals to change tactics, and reserve hard stops for scope, evidence, or gated high-risk execution.",
         f"- role_model={model_provider.get('provider') or 'unknown'}/{model_provider.get('model') or 'unknown'} route={model_provider.get('selected_route') or 'primary'} context_tokens={role_budget.get('max_context_tokens') or 'default'} output_tokens={role_budget.get('max_output_tokens') or 'default'} run_token_budget={role_budget.get('per_run_token_budget') or 'default'} max_tool_calls={role_budget.get('max_tool_calls') or 'default'} fallback={model_provider.get('fallback_configured_count') or 0}/{model_provider.get('fallback_count') or 0}",
         f"- hard_boundaries={hard_boundaries}",
@@ -514,6 +524,90 @@ def _tool_catalog_summary(value: Any) -> dict[str, Any]:
         "prompt_instructions": _strings(catalog.get("prompt_instructions"), limit=6, chars=260),
         "warnings": _strings(catalog.get("warnings"), limit=6, chars=260),
     }
+
+
+def _context_plan_summary(value: Any) -> dict[str, Any]:
+    plan = _dict(value)
+    tool_preflight = _dict(plan.get("tool_preflight"))
+    llm_contract = _dict(plan.get("llm_contract"))
+    retrieval_lanes = [_context_lane_summary(item) for item in _list(plan.get("retrieval_lanes"))[:6]]
+    tool_checks = [_context_tool_check_summary(item) for item in _list(tool_preflight.get("checks"))[:12]]
+    return {
+        "schema_version": str(plan.get("schema_version") or ""),
+        "agent_role": str(plan.get("agent_role") or ""),
+        "current_phase": str(plan.get("current_phase") or ""),
+        "objective": _clip(plan.get("objective"), 420),
+        "planner_strategy": _clip(plan.get("planner_strategy"), 700),
+        "query_focus": _strings(plan.get("query_focus"), limit=16, chars=120),
+        "context_priority_order": _strings(plan.get("context_priority_order"), limit=12, chars=120),
+        "retrieval_lanes": retrieval_lanes,
+        "tool_preflight": {
+            "strategy": _clip(tool_preflight.get("strategy"), 500),
+            "native_tool_runtime_policy": _clip(tool_preflight.get("native_tool_runtime_policy"), 360),
+            "external_mcp_policy": _clip(tool_preflight.get("external_mcp_policy"), 360),
+            "bootstrap_tool_ids": _strings(tool_preflight.get("bootstrap_tool_ids"), limit=8, chars=80),
+            "native_callable_tool_ids": _strings(tool_preflight.get("native_callable_tool_ids"), limit=16, chars=80),
+            "external_mcp_tool_ids": _strings(tool_preflight.get("external_mcp_tool_ids"), limit=8, chars=120),
+            "missing_required_tool_ids": _strings(tool_preflight.get("missing_required_tool_ids"), limit=12, chars=100),
+            "gated_tool_ids": _strings(tool_preflight.get("gated_tool_ids"), limit=12, chars=100),
+            "checks": tool_checks,
+            "warnings": _strings(tool_preflight.get("warnings"), limit=8, chars=220),
+        },
+        "llm_contract": {
+            "model_route": str(llm_contract.get("model_route") or ""),
+            "context_budget_tokens": _int_or_none(llm_contract.get("context_budget_tokens")) or 0,
+            "retrieval_budget_tokens": _int_or_none(llm_contract.get("retrieval_budget_tokens")) or 0,
+            "must_do": _strings(llm_contract.get("must_do"), limit=8, chars=240),
+            "may_do": _strings(llm_contract.get("may_do"), limit=8, chars=240),
+            "must_not_do": _strings(llm_contract.get("must_not_do"), limit=8, chars=240),
+            "citation_policy": _clip(llm_contract.get("citation_policy"), 320),
+            "tool_call_policy": _clip(llm_contract.get("tool_call_policy"), 360),
+            "state_control_policy": _clip(llm_contract.get("state_control_policy"), 500),
+        },
+        "worker_focus": _strings(plan.get("worker_focus"), limit=8, chars=140),
+        "required_context_sections": _strings(plan.get("required_context_sections"), limit=10, chars=120),
+        "cache_keys": _strings(plan.get("cache_keys"), limit=5, chars=160),
+        "warnings": _strings(plan.get("warnings"), limit=8, chars=220),
+        "recommended_actions": _strings(plan.get("recommended_actions"), limit=8, chars=220),
+    }
+
+
+def _context_lane_summary(value: Any) -> dict[str, Any]:
+    lane = _dict(value)
+    return {
+        "lane": str(lane.get("lane") or ""),
+        "mode": str(lane.get("mode") or ""),
+        "status": str(lane.get("status") or ""),
+        "query_focus": _strings(lane.get("query_focus"), limit=8, chars=100),
+        "selected_refs": _strings(lane.get("selected_refs"), limit=8, chars=120),
+        "trust_notes": _strings(lane.get("trust_notes"), limit=6, chars=220),
+        "token_budget_hint": _int_or_none(lane.get("token_budget_hint")) or 0,
+        "load_policy": _clip(lane.get("load_policy"), 320),
+        "next_action": _clip(lane.get("next_action"), 260),
+    }
+
+
+def _context_tool_check_summary(value: Any) -> dict[str, Any]:
+    check = _dict(value)
+    return {
+        "tool_id": str(check.get("tool_id") or ""),
+        "source": str(check.get("source") or ""),
+        "tool_group": str(check.get("tool_group") or ""),
+        "risk_level": str(check.get("risk_level") or ""),
+        "availability": str(check.get("availability") or ""),
+        "callable": bool(check.get("callable")) if "callable" in check else False,
+        "requires_human_gate": bool(check.get("requires_human_gate")) if "requires_human_gate" in check else False,
+        "status": str(check.get("status") or ""),
+        "repair_hint": _clip(check.get("repair_hint"), 200),
+    }
+
+
+def _context_lane_labels(value: Any, *, limit: int) -> list[str]:
+    labels: list[str] = []
+    for item in _list(value)[:limit]:
+        lane = _dict(item)
+        labels.append(_clip(f"{lane.get('lane') or 'lane'}:{lane.get('status') or 'unknown'}", 120))
+    return labels
 
 
 def _tool_capability_summary(value: Any) -> dict[str, Any]:

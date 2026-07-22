@@ -178,6 +178,31 @@ def run_worker_pool_service_preflight(
             metadata={"response": worker_pool.data if worker_pool.ok else {}, "error": worker_pool.error},
         )
     )
+    agent_context = _safe_get_json(http, f"/engagements/{engagement}/agent-context/preflight")
+    agent_context_checks = _agent_context_preflight_checks(agent_context.data) if agent_context.ok else {}
+    agent_context_ready = bool(agent_context_checks.get("ready"))
+    checks.append(
+        WorkerPoolServicePreflightCheck(
+            check_id="agent_context_plan",
+            status="ok" if agent_context.ok and agent_context_ready else ("blocked" if not agent_context.ok else "warn"),
+            summary=(
+                "Agent Context preflight can build context_plan, runtime_context and tool_catalog."
+                if agent_context.ok and agent_context_ready
+                else (
+                    f"Agent Context preflight endpoint is not reachable: {agent_context.error}"
+                    if not agent_context.ok
+                    else "Agent Context preflight response is missing one or more required runtime sections."
+                )
+            ),
+            remediation=(
+                "Open the Engagement in Web, confirm scope/assets/model/tool config, then rebuild Agent Context before enabling Worker Pool."
+            ),
+            metadata={
+                "response_checks": agent_context_checks,
+                "error": agent_context.error,
+            },
+        )
+    )
     desired_state = str(worker_pool.data.get("desired_state") or "unknown") if worker_pool.ok else "unknown"
     checks.append(
         WorkerPoolServicePreflightCheck(
@@ -245,12 +270,51 @@ def run_worker_pool_service_preflight(
             "service_installed": installed_service.exists(),
             "env_file_present": env_file.exists(),
             "control_plane_reachable": health.ok,
+            "agent_context_plan_ready": agent_context_ready,
             "worker_pool_desired_state": desired_state,
             "runner_count": runner_count,
             "online_runner_count": online_count,
             "require_online_runner": config.require_online_runner,
         },
     )
+
+
+def _agent_context_preflight_checks(payload: dict[str, Any]) -> dict[str, Any]:
+    context_plan = payload.get("context_plan") if isinstance(payload.get("context_plan"), dict) else {}
+    runtime_context = payload.get("runtime_context") if isinstance(payload.get("runtime_context"), dict) else {}
+    tool_catalog = payload.get("tool_catalog") if isinstance(payload.get("tool_catalog"), dict) else {}
+    tool_preflight = context_plan.get("tool_preflight") if isinstance(context_plan.get("tool_preflight"), dict) else {}
+    llm_contract = context_plan.get("llm_contract") if isinstance(context_plan.get("llm_contract"), dict) else {}
+    retrieval_lanes = context_plan.get("retrieval_lanes") if isinstance(context_plan.get("retrieval_lanes"), list) else []
+    sections = (
+        runtime_context.get("context_window", {}).get("sections", [])
+        if isinstance(runtime_context.get("context_window"), dict)
+        else []
+    )
+    callable_tools = tool_catalog.get("callable_tools") if isinstance(tool_catalog.get("callable_tools"), list) else []
+    bootstrap_tools = tool_catalog.get("bootstrap_tools") if isinstance(tool_catalog.get("bootstrap_tools"), list) else []
+    ready = bool(
+        context_plan
+        and runtime_context
+        and tool_catalog
+        and tool_preflight
+        and llm_contract
+        and retrieval_lanes
+        and sections
+        and bootstrap_tools
+    )
+    return {
+        "ready": ready,
+        "agent_role": payload.get("agent_role", ""),
+        "current_phase": payload.get("current_phase", ""),
+        "context_fingerprint_present": bool(payload.get("context_fingerprint")),
+        "retrieval_lane_count": len(retrieval_lanes),
+        "context_section_count": len(sections),
+        "bootstrap_tool_count": len(bootstrap_tools),
+        "callable_tool_count": len(callable_tools),
+        "missing_required_tool_count": len(tool_preflight.get("missing_required_tool_ids") or ()),
+        "gated_tool_count": len(tool_preflight.get("gated_tool_ids") or ()),
+    }
 
 
 @dataclass(frozen=True)

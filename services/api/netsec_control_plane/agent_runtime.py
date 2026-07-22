@@ -934,6 +934,7 @@ def build_agent_runtime_context_window(
     guidance = _dict(latest.get("guidance_policy"))
     prompt_brief = _dict(latest.get("prompt_brief"))
     tool_catalog = _dict(latest.get("tool_catalog"))
+    context_plan = _dict(latest.get("context_plan"))
     context_cache = _dict(latest.get("context_cache"))
     sections = (
         _section(
@@ -1014,6 +1015,50 @@ def build_agent_runtime_context_window(
                 )
             ),
             reason="RAG/Skill context is curated and citation-bound.",
+        ),
+        _section(
+            "context_plan",
+            "Context retrieval, tool preflight and LLM contract",
+            "AgentContextPlan",
+            "pinned",
+            {
+                "planner_strategy": context_plan.get("planner_strategy"),
+                "query_focus": context_plan.get("query_focus"),
+                "retrieval_lanes": [
+                    {
+                        "lane": lane.get("lane"),
+                        "status": lane.get("status"),
+                        "selected_refs": lane.get("selected_refs"),
+                        "next_action": lane.get("next_action"),
+                    }
+                    for lane in _list(context_plan.get("retrieval_lanes"))[:6]
+                    if isinstance(lane, dict)
+                ],
+                "tool_preflight": {
+                    "missing_required_tool_ids": _dict(context_plan.get("tool_preflight")).get("missing_required_tool_ids"),
+                    "gated_tool_ids": _dict(context_plan.get("tool_preflight")).get("gated_tool_ids"),
+                    "native_callable_tool_ids": _dict(context_plan.get("tool_preflight")).get("native_callable_tool_ids"),
+                    "external_mcp_tool_ids": _dict(context_plan.get("tool_preflight")).get("external_mcp_tool_ids"),
+                },
+                "llm_contract": {
+                    "must_do": _dict(context_plan.get("llm_contract")).get("must_do"),
+                    "may_do": _dict(context_plan.get("llm_contract")).get("may_do"),
+                    "must_not_do": _dict(context_plan.get("llm_contract")).get("must_not_do"),
+                    "tool_call_policy": _dict(context_plan.get("llm_contract")).get("tool_call_policy"),
+                },
+                "recommended_actions": context_plan.get("recommended_actions"),
+            },
+            refs=tuple(
+                _strings(
+                    [
+                        *(_list(_dict(context_plan.get("tool_preflight")).get("missing_required_tool_ids"))),
+                        *(_list(_dict(context_plan.get("tool_preflight")).get("gated_tool_ids"))),
+                    ],
+                    limit=16,
+                )
+            )
+            or tuple(str(item) for item in _list(context_plan.get("query_focus"))[:8] if item),
+            reason="The action envelope prevents both over-tight prompts and unbounded state drift.",
         ),
         _section(
             "conversation_memory",

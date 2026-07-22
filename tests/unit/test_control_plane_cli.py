@@ -163,6 +163,29 @@ class _FakePreflightClient:
             return {"status": "ok"}
         if path.endswith("/agent-runtime/worker-pool"):
             return {"desired_state": self.desired_state}
+        if path.endswith("/agent-context/preflight"):
+            return {
+                "agent_role": "web_asset_intelligence",
+                "current_phase": "web_surface_assessment",
+                "context_fingerprint": "ctx-preflight",
+                "context_plan": {
+                    "retrieval_lanes": [{"lane": "knowledge", "status": "ready"}],
+                    "tool_preflight": {
+                        "missing_required_tool_ids": [],
+                        "gated_tool_ids": [],
+                    },
+                    "llm_contract": {"must_do": ["anchor to scope"]},
+                },
+                "runtime_context": {
+                    "context_window": {
+                        "sections": [{"section_id": "scope_policy"}],
+                    }
+                },
+                "tool_catalog": {
+                    "bootstrap_tools": [{"tool_id": "tool_search"}],
+                    "callable_tools": [{"tool_id": "v2_httpx_probe"}],
+                },
+            }
         if "/agent-runtime/worker-pool/runners" in path:
             return {
                 "runners": [],
@@ -381,10 +404,12 @@ def test_worker_pool_service_preflight_reports_ready_background_execution(tmp_pa
     assert summary.ready_for_service_start is True
     assert summary.ready_for_background_execution is True
     assert summary.metrics["online_runner_count"] == 1
+    assert summary.metrics["agent_context_plan_ready"] is True
     assert {check.check_id for check in summary.checks} >= {
         "source_assets",
         "python_venv",
         "control_plane_health",
+        "agent_context_plan",
         "runner_heartbeat",
         "systemd_user_service",
     }

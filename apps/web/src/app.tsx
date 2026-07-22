@@ -4845,6 +4845,37 @@ export default function App() {
                         .map(([key, value]) => `${key}=${String(value)}`)
                         .join(" / ")}
                     </p>
+                    <div className="proposal-box">
+                      <div className="worker-report-head">
+                        <strong>Agent context plan</strong>
+                        <Badge tone={agentContext.context_plan.warnings.length ? "warn" : "ok"}>
+                          {agentContext.context_plan.retrieval_lanes.map((lane) => `${lane.lane}:${lane.status}`).join(" / ")}
+                        </Badge>
+                      </div>
+                      <p className="muted">{compact(agentContext.context_plan.planner_strategy, 260)}</p>
+                      <div className="two-column-list">
+                        <div>
+                          <h4>Tool preflight</h4>
+                          <ul className="compact-list">
+                            <li>Native callable: {agentContext.context_plan.tool_preflight.native_callable_tool_ids.length}</li>
+                            <li>External MCP: {agentContext.context_plan.tool_preflight.external_mcp_tool_ids.length}</li>
+                            <li>
+                              Missing required:{" "}
+                              {agentContext.context_plan.tool_preflight.missing_required_tool_ids.slice(0, 5).join(", ") || "none"}
+                            </li>
+                            <li>Gated: {agentContext.context_plan.tool_preflight.gated_tool_ids.slice(0, 5).join(", ") || "none"}</li>
+                          </ul>
+                        </div>
+                        <div>
+                          <h4>LLM contract</h4>
+                          <ul className="compact-list">
+                            {agentContext.context_plan.llm_contract.must_do.slice(0, 3).map((item) => (
+                              <li key={item}>{compact(item, 130)}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      </div>
+                    </div>
                     <details>
                       <summary>Prompt and transition brief</summary>
                       <div className="two-column-list">
