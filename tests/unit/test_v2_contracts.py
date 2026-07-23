@@ -25,6 +25,11 @@ from netsec_v2_contracts import (  # noqa: E402
     RiskMode,
     RunIsolation,
     ScopePolicySnapshot,
+    ToolArtifactReference,
+    ToolResourceReadMode,
+    ToolResourceReadRequest,
+    ToolResultEnvelope,
+    ToolResultFreshness,
     contract_json_schemas,
     require_asset_approved,
     require_handoff_target_approved,
@@ -225,6 +230,60 @@ def test_agent_action_candidate_preserves_user_gate_boundaries() -> None:
     assert approved.auto_retry_eligible is True
 
 
+def test_tool_result_envelope_requires_lifecycle_reason_when_stale() -> None:
+    artifact = ToolArtifactReference(
+        artifact_uri="runtime/evidence/web-surface/run/httpx.json",
+        artifact_hash="sha256:abc",
+        artifact_kind="structured_json",
+        mime_type="application/json",
+        byte_count=12,
+        read_modes=("head", "jsonpath"),
+    )
+    envelope = ToolResultEnvelope(
+        envelope_id="toolenv-1",
+        tool_id="httpx",
+        tool_family="web_surface_probe",
+        status="success",
+        summary="httpx observed an HTTP service",
+        artifact_refs=(artifact,),
+    )
+
+    assert envelope.freshness is ToolResultFreshness.FRESH
+    assert envelope.context_policy.raw_body_in_prompt is False
+
+    with pytest.raises(ValidationError):
+        ToolResultEnvelope(
+            envelope_id="toolenv-2",
+            tool_id="httpx",
+            tool_family="web_surface_probe",
+            status="success",
+            summary="old scan",
+            freshness=ToolResultFreshness.STALE,
+        )
+
+
+def test_tool_resource_read_request_bounds_focused_reads() -> None:
+    request = ToolResourceReadRequest(
+        uri="runtime/evidence/web-surface/run/httpx.json",
+        mode=ToolResourceReadMode.GREP,
+        query="Server",
+        line_count=20,
+        max_chars=4000,
+        reason="inspect exact server header evidence",
+    )
+
+    assert request.mode is ToolResourceReadMode.GREP
+    assert request.actor_id == "agent"
+
+    with pytest.raises(ValidationError):
+        ToolResourceReadRequest(
+            uri="runtime/evidence/web-surface/run/httpx.json",
+            mode=ToolResourceReadMode.FULL,
+            max_chars=400_000,
+            reason="oversized prompt read",
+        )
+
+
 def test_contract_json_schema_export_includes_core_models() -> None:
     schemas = contract_json_schemas()
 
@@ -233,4 +292,7 @@ def test_contract_json_schema_export_includes_core_models() -> None:
     assert "PentestHandoff" in schemas
     assert "HostRunRecord" in schemas
     assert "AgentActionCandidate" in schemas
+    assert "ToolResultEnvelope" in schemas
+    assert "ToolResourceReadRequest" in schemas
+    assert "ToolResourceReadResponse" in schemas
     assert schemas["ScopePolicySnapshot"]["properties"]["schema_version"]["const"] == "v2.contracts/1"

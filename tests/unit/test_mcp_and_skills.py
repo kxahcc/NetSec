@@ -694,6 +694,54 @@ def test_mcp_resource_read_structured_output_is_compact(tmp_path: Path) -> None:
     assert finding["current_context"]["path_count"] == 25
 
 
+def test_mcp_resource_read_supports_focused_artifact_slices(tmp_path: Path) -> None:
+    config = _write_config(tmp_path)
+    artifact = tmp_path / "runs" / "run-artifact" / "evidence" / "000001.httpx.stdout.txt"
+    artifact.parent.mkdir(parents=True)
+    artifact.write_text(
+        "\n".join(
+            [
+                "noise",
+                "proof: Server header nginx password=secret-value",
+                "tail marker",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    content = mcp_resource_content(
+        str(artifact),
+        config_path=config,
+        tools_path="configs/tools.example.yaml",
+        mode="grep",
+        query="proof:",
+        line_count=10,
+    )
+    result = call_registered_tool(
+        config_path=config,
+        tools_path="configs/tools.example.yaml",
+        tool_id="resource_read",
+        arguments={
+            "uri": str(artifact),
+            "mode": "grep",
+            "query": "proof:",
+            "reason": "inspect exact proof line without loading full artifact",
+        },
+        execute=False,
+    )
+
+    assert content is not None
+    payload = json.loads(content["text"])
+    assert payload["mode"] == "grep"
+    assert payload["artifact_hash"].startswith("sha256:")
+    assert "proof: Server header nginx" in payload["text"]
+    assert "secret-value" not in payload["text"]
+    assert result["structuredContent"]["output"]["status"] == "success"
+    finding = result["structuredContent"]["output"]["parsed_findings"][0]
+    assert finding["type"] == "resource_read_result"
+    assert "proof: Server header nginx" in finding["text_preview"]
+
+
 def test_export_run_skill_creates_reusable_package(tmp_path: Path) -> None:
     run_dir = tmp_path / "runs" / "run-1"
     run_dir.mkdir(parents=True)

@@ -7,7 +7,7 @@ import shutil
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -72,6 +72,8 @@ from netsec_v2_contracts import (  # noqa: E402
     PentestTarget,
     RunIsolation,
     TargetBinding,
+    ToolArtifactReference,
+    ToolResultEnvelope,
     WebSurface,
 )
 
@@ -2608,6 +2610,189 @@ def test_control_plane_api_lists_stage1_evidence_refs() -> None:
     assert response.status_code == 200
     assert response.json()["evidence_refs"][0]["artifact_hash"] == "sha256:abc123"
     assert response.json()["evidence_refs"][0]["target_binding"]["domain"] == "www.example.test"
+
+
+def test_control_plane_api_reads_referenced_tool_artifact_slices_and_audits() -> None:
+    with workspace_temp_dir("api-resource-read") as temp_dir:
+        artifact_path = temp_dir / "runtime" / "evidence" / "web-surface" / "run-1" / "asset-1" / "httpx.json"
+        artifact_path.parent.mkdir(parents=True)
+        artifact_path.write_text(
+            "\n".join(
+                [
+                    '{"url":"https://www.example.test","status_code":200}',
+                    '{"header":"Server: nginx","password":"secret-value"}',
+                    '{"title":"Admin Console"}',
+                ]
+            ),
+            encoding="utf-8",
+        )
+        digest = hashlib.sha256(artifact_path.read_bytes()).hexdigest()
+        store = InMemoryControlPlaneStore()
+        engagement = store.create_engagement(
+            EngagementCreateRequest(engagement_id="eng-resource-read-api-1", root_domains=("example.test",))
+        )
+        evidence_ref = EvidenceReference(
+            evidence_id="evidence-resource-read-1",
+            stage=EvidenceStage.WEB_ASSET,
+            target_binding=TargetBinding(domain="www.example.test"),
+            artifact_uri=str(artifact_path),
+            artifact_hash=f"sha256:{digest}",
+            evidence_type=EvidenceType.RAW_OUTPUT,
+        )
+        store.record_web_assessment(
+            engagement.engagement_id,
+            asset_ids=("asset_www_example_test",),
+            web_surface=WebSurface(urls=("https://www.example.test",)),
+            evidence_refs=(evidence_ref,),
+        )
+        client = TestClient(create_app(store=store))
+
+        grep_response = client.post(
+            f"/engagements/{engagement.engagement_id}/resources:read",
+            json={
+                "actor_id": "operator",
+                "uri": str(artifact_path),
+                "mode": "grep",
+                "query": "Server",
+                "line_count": 20,
+                "reason": "inspect exact HTTP header evidence",
+            },
+        )
+        tail_response = client.post(
+            f"/engagements/{engagement.engagement_id}/resources:read",
+            json={
+                "actor_id": "operator",
+                "uri": str(artifact_path),
+                "mode": "tail",
+                "line_count": 3,
+                "reason": "inspect redacted raw evidence tail",
+            },
+        )
+        events = client.get(f"/engagements/{engagement.engagement_id}/events")
+
+        assert grep_response.status_code == 200
+        assert grep_response.json()["status"] == "ok"
+        assert grep_response.json()["artifact_hash"] == f"sha256:{digest}"
+        assert grep_response.json()["source_envelope_id"] == ""
+        assert grep_response.json()["evidence_refs"] == ["evidence-resource-read-1"]
+        assert grep_response.json()["matches"][0]["line_number"] == 2
+        assert "Server: nginx" in grep_response.json()["text"]
+        assert tail_response.status_code == 200
+        assert "[REDACTED]" in tail_response.json()["text"]
+        assert "secret-value" not in tail_response.json()["text"]
+        assert any(event["event_type"] == "agent_runtime.resource_read" for event in events.json()["events"])
+        resource_events = [event for event in events.json()["events"] if event["event_type"] == "agent_runtime.resource_read"]
+        assert "secret-value" not in json.dumps(resource_events[-1]["payload"], ensure_ascii=False)
+        assert resource_events[-1]["payload"]["match_count"] == 0
+
+
+def test_control_plane_api_reads_virtual_tool_result_envelope_resource() -> None:
+    store = InMemoryControlPlaneStore()
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-envelope-resource-api-1", root_domains=("example.test",))
+    )
+    envelope = ToolResultEnvelope(
+        envelope_id="toolenv-resource-1",
+        engagement_id=engagement.engagement_id,
+        run_id="web-run-1",
+        agent_role="web_asset_intelligence",
+        worker_kind="web_surface",
+        tool_id="httpx",
+        tool_family="web_surface_probe",
+        status="success",
+        returncode=0,
+        summary="Observed HTTPS service and nginx header.",
+        artifact_refs=(
+            ToolArtifactReference(
+                artifact_uri="runtime/evidence/web-surface/web-run-1/asset/httpx.json",
+                artifact_hash="sha256:abc123",
+                artifact_kind="structured_json",
+                mime_type="application/json",
+            ),
+        ),
+    )
+    store.append_event(
+        engagement.engagement_id,
+        event_type="web_surface.assessed",
+        actor="web_asset_agent",
+        payload={"tool_result_envelopes": [envelope.model_dump(mode="json")]},
+    )
+    client = TestClient(create_app(store=store))
+
+    response = client.post(
+        f"/engagements/{engagement.engagement_id}/resources:read",
+        json={
+            "actor_id": "operator",
+            "uri": "netsec://tool-result-envelope/toolenv-resource-1",
+            "mode": "jsonpath",
+            "query": "$.summary",
+            "reason": "inspect model-facing observation summary",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "ok"
+    assert response.json()["source_envelope_id"] == "toolenv-resource-1"
+    assert response.json()["json_value"] == "Observed HTTPS service and nginx header."
+
+
+def test_agent_context_marks_older_refreshable_tool_envelopes_superseded() -> None:
+    store = InMemoryControlPlaneStore()
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-envelope-lifecycle-api-1", root_domains=("example.test",))
+    )
+    target = TargetBinding(domain="www.example.test")
+    old_envelope = ToolResultEnvelope(
+        envelope_id="toolenv-old-httpx",
+        engagement_id=engagement.engagement_id,
+        run_id="web-run-old",
+        agent_role="web_asset_intelligence",
+        worker_kind="web_surface",
+        tool_id="httpx",
+        tool_family="web_surface_probe",
+        status="success",
+        returncode=0,
+        summary="Old HTTP observation",
+        target_binding=target,
+    )
+    new_envelope = old_envelope.model_copy(
+        update={
+            "envelope_id": "toolenv-new-httpx",
+            "run_id": "web-run-new",
+            "summary": "New HTTP observation",
+            "observed_at": old_envelope.observed_at + timedelta(seconds=60),
+        }
+    )
+    store.append_event(
+        engagement.engagement_id,
+        event_type="web_surface.assessed",
+        actor="web_asset_agent",
+        payload={"tool_result_envelopes": [old_envelope.model_dump(mode="json")]},
+    )
+    store.append_event(
+        engagement.engagement_id,
+        event_type="web_surface.assessed",
+        actor="web_asset_agent",
+        payload={"tool_result_envelopes": [new_envelope.model_dump(mode="json")]},
+    )
+    client = TestClient(create_app(store=store))
+
+    response = client.post(
+        f"/engagements/{engagement.engagement_id}/agent-context",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "explicit_goal": "inspect tool result lifecycle",
+            "max_knowledge_hits": 1,
+            "max_skill_recommendations": 1,
+        },
+    )
+
+    assert response.status_code == 200
+    by_id = {item["envelope_id"]: item for item in response.json()["tool_result_envelopes"]}
+    assert by_id["toolenv-new-httpx"]["freshness"] == "fresh"
+    assert by_id["toolenv-new-httpx"]["supersedes"] == ["toolenv-old-httpx"]
+    assert by_id["toolenv-old-httpx"]["freshness"] == "superseded"
+    assert by_id["toolenv-old-httpx"]["superseded_by"] == "toolenv-new-httpx"
 
 
 def test_control_plane_api_syncs_host_evidence_into_evidence_and_report() -> None:

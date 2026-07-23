@@ -68,6 +68,7 @@ def summarize_v2_agent_context(payload: dict[str, Any] | None) -> dict[str, Any]
     context_plan = _context_plan_summary(payload.get("context_plan"))
     framework_context = _framework_context_assembly_summary(payload.get("framework_context_assembly"))
     host_stage_framework = _host_stage_framework_summary(payload.get("host_stage_framework"))
+    tool_result_envelopes = _tool_result_envelopes(payload.get("tool_result_envelopes"))
     return {
         "kind": AGENT_CONTEXT_SUMMARY_KIND,
         "schema_version": str(payload.get("schema_version") or ""),
@@ -84,6 +85,7 @@ def summarize_v2_agent_context(payload: dict[str, Any] | None) -> dict[str, Any]
         "conversation_memory": conversation_memory,
         "runtime_context": runtime_context,
         "tool_catalog": tool_catalog,
+        "tool_result_envelopes": tool_result_envelopes,
         "context_plan": context_plan,
         "framework_context_assembly": framework_context,
         "host_stage_framework": host_stage_framework,
@@ -176,6 +178,7 @@ def compose_v2_system_context(summary: dict[str, Any] | None) -> str:
     runtime_context = _dict(summary.get("runtime_context"))
     runtime_window = _dict(runtime_context.get("context_window"))
     tool_catalog = _dict(summary.get("tool_catalog"))
+    tool_result_envelopes = _list(summary.get("tool_result_envelopes"))
     context_plan = _dict(summary.get("context_plan"))
     framework_context = _dict(summary.get("framework_context_assembly"))
     host_stage_framework = _dict(summary.get("host_stage_framework"))
@@ -204,6 +207,8 @@ def compose_v2_system_context(summary: dict[str, Any] | None) -> str:
         f"- runtime_workers={', '.join(_runtime_worker_labels(runtime_context.get('worker_plan'), limit=6))}",
         f"- tool_catalog callable={tool_catalog.get('callable_tool_count') or 0} missing={tool_catalog.get('missing_tool_count') or 0} top={', '.join(_strings(tool_catalog.get('top_callable_tools'), limit=8, chars=80))}",
         f"- tool_strategy={tool_catalog.get('discovery_strategy') or ''}",
+        f"- tool_result_envelopes count={len(tool_result_envelopes)} hot={', '.join(_tool_result_envelope_labels(tool_result_envelopes, limit=5)) or 'none'}",
+        f"- tool_result_policy=consume compact envelope facts first; refresh stale/superseded observations; load exact raw output via resource_hints/artifact_uri only when evidence detail is required.",
         f"- context_plan strategy={context_plan.get('planner_strategy') or ''}",
         f"- retrieval_lanes={', '.join(_context_lane_labels(context_plan.get('retrieval_lanes'), limit=4))}",
         f"- tool_preflight native={len(_list(tool_preflight.get('native_callable_tool_ids')))} external_mcp={len(_list(tool_preflight.get('external_mcp_tool_ids')))} missing={', '.join(_strings(tool_preflight.get('missing_required_tool_ids'), limit=6, chars=80)) or 'none'} gated={', '.join(_strings(tool_preflight.get('gated_tool_ids'), limit=6, chars=80)) or 'none'}",
@@ -891,6 +896,60 @@ def _evidence_refs(value: Any) -> list[dict[str, str]]:
             }
         )
     return rows
+
+
+def _tool_result_envelopes(value: Any) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for item in _list(value)[:16]:
+        envelope = _dict(item)
+        target = _dict(envelope.get("target_binding"))
+        rows.append(
+            {
+                "envelope_id": str(envelope.get("envelope_id") or ""),
+                "run_id": str(envelope.get("run_id") or ""),
+                "tool_id": str(envelope.get("tool_id") or ""),
+                "tool_family": str(envelope.get("tool_family") or ""),
+                "status": str(envelope.get("status") or ""),
+                "returncode": envelope.get("returncode"),
+                "freshness": str(envelope.get("freshness") or "unknown"),
+                "valid_until": str(envelope.get("valid_until") or ""),
+                "superseded_by": str(envelope.get("superseded_by") or ""),
+                "failure_class": str(envelope.get("failure_class") or ""),
+                "evidence_level": str(envelope.get("evidence_level") or ""),
+                "target": {
+                    "asset_id": str(target.get("asset_id") or ""),
+                    "domain": str(target.get("domain") or ""),
+                    "ip": str(target.get("ip") or ""),
+                    "url": _clip(target.get("url"), 220),
+                    "port": target.get("port"),
+                    "service": str(target.get("service") or ""),
+                },
+                "summary": _clip(envelope.get("summary"), 420),
+                "artifact_refs": [
+                    _clip(_dict(ref).get("artifact_uri") or ref, 240)
+                    for ref in _list(envelope.get("artifact_refs"))[:6]
+                ],
+                "resource_hints": [
+                    _clip(_dict(hint).get("uri") or hint, 240)
+                    for hint in _list(envelope.get("resource_hints"))[:6]
+                ],
+            }
+        )
+    return rows
+
+
+def _tool_result_envelope_labels(value: Any, *, limit: int) -> list[str]:
+    labels: list[str] = []
+    for item in _list(value)[:limit]:
+        envelope = _dict(item)
+        label = (
+            f"{envelope.get('tool_id') or 'tool'}:{envelope.get('status') or 'unknown'}"
+            f"/{envelope.get('freshness') or 'unknown'}"
+        )
+        if envelope.get("failure_class"):
+            label += f" failure={envelope.get('failure_class')}"
+        labels.append(_clip(label, 160))
+    return labels
 
 
 def _skill_recommendations(value: Any) -> list[dict[str, Any]]:

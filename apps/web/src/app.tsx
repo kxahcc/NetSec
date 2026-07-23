@@ -12,6 +12,7 @@ import type {
   AgentToolCapabilityCatalog,
   AgentRuntimeSnapshot,
   AgentRuntimeTask,
+  AgentRuntimeTaskExecutionEnvelopeResponse,
   AgentRuntimeTaskCreateRequest,
   AgentRuntimeDispatchLoopRequest,
   AgentRuntimeDispatchLoopResponse,
@@ -115,6 +116,7 @@ import type {
   SkillRecommendation,
   SkillSummary,
   ToolAvailability,
+  ToolResourceReadResponse,
   WebAssessmentResponse,
   WebSurfaceProbeResponse,
 } from "./types";
@@ -424,6 +426,16 @@ function memoryNames(rows: Array<Record<string, unknown>> = []): string {
 
 function objectValue(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+function stringArrayValue(value: unknown, limit = 8): string[] {
+  return Array.isArray(value) ? value.map((item) => String(item)).filter(Boolean).slice(0, limit) : [];
+}
+
+function objectArrayValue(value: unknown, limit = 8): Array<Record<string, unknown>> {
+  return Array.isArray(value)
+    ? value.filter((item): item is Record<string, unknown> => Boolean(objectValue(item))).slice(0, limit)
+    : [];
 }
 
 function latestRecapHeadline(recovery: HostRunRecoveryResponse | null): string {
@@ -863,6 +875,8 @@ export default function App() {
   const [conformance, setConformance] = useState<ConformanceReportResponse | null>(null);
   const [agentContext, setAgentContext] = useState<AgentContextResponse | null>(null);
   const [agentToolCatalog, setAgentToolCatalog] = useState<AgentToolCapabilityCatalog | null>(null);
+  const [resourceReadResult, setResourceReadResult] = useState<ToolResourceReadResponse | null>(null);
+  const [resourceReadBusyUri, setResourceReadBusyUri] = useState("");
   const [agentRuntime, setAgentRuntime] = useState<AgentRuntimeSnapshot | null>(null);
   const [conversationMemory, setConversationMemory] = useState<ConversationMemorySnapshot | null>(null);
   const [selectedMemoryId, setSelectedMemoryId] = useState("");
@@ -1030,6 +1044,7 @@ export default function App() {
   const [hostStageState, setHostStageState] = useState<HostStageFrameworkStateResponse | null>(null);
   const [lastHostStageMaterialize, setLastHostStageMaterialize] = useState<HostStageMaterializeResponse | null>(null);
   const [lastHostStageRun, setLastHostStageRun] = useState<HostStageRunResponse | null>(null);
+  const [lastHostExecutionEnvelope, setLastHostExecutionEnvelope] = useState<AgentRuntimeTaskExecutionEnvelopeResponse | null>(null);
   const [recoveryCheckpointInput, setRecoveryCheckpointInput] = useState("latest");
   const [recoveryNotice, setRecoveryNotice] = useState("Select a Host run to inspect recovery state.");
   const [events, setEvents] = useState<AgentEvent[]>([]);
@@ -1853,6 +1868,29 @@ export default function App() {
     setAgentContextNotice(
       `Loaded ${payload.agent_role} guidance: ${payload.guidance_policy.autonomy_mode} / ${compact(payload.context_fingerprint, 16)}.`,
     );
+  }
+
+  async function readAgentResource(uri: string, mode: "head" | "tail" | "range" | "grep" | "jsonpath" | "full" = "head") {
+    if (!currentEngagementId || !uri) {
+      return;
+    }
+    setResourceReadBusyUri(`${mode}:${uri}`);
+    try {
+      const payload = (await api.readAgentResource(currentEngagementId, {
+        actor_id: "operator",
+        uri,
+        mode,
+        line_count: mode === "tail" ? 80 : 60,
+        max_chars: 9000,
+        reason: `web console inspect ${mode} slice for Agent context evidence`,
+      })) as ToolResourceReadResponse;
+      setResourceReadResult(payload);
+      setAgentContextNotice(
+        `Resource ${payload.status}: ${mode} ${compact(uri, 54)} / ${payload.returned_line_start || "-"}-${payload.returned_line_end || "-"} / ${payload.byte_count} bytes.`,
+      );
+    } finally {
+      setResourceReadBusyUri("");
+    }
   }
 
   async function dryRunAgentFrameworkGraph() {
@@ -3367,6 +3405,19 @@ export default function App() {
         120,
       )}${approvedGateIds.length ? ` Approved gate(s): ${approvedGateIds.join(", ")}.` : ""}`,
     );
+  }
+
+  async function loadHostExecutionEnvelope(taskId: string) {
+    if (!currentEngagementId) {
+      throw new Error("Create or select an engagement first.");
+    }
+    const payload = (await api.agentRuntimeTaskExecutionEnvelope(
+      currentEngagementId,
+      taskId,
+      "web_console",
+    )) as AgentRuntimeTaskExecutionEnvelopeResponse;
+    setLastHostExecutionEnvelope(payload);
+    setRecoveryNotice(`Loaded Agent execution envelope for ${payload.task_id}.`);
   }
 
   async function cancelHostRun(runId: string, terminateProcess = true) {
@@ -5125,6 +5176,88 @@ export default function App() {
                             </ul>
                           </div>
                         </div>
+                      </div>
+                    ) : null}
+                    {agentContext.tool_result_envelopes.length ? (
+                      <div className="proposal-box">
+                        <div className="worker-report-head">
+                          <strong>Tool result envelopes</strong>
+                          <Badge
+                            tone={
+                              agentContext.tool_result_envelopes.some((item) => item.freshness !== "fresh")
+                                ? "warn"
+                                : "ok"
+                            }
+                          >
+                            {agentContext.tool_result_envelopes.length} recent
+                          </Badge>
+                        </div>
+                        <p className="muted">
+                          LLM 优先消费这些压缩后的工具事实；原始 stdout/stderr 通过 artifact/resource hint 按需读取。
+                        </p>
+                        <ul className="compact-list">
+                          {agentContext.tool_result_envelopes.slice(0, 5).map((envelope) => {
+                            const firstResourceUri =
+                              envelope.resource_hints[0]?.uri || envelope.artifact_refs[0]?.artifact_uri || "";
+                            return (
+                              <li key={envelope.envelope_id}>
+                                <strong>{envelope.tool_id}</strong>{" "}
+                                <Badge tone={envelope.status === "success" ? "ok" : envelope.status}>
+                                  {envelope.status}
+                                </Badge>{" "}
+                                <Badge tone={envelope.freshness === "fresh" ? "ok" : "warn"}>{envelope.freshness}</Badge>
+                                <br />
+                                <span className="muted">
+                                  {envelope.tool_family} · {compact(envelope.summary, 150)}
+                                </span>
+                                <br />
+                                <span className="muted">
+                                  refs: {envelope.resource_hints.slice(0, 2).map((hint) => compact(hint.uri, 42)).join(" / ") ||
+                                    envelope.artifact_refs.slice(0, 2).map((artifact) => compact(artifact.artifact_uri, 42)).join(" / ") ||
+                                    "deferred by context policy"}
+                                </span>
+                                {firstResourceUri ? (
+                                  <span>
+                                    <button
+                                      className="mini"
+                                      disabled={resourceReadBusyUri === `head:${firstResourceUri}`}
+                                      onClick={() => safe(readAgentResource(firstResourceUri, "head"))}
+                                    >
+                                      read head
+                                    </button>
+                                    <button
+                                      className="mini"
+                                      disabled={resourceReadBusyUri === `tail:${firstResourceUri}`}
+                                      onClick={() => safe(readAgentResource(firstResourceUri, "tail"))}
+                                    >
+                                      read tail
+                                    </button>
+                                  </span>
+                                ) : null}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                        {resourceReadResult ? (
+                          <details>
+                            <summary>
+                              Last resource read: {resourceReadResult.status} · {compact(resourceReadResult.uri, 72)}
+                            </summary>
+                            <p className="muted">
+                              {resourceReadResult.mode} · lines {resourceReadResult.returned_line_start || "-"}-
+                              {resourceReadResult.returned_line_end || "-"} · {resourceReadResult.byte_count} bytes ·{" "}
+                              {resourceReadResult.artifact_hash ? compact(resourceReadResult.artifact_hash, 24) : "no hash"}
+                            </p>
+                            {resourceReadResult.warnings.length ? (
+                              <ul className="compact-list">
+                                {resourceReadResult.warnings.slice(0, 4).map((warning) => (
+                                  <li key={warning}>{compact(warning, 160)}</li>
+                                ))}
+                              </ul>
+                            ) : null}
+                            <pre>{compact(resourceReadResult.text || JSON.stringify(resourceReadResult.json_value || {}, null, 2), 1600)}</pre>
+                          </details>
+                        ) : null}
                       </div>
                     ) : null}
                     <div className="two-column-list">
@@ -8480,6 +8613,23 @@ export default function App() {
                                 : ""}
                             {compact(task.next_action, 140)}
                           </p>
+                          {task.reasoning_patterns.length || task.tool_intent_count || task.resource_read_intent_count ? (
+                            <p className="muted">
+                              Agent {task.reasoning_patterns.slice(0, 3).join(" + ") || "planned"} · tools{" "}
+                              {task.tool_intent_count} · resources {task.resource_read_intent_count}
+                            </p>
+                          ) : null}
+                          <button
+                            className="ghost"
+                            onClick={() =>
+                              runAction(
+                                () => loadHostExecutionEnvelope(task.task_id),
+                                "Load Host Agent execution envelope failed",
+                              )
+                            }
+                          >
+                            Load Agent envelope
+                          </button>
                         </div>
                       ))}
                     </div>
@@ -8499,6 +8649,50 @@ export default function App() {
                     : ""}
                 </p>
               ) : null}
+              {lastHostExecutionEnvelope?.host_run_id === selectedHostRun.run_id ? (
+                <div className="worker-report">
+                  {(() => {
+                    const envelope = lastHostExecutionEnvelope.execution_envelope;
+                    const patterns = stringArrayValue(envelope.reasoning_patterns, 5);
+                    const toolIntents = objectArrayValue(envelope.tool_intents, 6);
+                    const resourceReads = objectArrayValue(envelope.resource_read_plan, 4);
+                    const criteria = stringArrayValue(envelope.success_criteria, 3);
+                    const requirements = stringArrayValue(envelope.evidence_requirements, 3);
+                    return (
+                      <>
+                        <div className="worker-report-head">
+                          <strong>Agent execution envelope</strong>
+                          <Badge tone="neutral">{String(envelope.node_id || "node")}</Badge>
+                        </div>
+                        <p className="muted">
+                          {patterns.join(" + ") || "planned"} · tools {toolIntents.length} · resources {resourceReads.length} · ctx{" "}
+                          {compact(lastHostExecutionEnvelope.context_fingerprint, 16)}
+                        </p>
+                        {toolIntents.length ? (
+                          <p className="muted">
+                            Tool intents:{" "}
+                            {toolIntents
+                              .map((tool) => `${String(tool.tool_id || "-")}${Boolean(tool.requires_human_gate) ? "(gate)" : ""}`)
+                              .join(", ")}
+                          </p>
+                        ) : null}
+                        {resourceReads.length ? (
+                          <p className="muted">
+                            Resource reads:{" "}
+                            {resourceReads
+                              .map((resource) => `${String(resource.mode || "head")}:${compact(resource.uri, 48)}`)
+                              .join(", ")}
+                          </p>
+                        ) : null}
+                        {criteria.length ? <p className="muted">Success: {criteria.map((item) => compact(item, 120)).join(" · ")}</p> : null}
+                        {requirements.length ? (
+                          <p className="muted">Evidence: {requirements.map((item) => compact(item, 120)).join(" · ")}</p>
+                        ) : null}
+                      </>
+                    );
+                  })()}
+                </div>
+              ) : null}
               {lastHostStageRun?.run_id === selectedHostRun.run_id ? (
                 <div className="worker-report">
                   <div className="worker-report-head">
@@ -8514,9 +8708,17 @@ export default function App() {
                       : ""}
                   </p>
                   {lastHostStageRun.node_executions.slice(0, 5).map((execution) => (
-                    <p className="muted" key={`${execution.node_id}:${execution.task_id || execution.status}`}>
-                      {execution.node_id}: {execution.status} · {compact(execution.summary, 180)}
-                    </p>
+                    <div className="compact-list-item" key={`${execution.node_id}:${execution.task_id || execution.status}`}>
+                      <p className="muted">
+                        {execution.node_id}: {execution.status} · {compact(execution.summary, 180)}
+                      </p>
+                      <p className="muted">
+                        Agent {execution.reasoning_patterns.slice(0, 3).join(" + ") || "planned"} · tools{" "}
+                        {execution.tool_intent_count} · resources {execution.resource_read_intent_count}
+                        {execution.reflection_required ? " · reflection" : ""}
+                        {execution.judge_required ? " · judge" : ""}
+                      </p>
+                    </div>
                   ))}
                   {lastHostStageRun.notes.length ? <p className="muted">{compact(lastHostStageRun.notes.join(" "), 220)}</p> : null}
                 </div>

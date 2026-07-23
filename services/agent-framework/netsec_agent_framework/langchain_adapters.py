@@ -27,6 +27,11 @@ class ToolDetailInput(BaseModel):
 
 class ResourceReadInput(BaseModel):
     uri: str = Field(description="Tool Runtime resource URI to load on demand.")
+    mode: str = Field(default="head", description="Focused read mode: head, tail, range, grep, jsonpath, or full.")
+    query: str = Field(default="", description="grep pattern or jsonpath query when mode requires it.")
+    start_line: int | None = Field(default=None, ge=1, description="1-based start line for range reads.")
+    line_count: int = Field(default=80, ge=1, le=2000, description="Maximum number of lines to read.")
+    max_chars: int = Field(default=8000, ge=1, le=200_000, description="Maximum returned characters.")
 
 
 class PromptGetInput(BaseModel):
@@ -64,10 +69,29 @@ def build_tool_runtime_langchain_tools(caller: ToolRuntimeCaller) -> list[Any]:
 
         return _json(caller("tool_detail", {"tool_id": tool_id}))
 
-    def resource_read(uri: str) -> str:
+    def resource_read(
+        uri: str,
+        mode: str = "head",
+        query: str = "",
+        start_line: int | None = None,
+        line_count: int = 80,
+        max_chars: int = 8000,
+    ) -> str:
         """Read deferred NetSec runtime resource content by URI."""
 
-        return _json(caller("resource_read", {"uri": uri}))
+        return _json(
+            caller(
+                "resource_read",
+                {
+                    "uri": uri,
+                    "mode": mode,
+                    "query": query,
+                    "start_line": start_line,
+                    "line_count": line_count,
+                    "max_chars": max_chars,
+                },
+            )
+        )
 
     def prompt_get(name: str) -> str:
         """Load a NetSec runtime prompt template by name."""

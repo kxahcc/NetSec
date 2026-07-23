@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import hashlib
 import json
+import re
+from collections import deque
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -11,6 +14,7 @@ from agent.core.executor import ToolExecutor
 from agent.core.models import Decision, PolicyDecision, Scope, ToolCall, ToolOutput
 from agent.core.policy import PolicyEngine
 from agent.core.prompt_slimming import compact_findings_for_prompt
+from agent.core.redaction import redact_text
 from agent.core.tool_arguments import normalize_tool_arguments
 from agent.core.tool_discovery import discover_known_tools, registration_templates_for_available_tools
 from agent.core.tool_call import tool_call_from_json
@@ -104,6 +108,15 @@ def mcp_bootstrap_tools() -> list[dict[str, Any]]:
                 "type": "object",
                 "properties": {
                     "uri": {"type": "string", "description": "Resource URI, for example netsec://tool-inventory."},
+                    "mode": {
+                        "type": "string",
+                        "enum": ["head", "tail", "range", "grep", "jsonpath", "full"],
+                        "description": "Focused read mode. Use grep/jsonpath/range instead of full for large artifacts.",
+                    },
+                    "query": {"type": "string", "description": "Grep substring/regex:... or simple JSON path such as $.result.stdout."},
+                    "start_line": {"type": "integer", "description": "1-based start line for range mode."},
+                    "line_count": {"type": "integer", "description": "Maximum lines for head/tail/range mode."},
+                    "max_chars": {"type": "integer", "description": "Maximum returned characters."},
                     "reason": {"type": "string", "description": "Why this resource is needed now."},
                 },
                 "required": ["uri", "reason"],
@@ -456,7 +469,17 @@ def call_bootstrap_tool(
             payload = {"type": "tool_detail_result", "tool": detail}
         elif tool_id == "resource_read":
             uri = str(arguments.get("uri") or "")
-            content = mcp_resource_content(uri, config_path=config_path, tools_path=tools_path, registry=registry)
+            content = mcp_resource_content(
+                uri,
+                config_path=config_path,
+                tools_path=tools_path,
+                registry=registry,
+                mode=str(arguments.get("mode") or "head"),
+                query=str(arguments.get("query") or ""),
+                start_line=_bounded_int(arguments.get("start_line"), default=1, minimum=1, maximum=1_000_000),
+                line_count=_bounded_int(arguments.get("line_count"), default=80, minimum=1, maximum=2000),
+                max_chars=_bounded_int(arguments.get("max_chars"), default=8000, minimum=1, maximum=200000),
+            )
             if content is None:
                 raise ValueError(f"Unknown resource uri: {uri}")
             payload = {"type": "resource_read_result", "resource": content}
@@ -778,6 +801,11 @@ def mcp_resource_content(
     config_path: str | Path,
     tools_path: str | Path,
     registry: ToolRegistry | None = None,
+    mode: str = "head",
+    query: str = "",
+    start_line: int = 1,
+    line_count: int = 80,
+    max_chars: int = 8000,
 ) -> dict[str, Any] | None:
     config = load_app_config(config_path)
     registry = registry or ToolRegistry.from_file(tools_path)
@@ -920,7 +948,259 @@ def mcp_resource_content(
                 indent=2,
             ),
         }
+    artifact = _mcp_artifact_resource_content(
+        uri,
+        output_root=output_root,
+        mode=mode,
+        query=query,
+        start_line=start_line,
+        line_count=line_count,
+        max_chars=max_chars,
+    )
+    if artifact is not None:
+        return artifact
     return None
+
+
+def _mcp_artifact_resource_content(
+    uri: str,
+    *,
+    output_root: Path,
+    mode: str,
+    query: str,
+    start_line: int,
+    line_count: int,
+    max_chars: int,
+) -> dict[str, Any] | None:
+    path = _mcp_resource_path(uri, output_root=output_root)
+    if path is None or not path.exists() or not path.is_file():
+        return None
+    resolved = path.resolve()
+    allowed_roots = (
+        Path.cwd().resolve(),
+        output_root.resolve(),
+        (Path.cwd() / "runtime").resolve(),
+        (Path.cwd() / "artifacts").resolve(),
+    )
+    if not any(_is_relative_to_path(resolved, root) for root in allowed_roots):
+        return None
+    artifact_hash = f"sha256:{_sha256_file(resolved)}"
+    payload = _focused_file_slice(
+        resolved,
+        mode=mode,
+        query=query,
+        start_line=start_line,
+        line_count=line_count,
+        max_chars=max_chars,
+    )
+    payload.update(
+        {
+            "schema_version": "netsec.tool_runtime_resource_slice/1",
+            "uri": uri,
+            "resolved_uri": str(resolved),
+            "artifact_hash": artifact_hash,
+            "byte_count": resolved.stat().st_size,
+            "policy": "focused artifact/resource read; raw files stay outside the main prompt unless explicitly requested",
+        }
+    )
+    return {
+        "uri": uri,
+        "mimeType": "application/json",
+        "text": json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True),
+    }
+
+
+def _mcp_resource_path(uri: str, *, output_root: Path) -> Path | None:
+    text = str(uri or "").strip()
+    if not text or text.startswith("netsec://"):
+        return None
+    path = Path(text)
+    if path.is_absolute():
+        return path
+    cwd_candidate = (Path.cwd() / path).resolve()
+    if cwd_candidate.exists():
+        return cwd_candidate
+    output_candidate = (output_root / path).resolve()
+    if output_candidate.exists():
+        return output_candidate
+    return cwd_candidate
+
+
+def _focused_file_slice(
+    path: Path,
+    *,
+    mode: str,
+    query: str,
+    start_line: int,
+    line_count: int,
+    max_chars: int,
+) -> dict[str, Any]:
+    normalized = str(mode or "head").strip().lower()
+    if normalized == "tail":
+        return _focused_file_tail(path, line_count=line_count, max_chars=max_chars)
+    if normalized == "range":
+        return _focused_file_range(path, start_line=start_line, line_count=line_count, max_chars=max_chars)
+    if normalized == "grep":
+        return _focused_file_grep(path, query=query, max_matches=min(line_count, 200), max_chars=max_chars)
+    if normalized == "jsonpath":
+        return _focused_file_jsonpath(path, query=query or "$", max_chars=max_chars)
+    if normalized == "full":
+        text = path.read_text(encoding="utf-8", errors="replace")
+        sliced, truncated = _slice_chars(text, max_chars=max_chars)
+        return {
+            "mode": "full",
+            "status": "ok",
+            "line_count": len(text.splitlines()) or 1,
+            "returned_line_start": 1 if text else None,
+            "returned_line_end": len(text.splitlines()) or (1 if text else None),
+            "text": redact_text(sliced),
+            "truncated": truncated,
+        }
+    return _focused_file_head(path, line_count=line_count, max_chars=max_chars)
+
+
+def _focused_file_head(path: Path, *, line_count: int, max_chars: int) -> dict[str, Any]:
+    rows: list[str] = []
+    total = 0
+    with path.open("r", encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            total += 1
+            if len(rows) < line_count:
+                rows.append(line.rstrip("\n"))
+    text, truncated = _slice_chars("\n".join(rows), max_chars=max_chars)
+    return {
+        "mode": "head",
+        "status": "ok",
+        "line_count": total,
+        "returned_line_start": 1 if rows else None,
+        "returned_line_end": len(rows) if rows else None,
+        "text": redact_text(text),
+        "truncated": truncated or total > len(rows),
+    }
+
+
+def _focused_file_tail(path: Path, *, line_count: int, max_chars: int) -> dict[str, Any]:
+    rows: deque[tuple[int, str]] = deque(maxlen=line_count)
+    total = 0
+    with path.open("r", encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            total += 1
+            rows.append((total, line.rstrip("\n")))
+    selected = list(rows)
+    text, truncated = _slice_chars("\n".join(line for _, line in selected), max_chars=max_chars)
+    return {
+        "mode": "tail",
+        "status": "ok",
+        "line_count": total,
+        "returned_line_start": selected[0][0] if selected else None,
+        "returned_line_end": selected[-1][0] if selected else None,
+        "text": redact_text(text),
+        "truncated": truncated or total > len(selected),
+    }
+
+
+def _focused_file_range(path: Path, *, start_line: int, line_count: int, max_chars: int) -> dict[str, Any]:
+    start = max(1, start_line)
+    end = start + line_count - 1
+    rows: list[tuple[int, str]] = []
+    total = 0
+    with path.open("r", encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            total += 1
+            if start <= total <= end:
+                rows.append((total, line.rstrip("\n")))
+    text, truncated = _slice_chars("\n".join(line for _, line in rows), max_chars=max_chars)
+    return {
+        "mode": "range",
+        "status": "ok",
+        "line_count": total,
+        "returned_line_start": rows[0][0] if rows else None,
+        "returned_line_end": rows[-1][0] if rows else None,
+        "text": redact_text(text),
+        "truncated": truncated or bool(rows and rows[-1][0] < total),
+    }
+
+
+def _focused_file_grep(path: Path, *, query: str, max_matches: int, max_chars: int) -> dict[str, Any]:
+    if not query:
+        return {"mode": "grep", "status": "unsupported", "matches": [], "text": "", "truncated": False}
+    pattern = re.compile(query[6:] if query.startswith("regex:") else re.escape(query), re.IGNORECASE)
+    matches: list[dict[str, Any]] = []
+    total = 0
+    with path.open("r", encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            total += 1
+            text = line.rstrip("\n")
+            if pattern.search(text):
+                matches.append({"line_number": total, "text": redact_text(text)})
+                if len(matches) >= max_matches:
+                    break
+    rendered, truncated = _slice_chars("\n".join(f"{item['line_number']}: {item['text']}" for item in matches), max_chars=max_chars)
+    return {
+        "mode": "grep",
+        "status": "ok",
+        "line_count": total,
+        "matches": matches,
+        "text": rendered,
+        "truncated": truncated or len(matches) >= max_matches,
+    }
+
+
+def _focused_file_jsonpath(path: Path, *, query: str, max_chars: int) -> dict[str, Any]:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+        selected = _simple_jsonpath(value, query)
+    except (json.JSONDecodeError, ValueError) as exc:
+        return {"mode": "jsonpath", "status": "error", "error": str(exc), "text": "", "truncated": False}
+    rendered, truncated = _slice_chars(json.dumps(selected, ensure_ascii=False, indent=2, sort_keys=True, default=str), max_chars=max_chars)
+    return {
+        "mode": "jsonpath",
+        "status": "ok",
+        "json_value": selected,
+        "text": redact_text(rendered),
+        "truncated": truncated,
+    }
+
+
+def _simple_jsonpath(value: Any, query: str) -> Any:
+    text = str(query or "$").strip()
+    if text in {"$", "."}:
+        return value
+    if text.startswith("$"):
+        text = text[1:]
+    if text.startswith("."):
+        text = text[1:]
+    current: Any = value
+    for token in [part for part in text.split(".") if part]:
+        if isinstance(current, dict):
+            current = current[token]
+        elif isinstance(current, list):
+            current = current[int(token)]
+        else:
+            raise ValueError(f"cannot apply jsonpath token {token!r} to {type(current).__name__}")
+    return current
+
+
+def _slice_chars(text: str, *, max_chars: int) -> tuple[str, bool]:
+    if len(text) <= max_chars:
+        return text, False
+    return text[:max_chars] + "\n...[resource slice truncated]", True
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _is_relative_to_path(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+        return True
+    except ValueError:
+        return False
 
 
 def mcp_prompt_descriptors(*, config_path: str | Path, tools_path: str | Path) -> list[dict[str, Any]]:

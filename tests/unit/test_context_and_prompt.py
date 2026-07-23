@@ -1162,6 +1162,82 @@ def test_httpx_missing_requested_url_adds_observation_packet_fallback() -> None:
     assert packet["next_exact_tool_calls"][0]["arguments"]["url"] == "http://192.168.78.130:8080/"
 
 
+def test_tool_result_envelope_is_model_facing_and_marks_refreshable_scan_superseded() -> None:
+    state = RunState(
+        run_id="test",
+        intent=RunIntent(mode="safe_recon", target_input_type="direct_target", target="192.168.78.130"),
+        selected_target="192.168.78.130",
+        phase="web_enumeration",
+    )
+    first = observe_tool_output(
+        state,
+        ToolOutput(
+            tool_id="httpx_probe",
+            command=("httpx", "-u", "http://192.168.78.130/"),
+            status="success",
+            returncode=0,
+            stdout='{"url":"http://192.168.78.130/","status-code":200}\n',
+            stderr="",
+            started_at="2026-07-23T01:00:00+00:00",
+            ended_at="2026-07-23T01:00:01+00:00",
+            parsed_findings=(
+                {
+                    "type": "httpx_probe",
+                    "url": "http://192.168.78.130/",
+                    "host": "192.168.78.130",
+                    "status_code": 200,
+                },
+            ),
+            summary="first scan",
+            request_arguments={"urls_or_hosts": ["http://192.168.78.130/"]},
+        ),
+    )
+
+    second = observe_tool_output(
+        state,
+        ToolOutput(
+            tool_id="httpx_probe",
+            command=("httpx", "-u", "http://192.168.78.130/"),
+            status="success",
+            returncode=0,
+            stdout='{"url":"http://192.168.78.130/","status-code":302}\n',
+            stderr="",
+            started_at="2026-07-23T01:10:00+00:00",
+            ended_at="2026-07-23T01:10:01+00:00",
+            parsed_findings=(
+                {
+                    "type": "httpx_probe",
+                    "url": "http://192.168.78.130/",
+                    "host": "192.168.78.130",
+                    "status_code": 302,
+                },
+            ),
+            summary="second scan",
+            request_arguments={"urls_or_hosts": ["http://192.168.78.130/"]},
+        ),
+    )
+
+    assert first.tool_result_envelope["freshness"] == "superseded"
+    assert first.tool_result_envelope["superseded_by"] == second.tool_result_envelope["envelope_id"]
+    assert second.tool_result_envelope["freshness"] == "fresh"
+    feedback = tool_output_feedback(
+        ToolOutput(
+            tool_id="httpx_probe",
+            command=("httpx",),
+            status="success",
+            returncode=0,
+            stdout="{}",
+            stderr="",
+            started_at="start",
+            ended_at="end",
+            summary="second scan",
+        ),
+        second,
+    )
+    assert feedback["tool_result_envelope"]["tool_family"] == "web_surface_probe"
+    assert feedback["tool_result_envelope"]["context_policy"]["raw_body_in_prompt"] is False
+
+
 def test_salient_observation_selection_prefers_phase_relevant_entries() -> None:
     registry = ToolRegistry.from_file("configs/tools.example.yaml")
     state = RunState(

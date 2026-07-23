@@ -129,6 +129,7 @@ class ToolObservation:
     summary: str = ""
     parsed_findings: list[dict[str, Any]] = field(default_factory=list)
     observation_packet: dict[str, Any] = field(default_factory=dict)
+    tool_result_envelope: dict[str, Any] = field(default_factory=dict)
     failure_category: str | None = None
     artifact_paths: list[str] = field(default_factory=list)
     request_arguments: dict[str, Any] = field(default_factory=dict)

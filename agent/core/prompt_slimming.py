@@ -6,6 +6,7 @@ from typing import Any
 
 from agent.core.observation_packet import compact_observation_packet
 from agent.core.run_state import ToolObservation
+from agent.core.tool_result_envelope import compact_tool_result_envelope
 
 
 MAX_PROMPT_FINDINGS = 6
@@ -76,6 +77,7 @@ def compact_observation_for_prompt(observation: ToolObservation) -> ToolObservat
         summary=_compact_text(observation.summary, limit=1200, preserve_lines=True),
         parsed_findings=compact_findings_for_prompt(observation.parsed_findings, limit=MAX_PROMPT_FINDINGS),
         observation_packet=compact_observation_packet(observation.observation_packet),
+        tool_result_envelope=compact_tool_result_envelope(observation.tool_result_envelope),
         artifact_paths=list(observation.artifact_paths[:5]),
         request_arguments=_compact_value(observation.request_arguments, limit=MAX_TEXT_PREVIEW_CHARS),
     )

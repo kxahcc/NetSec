@@ -49,6 +49,15 @@ from .context_chain import (
     AgentContextAssemblyOutput,
     build_agent_context_assembly_chain,
 )
+from .agent_execution import (
+    AgentExecutionResourceReadIntent,
+    AgentExecutionToolIntent,
+    AgentNodeExecutionEnvelope,
+    AgentNodeObservationFeedback,
+    build_host_node_execution_envelope,
+    build_host_node_observation_feedback,
+    compact_agent_execution_envelope,
+)
 from .intake_router import (
     AgentIntakeRoute,
     AgentIntakeTargetHint,
@@ -72,6 +81,10 @@ __all__ = [
     "AgentGraphServiceResult",
     "AgentContextAssemblyInput",
     "AgentContextAssemblyOutput",
+    "AgentExecutionResourceReadIntent",
+    "AgentExecutionToolIntent",
+    "AgentNodeExecutionEnvelope",
+    "AgentNodeObservationFeedback",
     "AgentIntakeRoute",
     "AgentIntakeTargetHint",
     "LLMIntakeRouter",
@@ -92,6 +105,9 @@ __all__ = [
     "build_netsec_dry_run_node_handlers",
     "build_service_node_handlers",
     "build_agent_context_assembly_chain",
+    "build_host_node_execution_envelope",
+    "build_host_node_observation_feedback",
+    "compact_agent_execution_envelope",
     "route_operator_intake",
     "global_state_to_langgraph_state",
     "host_stage_state_to_langgraph_state",

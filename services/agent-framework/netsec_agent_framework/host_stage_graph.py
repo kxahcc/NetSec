@@ -42,6 +42,8 @@ class HostPentestStageState(BaseModel):
     l4_control_refs: tuple[str, ...] = Field(default_factory=tuple)
     l5_impact_refs: tuple[str, ...] = Field(default_factory=tuple)
     evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
+    tool_result_envelope_refs: tuple[str, ...] = Field(default_factory=tuple)
+    tool_result_resource_refs: tuple[str, ...] = Field(default_factory=tuple)
     knowledge_refs: tuple[str, ...] = Field(default_factory=tuple)
     skill_refs: tuple[str, ...] = Field(default_factory=tuple)
     loaded_skill_names: tuple[str, ...] = Field(default_factory=tuple)
@@ -73,6 +75,8 @@ class HostPentestLangGraphState(TypedDict, total=False):
     l4_control_refs: list[str]
     l5_impact_refs: list[str]
     evidence_refs: list[str]
+    tool_result_envelope_refs: list[str]
+    tool_result_resource_refs: list[str]
     knowledge_refs: list[str]
     skill_refs: list[str]
     loaded_skill_names: list[str]
@@ -107,6 +111,8 @@ def build_host_pentest_graph_spec() -> AgentGraphSpec:
             "l4_control_refs": "Feedback-control validation refs when enabled by risk mode/operator.",
             "l5_impact_refs": "Impact proof refs when enabled by risk mode/operator.",
             "evidence_refs": "Strictly levelled evidence refs shared with the platform Evidence Judge.",
+            "tool_result_envelope_refs": "Compact, lifecycle-aware observation envelopes for recent tool executions.",
+            "tool_result_resource_refs": "Deferred artifact/resource URIs that the LLM can read with focused head/tail/range/grep/jsonpath requests.",
             "knowledge_refs": "Cited Knowledge/RAG refs loaded for this Host run.",
             "skill_refs": "Approved Skills loaded or draft Skills generated for this Host run.",
             "tool_manifest_hashes": "Native Tool Runtime manifests visible to the LLM and recovery UI.",
@@ -132,6 +138,8 @@ def build_host_pentest_graph_spec() -> AgentGraphSpec:
             "host_checkpoint_resume",
             "human_high_risk_gate",
             "tool_manifest_context",
+            "tool_result_envelope_context",
+            "deferred_resource_read_context",
             "skill_and_knowledge_loaded_context",
         ),
         state_lanes=build_netsec_v2_graph_spec().state_lanes,
@@ -249,6 +257,8 @@ def host_stage_state_to_langgraph_state(state: HostPentestStageState) -> HostPen
         "l4_control_refs": list(state.l4_control_refs),
         "l5_impact_refs": list(state.l5_impact_refs),
         "evidence_refs": list(state.evidence_refs),
+        "tool_result_envelope_refs": list(state.tool_result_envelope_refs),
+        "tool_result_resource_refs": list(state.tool_result_resource_refs),
         "knowledge_refs": list(state.knowledge_refs),
         "skill_refs": list(state.skill_refs),
         "loaded_skill_names": list(state.loaded_skill_names),
@@ -269,7 +279,7 @@ def _host_nodes() -> tuple[AgentGraphNode, ...]:
             kind="supervisor",
             agent_role="host_pentest",
             state_reads=("handoff_id", "knowledge_refs", "skill_refs", "tool_manifest_hashes"),
-            state_writes=("loaded_skill_names", "work_order_refs", "next_action"),
+            state_writes=("loaded_skill_names", "work_order_refs", "tool_result_envelope_refs", "tool_result_resource_refs", "next_action"),
             netsec_service="netsec_control_plane.agent_context",
         ),
         AgentGraphNode(
@@ -280,7 +290,7 @@ def _host_nodes() -> tuple[AgentGraphNode, ...]:
             owns_tools=True,
             owns_attack_tools=True,
             state_reads=("target_asset_id", "tool_manifest_hashes", "work_order_refs"),
-            state_writes=("service_finding_refs", "evidence_refs", "work_order_refs", "next_action"),
+            state_writes=("service_finding_refs", "evidence_refs", "tool_result_envelope_refs", "work_order_refs", "next_action"),
             netsec_service="agent.core.work_orders",
         ),
         AgentGraphNode(
@@ -290,7 +300,7 @@ def _host_nodes() -> tuple[AgentGraphNode, ...]:
             agent_role="host_pentest",
             owns_tools=True,
             owns_attack_tools=True,
-            state_reads=("service_finding_refs", "knowledge_refs", "skill_refs"),
+            state_reads=("service_finding_refs", "tool_result_envelope_refs", "knowledge_refs", "skill_refs"),
             state_writes=("hypothesis_refs", "attack_path_refs", "work_order_refs", "next_action"),
             netsec_service="agent.core.attack_paths",
         ),
@@ -301,7 +311,7 @@ def _host_nodes() -> tuple[AgentGraphNode, ...]:
             agent_role="host_pentest",
             owns_tools=True,
             owns_attack_tools=True,
-            state_reads=("hypothesis_refs", "tool_manifest_hashes"),
+            state_reads=("hypothesis_refs", "tool_manifest_hashes", "tool_result_envelope_refs"),
             state_writes=("evidence_refs", "poc_strategy_refs", "repair_actions", "next_action"),
             netsec_service="agent.core.tool_output_analyst",
         ),
@@ -363,7 +373,7 @@ def _host_nodes() -> tuple[AgentGraphNode, ...]:
             title="Host evidence judge and repair router",
             kind="evidence_worker",
             agent_role="evidence_judge",
-            state_reads=("evidence_refs", "command_primitive_refs", "l4_control_refs", "l5_impact_refs"),
+            state_reads=("evidence_refs", "tool_result_envelope_refs", "command_primitive_refs", "l4_control_refs", "l5_impact_refs"),
             state_writes=("blockers", "repair_actions", "next_action"),
             netsec_service="agent.core.flow_judge",
         ),

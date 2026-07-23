@@ -192,6 +192,7 @@ def _render_prompts(
             "State: node={current_node}; phase={current_phase}; next={next_action}\n"
             "Pinned refs: scope={scope_snapshot_id}; assets={approved_assets}; host_runs={host_runs}\n"
             "Retrieved refs: knowledge={knowledge_refs}; skills={skill_refs}; evidence={evidence_refs}; memory={memory_refs}\n"
+            "Tool results: envelopes={tool_result_refs}; stale/superseded results require refresh before planning from them.\n"
             "Tool policy: {tool_policy}\n"
             "Compression: pinned/hot context stays in prompt; deferred artifacts must be loaded by resource_read/tool_detail."
         )
@@ -210,6 +211,7 @@ def _render_prompts(
             "skill_refs": ", ".join(context_sections["retrieved_refs"]["skills"][:8]) or "none",
             "evidence_refs": ", ".join(context_sections["pinned_refs"]["evidence"][:8]) or "none",
             "memory_refs": ", ".join(context_sections["hot_refs"]["memory"][:8]) or "none",
+            "tool_result_refs": ", ".join(context_sections["hot_refs"].get("tool_result_envelopes", [])[:8]) or "none",
             "tool_policy": tool_contract.get("tool_call_policy") or "",
         }
     )
@@ -218,6 +220,13 @@ def _render_prompts(
 
 def _context_sections(model: AgentContextAssemblyInput, *, documents: tuple[dict[str, Any], ...]) -> dict[str, Any]:
     state = model.global_state
+    metadata = state.metadata if isinstance(state.metadata, dict) else {}
+    tool_result_refs = _strings(metadata.get("tool_result_envelope_refs"))
+    tool_result_summaries = [
+        _compact_mapping(item, limit=8)
+        for item in _list(metadata.get("tool_result_envelope_summaries"))[:8]
+        if isinstance(item, dict)
+    ]
     return {
         "pinned_refs": {
             "scope_snapshot_id": state.scope_snapshot_id,
@@ -234,6 +243,8 @@ def _context_sections(model: AgentContextAssemblyInput, *, documents: tuple[dict
             "blockers": list(state.blockers[:12]),
             "repair_actions": list(state.repair_actions[:12]),
             "memory": list(model.conversation_memory_refs[:16]),
+            "tool_result_envelopes": list(tool_result_refs[:16]),
+            "tool_result_summaries": tool_result_summaries,
         },
         "retrieved_refs": {
             "knowledge": list(_dedupe([*state.knowledge_refs, *[_doc_source_id(doc) for doc in documents]])[:20]),
@@ -242,6 +253,11 @@ def _context_sections(model: AgentContextAssemblyInput, *, documents: tuple[dict
         },
         "deferred_refs": {
             "context_cache_key": state.context_cache_key,
+            "tool_result_raw_artifacts": [
+                ref
+                for summary in tool_result_summaries
+                for ref in _strings(summary.get("resource_hints") or summary.get("artifact_refs"), limit=4)
+            ][:16],
             "artifact_policy": "Load raw outputs, screenshots, checkpoints, and tool manifests on demand; keep only refs in prompt.",
         },
         "extra_context": model.extra_context,
@@ -340,12 +356,51 @@ def _fingerprint(value: Any) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _strings(value: Any) -> list[str]:
+def _strings(value: Any, *, limit: int | None = None, chars: int | None = None) -> list[str]:
     if isinstance(value, str):
-        return [value] if value else []
+        rows = [value] if value else []
+    elif isinstance(value, (list, tuple, set)):
+        rows = [str(item) for item in value if str(item)]
+    else:
+        rows = []
+    if chars is not None:
+        rows = [_compact_text(item, limit=chars) for item in rows]
+    if limit is not None:
+        rows = rows[:limit]
+    return rows
+
+
+def _list(value: Any) -> list[Any]:
     if isinstance(value, (list, tuple, set)):
-        return [str(item) for item in value if str(item)]
+        return list(value)
     return []
+
+
+def _compact_mapping(value: dict[str, Any], *, limit: int = 10) -> dict[str, Any]:
+    row: dict[str, Any] = {}
+    for index, (key, item) in enumerate(value.items()):
+        if index >= limit:
+            row["..."] = f"{len(value) - limit} more key(s)"
+            break
+        if isinstance(item, str):
+            row[str(key)] = _compact_text(item, limit=320)
+        elif isinstance(item, dict):
+            row[str(key)] = _compact_mapping(item, limit=max(4, limit // 2))
+        elif isinstance(item, (list, tuple)):
+            row[str(key)] = [
+                _compact_mapping(child, limit=4) if isinstance(child, dict) else _compact_text(child, limit=220)
+                for child in list(item)[:6]
+            ]
+        else:
+            row[str(key)] = item
+    return row
+
+
+def _compact_text(value: Any, *, limit: int) -> str:
+    text = str(value or "")
+    if len(text) <= limit:
+        return text
+    return text[: max(0, limit - 15)].rstrip() + " ...[truncated]"
 
 
 def _dedupe(values: Any) -> tuple[str, ...]:

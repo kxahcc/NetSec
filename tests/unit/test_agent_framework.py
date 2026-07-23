@@ -19,6 +19,7 @@ from netsec_agent_framework import (  # noqa: E402
     HostPentestStageState,
     NetSecAgentGlobalState,
     build_agent_context_assembly_chain,
+    build_host_node_execution_envelope,
     build_host_pentest_graph_spec,
     build_netsec_v2_graph_spec,
     build_netsec_v2_migration_plan,
@@ -35,7 +36,10 @@ from netsec_agent_framework.langgraph_backend import (  # noqa: E402
     global_state_to_langgraph_state,
     langgraph_state_to_global_state,
 )
-from netsec_agent_framework.langchain_adapters import AgentFrameworkDependencyError as LangChainAdapterDependencyError  # noqa: E402
+from netsec_agent_framework.langchain_adapters import (  # noqa: E402
+    AgentFrameworkDependencyError as LangChainAdapterDependencyError,
+    build_tool_runtime_langchain_tools,
+)
 from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore, ServerSettings, create_app  # noqa: E402
 from netsec_v2_contracts import (  # noqa: E402
     AssetType,
@@ -48,6 +52,7 @@ from netsec_v2_contracts import (  # noqa: E402
     PentestTarget,
     RunIsolation,
     TargetBinding,
+    ToolResultEnvelope,
     WebServiceObservation,
     WebSurface,
 )
@@ -260,6 +265,90 @@ def test_host_stage_state_maps_to_langgraph_and_host_subgraph_compiles_or_report
         }
     )
     assert "visited_nodes" in result
+
+
+def test_host_node_execution_envelope_models_react_tool_loop_and_deferred_resources() -> None:
+    graph = build_host_pentest_graph_spec()
+    node = next(item for item in graph.nodes if item.node_id == "command_primitive_verification")
+    state = HostPentestStageState(
+        engagement_id="eng-host-envelope-1",
+        host_run_id="host-envelope-1",
+        handoff_id="handoff-envelope-1",
+        target_asset_id="asset-envelope-1",
+        target="10.10.10.5:8080/http",
+        risk_mode="rce_confirm",
+        hypothesis_refs=("hypothesis:web-rce",),
+        poc_strategy_refs=("poc_strategy:web-rce",),
+        evidence_refs=("ev-l3-1",),
+        tool_result_envelope_refs=("toolenv-1",),
+        tool_result_resource_refs=("artifacts/runs/host-envelope-1/evidence/poc.stdout.txt",),
+        metadata={
+            "context_fingerprint": "ctx-host-envelope-1",
+            "tool_result_envelope_summaries": [
+                {"envelope_id": "toolenv-old", "freshness": "superseded"},
+            ],
+        },
+    )
+
+    envelope = build_host_node_execution_envelope(
+        node=node,
+        state=state,
+        objective="verify command primitive from current PoC strategy",
+        context_plan_summary={
+            "tool_preflight": {
+                "bootstrap_tool_ids": ["tool_search", "tool_detail", "resource_read", "prompt_get", "tool_call"],
+                "native_callable_tool_ids": ["metasploit_run_module", "kali_bash_exec"],
+                "gated_tool_ids": ["metasploit_run_module"],
+            },
+            "llm_contract": {"context_budget_tokens": 32000, "retrieval_budget_tokens": 4000},
+        },
+        framework_context_assembly_summary={
+            "available": True,
+            "system_prompt_preview": "system prompt",
+            "task_prompt_preview": "task prompt",
+        },
+    )
+
+    assert envelope.schema_version == "netsec.agent_node_execution_envelope/1"
+    assert "react" in envelope.reasoning_patterns
+    assert "evidence_judge_feedback" in envelope.reasoning_patterns
+    assert any(intent.tool_id == "resource_read" and intent.required for intent in envelope.tool_intents)
+    assert any(intent.tool_id == "metasploit_run_module" and intent.requires_human_gate for intent in envelope.tool_intents)
+    assert envelope.resource_read_plan[0].uri == "netsec://tool-result-envelope/toolenv-old"
+    assert any(intent.mode == "grep" for intent in envelope.resource_read_plan)
+    assert envelope.judge_policy["enabled"] is True
+    assert any(output.refs_field == "command_primitive_refs" for output in envelope.expected_outputs)
+    assert envelope.context_refs["state_refs"]["stale_or_superseded_tool_result_refs"] == ["toolenv-old"]
+
+
+def test_langchain_tool_runtime_resource_read_accepts_focused_arguments() -> None:
+    calls: list[tuple[str, dict[str, object]]] = []
+
+    def caller(tool_id: str, arguments: dict[str, object]) -> dict[str, object]:
+        calls.append((tool_id, arguments))
+        return {"tool_id": tool_id, "arguments": arguments, "status": "ok"}
+
+    try:
+        tools = build_tool_runtime_langchain_tools(caller)
+    except LangChainAdapterDependencyError as exc:
+        assert "LangChain Core is not installed" in str(exc)
+        return
+
+    resource_tool = next(tool for tool in tools if tool.name == "resource_read")
+    result = resource_tool.invoke(
+        {
+            "uri": "artifacts/runs/host-1/evidence/poc.stdout.txt",
+            "mode": "grep",
+            "query": "session|callback",
+            "line_count": 40,
+            "max_chars": 5000,
+        }
+    )
+
+    assert '"status": "ok"' in result
+    assert calls[-1][0] == "resource_read"
+    assert calls[-1][1]["mode"] == "grep"
+    assert calls[-1][1]["query"] == "session|callback"
 
 
 def test_graph_runtime_interrupts_and_checkpoints_long_task_state() -> None:
@@ -1006,6 +1095,19 @@ def test_host_stage_framework_state_materializes_langgraph_child_tasks() -> None
     ]
     assert l1_tasks[0]["status"] == "waiting_user"
     assert l1_tasks[0]["metadata"]["requires_explicit_host_runtime_start"] is True
+    assert l1_tasks[0]["metadata"]["agent_execution_envelope"]["schema_version"] == "netsec.agent_node_execution_envelope/1"
+    assert "react" in l1_tasks[0]["metadata"]["agent_reasoning_patterns"]
+    assert l1_tasks[0]["metadata"]["agent_tool_intent_count"] >= 1
+    assert any(task["agent_execution_envelope_id"] for task in payload["state"]["node_tasks"])
+    envelope_response = client.get(
+        f"/engagements/eng-host-stage-materialize-1/agent-runtime/tasks/{l1_tasks[0]['task_id']}/execution-envelope"
+    )
+    assert envelope_response.status_code == 200
+    envelope_payload = envelope_response.json()["execution_envelope"]
+    assert envelope_payload["schema_version"] == "netsec.agent_node_execution_envelope/1"
+    assert envelope_payload["node_id"] == "l1_service_recheck"
+    assert envelope_payload["tool_loop_policy"]["native_kali_tools_are_builtin_adapters"] is True
+    assert any(tool["tool_id"] == "tool_search" for tool in envelope_payload["tool_intents"])
     assert any(event["event_type"] == "agent_runtime.host_stage_materialized" for event in payload["events"])
 
     second = client.post(
@@ -1058,11 +1160,18 @@ def test_host_stage_framework_run_executes_coordinator_and_reports_node_results(
     ]
     assert payload["node_executions"][0]["status"] == "completed"
     assert payload["node_executions"][1]["status"] == "waiting_user"
+    assert payload["node_executions"][1]["agent_execution_envelope_id"]
+    assert payload["node_executions"][1]["observation_feedback_id"]
+    assert "react" in payload["node_executions"][1]["reasoning_patterns"]
+    assert payload["node_executions"][1]["tool_intent_count"] >= 1
+    assert payload["node_executions"][1]["reflection_required"] is True
     assert "host_runtime_start_required" in payload["node_executions"][1]["blockers"]
     assert payload["state"]["state"]["phase"] == "l1_service_recheck"
     assert payload["state"]["state"]["metadata"]["latest_host_stage_node"] == "l1_service_recheck"
 
     events = client.get("/engagements/eng-host-stage-run-1/events").json()["events"]
+    assert any(event["event_type"] == "agent_runtime.host_stage_llm_execution_planned" for event in events)
+    assert any(event["event_type"] == "agent_runtime.host_stage_observation_feedback" for event in events)
     assert any(event["event_type"] == "agent_runtime.host_stage_node_executed" for event in events)
     assert any(event["event_type"] == "agent_runtime.worker_reported" for event in events)
     assert any(event["event_type"] == "agent_runtime.host_stage_run_completed" for event in events)
@@ -1119,12 +1228,95 @@ def test_explicit_host_pentest_dispatch_executes_host_stage_task_without_startin
     assert payload["executed_task_ids"] == payload["claimed_task_ids"]
     assert payload["task_results"][0]["worker_kind"] == "host_pentest"
     assert payload["task_results"][0]["metadata"]["host_stage_dispatch_worker"] is True
+    assert payload["task_results"][0]["metadata"]["agent_execution_envelope_id"]
+    assert payload["task_results"][0]["metadata"]["observation_feedback_id"]
     assert payload["task_results"][0]["status"] == "waiting_user"
     assert "host_runtime_start_required" in payload["task_results"][0]["blockers"]
     host_runs = client.get("/engagements/eng-host-stage-dispatch-1/host-runs").json()["host_runs"]
     assert host_runs[0]["run_id"] == run_id
     assert host_runs[0]["status"] == "prepared"
     assert host_runs[0]["execution_requested"] is False
+
+
+def test_agent_runtime_records_host_tool_loop_turn_and_rehydrates_tool_envelopes() -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            settings=ServerSettings(host="127.0.0.1", port=8000),
+        )
+    )
+    asset_id, run_id = _prepare_host_stage_fixture(
+        client,
+        store,
+        engagement_id="eng-host-tool-loop-1",
+    )
+    materialized = client.post(
+        f"/engagements/eng-host-tool-loop-1/host-runs/{run_id}/agent-framework:materialize",
+        json={"actor_id": "operator", "reason": "unit test Host tool-loop turn materialize"},
+    )
+    assert materialized.status_code == 200
+    l1_task = next(
+        task
+        for task in materialized.json()["snapshot"]["tasks"]
+        if task["host_run_id"] == run_id and task["metadata"].get("host_stage_node") == "l1_service_recheck"
+    )
+    envelope_response = client.get(
+        f"/engagements/eng-host-tool-loop-1/agent-runtime/tasks/{l1_task['task_id']}/execution-envelope"
+    )
+    assert envelope_response.status_code == 200
+    execution_id = envelope_response.json()["execution_envelope"]["execution_id"]
+    tool_envelope = ToolResultEnvelope(
+        envelope_id="toolenv-host-tool-loop-1",
+        engagement_id="eng-host-tool-loop-1",
+        run_id=run_id,
+        agent_role="host_pentest",
+        worker_kind="host_pentest",
+        tool_id="tool_call:nmap_scan",
+        tool_family="service_scan",
+        status="completed",
+        summary="nmap observed tcp/443 open with nginx service fingerprint",
+        key_facts=({"type": "service_observation", "port": 443, "service": "https"},),
+        target_binding=TargetBinding(asset_id=asset_id, run_id=run_id, service="https", port=443),
+        evidence_level="observation",
+    )
+
+    turn = client.post(
+        f"/engagements/eng-host-tool-loop-1/agent-runtime/tasks/{l1_task['task_id']}/tool-loop:turn",
+        json={
+            "actor_id": "host_worker",
+            "execution_id": execution_id,
+            "turn_index": 1,
+            "thought_summary": "Need fresh service facts before hypothesis generation.",
+            "chosen_action": "Called nmap_scan through native Tool Runtime.",
+            "tool_calls": [
+                {
+                    "call_id": "call-nmap-1",
+                    "tool_id": "nmap_scan",
+                    "arguments": {"target": "admin.example.test", "ports": "443"},
+                    "reason": "L1 service recheck",
+                    "status": "completed",
+                    "result_envelope_id": tool_envelope.envelope_id,
+                }
+            ],
+            "tool_result_envelopes": [tool_envelope.model_dump(mode="json")],
+            "status": "completed",
+            "summary": "L1 service observation envelope recorded.",
+            "next_action": "Generate L2 hypotheses from service observation.",
+            "update_task": True,
+        },
+    )
+
+    assert turn.status_code == 200
+    payload = turn.json()
+    assert payload["schema_version"] == "netsec.agent_tool_loop_turn/1"
+    assert payload["worker_report"]["task"]["status"] == "completed"
+    assert payload["tool_result_envelope_refs"] == [tool_envelope.envelope_id]
+    state = client.get(f"/engagements/eng-host-tool-loop-1/host-runs/{run_id}/agent-framework/state").json()
+    assert tool_envelope.envelope_id in state["state"]["tool_result_envelope_refs"]
+    assert any(ref.startswith(f"tool_result:{tool_envelope.envelope_id}:l1:") for ref in state["state"]["service_finding_refs"])
+    events = client.get("/engagements/eng-host-tool-loop-1/events").json()["events"]
+    assert any(event["event_type"] == "agent_runtime.tool_loop_turn_recorded" for event in events)
 
 
 def test_engagement_graph_production_handlers_materialize_host_evidence_skill_tasks() -> None:

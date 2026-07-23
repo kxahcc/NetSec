@@ -158,6 +158,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  readAgentResource: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/resources:read`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   agentRuntime: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime`),
   agentRuntimeDispatchJobs: (engagementId: string, limit = 50) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/dispatch-jobs?limit=${encodeURIComponent(String(limit))}`),
@@ -261,6 +266,12 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  agentRuntimeTaskExecutionEnvelope: (engagementId: string, taskId: string, actorId = "web_console") =>
+    requestJson(
+      `/engagements/${encodeURIComponent(engagementId)}/agent-runtime/tasks/${encodeURIComponent(
+        taskId,
+      )}/execution-envelope?actor_id=${encodeURIComponent(actorId)}`,
+    ),
   pauseAgentRuntimeSession: (engagementId: string, sessionId: string, body: unknown) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/sessions/${encodeURIComponent(sessionId)}:pause`, {
       method: "POST",

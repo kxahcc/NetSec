@@ -946,6 +946,7 @@ def build_agent_runtime_context_window(
     context_plan = _dict(latest.get("context_plan"))
     context_cache = _dict(latest.get("context_cache"))
     framework_assembly = _dict(latest.get("framework_context_assembly"))
+    tool_result_envelopes = _tool_result_envelope_summaries(latest.get("tool_result_envelopes"), events=events)
     sections = (
         _section(
             "scope_policy",
@@ -1085,6 +1086,32 @@ def build_agent_runtime_context_window(
             ),
         ),
         _section(
+            "tool_result_envelopes",
+            "Recent tool result envelopes",
+            "ToolResultEnvelope event stream",
+            "hot",
+            {
+                "envelopes": tool_result_envelopes,
+                "policy": (
+                    "LLM consumes compact result envelopes first; raw stdout/stderr stays deferred behind artifact/resource hints. "
+                    "Freshness and superseded markers prevent stale scans from silently driving new actions."
+                ),
+            },
+            refs=_strings(
+                [
+                    *[str(item.get("envelope_id")) for item in tool_result_envelopes if item.get("envelope_id")],
+                    *[
+                        str(ref)
+                        for item in tool_result_envelopes
+                        for ref in _tool_result_resource_refs(item)
+                    ],
+                ],
+                limit=24,
+            ),
+            retained=bool(tool_result_envelopes),
+            reason="Tool output is carried as compact lifecycle-aware facts with resource hints, not raw logs.",
+        ),
+        _section(
             "conversation_memory",
             "Conversation memory and cache hints",
             "ConversationMemorySnapshot",
@@ -1193,11 +1220,103 @@ def build_agent_runtime_context_window(
         ),
         deferred_resource_hints=(
             "Use resource_read(netsec://current-context) for full state.",
+            "Use resource_read(artifact_uri, mode=head|tail|range|grep|jsonpath) for exact ToolResultEnvelope artifacts.",
             "Use tool_detail before unfamiliar or schema-sensitive tool_call execution.",
             "Use Evidence Explorer artifact_uri/hash for raw proof instead of pasting large output into the prompt.",
             "Use Knowledge citations/source ids instead of uncited web snippets.",
         ),
     )
+
+
+def _tool_result_envelope_summaries(value: Any, *, events: tuple[AgentEvent, ...]) -> tuple[dict[str, Any], ...]:
+    rows: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for raw in _list(value):
+        row = _tool_result_envelope_summary(raw)
+        envelope_id = str(row.get("envelope_id") or "")
+        if not envelope_id or envelope_id in seen:
+            continue
+        seen.add(envelope_id)
+        rows.append(row)
+        if len(rows) >= 16:
+            return tuple(rows)
+    for event in reversed(events):
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        raw_envelopes = payload.get("tool_result_envelopes")
+        if not isinstance(raw_envelopes, list):
+            metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+            raw_envelopes = metadata.get("tool_result_envelope_summaries")
+        for raw in _list(raw_envelopes):
+            row = _tool_result_envelope_summary(raw)
+            envelope_id = str(row.get("envelope_id") or "")
+            if not envelope_id or envelope_id in seen:
+                continue
+            seen.add(envelope_id)
+            rows.append(row)
+            if len(rows) >= 16:
+                return tuple(rows)
+    return tuple(rows)
+
+
+def _tool_result_envelope_summary(value: Any) -> dict[str, Any]:
+    row = _dict(value)
+    if not row:
+        return {}
+    artifacts = _list(row.get("artifact_refs"))
+    hints = _list(row.get("resource_hints"))
+    target = _dict(row.get("target_binding"))
+    return {
+        "schema_version": "netsec.tool_result_envelope_summary/1",
+        "envelope_id": str(row.get("envelope_id") or ""),
+        "run_id": str(row.get("run_id") or ""),
+        "tool_id": str(row.get("tool_id") or ""),
+        "tool_family": str(row.get("tool_family") or ""),
+        "status": str(row.get("status") or ""),
+        "freshness": str(row.get("freshness") or ""),
+        "superseded_by": str(row.get("superseded_by") or ""),
+        "failure_class": str(row.get("failure_class") or ""),
+        "evidence_level": str(row.get("evidence_level") or ""),
+        "target": {
+            "asset_id": str(target.get("asset_id") or ""),
+            "domain": str(target.get("domain") or ""),
+            "ip": str(target.get("ip") or ""),
+            "url": str(target.get("url") or ""),
+            "port": target.get("port"),
+            "service": str(target.get("service") or ""),
+        },
+        "artifact_refs": [
+            {
+                "artifact_uri": str(_dict(item).get("artifact_uri") or item),
+                "artifact_hash": str(_dict(item).get("artifact_hash") or ""),
+                "byte_count": _dict(item).get("byte_count"),
+            }
+            for item in artifacts[:6]
+        ],
+        "resource_hints": [
+            {
+                "uri": str(_dict(item).get("uri") or item),
+                "read_modes": _strings(_dict(item).get("read_modes"), limit=6),
+            }
+            for item in hints[:6]
+        ],
+        "summary": _clip(row.get("summary"), 420),
+    }
+
+
+def _tool_result_resource_refs(value: Any) -> tuple[str, ...]:
+    row = _dict(value)
+    refs: list[str] = []
+    for hint in _list(row.get("resource_hints"))[:8]:
+        hint_row = _dict(hint)
+        uri = str(hint_row.get("uri") or hint or "").strip()
+        if uri:
+            refs.append(uri)
+    for artifact in _list(row.get("artifact_refs"))[:8]:
+        artifact_row = _dict(artifact)
+        uri = str(artifact_row.get("artifact_uri") or artifact or "").strip()
+        if uri:
+            refs.append(uri)
+    return tuple(dict.fromkeys(refs))
 
 
 def _default_workers(
@@ -1207,7 +1326,7 @@ def _default_workers(
     assets: tuple[Any, ...],
     assessment: Any | None,
     host_runs: tuple[Any, ...],
-) -> tuple[AgentRuntimeWorkerDescriptor, ...]:
+    ) -> tuple[AgentRuntimeWorkerDescriptor, ...]:
     approved_assets = tuple(asset for asset in assets if _asset_status(asset) == "approved")
     approved_ids = tuple(str(_field(asset, "asset_id")) for asset in approved_assets if _field(asset, "asset_id"))
     candidate_ids = tuple(asset_id for asset_id, status in _asset_status_pairs(assets) if status == "candidate")

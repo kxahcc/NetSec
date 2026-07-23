@@ -76,6 +76,7 @@ def compact_observation_packet(packet: dict[str, Any]) -> dict[str, Any]:
         "raw_artifacts": list(packet.get("raw_artifacts") or [])[:MAX_PACKET_ARTIFACTS],
         "request_arguments": _compact_arguments(packet.get("request_arguments") or {}),
         "readback_hint": _compact_text(packet.get("readback_hint") or "", limit=260),
+        "tool_result_envelope": _compact_mapping(packet.get("tool_result_envelope") or {}),
     }
 
 

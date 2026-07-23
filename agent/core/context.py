@@ -14,6 +14,7 @@ from agent.core.policy import describe_mode, tool_mode_status
 from agent.core.prompt_slimming import compact_findings_for_prompt
 from agent.core.recap import build_session_recap
 from agent.core.run_state import PRESENTATION_DEMO_PORTS, RunState, ToolObservation, is_presentation_demo_profile
+from agent.core.tool_result_envelope import compact_tool_result_envelope
 from agent.core.knowledge import recommend_knowledge_for_state
 from agent.core.skills import load_skill_memory
 from agent.core.tool_discovery import compact_tool_inventory
@@ -1626,12 +1627,14 @@ def _slim_prompt_observation(observation: Any) -> dict[str, Any]:
     parsed = observation.get("parsed_findings")
     paths = observation.get("artifact_paths")
     packet = observation.get("observation_packet") if isinstance(observation.get("observation_packet"), dict) else {}
+    envelope = observation.get("tool_result_envelope") if isinstance(observation.get("tool_result_envelope"), dict) else {}
     return {
         "tool_id": observation.get("tool_id"),
         "status": observation.get("status"),
         "failure_category": observation.get("failure_category"),
         "summary": summary,
         "observation_packet": compact_observation_packet(packet),
+        "tool_result_envelope": compact_tool_result_envelope(envelope),
         "parsed_findings": [
             _slim_finding_for_delta(item)
             for item in (parsed[:MAX_PROMPT_PARSED_FINDINGS] if isinstance(parsed, list) else [])
@@ -1651,6 +1654,7 @@ def summarize_observation(observation: ToolObservation) -> dict[str, Any]:
         "failure_category": observation.failure_category,
         "summary": summary,
         "observation_packet": compact_observation_packet(observation.observation_packet),
+        "tool_result_envelope": compact_tool_result_envelope(observation.tool_result_envelope),
         "parsed_findings": compact_findings_for_prompt(observation.parsed_findings, limit=8),
         "artifact_paths": observation.artifact_paths,
     }
@@ -1665,6 +1669,7 @@ def tool_output_feedback(output: ToolOutput, observation: ToolObservation) -> di
         "status": output.status,
         "returncode": output.returncode,
         "observation_packet": packet,
+        "tool_result_envelope": compact_tool_result_envelope(observation.tool_result_envelope),
         "summary": packet.get("summary") or _compact_tool_summary(output.tool_id, observation.summary),
         "failure_category": observation.failure_category,
         "raw_artifacts": list(packet.get("raw_artifacts") or observation.artifact_paths[:MAX_PROMPT_ARTIFACT_PATHS]),
@@ -2037,6 +2042,10 @@ def _stable_v2_agent_context(v2_agent_context: dict[str, Any] | None) -> dict[st
             policy_limit=5,
         ),
         "tool_catalog": _compact_v2_tool_catalog(tool_catalog, tool_limit=10, group_limit=8),
+        "tool_result_envelopes": _compact_v2_tool_result_envelopes(
+            v2_agent_context.get("tool_result_envelopes"),
+            limit=10,
+        ),
         "host_run": {
             "run_id": host_run.get("run_id"),
             "status": host_run.get("status"),
@@ -2441,6 +2450,68 @@ def _compact_v2_tool_group(group: dict[str, Any]) -> dict[str, Any]:
         "risk_levels": list(group.get("risk_levels") or [])[:6],
         "examples": list(group.get("examples") or [])[:5],
     }
+
+
+def _compact_v2_tool_result_envelopes(value: Any, *, limit: int) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for item in list(value or [])[:limit] if isinstance(value, (list, tuple)) else []:
+        if not isinstance(item, dict):
+            continue
+        target = item.get("target_binding") if isinstance(item.get("target_binding"), dict) else {}
+        rows.append(
+            {
+                "envelope_id": item.get("envelope_id"),
+                "run_id": item.get("run_id"),
+                "tool_id": item.get("tool_id"),
+                "tool_family": item.get("tool_family"),
+                "status": item.get("status"),
+                "returncode": item.get("returncode"),
+                "freshness": item.get("freshness"),
+                "valid_until": item.get("valid_until"),
+                "superseded_by": item.get("superseded_by"),
+                "failure_class": item.get("failure_class"),
+                "evidence_level": item.get("evidence_level"),
+                "target": {
+                    "asset_id": target.get("asset_id"),
+                    "domain": target.get("domain"),
+                    "ip": target.get("ip"),
+                    "url": _compact_prompt_text(target.get("url"), limit=220),
+                    "port": target.get("port"),
+                    "service": target.get("service"),
+                },
+                "summary": _compact_prompt_text(item.get("summary"), limit=420),
+                "key_facts": [
+                    {
+                        "type": fact.get("type"),
+                        "status": fact.get("status"),
+                        "summary": _compact_prompt_text(
+                            fact.get("summary") or fact.get("title") or fact.get("url"),
+                            limit=220,
+                        ),
+                    }
+                    for fact in list(item.get("key_facts") or [])[:5]
+                    if isinstance(fact, dict)
+                ],
+                "artifact_refs": [
+                    {
+                        "artifact_uri": artifact.get("artifact_uri"),
+                        "artifact_hash": artifact.get("artifact_hash"),
+                        "byte_count": artifact.get("byte_count"),
+                    }
+                    for artifact in list(item.get("artifact_refs") or [])[:4]
+                    if isinstance(artifact, dict)
+                ],
+                "resource_hints": [
+                    {
+                        "uri": hint.get("uri"),
+                        "read_modes": list(hint.get("read_modes") or [])[:6],
+                    }
+                    for hint in list(item.get("resource_hints") or [])[:4]
+                    if isinstance(hint, dict)
+                ],
+            }
+        )
+    return rows
 
 
 def _next_phases(phase: str) -> list[str]:

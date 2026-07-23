@@ -486,3 +486,42 @@ V2 不再把本地 Kali 工具默认理解为“内部 MCP Server”。成熟 Ag
 - `present` legacy 冻结，不作为 V2 工具体系设计依据。
 
 这条纠偏的目标是让 LLM 的工具心智模型更接近 Claude/Codex/PentAGI/Strix 这类成熟 Agent 产品：内置能力稳定、上下文可控、外部扩展可插拔但不失控。
+
+## 16. Host Agent execution envelope 与工具观察闭环
+
+Host Agent 迁移不再把 V1 proof-loop 简单包成黑盒。V2 为 Host LangGraph 子图的每个节点生成 `AgentNodeExecutionEnvelope`，作为真实 LLM tool loop 的执行输入。
+
+一个 Host 节点执行包包含：
+
+- `reasoning_patterns`：该节点适合采用的 Agent 范式，例如 ReAct、plan-and-execute、reflection、Evidence Judge feedback、before/after validation。
+- `context_refs`：scope、handoff、target、service/hypothesis/work order/evidence/tool result/Knowledge/Skill refs。
+- `resource_read_plan`：对长工具输出只给按需读取意图，例如 `grep` Command Primitive 证据、`tail` 扫描输出、读取 superseded envelope。
+- `tool_intents`：可用的 bootstrap function tools、native Kali Tool Runtime adapters、可选 external MCP tools；这是候选工具面，不是固定脚本。
+- `expected_outputs`：该节点期望 LLM/worker 产出的结构化 refs，例如 `service_finding_refs`、`hypothesis_refs`、`poc_strategy_refs`、`command_primitive_refs`。
+- `evidence_requirements` 与 `success_criteria`：明确“什么才算到达该层级”，防止 banner/attempted 被误升为 RCE 或 Command Primitive。
+- `reflection_policy` 与 `judge_policy`：失败时要求归因修复；关键证明节点要求 Evidence Judge 参与。
+
+工具输出处理采用三段式：
+
+```text
+Tool raw output / artifact
+        ↓
+ToolResultEnvelope（摘要、key facts、failure、evidence level、freshness、resource hints）
+        ↓
+AgentNodeObservationFeedback（本节点观察结论、是否 reflection、是否 judge、repair actions）
+```
+
+LLM 默认消费 compact envelope 和反馈，不把长 stdout/stderr 放入主上下文。需要精确原文时，通过 `resource_read(head/tail/range/grep/jsonpath/full)` 获取可审计片段。
+
+当前已落地：
+
+- Host materialized task、Host sidecar、coordinator run、Worker report 和 Web Host 面板均记录 execution envelope 摘要。
+- `GET /agent-runtime/tasks/{task_id}/execution-envelope` 可为真实 worker 拉取完整执行包。
+- `POST /agent-runtime/tasks/{task_id}/tool-loop:turn` 可记录 LLM 单轮工具调用、ToolResultEnvelope、证据判断、失败归因和修复动作，并可同步更新 task。
+- Evidence Judge worker 已消费 ToolResultEnvelope 的 lifecycle/evidence/resource refs，输出 downgrade/refresh/repair 反馈。
+
+后续要接的生产能力：
+
+- Kali worker daemon 根据 execution envelope 调用真实 LLM provider 和 LangChain tools。
+- LLM tool calls 通过 `tool_call` 进入 native Tool Runtime，并自动生成 ToolResultEnvelope。
+- Host proof-loop 节点从 V1 手写判断逐步迁移为：LLM tool loop → envelope → reflection → Evidence Judge → LangGraph state patch。

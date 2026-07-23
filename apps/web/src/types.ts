@@ -573,6 +573,117 @@ export interface EvidenceReference {
   confidence: number;
 }
 
+export interface ToolArtifactReference {
+  artifact_uri: string;
+  artifact_hash?: string | null;
+  artifact_kind: string;
+  mime_type: string;
+  byte_count?: number | null;
+  preview: string;
+  read_modes: string[];
+}
+
+export interface ToolResourceReadHint {
+  uri: string;
+  label: string;
+  reason: string;
+  read_modes: string[];
+  suggested_query: string;
+  max_preview_chars: number;
+}
+
+export type ToolResourceReadMode = "head" | "tail" | "range" | "grep" | "jsonpath" | "full";
+
+export interface ToolResourceReadRequest {
+  actor_id?: string;
+  uri: string;
+  mode?: ToolResourceReadMode;
+  query?: string;
+  start_line?: number | null;
+  line_count?: number;
+  context_lines?: number;
+  max_matches?: number;
+  max_chars?: number;
+  case_sensitive?: boolean;
+  expected_hash?: string | null;
+  reason?: string;
+}
+
+export interface ToolResourceReadMatch {
+  line_number: number;
+  text: string;
+  before: string[];
+  after: string[];
+}
+
+export interface ToolResourceReadResponse {
+  uri: string;
+  resolved_uri: string;
+  mode: ToolResourceReadMode;
+  status: "ok" | "not_found" | "blocked" | "unsupported" | "error";
+  mime_type: string;
+  artifact_hash: string;
+  byte_count: number;
+  line_count: number;
+  returned_line_start?: number | null;
+  returned_line_end?: number | null;
+  text: string;
+  matches: ToolResourceReadMatch[];
+  json_value?: unknown;
+  truncated: boolean;
+  cacheable: boolean;
+  source_envelope_id: string;
+  evidence_refs: string[];
+  warnings: string[];
+}
+
+export interface ToolResultContextPolicy {
+  lane: "pinned" | "hot" | "retrieved" | "deferred";
+  summary_in_prompt: boolean;
+  facts_in_prompt: boolean;
+  raw_body_in_prompt: boolean;
+  cacheable: boolean;
+  token_budget_hint: number;
+  max_prompt_chars: number;
+  refresh_policy: string;
+}
+
+export interface ToolResultEnvelope {
+  envelope_id: string;
+  engagement_id?: string | null;
+  run_id?: string | null;
+  agent_role: string;
+  worker_kind: string;
+  tool_id: string;
+  tool_family: string;
+  tool_version: string;
+  command: string[];
+  request_arguments: Record<string, unknown>;
+  status: string;
+  returncode?: number | null;
+  summary: string;
+  key_facts: Array<Record<string, unknown>>;
+  parsed_findings_preview: Array<Record<string, unknown>>;
+  analyst_findings: Array<Record<string, unknown>>;
+  failure_category: string;
+  failure_class: string;
+  target_binding?: Record<string, string | number | null> | null;
+  evidence_level: string;
+  evidence_refs: EvidenceReference[];
+  artifact_refs: ToolArtifactReference[];
+  resource_hints: ToolResourceReadHint[];
+  observed_at: string;
+  valid_until?: string | null;
+  freshness: "fresh" | "stale" | "superseded" | "expired" | "unknown";
+  supersedes: string[];
+  superseded_by?: string | null;
+  staleness_reason: string;
+  input_hash: string;
+  output_hash: string;
+  context_policy: ToolResultContextPolicy;
+  warnings: string[];
+}
+
 export interface WebServiceObservation {
   service_id: string;
   host: string;
@@ -1775,6 +1886,7 @@ export interface AgentContextResponse {
   context_plan: AgentContextPackPlan;
   framework_context_assembly?: AgentContextAssemblyOutput | null;
   runtime_context: AgentRuntimeContext;
+  tool_result_envelopes: ToolResultEnvelope[];
   skill_context: Record<string, unknown>;
   skill_recommendations: SkillRecommendation[];
   knowledge_query: Record<string, unknown>;
@@ -1892,6 +2004,7 @@ export interface WebSurfaceProbeRunResult {
   agent_context?: WebAgentContextSummary | null;
   planned_commands: WebSurfaceProbeCommand[];
   command_results: Array<Record<string, unknown>>;
+  tool_result_envelopes: ToolResultEnvelope[];
   command_failures: WebSurfaceCommandFailure[];
   repair_plan?: WebSurfaceRepairPlan | null;
   worker_reports: WebAgentWorkerReport[];
@@ -2321,6 +2434,10 @@ export interface HostStageNodeRuntimeTaskSummary {
   requires_explicit_host_runtime_start: boolean;
   requires_human_gate: boolean;
   context_fingerprint: string;
+  agent_execution_envelope_id: string;
+  reasoning_patterns: string[];
+  tool_intent_count: number;
+  resource_read_intent_count: number;
 }
 
 export interface HostStageFrameworkStateResponse {
@@ -2365,6 +2482,13 @@ export interface HostStageNodeExecutionRecord {
   artifact_refs: string[];
   metrics: Record<string, number | string | boolean>;
   event_ids: string[];
+  agent_execution_envelope_id: string;
+  observation_feedback_id: string;
+  reasoning_patterns: string[];
+  tool_intent_count: number;
+  resource_read_intent_count: number;
+  reflection_required: boolean;
+  judge_required: boolean;
 }
 
 export interface HostStageRunResponse {
@@ -2380,6 +2504,19 @@ export interface HostStageRunResponse {
   events: AgentEvent[];
   metrics: Record<string, number | string | boolean>;
   notes: string[];
+}
+
+export interface AgentRuntimeTaskExecutionEnvelopeResponse {
+  schema_version: "netsec.agent_runtime_task_execution_envelope/1";
+  engagement_id: string;
+  task_id: string;
+  host_run_id: string;
+  worker_kind: string;
+  agent_role: string;
+  execution_envelope: Record<string, unknown>;
+  context_fingerprint: string;
+  event: AgentEvent | null;
+  warnings: string[];
 }
 
 export interface HostRunResumeResponse {

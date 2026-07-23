@@ -276,6 +276,14 @@ def test_web_surface_probe_executes_runner_persists_artifacts_and_merges_surface
     assert result.evidence_refs[0].artifact_hash.startswith("sha256:")
     assert Path(result.evidence_refs[0].artifact_uri).exists()
     assert result.candidate_findings[0].evidence_refs[0].artifact_hash.startswith("sha256:")
+    assert len(result.tool_result_envelopes) == len(result.command_results)
+    assert {envelope.tool_id for envelope in result.tool_result_envelopes} == {"httpx", "nuclei_safe"}
+    httpx_envelope = next(envelope for envelope in result.tool_result_envelopes if envelope.tool_id == "httpx")
+    nuclei_envelope = next(envelope for envelope in result.tool_result_envelopes if envelope.tool_id == "nuclei_safe")
+    assert httpx_envelope.context_policy.raw_body_in_prompt is False
+    assert httpx_envelope.resource_hints[0].uri == httpx_envelope.artifact_refs[0].artifact_uri
+    assert nuclei_envelope.evidence_level == "l3_candidate"
+    assert nuclei_envelope.parsed_findings_preview[0]["title"] == "Missing security headers"
 
 
 def test_httpx_jsonl_parser_extracts_urls_services_and_technologies() -> None:

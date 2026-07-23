@@ -11,6 +11,11 @@ from agent.core.models import ToolOutput
 from agent.core.observation_packet import build_observation_packet
 from agent.core.phases import normalize_phase
 from agent.core.prompt_slimming import compact_observation_for_prompt
+from agent.core.tool_result_envelope import (
+    build_tool_result_envelope,
+    compact_tool_result_envelope,
+    refresh_observation_envelope_lifecycle,
+)
 from agent.core.run_state import (
     ControlProofAttempt,
     HumanGateRecord,
@@ -39,8 +44,19 @@ def observe_tool_output(state: RunState, output: ToolOutput) -> ToolObservation:
         request_arguments=dict(output.request_arguments),
     )
     observation.observation_packet = build_observation_packet(output, observation)
+    observation.tool_result_envelope = build_tool_result_envelope(
+        output,
+        observation,
+        run_id=state.run_id,
+        agent_role="host_pentest",
+        worker_kind="host_tool_runtime",
+    ).model_dump(mode="json")
+    observation.observation_packet["tool_result_envelope"] = compact_tool_result_envelope(
+        observation.tool_result_envelope
+    )
     prompt_observation = compact_observation_for_prompt(observation)
     state.observations.append(prompt_observation)
+    refresh_observation_envelope_lifecycle(state.observations)
     state.tool_exec_count += 1
 
     for finding in output.parsed_findings:

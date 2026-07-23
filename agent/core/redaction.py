@@ -86,6 +86,11 @@ def redact_text(text: str) -> str:
         r"\1=[REDACTED]",
         text,
     )
+    text = re.sub(
+        r"(?i)((?:\"|')?(?:api[_-]?key|auth[_-]?token|access[_-]?token|refresh[_-]?token|session[_-]?token|password|passwd|secret|token)(?:\"|')?\s*:\s*(?:\"|'))[^\"']+((?:\"|'))",
+        r"\1[REDACTED]\2",
+        text,
+    )
     text = re.sub(r"(?i)(\btoken\b\s*[:=]\s*['\"]?)[^'\"\s,}]+", r"\1[REDACTED]", text)
     text = re.sub(r"(?i)((?:b)?['\"]token['\"]\s*:\s*(?:b)?['\"])[^'\"]+(['\"])", r"\1[REDACTED]\2", text)
     return text

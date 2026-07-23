@@ -79,6 +79,11 @@ button.danger {
   color: var(--danger);
 }
 
+button.ghost {
+  background: rgba(255, 255, 255, 0.55);
+  color: var(--muted);
+}
+
 button.mini {
   min-height: 28px;
   padding: 0.28rem 0.48rem;
@@ -727,6 +732,11 @@ h3 {
   gap: 0.45rem;
   align-items: center;
   justify-content: space-between;
+}
+
+.compact-list-item {
+  border-top: 1px solid var(--line);
+  padding-top: 0.45rem;
 }
 
 .repair-plan {

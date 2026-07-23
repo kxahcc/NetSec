@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Mapping, Sequence
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urlsplit
@@ -25,6 +26,13 @@ from netsec_v2_contracts import (
     EvidenceType,
     RelationType,
     TargetBinding,
+    ToolArtifactKind,
+    ToolArtifactReference,
+    ToolResourceReadHint,
+    ToolResultContextLane,
+    ToolResultContextPolicy,
+    ToolResultEnvelope,
+    ToolResultFreshness,
     WebServiceObservation,
     WebSurface,
     require_asset_approved,
@@ -231,6 +239,7 @@ class WebSurfaceProbeAssetResult(BaseModel):
     agent_context_fingerprint: str | None = None
     planned_commands: tuple[WebSurfaceProbeCommand, ...] = Field(default_factory=tuple)
     command_results: tuple[WebSurfaceProbeCommandResult, ...] = Field(default_factory=tuple)
+    tool_result_envelopes: tuple[ToolResultEnvelope, ...] = Field(default_factory=tuple)
     command_failures: tuple[WebSurfaceCommandFailure, ...] = Field(default_factory=tuple)
     repair_actions: tuple[WebSurfaceRepairAction, ...] = Field(default_factory=tuple)
     worker_reports: tuple[WebAgentWorkerReport, ...] = Field(default_factory=tuple)
@@ -250,6 +259,7 @@ class WebSurfaceProbeRunResult(BaseModel):
     asset_results: tuple[WebSurfaceProbeAssetResult, ...] = Field(default_factory=tuple)
     planned_commands: tuple[WebSurfaceProbeCommand, ...] = Field(default_factory=tuple)
     command_results: tuple[WebSurfaceProbeCommandResult, ...] = Field(default_factory=tuple)
+    tool_result_envelopes: tuple[ToolResultEnvelope, ...] = Field(default_factory=tuple)
     command_failures: tuple[WebSurfaceCommandFailure, ...] = Field(default_factory=tuple)
     repair_plan: WebSurfaceRepairPlan | None = None
     worker_reports: tuple[WebAgentWorkerReport, ...] = Field(default_factory=tuple)
@@ -469,6 +479,9 @@ class WebSurfaceProbeWorker:
             asset_results=asset_results,
             planned_commands=tuple(command for result in asset_results for command in result.planned_commands),
             command_results=tuple(command for result in asset_results for command in result.command_results),
+            tool_result_envelopes=tuple(
+                envelope for result in asset_results for envelope in result.tool_result_envelopes
+            ),
             command_failures=command_failures,
             repair_plan=repair_plan,
             worker_reports=worker_reports,
@@ -569,11 +582,13 @@ class WebSurfaceProbeWorker:
         warnings: list[str] = list(context_warnings)
         failures: list[WebSurfaceCommandFailure] = []
         evidence_refs: list[EvidenceReference] = []
+        tool_result_envelopes: list[ToolResultEnvelope] = []
         surface_fragments: list[WebSurface] = [_surface_from_target(target)]
         findings: list[CandidateFinding] = []
         for command in commands:
             result = self.runner.run(command)
             results.append(result)
+            failure: WebSurfaceCommandFailure | None = None
             if result.exit_code != 0:
                 failure = classify_web_surface_command_failure(result, asset=asset, target=target)
                 failures.append(failure)
@@ -600,6 +615,20 @@ class WebSurfaceProbeWorker:
                 evidence_hint=(artifact.artifact_uri if artifact else None),
                 artifact_hash=(artifact.artifact_hash if artifact else None),
             )
+            tool_result_envelopes.append(
+                _web_tool_result_envelope(
+                    run_id=run_id,
+                    asset=asset,
+                    target=target,
+                    command=command,
+                    result=result,
+                    parsed=parsed,
+                    artifact=artifact,
+                    evidence_ref=command_evidence_ref,
+                    failure=failure,
+                    agent_context=agent_context,
+                )
+            )
             surface_fragments.append(_attach_evidence_to_service_observations(parsed.web_surface, command_evidence_ref))
             findings.extend(parsed.candidate_findings)
             warnings.extend(parsed.warnings)
@@ -610,6 +639,7 @@ class WebSurfaceProbeWorker:
             agent_context_fingerprint=context_fingerprint,
             planned_commands=commands,
             command_results=tuple(results),
+            tool_result_envelopes=tuple(tool_result_envelopes),
             command_failures=tuple(failures),
             worker_reports=(
                 _asset_worker_report(
@@ -629,6 +659,257 @@ class WebSurfaceProbeWorker:
             evidence_refs=tuple(evidence_refs),
             warnings=tuple(warnings),
         )
+
+
+def _web_tool_result_envelope(
+    *,
+    run_id: str,
+    asset: Asset,
+    target: str,
+    command: WebSurfaceProbeCommand,
+    result: WebSurfaceProbeCommandResult,
+    parsed: ParsedWebSurfaceResult,
+    artifact: WebSurfaceArtifact | None,
+    evidence_ref: EvidenceReference | None,
+    failure: WebSurfaceCommandFailure | None,
+    agent_context: WebAgentContextSummary | None,
+) -> ToolResultEnvelope:
+    observed_at = datetime.now(timezone.utc)
+    output_hash = _hash_json(
+        {
+            "run_id": run_id,
+            "asset_id": asset.asset_id,
+            "tool_name": command.tool_name,
+            "argv": command.argv,
+            "exit_code": result.exit_code,
+            "stdout": result.stdout,
+            "stderr": result.stderr,
+            "artifact_hash": artifact.artifact_hash if artifact else "",
+        }
+    )
+    artifact_refs = (_tool_artifact_ref(artifact, command=command),) if artifact is not None else ()
+    resource_hints = (
+        tuple(
+            ToolResourceReadHint(
+                uri=ref.artifact_uri,
+                label=f"{command.tool_name} raw output artifact",
+                reason="Web surface stdout/stderr is deferred; load a focused slice only when exact evidence is needed.",
+                read_modes=ref.read_modes,
+                suggested_query="Use jsonpath/grep for URL, status-code, title, technology, WAF/CDN, or nuclei template evidence.",
+                max_preview_chars=8000,
+            )
+            for ref in artifact_refs
+        )
+    )
+    tool_family = _web_tool_family(command.tool_name)
+    return ToolResultEnvelope(
+        envelope_id=f"toolenv_web_{output_hash[:20]}",
+        engagement_id=agent_context.engagement_id if agent_context is not None else None,
+        run_id=run_id,
+        agent_role="web_asset_intelligence",
+        worker_kind="web_surface",
+        tool_id=command.tool_name,
+        tool_family=tool_family,
+        command=tuple(command.argv[:16]),
+        request_arguments={
+            "asset_id": asset.asset_id,
+            "asset_type": asset.asset_type.value,
+            "asset_value": asset.value,
+            "target": target,
+            "safe_only": command.safe_only,
+            "env_keys": list(command.env_keys),
+        },
+        status="success" if result.exit_code == 0 else "failed",
+        returncode=result.exit_code,
+        summary=_web_tool_summary(
+            command=command,
+            result=result,
+            parsed=parsed,
+            failure=failure,
+            target=target,
+        ),
+        key_facts=tuple(_web_tool_key_facts(command=command, result=result, parsed=parsed, failure=failure, target=target)),
+        parsed_findings_preview=tuple(
+            finding.model_dump(mode="json") for finding in parsed.candidate_findings[:6]
+        ),
+        failure_category=failure.failure_category if failure is not None else "",
+        failure_class=_web_failure_class(result=result, failure=failure),
+        target_binding=_target_binding(asset),
+        evidence_level="l3_candidate" if parsed.candidate_findings else ("web_asset" if evidence_ref is not None else ""),
+        evidence_refs=(evidence_ref,) if evidence_ref is not None else (),
+        artifact_refs=artifact_refs,
+        resource_hints=resource_hints,
+        observed_at=observed_at,
+        valid_until=observed_at + timedelta(seconds=_web_tool_ttl_seconds(tool_family)),
+        freshness=ToolResultFreshness.FRESH,
+        input_hash=f"sha256:{_hash_json({'tool_name': command.tool_name, 'argv': command.argv, 'target': target})}",
+        output_hash=f"sha256:{output_hash}",
+        context_policy=ToolResultContextPolicy(
+            lane=ToolResultContextLane.HOT,
+            summary_in_prompt=True,
+            facts_in_prompt=True,
+            raw_body_in_prompt=False,
+            cacheable=True,
+            token_budget_hint=900,
+            max_prompt_chars=1200,
+            refresh_policy="Stage 1 Web/ASM observation is refreshable; newer same-target probes may supersede it.",
+        ),
+        warnings=tuple(parsed.warnings[:6]),
+    )
+
+
+def _tool_artifact_ref(
+    artifact: WebSurfaceArtifact,
+    *,
+    command: WebSurfaceProbeCommand,
+) -> ToolArtifactReference:
+    return ToolArtifactReference(
+        artifact_uri=artifact.artifact_uri,
+        artifact_hash=artifact.artifact_hash,
+        artifact_kind=ToolArtifactKind.STRUCTURED_JSON,
+        mime_type="application/json",
+        byte_count=artifact.byte_count,
+        preview="",
+        read_modes=("head", "tail", "range", "grep", "jsonpath"),
+    )
+
+
+def _web_tool_family(tool_name: str) -> str:
+    normalized = tool_name.strip().lower()
+    if normalized in {"httpx", "katana"}:
+        return "web_surface_probe"
+    if normalized == "nuclei_safe":
+        return "web_safe_validation"
+    if normalized in {"naabu", "nmap"}:
+        return "port_service_scan"
+    if normalized in {"tlsx", "wafw00f", "cdncheck"}:
+        return "technology_fingerprint"
+    return "web_surface_probe"
+
+
+def _web_tool_ttl_seconds(tool_family: str) -> int:
+    if tool_family == "web_safe_validation":
+        return 1800
+    if tool_family == "port_service_scan":
+        return 3600
+    if tool_family == "technology_fingerprint":
+        return 3600
+    return 1800
+
+
+def _web_failure_class(
+    *,
+    result: WebSurfaceProbeCommandResult,
+    failure: WebSurfaceCommandFailure | None,
+) -> str:
+    if result.exit_code == 0:
+        return ""
+    if result.timed_out:
+        return "timeout"
+    if failure is None:
+        return "execution_error"
+    category = failure.failure_category.lower()
+    if "missing" in category or "tool" in category:
+        return "dependency_missing"
+    if "target" in category or "network" in category or "unreachable" in category:
+        return "target_unreachable"
+    if "argument" in category or "profile" in category:
+        return "tool_misuse"
+    return category or "execution_error"
+
+
+def _web_tool_summary(
+    *,
+    command: WebSurfaceProbeCommand,
+    result: WebSurfaceProbeCommandResult,
+    parsed: ParsedWebSurfaceResult,
+    failure: WebSurfaceCommandFailure | None,
+    target: str,
+) -> str:
+    if failure is not None:
+        return _clip(
+            f"{command.tool_name} failed for {target}: {failure.failure_reason}. Repair: {failure.repair_hint}",
+            1200,
+        )
+    surface = parsed.web_surface
+    parts = [
+        f"{command.tool_name} completed for {target} exit={result.exit_code}",
+        f"urls={len(surface.urls)}",
+        f"services={len(surface.service_observations)}",
+        f"technologies={len(surface.technologies)}",
+        f"findings={len(parsed.candidate_findings)}",
+    ]
+    if surface.waf:
+        parts.append(f"waf={surface.waf}")
+    if surface.cdn:
+        parts.append(f"cdn={surface.cdn}")
+    return _clip("; ".join(parts), 1200)
+
+
+def _web_tool_key_facts(
+    *,
+    command: WebSurfaceProbeCommand,
+    result: WebSurfaceProbeCommandResult,
+    parsed: ParsedWebSurfaceResult,
+    failure: WebSurfaceCommandFailure | None,
+    target: str,
+) -> list[dict[str, Any]]:
+    surface = parsed.web_surface
+    rows: list[dict[str, Any]] = [
+        {
+            "type": "web_tool_execution",
+            "tool": command.tool_name,
+            "target": target,
+            "status": "success" if result.exit_code == 0 else "failed",
+            "exit_code": result.exit_code,
+            "timed_out": result.timed_out,
+        }
+    ]
+    if failure is not None:
+        rows.append(
+            {
+                "type": "tool_exec_failure_feedback",
+                "failure_class": _web_failure_class(result=result, failure=failure),
+                "failure_category": failure.failure_category,
+                "summary": failure.failure_reason,
+                "repair_guidance": failure.repair_hint,
+                "stderr_preview": failure.stderr_preview,
+            }
+        )
+    for observation in surface.service_observations[:4]:
+        rows.append(
+            {
+                "type": "web_service_observation",
+                "url": observation.url,
+                "host": observation.host,
+                "port": observation.port,
+                "service": observation.service,
+                "status_code": observation.status_code,
+                "title": observation.title,
+                "technologies": list(observation.technologies[:6]),
+            }
+        )
+    if surface.technologies:
+        rows.append({"type": "technology_fingerprint", "technologies": list(surface.technologies[:8])})
+    if surface.waf or surface.cdn:
+        rows.append({"type": "boundary_signal", "waf": surface.waf or "", "cdn": surface.cdn or ""})
+    for finding in parsed.candidate_findings[:4]:
+        rows.append(
+            {
+                "type": "web_candidate_finding",
+                "finding_id": finding.finding_id,
+                "title": finding.title,
+                "category": finding.category,
+                "severity_signal": finding.severity_signal,
+                "stage_cap": finding.stage_cap,
+            }
+        )
+    return rows[:8]
+
+
+def _hash_json(value: Any) -> str:
+    data = json.dumps(value, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(data).hexdigest()
 
 
 def summarize_web_agent_context(

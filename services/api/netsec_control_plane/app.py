@@ -34,6 +34,7 @@ if str(_AGENT_FRAMEWORK_ROOT) not in sys.path:
 
 from netsec_agent_framework import (
     AgentContextAssemblyOutput,
+    AgentNodeExecutionEnvelope,
     AgentFrameworkMigrationPlan,
     AgentFrameworkStatus,
     AgentGraphRunRequest,
@@ -44,8 +45,11 @@ from netsec_agent_framework import (
     NetSecAgentGlobalState,
     build_host_pentest_graph_spec,
     build_agent_context_assembly_chain,
+    build_host_node_execution_envelope,
+    build_host_node_observation_feedback,
     build_netsec_v2_graph_spec,
     build_netsec_v2_migration_plan,
+    compact_agent_execution_envelope,
     compile_host_pentest_langgraph,
     detect_agent_framework_stack,
     host_stage_state_to_langgraph_state,
@@ -106,6 +110,10 @@ from netsec_v2_contracts import (
     PentestHandoff,
     RiskMode,
     ScopePolicySnapshot,
+    ToolResourceReadRequest,
+    ToolResourceReadResponse,
+    ToolResultEnvelope,
+    ToolResultFreshness,
     WebSurface,
     require_quota_available,
 )
@@ -236,6 +244,7 @@ from .operator_intake import build_operator_intake_plan
 from .readiness import ReadinessResponse, build_readiness_summary
 from .recovery import HostRunRecoveryResponse, build_host_run_recovery_response
 from .reporting import EngagementReportResponse, build_engagement_report, markdown_report_filename
+from .resource_reader import read_engagement_resource, resource_read_audit_payload
 from .server import ServerSettings, require_safe_bind
 from .stage2_readiness import stage2_ready_assets, stage2_web_coverage_missing_assets
 from .sql_store import create_control_plane_store
@@ -546,6 +555,73 @@ class AgentRuntimeDispatchTaskResult(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
     event_ids: tuple[str, ...] = Field(default_factory=tuple)
     skipped_reason: str = ""
+
+
+class AgentRuntimeTaskExecutionEnvelopeResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal["netsec.agent_runtime_task_execution_envelope/1"] = "netsec.agent_runtime_task_execution_envelope/1"
+    engagement_id: str
+    task_id: str
+    host_run_id: str = ""
+    worker_kind: str
+    agent_role: str
+    execution_envelope: dict[str, Any]
+    context_fingerprint: str = ""
+    event: AgentEvent | None = None
+    warnings: tuple[str, ...] = Field(default_factory=tuple)
+
+
+class AgentToolLoopToolCallRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    call_id: str = Field(default="", max_length=160)
+    tool_id: str = Field(min_length=1, max_length=180)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    reason: str = Field(default="", max_length=800)
+    status: Literal["proposed", "called", "completed", "failed", "blocked", "skipped"] = "proposed"
+    result_envelope_id: str = Field(default="", max_length=180)
+
+
+class AgentToolLoopTurnRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="agent_worker", min_length=1, max_length=120)
+    execution_id: str = Field(default="", max_length=180)
+    turn_index: int = Field(default=1, ge=1, le=10_000)
+    llm_message: dict[str, Any] = Field(default_factory=dict)
+    thought_summary: str = Field(default="", max_length=2000)
+    chosen_action: str = Field(default="", max_length=1200)
+    tool_calls: tuple[AgentToolLoopToolCallRecord, ...] = Field(default_factory=tuple)
+    tool_result_envelopes: tuple[ToolResultEnvelope, ...] = Field(default_factory=tuple)
+    evidence_refs: tuple[EvidenceReference, ...] = Field(default_factory=tuple)
+    evidence_judgements: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
+    failure_attribution: dict[str, Any] = Field(default_factory=dict)
+    repair_actions: tuple[str, ...] = Field(default_factory=tuple)
+    status: Literal["running", "waiting_user", "blocked", "deferred", "completed", "failed"] = "running"
+    summary: str = Field(default="", max_length=2000)
+    next_action: str = Field(default="", max_length=1200)
+    update_task: bool = False
+    release_lease: bool = False
+    lease_id: str = Field(default="", max_length=180)
+    worker_id: str = Field(default="", max_length=180)
+    holder_id: str = Field(default="", max_length=120)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class AgentToolLoopTurnResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal["netsec.agent_tool_loop_turn/1"] = "netsec.agent_tool_loop_turn/1"
+    engagement_id: str
+    task_id: str
+    turn_id: str
+    status: str
+    event: AgentEvent
+    worker_report: AgentRuntimeWorkerReportResponse | None = None
+    snapshot: AgentRuntimeSnapshot
+    tool_result_envelope_refs: tuple[str, ...] = Field(default_factory=tuple)
+    evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
 
 
 class AgentRuntimeDispatchDecision(BaseModel):
@@ -1140,6 +1216,7 @@ class AgentContextResponse(BaseModel):
     framework_context_assembly: AgentContextAssemblyOutput | None = None
     runtime_context: AgentRuntimeContext
     tool_catalog: AgentToolCapabilityCatalog
+    tool_result_envelopes: tuple[ToolResultEnvelope, ...] = Field(default_factory=tuple)
     skill_context: SkillRecommendationContext
     skill_recommendations: tuple[SkillRecommendation, ...] = Field(default_factory=tuple)
     knowledge_query: KnowledgeQuery
@@ -1300,6 +1377,10 @@ class HostStageNodeRuntimeTaskSummary(BaseModel):
     requires_explicit_host_runtime_start: bool = False
     requires_human_gate: bool = False
     context_fingerprint: str = ""
+    agent_execution_envelope_id: str = ""
+    reasoning_patterns: tuple[str, ...] = Field(default_factory=tuple)
+    tool_intent_count: int = Field(default=0, ge=0)
+    resource_read_intent_count: int = Field(default=0, ge=0)
 
 
 class HostStageFrameworkStateResponse(BaseModel):
@@ -1372,6 +1453,13 @@ class HostStageNodeExecutionRecord(BaseModel):
     artifact_refs: tuple[str, ...] = Field(default_factory=tuple)
     metrics: dict[str, int | float | str | bool] = Field(default_factory=dict)
     event_ids: tuple[str, ...] = Field(default_factory=tuple)
+    agent_execution_envelope_id: str = ""
+    observation_feedback_id: str = ""
+    reasoning_patterns: tuple[str, ...] = Field(default_factory=tuple)
+    tool_intent_count: int = Field(default=0, ge=0)
+    resource_read_intent_count: int = Field(default=0, ge=0)
+    reflection_required: bool = False
+    judge_required: bool = False
 
 
 class HostStageRunResponse(BaseModel):
@@ -4315,6 +4403,26 @@ def create_app(
             mcp_servers_path=active_mcp_connector_store.catalog_path(),
         )
 
+    @app.post("/engagements/{engagement_id}/resources:read", response_model=ToolResourceReadResponse)
+    def read_agent_resource(
+        engagement_id: str,
+        request: ToolResourceReadRequest,
+    ) -> ToolResourceReadResponse:
+        active_store.get_engagement(engagement_id)
+        response = read_engagement_resource(
+            active_store,
+            engagement_id,
+            request,
+            workspace_root=Path.cwd(),
+        )
+        active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.resource_read",
+            actor=request.actor_id,
+            payload=resource_read_audit_payload(request, response),
+        )
+        return response
+
     @app.post(
         "/engagements/{engagement_id}/agent-proposals:evaluate",
         response_model=AgentProposalEvaluationResponse,
@@ -5282,6 +5390,236 @@ def create_app(
             raise ContractViolation(f"unknown agent runtime task {task_id}")
         return task
 
+    @app.get(
+        "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/execution-envelope",
+        response_model=AgentRuntimeTaskExecutionEnvelopeResponse,
+    )
+    def get_agent_runtime_task_execution_envelope(
+        engagement_id: str,
+        task_id: str,
+        actor_id: str = Query(default="worker", min_length=1, max_length=120),
+    ) -> AgentRuntimeTaskExecutionEnvelopeResponse:
+        task = _runtime_task_by_id(engagement_id, task_id)
+        warnings: list[str] = []
+        if task.metadata.get("source") == "host_stage_langgraph_materializer" and task.host_run_id:
+            node_id = str(task.metadata.get("host_stage_node") or task.phase or "").strip()
+            state = _build_host_stage_framework_state(engagement_id, task.host_run_id).state
+            context = _build_runtime_task_agent_context(engagement_id, task)
+            envelope = _host_stage_agent_execution_envelope(
+                node=_host_stage_graph_node(node_id),
+                state=state,
+                objective=task.objective,
+                agent_context=context,
+                task_metadata=task.metadata,
+            )
+            envelope_payload = envelope.model_dump(mode="json")
+            context_fingerprint = context.context_fingerprint
+        else:
+            raw_envelope = task.metadata.get("agent_execution_envelope")
+            if isinstance(raw_envelope, dict) and raw_envelope.get("schema_version"):
+                envelope_payload = raw_envelope
+                context_fingerprint = task.context_fingerprint
+                warnings.append("Returned compact task metadata envelope; no production node-specific builder is attached yet.")
+            else:
+                raise ContractViolation(
+                    "agent execution envelope is currently available for Host stage LangGraph materialized tasks"
+                )
+        event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.task_execution_envelope_loaded",
+            actor=actor_id,
+            run_id=task.host_run_id,
+            payload={
+                "schema_version": "netsec.agent_runtime_task_execution_envelope/1",
+                "task_id": task.task_id,
+                "host_run_id": task.host_run_id or "",
+                "worker_kind": task.worker_kind,
+                "agent_role": task.agent_role,
+                "context_fingerprint": context_fingerprint,
+                "execution_envelope": compact_agent_execution_envelope(envelope_payload),
+                "warnings": warnings,
+            },
+        )
+        return AgentRuntimeTaskExecutionEnvelopeResponse(
+            engagement_id=engagement_id,
+            task_id=task.task_id,
+            host_run_id=task.host_run_id or "",
+            worker_kind=task.worker_kind,
+            agent_role=task.agent_role,
+            execution_envelope=envelope_payload,
+            context_fingerprint=context_fingerprint,
+            event=event,
+            warnings=tuple(warnings),
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/tool-loop:turn",
+        response_model=AgentToolLoopTurnResponse,
+    )
+    def record_agent_runtime_tool_loop_turn(
+        engagement_id: str,
+        task_id: str,
+        request: AgentToolLoopTurnRequest,
+    ) -> AgentToolLoopTurnResponse:
+        task = _runtime_task_by_id(engagement_id, task_id)
+        turn_id = _stable_task_id("tool_loop_turn", engagement_id, task_id, request.execution_id, request.turn_index)
+        tool_result_refs = tuple(envelope.envelope_id for envelope in request.tool_result_envelopes)
+        evidence_ref_ids = tuple(ref.evidence_id for ref in request.evidence_refs)
+        failure_category = str(request.failure_attribution.get("category") or request.metadata.get("failure_category") or "")
+        reflection_required = bool(
+            request.status in {"blocked", "deferred", "failed"}
+            or request.repair_actions
+            or failure_category
+            or request.failure_attribution
+        )
+        judge_required = bool(request.evidence_refs or request.evidence_judgements or tool_result_refs)
+        payload = {
+            "schema_version": "netsec.agent_tool_loop_turn/1",
+            "turn_id": turn_id,
+            "task_id": task_id,
+            "host_run_id": task.host_run_id or "",
+            "execution_id": request.execution_id,
+            "turn_index": request.turn_index,
+            "status": request.status,
+            "summary": request.summary or request.thought_summary or request.chosen_action,
+            "thought_summary": request.thought_summary,
+            "chosen_action": request.chosen_action,
+            "llm_message": _compact_tool_loop_message(request.llm_message),
+            "tool_calls": [call.model_dump(mode="json") for call in request.tool_calls],
+            "tool_result_envelopes": [envelope.model_dump(mode="json") for envelope in request.tool_result_envelopes],
+            "tool_result_envelope_refs": list(tool_result_refs),
+            "evidence_refs": [ref.model_dump(mode="json") for ref in request.evidence_refs],
+            "evidence_ref_ids": list(evidence_ref_ids),
+            "evidence_judgements": list(request.evidence_judgements),
+            "failure_attribution": request.failure_attribution,
+            "repair_actions": list(request.repair_actions),
+            "reflection_required": reflection_required,
+            "judge_required": judge_required,
+            "next_action": request.next_action,
+            "metadata": {
+                **request.metadata,
+                "failure_category": failure_category,
+                "tool_result_envelope_refs": list(tool_result_refs),
+                "evidence_ref_ids": list(evidence_ref_ids),
+                "reflection_required": reflection_required,
+                "judge_required": judge_required,
+            },
+        }
+        event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.tool_loop_turn_recorded",
+            actor=request.actor_id,
+            run_id=task.host_run_id,
+            payload=payload,
+        )
+        worker_report: AgentRuntimeWorkerReportResponse | None = None
+        if request.update_task:
+            worker_report = report_engagement_agent_runtime_worker_result(
+                engagement_id,
+                task_id,
+                AgentRuntimeWorkerReportRequest(
+                    lease_id=request.lease_id,
+                    worker_id=request.worker_id or task.worker_kind,
+                    holder_id=request.holder_id or request.actor_id,
+                    status=request.status,  # type: ignore[arg-type]
+                    summary=request.summary
+                    or request.thought_summary
+                    or f"Recorded Agent tool-loop turn {request.turn_index}.",
+                    next_action=request.next_action,
+                    blockers=tuple(
+                        _dedupe_preserve_order(
+                            (
+                                *_strings_from_any(request.failure_attribution.get("blockers")),
+                                *(request.repair_actions if request.status in {"blocked", "failed"} else ()),
+                            )
+                        )
+                    ),
+                    evidence_refs=evidence_ref_ids,
+                    artifact_refs=tuple(
+                        ref
+                        for envelope in request.tool_result_envelopes
+                        for ref in _host_stage_tool_result_resource_refs((envelope,))
+                    ),
+                    metrics={
+                        "tool_loop_turn_index": request.turn_index,
+                        "tool_call_count": len(request.tool_calls),
+                        "tool_result_envelope_count": len(request.tool_result_envelopes),
+                        "evidence_ref_count": len(request.evidence_refs),
+                        "evidence_judgement_count": len(request.evidence_judgements),
+                        "reflection_required": reflection_required,
+                        "judge_required": judge_required,
+                    },
+                    release_lease=request.release_lease,
+                    actor_id=request.actor_id,
+                    metadata={
+                        "tool_loop_turn_id": turn_id,
+                        "tool_loop_execution_id": request.execution_id,
+                        "tool_result_envelopes": [envelope.model_dump(mode="json") for envelope in request.tool_result_envelopes],
+                        "tool_result_envelope_refs": list(tool_result_refs),
+                        "evidence_judgements": list(request.evidence_judgements),
+                        "failure_attribution": request.failure_attribution,
+                        "repair_actions": list(request.repair_actions),
+                        "reflection_required": reflection_required,
+                        "judge_required": judge_required,
+                        **request.metadata,
+                    },
+                ),
+            )
+        return AgentToolLoopTurnResponse(
+            engagement_id=engagement_id,
+            task_id=task_id,
+            turn_id=turn_id,
+            status=request.status,
+            event=event,
+            worker_report=worker_report,
+            snapshot=current_engagement_agent_runtime(engagement_id),
+            tool_result_envelope_refs=tool_result_refs,
+            evidence_refs=evidence_ref_ids,
+        )
+
+    def _compact_tool_loop_message(message: dict[str, Any]) -> dict[str, Any]:
+        compacted: dict[str, Any] = {}
+        for key, value in (message or {}).items():
+            if key in {"content", "reasoning", "analysis"}:
+                compacted[key] = _compact_event_text(value, 1800)
+            elif key == "tool_calls" and isinstance(value, list):
+                compacted[key] = [
+                    _compact_tool_loop_call(item if isinstance(item, dict) else {"value": item})
+                    for item in value[:16]
+                ]
+            elif isinstance(value, (str, int, float, bool)) or value is None:
+                compacted[str(key)] = value
+            elif isinstance(value, dict):
+                compacted[str(key)] = _compact_mapping_for_event(value, limit=12, chars=500)
+            elif isinstance(value, list):
+                compacted[str(key)] = [_compact_event_text(item, 320) for item in value[:16]]
+            else:
+                compacted[str(key)] = _compact_event_text(value, 500)
+        return compacted
+
+    def _compact_tool_loop_call(value: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "id": _compact_event_text(value.get("id") or value.get("call_id") or "", 160),
+            "type": _compact_event_text(value.get("type") or "function", 80),
+            "function": _compact_mapping_for_event(value.get("function") if isinstance(value.get("function"), dict) else {}, limit=8, chars=500),
+            "name": _compact_event_text(value.get("name") or "", 160),
+            "arguments": _compact_event_text(value.get("arguments") or "", 1200),
+        }
+
+    def _compact_mapping_for_event(value: dict[str, Any], *, limit: int, chars: int) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for index, (key, item) in enumerate((value or {}).items()):
+            if index >= limit:
+                result["..."] = f"{len(value) - limit} more key(s)"
+                break
+            if isinstance(item, dict):
+                result[str(key)] = _compact_mapping_for_event(item, limit=max(4, limit // 2), chars=chars)
+            elif isinstance(item, list):
+                result[str(key)] = [_compact_event_text(child, chars) for child in item[:8]]
+            else:
+                result[str(key)] = _compact_event_text(item, chars) if isinstance(item, str) else item
+        return result
+
     def _build_runtime_task_agent_context(engagement_id: str, task: AgentRuntimeTask) -> AgentContextResponse:
         return _build_agent_context_response(
             engagement_id,
@@ -5342,6 +5680,9 @@ def create_app(
                 "bootstrap_tool_count": len(tool_preflight.bootstrap_tool_ids),
                 "native_callable_tool_count": len(tool_preflight.native_callable_tool_ids),
                 "external_mcp_tool_count": len(tool_preflight.external_mcp_tool_ids),
+                "bootstrap_tool_ids": list(tool_preflight.bootstrap_tool_ids[:12]),
+                "native_callable_tool_ids": list(tool_preflight.native_callable_tool_ids[:24]),
+                "external_mcp_tool_ids": list(tool_preflight.external_mcp_tool_ids[:12]),
                 "missing_required_tool_ids": list(tool_preflight.missing_required_tool_ids),
                 "gated_tool_ids": list(tool_preflight.gated_tool_ids),
             },
@@ -5683,6 +6024,21 @@ def create_app(
         failures = response.run.command_failures
         evidence_refs = tuple(ref.evidence_id for ref in response.run.evidence_refs)
         artifact_refs = tuple(ref.artifact_uri for ref in response.run.evidence_refs if ref.artifact_uri)
+        tool_result_envelope_refs = tuple(envelope.envelope_id for envelope in response.run.tool_result_envelopes)
+        tool_result_envelope_summaries = tuple(
+            {
+                "envelope_id": envelope.envelope_id,
+                "tool_id": envelope.tool_id,
+                "tool_family": envelope.tool_family,
+                "status": envelope.status,
+                "freshness": envelope.freshness.value,
+                "failure_class": envelope.failure_class,
+                "artifact_refs": [artifact.artifact_uri for artifact in envelope.artifact_refs[:4]],
+                "resource_hints": [hint.uri for hint in envelope.resource_hints[:4]],
+                "summary": _compact_event_text(envelope.summary, 360),
+            }
+            for envelope in response.run.tool_result_envelopes[:16]
+        )
         failure_categories = tuple(_dedupe_preserve_order(failure.failure_category for failure in failures))
         failed_tool_names = tuple(_dedupe_preserve_order(failure.tool_name for failure in failures))
         framework_context_assembly_summary = _runtime_task_framework_assembly_summary(context)
@@ -5713,11 +6069,14 @@ def create_app(
                 "failure_count": len(failures),
                 "candidate_finding_count": len(response.run.candidate_findings),
                 "evidence_ref_count": len(response.run.evidence_refs),
+                "tool_result_envelope_count": len(response.run.tool_result_envelopes),
                 "framework_context_assembly_warning_count": len(framework_context_assembly_summary.get("warnings") or ()),
             },
             metadata=(
                 {
                     "framework_context_assembly_summary": framework_context_assembly_summary,
+                    "tool_result_envelope_refs": list(tool_result_envelope_refs[:24]),
+                    "tool_result_envelope_summaries": list(tool_result_envelope_summaries),
                     "failure_category": failure_categories[0],
                     "failure_categories": list(failure_categories),
                     "tool_names": list(failed_tool_names),
@@ -5728,7 +6087,11 @@ def create_app(
                     },
                 }
                 if failures
-                else {"framework_context_assembly_summary": framework_context_assembly_summary}
+                else {
+                    "framework_context_assembly_summary": framework_context_assembly_summary,
+                    "tool_result_envelope_refs": list(tool_result_envelope_refs[:24]),
+                    "tool_result_envelope_summaries": list(tool_result_envelope_summaries),
+                }
             ),
             events=new_events,
         )
@@ -6360,12 +6723,46 @@ def create_app(
             for event in active_store.list_events(engagement_id)
             if event.event_type.startswith("host_run.evidence")
         )
+        tool_result_envelopes = tuple(context.tool_result_envelopes)
+        tool_result_envelope_refs = tuple(envelope.envelope_id for envelope in tool_result_envelopes)
+        tool_result_resource_refs = _host_stage_tool_result_resource_refs(tool_result_envelopes)
+        tool_result_level_counts: dict[str, int] = {}
+        tool_result_freshness_counts: dict[str, int] = {}
+        for envelope in tool_result_envelopes:
+            level = str(envelope.evidence_level or "observation")
+            tool_result_level_counts[level] = tool_result_level_counts.get(level, 0) + 1
+            freshness = str(envelope.freshness.value if hasattr(envelope.freshness, "value") else envelope.freshness)
+            tool_result_freshness_counts[freshness] = tool_result_freshness_counts.get(freshness, 0) + 1
+        stale_or_superseded = tuple(
+            envelope.envelope_id
+            for envelope in tool_result_envelopes
+            if str(envelope.freshness.value if hasattr(envelope.freshness, "value") else envelope.freshness)
+            in {"stale", "superseded", "expired"}
+        )
         stage1_candidate_without_refs = (
             tuple(finding.finding_id for finding in assessment.candidate_findings if not finding.evidence_refs)
             if assessment
             else ()
         )
-        status = "completed" if (web_evidence_count or host_evidence_count or host_runs) and not stage1_candidate_without_refs else "deferred"
+        status = (
+            "completed"
+            if (web_evidence_count or host_evidence_count or host_runs or tool_result_envelopes)
+            and not stage1_candidate_without_refs
+            else "deferred"
+        )
+        judge_feedback = {
+            "schema_version": "netsec.evidence_judge_feedback/1",
+            "tool_result_envelope_refs": list(tool_result_envelope_refs[:24]),
+            "tool_result_resource_refs": list(tool_result_resource_refs[:24]),
+            "tool_result_level_counts": tool_result_level_counts,
+            "tool_result_freshness_counts": tool_result_freshness_counts,
+            "stale_or_superseded_refs": list(stale_or_superseded[:12]),
+            "downgrade_policy": (
+                "Tool output is observation context. Promote only target-bound evidence refs with exact proof; "
+                "attempted, stale, superseded, banner-only or candidate-only signals stay below Command Primitive/L4/L5."
+            ),
+            "resource_read_policy": "Use focused resource_read for exact raw lines before accepting or rejecting a specific claim.",
+        }
         event = active_store.append_event(
             engagement_id,
             event_type="agent_runtime.evidence_judged",
@@ -6381,6 +6778,9 @@ def create_app(
                 "web_evidence_ref_count": web_evidence_count,
                 "host_evidence_ref_count": host_evidence_count,
                 "host_run_count": len(host_runs),
+                "tool_result_envelope_count": len(tool_result_envelopes),
+                "tool_result_resource_ref_count": len(tool_result_resource_refs),
+                "judge_feedback": judge_feedback,
                 "stage1_candidate_without_evidence_count": len(stage1_candidate_without_refs),
             },
         )
@@ -6388,7 +6788,8 @@ def create_app(
             status=status,
             summary=(
                 f"Evidence Judge reviewed {web_evidence_count} Web evidence ref(s), "
-                f"{host_evidence_count} Host event evidence ref(s), and {len(host_runs)} Host run(s)."
+                f"{host_evidence_count} Host event evidence ref(s), {len(tool_result_envelopes)} tool observation envelope(s), "
+                f"and {len(host_runs)} Host run(s)."
             ),
             next_action=(
                 "Collect target-bound evidence for Web candidates or keep them as unverified candidates."
@@ -6410,21 +6811,34 @@ def create_app(
                 "web_evidence_ref_count": web_evidence_count,
                 "host_evidence_ref_count": host_evidence_count,
                 "host_run_count": len(host_runs),
+                "tool_result_envelope_count": len(tool_result_envelopes),
+                "tool_result_resource_ref_count": len(tool_result_resource_refs),
+                "stale_or_superseded_tool_result_count": len(stale_or_superseded),
                 "stage1_candidate_without_evidence_count": len(stage1_candidate_without_refs),
             },
             metadata=(
                 {
                     "failure_category": "evidence_gap",
                     "tool_names": ["evidence_judge"],
+                    "tool_result_envelope_refs": list(tool_result_envelope_refs[:24]),
+                    "tool_result_resource_refs": list(tool_result_resource_refs[:24]),
+                    "stale_or_superseded_refs": list(stale_or_superseded[:12]),
+                    "judge_feedback": judge_feedback,
                     "dedupe_key": f"{task.task_id}:evidence_gap:{context.context_fingerprint}",
                     "suggested_profile_updates": {
                         "runtime.web_evidence_ref_count": web_evidence_count,
                         "runtime.host_evidence_ref_count": host_evidence_count,
+                        "runtime.tool_result_envelope_count": len(tool_result_envelopes),
                         "runtime.stage1_candidate_without_evidence_count": len(stage1_candidate_without_refs),
                     },
                 }
                 if status != "completed"
-                else {}
+                else {
+                    "tool_result_envelope_refs": list(tool_result_envelope_refs[:24]),
+                    "tool_result_resource_refs": list(tool_result_resource_refs[:24]),
+                    "stale_or_superseded_refs": list(stale_or_superseded[:12]),
+                    "judge_feedback": judge_feedback,
+                }
             ),
             events=(event,),
         )
@@ -6465,6 +6879,7 @@ def create_app(
             stage_state=state,
             context_fingerprint=context.context_fingerprint,
             approved_gate_ids=(),
+            agent_context=context,
         )
         return execution.model_copy(
             update={
@@ -6753,6 +7168,8 @@ def create_app(
         def _handler(node_id: str):
             def handler(state: dict[str, Any]) -> dict[str, Any]:
                 projected = _host_stage_state_from_langgraph_state(state, base=current_state)
+                node_task = _host_stage_runtime_task_for_node(engagement_id, run_id, node_id)
+                node_context = _build_runtime_task_agent_context(engagement_id, node_task) if node_task else None
                 execution = _evaluate_host_stage_node(
                     engagement_id=engagement_id,
                     run_id=run_id,
@@ -6760,8 +7177,13 @@ def create_app(
                     actor_id=request.actor_id,
                     reason=request.reason,
                     stage_state=projected,
-                    context_fingerprint=projected.metadata.get("context_fingerprint", ""),
+                    context_fingerprint=(
+                        node_context.context_fingerprint
+                        if node_context is not None
+                        else projected.metadata.get("context_fingerprint", "")
+                    ),
                     approved_gate_ids=request.approved_gate_ids,
+                    agent_context=node_context,
                 )
                 handler_results.append((node_id, execution))
                 patch = _host_stage_execution_patch(projected, node_id=node_id, execution=execution)
@@ -6816,6 +7238,17 @@ def create_app(
                     report_events = report.events
                 execution_events.extend(execution.events if execution is not None else ())
                 execution_events.extend(report_events)
+                execution_metadata = execution.metadata if execution is not None else {}
+                execution_envelope = (
+                    execution_metadata.get("agent_execution_envelope")
+                    if isinstance(execution_metadata.get("agent_execution_envelope"), dict)
+                    else {}
+                )
+                observation_feedback = (
+                    execution_metadata.get("observation_feedback")
+                    if isinstance(execution_metadata.get("observation_feedback"), dict)
+                    else {}
+                )
                 execution_records.append(
                     HostStageNodeExecutionRecord(
                         node_id=node_id,
@@ -6838,6 +7271,15 @@ def create_app(
                                 *report_events,
                             )
                         ),
+                        agent_execution_envelope_id=str(execution_metadata.get("agent_execution_envelope_id") or ""),
+                        observation_feedback_id=str(execution_metadata.get("observation_feedback_id") or ""),
+                        reasoning_patterns=tuple(_strings_from_any(execution_envelope.get("reasoning_patterns"))),
+                        tool_intent_count=int(execution_metadata.get("agent_tool_intent_count") or 0),
+                        resource_read_intent_count=int(
+                            execution_metadata.get("agent_resource_read_intent_count") or 0
+                        ),
+                        reflection_required=bool(observation_feedback.get("reflection_required")),
+                        judge_required=bool(observation_feedback.get("judge_required")),
                     )
                 )
                 executed_count += 1
@@ -6929,6 +7371,12 @@ def create_app(
                 "approved_gate_ids": list(request.approved_gate_ids),
                 "executed_node_ids": [record.node_id for record in execution_records],
                 "node_statuses": {record.node_id: record.status for record in execution_records},
+                "agent_execution_envelope_ids": [
+                    record.agent_execution_envelope_id for record in execution_records if record.agent_execution_envelope_id
+                ],
+                "observation_feedback_ids": [
+                    record.observation_feedback_id for record in execution_records if record.observation_feedback_id
+                ],
                 "agent_context_file": context_file,
                 "host_stage_context_file": stage_context_file,
                 "agent_context_fingerprint": context_fingerprint,
@@ -7117,6 +7565,14 @@ def create_app(
         evidence_refs = _host_stage_evidence_refs(host_run, events)
         knowledge_refs = _host_stage_knowledge_refs(host_run, events, recovery)
         skill_refs = _host_stage_skill_refs(host_run, events, recovery)
+        tool_result_envelopes = _collect_tool_result_envelopes(
+            events,
+            target_asset_ids=(host_run.handoff.target.asset_id,),
+            host_run_id=run_id,
+            limit=24,
+        )
+        tool_result_envelope_refs = tuple(envelope.envelope_id for envelope in tool_result_envelopes)
+        tool_result_resource_refs = _host_stage_tool_result_resource_refs(tool_result_envelopes)
         command_refs = _host_stage_command_primitive_refs(evidence_refs, events, host_run.run_id)
         l4_refs = _host_stage_refs_from_events(events, run_id, ("l4_control_refs", "l4_refs"))
         l5_refs = _host_stage_refs_from_events(events, run_id, ("l5_impact_refs", "l5_refs"))
@@ -7156,6 +7612,8 @@ def create_app(
             l4_control_refs=l4_refs,
             l5_impact_refs=l5_refs,
             evidence_refs=tuple(ref.evidence_id for ref in evidence_refs),
+            tool_result_envelope_refs=tool_result_envelope_refs,
+            tool_result_resource_refs=tool_result_resource_refs,
             knowledge_refs=knowledge_refs,
             skill_refs=skill_refs,
             loaded_skill_names=tuple(_skill_name_from_ref(ref) for ref in skill_refs),
@@ -7169,6 +7627,8 @@ def create_app(
                 "evidence_ref_count": len(evidence_refs),
                 "knowledge_ref_count": len(knowledge_refs),
                 "skill_ref_count": len(skill_refs),
+                "tool_result_envelope_count": len(tool_result_envelopes),
+                "tool_result_resource_ref_count": len(tool_result_resource_refs),
                 "checkpoint_count": recovery.flow.checkpoint_count,
                 "command_primitive_ref_count": len(command_refs),
                 "l4_ref_count": len(l4_refs),
@@ -7185,6 +7645,9 @@ def create_app(
                 "host_graph_id": build_host_pentest_graph_spec().graph_id,
                 "latest_host_stage_node": latest_node_id,
                 "latest_host_stage_node_status": latest_node_status,
+                "tool_result_envelope_summaries": [
+                    _tool_result_envelope_summary(envelope) for envelope in tool_result_envelopes[:12]
+                ],
             },
         )
         source_sha256 = hashlib.sha256(
@@ -7194,7 +7657,8 @@ def create_app(
                     "host_run": host_run.model_dump(mode="json"),
                     "recovery": recovery.model_dump(mode="json"),
                     "event_ids": [event.event_id for event in host_events],
-                    "evidence_refs": [ref.evidence_id for ref in evidence_refs],
+                "evidence_refs": [ref.evidence_id for ref in evidence_refs],
+                "tool_result_envelope_refs": list(tool_result_envelope_refs),
                 },
                 sort_keys=True,
                 ensure_ascii=False,
@@ -7242,6 +7706,17 @@ def create_app(
             if status == "completed" and not include_completed and node.node_id != "host_context_bootstrap":
                 continue
             dedupe_key = f"host_stage:{engagement_id}:{run_id}:{graph.graph_id}:{node.node_id}"
+            execution_envelope = _host_stage_agent_execution_envelope(
+                node=node,
+                state=state,
+                objective=_host_stage_node_objective(node.node_id, state),
+                task_metadata={
+                    "context_fingerprint": context_fingerprint,
+                    "source": "host_stage_langgraph_materializer",
+                    "reason": reason,
+                },
+            )
+            execution_envelope_summary = compact_agent_execution_envelope(execution_envelope)
             specs.append(
                 AgentRuntimeTask(
                     task_id=_stable_task_id("host_stage", engagement_id, run_id, node.node_id),
@@ -7282,7 +7757,23 @@ def create_app(
                         in {"host_high_risk_gate", "command_primitive_verification", "l4_control_validation", "l5_impact_validation"},
                         "knowledge_refs": list(state.knowledge_refs),
                         "skill_refs": list(state.skill_refs),
+                        "tool_result_envelope_refs": list(state.tool_result_envelope_refs[:24]),
+                        "tool_result_resource_refs": list(state.tool_result_resource_refs[:24]),
+                        "tool_result_envelope_summaries": [
+                            item
+                            for item in (
+                                state.metadata.get("tool_result_envelope_summaries")
+                                if isinstance(state.metadata.get("tool_result_envelope_summaries"), list)
+                                else []
+                            )[:8]
+                            if isinstance(item, dict)
+                        ],
                         "tool_manifest_hashes": list(state.tool_manifest_hashes),
+                        "agent_execution_envelope": execution_envelope_summary,
+                        "agent_execution_envelope_id": execution_envelope.execution_id,
+                        "agent_reasoning_patterns": list(execution_envelope.reasoning_patterns),
+                        "agent_tool_intent_count": len(execution_envelope.tool_intents),
+                        "agent_resource_read_intent_count": len(execution_envelope.resource_read_plan),
                         "reason": reason,
                     },
                 )
@@ -7361,6 +7852,10 @@ def create_app(
                     ),
                     requires_human_gate=bool(task.metadata.get("requires_human_gate")),
                     context_fingerprint=task.context_fingerprint,
+                    agent_execution_envelope_id=str(task.metadata.get("agent_execution_envelope_id") or ""),
+                    reasoning_patterns=tuple(_strings_from_any(task.metadata.get("agent_reasoning_patterns"))),
+                    tool_intent_count=int(task.metadata.get("agent_tool_intent_count") or 0),
+                    resource_read_intent_count=int(task.metadata.get("agent_resource_read_intent_count") or 0),
                 )
             )
         return tuple(summaries)
@@ -7395,6 +7890,8 @@ def create_app(
             "l4_control_refs",
             "l5_impact_refs",
             "evidence_refs",
+            "tool_result_envelope_refs",
+            "tool_result_resource_refs",
             "knowledge_refs",
             "skill_refs",
             "loaded_skill_names",
@@ -7429,6 +7926,16 @@ def create_app(
         metadata["last_host_stage_node"] = node_id
         metadata["last_host_stage_node_status"] = execution.status
         metadata["last_host_stage_node_summary"] = execution.summary
+        if execution.metadata.get("agent_execution_envelope_id"):
+            metadata["last_agent_execution_envelope_id"] = execution.metadata.get("agent_execution_envelope_id")
+        if execution.metadata.get("observation_feedback_id"):
+            metadata["last_observation_feedback_id"] = execution.metadata.get("observation_feedback_id")
+        if execution.metadata.get("agent_reasoning_patterns"):
+            metadata["last_agent_reasoning_patterns"] = list(
+                _strings_from_any(execution.metadata.get("agent_reasoning_patterns"))
+            )
+        metadata["last_reflection_required"] = bool(execution.metadata.get("reflection_required"))
+        metadata["last_judge_required"] = bool(execution.metadata.get("judge_required"))
         resolved_gate_ids = set(_strings_from_any(execution.metadata.get("resolved_gate_ids")))
         if resolved_gate_ids:
             metadata["last_resolved_gate_ids"] = sorted(resolved_gate_ids)
@@ -7470,6 +7977,22 @@ def create_app(
                 _dedupe_preserve_order((*state.l5_impact_refs, *_strings_from_any(execution.metadata.get("l5_impact_refs"))))
             ),
             "evidence_refs": list(_dedupe_preserve_order((*state.evidence_refs, *execution.evidence_refs))),
+            "tool_result_envelope_refs": list(
+                _dedupe_preserve_order(
+                    (
+                        *state.tool_result_envelope_refs,
+                        *_strings_from_any(execution.metadata.get("tool_result_envelope_refs")),
+                    )
+                )
+            ),
+            "tool_result_resource_refs": list(
+                _dedupe_preserve_order(
+                    (
+                        *state.tool_result_resource_refs,
+                        *_strings_from_any(execution.metadata.get("tool_result_resource_refs")),
+                    )
+                )
+            ),
             "knowledge_refs": list(
                 _dedupe_preserve_order((*state.knowledge_refs, *_strings_from_any(execution.metadata.get("knowledge_refs"))))
             ),
@@ -7538,9 +8061,94 @@ def create_app(
         stage_state: HostPentestStageState,
         context_fingerprint: str,
         approved_gate_ids: tuple[str, ...] = (),
+        agent_context: AgentContextResponse | None = None,
     ) -> AgentRuntimeDispatchExecution:
         host_run = active_store.get_host_run(engagement_id, run_id)
         context_summary = _host_stage_context_summary(stage_state)
+        node = _host_stage_graph_node(node_id)
+        agent_execution_envelope = _host_stage_agent_execution_envelope(
+            node=node,
+            state=stage_state,
+            objective=_host_stage_node_objective(node_id, stage_state),
+            agent_context=agent_context,
+            task_metadata={
+                "context_fingerprint": context_fingerprint,
+                "source": "host_stage_node_evaluator",
+                "approved_gate_ids": list(approved_gate_ids),
+            },
+        )
+        agent_execution_summary = compact_agent_execution_envelope(agent_execution_envelope)
+        plan_event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.host_stage_llm_execution_planned",
+            actor=actor_id,
+            run_id=run_id,
+            payload={
+                "schema_version": agent_execution_envelope.schema_version,
+                "execution_envelope": agent_execution_summary,
+                "execution_id": agent_execution_envelope.execution_id,
+                "node_id": node_id,
+                "context_fingerprint": context_fingerprint,
+                "reason": reason,
+            },
+        )
+
+        def emit(**kwargs: Any) -> AgentRuntimeDispatchExecution:
+            metadata = dict(kwargs.get("metadata") or {})
+            observed_envelope_refs = tuple(
+                _dedupe_preserve_order(
+                    (
+                        *stage_state.tool_result_envelope_refs,
+                        *_strings_from_any(metadata.get("tool_result_envelope_refs")),
+                    )
+                )
+            )
+            observed_resource_refs = tuple(
+                _dedupe_preserve_order(
+                    (
+                        *stage_state.tool_result_resource_refs,
+                        *_strings_from_any(metadata.get("tool_result_resource_refs")),
+                    )
+                )
+            )
+            metadata.setdefault("stale_or_superseded_refs", agent_execution_summary["context_refs"]["state_refs"].get("stale_or_superseded_tool_result_refs", []))
+            feedback = build_host_node_observation_feedback(
+                envelope=agent_execution_envelope,
+                status=str(kwargs.get("status") or ""),
+                summary=str(kwargs.get("summary") or ""),
+                blockers=tuple(_strings_from_any(kwargs.get("blockers"))),
+                evidence_refs=tuple(_strings_from_any(kwargs.get("evidence_refs"))),
+                tool_result_envelope_refs=observed_envelope_refs,
+                tool_result_resource_refs=observed_resource_refs,
+                metadata=metadata,
+                next_action=str(kwargs.get("next_action") or ""),
+            )
+            metadata.update(
+                {
+                    "agent_execution_envelope": agent_execution_summary,
+                    "agent_execution_envelope_id": agent_execution_envelope.execution_id,
+                    "agent_reasoning_patterns": list(agent_execution_envelope.reasoning_patterns),
+                    "agent_tool_intent_count": len(agent_execution_envelope.tool_intents),
+                    "agent_resource_read_intent_count": len(agent_execution_envelope.resource_read_plan),
+                    "observation_feedback": feedback.model_dump(mode="json"),
+                    "observation_feedback_id": feedback.feedback_id,
+                    "reflection_required": feedback.reflection_required,
+                    "judge_required": feedback.judge_required,
+                }
+            )
+            kwargs["metadata"] = metadata
+            feedback_event = active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.host_stage_observation_feedback",
+                actor=actor_id,
+                run_id=run_id,
+                payload=feedback.model_dump(mode="json"),
+            )
+            return _host_stage_node_execution(
+                **kwargs,
+                extra_events=(plan_event, feedback_event),
+            )
+
         if node_id == "host_context_bootstrap":
             state_response = _build_host_stage_framework_state(engagement_id, run_id)
             context_file, stage_context_file, refreshed_fingerprint = _refresh_host_stage_context_files(
@@ -7550,7 +8158,7 @@ def create_app(
                 task_ids=tuple(task.task_id for task in state_response.node_tasks),
                 reason=f"{reason}; Host context bootstrap",
             )
-            return _host_stage_node_execution(
+            return emit(
                 engagement_id=engagement_id,
                 run_id=run_id,
                 node_id=node_id,
@@ -7575,11 +8183,22 @@ def create_app(
                     "knowledge_refs": list(stage_state.knowledge_refs),
                     "skill_refs": list(stage_state.skill_refs),
                     "loaded_skill_names": list(stage_state.loaded_skill_names),
+                    "tool_result_envelope_refs": list(stage_state.tool_result_envelope_refs[:24]),
+                    "tool_result_resource_refs": list(stage_state.tool_result_resource_refs[:24]),
+                    "tool_result_envelope_summaries": [
+                        item
+                        for item in (
+                            stage_state.metadata.get("tool_result_envelope_summaries")
+                            if isinstance(stage_state.metadata.get("tool_result_envelope_summaries"), list)
+                            else []
+                        )[:8]
+                        if isinstance(item, dict)
+                    ],
                 },
             )
 
         if _host_stage_node_requires_runtime_start(node_id) and host_run.status.value == "prepared":
-            return _host_stage_node_execution(
+            return emit(
                 engagement_id=engagement_id,
                 run_id=run_id,
                 node_id=node_id,
@@ -7600,7 +8219,7 @@ def create_app(
             )
 
         if host_run.status.value in {"failed", "cancelled"} and node_id not in {"host_evidence_judge", "host_report_recovery"}:
-            return _host_stage_node_execution(
+            return emit(
                 engagement_id=engagement_id,
                 run_id=run_id,
                 node_id=node_id,
@@ -7623,7 +8242,7 @@ def create_app(
                 (*stage_state.service_finding_refs, *_host_stage_service_refs(host_run, active_store.list_events(engagement_id)))
             )
             if service_refs:
-                return _host_stage_node_execution(
+                return emit(
                     engagement_id=engagement_id,
                     run_id=run_id,
                     node_id=node_id,
@@ -7633,9 +8252,14 @@ def create_app(
                     next_action="Use L1 service facts plus cited Knowledge/Skills for hypothesis generation.",
                     evidence_refs=stage_state.evidence_refs,
                     metrics={**context_summary, "service_finding_ref_count": len(service_refs)},
-                    metadata={"service_finding_refs": list(service_refs), "tool_manifest_hashes": list(stage_state.tool_manifest_hashes)},
+                    metadata={
+                        "service_finding_refs": list(service_refs),
+                        "tool_manifest_hashes": list(stage_state.tool_manifest_hashes),
+                        "tool_result_envelope_refs": list(stage_state.tool_result_envelope_refs[:24]),
+                        "tool_result_resource_refs": list(stage_state.tool_result_resource_refs[:24]),
+                    },
                 )
-            return _host_stage_node_execution(
+            return emit(
                 engagement_id=engagement_id,
                 run_id=run_id,
                 node_id=node_id,
@@ -7656,7 +8280,7 @@ def create_app(
                 hypothesis_refs = (generated,)
                 work_order_refs = _dedupe_preserve_order((*work_order_refs, f"work_order:{generated}"))
             if hypothesis_refs:
-                return _host_stage_node_execution(
+                return emit(
                     engagement_id=engagement_id,
                     run_id=run_id,
                     node_id=node_id,
@@ -7675,9 +8299,11 @@ def create_app(
                         "work_order_refs": list(work_order_refs),
                         "knowledge_refs": list(stage_state.knowledge_refs),
                         "skill_refs": list(stage_state.skill_refs),
+                        "tool_result_envelope_refs": list(stage_state.tool_result_envelope_refs[:24]),
+                        "tool_result_resource_refs": list(stage_state.tool_result_resource_refs[:24]),
                     },
                 )
-            return _host_stage_node_execution(
+            return emit(
                 engagement_id=engagement_id,
                 run_id=run_id,
                 node_id=node_id,
@@ -7692,7 +8318,7 @@ def create_app(
 
         if node_id == "l3_safe_validation":
             if stage_state.evidence_refs:
-                return _host_stage_node_execution(
+                return emit(
                     engagement_id=engagement_id,
                     run_id=run_id,
                     node_id=node_id,
@@ -7702,9 +8328,13 @@ def create_app(
                     next_action="Select a PoC/tool strategy only for hypotheses that have current-run evidence support.",
                     evidence_refs=stage_state.evidence_refs,
                     metrics={**context_summary, "evidence_ref_count": len(stage_state.evidence_refs)},
-                    metadata={"poc_strategy_refs": list(stage_state.poc_strategy_refs)},
+                    metadata={
+                        "poc_strategy_refs": list(stage_state.poc_strategy_refs),
+                        "tool_result_envelope_refs": list(stage_state.tool_result_envelope_refs[:24]),
+                        "tool_result_resource_refs": list(stage_state.tool_result_resource_refs[:24]),
+                    },
                 )
-            return _host_stage_node_execution(
+            return emit(
                 engagement_id=engagement_id,
                 run_id=run_id,
                 node_id=node_id,
@@ -7723,7 +8353,7 @@ def create_app(
                 seed = "|".join((run_id, ",".join(stage_state.hypothesis_refs), ",".join(stage_state.evidence_refs)))
                 strategy_refs = (f"poc_strategy:{hashlib.sha256(seed.encode('utf-8')).hexdigest()[:16]}",)
             if strategy_refs:
-                return _host_stage_node_execution(
+                return emit(
                     engagement_id=engagement_id,
                     run_id=run_id,
                     node_id=node_id,
@@ -7739,7 +8369,7 @@ def create_app(
                         "requires_user_confirmation": True,
                     },
                 )
-            return _host_stage_node_execution(
+            return emit(
                 engagement_id=engagement_id,
                 run_id=run_id,
                 node_id=node_id,
@@ -7778,7 +8408,7 @@ def create_app(
                 summary = "High-risk Host action proposal is waiting for operator decision."
                 blockers = ("host_high_risk_action_requires_operator_decision",)
                 next_action = "Approve, modify, reject or fork the proposed Host action before execution."
-            return _host_stage_node_execution(
+            return emit(
                 engagement_id=engagement_id,
                 run_id=run_id,
                 node_id=node_id,
@@ -7798,12 +8428,14 @@ def create_app(
                     "approved_gate_consumed": high_risk_gate_approved,
                     "poc_strategy_refs": list(stage_state.poc_strategy_refs),
                     "dedupe_key": f"{run_id}:host_high_risk_gate:{','.join(stage_state.poc_strategy_refs)}",
+                    "tool_result_envelope_refs": list(stage_state.tool_result_envelope_refs[:24]),
+                    "tool_result_resource_refs": list(stage_state.tool_result_resource_refs[:24]),
                 },
             )
 
         if node_id == "command_primitive_verification":
             if stage_state.command_primitive_refs:
-                return _host_stage_node_execution(
+                return emit(
                     engagement_id=engagement_id,
                     run_id=run_id,
                     node_id=node_id,
@@ -7813,9 +8445,13 @@ def create_app(
                     next_action="Use callback/readback/session evidence before considering L4/L5.",
                     evidence_refs=stage_state.evidence_refs,
                     metrics={**context_summary, "command_primitive_ref_count": len(stage_state.command_primitive_refs)},
-                    metadata={"command_primitive_refs": list(stage_state.command_primitive_refs)},
+                    metadata={
+                        "command_primitive_refs": list(stage_state.command_primitive_refs),
+                        "tool_result_envelope_refs": list(stage_state.tool_result_envelope_refs[:24]),
+                        "tool_result_resource_refs": list(stage_state.tool_result_resource_refs[:24]),
+                    },
                 )
-            return _host_stage_node_execution(
+            return emit(
                 engagement_id=engagement_id,
                 run_id=run_id,
                 node_id=node_id,
@@ -7840,7 +8476,7 @@ def create_app(
                 approved_gate_set.intersection({"l4_control_validation", f"{run_id}:l4_control_validation"})
             )
             if stage_state.l4_control_refs:
-                return _host_stage_node_execution(
+                return emit(
                     engagement_id=engagement_id,
                     run_id=run_id,
                     node_id=node_id,
@@ -7852,7 +8488,7 @@ def create_app(
                     metrics={**context_summary, "l4_control_ref_count": len(stage_state.l4_control_refs)},
                     metadata={"l4_control_refs": list(stage_state.l4_control_refs)},
                 )
-            return _host_stage_node_execution(
+            return emit(
                 engagement_id=engagement_id,
                 run_id=run_id,
                 node_id=node_id,
@@ -7886,7 +8522,7 @@ def create_app(
                 approved_gate_set.intersection({"l5_impact_validation", f"{run_id}:l5_impact_validation"})
             )
             if stage_state.l5_impact_refs:
-                return _host_stage_node_execution(
+                return emit(
                     engagement_id=engagement_id,
                     run_id=run_id,
                     node_id=node_id,
@@ -7898,7 +8534,7 @@ def create_app(
                     metrics={**context_summary, "l5_impact_ref_count": len(stage_state.l5_impact_refs)},
                     metadata={"l5_impact_refs": list(stage_state.l5_impact_refs)},
                 )
-            return _host_stage_node_execution(
+            return emit(
                 engagement_id=engagement_id,
                 run_id=run_id,
                 node_id=node_id,
@@ -7927,7 +8563,7 @@ def create_app(
 
         if node_id == "host_evidence_judge":
             recovery = build_host_run_recovery_response(engagement_id, host_run)
-            return _host_stage_node_execution(
+            return emit(
                 engagement_id=engagement_id,
                 run_id=run_id,
                 node_id=node_id,
@@ -7952,12 +8588,14 @@ def create_app(
                 metadata={
                     "failure_category": "" if stage_state.evidence_refs or recovery.session_available else "evidence_gap",
                     "repair_actions": list(recovery.flow.pending_actions),
+                    "tool_result_envelope_refs": list(stage_state.tool_result_envelope_refs[:24]),
+                    "tool_result_resource_refs": list(stage_state.tool_result_resource_refs[:24]),
                 },
             )
 
         report = current_engagement_report(engagement_id)
         recovery = build_host_run_recovery_response(engagement_id, host_run)
-        return _host_stage_node_execution(
+        return emit(
             engagement_id=engagement_id,
             run_id=run_id,
             node_id=node_id,
@@ -7988,6 +8626,7 @@ def create_app(
         artifact_refs: tuple[str, ...] = (),
         metrics: dict[str, int | float | str | bool] | None = None,
         metadata: dict[str, Any] | None = None,
+        extra_events: tuple[AgentEvent, ...] = (),
     ) -> AgentRuntimeDispatchExecution:
         event = active_store.append_event(
             engagement_id,
@@ -8017,7 +8656,7 @@ def create_app(
             artifact_refs=artifact_refs,
             metrics=metrics or {},
             metadata=metadata or {},
-            events=(event,),
+            events=(*extra_events, event),
         )
 
     def _host_stage_context_summary(state: HostPentestStageState) -> dict[str, int | float | str | bool]:
@@ -8030,10 +8669,42 @@ def create_app(
             "l4_control_ref_count": len(state.l4_control_refs),
             "l5_impact_ref_count": len(state.l5_impact_refs),
             "evidence_ref_count": len(state.evidence_refs),
+            "tool_result_envelope_ref_count": len(state.tool_result_envelope_refs),
+            "tool_result_resource_ref_count": len(state.tool_result_resource_refs),
             "knowledge_ref_count": len(state.knowledge_refs),
             "skill_ref_count": len(state.skill_refs),
             "pending_gate_count": len(state.pending_gate_ids),
         }
+
+    def _host_stage_graph_node(node_id: str) -> Any:
+        for node in build_host_pentest_graph_spec().nodes:
+            if node.node_id == node_id:
+                return node
+        graph = build_host_pentest_graph_spec()
+        return next(iter(graph.nodes))
+
+    def _host_stage_agent_execution_envelope(
+        *,
+        node: Any,
+        state: HostPentestStageState,
+        objective: str,
+        agent_context: AgentContextResponse | None = None,
+        task_metadata: dict[str, Any] | None = None,
+    ) -> AgentNodeExecutionEnvelope:
+        context_plan_summary = _runtime_task_context_plan_summary(agent_context) if agent_context is not None else {}
+        framework_summary = (
+            _runtime_task_framework_assembly_summary(agent_context) if agent_context is not None else {}
+        )
+        tool_catalog = agent_context.tool_catalog.model_dump(mode="json") if agent_context is not None else {}
+        return build_host_node_execution_envelope(
+            node=node,
+            state=state,
+            objective=objective,
+            context_plan_summary=context_plan_summary,
+            framework_context_assembly_summary=framework_summary,
+            tool_catalog=tool_catalog,
+            task_metadata=task_metadata or {},
+        )
 
     def _host_stage_node_requires_runtime_start(node_id: str) -> bool:
         return node_id in {
@@ -8177,6 +8848,10 @@ def _record_web_surface_probe_assessment(
         "dry_run": probe_run.dry_run,
         "planned_command_count": len(probe_run.planned_commands),
         "command_result_count": len(probe_run.command_results),
+        "tool_result_envelope_count": len(probe_run.tool_result_envelopes),
+        "tool_result_envelopes": [
+            envelope.model_dump(mode="json") for envelope in probe_run.tool_result_envelopes[:24]
+        ],
         "command_failures": [failure.model_dump(mode="json") for failure in probe_run.command_failures],
         "repair_plan": probe_run.repair_plan.model_dump(mode="json") if probe_run.repair_plan else None,
         "worker_reports": [report.model_dump(mode="json") for report in probe_run.worker_reports],
@@ -8562,6 +9237,180 @@ def _web_assessment_response(
         evidence_refs=assessment.evidence_refs,
         updated_at=assessment.updated_at,
     )
+
+
+def _collect_tool_result_envelopes(
+    events: tuple[AgentEvent, ...],
+    *,
+    target_asset_ids: tuple[str, ...] = (),
+    host_run_id: str | None = None,
+    limit: int = 24,
+) -> tuple[ToolResultEnvelope, ...]:
+    selected_assets = {str(asset_id) for asset_id in target_asset_ids if str(asset_id).strip()}
+    selected_host_run_id = str(host_run_id or "").strip()
+    rows: list[ToolResultEnvelope] = []
+    seen: set[str] = set()
+    for event in reversed(events):
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        raw_envelopes = payload.get("tool_result_envelopes")
+        if not isinstance(raw_envelopes, list):
+            continue
+        for raw in reversed(raw_envelopes):
+            if not isinstance(raw, dict):
+                continue
+            try:
+                envelope = ToolResultEnvelope.model_validate(raw)
+            except ValueError:
+                continue
+            if not _tool_result_matches_context(
+                envelope,
+                target_asset_ids=selected_assets,
+                host_run_id=selected_host_run_id,
+            ):
+                continue
+            if envelope.envelope_id in seen:
+                continue
+            seen.add(envelope.envelope_id)
+            rows.append(envelope)
+            if len(rows) >= limit:
+                return _normalize_tool_result_envelope_lifecycle(tuple(rows))
+    return _normalize_tool_result_envelope_lifecycle(tuple(rows))
+
+
+def _normalize_tool_result_envelope_lifecycle(
+    envelopes: tuple[ToolResultEnvelope, ...],
+) -> tuple[ToolResultEnvelope, ...]:
+    if not envelopes:
+        return ()
+    now = datetime.now(timezone.utc)
+    by_id: dict[str, ToolResultEnvelope] = {envelope.envelope_id: envelope for envelope in envelopes}
+    latest_by_key: dict[str, ToolResultEnvelope] = {}
+    supersedes: dict[str, list[str]] = {}
+    for envelope in sorted(envelopes, key=lambda item: (item.observed_at, item.envelope_id)):
+        key = _tool_result_lifecycle_key(envelope)
+        if key and _tool_result_is_refreshable_success(envelope):
+            previous = latest_by_key.get(key)
+            if previous is not None and previous.envelope_id != envelope.envelope_id:
+                by_id[previous.envelope_id] = previous.model_copy(
+                    update={
+                        "freshness": ToolResultFreshness.SUPERSEDED,
+                        "superseded_by": envelope.envelope_id,
+                        "staleness_reason": (
+                            f"Superseded by newer {envelope.tool_family} result for the same target/tool family."
+                        ),
+                    }
+                )
+                supersedes.setdefault(envelope.envelope_id, []).append(previous.envelope_id)
+            latest_by_key[key] = envelope
+        if (
+            envelope.valid_until is not None
+            and envelope.valid_until < now
+            and by_id[envelope.envelope_id].freshness is ToolResultFreshness.FRESH
+        ):
+            by_id[envelope.envelope_id] = by_id[envelope.envelope_id].model_copy(
+                update={
+                    "freshness": ToolResultFreshness.EXPIRED,
+                    "staleness_reason": f"Observation TTL expired at {envelope.valid_until.isoformat()}",
+                }
+            )
+    for envelope_id, previous_ids in supersedes.items():
+        current = by_id.get(envelope_id)
+        if current is None:
+            continue
+        by_id[envelope_id] = current.model_copy(
+            update={
+                "supersedes": tuple(_dedupe_preserve_order((*previous_ids, *current.supersedes))),
+            }
+        )
+    return tuple(by_id[envelope.envelope_id] for envelope in envelopes if envelope.envelope_id in by_id)
+
+
+def _tool_result_is_refreshable_success(envelope: ToolResultEnvelope) -> bool:
+    if envelope.tool_family in {
+        "control_validation",
+        "exploit_execution",
+        "command_primitive",
+        "impact_validation",
+        "evidence_judge",
+    }:
+        return False
+    if envelope.tool_family not in {
+        "web_surface_probe",
+        "port_service_scan",
+        "service_fingerprint",
+        "technology_fingerprint",
+        "runtime_context_read",
+        "tool_discovery",
+    }:
+        return False
+    return str(envelope.status or "").lower() in {"success", "completed"} and envelope.returncode in {None, 0}
+
+
+def _tool_result_lifecycle_key(envelope: ToolResultEnvelope) -> str:
+    binding = envelope.target_binding
+    if envelope.tool_family == "runtime_context_read":
+        return f"{envelope.tool_family}|{envelope.request_arguments.get('uri') or envelope.input_hash}"
+    if binding is None:
+        return ""
+    keys = (
+        binding.asset_id or "",
+        binding.domain or "",
+        binding.ip or "",
+        binding.url or "",
+        binding.service or "",
+        str(binding.port or ""),
+    )
+    joined = "|".join(item for item in keys if item)
+    return f"{envelope.tool_family}|{joined}" if joined else ""
+
+
+def _tool_result_matches_context(
+    envelope: ToolResultEnvelope,
+    *,
+    target_asset_ids: set[str],
+    host_run_id: str,
+) -> bool:
+    if not target_asset_ids and not host_run_id:
+        return True
+    if host_run_id and envelope.run_id == host_run_id:
+        return True
+    binding_asset = envelope.target_binding.asset_id if envelope.target_binding is not None else ""
+    request_asset = str(envelope.request_arguments.get("asset_id") or "")
+    if target_asset_ids and (binding_asset in target_asset_ids or request_asset in target_asset_ids):
+        return True
+    return False
+
+
+def _tool_result_envelope_summary(envelope: ToolResultEnvelope) -> dict[str, Any]:
+    return {
+        "schema_version": "netsec.tool_result_envelope_summary/1",
+        "envelope_id": envelope.envelope_id,
+        "run_id": envelope.run_id,
+        "tool_id": envelope.tool_id,
+        "tool_family": envelope.tool_family,
+        "status": envelope.status,
+        "returncode": envelope.returncode,
+        "freshness": envelope.freshness.value,
+        "valid_until": envelope.valid_until.isoformat() if envelope.valid_until else None,
+        "superseded_by": envelope.superseded_by,
+        "failure_class": envelope.failure_class,
+        "failure_category": envelope.failure_category,
+        "target_asset_id": envelope.target_binding.asset_id if envelope.target_binding else "",
+        "evidence_level": envelope.evidence_level,
+        "evidence_refs": [ref.evidence_id for ref in envelope.evidence_refs[:8]],
+        "artifact_refs": [artifact.artifact_uri for artifact in envelope.artifact_refs[:6]],
+        "resource_hints": [hint.uri for hint in envelope.resource_hints[:6]],
+        "summary": _compact_event_text(envelope.summary, 420),
+        "key_facts": [
+            {
+                "type": str(fact.get("type") or ""),
+                "summary": _compact_event_text(fact.get("summary") or fact.get("title") or fact.get("url") or "", 240),
+                "status": str(fact.get("status") or ""),
+            }
+            for fact in envelope.key_facts[:6]
+            if isinstance(fact, dict)
+        ],
+    }
 
 
 def _operator_intake_history_response(
@@ -8964,6 +9813,12 @@ def _build_agent_context_response(
             include_deferred=True,
         ),
     )
+    tool_result_envelopes = _collect_tool_result_envelopes(
+        events,
+        target_asset_ids=tuple(asset.asset_id for asset in target_assets),
+        host_run_id=host_run.run_id if host_run else None,
+        limit=24,
+    )
     web_assessment = _web_assessment_response(engagement_id, assessment)
     skill_context = _build_agent_skill_context(
         target_assets=target_assets,
@@ -9066,6 +9921,7 @@ def _build_agent_context_response(
         "conversation_tail": [turn.model_dump(mode="json") for turn in intake_history.conversation_tail],
         "context_cache": intake_history.context_cache.model_dump(mode="json"),
         "conversation_memory": conversation_memory.model_dump(mode="json"),
+        "tool_result_envelopes": [envelope.model_dump(mode="json") for envelope in tool_result_envelopes],
         "skill_recommendations": [rec.model_dump(mode="json") for rec in skill_recommendations],
         "knowledge_hits": [hit.model_dump(mode="json") for hit in knowledge_hits],
         "model_provider": model_provider.model_dump(mode="json") if model_provider else None,
@@ -9090,6 +9946,7 @@ def _build_agent_context_response(
         "conversation_tail": [turn.model_dump(mode="json") for turn in intake_history.conversation_tail],
         "context_cache": intake_history.context_cache.model_dump(mode="json"),
         "conversation_memory": conversation_memory.model_dump(mode="json"),
+        "tool_result_envelopes": [envelope.model_dump(mode="json") for envelope in tool_result_envelopes],
         "skill_recommendations": [rec.model_dump(mode="json") for rec in skill_recommendations],
         "knowledge_hits": [hit.model_dump(mode="json") for hit in knowledge_hits],
         "model_provider": model_provider.model_dump(mode="json") if model_provider else None,
@@ -9119,6 +9976,7 @@ def _build_agent_context_response(
         knowledge_hits=knowledge_hits,
         skill_recommendations=skill_recommendations,
         conversation_memory=conversation_memory,
+        tool_result_envelopes=tool_result_envelopes,
         context_cache_key=intake_history.context_cache.cache_key,
     )
     if framework_context_assembly is not None:
@@ -9146,6 +10004,7 @@ def _build_agent_context_response(
         framework_context_assembly=framework_context_assembly,
         runtime_context=runtime_context,
         tool_catalog=tool_catalog,
+        tool_result_envelopes=tool_result_envelopes,
         skill_context=skill_context,
         skill_recommendations=skill_recommendations,
         knowledge_query=knowledge_query,
@@ -9175,6 +10034,7 @@ def _build_framework_context_assembly(
     knowledge_hits: tuple[KnowledgeSearchHit, ...],
     skill_recommendations: tuple[SkillRecommendation, ...],
     conversation_memory: ConversationMemorySnapshot,
+    tool_result_envelopes: tuple[ToolResultEnvelope, ...],
     context_cache_key: str,
 ) -> AgentContextAssemblyOutput | None:
     try:
@@ -9231,11 +10091,16 @@ def _build_framework_context_assembly(
                 "knowledge_hit_count": len(knowledge_hits),
                 "skill_recommendation_count": len(skill_recommendations),
                 "target_asset_count": len(target_assets),
+                "tool_result_envelope_count": len(tool_result_envelopes),
             },
             metadata={
                 "source": "control_plane_agent_context_response",
                 "flow_ready_for_handoff": flow_state.ready_for_handoff,
                 "context_fingerprint_source": "agent_context_response",
+                "tool_result_envelope_refs": [envelope.envelope_id for envelope in tool_result_envelopes[:24]],
+                "tool_result_envelope_summaries": [
+                    _tool_result_envelope_summary(envelope) for envelope in tool_result_envelopes[:12]
+                ],
             },
         )
 
@@ -10352,11 +11217,22 @@ def _host_stage_context_payload(
                 "l4_control_refs": list(state.l4_control_refs[:16]),
                 "l5_impact_refs": list(state.l5_impact_refs[:16]),
                 "evidence_refs": list(state.evidence_refs[:24]),
+                "tool_result_envelope_refs": list(state.tool_result_envelope_refs[:24]),
+                "tool_result_resource_refs": list(state.tool_result_resource_refs[:24]),
                 "knowledge_refs": list(state.knowledge_refs[:16]),
                 "skill_refs": list(state.skill_refs[:16]),
                 "tool_manifest_hashes": list(state.tool_manifest_hashes[:8]),
             },
             "metrics": state.metrics,
+            "tool_result_envelope_summaries": [
+                item
+                for item in (
+                    state.metadata.get("tool_result_envelope_summaries")
+                    if isinstance(state.metadata.get("tool_result_envelope_summaries"), list)
+                    else []
+                )[:8]
+                if isinstance(item, dict)
+            ],
         },
         "graph": {
             "graph_id": graph.graph_id,
@@ -10398,6 +11274,10 @@ def _host_stage_context_payload(
                 "next_action": task.next_action,
                 "blockers": list(task.blockers[:8]),
                 "evidence_refs": list(task.evidence_refs[:16]),
+                "agent_execution_envelope_id": task.agent_execution_envelope_id,
+                "reasoning_patterns": list(task.reasoning_patterns[:8]),
+                "tool_intent_count": task.tool_intent_count,
+                "resource_read_intent_count": task.resource_read_intent_count,
             }
             for task in response.node_tasks
         ],
@@ -10410,6 +11290,11 @@ def _host_stage_context_payload(
             "planning_policy": (
                 "The LLM may choose tactics inside the approved target envelope; platform state, evidence refs, and explicit "
                 "operator gates decide durable transitions and high-risk execution."
+            ),
+            "tool_result_policy": (
+                "Use tool_result_envelope_summaries and tool_result_envelope_refs as the hot observation lane. "
+                "Use tool_result_resource_refs with resource_read head/tail/range/grep/jsonpath only when exact "
+                "target output, failure traceback, parser detail, or evidence judgement requires raw lines."
             ),
         },
     }
@@ -10517,14 +11402,45 @@ def _host_stage_skill_refs(
 def _host_stage_service_refs(host_run: HostRunRecord, events: tuple[AgentEvent, ...]) -> tuple[str, ...]:
     refs = [str(item.get("service_id") or item.get("id") or item) for item in host_run.handoff.service_findings]
     refs.extend(_host_stage_refs_from_events(events, host_run.run_id, ("service_finding_refs", "service_refs", "l1_refs")))
+    refs.extend(_host_stage_service_refs_from_tool_envelopes(events, host_run.run_id))
     if host_run.handoff.target.service:
         refs.append(f"handoff-service:{host_run.handoff.target.service}:{host_run.handoff.target.port or 'any'}")
+    return _dedupe_preserve_order(refs)
+
+
+def _host_stage_service_refs_from_tool_envelopes(events: tuple[AgentEvent, ...], run_id: str) -> tuple[str, ...]:
+    refs: list[str] = []
+    for envelope in _collect_tool_result_envelopes(events, host_run_id=run_id, limit=80):
+        for fact in envelope.key_facts:
+            if not isinstance(fact, dict):
+                continue
+            fact_type = str(fact.get("type") or fact.get("kind") or "").lower()
+            service = str(fact.get("service") or fact.get("protocol") or "").strip()
+            port = str(fact.get("port") or "").strip()
+            if fact_type not in {"service_observation", "open_port", "service_fingerprint"} and not (service or port):
+                continue
+            label = ":".join(part for part in (service or "service", port or "any") if part)
+            refs.append(f"tool_result:{envelope.envelope_id}:l1:{label}")
     return _dedupe_preserve_order(refs)
 
 
 def _host_stage_hypothesis_refs(host_run: HostRunRecord, events: tuple[AgentEvent, ...]) -> tuple[str, ...]:
     refs = [finding.finding_id for finding in host_run.handoff.hypotheses]
     refs.extend(_host_stage_refs_from_events(events, host_run.run_id, ("hypothesis_refs", "candidate_finding_refs", "l2_refs")))
+    return _dedupe_preserve_order(refs)
+
+
+def _host_stage_tool_result_resource_refs(envelopes: tuple[ToolResultEnvelope, ...]) -> tuple[str, ...]:
+    refs: list[str] = []
+    for envelope in envelopes:
+        refs.extend(str(hint.uri or "").strip() for hint in envelope.resource_hints if str(hint.uri or "").strip())
+        refs.extend(
+            str(artifact.artifact_uri or "").strip()
+            for artifact in envelope.artifact_refs
+            if str(artifact.artifact_uri or "").strip()
+        )
+        if envelope.envelope_id:
+            refs.append(f"netsec://tool-result-envelope/{envelope.envelope_id}")
     return _dedupe_preserve_order(refs)
 
 

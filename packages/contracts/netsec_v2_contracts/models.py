@@ -115,6 +115,40 @@ class AgentActionRisk(StrEnum):
     HIGH_RISK_GATE = "high_risk_gate"
 
 
+class ToolResultFreshness(StrEnum):
+    FRESH = "fresh"
+    STALE = "stale"
+    SUPERSEDED = "superseded"
+    EXPIRED = "expired"
+    UNKNOWN = "unknown"
+
+
+class ToolArtifactKind(StrEnum):
+    RAW_STDOUT = "raw_stdout"
+    RAW_STDERR = "raw_stderr"
+    COMBINED = "combined"
+    STRUCTURED_JSON = "structured_json"
+    SCREENSHOT = "screenshot"
+    LOG = "log"
+    OTHER = "other"
+
+
+class ToolResultContextLane(StrEnum):
+    PINNED = "pinned"
+    HOT = "hot"
+    RETRIEVED = "retrieved"
+    DEFERRED = "deferred"
+
+
+class ToolResourceReadMode(StrEnum):
+    HEAD = "head"
+    TAIL = "tail"
+    RANGE = "range"
+    GREP = "grep"
+    JSONPATH = "jsonpath"
+    FULL = "full"
+
+
 class LayeredQuotas(ContractModel):
     passive_candidates: int = Field(default=10_000, ge=0)
     dns_verification: int = Field(default=5_000, ge=0)
@@ -214,6 +248,166 @@ class EvidenceReference(ContractModel):
     evidence_type: EvidenceType
     observed_at: datetime = Field(default_factory=utc_now)
     confidence: float = Field(default=1.0, ge=0.0, le=1.0)
+
+
+class ToolArtifactReference(ContractModel):
+    schema_version: Literal["v2.contracts/1"] = SCHEMA_VERSION
+    artifact_uri: str = Field(min_length=1)
+    artifact_hash: str | None = None
+    artifact_kind: ToolArtifactKind = ToolArtifactKind.OTHER
+    mime_type: str = Field(default="text/plain", min_length=1)
+    byte_count: int | None = Field(default=None, ge=0)
+    preview: str = Field(default="", max_length=1200)
+    read_modes: tuple[str, ...] = Field(default=("head", "tail", "range", "grep"))
+
+    @field_validator("read_modes")
+    @classmethod
+    def normalize_read_modes(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        allowed = {"head", "tail", "range", "grep", "jsonpath", "full"}
+        modes = tuple(dict.fromkeys(str(item).strip().lower() for item in value if str(item).strip()))
+        invalid = tuple(item for item in modes if item not in allowed)
+        if invalid:
+            raise ValueError(f"unsupported artifact read modes: {invalid}")
+        return modes or ("head", "tail", "range", "grep")
+
+
+class ToolResourceReadHint(ContractModel):
+    schema_version: Literal["v2.contracts/1"] = SCHEMA_VERSION
+    uri: str = Field(min_length=1)
+    label: str = Field(default="", max_length=160)
+    reason: str = Field(default="", max_length=500)
+    read_modes: tuple[str, ...] = Field(default=("head", "tail", "range", "grep"))
+    suggested_query: str = Field(default="", max_length=260)
+    max_preview_chars: int = Field(default=4000, ge=1, le=200_000)
+
+    @field_validator("read_modes")
+    @classmethod
+    def normalize_read_modes(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        allowed = {"head", "tail", "range", "grep", "jsonpath", "full"}
+        modes = tuple(dict.fromkeys(str(item).strip().lower() for item in value if str(item).strip()))
+        invalid = tuple(item for item in modes if item not in allowed)
+        if invalid:
+            raise ValueError(f"unsupported resource read modes: {invalid}")
+        return modes or ("head", "tail", "range", "grep")
+
+
+class ToolResourceReadRequest(ContractModel):
+    """Focused on-demand read of a deferred tool artifact/resource.
+
+    Agents should request a narrow slice first, then expand only when exact
+    evidence, parser repair, or failure attribution requires it.
+    """
+
+    schema_version: Literal["v2.contracts/1"] = SCHEMA_VERSION
+    actor_id: str = Field(default="agent", min_length=1, max_length=120)
+    uri: str = Field(min_length=1)
+    mode: ToolResourceReadMode = ToolResourceReadMode.HEAD
+    query: str = Field(default="", max_length=1000)
+    start_line: int | None = Field(default=None, ge=1)
+    line_count: int = Field(default=80, ge=1, le=2000)
+    context_lines: int = Field(default=1, ge=0, le=12)
+    max_matches: int = Field(default=40, ge=1, le=500)
+    max_chars: int = Field(default=8000, ge=1, le=200_000)
+    case_sensitive: bool = False
+    expected_hash: str | None = Field(default=None, max_length=160)
+    reason: str = Field(default="", max_length=600)
+
+
+class ToolResourceReadMatch(ContractModel):
+    schema_version: Literal["v2.contracts/1"] = SCHEMA_VERSION
+    line_number: int = Field(ge=1)
+    text: str = Field(default="", max_length=4000)
+    before: tuple[str, ...] = Field(default_factory=tuple)
+    after: tuple[str, ...] = Field(default_factory=tuple)
+
+
+class ToolResourceReadResponse(ContractModel):
+    schema_version: Literal["v2.contracts/1"] = SCHEMA_VERSION
+    uri: str = Field(min_length=1)
+    resolved_uri: str = Field(default="", max_length=2000)
+    mode: ToolResourceReadMode
+    status: Literal["ok", "not_found", "blocked", "unsupported", "error"] = "ok"
+    mime_type: str = Field(default="text/plain", max_length=120)
+    artifact_hash: str = Field(default="", max_length=160)
+    byte_count: int = Field(default=0, ge=0)
+    line_count: int = Field(default=0, ge=0)
+    returned_line_start: int | None = Field(default=None, ge=1)
+    returned_line_end: int | None = Field(default=None, ge=1)
+    text: str = Field(default="", max_length=200_000)
+    matches: tuple[ToolResourceReadMatch, ...] = Field(default_factory=tuple)
+    json_value: Any | None = None
+    truncated: bool = False
+    cacheable: bool = True
+    source_envelope_id: str = Field(default="", max_length=160)
+    evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
+    warnings: tuple[str, ...] = Field(default_factory=tuple)
+
+
+class ToolResultContextPolicy(ContractModel):
+    schema_version: Literal["v2.contracts/1"] = SCHEMA_VERSION
+    lane: ToolResultContextLane = ToolResultContextLane.HOT
+    summary_in_prompt: bool = True
+    facts_in_prompt: bool = True
+    raw_body_in_prompt: bool = False
+    cacheable: bool = True
+    token_budget_hint: int = Field(default=900, ge=0)
+    max_prompt_chars: int = Field(default=1400, ge=0, le=20_000)
+    refresh_policy: str = Field(
+        default="Keep compact facts hot; load raw artifacts on demand through resource_read/local_file_read.",
+        max_length=500,
+    )
+
+
+class ToolResultEnvelope(ContractModel):
+    """Versioned, model-facing summary for one tool execution.
+
+    The envelope is the stable bridge between raw tool artifacts and LLM
+    planning.  It keeps exact evidence addressable without forcing long
+    stdout/stderr into every prompt turn.
+    """
+
+    schema_version: Literal["v2.contracts/1"] = SCHEMA_VERSION
+    envelope_id: str = Field(min_length=1)
+    engagement_id: str | None = None
+    run_id: str | None = None
+    agent_role: str = Field(default="", max_length=120)
+    worker_kind: str = Field(default="", max_length=120)
+    tool_id: str = Field(min_length=1)
+    tool_family: str = Field(default="", max_length=120)
+    tool_version: str = Field(default="", max_length=160)
+    command: tuple[str, ...] = Field(default_factory=tuple)
+    request_arguments: dict[str, Any] = Field(default_factory=dict)
+    status: str = Field(min_length=1, max_length=80)
+    returncode: int | None = None
+    summary: str = Field(default="", max_length=1600)
+    key_facts: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
+    parsed_findings_preview: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
+    analyst_findings: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
+    failure_category: str = Field(default="", max_length=160)
+    failure_class: str = Field(default="", max_length=160)
+    target_binding: TargetBinding | None = None
+    evidence_level: str = Field(default="", max_length=80)
+    evidence_refs: tuple[EvidenceReference, ...] = Field(default_factory=tuple)
+    artifact_refs: tuple[ToolArtifactReference, ...] = Field(default_factory=tuple)
+    resource_hints: tuple[ToolResourceReadHint, ...] = Field(default_factory=tuple)
+    observed_at: datetime = Field(default_factory=utc_now)
+    valid_until: datetime | None = None
+    freshness: ToolResultFreshness = ToolResultFreshness.FRESH
+    supersedes: tuple[str, ...] = Field(default_factory=tuple)
+    superseded_by: str | None = None
+    staleness_reason: str = Field(default="", max_length=600)
+    input_hash: str = Field(default="", max_length=160)
+    output_hash: str = Field(default="", max_length=160)
+    context_policy: ToolResultContextPolicy = Field(default_factory=ToolResultContextPolicy)
+    warnings: tuple[str, ...] = Field(default_factory=tuple)
+
+    @model_validator(mode="after")
+    def validate_lifecycle_reason(self) -> ToolResultEnvelope:
+        if self.freshness in {ToolResultFreshness.STALE, ToolResultFreshness.EXPIRED} and not self.staleness_reason:
+            raise ValueError("stale or expired tool results require staleness_reason")
+        if self.freshness is ToolResultFreshness.SUPERSEDED and not (self.superseded_by or self.staleness_reason):
+            raise ValueError("superseded tool results require superseded_by or staleness_reason")
+        return self
 
 
 class AssetRelation(ContractModel):
