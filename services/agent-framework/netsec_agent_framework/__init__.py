@@ -44,6 +44,11 @@ from .service_handlers import (
     AgentGraphServiceResult,
     build_service_node_handlers,
 )
+from .context_chain import (
+    AgentContextAssemblyInput,
+    AgentContextAssemblyOutput,
+    build_agent_context_assembly_chain,
+)
 
 __all__ = [
     "AgentFrameworkComponent",
@@ -59,6 +64,8 @@ __all__ = [
     "AgentGraphServiceCall",
     "AgentGraphServiceCaller",
     "AgentGraphServiceResult",
+    "AgentContextAssemblyInput",
+    "AgentContextAssemblyOutput",
     "HostPentestLangGraphState",
     "HostPentestStageState",
     "AgentFrameworkCheckpointPolicy",
@@ -75,6 +82,7 @@ __all__ = [
     "compile_host_pentest_langgraph",
     "build_netsec_dry_run_node_handlers",
     "build_service_node_handlers",
+    "build_agent_context_assembly_chain",
     "global_state_to_langgraph_state",
     "host_stage_state_to_langgraph_state",
     "langgraph_state_to_global_state",

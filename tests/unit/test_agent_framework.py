@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 from netsec_agent_framework import (  # noqa: E402
     HostPentestStageState,
     NetSecAgentGlobalState,
+    build_agent_context_assembly_chain,
     build_host_pentest_graph_spec,
     build_netsec_v2_graph_spec,
     build_netsec_v2_migration_plan,
@@ -32,6 +33,7 @@ from netsec_agent_framework.langgraph_backend import (  # noqa: E402
     global_state_to_langgraph_state,
     langgraph_state_to_global_state,
 )
+from netsec_agent_framework.langchain_adapters import AgentFrameworkDependencyError as LangChainAdapterDependencyError  # noqa: E402
 from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore, ServerSettings, create_app  # noqa: E402
 from netsec_v2_contracts import (  # noqa: E402
     AssetType,
@@ -229,6 +231,75 @@ def test_langgraph_compile_reports_missing_dependency_or_compiles() -> None:
         }
     )
     assert host_result["visited_nodes"][0] == "host_pentest"
+
+
+def test_langchain_context_assembly_chain_builds_cited_prompt_envelope() -> None:
+    def fake_knowledge_search(query: str, filters: dict[str, object]) -> list[dict[str, object]]:
+        assert "host_pentest" in query
+        assert filters["stage"] == "host"
+        return [
+            {
+                "source": {"source_id": "kb-nginx-1", "trust_level": "builtin_reviewed"},
+                "chunk": {"chunk_id": "chunk-1", "text": "Validate nginx exposure with target-side evidence."},
+                "citation": {
+                    "source_id": "kb-nginx-1",
+                    "chunk_id": "chunk-1",
+                    "trust_level": "builtin_reviewed",
+                    "ttl_state": "fresh",
+                    "usage_policy": "cite_only",
+                },
+            }
+        ]
+
+    try:
+        chain = build_agent_context_assembly_chain(knowledge_search=fake_knowledge_search)
+    except LangChainAdapterDependencyError as exc:
+        assert "LangChain Core is not installed" in str(exc)
+        return
+
+    output = chain.invoke(
+        {
+            "global_state": NetSecAgentGlobalState(
+                engagement_id="eng-ctx-1",
+                current_node="host_pentest",
+                current_phase="host_pentest",
+                operator_intent="validate approved nginx target",
+                scope_snapshot_id="scope-1",
+                approved_asset_ids=("asset-1",),
+                selected_target_ids=("asset-1",),
+                host_run_ids=("host-run-1",),
+                evidence_refs=("ev-web-1",),
+                knowledge_refs=("kb-seed-1",),
+                skill_refs=("web-safe-recon",),
+                conversation_memory_refs=("memory-1",),
+                context_cache_key="ctx-cache-1",
+                next_action="Continue Host proof-loop with cited context.",
+            ).model_dump(mode="json"),
+            "agent_role": "host_pentest",
+            "current_phase": "host",
+            "knowledge_filters": {"stage": "host"},
+            "selected_skill_refs": ["nginx-host-validation"],
+            "context_plan": {
+                "objective": "host_pentest nginx validation",
+                "query_focus": ["nginx", "management exposure"],
+                "tool_preflight": {
+                    "bootstrap_tool_ids": ["tool_search", "tool_detail", "resource_read", "prompt_get", "tool_call"],
+                    "native_callable_tool_ids": ["kali_bash_exec", "nmap_scan"],
+                    "missing_required_tool_ids": [],
+                    "gated_tool_ids": ["metasploit_run_module"],
+                },
+            },
+        }
+    )
+
+    assert output["schema_version"] == "netsec.agent_context_assembly/1"
+    assert output["agent_role"] == "host_pentest"
+    assert output["retrieval_documents"][0]["source_id"] == "kb-nginx-1"
+    assert output["citations"][0]["chunk_id"] == "chunk-1"
+    assert "Command Primitive" in output["system_prompt"]
+    assert output["tool_contract"]["native_callable_tool_ids"] == ["kali_bash_exec", "nmap_scan"]
+    assert output["compression_policy"]["strategy"] == "pinned_hot_retrieved_deferred"
+    assert "ev-web-1" in output["context_sections"]["pinned_refs"]["evidence"]
 
 
 def test_control_plane_exposes_agent_framework_overview() -> None:

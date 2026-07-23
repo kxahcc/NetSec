@@ -1,0 +1,360 @@
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Callable
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from .langchain_adapters import AgentFrameworkDependencyError, KnowledgeSearchCaller, build_knowledge_search_runnable, build_prompt_template
+from .state import NetSecAgentGlobalState
+
+
+class AgentContextAssemblyInput(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    schema_version: Literal["netsec.agent_context_assembly_input/1"] = "netsec.agent_context_assembly_input/1"
+    global_state: NetSecAgentGlobalState = Field(default_factory=NetSecAgentGlobalState)
+    agent_role: str = "supervisor"
+    current_phase: str = ""
+    objective: str = ""
+    context_plan: dict[str, Any] = Field(default_factory=dict)
+    tool_catalog: dict[str, Any] = Field(default_factory=dict)
+    knowledge_query: str = ""
+    knowledge_filters: dict[str, Any] = Field(default_factory=dict)
+    max_knowledge_results: int = Field(default=5, ge=0, le=20)
+    selected_skill_refs: tuple[str, ...] = Field(default_factory=tuple)
+    conversation_memory_refs: tuple[str, ...] = Field(default_factory=tuple)
+    extra_context: dict[str, Any] = Field(default_factory=dict)
+
+
+class AgentContextAssemblyOutput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal["netsec.agent_context_assembly/1"] = "netsec.agent_context_assembly/1"
+    agent_role: str
+    current_phase: str
+    objective: str
+    context_fingerprint: str
+    system_prompt: str
+    task_prompt: str
+    context_sections: dict[str, Any] = Field(default_factory=dict)
+    retrieval_documents: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
+    citations: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
+    tool_contract: dict[str, Any] = Field(default_factory=dict)
+    compression_policy: dict[str, Any] = Field(default_factory=dict)
+    warnings: tuple[str, ...] = Field(default_factory=tuple)
+
+
+def build_agent_context_assembly_chain(
+    *,
+    knowledge_search: KnowledgeSearchCaller | None = None,
+) -> Any:
+    """Build an LCEL chain that assembles model-facing NetSec Agent context.
+
+    The chain intentionally does not call a chat model. It prepares the compact
+    prompt/context envelope consumed by Supervisor, Web Asset and Host Pentest
+    agents. Tool execution, search import, evidence mutation and Skill publish
+    remain behind first-party services.
+    """
+
+    try:
+        from langchain_core.runnables import RunnableLambda
+    except ImportError as exc:  # pragma: no cover - exercised when optional deps absent
+        raise AgentFrameworkDependencyError(
+            "LangChain Core is not installed. Install requirements.txt before enabling Agent context assembly chains."
+        ) from exc
+
+    knowledge_runnable = build_knowledge_search_runnable(knowledge_search) if knowledge_search else None
+
+    normalize = RunnableLambda(_normalize_input)
+    retrieve = RunnableLambda(lambda payload: _retrieve_context(payload, knowledge_runnable=knowledge_runnable))
+    assemble = RunnableLambda(_assemble_output)
+    return normalize | retrieve | assemble
+
+
+def _normalize_input(payload: Any) -> dict[str, Any]:
+    if isinstance(payload, AgentContextAssemblyInput):
+        model = payload
+    elif isinstance(payload, NetSecAgentGlobalState):
+        model = AgentContextAssemblyInput(global_state=payload)
+    elif isinstance(payload, dict):
+        model = AgentContextAssemblyInput.model_validate(payload)
+    else:
+        raise TypeError(f"Unsupported Agent context assembly payload: {type(payload).__name__}")
+    state = model.global_state
+    role = model.agent_role or _role_from_state(state)
+    phase = model.current_phase or state.current_phase
+    objective = model.objective or model.context_plan.get("objective") or state.operator_intent or state.next_action
+    query = model.knowledge_query or _knowledge_query_from_context(model, role=role, phase=phase)
+    skill_refs = tuple(_dedupe([*state.skill_refs, *state.loaded_skill_names, *model.selected_skill_refs]))
+    memory_refs = tuple(_dedupe([*state.conversation_memory_refs, *model.conversation_memory_refs]))
+    return {
+        "input": model.model_copy(
+            update={
+                "agent_role": role,
+                "current_phase": phase,
+                "objective": str(objective or ""),
+                "knowledge_query": query,
+                "selected_skill_refs": skill_refs,
+                "conversation_memory_refs": memory_refs,
+            }
+        ),
+        "retrieved_documents": [],
+        "warnings": [],
+    }
+
+
+def _retrieve_context(payload: dict[str, Any], *, knowledge_runnable: Any | None) -> dict[str, Any]:
+    model: AgentContextAssemblyInput = payload["input"]
+    warnings = list(payload.get("warnings") or [])
+    documents: list[Any] = []
+    if knowledge_runnable is not None and model.knowledge_query and model.max_knowledge_results:
+        documents = list(
+            knowledge_runnable.invoke(
+                {
+                    "query": model.knowledge_query,
+                    "filters": model.knowledge_filters,
+                }
+            )
+        )[: model.max_knowledge_results]
+    elif not model.knowledge_query:
+        warnings.append("Knowledge query is empty; context assembly will rely on state, Skills, tools, and memory.")
+    else:
+        warnings.append("Knowledge Runnable is not attached; retrieved context lane is skipped.")
+    return {**payload, "retrieved_documents": documents, "warnings": warnings}
+
+
+def _assemble_output(payload: dict[str, Any]) -> dict[str, Any]:
+    model: AgentContextAssemblyInput = payload["input"]
+    state = model.global_state
+    documents = tuple(_document_record(document) for document in payload.get("retrieved_documents") or ())
+    citations = tuple(record["metadata"].get("citation", {}) for record in documents if record["metadata"].get("citation"))
+    warnings = list(payload.get("warnings") or [])
+    warnings.extend(_context_warnings(model, retrieved_documents=documents))
+    context_sections = _context_sections(model, documents=documents)
+    tool_contract = _tool_contract(model.tool_catalog, context_plan=model.context_plan)
+    compression_policy = _compression_policy(model, documents=documents)
+    prompt_values = _render_prompts(
+        agent_role=model.agent_role,
+        current_phase=model.current_phase,
+        objective=model.objective,
+        state=state,
+        context_sections=context_sections,
+        tool_contract=tool_contract,
+    )
+    output = AgentContextAssemblyOutput(
+        agent_role=model.agent_role,
+        current_phase=model.current_phase,
+        objective=model.objective,
+        context_fingerprint=_fingerprint(
+            {
+                "state": state.model_dump(mode="json"),
+                "context_plan": model.context_plan,
+                "tool_contract": tool_contract,
+                "sections": context_sections,
+                "citations": citations,
+            }
+        ),
+        system_prompt=prompt_values["system_prompt"],
+        task_prompt=prompt_values["task_prompt"],
+        context_sections=context_sections,
+        retrieval_documents=documents,
+        citations=citations,
+        tool_contract=tool_contract,
+        compression_policy=compression_policy,
+        warnings=tuple(_dedupe(warnings)[:12]),
+    )
+    return output.model_dump(mode="json")
+
+
+def _render_prompts(
+    *,
+    agent_role: str,
+    current_phase: str,
+    objective: str,
+    state: NetSecAgentGlobalState,
+    context_sections: dict[str, Any],
+    tool_contract: dict[str, Any],
+) -> dict[str, str]:
+    system_template = build_prompt_template(
+        (
+            "You are NetSec Agent role={agent_role}, phase={current_phase}. "
+            "Think iteratively like a senior penetration engineer inside the approved engagement. "
+            "Use Knowledge and Skills as cited guidance, Tool Runtime for actions, and Evidence refs for claims. "
+            "Do not collapse candidate signals, attempts, RCE, Command Primitive, L4, or L5 into the same success level."
+        )
+    )
+    task_template = build_prompt_template(
+        (
+            "Objective: {objective}\n"
+            "State: node={current_node}; phase={current_phase}; next={next_action}\n"
+            "Pinned refs: scope={scope_snapshot_id}; assets={approved_assets}; host_runs={host_runs}\n"
+            "Retrieved refs: knowledge={knowledge_refs}; skills={skill_refs}; evidence={evidence_refs}; memory={memory_refs}\n"
+            "Tool policy: {tool_policy}\n"
+            "Compression: pinned/hot context stays in prompt; deferred artifacts must be loaded by resource_read/tool_detail."
+        )
+    )
+    system_value = system_template.invoke({"agent_role": agent_role, "current_phase": current_phase})
+    task_value = task_template.invoke(
+        {
+            "objective": objective or state.next_action,
+            "current_node": state.current_node,
+            "current_phase": current_phase,
+            "next_action": state.next_action,
+            "scope_snapshot_id": state.scope_snapshot_id,
+            "approved_assets": ", ".join(state.approved_asset_ids[:8]) or "none",
+            "host_runs": ", ".join(state.host_run_ids[:8]) or "none",
+            "knowledge_refs": ", ".join(context_sections["retrieved_refs"]["knowledge"][:8]) or "none",
+            "skill_refs": ", ".join(context_sections["retrieved_refs"]["skills"][:8]) or "none",
+            "evidence_refs": ", ".join(context_sections["pinned_refs"]["evidence"][:8]) or "none",
+            "memory_refs": ", ".join(context_sections["hot_refs"]["memory"][:8]) or "none",
+            "tool_policy": tool_contract.get("tool_call_policy") or "",
+        }
+    )
+    return {"system_prompt": _prompt_to_text(system_value), "task_prompt": _prompt_to_text(task_value)}
+
+
+def _context_sections(model: AgentContextAssemblyInput, *, documents: tuple[dict[str, Any], ...]) -> dict[str, Any]:
+    state = model.global_state
+    return {
+        "pinned_refs": {
+            "scope_snapshot_id": state.scope_snapshot_id,
+            "approved_assets": list(state.approved_asset_ids[:20]),
+            "selected_targets": list(state.selected_target_ids[:20]),
+            "host_runs": list(state.host_run_ids[:20]),
+            "evidence": list(state.evidence_refs[:24]),
+            "tool_manifest_hashes": list(state.tool_manifest_hashes[:12]),
+        },
+        "hot_refs": {
+            "current_node": state.current_node,
+            "current_phase": model.current_phase,
+            "next_action": state.next_action,
+            "blockers": list(state.blockers[:12]),
+            "repair_actions": list(state.repair_actions[:12]),
+            "memory": list(model.conversation_memory_refs[:16]),
+        },
+        "retrieved_refs": {
+            "knowledge": list(_dedupe([*state.knowledge_refs, *[_doc_source_id(doc) for doc in documents]])[:20]),
+            "skills": list(model.selected_skill_refs[:20]),
+            "citations": [doc["metadata"].get("citation", {}) for doc in documents[:8]],
+        },
+        "deferred_refs": {
+            "context_cache_key": state.context_cache_key,
+            "artifact_policy": "Load raw outputs, screenshots, checkpoints, and tool manifests on demand; keep only refs in prompt.",
+        },
+        "extra_context": model.extra_context,
+    }
+
+
+def _tool_contract(tool_catalog: dict[str, Any], *, context_plan: dict[str, Any]) -> dict[str, Any]:
+    tool_preflight = context_plan.get("tool_preflight") if isinstance(context_plan.get("tool_preflight"), dict) else {}
+    bootstrap = _strings(tool_preflight.get("bootstrap_tool_ids") or tool_catalog.get("bootstrap_tool_ids"))
+    native = _strings(tool_preflight.get("native_callable_tool_ids") or tool_catalog.get("native_callable_tool_ids"))
+    external = _strings(tool_preflight.get("external_mcp_tool_ids") or tool_catalog.get("external_mcp_tool_ids"))
+    missing = _strings(tool_preflight.get("missing_required_tool_ids") or tool_catalog.get("missing_required_tool_ids"))
+    gated = _strings(tool_preflight.get("gated_tool_ids") or tool_catalog.get("gated_tool_ids"))
+    return {
+        "bootstrap_tool_ids": bootstrap[:12],
+        "native_callable_tool_ids": native[:24],
+        "external_mcp_tool_ids": external[:12],
+        "missing_required_tool_ids": missing[:12],
+        "gated_tool_ids": gated[:12],
+        "tool_call_policy": (
+            "Use bootstrap function tools to search/load details/resources/prompts, then call native Tool Runtime adapters. "
+            "External MCP is optional and must be reviewed/approved before model-visible use."
+        ),
+    }
+
+
+def _compression_policy(model: AgentContextAssemblyInput, *, documents: tuple[dict[str, Any], ...]) -> dict[str, Any]:
+    return {
+        "strategy": "pinned_hot_retrieved_deferred",
+        "pinned_budget_hint": 1600,
+        "hot_budget_hint": 2200,
+        "retrieved_budget_hint": min(6000, max(800, len(documents) * 700)),
+        "deferred_policy": "Use resource refs instead of raw artifact bodies; refresh with resource_read when the model needs exact evidence.",
+        "cache_keys": list(_dedupe([model.global_state.context_cache_key, *model.conversation_memory_refs])[:12]),
+    }
+
+
+def _context_warnings(model: AgentContextAssemblyInput, *, retrieved_documents: tuple[dict[str, Any], ...]) -> tuple[str, ...]:
+    warnings = []
+    if model.agent_role == "host_pentest" and not model.global_state.host_run_ids:
+        warnings.append("Host context assembly has no host_run_ids; run target selection/handoff before Host execution.")
+    if not model.selected_skill_refs:
+        warnings.append("No Skill refs selected or loaded; model should use skill_search before repeating complex tool sequences.")
+    if model.knowledge_query and not retrieved_documents:
+        warnings.append("Knowledge query produced no retrieved documents; rely on tool feedback and retry RAG after facts sharpen.")
+    return tuple(warnings)
+
+
+def _knowledge_query_from_context(model: AgentContextAssemblyInput, *, role: str, phase: str) -> str:
+    state = model.global_state
+    focus = [
+        model.objective,
+        role,
+        phase,
+        state.operator_intent,
+        state.next_action,
+        *state.approved_asset_ids[:8],
+        *state.evidence_refs[:8],
+        *state.skill_refs[:8],
+    ]
+    plan_focus = model.context_plan.get("query_focus") if isinstance(model.context_plan.get("query_focus"), list) else []
+    focus.extend(str(item) for item in plan_focus[:12])
+    return " ".join(_dedupe(focus)[:24])
+
+
+def _role_from_state(state: NetSecAgentGlobalState) -> str:
+    if state.current_phase.startswith("host") or state.host_run_ids:
+        return "host_pentest"
+    if state.current_phase.startswith("web") or state.approved_asset_ids:
+        return "web_asset_intelligence"
+    return "supervisor"
+
+
+def _document_record(document: Any) -> dict[str, Any]:
+    metadata = dict(getattr(document, "metadata", {}) or {})
+    return {
+        "page_content": str(getattr(document, "page_content", "") or ""),
+        "metadata": metadata,
+        "source_id": str(metadata.get("source_id") or ""),
+        "chunk_id": str(metadata.get("chunk_id") or ""),
+    }
+
+
+def _doc_source_id(document: dict[str, Any]) -> str:
+    return str(document.get("source_id") or document.get("metadata", {}).get("source_id") or "")
+
+
+def _prompt_to_text(value: Any) -> str:
+    if hasattr(value, "to_string"):
+        return str(value.to_string())
+    return str(value)
+
+
+def _fingerprint(value: Any) -> str:
+    data = json.dumps(value, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(data).hexdigest()
+
+
+def _strings(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value] if value else []
+    if isinstance(value, (list, tuple, set)):
+        return [str(item) for item in value if str(item)]
+    return []
+
+
+def _dedupe(values: Any) -> tuple[str, ...]:
+    seen: set[str] = set()
+    result: list[str] = []
+    for raw in values or ():
+        value = str(raw or "").strip()
+        if not value or value in seen:
+            continue
+        seen.add(value)
+        result.append(value)
+    return tuple(result)
