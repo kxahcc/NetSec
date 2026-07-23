@@ -367,6 +367,26 @@ export const api = {
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/host-runs/evidence-syncs/${encodeURIComponent(syncId)}`),
   report: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/report`),
   hostRuns: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/host-runs`),
+  hostStageFrameworkState: (engagementId: string, runId: string) =>
+    requestJson(
+      `/engagements/${encodeURIComponent(engagementId)}/host-runs/${encodeURIComponent(runId)}/agent-framework/state`,
+    ),
+  materializeHostStageFrameworkTasks: (engagementId: string, runId: string, body: unknown) =>
+    requestJson(
+      `/engagements/${encodeURIComponent(engagementId)}/host-runs/${encodeURIComponent(runId)}/agent-framework:materialize`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+    ),
+  runHostStageFramework: (engagementId: string, runId: string, body: unknown) =>
+    requestJson(
+      `/engagements/${encodeURIComponent(engagementId)}/host-runs/${encodeURIComponent(runId)}/agent-framework:run`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+    ),
   previewHandoff: (engagementId: string, body: unknown) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/handoffs:preview`, {
       method: "POST",

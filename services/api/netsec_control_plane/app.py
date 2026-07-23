@@ -39,15 +39,19 @@ from netsec_agent_framework import (
     AgentGraphRunRequest,
     AgentGraphRunResponse,
     AgentGraphSpec,
+    HostPentestStageState,
     LLMIntakeRouter,
     NetSecAgentGlobalState,
     build_host_pentest_graph_spec,
     build_agent_context_assembly_chain,
     build_netsec_v2_graph_spec,
     build_netsec_v2_migration_plan,
+    compile_host_pentest_langgraph,
     detect_agent_framework_stack,
+    host_stage_state_to_langgraph_state,
     run_netsec_v2_graph,
 )
+from netsec_agent_framework.langgraph_backend import AgentFrameworkDependencyError
 from netsec_agent_framework.langchain_adapters import AgentFrameworkDependencyError as AgentFrameworkAdapterDependencyError
 from netsec_skill_service import NetSecSkill, SkillRecommendation, SkillRecommendationContext, SkillRegistry, SkillStatus
 from netsec_skill_service import (
@@ -253,6 +257,7 @@ _SAFE_RUNTIME_DISPATCH_WORKERS = {
     "host_handoff",
     "knowledge_retriever",
     "skill_loader",
+    "skill_distiller",
     "evidence_judge",
 }
 _DEFAULT_RUNTIME_DISPATCH_WORKERS = (
@@ -263,8 +268,12 @@ _DEFAULT_RUNTIME_DISPATCH_WORKERS = (
     "host_handoff",
     "knowledge_retriever",
     "skill_loader",
+    "skill_distiller",
     "evidence_judge",
 )
+_EXPLICIT_RUNTIME_DISPATCH_WORKERS = {
+    "host_pentest",
+}
 
 
 class EngagementResponse(BaseModel):
@@ -1272,6 +1281,114 @@ class HostRunPrepareResponse(BaseModel):
     model_provider: RoleModelProviderStatus
     host_runs: tuple[HostRunRecord, ...]
     event: AgentEvent
+
+
+class HostStageNodeRuntimeTaskSummary(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal["netsec.host_stage_node_task/1"] = "netsec.host_stage_node_task/1"
+    node_id: str
+    node_title: str = ""
+    task_id: str
+    status: str
+    phase: str
+    priority: int = 0
+    depends_on_task_ids: tuple[str, ...] = Field(default_factory=tuple)
+    blockers: tuple[str, ...] = Field(default_factory=tuple)
+    evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
+    next_action: str = ""
+    requires_explicit_host_runtime_start: bool = False
+    requires_human_gate: bool = False
+    context_fingerprint: str = ""
+
+
+class HostStageFrameworkStateResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal["netsec.host_stage_framework_state/1"] = "netsec.host_stage_framework_state/1"
+    engagement_id: str
+    run_id: str
+    state: HostPentestStageState
+    graph: AgentGraphSpec
+    node_tasks: tuple[HostStageNodeRuntimeTaskSummary, ...] = Field(default_factory=tuple)
+    recovery: HostRunRecoveryResponse
+    source_event_ids: tuple[str, ...] = Field(default_factory=tuple)
+    source_sha256: str = ""
+    metrics: dict[str, int | float | str | bool] = Field(default_factory=dict)
+    warnings: tuple[str, ...] = Field(default_factory=tuple)
+
+
+class HostStageMaterializeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="operator", min_length=1, max_length=120)
+    include_completed: bool = False
+    include_terminal_nodes: bool = True
+    reason: str = Field(default="materialize Host stage LangGraph runtime tasks", max_length=800)
+
+
+class HostStageMaterializeResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal["netsec.host_stage_materialization/1"] = "netsec.host_stage_materialization/1"
+    engagement_id: str
+    run_id: str
+    state: HostStageFrameworkStateResponse
+    created_task_ids: tuple[str, ...] = Field(default_factory=tuple)
+    reused_task_ids: tuple[str, ...] = Field(default_factory=tuple)
+    events: tuple[AgentEvent, ...] = Field(default_factory=tuple)
+    agent_context_file: str = ""
+    host_stage_context_file: str = ""
+    agent_context_fingerprint: str = ""
+    snapshot: AgentRuntimeSnapshot
+    metrics: dict[str, int | str | bool] = Field(default_factory=dict)
+
+
+class HostStageRunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="operator", min_length=1, max_length=120)
+    max_nodes: int = Field(default=6, ge=1, le=20)
+    require_langgraph: bool = False
+    start_node: str = Field(default="auto", max_length=120)
+    include_completed: bool = False
+    include_terminal_nodes: bool = True
+    approved_gate_ids: tuple[str, ...] = Field(default_factory=tuple)
+    reason: str = Field(default="run Host Pentest LangGraph stage coordinator", max_length=800)
+
+
+class HostStageNodeExecutionRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal["netsec.host_stage_node_execution/1"] = "netsec.host_stage_node_execution/1"
+    node_id: str
+    node_title: str = ""
+    task_id: str = ""
+    status: str
+    summary: str
+    next_action: str = ""
+    blockers: tuple[str, ...] = Field(default_factory=tuple)
+    evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
+    artifact_refs: tuple[str, ...] = Field(default_factory=tuple)
+    metrics: dict[str, int | float | str | bool] = Field(default_factory=dict)
+    event_ids: tuple[str, ...] = Field(default_factory=tuple)
+
+
+class HostStageRunResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal["netsec.host_stage_run/1"] = "netsec.host_stage_run/1"
+    engagement_id: str
+    run_id: str
+    backend: Literal["langgraph", "dependency_missing", "failed"]
+    status: Literal["completed", "interrupted", "blocked", "failed"]
+    materialization: HostStageMaterializeResponse
+    node_executions: tuple[HostStageNodeExecutionRecord, ...] = Field(default_factory=tuple)
+    state: HostStageFrameworkStateResponse
+    snapshot: AgentRuntimeSnapshot
+    events: tuple[AgentEvent, ...] = Field(default_factory=tuple)
+    metrics: dict[str, int | float | str | bool] = Field(default_factory=dict)
+    notes: tuple[str, ...] = Field(default_factory=tuple)
 
 
 class HostRunListResponse(BaseModel):
@@ -2853,14 +2970,39 @@ def create_app(
             engagement_id,
             request.model_copy(update={"handler_mode": "production_plan"}),
         )
+        host_stage_materializations = _materialize_host_stages_after_graph_run(
+            engagement_id=engagement_id,
+            request=request,
+            graph_response=graph_response,
+        )
         if request.post_graph_dispatch.enabled:
+            post_graph_dispatch = _run_post_graph_safe_worker_loop(
+                engagement_id=engagement_id,
+                request=request,
+                graph_response=graph_response,
+            )
+            if host_stage_materializations:
+                post_graph_dispatch["host_stage_materializations"] = [
+                    _host_stage_materialization_summary(item) for item in host_stage_materializations
+                ]
             return graph_response.model_copy(
                 update={
-                    "post_graph_dispatch": _run_post_graph_safe_worker_loop(
-                        engagement_id=engagement_id,
-                        request=request,
-                        graph_response=graph_response,
-                    )
+                    "post_graph_dispatch": post_graph_dispatch
+                }
+            )
+        if host_stage_materializations:
+            return graph_response.model_copy(
+                update={
+                    "post_graph_dispatch": {
+                        "schema_version": "netsec.engagement_agent_graph_post_dispatch/1",
+                        "graph_run_id": graph_response.graph_run.run_id,
+                        "enabled": False,
+                        "skipped": False,
+                        "skipped_reason": "",
+                        "host_stage_materializations": [
+                            _host_stage_materialization_summary(item) for item in host_stage_materializations
+                        ],
+                    }
                 }
             )
         return graph_response
@@ -4374,7 +4516,7 @@ def create_app(
                 payload={
                     "schema_version": "netsec.agent_runtime_dispatch/1",
                     "dispatch_id": dispatch_id,
-                    "reason": "dispatcher only executes safe non-exploit workers",
+                    "reason": "dispatcher executes default safe workers; Host stage workers require explicit selection",
                     "filtered_worker_kinds": list(filtered_worker_kinds),
                 },
             )
@@ -4446,7 +4588,7 @@ def create_app(
                 payload={
                     "schema_version": "netsec.agent_runtime_dispatch/1",
                     "dispatch_id": dispatch_id,
-                    "reason": "dispatcher only executes safe non-exploit workers",
+                    "reason": "dispatcher executes default safe workers; Host stage workers require explicit selection",
                     "filtered_worker_kinds": list(filtered_worker_kinds),
                 },
             )
@@ -4690,6 +4832,48 @@ def create_app(
             "event": link_event.model_dump(mode="json"),
             "metrics": loop.metrics,
             "state_after_dispatch": state_after_dispatch.model_dump(mode="json"),
+        }
+
+    def _materialize_host_stages_after_graph_run(
+        *,
+        engagement_id: str,
+        request: EngagementAgentGraphRunRequest,
+        graph_response: EngagementAgentGraphRunResponse,
+    ) -> tuple[HostStageMaterializeResponse, ...]:
+        if graph_response.graph_run.status != "completed":
+            return ()
+        final_state = graph_response.graph_run.final_state
+        host_run_ids = tuple(run_id for run_id in final_state.host_run_ids if run_id)
+        if not host_run_ids:
+            return ()
+        if final_state.current_node not in {"host_pentest", "evidence_judge", "skill_distiller", "report_generation"}:
+            return ()
+        materializations: list[HostStageMaterializeResponse] = []
+        for run_id in host_run_ids:
+            if _existing_host_stage_runtime_tasks(engagement_id, run_id):
+                continue
+            materializations.append(
+                _materialize_host_stage_runtime_tasks(
+                    engagement_id=engagement_id,
+                    run_id=run_id,
+                    actor_id=request.actor_id,
+                    include_completed=False,
+                    include_terminal_nodes=True,
+                    reason=f"production graph run {graph_response.graph_run.run_id} reached Host stage",
+                )
+            )
+        return tuple(materializations)
+
+    def _host_stage_materialization_summary(materialization: HostStageMaterializeResponse) -> dict[str, Any]:
+        return {
+            "schema_version": materialization.schema_version,
+            "run_id": materialization.run_id,
+            "created_task_ids": list(materialization.created_task_ids),
+            "reused_task_ids": list(materialization.reused_task_ids),
+            "agent_context_file": materialization.agent_context_file,
+            "host_stage_context_file": materialization.host_stage_context_file,
+            "agent_context_fingerprint": materialization.agent_context_fingerprint,
+            "node_task_count": len(materialization.state.node_tasks),
         }
 
     @app.get(
@@ -5247,7 +5431,7 @@ def create_app(
         request: AgentRuntimeDispatchRequest,
         dispatch_id: str,
     ) -> tuple[AgentRuntimeDispatchTaskResult, tuple[AgentEvent, ...]]:
-        if task.worker_kind not in _SAFE_RUNTIME_DISPATCH_WORKERS:
+        if task.worker_kind not in _SAFE_RUNTIME_DISPATCH_WORKERS and task.worker_kind not in _EXPLICIT_RUNTIME_DISPATCH_WORKERS:
             return (
                 AgentRuntimeDispatchTaskResult(
                     task_id=task.task_id,
@@ -5255,7 +5439,7 @@ def create_app(
                     worker_kind=task.worker_kind,
                     status=task.status,
                     summary="Runtime dispatcher skipped unsupported or exploit-capable worker.",
-                    skipped_reason="dispatcher only executes safe non-exploit workers",
+                    skipped_reason="dispatcher executes default safe workers; Host stage workers require explicit selection",
                 ),
                 (),
             )
@@ -5400,8 +5584,12 @@ def create_app(
             return _dispatch_knowledge_retriever_worker(engagement_id, task, request, context)
         if task.worker_kind == "skill_loader":
             return _dispatch_skill_loader_worker(engagement_id, task, request, context)
+        if task.worker_kind == "skill_distiller":
+            return _dispatch_skill_distiller_worker(engagement_id, task, request, context)
         if task.worker_kind == "evidence_judge":
             return _dispatch_evidence_judge_worker(engagement_id, task, dispatch_id, context)
+        if task.worker_kind == "host_pentest":
+            return _dispatch_host_stage_worker(engagement_id, task, request, context)
         raise ContractViolation(f"runtime dispatcher does not support worker {task.worker_kind}")
 
     def _dispatch_passive_recon_worker(
@@ -5757,11 +5945,37 @@ def create_app(
         existing_asset_ids = {run.handoff.target.asset_id for run in existing_runs}
         missing_asset_ids = tuple(asset_id for asset_id in target_asset_ids if asset_id not in existing_asset_ids)
         if not missing_asset_ids:
+            materializations = tuple(
+                _materialize_host_stage_runtime_tasks(
+                    engagement_id=engagement_id,
+                    run_id=run.run_id,
+                    actor_id=request.actor_id,
+                    include_completed=False,
+                    include_terminal_nodes=True,
+                    reason=f"host handoff worker refreshed existing Host stage board; task_id={task.task_id}",
+                )
+                for run in existing_runs
+            )
+            materialized_task_ids = tuple(
+                task_id
+                for materialization in materializations
+                for task_id in (*materialization.created_task_ids, *materialization.reused_task_ids)
+            )
+            materialization_events = tuple(event for materialization in materializations for event in materialization.events)
+            stage_context_files = tuple(
+                path for materialization in materializations for path in (materialization.host_stage_context_file,) if path
+            )
+            agent_context_files = tuple(
+                path for materialization in materializations for path in (materialization.agent_context_file,) if path
+            )
             return AgentRuntimeDispatchExecution(
                 status="completed",
-                summary=f"Host handoff found {len(existing_runs)} existing prepared Host run(s); no duplicate run created.",
+                summary=(
+                    f"Host handoff found {len(existing_runs)} existing prepared Host run(s); "
+                    f"refreshed {len(materialized_task_ids)} Host proof-loop task ref(s)."
+                ),
                 next_action="Review Host context and explicitly start or resume the prepared Host run when ready.",
-                artifact_refs=tuple(run.run_id for run in existing_runs),
+                artifact_refs=(*tuple(run.run_id for run in existing_runs), *agent_context_files, *stage_context_files),
                 context_fingerprint=context.context_fingerprint,
                 context_plan_summary=_runtime_task_context_plan_summary(context),
                 context_recommended_actions=context.context_plan.recommended_actions,
@@ -5770,11 +5984,17 @@ def create_app(
                     "new_host_run_count": 0,
                     "target_asset_count": len(target_asset_ids),
                     "reused_existing_runs": True,
+                    "host_stage_materialized_run_count": len(materializations),
+                    "host_stage_task_ref_count": len(materialized_task_ids),
                 },
                 metadata={
                     "host_run_ids": [run.run_id for run in existing_runs],
+                    "host_stage_task_ids": list(materialized_task_ids),
+                    "agent_context_files": list(agent_context_files),
+                    "host_stage_context_files": list(stage_context_files),
                     "requires_explicit_host_runtime_start": True,
                 },
+                events=materialization_events,
             )
         skill_refs = tuple(
             str(item).strip()
@@ -5798,6 +6018,32 @@ def create_app(
             str(item) for item in response.event.payload.get("agent_context_fingerprints", ()) if item
         )
         evidence_refs = tuple(ref.evidence_id for ref in response.package.evidence_refs)
+        materializations = tuple(
+            _materialize_host_stage_runtime_tasks(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                actor_id=request.actor_id,
+                include_completed=False,
+                include_terminal_nodes=True,
+                reason=f"host handoff worker materialized Host stage proof-loop; task_id={task.task_id}",
+            )
+            for run_id in host_run_ids
+        )
+        materialization_events = tuple(event for materialization in materializations for event in materialization.events)
+        host_stage_task_ids = tuple(
+            task_id
+            for materialization in materializations
+            for task_id in (*materialization.created_task_ids, *materialization.reused_task_ids)
+        )
+        host_stage_context_files = tuple(
+            path for materialization in materializations for path in (materialization.host_stage_context_file,) if path
+        )
+        refreshed_context_files = tuple(
+            path for materialization in materializations for path in (materialization.agent_context_file,) if path
+        )
+        refreshed_context_fingerprints = tuple(
+            value for materialization in materializations for value in (materialization.agent_context_fingerprint,) if value
+        )
         event = active_store.append_event(
             engagement_id,
             event_type="agent_runtime.host_handoff_prepared",
@@ -5813,6 +6059,11 @@ def create_app(
                 "invocation_count": len(response.invocations),
                 "agent_context_files": list(context_files),
                 "agent_context_fingerprints": list(context_fingerprints),
+                "refreshed_agent_context_files": list(refreshed_context_files),
+                "refreshed_agent_context_fingerprints": list(refreshed_context_fingerprints),
+                "host_stage_context_files": list(host_stage_context_files),
+                "host_stage_task_ids": list(host_stage_task_ids),
+                "host_stage_materialized_run_count": len(materializations),
                 "model_provider": response.model_provider.model_dump(mode="json"),
                 "evidence_refs": list(evidence_refs),
                 "requires_explicit_host_runtime_start": True,
@@ -5826,7 +6077,7 @@ def create_app(
             ),
             next_action="Inspect the generated Host context, then start/resume the Host Pentest Agent from the Web console when ready.",
             evidence_refs=evidence_refs,
-            artifact_refs=(*host_run_ids, *context_files),
+            artifact_refs=(*host_run_ids, *context_files, *refreshed_context_files, *host_stage_context_files),
             context_fingerprint=context.context_fingerprint,
             context_plan_summary=_runtime_task_context_plan_summary(context),
             context_recommended_actions=context.context_plan.recommended_actions,
@@ -5836,6 +6087,8 @@ def create_app(
                 "target_asset_count": len(target_asset_ids),
                 "context_file_count": len(context_files),
                 "skill_ref_count": len(skill_refs),
+                "host_stage_materialized_run_count": len(materializations),
+                "host_stage_task_ref_count": len(host_stage_task_ids),
                 "requires_explicit_host_runtime_start": True,
             },
             metadata={
@@ -5844,10 +6097,14 @@ def create_app(
                 "handoff_ids": [handoff.handoff_id for handoff in response.handoffs],
                 "agent_context_files": list(context_files),
                 "agent_context_fingerprints": list(context_fingerprints),
+                "refreshed_agent_context_files": list(refreshed_context_files),
+                "refreshed_agent_context_fingerprints": list(refreshed_context_fingerprints),
+                "host_stage_context_files": list(host_stage_context_files),
+                "host_stage_task_ids": list(host_stage_task_ids),
                 "requires_explicit_host_runtime_start": True,
                 "model_provider": response.model_provider.model_dump(mode="json"),
             },
-            events=(*new_events, event),
+            events=(*new_events, *materialization_events, event),
         )
 
     def _dispatch_knowledge_retriever_worker(
@@ -5867,6 +6124,7 @@ def create_app(
             engagement_id,
             event_type="agent_runtime.knowledge_retrieved",
             actor=request.actor_id,
+            run_id=task.host_run_id,
             payload={
                 "schema_version": "netsec.agent_runtime_dispatch/1",
                 "task_id": task.task_id,
@@ -5932,6 +6190,7 @@ def create_app(
             engagement_id,
             event_type="agent_runtime.skills_recommended",
             actor=request.actor_id,
+            run_id=task.host_run_id,
             payload={
                 "schema_version": "netsec.agent_runtime_dispatch/1",
                 "task_id": task.task_id,
@@ -5977,6 +6236,116 @@ def create_app(
             events=(event,),
         )
 
+    def _dispatch_skill_distiller_worker(
+        engagement_id: str,
+        task: AgentRuntimeTask,
+        request: AgentRuntimeDispatchRequest,
+        context: AgentContextResponse,
+    ) -> AgentRuntimeDispatchExecution:
+        assessment = active_store.get_web_assessment(engagement_id)
+        if assessment is None:
+            return AgentRuntimeDispatchExecution(
+                status="deferred",
+                summary="Skill Distiller is waiting for a WebAssessmentRecord with evidence-backed context.",
+                next_action="Run Web surface/safe validation or sync Host evidence before distilling a reusable Skill draft.",
+                blockers=("skill_distiller_missing_web_assessment",),
+                context_fingerprint=context.context_fingerprint,
+                context_plan_summary=_runtime_task_context_plan_summary(context),
+                context_recommended_actions=context.context_plan.recommended_actions,
+                metrics={"web_assessment_available": False, "evidence_ref_count": 0},
+                metadata={
+                    "failure_category": "knowledge_skill",
+                    "tool_names": ["skill_distiller"],
+                    "dedupe_key": f"{task.task_id}:skill_distiller_missing_assessment:{context.context_fingerprint}",
+                },
+            )
+        evidence_refs = tuple(ref.evidence_id for ref in assessment.evidence_refs)
+        if not evidence_refs:
+            return AgentRuntimeDispatchExecution(
+                status="deferred",
+                summary="Skill Distiller did not create a draft because no target-bound evidence refs are available.",
+                next_action="Collect or sync evidence first; Skill drafts must come from evidence-backed paths.",
+                blockers=("skill_distiller_evidence_refs_missing",),
+                context_fingerprint=context.context_fingerprint,
+                context_plan_summary=_runtime_task_context_plan_summary(context),
+                context_recommended_actions=context.context_plan.recommended_actions,
+                metrics={"web_assessment_available": True, "evidence_ref_count": 0},
+                metadata={
+                    "failure_category": "evidence_gap",
+                    "tool_names": ["evidence_judge", "skill_distiller"],
+                    "dedupe_key": f"{task.task_id}:skill_distiller_evidence_missing:{context.context_fingerprint}",
+                },
+            )
+        before_ids = _event_ids(engagement_id)
+        success_level = _skill_distiller_success_level(task)
+        response = _distill_skill_draft_from_web_assessment(
+            engagement_id,
+            actor_id=request.actor_id,
+            name=None,
+            title=None,
+            source_run_id=task.host_run_id,
+            success_level=success_level,
+            include_host_runs=True,
+            event_type_prefix="agent_runtime.skill_draft",
+        )
+        new_events = _events_not_in(engagement_id, before_ids)
+        blocker_checks = tuple(check for check in response.result.checks if not check.passed and check.severity == "blocker")
+        status = "completed" if response.result.ready_for_review and not blocker_checks else "blocked"
+        return AgentRuntimeDispatchExecution(
+            status=status,
+            summary=(
+                f"Skill Distiller created draft {response.result.skill.name} "
+                f"ready_for_review={response.result.ready_for_review} checks={len(response.result.checks)}."
+            ),
+            next_action=(
+                "Open Skill draft review, inspect redaction/evidence checks, then approve or edit before cross-run reuse."
+                if response.result.ready_for_review
+                else "Fix blocker checks before publishing or reusing this Skill."
+            ),
+            blockers=tuple(check.detail for check in blocker_checks),
+            evidence_refs=evidence_refs,
+            artifact_refs=(response.draft_path,) if response.draft_path else (),
+            context_fingerprint=context.context_fingerprint,
+            context_plan_summary=_runtime_task_context_plan_summary(context),
+            framework_context_assembly_summary=_runtime_task_framework_assembly_summary(context),
+            context_recommended_actions=context.context_plan.recommended_actions,
+            metrics={
+                "ready_for_review": response.result.ready_for_review,
+                "check_count": len(response.result.checks),
+                "blocker_check_count": len(blocker_checks),
+                "duplicate_candidate_count": len(response.result.duplicate_candidates),
+                "evidence_ref_count": len(evidence_refs),
+            },
+            metadata={
+                "skill_refs": [f"draft:{response.result.skill.name}"] if response.draft_path else [],
+                "skill_name": response.result.skill.name,
+                "draft_path": response.draft_path or "",
+                "success_level": success_level,
+                "requires_user_confirmation": True,
+                "failure_category": "knowledge_skill" if blocker_checks else "",
+                "tool_names": ["skill_distiller"],
+                "dedupe_key": f"{task.task_id}:skill_distiller:{response.result.skill.name}:{context.context_fingerprint}",
+            },
+            events=new_events,
+        )
+
+    def _skill_distiller_success_level(
+        task: AgentRuntimeTask,
+    ) -> Literal["stage1_candidate", "l3_candidate", "command_primitive", "l4_control", "l5_impact"]:
+        metadata = task.metadata if isinstance(task.metadata, dict) else {}
+        requested = str(metadata.get("success_level") or "").strip()
+        if requested in {"stage1_candidate", "l3_candidate", "command_primitive", "l4_control", "l5_impact"}:
+            return requested  # type: ignore[return-value]
+        refs = tuple(str(item) for item in metadata.get("input_evidence_refs", ()) if str(item).strip())
+        text = " ".join((*refs, task.title, task.objective)).lower()
+        if "l5" in text or "impact" in text:
+            return "l5_impact"
+        if "l4" in text or "control" in text:
+            return "l4_control"
+        if "command" in text or "callback" in text or "session" in text or "readback" in text:
+            return "command_primitive"
+        return "l3_candidate"
+
     def _dispatch_evidence_judge_worker(
         engagement_id: str,
         task: AgentRuntimeTask,
@@ -6001,6 +6370,7 @@ def create_app(
             engagement_id,
             event_type="agent_runtime.evidence_judged",
             actor="evidence_judge",
+            run_id=task.host_run_id,
             payload={
                 "schema_version": "netsec.agent_runtime_dispatch/1",
                 "dispatch_id": dispatch_id,
@@ -6057,6 +6427,58 @@ def create_app(
                 else {}
             ),
             events=(event,),
+        )
+
+    def _dispatch_host_stage_worker(
+        engagement_id: str,
+        task: AgentRuntimeTask,
+        request: AgentRuntimeDispatchRequest,
+        context: AgentContextResponse,
+    ) -> AgentRuntimeDispatchExecution:
+        if task.metadata.get("source") != "host_stage_langgraph_materializer" or not task.host_run_id:
+            return AgentRuntimeDispatchExecution(
+                status="waiting_user",
+                summary="Host Pentest root runtime task is explicit-start only; dispatcher did not start the Host Agent process.",
+                next_action="Use the Host run start/resume control, or materialize Host stage nodes and dispatch a specific Host stage task.",
+                blockers=("host_runtime_start_requires_explicit_operator_control",),
+                context_fingerprint=context.context_fingerprint,
+                context_plan_summary=_runtime_task_context_plan_summary(context),
+                context_recommended_actions=context.context_plan.recommended_actions,
+                metrics={"requires_explicit_host_runtime_start": True},
+                metadata={
+                    "failure_category": "host_runtime",
+                    "requires_user_confirmation": True,
+                    "requires_explicit_host_runtime_start": True,
+                    "dedupe_key": f"{task.task_id}:host_root_explicit_start",
+                },
+            )
+        node_id = str(task.metadata.get("host_stage_node") or task.phase or "").strip()
+        if not node_id:
+            raise ContractViolation("host_pentest Host stage task is missing host_stage_node metadata")
+        state = _build_host_stage_framework_state(engagement_id, task.host_run_id).state
+        execution = _evaluate_host_stage_node(
+            engagement_id=engagement_id,
+            run_id=task.host_run_id,
+            node_id=node_id,
+            actor_id=request.actor_id,
+            reason=f"{request.reason}; dispatch_id={request.actor_id}:{task.task_id}",
+            stage_state=state,
+            context_fingerprint=context.context_fingerprint,
+            approved_gate_ids=(),
+        )
+        return execution.model_copy(
+            update={
+                "context_fingerprint": context.context_fingerprint,
+                "context_plan_summary": _runtime_task_context_plan_summary(context),
+                "framework_context_assembly_summary": _runtime_task_framework_assembly_summary(context),
+                "context_recommended_actions": context.context_plan.recommended_actions,
+                "metadata": {
+                    **execution.metadata,
+                    "host_stage_node": node_id,
+                    "host_stage_dispatch_worker": True,
+                    "framework_context_assembly_summary": _runtime_task_framework_assembly_summary(context),
+                },
+            }
         )
 
     def _event_ids(engagement_id: str) -> set[str]:
@@ -6207,6 +6629,1423 @@ def create_app(
     @app.get("/engagements/{engagement_id}/host-runs", response_model=HostRunListResponse)
     def list_host_runs(engagement_id: str) -> HostRunListResponse:
         return HostRunListResponse(host_runs=active_store.list_host_runs(engagement_id))
+
+    @app.get(
+        "/engagements/{engagement_id}/host-runs/{run_id}/agent-framework/state",
+        response_model=HostStageFrameworkStateResponse,
+    )
+    def get_host_stage_framework_state(
+        engagement_id: str,
+        run_id: str,
+    ) -> HostStageFrameworkStateResponse:
+        return _build_host_stage_framework_state(engagement_id, run_id)
+
+    @app.post(
+        "/engagements/{engagement_id}/host-runs/{run_id}/agent-framework:materialize",
+        response_model=HostStageMaterializeResponse,
+    )
+    def materialize_host_stage_framework_tasks(
+        engagement_id: str,
+        run_id: str,
+        request: HostStageMaterializeRequest,
+    ) -> HostStageMaterializeResponse:
+        return _materialize_host_stage_runtime_tasks(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            actor_id=request.actor_id,
+            include_completed=request.include_completed,
+            include_terminal_nodes=request.include_terminal_nodes,
+            reason=request.reason,
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/host-runs/{run_id}/agent-framework:run",
+        response_model=HostStageRunResponse,
+    )
+    def run_host_stage_framework(
+        engagement_id: str,
+        run_id: str,
+        request: HostStageRunRequest,
+    ) -> HostStageRunResponse:
+        return _run_host_stage_framework(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            request=request,
+        )
+
+    def _run_host_stage_framework(
+        *,
+        engagement_id: str,
+        run_id: str,
+        request: HostStageRunRequest,
+    ) -> HostStageRunResponse:
+        materialization = _materialize_host_stage_runtime_tasks(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            actor_id=request.actor_id,
+            include_completed=request.include_completed,
+            include_terminal_nodes=request.include_terminal_nodes,
+            reason=f"{request.reason}; ensure Host stage runtime board before graph execution",
+        )
+        pre_events: list[AgentEvent] = []
+        if request.approved_gate_ids:
+            pre_events.append(
+                active_store.append_event(
+                    engagement_id,
+                    event_type="agent_runtime.host_stage_gates_approved",
+                    actor=request.actor_id,
+                    run_id=run_id,
+                    payload={
+                        "schema_version": "netsec.host_stage_gate_approval/1",
+                        "run_id": run_id,
+                        "approved_gate_ids": list(request.approved_gate_ids),
+                        "reason": request.reason,
+                    },
+                )
+            )
+        dependency_status = detect_agent_framework_stack()
+        if not dependency_status.ready:
+            status: Literal["blocked", "failed"] = "blocked" if request.require_langgraph else "failed"
+            event = active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.host_stage_run_blocked",
+                actor=request.actor_id,
+                run_id=run_id,
+                payload={
+                    "schema_version": "netsec.host_stage_run/1",
+                    "run_id": run_id,
+                    "status": status,
+                    "backend": "dependency_missing",
+                    "reason": request.reason,
+                    "missing_components": [
+                        component.name for component in dependency_status.components if not component.available
+                    ],
+                },
+            )
+            return HostStageRunResponse(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                backend="dependency_missing",
+                status=status,
+                materialization=materialization,
+                state=_build_host_stage_framework_state(engagement_id, run_id),
+                snapshot=current_engagement_agent_runtime(engagement_id),
+                events=(*pre_events, event),
+                metrics={"executed_node_count": 0, "materialized_task_count": len(materialization.state.node_tasks)},
+                notes=("LangGraph/LangChain dependencies are not ready, so Host stage graph execution did not run.",),
+            )
+
+        graph = build_host_pentest_graph_spec()
+        nodes_by_id = {node.node_id: node for node in graph.nodes}
+        current_state = _build_host_stage_framework_state(engagement_id, run_id).state
+        graph_state: dict[str, Any] = dict(host_stage_state_to_langgraph_state(current_state))
+        entrypoint = _host_stage_run_entrypoint(graph, current_state, requested=request.start_node)
+        graph_state["metadata"] = {
+            **dict(graph_state.get("metadata") or {}),
+            "host_stage_run_reason": request.reason,
+            "host_stage_run_entrypoint": entrypoint,
+            "approved_gate_ids": list(request.approved_gate_ids),
+        }
+        execution_records: list[HostStageNodeExecutionRecord] = []
+        execution_events: list[AgentEvent] = []
+        handler_results: list[tuple[str, AgentRuntimeDispatchExecution]] = []
+
+        def _handler(node_id: str):
+            def handler(state: dict[str, Any]) -> dict[str, Any]:
+                projected = _host_stage_state_from_langgraph_state(state, base=current_state)
+                execution = _evaluate_host_stage_node(
+                    engagement_id=engagement_id,
+                    run_id=run_id,
+                    node_id=node_id,
+                    actor_id=request.actor_id,
+                    reason=request.reason,
+                    stage_state=projected,
+                    context_fingerprint=projected.metadata.get("context_fingerprint", ""),
+                    approved_gate_ids=request.approved_gate_ids,
+                )
+                handler_results.append((node_id, execution))
+                patch = _host_stage_execution_patch(projected, node_id=node_id, execution=execution)
+                return patch
+
+            return handler
+
+        try:
+            compiled_graph = compile_host_pentest_langgraph(
+                node_handlers={node.node_id: _handler(node.node_id) for node in graph.nodes},
+                entrypoint=entrypoint,
+            )
+            stream_config = {"recursion_limit": max(request.max_nodes + 2, 4)}
+            executed_count = 0
+            run_status: Literal["completed", "interrupted", "blocked", "failed"] = "completed"
+            for event in compiled_graph.stream(graph_state, config=stream_config, stream_mode="updates"):
+                if not isinstance(event, dict) or not event:
+                    continue
+                node_id, patch = next(iter(event.items()))
+                graph_state.update(patch or {})
+                node = nodes_by_id.get(node_id)
+                execution = _pop_latest_host_stage_execution(handler_results, node_id)
+                task = _host_stage_runtime_task_for_node(engagement_id, run_id, node_id)
+                report_events: tuple[AgentEvent, ...] = ()
+                report_id = ""
+                if task is not None and execution is not None:
+                    report = report_engagement_agent_runtime_worker_result(
+                        engagement_id,
+                        task.task_id,
+                        AgentRuntimeWorkerReportRequest(
+                            worker_id=f"{request.actor_id}-host-stage",
+                            holder_id=request.actor_id,
+                            status=execution.status,  # type: ignore[arg-type]
+                            summary=execution.summary,
+                            next_action=execution.next_action,
+                            blockers=execution.blockers,
+                            evidence_refs=execution.evidence_refs,
+                            artifact_refs=execution.artifact_refs,
+                            metrics=execution.metrics,
+                            release_lease=True,
+                            actor_id=request.actor_id,
+                            metadata={
+                                "host_stage_node": node_id,
+                                "host_stage_node_title": node.title if node else node_id,
+                                "host_stage_graph_run": True,
+                                "host_stage_event_ids": [item.event_id for item in execution.events],
+                                **execution.metadata,
+                            },
+                        ),
+                    )
+                    report_id = report.report_id
+                    report_events = report.events
+                execution_events.extend(execution.events if execution is not None else ())
+                execution_events.extend(report_events)
+                execution_records.append(
+                    HostStageNodeExecutionRecord(
+                        node_id=node_id,
+                        node_title=node.title if node else node_id,
+                        task_id=task.task_id if task else "",
+                        status=execution.status if execution is not None else "failed",
+                        summary=execution.summary if execution is not None else "Host stage node did not return execution output.",
+                        next_action=execution.next_action if execution is not None else "Inspect Host stage graph handler.",
+                        blockers=execution.blockers if execution is not None else ("host_stage_handler_missing_result",),
+                        evidence_refs=execution.evidence_refs if execution is not None else (),
+                        artifact_refs=execution.artifact_refs if execution is not None else (),
+                        metrics={
+                            **(execution.metrics if execution is not None else {}),
+                            "worker_report_created": bool(report_id),
+                        },
+                        event_ids=tuple(
+                            event.event_id
+                            for event in (
+                                *(execution.events if execution is not None else ()),
+                                *report_events,
+                            )
+                        ),
+                    )
+                )
+                executed_count += 1
+                current_state = _host_stage_state_from_langgraph_state(graph_state, base=current_state)
+                if execution is not None and execution.status in {"waiting_user", "blocked", "failed", "deferred"}:
+                    run_status = "interrupted" if execution.status in {"waiting_user", "deferred"} else execution.status  # type: ignore[assignment]
+                    break
+                if node_id in graph.terminal_nodes:
+                    run_status = "completed"
+                    break
+                if executed_count >= request.max_nodes:
+                    run_status = "blocked"
+                    break
+        except AgentFrameworkDependencyError as exc:
+            event = active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.host_stage_run_blocked",
+                actor=request.actor_id,
+                run_id=run_id,
+                payload={
+                    "schema_version": "netsec.host_stage_run/1",
+                    "run_id": run_id,
+                    "status": "blocked",
+                    "backend": "dependency_missing",
+                    "reason": request.reason,
+                    "message": str(exc),
+                },
+            )
+            return HostStageRunResponse(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                backend="dependency_missing",
+                status="blocked",
+                materialization=materialization,
+                state=_build_host_stage_framework_state(engagement_id, run_id),
+                snapshot=current_engagement_agent_runtime(engagement_id),
+                events=(*pre_events, event),
+                metrics={"executed_node_count": len(execution_records)},
+                notes=(str(exc),),
+            )
+        except Exception as exc:  # pragma: no cover - defensive FastAPI boundary
+            event = active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.host_stage_run_failed",
+                actor=request.actor_id,
+                run_id=run_id,
+                payload={
+                    "schema_version": "netsec.host_stage_run/1",
+                    "run_id": run_id,
+                    "status": "failed",
+                    "backend": "langgraph",
+                    "reason": request.reason,
+                    "message": f"{type(exc).__name__}: {exc}",
+                },
+            )
+            return HostStageRunResponse(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                backend="failed",
+                status="failed",
+                materialization=materialization,
+                node_executions=tuple(execution_records),
+                state=_build_host_stage_framework_state(engagement_id, run_id),
+                snapshot=current_engagement_agent_runtime(engagement_id),
+                events=(*pre_events, *execution_events, event),
+                metrics={"executed_node_count": len(execution_records)},
+                notes=(f"{type(exc).__name__}: {exc}",),
+            )
+
+        context_file, stage_context_file, context_fingerprint = _refresh_host_stage_context_files(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            state=_build_host_stage_framework_state(engagement_id, run_id),
+            task_ids=tuple(record.task_id for record in execution_records if record.task_id),
+            reason=f"{request.reason}; refresh Host stage context after graph execution",
+        )
+        summary_event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.host_stage_run_completed",
+            actor=request.actor_id,
+            run_id=run_id,
+            payload={
+                "schema_version": "netsec.host_stage_run/1",
+                "run_id": run_id,
+                "status": run_status,
+                "backend": "langgraph",
+                "reason": request.reason,
+                "entrypoint": entrypoint,
+                "approved_gate_ids": list(request.approved_gate_ids),
+                "executed_node_ids": [record.node_id for record in execution_records],
+                "node_statuses": {record.node_id: record.status for record in execution_records},
+                "agent_context_file": context_file,
+                "host_stage_context_file": stage_context_file,
+                "agent_context_fingerprint": context_fingerprint,
+            },
+        )
+        final_state = _build_host_stage_framework_state(engagement_id, run_id)
+        return HostStageRunResponse(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            backend="langgraph",
+            status=run_status,
+            materialization=materialization,
+            node_executions=tuple(execution_records),
+            state=final_state,
+            snapshot=current_engagement_agent_runtime(engagement_id),
+            events=(*pre_events, *execution_events, summary_event),
+            metrics={
+                "executed_node_count": len(execution_records),
+                "materialized_task_count": len(final_state.node_tasks),
+                "waiting_user_node_count": sum(1 for record in execution_records if record.status == "waiting_user"),
+                "blocked_node_count": sum(1 for record in execution_records if record.status == "blocked"),
+                "deferred_node_count": sum(1 for record in execution_records if record.status == "deferred"),
+                "entrypoint": entrypoint,
+            },
+            notes=("Host stage graph ran with production service handlers; target-facing Host runtime start remains explicit.",),
+        )
+
+    def _host_stage_run_entrypoint(
+        graph: AgentGraphSpec,
+        state: HostPentestStageState,
+        *,
+        requested: str,
+    ) -> str:
+        node_ids = {node.node_id for node in graph.nodes}
+        requested_node = (requested or "auto").strip()
+        if requested_node and requested_node not in {"auto", "current"}:
+            return requested_node if requested_node in node_ids else graph.entrypoint
+        latest_node = str(state.metadata.get("latest_host_stage_node") or "").strip()
+        latest_status = str(state.metadata.get("latest_host_stage_node_status") or "").strip()
+        if latest_node in node_ids and latest_status in {"waiting_user", "deferred", "blocked", "failed", "running"}:
+            return latest_node
+        if latest_node in node_ids and state.status in {"running", "repairing"}:
+            return latest_node
+        if state.phase in node_ids and state.phase != "host_evidence_judge":
+            return state.phase
+        return graph.entrypoint
+
+    def _materialize_host_stage_runtime_tasks(
+        *,
+        engagement_id: str,
+        run_id: str,
+        actor_id: str,
+        include_completed: bool,
+        include_terminal_nodes: bool,
+        reason: str,
+    ) -> HostStageMaterializeResponse:
+        state = _build_host_stage_framework_state(engagement_id, run_id)
+        snapshot = current_engagement_agent_runtime(engagement_id)
+        existing = _existing_host_stage_runtime_tasks(engagement_id, run_id)
+        root_task = _host_stage_root_runtime_task(snapshot, run_id)
+        created_events: list[AgentEvent] = []
+        created_task_ids: list[str] = []
+        reused_task_ids: list[str] = []
+        for spec in _host_stage_runtime_task_specs(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            state=state.state,
+            root_task=root_task,
+            include_completed=include_completed,
+            include_terminal_nodes=include_terminal_nodes,
+            reason=reason,
+        ):
+            existing_task = existing.get(str(spec.metadata.get("host_stage_dedupe_key") or ""))
+            if existing_task is not None:
+                reused_task_ids.append(existing_task.task_id)
+                continue
+            created_task_ids.append(spec.task_id)
+            created_events.append(
+                active_store.append_event(
+                    engagement_id,
+                    event_type="agent_runtime.task_created",
+                    actor=actor_id,
+                    run_id=run_id,
+                    payload={
+                        "schema_version": "netsec.agent_runtime_task_created/1",
+                        "task": spec.model_dump(mode="json"),
+                        "source": "host_stage_langgraph_materializer",
+                        "reason": reason,
+                    },
+                )
+            )
+        refreshed_state = _build_host_stage_framework_state(engagement_id, run_id)
+        context_file, stage_context_file, context_fingerprint = _refresh_host_stage_context_files(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            state=refreshed_state,
+            task_ids=(*created_task_ids, *reused_task_ids),
+            reason=reason,
+        )
+        summary_event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.host_stage_materialized",
+            actor=actor_id,
+            run_id=run_id,
+            payload={
+                "schema_version": "netsec.host_stage_materialization/1",
+                "run_id": run_id,
+                "host_stage_phase": refreshed_state.state.phase,
+                "host_stage_status": refreshed_state.state.status,
+                "created_task_ids": created_task_ids,
+                "reused_task_ids": reused_task_ids,
+                "agent_context_file": context_file,
+                "host_stage_context_file": stage_context_file,
+                "agent_context_fingerprint": context_fingerprint,
+                "include_completed": include_completed,
+                "include_terminal_nodes": include_terminal_nodes,
+                "reason": reason,
+            },
+        )
+        return HostStageMaterializeResponse(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            state=_build_host_stage_framework_state(engagement_id, run_id),
+            created_task_ids=tuple(created_task_ids),
+            reused_task_ids=tuple(reused_task_ids),
+            events=(*created_events, summary_event),
+            agent_context_file=context_file,
+            host_stage_context_file=stage_context_file,
+            agent_context_fingerprint=context_fingerprint,
+            snapshot=current_engagement_agent_runtime(engagement_id),
+            metrics={
+                "created_task_count": len(created_task_ids),
+                "reused_task_count": len(reused_task_ids),
+                "host_stage_node_count": len(build_host_pentest_graph_spec().nodes),
+                "agent_context_file_refreshed": bool(context_file),
+                "host_stage_context_file_written": bool(stage_context_file),
+            },
+        )
+
+    def _refresh_host_stage_context_files(
+        *,
+        engagement_id: str,
+        run_id: str,
+        state: HostStageFrameworkStateResponse,
+        task_ids: tuple[str, ...],
+        reason: str,
+    ) -> tuple[str, str, str]:
+        host_run = active_store.get_host_run(engagement_id, run_id)
+        context_file = active_host_scheduler.agent_context_file_path(run_id)
+        context = _build_agent_context_response(
+            engagement_id,
+            AgentContextRequest(
+                agent_role="host_pentest",
+                asset_ids=(host_run.handoff.target.asset_id,),
+                host_run_id=run_id,
+                explicit_goal=reason or f"Continue Host Pentest proof-loop for {host_run.handoff.handoff_id}",
+                max_knowledge_hits=6,
+                max_skill_recommendations=6,
+                include_untrusted_knowledge=True,
+                include_expired_knowledge=False,
+            ),
+            store=active_store,
+            model_config_store=active_model_config_store,
+            skill_registry=active_skill_registry,
+            knowledge_registry=active_knowledge_registry,
+            knowledge_sql_store=active_knowledge_sql_store,
+            knowledge_embedding_provider=active_knowledge_embedding_provider,
+            tools_path=active_settings.tools_path,
+            mcp_servers_path=active_mcp_connector_store.catalog_path(),
+        )
+        host_stage_payload = _host_stage_context_payload(
+            state,
+            materialized_task_ids=task_ids,
+            agent_context_fingerprint=context.context_fingerprint,
+        )
+        _write_host_agent_context_file(context_file, context, host_stage_framework=host_stage_payload)
+        stage_context_file = context_file.with_name("host-stage-framework.json")
+        _write_json_file(stage_context_file, host_stage_payload)
+        return str(context_file), str(stage_context_file), context.context_fingerprint
+
+    def _build_host_stage_framework_state(engagement_id: str, run_id: str) -> HostStageFrameworkStateResponse:
+        host_run = active_store.get_host_run(engagement_id, run_id)
+        events = tuple(event for event in active_store.list_events(engagement_id) if event.run_id in {None, "", run_id})
+        host_events = tuple(event for event in events if event.run_id == run_id)
+        recovery = build_host_run_recovery_response(engagement_id, host_run)
+        evidence_refs = _host_stage_evidence_refs(host_run, events)
+        knowledge_refs = _host_stage_knowledge_refs(host_run, events, recovery)
+        skill_refs = _host_stage_skill_refs(host_run, events, recovery)
+        command_refs = _host_stage_command_primitive_refs(evidence_refs, events, host_run.run_id)
+        l4_refs = _host_stage_refs_from_events(events, run_id, ("l4_control_refs", "l4_refs"))
+        l5_refs = _host_stage_refs_from_events(events, run_id, ("l5_impact_refs", "l5_refs"))
+        phase = _host_stage_phase(host_run, recovery, evidence_refs, command_refs, l4_refs, l5_refs)
+        latest_node_id, latest_node_status = _host_stage_latest_node_execution(host_events)
+        if latest_node_id and latest_node_status in {"waiting_user", "deferred", "blocked", "failed", "running"}:
+            phase = latest_node_id
+        status = _host_stage_status(host_run, recovery)
+        blockers = _host_stage_blockers(host_run, recovery, host_events)
+        service_finding_refs = _host_stage_service_refs(host_run, events)
+        hypothesis_refs = _host_stage_hypothesis_refs(host_run, events)
+        work_order_refs = _host_stage_refs_from_events(events, run_id, ("work_order_refs", "attack_work_order_refs"))
+        poc_strategy_refs = _host_stage_refs_from_events(events, run_id, ("poc_strategy_refs", "poc_refs"))
+        tool_manifest_hashes = tuple(
+            item
+            for item in (
+                recovery.tool_runtime_manifest.manifest_hash,
+                *_host_stage_refs_from_events(events, run_id, ("tool_manifest_hashes",)),
+            )
+            if item
+        )
+        state = HostPentestStageState(
+            engagement_id=engagement_id,
+            host_run_id=host_run.run_id,
+            handoff_id=host_run.handoff.handoff_id,
+            target_asset_id=host_run.handoff.target.asset_id,
+            target=_host_stage_target_label(host_run),
+            phase=phase,
+            status=status,
+            risk_mode=host_run.handoff.risk_mode.value,
+            autonomy_mode=_host_stage_autonomy_mode(host_run),
+            service_finding_refs=service_finding_refs,
+            hypothesis_refs=hypothesis_refs,
+            work_order_refs=work_order_refs,
+            poc_strategy_refs=poc_strategy_refs,
+            command_primitive_refs=command_refs,
+            l4_control_refs=l4_refs,
+            l5_impact_refs=l5_refs,
+            evidence_refs=tuple(ref.evidence_id for ref in evidence_refs),
+            knowledge_refs=knowledge_refs,
+            skill_refs=skill_refs,
+            loaded_skill_names=tuple(_skill_name_from_ref(ref) for ref in skill_refs),
+            tool_manifest_hashes=_dedupe_preserve_order(tool_manifest_hashes),
+            pending_gate_ids=_host_stage_pending_gates(host_run, phase, command_refs, l4_refs, l5_refs),
+            repair_actions=_host_stage_repair_actions(host_run, recovery, host_events),
+            blockers=blockers,
+            next_action=_host_stage_next_action(host_run, phase, status, blockers),
+            metrics={
+                "event_count": len(host_events),
+                "evidence_ref_count": len(evidence_refs),
+                "knowledge_ref_count": len(knowledge_refs),
+                "skill_ref_count": len(skill_refs),
+                "checkpoint_count": recovery.flow.checkpoint_count,
+                "command_primitive_ref_count": len(command_refs),
+                "l4_ref_count": len(l4_refs),
+                "l5_ref_count": len(l5_refs),
+                "session_available": recovery.session_available,
+                "execution_requested": host_run.execution_requested,
+            },
+            metadata={
+                "run_status": host_run.status.value,
+                "execution_requested": host_run.execution_requested,
+                "recovery_latest_phase": recovery.flow.latest_phase,
+                "latest_checkpoint": recovery.flow.latest_checkpoint,
+                "context_fingerprint": _host_run_context_fingerprint(host_run, events, recovery),
+                "host_graph_id": build_host_pentest_graph_spec().graph_id,
+                "latest_host_stage_node": latest_node_id,
+                "latest_host_stage_node_status": latest_node_status,
+            },
+        )
+        source_sha256 = hashlib.sha256(
+            json.dumps(
+                {
+                    "run_id": run_id,
+                    "host_run": host_run.model_dump(mode="json"),
+                    "recovery": recovery.model_dump(mode="json"),
+                    "event_ids": [event.event_id for event in host_events],
+                    "evidence_refs": [ref.evidence_id for ref in evidence_refs],
+                },
+                sort_keys=True,
+                ensure_ascii=False,
+            ).encode("utf-8")
+        ).hexdigest()
+        node_tasks = _host_stage_node_task_summaries(current_engagement_agent_runtime(engagement_id), run_id)
+        return HostStageFrameworkStateResponse(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            state=state,
+            graph=build_host_pentest_graph_spec(),
+            node_tasks=node_tasks,
+            recovery=recovery,
+            source_event_ids=tuple(event.event_id for event in host_events),
+            source_sha256=source_sha256,
+            metrics={
+                "host_stage_node_count": len(build_host_pentest_graph_spec().nodes),
+                "host_stage_materialized_task_count": len(node_tasks),
+                "event_count": len(host_events),
+                "evidence_ref_count": len(evidence_refs),
+                "checkpoint_count": recovery.flow.checkpoint_count,
+            },
+            warnings=tuple(blockers),
+        )
+
+    def _host_stage_runtime_task_specs(
+        *,
+        engagement_id: str,
+        run_id: str,
+        state: HostPentestStageState,
+        root_task: AgentRuntimeTask | None,
+        include_completed: bool,
+        include_terminal_nodes: bool,
+        reason: str,
+    ) -> tuple[AgentRuntimeTask, ...]:
+        graph = build_host_pentest_graph_spec()
+        root_task_id = root_task.task_id if root_task else None
+        context_fingerprint = str(state.metadata.get("context_fingerprint") or state.host_run_id)
+        session_id = root_task.session_id if root_task else _stable_task_id("session", engagement_id, "host_pentest", run_id)
+        specs: list[AgentRuntimeTask] = []
+        for node in graph.nodes:
+            if node.node_id == "host_report_recovery" and not include_terminal_nodes:
+                continue
+            status = _host_stage_node_task_status(state, node.node_id)
+            if status == "completed" and not include_completed and node.node_id != "host_context_bootstrap":
+                continue
+            dedupe_key = f"host_stage:{engagement_id}:{run_id}:{graph.graph_id}:{node.node_id}"
+            specs.append(
+                AgentRuntimeTask(
+                    task_id=_stable_task_id("host_stage", engagement_id, run_id, node.node_id),
+                    engagement_id=engagement_id,
+                    agent_role=node.agent_role if node.agent_role in {"host_pentest", "evidence_judge"} else "host_pentest",
+                    title=f"Host Stage: {node.title}",
+                    objective=_host_stage_node_objective(node.node_id, state),
+                    status=status,
+                    phase=node.node_id,
+                    worker_kind="host_pentest",
+                    parent_task_id=root_task_id,
+                    depends_on_task_ids=tuple(
+                        _stable_task_id("host_stage", engagement_id, run_id, dep)
+                        for dep in _host_stage_node_dependencies(node.node_id)
+                    ),
+                    target_asset_ids=(state.target_asset_id,) if state.target_asset_id else (),
+                    host_run_id=run_id,
+                    context_fingerprint=context_fingerprint,
+                    session_id=session_id,
+                    priority=_host_stage_node_priority(node.node_id, status),
+                    next_action=_host_stage_node_next_action(node.node_id, state, status),
+                    blockers=tuple(state.blockers) if status in {"blocked", "waiting_user"} else (),
+                    evidence_refs=state.evidence_refs,
+                    metadata={
+                        "source": "host_stage_langgraph_materializer",
+                        "host_stage_node": node.node_id,
+                        "host_stage_node_title": node.title,
+                        "host_graph_id": graph.graph_id,
+                        "host_stage_dedupe_key": dedupe_key,
+                        "host_stage_phase": state.phase,
+                        "host_stage_status": state.status,
+                        "handoff_id": state.handoff_id,
+                        "risk_mode": state.risk_mode,
+                        "autonomy_mode": state.autonomy_mode,
+                        "owns_attack_tools": node.owns_attack_tools,
+                        "requires_explicit_host_runtime_start": _host_stage_node_requires_start(node.node_id, state),
+                        "requires_human_gate": node.node_id
+                        in {"host_high_risk_gate", "command_primitive_verification", "l4_control_validation", "l5_impact_validation"},
+                        "knowledge_refs": list(state.knowledge_refs),
+                        "skill_refs": list(state.skill_refs),
+                        "tool_manifest_hashes": list(state.tool_manifest_hashes),
+                        "reason": reason,
+                    },
+                )
+            )
+        return tuple(specs)
+
+    def _existing_host_stage_runtime_tasks(engagement_id: str, run_id: str) -> dict[str, AgentRuntimeTask]:
+        existing: dict[str, AgentRuntimeTask] = {}
+        for event in active_store.list_events(engagement_id):
+            if event.event_type != "agent_runtime.task_created" or event.run_id != run_id:
+                continue
+            try:
+                task = AgentRuntimeTask.model_validate(event.payload.get("task"))
+            except Exception:
+                continue
+            if task.metadata.get("source") != "host_stage_langgraph_materializer":
+                continue
+            dedupe_key = str(task.metadata.get("host_stage_dedupe_key") or "")
+            if dedupe_key:
+                existing[dedupe_key] = task
+        return existing
+
+    def _host_stage_root_runtime_task(snapshot: AgentRuntimeSnapshot, run_id: str) -> AgentRuntimeTask | None:
+        candidates = [
+            task
+            for task in snapshot.tasks
+            if task.host_run_id == run_id
+            and task.worker_kind == "host_pentest"
+            and task.metadata.get("source") != "host_stage_langgraph_materializer"
+        ]
+        if not candidates:
+            return None
+        return sorted(candidates, key=lambda task: (-task.priority, task.created_at, task.task_id))[0]
+
+    def _host_stage_node_task_summaries(
+        snapshot: AgentRuntimeSnapshot,
+        run_id: str,
+    ) -> tuple[HostStageNodeRuntimeTaskSummary, ...]:
+        graph = build_host_pentest_graph_spec()
+        order = {node.node_id: index for index, node in enumerate(graph.nodes)}
+        latest_by_node: dict[str, AgentRuntimeTask] = {}
+        for task in snapshot.tasks:
+            if task.host_run_id != run_id:
+                continue
+            if task.metadata.get("source") != "host_stage_langgraph_materializer":
+                continue
+            node_id = str(task.metadata.get("host_stage_node") or "")
+            if not node_id:
+                continue
+            current = latest_by_node.get(node_id)
+            if current is None or (task.updated_at, task.created_at, task.task_id) > (
+                current.updated_at,
+                current.created_at,
+                current.task_id,
+            ):
+                latest_by_node[node_id] = task
+        summaries: list[HostStageNodeRuntimeTaskSummary] = []
+        for node in sorted(graph.nodes, key=lambda item: order.get(item.node_id, 999)):
+            task = latest_by_node.get(node.node_id)
+            if task is None:
+                continue
+            summaries.append(
+                HostStageNodeRuntimeTaskSummary(
+                    node_id=node.node_id,
+                    node_title=node.title,
+                    task_id=task.task_id,
+                    status=task.status,
+                    phase=task.phase,
+                    priority=task.priority,
+                    depends_on_task_ids=task.depends_on_task_ids,
+                    blockers=task.blockers,
+                    evidence_refs=task.evidence_refs,
+                    next_action=task.next_action,
+                    requires_explicit_host_runtime_start=bool(
+                        task.metadata.get("requires_explicit_host_runtime_start")
+                    ),
+                    requires_human_gate=bool(task.metadata.get("requires_human_gate")),
+                    context_fingerprint=task.context_fingerprint,
+                )
+            )
+        return tuple(summaries)
+
+    def _host_stage_state_from_langgraph_state(
+        graph_state: dict[str, Any],
+        *,
+        base: HostPentestStageState,
+    ) -> HostPentestStageState:
+        updates: dict[str, Any] = {}
+        for field_name in (
+            "engagement_id",
+            "host_run_id",
+            "handoff_id",
+            "target_asset_id",
+            "target",
+            "phase",
+            "status",
+            "risk_mode",
+            "autonomy_mode",
+            "next_action",
+        ):
+            if field_name in graph_state:
+                updates[field_name] = graph_state.get(field_name) or ""
+        for field_name in (
+            "service_finding_refs",
+            "hypothesis_refs",
+            "work_order_refs",
+            "attack_path_refs",
+            "poc_strategy_refs",
+            "command_primitive_refs",
+            "l4_control_refs",
+            "l5_impact_refs",
+            "evidence_refs",
+            "knowledge_refs",
+            "skill_refs",
+            "loaded_skill_names",
+            "tool_manifest_hashes",
+            "pending_gate_ids",
+            "repair_actions",
+            "blockers",
+        ):
+            if field_name in graph_state:
+                updates[field_name] = _dedupe_preserve_order(graph_state.get(field_name) or ())
+        if "metrics" in graph_state:
+            updates["metrics"] = dict(graph_state.get("metrics") or {})
+        metadata = dict(base.metadata)
+        if isinstance(graph_state.get("metadata"), dict):
+            metadata.update(graph_state["metadata"])
+        visited = graph_state.get("visited_nodes")
+        if isinstance(visited, list):
+            metadata["host_stage_visited_nodes"] = [str(item) for item in visited]
+        updates["metadata"] = metadata
+        return base.model_copy(update=updates)
+
+    def _host_stage_execution_patch(
+        state: HostPentestStageState,
+        *,
+        node_id: str,
+        execution: AgentRuntimeDispatchExecution,
+    ) -> dict[str, Any]:
+        metrics = dict(state.metrics)
+        metrics.update(execution.metrics)
+        metrics["host_stage_node_execution_count"] = int(metrics.get("host_stage_node_execution_count") or 0) + 1
+        metadata = dict(state.metadata)
+        metadata["last_host_stage_node"] = node_id
+        metadata["last_host_stage_node_status"] = execution.status
+        metadata["last_host_stage_node_summary"] = execution.summary
+        resolved_gate_ids = set(_strings_from_any(execution.metadata.get("resolved_gate_ids")))
+        if resolved_gate_ids:
+            metadata["last_resolved_gate_ids"] = sorted(resolved_gate_ids)
+        if "pending_gate_ids" in execution.metadata or resolved_gate_ids:
+            pending_gate_ids = _dedupe_preserve_order(
+                (
+                    *(gate for gate in state.pending_gate_ids if gate not in resolved_gate_ids),
+                    *_strings_from_any(execution.metadata.get("pending_gate_ids")),
+                )
+            )
+        else:
+            pending_gate_ids = tuple(state.pending_gate_ids)
+        return {
+            "phase": node_id,
+            "status": _host_stage_status_from_worker_status(execution.status),
+            "service_finding_refs": list(
+                _dedupe_preserve_order(
+                    (*state.service_finding_refs, *_strings_from_any(execution.metadata.get("service_finding_refs")))
+                )
+            ),
+            "hypothesis_refs": list(
+                _dedupe_preserve_order((*state.hypothesis_refs, *_strings_from_any(execution.metadata.get("hypothesis_refs"))))
+            ),
+            "work_order_refs": list(
+                _dedupe_preserve_order((*state.work_order_refs, *_strings_from_any(execution.metadata.get("work_order_refs"))))
+            ),
+            "poc_strategy_refs": list(
+                _dedupe_preserve_order((*state.poc_strategy_refs, *_strings_from_any(execution.metadata.get("poc_strategy_refs"))))
+            ),
+            "command_primitive_refs": list(
+                _dedupe_preserve_order(
+                    (*state.command_primitive_refs, *_strings_from_any(execution.metadata.get("command_primitive_refs")))
+                )
+            ),
+            "l4_control_refs": list(
+                _dedupe_preserve_order((*state.l4_control_refs, *_strings_from_any(execution.metadata.get("l4_control_refs"))))
+            ),
+            "l5_impact_refs": list(
+                _dedupe_preserve_order((*state.l5_impact_refs, *_strings_from_any(execution.metadata.get("l5_impact_refs"))))
+            ),
+            "evidence_refs": list(_dedupe_preserve_order((*state.evidence_refs, *execution.evidence_refs))),
+            "knowledge_refs": list(
+                _dedupe_preserve_order((*state.knowledge_refs, *_strings_from_any(execution.metadata.get("knowledge_refs"))))
+            ),
+            "skill_refs": list(
+                _dedupe_preserve_order((*state.skill_refs, *_strings_from_any(execution.metadata.get("skill_refs"))))
+            ),
+            "loaded_skill_names": list(
+                _dedupe_preserve_order(
+                    (*state.loaded_skill_names, *_strings_from_any(execution.metadata.get("loaded_skill_names")))
+                )
+            ),
+            "pending_gate_ids": list(pending_gate_ids),
+            "repair_actions": list(
+                _dedupe_preserve_order((*state.repair_actions, *_strings_from_any(execution.metadata.get("repair_actions"))))
+            ),
+            "blockers": list(_dedupe_preserve_order(execution.blockers)),
+            "next_action": execution.next_action,
+            "metrics": metrics,
+            "metadata": metadata,
+        }
+
+    def _host_stage_status_from_worker_status(status: str) -> str:
+        if status == "completed":
+            return "completed"
+        if status in {"waiting_user", "deferred"}:
+            return "waiting_user"
+        if status in {"blocked", "failed"}:
+            return "blocked"
+        return "running"
+
+    def _pop_latest_host_stage_execution(
+        handler_results: list[tuple[str, AgentRuntimeDispatchExecution]],
+        node_id: str,
+    ) -> AgentRuntimeDispatchExecution | None:
+        for index in range(len(handler_results) - 1, -1, -1):
+            current_node_id, execution = handler_results[index]
+            if current_node_id == node_id:
+                handler_results.pop(index)
+                return execution
+        return None
+
+    def _host_stage_runtime_task_for_node(
+        engagement_id: str,
+        run_id: str,
+        node_id: str,
+    ) -> AgentRuntimeTask | None:
+        snapshot = current_engagement_agent_runtime(engagement_id)
+        candidates = [
+            task
+            for task in snapshot.tasks
+            if task.host_run_id == run_id
+            and task.metadata.get("source") == "host_stage_langgraph_materializer"
+            and task.metadata.get("host_stage_node") == node_id
+        ]
+        if not candidates:
+            return None
+        return sorted(candidates, key=lambda task: (task.updated_at, task.created_at, task.task_id), reverse=True)[0]
+
+    def _evaluate_host_stage_node(
+        *,
+        engagement_id: str,
+        run_id: str,
+        node_id: str,
+        actor_id: str,
+        reason: str,
+        stage_state: HostPentestStageState,
+        context_fingerprint: str,
+        approved_gate_ids: tuple[str, ...] = (),
+    ) -> AgentRuntimeDispatchExecution:
+        host_run = active_store.get_host_run(engagement_id, run_id)
+        context_summary = _host_stage_context_summary(stage_state)
+        if node_id == "host_context_bootstrap":
+            state_response = _build_host_stage_framework_state(engagement_id, run_id)
+            context_file, stage_context_file, refreshed_fingerprint = _refresh_host_stage_context_files(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                state=state_response,
+                task_ids=tuple(task.task_id for task in state_response.node_tasks),
+                reason=f"{reason}; Host context bootstrap",
+            )
+            return _host_stage_node_execution(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                node_id=node_id,
+                actor_id=actor_id,
+                status="completed",
+                summary=(
+                    "Host context bootstrap refreshed the V2 Agent Context, Host stage sidecar, "
+                    "Knowledge/Skill hints and Tool Runtime manifest summary."
+                ),
+                next_action="Continue to L1 service recheck or start/resume Host runtime if target-facing facts are required.",
+                evidence_refs=stage_state.evidence_refs,
+                artifact_refs=(context_file, stage_context_file),
+                metrics={
+                    **context_summary,
+                    "agent_context_file_refreshed": True,
+                    "host_stage_context_file_refreshed": True,
+                },
+                metadata={
+                    "agent_context_file": context_file,
+                    "host_stage_context_file": stage_context_file,
+                    "agent_context_fingerprint": refreshed_fingerprint,
+                    "knowledge_refs": list(stage_state.knowledge_refs),
+                    "skill_refs": list(stage_state.skill_refs),
+                    "loaded_skill_names": list(stage_state.loaded_skill_names),
+                },
+            )
+
+        if _host_stage_node_requires_runtime_start(node_id) and host_run.status.value == "prepared":
+            return _host_stage_node_execution(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                node_id=node_id,
+                actor_id=actor_id,
+                status="waiting_user",
+                summary=f"Host stage node {node_id} is ready, but the isolated Host runtime has not been started.",
+                next_action="Review the Host context and use the explicit Host run start/resume control when ready.",
+                blockers=("host_runtime_start_required",),
+                evidence_refs=stage_state.evidence_refs,
+                metrics={**context_summary, "host_runtime_start_required": True},
+                metadata={
+                    "failure_category": "host_runtime",
+                    "requires_user_confirmation": True,
+                    "requires_explicit_host_runtime_start": True,
+                    "dedupe_key": f"{run_id}:{node_id}:host_runtime_start_required",
+                    "pending_gate_ids": ["host_runtime_start"],
+                },
+            )
+
+        if host_run.status.value in {"failed", "cancelled"} and node_id not in {"host_evidence_judge", "host_report_recovery"}:
+            return _host_stage_node_execution(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                node_id=node_id,
+                actor_id=actor_id,
+                status="blocked",
+                summary=f"Host stage node {node_id} cannot advance because Host run is {host_run.status.value}.",
+                next_action="Inspect recovery, sync evidence if available, then prepare resume or fork from checkpoint.",
+                blockers=(f"host_runtime_{host_run.status.value}",),
+                evidence_refs=stage_state.evidence_refs,
+                metrics=context_summary,
+                metadata={
+                    "failure_category": "host_runtime",
+                    "requires_user_confirmation": True,
+                    "repair_actions": ["prepare_resume_or_fork_from_latest_checkpoint"],
+                },
+            )
+
+        if node_id == "l1_service_recheck":
+            service_refs = _dedupe_preserve_order(
+                (*stage_state.service_finding_refs, *_host_stage_service_refs(host_run, active_store.list_events(engagement_id)))
+            )
+            if service_refs:
+                return _host_stage_node_execution(
+                    engagement_id=engagement_id,
+                    run_id=run_id,
+                    node_id=node_id,
+                    actor_id=actor_id,
+                    status="completed",
+                    summary=f"L1 service recheck bound {len(service_refs)} service finding reference(s) to this Host run.",
+                    next_action="Use L1 service facts plus cited Knowledge/Skills for hypothesis generation.",
+                    evidence_refs=stage_state.evidence_refs,
+                    metrics={**context_summary, "service_finding_ref_count": len(service_refs)},
+                    metadata={"service_finding_refs": list(service_refs), "tool_manifest_hashes": list(stage_state.tool_manifest_hashes)},
+                )
+            return _host_stage_node_execution(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                node_id=node_id,
+                actor_id=actor_id,
+                status="deferred",
+                summary="L1 service recheck has no service observations yet.",
+                next_action="Let the Host runtime perform bounded service recheck, then sync SessionStore/EvidenceStore artifacts.",
+                blockers=("host_l1_service_observation_missing",),
+                metrics=context_summary,
+                metadata={"failure_category": "evidence_gap", "tool_names": ["nmap", "tool_runtime"]},
+            )
+
+        if node_id == "l2_hypothesis_generation":
+            hypothesis_refs = _dedupe_preserve_order((*stage_state.hypothesis_refs, *_host_stage_hypothesis_refs(host_run, active_store.list_events(engagement_id))))
+            work_order_refs = tuple(stage_state.work_order_refs)
+            if not hypothesis_refs and (stage_state.service_finding_refs or host_run.handoff.target.service):
+                generated = _stable_task_id("hypothesis", run_id, host_run.handoff.target.service or "service", "model_planning")
+                hypothesis_refs = (generated,)
+                work_order_refs = _dedupe_preserve_order((*work_order_refs, f"work_order:{generated}"))
+            if hypothesis_refs:
+                return _host_stage_node_execution(
+                    engagement_id=engagement_id,
+                    run_id=run_id,
+                    node_id=node_id,
+                    actor_id=actor_id,
+                    status="completed",
+                    summary=f"L2 generated or bound {len(hypothesis_refs)} vulnerability/TTP hypothesis reference(s).",
+                    next_action="Validate hypotheses safely before selecting PoC, Metasploit module or helper strategy.",
+                    evidence_refs=stage_state.evidence_refs,
+                    metrics={
+                        **context_summary,
+                        "hypothesis_ref_count": len(hypothesis_refs),
+                        "work_order_ref_count": len(work_order_refs),
+                    },
+                    metadata={
+                        "hypothesis_refs": list(hypothesis_refs),
+                        "work_order_refs": list(work_order_refs),
+                        "knowledge_refs": list(stage_state.knowledge_refs),
+                        "skill_refs": list(stage_state.skill_refs),
+                    },
+                )
+            return _host_stage_node_execution(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                node_id=node_id,
+                actor_id=actor_id,
+                status="deferred",
+                summary="L2 hypothesis generation is waiting for L1 service facts or a model-generated work order.",
+                next_action="Collect service observations or ask the Host model to propose bounded hypotheses from the approved target.",
+                blockers=("host_l2_hypothesis_inputs_missing",),
+                metrics=context_summary,
+                metadata={"failure_category": "knowledge_skill", "tool_names": ["knowledge_search", "skill_search"]},
+            )
+
+        if node_id == "l3_safe_validation":
+            if stage_state.evidence_refs:
+                return _host_stage_node_execution(
+                    engagement_id=engagement_id,
+                    run_id=run_id,
+                    node_id=node_id,
+                    actor_id=actor_id,
+                    status="completed",
+                    summary=f"L3 safe validation reviewed {len(stage_state.evidence_refs)} target-bound evidence ref(s).",
+                    next_action="Select a PoC/tool strategy only for hypotheses that have current-run evidence support.",
+                    evidence_refs=stage_state.evidence_refs,
+                    metrics={**context_summary, "evidence_ref_count": len(stage_state.evidence_refs)},
+                    metadata={"poc_strategy_refs": list(stage_state.poc_strategy_refs)},
+                )
+            return _host_stage_node_execution(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                node_id=node_id,
+                actor_id=actor_id,
+                status="deferred",
+                summary="L3 safe validation needs current-run evidence before PoC strategy selection.",
+                next_action="Run bounded validation through Host runtime or import evidence from the approved Web assessment.",
+                blockers=("host_l3_evidence_missing",),
+                metrics=context_summary,
+                metadata={"failure_category": "evidence_gap", "tool_names": ["nuclei", "nmap", "tool_runtime"]},
+            )
+
+        if node_id == "poc_strategy_selection":
+            strategy_refs = tuple(stage_state.poc_strategy_refs)
+            if not strategy_refs and (stage_state.hypothesis_refs or stage_state.evidence_refs):
+                seed = "|".join((run_id, ",".join(stage_state.hypothesis_refs), ",".join(stage_state.evidence_refs)))
+                strategy_refs = (f"poc_strategy:{hashlib.sha256(seed.encode('utf-8')).hexdigest()[:16]}",)
+            if strategy_refs:
+                return _host_stage_node_execution(
+                    engagement_id=engagement_id,
+                    run_id=run_id,
+                    node_id=node_id,
+                    actor_id=actor_id,
+                    status="completed",
+                    summary=f"PoC strategy selection prepared {len(strategy_refs)} strategy reference(s) without executing exploit code.",
+                    next_action="Present the strategy, evidence standard and exact tool envelope at the Host high-risk gate.",
+                    evidence_refs=stage_state.evidence_refs,
+                    metrics={**context_summary, "poc_strategy_ref_count": len(strategy_refs)},
+                    metadata={
+                        "poc_strategy_refs": list(strategy_refs),
+                        "pending_gate_ids": ["host_high_risk_action"],
+                        "requires_user_confirmation": True,
+                    },
+                )
+            return _host_stage_node_execution(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                node_id=node_id,
+                actor_id=actor_id,
+                status="deferred",
+                summary="PoC strategy selection is waiting for hypotheses or evidence-backed candidates.",
+                next_action="Return to L2/L3 and collect enough facts before selecting a strategy.",
+                blockers=("host_poc_strategy_inputs_missing",),
+                metrics=context_summary,
+                metadata={"failure_category": "evidence_gap"},
+            )
+
+        if node_id == "host_high_risk_gate":
+            approved_gate_set = {item for item in _strings_from_any(approved_gate_ids)}
+            high_risk_gate_approved = bool(
+                approved_gate_set.intersection(
+                    {
+                        "host_high_risk_action",
+                        f"{run_id}:host_high_risk_action",
+                        f"{run_id}:host_high_risk_gate",
+                    }
+                )
+            )
+            if stage_state.command_primitive_refs:
+                status = "completed"
+                summary = "High-risk gate is already satisfied by existing Command Primitive evidence refs."
+                blockers: tuple[str, ...] = ()
+                next_action = "Continue to Command Primitive/L4/L5 evidence calibration."
+            elif high_risk_gate_approved:
+                status = "completed"
+                summary = "High-risk Host action gate was approved for this coordinator run."
+                blockers = ()
+                next_action = "Continue to Command Primitive verification; the Host runtime must still produce proof evidence before success is claimed."
+            else:
+                status = "waiting_user"
+                summary = "High-risk Host action proposal is waiting for operator decision."
+                blockers = ("host_high_risk_action_requires_operator_decision",)
+                next_action = "Approve, modify, reject or fork the proposed Host action before execution."
+            return _host_stage_node_execution(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                node_id=node_id,
+                actor_id=actor_id,
+                status=status,
+                summary=summary,
+                next_action=next_action,
+                blockers=blockers,
+                evidence_refs=stage_state.evidence_refs,
+                metrics=context_summary,
+                metadata={
+                    "failure_category": "operator_gate" if blockers else "",
+                    "requires_user_confirmation": bool(blockers),
+                    "pending_gate_ids": ["host_high_risk_action"] if blockers else [],
+                    "resolved_gate_ids": ["host_high_risk_action"] if high_risk_gate_approved else [],
+                    "approved_gate_ids": list(approved_gate_set),
+                    "approved_gate_consumed": high_risk_gate_approved,
+                    "poc_strategy_refs": list(stage_state.poc_strategy_refs),
+                    "dedupe_key": f"{run_id}:host_high_risk_gate:{','.join(stage_state.poc_strategy_refs)}",
+                },
+            )
+
+        if node_id == "command_primitive_verification":
+            if stage_state.command_primitive_refs:
+                return _host_stage_node_execution(
+                    engagement_id=engagement_id,
+                    run_id=run_id,
+                    node_id=node_id,
+                    actor_id=actor_id,
+                    status="completed",
+                    summary=f"Command Primitive verification bound {len(stage_state.command_primitive_refs)} proof ref(s).",
+                    next_action="Use callback/readback/session evidence before considering L4/L5.",
+                    evidence_refs=stage_state.evidence_refs,
+                    metrics={**context_summary, "command_primitive_ref_count": len(stage_state.command_primitive_refs)},
+                    metadata={"command_primitive_refs": list(stage_state.command_primitive_refs)},
+                )
+            return _host_stage_node_execution(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                node_id=node_id,
+                actor_id=actor_id,
+                status="waiting_user",
+                summary="Command Primitive verification requires an approved Host action and runtime-produced proof.",
+                next_action="Run or resume Host runtime from the approved gate, then sync callback/readback/session evidence.",
+                blockers=("command_primitive_evidence_missing",),
+                evidence_refs=stage_state.evidence_refs,
+                metrics=context_summary,
+                metadata={
+                    "failure_category": "operator_gate",
+                    "requires_user_confirmation": True,
+                    "pending_gate_ids": ["host_high_risk_action"],
+                    "tool_names": ["metasploit", "tool_runtime", "listener"],
+                },
+            )
+
+        if node_id == "l4_control_validation":
+            approved_gate_set = {item for item in _strings_from_any(approved_gate_ids)}
+            l4_gate_approved = bool(
+                approved_gate_set.intersection({"l4_control_validation", f"{run_id}:l4_control_validation"})
+            )
+            if stage_state.l4_control_refs:
+                return _host_stage_node_execution(
+                    engagement_id=engagement_id,
+                    run_id=run_id,
+                    node_id=node_id,
+                    actor_id=actor_id,
+                    status="completed",
+                    summary=f"L4 control validation bound {len(stage_state.l4_control_refs)} evidence ref(s).",
+                    next_action="Judge L4 evidence and decide whether L5 is allowed by risk mode.",
+                    evidence_refs=stage_state.evidence_refs,
+                    metrics={**context_summary, "l4_control_ref_count": len(stage_state.l4_control_refs)},
+                    metadata={"l4_control_refs": list(stage_state.l4_control_refs)},
+                )
+            return _host_stage_node_execution(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                node_id=node_id,
+                actor_id=actor_id,
+                status=(
+                    "deferred"
+                    if l4_gate_approved
+                    else ("waiting_user" if stage_state.risk_mode in {"rce_confirm", "full_lab"} else "deferred")
+                ),
+                summary="L4 control validation is not proven in current evidence.",
+                next_action="Only proceed when risk mode and operator decision allow feedback-control validation.",
+                blockers=("l4_control_evidence_missing",),
+                evidence_refs=stage_state.evidence_refs,
+                metrics=context_summary,
+                metadata={
+                    "failure_category": "operator_gate",
+                    "requires_user_confirmation": (not l4_gate_approved)
+                    and stage_state.risk_mode in {"rce_confirm", "full_lab"},
+                    "pending_gate_ids": []
+                    if l4_gate_approved
+                    else (["l4_control_validation"] if stage_state.risk_mode in {"rce_confirm", "full_lab"} else []),
+                    "resolved_gate_ids": ["l4_control_validation"] if l4_gate_approved else [],
+                    "approved_gate_ids": list(approved_gate_set),
+                    "approved_gate_consumed": l4_gate_approved,
+                },
+            )
+
+        if node_id == "l5_impact_validation":
+            approved_gate_set = {item for item in _strings_from_any(approved_gate_ids)}
+            l5_gate_approved = bool(
+                approved_gate_set.intersection({"l5_impact_validation", f"{run_id}:l5_impact_validation"})
+            )
+            if stage_state.l5_impact_refs:
+                return _host_stage_node_execution(
+                    engagement_id=engagement_id,
+                    run_id=run_id,
+                    node_id=node_id,
+                    actor_id=actor_id,
+                    status="completed",
+                    summary=f"L5 impact validation bound {len(stage_state.l5_impact_refs)} before/after evidence ref(s).",
+                    next_action="Route to Evidence Judge and report impact proof with strict scope notes.",
+                    evidence_refs=stage_state.evidence_refs,
+                    metrics={**context_summary, "l5_impact_ref_count": len(stage_state.l5_impact_refs)},
+                    metadata={"l5_impact_refs": list(stage_state.l5_impact_refs)},
+                )
+            return _host_stage_node_execution(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                node_id=node_id,
+                actor_id=actor_id,
+                status=(
+                    "deferred"
+                    if l5_gate_approved
+                    else ("waiting_user" if stage_state.risk_mode == "full_lab" else "deferred")
+                ),
+                summary="L5 impact validation is not proven and remains gated.",
+                next_action="Only run L5 in full-lab mode with explicit operator approval and before/after evidence criteria.",
+                blockers=("l5_impact_evidence_missing",),
+                evidence_refs=stage_state.evidence_refs,
+                metrics=context_summary,
+                metadata={
+                    "failure_category": "operator_gate",
+                    "requires_user_confirmation": (not l5_gate_approved) and stage_state.risk_mode == "full_lab",
+                    "pending_gate_ids": []
+                    if l5_gate_approved
+                    else (["l5_impact_validation"] if stage_state.risk_mode == "full_lab" else []),
+                    "resolved_gate_ids": ["l5_impact_validation"] if l5_gate_approved else [],
+                    "approved_gate_ids": list(approved_gate_set),
+                    "approved_gate_consumed": l5_gate_approved,
+                },
+            )
+
+        if node_id == "host_evidence_judge":
+            recovery = build_host_run_recovery_response(engagement_id, host_run)
+            return _host_stage_node_execution(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                node_id=node_id,
+                actor_id=actor_id,
+                status="completed" if stage_state.evidence_refs or recovery.session_available else "deferred",
+                summary=(
+                    f"Host Evidence Judge reviewed {len(stage_state.evidence_refs)} evidence ref(s), "
+                    f"session_available={recovery.session_available}."
+                ),
+                next_action=(
+                    "Repair missing proof or route accepted evidence toward Skill distillation/reporting."
+                    if stage_state.evidence_refs
+                    else "Sync Host evidence or keep Host claims unproven."
+                ),
+                blockers=() if stage_state.evidence_refs or recovery.session_available else ("host_evidence_missing",),
+                evidence_refs=stage_state.evidence_refs,
+                metrics={
+                    **context_summary,
+                    "session_available": recovery.session_available,
+                    "checkpoint_count": recovery.flow.checkpoint_count,
+                },
+                metadata={
+                    "failure_category": "" if stage_state.evidence_refs or recovery.session_available else "evidence_gap",
+                    "repair_actions": list(recovery.flow.pending_actions),
+                },
+            )
+
+        report = current_engagement_report(engagement_id)
+        recovery = build_host_run_recovery_response(engagement_id, host_run)
+        return _host_stage_node_execution(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            node_id=node_id,
+            actor_id=actor_id,
+            status="completed",
+            summary=(
+                f"Host report/recovery summarized report={report.report_id}, "
+                f"checkpoint_count={recovery.flow.checkpoint_count}, evidence_refs={len(stage_state.evidence_refs)}."
+            ),
+            next_action="Review report, recovery branches and Skill draft candidates in the Web console.",
+            evidence_refs=stage_state.evidence_refs,
+            artifact_refs=(f"report:{report.report_id}",),
+            metrics={**context_summary, "report_evidence_ref_count": len(report.evidence_refs)},
+            metadata={"report_id": report.report_id, "report_sha256": report.markdown_sha256},
+        )
+
+    def _host_stage_node_execution(
+        *,
+        engagement_id: str,
+        run_id: str,
+        node_id: str,
+        actor_id: str,
+        status: str,
+        summary: str,
+        next_action: str,
+        blockers: tuple[str, ...] = (),
+        evidence_refs: tuple[str, ...] = (),
+        artifact_refs: tuple[str, ...] = (),
+        metrics: dict[str, int | float | str | bool] | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> AgentRuntimeDispatchExecution:
+        event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.host_stage_node_executed",
+            actor=actor_id,
+            run_id=run_id,
+            payload={
+                "schema_version": "netsec.host_stage_node_execution/1",
+                "run_id": run_id,
+                "node_id": node_id,
+                "status": status,
+                "summary": summary,
+                "next_action": next_action,
+                "blockers": list(blockers),
+                "evidence_refs": list(evidence_refs),
+                "artifact_refs": list(artifact_refs),
+                "metrics": metrics or {},
+                "metadata": metadata or {},
+            },
+        )
+        return AgentRuntimeDispatchExecution(
+            status=status,
+            summary=summary,
+            next_action=next_action,
+            blockers=blockers,
+            evidence_refs=evidence_refs,
+            artifact_refs=artifact_refs,
+            metrics=metrics or {},
+            metadata=metadata or {},
+            events=(event,),
+        )
+
+    def _host_stage_context_summary(state: HostPentestStageState) -> dict[str, int | float | str | bool]:
+        return {
+            "service_finding_ref_count": len(state.service_finding_refs),
+            "hypothesis_ref_count": len(state.hypothesis_refs),
+            "work_order_ref_count": len(state.work_order_refs),
+            "poc_strategy_ref_count": len(state.poc_strategy_refs),
+            "command_primitive_ref_count": len(state.command_primitive_refs),
+            "l4_control_ref_count": len(state.l4_control_refs),
+            "l5_impact_ref_count": len(state.l5_impact_refs),
+            "evidence_ref_count": len(state.evidence_refs),
+            "knowledge_ref_count": len(state.knowledge_refs),
+            "skill_ref_count": len(state.skill_refs),
+            "pending_gate_count": len(state.pending_gate_ids),
+        }
+
+    def _host_stage_node_requires_runtime_start(node_id: str) -> bool:
+        return node_id in {
+            "l1_service_recheck",
+            "l2_hypothesis_generation",
+            "l3_safe_validation",
+            "poc_strategy_selection",
+            "host_high_risk_gate",
+            "command_primitive_verification",
+            "l4_control_validation",
+            "l5_impact_validation",
+        }
 
     @app.post("/engagements/{engagement_id}/host-runs/{run_id}:start", response_model=HostRunStartResponse)
     def start_host_run(
@@ -8454,13 +10293,126 @@ def _agent_context_fingerprint(payload: dict[str, Any]) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
-def _write_host_agent_context_file(path: Path, context: AgentContextResponse) -> Path:
+def _write_host_agent_context_file(
+    path: Path,
+    context: AgentContextResponse,
+    *,
+    host_stage_framework: dict[str, Any] | None = None,
+) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
+    payload = context.model_dump(mode="json")
+    if host_stage_framework is not None:
+        payload["host_stage_framework"] = host_stage_framework
     path.write_text(
-        json.dumps(context.model_dump(mode="json"), ensure_ascii=False, indent=2, sort_keys=True),
+        json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True),
         encoding="utf-8",
     )
     return path
+
+
+def _write_json_file(path: Path, payload: dict[str, Any]) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8")
+    return path
+
+
+def _host_stage_context_payload(
+    response: HostStageFrameworkStateResponse,
+    *,
+    materialized_task_ids: tuple[str, ...] = (),
+    agent_context_fingerprint: str = "",
+) -> dict[str, Any]:
+    state = response.state
+    graph = response.graph
+    return {
+        "schema_version": "netsec.host_stage_framework_context/1",
+        "engagement_id": response.engagement_id,
+        "run_id": response.run_id,
+        "source_sha256": response.source_sha256,
+        "agent_context_fingerprint": agent_context_fingerprint,
+        "materialized_task_ids": list(_dedupe_preserve_order(materialized_task_ids)),
+        "state": {
+            "phase": state.phase,
+            "status": state.status,
+            "target": state.target,
+            "target_asset_id": state.target_asset_id,
+            "handoff_id": state.handoff_id,
+            "risk_mode": state.risk_mode,
+            "autonomy_mode": state.autonomy_mode,
+            "pending_gate_ids": list(state.pending_gate_ids),
+            "blockers": list(state.blockers),
+            "repair_actions": list(state.repair_actions),
+            "next_action": state.next_action,
+            "refs": {
+                "service_finding_refs": list(state.service_finding_refs[:16]),
+                "hypothesis_refs": list(state.hypothesis_refs[:16]),
+                "work_order_refs": list(state.work_order_refs[:16]),
+                "poc_strategy_refs": list(state.poc_strategy_refs[:16]),
+                "command_primitive_refs": list(state.command_primitive_refs[:16]),
+                "l4_control_refs": list(state.l4_control_refs[:16]),
+                "l5_impact_refs": list(state.l5_impact_refs[:16]),
+                "evidence_refs": list(state.evidence_refs[:24]),
+                "knowledge_refs": list(state.knowledge_refs[:16]),
+                "skill_refs": list(state.skill_refs[:16]),
+                "tool_manifest_hashes": list(state.tool_manifest_hashes[:8]),
+            },
+            "metrics": state.metrics,
+        },
+        "graph": {
+            "graph_id": graph.graph_id,
+            "title": graph.title,
+            "entrypoint": graph.entrypoint,
+            "terminal_nodes": list(graph.terminal_nodes),
+            "nodes": [
+                {
+                    "node_id": node.node_id,
+                    "title": node.title,
+                    "kind": node.kind,
+                    "agent_role": node.agent_role,
+                    "owns_tools": node.owns_tools,
+                    "owns_attack_tools": node.owns_attack_tools,
+                    "netsec_service": node.netsec_service,
+                }
+                for node in graph.nodes
+            ],
+            "edges": [
+                {
+                    "source": edge.source,
+                    "target": edge.target,
+                    "condition": edge.condition,
+                    "gate": edge.gate,
+                }
+                for edge in graph.edges
+            ],
+            "human_interrupts": list(graph.human_interrupts),
+            "invariants": list(graph.invariants),
+        },
+        "runtime_node_tasks": [
+            {
+                "node_id": task.node_id,
+                "task_id": task.task_id,
+                "status": task.status,
+                "priority": task.priority,
+                "requires_explicit_host_runtime_start": task.requires_explicit_host_runtime_start,
+                "requires_human_gate": task.requires_human_gate,
+                "next_action": task.next_action,
+                "blockers": list(task.blockers[:8]),
+                "evidence_refs": list(task.evidence_refs[:16]),
+            }
+            for task in response.node_tasks
+        ],
+        "llm_usage": {
+            "role": "host_pentest",
+            "purpose": (
+                "Use this compact Host stage bridge to decide the next proof-loop move, load relevant Skills/Knowledge, "
+                "request exact artifacts when needed, and keep evidence-level state distinct."
+            ),
+            "planning_policy": (
+                "The LLM may choose tactics inside the approved target envelope; platform state, evidence refs, and explicit "
+                "operator gates decide durable transitions and high-risk execution."
+            ),
+        },
+    }
 
 
 def _agent_role_stage(agent_role: str) -> str:
@@ -8481,6 +10433,459 @@ def _unique_terms(*values: object) -> tuple[str, ...]:
     )
 
 
+def _host_stage_evidence_refs(host_run: HostRunRecord, events: tuple[AgentEvent, ...]) -> tuple[EvidenceReference, ...]:
+    refs: dict[str, EvidenceReference] = {ref.evidence_id: ref for ref in host_run.handoff.evidence_refs}
+    for event in events:
+        if event.run_id not in {None, "", host_run.run_id}:
+            continue
+        for ref in event.evidence_refs:
+            refs[ref.evidence_id] = ref
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        for ref in _evidence_refs_from_payload(payload):
+            refs[ref.evidence_id] = ref
+    return tuple(sorted(refs.values(), key=lambda ref: (ref.observed_at, ref.evidence_id)))
+
+
+def _evidence_refs_from_payload(payload: dict[str, Any]) -> tuple[EvidenceReference, ...]:
+    values: list[Any] = []
+    for key in ("evidence_refs", "evidence", "refs"):
+        raw = payload.get(key)
+        if isinstance(raw, (list, tuple)):
+            values.extend(raw)
+    refs: list[EvidenceReference] = []
+    for value in values:
+        if not isinstance(value, dict):
+            continue
+        try:
+            refs.append(EvidenceReference.model_validate(value))
+        except Exception:
+            continue
+    return tuple(refs)
+
+
+def _host_stage_knowledge_refs(
+    host_run: HostRunRecord,
+    events: tuple[AgentEvent, ...],
+    recovery: HostRunRecoveryResponse,
+) -> tuple[str, ...]:
+    refs: list[str] = []
+    for item in (*recovery.session_index.loaded_knowledge, *recovery.session_index.recommended_knowledge):
+        if isinstance(item, dict):
+            refs.extend(_strings_from_any(item.get("source_id")))
+            refs.extend(_strings_from_any(item.get("knowledge_ref")))
+            refs.extend(_strings_from_any(item.get("id")))
+    for event in events:
+        if event.run_id not in {None, "", host_run.run_id}:
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        for key in ("knowledge_refs", "knowledge_source_ids", "source_ids", "artifact_refs"):
+            if key != "artifact_refs" or "knowledge" in event.event_type:
+                refs.extend(_strings_from_any(payload.get(key)))
+        if isinstance(payload.get("knowledge_hits"), list):
+            for hit in payload["knowledge_hits"]:
+                if isinstance(hit, dict):
+                    source = hit.get("source") if isinstance(hit.get("source"), dict) else {}
+                    refs.extend(_strings_from_any(source.get("source_id")))
+                    refs.extend(_strings_from_any(hit.get("source_id")))
+    return _dedupe_preserve_order(refs)
+
+
+def _host_stage_skill_refs(
+    host_run: HostRunRecord,
+    events: tuple[AgentEvent, ...],
+    recovery: HostRunRecoveryResponse,
+) -> tuple[str, ...]:
+    refs: list[str] = list(host_run.handoff.skill_refs)
+    for item in (*recovery.session_index.loaded_skills, *recovery.session_index.recommended_skills):
+        if isinstance(item, dict):
+            refs.extend(_strings_from_any(item.get("name")))
+            refs.extend(_strings_from_any(item.get("skill_name")))
+            refs.extend(_strings_from_any(item.get("skill_ref")))
+    for event in events:
+        if event.run_id not in {None, "", host_run.run_id}:
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        for key in ("skill_refs", "skill_names", "artifact_refs"):
+            if key != "artifact_refs" or "skill" in event.event_type:
+                refs.extend(_strings_from_any(payload.get(key)))
+        skill = payload.get("skill")
+        if isinstance(skill, dict):
+            refs.extend(_strings_from_any(skill.get("name")))
+    return _dedupe_preserve_order(refs)
+
+
+def _host_stage_service_refs(host_run: HostRunRecord, events: tuple[AgentEvent, ...]) -> tuple[str, ...]:
+    refs = [str(item.get("service_id") or item.get("id") or item) for item in host_run.handoff.service_findings]
+    refs.extend(_host_stage_refs_from_events(events, host_run.run_id, ("service_finding_refs", "service_refs", "l1_refs")))
+    if host_run.handoff.target.service:
+        refs.append(f"handoff-service:{host_run.handoff.target.service}:{host_run.handoff.target.port or 'any'}")
+    return _dedupe_preserve_order(refs)
+
+
+def _host_stage_hypothesis_refs(host_run: HostRunRecord, events: tuple[AgentEvent, ...]) -> tuple[str, ...]:
+    refs = [finding.finding_id for finding in host_run.handoff.hypotheses]
+    refs.extend(_host_stage_refs_from_events(events, host_run.run_id, ("hypothesis_refs", "candidate_finding_refs", "l2_refs")))
+    return _dedupe_preserve_order(refs)
+
+
+def _host_stage_refs_from_events(
+    events: tuple[AgentEvent, ...],
+    run_id: str,
+    keys: tuple[str, ...],
+) -> tuple[str, ...]:
+    refs: list[str] = []
+    allowed_run_ids = {None, "", run_id}
+    for event in events:
+        if event.run_id not in allowed_run_ids:
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        for key in keys:
+            refs.extend(_strings_from_any(payload.get(key)))
+        task = payload.get("task")
+        if isinstance(task, dict):
+            metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+            for key in keys:
+                refs.extend(_strings_from_any(task.get(key)))
+                refs.extend(_strings_from_any(metadata.get(key)))
+    return _dedupe_preserve_order(refs)
+
+
+def _host_stage_latest_node_execution(events: tuple[AgentEvent, ...]) -> tuple[str, str]:
+    latest_node_id = ""
+    latest_status = ""
+    for event in events:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if event.event_type == "agent_runtime.host_stage_node_executed":
+            node_id = str(payload.get("node_id") or "").strip()
+            status = str(payload.get("status") or "").strip()
+        elif event.event_type == "agent_runtime.worker_reported":
+            metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+            node_id = str(metadata.get("host_stage_node") or "").strip()
+            status = str(payload.get("status") or "").strip()
+        else:
+            continue
+        if node_id:
+            latest_node_id = node_id
+            latest_status = status
+    return latest_node_id, latest_status
+
+
+def _host_stage_command_primitive_refs(
+    evidence_refs: tuple[EvidenceReference, ...],
+    events: tuple[AgentEvent, ...],
+    run_id: str,
+) -> tuple[str, ...]:
+    refs = [
+        ref.evidence_id
+        for ref in evidence_refs
+        if ref.evidence_type.value in {"callback", "readback", "session"}
+    ]
+    refs.extend(_host_stage_refs_from_events(events, run_id, ("command_primitive_refs", "command_refs", "rce_refs")))
+    return _dedupe_preserve_order(refs)
+
+
+def _host_stage_phase(
+    host_run: HostRunRecord,
+    recovery: HostRunRecoveryResponse,
+    evidence_refs: tuple[EvidenceReference, ...],
+    command_refs: tuple[str, ...],
+    l4_refs: tuple[str, ...],
+    l5_refs: tuple[str, ...],
+) -> str:
+    latest = recovery.flow.latest_phase or recovery.session_index.latest_phase
+    if latest:
+        return str(latest)
+    if host_run.status.value in {"succeeded", "failed", "cancelled"}:
+        return "host_report_recovery"
+    if l5_refs:
+        return "l5_impact_validation"
+    if l4_refs:
+        return "l4_control_validation"
+    if command_refs:
+        return "command_primitive_verification"
+    if evidence_refs:
+        return "host_evidence_judge"
+    if host_run.execution_requested:
+        return "l1_service_recheck"
+    return "host_context_bootstrap"
+
+
+def _host_stage_status(
+    host_run: HostRunRecord,
+    recovery: HostRunRecoveryResponse,
+) -> Literal["running", "waiting_user", "repairing", "completed", "blocked"]:
+    status = host_run.status.value
+    if status == "running":
+        return "running"
+    if status in {"prepared", "queued"}:
+        return "waiting_user"
+    if status == "succeeded":
+        return "completed"
+    if status in {"failed", "cancelled"}:
+        return "blocked"
+    if recovery.flow.pending_actions:
+        return "repairing"
+    return "waiting_user"
+
+
+def _host_stage_blockers(
+    host_run: HostRunRecord,
+    recovery: HostRunRecoveryResponse,
+    host_events: tuple[AgentEvent, ...],
+) -> tuple[str, ...]:
+    blockers: list[str] = []
+    if host_run.status.value == "prepared":
+        blockers.append("host_runtime_not_started")
+    if host_run.status.value == "failed":
+        blockers.append("host_runtime_failed")
+    if host_run.status.value == "cancelled":
+        blockers.append("host_runtime_cancelled")
+    if recovery.snapshot_check and not recovery.snapshot_check.ok and host_run.execution_requested:
+        blockers.append(f"snapshot_check_failed:{recovery.snapshot_check.reason or 'unknown'}")
+    for event in host_events:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        blockers.extend(_strings_from_any(payload.get("blockers")))
+    return _dedupe_preserve_order(blockers)
+
+
+def _host_stage_autonomy_mode(host_run: HostRunRecord) -> str:
+    if host_run.handoff.risk_mode.value == "full_lab":
+        return "lab_expansive"
+    if host_run.handoff.risk_mode.value in {"rce_confirm", "crash_confirm"}:
+        return "balanced_verification"
+    return "bounded_exploration"
+
+
+def _host_stage_pending_gates(
+    host_run: HostRunRecord,
+    phase: str,
+    command_refs: tuple[str, ...],
+    l4_refs: tuple[str, ...],
+    l5_refs: tuple[str, ...],
+) -> tuple[str, ...]:
+    gates: list[str] = []
+    if host_run.status.value == "prepared":
+        gates.append("host_runtime_start")
+    if phase in {"poc_strategy_selection", "host_high_risk_gate"} and not command_refs:
+        gates.append("host_high_risk_action")
+    if host_run.handoff.risk_mode.value in {"rce_confirm", "full_lab"} and command_refs and not l4_refs:
+        gates.append("l4_control_validation")
+    if host_run.handoff.risk_mode.value == "full_lab" and l4_refs and not l5_refs:
+        gates.append("l5_impact_validation")
+    return _dedupe_preserve_order(gates)
+
+
+def _host_stage_repair_actions(
+    host_run: HostRunRecord,
+    recovery: HostRunRecoveryResponse,
+    host_events: tuple[AgentEvent, ...],
+) -> tuple[str, ...]:
+    actions: list[str] = list(recovery.flow.pending_actions)
+    for event in host_events:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        actions.extend(_strings_from_any(payload.get("repair_actions")))
+        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        actions.extend(_strings_from_any(metadata.get("recommended_repair_actions")))
+    if host_run.status.value == "failed" and not actions:
+        actions.append("prepare_resume_or_fork_from_latest_checkpoint")
+    return _dedupe_preserve_order(actions)
+
+
+def _host_stage_next_action(
+    host_run: HostRunRecord,
+    phase: str,
+    status: str,
+    blockers: tuple[str, ...],
+) -> str:
+    if "host_runtime_not_started" in blockers:
+        return "Review Host context, model budget, Skills, Knowledge and tool manifest; then explicitly start the Host runtime."
+    if status == "blocked":
+        return "Inspect recovery, sync evidence, and prepare resume/fork before continuing the Host proof-loop."
+    if phase == "host_evidence_judge":
+        return "Calibrate Host evidence levels and decide whether to repair L1/L2/L3/PoC or report accepted proof."
+    if phase == "command_primitive_verification":
+        return "Verify command primitive with callback, readback or session evidence before claiming control."
+    return "Continue the Host LangGraph proof-loop from the current phase using bounded context and evidence refs."
+
+
+def _host_run_context_fingerprint(
+    host_run: HostRunRecord,
+    events: tuple[AgentEvent, ...],
+    recovery: HostRunRecoveryResponse,
+) -> str:
+    for event in reversed(events):
+        if event.run_id not in {None, "", host_run.run_id}:
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        for key in ("agent_context_fingerprints", "context_fingerprints"):
+            values = _strings_from_any(payload.get(key))
+            if values:
+                return values[-1]
+        value = payload.get("agent_context_fingerprint") or payload.get("context_fingerprint")
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    if recovery.tool_runtime_manifest.manifest_hash:
+        return recovery.tool_runtime_manifest.manifest_hash
+    return hashlib.sha256(host_run.model_dump_json().encode("utf-8")).hexdigest()[:32]
+
+
+def _host_stage_target_label(host_run: HostRunRecord) -> str:
+    target = host_run.handoff.target
+    base = target.url or target.host or target.ip or target.asset_id
+    if target.port:
+        base = f"{base}:{target.port}"
+    if target.service:
+        base = f"{base}/{target.service}"
+    return base
+
+
+def _host_stage_node_task_status(
+    state: HostPentestStageState,
+    node_id: str,
+) -> Literal["planned", "ready", "waiting_user", "blocked", "completed"]:
+    if node_id == "host_context_bootstrap":
+        return "completed" if state.metadata.get("context_fingerprint") else "ready"
+    gated_pre_start = {
+        "l1_service_recheck",
+        "l2_hypothesis_generation",
+        "l3_safe_validation",
+        "poc_strategy_selection",
+        "host_high_risk_gate",
+        "command_primitive_verification",
+        "l4_control_validation",
+        "l5_impact_validation",
+    }
+    if "host_runtime_not_started" in state.blockers and node_id in gated_pre_start:
+        return "waiting_user" if node_id == "l1_service_recheck" else "planned"
+    if node_id == "l1_service_recheck":
+        return "completed" if state.service_finding_refs else "ready"
+    if node_id == "l2_hypothesis_generation":
+        return "completed" if state.hypothesis_refs else ("ready" if state.service_finding_refs else "planned")
+    if node_id == "l3_safe_validation":
+        return "completed" if state.evidence_refs else ("ready" if state.hypothesis_refs else "planned")
+    if node_id == "poc_strategy_selection":
+        return "completed" if state.poc_strategy_refs else ("ready" if state.hypothesis_refs or state.evidence_refs else "planned")
+    if node_id == "host_high_risk_gate":
+        return "waiting_user" if state.poc_strategy_refs and not state.command_primitive_refs else ("completed" if state.command_primitive_refs else "planned")
+    if node_id == "command_primitive_verification":
+        return "completed" if state.command_primitive_refs else ("waiting_user" if "host_high_risk_action" in state.pending_gate_ids else "planned")
+    if node_id == "l4_control_validation":
+        return "completed" if state.l4_control_refs else ("waiting_user" if "l4_control_validation" in state.pending_gate_ids else "planned")
+    if node_id == "l5_impact_validation":
+        return "completed" if state.l5_impact_refs else ("waiting_user" if "l5_impact_validation" in state.pending_gate_ids else "planned")
+    if node_id == "host_evidence_judge":
+        return "ready" if state.evidence_refs or state.command_primitive_refs else "planned"
+    if node_id == "host_report_recovery":
+        return "ready" if state.status in {"completed", "blocked", "repairing"} or state.evidence_refs else "planned"
+    return "planned"
+
+
+def _host_stage_node_objective(node_id: str, state: HostPentestStageState) -> str:
+    objectives = {
+        "host_context_bootstrap": "Load Host Agent context, tool manifest, Knowledge citations, approved Skills and handoff evidence before any tool action.",
+        "l1_service_recheck": "Reconfirm target-bound port/service facts and create service finding refs before vulnerability reasoning.",
+        "l2_hypothesis_generation": "Generate vulnerability hypotheses and ATT&CK/TTP work orders from observed services, Knowledge and Skills.",
+        "l3_safe_validation": "Run non-destructive or bounded validation and separate candidate/attempted/vulnerability evidence.",
+        "poc_strategy_selection": "Select mature tool, Metasploit module or custom PoC strategy with explicit evidence requirements and repair plan.",
+        "host_high_risk_gate": "Pause for operator-visible decision before exploit, RCE, Command Primitive, L4 or L5 actions.",
+        "command_primitive_verification": "Verify Command Primitive with callback/readback/session evidence bound to the selected target.",
+        "l4_control_validation": "Validate feedback-control only when risk mode and operator approval allow it.",
+        "l5_impact_validation": "Validate impact only in full-lab mode with before/after evidence and explicit approval.",
+        "host_evidence_judge": "Judge evidence levels and route repair without conflating attempted output with success.",
+        "host_report_recovery": "Summarize recovery, checkpoints, evidence and Skill distillation signal for this Host run.",
+    }
+    return f"{objectives.get(node_id, 'Continue Host stage node.')} Target: {state.target}."
+
+
+def _host_stage_node_dependencies(node_id: str) -> tuple[str, ...]:
+    dependencies = {
+        "l1_service_recheck": ("host_context_bootstrap",),
+        "l2_hypothesis_generation": ("l1_service_recheck",),
+        "l3_safe_validation": ("l2_hypothesis_generation",),
+        "poc_strategy_selection": ("l3_safe_validation",),
+        "host_high_risk_gate": ("poc_strategy_selection",),
+        "command_primitive_verification": ("host_high_risk_gate",),
+        "l4_control_validation": ("command_primitive_verification",),
+        "l5_impact_validation": ("l4_control_validation",),
+        "host_evidence_judge": ("l3_safe_validation", "command_primitive_verification"),
+        "host_report_recovery": ("host_evidence_judge",),
+    }
+    return dependencies.get(node_id, ())
+
+
+def _host_stage_node_priority(node_id: str, status: str) -> int:
+    base = {
+        "host_context_bootstrap": 92,
+        "l1_service_recheck": 90,
+        "l2_hypothesis_generation": 86,
+        "l3_safe_validation": 84,
+        "poc_strategy_selection": 82,
+        "host_high_risk_gate": 95,
+        "command_primitive_verification": 88,
+        "l4_control_validation": 78,
+        "l5_impact_validation": 74,
+        "host_evidence_judge": 80,
+        "host_report_recovery": 68,
+    }.get(node_id, 60)
+    if status == "waiting_user":
+        return min(100, base + 4)
+    if status == "planned":
+        return max(20, base - 25)
+    if status == "completed":
+        return max(10, base - 45)
+    return base
+
+
+def _host_stage_node_next_action(node_id: str, state: HostPentestStageState, status: str) -> str:
+    if status == "waiting_user" and "host_runtime_not_started" in state.blockers:
+        return "Start or resume the Host runtime explicitly after reviewing this Host stage plan."
+    if node_id == "host_high_risk_gate":
+        return "Ask the operator to approve, modify, fork or reject the high-risk Host action proposal."
+    if node_id == "host_evidence_judge":
+        return "Compare evidence refs against required proof level and route repair if evidence is incomplete."
+    if status == "planned":
+        return "Keep this node planned until prerequisite Host stage facts are available."
+    return f"Continue Host stage node {node_id} with cited Knowledge/Skill context and target-bound evidence."
+
+
+def _host_stage_node_requires_start(node_id: str, state: HostPentestStageState) -> bool:
+    return "host_runtime_not_started" in state.blockers and node_id != "host_context_bootstrap"
+
+
+def _stable_task_id(*parts: Any) -> str:
+    raw = ".".join(_safe_task_part(str(part)) for part in parts if str(part or "").strip())
+    if len(raw) <= 150:
+        return raw
+    digest = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:10]
+    return f"{raw[:139]}.{digest}"
+
+
+def _safe_task_part(value: str) -> str:
+    cleaned = "".join(char if char.isalnum() or char in {"-", "_", "."} else "_" for char in value.strip())
+    return cleaned[:80] or "x"
+
+
+def _strings_from_any(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [value.strip()] if value.strip() else []
+    if isinstance(value, (list, tuple, set)):
+        return [str(item).strip() for item in value if str(item).strip()]
+    return [str(value).strip()] if str(value).strip() else []
+
+
+def _skill_name_from_ref(ref: str) -> str:
+    text = str(ref or "").strip()
+    if not text:
+        return ""
+    if ":" in text:
+        return text.rsplit(":", 1)[-1]
+    if "/" in text:
+        return text.rsplit("/", 1)[-1]
+    return text
+
+
 def _dedupe_preserve_order(values: Iterable[object]) -> tuple[str, ...]:
     seen: set[str] = set()
     ordered: list[str] = []
@@ -8495,8 +10900,12 @@ def _dedupe_preserve_order(values: Iterable[object]) -> tuple[str, ...]:
 
 def _runtime_dispatch_worker_kinds(requested: Iterable[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
     selected = _dedupe_preserve_order(requested) or _DEFAULT_RUNTIME_DISPATCH_WORKERS
-    allowed = tuple(kind for kind in selected if kind in _SAFE_RUNTIME_DISPATCH_WORKERS)
-    filtered = tuple(kind for kind in selected if kind not in _SAFE_RUNTIME_DISPATCH_WORKERS)
+    allowed = tuple(kind for kind in selected if kind in _SAFE_RUNTIME_DISPATCH_WORKERS or kind in _EXPLICIT_RUNTIME_DISPATCH_WORKERS)
+    filtered = tuple(
+        kind
+        for kind in selected
+        if kind not in _SAFE_RUNTIME_DISPATCH_WORKERS and kind not in _EXPLICIT_RUNTIME_DISPATCH_WORKERS
+    )
     return allowed, filtered
 
 
@@ -8548,8 +10957,8 @@ def _runtime_dispatch_decision(
             filtered = ", ".join(filtered_worker_kinds[:5])
             return AgentRuntimeDispatchDecision(
                 severity="blocked",
-                summary=f"Dispatch {dispatch_id} did not execute because requested worker kinds are outside the safe dispatcher: {filtered}.",
-                next_action="Use Host run Start/Human Gate for Host or high-risk work; keep worker-pool dispatch limited to safe non-Host workers.",
+                summary=f"Dispatch {dispatch_id} did not execute because requested worker kinds are not registered for the default/explicit dispatcher: {filtered}.",
+                next_action="Use default worker dispatch for safe Web/Knowledge/Skill/Evidence work; explicitly request host_pentest only for Host stage coordinator tasks.",
                 stop_reason_hint="unsafe_worker_filtered",
                 requires_user_attention=True,
                 problem_count=len(filtered_worker_kinds),
@@ -8559,7 +10968,7 @@ def _runtime_dispatch_decision(
         if not claimed_task_ids:
             return AgentRuntimeDispatchDecision(
                 severity="idle",
-                summary=f"Dispatch {dispatch_id} found no claimable safe worker tasks.",
+                summary=f"Dispatch {dispatch_id} found no claimable default/explicit worker tasks.",
                 next_action="Materialize a worker plan, approve candidate assets, or adjust dispatch filters before the next tick.",
                 stop_reason_hint="no_claimable_safe_worker",
             )

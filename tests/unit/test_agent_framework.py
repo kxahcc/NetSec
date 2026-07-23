@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -51,6 +52,74 @@ from netsec_v2_contracts import (  # noqa: E402
     WebSurface,
 )
 from netsec_web_intel_agent import DiscoveredAsset  # noqa: E402
+
+
+def _prepare_host_stage_fixture(
+    client: TestClient,
+    store: InMemoryControlPlaneStore,
+    *,
+    engagement_id: str,
+    asset_value: str = "admin.example.test",
+    service: str = "https",
+    port: int = 443,
+) -> tuple[str, str]:
+    engagement = store.create_engagement(EngagementCreateRequest(engagement_id=engagement_id, root_domains=("example.test",)))
+    ingestion = store.ingest_discovered_assets(
+        engagement.engagement_id,
+        (
+            DiscoveredAsset(
+                asset_type=AssetType.SUBDOMAIN,
+                value=asset_value,
+                source_id=f"manual-{engagement_id}",
+                source_type="operator_manual",
+            ),
+        ),
+    )
+    asset_id = ingestion.assets[0].asset_id
+    store.approve_assets(engagement.engagement_id, (asset_id,), actor_id="operator")
+    evidence = EvidenceReference(
+        evidence_id=f"ev-{engagement_id}-web-1",
+        stage=EvidenceStage.WEB_ASSET,
+        target_binding=TargetBinding(asset_id=asset_id, domain=asset_value),
+        artifact_uri=f"runtime://web/ev-{engagement_id}-web-1.json",
+        evidence_type=EvidenceType.RAW_OUTPUT,
+    )
+    store.record_web_assessment(
+        engagement.engagement_id,
+        asset_ids=(asset_id,),
+        web_surface=WebSurface(
+            urls=(f"https://{asset_value}",),
+            technologies=("nginx", "django"),
+            services=(service,),
+            service_observations=(
+                WebServiceObservation(
+                    service_id=f"websvc-{engagement_id}-1",
+                    host=asset_value,
+                    port=port,
+                    service=service,
+                    scheme="https",
+                    url=f"https://{asset_value}",
+                    technologies=("nginx", "django"),
+                    evidence_refs=(evidence,),
+                ),
+            ),
+        ),
+        candidate_findings=(
+            CandidateFinding(
+                finding_id=f"finding-{engagement_id}-admin-1",
+                title="Admin interface candidate",
+                category="admin_interface",
+                evidence_refs=(evidence,),
+            ),
+        ),
+        evidence_refs=(evidence,),
+    )
+    prepared = client.post(
+        f"/engagements/{engagement_id}/host-runs:prepare",
+        json={"asset_ids": [asset_id], "actor_id": "operator", "skill_refs": ["web-safe-recon"]},
+    )
+    assert prepared.status_code == 200
+    return asset_id, prepared.json()["host_runs"][0]["run_id"]
 
 
 def test_framework_stack_status_and_graph_spec_are_explicit() -> None:
@@ -813,7 +882,249 @@ def test_engagement_graph_post_dispatch_prepares_host_handoff_without_starting_r
     assert host_runs[0]["status"] == "prepared"
     assert host_runs[0]["execution_requested"] is False
     assert any(event["event_type"] == "agent_runtime.host_handoff_prepared" for event in events)
+    assert any(event["event_type"] == "agent_runtime.host_stage_materialized" for event in events)
     assert any(event["event_type"] == "host_runs.prepared" for event in events)
+    stage_tasks = [
+        task
+        for task in post_dispatch["loop"]["snapshot"]["tasks"]
+        if task["host_run_id"] == host_runs[0]["run_id"]
+        and task["metadata"].get("source") == "host_stage_langgraph_materializer"
+    ]
+    assert stage_tasks
+    assert any(task["metadata"].get("host_stage_node") == "host_context_bootstrap" for task in stage_tasks)
+
+
+def test_host_stage_framework_state_materializes_langgraph_child_tasks() -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            settings=ServerSettings(host="127.0.0.1", port=8000),
+        )
+    )
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-host-stage-materialize-1", root_domains=("example.test",))
+    )
+    ingestion = store.ingest_discovered_assets(
+        engagement.engagement_id,
+        (
+            DiscoveredAsset(
+                asset_type=AssetType.SUBDOMAIN,
+                value="admin.example.test",
+                source_id="manual-host-stage-1",
+                source_type="operator_manual",
+            ),
+        ),
+    )
+    asset_id = ingestion.assets[0].asset_id
+    store.approve_assets(engagement.engagement_id, (asset_id,), actor_id="operator")
+    evidence = EvidenceReference(
+        evidence_id="ev-host-stage-web-1",
+        stage=EvidenceStage.WEB_ASSET,
+        target_binding=TargetBinding(asset_id=asset_id, domain="admin.example.test"),
+        artifact_uri="runtime://web/ev-host-stage-web-1.json",
+        evidence_type=EvidenceType.RAW_OUTPUT,
+    )
+    store.record_web_assessment(
+        engagement.engagement_id,
+        asset_ids=(asset_id,),
+        web_surface=WebSurface(
+            urls=("https://admin.example.test",),
+            technologies=("nginx", "django"),
+            services=("https",),
+            service_observations=(
+                WebServiceObservation(
+                    service_id="websvc-host-stage-1",
+                    host="admin.example.test",
+                    port=443,
+                    service="https",
+                    scheme="https",
+                    url="https://admin.example.test",
+                    technologies=("nginx", "django"),
+                    evidence_refs=(evidence,),
+                ),
+            ),
+        ),
+        candidate_findings=(
+            CandidateFinding(
+                finding_id="finding-host-stage-admin-1",
+                title="Admin interface candidate",
+                category="admin_interface",
+                evidence_refs=(evidence,),
+            ),
+        ),
+        evidence_refs=(evidence,),
+    )
+    prepared = client.post(
+        "/engagements/eng-host-stage-materialize-1/host-runs:prepare",
+        json={"asset_ids": [asset_id], "actor_id": "operator", "skill_refs": ["web-safe-recon"]},
+    )
+    assert prepared.status_code == 200
+    run_id = prepared.json()["host_runs"][0]["run_id"]
+
+    state_response = client.get(f"/engagements/eng-host-stage-materialize-1/host-runs/{run_id}/agent-framework/state")
+    assert state_response.status_code == 200
+    state_payload = state_response.json()
+    assert state_payload["schema_version"] == "netsec.host_stage_framework_state/1"
+    assert state_payload["state"]["host_run_id"] == run_id
+    assert state_payload["state"]["status"] == "waiting_user"
+    assert "host_runtime_start" in state_payload["state"]["pending_gate_ids"]
+    assert "web-safe-recon" in state_payload["state"]["skill_refs"]
+    assert state_payload["node_tasks"] == []
+
+    materialized = client.post(
+        f"/engagements/eng-host-stage-materialize-1/host-runs/{run_id}/agent-framework:materialize",
+        json={"actor_id": "operator", "reason": "unit test Host stage materialization"},
+    )
+    assert materialized.status_code == 200
+    payload = materialized.json()
+    assert payload["schema_version"] == "netsec.host_stage_materialization/1"
+    assert payload["created_task_ids"]
+    assert payload["metrics"]["created_task_count"] == len(payload["created_task_ids"])
+    assert payload["agent_context_file"]
+    assert payload["host_stage_context_file"]
+    assert payload["agent_context_fingerprint"]
+    agent_context_payload = json.loads(Path(payload["agent_context_file"]).read_text(encoding="utf-8"))
+    host_stage_payload = json.loads(Path(payload["host_stage_context_file"]).read_text(encoding="utf-8"))
+    assert agent_context_payload["schema_version"] == "netsec.agent_context/1"
+    assert agent_context_payload["host_stage_framework"]["schema_version"] == "netsec.host_stage_framework_context/1"
+    assert agent_context_payload["host_stage_framework"]["state"]["phase"] == payload["state"]["state"]["phase"]
+    assert host_stage_payload["schema_version"] == "netsec.host_stage_framework_context/1"
+    assert set(payload["created_task_ids"]) <= set(host_stage_payload["materialized_task_ids"])
+    assert payload["state"]["node_tasks"]
+    assert host_stage_payload["runtime_node_tasks"]
+    task_nodes = {
+        task["metadata"].get("host_stage_node")
+        for task in payload["snapshot"]["tasks"]
+        if task["host_run_id"] == run_id and task["metadata"].get("source") == "host_stage_langgraph_materializer"
+    }
+    assert {"host_context_bootstrap", "l1_service_recheck", "host_high_risk_gate", "command_primitive_verification"} <= task_nodes
+    l1_tasks = [
+        task
+        for task in payload["snapshot"]["tasks"]
+        if task["metadata"].get("host_stage_node") == "l1_service_recheck"
+    ]
+    assert l1_tasks[0]["status"] == "waiting_user"
+    assert l1_tasks[0]["metadata"]["requires_explicit_host_runtime_start"] is True
+    assert any(event["event_type"] == "agent_runtime.host_stage_materialized" for event in payload["events"])
+
+    second = client.post(
+        f"/engagements/eng-host-stage-materialize-1/host-runs/{run_id}/agent-framework:materialize",
+        json={"actor_id": "operator", "reason": "unit test Host stage materialization idempotence"},
+    )
+    assert second.status_code == 200
+    assert not second.json()["created_task_ids"]
+    assert set(second.json()["reused_task_ids"]) >= set(payload["created_task_ids"])
+
+
+def test_host_stage_framework_run_executes_coordinator_and_reports_node_results() -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            settings=ServerSettings(host="127.0.0.1", port=8000),
+        )
+    )
+    _, run_id = _prepare_host_stage_fixture(
+        client,
+        store,
+        engagement_id="eng-host-stage-run-1",
+    )
+
+    response = client.post(
+        f"/engagements/eng-host-stage-run-1/host-runs/{run_id}/agent-framework:run",
+        json={
+            "actor_id": "operator",
+            "max_nodes": 3,
+            "reason": "unit test Host stage coordinator run",
+        },
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["schema_version"] == "netsec.host_stage_run/1"
+    assert payload["materialization"]["state"]["node_tasks"]
+
+    if not detect_agent_framework_stack().ready:
+        assert payload["backend"] == "dependency_missing"
+        assert payload["metrics"]["executed_node_count"] == 0
+        return
+
+    assert payload["backend"] == "langgraph"
+    assert payload["status"] == "interrupted"
+    assert payload["metrics"]["entrypoint"] == "host_context_bootstrap"
+    assert [record["node_id"] for record in payload["node_executions"][:2]] == [
+        "host_context_bootstrap",
+        "l1_service_recheck",
+    ]
+    assert payload["node_executions"][0]["status"] == "completed"
+    assert payload["node_executions"][1]["status"] == "waiting_user"
+    assert "host_runtime_start_required" in payload["node_executions"][1]["blockers"]
+    assert payload["state"]["state"]["phase"] == "l1_service_recheck"
+    assert payload["state"]["state"]["metadata"]["latest_host_stage_node"] == "l1_service_recheck"
+
+    events = client.get("/engagements/eng-host-stage-run-1/events").json()["events"]
+    assert any(event["event_type"] == "agent_runtime.host_stage_node_executed" for event in events)
+    assert any(event["event_type"] == "agent_runtime.worker_reported" for event in events)
+    assert any(event["event_type"] == "agent_runtime.host_stage_run_completed" for event in events)
+    snapshot = client.get("/engagements/eng-host-stage-run-1/agent-runtime").json()
+    stage_tasks = [
+        task
+        for task in snapshot["tasks"]
+        if task["host_run_id"] == run_id and task["metadata"].get("source") == "host_stage_langgraph_materializer"
+    ]
+    assert any(
+        task["metadata"].get("host_stage_node") == "host_context_bootstrap" and task["status"] == "completed"
+        for task in stage_tasks
+    )
+    assert any(
+        task["metadata"].get("host_stage_node") == "l1_service_recheck" and task["status"] == "waiting_user"
+        for task in stage_tasks
+    )
+
+
+def test_explicit_host_pentest_dispatch_executes_host_stage_task_without_starting_runtime() -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            settings=ServerSettings(host="127.0.0.1", port=8000),
+        )
+    )
+    _, run_id = _prepare_host_stage_fixture(
+        client,
+        store,
+        engagement_id="eng-host-stage-dispatch-1",
+    )
+    materialized = client.post(
+        f"/engagements/eng-host-stage-dispatch-1/host-runs/{run_id}/agent-framework:materialize",
+        json={"actor_id": "operator", "reason": "unit test explicit Host stage dispatch materialize"},
+    )
+    assert materialized.status_code == 200
+
+    response = client.post(
+        "/engagements/eng-host-stage-dispatch-1/agent-runtime:dispatch",
+        json={
+            "actor_id": "runtime_dispatcher",
+            "worker_kinds": ["host_pentest"],
+            "host_run_id": run_id,
+            "include_planned": False,
+            "include_waiting_user": True,
+            "max_tasks": 1,
+            "reason": "unit test explicit host_pentest stage dispatch",
+        },
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["claimed_task_ids"]
+    assert payload["executed_task_ids"] == payload["claimed_task_ids"]
+    assert payload["task_results"][0]["worker_kind"] == "host_pentest"
+    assert payload["task_results"][0]["metadata"]["host_stage_dispatch_worker"] is True
+    assert payload["task_results"][0]["status"] == "waiting_user"
+    assert "host_runtime_start_required" in payload["task_results"][0]["blockers"]
+    host_runs = client.get("/engagements/eng-host-stage-dispatch-1/host-runs").json()["host_runs"]
+    assert host_runs[0]["run_id"] == run_id
+    assert host_runs[0]["status"] == "prepared"
+    assert host_runs[0]["execution_requested"] is False
 
 
 def test_engagement_graph_production_handlers_materialize_host_evidence_skill_tasks() -> None:

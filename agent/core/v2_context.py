@@ -67,6 +67,7 @@ def summarize_v2_agent_context(payload: dict[str, Any] | None) -> dict[str, Any]
     tool_catalog = _tool_catalog_summary(payload.get("tool_catalog"))
     context_plan = _context_plan_summary(payload.get("context_plan"))
     framework_context = _framework_context_assembly_summary(payload.get("framework_context_assembly"))
+    host_stage_framework = _host_stage_framework_summary(payload.get("host_stage_framework"))
     return {
         "kind": AGENT_CONTEXT_SUMMARY_KIND,
         "schema_version": str(payload.get("schema_version") or ""),
@@ -85,6 +86,7 @@ def summarize_v2_agent_context(payload: dict[str, Any] | None) -> dict[str, Any]
         "tool_catalog": tool_catalog,
         "context_plan": context_plan,
         "framework_context_assembly": framework_context,
+        "host_stage_framework": host_stage_framework,
         "target_assets": _target_assets(payload.get("target_assets")),
         "host_run": {
             "run_id": str(host_run.get("run_id") or ""),
@@ -176,6 +178,7 @@ def compose_v2_system_context(summary: dict[str, Any] | None) -> str:
     tool_catalog = _dict(summary.get("tool_catalog"))
     context_plan = _dict(summary.get("context_plan"))
     framework_context = _dict(summary.get("framework_context_assembly"))
+    host_stage_framework = _dict(summary.get("host_stage_framework"))
     tool_preflight = _dict(context_plan.get("tool_preflight"))
     llm_contract = _dict(context_plan.get("llm_contract"))
     framework_tool_contract = _dict(framework_context.get("tool_contract"))
@@ -207,6 +210,9 @@ def compose_v2_system_context(summary: dict[str, Any] | None) -> str:
         f"- framework_context available={framework_context.get('available')} assembly={framework_context.get('assembly_fingerprint') or 'none'} docs={framework_retrieval.get('document_count') or 0} citations={framework_retrieval.get('citation_count') or 0} sections={', '.join(_strings(framework_context.get('context_section_keys'), limit=6, chars=80))}",
         f"- framework_tool_contract native={len(_list(framework_tool_contract.get('native_callable_tool_ids')))} external_mcp={len(_list(framework_tool_contract.get('external_mcp_tool_ids')))} missing={', '.join(_strings(framework_tool_contract.get('missing_required_tool_ids'), limit=6, chars=80)) or 'none'}",
         f"- framework_compression={framework_compression.get('strategy') or 'unknown'} deferred={framework_compression.get('deferred_policy') or ''}",
+        f"- host_stage_framework phase={host_stage_framework.get('phase') or 'unknown'} status={host_stage_framework.get('status') or 'unknown'} nodes={host_stage_framework.get('node_count') or 0} materialized_tasks={host_stage_framework.get('materialized_task_count') or 0} gates={', '.join(_strings(host_stage_framework.get('pending_gate_ids'), limit=5, chars=80)) or 'none'}",
+        f"- host_stage_tasks={', '.join(_runtime_stage_task_labels(host_stage_framework.get('runtime_node_tasks'), limit=6)) or 'none'}",
+        f"- host_stage_next={host_stage_framework.get('next_action') or ''}",
         f"- llm_contract must_do={'; '.join(_strings(llm_contract.get('must_do'), limit=3, chars=220))}",
         f"- llm_contract tool_policy={llm_contract.get('tool_call_policy') or ''}",
         f"- autonomy_mode={guidance_policy.get('autonomy_mode') or 'unknown'}; explore inside the envelope, use drift/stall signals to change tactics, and reserve hard stops for scope, evidence, or gated high-risk execution.",
@@ -221,6 +227,63 @@ def compose_v2_system_context(summary: dict[str, Any] | None) -> str:
         "- Treat this bridge as scoped planning memory with citations; it does not authorize bypassing ScopeGuard, PolicyEngine, risk mode, or Human Gate.",
     ]
     return "\n".join(_clip(piece, 1000) for piece in pieces if str(piece).strip())
+
+
+def _host_stage_framework_summary(value: Any) -> dict[str, Any]:
+    framework = _dict(value)
+    state = _dict(framework.get("state"))
+    refs = _dict(state.get("refs"))
+    graph = _dict(framework.get("graph"))
+    nodes = _list(graph.get("nodes"))
+    edges = _list(graph.get("edges"))
+    runtime_node_tasks = _list(framework.get("runtime_node_tasks"))
+    return {
+        "schema_version": str(framework.get("schema_version") or ""),
+        "run_id": str(framework.get("run_id") or ""),
+        "source_sha256": str(framework.get("source_sha256") or ""),
+        "agent_context_fingerprint": str(framework.get("agent_context_fingerprint") or ""),
+        "phase": str(state.get("phase") or ""),
+        "status": str(state.get("status") or ""),
+        "target": _clip(state.get("target"), 240),
+        "target_asset_id": str(state.get("target_asset_id") or ""),
+        "handoff_id": str(state.get("handoff_id") or ""),
+        "risk_mode": str(state.get("risk_mode") or ""),
+        "autonomy_mode": str(state.get("autonomy_mode") or ""),
+        "pending_gate_ids": _strings(state.get("pending_gate_ids"), limit=8, chars=120),
+        "blockers": _strings(state.get("blockers"), limit=8, chars=220),
+        "repair_actions": _strings(state.get("repair_actions"), limit=8, chars=220),
+        "next_action": _clip(state.get("next_action"), 420),
+        "node_count": len(nodes),
+        "edge_count": len(edges),
+        "materialized_task_count": len(_list(framework.get("materialized_task_ids"))),
+        "materialized_task_ids": _strings(framework.get("materialized_task_ids"), limit=12, chars=120),
+        "runtime_node_tasks": [
+            {
+                "node_id": str(_dict(task).get("node_id") or ""),
+                "task_id": str(_dict(task).get("task_id") or ""),
+                "status": str(_dict(task).get("status") or ""),
+                "requires_explicit_host_runtime_start": bool(_dict(task).get("requires_explicit_host_runtime_start")),
+                "requires_human_gate": bool(_dict(task).get("requires_human_gate")),
+                "next_action": _clip(_dict(task).get("next_action"), 220),
+            }
+            for task in runtime_node_tasks[:12]
+        ],
+        "service_ref_count": len(_list(refs.get("service_finding_refs"))),
+        "hypothesis_ref_count": len(_list(refs.get("hypothesis_refs"))),
+        "evidence_ref_count": len(_list(refs.get("evidence_refs"))),
+        "knowledge_ref_count": len(_list(refs.get("knowledge_refs"))),
+        "skill_ref_count": len(_list(refs.get("skill_refs"))),
+        "command_primitive_ref_count": len(_list(refs.get("command_primitive_refs"))),
+        "nodes": [
+            {
+                "node_id": str(_dict(node).get("node_id") or ""),
+                "title": _clip(_dict(node).get("title"), 160),
+                "kind": str(_dict(node).get("kind") or ""),
+                "owns_attack_tools": bool(_dict(node).get("owns_attack_tools")),
+            }
+            for node in nodes[:12]
+        ],
+    }
 
 
 def _dict(value: Any) -> dict[str, Any]:
@@ -506,6 +569,19 @@ def _runtime_worker_labels(value: Any, *, limit: int) -> list[str]:
         worker = _dict(item)
         label = f"{worker.get('worker_kind') or 'worker'}:{worker.get('status') or 'unknown'}"
         labels.append(_clip(label, 120))
+    return labels
+
+
+def _runtime_stage_task_labels(value: Any, *, limit: int) -> list[str]:
+    labels: list[str] = []
+    for item in _list(value)[:limit]:
+        task = _dict(item)
+        label = f"{task.get('node_id') or task.get('task_id') or 'node'}:{task.get('status') or 'unknown'}"
+        if task.get("requires_explicit_host_runtime_start"):
+            label += ":start_gate"
+        elif task.get("requires_human_gate"):
+            label += ":human_gate"
+        labels.append(_clip(label, 140))
     return labels
 
 

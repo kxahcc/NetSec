@@ -76,6 +76,9 @@ import type {
   HostRunRecoveryResponse,
   HostRunRecord,
   HostRunResumeResponse,
+  HostStageFrameworkStateResponse,
+  HostStageMaterializeResponse,
+  HostStageRunResponse,
   KnowledgeCatalogEntry,
   KnowledgeCatalogMutationResponse,
   KnowledgeIndexRunRecord,
@@ -1024,6 +1027,9 @@ export default function App() {
   const [hostRuns, setHostRuns] = useState<HostRunRecord[]>([]);
   const [selectedHostRunId, setSelectedHostRunId] = useState("");
   const [hostRunRecovery, setHostRunRecovery] = useState<HostRunRecoveryResponse | null>(null);
+  const [hostStageState, setHostStageState] = useState<HostStageFrameworkStateResponse | null>(null);
+  const [lastHostStageMaterialize, setLastHostStageMaterialize] = useState<HostStageMaterializeResponse | null>(null);
+  const [lastHostStageRun, setLastHostStageRun] = useState<HostStageRunResponse | null>(null);
   const [recoveryCheckpointInput, setRecoveryCheckpointInput] = useState("latest");
   const [recoveryNotice, setRecoveryNotice] = useState("Select a Host run to inspect recovery state.");
   const [events, setEvents] = useState<AgentEvent[]>([]);
@@ -1087,6 +1093,10 @@ export default function App() {
   const selectedHostRun = useMemo(
     () => hostRuns.find((run) => run.run_id === selectedHostRunId) || null,
     [hostRuns, selectedHostRunId],
+  );
+  const selectedHostActionGateIds = useMemo(
+    () => (hostStageState?.state.pending_gate_ids || []).filter((gateId) => gateId !== "host_runtime_start"),
+    [hostStageState],
   );
   const evidenceCounts = useMemo(() => evidenceStageCounts(evidenceRefs), [evidenceRefs]);
   const latestHostEvidenceSync = useMemo(
@@ -1794,22 +1804,32 @@ export default function App() {
   async function loadHostRunRecovery(engagementId = currentEngagementId, runId = selectedHostRunId) {
     if (!engagementId || !runId) {
       setHostRunRecovery(null);
+      setHostStageState(null);
+      setLastHostStageRun(null);
       setRecoveryNotice("Select a Host run to inspect recovery state.");
       return;
     }
     setHostRunRecovery(null);
+    setHostStageState(null);
+    setLastHostStageRun(null);
     setRecoveryNotice(`Loading recovery state for ${runId}...`);
-    const payload = await safe(api.hostRunRecovery(engagementId, runId) as Promise<{ recovery: HostRunRecoveryResponse }>);
+    const [payload, stagePayload] = await Promise.all([
+      safe(api.hostRunRecovery(engagementId, runId) as Promise<{ recovery: HostRunRecoveryResponse }>),
+      safe(api.hostStageFrameworkState(engagementId, runId) as Promise<HostStageFrameworkStateResponse>),
+    ]);
     if (!payload?.recovery) {
       setHostRunRecovery(null);
       setRecoveryNotice(`Recovery state is not available for ${runId}.`);
       return;
     }
     setHostRunRecovery(payload.recovery);
+    if (stagePayload) {
+      setHostStageState(stagePayload);
+    }
     setRecoveryNotice(
       payload.recovery.session_available
         ? `Recovery loaded for ${runId}.`
-        : `No SessionStore artifacts found yet for ${runId}.`,
+        : `No SessionStore artifacts found yet for ${runId}; Host stage state is still derived from handoff/runtime events.`,
     );
   }
 
@@ -1886,11 +1906,17 @@ export default function App() {
       : postDispatch?.loop
         ? ` Safe loop ${postDispatch.loop.stop_reason}: ${postDispatch.loop.metrics.executed_task_count || 0} task(s), ${postDispatch.loop.metrics.round_count || 0} round(s).`
         : "";
+    const hostStageSummary = postDispatch?.host_stage_materializations?.length
+      ? ` Host stage board ${postDispatch.host_stage_materializations.length} run(s), ${postDispatch.host_stage_materializations.reduce(
+          (total, item) => total + item.created_task_ids.length + item.reused_task_ids.length,
+          0,
+        )} task ref(s).`
+      : "";
     setAgentFrameworkNotice(
       `Production graph ${payload.graph_run.status}: ${payload.graph_run.final_state.current_node} / ${compact(
         payload.graph_run.final_state.next_action,
         120,
-      )}.${postDispatchSummary}`,
+      )}.${postDispatchSummary}${hostStageSummary}`,
     );
     await refreshEngagement(currentEngagementId, { silent: true });
   }
@@ -3294,6 +3320,55 @@ export default function App() {
     await afterMutation(`Started Host run ${runId}.`);
   }
 
+  async function materializeSelectedHostStage() {
+    if (!currentEngagementId || !selectedHostRunId) {
+      throw new Error("Select a Host run first.");
+    }
+    const payload = (await api.materializeHostStageFrameworkTasks(currentEngagementId, selectedHostRunId, {
+      actor_id: "operator",
+      include_completed: false,
+      include_terminal_nodes: true,
+      reason: "web console materialized Host LangGraph proof-loop runtime tasks",
+    })) as HostStageMaterializeResponse;
+    setLastHostStageMaterialize(payload);
+    setHostStageState(payload.state);
+    setAgentRuntime(payload.snapshot);
+    await refreshEngagement(currentEngagementId, { silent: true });
+    setRecoveryNotice(
+      `Host stage materialized for ${selectedHostRunId}: ${payload.created_task_ids.length} created / ${payload.reused_task_ids.length} reused.`,
+    );
+  }
+
+  async function runSelectedHostStageCoordinator(options: { approvedGateIds?: string[] } = {}) {
+    if (!currentEngagementId || !selectedHostRunId) {
+      throw new Error("Select a Host run first.");
+    }
+    const approvedGateIds = options.approvedGateIds || [];
+    const payload = (await api.runHostStageFramework(currentEngagementId, selectedHostRunId, {
+      actor_id: "operator",
+      max_nodes: 6,
+      start_node: "auto",
+      include_completed: false,
+      include_terminal_nodes: true,
+      approved_gate_ids: approvedGateIds,
+      reason: "web console ran Host LangGraph proof-loop coordinator",
+    })) as HostStageRunResponse;
+    await Promise.all([
+      refreshEngagement(currentEngagementId, { silent: true }),
+      loadHostRunRecovery(currentEngagementId, selectedHostRunId),
+    ]);
+    setLastHostStageRun(payload);
+    setLastHostStageMaterialize(payload.materialization);
+    setHostStageState(payload.state);
+    setAgentRuntime(payload.snapshot);
+    setRecoveryNotice(
+      `Host stage coordinator ${payload.status}: ${payload.node_executions.length} node(s), next ${compact(
+        payload.state.state.next_action,
+        120,
+      )}${approvedGateIds.length ? ` Approved gate(s): ${approvedGateIds.join(", ")}.` : ""}`,
+    );
+  }
+
   async function cancelHostRun(runId: string, terminateProcess = true) {
     if (!currentEngagementId) throw new Error("Create or select an engagement first.");
     const payload = (await api.cancelHostRun(currentEngagementId, runId, {
@@ -3304,6 +3379,8 @@ export default function App() {
     setHostRuns((current) => current.map((run) => (run.run_id === payload.host_run.run_id ? payload.host_run : run)));
     if (selectedHostRunId === payload.host_run.run_id) {
       setHostRunRecovery(null);
+      setHostStageState(null);
+      setLastHostStageRun(null);
       setRecoveryNotice(`Cancelled Host run ${payload.host_run.run_id}. Refresh recovery once evidence sync settles.`);
     }
     await afterMutation(`Cancelled Host run ${runId}.`);
@@ -8368,6 +8445,106 @@ export default function App() {
           <p className="muted">
             Recovery focus: {selectedHostRun ? `${selectedHostRun.run_id} · ${hostRunTargetLabel(selectedHostRun)}` : recoveryNotice}
           </p>
+          {selectedHostRun ? (
+            <div className="callout">
+              <div className="worker-report-head">
+                <strong>Host LangGraph proof-loop</strong>
+                <Badge tone={hostStageState?.state.status === "running" ? "ok" : hostStageState?.state.status === "blocked" ? "warn" : "neutral"}>
+                  {hostStageState?.state.status || "not loaded"}
+                </Badge>
+              </div>
+              {hostStageState ? (
+                <>
+                  <p className="muted">
+                    {hostStageState.state.phase} / {hostStageState.graph.nodes.length} node(s) /{" "}
+                    {hostStageState.state.evidence_refs.length} evidence / {hostStageState.state.skill_refs.length} skills /{" "}
+                    {hostStageState.state.knowledge_refs.length} knowledge
+                  </p>
+                  <p className="muted">{compact(hostStageState.state.next_action, 180)}</p>
+                  {hostStageState.state.pending_gate_ids.length ? (
+                    <p className="muted">Pending gates: {hostStageState.state.pending_gate_ids.join(", ")}</p>
+                  ) : null}
+                  {hostStageState.node_tasks.length ? (
+                    <div className="worker-report-grid">
+                      {hostStageState.node_tasks.slice(0, 6).map((task) => (
+                        <div className="worker-report" key={task.task_id}>
+                          <div className="worker-report-head">
+                            <strong>{compact(task.node_id, 34)}</strong>
+                            <Badge tone={runtimeTaskTone(task.status)}>{task.status}</Badge>
+                          </div>
+                          <p className="muted">
+                            {task.requires_explicit_host_runtime_start
+                              ? "Start gate · "
+                              : task.requires_human_gate
+                                ? "Human gate · "
+                                : ""}
+                            {compact(task.next_action, 140)}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="muted">Host proof-loop tasks are not materialized yet.</p>
+                  )}
+                </>
+              ) : (
+                <p className="muted">Select a Host run to load its framework stage state.</p>
+              )}
+              {lastHostStageMaterialize?.run_id === selectedHostRun.run_id ? (
+                <p className="muted">
+                  Last materialize: {lastHostStageMaterialize.created_task_ids.length} created /{" "}
+                  {lastHostStageMaterialize.reused_task_ids.length} reused
+                  {lastHostStageMaterialize.host_stage_context_file
+                    ? ` · sidecar ${lastHostStageMaterialize.host_stage_context_file}`
+                    : ""}
+                </p>
+              ) : null}
+              {lastHostStageRun?.run_id === selectedHostRun.run_id ? (
+                <div className="worker-report">
+                  <div className="worker-report-head">
+                    <strong>Last coordinator run</strong>
+                    <Badge tone={lastHostStageRun.status === "completed" ? "ok" : lastHostStageRun.status === "failed" ? "bad" : "warn"}>
+                      {lastHostStageRun.backend} / {lastHostStageRun.status}
+                    </Badge>
+                  </div>
+                  <p className="muted">
+                    {lastHostStageRun.node_executions.length} node(s) executed
+                    {typeof lastHostStageRun.metrics.entrypoint === "string"
+                      ? ` · entry ${lastHostStageRun.metrics.entrypoint}`
+                      : ""}
+                  </p>
+                  {lastHostStageRun.node_executions.slice(0, 5).map((execution) => (
+                    <p className="muted" key={`${execution.node_id}:${execution.task_id || execution.status}`}>
+                      {execution.node_id}: {execution.status} · {compact(execution.summary, 180)}
+                    </p>
+                  ))}
+                  {lastHostStageRun.notes.length ? <p className="muted">{compact(lastHostStageRun.notes.join(" "), 220)}</p> : null}
+                </div>
+              ) : null}
+              <div className="button-row">
+                <button onClick={() => runAction(() => loadHostRunRecovery(currentEngagementId, selectedHostRun.run_id), "Load Host stage failed")}>
+                  Reload Host stage
+                </button>
+                <button className="primary" onClick={() => runAction(materializeSelectedHostStage, "Materialize Host stage failed")}>
+                  Materialize Host proof-loop tasks
+                </button>
+                <button onClick={() => runAction(runSelectedHostStageCoordinator, "Run Host stage coordinator failed")}>
+                  Run Host stage coordinator
+                </button>
+                <button
+                  disabled={!selectedHostActionGateIds.length}
+                  onClick={() =>
+                    runAction(
+                      () => runSelectedHostStageCoordinator({ approvedGateIds: selectedHostActionGateIds }),
+                      "Approve Host stage gate failed",
+                    )
+                  }
+                >
+                  Approve pending gate + continue
+                </button>
+              </div>
+            </div>
+          ) : null}
           <pre className="json-view">{handoffPreview}</pre>
           <h3>Host runs</h3>
           <div className="table-shell compact-table">

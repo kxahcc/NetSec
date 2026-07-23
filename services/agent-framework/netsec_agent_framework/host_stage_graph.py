@@ -82,6 +82,7 @@ class HostPentestLangGraphState(TypedDict, total=False):
     blockers: list[str]
     next_action: str
     visited_nodes: NotRequired[list[str]]
+    metadata: NotRequired[dict[str, Any]]
 
 
 HostNodeHandler = Callable[[HostPentestLangGraphState], dict[str, Any]]
@@ -168,6 +169,7 @@ def compile_host_pentest_langgraph(
     *,
     node_handlers: dict[str, HostNodeHandler] | None = None,
     checkpointer: Any | None = None,
+    entrypoint: str | None = None,
 ) -> Any:
     try:
         from langgraph.graph import END, StateGraph
@@ -180,7 +182,7 @@ def compile_host_pentest_langgraph(
     graph = StateGraph(HostPentestLangGraphState)
     for node in _host_nodes():
         graph.add_node(node.node_id, handlers.get(node.node_id, _default_host_handler(node.node_id)))
-    graph.set_entry_point("host_context_bootstrap")
+    graph.set_entry_point(entrypoint or "host_context_bootstrap")
     graph.add_edge("host_context_bootstrap", "l1_service_recheck")
     graph.add_edge("l1_service_recheck", "l2_hypothesis_generation")
     graph.add_conditional_edges(
@@ -255,6 +257,7 @@ def host_stage_state_to_langgraph_state(state: HostPentestStageState) -> HostPen
         "repair_actions": list(state.repair_actions),
         "blockers": list(state.blockers),
         "next_action": state.next_action,
+        "metadata": dict(state.metadata),
     }
 
 

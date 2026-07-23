@@ -491,6 +491,16 @@ export interface EngagementAgentGraphPostDispatch {
   event?: AgentEvent | null;
   metrics?: Record<string, number | string | boolean>;
   state_after_dispatch?: EngagementAgentFrameworkStateResponse | null;
+  host_stage_materializations?: Array<{
+    schema_version: "netsec.host_stage_materialization/1";
+    run_id: string;
+    created_task_ids: string[];
+    reused_task_ids: string[];
+    agent_context_file: string;
+    host_stage_context_file: string;
+    agent_context_fingerprint: string;
+    node_task_count: number;
+  }>;
 }
 
 export interface EngagementAgentGraphRunResponse {
@@ -2262,6 +2272,114 @@ export interface HostRunRecoveryResponse {
   latest_recap?: Record<string, unknown> | null;
   llm_usage: HostRunRecoveryLLMUsage;
   tool_runtime_manifest: HostRunToolRuntimeManifestSummary;
+}
+
+export interface HostPentestStageState {
+  schema_version: "netsec.host_pentest_stage_state/1";
+  engagement_id: string;
+  host_run_id: string;
+  handoff_id: string;
+  target_asset_id: string;
+  target: string;
+  phase: string;
+  status: "running" | "waiting_user" | "repairing" | "completed" | "blocked";
+  risk_mode: string;
+  autonomy_mode: string;
+  service_finding_refs: string[];
+  hypothesis_refs: string[];
+  work_order_refs: string[];
+  attack_path_refs: string[];
+  poc_strategy_refs: string[];
+  command_primitive_refs: string[];
+  l4_control_refs: string[];
+  l5_impact_refs: string[];
+  evidence_refs: string[];
+  knowledge_refs: string[];
+  skill_refs: string[];
+  loaded_skill_names: string[];
+  tool_manifest_hashes: string[];
+  pending_gate_ids: string[];
+  repair_actions: string[];
+  blockers: string[];
+  next_action: string;
+  metrics: Record<string, number | string | boolean>;
+  metadata: Record<string, unknown>;
+}
+
+export interface HostStageNodeRuntimeTaskSummary {
+  schema_version: "netsec.host_stage_node_task/1";
+  node_id: string;
+  node_title: string;
+  task_id: string;
+  status: string;
+  phase: string;
+  priority: number;
+  depends_on_task_ids: string[];
+  blockers: string[];
+  evidence_refs: string[];
+  next_action: string;
+  requires_explicit_host_runtime_start: boolean;
+  requires_human_gate: boolean;
+  context_fingerprint: string;
+}
+
+export interface HostStageFrameworkStateResponse {
+  schema_version: "netsec.host_stage_framework_state/1";
+  engagement_id: string;
+  run_id: string;
+  state: HostPentestStageState;
+  graph: AgentGraphSpec;
+  node_tasks: HostStageNodeRuntimeTaskSummary[];
+  recovery: HostRunRecoveryResponse;
+  source_event_ids: string[];
+  source_sha256: string;
+  metrics: Record<string, number | string | boolean>;
+  warnings: string[];
+}
+
+export interface HostStageMaterializeResponse {
+  schema_version: "netsec.host_stage_materialization/1";
+  engagement_id: string;
+  run_id: string;
+  state: HostStageFrameworkStateResponse;
+  created_task_ids: string[];
+  reused_task_ids: string[];
+  events: AgentEvent[];
+  agent_context_file: string;
+  host_stage_context_file: string;
+  agent_context_fingerprint: string;
+  snapshot: AgentRuntimeSnapshot;
+  metrics: Record<string, number | string | boolean>;
+}
+
+export interface HostStageNodeExecutionRecord {
+  schema_version: "netsec.host_stage_node_execution/1";
+  node_id: string;
+  node_title: string;
+  task_id: string;
+  status: string;
+  summary: string;
+  next_action: string;
+  blockers: string[];
+  evidence_refs: string[];
+  artifact_refs: string[];
+  metrics: Record<string, number | string | boolean>;
+  event_ids: string[];
+}
+
+export interface HostStageRunResponse {
+  schema_version: "netsec.host_stage_run/1";
+  engagement_id: string;
+  run_id: string;
+  backend: "langgraph" | "dependency_missing" | "failed";
+  status: "completed" | "interrupted" | "blocked" | "failed";
+  materialization: HostStageMaterializeResponse;
+  node_executions: HostStageNodeExecutionRecord[];
+  state: HostStageFrameworkStateResponse;
+  snapshot: AgentRuntimeSnapshot;
+  events: AgentEvent[];
+  metrics: Record<string, number | string | boolean>;
+  notes: string[];
 }
 
 export interface HostRunResumeResponse {
