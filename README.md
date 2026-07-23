@@ -19,6 +19,7 @@ Domain / CIDR / ASN
 | `agent/` | Existing Host Pentest Agent runtime. V2 may improve brittle V1 internals, but `present` compatibility is protected. | Tracked source |
 | `apps/web/` | NetSec Operator Console / Web UI. | Tracked source; build output ignored |
 | `services/api/` | Control Plane API for engagements, assets, approvals, readiness, reports, Knowledge, Skills, and Host runs. | Tracked source |
+| `services/agent-framework/` | LangGraph/LangChain adapter layer for V2 global state, multi-agent graph orchestration, Prompt/Tool/Retriever/Runnable glue, HITL, checkpoint/resume/fork and Host-stage migration. | Tracked source |
 | `services/web-intel-agent/` | Web Asset Intelligence Agent implementation: passive discovery, normalization, boundary analysis, Web surface, safe validation. | Tracked source |
 | `services/host-agent/` | Adapter that turns approved `PentestHandoff` contracts into isolated Host Agent invocations. | Tracked source |
 | `services/knowledge-service/` | Knowledge Gateway, catalog, retrieval, embedding, and SQL/pgvector storage abstractions. | Tracked source |

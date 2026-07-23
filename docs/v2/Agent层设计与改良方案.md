@@ -199,7 +199,7 @@ LLM
 
 ## 6. 用成熟框架还是自己写
 
-这里的建议不是“全盘自己写”或“全盘换框架”，而是分层。
+这里的策略已经从“可逐步考虑成熟框架”调整为“必须框架化迁移”。前面已经手写出的 Scope、Evidence、Tool Runtime、Knowledge、Skill、Recovery 和 Control Plane 契约继续保留；Agent 编排、Prompt、工具 glue、RAG/Memroy glue、复杂状态图和多 worker 路由逐步迁到 LangGraph/LangChain。
 
 ### 6.1 不该动的层
 
@@ -213,20 +213,24 @@ LLM
 
 ### 6.2 可以替换的层
 
-这些层可以逐步接入成熟框架或图式编排：
+这些层必须接入成熟框架或图式编排：
 
-- planner / graph backend
-- sub-agent 路由
-- tool selection orchestration
-- memory / retrieval glue
+- planner / graph backend：LangGraph
+- sub-agent / worker 路由：LangGraph
+- Host Pentest L1/L2/L3/Command Primitive/L4/L5 状态图：LangGraph
+- tool selection orchestration：LangChain Tool + NetSec Tool Runtime wrapper
+- prompt templates：LangChain PromptTemplate
+- memory / retrieval glue：LangChain Runnable / retriever / Document adapters
+- chain / LCEL：用于 context build、retrieval、planning、evidence judge 等可组合链路
 
 ### 6.3 设计策略
 
-建议把 agent runtime 包成稳定适配层：
+框架迁移方式：
 
-- 当前可以继续用自写 loop，保留已验证语义。
-- 如果成熟框架在状态图、子 agent、记忆、工具路由上更省维护，再替换内部 backend。
-- 不把框架 API 直接暴露到控制面契约里，避免以后难迁移。
+- 当前手写 loop 不继续扩大，只作为过渡实现。
+- 新增 `netsec_agent_framework` 作为框架适配层，承接 LangGraph/LangChain。
+- 不把框架 API 直接暴露到控制面契约里，避免以后升级框架时牵连 API/UI。
+- LangGraph/LangChain 负责“怎么跑”；NetSec contracts / stores / policies 负责“能不能跑、证据怎么算、状态怎么审计”。
 
 可考虑的方向是：
 

@@ -27,7 +27,18 @@ from agent.core.config import apply_runtime_environment, load_app_config
 _KNOWLEDGE_SERVICE_ROOT = Path(__file__).resolve().parents[2] / "knowledge-service"
 if str(_KNOWLEDGE_SERVICE_ROOT) not in sys.path:
     sys.path.insert(0, str(_KNOWLEDGE_SERVICE_ROOT))
+_AGENT_FRAMEWORK_ROOT = Path(__file__).resolve().parents[2] / "agent-framework"
+if str(_AGENT_FRAMEWORK_ROOT) not in sys.path:
+    sys.path.insert(0, str(_AGENT_FRAMEWORK_ROOT))
 
+from netsec_agent_framework import (
+    AgentFrameworkMigrationPlan,
+    AgentFrameworkStatus,
+    AgentGraphSpec,
+    build_netsec_v2_graph_spec,
+    build_netsec_v2_migration_plan,
+    detect_agent_framework_stack,
+)
 from netsec_skill_service import NetSecSkill, SkillRecommendation, SkillRecommendationContext, SkillRegistry, SkillStatus
 from netsec_skill_service import (
     SkillDistillationCheck,
@@ -236,6 +247,14 @@ class EngagementResponse(BaseModel):
     engagement_id: str
     scope_snapshot: ScopePolicySnapshot
     created_at: datetime
+
+
+class AgentFrameworkOverviewResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    status: AgentFrameworkStatus
+    graph: AgentGraphSpec
+    migration_plan: AgentFrameworkMigrationPlan
 
 
 class EngagementSummary(BaseModel):
@@ -2406,6 +2425,14 @@ def create_app(
             "port": active_settings.port,
             "auth_enabled": active_settings.auth_enabled,
         }
+
+    @app.get("/agent-framework", response_model=AgentFrameworkOverviewResponse)
+    def agent_framework_overview() -> AgentFrameworkOverviewResponse:
+        return AgentFrameworkOverviewResponse(
+            status=detect_agent_framework_stack(),
+            graph=build_netsec_v2_graph_spec(),
+            migration_plan=build_netsec_v2_migration_plan(),
+        )
 
     @app.post("/flow-evals:run", response_model=FlowEvalResponse)
     def run_flow_eval(request: FlowEvalRequest) -> FlowEvalResponse:

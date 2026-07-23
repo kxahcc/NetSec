@@ -21,7 +21,7 @@ V2 需要成熟 Web 控制面、实时事件、PostgreSQL/pgvector Knowledge、�
 | Web UI | React + Vite + TypeScript | 借鉴 PentAGI 控制面体验，形成 NetSec 一方界面 |
 | UI 数据层 | TanStack Query + typed contracts | 支撑资产表、图、审批、runs、Knowledge、Skill 管理 |
 | 图展示 | React Flow 或 Cytoscape | 资产关系图和两阶段 Agent 流程图 |
-| Agent 编排 | LangGraph | Supervisor、Web Asset workers、Knowledge/Skill/Evidence 协调 |
+| Agent 编排 | LangGraph | Supervisor、Web Asset workers、Host Pentest 阶段图、Knowledge/Skill/Evidence 协调 |
 | LLM 路由 | 现有 provider factory + LiteLLM 可选适配 | 保留 DeepSeek/Ollama，支持角色级 provider/model/budget/fallback |
 | 观测 | OpenTelemetry + Langfuse 可选 | P8 硬化阶段接入，不阻塞早期功能 |
 
@@ -29,7 +29,7 @@ V2 需要成熟 Web 控制面、实时事件、PostgreSQL/pgvector Knowledge、�
 
 - FastAPI/React 是 NetSec 自己的控制面，不从 PentAGI 直接搬运整套 backend/frontend。
 - Stage 1 Web Asset Agent 只能注册非破坏性工具。
-- Host Pentest Agent adapter 保持 V1 语义，不把 V1 重写成 LangGraph toy。
+- Host Pentest 是 V2 系统的 Stage 2，可逐步迁移为 LangGraph-backed Host stage；只冻结 `present` legacy 输出语义。
 - 所有跨服务输入输出必须先落 `packages/contracts`。
 - 默认只绑定 `127.0.0.1`；非回环访问必须启用认证。
 
@@ -47,4 +47,3 @@ V2 需要成熟 Web 控制面、实时事件、PostgreSQL/pgvector Knowledge、�
 - 与 PentAGI 的 Go/GraphQL 代码不能直接复用，需要选择性借鉴。
 - 早期要先补齐 API、DB、event 和 UI 基线。
 - GraphQL 若成为强需求，需要在 REST/SSE 稳定后作为兼容层增加。
-

@@ -1,0 +1,242 @@
+from __future__ import annotations
+
+from .models import AgentFrameworkMigrationPlan, AgentGraphEdge, AgentGraphNode, AgentGraphSpec
+from .state import default_checkpoint_policy, default_human_interrupts, default_state_lanes
+
+
+def build_netsec_v2_graph_spec() -> AgentGraphSpec:
+    """Return the canonical V2 graph that LangGraph must implement.
+
+    This is the product-level graph contract. Runtime nodes can be backed by
+    LangGraph, tests, or a temporary first-party shim, but the stage semantics
+    are not optional: V2 is one system with Web/ASM first and Host Pentest as
+    a later approved stage.
+    """
+
+    return AgentGraphSpec(
+        graph_id="netsec-v2-two-stage-agent-graph",
+        title="NetSec V2 ASM/Web to Host Pentest Agent Graph",
+        entrypoint="operator_intake",
+        terminal_nodes=("report_recovery",),
+        state_contract={
+            "engagement_id": "Current Engagement identifier.",
+            "operator_intent": "Natural language request and confirmed execution intent.",
+            "scope_snapshot_id": "Immutable ScopePolicySnapshot id.",
+            "approved_asset_ids": "Assets approved by the operator for active probing.",
+            "web_assessment_id": "Latest Web Asset Intelligence assessment package.",
+            "selected_target_ids": "Assets selected for Stage 2 Host Pentest handoff.",
+            "host_run_ids": "Isolated Host Pentest runs created from PentestHandoff.",
+            "evidence_refs": "Evidence references shared by graph nodes.",
+            "skill_refs": "Approved or draft Skill references produced/loaded by graph nodes.",
+            "knowledge_refs": "Knowledge source/chunk citations loaded into context.",
+            "blockers": "Current operator/tool/evidence blockers.",
+            "next_action": "Human-readable next action for UI and LLM context.",
+        },
+        nodes=_nodes(),
+        edges=_edges(),
+        invariants=(
+            "Candidate assets never become active targets without ScopePolicySnapshot approval.",
+            "Web Asset Intelligence performs discovery, normalization, Web/API surface assessment and safe validation only.",
+            "Host Pentest is a Stage 2 node, not a separate legacy product path.",
+            "RCE, L4, L5, credential, persistence and exfiltration actions remain gated by first-party policy and evidence.",
+            "Knowledge, Skill, Tool Runtime, Evidence and Recovery are shared graph services.",
+            "Agent nodes exchange versioned state and evidence references, not unbounded raw chat context.",
+        ),
+        long_task_capabilities=(
+            "global_state",
+            "iterative_repair_loop",
+            "checkpoint_resume",
+            "fork_from_checkpoint",
+            "human_in_the_loop_interrupts",
+            "multi_agent_subgraphs",
+            "context_compression",
+            "knowledge_retrieval",
+            "skill_loading_and_distillation",
+            "native_tool_runtime_wrapped_as_langchain_tools",
+            "external_mcp_connector_after_review",
+        ),
+        state_lanes=tuple(item.model_dump(mode="json") for item in default_state_lanes()),
+        human_interrupts=tuple(item.model_dump(mode="json") for item in default_human_interrupts()),
+        checkpoint_policy=default_checkpoint_policy().model_dump(mode="json"),
+        metadata={
+            "orchestration_framework": "LangGraph",
+            "tool_prompt_retrieval_framework": "LangChain",
+            "legacy_boundary": "present legacy only",
+            "global_state_schema": "netsec.agent_global_state/1",
+        },
+    )
+
+
+def build_netsec_v2_migration_plan() -> AgentFrameworkMigrationPlan:
+    return AgentFrameworkMigrationPlan(
+        mandatory_direction=(
+            "Migrate agent orchestration, tool/prompt/retrieval glue, and Host stage control flow onto "
+            "LangGraph/LangChain adapters while preserving NetSec first-party safety and evidence contracts."
+        ),
+        keep_first_party=(
+            "ScopePolicySnapshot and asset approval gates",
+            "PolicyEngine, ScopeGuard and Human Gate",
+            "EvidenceStore, evidence levels, report/recovery semantics",
+            "ToolRegistry metadata, native Tool Runtime execution and parser contracts",
+            "Skill lifecycle review states and secret/target/evidence checks",
+            "Knowledge trust/TTL/citation policy",
+        ),
+        migrate_to_langgraph=(
+            "Supervisor routing from operator intake to Web/ASM to Host stage",
+            "Web Asset Intelligence worker graph",
+            "Host Pentest L1/L2/L3/Command Primitive/L4/L5 stage graph",
+            "repair/retry/fork/resume conditional control flow",
+            "worker pool task claiming and checkpointable state transitions",
+        ),
+        migrate_to_langchain=(
+            "role-level chat model adapters and fallback routes",
+            "PromptTemplate-backed system/role/task prompts",
+            "Tool Runtime bootstrap tools as LangChain tools",
+            "Knowledge retriever adapters returning cited Documents",
+            "Runnable/LCEL chains for context build, retrieval, planning and evidence judging",
+        ),
+        host_stage_policy=(
+            "Treat V1 Host Agent as the current Host Pentest stage implementation to be migrated, not as an isolated "
+            "product version. Only present legacy output semantics remain frozen."
+        ),
+        immediate_work_items=(
+            "Add LangGraph/LangChain dependencies and framework status checks.",
+            "Compile the canonical V2 graph when dependencies are installed.",
+            "Wrap native Tool Runtime bootstrap calls as LangChain tools.",
+            "Wrap Knowledge Gateway search as a LangChain retriever/Runnable with citation metadata.",
+            "Move Host stage planning from monolithic RunOrchestrator branches into LangGraph nodes incrementally.",
+        ),
+        risks=(
+            "Directly exposing framework internals to API/UI would make later upgrades brittle.",
+            "Moving attack tools into generic LangChain tools without NetSec policy/evidence wrappers would weaken safety and audit.",
+            "Rewriting Host Pentest in one jump would risk losing V1's working proof-loop behavior.",
+        ),
+    )
+
+
+def _nodes() -> tuple[AgentGraphNode, ...]:
+    return (
+        AgentGraphNode(
+            node_id="operator_intake",
+            title="Operator intake and intent planning",
+            kind="supervisor",
+            agent_role="supervisor",
+            state_reads=("operator_intent",),
+            state_writes=("scope_snapshot_id", "next_action"),
+            netsec_service="netsec_control_plane.operator_intake",
+        ),
+        AgentGraphNode(
+            node_id="scope_confirmation",
+            title="Scope, risk and quota confirmation",
+            kind="human_gate",
+            agent_role="supervisor",
+            state_reads=("scope_snapshot_id",),
+            state_writes=("approved_asset_ids", "blockers", "next_action"),
+            netsec_service="netsec_control_plane.store",
+        ),
+        AgentGraphNode(
+            node_id="web_asset_discovery",
+            title="Web asset discovery and normalization",
+            kind="web_asset_worker",
+            agent_role="web_asset_intelligence",
+            owns_tools=True,
+            state_reads=("scope_snapshot_id",),
+            state_writes=("approved_asset_ids", "knowledge_refs", "evidence_refs"),
+            netsec_service="netsec_web_intel_agent.passive_discovery",
+        ),
+        AgentGraphNode(
+            node_id="web_surface_assessment",
+            title="Web/API surface and safe validation",
+            kind="web_asset_worker",
+            agent_role="web_asset_intelligence",
+            owns_tools=True,
+            state_reads=("approved_asset_ids", "knowledge_refs", "skill_refs"),
+            state_writes=("web_assessment_id", "evidence_refs", "blockers", "next_action"),
+            netsec_service="netsec_web_intel_agent.web_surface",
+        ),
+        AgentGraphNode(
+            node_id="target_selection",
+            title="Stage 2 target selection and handoff gate",
+            kind="human_gate",
+            agent_role="supervisor",
+            state_reads=("web_assessment_id", "approved_asset_ids"),
+            state_writes=("selected_target_ids", "host_run_ids", "next_action"),
+            netsec_service="netsec_control_plane.handoff",
+        ),
+        AgentGraphNode(
+            node_id="host_pentest",
+            title="Host Pentest stage",
+            kind="host_pentest_worker",
+            agent_role="host_pentest",
+            owns_tools=True,
+            owns_attack_tools=True,
+            state_reads=("host_run_ids", "web_assessment_id", "knowledge_refs", "skill_refs"),
+            state_writes=("evidence_refs", "blockers", "next_action"),
+            netsec_service="agent.core.orchestrator",
+            notes=("Current implementation is V1-derived and must migrate into LangGraph nodes incrementally.",),
+        ),
+        AgentGraphNode(
+            node_id="evidence_judge",
+            title="Evidence judge and level calibration",
+            kind="evidence_worker",
+            agent_role="evidence_judge",
+            state_reads=("evidence_refs",),
+            state_writes=("evidence_refs", "blockers", "next_action"),
+            netsec_service="netsec_control_plane.host_evidence",
+        ),
+        AgentGraphNode(
+            node_id="skill_distiller",
+            title="Skill distillation and review draft",
+            kind="skill_worker",
+            agent_role="skill_distiller",
+            state_reads=("evidence_refs", "web_assessment_id", "host_run_ids"),
+            state_writes=("skill_refs", "next_action"),
+            netsec_service="netsec_skill_service.distiller",
+        ),
+        AgentGraphNode(
+            node_id="report_recovery",
+            title="Report, recovery and conformance",
+            kind="report_worker",
+            agent_role="supervisor",
+            state_reads=("evidence_refs", "skill_refs", "host_run_ids", "blockers"),
+            state_writes=("next_action",),
+            netsec_service="netsec_control_plane.reporting",
+        ),
+    )
+
+
+def _edges() -> tuple[AgentGraphEdge, ...]:
+    return (
+        AgentGraphEdge(source="operator_intake", target="scope_confirmation"),
+        AgentGraphEdge(
+            source="scope_confirmation",
+            target="web_asset_discovery",
+            condition="scope_confirmed",
+            gate="operator_scope_confirmation",
+            framework_target="langgraph_conditional_edge",
+        ),
+        AgentGraphEdge(source="web_asset_discovery", target="web_surface_assessment"),
+        AgentGraphEdge(
+            source="web_surface_assessment",
+            target="target_selection",
+            condition="assessment_complete_or_user_override",
+            gate="web_assessment_coverage_gate",
+            framework_target="langgraph_conditional_edge",
+        ),
+        AgentGraphEdge(
+            source="target_selection",
+            target="host_pentest",
+            condition="targets_selected_and_handoffs_prepared",
+            gate="stage2_user_target_selection",
+            framework_target="langgraph_conditional_edge",
+        ),
+        AgentGraphEdge(source="host_pentest", target="evidence_judge"),
+        AgentGraphEdge(
+            source="evidence_judge",
+            target="host_pentest",
+            condition="evidence_insufficient_and_repairable",
+            framework_target="langgraph_conditional_edge",
+        ),
+        AgentGraphEdge(source="evidence_judge", target="skill_distiller", condition="evidence_accepted"),
+        AgentGraphEdge(source="skill_distiller", target="report_recovery"),
+    )

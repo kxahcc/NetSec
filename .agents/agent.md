@@ -9,6 +9,8 @@ This file is the first stop for AI contributors working in this repository.
 - Track progress in `docs/v2/实施计划.md` and `docs/v2/实现状态.md` after material V2 changes, not after every tiny edit.
 - Register new user requirements in `docs/v2/需求与决策日志.md` before changing architecture or implementation scope.
 - Keep V2 a first-party NetSec product. PentAGI, Strix, and PentestAgent are references/selective sources, not the product shell.
+- Treat LangGraph/LangChain integration as the mandatory V2 Agent framework direction. Do not expand hand-written agent orchestration, RAG glue, memory glue, prompt templating, tool orchestration, or complex state routing when the work belongs in `netsec_agent_framework` adapters.
+- Framework migration must be capability-preserving and capability-expanding: long-running iterative agents, global state, checkpoint/resume/fork, Human-in-the-Loop, Knowledge, Skills, context compression, Tool Runtime and reporting all remain required.
 
 ## Product invariants
 
@@ -16,6 +18,7 @@ This file is the first stop for AI contributors working in this repository.
 - Candidate assets must not become active scan or Host Pentest targets until approved against a `ScopePolicySnapshot`.
 - Web Asset Intelligence Agent performs discovery, Web/API attack-surface assessment, and non-destructive validation only.
 - Host Pentest Agent handles deeper host/service validation, PoC/Metasploit, Command Primitive, L4/L5, and high-risk gates.
+- Host Pentest is Stage 2 of the unified V2 system. V1 runtime code may be refactored toward the mature framework path; only `present` legacy output semantics are frozen.
 - Agent-to-Agent exchange uses versioned contracts and evidence references, never unbounded raw chat context.
 - Evidence standards remain strict: banner, attempted execution, lookup, callback, readback, session, Command Primitive, L4, and L5 are distinct.
 
