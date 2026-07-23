@@ -522,6 +522,12 @@ def _event_summary(event: AgentEvent, payload: dict[str, Any]) -> str:
         return f"Agent action updated: {event_type}; action={_payload_str(payload, 'action_id') or _payload_str(payload, 'candidate_id') or 'unknown'}."
     if event_type.startswith("skill."):
         return f"Skill lifecycle: {event_type}; skill={payload.get('skill_name') or payload.get('name') or 'unknown'}."
+    if event_type == "knowledge.online_search_completed":
+        return (
+            f"Online Knowledge search completed: provider={payload.get('provider')}; "
+            f"results={payload.get('result_count', 0)}; imported={len(_payload_list(payload, 'imported_source_ids'))}; "
+            f"query={_clip(payload.get('query'), 180)}."
+        )
     return f"{event_type}: {_clip(json.dumps(_payload_excerpt(payload), ensure_ascii=False, default=str), 220)}."
 
 
@@ -565,7 +571,7 @@ def _priority_for_event(event: AgentEvent, payload: dict[str, Any]) -> MemoryPri
         return "hot"
     if event_type.startswith("host_run.evidence_sync") or event_type.startswith("agent_runtime.") or event_type.startswith("agent_action."):
         return "hot"
-    if event_type.startswith("skill.") or event_type.startswith("passive_discovery") or event_type == "assets.ingested":
+    if event_type.startswith("skill.") or event_type.startswith("knowledge.") or event_type.startswith("passive_discovery") or event_type == "assets.ingested":
         return "warm"
     return "deferred"
 
@@ -599,6 +605,8 @@ def _channel_for_event(event_type: str) -> str:
         return "agent_action"
     if event_type.startswith("skill."):
         return "skill"
+    if event_type.startswith("knowledge."):
+        return "knowledge"
     return "audit"
 
 
@@ -614,12 +622,14 @@ def _event_tags(event: AgentEvent, payload: dict[str, Any]) -> tuple[str, ...]:
         tags.append("evidence")
     if event.event_type.startswith("agent_runtime."):
         tags.append("runtime")
+    if event.event_type.startswith("knowledge."):
+        tags.append("knowledge")
     return tuple(str(tag) for tag in _dedupe(tags))
 
 
 def _event_refs(event: AgentEvent, payload: dict[str, Any]) -> tuple[str, ...]:
     refs: list[str] = []
-    for key in ("handoff_ids", "evidence_ids", "evidence_refs", "asset_ids", "candidate_ids"):
+    for key in ("handoff_ids", "evidence_ids", "evidence_refs", "asset_ids", "candidate_ids", "imported_source_ids"):
         refs.extend(_payload_list(payload, key)[:12])
     run_id = event.run_id or _payload_str(payload, "run_id")
     if run_id:
@@ -680,8 +690,9 @@ def _channel_rank_for_agent_role(agent_role: str) -> dict[str, int]:
             "agent_action": 4,
             "web_surface": 5,
             "asset_discovery": 6,
-            "skill": 7,
-            "audit": 8,
+            "knowledge": 7,
+            "skill": 8,
+            "audit": 9,
         }
     if agent_role == "web_asset_intelligence":
         return {
@@ -691,9 +702,10 @@ def _channel_rank_for_agent_role(agent_role: str) -> dict[str, int]:
             "web_surface": 3,
             "runtime_task": 4,
             "agent_action": 5,
-            "host_run": 6,
-            "skill": 7,
-            "audit": 8,
+            "knowledge": 6,
+            "host_run": 7,
+            "skill": 8,
+            "audit": 9,
         }
     if agent_role == "supervisor":
         return {
@@ -703,9 +715,10 @@ def _channel_rank_for_agent_role(agent_role: str) -> dict[str, int]:
             "host_run": 3,
             "web_surface": 4,
             "asset_discovery": 5,
-            "skill": 6,
-            "agent_action": 7,
-            "audit": 8,
+            "knowledge": 6,
+            "skill": 7,
+            "agent_action": 8,
+            "audit": 9,
         }
     return {
         "operator_intake": 0,
@@ -715,8 +728,9 @@ def _channel_rank_for_agent_role(agent_role: str) -> dict[str, int]:
         "host_run": 4,
         "runtime_task": 5,
         "agent_action": 6,
-        "skill": 7,
-        "audit": 8,
+        "knowledge": 7,
+        "skill": 8,
+        "audit": 9,
     }
 
 
@@ -729,8 +743,9 @@ def _channel_rank(channel: str) -> int:
         "host_run": 4,
         "runtime_task": 5,
         "agent_action": 6,
-        "skill": 7,
-        "audit": 8,
+        "knowledge": 7,
+        "skill": 8,
+        "audit": 9,
     }
     return order.get(channel, 99)
 
@@ -744,6 +759,7 @@ def _channel_title(channel: str) -> str:
         "host_run": "Host run and recovery memory",
         "runtime_task": "Runtime task memory",
         "agent_action": "Agent action queue memory",
+        "knowledge": "Knowledge and online search memory",
         "skill": "Skill lifecycle memory",
         "audit": "Audit memory",
     }.get(channel, channel.replace("_", " ").title())
@@ -758,6 +774,7 @@ def _segment_reason(channel: str) -> str:
         "host_run": "Keeps Stage 2 run, checkpoint, evidence sync and recovery anchors visible.",
         "runtime_task": "Tracks multi-agent task state without injecting unbounded worker context.",
         "agent_action": "Keeps user-facing retry, resume, sync and decision queue state visible.",
+        "knowledge": "Keeps cited Knowledge refresh and untrusted network context visible without injecting raw pages.",
         "skill": "Tracks reusable experience lifecycle that may affect future retrieval.",
     }.get(channel, "Retained for audit and replay traceability.")
 

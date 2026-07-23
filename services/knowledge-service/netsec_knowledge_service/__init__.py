@@ -21,6 +21,12 @@ from .models import (
     KnowledgeTrustLevel,
 )
 from .catalog import KnowledgeCatalogStore, knowledge_to_markdown
+from .online_search import (
+    KnowledgeOnlineSearchGateway,
+    KnowledgeOnlineSearchRequest,
+    KnowledgeOnlineSearchResponse,
+    KnowledgeOnlineSearchResult,
+)
 from .embeddings import (
     HashEmbeddingProvider,
     KnowledgeEmbeddingConfig,
@@ -64,6 +70,10 @@ __all__ = [
     "KnowledgeChunk",
     "KnowledgeIndexRunRecord",
     "KnowledgeCitation",
+    "KnowledgeOnlineSearchGateway",
+    "KnowledgeOnlineSearchRequest",
+    "KnowledgeOnlineSearchResponse",
+    "KnowledgeOnlineSearchResult",
     "KnowledgeQuery",
     "KnowledgeReindexRequest",
     "KnowledgeReindexResponse",

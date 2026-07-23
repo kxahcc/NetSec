@@ -42,6 +42,9 @@ from netsec_knowledge_service import (
     KnowledgeCatalogEntry,
     KnowledgeCatalogResponse,
     KnowledgeCatalogStore,
+    KnowledgeOnlineSearchGateway,
+    KnowledgeOnlineSearchRequest,
+    KnowledgeOnlineSearchResponse as KnowledgeOnlineSearchGatewayResponse,
     KnowledgeQuery,
     KnowledgeReindexRequest,
     KnowledgeReindexResponse,
@@ -50,6 +53,7 @@ from netsec_knowledge_service import (
     KnowledgeSearchResponse,
     KnowledgeSource,
     KnowledgeSourceStatusUpdateRequest,
+    KnowledgeSourceType,
     KnowledgeSourceUpsertRequest,
     KnowledgeStatus,
     KnowledgeSqlCatalogStore,
@@ -953,6 +957,16 @@ class KnowledgeCatalogMutationResponse(BaseModel):
     entry: KnowledgeCatalogEntry
 
 
+class EngagementKnowledgeOnlineSearchResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    search: KnowledgeOnlineSearchGatewayResponse
+    imported_entries: tuple[KnowledgeCatalogEntry, ...] = Field(default_factory=tuple)
+    event: AgentEvent | None = None
+    metrics: dict[str, int | str | bool] = Field(default_factory=dict)
+
+
 class KnowledgeIndexRunListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -1382,6 +1396,7 @@ def create_app(
     mcp_connector_store: LocalMCPConnectorConfigStore | None = None,
     mcp_connector_prober: MCPConnectorProber | None = None,
     mcp_external_tool_caller: MCPExternalToolCaller | None = None,
+    knowledge_online_search_gateway: KnowledgeOnlineSearchGateway | None = None,
 ) -> FastAPI:
     active_settings = settings or ServerSettings()
     require_safe_bind(active_settings)
@@ -1392,6 +1407,7 @@ def create_app(
     active_mcp_connector_store = mcp_connector_store or LocalMCPConnectorConfigStore()
     active_mcp_connector_prober = mcp_connector_prober or DefaultMCPConnectorProber()
     active_mcp_external_tool_caller = mcp_external_tool_caller or DefaultMCPExternalToolCaller()
+    active_knowledge_online_search_gateway = knowledge_online_search_gateway or KnowledgeOnlineSearchGateway()
     active_knowledge_registry = knowledge_registry or KnowledgeRegistry()
     active_knowledge_sql_store = (
         KnowledgeSqlCatalogStore(active_settings.database_url) if active_settings.database_url else None
@@ -3558,6 +3574,56 @@ def create_app(
                 embedding_provider=active_knowledge_embedding_provider,
             )
         return active_knowledge_registry.search(request)
+
+    @app.post(
+        "/engagements/{engagement_id}/knowledge/online-search",
+        response_model=EngagementKnowledgeOnlineSearchResponse,
+    )
+    def run_engagement_knowledge_online_search(
+        engagement_id: str,
+        request: KnowledgeOnlineSearchRequest,
+    ) -> EngagementKnowledgeOnlineSearchResponse:
+        active_store.get_engagement(engagement_id)
+        search = active_knowledge_online_search_gateway.search(request)
+        imported_entries: tuple[KnowledgeCatalogEntry, ...] = ()
+        if request.persist_results and search.results:
+            imported_entries = tuple(
+                _persist_online_search_results(
+                    request=request,
+                    search=search,
+                    catalog_store=active_knowledge_catalog_store,
+                )
+            )
+        event = active_store.append_event(
+            engagement_id,
+            event_type="knowledge.online_search_completed",
+            actor=request.actor_id,
+            payload={
+                "schema_version": search.schema_version,
+                "provider": search.provider,
+                "query": search.query,
+                "result_count": len(search.results),
+                "imported_source_ids": [entry.source.source_id for entry in imported_entries],
+                "result_urls": [result.url for result in search.results[:10]],
+                "warnings": list(search.warnings),
+                "ttl_seconds": request.ttl_seconds,
+                "persist_results": request.persist_results,
+                "status": request.status.value,
+                "reason": request.reason,
+            },
+        )
+        return EngagementKnowledgeOnlineSearchResponse(
+            engagement_id=engagement_id,
+            search=search,
+            imported_entries=imported_entries,
+            event=event,
+            metrics={
+                "result_count": len(search.results),
+                "imported_count": len(imported_entries),
+                "warning_count": len(search.warnings),
+                "persist_results": request.persist_results,
+            },
+        )
 
     @app.post("/agent-tools:inspect", response_model=AgentToolCapabilityCatalog)
     def inspect_agent_tools(request: AgentToolCatalogRequest) -> AgentToolCapabilityCatalog:
@@ -6593,6 +6659,55 @@ def _search_agent_knowledge(
     if knowledge_sql_store is not None and knowledge_sql_store.has_indexed_documents():
         return knowledge_sql_store.search(query, embedding_provider=knowledge_embedding_provider).hits
     return knowledge_registry.search(query).hits
+
+
+def _persist_online_search_results(
+    *,
+    request: KnowledgeOnlineSearchRequest,
+    search: KnowledgeOnlineSearchGatewayResponse,
+    catalog_store: KnowledgeCatalogStore,
+) -> tuple[KnowledgeCatalogEntry, ...]:
+    entries: list[KnowledgeCatalogEntry] = []
+    for result in search.results:
+        entries.append(
+            catalog_store.upsert_source(
+                KnowledgeSourceUpsertRequest(
+                    actor_id=request.actor_id,
+                    source_id=result.source_id,
+                    title=result.title,
+                    body=result.body_markdown,
+                    source_type=KnowledgeSourceType.WEB,
+                    status=request.status,
+                    trust_level=None,
+                    uri=result.url,
+                    version=result.retrieved_at.strftime("%Y%m%dT%H%M%SZ"),
+                    retrieved_at=result.retrieved_at,
+                    ttl_seconds=result.ttl_seconds,
+                    summary=result.snippet or f"Online search result for {search.query}",
+                    tags=tuple(
+                        sorted(
+                            {
+                                "online-search",
+                                "network-untrusted",
+                                result.provider,
+                                *request.tags,
+                            }
+                        )
+                    ),
+                    applies_to=request.applies_to,
+                    metadata={
+                        **result.metadata,
+                        "online_search_result_id": result.result_id,
+                        "online_search_provider": result.provider,
+                        "online_search_rank": result.rank,
+                        "online_search_query_sha256": hashlib.sha256(search.query.encode("utf-8")).hexdigest(),
+                        "online_search_reason": request.reason[:300],
+                    },
+                    replace_existing=True,
+                )
+            )
+        )
+    return tuple(entries)
 
 
 def _build_agent_safety_policy(

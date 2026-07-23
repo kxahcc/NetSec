@@ -49,6 +49,7 @@ from netsec_knowledge_service import (  # noqa: E402
     HashEmbeddingProvider,
     KnowledgeCatalogStore,
     KnowledgeEmbeddingConfig,
+    KnowledgeOnlineSearchGateway,
     KnowledgeRegistry,
     KnowledgeSqlCatalogStore,
 )
@@ -567,6 +568,90 @@ def test_control_plane_api_exposes_conversation_memory_query_and_annotation() ->
     assert any(
         item["memory_id"] == selected_memory_id and any(annotation["label"] == "important_memory" for annotation in item["annotations"])
         for item in refreshed["retained_items"]
+    )
+
+
+def test_control_plane_api_online_search_imports_untrusted_knowledge_and_memory(tmp_path: Path) -> None:
+    def fake_fetch(url: str, headers: dict[str, str], data: bytes | None, timeout_seconds: int) -> tuple[int, str, str]:
+        _ = (url, headers, data, timeout_seconds)
+        return (
+            200,
+            json.dumps(
+                {
+                    "results": [
+                        {
+                            "title": "Apache Struts security bulletin",
+                            "url": "https://example.org/struts-cve",
+                            "content": "Remote code execution bulletin summary. Validate with citations and safe evidence.",
+                        }
+                    ]
+                }
+            ),
+            "application/json",
+        )
+
+    runtime_root = tmp_path / "runtime-knowledge"
+    registry = KnowledgeRegistry(root=runtime_root)
+    catalog = KnowledgeCatalogStore(runtime_root=runtime_root, registry=registry)
+    gateway = KnowledgeOnlineSearchGateway(fetch=fake_fetch)
+    client = TestClient(
+        create_app(
+            knowledge_registry=registry,
+            knowledge_catalog_store=catalog,
+            knowledge_online_search_gateway=gateway,
+        )
+    )
+    client.post("/engagements", json={"engagement_id": "eng-online-knowledge-1", "root_domains": ["example.test"]})
+
+    response = client.post(
+        "/engagements/eng-online-knowledge-1/knowledge/online-search",
+        json={
+            "provider": "searxng",
+            "base_url": "http://searxng.local",
+            "query": "Apache Struts RCE safe validation",
+            "max_results": 1,
+            "ttl_seconds": 3600,
+            "tags": ["struts", "cve"],
+            "persist_results": True,
+            "reason": "refresh unstable exploit context before Host handoff",
+        },
+    )
+    payload = response.json()
+    source = payload["imported_entries"][0]["source"]
+    search = client.post(
+        "/knowledge:search",
+        json={
+            "query": "Struts remote code execution bulletin",
+            "source_types": ["web"],
+            "include_untrusted": True,
+            "include_expired": False,
+            "max_results": 5,
+        },
+    ).json()
+    memory = client.post(
+        "/engagements/eng-online-knowledge-1/conversation-memory:query",
+        json={"query": "Struts", "tags": ["knowledge"], "include_deferred": True},
+    ).json()
+
+    assert response.status_code == 200
+    assert payload["search"]["schema_version"] == "netsec.knowledge_online_search/1"
+    assert payload["metrics"]["imported_count"] == 1
+    assert source["source_type"] == "web"
+    assert source["trust_level"] == "network_untrusted"
+    assert source["status"] == "active"
+    assert source["ttl_seconds"] == 3600
+    assert source["content_sha256"] == payload["search"]["results"][0]["content_sha256"]
+    assert source["uri"] == "https://example.org/struts-cve"
+    assert search["hits"]
+    hit = search["hits"][0]
+    assert hit["citation"]["uri"] == "https://example.org/struts-cve"
+    assert hit["citation"]["ttl_state"] == "fresh"
+    assert "untrusted" in hit["citation"]["usage_policy"]
+    assert memory["retained_items"]
+    assert any(item["channel"] == "knowledge" for item in memory["items"])
+    assert any(
+        event["event_type"] == "knowledge.online_search_completed"
+        for event in client.get("/engagements/eng-online-knowledge-1/events").json()["events"]
     )
 
 
