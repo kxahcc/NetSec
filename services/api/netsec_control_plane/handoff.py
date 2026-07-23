@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import ipaddress
+import re
 from urllib.parse import urlparse
 from uuid import uuid4
 
@@ -39,7 +41,7 @@ def build_pentest_handoff(
         target=target,
         approved_asset_ids=tuple(asset.asset_id for asset in package.approved_assets),
         scope_snapshot=scope_snapshot,
-        service_findings=_service_findings_from_web_surface(package),
+        service_findings=_service_findings_for_target(package, target_asset=target_asset, target=target),
         hypotheses=hypotheses,
         evidence_refs=package.evidence_refs,
         skill_refs=skill_refs,
@@ -77,6 +79,11 @@ def _pentest_target_from_asset(asset: Asset) -> PentestTarget:
             port=parsed.port or _default_port(parsed.scheme),
             service=parsed.scheme or None,
         )
+    if asset.asset_type is AssetType.SERVICE:
+        host, port, service = _parse_service_asset_value(asset.value)
+        if _looks_like_ip(host):
+            return PentestTarget(asset_id=asset.asset_id, ip=host, port=port, service=service)
+        return PentestTarget(asset_id=asset.asset_id, host=host, port=port, service=service)
     raise ContractViolation(f"asset type {asset.asset_type.value} cannot be used as a Host Pentest target yet")
 
 
@@ -106,6 +113,76 @@ def _service_findings_from_web_surface(package: AssetAssessmentPackage) -> tuple
             for observation in package.web_surface.service_observations
         )
     return tuple({"service": service} for service in package.web_surface.services)
+
+
+def _service_findings_for_target(
+    package: AssetAssessmentPackage,
+    *,
+    target_asset: Asset,
+    target: PentestTarget,
+) -> tuple[dict, ...]:
+    findings = list(_service_findings_from_web_surface(package))
+    if target.port and not findings:
+        findings.append(
+            {
+                "service_id": f"direct_{target.asset_id}_{target.port}",
+                "host": target.ip or target.host,
+                "port": target.port,
+                "service": target.service or _service_name_from_port(target.port),
+                "source": "direct_stage2_target",
+                "asset_type": target_asset.asset_type.value,
+            }
+        )
+    return tuple(findings)
+
+
+def _parse_service_asset_value(value: str) -> tuple[str, int | None, str | None]:
+    raw = value.strip()
+    if not raw:
+        raise ContractViolation("service asset value cannot be empty")
+    if "://" in raw:
+        parsed = urlparse(raw)
+        if not parsed.hostname:
+            raise ContractViolation(f"service asset {value!r} has no hostname")
+        return parsed.hostname.lower(), parsed.port or _default_port(parsed.scheme), parsed.scheme or None
+    match = re.fullmatch(r"(?P<host>\[[^\]]+\]|[^:/\s]+):(?P<port>\d{1,5})(?:/(?P<service>[A-Za-z0-9_.+-]+))?", raw)
+    if not match:
+        raise ContractViolation(f"service asset {value!r} must be an exact host:port or URL service target")
+    host = match.group("host").strip("[]").lower()
+    port = int(match.group("port"))
+    if port < 1 or port > 65535:
+        raise ContractViolation(f"service asset {value!r} has invalid port {port}")
+    return host, port, match.group("service") or _service_name_from_port(port)
+
+
+def _looks_like_ip(value: str) -> bool:
+    try:
+        ipaddress.ip_address(value)
+        return True
+    except ValueError:
+        return False
+
+
+def _service_name_from_port(port: int) -> str | None:
+    common = {
+        21: "ftp",
+        22: "ssh",
+        25: "smtp",
+        53: "dns",
+        80: "http",
+        110: "pop3",
+        143: "imap",
+        389: "ldap",
+        443: "https",
+        445: "smb",
+        3306: "mysql",
+        3389: "rdp",
+        5432: "postgres",
+        6379: "redis",
+        8080: "http",
+        8443: "https",
+    }
+    return common.get(port)
 
 
 def _finding_applies_to_asset(finding: CandidateFinding, asset_id: str) -> bool:

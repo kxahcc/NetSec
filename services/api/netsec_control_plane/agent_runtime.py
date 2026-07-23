@@ -40,6 +40,7 @@ AgentRuntimeWorkerKind = Literal[
     "web_surface",
     "technology_waf",
     "safe_validation",
+    "host_handoff",
     "host_pentest",
     "knowledge_retriever",
     "skill_loader",
@@ -1184,11 +1185,24 @@ def _default_workers(
     assessment: Any | None,
     host_runs: tuple[Any, ...],
 ) -> tuple[AgentRuntimeWorkerDescriptor, ...]:
-    approved_ids = tuple(asset_id for asset_id, status in _asset_status_pairs(assets) if status == "approved")
+    approved_assets = tuple(asset for asset in assets if _asset_status(asset) == "approved")
+    approved_ids = tuple(str(_field(asset, "asset_id")) for asset in approved_assets if _field(asset, "asset_id"))
     candidate_ids = tuple(asset_id for asset_id, status in _asset_status_pairs(assets) if status == "candidate")
     assessed_ids = tuple(str(item) for item in _field(assessment, "asset_ids", ()) or ())
-    web_ready = bool(approved_ids and not set(approved_ids).issubset(set(assessed_ids)))
-    host_ready_ids = tuple(asset_id for asset_id in approved_ids if asset_id in set(assessed_ids))
+    direct_host_ids = tuple(
+        str(_field(asset, "asset_id"))
+        for asset in approved_assets
+        if _asset_type(asset) in {"ip", "service"} and _field(asset, "asset_id")
+    )
+    web_candidate_ids = tuple(
+        str(_field(asset, "asset_id"))
+        for asset in approved_assets
+        if _asset_type(asset) not in {"ip", "service"} and _field(asset, "asset_id")
+    )
+    assessed_set = set(assessed_ids)
+    web_missing_ids = tuple(asset_id for asset_id in web_candidate_ids if asset_id not in assessed_set)
+    web_ready = bool(web_missing_ids)
+    host_ready_ids = tuple(dict.fromkeys((*direct_host_ids, *(asset_id for asset_id in web_candidate_ids if asset_id in assessed_set))))
     return (
         AgentRuntimeWorkerDescriptor(
             worker_id=_task_id("worker", "supervisor", "root", engagement_id),
@@ -1232,10 +1246,10 @@ def _default_workers(
             status="ready" if web_ready else ("completed" if assessed_ids else "planned"),
             owns_tools=True,
             owns_attack_tools=False,
-            target_asset_ids=approved_ids,
+            target_asset_ids=web_missing_ids or web_candidate_ids,
             input_contract="approved assets + quotas + tool catalog",
             output_contract="WebSurface + service observations + evidence refs",
-            next_action="Probe approved assets for HTTP/Web/API/admin/login/exposure surface.",
+            next_action="Probe approved Web/domain assets for HTTP/Web/API/admin/login/exposure surface when the Supervisor selects the Web path.",
         ),
         AgentRuntimeWorkerDescriptor(
             worker_id=_task_id("worker", "web", "safe_validation", engagement_id),
@@ -1248,6 +1262,18 @@ def _default_workers(
             input_contract="WebSurface + technology/WAF context + safe template policy",
             output_contract="candidate findings capped at Stage 1/L3-pre evidence",
             next_action="Keep Web findings as candidates until Host handoff or stronger target-bound proof.",
+        ),
+        AgentRuntimeWorkerDescriptor(
+            worker_id=_task_id("worker", "host", "handoff", engagement_id),
+            worker_kind="host_handoff",
+            agent_role="host_pentest",
+            status="ready" if host_ready_ids and not host_runs else ("completed" if host_runs else "planned"),
+            owns_tools=False,
+            owns_attack_tools=False,
+            target_asset_ids=host_ready_ids,
+            input_contract="approved Stage2-ready assets + model/tool/runtime profile",
+            output_contract="PentestHandoff preview + isolated HostRunRecord preparation",
+            next_action="Prepare direct Host or Web-covered target handoff when the Supervisor selects Stage 2.",
         ),
         *(
             AgentRuntimeWorkerDescriptor(
@@ -1843,6 +1869,16 @@ def _asset_status_pairs(assets: tuple[Any, ...]) -> tuple[tuple[str, str], ...]:
         if asset_id:
             rows.append((asset_id, status_value))
     return tuple(rows)
+
+
+def _asset_status(asset: Any) -> str:
+    status = _field(asset, "status")
+    return str(getattr(status, "value", status) or "")
+
+
+def _asset_type(asset: Any) -> str:
+    asset_type = _field(asset, "asset_type")
+    return str(getattr(asset_type, "value", asset_type) or "")
 
 
 def _web_assessment_payload(assessment: Any | None) -> dict[str, Any]:

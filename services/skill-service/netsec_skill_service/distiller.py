@@ -335,7 +335,7 @@ def _skill_body(
             "3. Run non-destructive Web surface probes on approved assets only.",
             "4. Classify URL, path, API, admin, login, exposure, technology, WAF/CDN and service-observation signals.",
             "5. Promote only evidence-backed candidate findings and keep Stage 1 conclusions below compromise proof.",
-            "6. Prepare Host Agent handoff only after Web assessment coverage is confirmed.",
+            "6. Prepare Host Agent handoff only for Stage2-ready targets: Web-covered domain assets or approved direct IP/service targets.",
             "",
             "## Tool capability sequence",
             "",

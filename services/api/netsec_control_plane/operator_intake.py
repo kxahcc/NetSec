@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from netsec_v2_contracts import AssetType, LayeredQuotas, RiskMode
 from netsec_web_intel_agent import DiscoveredAsset, PassiveDiscoveryProfile, WebSurfaceProbeProfile
+from netsec_agent_framework import AgentIntakeRoute, AgentIntakeTargetHint, LLMIntakeRouter, route_operator_intake
 
 from .engagements import EngagementCreateRequest
 from .model_config import ModelAgentRole, RoleModelProviderStatus
@@ -143,6 +144,7 @@ class OperatorIntakePlan(BaseModel):
     web_probe_profile: WebSurfaceProbeProfile
     agent_context_defaults: dict[str, Any] = Field(default_factory=dict)
     runtime_config: OperatorRuntimeConfigPlan
+    intake_route: AgentIntakeRoute
     confirmation_cards: tuple[OperatorInteractionCard, ...] = Field(default_factory=tuple)
     next_actions: tuple[str, ...] = Field(default_factory=tuple)
     warnings: tuple[str, ...] = Field(default_factory=tuple)
@@ -156,8 +158,14 @@ def build_operator_intake_plan(
     approved_skill_names: Sequence[str] = (),
     knowledge_source_count: int = 0,
     online_search_configured: bool = False,
+    llm_router: LLMIntakeRouter | None = None,
 ) -> OperatorIntakePlan:
-    targets = _extract_targets(request.message)
+    intake_route = route_operator_intake(
+        request.message,
+        preferred_start_phase=request.preferred_start_phase,
+        llm_router=llm_router,
+    )
+    targets = _targets_from_intake_route(intake_route) or _extract_targets(request.message)
     roots = _allowed_roots_from_targets(targets)
     if not roots:
         roots = _fallback_roots_from_message(request.message)
@@ -184,7 +192,7 @@ def build_operator_intake_plan(
         risk_mode=risk_mode,
         quotas=quotas,
     )
-    start_phase = _start_phase_for_request(request, targets)
+    start_phase = intake_route.recommended_start_phase if request.preferred_start_phase == "auto" else request.preferred_start_phase
     inferred_intent = _intent_for_start_phase(start_phase)
     initial_discoveries = _initial_discoveries(targets)
     extracted_ports = tuple(_dedupe_ints(target.port for target in targets if target.port))
@@ -221,6 +229,8 @@ def build_operator_intake_plan(
         warnings.append("Knowledge is enabled, but the runtime catalog currently has no indexed source count from the control plane.")
     if request.skill_mode != "disabled" and not approved_skill_names:
         warnings.append("Skill loading is enabled, but no approved Skill was reported by the registry snapshot.")
+    warnings.extend(intake_route.warnings)
+    blockers.extend(intake_route.blockers)
     return OperatorIntakePlan(
         plan_id=f"intake_plan_{uuid4().hex}",
         message_hash=_sha256(request.message),
@@ -235,6 +245,7 @@ def build_operator_intake_plan(
         web_probe_profile=web_probe_profile,
         agent_context_defaults=agent_context_defaults,
         runtime_config=runtime_config,
+        intake_route=intake_route,
         confirmation_cards=confirmation_cards,
         next_actions=next_actions,
         warnings=tuple(_dedupe(warnings)),
@@ -339,6 +350,29 @@ def _extract_targets(message: str) -> tuple[OperatorIntakeTarget, ...]:
                     )
                 )
     return tuple(_dedupe_targets(targets))
+
+
+def _targets_from_intake_route(route: AgentIntakeRoute) -> tuple[OperatorIntakeTarget, ...]:
+    targets = [
+        _target_from_intake_hint(hint)
+        for hint in route.target_hints
+    ]
+    return tuple(_dedupe_targets(target for target in targets if target is not None))
+
+
+def _target_from_intake_hint(hint: AgentIntakeTargetHint) -> OperatorIntakeTarget | None:
+    if not hint.value.strip():
+        return None
+    return OperatorIntakeTarget(
+        target_type=hint.target_type,
+        value=hint.value,
+        host=hint.host or None,
+        port=hint.port,
+        scheme=hint.scheme or None,
+        path=hint.path or None,
+        confidence=hint.confidence,
+        reason=hint.evidence or "Target hint returned by LLM-first intake router.",
+    )
 
 
 def _allowed_roots_from_targets(targets: Sequence[OperatorIntakeTarget]) -> tuple[str, ...]:
@@ -674,7 +708,7 @@ def _confirmation_cards(
                 summary="Direct IP/service input must be confirmed and normalized before Host Pentest run preparation.",
                 action_type="prepare_host_handoff",
                 required=True,
-                options=("create_candidate_and_review", "send_through_web_surface_first", "cancel"),
+                options=("create_candidate_and_review", "optional_web_probe_first", "cancel"),
             )
         )
     if any(target.target_type == "service" for target in targets):
@@ -712,7 +746,6 @@ def _next_actions_for_start_phase(start_phase: OperatorStartPhase) -> tuple[str,
         return (
             "operator_intake:commit",
             "assets:approve_or_reject",
-            "web-surface:probe_or_attach_existing_evidence",
             "host-runs:prepare",
         )
     return ("operator_intake:commit", "assets:approve_or_reject")

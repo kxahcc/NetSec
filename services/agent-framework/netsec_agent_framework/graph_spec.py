@@ -8,9 +8,9 @@ def build_netsec_v2_graph_spec() -> AgentGraphSpec:
     """Return the canonical V2 graph that LangGraph must implement.
 
     This is the product-level graph contract. Runtime nodes can be backed by
-    LangGraph, tests, or a temporary first-party shim, but the stage semantics
-    are not optional: V2 is one system with Web/ASM first and Host Pentest as
-    a later approved stage.
+    LangGraph, tests, or a temporary first-party shim. The Supervisor route is
+    LLM-first: broad domain/CIDR/ASN work normally enters Web/ASM, while an
+    explicit IP/service target can enter Stage 2 Host review after approval.
     """
 
     return AgentGraphSpec(
@@ -37,7 +37,8 @@ def build_netsec_v2_graph_spec() -> AgentGraphSpec:
         invariants=(
             "Candidate assets never become active targets without ScopePolicySnapshot approval.",
             "Web Asset Intelligence performs discovery, normalization, Web/API surface assessment and safe validation only.",
-            "Host Pentest is a Stage 2 node, not a separate legacy product path.",
+            "Host Pentest is a Stage 2 node, not a separate legacy product path; explicit approved IP/service targets may start there without forced Web assessment.",
+            "LLM/Supervisor decisions own routing, planning, tool choice and repair; deterministic code owns schema, target-lock, evidence, quotas, persistence and audit.",
             "RCE, L4, L5, credential, persistence and exfiltration actions remain gated by first-party policy and evidence.",
             "Knowledge, Skill, Tool Runtime, Evidence and Recovery are shared graph services.",
             "Agent nodes exchange versioned state and evidence references, not unbounded raw chat context.",
@@ -219,8 +220,8 @@ def _edges() -> tuple[AgentGraphEdge, ...]:
         AgentGraphEdge(
             source="web_surface_assessment",
             target="target_selection",
-            condition="assessment_complete_or_user_override",
-            gate="web_assessment_coverage_gate",
+            condition="assessment_complete_or_direct_stage2_ready",
+            gate="stage2_target_readiness_gate",
             framework_target="langgraph_conditional_edge",
         ),
         AgentGraphEdge(

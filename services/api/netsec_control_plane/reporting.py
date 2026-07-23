@@ -126,7 +126,7 @@ def build_engagement_report(
     )
     safety_boundary = (
         "Stage 1 Web Asset Intelligence remains non-destructive and records candidate findings only.",
-        "Stage 2 handoff requires approved assets covered by the latest Web surface assessment.",
+        "Stage 2 handoff requires approved Stage2-ready assets: Web/domain assets need Web surface coverage, while explicit IP/service targets may enter direct Host review.",
         "Host Agent RCE, L4 and L5 actions remain under the V1 ScopeGuard, PolicyEngine and Human Gate.",
         "Synced Host evidence stays target-bound and references run artifacts rather than embedding raw content.",
         "The report references target-bound evidence artifacts and does not embed raw tool output or secrets.",

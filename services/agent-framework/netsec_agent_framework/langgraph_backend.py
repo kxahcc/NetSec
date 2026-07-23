@@ -82,10 +82,18 @@ def compile_netsec_v2_langgraph(
         _route_after_scope,
         {
             "web_asset_discovery": "web_asset_discovery",
+            "target_selection": "target_selection",
             "report_recovery": "report_recovery",
         },
     )
-    graph.add_edge("web_asset_discovery", "web_surface_assessment")
+    graph.add_conditional_edges(
+        "web_asset_discovery",
+        _route_after_discovery,
+        {
+            "web_surface_assessment": "web_surface_assessment",
+            "target_selection": "target_selection",
+        },
+    )
     graph.add_conditional_edges(
         "web_surface_assessment",
         _route_after_web_assessment,
@@ -258,13 +266,23 @@ def _graph_patch(patch: dict[str, Any]) -> dict[str, Any]:
 def _route_after_scope(state: NetSecV2GraphState) -> str:
     if state.get("blockers"):
         return "report_recovery"
-    return "web_asset_discovery" if state.get("scope_snapshot_id") else "report_recovery"
+    if not state.get("scope_snapshot_id"):
+        return "report_recovery"
+    if _supervisor_prefers_direct_host(state) and _has_target_selection_basis(state):
+        return "target_selection"
+    return "web_asset_discovery"
+
+
+def _route_after_discovery(state: NetSecV2GraphState) -> str:
+    if _supervisor_prefers_direct_host(state) and _has_target_selection_basis(state):
+        return "target_selection"
+    return "web_surface_assessment"
 
 
 def _route_after_web_assessment(state: NetSecV2GraphState) -> str:
     if state.get("blockers"):
         return "report_recovery"
-    return "target_selection" if state.get("web_assessment_id") else "report_recovery"
+    return "target_selection" if _has_target_selection_basis(state) else "report_recovery"
 
 
 def _route_after_target_selection(state: NetSecV2GraphState) -> str:
@@ -278,3 +296,27 @@ def _route_after_evidence_judge(state: NetSecV2GraphState) -> str:
     if state.get("evidence_refs"):
         return "skill_distiller"
     return "report_recovery"
+
+
+def _supervisor_prefers_direct_host(state: NetSecV2GraphState) -> bool:
+    return _metadata_start_phase(state) == "host_pentest_direct_review"
+
+
+def _metadata_start_phase(state: NetSecV2GraphState) -> str:
+    metadata = state.get("metadata") if isinstance(state.get("metadata"), dict) else {}
+    route = metadata.get("operator_intake_route") if isinstance(metadata, dict) else None
+    if isinstance(route, dict):
+        value = str(route.get("recommended_start_phase") or "").strip()
+        if value:
+            return value
+    return str(metadata.get("operator_intake_start_phase") or metadata.get("start_phase_hint") or "").strip()
+
+
+def _has_target_selection_basis(state: NetSecV2GraphState) -> bool:
+    if state.get("web_assessment_id") or state.get("selected_target_ids") or state.get("host_run_ids"):
+        return True
+    metadata = state.get("metadata") if isinstance(state.get("metadata"), dict) else {}
+    ready_ids = metadata.get("stage2_ready_asset_ids") if isinstance(metadata, dict) else None
+    if isinstance(ready_ids, (list, tuple, set)) and any(str(item).strip() for item in ready_ids):
+        return True
+    return bool(state.get("approved_asset_ids"))

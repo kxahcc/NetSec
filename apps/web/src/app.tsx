@@ -138,6 +138,7 @@ const RUNTIME_WORKER_KINDS = [
   "web_surface",
   "technology_waf",
   "safe_validation",
+  "host_handoff",
   "host_pentest",
   "knowledge_retriever",
   "skill_loader",
@@ -158,6 +159,10 @@ const RUNTIME_TASK_STATUSES = [
 ];
 
 const TERMINAL_HOST_RUN_STATUSES = new Set(["succeeded", "failed", "cancelled"]);
+
+function isDirectHostAsset(asset: Asset): boolean {
+  return asset.asset_type === "ip" || asset.asset_type === "service";
+}
 
 const ROLE_LABELS: Record<ModelAgentRole, string> = {
   supervisor: "Supervisor",
@@ -663,7 +668,7 @@ export default function App() {
   const [notice, setNotice] = useState("Ready.");
   const [knowledgeNotice, setKnowledgeNotice] = useState("Import or refresh runtime knowledge sources to manage the catalog.");
   const [skillNotice, setSkillNotice] = useState("Recommend approved Skills after a Web assessment is available.");
-  const [handoffPreview, setHandoffPreview] = useState<string>("Preview handoff after approving and assessing assets.");
+  const [handoffPreview, setHandoffPreview] = useState<string>("Preview handoff after approving Stage2-ready assets.");
   const [busy, setBusy] = useState(false);
 
   const [intakeForm, setIntakeForm] = useState({
@@ -1147,11 +1152,17 @@ export default function App() {
     [selectedAssets],
   );
   const selectedMissingAssessment = useMemo(
-    () => selectedAssets.filter((asset) => asset.status === "approved" && !assessedAssetIds.has(asset.asset_id)),
+    () =>
+      selectedAssets.filter(
+        (asset) => asset.status === "approved" && !isDirectHostAsset(asset) && !assessedAssetIds.has(asset.asset_id),
+      ),
     [selectedAssets, assessedAssetIds],
   );
   const selectedReadyForHandoff = useMemo(
-    () => selectedAssets.filter((asset) => asset.status === "approved" && assessedAssetIds.has(asset.asset_id)),
+    () =>
+      selectedAssets.filter(
+        (asset) => asset.status === "approved" && (isDirectHostAsset(asset) || assessedAssetIds.has(asset.asset_id)),
+      ),
     [selectedAssets, assessedAssetIds],
   );
   const activeAgentToolCatalog = useMemo(
@@ -2753,7 +2764,7 @@ export default function App() {
         : current.asns,
       riskMode: selected?.scope_snapshot.risk_mode || current.riskMode,
     }));
-    setHandoffPreview("Preview handoff after approving and assessing assets.");
+    setHandoffPreview("Preview handoff after approving Stage2-ready assets.");
     setSelectedHostRunId("");
     setHostRunRecovery(null);
     setRecoveryNotice("Loading Host run recovery state...");
@@ -7272,7 +7283,7 @@ export default function App() {
             <label>
               Asset type
               <select value={assetForm.assetType} onChange={(event) => setAssetForm({ ...assetForm, assetType: event.target.value })}>
-                {["subdomain", "url", "ip"].map((type) => (
+                {["subdomain", "url", "ip", "service"].map((type) => (
                   <option key={type} value={type}>
                     {type}
                   </option>
@@ -7359,12 +7370,12 @@ export default function App() {
             <div className="gate-card">
               <strong>Need Web assessment</strong>
               <span>{selectedMissingAssessment.length}</span>
-              <small>Stage 2 handoff is blocked until Web surface coverage exists.</small>
+              <small>Web/domain targets need Web coverage; direct IP/service targets can continue after approval.</small>
             </div>
             <div className="gate-card">
               <strong>Handoff-ready</strong>
               <span>{selectedReadyForHandoff.length}</span>
-              <small>Approved and covered assets can prepare isolated Host runs.</small>
+              <small>Approved direct Host or Web-covered assets can prepare isolated Host runs.</small>
             </div>
           </div>
 
@@ -7580,7 +7591,7 @@ export default function App() {
               />
             </>
           ) : (
-            <Empty>Run Web surface probe after asset approval to unlock Stage 2.</Empty>
+            <Empty>Run Web surface probe for Web/domain targets, or approve a direct IP/service target for Stage 2.</Empty>
           )}
         </Panel>
 

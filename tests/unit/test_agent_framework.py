@@ -23,6 +23,7 @@ from netsec_agent_framework import (  # noqa: E402
     build_netsec_v2_migration_plan,
     detect_agent_framework_stack,
     host_stage_state_to_langgraph_state,
+    route_operator_intake,
 )
 from netsec_agent_framework import AgentGraphRunRequest, run_netsec_v2_graph  # noqa: E402
 from netsec_agent_framework.host_stage_graph import compile_host_pentest_langgraph  # noqa: E402
@@ -76,6 +77,45 @@ def test_framework_stack_status_and_graph_spec_are_explicit() -> None:
     assert "V1 Host Agent" in plan.host_stage_policy
     assert any("Host Pentest L1/L2/L3" in item for item in plan.migrate_to_langgraph)
     assert any("Tool Runtime bootstrap tools" in item for item in plan.migrate_to_langchain)
+
+
+def test_intake_router_classifies_natural_language_entry_points() -> None:
+    domain_route = route_operator_intake("帮我从 example.com 开始做外部资产发现和 Web 攻击面识别")
+    cidr_route = route_operator_intake("授权范围 192.0.2.0/24，先做 ASM 资产收集")
+    service_route = route_operator_intake("授权测试 10.10.10.5:8443 tomcat，确认服务后进入 Host 深测")
+    url_route = route_operator_intake("检查 https://app.example.test:8443/admin 的登录后台和 API 暴露面")
+
+    assert domain_route.recommended_start_phase == "asset_discovery"
+    assert cidr_route.recommended_start_phase == "asset_discovery"
+    assert service_route.recommended_start_phase == "host_pentest_direct_review"
+    assert service_route.recommended_agent_role == "host_pentest"
+    assert any(target.target_type == "service" and target.port == 8443 for target in service_route.target_hints)
+    assert service_route.requires_scope_confirmation is True
+    assert service_route.direct_host_requires_web_assessment is False
+    assert url_route.recommended_start_phase == "web_surface_assessment"
+
+
+def test_intake_router_prefers_structured_llm_decision_when_available() -> None:
+    def fake_llm_router(prompt: str, schema_hint: dict) -> dict:
+        assert "NetSec Agent V2 intake supervisor" in prompt
+        assert schema_hint["schema_version"] == "netsec.agent_intake_route/1"
+        return {
+            "recommended_start_phase": "web_surface_assessment",
+            "recommended_agent_role": "web_asset_intelligence",
+            "inferred_intent": "web_surface_assessment",
+            "routing_confidence": 0.91,
+            "reasoning_summary": "The operator asked about a portal entry, so inspect Web surface first.",
+            "route_factors": ["llm_web_surface_judgement"],
+            "next_actions": ["confirm_scope", "run_safe_web_probe"],
+        }
+
+    route = route_operator_intake("看看 portal.example.test 这个入口是否有后台/API 暴露", llm_router=fake_llm_router)
+
+    assert route.router_backend == "llm_structured"
+    assert route.recommended_start_phase == "web_surface_assessment"
+    assert route.recommended_agent_role == "web_asset_intelligence"
+    assert any(target.value == "portal.example.test" for target in route.target_hints)
+    assert "llm_web_surface_judgement" in route.route_factors
 
 
 def test_global_state_maps_to_langgraph_state_without_losing_agent_controls() -> None:
@@ -200,6 +240,41 @@ def test_graph_runtime_can_reach_host_stage_and_report_when_state_is_confirmed()
         "scope_confirmation",
         "web_asset_discovery",
         "web_surface_assessment",
+        "target_selection",
+        "host_pentest",
+        "evidence_judge",
+        "skill_distiller",
+        "report_recovery",
+    ]
+
+
+def test_graph_runtime_uses_llm_direct_host_route_without_forced_web_assessment() -> None:
+    response = run_netsec_v2_graph(
+        AgentGraphRunRequest(
+            initial_state=NetSecAgentGlobalState(
+                engagement_id="eng-direct-graph-1",
+                operator_intent="authorized direct service test 10.10.10.5:22",
+                scope_snapshot_id="scope-direct-1",
+                approved_asset_ids=("asset-service-22",),
+                selected_target_ids=("asset-service-22",),
+                host_run_ids=("host-run-direct-1",),
+                evidence_refs=("ev-direct-1",),
+                metadata={
+                    "operator_intake_route": {
+                        "recommended_start_phase": "host_pentest_direct_review",
+                        "router_backend": "llm_structured",
+                    },
+                    "stage2_ready_asset_ids": ["asset-service-22"],
+                },
+            ),
+        )
+    )
+
+    assert response.status == "completed"
+    assert response.final_state.current_node == "report_recovery"
+    assert [item.node_id for item in response.node_runs] == [
+        "operator_intake",
+        "scope_confirmation",
         "target_selection",
         "host_pentest",
         "evidence_judge",

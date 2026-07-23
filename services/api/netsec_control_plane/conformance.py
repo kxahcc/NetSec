@@ -10,6 +10,7 @@ from netsec_v2_contracts import AgentEvent, Asset, AssetStatus, HostRunRecord
 
 from .flow_eval import FlowEvalResponse
 from .readiness import ReadinessResponse
+from .stage2_readiness import stage2_ready_assets
 from .store import EngagementRecord, WebAssessmentRecord
 
 
@@ -78,7 +79,7 @@ def build_conformance_report(
     approved_assets = tuple(asset for asset in assets if asset.status is AssetStatus.APPROVED)
     candidate_assets = tuple(asset for asset in assets if asset.status is AssetStatus.CANDIDATE)
     assessed_ids = set(assessment.asset_ids) if assessment else set()
-    approved_assessed = tuple(asset for asset in approved_assets if asset.asset_id in assessed_ids)
+    approved_assessed = stage2_ready_assets(approved_assets, assessment)
     host_run_count = len(host_runs)
     prepared_host_runs = tuple(run for run in host_runs if run.status.value == "prepared")
     terminal_host_runs = tuple(run for run in host_runs if run.status.value in {"succeeded", "failed", "cancelled"})
@@ -176,20 +177,20 @@ def _two_stage_capability(
         gaps.append("No approved assets exist yet, so Stage 2 target selection cannot be validated in this engagement.")
         next_actions.append("Run passive discovery or ingest candidate assets, then approve in-scope assets.")
     elif not approved_assessed:
-        gaps.append("Approved assets are not fully covered by the latest Web surface assessment.")
-        next_actions.append("Run approved-only Web surface assessment before preparing Host runs.")
+        gaps.append("Approved assets are not Stage2-ready yet: Web/domain targets need Web assessment, direct IP/service targets need approval.")
+        next_actions.append("Run approved-only Web surface assessment for Web/domain targets, or select approved direct IP/service targets.")
     elif not host_run_count:
-        gaps.append("No isolated Host run has been prepared from the assessed assets yet.")
+        gaps.append("No isolated Host run has been prepared from Stage2-ready assets yet.")
         next_actions.append("Preview handoff and prepare Host run(s) from handoff-ready assets.")
     return ConformanceCapability(
         capability_id="cap.two_stage_flow",
         title="Two-stage ASM/Web -> Host Pentest flow",
-        expected="V2 should not regress to an IP-only harness; Web Asset Intelligence and user scope confirmation come before Host Pentest handoff.",
-        implemented_as="Flow State, Web assessment coverage gate, Handoff preview/prepare APIs, HostRunRecord isolation.",
+        expected="V2 should not regress to an IP-only harness for broad external-entry work; Web/domain targets use Web Asset Intelligence before Host handoff, while explicit approved IP/service targets may enter direct Host review.",
+        implemented_as="Flow State, Stage2-ready gate, Handoff preview/prepare APIs, HostRunRecord isolation.",
         status=status,
         evidence=(
             f"flow_phase={flow.get('current_phase', 'unknown')}",
-            f"approved_assessed={len(approved_assessed)}",
+            f"approved_stage2_ready={len(approved_assessed)}",
             f"host_runs={host_run_count}",
         ),
         gaps=tuple(gaps),

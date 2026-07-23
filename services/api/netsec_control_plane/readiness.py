@@ -14,6 +14,7 @@ from .agent_actions import collect_agent_action_candidates
 from .host_evidence import collect_host_run_evidence_sync_records
 from .model_config import RoleModelProviderStatus, ModelProviderStatus
 from .server import LOOPBACK_HOSTS, ServerSettings
+from .stage2_readiness import stage2_ready_assets, stage2_web_coverage_missing_assets
 from .store import EngagementRecord, WebAssessmentRecord
 
 READINESS_SCHEMA_VERSION = "netsec.readiness/1"
@@ -115,8 +116,8 @@ def build_readiness_summary(
     approved_assets = tuple(asset for asset in assets if asset.status.value == "approved")
     candidate_assets = tuple(asset for asset in assets if asset.status.value == "candidate")
     assessed_asset_ids = set(assessment.asset_ids) if assessment else set()
-    approved_assessed = tuple(asset for asset in approved_assets if asset.asset_id in assessed_asset_ids)
-    approved_unassessed = tuple(asset for asset in approved_assets if asset.asset_id not in assessed_asset_ids)
+    approved_assessed = stage2_ready_assets(approved_assets, assessment)
+    approved_unassessed = stage2_web_coverage_missing_assets(approved_assets, assessment)
     evidence_ref_count = len(assessment.evidence_refs) if assessment else 0
     host_evidence_ref_count = sum(sync.evidence_ref_count for sync in syncs)
     model_configured = bool(model_provider and model_provider.configured)
@@ -307,13 +308,13 @@ def build_readiness_summary(
                 ),
                 _check(
                     "web_surface_coverage",
-                    "Web surface coverage gate",
+                    "Web/domain surface coverage",
                     "ok" if approved_assessed else ("pending" if approved_assets else "pending"),
                     (
-                        f"{len(approved_assessed)} approved asset(s) covered; "
-                        f"{len(approved_unassessed)} approved asset(s) still need Stage 1 assessment."
+                        f"{len(approved_assessed)} approved asset(s) are Stage2-ready; "
+                        f"{len(approved_unassessed)} approved Web/domain asset(s) still need Stage 1 assessment."
                     ),
-                    remediation="Run Web surface probe on approved assets before Stage 2 handoff.",
+                    remediation="Run Web surface probe for approved Web/domain assets; explicit IP/service targets can proceed through direct Host review.",
                     metadata={
                         "candidate_finding_count": len(assessment.candidate_findings) if assessment else 0,
                         "web_url_count": len(assessment.web_surface.urls) if assessment else 0,
@@ -324,9 +325,9 @@ def build_readiness_summary(
                     "Stage 2 handoff readiness",
                     "ok" if approved_assessed and model_configured else "pending",
                     (
-                        "Approved and assessed targets can prepare Host Agent runs."
+                        "Approved Stage2-ready targets can prepare Host Agent runs."
                         if approved_assessed and model_configured
-                        else "Stage 2 requires approved Web-assessed assets and model provider readiness."
+                        else "Stage 2 requires approved Stage2-ready assets and model provider readiness."
                     ),
                     remediation="Preview handoff, verify target/scope/model, then prepare isolated Host Agent runs.",
                 ),

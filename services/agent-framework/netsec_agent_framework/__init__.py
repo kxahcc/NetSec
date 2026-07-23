@@ -49,6 +49,12 @@ from .context_chain import (
     AgentContextAssemblyOutput,
     build_agent_context_assembly_chain,
 )
+from .intake_router import (
+    AgentIntakeRoute,
+    AgentIntakeTargetHint,
+    LLMIntakeRouter,
+    route_operator_intake,
+)
 
 __all__ = [
     "AgentFrameworkComponent",
@@ -66,6 +72,9 @@ __all__ = [
     "AgentGraphServiceResult",
     "AgentContextAssemblyInput",
     "AgentContextAssemblyOutput",
+    "AgentIntakeRoute",
+    "AgentIntakeTargetHint",
+    "LLMIntakeRouter",
     "HostPentestLangGraphState",
     "HostPentestStageState",
     "AgentFrameworkCheckpointPolicy",
@@ -83,6 +92,7 @@ __all__ = [
     "build_netsec_dry_run_node_handlers",
     "build_service_node_handlers",
     "build_agent_context_assembly_chain",
+    "route_operator_intake",
     "global_state_to_langgraph_state",
     "host_stage_state_to_langgraph_state",
     "langgraph_state_to_global_state",

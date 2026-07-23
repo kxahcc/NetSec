@@ -226,7 +226,7 @@ Use approved Web surface evidence, ownership confidence, WAF/CDN signals, and ta
           <button id="previewHandoff">Preview handoff</button>
           <button id="prepareHostRun" class="primary">Prepare Host run</button>
         </div>
-        <p class="hint">V2 default flow requires asset approval and Web surface assessment before Host handoff. <span id="selectedAssetCount">0 selected</span>.</p>
+        <p class="hint">Stage 2 uses approved Stage2-ready assets: Web/domain assets need Web coverage; direct IP/service assets can proceed after approval. <span id="selectedAssetCount">0 selected</span>.</p>
         <label class="inline-check">
           <input id="webSurfaceDryRun" type="checkbox" checked />
           Dry-run Web surface commands first
@@ -284,7 +284,7 @@ Use approved Web surface evidence, ownership confidence, WAF/CDN signals, and ta
           <h2>Handoff Preview</h2>
           <span>Stage 2 boundary</span>
         </div>
-        <p class="hint">Preview and prepare are blocked until the selected asset is covered by Web surface assessment.</p>
+        <p class="hint">Preview and prepare require approved Stage2-ready assets, either direct IP/service targets or Web-covered assets.</p>
         <pre id="handoffPreview" class="output tall"></pre>
       </section>
 

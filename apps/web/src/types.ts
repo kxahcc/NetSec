@@ -155,6 +155,41 @@ export interface OperatorIntakeTarget {
   reason: string;
 }
 
+export interface AgentIntakeTargetHint {
+  target_type: string;
+  value: string;
+  host: string;
+  port?: number | null;
+  scheme: string;
+  path: string;
+  service_name: string;
+  confidence: number;
+  evidence: string;
+}
+
+export interface AgentIntakeRoute {
+  schema_version: string;
+  message_hash: string;
+  normalized_goal: string;
+  router_backend: string;
+  recommended_start_phase: string;
+  recommended_agent_role: string;
+  inferred_intent: string;
+  target_hints: AgentIntakeTargetHint[];
+  extracted_ports: number[];
+  service_hints: string[];
+  routing_confidence: number;
+  requires_scope_confirmation: boolean;
+  should_seed_candidate_assets: boolean;
+  direct_host_requires_web_assessment: boolean;
+  llm_prompt_fingerprint: string;
+  reasoning_summary: string;
+  route_factors: string[];
+  warnings: string[];
+  blockers: string[];
+  next_actions: string[];
+}
+
 export interface OperatorRuntimeConfigPlan {
   model_roles: RoleModelProviderStatus[];
   selected_entry_role: ModelAgentRole;
@@ -190,6 +225,7 @@ export interface OperatorIntakePlan {
   web_probe_profile: Record<string, unknown>;
   agent_context_defaults: Record<string, unknown>;
   runtime_config: OperatorRuntimeConfigPlan;
+  intake_route: AgentIntakeRoute;
   confirmation_cards: OperatorInteractionCard[];
   next_actions: string[];
   warnings: string[];

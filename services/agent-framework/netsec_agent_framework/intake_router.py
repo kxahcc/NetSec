@@ -1,0 +1,552 @@
+from __future__ import annotations
+
+import hashlib
+import ipaddress
+import json
+import re
+from collections.abc import Callable
+from typing import Any, Literal
+from urllib.parse import urlsplit
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from .langchain_adapters import AgentFrameworkDependencyError, build_prompt_template
+
+
+IntakeStartPhase = Literal[
+    "asset_discovery",
+    "scope_confirmation",
+    "web_surface_assessment",
+    "host_pentest_direct_review",
+]
+IntakeIntent = Literal[
+    "external_asset_discovery",
+    "web_surface_assessment",
+    "direct_host_pentest_review",
+    "mixed_or_unclear",
+]
+IntakeTargetType = Literal["root_domain", "cidr", "asn", "ip", "url", "service"]
+IntakeRouterBackend = Literal["llm_structured", "deterministic_fallback", "invalid_llm_fallback", "operator_override"]
+
+
+class AgentIntakeTargetHint(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    target_type: IntakeTargetType
+    value: str
+    host: str = ""
+    port: int | None = Field(default=None, ge=1, le=65535)
+    scheme: str = ""
+    path: str = ""
+    service_name: str = ""
+    confidence: float = Field(default=0.75, ge=0.0, le=1.0)
+    evidence: str = ""
+
+
+class AgentIntakeRoute(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    schema_version: Literal["netsec.agent_intake_route/1"] = "netsec.agent_intake_route/1"
+    message_hash: str
+    normalized_goal: str
+    router_backend: IntakeRouterBackend
+    recommended_start_phase: IntakeStartPhase
+    recommended_agent_role: Literal["supervisor", "web_asset_intelligence", "host_pentest"]
+    inferred_intent: IntakeIntent
+    target_hints: tuple[AgentIntakeTargetHint, ...] = Field(default_factory=tuple)
+    extracted_ports: tuple[int, ...] = Field(default_factory=tuple)
+    service_hints: tuple[str, ...] = Field(default_factory=tuple)
+    routing_confidence: float = Field(default=0.65, ge=0.0, le=1.0)
+    requires_scope_confirmation: bool = True
+    should_seed_candidate_assets: bool = True
+    direct_host_requires_web_assessment: bool = False
+    llm_prompt_fingerprint: str = ""
+    reasoning_summary: str = ""
+    route_factors: tuple[str, ...] = Field(default_factory=tuple)
+    warnings: tuple[str, ...] = Field(default_factory=tuple)
+    blockers: tuple[str, ...] = Field(default_factory=tuple)
+    next_actions: tuple[str, ...] = Field(default_factory=tuple)
+
+
+LLMIntakeRouter = Callable[[str, dict[str, Any]], dict[str, Any]]
+
+
+def route_operator_intake(
+    message: str,
+    *,
+    preferred_start_phase: IntakeStartPhase | Literal["auto"] = "auto",
+    llm_router: LLMIntakeRouter | None = None,
+) -> AgentIntakeRoute:
+    """Classify an operator's natural-language entry request.
+
+    The intended production path is LLM-first: an optional structured LLM
+    caller interprets the operator's natural-language intent and returns this
+    contract. Deterministic extraction is deliberately kept as a fallback and
+    normalization aid for offline Windows development, unit tests, invalid
+    model output, and target-lock validation; it is not the product's primary
+    decision engine.
+    """
+
+    normalized = _normalize(message)
+    prompt, prompt_fingerprint = _router_prompt(normalized)
+    fallback = _deterministic_route(
+        normalized,
+        preferred_start_phase=preferred_start_phase,
+        backend="deterministic_fallback",
+        prompt_fingerprint=prompt_fingerprint,
+    )
+    if preferred_start_phase != "auto":
+        return fallback.model_copy(update={"router_backend": "operator_override"})
+    if llm_router is None:
+        return fallback
+    try:
+        raw = llm_router(prompt, _json_schema_hint())
+        route = AgentIntakeRoute.model_validate(
+            {
+                **fallback.model_dump(mode="python"),
+                **(raw or {}),
+                "message_hash": _sha256(normalized),
+                "normalized_goal": normalized,
+                "router_backend": "llm_structured",
+                "llm_prompt_fingerprint": prompt_fingerprint,
+            }
+        )
+    except Exception as exc:
+        return fallback.model_copy(
+            update={
+                "router_backend": "invalid_llm_fallback",
+                "warnings": (*fallback.warnings, f"LLM intake router output was invalid; deterministic fallback used: {type(exc).__name__}."),
+            }
+        )
+    return _safety_patch_route(route, fallback=fallback)
+
+
+def _deterministic_route(
+    message: str,
+    *,
+    preferred_start_phase: IntakeStartPhase | Literal["auto"],
+    backend: IntakeRouterBackend,
+    prompt_fingerprint: str,
+) -> AgentIntakeRoute:
+    targets = _extract_target_hints(message)
+    ports = tuple(_dedupe_ints(target.port for target in targets if target.port))
+    service_hints = tuple(_dedupe(_extract_service_words(message)))
+    start_phase, factors = _start_phase(message, targets=targets, preferred=preferred_start_phase)
+    warnings = list(_warnings(message, targets=targets, start_phase=start_phase))
+    blockers: list[str] = []
+    if not targets:
+        blockers.append("No domain, CIDR, ASN, URL, IP, or service target was recognized.")
+    return AgentIntakeRoute(
+        message_hash=_sha256(message),
+        normalized_goal=message,
+        router_backend=backend,
+        recommended_start_phase=start_phase,
+        recommended_agent_role=_agent_role(start_phase),
+        inferred_intent=_intent(start_phase),
+        target_hints=targets,
+        extracted_ports=ports,
+        service_hints=service_hints,
+        routing_confidence=_confidence(targets, factors=factors, blockers=blockers),
+        llm_prompt_fingerprint=prompt_fingerprint,
+        reasoning_summary=_reasoning_summary(start_phase, targets=targets, factors=factors),
+        route_factors=tuple(factors),
+        warnings=tuple(warnings),
+        blockers=tuple(blockers),
+        next_actions=_next_actions(start_phase),
+    )
+
+
+def _safety_patch_route(route: AgentIntakeRoute, *, fallback: AgentIntakeRoute) -> AgentIntakeRoute:
+    target_hints = route.target_hints or fallback.target_hints
+    phase = route.recommended_start_phase
+    warnings = list(route.warnings)
+    blockers = list(route.blockers)
+    factors = list(route.route_factors)
+    if any(target.target_type in {"ip", "service"} for target in target_hints):
+        warnings.append("Direct IP/service input must remain candidate scope until operator confirmation.")
+        factors.append("direct_ip_or_service_hint")
+    if any(target.target_type in {"cidr", "asn"} for target in target_hints) and phase == "host_pentest_direct_review":
+        phase = "asset_discovery"
+        warnings.append("CIDR/ASN input was routed back to asset_discovery; Host deep testing requires selected approved targets.")
+        factors.append("cidr_asn_host_route_repaired")
+    if not target_hints:
+        blockers.append("No validated target hints were available after LLM routing.")
+    return route.model_copy(
+        update={
+            "recommended_start_phase": phase,
+            "recommended_agent_role": _agent_role(phase),
+            "inferred_intent": _intent(phase),
+            "target_hints": target_hints,
+            "extracted_ports": tuple(_dedupe_ints([*route.extracted_ports, *fallback.extracted_ports])),
+            "service_hints": tuple(_dedupe([*route.service_hints, *fallback.service_hints])),
+            "requires_scope_confirmation": True,
+            "should_seed_candidate_assets": True,
+            "direct_host_requires_web_assessment": False,
+            "route_factors": tuple(_dedupe(factors)),
+            "warnings": tuple(_dedupe(warnings)),
+            "blockers": tuple(_dedupe(blockers)),
+            "next_actions": _next_actions(phase),
+        }
+    )
+
+
+def _router_prompt(message: str) -> tuple[str, str]:
+    template = (
+        "You are the NetSec Agent V2 intake supervisor. Interpret the operator's natural-language request as an experienced red-team lead.\n"
+        "Return only JSON matching schema netsec.agent_intake_route/1.\n"
+        "Choose one starting phase from: asset_discovery, scope_confirmation, web_surface_assessment, host_pentest_direct_review.\n"
+        "Use your judgement from the requested target shape, intent, risk, and any supplied ports/services:\n"
+        "- asset_discovery is usually appropriate for root domains, organizations, CIDR/ASN ranges, or broad external-entry discovery.\n"
+        "- web_surface_assessment is usually appropriate for URLs, Web/API/admin/login/path exploration, and non-destructive Web validation.\n"
+        "- host_pentest_direct_review is appropriate when the operator gives an exact known IP/host service target such as IP, IP:port, or a concrete service and wants Host Pentest depth.\n"
+        "Direct Host review does not require a prior Web assessment; it still requires target/scope confirmation and must stay locked to the explicit target(s).\n"
+        "Operator request: {message}"
+    )
+    try:
+        prompt = build_prompt_template(template).invoke({"message": message})
+        text = prompt.to_string() if hasattr(prompt, "to_string") else str(prompt)
+    except AgentFrameworkDependencyError:
+        text = template.format(message=message)
+    return text, _sha256(text)
+
+
+def _json_schema_hint() -> dict[str, Any]:
+    return {
+        "schema_version": "netsec.agent_intake_route/1",
+        "recommended_start_phase": ["asset_discovery", "scope_confirmation", "web_surface_assessment", "host_pentest_direct_review"],
+        "target_hints": "list of root_domain/cidr/asn/ip/url/service hints with host/port/scheme/service_name/confidence",
+        "safety": "scope confirmation is always required; direct host routes do not require Web assessment, but must stay target-locked to explicit operator supplied host/IP/port targets",
+    }
+
+
+def _extract_target_hints(message: str) -> tuple[AgentIntakeTargetHint, ...]:
+    targets: list[AgentIntakeTargetHint] = []
+    consumed_hosts: set[str] = set()
+    for raw_url in _extract_urls(message):
+        parsed = urlsplit(raw_url)
+        host = (parsed.hostname or "").lower().rstrip(".")
+        if not host:
+            continue
+        consumed_hosts.add(host)
+        port = parsed.port if parsed.port and 1 <= parsed.port <= 65535 else None
+        targets.append(
+            AgentIntakeTargetHint(
+                target_type="url",
+                value=_normalize_url(raw_url),
+                host=host,
+                port=port,
+                scheme=(parsed.scheme or "https").lower(),
+                path=parsed.path or "/",
+                confidence=0.95,
+                evidence="Explicit URL in operator request.",
+            )
+        )
+        if port:
+            targets.append(
+                AgentIntakeTargetHint(
+                    target_type="service",
+                    value=f"{host}:{port}",
+                    host=host,
+                    port=port,
+                    scheme=(parsed.scheme or "").lower(),
+                    confidence=0.86,
+                    evidence="URL included explicit port.",
+                )
+            )
+    cidrs = _extract_cidrs(message)
+    for cidr in cidrs:
+        targets.append(AgentIntakeTargetHint(target_type="cidr", value=cidr, confidence=0.96, evidence="CIDR notation present."))
+    for asn in _extract_asns(message):
+        targets.append(AgentIntakeTargetHint(target_type="asn", value=asn, confidence=0.96, evidence="ASN notation present."))
+    ports = _extract_ports(message)
+    for ip in _extract_ips(message):
+        if any(ipaddress.ip_address(ip) in ipaddress.ip_network(cidr, strict=False) for cidr in cidrs):
+            continue
+        adjacent_ports = tuple(port for port in ports if _adjacent(message, ip, str(port)))
+        port = adjacent_ports[0] if adjacent_ports else (ports[0] if len(ports) == 1 else None)
+        targets.append(
+            AgentIntakeTargetHint(
+                target_type="ip",
+                value=ip,
+                host=ip,
+                port=port,
+                service_name=_service_name_near(message, ip, port),
+                confidence=0.92,
+                evidence="Explicit IP address in operator request.",
+            )
+        )
+    for domain in _extract_domains(message):
+        if domain in consumed_hosts:
+            continue
+        adjacent_ports = tuple(port for port in ports if _adjacent(message, domain, str(port)))
+        port = adjacent_ports[0] if adjacent_ports else None
+        targets.append(
+            AgentIntakeTargetHint(
+                target_type="root_domain",
+                value=domain,
+                host=domain,
+                port=port,
+                service_name=_service_name_near(message, domain, port),
+                confidence=0.82,
+                evidence="Domain-like target in operator request.",
+            )
+        )
+    for target in tuple(targets):
+        if target.target_type in {"ip", "root_domain"} and target.port:
+            targets.append(
+                AgentIntakeTargetHint(
+                    target_type="service",
+                    value=f"{target.value}:{target.port}",
+                    host=target.value,
+                    port=target.port,
+                    service_name=target.service_name,
+                    confidence=0.84,
+                    evidence="Port appeared adjacent to host/IP target.",
+                )
+            )
+    return tuple(_dedupe_targets(targets))
+
+
+def _start_phase(
+    message: str,
+    *,
+    targets: tuple[AgentIntakeTargetHint, ...],
+    preferred: IntakeStartPhase | Literal["auto"],
+) -> tuple[IntakeStartPhase, list[str]]:
+    if preferred != "auto":
+        return preferred, ["operator_preferred_start_phase"]
+    lowered = message.lower()
+    factors: list[str] = []
+    if _contains_any(lowered, ("subdomain", "asset", "asm", "recon", "discovery", "attack surface", "资产", "子域", "收集", "发现", "外部入口")):
+        factors.append("asset_discovery_terms")
+        return "asset_discovery", factors
+    if _contains_any(lowered, ("web", "api", "admin", "login", "path", "crawl", "nuclei", "后台", "登录", "路径", "爬取", "弱配置")):
+        factors.append("web_surface_terms")
+        return "web_surface_assessment", factors
+    if _contains_any(lowered, ("metasploit", "poc", "rce", "shell", "exploit", "service", "port", "端口", "服务", "利用")):
+        factors.append("host_or_exploit_terms")
+        if any(target.target_type in {"ip", "service"} for target in targets):
+            factors.append("explicit_ip_or_service")
+            return "host_pentest_direct_review", factors
+        return "web_surface_assessment", factors
+    if any(target.target_type in {"cidr", "asn"} for target in targets):
+        factors.append("cidr_or_asn_scope")
+        return "asset_discovery", factors
+    if any(target.target_type == "url" for target in targets):
+        factors.append("url_target")
+        return "web_surface_assessment", factors
+    if any(target.target_type in {"ip", "service"} for target in targets):
+        factors.append("explicit_ip_or_service")
+        return "host_pentest_direct_review", factors
+    return "asset_discovery", ["default_external_entry"]
+
+
+def _warnings(message: str, *, targets: tuple[AgentIntakeTargetHint, ...], start_phase: IntakeStartPhase) -> tuple[str, ...]:
+    warnings: list[str] = []
+    if any(target.target_type in {"ip", "service"} for target in targets):
+        warnings.append("Direct IP/service input becomes candidate scope first; Host execution still requires approval and handoff.")
+    if start_phase == "host_pentest_direct_review":
+        warnings.append("Direct Host route starts at review/handoff planning, not immediate exploitation.")
+    if any(target.target_type == "url" and target.path not in {"", "/"} for target in targets):
+        warnings.append("URL path is a surface hint, not authorization expansion or vulnerability proof.")
+    return tuple(warnings)
+
+
+def _reasoning_summary(start_phase: IntakeStartPhase, *, targets: tuple[AgentIntakeTargetHint, ...], factors: list[str]) -> str:
+    target_summary = ", ".join(f"{target.target_type}:{target.value}" for target in targets[:6]) or "no target"
+    return f"Routed to {start_phase} from factors={', '.join(factors) or 'none'} and targets={target_summary}."
+
+
+def _confidence(targets: tuple[AgentIntakeTargetHint, ...], *, factors: list[str], blockers: list[str]) -> float:
+    if blockers:
+        return 0.2
+    base = 0.55 + min(0.25, len(targets) * 0.06) + min(0.15, len(factors) * 0.05)
+    if any(target.confidence >= 0.95 for target in targets):
+        base += 0.05
+    return min(0.98, base)
+
+
+def _agent_role(start_phase: IntakeStartPhase) -> Literal["supervisor", "web_asset_intelligence", "host_pentest"]:
+    if start_phase == "host_pentest_direct_review":
+        return "host_pentest"
+    if start_phase in {"asset_discovery", "web_surface_assessment"}:
+        return "web_asset_intelligence"
+    return "supervisor"
+
+
+def _intent(start_phase: IntakeStartPhase) -> IntakeIntent:
+    if start_phase == "asset_discovery":
+        return "external_asset_discovery"
+    if start_phase == "web_surface_assessment":
+        return "web_surface_assessment"
+    if start_phase == "host_pentest_direct_review":
+        return "direct_host_pentest_review"
+    return "mixed_or_unclear"
+
+
+def _next_actions(start_phase: IntakeStartPhase) -> tuple[str, ...]:
+    if start_phase == "asset_discovery":
+        return ("confirm_scope", "run_passive_discovery", "approve_assets", "run_web_surface_assessment")
+    if start_phase == "web_surface_assessment":
+        return ("confirm_scope", "approve_assets", "run_safe_web_probe", "review_web_candidates", "select_stage2_targets")
+    if start_phase == "host_pentest_direct_review":
+        return ("confirm_scope", "approve_direct_target", "prepare_host_handoff", "start_host_run_after_gate")
+    return ("confirm_scope", "clarify_goal")
+
+
+def _extract_urls(message: str) -> tuple[str, ...]:
+    return tuple(_dedupe(match.group(0).rstrip(".,;，。；)") for match in re.finditer(r"https?://[^\s,，。；)）]+", message, re.I)))
+
+
+def _extract_cidrs(message: str) -> tuple[str, ...]:
+    cidrs: list[str] = []
+    for token in _tokens(message):
+        if "/" not in token:
+            continue
+        try:
+            cidrs.append(str(ipaddress.ip_network(token, strict=False)))
+        except ValueError:
+            continue
+    return tuple(_dedupe(cidrs))
+
+
+def _extract_asns(message: str) -> tuple[str, ...]:
+    return tuple(_dedupe(f"AS{int(re.sub(r'\\D', '', match.group(0)))}" for match in re.finditer(r"\bAS\s*\d+\b", message, re.I)))
+
+
+def _extract_ips(message: str) -> tuple[str, ...]:
+    ips: list[str] = []
+    for match in re.finditer(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])", message):
+        try:
+            ips.append(str(ipaddress.ip_address(match.group(0))))
+        except ValueError:
+            continue
+    return tuple(_dedupe(ips))
+
+
+def _extract_domains(message: str) -> tuple[str, ...]:
+    scrubbed = re.sub(r"https?://[^\s]+", " ", message, flags=re.I)
+    domains: list[str] = []
+    for token in _tokens(scrubbed):
+        cleaned = token.strip(".:,;，。；()（）[]【】'\"`")
+        if "." not in cleaned or "/" in cleaned or "@" in cleaned:
+            continue
+        if _is_ip_or_cidr(cleaned):
+            continue
+        if re.fullmatch(r"[A-Za-z0-9_*.-]+\.[A-Za-z][A-Za-z0-9.-]{1,62}", cleaned):
+            domains.append(cleaned.lstrip("*.").rstrip(".").lower())
+    return tuple(_dedupe(domains))
+
+
+def _extract_ports(message: str) -> tuple[int, ...]:
+    ports: list[int] = []
+    for match in re.finditer(r":(\d{1,5})(?!\d)", message):
+        value = int(match.group(1))
+        if 1 <= value <= 65535:
+            ports.append(value)
+    for match in re.finditer(r"\b(?:port|ports|端口)\s*[:：]?\s*([0-9,，、\s]+)", message, re.I):
+        for part in re.split(r"[,，、\s]+", match.group(1)):
+            if part.isdigit() and 1 <= int(part) <= 65535:
+                ports.append(int(part))
+    for match in re.finditer(r"\b(\d{1,5})/(?:tcp|udp)\b", message, re.I):
+        value = int(match.group(1))
+        if 1 <= value <= 65535:
+            ports.append(value)
+    return tuple(_dedupe_ints(ports))
+
+
+def _extract_service_words(message: str) -> tuple[str, ...]:
+    known = ("http", "https", "ssh", "smb", "rdp", "ftp", "mysql", "postgres", "redis", "tomcat", "jenkins", "nginx", "apache")
+    lowered = message.lower()
+    return tuple(word for word in known if re.search(rf"\b{re.escape(word)}\b", lowered))
+
+
+def _service_name_near(message: str, host: str, port: int | None) -> str:
+    services = _extract_service_words(message)
+    if not services:
+        return ""
+    if port is None:
+        return services[0]
+    port_index = message.find(str(port))
+    for service in services:
+        service_index = message.lower().find(service)
+        if service_index >= 0 and port_index >= 0 and abs(service_index - port_index) <= 32:
+            return service
+    return services[0]
+
+
+def _normalize_url(raw_url: str) -> str:
+    parsed = urlsplit(raw_url)
+    scheme = (parsed.scheme or "https").lower()
+    host = (parsed.hostname or "").lower().rstrip(".")
+    port = parsed.port if parsed.port and 1 <= parsed.port <= 65535 else None
+    netloc = host
+    if port and not ((scheme == "http" and port == 80) or (scheme == "https" and port == 443)):
+        netloc = f"{host}:{port}"
+    return f"{scheme}://{netloc}{parsed.path or '/'}" + (f"?{parsed.query}" if parsed.query else "")
+
+
+def _adjacent(message: str, left: str, right: str) -> bool:
+    left_index = message.find(left)
+    right_index = message.find(right)
+    return left_index >= 0 and right_index >= 0 and abs(left_index - right_index) <= len(left) + 32
+
+
+def _contains_any(value: str, needles: tuple[str, ...]) -> bool:
+    return any(needle in value for needle in needles)
+
+
+def _is_ip_or_cidr(value: str) -> bool:
+    try:
+        if "/" in value:
+            ipaddress.ip_network(value, strict=False)
+        else:
+            ipaddress.ip_address(value)
+        return True
+    except ValueError:
+        return False
+
+
+def _tokens(message: str) -> tuple[str, ...]:
+    return tuple(token.strip().strip("`") for token in re.split(r"[\s,，;；]+", message) if token.strip())
+
+
+def _dedupe_targets(targets: list[AgentIntakeTargetHint]) -> list[AgentIntakeTargetHint]:
+    by_key: dict[tuple[str, str, int | None], AgentIntakeTargetHint] = {}
+    for target in targets:
+        by_key.setdefault((target.target_type, target.value, target.port), target)
+    return list(by_key.values())
+
+
+def _dedupe(values: Any) -> tuple[str, ...]:
+    seen: set[str] = set()
+    result: list[str] = []
+    for raw in values or ():
+        value = str(raw or "").strip()
+        if not value or value in seen:
+            continue
+        seen.add(value)
+        result.append(value)
+    return tuple(result)
+
+
+def _dedupe_ints(values: Any) -> tuple[int, ...]:
+    seen: set[int] = set()
+    result: list[int] = []
+    for raw in values or ():
+        if raw is None:
+            continue
+        value = int(raw)
+        if value in seen:
+            continue
+        seen.add(value)
+        result.append(value)
+    return tuple(result)
+
+
+def _normalize(message: str) -> str:
+    return " ".join(message.strip().split())
+
+
+def _sha256(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()

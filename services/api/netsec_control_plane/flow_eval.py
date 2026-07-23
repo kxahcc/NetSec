@@ -303,7 +303,7 @@ def _run_domain_to_host_handoff_dry_run(request: FlowEvalRequest) -> FlowEvalRes
                     before_assessment_gate,
                     expected="no Web assessment before Stage 1 probe",
                     observed="missing" if before_assessment_gate else "present",
-                    message="The eval confirms handoff should not proceed before Web assessment coverage exists.",
+                    message="The eval confirms this Web/domain handoff should not proceed before Web assessment coverage exists.",
                 ),
                 _assertion(
                     "web_probe_has_planned_commands",

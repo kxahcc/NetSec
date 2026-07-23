@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import sys
 from typing import Any, Literal
+from urllib import request as urllib_request
 from urllib.parse import parse_qs, quote, urlparse
 from uuid import uuid4
 
@@ -38,6 +39,7 @@ from netsec_agent_framework import (
     AgentGraphRunRequest,
     AgentGraphRunResponse,
     AgentGraphSpec,
+    LLMIntakeRouter,
     NetSecAgentGlobalState,
     build_host_pentest_graph_spec,
     build_agent_context_assembly_chain,
@@ -229,6 +231,7 @@ from .readiness import ReadinessResponse, build_readiness_summary
 from .recovery import HostRunRecoveryResponse, build_host_run_recovery_response
 from .reporting import EngagementReportResponse, build_engagement_report, markdown_report_filename
 from .server import ServerSettings, require_safe_bind
+from .stage2_readiness import stage2_ready_assets, stage2_web_coverage_missing_assets
 from .sql_store import create_control_plane_store
 from .store import ControlPlaneStore, EngagementRecord, WebAssessmentRecord
 from .tool_capabilities import (
@@ -1379,7 +1382,99 @@ def _build_operator_intake_plan_for_control_plane(
         approved_skill_names=tuple(skill.name for skill in approved_skills),
         knowledge_source_count=len(knowledge_entries),
         online_search_configured=_online_search_configured(model_config_store.effective_environment()),
+        llm_router=_build_llm_intake_router_from_model_config(model_config_store),
     )
+
+
+def _build_llm_intake_router_from_model_config(model_config_store: LocalModelConfigStore) -> LLMIntakeRouter | None:
+    try:
+        role = model_config_store.get_role_status("supervisor")
+    except ValueError:
+        return None
+    if not role.configured or not role.base_url or not role.model:
+        return None
+    environ = model_config_store.effective_environment()
+    api_key = environ.get(role.auth_env or "") if role.auth_env else ""
+    if role.auth_env and not api_key:
+        return None
+    endpoint = _join_url(role.base_url, role.api_path or "/chat/completions")
+
+    def call(prompt: str, schema_hint: dict[str, Any]) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "model": role.model,
+            "messages": [
+                {
+                    "role": "system",
+                    "content": (
+                        "You are a NetSec Agent V2 intake supervisor. "
+                        "Return strict JSON only; do not include markdown."
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": prompt
+                    + "\n\nSchema hint:\n"
+                    + json.dumps(schema_hint, ensure_ascii=False, sort_keys=True),
+                },
+            ],
+            "temperature": role.temperature if role.temperature is not None else 0.1,
+            "response_format": {"type": "json_object"},
+        }
+        if role.max_output_tokens:
+            payload["max_tokens"] = min(role.max_output_tokens, 1200)
+        headers = {"Content-Type": "application/json"}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+        req = urllib_request.Request(
+            endpoint,
+            data=json.dumps(payload).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        with urllib_request.urlopen(req, timeout=20) as response:  # nosec B310 - operator-configured local/LLM endpoint
+            body = response.read().decode("utf-8")
+        raw = json.loads(body)
+        content = _extract_chat_completion_content(raw)
+        return _load_json_object_from_model_content(content)
+
+    return call
+
+
+def _extract_chat_completion_content(raw: dict[str, Any]) -> str:
+    choices = raw.get("choices")
+    if isinstance(choices, list) and choices:
+        first = choices[0]
+        if isinstance(first, dict):
+            message = first.get("message")
+            if isinstance(message, dict) and isinstance(message.get("content"), str):
+                return message["content"]
+            if isinstance(first.get("text"), str):
+                return first["text"]
+    if isinstance(raw.get("message"), dict) and isinstance(raw["message"].get("content"), str):
+        return raw["message"]["content"]
+    if isinstance(raw.get("response"), str):
+        return raw["response"]
+    return json.dumps(raw)
+
+
+def _load_json_object_from_model_content(content: str) -> dict[str, Any]:
+    stripped = content.strip()
+    if stripped.startswith("```"):
+        stripped = stripped.strip("`").strip()
+        if stripped.lower().startswith("json"):
+            stripped = stripped[4:].strip()
+    start = stripped.find("{")
+    end = stripped.rfind("}")
+    if start >= 0 and end > start:
+        stripped = stripped[start : end + 1]
+    payload = json.loads(stripped)
+    if not isinstance(payload, dict):
+        raise ValueError("LLM intake router did not return a JSON object")
+    return payload
+
+
+def _join_url(base_url: str, api_path: str) -> str:
+    return base_url.rstrip("/") + "/" + api_path.lstrip("/")
 
 
 def _online_search_configured(environ: dict[str, str]) -> bool:
@@ -5218,12 +5313,13 @@ def create_app(
             return tuple(asset.asset_id for asset in (_asset_if_approved(engagement_id, asset_id) for asset_id in explicit_ids) if asset)
         assets = active_store.list_assets(engagement_id)
         assessment = active_store.get_web_assessment(engagement_id)
-        assessed_ids = set(assessment.asset_ids) if assessment else set()
-        return tuple(
-            asset.asset_id
-            for asset in assets
-            if asset.status is AssetStatus.APPROVED and asset.asset_id not in assessed_ids
-        ) or tuple(asset.asset_id for asset in assets if asset.status is AssetStatus.APPROVED)
+        approved_assets = tuple(asset for asset in assets if asset.status is AssetStatus.APPROVED)
+        if task.worker_kind in {"web_surface", "safe_validation"}:
+            web_missing = stage2_web_coverage_missing_assets(approved_assets, assessment)
+            return tuple(asset.asset_id for asset in web_missing)
+        if task.worker_kind in {"host_handoff", "host_pentest"}:
+            return tuple(asset.asset_id for asset in stage2_ready_assets(approved_assets, assessment))
+        return tuple(asset.asset_id for asset in approved_assets)
 
     def _asset_if_approved(engagement_id: str, asset_id: str) -> Asset | None:
         asset = active_store.get_asset(engagement_id, asset_id)
@@ -7040,8 +7136,8 @@ def _build_agent_safety_policy(
             "Failure must be categorized by output, dependency, environment, or policy gate before retrying.",
         ),
         usage_policy=(
-            "Stage 2 only runs on approved and Web-assessed targets with explicit handoff. High-risk actions stay serial and "
-            "evidence-first."
+            "Stage 2 runs on approved Stage2-ready targets with explicit handoff: Web/domain targets use Web assessment coverage, "
+            "while explicit IP/service targets may use direct Host review. High-risk actions stay serial and evidence-first."
         ),
     )
 
@@ -7122,7 +7218,7 @@ def _build_agent_guidance_policy(
             "Ask the operator for a decision only when the next action changes scope, risk, credentials, or impact.",
         ),
         stop_conditions=(
-            "No approved target or Web assessment coverage exists for the requested action.",
+            "No approved Stage2-ready target exists for the requested action.",
             "The next action requires scope expansion, credentials, destructive impact, persistence, or off-target interaction.",
             "Evidence cannot distinguish attempted from successful after bounded alternate attempts.",
             "Required local tool/provider configuration is missing and cannot be repaired inside the current action envelope.",
@@ -7434,7 +7530,7 @@ def _agent_allowed_state_transitions(agent_role: str, current_phase: str) -> tup
         return (
             f"{current_phase} -> scope_confirmation when ownership/scope uncertainty appears",
             f"{current_phase} -> web_surface_assessment when assets are approved and probe quota is available",
-            f"{current_phase} -> stage2_handoff when approved assets have Web assessment coverage and evidence refs",
+            f"{current_phase} -> stage2_handoff when the Supervisor selects approved Stage2-ready assets: Web-covered domain targets or explicit IP/service targets",
             f"{current_phase} -> agent_action_queue when tools, quota, policy, or local dependencies block progress",
         )
     if agent_role == "host_pentest":
@@ -7448,7 +7544,7 @@ def _agent_allowed_state_transitions(agent_role: str, current_phase: str) -> tup
     return (
         f"{current_phase} -> asset_discovery when no candidate assets exist",
         f"{current_phase} -> web_surface_assessment when approved assets need Stage 1 coverage",
-        f"{current_phase} -> stage2_handoff when Web assessment and user target selection are ready",
+        f"{current_phase} -> stage2_handoff when the LLM/Supervisor selects approved Stage2-ready targets",
         f"{current_phase} -> report when evidence and run state are sufficient for review",
     )
 
@@ -7475,8 +7571,8 @@ def _agent_transition_evidence(
             "Checkpoint resume references a concrete checkpoint id and keeps source run evidence immutable.",
         )
     return (
-        "Flow phase is derived from approved assets, Web assessment coverage, Host runs, and evidence state.",
-        "Recommended actions map to available UI/API actions and do not imply automatic execution.",
+        "Flow phase is derived from LLM/Supervisor route metadata plus approved assets, Stage2-ready assets, Host runs, and evidence state.",
+        "Recommended actions map to available UI/API actions and provide options for the LLM/Supervisor rather than forcing a scripted path.",
     )
 
 
@@ -7508,8 +7604,9 @@ def _build_agent_prompt_brief(
     )
     system_prompt = (
         f"You are NetSec Agent acting as {agent_role} for engagement {engagement_id}. "
+        "You are the judgement layer: choose routes, hypotheses, tools, retrieval needs, and repair attempts from current evidence. "
         f"Use autonomy mode {guidance_policy.autonomy_mode}: explore freely inside the envelope, "
-        f"but keep hard boundaries and evidence transitions intact. "
+        f"while the platform supplies schemas, target-lock, audit, persistence, budgets and evidence transitions. "
         f"Hard boundaries: {'; '.join(guidance_policy.hard_boundaries[:3])}. "
         f"Stall recovery: {'; '.join(guidance_policy.stall_recovery_actions[:3])}. "
         f"{safety_policy.usage_policy}"
@@ -8311,8 +8408,8 @@ def _build_flow_state(
     approved_assets = tuple(asset for asset in assets if asset.status.value == "approved")
     rejected_assets = tuple(asset for asset in assets if asset.status.value == "rejected")
     assessed_ids = set(assessment.asset_ids) if assessment else set()
-    approved_assessed = tuple(asset for asset in approved_assets if asset.asset_id in assessed_ids)
-    approved_unassessed = tuple(asset for asset in approved_assets if asset.asset_id not in assessed_ids)
+    approved_assessed = stage2_ready_assets(approved_assets, assessment)
+    approved_unassessed = stage2_web_coverage_missing_assets(approved_assets, assessment)
     prepared_runs = tuple(run for run in host_runs if run.status.value == "prepared")
     running_runs = tuple(run for run in host_runs if run.status.value == "running")
     completed_runs = tuple(run for run in host_runs if run.status.value in {"succeeded", "failed", "cancelled"})
@@ -8321,13 +8418,10 @@ def _build_flow_state(
     model_configured = bool(model_provider.configured) if model_provider else False
 
     blockers: list[str] = []
-    if approved_unassessed:
+    if approved_unassessed and not approved_assessed:
         blockers.append(
-            f"{len(approved_unassessed)} approved asset(s) still need Web surface assessment coverage before Stage 2"
+            f"{len(approved_unassessed)} approved Web/domain asset(s) still need Web surface assessment coverage before Stage 2"
         )
-    if not model_configured:
-        blockers.append("model provider key is not configured; real Host Agent runs may fail until a key is provided")
-
     recommended_actions = _flow_recommendations(
         assets=assets,
         candidate_assets=candidate_assets,
@@ -8441,7 +8535,7 @@ def _flow_recommendations(
     if candidate_assets:
         recommendations.append("Review ownership/risk flags, then approve in-scope assets or reject out-of-scope assets.")
     if approved_unassessed:
-        recommendations.append("Run Web surface probe for approved assets that are not covered by the latest assessment.")
+        recommendations.append("Run Web surface probe for approved Web/domain assets that are not covered by the latest assessment.")
     if assessment and assessment.candidate_findings:
         recommendations.append("Review Web Security Candidates and select Skills that match the observed technologies and finding families.")
     if approved_assessed and not host_runs:
@@ -8487,7 +8581,7 @@ def _flow_steps(
             step_id="scope_confirmation",
             title="Scope confirmation",
             status="done" if approved_assets else ("active" if candidate_assets else "pending"),
-            detail=f"{len(approved_assets)} approved, {len(candidate_assets)} candidate, {len(approved_unassessed)} approved but unassessed.",
+            detail=f"{len(approved_assets)} approved, {len(candidate_assets)} candidate, {len(approved_unassessed)} approved Web/domain asset(s) awaiting Web coverage.",
             action_label="Approve/reject selected assets" if candidate_assets else None,
         ),
         FlowStateStep(
@@ -8496,7 +8590,7 @@ def _flow_steps(
             status="done" if assessment and not approved_unassessed else ("active" if approved_assets else "pending"),
             detail=(
                 f"{len(assessment.asset_ids) if assessment else 0} asset(s) covered by latest Web assessment; "
-                f"{len(approved_unassessed)} approved asset(s) still need coverage."
+                f"{len(approved_unassessed)} approved Web/domain asset(s) still need coverage. Direct IP/service assets may continue via Host review."
             ),
             action_label="Run web surface probe" if approved_unassessed or (approved_assets and assessment is None) else None,
         ),
@@ -8511,7 +8605,7 @@ def _flow_steps(
             step_id="stage2_handoff",
             title="Stage 2 handoff",
             status="done" if host_runs else ("ready" if approved_assessed else ("blocked" if approved_assets else "pending")),
-            detail=f"{len(approved_assessed)} approved assessed asset(s) can enter Host Pentest handoff.",
+            detail=f"{len(approved_assessed)} Stage2-ready approved asset(s) can enter Host Pentest handoff.",
             action_label="Preview handoff / Prepare Host run" if approved_assessed and not host_runs else None,
         ),
         FlowStateStep(
@@ -8620,7 +8714,6 @@ def _build_stage2_handoffs(
     *,
     model_config_store: LocalModelConfigStore,
 ) -> Stage2HandoffBuild:
-    assessment = _require_stage1_web_assessment(store, engagement_id, request.asset_ids)
     selection = store.select_targets(
         engagement_id,
         request.asset_ids,
@@ -8628,16 +8721,17 @@ def _build_stage2_handoffs(
         quotas=_active_quotas_for_engagement(store, engagement_id),
         reason=request.reason,
     )
+    assessment = _assessment_for_stage2_handoff(store, engagement_id, selection.selected_assets)
     record = store.get_engagement(engagement_id)
     package = build_asset_assessment_package(
         package_id=f"pkg_{selection.decision.decision_id}",
         engagement_id=engagement_id,
         scope_snapshot=record.scope_snapshot,
         approved_assets=selection.selected_assets,
-        relations=assessment.relations,
-        web_surface=assessment.web_surface,
-        candidate_findings=assessment.candidate_findings,
-        evidence_refs=assessment.evidence_refs,
+        relations=assessment.relations if assessment else (),
+        web_surface=assessment.web_surface if assessment else WebSurface(),
+        candidate_findings=assessment.candidate_findings if assessment else (),
+        evidence_refs=assessment.evidence_refs if assessment else (),
     )
     handoffs = tuple(
         build_pentest_handoff(
@@ -8681,20 +8775,21 @@ def _build_stage2_handoffs(
     )
 
 
-def _require_stage1_web_assessment(
+def _assessment_for_stage2_handoff(
     store: ControlPlaneStore,
     engagement_id: str,
-    asset_ids: tuple[str, ...],
+    assets: tuple[Asset, ...],
 ):
     assessment = store.get_web_assessment(engagement_id)
-    if assessment is None:
+    missing = stage2_web_coverage_missing_assets(assets, assessment)
+    if missing and assessment is None:
         raise ContractViolation(
-            "Stage 2 handoff requires a completed Web surface assessment; approve assets and run web-surface:probe first"
+            "Stage 2 handoff needs either direct Host targets (IP/service) or Web surface assessment for Web/domain assets; "
+            "run web-surface:probe for selected Web assets or select an explicit IP/service target"
         )
-    assessed_ids = set(assessment.asset_ids)
-    missing = tuple(asset_id for asset_id in asset_ids if asset_id not in assessed_ids)
     if missing:
         raise ContractViolation(
-            "Stage 2 handoff requires Web surface assessment coverage for selected assets: " + ", ".join(missing)
+            "Stage 2 handoff needs Web surface assessment coverage for selected Web/domain assets: "
+            + ", ".join(asset.asset_id for asset in missing)
         )
     return assessment

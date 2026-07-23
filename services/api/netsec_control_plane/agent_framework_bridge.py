@@ -31,6 +31,7 @@ from netsec_v2_contracts import (
 
 from .conversation_memory import ConversationMemoryQuery, build_conversation_memory_snapshot
 from .host_evidence import collect_evidence_refs
+from .stage2_readiness import stage2_ready_assets, stage2_web_coverage_missing_assets
 from .store import ControlPlaneStore, EngagementRecord, WebAssessmentRecord
 
 
@@ -119,10 +120,15 @@ def build_engagement_agent_framework_state(
 ) -> EngagementAgentFrameworkStateResponse:
     candidate_asset_ids = tuple(asset.asset_id for asset in assets if asset.status is AssetStatus.CANDIDATE)
     approved_asset_ids = tuple(asset.asset_id for asset in assets if asset.status is AssetStatus.APPROVED)
+    approved_assets = tuple(asset for asset in assets if asset.status is AssetStatus.APPROVED)
+    stage2_ready = stage2_ready_assets(approved_assets, assessment)
+    web_coverage_missing = stage2_web_coverage_missing_assets(approved_assets, assessment)
     selected_target_ids = _latest_selected_target_ids(approvals, events)
     evidence_refs = _all_evidence_refs(assessment, events)
     skill_refs = _extract_skill_refs(events, host_runs)
     knowledge_refs = _extract_knowledge_refs(events, assessment)
+    latest_intake_plan = _latest_operator_intake_plan_payload(events)
+    latest_intake_route = _operator_intake_route_payload(latest_intake_plan)
     memory = build_conversation_memory_snapshot(
         engagement_id=engagement.engagement_id,
         events=events,
@@ -136,12 +142,14 @@ def build_engagement_agent_framework_state(
     current_node, current_phase = _derive_current_node_and_phase(
         candidate_asset_ids=candidate_asset_ids,
         approved_asset_ids=approved_asset_ids,
+        stage2_ready_asset_ids=tuple(asset.asset_id for asset in stage2_ready),
         selected_target_ids=selected_target_ids,
         assessment=assessment,
         host_runs=host_runs,
         evidence_refs=evidence_refs,
     )
     blockers = _derive_blockers(
+        assets=assets,
         approved_asset_ids=approved_asset_ids,
         assessment=assessment,
         selected_target_ids=selected_target_ids,
@@ -201,6 +209,11 @@ def build_engagement_agent_framework_state(
                 finding.finding_id
                 for finding in (assessment.candidate_findings if assessment else ())
             ],
+            "stage2_ready_asset_ids": [asset.asset_id for asset in stage2_ready],
+            "web_coverage_missing_asset_ids": [asset.asset_id for asset in web_coverage_missing],
+            "operator_intake_start_phase": str(latest_intake_plan.get("start_phase") or "") if latest_intake_plan else "",
+            "operator_intake_router_backend": str(latest_intake_route.get("router_backend") or "") if latest_intake_route else "",
+            "operator_intake_route": latest_intake_route,
             "conversation_memory_cache": memory.cache.model_dump(mode="json"),
             "state_source_sha256": _source_hash(
                 engagement=engagement,
@@ -544,6 +557,21 @@ def _latest_selected_target_ids(
     return ()
 
 
+def _latest_operator_intake_plan_payload(events: tuple[AgentEvent, ...]) -> dict[str, Any]:
+    for event in reversed(events):
+        if event.event_type != "operator_intake.committed" or not isinstance(event.payload, dict):
+            continue
+        plan = event.payload.get("plan")
+        if isinstance(plan, dict):
+            return plan
+    return {}
+
+
+def _operator_intake_route_payload(plan: dict[str, Any]) -> dict[str, Any]:
+    route = plan.get("intake_route") if isinstance(plan, dict) else None
+    return dict(route) if isinstance(route, dict) else {}
+
+
 def _history_record_from_event(event: AgentEvent) -> EngagementAgentGraphRunHistoryRecord | None:
     payload = event.payload if isinstance(event.payload, dict) else {}
     run_id = str(payload.get("run_id") or "").strip()
@@ -695,6 +723,7 @@ def _derive_current_node_and_phase(
     *,
     candidate_asset_ids: tuple[str, ...],
     approved_asset_ids: tuple[str, ...],
+    stage2_ready_asset_ids: tuple[str, ...],
     selected_target_ids: tuple[str, ...],
     assessment: WebAssessmentRecord | None,
     host_runs: tuple[HostRunRecord, ...],
@@ -705,6 +734,8 @@ def _derive_current_node_and_phase(
             return "evidence_judge", "evidence_judge"
         return "host_pentest", "host_pentest"
     if selected_target_ids:
+        return "target_selection", "target_selection"
+    if stage2_ready_asset_ids:
         return "target_selection", "target_selection"
     if assessment is not None:
         return "target_selection", "target_selection"
@@ -717,17 +748,23 @@ def _derive_current_node_and_phase(
 
 def _derive_blockers(
     *,
+    assets: tuple[Asset, ...],
     approved_asset_ids: tuple[str, ...],
     assessment: WebAssessmentRecord | None,
     selected_target_ids: tuple[str, ...],
     host_runs: tuple[HostRunRecord, ...],
 ) -> tuple[str, ...]:
     blockers: list[str] = []
-    assessed_ids = set(assessment.asset_ids) if assessment else set()
-    missing_assessment = [asset_id for asset_id in approved_asset_ids if asset_id not in assessed_ids]
-    if approved_asset_ids and assessment is None:
-        blockers.append("web_assessment_required_before_stage2")
-    elif missing_assessment:
+    approved_lookup = {asset.asset_id: asset for asset in assets}
+    approved_assets = tuple(approved_lookup[asset_id] for asset_id in approved_asset_ids if asset_id in approved_lookup)
+    ready_assets = stage2_ready_assets(approved_assets, assessment)
+    selected_assets = tuple(approved_lookup[asset_id] for asset_id in selected_target_ids if asset_id in approved_lookup)
+    missing_assessment = (
+        stage2_web_coverage_missing_assets(selected_assets, assessment)
+        if selected_assets
+        else stage2_web_coverage_missing_assets(approved_assets, assessment)
+    )
+    if missing_assessment and (selected_assets or not ready_assets):
         blockers.append("approved_assets_missing_web_assessment_coverage")
     if selected_target_ids and not host_runs:
         blockers.append("host_runs_not_prepared_for_selected_targets")
@@ -741,10 +778,8 @@ def _next_action(
     host_runs: tuple[HostRunRecord, ...],
 ) -> str:
     if blockers:
-        if "web_assessment_required_before_stage2" in blockers:
-            return "Run Web Asset Intelligence surface assessment for approved assets before Host handoff."
         if "approved_assets_missing_web_assessment_coverage" in blockers:
-            return "Probe the approved assets missing latest Web assessment coverage."
+            return "Probe approved Web/domain assets missing latest Web assessment coverage, or choose explicit IP/service targets for direct Host review."
         if "host_runs_not_prepared_for_selected_targets" in blockers:
             return "Prepare isolated Host Pentest runs from the selected targets."
     if current_node == "operator_intake":

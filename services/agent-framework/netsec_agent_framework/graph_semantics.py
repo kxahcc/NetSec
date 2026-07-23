@@ -26,27 +26,31 @@ def build_node_patch(node: AgentGraphNode, state: NetSecAgentGlobalState) -> dic
         return {
             "current_node": node.node_id,
             "current_phase": "scope_confirmed",
-            "next_action": "Run Web Asset Intelligence discovery workers.",
+            "next_action": (
+                "Let the Supervisor route from confirmed scope: Web/ASM discovery for broad assets, "
+                "or direct Host target selection for LLM-classified explicit IP/service targets."
+            ),
         }
     if node.node_id == "web_asset_discovery":
         return {
             "current_node": node.node_id,
             "current_phase": "asset_discovery",
             "active_worker_ids": append_unique(state.active_worker_ids, "web_asset_discovery"),
-            "next_action": "Normalize discovered assets and prepare Web surface assessment.",
+            "next_action": (
+                "Normalize discovered assets and let the Supervisor decide whether more discovery, "
+                "Web surface assessment, or direct Host target selection is the next useful step."
+            ),
         }
     if node.node_id == "web_surface_assessment":
-        blockers = state.blockers
-        next_action = "Run approved Web/API surface assessment and safe validation."
-        if not state.web_assessment_id:
-            blockers = append_unique(blockers, "web_assessment_required_before_stage2")
-            next_action = "Create Web assessment before target handoff."
         return {
             "current_node": node.node_id,
             "current_phase": "web_surface_assessment",
             "active_worker_ids": append_unique(state.active_worker_ids, "web_surface_assessment"),
-            "blockers": blockers,
-            "next_action": next_action,
+            "blockers": state.blockers,
+            "next_action": (
+                "Use Supervisor judgement to either run Web/API surface assessment for Web/domain assets "
+                "or move explicit IP/service targets toward direct Host selection."
+            ),
         }
     if node.node_id == "target_selection":
         return {
@@ -81,11 +85,17 @@ def next_node(node_id: str, state: NetSecAgentGlobalState) -> str:
     if node_id == "operator_intake":
         return "scope_confirmation"
     if node_id == "scope_confirmation":
-        return "web_asset_discovery" if state.scope_snapshot_id else "report_recovery"
+        if not state.scope_snapshot_id:
+            return "report_recovery"
+        if _supervisor_prefers_direct_host(state) and _has_target_selection_basis(state):
+            return "target_selection"
+        return "web_asset_discovery"
     if node_id == "web_asset_discovery":
+        if _supervisor_prefers_direct_host(state) and _has_target_selection_basis(state):
+            return "target_selection"
         return "web_surface_assessment"
     if node_id == "web_surface_assessment":
-        return "target_selection" if state.web_assessment_id and not state.blockers else "report_recovery"
+        return "target_selection" if (state.web_assessment_id or state.approved_asset_ids or state.selected_target_ids) and not state.blockers else "report_recovery"
     if node_id == "target_selection":
         return "host_pentest" if state.host_run_ids else "report_recovery"
     if node_id == "host_pentest":
@@ -109,7 +119,7 @@ def interrupts_for_node(node_id: str, state: NetSecAgentGlobalState) -> tuple[Ag
             needed.append("confirm_scope")
         if state.candidate_asset_ids and not state.approved_asset_ids:
             needed.append("approve_assets")
-    elif node_id == "target_selection" and state.web_assessment_id and not state.selected_target_ids:
+    elif node_id == "target_selection" and _has_target_selection_basis(state) and not state.selected_target_ids:
         needed.append("select_stage2_targets")
     elif node_id == "host_pentest" and bool(state.metadata.get("requires_high_risk_gate")):
         needed.append("approve_high_risk_host_action")
@@ -120,3 +130,35 @@ def interrupts_for_node(node_id: str, state: NetSecAgentGlobalState) -> tuple[Ag
 
 def append_unique(values: tuple[str, ...], item: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys([*values, item]))
+
+
+def _supervisor_prefers_direct_host(state: NetSecAgentGlobalState) -> bool:
+    """Return true when the structured Supervisor route chose direct Host review.
+
+    This is intentionally a decision-read helper rather than a product rule:
+    the LLM/route metadata decides the preferred path. Deterministic state is
+    only used as offline fallback and to keep graph dry-runs recoverable before
+    a real model provider is configured.
+    """
+
+    return _metadata_start_phase(state) == "host_pentest_direct_review"
+
+
+def _metadata_start_phase(state: NetSecAgentGlobalState) -> str:
+    metadata = state.metadata if isinstance(state.metadata, dict) else {}
+    route = metadata.get("operator_intake_route")
+    if isinstance(route, dict):
+        value = str(route.get("recommended_start_phase") or "").strip()
+        if value:
+            return value
+    return str(metadata.get("operator_intake_start_phase") or metadata.get("start_phase_hint") or "").strip()
+
+
+def _has_target_selection_basis(state: NetSecAgentGlobalState) -> bool:
+    if state.web_assessment_id or state.selected_target_ids or state.host_run_ids:
+        return True
+    metadata = state.metadata if isinstance(state.metadata, dict) else {}
+    ready_ids = metadata.get("stage2_ready_asset_ids")
+    if isinstance(ready_ids, (list, tuple, set)) and any(str(item).strip() for item in ready_ids):
+        return True
+    return bool(state.approved_asset_ids)

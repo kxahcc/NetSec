@@ -292,7 +292,8 @@ def test_control_plane_api_runs_engagement_asset_approval_and_selection_flow() -
 
 
 def test_control_plane_api_plans_operator_intake_from_natural_language() -> None:
-    client = TestClient(create_app())
+    model_store = LocalModelConfigStore(ModelProviderDefaults(), environ={})
+    client = TestClient(create_app(model_config_store=model_store))
 
     planned = client.post(
         "/operator-intake:plan",
@@ -311,6 +312,9 @@ def test_control_plane_api_plans_operator_intake_from_natural_language() -> None
     assert payload["runtime_config"]["selected_entry_role"] == "web_asset_intelligence"
     assert payload["runtime_config"]["knowledge_default"] == "enabled"
     assert payload["runtime_config"]["use_context_cache"] is True
+    assert payload["intake_route"]["schema_version"] == "netsec.agent_intake_route/1"
+    assert payload["intake_route"]["recommended_start_phase"] == payload["start_phase"]
+    assert payload["intake_route"]["recommended_agent_role"] == "web_asset_intelligence"
     assert "example.com" in payload["engagement_request"]["root_domains"]
     assert any(target["target_type"] == "url" and target["port"] == 8080 for target in payload["targets"])
     assert any(item["asset_type"] == "url" for item in payload["initial_discoveries"])
@@ -319,7 +323,8 @@ def test_control_plane_api_plans_operator_intake_from_natural_language() -> None
 
 
 def test_control_plane_api_commits_direct_ip_intake_as_candidate_assets_only() -> None:
-    client = TestClient(create_app())
+    model_store = LocalModelConfigStore(ModelProviderDefaults(), environ={})
+    client = TestClient(create_app(model_config_store=model_store))
 
     committed = client.post(
         "/operator-intake:commit",
@@ -335,17 +340,43 @@ def test_control_plane_api_commits_direct_ip_intake_as_candidate_assets_only() -
     assert committed.status_code == 200
     assert payload["engagement"]["engagement_id"] == "eng-intake-ip"
     assert payload["plan"]["start_phase"] == "host_pentest_direct_review"
+    assert payload["plan"]["intake_route"]["recommended_agent_role"] == "host_pentest"
+    assert payload["plan"]["intake_route"]["direct_host_requires_web_assessment"] is False
     assert payload["engagement"]["scope_snapshot"]["allowed_roots"] == ["10.10.10.5/32"]
     assert payload["ingestion"]["assets"]
     assert {asset["status"] for asset in payload["ingestion"]["assets"]} == {"candidate"}
     assert {asset["asset_type"] for asset in payload["ingestion"]["assets"]} >= {"ip", "service"}
     assert payload["flow_state"]["current_phase"] in {"scope_confirmation", "asset_review"}
 
+    service_asset_id = next(asset["asset_id"] for asset in payload["ingestion"]["assets"] if asset["asset_type"] == "service")
+    approved = client.post(
+        "/engagements/eng-intake-ip/assets:approve",
+        json={"asset_ids": [service_asset_id], "actor_id": "operator", "reason": "explicit direct Host target"},
+    )
+    direct_handoff = client.post(
+        "/engagements/eng-intake-ip/handoffs:preview",
+        json={"asset_ids": [service_asset_id], "actor_id": "operator", "max_steps": 3},
+    )
+
+    assert approved.status_code == 200
+    direct_flow = client.get("/engagements/eng-intake-ip/flow-state")
+    assert direct_flow.status_code == 200
+    assert direct_flow.json()["current_phase"] == "stage2_handoff"
+    assert direct_flow.json()["ready_for_handoff"] is True
+    assert not any("Web surface assessment" in blocker for blocker in direct_flow.json()["blockers"])
+    assert direct_handoff.status_code == 200
+    assert direct_handoff.json()["handoffs"][0]["target"]["ip"] == "10.10.10.5"
+    assert direct_handoff.json()["handoffs"][0]["target"]["port"] == 22
+    assert direct_handoff.json()["handoffs"][0]["service_findings"][0]["source"] == "direct_stage2_target"
+
     events = client.get("/engagements/eng-intake-ip/events").json()["events"]
     assert [event["event_type"] for event in events] == [
         "engagement.created",
         "assets.ingested",
         "operator_intake.committed",
+        "assets.approved",
+        "targets.selected",
+        "handoffs.previewed",
     ]
 
 
@@ -459,7 +490,8 @@ def test_control_plane_api_adjusts_active_runtime_quotas_and_applies_gates() -> 
 
 
 def test_control_plane_api_persists_operator_intake_memory_in_agent_context() -> None:
-    client = TestClient(create_app())
+    model_store = LocalModelConfigStore(ModelProviderDefaults(), environ={})
+    client = TestClient(create_app(model_config_store=model_store))
 
     committed = client.post(
         "/operator-intake:commit",
