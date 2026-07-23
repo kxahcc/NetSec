@@ -5561,7 +5561,13 @@ def create_app(
                 if ref.evidence_id and ref.evidence_id not in seen_evidence_ids:
                     combined_evidence_refs.append(ref)
                     seen_evidence_ids.add(ref.evidence_id)
-        evidence_ref_ids = tuple(ref.evidence_id for ref in combined_evidence_refs)
+        request_metadata = request.metadata if isinstance(request.metadata, dict) else {}
+        evidence_ref_ids = _dedupe_preserve_order(
+            (
+                *(ref.evidence_id for ref in combined_evidence_refs),
+                *_strings_from_any(request_metadata.get("evidence_ref_ids")),
+            )
+        )
         failure_category = str(request.failure_attribution.get("category") or request.metadata.get("failure_category") or "")
         reflection_required = bool(
             request.status in {"blocked", "deferred", "failed"}
@@ -5724,6 +5730,19 @@ def create_app(
             payload = event.payload if isinstance(event.payload, dict) else {}
             if str(payload.get("task_id") or "") != task_id:
                 continue
+            raw_metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+            compact_metadata = _compact_mapping_for_event(raw_metadata, limit=12, chars=500)
+            for key in (
+                "host_stage_projection",
+                "handler_mode",
+                "projection_boundary",
+                "host_stage_node",
+                "failure_category",
+                "reflection_required",
+                "judge_required",
+            ):
+                if key in raw_metadata:
+                    compact_metadata[key] = raw_metadata[key]
             records.append(
                 AgentToolLoopTurnRecord(
                     turn_id=str(payload.get("turn_id") or event.event_id),
@@ -5759,14 +5778,160 @@ def create_app(
                     next_action=_compact_event_text(payload.get("next_action") or "", 1200),
                     actor=event.actor,
                     created_at=event.created_at,
-                    metadata=_compact_mapping_for_event(
-                        payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {},
-                        limit=12,
-                        chars=500,
-                    ),
+                    metadata=compact_metadata,
                 )
             )
         return tuple(sorted(records, key=lambda item: (item.turn_index, item.created_at, item.turn_id))[-limit:])
+
+    def _next_agent_tool_loop_turn_index(engagement_id: str, task_id: str) -> int:
+        turns = _agent_tool_loop_turn_records(active_store.list_events(engagement_id), task_id=task_id, limit=10_000)
+        if not turns:
+            return 1
+        return max(turn.turn_index for turn in turns) + 1
+
+    def _append_projected_host_stage_tool_loop_turn(
+        *,
+        engagement_id: str,
+        run_id: str,
+        node_id: str,
+        actor_id: str,
+        status: str,
+        summary: str,
+        next_action: str,
+        blockers: tuple[str, ...],
+        evidence_ref_ids: tuple[str, ...],
+        metadata: dict[str, Any],
+    ) -> tuple[AgentEvent, ...]:
+        """Project Host LangGraph coordinator output into the same tool-loop ledger as real workers.
+
+        This is not a fake provider call and does not claim target-facing tool execution.  It records the
+        coordinator's node decision as a compact ReAct/tool-loop turn so recovery, replay, Evidence Judge and
+        later real LLM workers all read the same append-only history.
+        """
+
+        task = _host_stage_runtime_task_for_node(engagement_id, run_id, node_id)
+        if task is None:
+            return ()
+        projection_meta = {
+            **metadata,
+            "host_stage_projection": True,
+            "handler_mode": "coordinator_projection",
+            "projection_boundary": (
+                "Coordinator projection records state and evidence feedback only; real target-facing actions "
+                "must arrive later through provider/tool-runtime turns."
+            ),
+            "evidence_ref_ids": list(evidence_ref_ids),
+            "blockers": list(blockers),
+        }
+        execution_id = str(
+            metadata.get("agent_execution_envelope_id")
+            or metadata.get("execution_id")
+            or _stable_task_id("host_stage_projection_exec", engagement_id, run_id, node_id)
+        )
+        turn_index = _next_agent_tool_loop_turn_index(engagement_id, task.task_id)
+        llm_content = {
+            "status": status,
+            "summary": summary,
+            "next_action": next_action,
+            "host_stage_node": node_id,
+            "service_finding_refs": list(_strings_from_any(metadata.get("service_finding_refs"))),
+            "hypothesis_refs": list(_strings_from_any(metadata.get("hypothesis_refs"))),
+            "work_order_refs": list(_strings_from_any(metadata.get("work_order_refs"))),
+            "l3_candidate_refs": list(_strings_from_any(metadata.get("l3_candidate_refs"))),
+            "poc_strategy_refs": list(_strings_from_any(metadata.get("poc_strategy_refs"))),
+            "command_primitive_refs": list(_strings_from_any(metadata.get("command_primitive_refs"))),
+            "l4_control_refs": list(_strings_from_any(metadata.get("l4_control_refs"))),
+            "l5_impact_refs": list(_strings_from_any(metadata.get("l5_impact_refs"))),
+            "evidence_ref_ids": list(evidence_ref_ids),
+            "repair_actions": list(_strings_from_any(metadata.get("repair_actions"))),
+            "failure_attribution": {
+                "category": str(metadata.get("failure_category") or ""),
+                "blockers": list(blockers),
+            },
+            "projection_boundary": projection_meta["projection_boundary"],
+        }
+        request = AgentToolLoopTurnRequest(
+            actor_id=actor_id,
+            execution_id=execution_id,
+            turn_index=turn_index,
+            llm_message={"role": "assistant", "content": json.dumps(llm_content, ensure_ascii=False)},
+            thought_summary=f"Host LangGraph coordinator projected {node_id}: {summary}",
+            chosen_action=next_action,
+            evidence_judgements=tuple(
+                item
+                for item in (
+                    metadata.get("evidence_judgements")
+                    if isinstance(metadata.get("evidence_judgements"), (list, tuple))
+                    else ()
+                )
+                if isinstance(item, dict)
+            ),
+            failure_attribution={
+                "category": str(metadata.get("failure_category") or ""),
+                "blockers": list(blockers),
+            },
+            repair_actions=tuple(_strings_from_any(metadata.get("repair_actions"))),
+            status=status,  # type: ignore[arg-type]
+            summary=summary,
+            next_action=next_action,
+            update_task=False,
+            release_lease=False,
+            metadata=projection_meta,
+        )
+        turn_id = _stable_task_id(
+            "tool_loop_turn",
+            engagement_id,
+            task.task_id,
+            request.execution_id,
+            request.turn_index,
+        )
+        payload = {
+            "schema_version": "netsec.agent_tool_loop_turn/1",
+            "turn_id": turn_id,
+            "task_id": task.task_id,
+            "host_run_id": run_id,
+            "execution_id": request.execution_id,
+            "turn_index": request.turn_index,
+            "status": request.status,
+            "summary": request.summary or request.thought_summary or request.chosen_action,
+            "thought_summary": request.thought_summary,
+            "chosen_action": request.chosen_action,
+            "llm_message": _compact_tool_loop_message(request.llm_message),
+            "tool_calls": [],
+            "tool_result_envelopes": [],
+            "tool_result_envelope_refs": [],
+            "evidence_refs": [],
+            "evidence_ref_ids": list(evidence_ref_ids),
+            "evidence_judgements": list(request.evidence_judgements),
+            "failure_attribution": request.failure_attribution,
+            "repair_actions": list(request.repair_actions),
+            "reflection_required": bool(request.status in {"blocked", "deferred", "failed"} or blockers or request.repair_actions),
+            "judge_required": bool(evidence_ref_ids or request.evidence_judgements or node_id in {"host_evidence_judge", "command_primitive_verification", "l4_control_validation", "l5_impact_validation"}),
+            "next_action": request.next_action,
+            "metadata": {
+                **request.metadata,
+                "failure_category": str(metadata.get("failure_category") or ""),
+                "tool_result_envelope_refs": [],
+                "evidence_ref_ids": list(evidence_ref_ids),
+                "reflection_required": bool(request.status in {"blocked", "deferred", "failed"} or blockers or request.repair_actions),
+                "judge_required": bool(evidence_ref_ids or request.evidence_judgements or node_id in {"host_evidence_judge", "command_primitive_verification", "l4_control_validation", "l5_impact_validation"}),
+            },
+        }
+        turn_event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.tool_loop_turn_recorded",
+            actor=actor_id,
+            run_id=run_id,
+            payload=payload,
+        )
+        progress_event = _append_host_stage_tool_loop_progress_event(
+            engagement_id=engagement_id,
+            task=task,
+            request=request,
+            turn_id=turn_id,
+            source_event_id=turn_event.event_id,
+        )
+        return (turn_event, progress_event) if progress_event is not None else (turn_event,)
 
     def _host_stage_tool_loop_worker_report_projection(
         task: AgentRuntimeTask,
@@ -5970,7 +6135,12 @@ def create_app(
                 if ref.evidence_id and ref.evidence_id not in seen_evidence_ids:
                     combined_evidence_refs.append(ref)
                     seen_evidence_ids.add(ref.evidence_id)
-        evidence_ref_ids = tuple(ref.evidence_id for ref in combined_evidence_refs)
+        evidence_ref_ids = _dedupe_preserve_order(
+            (
+                *(ref.evidence_id for ref in combined_evidence_refs),
+                *_strings_from_any(metadata.get("evidence_ref_ids")),
+            )
+        )
         service_refs = _service_refs_from_tool_result_envelopes(request.tool_result_envelopes)
         hypothesis_refs = _derive_host_hypothesis_refs(
             node_id=node_id,
@@ -8119,6 +8289,7 @@ def create_app(
         l5_refs = _host_stage_refs_from_events(events, run_id, ("l5_impact_refs", "l5_refs"))
         phase = _host_stage_phase(host_run, recovery, evidence_refs, command_refs, l4_refs, l5_refs)
         latest_node_id, latest_node_status = _host_stage_latest_node_execution(host_events)
+        tool_loop_summary = _host_stage_tool_loop_summary(host_events)
         if latest_node_id and latest_node_status in {"waiting_user", "deferred", "blocked", "failed", "running"}:
             phase = latest_node_id
         status = _host_stage_status(host_run, recovery)
@@ -8176,6 +8347,9 @@ def create_app(
                 "l5_ref_count": len(l5_refs),
                 "session_available": recovery.session_available,
                 "execution_requested": host_run.execution_requested,
+                "tool_loop_turn_count": int(tool_loop_summary.get("turn_count") or 0),
+                "projected_tool_loop_turn_count": int(tool_loop_summary.get("projected_turn_count") or 0),
+                "real_tool_loop_turn_count": int(tool_loop_summary.get("real_turn_count") or 0),
             },
             metadata={
                 "run_status": host_run.status.value,
@@ -8186,6 +8360,14 @@ def create_app(
                 "host_graph_id": build_host_pentest_graph_spec().graph_id,
                 "latest_host_stage_node": latest_node_id,
                 "latest_host_stage_node_status": latest_node_status,
+                "latest_tool_loop_turn_id": tool_loop_summary.get("latest_turn_id") or "",
+                "latest_tool_loop_task_id": tool_loop_summary.get("latest_task_id") or "",
+                "latest_tool_loop_node": tool_loop_summary.get("latest_node_id") or "",
+                "latest_tool_loop_status": tool_loop_summary.get("latest_status") or "",
+                "latest_tool_loop_projection": bool(tool_loop_summary.get("latest_projection")),
+                "tool_loop_turn_count": int(tool_loop_summary.get("turn_count") or 0),
+                "projected_tool_loop_turn_count": int(tool_loop_summary.get("projected_turn_count") or 0),
+                "real_tool_loop_turn_count": int(tool_loop_summary.get("real_turn_count") or 0),
                 "tool_result_envelope_summaries": [
                     _tool_result_envelope_summary(envelope) for envelope in tool_result_envelopes[:12]
                 ],
@@ -8685,9 +8867,21 @@ def create_app(
                 run_id=run_id,
                 payload=feedback.model_dump(mode="json"),
             )
+            projection_events = _append_projected_host_stage_tool_loop_turn(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                node_id=node_id,
+                actor_id=actor_id,
+                status=str(kwargs.get("status") or ""),
+                summary=str(kwargs.get("summary") or ""),
+                next_action=str(kwargs.get("next_action") or ""),
+                blockers=tuple(_strings_from_any(kwargs.get("blockers"))),
+                evidence_ref_ids=tuple(_strings_from_any(kwargs.get("evidence_refs"))),
+                metadata=metadata,
+            )
             return _host_stage_node_execution(
                 **kwargs,
-                extra_events=(plan_event, feedback_event),
+                extra_events=(plan_event, feedback_event, *projection_events),
             )
 
         if node_id == "host_context_bootstrap":
@@ -12236,6 +12430,33 @@ def _host_stage_latest_node_execution(events: tuple[AgentEvent, ...]) -> tuple[s
             latest_node_id = node_id
             latest_status = status
     return latest_node_id, latest_status
+
+
+def _host_stage_tool_loop_summary(events: tuple[AgentEvent, ...]) -> dict[str, Any]:
+    turn_count = 0
+    projected_turn_count = 0
+    latest: dict[str, Any] = {}
+    for event in events:
+        if event.event_type != "agent_runtime.tool_loop_turn_recorded":
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        turn_count += 1
+        if metadata.get("host_stage_projection"):
+            projected_turn_count += 1
+        latest = {
+            "latest_turn_id": str(payload.get("turn_id") or event.event_id),
+            "latest_task_id": str(payload.get("task_id") or ""),
+            "latest_node_id": str(metadata.get("host_stage_node") or payload.get("host_stage_node") or ""),
+            "latest_status": str(payload.get("status") or ""),
+            "latest_projection": bool(metadata.get("host_stage_projection")),
+        }
+    return {
+        "turn_count": turn_count,
+        "projected_turn_count": projected_turn_count,
+        "real_turn_count": max(turn_count - projected_turn_count, 0),
+        **latest,
+    }
 
 
 def _host_stage_command_primitive_refs(

@@ -8839,6 +8839,22 @@ export default function App() {
                     {hostStageState.state.evidence_refs.length} evidence / {hostStageState.state.skill_refs.length} skills /{" "}
                     {hostStageState.state.knowledge_refs.length} knowledge
                   </p>
+                  {(() => {
+                    const metrics = hostStageState.state.metrics || {};
+                    const metadata = hostStageState.state.metadata || {};
+                    const latestTurn = String(metadata.latest_tool_loop_turn_id || "");
+                    const latestNode = String(metadata.latest_tool_loop_node || "");
+                    return (
+                      <div className="summary-strip">
+                        <span>{numberValue(metrics.tool_loop_turn_count)} tool-loop turn(s)</span>
+                        <span>{numberValue(metrics.projected_tool_loop_turn_count)} coordinator projection</span>
+                        <span>{numberValue(metrics.real_tool_loop_turn_count)} real worker</span>
+                        {latestNode ? <span>latest {latestNode}</span> : null}
+                        {latestTurn ? <span>turn {compact(latestTurn, 18)}</span> : null}
+                        {metadata.latest_tool_loop_projection ? <Badge tone="neutral">projection</Badge> : null}
+                      </div>
+                    );
+                  })()}
                   <p className="muted">{compact(hostStageState.state.next_action, 180)}</p>
                   {hostStageState.state.pending_gate_ids.length ? (
                     <p className="muted">Pending gates: {hostStageState.state.pending_gate_ids.join(", ")}</p>

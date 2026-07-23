@@ -1360,10 +1360,21 @@ def test_host_stage_framework_run_executes_coordinator_and_reports_node_results(
     assert "host_runtime_start_required" in payload["node_executions"][1]["blockers"]
     assert payload["state"]["state"]["phase"] == "l1_service_recheck"
     assert payload["state"]["state"]["metadata"]["latest_host_stage_node"] == "l1_service_recheck"
+    assert payload["state"]["state"]["metrics"]["tool_loop_turn_count"] >= 2
+    assert payload["state"]["state"]["metrics"]["projected_tool_loop_turn_count"] >= 2
+    assert payload["state"]["state"]["metadata"]["latest_tool_loop_projection"] is True
 
     events = client.get("/engagements/eng-host-stage-run-1/events").json()["events"]
     assert any(event["event_type"] == "agent_runtime.host_stage_llm_execution_planned" for event in events)
     assert any(event["event_type"] == "agent_runtime.host_stage_observation_feedback" for event in events)
+    projected_turn_events = [
+        event
+        for event in events
+        if event["event_type"] == "agent_runtime.tool_loop_turn_recorded"
+        and event["payload"]["metadata"].get("host_stage_projection") is True
+    ]
+    assert projected_turn_events
+    assert projected_turn_events[-1]["payload"]["metadata"]["handler_mode"] == "coordinator_projection"
     assert any(event["event_type"] == "agent_runtime.host_stage_node_executed" for event in events)
     assert any(event["event_type"] == "agent_runtime.worker_reported" for event in events)
     assert any(event["event_type"] == "agent_runtime.host_stage_run_completed" for event in events)
@@ -1381,6 +1392,18 @@ def test_host_stage_framework_run_executes_coordinator_and_reports_node_results(
         task["metadata"].get("host_stage_node") == "l1_service_recheck" and task["status"] == "waiting_user"
         for task in stage_tasks
     )
+    l1_task = next(task for task in stage_tasks if task["metadata"].get("host_stage_node") == "l1_service_recheck")
+    tool_loop_history = client.get(
+        f"/engagements/eng-host-stage-run-1/agent-runtime/tasks/{l1_task['task_id']}/tool-loop"
+    )
+    assert tool_loop_history.status_code == 200
+    latest_turn = tool_loop_history.json()["latest_turn"]
+    assert latest_turn["metadata"]["host_stage_projection"] is True
+    assert latest_turn["metadata"]["handler_mode"] == "coordinator_projection"
+    assert latest_turn["status"] == "waiting_user"
+    refreshed_state = client.get(f"/engagements/eng-host-stage-run-1/host-runs/{run_id}/agent-framework/state").json()
+    assert refreshed_state["state"]["metadata"]["latest_tool_loop_turn_id"] == latest_turn["turn_id"]
+    assert refreshed_state["state"]["metrics"]["real_tool_loop_turn_count"] == 0
 
 
 def test_explicit_host_pentest_dispatch_executes_host_stage_task_without_starting_runtime() -> None:
