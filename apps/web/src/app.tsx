@@ -851,6 +851,11 @@ export default function App() {
     approvedInterruptIds: "",
     branchId: "",
     requireLangGraph: false,
+    runSafeWorkerLoop: false,
+    safeWorkerLoopDryRun: true,
+    safeWorkerLoopIncludePlanned: false,
+    safeWorkerLoopRounds: "3",
+    safeWorkerLoopMaxTasks: "4",
   });
   const [conformance, setConformance] = useState<ConformanceReportResponse | null>(null);
   const [agentContext, setAgentContext] = useState<AgentContextResponse | null>(null);
@@ -1862,16 +1867,30 @@ export default function App() {
       branch_id: agentFrameworkRunForm.branchId.trim(),
       require_langgraph: true,
       handler_mode: "production_plan",
+      post_graph_dispatch: {
+        enabled: agentFrameworkRunForm.runSafeWorkerLoop,
+        dry_run: agentFrameworkRunForm.safeWorkerLoopDryRun,
+        include_planned: agentFrameworkRunForm.safeWorkerLoopIncludePlanned,
+        max_rounds: optionalInt(agentFrameworkRunForm.safeWorkerLoopRounds) ?? 3,
+        max_tasks: optionalInt(agentFrameworkRunForm.safeWorkerLoopMaxTasks) ?? 4,
+        reason: "web console requested safe worker loop after Agent graph production-plan run",
+      },
       actor_id: "operator",
       reason: "web console requested engagement-backed Agent graph production-plan run",
     })) as EngagementAgentGraphRunResponse;
     setLastAgentFrameworkRun(payload);
     setAgentFrameworkState(payload.state);
+    const postDispatch = payload.post_graph_dispatch;
+    const postDispatchSummary = postDispatch?.skipped
+      ? ` Post-dispatch skipped: ${postDispatch.skipped_reason || "not available"}.`
+      : postDispatch?.loop
+        ? ` Safe loop ${postDispatch.loop.stop_reason}: ${postDispatch.loop.metrics.executed_task_count || 0} task(s), ${postDispatch.loop.metrics.round_count || 0} round(s).`
+        : "";
     setAgentFrameworkNotice(
       `Production graph ${payload.graph_run.status}: ${payload.graph_run.final_state.current_node} / ${compact(
         payload.graph_run.final_state.next_action,
         120,
-      )}.`,
+      )}.${postDispatchSummary}`,
     );
     await refreshEngagement(currentEngagementId, { silent: true });
   }
@@ -5487,6 +5506,64 @@ export default function App() {
               />
               Require real LangGraph dependency
             </label>
+            <label className="checkbox-inline">
+              <input
+                type="checkbox"
+                checked={agentFrameworkRunForm.runSafeWorkerLoop}
+                onChange={(event) =>
+                  setAgentFrameworkRunForm({ ...agentFrameworkRunForm, runSafeWorkerLoop: event.target.checked })
+                }
+              />
+              After production graph, run bounded safe worker loop
+            </label>
+            {agentFrameworkRunForm.runSafeWorkerLoop ? (
+              <div className="form-grid two-col">
+                <label>
+                  Safe loop rounds
+                  <input
+                    type="number"
+                    min="1"
+                    max="12"
+                    value={agentFrameworkRunForm.safeWorkerLoopRounds}
+                    onChange={(event) =>
+                      setAgentFrameworkRunForm({ ...agentFrameworkRunForm, safeWorkerLoopRounds: event.target.value })
+                    }
+                  />
+                </label>
+                <label>
+                  Tasks per round
+                  <input
+                    type="number"
+                    min="1"
+                    max="16"
+                    value={agentFrameworkRunForm.safeWorkerLoopMaxTasks}
+                    onChange={(event) =>
+                      setAgentFrameworkRunForm({ ...agentFrameworkRunForm, safeWorkerLoopMaxTasks: event.target.value })
+                    }
+                  />
+                </label>
+                <label className="checkbox-inline">
+                  <input
+                    type="checkbox"
+                    checked={agentFrameworkRunForm.safeWorkerLoopDryRun}
+                    onChange={(event) =>
+                      setAgentFrameworkRunForm({ ...agentFrameworkRunForm, safeWorkerLoopDryRun: event.target.checked })
+                    }
+                  />
+                  Safe loop dry-run
+                </label>
+                <label className="checkbox-inline">
+                  <input
+                    type="checkbox"
+                    checked={agentFrameworkRunForm.safeWorkerLoopIncludePlanned}
+                    onChange={(event) =>
+                      setAgentFrameworkRunForm({ ...agentFrameworkRunForm, safeWorkerLoopIncludePlanned: event.target.checked })
+                    }
+                  />
+                  Include planned tasks
+                </label>
+              </div>
+            ) : null}
           </div>
           <div className="button-row">
             <button onClick={() => runAction(dryRunAgentFrameworkGraph, "Agent graph dry-run failed")}>
@@ -5509,6 +5586,30 @@ export default function App() {
                 {lastAgentFrameworkRun.graph_run.node_runs.length} node run(s) /{" "}
                 {lastAgentFrameworkRun.graph_run.checkpoints.length} checkpoint(s)
               </p>
+              {lastAgentFrameworkRun.post_graph_dispatch ? (
+                <div className="callout">
+                  <div className="worker-report-head">
+                    <strong>Post-graph safe worker loop</strong>
+                    <Badge tone={lastAgentFrameworkRun.post_graph_dispatch.skipped ? "warn" : "ok"}>
+                      {lastAgentFrameworkRun.post_graph_dispatch.skipped ? "skipped" : "linked"}
+                    </Badge>
+                  </div>
+                  {lastAgentFrameworkRun.post_graph_dispatch.loop ? (
+                    <>
+                      <p className="muted">
+                        {lastAgentFrameworkRun.post_graph_dispatch.loop.loop_id} /{" "}
+                        {lastAgentFrameworkRun.post_graph_dispatch.loop.stop_reason} /{" "}
+                        {lastAgentFrameworkRun.post_graph_dispatch.loop.metrics.executed_task_count || 0} executed task(s)
+                      </p>
+                      <p className="muted">{compact(lastAgentFrameworkRun.post_graph_dispatch.loop.decision.summary, 180)}</p>
+                    </>
+                  ) : (
+                    <p className="muted">
+                      {lastAgentFrameworkRun.post_graph_dispatch.skipped_reason || "Safe worker loop did not run."}
+                    </p>
+                  )}
+                </div>
+              ) : null}
               <ul className="compact-list">
                 {lastAgentFrameworkRun.graph_run.node_runs.slice(0, 5).map((record) => (
                   <li key={`${record.node_id}-${record.checkpoint_id}`}>

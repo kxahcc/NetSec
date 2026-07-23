@@ -4,6 +4,7 @@ from .engagements import EngagementCreateRequest, create_scope_policy_snapshot
 from .app import create_app
 from .agent_framework_bridge import (
     EngagementAgentFrameworkStateResponse,
+    EngagementAgentGraphPostRunDispatchRequest,
     EngagementAgentGraphRunRequest,
     EngagementAgentGraphRunHistoryResponse,
     EngagementAgentGraphRunResponse,
@@ -59,6 +60,7 @@ __all__ = [
     "ControlPlaneStore",
     "EngagementCreateRequest",
     "EngagementAgentFrameworkStateResponse",
+    "EngagementAgentGraphPostRunDispatchRequest",
     "EngagementAgentGraphRunRequest",
     "EngagementAgentGraphRunHistoryResponse",
     "EngagementAgentGraphRunResponse",

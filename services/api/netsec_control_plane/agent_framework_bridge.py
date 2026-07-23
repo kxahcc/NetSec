@@ -54,6 +54,23 @@ class EngagementAgentFrameworkStateResponse(BaseModel):
     derived_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
+class EngagementAgentGraphPostRunDispatchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = False
+    dry_run: bool = True
+    include_planned: bool = False
+    max_rounds: int = Field(default=3, ge=1, le=12)
+    max_tasks: int = Field(default=4, ge=1, le=16)
+    worker_kinds: tuple[str, ...] = Field(default_factory=tuple)
+    stop_on_no_claims: bool = True
+    stop_on_blocker: bool = True
+    stop_on_waiting_user: bool = True
+    stop_on_deferred: bool = True
+    ingest_passive_candidates: bool = True
+    reason: str = Field(default="run bounded safe worker loop after production graph", max_length=800)
+
+
 class EngagementAgentGraphRunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -67,6 +84,9 @@ class EngagementAgentGraphRunRequest(BaseModel):
     branch_id: str = Field(default="", max_length=180)
     reason: str = Field(default="operator requested engagement-backed Agent graph dry-run", max_length=800)
     handler_mode: Literal["binding", "production_plan"] = "binding"
+    post_graph_dispatch: EngagementAgentGraphPostRunDispatchRequest = Field(
+        default_factory=EngagementAgentGraphPostRunDispatchRequest
+    )
 
 
 class EngagementAgentGraphRunResponse(BaseModel):
@@ -77,6 +97,7 @@ class EngagementAgentGraphRunResponse(BaseModel):
     state: EngagementAgentFrameworkStateResponse
     graph_run: AgentGraphRunResponse
     event: AgentEvent
+    post_graph_dispatch: dict[str, Any] | None = None
 
 
 class EngagementAgentGraphRunHistoryRecord(BaseModel):

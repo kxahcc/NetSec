@@ -643,6 +643,74 @@ def test_engagement_graph_production_handlers_materialize_web_runtime_tasks() ->
     assert any(event["payload"]["reused_task_ids"] for event in second_handler_events)
 
 
+def test_engagement_graph_post_dispatch_runs_bounded_safe_worker_loop() -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            settings=ServerSettings(host="127.0.0.1", port=8000),
+        )
+    )
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-framework-post-dispatch-1", root_domains=("example.test",))
+    )
+    ingestion = store.ingest_discovered_assets(
+        engagement.engagement_id,
+        (
+            DiscoveredAsset(
+                asset_type=AssetType.SUBDOMAIN,
+                value="app.example.test",
+                source_id="manual-post-dispatch-1",
+                source_type="operator_manual",
+            ),
+        ),
+    )
+    asset_id = ingestion.assets[0].asset_id
+    store.approve_assets(engagement.engagement_id, (asset_id,), actor_id="operator")
+
+    response = client.post(
+        "/engagements/eng-framework-post-dispatch-1/agent-framework/graph:run",
+        json={
+            "max_nodes": 4,
+            "actor_id": "operator",
+            "reason": "unit test production graph with post-dispatch",
+            "post_graph_dispatch": {
+                "enabled": True,
+                "dry_run": True,
+                "max_rounds": 2,
+                "max_tasks": 8,
+                "reason": "unit test bounded safe loop",
+            },
+        },
+    )
+    events = client.get("/engagements/eng-framework-post-dispatch-1/events").json()["events"]
+
+    assert response.status_code == 200
+    payload = response.json()
+    graph_run = payload["graph_run"]
+    assert graph_run["dry_run"] is False
+    post_dispatch = payload["post_graph_dispatch"]
+    assert post_dispatch["schema_version"] == "netsec.engagement_agent_graph_post_dispatch/1"
+    if not detect_agent_framework_stack().ready:
+        assert graph_run["status"] == "blocked"
+        assert post_dispatch["skipped"] is True
+        assert post_dispatch["skipped_reason"] == "graph_run_not_completed"
+        assert any(event["event_type"] == "agent_framework.graph_post_dispatch_skipped" for event in events)
+        return
+
+    assert post_dispatch["skipped"] is False
+    loop = post_dispatch["loop"]
+    assert loop["metrics"]["round_count"] >= 1
+    assert loop["metrics"]["executed_task_count"] >= 1
+    result_worker_kinds = {
+        result["worker_kind"] for dispatch in loop["dispatches"] for result in dispatch["task_results"]
+    }
+    assert "host_pentest" not in result_worker_kinds
+    assert {"web_surface", "technology_waf"} & result_worker_kinds
+    assert any(event["event_type"] == "agent_runtime.dispatch_loop_completed" for event in events)
+    assert any(event["event_type"] == "agent_framework.graph_post_dispatch_completed" for event in events)
+
+
 def test_engagement_graph_production_handlers_materialize_host_evidence_skill_tasks() -> None:
     store = InMemoryControlPlaneStore()
     client = TestClient(

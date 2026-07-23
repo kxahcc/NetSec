@@ -248,6 +248,7 @@ _SAFE_RUNTIME_DISPATCH_WORKERS = {
     "passive_recon",
     "dns_ownership",
     "web_surface",
+    "technology_waf",
     "safe_validation",
     "knowledge_retriever",
     "skill_loader",
@@ -256,6 +257,7 @@ _SAFE_RUNTIME_DISPATCH_WORKERS = {
 _DEFAULT_RUNTIME_DISPATCH_WORKERS = (
     "passive_recon",
     "web_surface",
+    "technology_waf",
     "safe_validation",
     "knowledge_retriever",
     "skill_loader",
@@ -2844,11 +2846,22 @@ def create_app(
         engagement_id: str,
         request: EngagementAgentGraphRunRequest,
     ) -> EngagementAgentGraphRunResponse:
-        return run_engagement_agent_graph(
+        graph_response = run_engagement_agent_graph(
             active_store,
             engagement_id,
             request.model_copy(update={"handler_mode": "production_plan"}),
         )
+        if request.post_graph_dispatch.enabled:
+            return graph_response.model_copy(
+                update={
+                    "post_graph_dispatch": _run_post_graph_safe_worker_loop(
+                        engagement_id=engagement_id,
+                        request=request,
+                        graph_response=graph_response,
+                    )
+                }
+            )
+        return graph_response
 
     @app.post("/flow-evals:run", response_model=FlowEvalResponse)
     def run_flow_eval(request: FlowEvalRequest) -> FlowEvalResponse:
@@ -4588,6 +4601,88 @@ def create_app(
             snapshot=current_engagement_agent_runtime(engagement_id),
         )
 
+    def _run_post_graph_safe_worker_loop(
+        *,
+        engagement_id: str,
+        request: EngagementAgentGraphRunRequest,
+        graph_response: EngagementAgentGraphRunResponse,
+    ) -> dict[str, Any]:
+        config = request.post_graph_dispatch
+        graph_run_id = graph_response.graph_run.run_id
+        if graph_response.graph_run.status != "completed":
+            skipped_event = active_store.append_event(
+                engagement_id,
+                event_type="agent_framework.graph_post_dispatch_skipped",
+                actor=request.actor_id,
+                payload={
+                    "schema_version": "netsec.engagement_agent_graph_post_dispatch/1",
+                    "graph_run_id": graph_run_id,
+                    "graph_status": graph_response.graph_run.status,
+                    "skipped_reason": "graph_run_not_completed",
+                    "config": config.model_dump(mode="json"),
+                },
+            )
+            return {
+                "schema_version": "netsec.engagement_agent_graph_post_dispatch/1",
+                "graph_run_id": graph_run_id,
+                "enabled": True,
+                "skipped": True,
+                "skipped_reason": "graph_run_not_completed",
+                "event": skipped_event.model_dump(mode="json"),
+            }
+        loop = dispatch_engagement_agent_runtime_loop(
+            engagement_id,
+            AgentRuntimeDispatchLoopRequest(
+                actor_id=request.actor_id,
+                dispatch=AgentRuntimeDispatchRequest(
+                    actor_id=request.actor_id,
+                    ensure_plan_materialized=False,
+                    include_planned=config.include_planned,
+                    include_waiting_user=False,
+                    include_completed=False,
+                    worker_kinds=config.worker_kinds,
+                    max_tasks=config.max_tasks,
+                    dry_run=config.dry_run,
+                    ingest_passive_candidates=config.ingest_passive_candidates,
+                    holder_prefix="graph-safe-loop",
+                    worker_id_prefix="graph-safe-worker",
+                    reason=f"{config.reason}; graph_run_id={graph_run_id}",
+                ),
+                max_rounds=config.max_rounds,
+                stop_on_no_claims=config.stop_on_no_claims,
+                stop_on_blocker=config.stop_on_blocker,
+                stop_on_waiting_user=config.stop_on_waiting_user,
+                stop_on_deferred=config.stop_on_deferred,
+                reason=f"{config.reason}; graph_run_id={graph_run_id}",
+            ),
+        )
+        link_event = active_store.append_event(
+            engagement_id,
+            event_type="agent_framework.graph_post_dispatch_completed",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.engagement_agent_graph_post_dispatch/1",
+                "graph_run_id": graph_run_id,
+                "loop_id": loop.loop_id,
+                "stop_reason": loop.stop_reason,
+                "dry_run": config.dry_run,
+                "round_count": loop.metrics.get("round_count", 0),
+                "claimed_task_count": loop.metrics.get("claimed_task_count", 0),
+                "executed_task_count": loop.metrics.get("executed_task_count", 0),
+                "requires_user_attention": loop.decision.requires_user_attention,
+                "config": config.model_dump(mode="json"),
+            },
+        )
+        return {
+            "schema_version": "netsec.engagement_agent_graph_post_dispatch/1",
+            "graph_run_id": graph_run_id,
+            "enabled": True,
+            "skipped": False,
+            "loop": loop.model_dump(mode="json"),
+            "event": link_event.model_dump(mode="json"),
+            "metrics": loop.metrics,
+        }
+
     @app.get(
         "/engagements/{engagement_id}/agent-runtime/dispatch-jobs",
         response_model=AgentRuntimeDispatchJobListResponse,
@@ -5286,6 +5381,8 @@ def create_app(
             return _dispatch_dns_ownership_worker(engagement_id, task)
         if task.worker_kind == "web_surface":
             return _dispatch_web_surface_worker(engagement_id, task, request, context)
+        if task.worker_kind == "technology_waf":
+            return _dispatch_technology_waf_worker(engagement_id, task, request, context)
         if task.worker_kind == "safe_validation":
             return _dispatch_safe_validation_worker(engagement_id, task, context)
         if task.worker_kind == "knowledge_retriever":
@@ -5435,6 +5532,143 @@ def create_app(
                 else {"framework_context_assembly_summary": framework_context_assembly_summary}
             ),
             events=new_events,
+        )
+
+    def _dispatch_technology_waf_worker(
+        engagement_id: str,
+        task: AgentRuntimeTask,
+        request: AgentRuntimeDispatchRequest,
+        context: AgentContextResponse,
+    ) -> AgentRuntimeDispatchExecution:
+        assessment = active_store.get_web_assessment(engagement_id)
+        if assessment is None:
+            return AgentRuntimeDispatchExecution(
+                status="deferred",
+                summary="Technology/WAF worker is waiting for a Web surface assessment before building fingerprints.",
+                next_action="Run Web surface assessment first, then retry Technology/WAF context building.",
+                blockers=("Web assessment is not available for the selected approved assets.",),
+                context_fingerprint=context.context_fingerprint,
+                context_plan_summary=_runtime_task_context_plan_summary(context),
+                context_recommended_actions=context.context_plan.recommended_actions,
+                metrics={
+                    "web_assessment_available": False,
+                    "target_asset_count": len(task.target_asset_ids),
+                },
+                metadata={
+                    "failure_category": "dependency_missing",
+                    "tool_names": ["technology_waf"],
+                    "dedupe_key": f"{task.task_id}:technology_waf_missing_assessment:{context.context_fingerprint}",
+                    "suggested_profile_updates": {
+                        "runtime.required_predecessor": "web_surface",
+                        "runtime.context_fingerprint": context.context_fingerprint,
+                    },
+                },
+            )
+        asset_ids = _dispatch_target_asset_ids(engagement_id, task)
+        scoped_asset_ids = asset_ids or assessment.asset_ids
+        assets = tuple(
+            active_store.get_asset(engagement_id, asset_id)
+            for asset_id in scoped_asset_ids
+            if any(asset.asset_id == asset_id for asset in active_store.list_assets(engagement_id))
+        )
+        surface = assessment.web_surface
+        observation_technologies = tuple(
+            technology
+            for observation in surface.service_observations
+            for technology in observation.technologies
+            if technology
+        )
+        technologies = _dedupe_preserve_order((*surface.technologies, *observation_technologies))
+        services = _dedupe_preserve_order((*surface.services, *(item.service for item in surface.service_observations)))
+        boundary_flags = _dedupe_preserve_order(
+            flag
+            for asset in assets
+            for flag in asset.risk_flags
+            if any(marker in flag.lower() for marker in ("cdn", "waf", "shared", "saas", "cloud", "third"))
+        )
+        evidence_refs = _dedupe_preserve_order(
+            ref.evidence_id
+            for ref in (
+                *assessment.evidence_refs,
+                *(ref for observation in surface.service_observations for ref in observation.evidence_refs),
+                *surface.screenshots,
+            )
+        )
+        confidence_inputs = {
+            "technology_count": len(technologies),
+            "service_count": len(services),
+            "waf_detected": bool(surface.waf),
+            "cdn_detected": bool(surface.cdn),
+            "boundary_flag_count": len(boundary_flags),
+            "evidence_ref_count": len(evidence_refs),
+        }
+        event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.technology_waf_context_built",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.agent_runtime_dispatch/1",
+                "task_id": task.task_id,
+                "context_fingerprint": context.context_fingerprint,
+                "context_plan": _runtime_task_context_plan_summary(context),
+                "asset_ids": list(scoped_asset_ids),
+                "technologies": list(technologies),
+                "services": list(services),
+                "waf": surface.waf,
+                "cdn": surface.cdn,
+                "boundary_flags": list(boundary_flags),
+                "url_count": len(surface.urls),
+                "api_endpoint_count": len(surface.api_endpoints),
+                "admin_interface_count": len(surface.admin_interfaces),
+                "login_interface_count": len(surface.login_interfaces),
+                "evidence_refs": list(evidence_refs),
+                "confidence_inputs": confidence_inputs,
+                "usage_policy": (
+                    "Treat technology/WAF/CDN signals as planning context for LLM route, Knowledge retrieval and Skill "
+                    "selection; do not promote vulnerability claims without target-bound validation evidence."
+                ),
+            },
+        )
+        return AgentRuntimeDispatchExecution(
+            status="completed",
+            summary=(
+                f"Technology/WAF worker normalized {len(technologies)} technology signal(s), "
+                f"{len(services)} service hint(s), WAF={surface.waf or 'unknown'}, CDN={surface.cdn or 'unknown'}."
+            ),
+            next_action=(
+                "Use these fingerprints to bias Knowledge/Skill retrieval and let the LLM choose safe Web validation "
+                "or Stage 2 handoff strategy within the approved target boundary."
+            ),
+            evidence_refs=tuple(evidence_refs),
+            artifact_refs=tuple(ref.artifact_uri for ref in (*assessment.evidence_refs, *surface.screenshots) if ref.artifact_uri),
+            context_fingerprint=context.context_fingerprint,
+            context_plan_summary=_runtime_task_context_plan_summary(context),
+            context_recommended_actions=context.context_plan.recommended_actions,
+            metrics={
+                **confidence_inputs,
+                "asset_count": len(scoped_asset_ids),
+                "url_count": len(surface.urls),
+                "api_endpoint_count": len(surface.api_endpoints),
+                "admin_interface_count": len(surface.admin_interfaces),
+                "login_interface_count": len(surface.login_interfaces),
+            },
+            metadata={
+                "technologies": list(technologies[:24]),
+                "services": list(services[:24]),
+                "waf": surface.waf or "",
+                "cdn": surface.cdn or "",
+                "boundary_flags": list(boundary_flags[:24]),
+                "knowledge_query_hints": list(
+                    _dedupe_preserve_order(
+                        (
+                            *(technology.lower() for technology in technologies[:12]),
+                            *(service.lower() for service in services[:8]),
+                            *((surface.waf or "").lower(), (surface.cdn or "").lower()),
+                        )
+                    )
+                ),
+            },
+            events=(event,),
         )
 
     def _dispatch_safe_validation_worker(

@@ -481,12 +481,24 @@ export interface EngagementAgentGraphRunHistoryResponse {
   metrics: Record<string, string | number | boolean>;
 }
 
+export interface EngagementAgentGraphPostDispatch {
+  schema_version: "netsec.engagement_agent_graph_post_dispatch/1";
+  graph_run_id: string;
+  enabled: boolean;
+  skipped: boolean;
+  skipped_reason?: string;
+  loop?: AgentRuntimeDispatchLoopResponse | null;
+  event?: AgentEvent | null;
+  metrics?: Record<string, number | string | boolean>;
+}
+
 export interface EngagementAgentGraphRunResponse {
   schema_version: string;
   engagement_id: string;
   state: EngagementAgentFrameworkStateResponse;
   graph_run: AgentGraphRunResponse;
   event: AgentEvent;
+  post_graph_dispatch?: EngagementAgentGraphPostDispatch | null;
 }
 
 export interface ConformanceCapability {
