@@ -23,6 +23,7 @@ from netsec_agent_framework import (  # noqa: E402
     build_host_pentest_graph_spec,
     build_netsec_v2_graph_spec,
     build_netsec_v2_migration_plan,
+    build_runtime_task_execution_envelope,
     detect_agent_framework_stack,
     host_stage_state_to_langgraph_state,
     route_operator_intake,
@@ -41,6 +42,7 @@ from netsec_agent_framework.langchain_adapters import (  # noqa: E402
     build_tool_runtime_langchain_tools,
 )
 from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore, ServerSettings, create_app  # noqa: E402
+from netsec_control_plane.agent_worker_runner import AgentWorkerRunnerConfig, run_agent_worker_runner  # noqa: E402
 from netsec_v2_contracts import (  # noqa: E402
     AssetType,
     CandidateFinding,
@@ -57,6 +59,25 @@ from netsec_v2_contracts import (  # noqa: E402
     WebSurface,
 )
 from netsec_web_intel_agent import DiscoveredAsset  # noqa: E402
+
+
+class _TestClientJsonHttp:
+    def __init__(self, client: TestClient) -> None:
+        self.client = client
+        self.posted: list[tuple[str, dict]] = []
+        self.got: list[str] = []
+
+    def post_json(self, path: str, payload: dict) -> dict:
+        self.posted.append((path, payload))
+        response = self.client.post(path, json=payload)
+        assert response.status_code < 400, response.text
+        return response.json()
+
+    def get_json(self, path: str) -> dict:
+        self.got.append(path)
+        response = self.client.get(path)
+        assert response.status_code < 400, response.text
+        return response.json()
 
 
 def _prepare_host_stage_fixture(
@@ -319,6 +340,73 @@ def test_host_node_execution_envelope_models_react_tool_loop_and_deferred_resour
     assert envelope.judge_policy["enabled"] is True
     assert any(output.refs_field == "command_primitive_refs" for output in envelope.expected_outputs)
     assert envelope.context_refs["state_refs"]["stale_or_superseded_tool_result_refs"] == ["toolenv-old"]
+
+
+def test_runtime_task_execution_envelope_covers_web_and_shared_workers() -> None:
+    envelope = build_runtime_task_execution_envelope(
+        task={
+            "task_id": "task-web-surface-1",
+            "engagement_id": "eng-runtime-envelope-1",
+            "agent_role": "web_asset_intelligence",
+            "worker_kind": "web_surface",
+            "phase": "web_surface_assessment",
+            "title": "Map Web surface",
+            "objective": "Map approved web entry points and API/admin surface.",
+            "target_asset_ids": ["asset-web-1"],
+            "context_fingerprint": "ctx-runtime-envelope-1",
+        },
+        agent_context={
+            "schema_version": "netsec.agent_context/1",
+            "engagement_id": "eng-runtime-envelope-1",
+            "agent_role": "web_asset_intelligence",
+            "current_phase": "web_surface_assessment",
+            "context_fingerprint": "ctx-runtime-envelope-1",
+            "target_assets": [{"asset_id": "asset-web-1", "value": "https://app.example.test"}],
+            "knowledge_hits": [{"source": {"source_id": "knowledge:web-django"}}],
+            "skill_recommendations": [{"skill": {"name": "web-safe-recon"}}],
+            "safety_policy": {"risk_mode": "safe_recon"},
+            "guidance_policy": {"autonomy_mode": "bounded_exploration"},
+            "tool_catalog": {
+                "callable_tools": [
+                    {"tool_id": "httpx_probe", "source": "native_tool_runtime"},
+                    {"tool_id": "katana_crawl", "source": "native_tool_runtime"},
+                ]
+            },
+        },
+        context_plan_summary={
+            "planner_strategy": "pinned_hot_retrieved_deferred",
+            "query_focus": ["django", "admin", "api"],
+            "tool_preflight": {
+                "bootstrap_tool_ids": ["tool_search", "tool_detail", "resource_read", "prompt_get", "tool_call"],
+                "native_callable_tool_ids": ["katana_crawl", "httpx_probe"],
+            },
+            "llm_contract": {"max_tool_calls": 5, "context_budget_tokens": 64000},
+        },
+        framework_context_assembly_summary={
+            "available": True,
+            "system_prompt_preview": "system",
+            "task_prompt_preview": "task",
+            "tool_contract": {
+                "bootstrap_tool_ids": ["tool_search", "tool_detail", "resource_read", "prompt_get", "tool_call"],
+                "native_callable_tool_ids": ["httpx_probe", "katana_crawl"],
+            },
+            "compression_policy": {"strategy": "pinned_hot_retrieved_deferred"},
+        },
+    )
+
+    assert envelope.schema_version == "netsec.agent_node_execution_envelope/1"
+    assert envelope.node_id == "web_surface"
+    assert "web_surface_graph_building" in envelope.reasoning_patterns
+    assert envelope.tool_loop_policy["llm_decides_next_tool"] is True
+    assert envelope.context_refs["state_refs"]["knowledge_refs"] == ["knowledge:web-django"]
+    assert envelope.context_refs["state_refs"]["skill_refs"] == ["web-safe-recon"]
+    assert any(intent.tool_id == "tool_search" for intent in envelope.tool_intents)
+    assert [intent.tool_id for intent in envelope.tool_intents if intent.source == "native_tool_runtime"][:2] == [
+        "httpx_probe",
+        "katana_crawl",
+    ]
+    assert any(output.key == "web_surface" for output in envelope.expected_outputs)
+    assert envelope.budget["max_tool_calls"] == 5
 
 
 def test_langchain_tool_runtime_resource_read_accepts_focused_arguments() -> None:
@@ -1317,6 +1405,179 @@ def test_agent_runtime_records_host_tool_loop_turn_and_rehydrates_tool_envelopes
     assert any(ref.startswith(f"tool_result:{tool_envelope.envelope_id}:l1:") for ref in state["state"]["service_finding_refs"])
     events = client.get("/engagements/eng-host-tool-loop-1/events").json()["events"]
     assert any(event["event_type"] == "agent_runtime.tool_loop_turn_recorded" for event in events)
+
+
+def test_generic_runtime_task_exposes_execution_envelope_and_tool_loop_history() -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            settings=ServerSettings(host="127.0.0.1", port=8000),
+        )
+    )
+    store.create_engagement(EngagementCreateRequest(engagement_id="eng-runtime-loop-1", root_domains=("example.test",)))
+    created = client.post(
+        "/engagements/eng-runtime-loop-1/agent-runtime/tasks",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "worker_kind": "web_surface",
+            "title": "Inspect current Web surface",
+            "objective": "Use the unified runtime envelope to decide the next Web surface step.",
+            "priority": 80,
+            "actor_id": "operator",
+        },
+    )
+    assert created.status_code == 200
+    task_id = created.json()["task"]["task_id"]
+
+    envelope_response = client.get(f"/engagements/eng-runtime-loop-1/agent-runtime/tasks/{task_id}/execution-envelope")
+    assert envelope_response.status_code == 200
+    envelope_payload = envelope_response.json()["execution_envelope"]
+    assert envelope_payload["schema_version"] == "netsec.agent_node_execution_envelope/1"
+    assert envelope_payload["node_id"] == "web_surface"
+    assert "web_surface_graph_building" in envelope_payload["reasoning_patterns"]
+    assert any(tool["tool_id"] == "tool_search" for tool in envelope_payload["tool_intents"])
+    assert any("generic production" in warning for warning in envelope_response.json()["warnings"])
+
+    turn = client.post(
+        f"/engagements/eng-runtime-loop-1/agent-runtime/tasks/{task_id}/tool-loop:turn",
+        json={
+            "actor_id": "agent_worker",
+            "execution_id": envelope_payload["execution_id"],
+            "turn_index": 1,
+            "thought_summary": "Need to inspect the available Web probing tools before deciding.",
+            "chosen_action": "tool_search:web_surface",
+            "tool_calls": [
+                {
+                    "call_id": "call-tool-search-1",
+                    "tool_id": "tool_search",
+                    "arguments": {"query": "web_surface", "phase": "web_surface_assessment"},
+                    "reason": "discover relevant native adapters",
+                    "status": "completed",
+                }
+            ],
+            "status": "completed",
+            "summary": "Tool-loop turn recorded for generic runtime task.",
+            "next_action": "Continue with selected Web surface adapter on Kali.",
+            "update_task": False,
+        },
+    )
+    assert turn.status_code == 200
+
+    history = client.get(f"/engagements/eng-runtime-loop-1/agent-runtime/tasks/{task_id}/tool-loop")
+    assert history.status_code == 200
+    history_payload = history.json()
+    assert history_payload["schema_version"] == "netsec.agent_tool_loop_history/1"
+    assert history_payload["metrics"]["turn_count"] == 1
+    assert history_payload["turns"][0]["chosen_action"] == "tool_search:web_surface"
+    assert history_payload["turns"][0]["tool_calls"][0]["tool_id"] == "tool_search"
+
+    current_context = client.post(
+        "/engagements/eng-runtime-loop-1/resources:read",
+        json={
+            "actor_id": "agent_worker",
+            "uri": "netsec://current-context",
+            "mode": "jsonpath",
+            "query": "$.runtime.tasks[0].worker_kind",
+            "reason": "Agent worker focused current-context lookup",
+        },
+    )
+    assert current_context.status_code == 200
+    assert current_context.json()["status"] == "ok"
+    assert current_context.json()["json_value"] == "web_surface"
+
+
+def test_agent_worker_runner_dry_run_executes_control_plane_tool_loop() -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            settings=ServerSettings(host="127.0.0.1", port=8000),
+        )
+    )
+    store.create_engagement(EngagementCreateRequest(engagement_id="eng-agent-worker-runner-1", root_domains=("example.test",)))
+    created = client.post(
+        "/engagements/eng-agent-worker-runner-1/agent-runtime/tasks",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "worker_kind": "web_surface",
+            "title": "Build Web surface from approved context",
+            "objective": "Dry-run the production Agent worker loop and record compact tool observations.",
+            "priority": 90,
+            "actor_id": "operator",
+        },
+    )
+    assert created.status_code == 200
+    task_id = created.json()["task"]["task_id"]
+    config_text = (ROOT / "configs" / "lab.example.yaml").read_text(encoding="utf-8")
+    output_root = ROOT / "runtime" / "pytest" / "agent-worker-runner"
+    output_root.mkdir(parents=True, exist_ok=True)
+    config_path = output_root / "lab.test.yaml"
+    config_path.write_text(
+        config_text.replace("output_dir: artifacts/runs", f"output_dir: {output_root.as_posix()}/runs"),
+        encoding="utf-8",
+    )
+    http = _TestClientJsonHttp(client)
+
+    summary = run_agent_worker_runner(
+        AgentWorkerRunnerConfig(
+            control_plane_url="http://testserver",
+            engagement_id="eng-agent-worker-runner-1",
+            actor_id="agent_worker_test",
+            runner_id="unit-runner",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tools.example.yaml"),
+            max_tasks=1,
+            max_turns_per_task=2,
+            execute_tools=False,
+            dry_run_llm=True,
+            interval_seconds=0,
+            heartbeat_enabled=True,
+            reason="unit dry-run Agent worker runner e2e",
+        ),
+        client=http,
+    )
+
+    assert summary.claimed_count == 1
+    assert summary.completed_count == 1
+    assert summary.failed_count == 0
+    assert summary.heartbeat_count >= 2
+    assert summary.tasks[0].task_id == task_id
+    assert summary.tasks[0].status == "completed"
+    assert summary.tasks[0].turn_count == 2
+    assert summary.tasks[0].tool_call_count == 1
+    assert summary.tasks[0].envelope_count == 1
+    assert summary.tasks[0].dry_run_llm is True
+    assert summary.tasks[0].execute_tools is False
+    assert any(path.endswith("/agent-runtime/tasks:claim-next") for path, _ in http.posted)
+    assert any(path.endswith(":heartbeat") for path, _ in http.posted)
+    assert any(path.endswith("/tool-loop:turn") for path, _ in http.posted)
+    runner_heartbeats = [
+        payload
+        for path, payload in http.posted
+        if path.endswith("/agent-runtime/worker-pool/runner-heartbeat")
+    ]
+    assert runner_heartbeats
+    assert runner_heartbeats[0]["metadata"]["runner_kind"] == "agent_worker_runner"
+    assert runner_heartbeats[0]["metadata"]["dry_run_llm"] is True
+    assert runner_heartbeats[0]["metadata"]["execute_tools"] is False
+
+    history = client.get(f"/engagements/eng-agent-worker-runner-1/agent-runtime/tasks/{task_id}/tool-loop")
+    assert history.status_code == 200
+    history_payload = history.json()
+    assert history_payload["metrics"]["turn_count"] == 2
+    assert history_payload["metrics"]["tool_call_count"] == 1
+    assert history_payload["metrics"]["tool_result_envelope_count"] == 1
+    assert history_payload["metrics"]["latest_status"] == "completed"
+    assert history_payload["turns"][0]["status"] == "running"
+    assert history_payload["turns"][0]["tool_calls"][0]["tool_id"] == "tool_search"
+    assert history_payload["turns"][0]["tool_result_envelope_refs"]
+    assert history_payload["turns"][1]["status"] == "completed"
+
+    runtime = client.get("/engagements/eng-agent-worker-runner-1/agent-runtime").json()
+    final_task = next(task for task in runtime["tasks"] if task["task_id"] == task_id)
+    assert final_task["status"] == "completed"
+    assert final_task["lease"]["status"] == "released"
 
 
 def test_engagement_graph_production_handlers_materialize_host_evidence_skill_tasks() -> None:

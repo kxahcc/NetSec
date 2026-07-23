@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
 
-from agent.core.redaction import redact_text
+from agent.core.redaction import redact_secrets, redact_text
 from netsec_v2_contracts import (
     AgentEvent,
     ContractViolation,
@@ -67,7 +67,7 @@ def read_engagement_resource(
     events = store.list_events(engagement_id)
     index = build_resource_reference_index(store, engagement_id, events=events, workspace_root=workspace_root)
 
-    virtual = _read_virtual_resource(request, index)
+    virtual = _read_virtual_resource(request, index, store=store, engagement_id=engagement_id, events=events)
     if virtual is not None:
         return virtual
 
@@ -373,12 +373,25 @@ def _evidence_refs_from_payload(payload: dict[str, Any]) -> tuple[EvidenceRefere
 def _read_virtual_resource(
     request: ToolResourceReadRequest,
     index: ResourceReferenceIndex,
+    *,
+    store: ControlPlaneStore,
+    engagement_id: str,
+    events: tuple[AgentEvent, ...],
 ) -> ToolResourceReadResponse | None:
     parsed = urlparse(request.uri)
     if parsed.scheme != "netsec":
         return None
     route = parsed.netloc
     path_parts = tuple(part for part in parsed.path.strip("/").split("/") if part)
+    if route in {"current-context", "current-session", "agent-context"}:
+        payload = _current_context_resource_payload(
+            store,
+            engagement_id,
+            events=events,
+            index=index,
+            session_only=route == "current-session",
+        )
+        return _virtual_json_response(request, payload)
     if route in {"tool-result-envelope", "tool-result-envelopes"} and path_parts:
         envelope_id = path_parts[0]
         envelope = index.envelope_by_id.get(envelope_id)
@@ -418,6 +431,352 @@ def _read_virtual_resource(
         status="unsupported",
         warnings=(f"unsupported netsec resource uri: {request.uri}",),
     )
+
+
+def _current_context_resource_payload(
+    store: ControlPlaneStore,
+    engagement_id: str,
+    *,
+    events: tuple[AgentEvent, ...],
+    index: ResourceReferenceIndex,
+    session_only: bool = False,
+) -> dict[str, Any]:
+    engagement = store.get_engagement(engagement_id)
+    assets = _safe_store_call(lambda: store.list_assets(engagement_id), ())
+    assessment = _safe_store_call(lambda: store.get_web_assessment(engagement_id), None)
+    host_runs = _safe_store_call(lambda: store.list_host_runs(engagement_id), ())
+    runtime_tasks = _runtime_task_view(events)
+    sessions = _runtime_session_view(runtime_tasks, events)
+    payload: dict[str, Any] = {
+        "schema_version": "netsec.current_context_resource/1",
+        "engagement_id": engagement_id,
+        "resource_kind": "current_session" if session_only else "current_context",
+        "scope_snapshot": _model_dump(getattr(engagement, "scope_snapshot", {})),
+        "runtime": {
+            "task_count": len(runtime_tasks),
+            "active_task_count": sum(1 for task in runtime_tasks if task.get("status") in {"ready", "running", "waiting_user"}),
+            "completed_task_count": sum(1 for task in runtime_tasks if task.get("status") == "completed"),
+            "failed_task_count": sum(1 for task in runtime_tasks if task.get("status") == "failed"),
+            "active_lease_count": sum(
+                1
+                for task in runtime_tasks
+                if isinstance(task.get("lease"), dict) and task["lease"].get("status") == "active"
+            ),
+            "tasks": runtime_tasks[:80],
+            "sessions": sessions[:40],
+        },
+        "recent_events": _recent_event_view(events, limit=30),
+        "resource_index": {
+            "tool_result_envelope_count": len(index.envelope_by_id),
+            "evidence_ref_count": len(index.evidence_by_id),
+            "event_count": len(index.event_by_id),
+            "referenced_uri_count": len(index.referenced_uris),
+        },
+        "read_guidance": {
+            "default": "Use jsonpath or grep against this resource for focused state reads; use netsec://event/<id>, netsec://evidence/<id>, or netsec://tool-result-envelope/<id> for exact objects.",
+            "raw_output_policy": "Raw stdout/stderr stays in referenced artifacts; request narrow resource_read slices only when evidence or parser repair requires exact lines.",
+        },
+    }
+    if session_only:
+        return redact_secrets(payload)
+    payload.update(
+        {
+            "assets": {
+                "count": len(assets),
+                "approved_count": sum(1 for asset in assets if str(getattr(asset, "status", "")) == "approved"),
+                "candidate_count": sum(1 for asset in assets if str(getattr(asset, "status", "")) == "candidate"),
+                "items": [_asset_context_row(asset) for asset in assets[:200]],
+            },
+            "web_assessment": _web_assessment_context(assessment),
+            "host_runs": [_host_run_context_row(run) for run in host_runs[:80]],
+        }
+    )
+    return redact_secrets(payload)
+
+
+def _runtime_task_view(events: tuple[AgentEvent, ...]) -> list[dict[str, Any]]:
+    tasks: dict[str, dict[str, Any]] = {}
+    for event in events:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if event.event_type == "agent_runtime.task_created":
+            raw_task = payload.get("task") if isinstance(payload.get("task"), dict) else {}
+            task_id = str(raw_task.get("task_id") or payload.get("task_id") or "")
+            if not task_id:
+                continue
+            tasks[task_id] = _compact_runtime_task(raw_task, event=event)
+        elif event.event_type == "agent_runtime.task_updated":
+            task_id = str(payload.get("task_id") or "")
+            if not task_id:
+                continue
+            current = tasks.setdefault(task_id, _compact_runtime_task({"task_id": task_id}, event=event))
+            update = payload.get("update") if isinstance(payload.get("update"), dict) else {}
+            for key in ("status", "next_action", "context_fingerprint"):
+                if update.get(key) is not None:
+                    current[key] = update.get(key)
+            if update.get("blockers") is not None:
+                current["blockers"] = list(update.get("blockers") or ())
+            metadata = update.get("metadata") if isinstance(update.get("metadata"), dict) else {}
+            if metadata:
+                current["metadata_summary"] = _compact_mapping(metadata, max_keys=12)
+            current["updated_event_id"] = event.event_id
+            current["updated_at"] = event.created_at.isoformat()
+        elif event.event_type == "agent_runtime.task_leased":
+            task_id = str(payload.get("task_id") or "")
+            if not task_id:
+                continue
+            current = tasks.setdefault(task_id, _compact_runtime_task({"task_id": task_id}, event=event))
+            current["status"] = "running"
+            lease = payload.get("lease") if isinstance(payload.get("lease"), dict) else {}
+            current["lease"] = _compact_mapping(lease, max_keys=8)
+            current["updated_event_id"] = event.event_id
+            current["updated_at"] = event.created_at.isoformat()
+        elif event.event_type == "agent_runtime.task_heartbeat":
+            task_id = str(payload.get("task_id") or "")
+            if not task_id:
+                continue
+            current = tasks.setdefault(task_id, _compact_runtime_task({"task_id": task_id}, event=event))
+            lease = payload.get("lease") if isinstance(payload.get("lease"), dict) else {}
+            current["lease"] = _compact_mapping(lease, max_keys=8)
+            current["last_heartbeat_event_id"] = event.event_id
+            current["updated_at"] = event.created_at.isoformat()
+        elif event.event_type == "agent_runtime.task_released":
+            task_id = str(payload.get("task_id") or "")
+            if not task_id:
+                continue
+            current = tasks.setdefault(task_id, _compact_runtime_task({"task_id": task_id}, event=event))
+            current["status"] = payload.get("status") or current.get("status") or "deferred"
+            lease = payload.get("lease") if isinstance(payload.get("lease"), dict) else {}
+            current["lease"] = _compact_mapping(lease, max_keys=8) if lease else current.get("lease", {})
+            current["release_reason"] = payload.get("reason") or ""
+            current["updated_event_id"] = event.event_id
+            current["updated_at"] = event.created_at.isoformat()
+    return sorted(
+        tasks.values(),
+        key=lambda item: (str(item.get("updated_at") or item.get("created_at") or ""), int(item.get("priority") or 0)),
+        reverse=True,
+    )
+
+
+def _compact_runtime_task(raw_task: dict[str, Any], *, event: AgentEvent) -> dict[str, Any]:
+    metadata = raw_task.get("metadata") if isinstance(raw_task.get("metadata"), dict) else {}
+    lease = raw_task.get("lease") if isinstance(raw_task.get("lease"), dict) else {}
+    return {
+        "task_id": str(raw_task.get("task_id") or ""),
+        "agent_role": str(raw_task.get("agent_role") or ""),
+        "worker_kind": str(raw_task.get("worker_kind") or ""),
+        "phase": str(raw_task.get("phase") or ""),
+        "title": str(raw_task.get("title") or "")[:240],
+        "objective": str(raw_task.get("objective") or "")[:600],
+        "status": str(raw_task.get("status") or "planned"),
+        "priority": raw_task.get("priority") if isinstance(raw_task.get("priority"), int) else 0,
+        "target_asset_ids": list(raw_task.get("target_asset_ids") or ())[:20],
+        "host_run_id": raw_task.get("host_run_id") or "",
+        "session_id": raw_task.get("session_id") or "",
+        "parent_task_id": raw_task.get("parent_task_id") or "",
+        "branch_id": raw_task.get("branch_id") or "",
+        "next_action": str(raw_task.get("next_action") or "")[:500],
+        "blockers": list(raw_task.get("blockers") or ())[:12],
+        "evidence_refs": list(raw_task.get("evidence_refs") or ())[:24],
+        "context_fingerprint": raw_task.get("context_fingerprint") or "",
+        "lease": _compact_mapping(lease, max_keys=8) if lease else {},
+        "metadata_summary": _compact_mapping(metadata, max_keys=12),
+        "created_event_id": event.event_id,
+        "updated_event_id": event.event_id,
+        "created_at": str(raw_task.get("created_at") or event.created_at.isoformat()),
+        "updated_at": str(raw_task.get("updated_at") or event.created_at.isoformat()),
+    }
+
+
+def _runtime_session_view(tasks: list[dict[str, Any]], events: tuple[AgentEvent, ...]) -> list[dict[str, Any]]:
+    sessions: dict[str, dict[str, Any]] = {}
+    for task in tasks:
+        session_id = str(task.get("session_id") or "")
+        if not session_id:
+            continue
+        session = sessions.setdefault(
+            session_id,
+            {
+                "session_id": session_id,
+                "agent_roles": set(),
+                "worker_kinds": set(),
+                "task_ids": [],
+                "active_task_count": 0,
+                "terminal_task_count": 0,
+                "host_run_ids": set(),
+                "latest_status": "",
+                "updated_at": "",
+            },
+        )
+        session["agent_roles"].add(str(task.get("agent_role") or ""))
+        session["worker_kinds"].add(str(task.get("worker_kind") or ""))
+        session["task_ids"].append(str(task.get("task_id") or ""))
+        if task.get("status") in {"ready", "running", "waiting_user"}:
+            session["active_task_count"] += 1
+        if task.get("status") in {"completed", "failed", "cancelled"}:
+            session["terminal_task_count"] += 1
+        if task.get("host_run_id"):
+            session["host_run_ids"].add(str(task.get("host_run_id")))
+        if str(task.get("updated_at") or "") >= str(session.get("updated_at") or ""):
+            session["updated_at"] = str(task.get("updated_at") or "")
+            session["latest_status"] = str(task.get("status") or "")
+    for event in events:
+        if not event.event_type.startswith("agent_runtime."):
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        for key in ("session_id", "root_session_id"):
+            session_id = str(payload.get(key) or "")
+            if not session_id:
+                continue
+            session = sessions.setdefault(
+                session_id,
+                {
+                    "session_id": session_id,
+                    "agent_roles": set(),
+                    "worker_kinds": set(),
+                    "task_ids": [],
+                    "active_task_count": 0,
+                    "terminal_task_count": 0,
+                    "host_run_ids": set(),
+                    "latest_status": "",
+                    "updated_at": event.created_at.isoformat(),
+                },
+            )
+            session["updated_at"] = max(str(session.get("updated_at") or ""), event.created_at.isoformat())
+    rows: list[dict[str, Any]] = []
+    for session in sessions.values():
+        rows.append(
+            {
+                "session_id": session["session_id"],
+                "agent_roles": sorted(item for item in session["agent_roles"] if item),
+                "worker_kinds": sorted(item for item in session["worker_kinds"] if item),
+                "task_ids": list(dict.fromkeys(session["task_ids"]))[:40],
+                "task_count": len(set(session["task_ids"])),
+                "active_task_count": int(session["active_task_count"]),
+                "terminal_task_count": int(session["terminal_task_count"]),
+                "host_run_ids": sorted(item for item in session["host_run_ids"] if item)[:20],
+                "latest_status": str(session.get("latest_status") or ""),
+                "updated_at": str(session.get("updated_at") or ""),
+            }
+        )
+    return sorted(rows, key=lambda item: str(item.get("updated_at") or ""), reverse=True)
+
+
+def _asset_context_row(asset: Any) -> dict[str, Any]:
+    value = _model_dump(asset)
+    return {
+        "asset_id": value.get("asset_id") or "",
+        "asset_type": value.get("asset_type") or "",
+        "value": value.get("value") or "",
+        "status": value.get("status") or "",
+        "confidence": value.get("confidence") or value.get("ownership_confidence") or "",
+        "sources": value.get("sources") or value.get("source_ids") or (),
+        "risk_flags": value.get("risk_flags") or (),
+        "tags": value.get("tags") or (),
+        "last_seen_at": value.get("last_seen_at") or "",
+    }
+
+
+def _web_assessment_context(assessment: Any) -> dict[str, Any]:
+    if assessment is None:
+        return {"present": False}
+    value = _model_dump(assessment)
+    surface = value.get("web_surface") if isinstance(value.get("web_surface"), dict) else {}
+    return {
+        "present": True,
+        "asset_ids": list(value.get("asset_ids") or ())[:80],
+        "updated_at": value.get("updated_at") or "",
+        "surface": {
+            "url_count": len(surface.get("urls") or ()),
+            "urls": list(surface.get("urls") or ())[:40],
+            "technologies": list(surface.get("technologies") or ())[:40],
+            "services": list(surface.get("services") or ())[:40],
+            "service_observation_count": len(surface.get("service_observations") or ()),
+            "screenshot_count": len(surface.get("screenshots") or ()),
+        },
+        "candidate_findings": [
+            {
+                "finding_id": finding.get("finding_id") or "",
+                "title": finding.get("title") or "",
+                "category": finding.get("category") or "",
+                "confidence": finding.get("confidence") or "",
+                "evidence_refs": list(finding.get("evidence_refs") or ())[:12],
+            }
+            for finding in list(value.get("candidate_findings") or ())[:40]
+            if isinstance(finding, dict)
+        ],
+        "evidence_refs": list(value.get("evidence_refs") or ())[:40],
+    }
+
+
+def _host_run_context_row(run: Any) -> dict[str, Any]:
+    value = _model_dump(run)
+    handoff = value.get("handoff") if isinstance(value.get("handoff"), dict) else {}
+    target = handoff.get("target") if isinstance(handoff.get("target"), dict) else {}
+    return {
+        "run_id": value.get("run_id") or "",
+        "status": value.get("status") or "",
+        "target": {
+            "host": target.get("host") or "",
+            "ip": target.get("ip") or "",
+            "port": target.get("port") or "",
+            "url": target.get("url") or "",
+        },
+        "checkpoint_id": value.get("checkpoint_id") or "",
+        "execution_requested": value.get("execution_requested", False),
+        "evidence_refs": list(value.get("evidence_refs") or ())[:40],
+        "created_at": value.get("created_at") or "",
+        "updated_at": value.get("updated_at") or "",
+    }
+
+
+def _recent_event_view(events: tuple[AgentEvent, ...], *, limit: int) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for event in list(events)[-limit:]:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        rows.append(
+            {
+                "event_id": event.event_id,
+                "event_type": event.event_type,
+                "actor": event.actor,
+                "run_id": event.run_id or "",
+                "created_at": event.created_at.isoformat(),
+                "payload_keys": sorted(str(key) for key in payload.keys())[:30],
+            }
+        )
+    return rows
+
+
+def _compact_mapping(value: dict[str, Any], *, max_keys: int) -> dict[str, Any]:
+    compact: dict[str, Any] = {}
+    for key in sorted(value.keys(), key=str)[:max_keys]:
+        item = value[key]
+        if isinstance(item, (str, int, float, bool)) or item is None:
+            compact[str(key)] = item
+        elif isinstance(item, (list, tuple, set)):
+            compact[str(key)] = list(item)[:12]
+        elif isinstance(item, dict):
+            compact[str(key)] = {str(child_key): child_value for child_key, child_value in list(item.items())[:8]}
+        else:
+            compact[str(key)] = str(item)
+    return compact
+
+
+def _model_dump(value: Any) -> dict[str, Any]:
+    if isinstance(value, dict):
+        return value
+    if hasattr(value, "model_dump"):
+        dumped = value.model_dump(mode="json")
+        return dumped if isinstance(dumped, dict) else {}
+    if hasattr(value, "__dict__"):
+        return dict(value.__dict__)
+    return {}
+
+
+def _safe_store_call(callback: Any, default: Any) -> Any:
+    try:
+        return callback()
+    except ContractViolation:
+        return default
 
 
 def _virtual_json_response(

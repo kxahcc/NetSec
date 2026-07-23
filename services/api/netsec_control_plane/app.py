@@ -47,6 +47,7 @@ from netsec_agent_framework import (
     build_agent_context_assembly_chain,
     build_host_node_execution_envelope,
     build_host_node_observation_feedback,
+    build_runtime_task_execution_envelope,
     build_netsec_v2_graph_spec,
     build_netsec_v2_migration_plan,
     compact_agent_execution_envelope,
@@ -624,6 +625,45 @@ class AgentToolLoopTurnResponse(BaseModel):
     evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
 
 
+class AgentToolLoopTurnRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    turn_id: str
+    task_id: str
+    event_id: str
+    host_run_id: str = ""
+    execution_id: str = ""
+    turn_index: int
+    status: str
+    summary: str = ""
+    thought_summary: str = ""
+    chosen_action: str = ""
+    tool_calls: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
+    tool_result_envelope_refs: tuple[str, ...] = Field(default_factory=tuple)
+    evidence_ref_ids: tuple[str, ...] = Field(default_factory=tuple)
+    evidence_judgements: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
+    failure_attribution: dict[str, Any] = Field(default_factory=dict)
+    repair_actions: tuple[str, ...] = Field(default_factory=tuple)
+    reflection_required: bool = False
+    judge_required: bool = False
+    next_action: str = ""
+    actor: str = ""
+    created_at: datetime
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class AgentToolLoopHistoryResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal["netsec.agent_tool_loop_history/1"] = "netsec.agent_tool_loop_history/1"
+    engagement_id: str
+    task_id: str
+    host_run_id: str = ""
+    turns: tuple[AgentToolLoopTurnRecord, ...] = Field(default_factory=tuple)
+    latest_turn: AgentToolLoopTurnRecord | None = None
+    metrics: dict[str, int | str | bool] = Field(default_factory=dict)
+
+
 class AgentRuntimeDispatchDecision(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -859,6 +899,13 @@ class AgentRuntimeWorkerPoolRunnerRecord(BaseModel):
     force: bool = False
     version: str = "v2-alpha"
     message: str = ""
+    runner_kind: str = "worker_pool_runner"
+    dry_run_llm: bool = False
+    execute_tools: bool = False
+    agent_roles: str = ""
+    worker_kinds: str = ""
+    last_task_id: str = ""
+    last_task_status: str = ""
     event_id: str
 
 
@@ -5421,9 +5468,24 @@ def create_app(
                 context_fingerprint = task.context_fingerprint
                 warnings.append("Returned compact task metadata envelope; no production node-specific builder is attached yet.")
             else:
-                raise ContractViolation(
-                    "agent execution envelope is currently available for Host stage LangGraph materialized tasks"
+                context = _build_runtime_task_agent_context(engagement_id, task)
+                envelope = build_runtime_task_execution_envelope(
+                    task=task.model_dump(mode="json"),
+                    agent_context=context.model_dump(mode="json"),
+                    objective=task.objective,
+                    context_plan_summary=_runtime_task_context_plan_summary(context),
+                    framework_context_assembly_summary=_runtime_task_framework_assembly_summary(context),
+                    tool_catalog=context.tool_catalog.model_dump(mode="json"),
+                    tool_result_envelopes=tuple(envelope.model_dump(mode="json") for envelope in context.tool_result_envelopes),
+                    extra_context_refs={
+                        "source": "control_plane_generic_runtime_envelope_builder",
+                        "event_count": len(active_store.list_events(engagement_id)),
+                        "agent_context_warning_count": len(context.context_plan.warnings),
+                    },
                 )
+                envelope_payload = envelope.model_dump(mode="json")
+                context_fingerprint = context.context_fingerprint
+                warnings.append("Built generic production AgentNodeExecutionEnvelope for this runtime worker task.")
         event = active_store.append_event(
             engagement_id,
             event_type="agent_runtime.task_execution_envelope_loaded",
@@ -5576,6 +5638,92 @@ def create_app(
             tool_result_envelope_refs=tool_result_refs,
             evidence_refs=evidence_ref_ids,
         )
+
+    @app.get(
+        "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/tool-loop",
+        response_model=AgentToolLoopHistoryResponse,
+    )
+    def get_agent_runtime_tool_loop_history(
+        engagement_id: str,
+        task_id: str,
+        limit: int = Query(default=50, ge=1, le=500),
+    ) -> AgentToolLoopHistoryResponse:
+        task = _runtime_task_by_id(engagement_id, task_id)
+        turns = _agent_tool_loop_turn_records(active_store.list_events(engagement_id), task_id=task_id, limit=limit)
+        latest = turns[-1] if turns else None
+        return AgentToolLoopHistoryResponse(
+            engagement_id=engagement_id,
+            task_id=task_id,
+            host_run_id=task.host_run_id or "",
+            turns=turns,
+            latest_turn=latest,
+            metrics={
+                "turn_count": len(turns),
+                "tool_call_count": sum(len(turn.tool_calls) for turn in turns),
+                "tool_result_envelope_count": sum(len(turn.tool_result_envelope_refs) for turn in turns),
+                "evidence_ref_count": sum(len(turn.evidence_ref_ids) for turn in turns),
+                "reflection_required_count": sum(1 for turn in turns if turn.reflection_required),
+                "judge_required_count": sum(1 for turn in turns if turn.judge_required),
+                "latest_status": latest.status if latest is not None else "",
+            },
+        )
+
+    def _agent_tool_loop_turn_records(
+        events: tuple[AgentEvent, ...],
+        *,
+        task_id: str,
+        limit: int,
+    ) -> tuple[AgentToolLoopTurnRecord, ...]:
+        records: list[AgentToolLoopTurnRecord] = []
+        for event in events:
+            if event.event_type != "agent_runtime.tool_loop_turn_recorded":
+                continue
+            payload = event.payload if isinstance(event.payload, dict) else {}
+            if str(payload.get("task_id") or "") != task_id:
+                continue
+            records.append(
+                AgentToolLoopTurnRecord(
+                    turn_id=str(payload.get("turn_id") or event.event_id),
+                    task_id=task_id,
+                    event_id=event.event_id,
+                    host_run_id=str(payload.get("host_run_id") or event.run_id or ""),
+                    execution_id=str(payload.get("execution_id") or ""),
+                    turn_index=int(payload.get("turn_index") or 0),
+                    status=str(payload.get("status") or ""),
+                    summary=_compact_event_text(payload.get("summary") or "", 2000),
+                    thought_summary=_compact_event_text(payload.get("thought_summary") or "", 2000),
+                    chosen_action=_compact_event_text(payload.get("chosen_action") or "", 1200),
+                    tool_calls=tuple(
+                        _compact_mapping_for_event(item, limit=10, chars=600)
+                        for item in (payload.get("tool_calls") if isinstance(payload.get("tool_calls"), list) else [])
+                        if isinstance(item, dict)
+                    ),
+                    tool_result_envelope_refs=tuple(_strings_from_any(payload.get("tool_result_envelope_refs"))),
+                    evidence_ref_ids=tuple(_strings_from_any(payload.get("evidence_ref_ids"))),
+                    evidence_judgements=tuple(
+                        dict(item)
+                        for item in (payload.get("evidence_judgements") if isinstance(payload.get("evidence_judgements"), list) else [])
+                        if isinstance(item, dict)
+                    ),
+                    failure_attribution=_compact_mapping_for_event(
+                        payload.get("failure_attribution") if isinstance(payload.get("failure_attribution"), dict) else {},
+                        limit=12,
+                        chars=800,
+                    ),
+                    repair_actions=tuple(_strings_from_any(payload.get("repair_actions"))),
+                    reflection_required=bool(payload.get("reflection_required")),
+                    judge_required=bool(payload.get("judge_required")),
+                    next_action=_compact_event_text(payload.get("next_action") or "", 1200),
+                    actor=event.actor,
+                    created_at=event.created_at,
+                    metadata=_compact_mapping_for_event(
+                        payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {},
+                        limit=12,
+                        chars=500,
+                    ),
+                )
+            )
+        return tuple(sorted(records, key=lambda item: (item.turn_index, item.created_at, item.turn_id))[-limit:])
 
     def _compact_tool_loop_message(message: dict[str, Any]) -> dict[str, Any]:
         compacted: dict[str, Any] = {}
@@ -12387,6 +12535,7 @@ def _worker_pool_runner_record_from_event(
     now = datetime.now(timezone.utc)
     heartbeat_age_seconds = max(0.0, (now - event.created_at).total_seconds())
     online = heartbeat_age_seconds <= stale_after_seconds and status not in {"stopped", "error"}
+    metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
     return AgentRuntimeWorkerPoolRunnerRecord(
         runner_id=str(payload.get("runner_id") or event.actor),
         actor=event.actor,
@@ -12409,6 +12558,13 @@ def _worker_pool_runner_record_from_event(
         force=bool(payload.get("force", False)),
         version=str(payload.get("version") or "v2-alpha"),
         message=str(payload.get("message") or ""),
+        runner_kind=str(metadata.get("runner_kind") or "worker_pool_runner"),
+        dry_run_llm=bool(metadata.get("dry_run_llm", False)),
+        execute_tools=bool(metadata.get("execute_tools", False)),
+        agent_roles=str(metadata.get("agent_roles") or ""),
+        worker_kinds=str(metadata.get("worker_kinds") or ""),
+        last_task_id=str(metadata.get("last_task_id") or ""),
+        last_task_status=str(metadata.get("last_task_status") or ""),
         event_id=event.event_id,
     )
 

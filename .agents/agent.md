@@ -36,4 +36,3 @@ This file is the first stop for AI contributors working in this repository.
 - Do not simplify V2 into a toy harness. If a feature needs staged implementation, land a real contract/service boundary first and keep the plan/status explicit.
 - Keep Metasploit, model provider, OSINT, and other integration settings config-driven so operators do not need repeated manual `export` steps.
 - Use focused tests after meaningful implementation batches. Avoid noisy unrelated test churn.
-

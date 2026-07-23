@@ -286,6 +286,50 @@ curl http://127.0.0.1:8765/engagements/<engagement_id>/readiness
 
 如果需要从 Kali VM 外部访问控制面，不要直接绑定 `0.0.0.0`。当前 alpha 只允许在显式 `--auth-enabled` 时解除非回环绑定保护；正式认证还在后续 P8 硬化阶段。
 
+## 4.1 Agent worker dry-run 与真实执行切换
+
+V2 现在有两类后台 runner：
+
+- `worker-pool-runner`：偏调度器，按 Worker Pool policy 做 safe worker tick、物化/领取/执行安全非 Host worker。
+- `agent-worker-runner`：偏真实 LLM/tool-loop 执行器，领取单个 Runtime task，拉取 `AgentNodeExecutionEnvelope`，让 LLM 决定工具调用，生成 `ToolResultEnvelope`，再把每轮 tool-loop 回写控制面。
+
+迁移到 Kali 后建议按三步走：
+
+1. 先跑 dry-run Agent worker，确认控制面任务、envelope、tool-loop history、heartbeat 和 lease release 都正常，不调用真实模型、不执行 Kali 工具：
+
+```bash
+python -m netsec_control_plane \
+  --agent-worker-run <engagement_id> \
+  --control-plane-url http://127.0.0.1:8765 \
+  --agent-worker-max-tasks 1 \
+  --agent-worker-max-turns 2
+```
+
+2. 配好 Web/API 中的 model provider 或 `runtime/secrets/model-provider.env` 后，再启用真实 LLM，但仍不执行真实工具，让模型只走工具发现和计划回写：
+
+```bash
+python -m netsec_control_plane \
+  --agent-worker-run <engagement_id> \
+  --control-plane-url http://127.0.0.1:8765 \
+  --agent-worker-real-llm \
+  --agent-worker-max-tasks 1 \
+  --agent-worker-max-turns 4
+```
+
+3. 确认工具 registry、scope、速率、授权目标和 dry-run tool-loop 都正确后，再显式启用真实 Tool Runtime：
+
+```bash
+python -m netsec_control_plane \
+  --agent-worker-run <engagement_id> \
+  --control-plane-url http://127.0.0.1:8765 \
+  --agent-worker-real-llm \
+  --agent-worker-execute-tools \
+  --agent-worker-max-tasks 1 \
+  --agent-worker-max-turns 6
+```
+
+Web UI 中可在 Runtime Task detail 点击 `Load Agent envelope` 查看该任务的执行包与 tool-loop 历史。LLM 不需要在主 prompt 中接收全部原始日志；需要状态或原始证据时，使用 `resource_read` 读取 `netsec://current-context`、`netsec://current-session`、`netsec://tool-result-envelope/<id>`、`netsec://event/<id>`、`netsec://evidence/<id>` 或 artifact 片段。
+
 ## 5. 人工验证流程
 
 在 Operator Console 中按顺序验证：
@@ -310,7 +354,7 @@ curl http://127.0.0.1:8765/engagements/<engagement_id>/readiness
 | 16 | 点击 `Prepare Host run` | Host Runs 表为每个选中目标出现独立 `prepared` run；事件流出现 `host_run.prepared` 和 `host_runs.prepared`；此时仍不会自动执行 V1；Flow State 推进到 Host run start |
 | 17 | 检查命令、目标、Scope、风险模式和模型配置后点击 Host Runs 表内 `Start` | scheduler 启动 V1 Host Agent 进程；Host Runs 表显示 `running`、PID 和日志目录；事件流出现 `host_run.started` |
 
-`Preview handoff` 与 `Prepare Host run` 都不会自动启动 V1。它们默认要求目标已批准且已被最新 Web surface assessment 覆盖；缺少覆盖的资产会被控制面阻断。Host handoff/prepare 默认不再固定 `max_steps=3`，深测轮数由本地 runtime 配置与角色模型预算控制。Host runtime 会按角色模型 Profile 或本地 `llm.local_fallback` 构建 provider routes；如果 primary 模型失败或缺少 key，成功切到 fallback 时会在 session/event 中出现 `llm_provider_route_selected`。只有操作者在 Host Runs 表中点击 `Start`，控制面才会启动进程。scheduler 不追加 `--execute` 或 `--confirmed`，高风险动作仍由 V1 原有门控决定。
+`Preview handoff` 与 `Prepare Host run` 都不会自动启动 Host runtime。它们默认要求目标已批准且已被最新 Web surface assessment 覆盖；明确授权的 direct IP/service 目标可作为 Stage2-ready 入口，不强制 Web assessment。Host handoff/prepare 默认不再固定 `max_steps=3`，深测轮数由本地 runtime 配置与角色模型预算控制。Host runtime 会按角色模型 Profile 或本地 `llm.local_fallback` 构建 provider routes；如果 primary 模型失败或缺少 key，成功切到 fallback 时会在 session/event 中出现 `llm_provider_route_selected`。只有操作者在 Host Runs 表中点击 `Start`，控制面才会启动进程。scheduler 不追加 `--execute` 或 `--confirmed`；后续 `agent-worker-runner --agent-worker-execute-tools` 也必须显式启用。
 
 ## 6. 验证结果回填
 
@@ -336,8 +380,8 @@ curl http://127.0.0.1:8765/engagements/<engagement_id>/readiness
 
 ## 7. 当前边界
 
-- V1 runtime 与 `present` legacy 未改动。
-- Host run 当前可从 Web 准备、显式启动、记录 PID/日志路径并持久化状态；V1 checkpoint/证据回传、高危审批队列统一视图和取消/重试属于后续工作包。
+- `present` legacy 输出语义保持冻结；Host Pentest 作为 V2 Stage 2 可继续向统一 LangGraph/Tool Runtime/Knowledge/Skill/Evidence Judge 体系迁移。
+- Host run 当前可从 Web 准备、显式启动、记录 PID/日志路径并持久化状态；Host checkpoint/证据回传、高危审批队列统一视图和取消/重试仍需继续硬化。
 - Web Asset Agent 当前具备被动发现 dry-run 框架、受控本地 runner、归一化、去重、边界确认、多资产审批/拒绝、approved-only Web surface probe、assessment 覆盖 gate、真实执行 artifact 落盘、Nuclei safe policy、Web/API/后台/登录/暴露面基础分类、Web service observations、`hosts_service` relations、Web Security Candidates、Asset Graph alpha 和资产包构建；真实 OSINT connector 执行策略、截图、DNS/ASN/redirect 关系图、模板版本锁定和云暴露面仍在后续工作包。
 - Skill 当前具备 approved registry、上下文推荐和 Web 选择入口；自动草稿生成、脱敏评测和审核发布 UI 已在 alpha 链路中推进，完整离线评测与导入/导出仍在后续工作包。
 - Knowledge 当前具备可插拔 retrieval backend、本地 hybrid 检索、SQL index run 记录和可选 embedding provider（disabled/hash/Ollama/OpenAI-compatible）；`requirements.txt` 会安装 `scikit-learn` 用于 TF-IDF semantic rerank。PostgreSQL/pgvector ANN 查询和联网 Gateway 仍在 P6/P8 前置工作中。

@@ -1540,6 +1540,13 @@ export interface AgentRuntimeWorkerPoolRunnerRecord {
   force: boolean;
   version: string;
   message: string;
+  runner_kind: string;
+  dry_run_llm: boolean;
+  execute_tools: boolean;
+  agent_roles: string;
+  worker_kinds: string;
+  last_task_id: string;
+  last_task_status: string;
   event_id: string;
 }
 
@@ -2517,6 +2524,41 @@ export interface AgentRuntimeTaskExecutionEnvelopeResponse {
   context_fingerprint: string;
   event: AgentEvent | null;
   warnings: string[];
+}
+
+export interface AgentToolLoopTurnRecord {
+  turn_id: string;
+  task_id: string;
+  event_id: string;
+  host_run_id: string;
+  execution_id: string;
+  turn_index: number;
+  status: string;
+  summary: string;
+  thought_summary: string;
+  chosen_action: string;
+  tool_calls: Record<string, unknown>[];
+  tool_result_envelope_refs: string[];
+  evidence_ref_ids: string[];
+  evidence_judgements: Record<string, unknown>[];
+  failure_attribution: Record<string, unknown>;
+  repair_actions: string[];
+  reflection_required: boolean;
+  judge_required: boolean;
+  next_action: string;
+  actor: string;
+  created_at: string;
+  metadata: Record<string, unknown>;
+}
+
+export interface AgentToolLoopHistoryResponse {
+  schema_version: "netsec.agent_tool_loop_history/1";
+  engagement_id: string;
+  task_id: string;
+  host_run_id: string;
+  turns: AgentToolLoopTurnRecord[];
+  latest_turn?: AgentToolLoopTurnRecord | null;
+  metrics: Record<string, number | string | boolean>;
 }
 
 export interface HostRunResumeResponse {

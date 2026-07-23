@@ -1,0 +1,40 @@
+from __future__ import annotations
+
+from typing import Any
+
+from agent.core.models import LLMConfig
+from agent.llm.base import LLMResult, bearer_headers, extract_message_and_tool_calls, extract_usage, post_json
+
+
+class OpenAICompatibleProvider:
+    """Small OpenAI-compatible chat/completions client used by V2 workers.
+
+    DeepSeek already speaks this shape, but V2 role profiles also need to route
+    to OpenAI-compatible gateways such as OpenRouter, SiliconFlow, self-hosted
+    vLLM, or vendor-specific compatible endpoints without adding a provider
+    class for every brand.
+    """
+
+    def __init__(self, config: LLMConfig) -> None:
+        self.config = config
+
+    def chat(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        temperature: float = 0.2,
+        tool_choice: str = "auto",
+    ) -> LLMResult:
+        payload: dict[str, Any] = {
+            "model": self.config.model,
+            "messages": messages,
+            "temperature": temperature,
+        }
+        if tools:
+            payload["tools"] = tools
+            payload["tool_choice"] = tool_choice
+
+        url = self.config.base_url.rstrip("/") + "/" + self.config.api_path.lstrip("/")
+        raw = post_json(url, payload, headers=bearer_headers(self.config.auth_env))
+        message, tool_calls = extract_message_and_tool_calls(raw)
+        return LLMResult(raw=raw, message=message, tool_calls=tool_calls, usage=extract_usage(raw))

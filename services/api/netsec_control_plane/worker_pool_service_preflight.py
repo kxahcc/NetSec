@@ -90,6 +90,9 @@ def run_worker_pool_service_preflight(
         "service_template": repo_root / "deploy" / "systemd" / "netsec-v2-worker-pool@.service",
         "service_wrapper": repo_root / "deploy" / "scripts" / "kali" / "run-worker-pool-service.sh",
         "service_installer": repo_root / "deploy" / "scripts" / "kali" / "install-worker-pool-user-service.sh",
+        "agent_worker_template": repo_root / "deploy" / "systemd" / "netsec-v2-agent-worker@.service",
+        "agent_worker_wrapper": repo_root / "deploy" / "scripts" / "kali" / "run-agent-worker-service.sh",
+        "agent_worker_installer": repo_root / "deploy" / "scripts" / "kali" / "install-agent-worker-user-service.sh",
     }
     missing_sources = tuple(name for name, path in source_paths.items() if not path.exists())
     checks.append(
@@ -117,6 +120,8 @@ def run_worker_pool_service_preflight(
 
     installed_service = home_dir / ".config" / "systemd" / "user" / "netsec-v2-worker-pool@.service"
     env_file = home_dir / ".config" / "netsec-agent" / "v2-worker-pool" / f"{config.engagement_id}.env"
+    installed_agent_worker = home_dir / ".config" / "systemd" / "user" / "netsec-v2-agent-worker@.service"
+    agent_worker_env_file = home_dir / ".config" / "netsec-agent" / "v2-agent-worker" / f"{config.engagement_id}.env"
     checks.append(
         WorkerPoolServicePreflightCheck(
             check_id="user_service_installed",
@@ -141,6 +146,32 @@ def run_worker_pool_service_preflight(
             ),
             remediation="Re-run install-worker-pool-user-service.sh for this engagement id.",
             metadata={"env_file": str(env_file)},
+        )
+    )
+    checks.append(
+        WorkerPoolServicePreflightCheck(
+            check_id="agent_worker_service_installed",
+            status="ok" if installed_agent_worker.exists() else "warn",
+            summary=(
+                f"Agent worker service template is installed at {installed_agent_worker}."
+                if installed_agent_worker.exists()
+                else f"Agent worker service template is not installed at {installed_agent_worker}."
+            ),
+            remediation="Run deploy/scripts/kali/install-agent-worker-user-service.sh <ENGAGEMENT_ID> --repo \"$PWD\".",
+            metadata={"service_path": str(installed_agent_worker)},
+        )
+    )
+    checks.append(
+        WorkerPoolServicePreflightCheck(
+            check_id="agent_worker_environment",
+            status="ok" if agent_worker_env_file.exists() else "warn",
+            summary=(
+                f"Per-engagement Agent worker environment exists at {agent_worker_env_file}."
+                if agent_worker_env_file.exists()
+                else f"Per-engagement Agent worker environment is missing at {agent_worker_env_file}."
+            ),
+            remediation="Re-run install-agent-worker-user-service.sh for this engagement id after configuring model/scope/tool readiness.",
+            metadata={"env_file": str(agent_worker_env_file)},
         )
     )
 
@@ -254,7 +285,13 @@ def run_worker_pool_service_preflight(
     warned = tuple(check for check in checks if check.status == "warn")
     overall: PreflightStatus = "blocked" if blocked else ("warn" if warned else "ok")
     ready_for_service_start = not blocked and installed_service.exists() and env_file.exists()
-    ready_for_background_execution = ready_for_service_start and desired_state == "running" and online_count > 0
+    ready_for_background_execution = (
+        ready_for_service_start
+        and installed_agent_worker.exists()
+        and agent_worker_env_file.exists()
+        and desired_state == "running"
+        and online_count > 0
+    )
     return WorkerPoolServicePreflightSummary(
         engagement_id=config.engagement_id,
         control_plane_url=config.control_plane_url.rstrip("/"),
@@ -269,6 +306,8 @@ def run_worker_pool_service_preflight(
             "source_assets_missing_count": len(missing_sources),
             "service_installed": installed_service.exists(),
             "env_file_present": env_file.exists(),
+            "agent_worker_service_installed": installed_agent_worker.exists(),
+            "agent_worker_env_file_present": agent_worker_env_file.exists(),
             "control_plane_reachable": health.ok,
             "agent_context_plan_ready": agent_context_ready,
             "worker_pool_desired_state": desired_state,

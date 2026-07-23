@@ -56,6 +56,7 @@ from .agent_execution import (
     AgentNodeObservationFeedback,
     build_host_node_execution_envelope,
     build_host_node_observation_feedback,
+    build_runtime_task_execution_envelope,
     compact_agent_execution_envelope,
 )
 from .intake_router import (
@@ -107,6 +108,7 @@ __all__ = [
     "build_agent_context_assembly_chain",
     "build_host_node_execution_envelope",
     "build_host_node_observation_feedback",
+    "build_runtime_task_execution_envelope",
     "compact_agent_execution_envelope",
     "route_operator_intake",
     "global_state_to_langgraph_state",

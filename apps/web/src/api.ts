@@ -272,6 +272,12 @@ export const api = {
         taskId,
       )}/execution-envelope?actor_id=${encodeURIComponent(actorId)}`,
     ),
+  agentRuntimeTaskToolLoop: (engagementId: string, taskId: string, limit = 50) =>
+    requestJson(
+      `/engagements/${encodeURIComponent(engagementId)}/agent-runtime/tasks/${encodeURIComponent(
+        taskId,
+      )}/tool-loop?limit=${encodeURIComponent(String(limit))}`,
+    ),
   pauseAgentRuntimeSession: (engagementId: string, sessionId: string, body: unknown) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/sessions/${encodeURIComponent(sessionId)}:pause`, {
       method: "POST",

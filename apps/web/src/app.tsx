@@ -13,6 +13,7 @@ import type {
   AgentRuntimeSnapshot,
   AgentRuntimeTask,
   AgentRuntimeTaskExecutionEnvelopeResponse,
+  AgentToolLoopHistoryResponse,
   AgentRuntimeTaskCreateRequest,
   AgentRuntimeDispatchLoopRequest,
   AgentRuntimeDispatchLoopResponse,
@@ -385,7 +386,6 @@ function parseNumberRecord(value: string): Record<string, number> {
       }),
   );
 }
-
 function parseScalarRecord(value: string): Record<string, number | string | boolean> {
   const trimmed = value.trim();
   if (!trimmed) {
@@ -1044,7 +1044,8 @@ export default function App() {
   const [hostStageState, setHostStageState] = useState<HostStageFrameworkStateResponse | null>(null);
   const [lastHostStageMaterialize, setLastHostStageMaterialize] = useState<HostStageMaterializeResponse | null>(null);
   const [lastHostStageRun, setLastHostStageRun] = useState<HostStageRunResponse | null>(null);
-  const [lastHostExecutionEnvelope, setLastHostExecutionEnvelope] = useState<AgentRuntimeTaskExecutionEnvelopeResponse | null>(null);
+  const [lastRuntimeTaskExecutionEnvelope, setLastRuntimeTaskExecutionEnvelope] = useState<AgentRuntimeTaskExecutionEnvelopeResponse | null>(null);
+  const [lastRuntimeTaskToolLoop, setLastRuntimeTaskToolLoop] = useState<AgentToolLoopHistoryResponse | null>(null);
   const [recoveryCheckpointInput, setRecoveryCheckpointInput] = useState("latest");
   const [recoveryNotice, setRecoveryNotice] = useState("Select a Host run to inspect recovery state.");
   const [events, setEvents] = useState<AgentEvent[]>([]);
@@ -3407,17 +3408,19 @@ export default function App() {
     );
   }
 
-  async function loadHostExecutionEnvelope(taskId: string) {
+  async function loadRuntimeTaskExecutionEnvelope(taskId: string) {
     if (!currentEngagementId) {
       throw new Error("Create or select an engagement first.");
     }
-    const payload = (await api.agentRuntimeTaskExecutionEnvelope(
-      currentEngagementId,
-      taskId,
-      "web_console",
-    )) as AgentRuntimeTaskExecutionEnvelopeResponse;
-    setLastHostExecutionEnvelope(payload);
-    setRecoveryNotice(`Loaded Agent execution envelope for ${payload.task_id}.`);
+    const [payload, toolLoop] = (await Promise.all([
+      api.agentRuntimeTaskExecutionEnvelope(currentEngagementId, taskId, "web_console"),
+      api.agentRuntimeTaskToolLoop(currentEngagementId, taskId, 50),
+    ])) as [AgentRuntimeTaskExecutionEnvelopeResponse, AgentToolLoopHistoryResponse];
+    setLastRuntimeTaskExecutionEnvelope(payload);
+    setLastRuntimeTaskToolLoop(toolLoop);
+    setRecoveryNotice(
+      `Loaded Agent execution envelope for ${payload.task_id}; ${toolLoop.turns.length} tool-loop turn(s) available.`,
+    );
   }
 
   async function cancelHostRun(runId: string, terminateProcess = true) {
@@ -4569,7 +4572,7 @@ export default function App() {
                 </div>
                 {mcpProbeResult.error ? <p className="warning-box">{mcpProbeResult.error}</p> : null}
                 <p className="muted">
-                  server {compact(String(mcpProbeResult.server_info["name"] || mcpProbeResult.server_info["title"] || "-"), 40)} 路 protocol{" "}
+                  server {compact(String(mcpProbeResult.server_info["name"] || mcpProbeResult.server_info["title"] || "-"), 40)} · protocol{" "}
                   {mcpProbeResult.protocol_version_sent}
                   {mcpProbeResult.protocol_version_accepted ? ` / accepted ${mcpProbeResult.protocol_version_accepted}` : ""}
                 </p>
@@ -5001,7 +5004,7 @@ export default function App() {
                       <span>unregistered {activeAgentToolCatalog.available_unregistered.length}</span>
                     </div>
                     <p className="muted">
-                      Tools path {compact(activeAgentToolCatalog.tools_path, 48)} 路 MCP connectors{" "}
+                      Tools path {compact(activeAgentToolCatalog.tools_path, 48)} · MCP connectors{" "}
                       {compact(activeAgentToolCatalog.mcp_servers_path, 48)}
                     </p>
                     <p className="muted">{compact(activeAgentToolCatalog.discovery_strategy, 260)}</p>
@@ -5892,7 +5895,7 @@ export default function App() {
                 </div>
                 <p className="muted">
                   {runtimeWorkerPool?.next_action ||
-                    "Configure the desired worker-pool state. A future daemon can consume this policy; today the Web tick runs the bounded safe loop explicitly."}
+                    "Configure the desired worker-pool state. External worker-pool and agent-worker services can consume this policy, while the Web tick remains available for manual bounded runs."}
                 </p>
                 <RuntimeDecisionCard decision={runtimeWorkerPool?.latest_decision} compactMode />
                 <div className="form-grid three-col">
@@ -5987,11 +5990,19 @@ export default function App() {
                         </Badge>{" "}
                         <strong>{compact(runner.runner_id, 28)}</strong>
                         <span>
-                          {runner.hostname || "unknown-host"}
+                          {runner.runner_kind || "worker_pool_runner"} · {runner.hostname || "unknown-host"}
                           {runner.process_id ? ` pid ${runner.process_id}` : ""} · ticks {runner.tick_count} / executed{" "}
                           {runner.executed_count} / skipped {runner.skipped_count} · last seen{" "}
                           {Math.round(runner.heartbeat_age_seconds)}s ago
                         </span>
+                        {runner.runner_kind === "agent_worker_runner" ? (
+                          <span>
+                            {" "}
+                            · LLM {runner.dry_run_llm ? "dry-run" : "real"} · tools{" "}
+                            {runner.execute_tools ? "execute" : "dry-run"}
+                            {runner.last_task_id ? ` · last task ${compact(runner.last_task_id, 18)} ${runner.last_task_status}` : ""}
+                          </span>
+                        ) : null}
                         {runner.message ? <span> · {runner.message}</span> : null}
                       </p>
                     ))
@@ -7057,9 +7068,118 @@ export default function App() {
                             Failed
                           </button>
                           <button onClick={() => focusRuntimeTask(selectedRuntimeTask)}>Load into editor</button>
+                          <button
+                            onClick={() =>
+                              runAction(
+                                () => loadRuntimeTaskExecutionEnvelope(selectedRuntimeTask.task_id),
+                                "Load Agent execution envelope failed",
+                              )
+                            }
+                          >
+                            Load Agent envelope
+                          </button>
                           <button onClick={() => setSelectedRuntimeTaskId("")}>Clear selection</button>
                         </div>
                         <p className="muted">{runtimeNotice}</p>
+                        {lastRuntimeTaskExecutionEnvelope?.task_id === selectedRuntimeTask.task_id ? (
+                          <details open>
+                            <summary>Agent execution envelope</summary>
+                            <div className="worker-report">
+                              {(() => {
+                                const envelope = lastRuntimeTaskExecutionEnvelope.execution_envelope;
+                                const patterns = stringArrayValue(envelope.reasoning_patterns, 6);
+                                const toolIntents = objectArrayValue(envelope.tool_intents, 8);
+                                const resourceReads = objectArrayValue(envelope.resource_read_plan, 6);
+                                const criteria = stringArrayValue(envelope.success_criteria, 4);
+                                const requirements = stringArrayValue(envelope.evidence_requirements, 4);
+                                return (
+                                  <>
+                                    <div className="worker-report-head">
+                                      <strong>{String(envelope.node_title || envelope.node_id || "Agent task")}</strong>
+                                      <div className="summary-strip">
+                                        <Badge tone="neutral">{String(envelope.agent_role || selectedRuntimeTask.agent_role)}</Badge>
+                                        <Badge tone="ready">{String(envelope.node_id || selectedRuntimeTask.worker_kind)}</Badge>
+                                      </div>
+                                    </div>
+                                    <p className="muted">
+                                      {patterns.join(" + ") || "planned"} · tools {toolIntents.length} · resources {resourceReads.length} · ctx{" "}
+                                      {compact(lastRuntimeTaskExecutionEnvelope.context_fingerprint, 18)}
+                                    </p>
+                                    {toolIntents.length ? (
+                                      <p className="muted">
+                                        Tool intents:{" "}
+                                        {toolIntents
+                                          .map((tool) => `${String(tool.tool_id || "-")}${Boolean(tool.requires_human_gate) ? "(gate)" : ""}`)
+                                          .join(", ")}
+                                      </p>
+                                    ) : null}
+                                    {resourceReads.length ? (
+                                      <p className="muted">
+                                        Resource reads:{" "}
+                                        {resourceReads
+                                          .map((read) => `${String(read.mode || "head")}:${compact(String(read.uri || ""), 46)}`)
+                                          .join(", ")}
+                                      </p>
+                                    ) : null}
+                                    <ul className="compact-list">
+                                      {criteria.map((item) => (
+                                        <li key={`criteria-${item}`}>{compact(item, 160)}</li>
+                                      ))}
+                                      {requirements.map((item) => (
+                                        <li key={`req-${item}`}>
+                                          <Badge tone="neutral">evidence</Badge> {compact(item, 160)}
+                                        </li>
+                                      ))}
+                                    </ul>
+                                    {lastRuntimeTaskExecutionEnvelope.warnings.length ? (
+                                      <p className="muted">Warnings: {lastRuntimeTaskExecutionEnvelope.warnings.slice(0, 3).join(" / ")}</p>
+                                    ) : null}
+                                  </>
+                                );
+                              })()}
+                            </div>
+                          </details>
+                        ) : null}
+                        {lastRuntimeTaskToolLoop?.task_id === selectedRuntimeTask.task_id ? (
+                          <details open>
+                            <summary>LLM tool-loop turns</summary>
+                            <div className="summary-strip">
+                              <span>{String(lastRuntimeTaskToolLoop.metrics.turn_count || 0)} turn(s)</span>
+                              <span>{String(lastRuntimeTaskToolLoop.metrics.tool_call_count || 0)} tool call(s)</span>
+                              <span>{String(lastRuntimeTaskToolLoop.metrics.tool_result_envelope_count || 0)} envelope(s)</span>
+                              <span>{String(lastRuntimeTaskToolLoop.metrics.latest_status || "none")}</span>
+                            </div>
+                            <ul className="compact-list">
+                              {lastRuntimeTaskToolLoop.turns.slice(-8).map((turn) => (
+                                <li key={turn.turn_id}>
+                                  <div className="summary-strip">
+                                    <strong>Turn {turn.turn_index}</strong>
+                                    <Badge tone={runtimeTaskTone(turn.status)}>{turn.status}</Badge>
+                                    {turn.reflection_required ? <Badge tone="warn">reflection</Badge> : null}
+                                    {turn.judge_required ? <Badge tone="neutral">judge</Badge> : null}
+                                  </div>
+                                  <p className="muted">{compact(turn.summary || turn.thought_summary || turn.chosen_action, 220)}</p>
+                                  {turn.tool_calls.length ? (
+                                    <p className="muted">
+                                      Tools:{" "}
+                                      {turn.tool_calls
+                                        .slice(0, 6)
+                                        .map((call) => `${String(call.tool_id || call.call_id || "tool")}:${String(call.status || "")}`)
+                                        .join(", ")}
+                                    </p>
+                                  ) : null}
+                                  {turn.tool_result_envelope_refs.length || turn.repair_actions.length ? (
+                                    <p className="muted">
+                                      Envelopes {turn.tool_result_envelope_refs.slice(0, 4).map((ref) => compact(ref, 28)).join(", ") || "none"}
+                                      {turn.repair_actions.length ? ` · repairs ${turn.repair_actions.slice(0, 3).join(", ")}` : ""}
+                                    </p>
+                                  ) : null}
+                                </li>
+                              ))}
+                              {!lastRuntimeTaskToolLoop.turns.length ? <Empty>No tool-loop turns recorded for this task yet.</Empty> : null}
+                            </ul>
+                          </details>
+                        ) : null}
                       </div>
                     </div>
                     <details open>
@@ -8623,7 +8743,7 @@ export default function App() {
                             className="ghost"
                             onClick={() =>
                               runAction(
-                                () => loadHostExecutionEnvelope(task.task_id),
+                                () => loadRuntimeTaskExecutionEnvelope(task.task_id),
                                 "Load Host Agent execution envelope failed",
                               )
                             }
@@ -8649,10 +8769,10 @@ export default function App() {
                     : ""}
                 </p>
               ) : null}
-              {lastHostExecutionEnvelope?.host_run_id === selectedHostRun.run_id ? (
+              {lastRuntimeTaskExecutionEnvelope?.host_run_id === selectedHostRun.run_id ? (
                 <div className="worker-report">
                   {(() => {
-                    const envelope = lastHostExecutionEnvelope.execution_envelope;
+                    const envelope = lastRuntimeTaskExecutionEnvelope.execution_envelope;
                     const patterns = stringArrayValue(envelope.reasoning_patterns, 5);
                     const toolIntents = objectArrayValue(envelope.tool_intents, 6);
                     const resourceReads = objectArrayValue(envelope.resource_read_plan, 4);
@@ -8666,7 +8786,7 @@ export default function App() {
                         </div>
                         <p className="muted">
                           {patterns.join(" + ") || "planned"} · tools {toolIntents.length} · resources {resourceReads.length} · ctx{" "}
-                          {compact(lastHostExecutionEnvelope.context_fingerprint, 16)}
+                          {compact(lastRuntimeTaskExecutionEnvelope.context_fingerprint, 16)}
                         </p>
                         {toolIntents.length ? (
                           <p className="muted">
@@ -9108,7 +9228,7 @@ export default function App() {
                 <p>
                   Model {hostRunRecovery.session_index.llm_provider || "-"} / {hostRunRecovery.session_index.llm_model || "-"} ·{" "}
                   {hostRunRecovery.session_index.last_control_action || "no control action"}{" "}
-                  {hostRunRecovery.session_index.last_control_reason ? `— ${hostRunRecovery.session_index.last_control_reason}` : ""}
+                  {hostRunRecovery.session_index.last_control_reason ? `鈥?${hostRunRecovery.session_index.last_control_reason}` : ""}
                 </p>
                 <p>
                   LLM usage {tokenText(hostRunRecovery.llm_usage?.totals?.total_tokens)} tokens ·{" "}
@@ -9200,7 +9320,7 @@ export default function App() {
                     Cancel run
                   </button>
                 </div>
-                <p className="muted">Use “latest” to resume from the most recent checkpoint, or pick one from the trail below.</p>
+                <p className="muted">Use 鈥渓atest鈥?to resume from the most recent checkpoint, or pick one from the trail below.</p>
               </div>
 
               <h3>LLM budget and routes</h3>
