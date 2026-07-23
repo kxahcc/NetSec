@@ -3,7 +3,9 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any, NotRequired, TypedDict
 
+from .graph_semantics import build_node_patch
 from .graph_spec import build_netsec_v2_graph_spec
+from .models import AgentGraphNode
 from .state import NetSecAgentGlobalState
 
 
@@ -12,24 +14,36 @@ class AgentFrameworkDependencyError(RuntimeError):
 
 
 class NetSecV2GraphState(TypedDict, total=False):
+    schema_version: str
     engagement_id: str
+    graph_thread_id: str
+    branch_id: str
+    parent_branch_id: str
+    current_node: str
+    current_phase: str
+    autonomy_mode: str
     operator_intent: str
     scope_snapshot_id: str
+    candidate_asset_ids: list[str]
     approved_asset_ids: list[str]
     web_assessment_id: str
     selected_target_ids: list[str]
     host_run_ids: list[str]
+    active_worker_ids: list[str]
     evidence_refs: list[str]
     skill_refs: list[str]
+    loaded_skill_names: list[str]
     knowledge_refs: list[str]
     blockers: list[str]
     next_action: str
-    current_node: str
     visited_nodes: NotRequired[list[str]]
     pending_interrupt_ids: NotRequired[list[str]]
     repair_actions: NotRequired[list[str]]
     context_cache_key: NotRequired[str]
     tool_manifest_hashes: NotRequired[list[str]]
+    conversation_memory_refs: NotRequired[list[str]]
+    metrics: NotRequired[dict[str, int | float | str | bool]]
+    metadata: NotRequired[dict[str, Any]]
 
 
 NodeHandler = Callable[[NetSecV2GraphState], dict[str, Any]]
@@ -39,6 +53,7 @@ def compile_netsec_v2_langgraph(
     *,
     node_handlers: dict[str, NodeHandler] | None = None,
     checkpointer: Any | None = None,
+    entrypoint: str | None = None,
 ) -> Any:
     """Compile the canonical NetSec V2 graph as a LangGraph StateGraph.
 
@@ -60,7 +75,7 @@ def compile_netsec_v2_langgraph(
     graph = StateGraph(NetSecV2GraphState)
     for node in spec.nodes:
         graph.add_node(node.node_id, handlers.get(node.node_id, _default_node_handler(node.node_id)))
-    graph.set_entry_point(spec.entrypoint)
+    graph.set_entry_point(entrypoint or spec.entrypoint)
     graph.add_edge("operator_intake", "scope_confirmation")
     graph.add_conditional_edges(
         "scope_confirmation",
@@ -106,24 +121,114 @@ def compile_netsec_v2_langgraph(
 
 def global_state_to_langgraph_state(state: NetSecAgentGlobalState) -> NetSecV2GraphState:
     return {
+        "schema_version": state.schema_version,
         "engagement_id": state.engagement_id,
+        "graph_thread_id": state.graph_thread_id,
+        "branch_id": state.branch_id,
+        "parent_branch_id": state.parent_branch_id,
+        "current_node": state.current_node,
+        "current_phase": state.current_phase,
+        "autonomy_mode": state.autonomy_mode,
         "operator_intent": state.operator_intent,
         "scope_snapshot_id": state.scope_snapshot_id,
+        "candidate_asset_ids": list(state.candidate_asset_ids),
         "approved_asset_ids": list(state.approved_asset_ids),
         "web_assessment_id": state.web_assessment_id,
         "selected_target_ids": list(state.selected_target_ids),
         "host_run_ids": list(state.host_run_ids),
+        "active_worker_ids": list(state.active_worker_ids),
         "evidence_refs": list(state.evidence_refs),
         "skill_refs": list(state.skill_refs),
+        "loaded_skill_names": list(state.loaded_skill_names),
         "knowledge_refs": list(state.knowledge_refs),
         "blockers": list(state.blockers),
         "next_action": state.next_action,
-        "current_node": state.current_node,
         "pending_interrupt_ids": list(state.pending_interrupt_ids),
         "repair_actions": list(state.repair_actions),
         "context_cache_key": state.context_cache_key,
         "tool_manifest_hashes": list(state.tool_manifest_hashes),
+        "conversation_memory_refs": list(state.conversation_memory_refs),
+        "metrics": dict(state.metrics),
+        "metadata": dict(state.metadata),
     }
+
+
+def langgraph_state_to_global_state(
+    graph_state: NetSecV2GraphState,
+    *,
+    base_state: NetSecAgentGlobalState,
+) -> NetSecAgentGlobalState:
+    """Merge a LangGraph state snapshot back into the canonical NetSec state."""
+
+    updates: dict[str, Any] = {}
+    for field in (
+        "engagement_id",
+        "graph_thread_id",
+        "branch_id",
+        "parent_branch_id",
+        "current_node",
+        "current_phase",
+        "autonomy_mode",
+        "operator_intent",
+        "scope_snapshot_id",
+        "web_assessment_id",
+        "context_cache_key",
+        "next_action",
+    ):
+        if field in graph_state:
+            updates[field] = graph_state.get(field) or ""
+    for field in (
+        "candidate_asset_ids",
+        "approved_asset_ids",
+        "selected_target_ids",
+        "host_run_ids",
+        "active_worker_ids",
+        "pending_interrupt_ids",
+        "evidence_refs",
+        "knowledge_refs",
+        "skill_refs",
+        "loaded_skill_names",
+        "tool_manifest_hashes",
+        "conversation_memory_refs",
+        "blockers",
+        "repair_actions",
+    ):
+        if field in graph_state:
+            updates[field] = tuple(str(item) for item in (graph_state.get(field) or []))
+    if "metrics" in graph_state:
+        updates["metrics"] = dict(graph_state.get("metrics") or {})
+    metadata = dict(base_state.metadata)
+    metadata.update(dict(graph_state.get("metadata") or {}))
+    if "visited_nodes" in graph_state:
+        metadata["langgraph_visited_nodes"] = list(graph_state.get("visited_nodes") or [])
+    updates["metadata"] = metadata
+    return base_state.model_copy(update=updates)
+
+
+def build_netsec_dry_run_node_handlers() -> dict[str, NodeHandler]:
+    """Build LangGraph handlers that preserve NetSec's dry-run transition semantics.
+
+    These are framework-native handlers, not production scanner actions. They
+    let the Control Plane execute the compiled graph, emit per-node updates and
+    validate HITL/checkpoint behavior while individual Web/Host services are
+    wired into the same node contracts.
+    """
+
+    spec = build_netsec_v2_graph_spec()
+    return {node.node_id: _dry_run_node_handler(node) for node in spec.nodes}
+
+
+def _dry_run_node_handler(node: AgentGraphNode) -> NodeHandler:
+    node_id = node.node_id
+
+    def handler(state: NetSecV2GraphState) -> dict[str, Any]:
+        global_state = langgraph_state_to_global_state(state, base_state=NetSecAgentGlobalState())
+        patch = _graph_patch(build_node_patch(node, global_state))
+        visited = [*state.get("visited_nodes", []), node_id]
+        patch["visited_nodes"] = visited
+        return patch
+
+    return handler
 
 
 def _default_node_handler(node_id: str) -> NodeHandler:
@@ -136,6 +241,18 @@ def _default_node_handler(node_id: str) -> NodeHandler:
         }
 
     return handler
+
+
+def _graph_patch(patch: dict[str, Any]) -> dict[str, Any]:
+    converted: dict[str, Any] = {}
+    for key, value in patch.items():
+        if isinstance(value, tuple):
+            converted[key] = list(value)
+        elif isinstance(value, dict):
+            converted[key] = dict(value)
+        else:
+            converted[key] = value
+    return converted
 
 
 def _route_after_scope(state: NetSecV2GraphState) -> str:

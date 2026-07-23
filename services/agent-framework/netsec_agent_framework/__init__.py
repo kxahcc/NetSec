@@ -33,6 +33,11 @@ from .runtime import (
     AgentGraphRunResponse,
     run_netsec_v2_graph,
 )
+from .langgraph_backend import (
+    build_netsec_dry_run_node_handlers,
+    global_state_to_langgraph_state,
+    langgraph_state_to_global_state,
+)
 
 __all__ = [
     "AgentFrameworkComponent",
@@ -59,6 +64,9 @@ __all__ = [
     "default_state_lanes",
     "detect_agent_framework_stack",
     "compile_host_pentest_langgraph",
+    "build_netsec_dry_run_node_handlers",
+    "global_state_to_langgraph_state",
     "host_stage_state_to_langgraph_state",
+    "langgraph_state_to_global_state",
     "run_netsec_v2_graph",
 ]

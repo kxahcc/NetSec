@@ -27,8 +27,10 @@ from netsec_agent_framework import AgentGraphRunRequest, run_netsec_v2_graph  # 
 from netsec_agent_framework.host_stage_graph import compile_host_pentest_langgraph  # noqa: E402
 from netsec_agent_framework.langgraph_backend import (  # noqa: E402
     AgentFrameworkDependencyError,
+    build_netsec_dry_run_node_handlers,
     compile_netsec_v2_langgraph,
     global_state_to_langgraph_state,
+    langgraph_state_to_global_state,
 )
 from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore, ServerSettings, create_app  # noqa: E402
 from netsec_v2_contracts import (  # noqa: E402
@@ -99,6 +101,18 @@ def test_global_state_maps_to_langgraph_state_without_losing_agent_controls() ->
     assert graph_state["host_run_ids"] == ["host-run-1"]
     assert graph_state["pending_interrupt_ids"] == ["approve_high_risk_host_action"]
     assert graph_state["tool_manifest_hashes"] == ["abc123"]
+    restored = langgraph_state_to_global_state(
+        {
+            **graph_state,
+            "current_phase": "host_pentest",
+            "active_worker_ids": ["host_pentest"],
+            "visited_nodes": ["operator_intake", "host_pentest"],
+        },
+        base_state=state,
+    )
+    assert restored.current_phase == "host_pentest"
+    assert restored.active_worker_ids == ("host_pentest",)
+    assert restored.metadata["langgraph_visited_nodes"] == ["operator_intake", "host_pentest"]
 
 
 def test_host_stage_state_maps_to_langgraph_and_host_subgraph_compiles_or_reports_missing_dependency() -> None:
@@ -174,6 +188,9 @@ def test_graph_runtime_can_reach_host_stage_and_report_when_state_is_confirmed()
     )
 
     assert response.status == "completed"
+    if detect_agent_framework_stack().ready:
+        assert response.backend == "langgraph"
+        assert any("Compiled LangGraph backend executed" in note for note in response.notes)
     assert response.final_state.current_node == "report_recovery"
     assert response.final_state.current_phase == "reporting"
     assert [item.node_id for item in response.node_runs] == [
@@ -191,12 +208,27 @@ def test_graph_runtime_can_reach_host_stage_and_report_when_state_is_confirmed()
 
 def test_langgraph_compile_reports_missing_dependency_or_compiles() -> None:
     try:
-        graph = compile_netsec_v2_langgraph()
+        graph = compile_netsec_v2_langgraph(node_handlers=build_netsec_dry_run_node_handlers())
     except AgentFrameworkDependencyError as exc:
         assert "LangGraph is not installed" in str(exc)
         return
     result = graph.invoke({"engagement_id": "eng-1", "scope_snapshot_id": "scope-1", "web_assessment_id": "assess-1"})
     assert "visited_nodes" in result
+    host_entry_graph = compile_netsec_v2_langgraph(
+        node_handlers=build_netsec_dry_run_node_handlers(),
+        entrypoint="host_pentest",
+    )
+    host_result = host_entry_graph.invoke(
+        {
+            "engagement_id": "eng-1",
+            "current_node": "host_pentest",
+            "scope_snapshot_id": "scope-1",
+            "web_assessment_id": "assess-1",
+            "host_run_ids": ["host-run-1"],
+            "evidence_refs": ["ev-1"],
+        }
+    )
+    assert host_result["visited_nodes"][0] == "host_pentest"
 
 
 def test_control_plane_exposes_agent_framework_overview() -> None:
