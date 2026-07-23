@@ -59,6 +59,7 @@ from netsec_v2_contracts import (  # noqa: E402
     AgentActionCandidate,
     AgentActionCandidateStatus,
     AgentActionRisk,
+    AssetRelation,
     AssetStatus,
     AssetType,
     CandidateFinding,
@@ -70,6 +71,7 @@ from netsec_v2_contracts import (  # noqa: E402
     HostRunStatus,
     PentestHandoff,
     PentestTarget,
+    RelationType,
     RunIsolation,
     TargetBinding,
     ToolArtifactReference,
@@ -1217,9 +1219,32 @@ def test_control_plane_api_controls_agent_runtime_session_pause_continue_and_for
 
 
 def test_control_plane_api_returns_agent_runtime_session_cockpit() -> None:
-    client = TestClient(create_app())
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store))
     engagement_id = "eng-agent-runtime-session-cockpit-1"
     client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    intake_plan = client.post(
+        "/operator-intake:plan",
+        json={
+            "message": "Authorized web assessment for example.test, then let me decide whether to continue to Host testing.",
+            "online_search": "auto",
+            "skill_mode": "auto",
+            "knowledge_enabled": True,
+        },
+    ).json()
+    store.append_event(
+        engagement_id,
+        event_type="operator_intake.committed",
+        actor="operator",
+        payload={
+            "schema_version": intake_plan["schema_version"],
+            "plan_id": intake_plan["plan_id"],
+            "plan": intake_plan,
+            "operator_message": intake_plan["normalized_goal"],
+            "message_hash": intake_plan["message_hash"],
+            "start_phase": intake_plan["start_phase"],
+        },
+    )
     created = client.post(
         f"/engagements/{engagement_id}/agent-runtime/tasks",
         json={
@@ -1301,6 +1326,25 @@ def test_control_plane_api_returns_agent_runtime_session_cockpit() -> None:
     assert operation_ids["load_tool_loop"]["enabled"] is True
     assert operation_ids["retry_focus_task"]["enabled"] is True
     assert operation_ids["review_action_queue"]["enabled"] is True
+    assert payload["context_connectors"]["operator_intake_plan_id"] == intake_plan["plan_id"]
+    assert payload["context_connectors"]["operator_intake_route"] == intake_plan["start_phase"]
+    assert "example.test" in payload["context_connectors"]["operator_goal"]
+    assert payload["context_connectors"]["model_route"] == payload["session"]["model_route"]
+    assert payload["context_connectors"]["context_overflow_state"] in {"ok", "watch", "compress", "blocked"}
+    assert "knowledge_skill" in payload["context_connectors"]["context_sections"]
+    assert payload["context_connectors"]["active_knowledge_source_count"] >= 0
+    assert payload["context_connectors"]["approved_skill_count"] >= 0
+    assert {target["target_id"] for target in payload["navigation_targets"]} >= {
+        "focus_task",
+        "tool_loop",
+        "action_queue",
+        "evidence",
+        "knowledge",
+        "skills",
+        "report",
+    }
+    assert payload["event_cursor"]
+    assert payload["event_count"] >= 1
     assert payload["metrics"]["action_count"] >= 1
     assert payload["snapshot"]["tasks"]
 
@@ -3830,6 +3874,80 @@ def test_control_plane_api_returns_asset_graph_for_stage1_assessment() -> None:
     assert graph_after_assessment.json()["edges"][0]["source_id"] == asset_id
     assert graph_after_assessment.json()["edges"][0]["relation_type"] == "hosts_service"
     assert "evidence_ids" in graph_after_assessment.json()["edges"][0]
+
+
+def test_control_plane_api_merges_passive_relations_into_asset_graph_and_handoff_package() -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store))
+    engagement_id = "eng-passive-relations-api-1"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    ingested = client.post(
+        f"/engagements/{engagement_id}/assets:ingest",
+        json={
+            "discoveries": [
+                {
+                    "asset_type": "subdomain",
+                    "value": "www.example.test",
+                    "source_id": "subfinder:crtsh",
+                    "source_type": "subfinder",
+                    "risk_flags": ["cdn"],
+                }
+            ]
+        },
+    )
+    asset_id = ingested.json()["assets"][0]["asset_id"]
+    passive_relation = AssetRelation(
+        relation_id="rel_passive_cname_1",
+        from_asset_id=asset_id,
+        to_asset_id="cname:edge.example.net",
+        relation_type=RelationType.CNAME_TO,
+        confidence=0.75,
+    )
+    store.append_event(
+        engagement_id,
+        event_type="passive_discovery.completed",
+        actor="web_asset_agent",
+        payload={
+            "discovery_count": 1,
+            "relation_count": 1,
+            "connector_names": ["subfinder"],
+            "relations": [passive_relation.model_dump(mode="json")],
+            "dry_run": False,
+            "warnings": [],
+            "truncated": False,
+        },
+    )
+
+    graph_before_probe = client.get(f"/engagements/{engagement_id}/asset-graph")
+    client.post(f"/engagements/{engagement_id}/assets:approve", json={"asset_ids": [asset_id], "actor_id": "operator"})
+    probed = client.post(
+        f"/engagements/{engagement_id}/web-surface:probe",
+        json={
+            "asset_ids": [asset_id],
+            "actor_id": "operator",
+            "profile": {
+                "dry_run": True,
+                "include_tlsx": False,
+                "include_wafw00f": False,
+                "include_cdncheck": False,
+            },
+        },
+    )
+    preview = client.post(
+        f"/engagements/{engagement_id}/handoffs:preview",
+        json={"asset_ids": [asset_id], "actor_id": "operator", "max_steps": 3},
+    )
+
+    assert graph_before_probe.status_code == 200
+    assert any(edge["relation_type"] == "cname_to" for edge in graph_before_probe.json()["edges"])
+    assert any(node["node_id"] == "cname:edge.example.net" for node in graph_before_probe.json()["nodes"])
+    assert probed.status_code == 200
+    assert {relation["relation_type"] for relation in probed.json()["relations"]} >= {"cname_to", "hosts_service"}
+    assert preview.status_code == 200
+    assert {relation["relation_type"] for relation in preview.json()["package"]["relations"]} >= {
+        "cname_to",
+        "hosts_service",
+    }
 
 
 def test_control_plane_api_returns_unified_report_preview_without_secret_leakage() -> None:

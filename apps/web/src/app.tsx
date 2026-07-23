@@ -3427,7 +3427,7 @@ export default function App() {
 
   async function runPassiveDiscovery() {
     if (!currentEngagementId) throw new Error("Create or select an engagement first.");
-    await api.passiveDiscovery(currentEngagementId, {
+    const payload = (await api.passiveDiscovery(currentEngagementId, {
       actor_id: "web_asset_agent",
       ingest_candidates: passiveForm.ingestCandidates,
       profile: {
@@ -3435,8 +3435,12 @@ export default function App() {
         dry_run: passiveForm.dryRun,
         include_scope_seeds: passiveForm.includeScopeSeeds,
       },
-    });
-    await afterMutation("Passive discovery completed and candidates were refreshed.");
+    })) as { run?: { discoveries?: unknown[]; relations?: unknown[] }; ingestion?: { assets?: unknown[] } | null };
+    await afterMutation(
+      `Passive discovery completed: ${payload.run?.discoveries?.length || 0} candidate(s), ${
+        payload.run?.relations?.length || 0
+      } relation(s), ${payload.ingestion?.assets?.length || 0} ingested asset(s).`,
+    );
   }
 
   async function runWebSurfaceProbe() {
@@ -7827,6 +7831,53 @@ export default function App() {
                             <span>{cockpit.worker_pool.active_lease_count} lease(s)</span>
                             <span>{cockpit.runners.filter((runner) => runner.online).length}/{cockpit.runners.length} runner(s) online</span>
                             <span>report {compact(cockpit.report_id || "current", 20)}</span>
+                            <span>events {cockpit.event_count}</span>
+                          </div>
+                          <div className="callout subtle">
+                            <div className="worker-report-head">
+                              <strong>Context connectors</strong>
+                              <div className="summary-strip">
+                                <Badge tone={cockpit.context_connectors.operator_intake_plan_id ? "ok" : "neutral"}>
+                                  intake {cockpit.context_connectors.operator_intake_plan_id ? "loaded" : "none"}
+                                </Badge>
+                                <Badge tone={cockpit.context_connectors.context_overflow_state === "ok" ? "ok" : "warn"}>
+                                  ctx {cockpit.context_connectors.context_overflow_state || "unknown"}
+                                </Badge>
+                                <Badge tone={cockpit.context_connectors.context_cache_enabled ? "ok" : "neutral"}>
+                                  cache {cockpit.context_connectors.context_cache_enabled ? "on" : "off"}
+                                </Badge>
+                              </div>
+                            </div>
+                            <p className="muted">
+                              Route {compact(cockpit.context_connectors.model_route || cockpit.session.model_route || "default", 80)} ·
+                              Knowledge {cockpit.context_connectors.knowledge_default || "default"} / search{" "}
+                              {cockpit.context_connectors.online_search_default || "operator"} / skills{" "}
+                              {cockpit.context_connectors.skill_loading_default || "recommend"}
+                            </p>
+                            {cockpit.context_connectors.operator_goal ? (
+                              <p className="muted">Goal: {compact(cockpit.context_connectors.operator_goal, 220)}</p>
+                            ) : null}
+                            <div className="summary-strip">
+                              <span>{cockpit.context_connectors.active_knowledge_source_count} active knowledge source(s)</span>
+                              <span>{cockpit.context_connectors.approved_skill_count} approved skill(s)</span>
+                              <span>{cockpit.context_connectors.retrieved_knowledge_ref_count} retrieved ref(s)</span>
+                              <span>{cockpit.context_connectors.loaded_skill_ref_count} loaded skill ref(s)</span>
+                            </div>
+                            {cockpit.navigation_targets.length ? (
+                              <div className="summary-strip">
+                                {cockpit.navigation_targets.slice(0, 8).map((target) => (
+                                  <button
+                                    key={target.target_id}
+                                    className="mini"
+                                    disabled={!target.enabled}
+                                    title={target.reason}
+                                    onClick={() => setNotice(`${target.label}: ${target.reason}`)}
+                                  >
+                                    {target.label}
+                                  </button>
+                                ))}
+                              </div>
+                            ) : null}
                           </div>
                           {cockpit.latest_tool_loop ? (
                             <p className="muted">

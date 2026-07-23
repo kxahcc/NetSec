@@ -58,12 +58,44 @@ def test_parse_subfinder_jsonl_collects_hosts_and_warnings() -> None:
     assert len(parsed.warnings) == 2
 
 
+def test_parse_subfinder_jsonl_extracts_dns_asn_certificate_relations_and_boundary_flags() -> None:
+    parsed = parse_subfinder_jsonl(
+        '{"host":"WWW.Example.Test","source":"crtsh","ip":"198.51.100.10",'
+        '"cname":"edge.vendor.test","asn":{"number":"AS64500"},'
+        '"certificate_names":["www.example.test","api.example.test"],'
+        '"provider":"CloudFront shared edge"}',
+        source_uri="subfinder -d example.test -json",
+    )
+
+    relation_pairs = {(relation.relation_type.value, relation.to_asset_id) for relation in parsed.relations}
+
+    assert parsed.discoveries[0].risk_flags == ("cdn", "shared_ip")
+    assert ("resolves_to", "ip:198.51.100.10") in relation_pairs
+    assert ("cname_to", "cname:edge.vendor.test") in relation_pairs
+    assert ("belongs_to_asn", "asn:as64500") in relation_pairs
+    assert ("certificate_names", "cert-name:api.example.test") in relation_pairs
+
+
 def test_parse_amass_jsonl_uses_name_field() -> None:
     parsed = parse_amass_jsonl('{"name":"dev.example.test","source":"dns"}')
 
     assert len(parsed.discoveries) == 1
     assert parsed.discoveries[0].value == "dev.example.test"
     assert parsed.discoveries[0].source_type == "amass_passive"
+
+
+def test_parse_amass_jsonl_extracts_address_relations_from_nested_output() -> None:
+    parsed = parse_amass_jsonl(
+        '{"name":"dev.example.test","source":"dns",'
+        '"addresses":[{"ip":"203.0.113.5","asn":64501,"desc":"Example Cloud"}],'
+        '"dns_records":[{"type":"CNAME","rrdata":"dev.cdn.example.net"}]}'
+    )
+
+    relation_pairs = {(relation.relation_type.value, relation.to_asset_id) for relation in parsed.relations}
+
+    assert ("resolves_to", "ip:203.0.113.5") in relation_pairs
+    assert ("belongs_to_asn", "asn:as64501") in relation_pairs
+    assert ("cname_to", "cname:dev.cdn.example.net") in relation_pairs
 
 
 def test_passive_discovery_worker_deduplicates_and_enforces_passive_quota() -> None:
@@ -126,6 +158,25 @@ def test_passive_discovery_worker_can_execute_with_injected_runner() -> None:
 
     assert [discovery.value for discovery in result.discoveries] == ["runner.example.test"]
     assert result.planned_commands[0].connector_name == "subfinder"
+
+
+def test_passive_discovery_worker_carries_relation_matrix_for_ingested_candidates() -> None:
+    parsed = parse_subfinder_jsonl(
+        '{"host":"related.example.test","ip":"198.51.100.20","cname":"edge.example.net"}'
+    )
+    worker = PassiveDiscoveryWorker(
+        connectors=(
+            StaticDiscoveryConnector(parsed.discoveries, name="subfinder_fixture", relations=parsed.relations),
+        )
+    )
+
+    result = worker.run(scope_snapshot(), profile=PassiveDiscoveryProfile(dry_run=False))
+
+    assert [discovery.value for discovery in result.discoveries] == ["related.example.test"]
+    assert {(relation.relation_type.value, relation.to_asset_id) for relation in result.relations} == {
+        ("cname_to", "cname:edge.example.net"),
+        ("resolves_to", "ip:198.51.100.20"),
+    }
 
 
 def test_passive_discovery_tool_failure_warning_mentions_domain() -> None:

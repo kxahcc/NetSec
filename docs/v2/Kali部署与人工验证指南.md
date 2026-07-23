@@ -404,7 +404,7 @@ Web UI 中可在 Runtime Task detail 点击 `Load Agent envelope` 查看该任�
 
 - `present` legacy 输出语义保持冻结；Host Pentest 作为 V2 Stage 2 可继续向统一 LangGraph/Tool Runtime/Knowledge/Skill/Evidence Judge 体系迁移。
 - Host run 当前可从 Web 准备、显式启动、记录 PID/日志路径并持久化状态；Host checkpoint/证据回传、高危审批队列统一视图和取消/重试仍需继续硬化。
-- Web Asset Agent 当前具备被动发现 dry-run 框架、受控本地 runner、归一化、去重、边界确认、多资产审批/拒绝、approved-only Web surface probe、assessment 覆盖 gate、真实执行 artifact 落盘、Nuclei safe policy、Web/API/后台/登录/暴露面基础分类、Web service observations、`hosts_service` relations、Web Security Candidates、Asset Graph alpha 和资产包构建；真实 OSINT connector 执行策略、截图、DNS/ASN/redirect 关系图、模板版本锁定和云暴露面仍在后续工作包。
+- Web Asset Agent 在 Windows 侧已具备被动发现 dry-run/fixture、subfinder/amass parser、DNS/CNAME/ASN/cert-name relation matrix、CDN/WAF/云/SaaS/shared IP/wildcard DNS flags、受控本地 runner、归一化、去重、边界确认、多资产审批/拒绝、approved-only Web surface probe、assessment 覆盖 gate、真实执行 artifact 落盘、Nuclei safe policy、截图 evidence contract、Web/API/后台/登录/暴露面/弱配置/云暴露候选分类、Web service observations、`hosts_service` relations、Web Security Candidates、Asset Graph alpha、passive/probe relation handoff package 和资产包构建；Kali 阶段重点验证真实工具安装、真实 OSINT provider 凭据/速率、真实截图浏览器、Nuclei 模板版本锁定、CDN/WAF/所有权判断质量和目标反馈效果。
 - Skill 当前具备 approved registry、上下文推荐和 Web 选择入口；自动草稿生成、脱敏评测和审核发布 UI 已在 alpha 链路中推进，完整离线评测与导入/导出仍在后续工作包。
 - Knowledge 当前具备可插拔 retrieval backend、本地 hybrid 检索、SQL index run 记录和可选 embedding provider（disabled/hash/Ollama/OpenAI-compatible）；`requirements.txt` 会安装 `scikit-learn` 用于 TF-IDF semantic rerank。PostgreSQL/pgvector ANN 查询和联网 Gateway 仍在 P6/P8 前置工作中。
 - 控制面已支持内存 store 和 SQLAlchemy SQL store；SQLite 用于 alpha 重启恢复验证，PostgreSQL/pgvector 生产部署仍在 P6/P8 前置工作中。

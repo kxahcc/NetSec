@@ -1726,6 +1726,33 @@ export interface AgentRuntimeSessionCockpitFocusTask {
   recommended_view: "execute" | "review" | "recover" | "complete";
 }
 
+export interface AgentRuntimeSessionCockpitContextConnectors {
+  operator_intake_plan_id: string;
+  operator_intake_route: string;
+  operator_goal: string;
+  model_route: string;
+  knowledge_default: string;
+  online_search_default: string;
+  skill_loading_default: string;
+  context_cache_enabled: boolean;
+  context_fingerprint: string;
+  context_overflow_state: string;
+  context_sections: string[];
+  active_knowledge_source_count: number;
+  approved_skill_count: number;
+  retrieved_knowledge_ref_count: number;
+  loaded_skill_ref_count: number;
+}
+
+export interface AgentRuntimeSessionCockpitNavigationTarget {
+  target_id: string;
+  label: string;
+  panel: string;
+  endpoint: string;
+  enabled: boolean;
+  reason: string;
+}
+
 export interface AgentRuntimeSessionCockpitResponse {
   schema_version: "netsec.agent_runtime_session_cockpit/1";
   engagement_id: string;
@@ -1738,10 +1765,14 @@ export interface AgentRuntimeSessionCockpitResponse {
   runners: AgentRuntimeWorkerPoolRunnerRecord[];
   actions: AgentActionCandidate[];
   available_operations: AgentRuntimeSessionCockpitOperation[];
+  context_connectors: AgentRuntimeSessionCockpitContextConnectors;
+  navigation_targets: AgentRuntimeSessionCockpitNavigationTarget[];
   next_action: string;
   warnings: string[];
   evidence_count: number;
   report_id: string;
+  event_cursor: string;
+  event_count: number;
   metrics: Record<string, number | string | boolean>;
   snapshot: AgentRuntimeSnapshot;
 }

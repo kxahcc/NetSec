@@ -2,14 +2,15 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import hashlib
 from collections.abc import Iterable, Sequence
-from typing import Protocol
+from typing import Any, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from netsec_v2_contracts import AssetType, ScopePolicySnapshot
+from netsec_v2_contracts import AssetRelation, AssetType, RelationType, ScopePolicySnapshot
 
-from .normalization import DiscoveredAsset, normalize_asset_value
+from .normalization import DiscoveredAsset, asset_id_for, normalize_asset_value
 
 
 class PassiveDiscoverySeed(BaseModel):
@@ -56,6 +57,7 @@ class PassiveDiscoveryConnectorResult(BaseModel):
 
     connector_name: str = Field(min_length=1)
     discoveries: tuple[DiscoveredAsset, ...] = Field(default_factory=tuple)
+    relations: tuple[AssetRelation, ...] = Field(default_factory=tuple)
     planned_commands: tuple[PassiveDiscoveryCommand, ...] = Field(default_factory=tuple)
     warnings: tuple[str, ...] = Field(default_factory=tuple)
 
@@ -65,6 +67,7 @@ class PassiveDiscoveryRunResult(BaseModel):
 
     seed: PassiveDiscoverySeed
     discoveries: tuple[DiscoveredAsset, ...] = Field(default_factory=tuple)
+    relations: tuple[AssetRelation, ...] = Field(default_factory=tuple)
     connector_results: tuple[PassiveDiscoveryConnectorResult, ...] = Field(default_factory=tuple)
     planned_commands: tuple[PassiveDiscoveryCommand, ...] = Field(default_factory=tuple)
     warnings: tuple[str, ...] = Field(default_factory=tuple)
@@ -132,9 +135,16 @@ class ScopeSeedConnector:
 
 
 class StaticDiscoveryConnector:
-    def __init__(self, discoveries: Sequence[DiscoveredAsset], *, name: str = "static_fixture") -> None:
+    def __init__(
+        self,
+        discoveries: Sequence[DiscoveredAsset],
+        *,
+        name: str = "static_fixture",
+        relations: Sequence[AssetRelation] = (),
+    ) -> None:
         self.name = name
         self._discoveries = tuple(discoveries)
+        self._relations = tuple(relations)
 
     def collect(
         self,
@@ -143,7 +153,11 @@ class StaticDiscoveryConnector:
         profile: PassiveDiscoveryProfile,
         runner: PassiveCommandRunner | None = None,
     ) -> PassiveDiscoveryConnectorResult:
-        return PassiveDiscoveryConnectorResult(connector_name=self.name, discoveries=self._discoveries)
+        return PassiveDiscoveryConnectorResult(
+            connector_name=self.name,
+            discoveries=self._discoveries,
+            relations=self._relations,
+        )
 
 
 class SubfinderConnector:
@@ -255,9 +269,20 @@ class PassiveDiscoveryWorker:
         warnings = [warning for result in connector_results for warning in result.warnings]
         if truncated:
             warnings.append(f"passive candidate quota truncated {len(all_discoveries)} discoveries to {max_candidates}")
+        discovered_asset_ids = {
+            asset_id_for(discovery.asset_type, normalize_asset_value(discovery.asset_type, discovery.value))
+            for discovery in discoveries
+        }
+        relations = _deduplicate_relations(
+            relation
+            for result in connector_results
+            for relation in result.relations
+            if relation.from_asset_id in discovered_asset_ids
+        )
         return PassiveDiscoveryRunResult(
             seed=seed,
             discoveries=discoveries,
+            relations=tuple(relations),
             connector_results=connector_results,
             planned_commands=tuple(command for result in connector_results for command in result.planned_commands),
             warnings=tuple(warnings),
@@ -321,6 +346,7 @@ def _parse_jsonl_hosts(
     source_uri: str | None,
 ) -> PassiveDiscoveryConnectorResult:
     discoveries: list[DiscoveredAsset] = []
+    relations: list[AssetRelation] = []
     warnings: list[str] = []
     for line_number, raw_line in enumerate(stdout.splitlines(), start=1):
         line = raw_line.strip()
@@ -336,6 +362,7 @@ def _parse_jsonl_hosts(
             warnings.append(f"{connector_name} JSONL line {line_number} did not include a hostname")
             continue
         source_id = _source_id_for_jsonl(connector_name, document)
+        risk_flags = _risk_flags_from_passive_document(document)
         discoveries.append(
             DiscoveredAsset(
                 asset_type=AssetType.SUBDOMAIN,
@@ -343,11 +370,14 @@ def _parse_jsonl_hosts(
                 source_id=source_id,
                 source_type=connector_name,
                 source_uri=source_uri,
+                risk_flags=risk_flags,
             )
         )
+        relations.extend(_passive_relations_for_host(host, document))
     return PassiveDiscoveryConnectorResult(
         connector_name=connector_name,
         discoveries=tuple(discoveries),
+        relations=tuple(_deduplicate_relations(relations)),
         warnings=tuple(warnings),
     )
 
@@ -374,6 +404,194 @@ def _source_id_for_jsonl(connector_name: str, document: object) -> str:
         if normalized:
             return f"{connector_name}:{','.join(normalized)}"
     return connector_name
+
+
+def _passive_relations_for_host(host: str, document: object) -> tuple[AssetRelation, ...]:
+    try:
+        normalized_host = normalize_asset_value(AssetType.SUBDOMAIN, host)
+    except ValueError:
+        return ()
+    from_asset_id = asset_id_for(AssetType.SUBDOMAIN, normalized_host)
+    relations: list[AssetRelation] = []
+    for ip_value in _extract_ip_values(document):
+        relations.append(
+            _passive_relation(
+                from_asset_id,
+                RelationType.RESOLVES_TO,
+                _external_node_id("ip", ip_value),
+                confidence=0.7,
+            )
+        )
+    for cname in _extract_cname_values(document):
+        relations.append(
+            _passive_relation(
+                from_asset_id,
+                RelationType.CNAME_TO,
+                _external_node_id("cname", cname),
+                confidence=0.75,
+            )
+        )
+    for asn in _extract_asn_values(document):
+        relations.append(
+            _passive_relation(
+                from_asset_id,
+                RelationType.BELONGS_TO_ASN,
+                _external_node_id("asn", asn),
+                confidence=0.7,
+            )
+        )
+    for cert_name in _extract_certificate_names(document):
+        relations.append(
+            _passive_relation(
+                from_asset_id,
+                RelationType.CERTIFICATE_NAMES,
+                _external_node_id("cert-name", cert_name),
+                confidence=0.75,
+            )
+        )
+    return tuple(_deduplicate_relations(relations))
+
+
+def _passive_relation(
+    from_asset_id: str,
+    relation_type: RelationType,
+    to_asset_id: str,
+    *,
+    confidence: float,
+) -> AssetRelation:
+    digest = hashlib.sha256(f"{from_asset_id}:{relation_type.value}:{to_asset_id}".encode("utf-8")).hexdigest()[:20]
+    return AssetRelation(
+        relation_id=f"rel_{digest}",
+        from_asset_id=from_asset_id,
+        to_asset_id=to_asset_id,
+        relation_type=relation_type,
+        confidence=confidence,
+    )
+
+
+def _external_node_id(prefix: str, value: str) -> str:
+    return f"{prefix}:{' '.join(value.strip().split()).lower()}"
+
+
+def _extract_ip_values(document: object) -> tuple[str, ...]:
+    values: list[str] = []
+    for key in ("ip", "ips", "a", "aaaa", "address", "addresses"):
+        values.extend(_extract_strings_for_key(document, key))
+    return tuple(_dedupe(value.strip("[]") for value in values if _looks_like_ip(value.strip("[]"))))
+
+
+def _extract_cname_values(document: object) -> tuple[str, ...]:
+    values: list[str] = []
+    for key in ("cname", "cnames", "cname_chain", "cname-chain", "target", "rrdata"):
+        values.extend(_extract_strings_for_key(document, key))
+    return tuple(_dedupe(value for value in (_normalize_dns_name(item) for item in values) if value))
+
+
+def _extract_asn_values(document: object) -> tuple[str, ...]:
+    values: list[str] = []
+    for key in ("asn", "asn_number", "asn_num", "as", "autonomous_system"):
+        values.extend(_extract_strings_for_key(document, key))
+    normalized: list[str] = []
+    for value in values:
+        asn = _normalize_asn_value(value)
+        if asn:
+            normalized.append(asn)
+    return tuple(_dedupe(normalized))
+
+
+def _extract_certificate_names(document: object) -> tuple[str, ...]:
+    values: list[str] = []
+    for key in ("certificate_names", "cert_names", "san", "sans", "dns_names", "subject_alt_names"):
+        values.extend(_extract_strings_for_key(document, key))
+    return tuple(_dedupe(value for value in (_normalize_dns_name(item) for item in values) if value))
+
+
+def _extract_strings_for_key(document: object, key: str) -> list[str]:
+    values: list[str] = []
+    if isinstance(document, dict):
+        if key in document:
+            values.extend(_flatten_strings(document.get(key)))
+        for nested in document.values():
+            values.extend(_extract_strings_for_key(nested, key))
+    elif isinstance(document, list):
+        for item in document:
+            values.extend(_extract_strings_for_key(item, key))
+    return values
+
+
+def _flatten_strings(value: object) -> list[str]:
+    if isinstance(value, str):
+        return [value.strip()] if value.strip() else []
+    if isinstance(value, int):
+        return [str(value)]
+    if isinstance(value, dict):
+        values: list[str] = []
+        for nested in value.values():
+            values.extend(_flatten_strings(nested))
+        return values
+    if isinstance(value, list):
+        values: list[str] = []
+        for item in value:
+            values.extend(_flatten_strings(item))
+        return values
+    return []
+
+
+def _risk_flags_from_passive_document(document: object) -> tuple[str, ...]:
+    text = json.dumps(document, ensure_ascii=False, sort_keys=True).lower() if isinstance(document, (dict, list)) else ""
+    flags: list[str] = []
+    if any(token in text for token in ("cloudflare", "akamai", "fastly", "cloudfront", "cdn")):
+        flags.append("cdn")
+    if any(token in text for token in ("waf", "imperva", "sucuri", "aws waf")):
+        flags.append("waf")
+    if any(token in text for token in ("herokuapp", "github.io", "azurewebsites", "vercel", "netlify", "pages.dev")):
+        flags.append("third_party_saas")
+    if any(token in text for token in ("amazonaws", "azure", "googleusercontent", "cloudapp", "digitaloceanspaces")):
+        flags.append("cloud_shared_infra")
+    if "shared" in text and "ip" in text:
+        flags.append("shared_ip")
+    if "wildcard" in text:
+        flags.append("wildcard_dns")
+    return tuple(_dedupe(flags))
+
+
+def _normalize_dns_name(value: str) -> str | None:
+    normalized = value.strip().strip(".").lower()
+    if normalized.startswith("*."):
+        normalized = normalized[2:]
+    if not normalized or "." not in normalized or "/" in normalized or " " in normalized:
+        return None
+    if _looks_like_ip(normalized):
+        return None
+    return normalized
+
+
+def _normalize_asn_value(value: str) -> str | None:
+    cleaned = value.strip().upper()
+    if cleaned.startswith("ASN"):
+        cleaned = "AS" + cleaned[3:]
+    digits = cleaned[2:] if cleaned.startswith("AS") else cleaned
+    digits = "".join(char for char in digits if char.isdigit())
+    if not digits:
+        return None
+    return f"AS{int(digits)}"
+
+
+def _looks_like_ip(value: str) -> bool:
+    try:
+        ipaddress.ip_address(value)
+        return True
+    except ValueError:
+        return False
+
+
+def _dedupe(values: Iterable[str]) -> list[str]:
+    return sorted({value.strip() for value in values if value and value.strip()})
+
+
+def _deduplicate_relations(relations: Iterable[AssetRelation]) -> list[AssetRelation]:
+    by_id = {relation.relation_id: relation for relation in relations}
+    return [by_id[key] for key in sorted(by_id)]
 
 
 def _deduplicate_discoveries(discoveries: Iterable[DiscoveredAsset]) -> list[DiscoveredAsset]:

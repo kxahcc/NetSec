@@ -309,6 +309,11 @@ h3 {
   line-height: 1.45;
 }
 
+.callout.subtle {
+  border: 1px dashed #cbd5e1;
+  background: #f8fafc;
+}
+
 .warning-box {
   border: 1px solid #fed7aa;
   background: #fff7ed;

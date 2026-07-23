@@ -912,6 +912,37 @@ class AgentRuntimeSessionCockpitFocusTask(BaseModel):
     recommended_view: Literal["execute", "review", "recover", "complete"] = "execute"
 
 
+class AgentRuntimeSessionCockpitContextConnectors(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    operator_intake_plan_id: str = ""
+    operator_intake_route: str = ""
+    operator_goal: str = ""
+    model_route: str = ""
+    knowledge_default: str = ""
+    online_search_default: str = ""
+    skill_loading_default: str = ""
+    context_cache_enabled: bool = False
+    context_fingerprint: str = ""
+    context_overflow_state: str = ""
+    context_sections: tuple[str, ...] = Field(default_factory=tuple)
+    active_knowledge_source_count: int = 0
+    approved_skill_count: int = 0
+    retrieved_knowledge_ref_count: int = 0
+    loaded_skill_ref_count: int = 0
+
+
+class AgentRuntimeSessionCockpitNavigationTarget(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    target_id: str
+    label: str
+    panel: str
+    endpoint: str = ""
+    enabled: bool = True
+    reason: str = ""
+
+
 class AgentRuntimeSessionCockpitResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -926,10 +957,14 @@ class AgentRuntimeSessionCockpitResponse(BaseModel):
     runners: tuple[AgentRuntimeWorkerPoolRunnerRecord, ...] = Field(default_factory=tuple)
     actions: tuple[AgentActionCandidate, ...] = Field(default_factory=tuple)
     available_operations: tuple[AgentRuntimeSessionCockpitOperation, ...] = Field(default_factory=tuple)
+    context_connectors: AgentRuntimeSessionCockpitContextConnectors = Field(default_factory=AgentRuntimeSessionCockpitContextConnectors)
+    navigation_targets: tuple[AgentRuntimeSessionCockpitNavigationTarget, ...] = Field(default_factory=tuple)
     next_action: str = ""
     warnings: tuple[str, ...] = Field(default_factory=tuple)
     evidence_count: int = 0
     report_id: str = ""
+    event_cursor: str = ""
+    event_count: int = 0
     metrics: dict[str, int | str | bool] = Field(default_factory=dict)
     snapshot: AgentRuntimeSnapshot
 
@@ -3789,6 +3824,7 @@ def create_app(
             engagement_id,
             assets=active_store.list_assets(engagement_id),
             assessment=active_store.get_web_assessment(engagement_id),
+            events=active_store.list_events(engagement_id),
         )
 
     @app.post("/engagements/{engagement_id}/assets:approve", response_model=AssetApprovalResponse)
@@ -4724,8 +4760,10 @@ def create_app(
             actor=request.actor_id,
             payload={
                 "discovery_count": len(discovery_run.discoveries),
+                "relation_count": len(discovery_run.relations),
                 "connector_names": [result.connector_name for result in discovery_run.connector_results],
                 "planned_commands": [command.model_dump(mode="json") for command in discovery_run.planned_commands],
+                "relations": [relation.model_dump(mode="json") for relation in discovery_run.relations],
                 "warnings": list(discovery_run.warnings),
                 "truncated": discovery_run.truncated,
                 "dry_run": request.profile.dry_run,
@@ -5634,6 +5672,20 @@ def create_app(
             action_candidates=action_candidates,
         )
         report_id = current_engagement_report(engagement_id).report_id
+        context_connectors = _runtime_session_cockpit_context_connectors(
+            events=events,
+            snapshot=snapshot,
+            session=session,
+            tasks=tasks,
+        )
+        navigation_targets = _runtime_session_navigation_targets(
+            engagement_id,
+            session=session,
+            focus_task=focus_task,
+            actions=action_candidates,
+            evidence_count=len(evidence_ids),
+            report_id=report_id,
+        )
         warnings = _runtime_session_cockpit_warnings(
             snapshot=snapshot,
             session=session,
@@ -5654,6 +5706,8 @@ def create_app(
             runners=tuple(runners),
             actions=action_candidates,
             available_operations=operations,
+            context_connectors=context_connectors,
+            navigation_targets=navigation_targets,
             next_action=_runtime_session_cockpit_next_action(
                 session=session,
                 focus_task=focus_task,
@@ -5664,6 +5718,8 @@ def create_app(
             warnings=warnings,
             evidence_count=len(evidence_ids),
             report_id=report_id,
+            event_cursor=events[-1].event_id if events else "",
+            event_count=len(events),
             metrics={
                 "session_task_count": len(tasks),
                 "child_task_count": max(len(tasks) - 1, 0),
@@ -5772,6 +5828,131 @@ def create_app(
             latest_decision_severity=status.latest_decision.severity,
             latest_decision_summary=status.latest_decision.summary,
             next_action=status.next_action,
+        )
+
+    def _runtime_session_cockpit_context_connectors(
+        *,
+        events: tuple[AgentEvent, ...],
+        snapshot: AgentRuntimeSnapshot,
+        session: AgentRuntimeSession,
+        tasks: tuple[AgentRuntimeTask, ...],
+    ) -> AgentRuntimeSessionCockpitContextConnectors:
+        latest_plan = _operator_intake_plan_from_event(_latest_operator_intake_event(events))
+        knowledge_refs: set[str] = set()
+        skill_refs: set[str] = set()
+        for section in session.context_window.sections:
+            if section.section_id == "knowledge_skill":
+                for ref in section.refs:
+                    if ref.startswith(("skill:", "netsec-skill:", "approved-skill:")):
+                        skill_refs.add(ref)
+                    else:
+                        knowledge_refs.add(ref)
+        for task in tasks:
+            for key in ("skill_refs", "loaded_skill_refs", "knowledge_refs", "knowledge_source_ids"):
+                raw = task.metadata.get(key)
+                if isinstance(raw, list):
+                    for item in raw:
+                        value = str(item)
+                        if key.startswith("skill") or "skill" in key:
+                            skill_refs.add(value)
+                        else:
+                            knowledge_refs.add(value)
+        try:
+            active_knowledge_source_count = len(active_knowledge_registry.list_sources())
+        except Exception:
+            active_knowledge_source_count = 0
+        try:
+            approved_skill_count = len(active_skill_registry.list_skills())
+        except Exception:
+            approved_skill_count = 0
+        return AgentRuntimeSessionCockpitContextConnectors(
+            operator_intake_plan_id=latest_plan.plan_id if latest_plan is not None else "",
+            operator_intake_route=latest_plan.start_phase if latest_plan is not None else "",
+            operator_goal=_compact_event_text(latest_plan.normalized_goal, 280) if latest_plan is not None else "",
+            model_route=session.model_route,
+            knowledge_default=latest_plan.runtime_config.knowledge_default if latest_plan is not None else "connected_by_context",
+            online_search_default=latest_plan.runtime_config.online_search_default if latest_plan is not None else "operator_controlled",
+            skill_loading_default=latest_plan.runtime_config.skill_loading_default if latest_plan is not None else "recommend",
+            context_cache_enabled=bool(latest_plan.runtime_config.use_context_cache) if latest_plan is not None else False,
+            context_fingerprint=session.context_fingerprint or snapshot.context_window.schema_version,
+            context_overflow_state=session.context_window.overflow_state,
+            context_sections=tuple(section.section_id for section in session.context_window.sections),
+            active_knowledge_source_count=active_knowledge_source_count,
+            approved_skill_count=approved_skill_count,
+            retrieved_knowledge_ref_count=len(knowledge_refs),
+            loaded_skill_ref_count=len(skill_refs),
+        )
+
+    def _runtime_session_navigation_targets(
+        engagement_id: str,
+        *,
+        session: AgentRuntimeSession,
+        focus_task: AgentRuntimeTask,
+        actions: tuple[AgentActionCandidate, ...],
+        evidence_count: int,
+        report_id: str,
+    ) -> tuple[AgentRuntimeSessionCockpitNavigationTarget, ...]:
+        task_path = f"/engagements/{engagement_id}/agent-runtime/tasks/{focus_task.task_id}"
+        return (
+            AgentRuntimeSessionCockpitNavigationTarget(
+                target_id="focus_task",
+                label="Focus task",
+                panel="runtime",
+                endpoint=task_path,
+                reason="Inspect status, blockers, lease, context fingerprint and retry options for the current task.",
+            ),
+            AgentRuntimeSessionCockpitNavigationTarget(
+                target_id="tool_loop",
+                label="Tool-loop ledger",
+                panel="tool_loop",
+                endpoint=f"{task_path}/tool-loop?limit=50",
+                reason="Review compressed tool observations, reflection requests and Evidence Judge requirements.",
+            ),
+            AgentRuntimeSessionCockpitNavigationTarget(
+                target_id="action_queue",
+                label="Action Queue",
+                panel="actions",
+                endpoint=f"/engagements/{engagement_id}/agent-actions",
+                enabled=bool(actions),
+                reason="Resolve user gates, recovery actions, safe retries and evidence-gap repair tasks.",
+            ),
+            AgentRuntimeSessionCockpitNavigationTarget(
+                target_id="evidence",
+                label="Evidence Explorer",
+                panel="evidence",
+                endpoint=f"/engagements/{engagement_id}/evidence",
+                enabled=evidence_count > 0,
+                reason="Open target-bound evidence refs before upgrading claims or preparing reports.",
+            ),
+            AgentRuntimeSessionCockpitNavigationTarget(
+                target_id="knowledge",
+                label="Knowledge",
+                panel="knowledge",
+                endpoint="/knowledge/catalog",
+                reason="Manage imported/cited Knowledge sources used by this long-running Agent session.",
+            ),
+            AgentRuntimeSessionCockpitNavigationTarget(
+                target_id="skills",
+                label="Skills",
+                panel="skills",
+                endpoint="/skills",
+                reason="Review approved Skills and drafts available to future Agent runs.",
+            ),
+            AgentRuntimeSessionCockpitNavigationTarget(
+                target_id="report",
+                label="Unified report",
+                panel="report",
+                endpoint=f"/engagements/{engagement_id}/report",
+                enabled=bool(report_id),
+                reason="Open the current report projection for audit trail, findings and next actions.",
+            ),
+            AgentRuntimeSessionCockpitNavigationTarget(
+                target_id="session_branch",
+                label="Branch / checkpoint",
+                panel="recovery",
+                endpoint=f"/engagements/{engagement_id}/agent-runtime/sessions/{session.session_id}",
+                reason="Pause, continue, fork or resume this Agent conversation without losing context.",
+            ),
         )
 
     def _runtime_session_cockpit_operations(
@@ -10409,7 +10590,14 @@ def _record_web_surface_probe_assessment(
         engagement_id,
         web_surface=probe_run.web_surface,
         asset_ids=assessed_asset_ids,
-        relations=probe_run.relations,
+        relations=tuple(
+            _dedupe_asset_relations(
+                (
+                    *_passive_discovery_relations_from_events(store.list_events(engagement_id)),
+                    *probe_run.relations,
+                )
+            )
+        ),
         candidate_findings=probe_run.candidate_findings,
         evidence_refs=probe_run.evidence_refs,
         actor=actor,
@@ -14620,6 +14808,7 @@ def _build_asset_graph(
     *,
     assets: tuple[Asset, ...],
     assessment: WebAssessmentRecord | None,
+    events: tuple[AgentEvent, ...] = (),
 ) -> AssetGraphResponse:
     nodes_by_id: dict[str, AssetGraphNode] = {}
     for asset in assets:
@@ -14639,6 +14828,8 @@ def _build_asset_graph(
         )
 
     edges: list[AssetGraphEdge] = []
+    graph_relations: list[AssetRelation] = []
+    graph_relations.extend(_passive_discovery_relations_from_events(events))
     if assessment is not None:
         for observation in assessment.web_surface.service_observations:
             nodes_by_id[observation.service_id] = AssetGraphNode(
@@ -14660,21 +14851,23 @@ def _build_asset_graph(
                 },
             )
 
-        for relation in assessment.relations:
-            if relation.from_asset_id not in nodes_by_id:
-                nodes_by_id[relation.from_asset_id] = _external_ref_node(relation.from_asset_id)
-            if relation.to_asset_id not in nodes_by_id:
-                nodes_by_id[relation.to_asset_id] = _external_ref_node(relation.to_asset_id)
-            edges.append(
-                AssetGraphEdge(
-                    edge_id=relation.relation_id,
-                    source_id=relation.from_asset_id,
-                    target_id=relation.to_asset_id,
-                    relation_type=relation.relation_type.value,
-                    confidence=relation.confidence,
-                    evidence_ids=tuple(ref.evidence_id for ref in relation.evidence_refs),
-                )
+        graph_relations.extend(assessment.relations)
+
+    for relation in _dedupe_asset_relations(graph_relations):
+        if relation.from_asset_id not in nodes_by_id:
+            nodes_by_id[relation.from_asset_id] = _external_ref_node(relation.from_asset_id)
+        if relation.to_asset_id not in nodes_by_id:
+            nodes_by_id[relation.to_asset_id] = _external_ref_node(relation.to_asset_id)
+        edges.append(
+            AssetGraphEdge(
+                edge_id=relation.relation_id,
+                source_id=relation.from_asset_id,
+                target_id=relation.to_asset_id,
+                relation_type=relation.relation_type.value,
+                confidence=relation.confidence,
+                evidence_ids=tuple(ref.evidence_id for ref in relation.evidence_refs),
             )
+        )
 
     return AssetGraphResponse(
         engagement_id=engagement_id,
@@ -14699,6 +14892,29 @@ def _external_ref_node(node_id: str) -> AssetGraphNode:
         label=node_id,
         metadata={"inferred_from_relation": True},
     )
+
+
+def _passive_discovery_relations_from_events(events: Iterable[AgentEvent]) -> tuple[AssetRelation, ...]:
+    relations: list[AssetRelation] = []
+    for event in events:
+        if event.event_type != "passive_discovery.completed":
+            continue
+        raw_relations = event.payload.get("relations") if isinstance(event.payload, dict) else None
+        if not isinstance(raw_relations, (list, tuple)):
+            continue
+        for item in raw_relations:
+            if not isinstance(item, dict):
+                continue
+            try:
+                relations.append(AssetRelation.model_validate(item))
+            except ValueError:
+                continue
+    return tuple(_dedupe_asset_relations(relations))
+
+
+def _dedupe_asset_relations(relations: Iterable[AssetRelation]) -> list[AssetRelation]:
+    by_id = {relation.relation_id: relation for relation in relations}
+    return [by_id[key] for key in sorted(by_id)]
 
 
 def _build_stage2_handoffs(
