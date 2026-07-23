@@ -571,3 +571,186 @@ def test_engagement_backed_graph_state_reaches_host_stage_with_refs() -> None:
         handled_nodes = {item["node_id"] for item in metadata["service_handler_results"]}
         assert {"host_pentest", "evidence_judge"} <= handled_nodes
         assert metadata["last_service_handler_status"] in {"completed", "deferred"}
+
+
+def test_engagement_graph_production_handlers_materialize_web_runtime_tasks() -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            settings=ServerSettings(host="127.0.0.1", port=8000),
+        )
+    )
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-framework-prod-web-1", root_domains=("example.test",))
+    )
+    ingestion = store.ingest_discovered_assets(
+        engagement.engagement_id,
+        (
+            DiscoveredAsset(
+                asset_type=AssetType.SUBDOMAIN,
+                value="www.example.test",
+                source_id="manual-prod-web-1",
+                source_type="operator_manual",
+            ),
+        ),
+    )
+    asset_id = ingestion.assets[0].asset_id
+    store.approve_assets(engagement.engagement_id, (asset_id,), actor_id="operator")
+
+    response = client.post(
+        "/engagements/eng-framework-prod-web-1/agent-framework/graph:run",
+        json={"max_nodes": 4, "actor_id": "operator", "reason": "unit test production graph web tasks"},
+    )
+    events = client.get("/engagements/eng-framework-prod-web-1/events").json()["events"]
+
+    assert response.status_code == 200
+    graph_run = response.json()["graph_run"]
+    assert graph_run["dry_run"] is False
+    if not detect_agent_framework_stack().ready:
+        assert graph_run["status"] == "blocked"
+        assert response.json()["event"]["event_type"] == "agent_framework.graph_run"
+        return
+    assert response.json()["event"]["event_type"] == "agent_framework.graph_run"
+    handler_events = [event for event in events if event["event_type"] == "agent_framework.service_handler_executed"]
+    task_events = [event for event in events if event["event_type"] == "agent_runtime.task_created"]
+    assert handler_events
+    worker_kinds = {
+        event["payload"]["task"]["worker_kind"]
+        for event in task_events
+        if event["payload"].get("source") == "agent_framework_service_handler"
+    }
+    assert {"passive_recon", "dns_ownership", "web_surface", "technology_waf", "knowledge_retriever", "skill_loader"} <= worker_kinds
+    assert all(
+        event["payload"]["task"]["metadata"]["handler_mode"] == "production_plan"
+        for event in task_events
+        if event["payload"].get("source") == "agent_framework_service_handler"
+    )
+
+    second_response = client.post(
+        "/engagements/eng-framework-prod-web-1/agent-framework/graph:run",
+        json={"max_nodes": 4, "actor_id": "operator", "reason": "unit test production graph web tasks duplicate check"},
+    )
+    second_events = client.get("/engagements/eng-framework-prod-web-1/events").json()["events"]
+    assert second_response.status_code == 200
+    second_task_events = [event for event in second_events if event["event_type"] == "agent_runtime.task_created"]
+    assert len(second_task_events) == len(task_events)
+    second_handler_events = [
+        event
+        for event in second_events[len(events) :]
+        if event["event_type"] == "agent_framework.service_handler_executed"
+    ]
+    assert any(event["payload"]["reused_task_ids"] for event in second_handler_events)
+
+
+def test_engagement_graph_production_handlers_materialize_host_evidence_skill_tasks() -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            settings=ServerSettings(host="127.0.0.1", port=8000),
+        )
+    )
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-framework-prod-host-1", root_domains=("example.test",))
+    )
+    ingestion = store.ingest_discovered_assets(
+        engagement.engagement_id,
+        (
+            DiscoveredAsset(
+                asset_type=AssetType.SUBDOMAIN,
+                value="admin.example.test",
+                source_id="manual-prod-host-1",
+                source_type="operator_manual",
+            ),
+        ),
+    )
+    asset_id = ingestion.assets[0].asset_id
+    store.approve_assets(engagement.engagement_id, (asset_id,), actor_id="operator")
+    evidence = EvidenceReference(
+        evidence_id="ev-prod-host-web-1",
+        stage=EvidenceStage.WEB_ASSET,
+        target_binding=TargetBinding(asset_id=asset_id, domain="admin.example.test"),
+        artifact_uri="runtime://web/ev-prod-host-web-1.json",
+        evidence_type=EvidenceType.RAW_OUTPUT,
+    )
+    store.record_web_assessment(
+        engagement.engagement_id,
+        asset_ids=(asset_id,),
+        web_surface=WebSurface(
+            urls=("https://admin.example.test",),
+            technologies=("nginx", "php"),
+            services=("https",),
+            service_observations=(
+                WebServiceObservation(
+                    service_id="websvc-prod-host-1",
+                    host="admin.example.test",
+                    port=443,
+                    service="https",
+                    scheme="https",
+                    url="https://admin.example.test",
+                    evidence_refs=(evidence,),
+                ),
+            ),
+        ),
+        candidate_findings=(
+            CandidateFinding(
+                finding_id="finding-prod-host-admin-1",
+                title="Admin interface candidate",
+                category="admin_interface",
+                evidence_refs=(evidence,),
+            ),
+        ),
+        evidence_refs=(evidence,),
+    )
+    store.select_targets(engagement.engagement_id, (asset_id,), actor_id="operator")
+    handoff = PentestHandoff(
+        handoff_id="handoff-framework-prod-host-1",
+        source_package_id="pkg-framework-prod-host-1",
+        target=PentestTarget(asset_id=asset_id, host="admin.example.test", port=443, service="https"),
+        approved_asset_ids=(asset_id,),
+        scope_snapshot=engagement.scope_snapshot,
+        evidence_refs=(evidence,),
+        skill_refs=("web-safe-recon",),
+        run_isolation=RunIsolation(
+            run_namespace="host-framework-prod-1",
+            evidence_namespace="evidence-host-framework-prod-1",
+            approval_queue_id="approval-host-framework-prod-1",
+        ),
+    )
+    store.create_host_run(
+        HostRunRecord(
+            run_id="host-framework-prod-1",
+            engagement_id=engagement.engagement_id,
+            handoff=handoff,
+            invocation_command=("python", "-m", "agent", "run", "--target", "admin.example.test"),
+        )
+    )
+
+    response = client.post(
+        "/engagements/eng-framework-prod-host-1/agent-framework/graph:run",
+        json={"max_nodes": 5, "actor_id": "operator", "reason": "unit test production graph host tasks"},
+    )
+    events = client.get("/engagements/eng-framework-prod-host-1/events").json()["events"]
+
+    assert response.status_code == 200
+    graph_run = response.json()["graph_run"]
+    assert graph_run["dry_run"] is False
+    if not detect_agent_framework_stack().ready:
+        assert graph_run["status"] == "blocked"
+        return
+    task_events = [
+        event
+        for event in events
+        if event["event_type"] == "agent_runtime.task_created"
+        and event["payload"].get("source") == "agent_framework_service_handler"
+    ]
+    worker_kinds = {event["payload"]["task"]["worker_kind"] for event in task_events}
+    assert {"host_pentest", "knowledge_retriever", "skill_loader", "evidence_judge", "skill_distiller"} <= worker_kinds
+    host_tasks = [event["payload"]["task"] for event in task_events if event["payload"]["task"]["worker_kind"] == "host_pentest"]
+    assert host_tasks[0]["status"] == "waiting_user"
+    assert host_tasks[0]["metadata"]["requires_explicit_host_runtime_start"] is True
+    handler_payloads = [event["payload"] for event in events if event["event_type"] == "agent_framework.service_handler_executed"]
+    handled_nodes = {payload["node_id"] for payload in handler_payloads}
+    assert {"host_pentest", "evidence_judge", "skill_distiller"} <= handled_nodes
+    assert any(payload["created_task_ids"] for payload in handler_payloads)

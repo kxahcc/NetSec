@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import Counter
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Literal
 
@@ -31,6 +32,11 @@ from netsec_v2_contracts import (
 
 from .conversation_memory import ConversationMemoryQuery, build_conversation_memory_snapshot
 from .host_evidence import collect_evidence_refs
+from .agent_runtime import (
+    AgentRuntimeTask,
+    AgentRuntimeTaskCreateRequest,
+    task_from_create_request,
+)
 from .stage2_readiness import stage2_ready_assets, stage2_web_coverage_missing_assets
 from .store import ControlPlaneStore, EngagementRecord, WebAssessmentRecord
 
@@ -60,6 +66,7 @@ class EngagementAgentGraphRunRequest(BaseModel):
     fork_from_checkpoint_id: str = Field(default="", max_length=180)
     branch_id: str = Field(default="", max_length=180)
     reason: str = Field(default="operator requested engagement-backed Agent graph dry-run", max_length=800)
+    handler_mode: Literal["binding", "production_plan"] = "binding"
 
 
 class EngagementAgentGraphRunResponse(BaseModel):
@@ -297,6 +304,56 @@ def run_engagement_agent_graph_dry_run(
     )
 
 
+def run_engagement_agent_graph(
+    store: ControlPlaneStore,
+    engagement_id: str,
+    request: EngagementAgentGraphRunRequest,
+) -> EngagementAgentGraphRunResponse:
+    state = build_engagement_agent_framework_state_from_store(
+        store,
+        engagement_id,
+        explicit_goal=request.explicit_goal,
+        branch_id=request.branch_id,
+    )
+    graph_run = run_netsec_v2_graph(
+        AgentGraphRunRequest(
+            initial_state=state.global_state,
+            max_nodes=request.max_nodes,
+            require_langgraph=True,
+            approved_interrupt_ids=request.approved_interrupt_ids,
+            resume_from_checkpoint_id=request.resume_from_checkpoint_id,
+            fork_from_checkpoint_id=request.fork_from_checkpoint_id,
+            dry_run=False,
+            reason=request.reason or "operator requested engagement-backed Agent graph production run",
+        ),
+        node_handlers=build_service_node_handlers(
+            _engagement_graph_production_service_caller(
+                store=store,
+                engagement_id=engagement_id,
+                state=state,
+                actor=request.actor_id,
+                reason=request.reason,
+            ),
+            dry_run=False,
+        ),
+    )
+    event = append_engagement_agent_graph_run_event(
+        store,
+        engagement_id,
+        graph_run=graph_run,
+        state=state,
+        actor=request.actor_id,
+        reason=request.reason,
+        event_type="agent_framework.graph_run",
+    )
+    return EngagementAgentGraphRunResponse(
+        engagement_id=engagement_id,
+        state=state,
+        graph_run=graph_run,
+        event=event,
+    )
+
+
 def _engagement_graph_service_caller(
     state: EngagementAgentFrameworkStateResponse,
 ):
@@ -450,6 +507,556 @@ def _engagement_graph_service_caller(
     return caller
 
 
+@dataclass(frozen=True)
+class _RuntimeTaskSpec:
+    agent_role: str
+    worker_kind: str
+    title: str
+    objective: str
+    target_asset_ids: tuple[str, ...] = ()
+    host_run_id: str | None = None
+    status: str = "ready"
+    priority: int = 50
+    next_action: str = ""
+    blockers: tuple[str, ...] = ()
+    metadata: dict[str, Any] | None = None
+
+
+def _engagement_graph_production_service_caller(
+    *,
+    store: ControlPlaneStore,
+    engagement_id: str,
+    state: EngagementAgentFrameworkStateResponse,
+    actor: str,
+    reason: str,
+):
+    """Return a LangGraph production-plan caller that materializes Runtime tasks.
+
+    The caller is deliberately service-boundary oriented: LangGraph coordinates
+    node intent and durable state, while Web/Knowledge/Skill/Evidence/Host
+    workers perform concrete execution after leasing tasks from Agent Runtime.
+    This avoids both toy dry-runs and unsafe graph-side scanner execution.
+    """
+
+    source_metrics = dict(state.metrics)
+    source_warnings = tuple(state.warnings)
+
+    def caller(call: AgentGraphServiceCall, global_state: NetSecAgentGlobalState) -> AgentGraphServiceResult:
+        specs = _task_specs_for_graph_node(call, global_state, source_metrics=source_metrics)
+        created_task_ids: list[str] = []
+        reused_task_ids: list[str] = []
+        task_records: list[dict[str, Any]] = []
+        task_events: list[AgentEvent] = []
+        for spec in specs:
+            task, task_event, created = _ensure_graph_runtime_task(
+                store,
+                engagement_id,
+                call=call,
+                global_state=global_state,
+                spec=spec,
+                actor=actor,
+                reason=reason,
+            )
+            if created:
+                created_task_ids.append(task.task_id)
+                if task_event is not None:
+                    task_events.append(task_event)
+            else:
+                reused_task_ids.append(task.task_id)
+            task_records.append(
+                {
+                    "task_id": task.task_id,
+                    "agent_role": task.agent_role,
+                    "worker_kind": task.worker_kind,
+                    "status": task.status,
+                    "target_asset_ids": list(task.target_asset_ids),
+                    "host_run_id": task.host_run_id,
+                    "dedupe_key": task.metadata.get("graph_service_dedupe_key", ""),
+                }
+            )
+
+        service_status, blockers = _production_service_status(call, global_state, specs=tuple(specs))
+        service_event = store.append_event(
+            engagement_id,
+            event_type="agent_framework.service_handler_executed",
+            actor=actor,
+            run_id=_single_host_run_id(global_state.host_run_ids),
+            payload={
+                "schema_version": "netsec.agent_framework_service_handler/1",
+                "handler_mode": "production_plan",
+                "reason": reason,
+                "node_id": call.node_id,
+                "title": call.title,
+                "agent_role": call.agent_role,
+                "netsec_service": call.netsec_service,
+                "status": service_status,
+                "created_task_ids": created_task_ids,
+                "reused_task_ids": reused_task_ids,
+                "task_records": task_records,
+                "task_event_ids": [event.event_id for event in task_events],
+                "evidence_refs": list(global_state.evidence_refs),
+                "knowledge_refs": list(global_state.knowledge_refs),
+                "skill_refs": list(global_state.skill_refs),
+                "blockers": list(blockers),
+                "source_sha256": state.source_sha256,
+                "context_cache_key": global_state.context_cache_key,
+                "state_summary": call.state_summary,
+            },
+        )
+        metrics: dict[str, int | float | str | bool] = {
+            "service_handler_source_asset_count": source_metrics.get("asset_count", 0),
+            "service_handler_source_event_count": source_metrics.get("event_count", 0),
+            "service_handler_warning_count": len(source_warnings),
+            "service_handler_created_task_count": len(created_task_ids),
+            "service_handler_reused_task_count": len(reused_task_ids),
+            "service_handler_materialized_task_count": len(task_records),
+        }
+        return AgentGraphServiceResult(
+            node_id=call.node_id,
+            status=service_status,
+            evidence_refs=global_state.evidence_refs,
+            knowledge_refs=global_state.knowledge_refs,
+            skill_refs=global_state.skill_refs,
+            active_worker_ids=tuple(record["task_id"] for record in task_records),
+            blockers=blockers if service_status == "blocked" else (),
+            metrics=metrics,
+            notes=_production_service_notes(call, created_task_ids=tuple(created_task_ids), reused_task_ids=tuple(reused_task_ids)),
+            audit_payload={
+                "handler_mode": "production_plan",
+                "service_event_id": service_event.event_id,
+                "created_task_ids": created_task_ids,
+                "reused_task_ids": reused_task_ids,
+                "worker_kinds": [record["worker_kind"] for record in task_records],
+                "task_statuses": {record["task_id"]: record["status"] for record in task_records},
+            },
+        )
+
+    return caller
+
+
+def _task_specs_for_graph_node(
+    call: AgentGraphServiceCall,
+    global_state: NetSecAgentGlobalState,
+    *,
+    source_metrics: dict[str, int | float | str | bool],
+) -> tuple[_RuntimeTaskSpec, ...]:
+    approved_asset_ids = tuple(global_state.approved_asset_ids)
+    candidate_or_approved_ids = _dedupe_tuple((*global_state.candidate_asset_ids, *global_state.approved_asset_ids))
+    web_target_ids = _web_surface_target_asset_ids(global_state)
+    selected_target_ids = tuple(global_state.selected_target_ids)
+    specs: list[_RuntimeTaskSpec] = []
+    if call.node_id == "web_asset_discovery":
+        if global_state.scope_snapshot_id:
+            specs.append(
+                _RuntimeTaskSpec(
+                    agent_role="web_asset_intelligence",
+                    worker_kind="passive_recon",
+                    title="Web Asset passive discovery",
+                    objective=(
+                        "Use the approved engagement scope and current operator intent to discover external "
+                        "domain/CIDR/ASN assets, then return normalized candidate assets with source citations."
+                    ),
+                    status="ready",
+                    priority=82,
+                    next_action="Lease the Passive Recon worker and ingest discovered candidates as candidate assets.",
+                    metadata={"scope_snapshot_id": global_state.scope_snapshot_id},
+                )
+            )
+        if candidate_or_approved_ids:
+            specs.append(
+                _RuntimeTaskSpec(
+                    agent_role="web_asset_intelligence",
+                    worker_kind="dns_ownership",
+                    title="DNS and ownership boundary analysis",
+                    objective=(
+                        "Resolve candidate/approved assets, correlate CNAME/CDN/WAF/cloud/SaaS ownership signals, "
+                        "and return boundary confidence without promoting unapproved assets to active targets."
+                    ),
+                    target_asset_ids=candidate_or_approved_ids,
+                    status="ready",
+                    priority=78,
+                    next_action="Lease DNS/Ownership worker and update boundary evidence for operator scope review.",
+                    metadata={"candidate_asset_count": len(global_state.candidate_asset_ids)},
+                )
+            )
+    elif call.node_id == "web_surface_assessment":
+        if web_target_ids:
+            specs.extend(
+                (
+                    _RuntimeTaskSpec(
+                        agent_role="web_asset_intelligence",
+                        worker_kind="web_surface",
+                        title="Web/API surface assessment",
+                        objective=(
+                            "Probe approved Web/domain assets for HTTP(S) liveness, paths, APIs, admin/login surfaces, "
+                            "screenshots, redirects, headers and non-destructive attack-surface facts."
+                        ),
+                        target_asset_ids=web_target_ids,
+                        status="ready",
+                        priority=86,
+                        next_action="Lease Web Surface worker and record a target-bound WebAssessmentRecord.",
+                    ),
+                    _RuntimeTaskSpec(
+                        agent_role="web_asset_intelligence",
+                        worker_kind="technology_waf",
+                        title="Technology, WAF and CDN fingerprinting",
+                        objective=(
+                            "Identify technology stack, WAF/CDN/shared hosting signals and framework hints that should "
+                            "drive Knowledge retrieval, Skill selection and safe validation strategy."
+                        ),
+                        target_asset_ids=web_target_ids,
+                        status="ready",
+                        priority=80,
+                        next_action="Lease Technology/WAF worker and return normalized fingerprints with evidence refs.",
+                    ),
+                    _RuntimeTaskSpec(
+                        agent_role="knowledge",
+                        worker_kind="knowledge_retriever",
+                        title="Retrieve Web surface Knowledge context",
+                        objective=(
+                            "Retrieve cited Knowledge for the observed Web stack, WAF/CDN context, candidate exposure "
+                            "classes and safe validation playbooks before the next model planning turn."
+                        ),
+                        target_asset_ids=web_target_ids,
+                        status="ready",
+                        priority=74,
+                        next_action="Run RAG retrieval and attach cited Knowledge refs to the runtime context.",
+                    ),
+                    _RuntimeTaskSpec(
+                        agent_role="web_asset_intelligence",
+                        worker_kind="skill_loader",
+                        title="Recommend Web Asset Skills",
+                        objective=(
+                            "Search approved Skills that match the current Web/API surface, technologies, WAF/CDN "
+                            "signals and previous successful safe-validation paths."
+                        ),
+                        target_asset_ids=web_target_ids,
+                        status="ready",
+                        priority=72,
+                        next_action="Load approved Skill recommendations for operator selection or model context.",
+                    ),
+                )
+            )
+        if global_state.web_assessment_id:
+            specs.append(
+                _RuntimeTaskSpec(
+                    agent_role="web_asset_intelligence",
+                    worker_kind="safe_validation",
+                    title="Safe Web validation",
+                    objective=(
+                        "Run only non-destructive validation over current WebAssessmentRecord: safe nuclei templates, "
+                        "exposure signals, weak configuration and candidate Web vulnerability evidence."
+                    ),
+                    target_asset_ids=approved_asset_ids,
+                    status="ready",
+                    priority=84,
+                    next_action="Lease Safe Validation worker; keep findings at candidate/pre-L3 unless evidence is target-bound.",
+                    metadata={
+                        "web_assessment_id": global_state.web_assessment_id,
+                        "candidate_finding_count": int(source_metrics.get("candidate_finding_count") or 0),
+                    },
+                )
+            )
+    elif call.node_id == "target_selection":
+        if selected_target_ids and not global_state.host_run_ids:
+            specs.append(
+                _RuntimeTaskSpec(
+                    agent_role="host_pentest",
+                    worker_kind="host_handoff",
+                    title="Prepare Stage 2 Host handoff",
+                    objective=(
+                        "Build isolated PentestHandoff packages for operator-selected targets, preserving approved scope, "
+                        "asset bindings, Web evidence refs, Knowledge/Skill refs and per-target run isolation."
+                    ),
+                    target_asset_ids=selected_target_ids,
+                    status="ready",
+                    priority=88,
+                    next_action="Prepare Host run records for selected targets, then wait for explicit Host runtime start.",
+                    metadata={"selected_target_count": len(selected_target_ids)},
+                )
+            )
+    elif call.node_id == "host_pentest":
+        for host_run_id in global_state.host_run_ids:
+            specs.extend(
+                (
+                    _RuntimeTaskSpec(
+                        agent_role="knowledge",
+                        worker_kind="knowledge_retriever",
+                        title="Retrieve Host Pentest Knowledge context",
+                        objective=(
+                            "Retrieve cited Knowledge for the Host run handoff, services, hypotheses, tool envelopes, "
+                            "failure repair patterns and evidence-level requirements."
+                        ),
+                        target_asset_ids=selected_target_ids,
+                        host_run_id=host_run_id,
+                        status="ready",
+                        priority=76,
+                        next_action="Refresh RAG context before the Host Agent proof-loop advances.",
+                    ),
+                    _RuntimeTaskSpec(
+                        agent_role="host_pentest",
+                        worker_kind="skill_loader",
+                        title="Load Host Pentest Skills",
+                        objective=(
+                            "Recommend approved Skills matching the Host handoff, service fingerprints, candidate CVEs/TTPs, "
+                            "PoC repair patterns and desired proof level."
+                        ),
+                        target_asset_ids=selected_target_ids,
+                        host_run_id=host_run_id,
+                        status="ready",
+                        priority=74,
+                        next_action="Attach approved Host Skills to the next Host Agent model turn.",
+                    ),
+                    _RuntimeTaskSpec(
+                        agent_role="host_pentest",
+                        worker_kind="host_pentest",
+                        title="Coordinate Host Pentest proof-loop",
+                        objective=(
+                            "Drive Stage 2 Host Pentest through the unified Agent runtime: context bootstrap, tool envelope, "
+                            "vulnerability hypotheses, PoC/proof-loop repair, Command Primitive and evidence-backed progression."
+                        ),
+                        target_asset_ids=selected_target_ids,
+                        host_run_id=host_run_id,
+                        status="waiting_user",
+                        priority=92,
+                        next_action="Review Host context and start or resume the Host runtime when the operator is ready.",
+                        metadata={
+                            "requires_explicit_host_runtime_start": True,
+                            "tool_manifest_hashes": list(global_state.tool_manifest_hashes),
+                        },
+                    ),
+                )
+            )
+    elif call.node_id == "evidence_judge":
+        if global_state.evidence_refs or global_state.host_run_ids or global_state.web_assessment_id:
+            specs.append(
+                _RuntimeTaskSpec(
+                    agent_role="evidence_judge",
+                    worker_kind="evidence_judge",
+                    title="Judge unified evidence levels",
+                    objective=(
+                        "Evaluate Stage 1 and Stage 2 evidence with strict target binding and level separation: "
+                        "banner/attempted/callback/readback/session/success must not be conflated."
+                    ),
+                    target_asset_ids=selected_target_ids or approved_asset_ids,
+                    host_run_id=_single_host_run_id(global_state.host_run_ids),
+                    status="ready",
+                    priority=82,
+                    next_action="Run Evidence Judge and return blockers or promotion-ready evidence refs.",
+                    metadata={"evidence_ref_count": len(global_state.evidence_refs)},
+                )
+            )
+    elif call.node_id == "skill_distiller":
+        if global_state.evidence_refs:
+            specs.append(
+                _RuntimeTaskSpec(
+                    agent_role="skill_distiller",
+                    worker_kind="skill_distiller",
+                    title="Distill evidence-backed Skill draft",
+                    objective=(
+                        "Generate a reusable Skill draft only from evidence-accepted paths, including reasoning pattern, "
+                        "tool sequence, failure repairs, evidence standard, scope constraints and secret scrubbing notes."
+                    ),
+                    target_asset_ids=selected_target_ids or approved_asset_ids,
+                    host_run_id=_single_host_run_id(global_state.host_run_ids),
+                    status="ready",
+                    priority=70,
+                    next_action="Create a Skill draft for Web UI review; publication remains a Human Gate decision.",
+                    metadata={"input_evidence_refs": list(global_state.evidence_refs[:24])},
+                )
+            )
+    return tuple(specs)
+
+
+def _ensure_graph_runtime_task(
+    store: ControlPlaneStore,
+    engagement_id: str,
+    *,
+    call: AgentGraphServiceCall,
+    global_state: NetSecAgentGlobalState,
+    spec: _RuntimeTaskSpec,
+    actor: str,
+    reason: str,
+) -> tuple[AgentRuntimeTask, AgentEvent | None, bool]:
+    dedupe_key = _graph_runtime_task_dedupe_key(call, global_state, spec)
+    existing = _existing_graph_runtime_task(store.list_events(engagement_id), dedupe_key)
+    if existing is not None:
+        return existing, None, False
+    metadata = {
+        **(spec.metadata or {}),
+        "source": "agent_framework_service_handler",
+        "handler_mode": "production_plan",
+        "graph_node_id": call.node_id,
+        "graph_node_title": call.title,
+        "netsec_service": call.netsec_service,
+        "graph_service_dedupe_key": dedupe_key,
+        "graph_service_fact_fingerprint": _graph_service_fact_fingerprint(global_state),
+        "context_cache_key": global_state.context_cache_key,
+        "operator_intent_hash": hashlib.sha256(global_state.operator_intent.encode("utf-8")).hexdigest(),
+        "reason": reason,
+    }
+    task = task_from_create_request(
+        engagement_id=engagement_id,
+        current_phase=global_state.current_phase or call.node_id,
+        request=AgentRuntimeTaskCreateRequest(
+            agent_role=spec.agent_role,  # type: ignore[arg-type]
+            title=spec.title,
+            objective=spec.objective,
+            phase=global_state.current_phase or call.node_id,
+            worker_kind=spec.worker_kind,  # type: ignore[arg-type]
+            target_asset_ids=spec.target_asset_ids,
+            host_run_id=spec.host_run_id,
+            context_fingerprint=global_state.context_cache_key,
+            priority=spec.priority,
+            actor_id=actor,
+            metadata=metadata,
+        ),
+    )
+    timestamp = datetime.now(timezone.utc)
+    task = task.model_copy(
+        update={
+            "status": spec.status,
+            "next_action": spec.next_action
+            or "Lease this task from Agent Runtime and return structured facts, evidence refs and repair actions.",
+            "blockers": spec.blockers,
+            "evidence_refs": tuple(global_state.evidence_refs)
+            if spec.worker_kind in {"evidence_judge", "skill_distiller", "host_pentest"}
+            else (),
+            "updated_at": timestamp,
+            "metadata": metadata,
+        }
+    )
+    event = store.append_event(
+        engagement_id,
+        event_type="agent_runtime.task_created",
+        actor=actor,
+        run_id=spec.host_run_id,
+        payload={
+            "schema_version": "netsec.agent_runtime_task_created/1",
+            "task": task.model_dump(mode="json"),
+            "source": "agent_framework_service_handler",
+            "handler_mode": "production_plan",
+            "graph_node_id": call.node_id,
+            "worker_kind": spec.worker_kind,
+            "dedupe_key": dedupe_key,
+            "reason": reason,
+        },
+    )
+    return task, event, True
+
+
+def _existing_graph_runtime_task(events: tuple[AgentEvent, ...], dedupe_key: str) -> AgentRuntimeTask | None:
+    for event in reversed(events):
+        if event.event_type != "agent_runtime.task_created":
+            continue
+        task_payload = _dict(event.payload.get("task"))
+        metadata = _dict(task_payload.get("metadata"))
+        if str(metadata.get("graph_service_dedupe_key") or "") != dedupe_key:
+            continue
+        try:
+            return AgentRuntimeTask.model_validate(task_payload)
+        except Exception:
+            continue
+    return None
+
+
+def _graph_runtime_task_dedupe_key(
+    call: AgentGraphServiceCall,
+    global_state: NetSecAgentGlobalState,
+    spec: _RuntimeTaskSpec,
+) -> str:
+    return _sha256(
+        {
+            "engagement_id": global_state.engagement_id,
+            "branch_id": global_state.branch_id,
+            "node_id": call.node_id,
+            "worker_kind": spec.worker_kind,
+            "agent_role": spec.agent_role,
+            "target_asset_ids": list(spec.target_asset_ids),
+            "host_run_id": spec.host_run_id,
+            "facts": _graph_service_fact_fingerprint(global_state),
+        }
+    )
+
+
+def _graph_service_fact_fingerprint(global_state: NetSecAgentGlobalState) -> str:
+    return _sha256(
+        {
+            "scope_snapshot_id": global_state.scope_snapshot_id,
+            "candidate_asset_ids": list(global_state.candidate_asset_ids),
+            "approved_asset_ids": list(global_state.approved_asset_ids),
+            "web_assessment_id": global_state.web_assessment_id,
+            "selected_target_ids": list(global_state.selected_target_ids),
+            "host_run_ids": list(global_state.host_run_ids),
+            "evidence_refs": list(global_state.evidence_refs),
+            "knowledge_refs": list(global_state.knowledge_refs),
+            "skill_refs": list(global_state.skill_refs),
+            "tool_manifest_hashes": list(global_state.tool_manifest_hashes),
+        }
+    )
+
+
+def _web_surface_target_asset_ids(global_state: NetSecAgentGlobalState) -> tuple[str, ...]:
+    metadata = global_state.metadata if isinstance(global_state.metadata, dict) else {}
+    missing = metadata.get("web_coverage_missing_asset_ids")
+    missing_ids = tuple(_strings(missing))
+    if missing_ids:
+        return missing_ids
+    return tuple(global_state.approved_asset_ids)
+
+
+def _production_service_status(
+    call: AgentGraphServiceCall,
+    global_state: NetSecAgentGlobalState,
+    *,
+    specs: tuple[_RuntimeTaskSpec, ...],
+) -> tuple[Literal["completed", "deferred", "blocked", "failed"], tuple[str, ...]]:
+    if call.node_id == "scope_confirmation" and not global_state.scope_snapshot_id:
+        return "blocked", ("scope_snapshot_missing",)
+    if call.node_id == "web_asset_discovery":
+        return ("completed" if specs else "deferred"), ()
+    if call.node_id == "web_surface_assessment":
+        if global_state.web_assessment_id:
+            return "completed", ()
+        return ("deferred" if specs else "deferred"), ()
+    if call.node_id == "target_selection":
+        if global_state.selected_target_ids and not global_state.host_run_ids:
+            return "deferred", ("host_runs_not_prepared_for_selected_targets",)
+        return "completed", ()
+    if call.node_id == "host_pentest":
+        return ("completed" if global_state.host_run_ids else "deferred"), ()
+    if call.node_id == "evidence_judge":
+        return ("completed" if global_state.evidence_refs else "deferred"), ()
+    if call.node_id == "skill_distiller":
+        return ("completed" if global_state.evidence_refs else "deferred"), ()
+    return "completed", ()
+
+
+def _production_service_notes(
+    call: AgentGraphServiceCall,
+    *,
+    created_task_ids: tuple[str, ...],
+    reused_task_ids: tuple[str, ...],
+) -> tuple[str, ...]:
+    if created_task_ids:
+        return (
+            f"Production service handler materialized {len(created_task_ids)} Runtime task(s) for {call.node_id}.",
+            "Workers own tool execution; LangGraph owns durable orchestration, checkpoints and Human-in-the-Loop state.",
+        )
+    if reused_task_ids:
+        return (
+            f"Production service handler reused {len(reused_task_ids)} existing Runtime task(s) for {call.node_id}.",
+            "No duplicate task was created because the graph-service fact fingerprint is unchanged.",
+        )
+    return (
+        f"Production service handler recorded {call.node_id} without materializing a new Runtime task.",
+    )
+
+
+def _single_host_run_id(host_run_ids: tuple[str, ...]) -> str | None:
+    return host_run_ids[0] if len(host_run_ids) == 1 else None
+
+
 def append_engagement_agent_graph_run_event(
     store: ControlPlaneStore,
     engagement_id: str,
@@ -458,13 +1065,15 @@ def append_engagement_agent_graph_run_event(
     state: EngagementAgentFrameworkStateResponse,
     actor: str,
     reason: str,
+    event_type: str = "agent_framework.graph_dry_run",
 ) -> AgentEvent:
     return store.append_event(
         engagement_id,
-        event_type="agent_framework.graph_dry_run",
+        event_type=event_type,
         actor=actor,
         payload={
             "schema_version": "netsec.agent_framework_graph_run_event/1",
+            "handler_mode": "production_plan" if not graph_run.dry_run else "binding",
             "reason": reason,
             "run_id": graph_run.run_id,
             "backend": graph_run.backend,
@@ -511,7 +1120,8 @@ def build_engagement_agent_graph_run_history(
     events: tuple[AgentEvent, ...],
     limit: int = 20,
 ) -> EngagementAgentGraphRunHistoryResponse:
-    runs = tuple(_history_record_from_event(event) for event in events if event.event_type == "agent_framework.graph_dry_run")
+    run_event_types = {"agent_framework.graph_dry_run", "agent_framework.graph_run"}
+    runs = tuple(_history_record_from_event(event) for event in events if event.event_type in run_event_types)
     runs = tuple(record for record in runs if record is not None)
     runs = tuple(sorted(runs, key=lambda record: (record.created_at, record.event_id), reverse=True)[:limit])
     latest = runs[0] if runs else None
@@ -974,6 +1584,10 @@ def _model_dump(value: Any) -> dict[str, Any]:
     if isinstance(value, dict):
         return value
     return {"value": str(value)}
+
+
+def _dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
 
 
 def _sha256(value: Any) -> str:

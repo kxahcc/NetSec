@@ -11,6 +11,7 @@ from .agent_framework_bridge import (
     build_engagement_agent_framework_state_from_store,
     build_engagement_agent_graph_run_history,
     build_engagement_agent_graph_run_history_from_store,
+    run_engagement_agent_graph,
     run_engagement_agent_graph_dry_run,
 )
 from .conformance import ConformanceCapability, ConformanceReportResponse, build_conformance_report
@@ -105,6 +106,7 @@ __all__ = [
     "require_safe_bind",
     "resolve_role_model_provider_status",
     "resolve_model_provider_status",
+    "run_engagement_agent_graph",
     "run_engagement_agent_graph_dry_run",
     "run_flow_eval_scenario",
 ]

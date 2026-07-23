@@ -44,6 +44,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  runEngagementAgentFrameworkGraph: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-framework/graph:run`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   updateModelProvider: (body: unknown) =>
     requestJson("/model-provider", {
       method: "PUT",

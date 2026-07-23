@@ -1851,6 +1851,31 @@ export default function App() {
     await refreshEngagement(currentEngagementId, { silent: true });
   }
 
+  async function runAgentFrameworkGraph() {
+    if (!currentEngagementId) {
+      throw new Error("Create or select an engagement first.");
+    }
+    const payload = (await api.runEngagementAgentFrameworkGraph(currentEngagementId, {
+      explicit_goal: agentFrameworkRunForm.explicitGoal.trim(),
+      max_nodes: optionalInt(agentFrameworkRunForm.maxNodes) ?? 12,
+      approved_interrupt_ids: splitListText(agentFrameworkRunForm.approvedInterruptIds),
+      branch_id: agentFrameworkRunForm.branchId.trim(),
+      require_langgraph: true,
+      handler_mode: "production_plan",
+      actor_id: "operator",
+      reason: "web console requested engagement-backed Agent graph production-plan run",
+    })) as EngagementAgentGraphRunResponse;
+    setLastAgentFrameworkRun(payload);
+    setAgentFrameworkState(payload.state);
+    setAgentFrameworkNotice(
+      `Production graph ${payload.graph_run.status}: ${payload.graph_run.final_state.current_node} / ${compact(
+        payload.graph_run.final_state.next_action,
+        120,
+      )}.`,
+    );
+    await refreshEngagement(currentEngagementId, { silent: true });
+  }
+
   async function inspectAgentToolCatalog() {
     const request = {
       agent_role: selectedHostRunId ? "host_pentest" : "auto",
@@ -5467,6 +5492,9 @@ export default function App() {
             <button onClick={() => runAction(dryRunAgentFrameworkGraph, "Agent graph dry-run failed")}>
               Dry-run graph from engagement
             </button>
+            <button className="primary" onClick={() => runAction(runAgentFrameworkGraph, "Agent graph production run failed")}>
+              Run graph + materialize tasks
+            </button>
           </div>
           {lastAgentFrameworkRun ? (
             <div className="callout">
@@ -5477,7 +5505,8 @@ export default function App() {
                 </Badge>
               </div>
               <p className="muted">
-                {lastAgentFrameworkRun.graph_run.backend} / {lastAgentFrameworkRun.graph_run.node_runs.length} node run(s) /{" "}
+                {lastAgentFrameworkRun.graph_run.backend} / {lastAgentFrameworkRun.graph_run.dry_run ? "dry-run" : "production-plan"} /{" "}
+                {lastAgentFrameworkRun.graph_run.node_runs.length} node run(s) /{" "}
                 {lastAgentFrameworkRun.graph_run.checkpoints.length} checkpoint(s)
               </p>
               <ul className="compact-list">
@@ -5508,7 +5537,7 @@ export default function App() {
                 ))}
               </ul>
             ) : (
-              <Empty>No graph dry-run history yet.</Empty>
+              <Empty>No graph run history yet.</Empty>
             )}
           </details>
         </Panel>

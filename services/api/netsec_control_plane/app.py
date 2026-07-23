@@ -129,6 +129,7 @@ from .agent_framework_bridge import (
     EngagementAgentGraphRunResponse,
     build_engagement_agent_framework_state_from_store,
     build_engagement_agent_graph_run_history_from_store,
+    run_engagement_agent_graph,
     run_engagement_agent_graph_dry_run,
 )
 from .agent_runtime import (
@@ -2834,6 +2835,20 @@ def create_app(
         request: EngagementAgentGraphRunRequest,
     ) -> EngagementAgentGraphRunResponse:
         return run_engagement_agent_graph_dry_run(active_store, engagement_id, request)
+
+    @app.post(
+        "/engagements/{engagement_id}/agent-framework/graph:run",
+        response_model=EngagementAgentGraphRunResponse,
+    )
+    def run_engagement_agent_framework_graph(
+        engagement_id: str,
+        request: EngagementAgentGraphRunRequest,
+    ) -> EngagementAgentGraphRunResponse:
+        return run_engagement_agent_graph(
+            active_store,
+            engagement_id,
+            request.model_copy(update={"handler_mode": "production_plan"}),
+        )
 
     @app.post("/flow-evals:run", response_model=FlowEvalResponse)
     def run_flow_eval(request: FlowEvalRequest) -> FlowEvalResponse:
