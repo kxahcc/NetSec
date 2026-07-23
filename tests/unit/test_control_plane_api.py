@@ -1216,6 +1216,95 @@ def test_control_plane_api_controls_agent_runtime_session_pause_continue_and_for
     assert "agent_runtime.session_forked" in event_types
 
 
+def test_control_plane_api_returns_agent_runtime_session_cockpit() -> None:
+    client = TestClient(create_app())
+    engagement_id = "eng-agent-runtime-session-cockpit-1"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    created = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "title": "Cockpit Web worker",
+            "objective": "Exercise the Web-first session cockpit aggregate.",
+            "worker_kind": "web_surface",
+            "priority": 90,
+            "actor_id": "operator",
+        },
+    )
+    assert created.status_code == 200
+    task = created.json()["task"]
+    task_id = task["task_id"]
+    session_id = task["session_id"]
+
+    client.put(
+        f"/engagements/{engagement_id}/agent-runtime/worker-pool",
+        json={
+            "actor_id": "operator",
+            "enabled": True,
+            "paused": False,
+            "reason": "enable cockpit worker pool status",
+        },
+    )
+    heartbeat = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/worker-pool/runner-heartbeat",
+        json={
+            "runner_id": "runner-cockpit-1",
+            "actor_id": "agent_worker_runner",
+            "status": "running",
+            "hostname": "windows-dev",
+            "tick_count": 1,
+            "executed_count": 0,
+            "metadata": {
+                "runner_kind": "agent_worker_runner",
+                "dry_run_llm": True,
+                "execute_tools": False,
+                "last_task_id": task_id,
+                "last_task_status": "blocked",
+            },
+        },
+    )
+    assert heartbeat.status_code == 200
+    turn = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/tool-loop:turn",
+        json={
+            "actor_id": "agent_worker",
+            "turn_index": 1,
+            "status": "blocked",
+            "summary": "Dry-run worker needs operator review before continuing.",
+            "next_action": "Review generated recovery action, then retry or continue the task.",
+            "update_task": True,
+            "failure_attribution": {"category": "operator_review_required"},
+            "repair_actions": ["review_cockpit_action", "retry_after_operator_decision"],
+            "metadata": {
+                "create_agent_action": True,
+                "failure_category": "operator_review_required",
+                "blocker_category": "operator_review_required",
+            },
+        },
+    )
+    assert turn.status_code == 200
+
+    cockpit = client.get(f"/engagements/{engagement_id}/agent-runtime/sessions/{session_id}/cockpit?task_id={task_id}")
+    assert cockpit.status_code == 200
+    payload = cockpit.json()
+    assert payload["schema_version"] == "netsec.agent_runtime_session_cockpit/1"
+    assert payload["session"]["session_id"] == session_id
+    assert payload["focus_task"]["task"]["task_id"] == task_id
+    assert payload["focus_task"]["recommended_view"] == "review"
+    assert payload["latest_tool_loop"]["status"] == "blocked"
+    assert payload["worker_pool"]["desired_state"] == "running"
+    assert payload["runners"][0]["runner_id"] == "runner-cockpit-1"
+    assert payload["actions"]
+    assert payload["report_id"].startswith("rpt_")
+    operation_ids = {operation["operation_id"]: operation for operation in payload["available_operations"]}
+    assert operation_ids["load_agent_envelope"]["enabled"] is True
+    assert operation_ids["load_tool_loop"]["enabled"] is True
+    assert operation_ids["retry_focus_task"]["enabled"] is True
+    assert operation_ids["review_action_queue"]["enabled"] is True
+    assert payload["metrics"]["action_count"] >= 1
+    assert payload["snapshot"]["tasks"]
+
+
 def test_control_plane_api_materializes_runtime_worker_plan_idempotently() -> None:
     client = TestClient(create_app())
     client.post(

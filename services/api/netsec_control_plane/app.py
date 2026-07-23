@@ -869,6 +869,71 @@ class AgentRuntimeSessionMutationResponse(BaseModel):
     snapshot: AgentRuntimeSnapshot
 
 
+class AgentRuntimeSessionCockpitWorkerPoolSummary(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    desired_state: Literal["disabled", "paused", "running"]
+    active_lease_count: int = 0
+    open_task_count: int = 0
+    blocker_count: int = 0
+    latest_job_id: str = ""
+    latest_job_type: str = ""
+    latest_job_stop_reason: str = ""
+    latest_decision_severity: str = ""
+    latest_decision_summary: str = ""
+    next_action: str = ""
+
+
+class AgentRuntimeSessionCockpitOperation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    operation_id: str
+    label: str
+    method: Literal["GET", "POST", "PUT", "PATCH"] = "POST"
+    endpoint: str = ""
+    enabled: bool = True
+    tone: Literal["primary", "neutral", "warn", "danger"] = "neutral"
+    task_id: str = ""
+    action_id: str = ""
+    reason: str = ""
+    request_template: dict[str, Any] = Field(default_factory=dict)
+
+
+class AgentRuntimeSessionCockpitFocusTask(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    task: AgentRuntimeTask
+    is_root: bool = False
+    has_active_lease: bool = False
+    latest_tool_loop_status: str = ""
+    latest_tool_loop_turn_index: int = 0
+    evidence_ref_count: int = 0
+    blocker_count: int = 0
+    recommended_view: Literal["execute", "review", "recover", "complete"] = "execute"
+
+
+class AgentRuntimeSessionCockpitResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal["netsec.agent_runtime_session_cockpit/1"] = "netsec.agent_runtime_session_cockpit/1"
+    engagement_id: str
+    session: AgentRuntimeSession
+    root_task: AgentRuntimeTask
+    focus_task: AgentRuntimeSessionCockpitFocusTask
+    child_tasks: tuple[AgentRuntimeTask, ...] = Field(default_factory=tuple)
+    latest_tool_loop: AgentToolLoopTurnRecord | None = None
+    worker_pool: AgentRuntimeSessionCockpitWorkerPoolSummary
+    runners: tuple[AgentRuntimeWorkerPoolRunnerRecord, ...] = Field(default_factory=tuple)
+    actions: tuple[AgentActionCandidate, ...] = Field(default_factory=tuple)
+    available_operations: tuple[AgentRuntimeSessionCockpitOperation, ...] = Field(default_factory=tuple)
+    next_action: str = ""
+    warnings: tuple[str, ...] = Field(default_factory=tuple)
+    evidence_count: int = 0
+    report_id: str = ""
+    metrics: dict[str, int | str | bool] = Field(default_factory=dict)
+    snapshot: AgentRuntimeSnapshot
+
+
 class AgentRuntimeWorkerPoolRunnerHeartbeatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -941,6 +1006,9 @@ class AgentRuntimeWorkerPoolRunnerListResponse(BaseModel):
     runners: tuple[AgentRuntimeWorkerPoolRunnerRecord, ...] = Field(default_factory=tuple)
     metrics: dict[str, int] = Field(default_factory=dict)
     stale_after_seconds: int = 120
+
+
+AgentRuntimeSessionCockpitResponse.model_rebuild()
 
 
 class WorkerPoolServicePreflightRequest(BaseModel):
@@ -2034,6 +2102,24 @@ def create_app(
     @app.get("/engagements/{engagement_id}/agent-runtime", response_model=AgentRuntimeSnapshot)
     def get_engagement_agent_runtime(engagement_id: str) -> AgentRuntimeSnapshot:
         return current_engagement_agent_runtime(engagement_id)
+
+    @app.get(
+        "/engagements/{engagement_id}/agent-runtime/sessions/{session_id}/cockpit",
+        response_model=AgentRuntimeSessionCockpitResponse,
+    )
+    def get_engagement_agent_runtime_session_cockpit(
+        engagement_id: str,
+        session_id: str,
+        task_id: str | None = Query(default=None, max_length=180),
+    ) -> AgentRuntimeSessionCockpitResponse:
+        snapshot = current_engagement_agent_runtime(engagement_id)
+        session = _runtime_session_by_id(snapshot, session_id)
+        return _runtime_session_cockpit_response(
+            engagement_id,
+            snapshot=snapshot,
+            session=session,
+            requested_task_id=task_id or "",
+        )
 
     @app.post(
         "/engagements/{engagement_id}/agent-runtime/sessions/{session_id}:pause",
@@ -5512,6 +5598,397 @@ def create_app(
         if source is None:
             raise ContractViolation(f"runtime session {session.session_id} has no root task to fork")
         return source
+
+    def _runtime_session_cockpit_response(
+        engagement_id: str,
+        *,
+        snapshot: AgentRuntimeSnapshot,
+        session: AgentRuntimeSession,
+        requested_task_id: str = "",
+    ) -> AgentRuntimeSessionCockpitResponse:
+        events = active_store.list_events(engagement_id)
+        tasks = _runtime_session_tasks(snapshot, session, include_child_tasks=True)
+        root_task = next((task for task in tasks if task.task_id == session.root_task_id), tasks[0])
+        focus_task = _runtime_session_focus_task(tasks, requested_task_id=requested_task_id)
+        latest_turns = _agent_tool_loop_turn_records(events, task_id=focus_task.task_id, limit=1)
+        latest_turn = latest_turns[-1] if latest_turns else None
+        action_candidates = _runtime_session_action_candidates(events, session=session, tasks=tasks, limit=8)
+        worker_pool_status = _runtime_worker_pool_status(engagement_id)
+        runners = _collect_worker_pool_runners(events, stale_after_seconds=120, limit=6)
+        evidence_ids = _runtime_session_evidence_ids(session, tasks, latest_turn)
+        focus = AgentRuntimeSessionCockpitFocusTask(
+            task=focus_task,
+            is_root=focus_task.task_id == root_task.task_id,
+            has_active_lease=focus_task.lease is not None and focus_task.lease.status == "active",
+            latest_tool_loop_status=latest_turn.status if latest_turn is not None else "",
+            latest_tool_loop_turn_index=latest_turn.turn_index if latest_turn is not None else 0,
+            evidence_ref_count=len(set(focus_task.evidence_refs) | set(latest_turn.evidence_ref_ids if latest_turn else ())),
+            blocker_count=len(focus_task.blockers),
+            recommended_view=_runtime_session_focus_view(focus_task),
+        )
+        operations = _runtime_session_cockpit_operations(
+            engagement_id,
+            session=session,
+            focus_task=focus_task,
+            worker_pool_status=worker_pool_status,
+            action_candidates=action_candidates,
+        )
+        report_id = current_engagement_report(engagement_id).report_id
+        warnings = _runtime_session_cockpit_warnings(
+            snapshot=snapshot,
+            session=session,
+            focus_task=focus_task,
+            latest_turn=latest_turn,
+            worker_pool_status=worker_pool_status,
+            runners=runners,
+            action_candidates=action_candidates,
+        )
+        return AgentRuntimeSessionCockpitResponse(
+            engagement_id=engagement_id,
+            session=session,
+            root_task=root_task,
+            focus_task=focus,
+            child_tasks=tuple(task for task in tasks if task.task_id != root_task.task_id),
+            latest_tool_loop=latest_turn,
+            worker_pool=_runtime_session_worker_pool_summary(worker_pool_status),
+            runners=tuple(runners),
+            actions=action_candidates,
+            available_operations=operations,
+            next_action=_runtime_session_cockpit_next_action(
+                session=session,
+                focus_task=focus_task,
+                latest_turn=latest_turn,
+                worker_pool_status=worker_pool_status,
+                action_candidates=action_candidates,
+            ),
+            warnings=warnings,
+            evidence_count=len(evidence_ids),
+            report_id=report_id,
+            metrics={
+                "session_task_count": len(tasks),
+                "child_task_count": max(len(tasks) - 1, 0),
+                "open_task_count": sum(1 for task in tasks if task.status not in {"completed", "cancelled"}),
+                "terminal_task_count": sum(1 for task in tasks if task.status in {"completed", "cancelled", "failed"}),
+                "action_count": len(action_candidates),
+                "awaiting_user_action_count": sum(
+                    1 for action in action_candidates if action.status is AgentActionCandidateStatus.AWAITING_USER
+                ),
+                "ready_for_retry_action_count": sum(
+                    1 for action in action_candidates if action.status is AgentActionCandidateStatus.READY_FOR_RETRY
+                ),
+                "online_runner_count": sum(1 for runner in runners if runner.online),
+                "worker_pool_desired_state": worker_pool_status.desired_state,
+            },
+            snapshot=snapshot,
+        )
+
+    def _runtime_session_focus_task(
+        tasks: tuple[AgentRuntimeTask, ...],
+        *,
+        requested_task_id: str = "",
+    ) -> AgentRuntimeTask:
+        requested = requested_task_id.strip()
+        if requested:
+            task = next((item for item in tasks if item.task_id == requested), None)
+            if task is None:
+                raise ContractViolation(f"task {requested} is not part of the selected runtime session")
+            return task
+        status_order = {
+            "running": 0,
+            "waiting_user": 1,
+            "blocked": 2,
+            "deferred": 3,
+            "failed": 4,
+            "ready": 5,
+            "planned": 6,
+            "completed": 7,
+            "cancelled": 8,
+        }
+        return sorted(
+            tasks,
+            key=lambda task: (
+                status_order.get(task.status, 50),
+                -task.priority,
+                -task.updated_at.timestamp(),
+                task.task_id,
+            ),
+        )[0]
+
+    def _runtime_session_focus_view(task: AgentRuntimeTask) -> Literal["execute", "review", "recover", "complete"]:
+        if task.status in {"completed", "cancelled"}:
+            return "complete"
+        if task.status == "failed":
+            return "recover"
+        if task.status in {"waiting_user", "blocked", "deferred"} or task.blockers:
+            return "review"
+        return "execute"
+
+    def _runtime_session_action_candidates(
+        events: tuple[AgentEvent, ...],
+        *,
+        session: AgentRuntimeSession,
+        tasks: tuple[AgentRuntimeTask, ...],
+        limit: int,
+    ) -> tuple[AgentActionCandidate, ...]:
+        task_ids = {task.task_id for task in tasks}
+        task_plan_ids = {f"runtime-task:{task_id}" for task_id in task_ids}
+        session_actions: list[AgentActionCandidate] = []
+        for candidate in collect_agent_action_candidates(events):
+            if candidate.source_plan_id in task_plan_ids:
+                session_actions.append(candidate)
+                continue
+            if session.host_run_id and candidate.source_run_id == session.host_run_id:
+                session_actions.append(candidate)
+                continue
+            profile_task_id = str(candidate.suggested_profile_updates.get("runtime.task_id") or "")
+            if profile_task_id in task_ids:
+                session_actions.append(candidate)
+        return tuple(session_actions[:limit])
+
+    def _runtime_session_evidence_ids(
+        session: AgentRuntimeSession,
+        tasks: tuple[AgentRuntimeTask, ...],
+        latest_turn: AgentToolLoopTurnRecord | None,
+    ) -> set[str]:
+        evidence_ids = set(session.evidence_refs)
+        for task in tasks:
+            evidence_ids.update(task.evidence_refs)
+        if latest_turn is not None:
+            evidence_ids.update(latest_turn.evidence_ref_ids)
+        return evidence_ids
+
+    def _runtime_session_worker_pool_summary(
+        status: AgentRuntimeWorkerPoolStatusResponse,
+    ) -> AgentRuntimeSessionCockpitWorkerPoolSummary:
+        latest_job = status.latest_job
+        return AgentRuntimeSessionCockpitWorkerPoolSummary(
+            desired_state=status.desired_state,
+            active_lease_count=status.active_lease_count,
+            open_task_count=status.open_task_count,
+            blocker_count=status.blocker_count,
+            latest_job_id=latest_job.job_id if latest_job is not None else "",
+            latest_job_type=latest_job.job_type if latest_job is not None else "",
+            latest_job_stop_reason=latest_job.stop_reason if latest_job is not None else "",
+            latest_decision_severity=status.latest_decision.severity,
+            latest_decision_summary=status.latest_decision.summary,
+            next_action=status.next_action,
+        )
+
+    def _runtime_session_cockpit_operations(
+        engagement_id: str,
+        *,
+        session: AgentRuntimeSession,
+        focus_task: AgentRuntimeTask,
+        worker_pool_status: AgentRuntimeWorkerPoolStatusResponse,
+        action_candidates: tuple[AgentActionCandidate, ...],
+    ) -> tuple[AgentRuntimeSessionCockpitOperation, ...]:
+        session_path = f"/engagements/{engagement_id}/agent-runtime/sessions/{session.session_id}"
+        task_path = f"/engagements/{engagement_id}/agent-runtime/tasks/{focus_task.task_id}"
+        terminal = focus_task.status in {"completed", "cancelled"}
+        actionable = focus_task.status in {"waiting_user", "blocked", "deferred", "failed", "cancelled"}
+        session_complete = session.status in {"completed", "failed"}
+        return (
+            AgentRuntimeSessionCockpitOperation(
+                operation_id="refresh_cockpit",
+                label="Refresh cockpit",
+                method="GET",
+                endpoint=f"{session_path}/cockpit?task_id={focus_task.task_id}",
+                tone="neutral",
+                reason="Reload the session aggregate without mutating runtime state.",
+            ),
+            AgentRuntimeSessionCockpitOperation(
+                operation_id="load_agent_envelope",
+                label="Load Agent envelope",
+                method="GET",
+                endpoint=f"{task_path}/execution-envelope?actor_id=web_console",
+                task_id=focus_task.task_id,
+                tone="primary",
+                reason="Inspect the LLM execution package, context sections, tool intents and evidence requirements.",
+            ),
+            AgentRuntimeSessionCockpitOperation(
+                operation_id="load_tool_loop",
+                label="Load tool-loop",
+                method="GET",
+                endpoint=f"{task_path}/tool-loop?limit=50",
+                task_id=focus_task.task_id,
+                tone="neutral",
+                reason="Review the append-only LLM/tool observation ledger for the focus task.",
+            ),
+            AgentRuntimeSessionCockpitOperation(
+                operation_id="pause_session",
+                label="Pause session",
+                endpoint=f"{session_path}:pause",
+                enabled=not session_complete and session.status != "paused",
+                tone="warn",
+                reason="Cooperatively pause open tasks in this long-running Agent session.",
+                request_template={
+                    "actor_id": "operator",
+                    "reason": "operator paused runtime session from cockpit",
+                    "include_child_tasks": True,
+                    "worker_pool_control": "pause",
+                },
+            ),
+            AgentRuntimeSessionCockpitOperation(
+                operation_id="continue_session",
+                label="Continue session",
+                endpoint=f"{session_path}:continue",
+                enabled=not session_complete and (session.status == "paused" or focus_task.status in {"waiting_user", "blocked", "deferred", "planned"}),
+                tone="primary",
+                reason="Return paused or waiting tasks to the runnable queue.",
+                request_template={
+                    "actor_id": "operator",
+                    "reason": "operator continued runtime session from cockpit",
+                    "include_child_tasks": True,
+                    "worker_pool_control": "resume",
+                },
+            ),
+            AgentRuntimeSessionCockpitOperation(
+                operation_id="fork_session",
+                label="Fork from focus task",
+                endpoint=f"{session_path}:fork",
+                enabled=True,
+                tone="neutral",
+                task_id=focus_task.task_id,
+                reason="Create an independent branch session from the current focus task.",
+                request_template={
+                    "actor_id": "operator",
+                    "reason": "operator forked runtime session from cockpit",
+                    "include_child_tasks": True,
+                    "source_task_id": focus_task.task_id,
+                    "worker_pool_control": "unchanged",
+                },
+            ),
+            AgentRuntimeSessionCockpitOperation(
+                operation_id="cancel_focus_task",
+                label="Cancel focus task",
+                endpoint=f"{task_path}:cancel",
+                enabled=not terminal,
+                tone="danger",
+                task_id=focus_task.task_id,
+                reason="Stop this task without mutating sibling tasks in the same session.",
+                request_template={
+                    "actor_id": "operator",
+                    "reason": "operator cancelled focus task from cockpit",
+                    "metadata": {"controlled_from": "session_cockpit"},
+                },
+            ),
+            AgentRuntimeSessionCockpitOperation(
+                operation_id="retry_focus_task",
+                label="Retry / resume focus",
+                endpoint=f"{task_path}:retry",
+                enabled=actionable,
+                tone="primary" if actionable else "neutral",
+                task_id=focus_task.task_id,
+                reason="Create a retry/resume task after reviewing failure attribution and evidence gaps.",
+                request_template={
+                    "actor_id": "operator",
+                    "branch_mode": "retry" if focus_task.status == "failed" else "resume",
+                    "status": "ready",
+                    "reason": "operator retried focus task from cockpit",
+                    "metadata": {"controlled_from": "session_cockpit"},
+                },
+            ),
+            AgentRuntimeSessionCockpitOperation(
+                operation_id="resume_worker_pool",
+                label="Resume worker pool",
+                method="PUT",
+                endpoint=f"/engagements/{engagement_id}/agent-runtime/worker-pool",
+                enabled=worker_pool_status.desired_state != "running",
+                tone="primary",
+                reason="Enable background execution policy for runnable tasks.",
+                request_template={
+                    "actor_id": "operator",
+                    "enabled": True,
+                    "paused": False,
+                    "reason": "operator resumed worker pool from cockpit",
+                },
+            ),
+            AgentRuntimeSessionCockpitOperation(
+                operation_id="tick_worker_pool",
+                label="Tick worker pool",
+                endpoint=f"/engagements/{engagement_id}/agent-runtime/worker-pool:tick",
+                enabled=worker_pool_status.desired_state in {"running", "paused"},
+                tone="primary" if worker_pool_status.desired_state == "running" else "warn",
+                reason="Run one bounded worker-pool iteration and refresh the cockpit.",
+                request_template={
+                    "actor_id": "worker_pool",
+                    "force": worker_pool_status.desired_state == "paused",
+                    "reason": "operator ticked worker pool from cockpit",
+                },
+            ),
+            AgentRuntimeSessionCockpitOperation(
+                operation_id="review_action_queue",
+                label="Review Action Queue",
+                method="GET",
+                endpoint=f"/engagements/{engagement_id}/agent-actions",
+                enabled=bool(action_candidates),
+                tone="warn" if action_candidates else "neutral",
+                action_id=action_candidates[0].action_id if action_candidates else "",
+                reason="Review pending human decisions, retries, failures or evidence-gap recovery actions.",
+            ),
+            AgentRuntimeSessionCockpitOperation(
+                operation_id="open_report",
+                label="Open report",
+                method="GET",
+                endpoint=f"/engagements/{engagement_id}/report",
+                enabled=True,
+                tone="neutral",
+                reason="Open the unified evidence/report view for the current engagement.",
+            ),
+        )
+
+    def _runtime_session_cockpit_warnings(
+        *,
+        snapshot: AgentRuntimeSnapshot,
+        session: AgentRuntimeSession,
+        focus_task: AgentRuntimeTask,
+        latest_turn: AgentToolLoopTurnRecord | None,
+        worker_pool_status: AgentRuntimeWorkerPoolStatusResponse,
+        runners: tuple[AgentRuntimeWorkerPoolRunnerRecord, ...],
+        action_candidates: tuple[AgentActionCandidate, ...],
+    ) -> tuple[str, ...]:
+        warnings: list[str] = []
+        if session.status == "paused":
+            warnings.append("Session is paused; continue it before expecting background workers to claim new tasks.")
+        if focus_task.blockers:
+            warnings.append(f"Focus task has {len(focus_task.blockers)} blocker(s); review failure attribution before retrying.")
+        if latest_turn is not None and latest_turn.reflection_required:
+            warnings.append("Latest tool-loop turn requested reflection; inspect repair actions before continuing.")
+        if latest_turn is not None and latest_turn.judge_required:
+            warnings.append("Latest tool-loop turn requested Evidence Judge review before upgrading claims.")
+        if worker_pool_status.desired_state == "running" and not any(runner.online for runner in runners):
+            warnings.append("Worker Pool is running but no online runner heartbeat is visible.")
+        if any(action.status is AgentActionCandidateStatus.AWAITING_USER for action in action_candidates):
+            warnings.append("Action Queue has user decisions pending for this session.")
+        if snapshot.context_window.overflow_state != "ok":
+            warnings.append(f"Runtime context window is {snapshot.context_window.overflow_state}; load deferred resources on demand.")
+        return tuple(warnings)
+
+    def _runtime_session_cockpit_next_action(
+        *,
+        session: AgentRuntimeSession,
+        focus_task: AgentRuntimeTask,
+        latest_turn: AgentToolLoopTurnRecord | None,
+        worker_pool_status: AgentRuntimeWorkerPoolStatusResponse,
+        action_candidates: tuple[AgentActionCandidate, ...],
+    ) -> str:
+        if session.status == "paused":
+            return "Continue the session when the operator is ready, or fork it to explore an alternate path."
+        awaiting = next(
+            (action for action in action_candidates if action.status is AgentActionCandidateStatus.AWAITING_USER),
+            None,
+        )
+        if awaiting is not None:
+            return f"Review Action Queue item {awaiting.action_id}: {awaiting.operator_action}"
+        if latest_turn is not None and latest_turn.next_action:
+            return latest_turn.next_action
+        if focus_task.next_action:
+            return focus_task.next_action
+        if focus_task.status in {"ready", "planned"}:
+            return "Load the Agent execution envelope, then let a worker-pool runner or manual tick execute the focus task."
+        if focus_task.status == "running":
+            return "Monitor runner heartbeat and tool-loop turn history until the active lease reports progress."
+        return worker_pool_status.next_action
 
     def _apply_session_worker_pool_control(
         engagement_id: str,

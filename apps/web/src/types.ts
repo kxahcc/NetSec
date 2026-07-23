@@ -1689,6 +1689,63 @@ export interface AgentRuntimeSessionMutationResponse {
   snapshot: AgentRuntimeSnapshot;
 }
 
+export interface AgentRuntimeSessionCockpitWorkerPoolSummary {
+  desired_state: "disabled" | "paused" | "running";
+  active_lease_count: number;
+  open_task_count: number;
+  blocker_count: number;
+  latest_job_id: string;
+  latest_job_type: string;
+  latest_job_stop_reason: string;
+  latest_decision_severity: string;
+  latest_decision_summary: string;
+  next_action: string;
+}
+
+export interface AgentRuntimeSessionCockpitOperation {
+  operation_id: string;
+  label: string;
+  method: "GET" | "POST" | "PUT" | "PATCH";
+  endpoint: string;
+  enabled: boolean;
+  tone: "primary" | "neutral" | "warn" | "danger";
+  task_id: string;
+  action_id: string;
+  reason: string;
+  request_template: Record<string, unknown>;
+}
+
+export interface AgentRuntimeSessionCockpitFocusTask {
+  task: AgentRuntimeTask;
+  is_root: boolean;
+  has_active_lease: boolean;
+  latest_tool_loop_status: string;
+  latest_tool_loop_turn_index: number;
+  evidence_ref_count: number;
+  blocker_count: number;
+  recommended_view: "execute" | "review" | "recover" | "complete";
+}
+
+export interface AgentRuntimeSessionCockpitResponse {
+  schema_version: "netsec.agent_runtime_session_cockpit/1";
+  engagement_id: string;
+  session: AgentRuntimeSession;
+  root_task: AgentRuntimeTask;
+  focus_task: AgentRuntimeSessionCockpitFocusTask;
+  child_tasks: AgentRuntimeTask[];
+  latest_tool_loop?: AgentToolLoopTurnRecord | null;
+  worker_pool: AgentRuntimeSessionCockpitWorkerPoolSummary;
+  runners: AgentRuntimeWorkerPoolRunnerRecord[];
+  actions: AgentActionCandidate[];
+  available_operations: AgentRuntimeSessionCockpitOperation[];
+  next_action: string;
+  warnings: string[];
+  evidence_count: number;
+  report_id: string;
+  metrics: Record<string, number | string | boolean>;
+  snapshot: AgentRuntimeSnapshot;
+}
+
 export interface AgentRuntimePlanRequest {
   actor_id?: string;
   include_supervisor?: boolean;

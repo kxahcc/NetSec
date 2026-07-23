@@ -43,6 +43,7 @@ import type {
   AgentRuntimeTaskRetryRequest,
   AgentRuntimeTaskUpdateRequest,
   AgentRuntimeSessionControlRequest,
+  AgentRuntimeSessionCockpitResponse,
   AgentRuntimeSessionMutationResponse,
   AgentRuntimeWorkerReportRequest,
   AgentRuntimeWorkerReportResponse,
@@ -1079,6 +1080,7 @@ export default function App() {
   const [agentContextNotice, setAgentContextNotice] = useState("Load guidance to inspect the current autonomy envelope.");
   const [runtimeNotice, setRuntimeNotice] = useState("Create or select a runtime task to edit it from the web console.");
   const [selectedRuntimeSessionId, setSelectedRuntimeSessionId] = useState("");
+  const [runtimeSessionCockpit, setRuntimeSessionCockpit] = useState<AgentRuntimeSessionCockpitResponse | null>(null);
   const [runtimeSessionForm, setRuntimeSessionForm] = useState({
     reason: "",
     includeChildTasks: true,
@@ -1272,6 +1274,10 @@ export default function App() {
     () => agentRuntime?.sessions.find((session) => session.session_id === selectedRuntimeSessionId) || null,
     [agentRuntime, selectedRuntimeSessionId],
   );
+  const selectedRuntimeSessionTaskId = useMemo(
+    () => (selectedRuntimeTask?.session_id === selectedRuntimeSessionId ? selectedRuntimeTask.task_id : ""),
+    [selectedRuntimeSessionId, selectedRuntimeTask],
+  );
   const selectedRuntimeTaskMetadata = useMemo(
     () => (selectedRuntimeTask ? objectValue(selectedRuntimeTask.metadata) : null),
     [selectedRuntimeTask],
@@ -1369,6 +1375,7 @@ export default function App() {
       });
       setSelectedMemoryId("");
       setSelectedRuntimeSessionId("");
+      setRuntimeSessionCockpit(null);
       setRuntimeSessionForm({ reason: "", includeChildTasks: true, workerPoolControl: "unchanged" });
       setProposalEvaluation(null);
       setAgentContextNotice("Load guidance to inspect the current autonomy envelope.");
@@ -1532,6 +1539,7 @@ export default function App() {
   useEffect(() => {
     if (!agentRuntime?.sessions.length) {
       setSelectedRuntimeSessionId("");
+      setRuntimeSessionCockpit(null);
       return;
     }
     setSelectedRuntimeSessionId((current) => {
@@ -1545,6 +1553,34 @@ export default function App() {
       return agentRuntime.sessions[0]?.session_id || "";
     });
   }, [agentRuntime, selectedRuntimeTaskId]);
+
+  useEffect(() => {
+    if (!currentEngagementId || !selectedRuntimeSessionId) {
+      setRuntimeSessionCockpit(null);
+      return;
+    }
+    let cancelled = false;
+    const taskId = selectedRuntimeSessionTaskId;
+    void api
+      .agentRuntimeSessionCockpit(currentEngagementId, selectedRuntimeSessionId, taskId)
+      .then((payload) => {
+        if (cancelled) {
+          return;
+        }
+        const cockpit = payload as AgentRuntimeSessionCockpitResponse;
+        setRuntimeSessionCockpit(cockpit);
+        setAgentRuntime(cockpit.snapshot);
+        setSelectedRuntimeTaskId(cockpit.focus_task.task.task_id);
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setRuntimeNotice(`Session cockpit unavailable: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentEngagementId, selectedRuntimeSessionId, selectedRuntimeSessionTaskId]);
 
   useEffect(() => {
     if (!conversationMemory?.items.length && !conversationMemory?.retained_items.length) {
@@ -2646,8 +2682,12 @@ export default function App() {
     return selectedRuntimeSession;
   }
 
-  function runtimeSessionControlRequest(action: "pause" | "continue" | "fork"): AgentRuntimeSessionControlRequest {
-    const sourceTaskId = action === "fork" ? selectedRuntimeTask?.task_id || selectedRuntimeSession?.root_task_id || "" : "";
+  function runtimeSessionControlRequest(
+    action: "pause" | "continue" | "fork",
+    sourceTaskIdOverride = "",
+  ): AgentRuntimeSessionControlRequest {
+    const sourceTaskId =
+      action === "fork" ? sourceTaskIdOverride || selectedRuntimeTask?.task_id || selectedRuntimeSession?.root_task_id || "" : "";
     return {
       actor_id: "operator",
       reason:
@@ -2668,12 +2708,12 @@ export default function App() {
     };
   }
 
-  async function controlSelectedRuntimeSession(action: "pause" | "continue" | "fork") {
+  async function controlSelectedRuntimeSession(action: "pause" | "continue" | "fork", sourceTaskIdOverride = "") {
     if (!currentEngagementId) {
       throw new Error("Create or select an engagement first.");
     }
     const session = requireSelectedRuntimeSession();
-    const body = runtimeSessionControlRequest(action);
+    const body = runtimeSessionControlRequest(action, sourceTaskIdOverride);
     const call =
       action === "pause"
         ? api.pauseAgentRuntimeSession
@@ -3513,6 +3553,23 @@ export default function App() {
     setLastRuntimeTaskToolLoop(toolLoop);
     setRecoveryNotice(
       `Loaded Agent execution envelope for ${payload.task_id}; ${toolLoop.turns.length} tool-loop turn(s) available.`,
+    );
+  }
+
+  async function loadSelectedRuntimeSessionCockpit(sessionId = selectedRuntimeSessionId, taskId = selectedRuntimeSessionTaskId) {
+    if (!currentEngagementId || !sessionId) {
+      throw new Error("Select a runtime session first.");
+    }
+    const payload = (await api.agentRuntimeSessionCockpit(currentEngagementId, sessionId, taskId)) as AgentRuntimeSessionCockpitResponse;
+    setRuntimeSessionCockpit(payload);
+    setAgentRuntime(payload.snapshot);
+    setSelectedRuntimeSessionId(payload.session.session_id);
+    setSelectedRuntimeTaskId(payload.focus_task.task.task_id);
+    setRuntimeNotice(
+      `Loaded session cockpit ${compact(payload.session.session_id, 24)}; focus ${compact(
+        payload.focus_task.task.task_id,
+        24,
+      )} / ${payload.focus_task.task.status}.`,
     );
   }
 
@@ -7722,6 +7779,151 @@ export default function App() {
                     Sessions are long-running Agent conversations over runtime tasks. Pause/continue is cooperative and auditable;
                     fork creates a separate branch session with its own root task.
                   </p>
+                  {runtimeSessionCockpit ? (
+                    (() => {
+                      const cockpit = runtimeSessionCockpit;
+                      const focus = cockpit.focus_task.task;
+                      const sessionMatches = cockpit.session.session_id === selectedRuntimeSessionId;
+                      const operations = new Set(
+                        cockpit.available_operations.filter((operation) => operation.enabled).map((operation) => operation.operation_id),
+                      );
+                      return (
+                        <div className="callout">
+                          <div className="worker-report-head">
+                            <strong>Session Cockpit</strong>
+                            <div className="summary-strip">
+                              <Badge tone={runtimeTaskTone(focus.status)}>{focus.status}</Badge>
+                              <Badge tone={cockpit.focus_task.recommended_view === "review" ? "warn" : "neutral"}>
+                                {cockpit.focus_task.recommended_view}
+                              </Badge>
+                              {cockpit.focus_task.has_active_lease ? <Badge tone="ok">active lease</Badge> : null}
+                              {cockpit.latest_tool_loop ? <Badge tone="ready">turn {cockpit.latest_tool_loop.turn_index}</Badge> : null}
+                              <span>{cockpit.child_tasks.length} child task(s)</span>
+                              <span>{cockpit.evidence_count} evidence ref(s)</span>
+                              <span>{cockpit.actions.length} action(s)</span>
+                            </div>
+                          </div>
+                          {!sessionMatches ? (
+                            <p className="muted">Cockpit is refreshing for the newly selected session.</p>
+                          ) : null}
+                          <p className="muted">
+                            <strong>{focus.title}</strong> 路 {focus.worker_kind} 路 {compact(focus.task_id, 24)}
+                          </p>
+                          <p className="muted">
+                            <strong>Next:</strong> {compact(cockpit.next_action || focus.next_action || "Load the Agent envelope or tick the worker pool.", 260)}
+                          </p>
+                          <div className="summary-strip">
+                            <Badge
+                              tone={
+                                cockpit.worker_pool.desired_state === "running"
+                                  ? "ok"
+                                  : cockpit.worker_pool.desired_state === "paused"
+                                    ? "warn"
+                                    : "neutral"
+                              }
+                            >
+                              pool {cockpit.worker_pool.desired_state}
+                            </Badge>
+                            <span>{cockpit.worker_pool.active_lease_count} lease(s)</span>
+                            <span>{cockpit.runners.filter((runner) => runner.online).length}/{cockpit.runners.length} runner(s) online</span>
+                            <span>report {compact(cockpit.report_id || "current", 20)}</span>
+                          </div>
+                          {cockpit.latest_tool_loop ? (
+                            <p className="muted">
+                              Latest turn: {compact(cockpit.latest_tool_loop.summary || cockpit.latest_tool_loop.chosen_action, 220)}
+                              {cockpit.latest_tool_loop.reflection_required ? " 路 reflection" : ""}
+                              {cockpit.latest_tool_loop.judge_required ? " 路 judge" : ""}
+                            </p>
+                          ) : (
+                            <p className="muted">No tool-loop turn yet. Load the envelope, then let a worker produce the first observation.</p>
+                          )}
+                          {cockpit.warnings.length ? (
+                            <ul className="compact-list">
+                              {cockpit.warnings.slice(0, 4).map((warning) => (
+                                <li key={warning}>
+                                  <Badge tone="warn">note</Badge> {compact(warning, 180)}
+                                </li>
+                              ))}
+                            </ul>
+                          ) : null}
+                          {cockpit.actions.length ? (
+                            <ul className="compact-list">
+                              {cockpit.actions.slice(0, 3).map((action) => (
+                                <li key={action.action_id}>
+                                  <Badge tone={actionStatusTone(action.status)}>{action.status}</Badge>{" "}
+                                  <strong>{compact(action.title, 80)}</strong>
+                                  <br />
+                                  <span className="muted">{compact(action.operator_action, 180)}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          ) : null}
+                          <div className="button-row">
+                            <button
+                              className="primary"
+                              onClick={() => runAction(() => loadSelectedRuntimeSessionCockpit(), "Load session cockpit failed")}
+                            >
+                              Refresh cockpit
+                            </button>
+                            <button
+                              onClick={() => {
+                                setSelectedRuntimeTaskId(focus.task_id);
+                                focusRuntimeTask(focus);
+                              }}
+                            >
+                              Select focus
+                            </button>
+                            <button
+                              disabled={!operations.has("load_agent_envelope")}
+                              onClick={() => runAction(() => loadRuntimeTaskExecutionEnvelope(focus.task_id), "Load Agent execution envelope failed")}
+                            >
+                              Load envelope + loop
+                            </button>
+                            <button
+                              disabled={!operations.has("pause_session")}
+                              onClick={() => runAction(() => controlSelectedRuntimeSession("pause"), "Pause runtime session failed")}
+                            >
+                              Pause
+                            </button>
+                            <button
+                              className={operations.has("continue_session") ? "primary" : ""}
+                              disabled={!operations.has("continue_session")}
+                              onClick={() => runAction(() => controlSelectedRuntimeSession("continue"), "Continue runtime session failed")}
+                            >
+                              Continue
+                            </button>
+                            <button
+                              disabled={!operations.has("fork_session")}
+                              onClick={() =>
+                                runAction(() => controlSelectedRuntimeSession("fork", focus.task_id), "Fork runtime session failed")
+                              }
+                            >
+                              Fork here
+                            </button>
+                            <button
+                              disabled={!operations.has("tick_worker_pool")}
+                              onClick={() => runAction(tickRuntimeWorkerPool, "Worker pool tick failed")}
+                            >
+                              Tick pool
+                            </button>
+                            <button onClick={() => setNotice("Review the Agent Actions panel and unified Report panel below.")}>
+                              Evidence / actions / report
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()
+                  ) : (
+                    <div className="callout">
+                      <p className="muted">Select a runtime session to load its cockpit, focus task, tool-loop and action queue.</p>
+                      <button
+                        disabled={!selectedRuntimeSession}
+                        onClick={() => runAction(() => loadSelectedRuntimeSessionCockpit(), "Load session cockpit failed")}
+                      >
+                        Load cockpit
+                      </button>
+                    </div>
+                  )}
                   <div className="form-grid three-col compact-form">
                     <label>
                       Session reason
