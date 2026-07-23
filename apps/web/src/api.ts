@@ -33,6 +33,17 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  agentFramework: () => requestJson("/agent-framework"),
+  agentFrameworkHostGraph: () => requestJson("/agent-framework/host-graph"),
+  engagementAgentFrameworkState: (engagementId: string) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-framework/state`),
+  engagementAgentFrameworkRuns: (engagementId: string, limit = 20) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-framework/runs?limit=${encodeURIComponent(String(limit))}`),
+  dryRunEngagementAgentFrameworkGraph: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-framework/graph:dry-run`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   updateModelProvider: (body: unknown) =>
     requestJson("/model-provider", {
       method: "PUT",

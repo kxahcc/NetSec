@@ -40,6 +40,7 @@ class AgentGraphCheckpointRecord(BaseModel):
     branch_id: str
     graph_thread_id: str
     state_sha256: str
+    state_snapshot: NetSecAgentGlobalState | None = None
     resume_modes: tuple[str, ...] = ("continue", "retry_node", "fork_from_checkpoint", "operator_edit_state")
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
@@ -324,6 +325,7 @@ def _checkpoint(node_id: str, state: NetSecAgentGlobalState) -> AgentGraphCheckp
         branch_id=state.branch_id,
         graph_thread_id=state.graph_thread_id,
         state_sha256=_state_hash(state),
+        state_snapshot=state,
     )
 
 

@@ -2,6 +2,13 @@ from __future__ import annotations
 
 from .dependencies import detect_agent_framework_stack
 from .graph_spec import build_netsec_v2_graph_spec, build_netsec_v2_migration_plan
+from .host_stage_graph import (
+    HostPentestLangGraphState,
+    HostPentestStageState,
+    build_host_pentest_graph_spec,
+    compile_host_pentest_langgraph,
+    host_stage_state_to_langgraph_state,
+)
 from .models import (
     AgentFrameworkComponent,
     AgentFrameworkMigrationPlan,
@@ -38,15 +45,20 @@ __all__ = [
     "AgentGraphNodeRunRecord",
     "AgentGraphRunRequest",
     "AgentGraphRunResponse",
+    "HostPentestLangGraphState",
+    "HostPentestStageState",
     "AgentFrameworkCheckpointPolicy",
     "AgentFrameworkHumanInterrupt",
     "AgentFrameworkStateLane",
     "NetSecAgentGlobalState",
     "build_netsec_v2_graph_spec",
+    "build_host_pentest_graph_spec",
     "build_netsec_v2_migration_plan",
     "default_checkpoint_policy",
     "default_human_interrupts",
     "default_state_lanes",
     "detect_agent_framework_stack",
+    "compile_host_pentest_langgraph",
+    "host_stage_state_to_langgraph_state",
     "run_netsec_v2_graph",
 ]

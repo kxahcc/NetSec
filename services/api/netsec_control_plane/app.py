@@ -37,6 +37,8 @@ from netsec_agent_framework import (
     AgentGraphRunRequest,
     AgentGraphRunResponse,
     AgentGraphSpec,
+    NetSecAgentGlobalState,
+    build_host_pentest_graph_spec,
     build_netsec_v2_graph_spec,
     build_netsec_v2_migration_plan,
     detect_agent_framework_stack,
@@ -115,6 +117,15 @@ from netsec_web_intel_agent import (
 )
 
 from .agent_actions import append_runtime_worker_report_action_candidates, collect_agent_action_candidates
+from .agent_framework_bridge import (
+    EngagementAgentFrameworkStateResponse,
+    EngagementAgentGraphRunRequest,
+    EngagementAgentGraphRunHistoryResponse,
+    EngagementAgentGraphRunResponse,
+    build_engagement_agent_framework_state_from_store,
+    build_engagement_agent_graph_run_history_from_store,
+    run_engagement_agent_graph_dry_run,
+)
 from .agent_runtime import (
     AgentRuntimeContext,
     AgentRuntimeMutationResponse,
@@ -257,6 +268,7 @@ class AgentFrameworkOverviewResponse(BaseModel):
 
     status: AgentFrameworkStatus
     graph: AgentGraphSpec
+    host_graph: AgentGraphSpec
     migration_plan: AgentFrameworkMigrationPlan
 
 
@@ -2434,12 +2446,44 @@ def create_app(
         return AgentFrameworkOverviewResponse(
             status=detect_agent_framework_stack(),
             graph=build_netsec_v2_graph_spec(),
+            host_graph=build_host_pentest_graph_spec(),
             migration_plan=build_netsec_v2_migration_plan(),
         )
 
     @app.post("/agent-framework/graph:dry-run", response_model=AgentGraphRunResponse)
     def dry_run_agent_framework_graph(request: AgentGraphRunRequest) -> AgentGraphRunResponse:
         return run_netsec_v2_graph(request.model_copy(update={"dry_run": True}))
+
+    @app.get("/agent-framework/host-graph", response_model=AgentGraphSpec)
+    def host_pentest_agent_framework_graph() -> AgentGraphSpec:
+        return build_host_pentest_graph_spec()
+
+    @app.get(
+        "/engagements/{engagement_id}/agent-framework/state",
+        response_model=EngagementAgentFrameworkStateResponse,
+    )
+    def get_engagement_agent_framework_state(engagement_id: str) -> EngagementAgentFrameworkStateResponse:
+        return build_engagement_agent_framework_state_from_store(active_store, engagement_id)
+
+    @app.get(
+        "/engagements/{engagement_id}/agent-framework/runs",
+        response_model=EngagementAgentGraphRunHistoryResponse,
+    )
+    def get_engagement_agent_framework_runs(
+        engagement_id: str,
+        limit: int = Query(default=20, ge=1, le=200),
+    ) -> EngagementAgentGraphRunHistoryResponse:
+        return build_engagement_agent_graph_run_history_from_store(active_store, engagement_id, limit=limit)
+
+    @app.post(
+        "/engagements/{engagement_id}/agent-framework/graph:dry-run",
+        response_model=EngagementAgentGraphRunResponse,
+    )
+    def dry_run_engagement_agent_framework_graph(
+        engagement_id: str,
+        request: EngagementAgentGraphRunRequest,
+    ) -> EngagementAgentGraphRunResponse:
+        return run_engagement_agent_graph_dry_run(active_store, engagement_id, request)
 
     @app.post("/flow-evals:run", response_model=FlowEvalResponse)
     def run_flow_eval(request: FlowEvalRequest) -> FlowEvalResponse:

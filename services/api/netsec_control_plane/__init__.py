@@ -2,6 +2,17 @@
 
 from .engagements import EngagementCreateRequest, create_scope_policy_snapshot
 from .app import create_app
+from .agent_framework_bridge import (
+    EngagementAgentFrameworkStateResponse,
+    EngagementAgentGraphRunRequest,
+    EngagementAgentGraphRunHistoryResponse,
+    EngagementAgentGraphRunResponse,
+    build_engagement_agent_framework_state,
+    build_engagement_agent_framework_state_from_store,
+    build_engagement_agent_graph_run_history,
+    build_engagement_agent_graph_run_history_from_store,
+    run_engagement_agent_graph_dry_run,
+)
 from .conformance import ConformanceCapability, ConformanceReportResponse, build_conformance_report
 from .flow_eval import FlowEvalRequest, FlowEvalResponse, run_flow_eval_scenario
 from .handoff import build_pentest_handoff
@@ -46,6 +57,10 @@ __all__ = [
     "AssetIngestionResult",
     "ControlPlaneStore",
     "EngagementCreateRequest",
+    "EngagementAgentFrameworkStateResponse",
+    "EngagementAgentGraphRunRequest",
+    "EngagementAgentGraphRunHistoryResponse",
+    "EngagementAgentGraphRunResponse",
     "EngagementRecord",
     "FlowEvalRequest",
     "FlowEvalResponse",
@@ -77,6 +92,10 @@ __all__ = [
     "SqlControlPlaneStore",
     "build_pentest_handoff",
     "build_conformance_report",
+    "build_engagement_agent_framework_state",
+    "build_engagement_agent_framework_state_from_store",
+    "build_engagement_agent_graph_run_history",
+    "build_engagement_agent_graph_run_history_from_store",
     "create_control_plane_store",
     "create_app",
     "create_scope_policy_snapshot",
@@ -86,5 +105,6 @@ __all__ = [
     "require_safe_bind",
     "resolve_role_model_provider_status",
     "resolve_model_provider_status",
+    "run_engagement_agent_graph_dry_run",
     "run_flow_eval_scenario",
 ]

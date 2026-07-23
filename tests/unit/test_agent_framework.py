@@ -14,14 +14,38 @@ sys.path.insert(0, str(ROOT / "services" / "skill-service"))
 sys.path.insert(0, str(ROOT / "services" / "knowledge-service"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
-from netsec_agent_framework import NetSecAgentGlobalState, build_netsec_v2_graph_spec, build_netsec_v2_migration_plan, detect_agent_framework_stack  # noqa: E402
+from netsec_agent_framework import (  # noqa: E402
+    HostPentestStageState,
+    NetSecAgentGlobalState,
+    build_host_pentest_graph_spec,
+    build_netsec_v2_graph_spec,
+    build_netsec_v2_migration_plan,
+    detect_agent_framework_stack,
+    host_stage_state_to_langgraph_state,
+)
 from netsec_agent_framework import AgentGraphRunRequest, run_netsec_v2_graph  # noqa: E402
+from netsec_agent_framework.host_stage_graph import compile_host_pentest_langgraph  # noqa: E402
 from netsec_agent_framework.langgraph_backend import (  # noqa: E402
     AgentFrameworkDependencyError,
     compile_netsec_v2_langgraph,
     global_state_to_langgraph_state,
 )
-from netsec_control_plane import InMemoryControlPlaneStore, ServerSettings, create_app  # noqa: E402
+from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore, ServerSettings, create_app  # noqa: E402
+from netsec_v2_contracts import (  # noqa: E402
+    AssetType,
+    CandidateFinding,
+    EvidenceReference,
+    EvidenceStage,
+    EvidenceType,
+    HostRunRecord,
+    PentestHandoff,
+    PentestTarget,
+    RunIsolation,
+    TargetBinding,
+    WebServiceObservation,
+    WebSurface,
+)
+from netsec_web_intel_agent import DiscoveredAsset  # noqa: E402
 
 
 def test_framework_stack_status_and_graph_spec_are_explicit() -> None:
@@ -33,6 +57,10 @@ def test_framework_stack_status_and_graph_spec_are_explicit() -> None:
     assert {item.name for item in status.components} >= {"langchain", "langchain_core", "langgraph"}
     assert graph.framework_target == "langgraph_state_graph"
     assert graph.entrypoint == "operator_intake"
+    host_graph = build_host_pentest_graph_spec()
+    assert host_graph.entrypoint == "host_context_bootstrap"
+    assert any(node.node_id == "command_primitive_verification" for node in host_graph.nodes)
+    assert "attack_work_order_lifecycle" in host_graph.long_task_capabilities
     assert any(node.node_id == "host_pentest" and node.owns_attack_tools for node in graph.nodes)
     assert "Host Pentest is a Stage 2 node" in " ".join(graph.invariants)
     assert "global_state" in graph.long_task_capabilities
@@ -71,6 +99,42 @@ def test_global_state_maps_to_langgraph_state_without_losing_agent_controls() ->
     assert graph_state["host_run_ids"] == ["host-run-1"]
     assert graph_state["pending_interrupt_ids"] == ["approve_high_risk_host_action"]
     assert graph_state["tool_manifest_hashes"] == ["abc123"]
+
+
+def test_host_stage_state_maps_to_langgraph_and_host_subgraph_compiles_or_reports_missing_dependency() -> None:
+    state = HostPentestStageState(
+        engagement_id="eng-1",
+        host_run_id="host-run-1",
+        handoff_id="handoff-1",
+        target_asset_id="asset-1",
+        target="www.example.test",
+        risk_mode="rce_confirm",
+        hypothesis_refs=("hypothesis:activemq",),
+        evidence_refs=("ev-1",),
+        skill_refs=("web-safe-recon",),
+        tool_manifest_hashes=("manifest-hash-1",),
+    )
+
+    graph_state = host_stage_state_to_langgraph_state(state)
+
+    assert graph_state["host_run_id"] == "host-run-1"
+    assert graph_state["hypothesis_refs"] == ["hypothesis:activemq"]
+    assert graph_state["tool_manifest_hashes"] == ["manifest-hash-1"]
+    try:
+        graph = compile_host_pentest_langgraph()
+    except AgentFrameworkDependencyError as exc:
+        assert "LangGraph is not installed" in str(exc)
+        return
+    result = graph.invoke(
+        {
+            "engagement_id": "eng-1",
+            "host_run_id": "host-run-1",
+            "risk_mode": "safe_recon",
+            "hypothesis_refs": ["hypothesis:activemq"],
+            "evidence_refs": ["ev-1"],
+        }
+    )
+    assert "visited_nodes" in result
 
 
 def test_graph_runtime_interrupts_and_checkpoints_long_task_state() -> None:
@@ -148,6 +212,7 @@ def test_control_plane_exposes_agent_framework_overview() -> None:
     payload = response.json()
     assert payload["status"]["schema_version"] == "netsec.agent_framework_status/1"
     assert payload["graph"]["framework_target"] == "langgraph_state_graph"
+    assert payload["host_graph"]["entrypoint"] == "host_context_bootstrap"
     assert payload["migration_plan"]["current_phase"] == "adapter_alpha"
 
     graph_response = client.post(
@@ -164,3 +229,155 @@ def test_control_plane_exposes_agent_framework_overview() -> None:
     graph_payload = graph_response.json()
     assert graph_payload["status"] == "interrupted"
     assert graph_payload["pending_interrupts"][0]["node_id"] == "scope_confirmation"
+
+
+def test_control_plane_builds_agent_framework_state_from_engagement_events() -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            settings=ServerSettings(host="127.0.0.1", port=8000),
+        )
+    )
+    store.create_engagement(EngagementCreateRequest(engagement_id="eng-framework-state-1", root_domains=("example.test",)))
+    ingestion = store.ingest_discovered_assets(
+        "eng-framework-state-1",
+        (
+            DiscoveredAsset(
+                asset_type=AssetType.SUBDOMAIN,
+                value="www.example.test",
+                source_id="ct-1",
+                source_type="ct",
+            ),
+        ),
+    )
+
+    state_response = client.get("/engagements/eng-framework-state-1/agent-framework/state")
+    run_response = client.post(
+        "/engagements/eng-framework-state-1/agent-framework/graph:dry-run",
+        json={"explicit_goal": "Assess example.test from current engagement state", "max_nodes": 6},
+    )
+    events = client.get("/engagements/eng-framework-state-1/events").json()["events"]
+
+    assert state_response.status_code == 200
+    state_payload = state_response.json()
+    assert state_payload["global_state"]["current_node"] == "scope_confirmation"
+    assert state_payload["global_state"]["candidate_asset_ids"] == [ingestion.assets[0].asset_id]
+    assert state_payload["global_state"]["context_cache_key"]
+    assert run_response.status_code == 200
+    assert run_response.json()["graph_run"]["status"] == "interrupted"
+    assert run_response.json()["graph_run"]["pending_interrupts"][0]["interrupt_id"] == "approve_assets"
+    history = client.get("/engagements/eng-framework-state-1/agent-framework/runs")
+    assert history.status_code == 200
+    assert history.json()["latest_run"]["status"] == "interrupted"
+    assert history.json()["latest_run"]["checkpoint_count"] >= 1
+    assert history.json()["latest_run"]["final_state"]["current_node"] == "scope_confirmation"
+    assert events[-1]["event_type"] == "agent_framework.graph_dry_run"
+    assert events[-1]["payload"]["state_summary"]["candidate_asset_count"] == 1
+
+
+def test_engagement_backed_graph_state_reaches_host_stage_with_refs() -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            settings=ServerSettings(host="127.0.0.1", port=8000),
+        )
+    )
+    engagement = store.create_engagement(EngagementCreateRequest(engagement_id="eng-framework-host-1", root_domains=("example.test",)))
+    ingestion = store.ingest_discovered_assets(
+        engagement.engagement_id,
+        (
+            DiscoveredAsset(
+                asset_type=AssetType.SUBDOMAIN,
+                value="www.example.test",
+                source_id="manual-1",
+                source_type="operator_manual",
+            ),
+        ),
+    )
+    asset_id = ingestion.assets[0].asset_id
+    store.approve_assets(engagement.engagement_id, (asset_id,), actor_id="operator")
+    evidence = EvidenceReference(
+        evidence_id="ev-web-1",
+        stage=EvidenceStage.WEB_ASSET,
+        target_binding=TargetBinding(asset_id=asset_id, domain="www.example.test"),
+        artifact_uri="runtime://web/ev-web-1.json",
+        evidence_type=EvidenceType.RAW_OUTPUT,
+    )
+    store.record_web_assessment(
+        engagement.engagement_id,
+        asset_ids=(asset_id,),
+        web_surface=WebSurface(
+            urls=("https://www.example.test",),
+            technologies=("nginx",),
+            services=("https",),
+            service_observations=(
+                WebServiceObservation(
+                    service_id="websvc-1",
+                    host="www.example.test",
+                    port=443,
+                    service="https",
+                    scheme="https",
+                    url="https://www.example.test",
+                    evidence_refs=(evidence,),
+                ),
+            ),
+        ),
+        candidate_findings=(
+            CandidateFinding(
+                finding_id="finding-admin-1",
+                title="Admin interface candidate",
+                category="admin_interface",
+                evidence_refs=(evidence,),
+            ),
+        ),
+        evidence_refs=(evidence,),
+    )
+    store.select_targets(engagement.engagement_id, (asset_id,), actor_id="operator")
+    handoff = PentestHandoff(
+        handoff_id="handoff-framework-host-1",
+        source_package_id="pkg-framework-host-1",
+        target=PentestTarget(asset_id=asset_id, host="www.example.test", port=443, service="https"),
+        approved_asset_ids=(asset_id,),
+        scope_snapshot=engagement.scope_snapshot,
+        evidence_refs=(evidence,),
+        skill_refs=("web-safe-recon",),
+        run_isolation=RunIsolation(
+            run_namespace="host-framework-1",
+            evidence_namespace="evidence-host-framework-1",
+            approval_queue_id="approval-host-framework-1",
+        ),
+    )
+    store.create_host_run(
+        HostRunRecord(
+            run_id="host-framework-1",
+            engagement_id=engagement.engagement_id,
+            handoff=handoff,
+            invocation_command=("python", "-m", "agent", "run", "--target", "www.example.test"),
+        )
+    )
+    store.append_event(
+        engagement.engagement_id,
+        event_type="knowledge.online_search_completed",
+        actor="knowledge_gateway",
+        payload={"imported_source_ids": ["kb-nginx-1"], "query": "nginx admin exposure"},
+    )
+
+    state_response = client.get("/engagements/eng-framework-host-1/agent-framework/state")
+    run_response = client.post(
+        "/engagements/eng-framework-host-1/agent-framework/graph:dry-run",
+        json={"max_nodes": 6, "approved_interrupt_ids": ["approve_high_risk_host_action"]},
+    )
+
+    assert state_response.status_code == 200
+    state = state_response.json()["global_state"]
+    assert state["current_node"] == "host_pentest"
+    assert state["web_assessment_id"].startswith("web-assessment-")
+    assert state["selected_target_ids"] == [asset_id]
+    assert state["host_run_ids"] == ["host-framework-1"]
+    assert state["evidence_refs"] == ["ev-web-1"]
+    assert state["knowledge_refs"] == ["kb-nginx-1"]
+    assert state["skill_refs"] == ["web-safe-recon"]
+    assert run_response.status_code == 200
+    assert run_response.json()["graph_run"]["final_state"]["current_node"] in {"report_recovery", "skill_distiller", "evidence_judge"}

@@ -46,6 +46,11 @@ import type {
   AgentActionCandidateListResponse,
   AgentActionRetryPreviewResponse,
   AgentActionRetryResponse,
+  AgentFrameworkOverviewResponse,
+  EngagementAgentFrameworkStateResponse,
+  EngagementAgentGraphRunHistoryRecord,
+  EngagementAgentGraphRunHistoryResponse,
+  EngagementAgentGraphRunResponse,
   Asset,
   AssetGraphResponse,
   CandidateFinding,
@@ -826,6 +831,20 @@ export default function App() {
   const [assetGraph, setAssetGraph] = useState<AssetGraphResponse | null>(null);
   const [flowState, setFlowState] = useState<FlowStateResponse | null>(null);
   const [flowEval, setFlowEval] = useState<FlowEvalResponse | null>(null);
+  const [agentFramework, setAgentFramework] = useState<AgentFrameworkOverviewResponse | null>(null);
+  const [agentFrameworkState, setAgentFrameworkState] = useState<EngagementAgentFrameworkStateResponse | null>(null);
+  const [agentFrameworkRuns, setAgentFrameworkRuns] = useState<EngagementAgentGraphRunHistoryRecord[]>([]);
+  const [lastAgentFrameworkRun, setLastAgentFrameworkRun] = useState<EngagementAgentGraphRunResponse | null>(null);
+  const [agentFrameworkNotice, setAgentFrameworkNotice] = useState(
+    "Agent framework state is derived from engagement events, approvals, evidence, Knowledge and Skills.",
+  );
+  const [agentFrameworkRunForm, setAgentFrameworkRunForm] = useState({
+    explicitGoal: "",
+    maxNodes: "12",
+    approvedInterruptIds: "",
+    branchId: "",
+    requireLangGraph: false,
+  });
   const [conformance, setConformance] = useState<ConformanceReportResponse | null>(null);
   const [agentContext, setAgentContext] = useState<AgentContextResponse | null>(null);
   const [agentToolCatalog, setAgentToolCatalog] = useState<AgentToolCapabilityCatalog | null>(null);
@@ -1210,6 +1229,9 @@ export default function App() {
       setAgentActionRetryPreview(null);
       setAgentContext(null);
       setAgentToolCatalog(null);
+      setAgentFrameworkState(null);
+      setAgentFrameworkRuns([]);
+      setLastAgentFrameworkRun(null);
       setAgentRuntime(null);
       setLastRuntimeDispatch(null);
       setLastRuntimeDispatchLoop(null);
@@ -1538,6 +1560,7 @@ export default function App() {
       healthPayload,
       modelPayload,
       mcpConnectorPayload,
+      frameworkPayload,
       engagementPayload,
       passiveToolPayload,
       webToolPayload,
@@ -1549,6 +1572,7 @@ export default function App() {
       safe(api.health() as Promise<HealthStatus>),
       safe(api.modelProvider() as Promise<ModelProviderStatusResponse>),
       safe(api.mcpConnectors() as Promise<MCPConnectorConfigResponse>),
+      safe(api.agentFramework() as Promise<AgentFrameworkOverviewResponse>),
       safe(api.listEngagements() as Promise<{ engagements: EngagementSummary[] }>),
       safe(api.passiveDiscoveryTools() as Promise<{ tools: ToolAvailability[] }>),
       safe(api.webSurfaceTools() as Promise<{ tools: ToolAvailability[] }>),
@@ -1563,6 +1587,7 @@ export default function App() {
       setRoleProfiles(modelPayload.role_profiles || []);
     }
     if (mcpConnectorPayload) setMcpConnectorConfig(mcpConnectorPayload);
+    if (frameworkPayload) setAgentFramework(frameworkPayload);
     if (engagementPayload) setEngagements(engagementPayload.engagements || []);
     if (passiveToolPayload) setPassiveTools(passiveToolPayload.tools || []);
     if (webToolPayload) setWebTools(webToolPayload.tools || []);
@@ -1589,6 +1614,8 @@ export default function App() {
       assessmentPayload,
       graphPayload,
       evidencePayload,
+      frameworkStatePayload,
+      frameworkRunsPayload,
       readinessPayload,
       runtimePayload,
       runtimeDispatchJobPayload,
@@ -1609,6 +1636,8 @@ export default function App() {
       safe(api.webAssessment(engagementId) as Promise<WebAssessmentResponse>),
       safe(api.assetGraph(engagementId) as Promise<AssetGraphResponse>),
       safe(api.evidence(engagementId) as Promise<{ evidence_refs: EvidenceReference[] }>),
+      safe(api.engagementAgentFrameworkState(engagementId) as Promise<EngagementAgentFrameworkStateResponse>),
+      safe(api.engagementAgentFrameworkRuns(engagementId) as Promise<EngagementAgentGraphRunHistoryResponse>),
       safe(api.readiness(engagementId) as Promise<ReadinessResponse>),
       safe(api.agentRuntime(engagementId) as Promise<AgentRuntimeSnapshot>),
       safe(api.agentRuntimeDispatchJobs(engagementId) as Promise<AgentRuntimeDispatchJobListResponse>),
@@ -1629,6 +1658,8 @@ export default function App() {
     if (assessmentPayload) setWebAssessment(assessmentPayload);
     if (graphPayload) setAssetGraph(graphPayload);
     if (evidencePayload) setEvidenceRefs(evidencePayload.evidence_refs || []);
+    if (frameworkStatePayload) setAgentFrameworkState(frameworkStatePayload);
+    if (frameworkRunsPayload) setAgentFrameworkRuns(frameworkRunsPayload.runs || []);
     if (readinessPayload) setReadiness(readinessPayload);
     if (runtimePayload) setAgentRuntime(runtimePayload);
     if (runtimeDispatchJobPayload) setRuntimeDispatchJobs(runtimeDispatchJobPayload.jobs || []);
@@ -1755,6 +1786,27 @@ export default function App() {
     setAgentContextNotice(
       `Loaded ${payload.agent_role} guidance: ${payload.guidance_policy.autonomy_mode} / ${compact(payload.context_fingerprint, 16)}.`,
     );
+  }
+
+  async function dryRunAgentFrameworkGraph() {
+    if (!currentEngagementId) {
+      throw new Error("Create or select an engagement first.");
+    }
+    const payload = (await api.dryRunEngagementAgentFrameworkGraph(currentEngagementId, {
+      explicit_goal: agentFrameworkRunForm.explicitGoal.trim(),
+      max_nodes: optionalInt(agentFrameworkRunForm.maxNodes) ?? 12,
+      approved_interrupt_ids: splitListText(agentFrameworkRunForm.approvedInterruptIds),
+      branch_id: agentFrameworkRunForm.branchId.trim(),
+      require_langgraph: agentFrameworkRunForm.requireLangGraph,
+      actor_id: "operator",
+      reason: "web console requested engagement-backed Agent graph dry-run",
+    })) as EngagementAgentGraphRunResponse;
+    setLastAgentFrameworkRun(payload);
+    setAgentFrameworkState(payload.state);
+    setAgentFrameworkNotice(
+      `Graph ${payload.graph_run.status}: ${payload.graph_run.final_state.current_node} / ${compact(payload.graph_run.final_state.next_action, 120)}.`,
+    );
+    await refreshEngagement(currentEngagementId, { silent: true });
   }
 
   async function inspectAgentToolCatalog() {
@@ -5132,6 +5184,160 @@ export default function App() {
           ) : (
             <Empty>Create an engagement to see stage gates and recommended actions.</Empty>
           )}
+        </Panel>
+
+        <Panel title="Agent Framework Graph" eyebrow="LangGraph state + checkpoints" span="span-4">
+          <div className="summary-strip">
+            <Badge tone={agentFramework?.status.ready ? "ok" : "warn"}>
+              {agentFramework?.status.ready ? "framework ready" : "framework partial"}
+            </Badge>
+            <span>{agentFramework?.graph.nodes.length || 0} main nodes</span>
+            <span>{agentFramework?.host_graph.nodes.length || 0} host nodes</span>
+            <span>{agentFrameworkState?.global_state.current_node || "no state"}</span>
+          </div>
+          <p className="muted">{agentFrameworkNotice}</p>
+          {agentFramework ? (
+            <div className="compact-list">
+              {agentFramework.status.components.map((component) => (
+                <p key={component.name}>
+                  <strong>{component.name}</strong>{" "}
+                  <Badge tone={component.status === "ready" ? "ok" : component.required ? "warn" : "neutral"}>
+                    {component.status}
+                  </Badge>
+                  <span>{component.version || component.remediation || component.purpose}</span>
+                </p>
+              ))}
+            </div>
+          ) : (
+            <Empty>Framework overview has not loaded yet.</Empty>
+          )}
+          {agentFrameworkState ? (
+            <div className="callout">
+              <div className="worker-report-head">
+                <strong>{agentFrameworkState.global_state.current_phase}</strong>
+                <Badge tone={agentFrameworkState.global_state.blockers.length ? "warn" : "ok"}>
+                  {agentFrameworkState.global_state.blockers.length} blocker(s)
+                </Badge>
+              </div>
+              <div className="summary-strip">
+                <span>{agentFrameworkState.metrics.candidate_asset_count || 0} candidate</span>
+                <span>{agentFrameworkState.metrics.approved_asset_count || 0} approved</span>
+                <span>{agentFrameworkState.metrics.host_run_count || 0} host runs</span>
+                <span>{agentFrameworkState.metrics.evidence_ref_count || 0} evidence</span>
+                <span>{agentFrameworkState.metrics.knowledge_ref_count || 0} knowledge</span>
+                <span>{agentFrameworkState.metrics.skill_ref_count || 0} skills</span>
+              </div>
+              <p className="muted">{compact(agentFrameworkState.global_state.next_action, 220)}</p>
+              <p className="muted">Context cache: {compact(agentFrameworkState.global_state.context_cache_key, 42)}</p>
+              {agentFrameworkState.global_state.blockers.length ? (
+                <ul className="compact-list">
+                  {agentFrameworkState.global_state.blockers.map((blocker) => (
+                    <li key={blocker}>{blocker}</li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          ) : (
+            <Empty>Select an engagement to derive NetSecAgentGlobalState.</Empty>
+          )}
+          <div className="form-grid one-col">
+            <label>
+              Dry-run goal override
+              <input
+                value={agentFrameworkRunForm.explicitGoal}
+                onChange={(event) => setAgentFrameworkRunForm({ ...agentFrameworkRunForm, explicitGoal: event.target.value })}
+                placeholder="Optional: describe what the graph should continue from here"
+              />
+            </label>
+            <label>
+              Approved interrupt IDs
+              <input
+                value={agentFrameworkRunForm.approvedInterruptIds}
+                onChange={(event) =>
+                  setAgentFrameworkRunForm({ ...agentFrameworkRunForm, approvedInterruptIds: event.target.value })
+                }
+                placeholder="e.g. approve_assets, select_stage2_targets"
+              />
+            </label>
+            <div className="form-grid two-col">
+              <label>
+                Max nodes
+                <input
+                  type="number"
+                  min="1"
+                  max="100"
+                  value={agentFrameworkRunForm.maxNodes}
+                  onChange={(event) => setAgentFrameworkRunForm({ ...agentFrameworkRunForm, maxNodes: event.target.value })}
+                />
+              </label>
+              <label>
+                Branch ID
+                <input
+                  value={agentFrameworkRunForm.branchId}
+                  onChange={(event) => setAgentFrameworkRunForm({ ...agentFrameworkRunForm, branchId: event.target.value })}
+                  placeholder="blank = main"
+                />
+              </label>
+            </div>
+            <label className="checkbox-inline">
+              <input
+                type="checkbox"
+                checked={agentFrameworkRunForm.requireLangGraph}
+                onChange={(event) =>
+                  setAgentFrameworkRunForm({ ...agentFrameworkRunForm, requireLangGraph: event.target.checked })
+                }
+              />
+              Require real LangGraph dependency
+            </label>
+          </div>
+          <div className="button-row">
+            <button onClick={() => runAction(dryRunAgentFrameworkGraph, "Agent graph dry-run failed")}>
+              Dry-run graph from engagement
+            </button>
+          </div>
+          {lastAgentFrameworkRun ? (
+            <div className="callout">
+              <div className="worker-report-head">
+                <strong>{lastAgentFrameworkRun.graph_run.run_id}</strong>
+                <Badge tone={lastAgentFrameworkRun.graph_run.status === "completed" ? "ok" : "warn"}>
+                  {lastAgentFrameworkRun.graph_run.status}
+                </Badge>
+              </div>
+              <p className="muted">
+                {lastAgentFrameworkRun.graph_run.backend} / {lastAgentFrameworkRun.graph_run.node_runs.length} node run(s) /{" "}
+                {lastAgentFrameworkRun.graph_run.checkpoints.length} checkpoint(s)
+              </p>
+              <ul className="compact-list">
+                {lastAgentFrameworkRun.graph_run.node_runs.slice(0, 5).map((record) => (
+                  <li key={`${record.node_id}-${record.checkpoint_id}`}>
+                    <strong>{record.node_id}</strong>{" "}
+                    <Badge tone={record.status === "completed" ? "ok" : "warn"}>{record.status}</Badge>
+                    <br />
+                    <span className="muted">{compact(record.checkpoint_id || record.phase, 100)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          <details>
+            <summary>Graph run history</summary>
+            {agentFrameworkRuns.length ? (
+              <ul className="compact-list">
+                {agentFrameworkRuns.slice(0, 6).map((run) => (
+                  <li key={run.run_id}>
+                    <strong>{run.current_node || run.run_id}</strong>{" "}
+                    <Badge tone={run.status === "completed" ? "ok" : "warn"}>{run.status}</Badge>
+                    <br />
+                    <span className="muted">
+                      {compact(run.run_id, 20)} / {run.checkpoint_count} checkpoint(s) / {run.pending_interrupt_ids.length} interrupt(s)
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <Empty>No graph dry-run history yet.</Empty>
+            )}
+          </details>
         </Panel>
 
         <Panel title="Agent Runtime Board" eyebrow="Tasks + sessions + context window" span="span-8">
