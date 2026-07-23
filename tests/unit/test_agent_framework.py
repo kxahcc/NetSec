@@ -1609,6 +1609,166 @@ def test_host_l2_tool_loop_progress_binds_structured_hypotheses() -> None:
     assert progress_events[-1]["payload"]["work_order_refs"] == ["work_order:ssh-weak-config"]
 
 
+def test_agent_worker_recorded_replay_advances_host_l2_progress(tmp_path: Path) -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            settings=ServerSettings(host="127.0.0.1", port=8000),
+        )
+    )
+    engagement_id = "eng-host-l2-replay-1"
+    _, run_id = _prepare_host_stage_fixture(
+        client,
+        store,
+        engagement_id=engagement_id,
+    )
+    materialized = client.post(
+        f"/engagements/{engagement_id}/host-runs/{run_id}/agent-framework:materialize",
+        json={"actor_id": "operator", "reason": "unit test Host L2 recorded replay materialize"},
+    )
+    assert materialized.status_code == 200
+    host_run_tasks = [
+        task
+        for task in materialized.json()["snapshot"]["tasks"]
+        if task["host_run_id"] == run_id
+    ]
+    l2_task = next(task for task in host_run_tasks if task["metadata"].get("host_stage_node") == "l2_hypothesis_generation")
+    for task in host_run_tasks:
+        if task["task_id"] == l2_task["task_id"] or task["status"] in {"completed", "cancelled"}:
+            continue
+        cancelled = client.post(
+            f"/engagements/{engagement_id}/agent-runtime/tasks/{task['task_id']}:cancel",
+            json={
+                "actor_id": "operator",
+                "reason": "unit test isolates L2 recorded replay claim",
+                "metadata": {"unit_test_isolated_host_l2_replay": True},
+            },
+        )
+        assert cancelled.status_code == 200
+
+    replay_path = tmp_path / "host_l2_replay.json"
+    replay_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "netsec.recorded_llm_replay/1",
+                "name": "host_l2_hypothesis_replay",
+                "turns": [
+                    {
+                        "match": {
+                            "agent_role": "host_pentest",
+                            "worker_kind": "host_pentest",
+                            "node_id": "l2_hypothesis_generation",
+                        },
+                        "content": "Replay Host L2: inspect native tool options and current Host context.",
+                        "tool_calls": [
+                            {
+                                "id": "host-l2-replay-tool-search",
+                                "tool_id": "tool_search",
+                                "arguments": {
+                                    "query": "service fingerprint hypothesis validation work order",
+                                    "phase": "{phase}",
+                                    "limit": 5,
+                                    "reason": "Select bounded Host hypothesis tooling before finalizing L2.",
+                                },
+                            }
+                        ],
+                        "usage": {"prompt_tokens": 480, "completion_tokens": 96},
+                    },
+                    {
+                        "content": {
+                            "status": "completed",
+                            "summary": "Recorded Host L2 generated bounded hypotheses and attack work orders.",
+                            "next_action": "Continue to L3 safe validation with evidence-bound candidates.",
+                            "hypotheses": [
+                                {
+                                    "id": "hypothesis:host-l2-replay-admin-panel",
+                                    "title": "Admin interface requires focused safe validation",
+                                    "rationale": "Web assessment exposed an admin candidate and HTTPS service identity.",
+                                    "ttp": "T1595.002",
+                                }
+                            ],
+                            "work_orders": [
+                                {
+                                    "id": "work_order:host-l2-replay-admin-panel",
+                                    "objective": "Safely validate admin interface exposure without claiming compromise.",
+                                    "validation_strategy": "Use safe HTTP probes and evidence-bound readback only.",
+                                }
+                            ],
+                            "evidence_judgements": [],
+                            "failure_attribution": {},
+                            "repair_actions": [],
+                        },
+                        "usage": {"prompt_tokens": 620, "completion_tokens": 180},
+                    },
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    config_text = (ROOT / "configs" / "lab.example.yaml").read_text(encoding="utf-8")
+    output_root = tmp_path / "host-l2-replay"
+    output_root.mkdir(parents=True, exist_ok=True)
+    config_path = output_root / "lab.test.yaml"
+    config_path.write_text(
+        config_text.replace("output_dir: artifacts/runs", f"output_dir: {output_root.as_posix()}/runs"),
+        encoding="utf-8",
+    )
+    http = _TestClientJsonHttp(client)
+
+    summary = run_agent_worker_runner(
+        AgentWorkerRunnerConfig(
+            control_plane_url="http://testserver",
+            engagement_id=engagement_id,
+            actor_id="host_l2_replay_worker",
+            runner_id="host-l2-replay-runner",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tools.example.yaml"),
+            max_tasks=1,
+            max_turns_per_task=2,
+            execute_tools=False,
+            dry_run_llm=False,
+            recorded_llm_path=str(replay_path),
+            agent_roles=("host_pentest",),
+            worker_kinds=("host_pentest",),
+            host_run_id=run_id,
+            interval_seconds=0,
+            heartbeat_enabled=True,
+            reason="unit Host L2 recorded Agent worker replay",
+        ),
+        client=http,
+    )
+
+    assert summary.claimed_count == 1
+    assert summary.completed_count == 1
+    assert summary.failed_count == 0
+    assert summary.tasks[0].task_id == l2_task["task_id"]
+    assert summary.tasks[0].status == "completed"
+    assert summary.tasks[0].llm_provider == "recorded_replay"
+    assert summary.tasks[0].tool_call_count == 1
+    assert summary.tasks[0].envelope_count == 1
+
+    state = client.get(f"/engagements/{engagement_id}/host-runs/{run_id}/agent-framework/state").json()
+    assert "hypothesis:host-l2-replay-admin-panel" in state["state"]["hypothesis_refs"]
+    assert "work_order:host-l2-replay-admin-panel" in state["state"]["work_order_refs"]
+    assert state["state"]["metrics"]["real_tool_loop_turn_count"] == 2
+    assert state["state"]["metrics"]["projected_tool_loop_turn_count"] == 0
+    assert state["state"]["metadata"]["latest_tool_loop_projection"] is False
+
+    history = client.get(f"/engagements/{engagement_id}/agent-runtime/tasks/{l2_task['task_id']}/tool-loop").json()
+    assert history["metrics"]["turn_count"] == 2
+    assert history["turns"][0]["tool_calls"][0]["tool_id"] == "tool_search"
+    assert history["turns"][1]["metadata"]["hypothesis_refs"] == ["hypothesis:host-l2-replay-admin-panel"]
+
+    events = client.get(f"/engagements/{engagement_id}/events").json()["events"]
+    progress_events = [event for event in events if event["event_type"] == "agent_runtime.host_stage_tool_loop_progress"]
+    assert progress_events
+    assert progress_events[-1]["payload"]["host_stage_node"] == "l2_hypothesis_generation"
+    assert progress_events[-1]["payload"]["hypothesis_refs"] == ["hypothesis:host-l2-replay-admin-panel"]
+    assert progress_events[-1]["payload"]["work_order_refs"] == ["work_order:host-l2-replay-admin-panel"]
+
+
 def test_host_l3_candidate_without_evidence_ref_is_deferred() -> None:
     store = InMemoryControlPlaneStore()
     client = TestClient(
