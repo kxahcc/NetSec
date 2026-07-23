@@ -83,7 +83,7 @@ class EngagementAgentGraphRunRequest(BaseModel):
     fork_from_checkpoint_id: str = Field(default="", max_length=180)
     branch_id: str = Field(default="", max_length=180)
     reason: str = Field(default="operator requested engagement-backed Agent graph dry-run", max_length=800)
-    handler_mode: Literal["binding", "production_plan"] = "binding"
+    handler_mode: Literal["binding", "production_plan"] = "production_plan"
     post_graph_dispatch: EngagementAgentGraphPostRunDispatchRequest = Field(
         default_factory=EngagementAgentGraphPostRunDispatchRequest
     )
@@ -336,6 +336,18 @@ def run_engagement_agent_graph(
         explicit_goal=request.explicit_goal,
         branch_id=request.branch_id,
     )
+    if request.handler_mode == "production_plan":
+        caller = _engagement_graph_production_service_caller(
+            store=store,
+            engagement_id=engagement_id,
+            state=state,
+            actor=request.actor_id,
+            reason=request.reason,
+        )
+        handler_dry_run = False
+    else:
+        caller = _engagement_graph_service_caller(state)
+        handler_dry_run = True
     graph_run = run_netsec_v2_graph(
         AgentGraphRunRequest(
             initial_state=state.global_state,
@@ -348,14 +360,8 @@ def run_engagement_agent_graph(
             reason=request.reason or "operator requested engagement-backed Agent graph production run",
         ),
         node_handlers=build_service_node_handlers(
-            _engagement_graph_production_service_caller(
-                store=store,
-                engagement_id=engagement_id,
-                state=state,
-                actor=request.actor_id,
-                reason=request.reason,
-            ),
-            dry_run=False,
+            caller,
+            dry_run=handler_dry_run,
         ),
     )
     event = append_engagement_agent_graph_run_event(
@@ -366,6 +372,7 @@ def run_engagement_agent_graph(
         actor=request.actor_id,
         reason=request.reason,
         event_type="agent_framework.graph_run",
+        handler_mode=request.handler_mode,
     )
     return EngagementAgentGraphRunResponse(
         engagement_id=engagement_id,
@@ -1090,6 +1097,7 @@ def append_engagement_agent_graph_run_event(
     actor: str,
     reason: str,
     event_type: str = "agent_framework.graph_dry_run",
+    handler_mode: Literal["binding", "production_plan"] | None = None,
 ) -> AgentEvent:
     return store.append_event(
         engagement_id,
@@ -1097,7 +1105,7 @@ def append_engagement_agent_graph_run_event(
         actor=actor,
         payload={
             "schema_version": "netsec.agent_framework_graph_run_event/1",
-            "handler_mode": "production_plan" if not graph_run.dry_run else "binding",
+            "handler_mode": handler_mode or ("production_plan" if not graph_run.dry_run else "binding"),
             "reason": reason,
             "run_id": graph_run.run_id,
             "backend": graph_run.backend,

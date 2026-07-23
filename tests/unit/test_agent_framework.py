@@ -896,6 +896,7 @@ def test_engagement_graph_production_handlers_materialize_web_runtime_tasks() ->
     assert response.status_code == 200
     graph_run = response.json()["graph_run"]
     assert graph_run["dry_run"] is False
+    assert response.json()["event"]["payload"]["handler_mode"] == "production_plan"
     if not detect_agent_framework_stack().ready:
         assert graph_run["status"] == "blocked"
         assert response.json()["event"]["event_type"] == "agent_framework.graph_run"
@@ -930,6 +931,66 @@ def test_engagement_graph_production_handlers_materialize_web_runtime_tasks() ->
         if event["event_type"] == "agent_framework.service_handler_executed"
     ]
     assert any(event["payload"]["reused_task_ids"] for event in second_handler_events)
+
+
+def test_engagement_graph_binding_handler_mode_does_not_materialize_runtime_tasks() -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            settings=ServerSettings(host="127.0.0.1", port=8000),
+        )
+    )
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-framework-binding-1", root_domains=("example.test",))
+    )
+    ingestion = store.ingest_discovered_assets(
+        engagement.engagement_id,
+        (
+            DiscoveredAsset(
+                asset_type=AssetType.SUBDOMAIN,
+                value="www.example.test",
+                source_id="manual-binding-1",
+                source_type="operator_manual",
+            ),
+        ),
+    )
+    asset_id = ingestion.assets[0].asset_id
+    store.approve_assets(engagement.engagement_id, (asset_id,), actor_id="operator")
+
+    response = client.post(
+        "/engagements/eng-framework-binding-1/agent-framework/graph:run",
+        json={
+            "max_nodes": 4,
+            "actor_id": "operator",
+            "reason": "unit test binding graph mode",
+            "handler_mode": "binding",
+        },
+    )
+    events = client.get("/engagements/eng-framework-binding-1/events").json()["events"]
+
+    assert response.status_code == 200
+    assert response.json()["event"]["payload"]["handler_mode"] == "binding"
+    graph_run = response.json()["graph_run"]
+    assert graph_run["dry_run"] is False
+    if not detect_agent_framework_stack().ready:
+        assert graph_run["status"] == "blocked"
+        assert all(
+            event["event_type"] != "agent_framework.service_handler_executed"
+            for event in events
+        )
+        return
+
+    assert graph_run["status"] in {"completed", "interrupted", "blocked"}
+    assert all(
+        event["event_type"] != "agent_framework.service_handler_executed"
+        for event in events
+    )
+    assert all(
+        event["payload"].get("source") != "agent_framework_service_handler"
+        for event in events
+        if event["event_type"] == "agent_runtime.task_created"
+    )
 
 
 def test_engagement_graph_post_dispatch_runs_bounded_safe_worker_loop() -> None:

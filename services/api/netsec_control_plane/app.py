@@ -3103,7 +3103,7 @@ def create_app(
         graph_response = run_engagement_agent_graph(
             active_store,
             engagement_id,
-            request.model_copy(update={"handler_mode": "production_plan"}),
+            request,
         )
         host_stage_materializations = _materialize_host_stages_after_graph_run(
             engagement_id=engagement_id,
