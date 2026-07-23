@@ -2020,6 +2020,84 @@ def test_generic_runtime_task_exposes_execution_envelope_and_tool_loop_history()
     assert current_context.json()["json_value"] == "web_surface"
 
 
+def test_agent_runtime_session_fork_uses_selected_source_task_and_resumes_worker_pool() -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            settings=ServerSettings(host="127.0.0.1", port=8000),
+        )
+    )
+    store.create_engagement(EngagementCreateRequest(engagement_id="eng-runtime-session-fork-1", root_domains=("example.test",)))
+    created = client.post(
+        "/engagements/eng-runtime-session-fork-1/agent-runtime/tasks",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "worker_kind": "web_surface",
+            "title": "Root Web session task",
+            "objective": "Create a long-running Agent session that can branch at a later task.",
+            "priority": 70,
+            "actor_id": "operator",
+        },
+    )
+    assert created.status_code == 200
+    root_task = created.json()["task"]
+    session_id = root_task["session_id"]
+    resumed = client.post(
+        f"/engagements/eng-runtime-session-fork-1/agent-runtime/tasks/{root_task['task_id']}:retry",
+        json={
+            "branch_mode": "resume",
+            "status": "ready",
+            "title": "Resume from Web tool context",
+            "reason": "continue after Web surface observation",
+            "actor_id": "operator",
+        },
+    )
+    assert resumed.status_code == 200
+    source_task = resumed.json()["task"]
+    assert source_task["session_id"] == session_id
+    assert source_task["source_task_id"] == root_task["task_id"]
+
+    paused_pool = client.put(
+        "/engagements/eng-runtime-session-fork-1/agent-runtime/worker-pool",
+        json={
+            "actor_id": "operator",
+            "enabled": True,
+            "paused": True,
+            "reason": "pause before testing session fork resume linkage",
+        },
+    )
+    assert paused_pool.status_code == 200
+    assert paused_pool.json()["desired_state"] == "paused"
+
+    forked = client.post(
+        f"/engagements/eng-runtime-session-fork-1/agent-runtime/sessions/{session_id}:fork",
+        json={
+            "actor_id": "operator",
+            "source_task_id": source_task["task_id"],
+            "worker_pool_control": "resume",
+            "reason": "fork from selected non-root Agent task",
+            "metadata": {"unit_test": True},
+        },
+    )
+    assert forked.status_code == 200
+    payload = forked.json()
+    forked_session = payload["session"]
+    forked_task = next(task for task in payload["snapshot"]["tasks"] if task["task_id"] == forked_session["root_task_id"])
+    assert forked_session["session_id"] != session_id
+    assert forked_task["source_task_id"] == source_task["task_id"]
+    assert forked_task["metadata"]["source_session_id"] == session_id
+    assert forked_task["metadata"]["requested_source_task_id"] == source_task["task_id"]
+    assert payload["worker_pool_status"]["desired_state"] == "running"
+
+    events = client.get("/engagements/eng-runtime-session-fork-1/events").json()["events"]
+    fork_events = [event for event in events if event["event_type"] == "agent_runtime.session_forked"]
+    assert fork_events
+    assert fork_events[-1]["payload"]["source_task_id"] == source_task["task_id"]
+    assert fork_events[-1]["payload"]["requested_source_task_id"] == source_task["task_id"]
+    assert any(event["event_type"] == "agent_runtime.worker_pool_configured" for event in events)
+
+
 def test_agent_worker_runner_dry_run_executes_control_plane_tool_loop() -> None:
     store = InMemoryControlPlaneStore()
     client = TestClient(

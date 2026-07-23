@@ -837,6 +837,7 @@ class AgentRuntimeSessionControlRequest(BaseModel):
     actor_id: str = Field(default="operator", min_length=1, max_length=120)
     reason: str = Field(default="", max_length=1000)
     include_child_tasks: bool = True
+    source_task_id: str = Field(default="", max_length=180)
     worker_pool_control: Literal["unchanged", "pause", "resume"] = "unchanged"
     metadata: dict[str, Any] = Field(default_factory=dict)
 
@@ -2175,9 +2176,11 @@ def create_app(
     ) -> AgentRuntimeSessionMutationResponse:
         snapshot = current_engagement_agent_runtime(engagement_id)
         session = _runtime_session_by_id(snapshot, session_id)
-        source = next((task for task in snapshot.tasks if task.task_id == session.root_task_id), None)
-        if source is None:
-            raise ContractViolation(f"runtime session {session_id} has no root task to fork")
+        source = _runtime_session_fork_source_task(
+            snapshot,
+            session,
+            source_task_id=request.source_task_id,
+        )
         forked_task = task_from_retry_request(
             source,
             AgentRuntimeTaskRetryRequest(
@@ -2193,6 +2196,7 @@ def create_app(
                     **request.metadata,
                     "session_control_action": "fork",
                     "source_session_id": session.session_id,
+                    "requested_source_task_id": request.source_task_id,
                 },
             ),
             engagement_id=engagement_id,
@@ -2215,6 +2219,7 @@ def create_app(
                     "session_id": forked_task.session_id,
                     "source_session_id": session.session_id,
                     "source_task_id": source.task_id,
+                    "requested_source_task_id": request.source_task_id,
                     "forked_task_id": forked_task.task_id,
                     "branch_id": forked_task.branch_id,
                     "reason": request.reason,
@@ -5396,6 +5401,25 @@ def create_app(
         if not tasks:
             raise ContractViolation(f"runtime session {session.session_id} has no tasks")
         return tasks
+
+    def _runtime_session_fork_source_task(
+        snapshot: AgentRuntimeSnapshot,
+        session: AgentRuntimeSession,
+        *,
+        source_task_id: str = "",
+    ) -> AgentRuntimeTask:
+        tasks = _runtime_session_tasks(snapshot, session, include_child_tasks=True)
+        if source_task_id.strip():
+            source = next((task for task in tasks if task.task_id == source_task_id.strip()), None)
+            if source is None:
+                raise ContractViolation(
+                    f"source task {source_task_id} is not part of runtime session {session.session_id}"
+                )
+            return source
+        source = next((task for task in tasks if task.task_id == session.root_task_id), None)
+        if source is None:
+            raise ContractViolation(f"runtime session {session.session_id} has no root task to fork")
+        return source
 
     def _apply_session_worker_pool_control(
         engagement_id: str,

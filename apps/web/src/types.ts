@@ -1610,6 +1610,7 @@ export interface AgentRuntimeSessionControlRequest {
   actor_id?: string;
   reason?: string;
   include_child_tasks?: boolean;
+  source_task_id?: string;
   worker_pool_control?: "unchanged" | "pause" | "resume";
   metadata?: Record<string, unknown>;
 }

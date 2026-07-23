@@ -2634,6 +2634,7 @@ export default function App() {
   }
 
   function runtimeSessionControlRequest(action: "pause" | "continue" | "fork"): AgentRuntimeSessionControlRequest {
+    const sourceTaskId = action === "fork" ? selectedRuntimeTask?.task_id || selectedRuntimeSession?.root_task_id || "" : "";
     return {
       actor_id: "operator",
       reason:
@@ -2644,10 +2645,12 @@ export default function App() {
             ? "operator continued runtime session from Web console"
             : "operator forked runtime session from Web console"),
       include_child_tasks: runtimeSessionForm.includeChildTasks,
+      source_task_id: sourceTaskId || undefined,
       worker_pool_control: runtimeSessionForm.workerPoolControl as AgentRuntimeSessionControlRequest["worker_pool_control"],
       metadata: {
         controlled_from_web: true,
         control_action: action,
+        source_task_id: sourceTaskId || undefined,
       },
     };
   }
