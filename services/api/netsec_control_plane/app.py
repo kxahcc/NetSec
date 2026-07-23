@@ -250,6 +250,7 @@ _SAFE_RUNTIME_DISPATCH_WORKERS = {
     "web_surface",
     "technology_waf",
     "safe_validation",
+    "host_handoff",
     "knowledge_retriever",
     "skill_loader",
     "evidence_judge",
@@ -259,6 +260,7 @@ _DEFAULT_RUNTIME_DISPATCH_WORKERS = (
     "web_surface",
     "technology_waf",
     "safe_validation",
+    "host_handoff",
     "knowledge_retriever",
     "skill_loader",
     "evidence_judge",
@@ -4372,7 +4374,7 @@ def create_app(
                 payload={
                     "schema_version": "netsec.agent_runtime_dispatch/1",
                     "dispatch_id": dispatch_id,
-                    "reason": "dispatcher only executes safe non-Host workers",
+                    "reason": "dispatcher only executes safe non-exploit workers",
                     "filtered_worker_kinds": list(filtered_worker_kinds),
                 },
             )
@@ -4444,7 +4446,7 @@ def create_app(
                 payload={
                     "schema_version": "netsec.agent_runtime_dispatch/1",
                     "dispatch_id": dispatch_id,
-                    "reason": "dispatcher only executes safe non-Host workers",
+                    "reason": "dispatcher only executes safe non-exploit workers",
                     "filtered_worker_kinds": list(filtered_worker_kinds),
                 },
             )
@@ -5245,8 +5247,8 @@ def create_app(
                     agent_role=task.agent_role,
                     worker_kind=task.worker_kind,
                     status=task.status,
-                    summary="Runtime dispatcher skipped unsupported or Host-owned worker.",
-                    skipped_reason="dispatcher only executes non-Host safe workers",
+                    summary="Runtime dispatcher skipped unsupported or exploit-capable worker.",
+                    skipped_reason="dispatcher only executes safe non-exploit workers",
                 ),
                 (),
             )
@@ -5385,6 +5387,8 @@ def create_app(
             return _dispatch_technology_waf_worker(engagement_id, task, request, context)
         if task.worker_kind == "safe_validation":
             return _dispatch_safe_validation_worker(engagement_id, task, context)
+        if task.worker_kind == "host_handoff":
+            return _dispatch_host_handoff_worker(engagement_id, task, request, context)
         if task.worker_kind == "knowledge_retriever":
             return _dispatch_knowledge_retriever_worker(engagement_id, task, request, context)
         if task.worker_kind == "skill_loader":
@@ -5727,6 +5731,116 @@ def create_app(
                 if candidate_without_evidence
                 else {}
             ),
+        )
+
+    def _dispatch_host_handoff_worker(
+        engagement_id: str,
+        task: AgentRuntimeTask,
+        request: AgentRuntimeDispatchRequest,
+        context: AgentContextResponse,
+    ) -> AgentRuntimeDispatchExecution:
+        target_asset_ids = _dispatch_target_asset_ids(engagement_id, task)
+        if not target_asset_ids:
+            raise ContractViolation("host_handoff worker requires operator-selected approved target assets")
+        existing_runs = tuple(
+            run
+            for run in active_store.list_host_runs(engagement_id)
+            if run.handoff.target.asset_id in set(target_asset_ids)
+        )
+        existing_asset_ids = {run.handoff.target.asset_id for run in existing_runs}
+        missing_asset_ids = tuple(asset_id for asset_id in target_asset_ids if asset_id not in existing_asset_ids)
+        if not missing_asset_ids:
+            return AgentRuntimeDispatchExecution(
+                status="completed",
+                summary=f"Host handoff found {len(existing_runs)} existing prepared Host run(s); no duplicate run created.",
+                next_action="Review Host context and explicitly start or resume the prepared Host run when ready.",
+                artifact_refs=tuple(run.run_id for run in existing_runs),
+                context_fingerprint=context.context_fingerprint,
+                context_plan_summary=_runtime_task_context_plan_summary(context),
+                context_recommended_actions=context.context_plan.recommended_actions,
+                metrics={
+                    "prepared_host_run_count": len(existing_runs),
+                    "new_host_run_count": 0,
+                    "target_asset_count": len(target_asset_ids),
+                    "reused_existing_runs": True,
+                },
+                metadata={
+                    "host_run_ids": [run.run_id for run in existing_runs],
+                    "requires_explicit_host_runtime_start": True,
+                },
+            )
+        skill_refs = tuple(
+            str(item).strip()
+            for item in task.metadata.get("skill_refs", ())
+            if str(item).strip()
+        )
+        before_ids = _event_ids(engagement_id)
+        response = prepare_host_runs(
+            engagement_id,
+            HandoffPreviewRequest(
+                asset_ids=missing_asset_ids,
+                actor_id=request.actor_id,
+                reason=f"{task.objective}; task_id={task.task_id}",
+                skill_refs=skill_refs,
+            ),
+        )
+        new_events = _events_not_in(engagement_id, before_ids)
+        host_run_ids = tuple(run.run_id for run in response.host_runs)
+        context_files = tuple(str(item) for item in response.event.payload.get("agent_context_files", ()) if item)
+        context_fingerprints = tuple(
+            str(item) for item in response.event.payload.get("agent_context_fingerprints", ()) if item
+        )
+        evidence_refs = tuple(ref.evidence_id for ref in response.package.evidence_refs)
+        event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.host_handoff_prepared",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.agent_runtime_dispatch/1",
+                "task_id": task.task_id,
+                "target_asset_ids": list(target_asset_ids),
+                "prepared_asset_ids": list(missing_asset_ids),
+                "existing_host_run_ids": [run.run_id for run in existing_runs],
+                "host_run_ids": list(host_run_ids),
+                "handoff_ids": [handoff.handoff_id for handoff in response.handoffs],
+                "invocation_count": len(response.invocations),
+                "agent_context_files": list(context_files),
+                "agent_context_fingerprints": list(context_fingerprints),
+                "model_provider": response.model_provider.model_dump(mode="json"),
+                "evidence_refs": list(evidence_refs),
+                "requires_explicit_host_runtime_start": True,
+            },
+        )
+        return AgentRuntimeDispatchExecution(
+            status="completed",
+            summary=(
+                f"Host handoff prepared {len(host_run_ids)} Host run(s) for {len(missing_asset_ids)} target asset(s); "
+                "execution remains waiting for explicit operator start."
+            ),
+            next_action="Inspect the generated Host context, then start/resume the Host Pentest Agent from the Web console when ready.",
+            evidence_refs=evidence_refs,
+            artifact_refs=(*host_run_ids, *context_files),
+            context_fingerprint=context.context_fingerprint,
+            context_plan_summary=_runtime_task_context_plan_summary(context),
+            context_recommended_actions=context.context_plan.recommended_actions,
+            metrics={
+                "prepared_host_run_count": len(host_run_ids),
+                "existing_host_run_count": len(existing_runs),
+                "target_asset_count": len(target_asset_ids),
+                "context_file_count": len(context_files),
+                "skill_ref_count": len(skill_refs),
+                "requires_explicit_host_runtime_start": True,
+            },
+            metadata={
+                "host_run_ids": list(host_run_ids),
+                "existing_host_run_ids": [run.run_id for run in existing_runs],
+                "handoff_ids": [handoff.handoff_id for handoff in response.handoffs],
+                "agent_context_files": list(context_files),
+                "agent_context_fingerprints": list(context_fingerprints),
+                "requires_explicit_host_runtime_start": True,
+                "model_provider": response.model_provider.model_dump(mode="json"),
+            },
+            events=(*new_events, event),
         )
 
     def _dispatch_knowledge_retriever_worker(

@@ -793,7 +793,10 @@ def _task_specs_for_graph_node(
                     status="ready",
                     priority=88,
                     next_action="Prepare Host run records for selected targets, then wait for explicit Host runtime start.",
-                    metadata={"selected_target_count": len(selected_target_ids)},
+                    metadata={
+                        "selected_target_count": len(selected_target_ids),
+                        "skill_refs": list(global_state.skill_refs),
+                    },
                 )
             )
     elif call.node_id == "host_pentest":

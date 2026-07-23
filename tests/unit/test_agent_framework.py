@@ -711,6 +711,109 @@ def test_engagement_graph_post_dispatch_runs_bounded_safe_worker_loop() -> None:
     assert any(event["event_type"] == "agent_framework.graph_post_dispatch_completed" for event in events)
 
 
+def test_engagement_graph_post_dispatch_prepares_host_handoff_without_starting_runtime() -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            settings=ServerSettings(host="127.0.0.1", port=8000),
+        )
+    )
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-framework-post-handoff-1", root_domains=("example.test",))
+    )
+    ingestion = store.ingest_discovered_assets(
+        engagement.engagement_id,
+        (
+            DiscoveredAsset(
+                asset_type=AssetType.SUBDOMAIN,
+                value="admin.example.test",
+                source_id="manual-post-handoff-1",
+                source_type="operator_manual",
+            ),
+        ),
+    )
+    asset_id = ingestion.assets[0].asset_id
+    store.approve_assets(engagement.engagement_id, (asset_id,), actor_id="operator")
+    evidence = EvidenceReference(
+        evidence_id="ev-post-handoff-web-1",
+        stage=EvidenceStage.WEB_ASSET,
+        target_binding=TargetBinding(asset_id=asset_id, domain="admin.example.test"),
+        artifact_uri="runtime://web/ev-post-handoff-web-1.json",
+        evidence_type=EvidenceType.RAW_OUTPUT,
+    )
+    store.record_web_assessment(
+        engagement.engagement_id,
+        asset_ids=(asset_id,),
+        web_surface=WebSurface(
+            urls=("https://admin.example.test",),
+            technologies=("nginx", "django"),
+            services=("https",),
+            service_observations=(
+                WebServiceObservation(
+                    service_id="websvc-post-handoff-1",
+                    host="admin.example.test",
+                    port=443,
+                    service="https",
+                    scheme="https",
+                    url="https://admin.example.test",
+                    technologies=("nginx", "django"),
+                    evidence_refs=(evidence,),
+                ),
+            ),
+        ),
+        candidate_findings=(
+            CandidateFinding(
+                finding_id="finding-post-handoff-admin-1",
+                title="Admin interface candidate",
+                category="admin_interface",
+                evidence_refs=(evidence,),
+            ),
+        ),
+        evidence_refs=(evidence,),
+    )
+    store.select_targets(engagement.engagement_id, (asset_id,), actor_id="operator")
+
+    response = client.post(
+        "/engagements/eng-framework-post-handoff-1/agent-framework/graph:run",
+        json={
+            "max_nodes": 3,
+            "actor_id": "operator",
+            "reason": "unit test production graph with host handoff post-dispatch",
+            "post_graph_dispatch": {
+                "enabled": True,
+                "dry_run": True,
+                "max_rounds": 2,
+                "max_tasks": 4,
+                "reason": "unit test host handoff safe loop",
+            },
+        },
+    )
+    events = client.get("/engagements/eng-framework-post-handoff-1/events").json()["events"]
+
+    assert response.status_code == 200
+    payload = response.json()
+    graph_run = payload["graph_run"]
+    post_dispatch = payload["post_graph_dispatch"]
+    if not detect_agent_framework_stack().ready:
+        assert graph_run["status"] == "blocked"
+        assert post_dispatch["skipped"] is True
+        return
+
+    loop = post_dispatch["loop"]
+    result_worker_kinds = {
+        result["worker_kind"] for dispatch in loop["dispatches"] for result in dispatch["task_results"]
+    }
+    assert "host_handoff" in result_worker_kinds
+    assert "host_pentest" not in result_worker_kinds
+    host_runs = client.get("/engagements/eng-framework-post-handoff-1/host-runs").json()["host_runs"]
+    assert len(host_runs) == 1
+    assert host_runs[0]["status"] == "prepared"
+    assert host_runs[0]["execution_requested"] is False
+    assert any(event["event_type"] == "agent_runtime.host_handoff_prepared" for event in events)
+    assert any(event["event_type"] == "host_runs.prepared" for event in events)
+
+
 def test_engagement_graph_production_handlers_materialize_host_evidence_skill_tasks() -> None:
     store = InMemoryControlPlaneStore()
     client = TestClient(
