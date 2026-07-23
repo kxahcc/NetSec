@@ -581,6 +581,54 @@ function runtimeTaskSummary(task?: AgentRuntimeTask | null): string {
   return String(metadata?.last_summary || metadata?.summary || "");
 }
 
+interface HostStageProgressSummary {
+  host_stage_node: string;
+  status: string;
+  summary: string;
+  next_action: string;
+  failure_category: string;
+  derivation_source: string;
+  claim_boundary: string;
+  service_finding_refs: string[];
+  hypothesis_refs: string[];
+  work_order_refs: string[];
+  l3_candidate_refs: string[];
+  poc_strategy_refs: string[];
+  tool_result_envelope_refs: string[];
+  tool_result_resource_refs: string[];
+  evidence_ref_ids: string[];
+  repair_actions: string[];
+}
+
+function hostStageProgressSummary(value: unknown): HostStageProgressSummary | null {
+  const record = objectValue(value);
+  if (!record) {
+    return null;
+  }
+  const hostStageNode = String(record.host_stage_node || "").trim();
+  if (!hostStageNode) {
+    return null;
+  }
+  return {
+    host_stage_node: hostStageNode,
+    status: String(record.turn_status || record.status || "").trim(),
+    summary: String(record.summary || "").trim(),
+    next_action: String(record.next_action || "").trim(),
+    failure_category: String(record.failure_category || "").trim(),
+    derivation_source: String(record.derivation_source || "").trim(),
+    claim_boundary: String(record.claim_boundary || "").trim(),
+    service_finding_refs: stringArrayValue(record.service_finding_refs, 8),
+    hypothesis_refs: stringArrayValue(record.hypothesis_refs || record.l2_refs, 8),
+    work_order_refs: stringArrayValue(record.work_order_refs || record.attack_work_order_refs, 8),
+    l3_candidate_refs: stringArrayValue(record.l3_candidate_refs || record.candidate_finding_refs, 8),
+    poc_strategy_refs: stringArrayValue(record.poc_strategy_refs, 8),
+    tool_result_envelope_refs: stringArrayValue(record.tool_result_envelope_refs, 8),
+    tool_result_resource_refs: stringArrayValue(record.tool_result_resource_refs, 8),
+    evidence_ref_ids: stringArrayValue(record.evidence_ref_ids, 8),
+    repair_actions: stringArrayValue(record.repair_actions, 8),
+  };
+}
+
 function json(value: unknown): string {
   return JSON.stringify(value, null, 2);
 }
@@ -1219,6 +1267,10 @@ export default function App() {
   const selectedRuntimeTaskMetadata = useMemo(
     () => (selectedRuntimeTask ? objectValue(selectedRuntimeTask.metadata) : null),
     [selectedRuntimeTask],
+  );
+  const selectedRuntimeTaskHostProgress = useMemo(
+    () => hostStageProgressSummary(selectedRuntimeTaskMetadata),
+    [selectedRuntimeTaskMetadata],
   );
   const selectedMemoryItem = useMemo(
     () =>
@@ -6949,6 +7001,64 @@ export default function App() {
                       {selectedRuntimeTask.lease ? <Badge tone={selectedRuntimeTask.lease.status === "active" ? "ok" : "warn"}>lease {selectedRuntimeTask.lease.status}</Badge> : null}
                     </div>
                     <p className="muted">{runtimeTaskSummary(selectedRuntimeTask) || "No task summary yet."}</p>
+                    {selectedRuntimeTaskHostProgress ? (
+                      <div className="callout">
+                        <div className="summary-strip">
+                          <Badge tone={runtimeTaskTone(selectedRuntimeTaskHostProgress.status)}>
+                            {selectedRuntimeTaskHostProgress.status || "progress"}
+                          </Badge>
+                          <Badge tone="neutral">{selectedRuntimeTaskHostProgress.host_stage_node}</Badge>
+                          {selectedRuntimeTaskHostProgress.failure_category ? (
+                            <Badge tone={selectedRuntimeTaskHostProgress.failure_category === "evidence_gap" ? "warn" : "neutral"}>
+                              {selectedRuntimeTaskHostProgress.failure_category}
+                            </Badge>
+                          ) : null}
+                          {selectedRuntimeTaskHostProgress.repair_actions.length ? (
+                            <Badge tone="warn">{selectedRuntimeTaskHostProgress.repair_actions.length} repair(s)</Badge>
+                          ) : null}
+                        </div>
+                        {selectedRuntimeTaskHostProgress.summary ? (
+                          <p className="muted">{compact(selectedRuntimeTaskHostProgress.summary, 240)}</p>
+                        ) : null}
+                        {selectedRuntimeTaskHostProgress.next_action ? (
+                          <p className="muted">
+                            <strong>Next:</strong> {compact(selectedRuntimeTaskHostProgress.next_action, 220)}
+                          </p>
+                        ) : null}
+                        <div className="summary-strip">
+                          {selectedRuntimeTaskHostProgress.service_finding_refs.length ? (
+                            <span>{selectedRuntimeTaskHostProgress.service_finding_refs.length} service ref(s)</span>
+                          ) : null}
+                          {selectedRuntimeTaskHostProgress.hypothesis_refs.length ? (
+                            <span>{selectedRuntimeTaskHostProgress.hypothesis_refs.length} hypothesis ref(s)</span>
+                          ) : null}
+                          {selectedRuntimeTaskHostProgress.work_order_refs.length ? (
+                            <span>{selectedRuntimeTaskHostProgress.work_order_refs.length} work order(s)</span>
+                          ) : null}
+                          {selectedRuntimeTaskHostProgress.l3_candidate_refs.length ? (
+                            <span>{selectedRuntimeTaskHostProgress.l3_candidate_refs.length} candidate(s)</span>
+                          ) : null}
+                          {selectedRuntimeTaskHostProgress.poc_strategy_refs.length ? (
+                            <span>{selectedRuntimeTaskHostProgress.poc_strategy_refs.length} strategy(s)</span>
+                          ) : null}
+                          {selectedRuntimeTaskHostProgress.evidence_ref_ids.length ? (
+                            <span>{selectedRuntimeTaskHostProgress.evidence_ref_ids.length} evidence ref(s)</span>
+                          ) : null}
+                        </div>
+                        {selectedRuntimeTaskHostProgress.tool_result_envelope_refs.length ? (
+                          <p className="muted">
+                            Envelopes:{" "}
+                            {selectedRuntimeTaskHostProgress.tool_result_envelope_refs
+                              .slice(0, 4)
+                              .map((ref) => compact(ref, 26))
+                              .join(", ")}
+                          </p>
+                        ) : null}
+                        {selectedRuntimeTaskHostProgress.claim_boundary ? (
+                          <p className="muted">{compact(selectedRuntimeTaskHostProgress.claim_boundary, 240)}</p>
+                        ) : null}
+                      </div>
+                    ) : null}
                     <div className="two-column-list">
                       <div>
                         <h4>Task graph</h4>
@@ -7150,15 +7260,24 @@ export default function App() {
                               <span>{String(lastRuntimeTaskToolLoop.metrics.latest_status || "none")}</span>
                             </div>
                             <ul className="compact-list">
-                              {lastRuntimeTaskToolLoop.turns.slice(-8).map((turn) => (
+                              {lastRuntimeTaskToolLoop.turns.slice(-8).map((turn) => {
+                                const turnProgress = hostStageProgressSummary(turn.metadata);
+                                return (
                                 <li key={turn.turn_id}>
                                   <div className="summary-strip">
                                     <strong>Turn {turn.turn_index}</strong>
                                     <Badge tone={runtimeTaskTone(turn.status)}>{turn.status}</Badge>
                                     {turn.reflection_required ? <Badge tone="warn">reflection</Badge> : null}
                                     {turn.judge_required ? <Badge tone="neutral">judge</Badge> : null}
+                                    {turnProgress ? <Badge tone="neutral">{turnProgress.host_stage_node}</Badge> : null}
                                   </div>
                                   <p className="muted">{compact(turn.summary || turn.thought_summary || turn.chosen_action, 220)}</p>
+                                  {turnProgress && (turnProgress.failure_category || turnProgress.repair_actions.length) ? (
+                                    <p className="muted">
+                                      {turnProgress.failure_category ? `Failure: ${turnProgress.failure_category}` : "Repair required"}
+                                      {turnProgress.repair_actions.length ? ` · repairs ${turnProgress.repair_actions.slice(0, 3).join(", ")}` : ""}
+                                    </p>
+                                  ) : null}
                                   {turn.tool_calls.length ? (
                                     <p className="muted">
                                       Tools:{" "}
@@ -7174,8 +7293,12 @@ export default function App() {
                                       {turn.repair_actions.length ? ` · repairs ${turn.repair_actions.slice(0, 3).join(", ")}` : ""}
                                     </p>
                                   ) : null}
+                                  {turnProgress?.claim_boundary ? (
+                                    <p className="muted">{compact(turnProgress.claim_boundary, 180)}</p>
+                                  ) : null}
                                 </li>
-                              ))}
+                                );
+                              })}
                               {!lastRuntimeTaskToolLoop.turns.length ? <Empty>No tool-loop turns recorded for this task yet.</Empty> : null}
                             </ul>
                           </details>

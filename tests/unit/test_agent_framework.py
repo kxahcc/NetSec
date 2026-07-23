@@ -1405,6 +1405,157 @@ def test_agent_runtime_records_host_tool_loop_turn_and_rehydrates_tool_envelopes
     assert any(ref.startswith(f"tool_result:{tool_envelope.envelope_id}:l1:") for ref in state["state"]["service_finding_refs"])
     events = client.get("/engagements/eng-host-tool-loop-1/events").json()["events"]
     assert any(event["event_type"] == "agent_runtime.tool_loop_turn_recorded" for event in events)
+    progress_events = [event for event in events if event["event_type"] == "agent_runtime.host_stage_tool_loop_progress"]
+    assert progress_events
+    assert progress_events[-1]["payload"]["host_stage_node"] == "l1_service_recheck"
+    assert progress_events[-1]["payload"]["service_finding_refs"]
+
+
+def test_host_l2_tool_loop_progress_binds_structured_hypotheses() -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            settings=ServerSettings(host="127.0.0.1", port=8000),
+        )
+    )
+    _, run_id = _prepare_host_stage_fixture(
+        client,
+        store,
+        engagement_id="eng-host-l2-progress-1",
+    )
+    materialized = client.post(
+        f"/engagements/eng-host-l2-progress-1/host-runs/{run_id}/agent-framework:materialize",
+        json={"actor_id": "operator", "reason": "unit test Host L2 tool-loop progress materialize"},
+    )
+    assert materialized.status_code == 200
+    l2_task = next(
+        task
+        for task in materialized.json()["snapshot"]["tasks"]
+        if task["host_run_id"] == run_id and task["metadata"].get("host_stage_node") == "l2_hypothesis_generation"
+    )
+    envelope_response = client.get(
+        f"/engagements/eng-host-l2-progress-1/agent-runtime/tasks/{l2_task['task_id']}/execution-envelope"
+    )
+    assert envelope_response.status_code == 200
+    execution_id = envelope_response.json()["execution_envelope"]["execution_id"]
+
+    turn = client.post(
+        f"/engagements/eng-host-l2-progress-1/agent-runtime/tasks/{l2_task['task_id']}/tool-loop:turn",
+        json={
+            "actor_id": "host_worker",
+            "execution_id": execution_id,
+            "turn_index": 1,
+            "llm_message": {
+                "role": "assistant",
+                "content": json.dumps(
+                    {
+                        "status": "completed",
+                        "summary": "Generated service-bound hypotheses.",
+                        "hypothesis_refs": ["hypothesis:ssh-weak-config"],
+                        "work_order_refs": ["work_order:ssh-weak-config"],
+                        "repair_actions": [],
+                        "evidence_judgements": [],
+                    }
+                ),
+            },
+            "thought_summary": "Use L1 service facts and skills to form bounded vulnerability hypotheses.",
+            "chosen_action": "emit_hypothesis_refs",
+            "status": "completed",
+            "summary": "L2 hypothesis refs emitted.",
+            "next_action": "Run safe validation for the selected hypothesis.",
+            "update_task": True,
+        },
+    )
+
+    assert turn.status_code == 200
+    payload = turn.json()
+    assert payload["worker_report"]["task"]["status"] == "completed"
+    state = client.get(f"/engagements/eng-host-l2-progress-1/host-runs/{run_id}/agent-framework/state").json()
+    assert "hypothesis:ssh-weak-config" in state["state"]["hypothesis_refs"]
+    assert "work_order:ssh-weak-config" in state["state"]["work_order_refs"]
+    events = client.get("/engagements/eng-host-l2-progress-1/events").json()["events"]
+    progress_events = [event for event in events if event["event_type"] == "agent_runtime.host_stage_tool_loop_progress"]
+    assert progress_events
+    assert progress_events[-1]["payload"]["host_stage_node"] == "l2_hypothesis_generation"
+    assert progress_events[-1]["payload"]["hypothesis_refs"] == ["hypothesis:ssh-weak-config"]
+    assert progress_events[-1]["payload"]["work_order_refs"] == ["work_order:ssh-weak-config"]
+
+
+def test_host_l3_candidate_without_evidence_ref_is_deferred() -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            settings=ServerSettings(host="127.0.0.1", port=8000),
+        )
+    )
+    _, run_id = _prepare_host_stage_fixture(
+        client,
+        store,
+        engagement_id="eng-host-l3-candidate-gap-1",
+    )
+    materialized = client.post(
+        f"/engagements/eng-host-l3-candidate-gap-1/host-runs/{run_id}/agent-framework:materialize",
+        json={"actor_id": "operator", "reason": "unit test Host L3 candidate evidence gap materialize"},
+    )
+    assert materialized.status_code == 200
+    l3_task = next(
+        task
+        for task in materialized.json()["snapshot"]["tasks"]
+        if task["host_run_id"] == run_id and task["metadata"].get("host_stage_node") == "l3_safe_validation"
+    )
+    envelope_response = client.get(
+        f"/engagements/eng-host-l3-candidate-gap-1/agent-runtime/tasks/{l3_task['task_id']}/execution-envelope"
+    )
+    assert envelope_response.status_code == 200
+    execution_id = envelope_response.json()["execution_envelope"]["execution_id"]
+
+    turn = client.post(
+        f"/engagements/eng-host-l3-candidate-gap-1/agent-runtime/tasks/{l3_task['task_id']}/tool-loop:turn",
+        json={
+            "actor_id": "host_worker",
+            "execution_id": execution_id,
+            "turn_index": 1,
+            "llm_message": {
+                "role": "assistant",
+                "content": json.dumps(
+                    {
+                        "status": "completed",
+                        "summary": "Safe validation found a plausible candidate but has not bound exact target evidence.",
+                        "l3_candidate_refs": ["candidate:web-admin-default-creds"],
+                    }
+                ),
+            },
+            "thought_summary": "Review validation observations before PoC strategy.",
+            "chosen_action": "safe_validation",
+            "evidence_judgements": [
+                {
+                    "level": "l3_candidate",
+                    "status": "accepted",
+                    "finding_id": "candidate:web-admin-default-creds",
+                    "reason": "Candidate is plausible but exact readback evidence is not attached yet.",
+                }
+            ],
+            "status": "completed",
+            "summary": "L3 candidate validation completed.",
+            "next_action": "Select PoC strategy.",
+            "update_task": True,
+        },
+    )
+
+    assert turn.status_code == 200
+    payload = turn.json()
+    assert payload["worker_report"]["task"]["status"] == "deferred"
+    assert "host_l3_candidate_without_evidence_ref" in payload["worker_report"]["task"]["blockers"]
+    assert payload["worker_report"]["task"]["metadata"]["failure_category"] == "evidence_gap"
+    assert payload["worker_report"]["task"]["metadata"]["l3_candidate_refs"] == ["candidate:web-admin-default-creds"]
+    events = client.get("/engagements/eng-host-l3-candidate-gap-1/events").json()["events"]
+    progress_events = [event for event in events if event["event_type"] == "agent_runtime.host_stage_tool_loop_progress"]
+    assert progress_events
+    assert progress_events[-1]["payload"]["host_stage_node"] == "l3_safe_validation"
+    assert progress_events[-1]["payload"]["l3_candidate_refs"] == ["candidate:web-admin-default-creds"]
+    assert not progress_events[-1]["payload"]["evidence_ref_ids"]
 
 
 def test_generic_runtime_task_exposes_execution_envelope_and_tool_loop_history() -> None:

@@ -5574,8 +5574,21 @@ def create_app(
             run_id=task.host_run_id,
             payload=payload,
         )
+        host_stage_progress_event = _append_host_stage_tool_loop_progress_event(
+            engagement_id=engagement_id,
+            task=task,
+            request=request,
+            turn_id=turn_id,
+            source_event_id=event.event_id,
+        )
         worker_report: AgentRuntimeWorkerReportResponse | None = None
         if request.update_task:
+            host_stage_metadata = (
+                host_stage_progress_event.payload
+                if host_stage_progress_event is not None and isinstance(host_stage_progress_event.payload, dict)
+                else {}
+            )
+            projected_report = _host_stage_tool_loop_worker_report_projection(task, request, host_stage_metadata)
             worker_report = report_engagement_agent_runtime_worker_result(
                 engagement_id,
                 task_id,
@@ -5583,19 +5596,10 @@ def create_app(
                     lease_id=request.lease_id,
                     worker_id=request.worker_id or task.worker_kind,
                     holder_id=request.holder_id or request.actor_id,
-                    status=request.status,  # type: ignore[arg-type]
-                    summary=request.summary
-                    or request.thought_summary
-                    or f"Recorded Agent tool-loop turn {request.turn_index}.",
-                    next_action=request.next_action,
-                    blockers=tuple(
-                        _dedupe_preserve_order(
-                            (
-                                *_strings_from_any(request.failure_attribution.get("blockers")),
-                                *(request.repair_actions if request.status in {"blocked", "failed"} else ()),
-                            )
-                        )
-                    ),
+                    status=projected_report["status"],  # type: ignore[arg-type]
+                    summary=projected_report["summary"],
+                    next_action=projected_report["next_action"],
+                    blockers=projected_report["blockers"],
                     evidence_refs=evidence_ref_ids,
                     artifact_refs=tuple(
                         ref
@@ -5614,6 +5618,8 @@ def create_app(
                     release_lease=request.release_lease,
                     actor_id=request.actor_id,
                     metadata={
+                        **projected_report["metadata"],
+                        **_compact_host_stage_progress_metadata(host_stage_metadata),
                         "tool_loop_turn_id": turn_id,
                         "tool_loop_execution_id": request.execution_id,
                         "tool_result_envelopes": [envelope.model_dump(mode="json") for envelope in request.tool_result_envelopes],
@@ -5724,6 +5730,243 @@ def create_app(
                 )
             )
         return tuple(sorted(records, key=lambda item: (item.turn_index, item.created_at, item.turn_id))[-limit:])
+
+    def _host_stage_tool_loop_worker_report_projection(
+        task: AgentRuntimeTask,
+        request: AgentToolLoopTurnRequest,
+        progress: dict[str, Any],
+    ) -> dict[str, Any]:
+        base_blockers = _dedupe_preserve_order(
+            (
+                *_strings_from_any(request.failure_attribution.get("blockers")),
+                *(request.repair_actions if request.status in {"blocked", "failed"} else ()),
+            )
+        )
+        status = request.status
+        summary = (
+            request.summary
+            or request.thought_summary
+            or request.chosen_action
+            or f"Recorded Agent tool-loop turn {request.turn_index}."
+        )
+        next_action = request.next_action
+        metadata: dict[str, Any] = {}
+        if task.metadata.get("source") != "host_stage_langgraph_materializer":
+            return {
+                "status": status,
+                "summary": summary,
+                "next_action": next_action,
+                "blockers": base_blockers,
+                "metadata": metadata,
+            }
+
+        node_id = str(task.metadata.get("host_stage_node") or task.phase or "").strip()
+        evidence_ref_ids = tuple(ref.evidence_id for ref in request.evidence_refs if ref.evidence_id)
+        blockers = base_blockers
+        if (
+            node_id == "l2_hypothesis_generation"
+            and status == "completed"
+            and not progress.get("hypothesis_refs")
+            and not progress.get("work_order_refs")
+        ):
+            status = "deferred"
+            blockers = _dedupe_preserve_order((*blockers, "host_l2_hypothesis_refs_missing"))
+            summary = (
+                "Host L2 Agent turn completed tool-loop execution, but did not emit structured hypothesis_refs "
+                "or work_order_refs."
+            )
+            next_action = next_action or "Run reflection with Knowledge/Skill context and emit bounded hypothesis_refs/work_order_refs."
+            metadata.update(
+                {
+                    "failure_category": "knowledge_skill",
+                    "repair_actions": ["emit_structured_hypothesis_refs", "emit_attack_work_order_refs"],
+                    "stage_completion_projected_from_tool_loop": True,
+                }
+            )
+
+        if node_id == "l3_safe_validation" and status == "completed" and progress.get("l3_candidate_refs") and not evidence_ref_ids:
+            status = "deferred"
+            blockers = _dedupe_preserve_order((*blockers, "host_l3_candidate_without_evidence_ref"))
+            summary = (
+                "Host L3 Agent turn produced candidate validation refs, but no target-bound EvidenceReference "
+                "was attached."
+            )
+            next_action = (
+                next_action
+                or "Bind exact output/callback/readback/template evidence, then ask Evidence Judge to re-evaluate."
+            )
+            metadata.update(
+                {
+                    "failure_category": "evidence_gap",
+                    "repair_actions": ["bind_l3_candidate_to_evidence_ref"],
+                    "stage_completion_projected_from_tool_loop": True,
+                }
+            )
+
+        return {
+            "status": status,
+            "summary": summary,
+            "next_action": next_action,
+            "blockers": blockers,
+            "metadata": metadata,
+        }
+
+    def _append_host_stage_tool_loop_progress_event(
+        *,
+        engagement_id: str,
+        task: AgentRuntimeTask,
+        request: AgentToolLoopTurnRequest,
+        turn_id: str,
+        source_event_id: str,
+    ) -> AgentEvent | None:
+        if task.metadata.get("source") != "host_stage_langgraph_materializer" or not task.host_run_id:
+            return None
+        node_id = str(task.metadata.get("host_stage_node") or task.phase or "").strip()
+        if not node_id:
+            return None
+        progress = _host_stage_progress_from_tool_loop_turn(
+            task=task,
+            node_id=node_id,
+            request=request,
+            turn_id=turn_id,
+            source_event_id=source_event_id,
+        )
+        if not progress:
+            return None
+        return active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.host_stage_tool_loop_progress",
+            actor=request.actor_id,
+            run_id=task.host_run_id,
+            payload=progress,
+        )
+
+    def _host_stage_progress_from_tool_loop_turn(
+        *,
+        task: AgentRuntimeTask,
+        node_id: str,
+        request: AgentToolLoopTurnRequest,
+        turn_id: str,
+        source_event_id: str,
+    ) -> dict[str, Any]:
+        parsed_content = _parse_tool_loop_message_content(request.llm_message)
+        metadata = request.metadata if isinstance(request.metadata, dict) else {}
+        tool_result_refs = tuple(envelope.envelope_id for envelope in request.tool_result_envelopes if envelope.envelope_id)
+        tool_resource_refs = _host_stage_tool_result_resource_refs(request.tool_result_envelopes)
+        evidence_ref_ids = tuple(ref.evidence_id for ref in request.evidence_refs if ref.evidence_id)
+        service_refs = _service_refs_from_tool_result_envelopes(request.tool_result_envelopes)
+        hypothesis_refs = _derive_host_hypothesis_refs(
+            node_id=node_id,
+            task=task,
+            parsed_content=parsed_content,
+            metadata=metadata,
+            request=request,
+        )
+        work_order_refs = _derive_host_work_order_refs(
+            node_id=node_id,
+            task=task,
+            parsed_content=parsed_content,
+            metadata=metadata,
+            hypothesis_refs=hypothesis_refs,
+        )
+        poc_strategy_refs = _derive_host_poc_strategy_refs(
+            node_id=node_id,
+            task=task,
+            parsed_content=parsed_content,
+            metadata=metadata,
+            evidence_ref_ids=evidence_ref_ids,
+        )
+        l3_candidate_refs = _derive_l3_candidate_refs(
+            node_id=node_id,
+            task=task,
+            parsed_content=parsed_content,
+            metadata=metadata,
+            request=request,
+        )
+        repair_actions = _dedupe_preserve_order((*request.repair_actions, *_strings_from_any(parsed_content.get("repair_actions"))))
+        failure_category = str(request.failure_attribution.get("category") or metadata.get("failure_category") or "")
+        derived: dict[str, Any] = {
+            "schema_version": "netsec.host_stage_tool_loop_progress/1",
+            "task_id": task.task_id,
+            "host_run_id": task.host_run_id or "",
+            "host_stage_node": node_id,
+            "turn_id": turn_id,
+            "source_event_id": source_event_id,
+            "status": request.status,
+            "summary": request.summary or request.thought_summary or request.chosen_action,
+            "next_action": request.next_action,
+            "tool_result_envelope_refs": list(tool_result_refs),
+            "tool_result_resource_refs": list(tool_resource_refs),
+            "evidence_ref_ids": list(evidence_ref_ids),
+            "evidence_refs": [ref.model_dump(mode="json") for ref in request.evidence_refs],
+            "evidence_judgements": list(request.evidence_judgements),
+            "repair_actions": list(repair_actions),
+            "failure_attribution": request.failure_attribution,
+            "failure_category": failure_category,
+            "derivation_source": "llm_tool_loop_structured_output",
+            "claim_boundary": (
+                "Derived Host stage refs are planning/progress refs only. ToolResultEnvelope remains observation; "
+                "EvidenceReference/evidence_judgement is required before promoting validation success."
+            ),
+            "metadata": {
+                "agent_role": task.agent_role,
+                "worker_kind": task.worker_kind,
+                "host_stage_node": node_id,
+                "turn_status": request.status,
+                "reflection_required": request.status in {"blocked", "deferred", "failed"} or bool(repair_actions),
+                "judge_required": bool(request.evidence_refs or request.evidence_judgements or tool_result_refs),
+                "parsed_final_json": bool(parsed_content),
+            },
+        }
+        if service_refs:
+            derived["service_finding_refs"] = list(service_refs)
+            derived["l1_refs"] = list(service_refs)
+        if hypothesis_refs:
+            derived["hypothesis_refs"] = list(hypothesis_refs)
+            derived["l2_refs"] = list(hypothesis_refs)
+        if work_order_refs:
+            derived["work_order_refs"] = list(work_order_refs)
+            derived["attack_work_order_refs"] = list(work_order_refs)
+        if l3_candidate_refs:
+            derived["l3_candidate_refs"] = list(l3_candidate_refs)
+            derived["candidate_finding_refs"] = list(l3_candidate_refs)
+        if poc_strategy_refs:
+            derived["poc_strategy_refs"] = list(poc_strategy_refs)
+        if not any(
+            derived.get(key)
+            for key in (
+                "service_finding_refs",
+                "hypothesis_refs",
+                "work_order_refs",
+                "l3_candidate_refs",
+                "poc_strategy_refs",
+                "evidence_ref_ids",
+                "tool_result_envelope_refs",
+                "repair_actions",
+                "failure_category",
+            )
+        ):
+            return {}
+        return derived
+
+    def _compact_host_stage_progress_metadata(progress: dict[str, Any]) -> dict[str, Any]:
+        if not progress:
+            return {}
+        keys = (
+            "host_stage_node",
+            "service_finding_refs",
+            "hypothesis_refs",
+            "work_order_refs",
+            "l3_candidate_refs",
+            "poc_strategy_refs",
+            "tool_result_envelope_refs",
+            "tool_result_resource_refs",
+            "evidence_ref_ids",
+            "repair_actions",
+            "failure_category",
+            "derivation_source",
+        )
+        return {key: progress[key] for key in keys if key in progress and progress[key]}
 
     def _compact_tool_loop_message(message: dict[str, Any]) -> dict[str, Any]:
         compacted: dict[str, Any] = {}
@@ -8423,11 +8666,13 @@ def create_app(
         if node_id == "l2_hypothesis_generation":
             hypothesis_refs = _dedupe_preserve_order((*stage_state.hypothesis_refs, *_host_stage_hypothesis_refs(host_run, active_store.list_events(engagement_id))))
             work_order_refs = tuple(stage_state.work_order_refs)
-            if not hypothesis_refs and (stage_state.service_finding_refs or host_run.handoff.target.service):
-                generated = _stable_task_id("hypothesis", run_id, host_run.handoff.target.service or "service", "model_planning")
-                hypothesis_refs = (generated,)
-                work_order_refs = _dedupe_preserve_order((*work_order_refs, f"work_order:{generated}"))
             if hypothesis_refs:
+                if not work_order_refs:
+                    work_order_refs = _dedupe_preserve_order(
+                        f"work_order:{ref}"
+                        for ref in hypothesis_refs
+                        if ref and not str(ref).startswith("work_order:")
+                    )
                 return emit(
                     engagement_id=engagement_id,
                     run_id=run_id,
@@ -8457,14 +8702,22 @@ def create_app(
                 node_id=node_id,
                 actor_id=actor_id,
                 status="deferred",
-                summary="L2 hypothesis generation is waiting for L1 service facts or a model-generated work order.",
-                next_action="Collect service observations or ask the Host model to propose bounded hypotheses from the approved target.",
-                blockers=("host_l2_hypothesis_inputs_missing",),
+                summary=(
+                    "L2 hypothesis generation is waiting for a model/tool-loop generated hypothesis or imported work order. "
+                    f"Service facts available={bool(stage_state.service_finding_refs or host_run.handoff.target.service)}."
+                ),
+                next_action="Run the Host L2 Agent worker with Knowledge/Skill context and write structured hypothesis_refs/work_order_refs.",
+                blockers=("host_l2_hypothesis_refs_missing",),
                 metrics=context_summary,
                 metadata={"failure_category": "knowledge_skill", "tool_names": ["knowledge_search", "skill_search"]},
             )
 
         if node_id == "l3_safe_validation":
+            l3_candidate_refs = _host_stage_refs_from_events(
+                active_store.list_events(engagement_id),
+                run_id,
+                ("l3_candidate_refs", "validation_refs"),
+            )
             if stage_state.evidence_refs:
                 return emit(
                     engagement_id=engagement_id,
@@ -8478,6 +8731,28 @@ def create_app(
                     metrics={**context_summary, "evidence_ref_count": len(stage_state.evidence_refs)},
                     metadata={
                         "poc_strategy_refs": list(stage_state.poc_strategy_refs),
+                        "tool_result_envelope_refs": list(stage_state.tool_result_envelope_refs[:24]),
+                        "tool_result_resource_refs": list(stage_state.tool_result_resource_refs[:24]),
+                    },
+                )
+            if l3_candidate_refs:
+                return emit(
+                    engagement_id=engagement_id,
+                    run_id=run_id,
+                    node_id=node_id,
+                    actor_id=actor_id,
+                    status="deferred",
+                    summary=(
+                        f"L3 safe validation produced {len(l3_candidate_refs)} candidate validation ref(s), "
+                        "but no target-bound EvidenceReference was attached yet."
+                    ),
+                    next_action="Ask Evidence Judge or the Host worker to bind exact output/callback/readback/template evidence before PoC strategy selection.",
+                    blockers=("host_l3_candidate_without_evidence_ref",),
+                    metrics={**context_summary, "l3_candidate_ref_count": len(l3_candidate_refs)},
+                    metadata={
+                        "failure_category": "evidence_gap",
+                        "l3_candidate_refs": list(l3_candidate_refs),
+                        "repair_actions": ["bind_l3_candidate_to_evidence_ref"],
                         "tool_result_envelope_refs": list(stage_state.tool_result_envelope_refs[:24]),
                         "tool_result_resource_refs": list(stage_state.tool_result_resource_refs[:24]),
                     },
@@ -11557,8 +11832,12 @@ def _host_stage_service_refs(host_run: HostRunRecord, events: tuple[AgentEvent, 
 
 
 def _host_stage_service_refs_from_tool_envelopes(events: tuple[AgentEvent, ...], run_id: str) -> tuple[str, ...]:
+    return _service_refs_from_tool_result_envelopes(_collect_tool_result_envelopes(events, host_run_id=run_id, limit=80))
+
+
+def _service_refs_from_tool_result_envelopes(envelopes: tuple[ToolResultEnvelope, ...]) -> tuple[str, ...]:
     refs: list[str] = []
-    for envelope in _collect_tool_result_envelopes(events, host_run_id=run_id, limit=80):
+    for envelope in envelopes:
         for fact in envelope.key_facts:
             if not isinstance(fact, dict):
                 continue
@@ -11576,6 +11855,179 @@ def _host_stage_hypothesis_refs(host_run: HostRunRecord, events: tuple[AgentEven
     refs = [finding.finding_id for finding in host_run.handoff.hypotheses]
     refs.extend(_host_stage_refs_from_events(events, host_run.run_id, ("hypothesis_refs", "candidate_finding_refs", "l2_refs")))
     return _dedupe_preserve_order(refs)
+
+
+def _parse_tool_loop_message_content(message: dict[str, Any]) -> dict[str, Any]:
+    content = message.get("content") if isinstance(message, dict) else ""
+    if isinstance(content, list):
+        content = "\n".join(
+            str(item.get("text") or item.get("content") or "")
+            for item in content
+            if isinstance(item, dict) and (item.get("text") or item.get("content"))
+        )
+    text = str(content or "").strip()
+    if not text:
+        return {}
+    for candidate in (text, _json_object_slice(text)):
+        if not candidate:
+            continue
+        try:
+            parsed = json.loads(candidate)
+        except (TypeError, json.JSONDecodeError):
+            continue
+        if isinstance(parsed, dict):
+            return parsed
+    return {}
+
+
+def _json_object_slice(text: str) -> str:
+    first = text.find("{")
+    last = text.rfind("}")
+    if first >= 0 and last > first:
+        return text[first : last + 1]
+    return ""
+
+
+def _derive_host_hypothesis_refs(
+    *,
+    node_id: str,
+    task: AgentRuntimeTask,
+    parsed_content: dict[str, Any],
+    metadata: dict[str, Any],
+    request: AgentToolLoopTurnRequest,
+) -> tuple[str, ...]:
+    refs: list[str] = []
+    hypothesis_keys = ("hypothesis_refs", "l2_refs")
+    if node_id == "l2_hypothesis_generation":
+        hypothesis_keys = (*hypothesis_keys, "candidate_finding_refs")
+    for key in hypothesis_keys:
+        refs.extend(_strings_from_any(metadata.get(key)))
+        refs.extend(_strings_from_any(parsed_content.get(key)))
+    raw_hypotheses = parsed_content.get("hypotheses")
+    if isinstance(raw_hypotheses, (list, tuple)):
+        for index, item in enumerate(raw_hypotheses, start=1):
+            if isinstance(item, dict):
+                ref = str(item.get("hypothesis_id") or item.get("finding_id") or item.get("id") or item.get("ref") or "").strip()
+                label = str(item.get("title") or item.get("summary") or item.get("hypothesis") or item.get("category") or "").strip()
+            else:
+                ref = ""
+                label = str(item or "").strip()
+            if ref:
+                refs.append(ref)
+            elif label:
+                refs.append(_stable_host_stage_ref("hypothesis", task, node_id, label, str(index)))
+    if node_id == "l2_hypothesis_generation" and request.status == "completed" and not refs:
+        for key in ("summary", "thought_summary", "chosen_action"):
+            label = str(getattr(request, key, "") or "").strip()
+            if label and any(term in label.lower() for term in ("hypothesis", "candidate", "ttp", "work order", "vulnerability")):
+                refs.append(_stable_host_stage_ref("hypothesis", task, node_id, label))
+                break
+    return _dedupe_preserve_order(refs)
+
+
+def _derive_host_work_order_refs(
+    *,
+    node_id: str,
+    task: AgentRuntimeTask,
+    parsed_content: dict[str, Any],
+    metadata: dict[str, Any],
+    hypothesis_refs: tuple[str, ...],
+) -> tuple[str, ...]:
+    refs: list[str] = []
+    for key in ("work_order_refs", "attack_work_order_refs"):
+        refs.extend(_strings_from_any(metadata.get(key)))
+        refs.extend(_strings_from_any(parsed_content.get(key)))
+    raw_orders = parsed_content.get("work_orders") or parsed_content.get("attack_work_orders")
+    if isinstance(raw_orders, (list, tuple)):
+        for index, item in enumerate(raw_orders, start=1):
+            if isinstance(item, dict):
+                ref = str(item.get("work_order_id") or item.get("id") or item.get("ref") or "").strip()
+                label = str(item.get("title") or item.get("summary") or item.get("objective") or "").strip()
+            else:
+                ref = ""
+                label = str(item or "").strip()
+            if ref:
+                refs.append(ref)
+            elif label:
+                refs.append(_stable_host_stage_ref("work_order", task, node_id, label, str(index)))
+    if node_id == "l2_hypothesis_generation" and not refs:
+        refs.extend(f"work_order:{ref}" for ref in hypothesis_refs if ref and not str(ref).startswith("work_order:"))
+    return _dedupe_preserve_order(refs)
+
+
+def _derive_l3_candidate_refs(
+    *,
+    node_id: str,
+    task: AgentRuntimeTask,
+    parsed_content: dict[str, Any],
+    metadata: dict[str, Any],
+    request: AgentToolLoopTurnRequest,
+) -> tuple[str, ...]:
+    refs: list[str] = []
+    for key in ("l3_candidate_refs", "candidate_finding_refs", "validation_refs"):
+        refs.extend(_strings_from_any(metadata.get(key)))
+        refs.extend(_strings_from_any(parsed_content.get(key)))
+    for judgement in request.evidence_judgements:
+        if not isinstance(judgement, dict):
+            continue
+        level = str(judgement.get("level") or judgement.get("evidence_level") or "").lower()
+        status = str(judgement.get("status") or judgement.get("decision") or "").lower()
+        ref = str(judgement.get("ref") or judgement.get("evidence_id") or judgement.get("finding_id") or "").strip()
+        if level in {"l3", "l3_candidate", "candidate", "vulnerability_candidate"} and status in {
+            "accepted",
+            "candidate",
+            "supported",
+            "valid",
+            "completed",
+        }:
+            refs.append(ref or _stable_host_stage_ref("l3_candidate", task, node_id, json.dumps(judgement, sort_keys=True)))
+    if node_id == "l3_safe_validation":
+        for envelope in request.tool_result_envelopes:
+            level = str(envelope.evidence_level or "").lower()
+            if level in {"l3_candidate", "candidate", "vulnerability_candidate"}:
+                refs.append(f"tool_result:{envelope.envelope_id}:l3_candidate")
+    return _dedupe_preserve_order(refs)
+
+
+def _derive_host_poc_strategy_refs(
+    *,
+    node_id: str,
+    task: AgentRuntimeTask,
+    parsed_content: dict[str, Any],
+    metadata: dict[str, Any],
+    evidence_ref_ids: tuple[str, ...],
+) -> tuple[str, ...]:
+    refs: list[str] = []
+    for key in ("poc_strategy_refs", "poc_refs", "strategy_refs"):
+        refs.extend(_strings_from_any(metadata.get(key)))
+        refs.extend(_strings_from_any(parsed_content.get(key)))
+    raw_strategies = parsed_content.get("poc_strategies") or parsed_content.get("strategies")
+    if isinstance(raw_strategies, (list, tuple)):
+        for index, item in enumerate(raw_strategies, start=1):
+            if isinstance(item, dict):
+                ref = str(item.get("strategy_id") or item.get("id") or item.get("ref") or "").strip()
+                label = str(item.get("title") or item.get("summary") or item.get("tool") or item.get("approach") or "").strip()
+            else:
+                ref = ""
+                label = str(item or "").strip()
+            if ref:
+                refs.append(ref)
+            elif label:
+                refs.append(_stable_host_stage_ref("poc_strategy", task, node_id, label, str(index)))
+    if node_id == "poc_strategy_selection" and evidence_ref_ids and not refs:
+        refs.append(_stable_host_stage_ref("poc_strategy", task, node_id, ",".join(evidence_ref_ids)))
+    return _dedupe_preserve_order(refs)
+
+
+def _stable_host_stage_ref(prefix: str, task: AgentRuntimeTask, node_id: str, *parts: str) -> str:
+    digest = hashlib.sha256(
+        json.dumps(
+            [task.engagement_id, task.host_run_id or "", task.task_id, node_id, prefix, *parts],
+            ensure_ascii=False,
+            sort_keys=True,
+        ).encode("utf-8")
+    ).hexdigest()[:16]
+    return f"{prefix}:{digest}"
 
 
 def _host_stage_tool_result_resource_refs(envelopes: tuple[ToolResultEnvelope, ...]) -> tuple[str, ...]:

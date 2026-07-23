@@ -431,7 +431,7 @@ def _route_after_l2(state: HostPentestLangGraphState) -> str:
 
 
 def _route_after_l3(state: HostPentestLangGraphState) -> str:
-    if state.get("poc_strategy_refs") or state.get("hypothesis_refs"):
+    if state.get("poc_strategy_refs") or state.get("evidence_refs"):
         return "poc_strategy_selection"
     return "host_evidence_judge"
 

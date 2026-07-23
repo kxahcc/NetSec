@@ -4,6 +4,7 @@ import json
 import os
 import socket
 import time
+import hashlib
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -351,12 +352,16 @@ def _run_claimed_task(
         usage = usage_from_result(result)
         if not tool_calls:
             parsed = _parse_final_model_content(message)
-            final_status = str(parsed.get("status") or "completed")
-            if final_status not in {"running", "waiting_user", "blocked", "deferred", "completed", "failed"}:
-                final_status = "completed"
-            final_summary = str(parsed.get("summary") or _message_content(message) or "Agent node completed without tool calls.")
-            final_next_action = str(parsed.get("next_action") or _default_next_action(final_status))
-            final_blocker = str(parsed.get("blocker") or "")
+            normalized = _normalize_final_agent_response(
+                parsed,
+                message=message,
+                envelope=envelope,
+                task=task,
+            )
+            final_status = normalized["status"]
+            final_summary = normalized["summary"]
+            final_next_action = normalized["next_action"]
+            final_blocker = normalized["blocker"]
             _post_tool_loop_turn(
                 client,
                 config,
@@ -371,12 +376,13 @@ def _run_claimed_task(
                 status=final_status,
                 summary=final_summary,
                 next_action=final_next_action,
-                evidence_judgements=_dict_tuple(parsed.get("evidence_judgements")),
-                failure_attribution=_dict(parsed.get("failure_attribution")),
-                repair_actions=_strings(parsed.get("repair_actions")),
+                evidence_judgements=normalized["evidence_judgements"],
+                failure_attribution=normalized["failure_attribution"],
+                repair_actions=normalized["repair_actions"],
                 update_task=True,
                 release_lease=True,
                 metadata={
+                    **normalized["metadata"],
                     "provider": provider_meta,
                     "route": route_meta,
                     "usage": usage,
@@ -960,6 +966,71 @@ def _provider_from_status(status: dict[str, Any]) -> LLMProvider:
     return build_provider(config)
 
 
+def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> dict[str, Any]:
+    node_id = _agent_node_id(envelope, task)
+    base = {
+        "principle": (
+            "Return compact JSON. Observations, hypotheses, candidates, verified evidence and repair actions "
+            "must remain separate so the platform can route state without treating attempted actions as success."
+        ),
+        "common_keys": (
+            "status",
+            "summary",
+            "next_action",
+            "evidence_judgements",
+            "failure_attribution",
+            "repair_actions",
+        ),
+    }
+    if node_id == "l2_hypothesis_generation":
+        return {
+            **base,
+            "node_required_refs": ("hypothesis_refs", "work_order_refs"),
+            "accepted_shapes": {
+                "hypothesis_refs": ["hypothesis:<stable-id>"],
+                "work_order_refs": ["work_order:<stable-id>"],
+                "hypotheses": [{"id": "hypothesis:<id>", "title": "...", "rationale": "...", "ttp": "..."}],
+                "work_orders": [{"id": "work_order:<id>", "objective": "...", "validation_strategy": "..."}],
+            },
+        }
+    if node_id == "l3_safe_validation":
+        return {
+            **base,
+            "node_required_refs": ("l3_candidate_refs or evidence_judgements",),
+            "accepted_shapes": {
+                "l3_candidate_refs": ["candidate:<stable-id>"],
+                "evidence_judgements": [
+                    {
+                        "level": "l3_candidate",
+                        "status": "accepted|rejected|needs_evidence",
+                        "finding_id": "candidate:<id>",
+                        "reason": "cite exact output/resource ref if available",
+                    }
+                ],
+                "repair_actions": ["bind_l3_candidate_to_evidence_ref"],
+            },
+        }
+    if node_id == "poc_strategy_selection":
+        return {
+            **base,
+            "node_required_refs": ("poc_strategy_refs",),
+            "accepted_shapes": {
+                "poc_strategy_refs": ["poc_strategy:<stable-id>"],
+                "poc_strategies": [{"id": "poc_strategy:<id>", "tool": "...", "safety_gate": "..."}],
+            },
+        }
+    if node_id == "command_primitive_verification":
+        return {
+            **base,
+            "node_required_refs": ("command_primitive_refs", "evidence_judgements"),
+            "accepted_shapes": {
+                "command_primitive_refs": ["command_primitive:<stable-id>"],
+                "evidence_judgements": [{"level": "command_primitive", "status": "accepted|needs_evidence"}],
+            },
+        }
+    return base
+
+
 def _initial_messages(*, envelope: dict[str, Any], task: dict[str, Any]) -> list[dict[str, Any]]:
     system = str(envelope.get("system_prompt") or "").strip()
     if not system:
@@ -1003,6 +1074,7 @@ def _initial_messages(*, envelope: dict[str, Any], task: dict[str, Any]) -> list
         "success_criteria": envelope.get("success_criteria"),
         "failure_categories": envelope.get("failure_categories"),
         "tool_loop_policy": envelope.get("tool_loop_policy"),
+        "node_output_contract": _node_output_contract(envelope=envelope, task=task),
         "budget": envelope.get("budget"),
         "response_format": {
             "type": "json_object",
@@ -1268,6 +1340,236 @@ def _dry_run_tool_call(envelope: dict[str, Any]) -> dict[str, Any]:
             "arguments": json.dumps(arguments, ensure_ascii=False),
         },
     }
+
+
+def _normalize_final_agent_response(
+    parsed: dict[str, Any],
+    *,
+    message: dict[str, Any],
+    envelope: dict[str, Any],
+    task: dict[str, Any],
+) -> dict[str, Any]:
+    node_id = _agent_node_id(envelope, task)
+    status = str(parsed.get("status") or "completed")
+    if status not in {"running", "waiting_user", "blocked", "deferred", "completed", "failed"}:
+        status = "completed"
+    summary = str(parsed.get("summary") or _message_content(message) or "Agent node completed without tool calls.")
+    next_action = str(parsed.get("next_action") or _default_next_action(status))
+    blocker = str(parsed.get("blocker") or "")
+    failure_attribution = _dict(parsed.get("failure_attribution"))
+    repair_actions = list(_strings(parsed.get("repair_actions")))
+    evidence_judgements = _dict_tuple(parsed.get("evidence_judgements") or parsed.get("judgements"))
+    structured_refs = _structured_refs_from_response(parsed, envelope=envelope, task=task)
+    evidence_ref_ids = _strings(parsed.get("evidence_ref_ids") or parsed.get("evidence_refs"))
+    metadata: dict[str, Any] = {
+        "agent_final_response_normalized": True,
+        "agent_final_node_id": node_id,
+    }
+    for key, values in structured_refs.items():
+        if values:
+            metadata[key] = list(values)
+    if evidence_ref_ids:
+        metadata["evidence_ref_ids"] = list(evidence_ref_ids)
+
+    if node_id == "l2_hypothesis_generation" and status == "completed" and not (
+        structured_refs.get("hypothesis_refs") or structured_refs.get("work_order_refs")
+    ):
+        status = "deferred"
+        summary = "Host L2 final response did not include hypothesis_refs or work_order_refs."
+        next_action = "Reflect with Knowledge/Skill context and emit bounded Host hypotheses/work orders."
+        failure_attribution = {
+            **failure_attribution,
+            "category": failure_attribution.get("category") or "knowledge_skill",
+            "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), "host_l2_hypothesis_refs_missing")),
+        }
+        repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_hypothesis_refs", "emit_attack_work_order_refs")))
+        blocker = blocker or "host_l2_hypothesis_refs_missing"
+
+    if node_id == "l3_safe_validation" and status == "completed" and structured_refs.get("l3_candidate_refs") and not evidence_ref_ids:
+        status = "deferred"
+        summary = "Host L3 final response included candidate validation refs without target-bound EvidenceReference ids."
+        next_action = "Bind exact output/callback/readback/template evidence, then ask Evidence Judge to re-evaluate."
+        failure_attribution = {
+            **failure_attribution,
+            "category": failure_attribution.get("category") or "evidence_gap",
+            "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), "host_l3_candidate_without_evidence_ref")),
+        }
+        repair_actions = list(_dedupe_strings((*repair_actions, "bind_l3_candidate_to_evidence_ref")))
+        blocker = blocker or "host_l3_candidate_without_evidence_ref"
+
+    if status in {"blocked", "deferred", "failed"} and not failure_attribution.get("category"):
+        failure_attribution["category"] = "no_progress"
+    if repair_actions:
+        metadata["repair_actions"] = list(_dedupe_strings(repair_actions))
+    failure_blockers = _strings(failure_attribution.get("blockers"))
+    if not blocker and failure_blockers:
+        blocker = failure_blockers[0]
+    return {
+        "status": status,
+        "summary": summary,
+        "next_action": next_action,
+        "blocker": blocker,
+        "evidence_judgements": evidence_judgements,
+        "failure_attribution": failure_attribution,
+        "repair_actions": tuple(_dedupe_strings(repair_actions)),
+        "metadata": metadata,
+    }
+
+
+def _structured_refs_from_response(
+    parsed: dict[str, Any],
+    *,
+    envelope: dict[str, Any],
+    task: dict[str, Any],
+) -> dict[str, tuple[str, ...]]:
+    node_id = _agent_node_id(envelope, task)
+    refs: dict[str, list[str]] = {
+        "hypothesis_refs": [],
+        "work_order_refs": [],
+        "l3_candidate_refs": [],
+        "candidate_finding_refs": [],
+        "poc_strategy_refs": [],
+        "command_primitive_refs": [],
+        "l4_control_refs": [],
+        "l5_impact_refs": [],
+    }
+    for key in ("hypothesis_refs", "candidate_finding_refs", "l2_refs"):
+        refs["hypothesis_refs"].extend(_strings(parsed.get(key)))
+    for key in ("work_order_refs", "attack_work_order_refs"):
+        refs["work_order_refs"].extend(_strings(parsed.get(key)))
+    for key in ("l3_candidate_refs", "validation_refs"):
+        values = _strings(parsed.get(key))
+        refs["l3_candidate_refs"].extend(values)
+        refs["candidate_finding_refs"].extend(values)
+    for key in ("poc_strategy_refs", "poc_refs", "strategy_refs"):
+        refs["poc_strategy_refs"].extend(_strings(parsed.get(key)))
+    refs["command_primitive_refs"].extend(_strings(parsed.get("command_primitive_refs")))
+    refs["l4_control_refs"].extend(_strings(parsed.get("l4_control_refs")))
+    refs["l5_impact_refs"].extend(_strings(parsed.get("l5_impact_refs")))
+    refs["hypothesis_refs"].extend(
+        _refs_from_object_list(parsed.get("hypotheses"), prefix="hypothesis", envelope=envelope, task=task, node_id=node_id)
+    )
+    refs["work_order_refs"].extend(
+        _refs_from_object_list(
+            parsed.get("work_orders") or parsed.get("attack_work_orders"),
+            prefix="work_order",
+            envelope=envelope,
+            task=task,
+            node_id=node_id,
+        )
+    )
+    candidate_refs = _refs_from_object_list(
+        parsed.get("candidates") or parsed.get("candidate_findings") or parsed.get("validation_results"),
+        prefix="candidate",
+        envelope=envelope,
+        task=task,
+        node_id=node_id,
+    )
+    refs["l3_candidate_refs"].extend(candidate_refs)
+    refs["candidate_finding_refs"].extend(candidate_refs)
+    refs["poc_strategy_refs"].extend(
+        _refs_from_object_list(
+            parsed.get("poc_strategies") or parsed.get("strategies"),
+            prefix="poc_strategy",
+            envelope=envelope,
+            task=task,
+            node_id=node_id,
+        )
+    )
+    for judgement in _dict_tuple(parsed.get("evidence_judgements") or parsed.get("judgements")):
+        level = str(judgement.get("level") or judgement.get("evidence_level") or "").lower()
+        status = str(judgement.get("status") or judgement.get("decision") or "").lower()
+        ref = str(judgement.get("finding_id") or judgement.get("ref") or judgement.get("evidence_id") or "").strip()
+        if level in {"l3", "l3_candidate", "candidate", "vulnerability_candidate"} and status in {
+            "accepted",
+            "candidate",
+            "supported",
+            "valid",
+            "completed",
+            "needs_evidence",
+        }:
+            candidate_ref = ref or _stable_ref("candidate", envelope, task, node_id, json.dumps(judgement, sort_keys=True))
+            refs["l3_candidate_refs"].append(candidate_ref)
+            refs["candidate_finding_refs"].append(candidate_ref)
+        if level in {"command", "command_primitive"} and ref:
+            refs["command_primitive_refs"].append(ref)
+    return {key: _dedupe_strings(values) for key, values in refs.items() if values}
+
+
+def _refs_from_object_list(
+    value: Any,
+    *,
+    prefix: str,
+    envelope: dict[str, Any],
+    task: dict[str, Any],
+    node_id: str,
+) -> list[str]:
+    if not isinstance(value, (list, tuple)):
+        return []
+    refs: list[str] = []
+    for index, item in enumerate(value, start=1):
+        if isinstance(item, dict):
+            explicit = str(
+                item.get("id")
+                or item.get("ref")
+                or item.get(f"{prefix}_id")
+                or item.get("finding_id")
+                or item.get("strategy_id")
+                or item.get("work_order_id")
+                or ""
+            ).strip()
+            label = str(
+                item.get("title")
+                or item.get("summary")
+                or item.get("objective")
+                or item.get("hypothesis")
+                or item.get("rationale")
+                or item.get("tool")
+                or ""
+            ).strip()
+        else:
+            explicit = ""
+            label = str(item or "").strip()
+        if explicit:
+            refs.append(explicit)
+        elif label:
+            refs.append(_stable_ref(prefix, envelope, task, node_id, label, str(index)))
+    return refs
+
+
+def _stable_ref(prefix: str, envelope: dict[str, Any], task: dict[str, Any], node_id: str, *parts: str) -> str:
+    digest = hashlib.sha256(
+        json.dumps(
+            [
+                envelope.get("engagement_id"),
+                envelope.get("run_id"),
+                task.get("task_id"),
+                node_id,
+                prefix,
+                *parts,
+            ],
+            ensure_ascii=False,
+            sort_keys=True,
+        ).encode("utf-8")
+    ).hexdigest()[:16]
+    return f"{prefix}:{digest}"
+
+
+def _agent_node_id(envelope: dict[str, Any], task: dict[str, Any]) -> str:
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    return str(envelope.get("node_id") or metadata.get("host_stage_node") or task.get("phase") or task.get("worker_kind") or "").strip()
+
+
+def _dedupe_strings(values: Any) -> tuple[str, ...]:
+    seen: set[str] = set()
+    result: list[str] = []
+    for value in _strings(values):
+        text = str(value or "").strip()
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        result.append(text)
+    return tuple(result)
 
 
 def _parse_final_model_content(message: dict[str, Any]) -> dict[str, Any]:
