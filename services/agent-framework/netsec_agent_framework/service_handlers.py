@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .agent_execution import AgentNodeObservationFeedback
 from .graph_semantics import build_node_patch
 from .graph_spec import build_netsec_v2_graph_spec
 from .langgraph_backend import NetSecV2GraphState, NodeHandler, langgraph_state_to_global_state
@@ -47,6 +50,73 @@ class AgentGraphServiceResult(BaseModel):
 AgentGraphServiceCaller = Callable[[AgentGraphServiceCall, NetSecAgentGlobalState], AgentGraphServiceResult]
 
 
+class AgentRuntimeServiceCall(BaseModel):
+    """Production runtime handler input for one leased Agent Runtime task.
+
+    LangGraph can materialize and route tasks, but the runtime worker still
+    needs a stable execution packet. This call object connects the durable task
+    lease, LCEL context assembly and AgentNodeExecutionEnvelope to a concrete
+    service handler without giving the framework direct access to Control Plane
+    stores or scanner side effects.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal["netsec.agent_runtime_service_call/1"] = "netsec.agent_runtime_service_call/1"
+    call_id: str
+    engagement_id: str
+    task_id: str
+    session_id: str = ""
+    host_run_id: str = ""
+    agent_role: str
+    worker_kind: str
+    current_phase: str = ""
+    graph_node_id: str = ""
+    netsec_service: str = ""
+    dispatch_id: str = ""
+    handler_mode: Literal["production_runtime"] = "production_runtime"
+    dry_run: bool = True
+    context_fingerprint: str = ""
+    execution_id: str = ""
+    execution_envelope: dict[str, Any] = Field(default_factory=dict)
+    compact_execution_envelope: dict[str, Any] = Field(default_factory=dict)
+    state_summary: dict[str, Any] = Field(default_factory=dict)
+    requested_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class AgentRuntimeServiceResult(BaseModel):
+    """Normalized result from a production runtime service handler.
+
+    Every worker type can still perform specialized work, but it should report
+    through this shape so reflection, Evidence Judge, recovery and Web UI can
+    reason over one durable feedback contract.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal["netsec.agent_runtime_service_result/1"] = "netsec.agent_runtime_service_result/1"
+    call_id: str
+    task_id: str
+    worker_kind: str
+    status: Literal["running", "completed", "deferred", "waiting_user", "blocked", "failed"]
+    summary: str
+    next_action: str = ""
+    evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
+    artifact_refs: tuple[str, ...] = Field(default_factory=tuple)
+    blockers: tuple[str, ...] = Field(default_factory=tuple)
+    repair_actions: tuple[str, ...] = Field(default_factory=tuple)
+    failure_attribution: dict[str, Any] = Field(default_factory=dict)
+    failure_category: str = ""
+    reflection_required: bool = False
+    judge_required: bool = False
+    context_fingerprint: str = ""
+    observation_feedback: AgentNodeObservationFeedback | None = None
+    metrics: dict[str, int | float | str | bool] = Field(default_factory=dict)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    audit_payload: dict[str, Any] = Field(default_factory=dict)
+    completed_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
 def build_service_node_handlers(
     caller: AgentGraphServiceCaller,
     *,
@@ -62,6 +132,151 @@ def build_service_node_handlers(
 
     spec = build_netsec_v2_graph_spec()
     return {node.node_id: _service_node_handler(node, caller, dry_run=dry_run) for node in spec.nodes}
+
+
+def build_runtime_service_call(
+    *,
+    task: dict[str, Any],
+    execution_envelope: dict[str, Any],
+    compact_execution_envelope: dict[str, Any],
+    dispatch_id: str = "",
+    dry_run: bool = True,
+    context_fingerprint: str = "",
+    state_summary: dict[str, Any] | None = None,
+) -> AgentRuntimeServiceCall:
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    execution_id = str(execution_envelope.get("execution_id") or "")
+    task_id = str(task.get("task_id") or "")
+    call_id = _stable_id(
+        "runtime-service-call",
+        task.get("engagement_id"),
+        task_id,
+        task.get("worker_kind"),
+        execution_id,
+        dispatch_id,
+    )
+    return AgentRuntimeServiceCall(
+        call_id=call_id,
+        engagement_id=str(task.get("engagement_id") or execution_envelope.get("engagement_id") or ""),
+        task_id=task_id,
+        session_id=str(task.get("session_id") or ""),
+        host_run_id=str(task.get("host_run_id") or execution_envelope.get("run_id") or ""),
+        agent_role=str(task.get("agent_role") or execution_envelope.get("agent_role") or ""),
+        worker_kind=str(task.get("worker_kind") or execution_envelope.get("node_id") or ""),
+        current_phase=str(task.get("phase") or execution_envelope.get("node_phase") or ""),
+        graph_node_id=str(metadata.get("graph_node_id") or metadata.get("host_stage_node") or ""),
+        netsec_service=str(metadata.get("netsec_service") or ""),
+        dispatch_id=dispatch_id,
+        dry_run=dry_run,
+        context_fingerprint=context_fingerprint or str(task.get("context_fingerprint") or ""),
+        execution_id=execution_id,
+        execution_envelope=execution_envelope,
+        compact_execution_envelope=compact_execution_envelope,
+        state_summary=state_summary or {},
+    )
+
+
+def build_runtime_service_result(
+    *,
+    call: AgentRuntimeServiceCall,
+    status: str,
+    summary: str,
+    next_action: str = "",
+    evidence_refs: tuple[str, ...] = (),
+    artifact_refs: tuple[str, ...] = (),
+    blockers: tuple[str, ...] = (),
+    repair_actions: tuple[str, ...] = (),
+    failure_attribution: dict[str, Any] | None = None,
+    metrics: dict[str, int | float | str | bool] | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> AgentRuntimeServiceResult:
+    normalized_status = _runtime_status(status)
+    failure = failure_attribution or {}
+    failure_category = str(failure.get("category") or (metadata or {}).get("failure_category") or _failure_category(normalized_status, blockers))
+    normalized_blockers = tuple(_strings(blockers))
+    normalized_repairs = tuple(_strings(repair_actions or _repair_actions(normalized_status, failure_category, normalized_blockers)))
+    reflection_required = bool(
+        normalized_status in {"deferred", "blocked", "failed", "waiting_user"}
+        or failure_category
+        or normalized_blockers
+        or normalized_repairs
+    )
+    judge_policy = call.execution_envelope.get("judge_policy")
+    judge_policy_enabled = bool(judge_policy.get("enabled")) if isinstance(judge_policy, dict) else False
+    judge_required = bool(
+        evidence_refs
+        or call.worker_kind in {"evidence_judge", "safe_validation", "host_pentest", "host_handoff"}
+        or judge_policy_enabled
+    )
+    feedback = AgentNodeObservationFeedback(
+        feedback_id=_stable_id("runtime-feedback", call.call_id, normalized_status, summary),
+        execution_id=call.execution_id,
+        node_id=call.graph_node_id or call.worker_kind,
+        status=normalized_status,
+        summary=_compact_text(summary, 1200),
+        evidence_refs=tuple(_strings(evidence_refs, limit=48)),
+        tool_result_resource_refs=tuple(_strings(artifact_refs, limit=48)),
+        blockers=normalized_blockers,
+        failure_category=failure_category,
+        failure_class=str(failure.get("class") or failure.get("failure_class") or ""),
+        repair_actions=normalized_repairs,
+        reflection_required=reflection_required,
+        judge_required=judge_required,
+        next_action=_compact_text(next_action, 1200),
+    )
+    return AgentRuntimeServiceResult(
+        call_id=call.call_id,
+        task_id=call.task_id,
+        worker_kind=call.worker_kind,
+        status=normalized_status,
+        summary=_compact_text(summary, 2000),
+        next_action=_compact_text(next_action, 1200),
+        evidence_refs=tuple(_strings(evidence_refs, limit=64)),
+        artifact_refs=tuple(_strings(artifact_refs, limit=64)),
+        blockers=normalized_blockers,
+        repair_actions=normalized_repairs,
+        failure_attribution=failure,
+        failure_category=failure_category,
+        reflection_required=reflection_required,
+        judge_required=judge_required,
+        context_fingerprint=call.context_fingerprint,
+        observation_feedback=feedback,
+        metrics={
+            "production_runtime_service_handler": True,
+            "reflection_required": reflection_required,
+            "judge_required": judge_required,
+            **(metrics or {}),
+        },
+        metadata={
+            "handler_mode": call.handler_mode,
+            "dispatch_id": call.dispatch_id,
+            "graph_node_id": call.graph_node_id,
+            "execution_id": call.execution_id,
+            **(metadata or {}),
+        },
+        audit_payload={
+            "call_id": call.call_id,
+            "task_id": call.task_id,
+            "worker_kind": call.worker_kind,
+            "agent_role": call.agent_role,
+            "host_run_id": call.host_run_id,
+            "context_fingerprint": call.context_fingerprint,
+            "compact_execution_envelope": call.compact_execution_envelope,
+        },
+    )
+
+
+def compact_runtime_service_call(call: AgentRuntimeServiceCall | dict[str, Any]) -> dict[str, Any]:
+    payload = call.model_dump(mode="json") if isinstance(call, AgentRuntimeServiceCall) else dict(call)
+    payload.pop("execution_envelope", None)
+    return payload
+
+
+def compact_runtime_service_result(result: AgentRuntimeServiceResult | dict[str, Any]) -> dict[str, Any]:
+    payload = result.model_dump(mode="json") if isinstance(result, AgentRuntimeServiceResult) else dict(result)
+    if len(str(payload.get("audit_payload") or "")) > 4000:
+        payload["audit_payload"] = {"truncated": True}
+    return payload
 
 
 def _service_node_handler(
@@ -201,3 +416,90 @@ def _list(value: Any) -> list[Any]:
     if value is None:
         return []
     return [value]
+
+
+def _runtime_status(value: str) -> Literal["running", "completed", "deferred", "waiting_user", "blocked", "failed"]:
+    normalized = str(value or "").strip().lower()
+    if normalized in {"running", "completed", "deferred", "waiting_user", "blocked", "failed"}:
+        return normalized  # type: ignore[return-value]
+    if normalized in {"warn", "review", "action_required"}:
+        return "deferred"
+    if normalized in {"ok", "success", "succeeded"}:
+        return "completed"
+    return "failed"
+
+
+def _failure_category(
+    status: str,
+    blockers: tuple[str, ...],
+) -> str:
+    if status in {"completed", "running"} and not blockers:
+        return ""
+    joined = " ".join(blockers).lower()
+    if "scope" in joined or "drift" in joined:
+        return "scope_policy"
+    if "quota" in joined or "budget" in joined:
+        return "quota_capacity"
+    if "tool" in joined or "dependency" in joined or "missing" in joined:
+        return "local_environment"
+    if "evidence" in joined:
+        return "evidence_insufficient"
+    if status == "waiting_user":
+        return "operator_gate"
+    if status == "deferred":
+        return "runtime_dependency"
+    return "runtime_failure"
+
+
+def _repair_actions(
+    status: str,
+    failure_category: str,
+    blockers: tuple[str, ...],
+) -> tuple[str, ...]:
+    if status in {"completed", "running"} and not failure_category and not blockers:
+        return ()
+    mapping = {
+        "scope_policy": "review_scope_or_target_selection",
+        "quota_capacity": "adjust_runtime_quota_or_reduce_task_scope",
+        "local_environment": "repair_kali_tool_runtime_dependency",
+        "evidence_insufficient": "rerun_with_target_bound_evidence_requirement",
+        "operator_gate": "request_operator_decision",
+        "runtime_dependency": "retry_after_predecessor_worker_completes",
+        "runtime_failure": "inspect_runtime_report_and_fork_retry",
+    }
+    action = mapping.get(failure_category or "", "")
+    if action:
+        return (action,)
+    return ("review_runtime_task_and_retry",)
+
+
+def _strings(values: Any, *, limit: int = 32) -> list[str]:
+    if values is None:
+        return []
+    if isinstance(values, str):
+        iterable = [values]
+    elif isinstance(values, (list, tuple, set)):
+        iterable = list(values)
+    else:
+        iterable = [values]
+    result: list[str] = []
+    seen: set[str] = set()
+    for item in iterable:
+        text = str(item or "").strip()
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        result.append(text)
+        if len(result) >= limit:
+            break
+    return result
+
+
+def _stable_id(prefix: str, *parts: Any) -> str:
+    payload = json.dumps([str(part or "") for part in parts], ensure_ascii=False, sort_keys=True)
+    return f"{prefix}-{hashlib.sha256(payload.encode('utf-8')).hexdigest()[:16]}"
+
+
+def _compact_text(value: Any, limit: int) -> str:
+    text = str(value or "")
+    return text if len(text) <= limit else text[: limit - 1] + "…"

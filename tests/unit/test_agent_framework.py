@@ -2175,10 +2175,15 @@ def test_generic_runtime_task_exposes_execution_envelope_and_tool_loop_history()
             "status": "completed",
             "summary": "Tool-loop turn recorded for generic runtime task.",
             "next_action": "Continue with selected Web surface adapter on Kali.",
-            "update_task": False,
+            "update_task": True,
         },
     )
     assert turn.status_code == 200
+    turn_payload = turn.json()
+    assert turn_payload["worker_report"]["task"]["status"] == "completed"
+    assert turn_payload["worker_report"]["task"]["metadata"]["production_service_handler"]["schema_version"] == "netsec.agent_runtime_service_result/1"
+    assert turn_payload["worker_report"]["task"]["metadata"]["production_service_handler"]["status"] == "completed"
+    assert turn_payload["worker_report"]["task"]["metadata"]["observation_feedback"]["schema_version"] == "netsec.agent_node_observation_feedback/1"
 
     history = client.get(f"/engagements/eng-runtime-loop-1/agent-runtime/tasks/{task_id}/tool-loop")
     assert history.status_code == 200
@@ -2187,6 +2192,11 @@ def test_generic_runtime_task_exposes_execution_envelope_and_tool_loop_history()
     assert history_payload["metrics"]["turn_count"] == 1
     assert history_payload["turns"][0]["chosen_action"] == "tool_search:web_surface"
     assert history_payload["turns"][0]["tool_calls"][0]["tool_id"] == "tool_search"
+    events = client.get("/engagements/eng-runtime-loop-1/events").json()["events"]
+    service_events = [event for event in events if event["event_type"] == "agent_runtime.production_service_handler_completed"]
+    assert service_events
+    assert service_events[-1]["payload"]["source"] == "tool_loop_turn"
+    assert service_events[-1]["payload"]["result"]["observation_feedback"]["feedback_id"]
 
     current_context = client.post(
         "/engagements/eng-runtime-loop-1/resources:read",

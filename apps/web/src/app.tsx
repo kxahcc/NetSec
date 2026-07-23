@@ -6795,14 +6795,29 @@ export default function App() {
                       </div>
                       <RuntimeDecisionCard decision={lastRuntimeDispatch.decision} />
                       <ul className="compact-list">
-                        {lastRuntimeDispatch.task_results.slice(0, 4).map((result) => (
-                          <li key={`${lastRuntimeDispatch.dispatch_id}-${result.task_id}`}>
-                            <strong>{result.worker_kind}</strong> <Badge tone={runtimeTaskTone(result.status)}>{result.status}</Badge>
-                            <br />
-                            <span className="muted">{compact(result.summary, 160)}</span>
-                            {result.blockers.length ? <p className="warning-box">{result.blockers.slice(0, 2).join(" / ")}</p> : null}
-                          </li>
-                        ))}
+                        {lastRuntimeDispatch.task_results.slice(0, 4).map((result) => {
+                          const service = objectValue(result.metadata.production_service_handler);
+                          const feedback = objectValue(result.metadata.observation_feedback);
+                          return (
+                            <li key={`${lastRuntimeDispatch.dispatch_id}-${result.task_id}`}>
+                              <strong>{result.worker_kind}</strong> <Badge tone={runtimeTaskTone(result.status)}>{result.status}</Badge>
+                              {service ? (
+                                <>
+                                  {" "}
+                                  <Badge tone={runtimeTaskTone(String(service.status || result.status))}>handler</Badge>
+                                  {service.reflection_required ? <Badge tone="warn">reflection</Badge> : null}
+                                  {service.judge_required ? <Badge tone="ok">judge</Badge> : null}
+                                </>
+                              ) : null}
+                              <br />
+                              <span className="muted">{compact(result.summary, 160)}</span>
+                              {feedback?.next_action ? (
+                                <p className="muted">feedback: {compact(feedback.next_action, 150)}</p>
+                              ) : null}
+                              {result.blockers.length ? <p className="warning-box">{result.blockers.slice(0, 2).join(" / ")}</p> : null}
+                            </li>
+                          );
+                        })}
                       </ul>
                     </div>
                   ) : null}

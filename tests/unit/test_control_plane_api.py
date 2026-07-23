@@ -1452,13 +1452,24 @@ def test_control_plane_api_dispatches_safe_web_surface_runtime_worker() -> None:
         assert payload["decision"]["problem_count"] >= len(payload["decision"]["missing_required_tool_ids"])
     assert payload["task_results"][0]["metrics"]["dry_run"] is True
     assert "missing_required_tool_count" in payload["task_results"][0]["metrics"]
+    assert payload["task_results"][0]["metrics"]["production_runtime_service_handler"] is True
+    assert payload["task_results"][0]["metrics"]["production_service_handler_event_count"] == 2
     assert payload["task_results"][0]["metrics"]["planned_command_count"] >= 1
+    service_handler = payload["task_results"][0]["metadata"]["production_service_handler"]
+    assert service_handler["schema_version"] == "netsec.agent_runtime_service_result/1"
+    assert service_handler["worker_kind"] == "web_surface"
+    assert service_handler["status"] == "completed"
+    assert service_handler["observation_feedback"]["schema_version"] == "netsec.agent_node_observation_feedback/1"
+    assert isinstance(service_handler["observation_feedback"]["judge_required"], bool)
+    assert payload["task_results"][0]["metadata"]["agent_execution_envelope"]["schema_version"] == "netsec.agent_node_execution_envelope/1"
     assert assessment.json()["assessment_present"] is True
     assert assessment.json()["asset_ids"] == [asset_id]
     runtime_task = next(task for task in runtime.json()["tasks"] if task["task_id"] == payload["task_results"][0]["task_id"])
     assert runtime_task["status"] == "completed"
     assert runtime_task["lease"]["status"] == "released"
     assert any(event["event_type"] == "agent_runtime.worker_context_planned" for event in events)
+    assert any(event["event_type"] == "agent_runtime.production_service_handler_started" for event in events)
+    assert any(event["event_type"] == "agent_runtime.production_service_handler_completed" for event in events)
     assert any(event["event_type"] == "web_surface.assessed" for event in events)
     assert any(event["event_type"] == "agent_runtime.worker_reported" for event in events)
     assert any(event["event_type"] == "agent_runtime.dispatch_completed" for event in events)
@@ -1467,6 +1478,8 @@ def test_control_plane_api_dispatches_safe_web_surface_runtime_worker() -> None:
     assert context_event["payload"]["framework_context_assembly"]["agent_context_fingerprint"] == payload["task_results"][0]["context_fingerprint"]
     worker_report = next(event for event in events if event["event_type"] == "agent_runtime.worker_reported")
     assert worker_report["payload"]["metadata"]["agent_context_fingerprint"] == payload["task_results"][0]["context_fingerprint"]
+    assert worker_report["payload"]["metadata"]["production_service_handler"]["call_id"] == service_handler["call_id"]
+    assert worker_report["payload"]["metadata"]["observation_feedback"]["feedback_id"] == service_handler["observation_feedback"]["feedback_id"]
     assert (
         worker_report["payload"]["metadata"]["framework_context_assembly_summary"]["schema_version"]
         == "netsec.agent_context_assembly_summary/1"

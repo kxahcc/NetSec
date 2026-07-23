@@ -44,6 +44,8 @@ from netsec_agent_framework import (
     AgentGraphRunRequest,
     AgentGraphRunResponse,
     AgentGraphSpec,
+    AgentRuntimeServiceCall,
+    AgentRuntimeServiceResult,
     HostPentestStageState,
     LLMIntakeRouter,
     NetSecAgentGlobalState,
@@ -54,7 +56,11 @@ from netsec_agent_framework import (
     build_runtime_task_execution_envelope,
     build_netsec_v2_graph_spec,
     build_netsec_v2_migration_plan,
+    build_runtime_service_call,
+    build_runtime_service_result,
     compact_agent_execution_envelope,
+    compact_runtime_service_call,
+    compact_runtime_service_result,
     compile_host_pentest_langgraph,
     detect_agent_framework_stack,
     host_stage_state_to_langgraph_state,
@@ -5547,6 +5553,47 @@ def create_app(
             raise ContractViolation(f"unknown agent runtime task {task_id}")
         return task
 
+    def _runtime_task_agent_execution_envelope(
+        engagement_id: str,
+        task: AgentRuntimeTask,
+        context: AgentContextResponse | None = None,
+    ) -> tuple[dict[str, Any], str, tuple[str, ...]]:
+        warnings: list[str] = []
+        context = context or _build_runtime_task_agent_context(engagement_id, task)
+        if task.metadata.get("source") == "host_stage_langgraph_materializer" and task.host_run_id:
+            node_id = str(task.metadata.get("host_stage_node") or task.phase or "").strip()
+            state = _build_host_stage_framework_state(engagement_id, task.host_run_id).state
+            envelope = _host_stage_agent_execution_envelope(
+                node=_host_stage_graph_node(node_id),
+                state=state,
+                objective=task.objective,
+                agent_context=context,
+                task_metadata=task.metadata,
+            )
+            return envelope.model_dump(mode="json"), context.context_fingerprint, tuple(warnings)
+
+        raw_envelope = task.metadata.get("agent_execution_envelope")
+        if isinstance(raw_envelope, dict) and raw_envelope.get("schema_version"):
+            warnings.append("Returned compact task metadata envelope; no production node-specific builder is attached yet.")
+            return raw_envelope, task.context_fingerprint or context.context_fingerprint, tuple(warnings)
+
+        envelope = build_runtime_task_execution_envelope(
+            task=task.model_dump(mode="json"),
+            agent_context=context.model_dump(mode="json"),
+            objective=task.objective,
+            context_plan_summary=_runtime_task_context_plan_summary(context),
+            framework_context_assembly_summary=_runtime_task_framework_assembly_summary(context),
+            tool_catalog=context.tool_catalog.model_dump(mode="json"),
+            tool_result_envelopes=tuple(envelope.model_dump(mode="json") for envelope in context.tool_result_envelopes),
+            extra_context_refs={
+                "source": "control_plane_generic_runtime_envelope_builder",
+                "event_count": len(active_store.list_events(engagement_id)),
+                "agent_context_warning_count": len(context.context_plan.warnings),
+            },
+        )
+        warnings.append("Built generic production AgentNodeExecutionEnvelope for this runtime worker task.")
+        return envelope.model_dump(mode="json"), context.context_fingerprint, tuple(warnings)
+
     @app.get(
         "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/execution-envelope",
         response_model=AgentRuntimeTaskExecutionEnvelopeResponse,
@@ -5557,45 +5604,7 @@ def create_app(
         actor_id: str = Query(default="worker", min_length=1, max_length=120),
     ) -> AgentRuntimeTaskExecutionEnvelopeResponse:
         task = _runtime_task_by_id(engagement_id, task_id)
-        warnings: list[str] = []
-        if task.metadata.get("source") == "host_stage_langgraph_materializer" and task.host_run_id:
-            node_id = str(task.metadata.get("host_stage_node") or task.phase or "").strip()
-            state = _build_host_stage_framework_state(engagement_id, task.host_run_id).state
-            context = _build_runtime_task_agent_context(engagement_id, task)
-            envelope = _host_stage_agent_execution_envelope(
-                node=_host_stage_graph_node(node_id),
-                state=state,
-                objective=task.objective,
-                agent_context=context,
-                task_metadata=task.metadata,
-            )
-            envelope_payload = envelope.model_dump(mode="json")
-            context_fingerprint = context.context_fingerprint
-        else:
-            raw_envelope = task.metadata.get("agent_execution_envelope")
-            if isinstance(raw_envelope, dict) and raw_envelope.get("schema_version"):
-                envelope_payload = raw_envelope
-                context_fingerprint = task.context_fingerprint
-                warnings.append("Returned compact task metadata envelope; no production node-specific builder is attached yet.")
-            else:
-                context = _build_runtime_task_agent_context(engagement_id, task)
-                envelope = build_runtime_task_execution_envelope(
-                    task=task.model_dump(mode="json"),
-                    agent_context=context.model_dump(mode="json"),
-                    objective=task.objective,
-                    context_plan_summary=_runtime_task_context_plan_summary(context),
-                    framework_context_assembly_summary=_runtime_task_framework_assembly_summary(context),
-                    tool_catalog=context.tool_catalog.model_dump(mode="json"),
-                    tool_result_envelopes=tuple(envelope.model_dump(mode="json") for envelope in context.tool_result_envelopes),
-                    extra_context_refs={
-                        "source": "control_plane_generic_runtime_envelope_builder",
-                        "event_count": len(active_store.list_events(engagement_id)),
-                        "agent_context_warning_count": len(context.context_plan.warnings),
-                    },
-                )
-                envelope_payload = envelope.model_dump(mode="json")
-                context_fingerprint = context.context_fingerprint
-                warnings.append("Built generic production AgentNodeExecutionEnvelope for this runtime worker task.")
+        envelope_payload, context_fingerprint, warnings = _runtime_task_agent_execution_envelope(engagement_id, task)
         event = active_store.append_event(
             engagement_id,
             event_type="agent_runtime.task_execution_envelope_loaded",
@@ -5621,7 +5630,7 @@ def create_app(
             execution_envelope=envelope_payload,
             context_fingerprint=context_fingerprint,
             event=event,
-            warnings=tuple(warnings),
+            warnings=warnings,
         )
 
     @app.post(
@@ -5716,6 +5725,73 @@ def create_app(
                 else {}
             )
             projected_report = _host_stage_tool_loop_worker_report_projection(task, request, host_stage_metadata)
+            artifact_refs = tuple(
+                ref for envelope in request.tool_result_envelopes for ref in _host_stage_tool_result_resource_refs((envelope,))
+            )
+            execution_envelope, context_fingerprint, envelope_warnings = _runtime_task_agent_execution_envelope(
+                engagement_id,
+                task,
+            )
+            compact_execution_envelope = compact_agent_execution_envelope(execution_envelope)
+            runtime_service_call = build_runtime_service_call(
+                task=task.model_dump(mode="json"),
+                execution_envelope=execution_envelope,
+                compact_execution_envelope=compact_execution_envelope,
+                dispatch_id=str(request.metadata.get("dispatch_id") or request.worker_id or request.holder_id or "tool_loop"),
+                dry_run=bool(request.metadata.get("dry_run_llm") or request.metadata.get("dry_run")),
+                context_fingerprint=context_fingerprint,
+                state_summary={
+                    "source": "agent_runtime.tool_loop_turn",
+                    "turn_id": turn_id,
+                    "turn_index": request.turn_index,
+                    "tool_call_count": len(request.tool_calls),
+                    "tool_result_envelope_count": len(request.tool_result_envelopes),
+                    "evidence_ref_count": len(evidence_ref_ids),
+                },
+            )
+            runtime_service_result = build_runtime_service_result(
+                call=runtime_service_call,
+                status=projected_report["status"],
+                summary=projected_report["summary"],
+                next_action=projected_report["next_action"],
+                evidence_refs=evidence_ref_ids,
+                artifact_refs=artifact_refs,
+                blockers=projected_report["blockers"],
+                repair_actions=tuple(_dedupe_preserve_order((*request.repair_actions, *_strings_from_any(host_stage_metadata.get("repair_actions"))))),
+                failure_attribution=request.failure_attribution,
+                metrics={
+                    "tool_loop_turn_index": request.turn_index,
+                    "tool_call_count": len(request.tool_calls),
+                    "tool_result_envelope_count": len(request.tool_result_envelopes),
+                    "evidence_ref_count": len(combined_evidence_refs),
+                    "evidence_judgement_count": len(request.evidence_judgements),
+                    "reflection_required": reflection_required,
+                    "judge_required": judge_required,
+                },
+                metadata={
+                    **projected_report["metadata"],
+                    **_compact_host_stage_progress_metadata(host_stage_metadata),
+                    "tool_loop_turn_id": turn_id,
+                    "source_event_id": event.event_id,
+                },
+            )
+            compact_service_result = compact_runtime_service_result(runtime_service_result)
+            active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.production_service_handler_completed",
+                actor=request.actor_id,
+                run_id=task.host_run_id,
+                payload={
+                    "schema_version": "netsec.agent_runtime_service_handler/1",
+                    "source": "tool_loop_turn",
+                    "call_id": runtime_service_call.call_id,
+                    "turn_id": turn_id,
+                    "source_event_id": event.event_id,
+                    "call": compact_runtime_service_call(runtime_service_call),
+                    "result": compact_service_result,
+                    "warnings": list(envelope_warnings),
+                },
+            )
             worker_report = report_engagement_agent_runtime_worker_result(
                 engagement_id,
                 task_id,
@@ -5728,12 +5804,9 @@ def create_app(
                     next_action=projected_report["next_action"],
                     blockers=projected_report["blockers"],
                     evidence_refs=evidence_ref_ids,
-                    artifact_refs=tuple(
-                        ref
-                        for envelope in request.tool_result_envelopes
-                        for ref in _host_stage_tool_result_resource_refs((envelope,))
-                    ),
+                    artifact_refs=artifact_refs,
                     metrics={
+                        **runtime_service_result.metrics,
                         "tool_loop_turn_index": request.turn_index,
                         "tool_call_count": len(request.tool_calls),
                         "tool_result_envelope_count": len(request.tool_result_envelopes),
@@ -5756,6 +5829,12 @@ def create_app(
                         "evidence_judgements": list(request.evidence_judgements),
                         "failure_attribution": request.failure_attribution,
                         "repair_actions": list(request.repair_actions),
+                        "agent_execution_id": runtime_service_call.execution_id,
+                        "agent_execution_envelope": compact_execution_envelope,
+                        "production_service_handler": compact_service_result,
+                        "observation_feedback": runtime_service_result.observation_feedback.model_dump(mode="json")
+                        if runtime_service_result.observation_feedback
+                        else {},
                         "reflection_required": reflection_required,
                         "judge_required": judge_required,
                         **request.metadata,
@@ -6584,6 +6663,27 @@ def create_app(
         context = _build_runtime_task_agent_context(engagement_id, task)
         context_plan_summary = _runtime_task_context_plan_summary(context)
         framework_context_assembly_summary = _runtime_task_framework_assembly_summary(context)
+        execution_envelope, envelope_context_fingerprint, envelope_warnings = _runtime_task_agent_execution_envelope(
+            engagement_id,
+            task,
+            context,
+        )
+        compact_execution_envelope = compact_agent_execution_envelope(execution_envelope)
+        runtime_service_call = build_runtime_service_call(
+            task=task.model_dump(mode="json"),
+            execution_envelope=execution_envelope,
+            compact_execution_envelope=compact_execution_envelope,
+            dispatch_id=dispatch_id,
+            dry_run=request.dry_run,
+            context_fingerprint=envelope_context_fingerprint or context.context_fingerprint,
+            state_summary={
+                "current_phase": context.current_phase,
+                "flow_blocker_count": len(context.flow_state.blockers),
+                "context_warning_count": len(context.context_plan.warnings),
+                "retrieval_lane_count": len(context.context_plan.retrieval_lanes),
+                "tool_intent_count": len(compact_execution_envelope.get("tool_intents") or ()),
+            },
+        )
         context_event = active_store.append_event(
             engagement_id,
             event_type="agent_runtime.worker_context_planned",
@@ -6598,6 +6698,19 @@ def create_app(
                 "context_fingerprint": context.context_fingerprint,
                 "context_plan": context_plan_summary,
                 "framework_context_assembly": framework_context_assembly_summary,
+            },
+        )
+        handler_started_event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.production_service_handler_started",
+            actor=request.actor_id,
+            run_id=task.host_run_id,
+            payload={
+                "schema_version": "netsec.agent_runtime_service_handler/1",
+                "dispatch_id": dispatch_id,
+                "call": compact_runtime_service_call(runtime_service_call),
+                "execution_envelope": compact_execution_envelope,
+                "warnings": list(envelope_warnings),
             },
         )
         try:
@@ -6650,6 +6763,55 @@ def create_app(
                 },
             }
         )
+        failure_attribution = _runtime_service_failure_attribution(execution)
+        runtime_service_result = build_runtime_service_result(
+            call=runtime_service_call,
+            status=execution.status,
+            summary=execution.summary,
+            next_action=execution.next_action,
+            evidence_refs=execution.evidence_refs,
+            artifact_refs=execution.artifact_refs,
+            blockers=execution.blockers,
+            repair_actions=tuple(_strings_from_any(execution.metadata.get("repair_actions"))),
+            failure_attribution=failure_attribution,
+            metrics=execution.metrics,
+            metadata=execution.metadata,
+        )
+        compact_service_result = compact_runtime_service_result(runtime_service_result)
+        handler_completed_event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.production_service_handler_completed",
+            actor=request.actor_id,
+            run_id=task.host_run_id,
+            payload={
+                "schema_version": "netsec.agent_runtime_service_handler/1",
+                "dispatch_id": dispatch_id,
+                "call_id": runtime_service_call.call_id,
+                "result": compact_service_result,
+            },
+        )
+        execution = execution.model_copy(
+            update={
+                "metrics": {
+                    **runtime_service_result.metrics,
+                    **execution.metrics,
+                    "production_service_handler_event_count": 2,
+                },
+                "metadata": {
+                    **execution.metadata,
+                    "agent_execution_id": runtime_service_call.execution_id,
+                    "agent_execution_envelope": compact_execution_envelope,
+                    "production_service_handler": compact_service_result,
+                    "observation_feedback": runtime_service_result.observation_feedback.model_dump(mode="json")
+                    if runtime_service_result.observation_feedback
+                    else {},
+                    "reflection_required": runtime_service_result.reflection_required,
+                    "judge_required": runtime_service_result.judge_required,
+                    "failure_category": runtime_service_result.failure_category
+                    or execution.metadata.get("failure_category", ""),
+                },
+            }
+        )
         report = report_engagement_agent_runtime_worker_result(
             engagement_id,
             task.task_id,
@@ -6688,7 +6850,7 @@ def create_app(
                 },
             ),
         )
-        result_events = (context_event, *execution.events, *report.events)
+        result_events = (context_event, handler_started_event, *execution.events, handler_completed_event, *report.events)
         return (
             AgentRuntimeDispatchTaskResult(
                 task_id=task.task_id,
@@ -6710,6 +6872,33 @@ def create_app(
             ),
             result_events,
         )
+
+    def _runtime_service_failure_attribution(execution: AgentRuntimeDispatchExecution) -> dict[str, Any]:
+        metadata = execution.metadata if isinstance(execution.metadata, dict) else {}
+        category = str(metadata.get("failure_category") or "")
+        blockers = tuple(_strings_from_any(execution.blockers))
+        if not category and execution.status in {"blocked", "failed", "deferred", "waiting_user"}:
+            joined = " ".join(blockers).lower()
+            if "scope" in joined or "drift" in joined:
+                category = "scope_policy"
+            elif "quota" in joined or "budget" in joined:
+                category = "quota_capacity"
+            elif "tool" in joined or "missing" in joined or "dependency" in joined:
+                category = "local_environment"
+            elif "evidence" in joined:
+                category = "evidence_insufficient"
+            elif execution.status == "waiting_user":
+                category = "operator_gate"
+            else:
+                category = "runtime_retry"
+        if not category and execution.status in {"completed", "running"}:
+            return {}
+        return {
+            "category": category or "runtime_retry",
+            "status": execution.status,
+            "blockers": list(blockers),
+            "worker_report_summary": execution.summary,
+        }
 
     def _execute_safe_runtime_worker(
         *,
@@ -13123,7 +13312,11 @@ def _runtime_dispatch_decision(
 
     for result in task_results:
         metadata = result.metadata if isinstance(result.metadata, dict) else {}
-        failure_category = str(metadata.get("failure_category") or "").strip()
+        service_result = _runtime_dispatch_dict(metadata.get("production_service_handler"))
+        service_feedback = _runtime_dispatch_dict(metadata.get("observation_feedback"))
+        failure_category = str(
+            metadata.get("failure_category") or service_result.get("failure_category") or service_feedback.get("failure_category") or ""
+        ).strip()
         categories = tuple(
             _runtime_dispatch_blocker_categories_for_result(result, fallback_failure_category=failure_category)
         )
@@ -13161,6 +13354,8 @@ def _runtime_dispatch_decision(
                     "missing_required_tool_count": len(tool_preflight.get("missing_required_tool_ids") or ()),
                     "gated_tool_count": len(tool_preflight.get("gated_tool_ids") or ()),
                     "deferred_lanes": list(result_deferred_lanes),
+                    "reflection_required": bool(service_result.get("reflection_required") or service_feedback.get("reflection_required")),
+                    "judge_required": bool(service_result.get("judge_required") or service_feedback.get("judge_required")),
                 }
             )
         if result.status in {"failed", "deferred"} and not _runtime_dispatch_truthy(metadata.get("requires_user_confirmation")):
