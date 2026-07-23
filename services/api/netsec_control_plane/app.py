@@ -8587,6 +8587,7 @@ def create_app(
         service_finding_refs = _host_stage_service_refs(host_run, events)
         hypothesis_refs = _host_stage_hypothesis_refs(host_run, events)
         work_order_refs = _host_stage_refs_from_events(events, run_id, ("work_order_refs", "attack_work_order_refs"))
+        l3_candidate_refs = _host_stage_l3_candidate_refs(events, run_id)
         poc_strategy_refs = _host_stage_refs_from_events(events, run_id, ("poc_strategy_refs", "poc_refs"))
         tool_manifest_hashes = tuple(
             item
@@ -8609,6 +8610,7 @@ def create_app(
             service_finding_refs=service_finding_refs,
             hypothesis_refs=hypothesis_refs,
             work_order_refs=work_order_refs,
+            l3_candidate_refs=l3_candidate_refs,
             poc_strategy_refs=poc_strategy_refs,
             command_primitive_refs=command_refs,
             l4_control_refs=l4_refs,
@@ -8632,6 +8634,7 @@ def create_app(
                 "tool_result_envelope_count": len(tool_result_envelopes),
                 "tool_result_resource_ref_count": len(tool_result_resource_refs),
                 "checkpoint_count": recovery.flow.checkpoint_count,
+                "l3_candidate_ref_count": len(l3_candidate_refs),
                 "command_primitive_ref_count": len(command_refs),
                 "l4_ref_count": len(l4_refs),
                 "l5_ref_count": len(l5_refs),
@@ -8898,6 +8901,7 @@ def create_app(
             "hypothesis_refs",
             "work_order_refs",
             "attack_path_refs",
+            "l3_candidate_refs",
             "poc_strategy_refs",
             "command_primitive_refs",
             "l4_control_refs",
@@ -8974,6 +8978,11 @@ def create_app(
             ),
             "work_order_refs": list(
                 _dedupe_preserve_order((*state.work_order_refs, *_strings_from_any(execution.metadata.get("work_order_refs"))))
+            ),
+            "l3_candidate_refs": list(
+                _dedupe_preserve_order(
+                    (*state.l3_candidate_refs, *_strings_from_any(execution.metadata.get("l3_candidate_refs")))
+                )
             ),
             "poc_strategy_refs": list(
                 _dedupe_preserve_order((*state.poc_strategy_refs, *_strings_from_any(execution.metadata.get("poc_strategy_refs"))))
@@ -9721,6 +9730,7 @@ def create_app(
             "service_finding_ref_count": len(state.service_finding_refs),
             "hypothesis_ref_count": len(state.hypothesis_refs),
             "work_order_ref_count": len(state.work_order_refs),
+            "l3_candidate_ref_count": len(state.l3_candidate_refs),
             "poc_strategy_ref_count": len(state.poc_strategy_refs),
             "command_primitive_ref_count": len(state.command_primitive_refs),
             "l4_control_ref_count": len(state.l4_control_refs),
@@ -12269,6 +12279,7 @@ def _host_stage_context_payload(
                 "service_finding_refs": list(state.service_finding_refs[:16]),
                 "hypothesis_refs": list(state.hypothesis_refs[:16]),
                 "work_order_refs": list(state.work_order_refs[:16]),
+                "l3_candidate_refs": list(state.l3_candidate_refs[:16]),
                 "poc_strategy_refs": list(state.poc_strategy_refs[:16]),
                 "command_primitive_refs": list(state.command_primitive_refs[:16]),
                 "l4_control_refs": list(state.l4_control_refs[:16]),
@@ -12487,7 +12498,12 @@ def _service_refs_from_tool_result_envelopes(envelopes: tuple[ToolResultEnvelope
 
 def _host_stage_hypothesis_refs(host_run: HostRunRecord, events: tuple[AgentEvent, ...]) -> tuple[str, ...]:
     refs = [finding.finding_id for finding in host_run.handoff.hypotheses]
-    refs.extend(_host_stage_refs_from_events(events, host_run.run_id, ("hypothesis_refs", "candidate_finding_refs", "l2_refs")))
+    refs.extend(_host_stage_refs_from_events(events, host_run.run_id, ("hypothesis_refs", "l2_refs")))
+    return _dedupe_preserve_order(refs)
+
+
+def _host_stage_l3_candidate_refs(events: tuple[AgentEvent, ...], run_id: str) -> tuple[str, ...]:
+    refs = _host_stage_refs_from_events(events, run_id, ("l3_candidate_refs", "validation_refs"))
     return _dedupe_preserve_order(refs)
 
 
@@ -13079,9 +13095,9 @@ def _host_stage_node_task_status(
     if node_id == "l2_hypothesis_generation":
         return "completed" if state.hypothesis_refs else ("ready" if state.service_finding_refs else "planned")
     if node_id == "l3_safe_validation":
-        return "completed" if state.evidence_refs else ("ready" if state.hypothesis_refs else "planned")
+        return "completed" if state.l3_candidate_refs or state.evidence_refs else ("ready" if state.hypothesis_refs else "planned")
     if node_id == "poc_strategy_selection":
-        return "completed" if state.poc_strategy_refs else ("ready" if state.hypothesis_refs or state.evidence_refs else "planned")
+        return "completed" if state.poc_strategy_refs else ("ready" if state.l3_candidate_refs or state.hypothesis_refs or state.evidence_refs else "planned")
     if node_id == "host_high_risk_gate":
         return "waiting_user" if state.poc_strategy_refs and not state.command_primitive_refs else ("completed" if state.command_primitive_refs else "planned")
     if node_id == "command_primitive_verification":
@@ -13091,9 +13107,9 @@ def _host_stage_node_task_status(
     if node_id == "l5_impact_validation":
         return "completed" if state.l5_impact_refs else ("waiting_user" if "l5_impact_validation" in state.pending_gate_ids else "planned")
     if node_id == "host_evidence_judge":
-        return "ready" if state.evidence_refs or state.command_primitive_refs else "planned"
+        return "ready" if state.l3_candidate_refs or state.evidence_refs or state.command_primitive_refs else "planned"
     if node_id == "host_report_recovery":
-        return "ready" if state.status in {"completed", "blocked", "repairing"} or state.evidence_refs else "planned"
+        return "ready" if state.status in {"completed", "blocked", "repairing"} or state.l3_candidate_refs or state.evidence_refs else "planned"
     return "planned"
 
 

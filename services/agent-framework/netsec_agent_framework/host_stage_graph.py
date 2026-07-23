@@ -37,6 +37,7 @@ class HostPentestStageState(BaseModel):
     hypothesis_refs: tuple[str, ...] = Field(default_factory=tuple)
     work_order_refs: tuple[str, ...] = Field(default_factory=tuple)
     attack_path_refs: tuple[str, ...] = Field(default_factory=tuple)
+    l3_candidate_refs: tuple[str, ...] = Field(default_factory=tuple)
     poc_strategy_refs: tuple[str, ...] = Field(default_factory=tuple)
     command_primitive_refs: tuple[str, ...] = Field(default_factory=tuple)
     l4_control_refs: tuple[str, ...] = Field(default_factory=tuple)
@@ -70,6 +71,7 @@ class HostPentestLangGraphState(TypedDict, total=False):
     hypothesis_refs: list[str]
     work_order_refs: list[str]
     attack_path_refs: list[str]
+    l3_candidate_refs: list[str]
     poc_strategy_refs: list[str]
     command_primitive_refs: list[str]
     l4_control_refs: list[str]
@@ -106,6 +108,7 @@ def build_host_pentest_graph_spec() -> AgentGraphSpec:
             "hypothesis_refs": "L2 vulnerability hypotheses tied to service/TTP state.",
             "work_order_refs": "AttackWorkOrder refs that prevent skipped service lifecycle stages.",
             "attack_path_refs": "Active or paused attack path branches with retry/repair budgets.",
+            "l3_candidate_refs": "Non-destructive L3 validation candidates that remain distinct from L2 hypotheses and final proof.",
             "poc_strategy_refs": "Selected PoC, mature tool, Metasploit or helper strategy refs.",
             "command_primitive_refs": "Verified command primitive evidence refs, not attempted execution.",
             "l4_control_refs": "Feedback-control validation refs when enabled by risk mode/operator.",
@@ -255,6 +258,7 @@ def host_stage_state_to_langgraph_state(state: HostPentestStageState) -> HostPen
         "hypothesis_refs": list(state.hypothesis_refs),
         "work_order_refs": list(state.work_order_refs),
         "attack_path_refs": list(state.attack_path_refs),
+        "l3_candidate_refs": list(state.l3_candidate_refs),
         "poc_strategy_refs": list(state.poc_strategy_refs),
         "command_primitive_refs": list(state.command_primitive_refs),
         "l4_control_refs": list(state.l4_control_refs),
@@ -315,7 +319,7 @@ def _host_nodes() -> tuple[AgentGraphNode, ...]:
             owns_tools=True,
             owns_attack_tools=True,
             state_reads=("hypothesis_refs", "tool_manifest_hashes", "tool_result_envelope_refs"),
-            state_writes=("evidence_refs", "poc_strategy_refs", "repair_actions", "next_action"),
+            state_writes=("l3_candidate_refs", "evidence_refs", "repair_actions", "next_action"),
             netsec_service="agent.core.tool_output_analyst",
         ),
         AgentGraphNode(
@@ -325,7 +329,7 @@ def _host_nodes() -> tuple[AgentGraphNode, ...]:
             agent_role="host_pentest",
             owns_tools=True,
             owns_attack_tools=True,
-            state_reads=("hypothesis_refs", "evidence_refs", "knowledge_refs", "skill_refs"),
+            state_reads=("hypothesis_refs", "l3_candidate_refs", "evidence_refs", "knowledge_refs", "skill_refs"),
             state_writes=("poc_strategy_refs", "pending_gate_ids", "next_action"),
             netsec_service="agent.core.proposal_guard",
         ),
@@ -376,7 +380,7 @@ def _host_nodes() -> tuple[AgentGraphNode, ...]:
             title="Host evidence judge and repair router",
             kind="evidence_worker",
             agent_role="evidence_judge",
-            state_reads=("evidence_refs", "tool_result_envelope_refs", "command_primitive_refs", "l4_control_refs", "l5_impact_refs"),
+            state_reads=("l3_candidate_refs", "evidence_refs", "tool_result_envelope_refs", "command_primitive_refs", "l4_control_refs", "l5_impact_refs"),
             state_writes=("blockers", "repair_actions", "next_action"),
             netsec_service="agent.core.flow_judge",
         ),
@@ -437,7 +441,7 @@ def _route_after_l2(state: HostPentestLangGraphState) -> str:
 
 
 def _route_after_l3(state: HostPentestLangGraphState) -> str:
-    if state.get("poc_strategy_refs") or state.get("evidence_refs"):
+    if state.get("l3_candidate_refs") or state.get("poc_strategy_refs") or state.get("evidence_refs"):
         return "poc_strategy_selection"
     return "host_evidence_judge"
 

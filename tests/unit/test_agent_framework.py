@@ -177,6 +177,149 @@ def _host_stage_task_execution_id(
     return task, envelope_response.json()["execution_envelope"]["execution_id"]
 
 
+def _materialize_isolated_host_stage_task(
+    client: TestClient,
+    *,
+    engagement_id: str,
+    run_id: str,
+    node_id: str,
+    reason: str,
+) -> dict:
+    materialized = client.post(
+        f"/engagements/{engagement_id}/host-runs/{run_id}/agent-framework:materialize",
+        json={"actor_id": "operator", "reason": reason, "include_terminal_nodes": True},
+    )
+    assert materialized.status_code == 200
+    host_run_tasks = [
+        task
+        for task in materialized.json()["snapshot"]["tasks"]
+        if task["host_run_id"] == run_id
+    ]
+    selected = next(task for task in host_run_tasks if task["metadata"].get("host_stage_node") == node_id)
+    for task in host_run_tasks:
+        if task["task_id"] == selected["task_id"] or task["status"] in {"completed", "cancelled"}:
+            continue
+        cancelled = client.post(
+            f"/engagements/{engagement_id}/agent-runtime/tasks/{task['task_id']}:cancel",
+            json={
+                "actor_id": "operator",
+                "reason": f"unit test isolates Host recorded replay node {node_id}",
+                "metadata": {"unit_test_isolated_host_replay_node": node_id},
+            },
+        )
+        assert cancelled.status_code == 200
+    return selected
+
+
+def _write_agent_worker_test_config(tmp_path: Path, *, name: str) -> Path:
+    config_text = (ROOT / "configs" / "lab.example.yaml").read_text(encoding="utf-8")
+    output_root = tmp_path / name
+    output_root.mkdir(parents=True, exist_ok=True)
+    config_path = output_root / "lab.test.yaml"
+    config_path.write_text(
+        config_text.replace("output_dir: artifacts/runs", f"output_dir: {output_root.as_posix()}/runs"),
+        encoding="utf-8",
+    )
+    return config_path
+
+
+def _run_host_stage_recorded_replay(
+    client: TestClient,
+    tmp_path: Path,
+    *,
+    engagement_id: str,
+    run_id: str,
+    node_id: str,
+    final_content: dict,
+    first_tool_query: str = "host proof-loop context",
+    max_turns: int = 2,
+) -> tuple[dict, dict, dict, dict, list[dict]]:
+    task = _materialize_isolated_host_stage_task(
+        client,
+        engagement_id=engagement_id,
+        run_id=run_id,
+        node_id=node_id,
+        reason=f"unit test Host {node_id} recorded replay materialize",
+    )
+    replay_path = tmp_path / f"{node_id}_replay.json"
+    turns: list[dict] = []
+    if first_tool_query:
+        turns.append(
+            {
+                "match": {
+                    "agent_role": "host_pentest",
+                    "worker_kind": "host_pentest",
+                    "node_id": node_id,
+                },
+                "content": f"Replay Host {node_id}: inspect tools and focused context before final response.",
+                "tool_calls": [
+                    {
+                        "id": f"{node_id}-replay-tool-search",
+                        "tool_id": "tool_search",
+                        "arguments": {
+                            "query": first_tool_query,
+                            "phase": "{phase}",
+                            "limit": 5,
+                            "reason": f"Select bounded Host {node_id} context before finalizing.",
+                        },
+                    }
+                ],
+                "usage": {"prompt_tokens": 480, "completion_tokens": 96},
+            }
+        )
+    turns.append(
+        {
+            "content": final_content,
+            "usage": {"prompt_tokens": 640, "completion_tokens": 180},
+        }
+    )
+    replay_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "netsec.recorded_llm_replay/1",
+                "name": f"host_{node_id}_replay",
+                "turns": turns,
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    http = _TestClientJsonHttp(client)
+    summary = run_agent_worker_runner(
+        AgentWorkerRunnerConfig(
+            control_plane_url="http://testserver",
+            engagement_id=engagement_id,
+            actor_id=f"{node_id}_replay_worker",
+            runner_id=f"{node_id}-replay-runner",
+            config_path=str(_write_agent_worker_test_config(tmp_path, name=f"{node_id}-worker")),
+            tools_path=str(ROOT / "configs" / "tools.example.yaml"),
+            max_tasks=1,
+            max_turns_per_task=max_turns,
+            execute_tools=False,
+            dry_run_llm=False,
+            recorded_llm_path=str(replay_path),
+            agent_roles=("host_pentest",),
+            worker_kinds=("host_pentest",),
+            host_run_id=run_id,
+            include_waiting_user=True,
+            interval_seconds=0,
+            heartbeat_enabled=True,
+            reason=f"unit Host {node_id} recorded Agent worker replay",
+        ),
+        client=http,
+    )
+    state = client.get(f"/engagements/{engagement_id}/host-runs/{run_id}/agent-framework/state").json()
+    history = client.get(f"/engagements/{engagement_id}/agent-runtime/tasks/{task['task_id']}/tool-loop").json()
+    events = client.get(f"/engagements/{engagement_id}/events").json()["events"]
+    progress_events = [
+        event
+        for event in events
+        if event["event_type"] == "agent_runtime.host_stage_tool_loop_progress"
+        and event["payload"].get("host_stage_node") == node_id
+    ]
+    return task, summary.as_dict(), state, history, progress_events
+
+
 def test_framework_stack_status_and_graph_spec_are_explicit() -> None:
     status = detect_agent_framework_stack()
     graph = build_netsec_v2_graph_spec()
@@ -1767,6 +1910,190 @@ def test_agent_worker_recorded_replay_advances_host_l2_progress(tmp_path: Path) 
     assert progress_events[-1]["payload"]["host_stage_node"] == "l2_hypothesis_generation"
     assert progress_events[-1]["payload"]["hypothesis_refs"] == ["hypothesis:host-l2-replay-admin-panel"]
     assert progress_events[-1]["payload"]["work_order_refs"] == ["work_order:host-l2-replay-admin-panel"]
+
+
+@pytest.mark.parametrize(
+    ("node_id", "final_content_factory", "state_key", "progress_key", "expected_ref", "first_tool_query"),
+    (
+        (
+            "l3_safe_validation",
+            lambda engagement_id: {
+                "status": "completed",
+                "summary": "Recorded Host L3 safely validated an admin-interface vulnerability candidate.",
+                "next_action": "Ask Evidence Judge to preserve the L3 candidate as pre-exploit evidence.",
+                "l3_candidate_refs": ["candidate:host-l3-replay-admin-panel"],
+                "evidence_ref_ids": [f"ev-{engagement_id}-web-1"],
+                "evidence_judgements": [
+                    {
+                        "level": "l3_candidate",
+                        "status": "accepted",
+                        "evidence_id": f"ev-{engagement_id}-web-1",
+                        "finding_id": "candidate:host-l3-replay-admin-panel",
+                    }
+                ],
+                "failure_attribution": {},
+                "repair_actions": [],
+            },
+            "l3_candidate_refs",
+            "l3_candidate_refs",
+            "candidate:host-l3-replay-admin-panel",
+            "safe validation evidence binding nuclei template output",
+        ),
+        (
+            "poc_strategy_selection",
+            lambda engagement_id: {
+                "status": "completed",
+                "summary": "Recorded Host PoC strategy selected mature tooling with explicit evidence standards.",
+                "next_action": "Request operator approval before attempting the selected Command Primitive path.",
+                "poc_strategy_refs": ["poc_strategy:host-poc-replay-safe-module"],
+                "poc_strategies": [
+                    {
+                        "id": "poc_strategy:host-poc-replay-safe-module",
+                        "tool": "metasploit",
+                        "approach": "Use check/validation first; require callback or readback before success claims.",
+                    }
+                ],
+                "evidence_ref_ids": [f"ev-{engagement_id}-web-1"],
+                "evidence_judgements": [],
+                "failure_attribution": {},
+                "repair_actions": [],
+            },
+            "poc_strategy_refs",
+            "poc_strategy_refs",
+            "poc_strategy:host-poc-replay-safe-module",
+            "poc strategy metasploit module helper evidence standard",
+        ),
+        (
+            "command_primitive_verification",
+            lambda engagement_id: {
+                "status": "completed",
+                "summary": "Recorded Host Command Primitive verified target-side command readback.",
+                "next_action": "Offer operator branch choice for L4 feedback control or report at Command Primitive.",
+                "command_primitive_refs": ["command_primitive:host-command-replay-readback"],
+                "command_primitives": [
+                    {
+                        "id": "command_primitive:host-command-replay-readback",
+                        "proof_type": "readback",
+                        "command": "id",
+                        "summary": "Target-side command output was read back through the approved channel.",
+                    }
+                ],
+                "evidence_ref_ids": [f"ev-{engagement_id}-command-1"],
+                "evidence_judgements": [
+                    {
+                        "level": "command_primitive",
+                        "status": "accepted",
+                        "evidence_id": f"ev-{engagement_id}-command-1",
+                        "ref": "command_primitive:host-command-replay-readback",
+                    }
+                ],
+                "failure_attribution": {},
+                "repair_actions": [],
+            },
+            "command_primitive_refs",
+            "command_primitive_refs",
+            "command_primitive:host-command-replay-readback",
+            "command primitive callback readback session evidence",
+        ),
+    ),
+)
+def test_agent_worker_recorded_replay_advances_host_proof_nodes(
+    tmp_path: Path,
+    node_id: str,
+    final_content_factory: object,
+    state_key: str,
+    progress_key: str,
+    expected_ref: str,
+    first_tool_query: str,
+) -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            settings=ServerSettings(host="127.0.0.1", port=8000),
+        )
+    )
+    engagement_id = f"eng-host-{node_id.replace('_', '-')}-replay-1"
+    _, run_id = _prepare_host_stage_fixture(
+        client,
+        store,
+        engagement_id=engagement_id,
+    )
+
+    task, summary, state, history, progress_events = _run_host_stage_recorded_replay(
+        client,
+        tmp_path,
+        engagement_id=engagement_id,
+        run_id=run_id,
+        node_id=node_id,
+        final_content=final_content_factory(engagement_id),  # type: ignore[operator]
+        first_tool_query=first_tool_query,
+    )
+
+    assert summary["claimed_count"] == 1
+    assert summary["completed_count"] == 1
+    assert summary["failed_count"] == 0
+    assert summary["tasks"][0]["task_id"] == task["task_id"]
+    assert summary["tasks"][0]["status"] == "completed"
+    assert summary["tasks"][0]["llm_provider"] == "recorded_replay"
+    assert summary["tasks"][0]["tool_call_count"] == 1
+    assert summary["tasks"][0]["envelope_count"] == 1
+    assert expected_ref in state["state"][state_key]
+    assert state["state"]["metrics"]["real_tool_loop_turn_count"] == 2
+    assert state["state"]["metrics"]["projected_tool_loop_turn_count"] == 0
+    assert state["state"]["metadata"]["latest_tool_loop_projection"] is False
+    assert history["metrics"]["turn_count"] == 2
+    assert history["turns"][0]["tool_calls"][0]["tool_id"] == "tool_search"
+    assert progress_events
+    assert progress_events[-1]["payload"]["host_stage_node"] == node_id
+    assert expected_ref in progress_events[-1]["payload"][progress_key]
+    assert progress_events[-1]["payload"]["evidence_ref_ids"] or node_id == "poc_strategy_selection"
+
+
+def test_agent_worker_recorded_replay_advances_host_report_recovery(tmp_path: Path) -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            settings=ServerSettings(host="127.0.0.1", port=8000),
+        )
+    )
+    engagement_id = "eng-host-report-recovery-replay-1"
+    _, run_id = _prepare_host_stage_fixture(
+        client,
+        store,
+        engagement_id=engagement_id,
+    )
+
+    task, summary, state, history, progress_events = _run_host_stage_recorded_replay(
+        client,
+        tmp_path,
+        engagement_id=engagement_id,
+        run_id=run_id,
+        node_id="host_report_recovery",
+        final_content={
+            "status": "completed",
+            "summary": "Recorded Host report/recovery summarized evidence sync, checkpoints and Skill distillation signal.",
+            "next_action": "Review report, recovery branches and Skill draft candidates in the Web console.",
+            "evidence_ref_ids": [f"ev-{engagement_id}-web-1"],
+            "evidence_judgements": [],
+            "failure_attribution": {},
+            "repair_actions": ["review_recovery_capsule", "publish_skill_draft_after_review"],
+        },
+        first_tool_query="host report recovery checkpoint evidence skill distillation",
+    )
+
+    assert summary["claimed_count"] == 1
+    assert summary["completed_count"] == 1
+    assert summary["failed_count"] == 0
+    assert summary["tasks"][0]["task_id"] == task["task_id"]
+    assert summary["tasks"][0]["status"] == "completed"
+    assert state["state"]["metrics"]["real_tool_loop_turn_count"] == 2
+    assert history["metrics"]["latest_status"] == "completed"
+    assert progress_events
+    assert progress_events[-1]["payload"]["host_stage_node"] == "host_report_recovery"
+    assert progress_events[-1]["payload"]["evidence_ref_ids"] == [f"ev-{engagement_id}-web-1"]
+    assert "review_recovery_capsule" in progress_events[-1]["payload"]["repair_actions"]
 
 
 def test_host_l3_candidate_without_evidence_ref_is_deferred() -> None:

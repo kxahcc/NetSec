@@ -1219,6 +1219,7 @@ def _context_refs(
             "service_finding_refs": _strings(getattr(state, "service_finding_refs", ()), limit=12),
             "hypothesis_refs": _strings(getattr(state, "hypothesis_refs", ()), limit=12),
             "work_order_refs": _strings(getattr(state, "work_order_refs", ()), limit=12),
+            "l3_candidate_refs": _strings(getattr(state, "l3_candidate_refs", ()), limit=12),
             "poc_strategy_refs": _strings(getattr(state, "poc_strategy_refs", ()), limit=12),
             "command_primitive_refs": _strings(getattr(state, "command_primitive_refs", ()), limit=12),
             "l4_control_refs": _strings(getattr(state, "l4_control_refs", ()), limit=12),
