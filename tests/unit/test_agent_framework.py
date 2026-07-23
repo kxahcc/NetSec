@@ -1995,6 +1995,68 @@ def test_agent_worker_recorded_replay_advances_host_l2_progress(tmp_path: Path) 
             "command_primitive:host-command-replay-readback",
             "command primitive callback readback session evidence",
         ),
+        (
+            "l4_control_validation",
+            lambda engagement_id: {
+                "status": "completed",
+                "summary": "Recorded Host L4 verified feedback-control through an approved interactive channel.",
+                "next_action": "Offer operator choice to stop at L4 or continue to bounded L5 impact validation.",
+                "l4_control_refs": ["l4_control:host-l4-replay-feedback"],
+                "control_validations": [
+                    {
+                        "id": "l4_control:host-l4-replay-feedback",
+                        "control_channel": "session_readback",
+                        "summary": "Operator-approved feedback command produced target-bound response.",
+                    }
+                ],
+                "evidence_ref_ids": [f"ev-{engagement_id}-l4-1"],
+                "evidence_judgements": [
+                    {
+                        "level": "l4_control",
+                        "status": "accepted",
+                        "evidence_id": f"ev-{engagement_id}-l4-1",
+                        "ref": "l4_control:host-l4-replay-feedback",
+                    }
+                ],
+                "failure_attribution": {},
+                "repair_actions": [],
+            },
+            "l4_control_refs",
+            "l4_control_refs",
+            "l4_control:host-l4-replay-feedback",
+            "l4 feedback control before after command channel evidence",
+        ),
+        (
+            "l5_impact_validation",
+            lambda engagement_id: {
+                "status": "completed",
+                "summary": "Recorded Host L5 validated bounded impact with before/after evidence.",
+                "next_action": "Stop active testing, generate report and preserve recovery capsule.",
+                "l5_impact_refs": ["l5_impact:host-l5-replay-before-after"],
+                "impact_validations": [
+                    {
+                        "id": "l5_impact:host-l5-replay-before-after",
+                        "impact_type": "bounded_file_write_readback",
+                        "summary": "Before/after evidence proved bounded impact inside the approved lab objective.",
+                    }
+                ],
+                "evidence_ref_ids": [f"ev-{engagement_id}-l5-1"],
+                "evidence_judgements": [
+                    {
+                        "level": "l5_impact",
+                        "status": "accepted",
+                        "evidence_id": f"ev-{engagement_id}-l5-1",
+                        "ref": "l5_impact:host-l5-replay-before-after",
+                    }
+                ],
+                "failure_attribution": {},
+                "repair_actions": [],
+            },
+            "l5_impact_refs",
+            "l5_impact_refs",
+            "l5_impact:host-l5-replay-before-after",
+            "l5 impact before after bounded proof evidence",
+        ),
     ),
 )
 def test_agent_worker_recorded_replay_advances_host_proof_nodes(
