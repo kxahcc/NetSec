@@ -207,6 +207,22 @@ class WebSurfaceRepairPlan(BaseModel):
     safety_notes: tuple[str, ...] = Field(default_factory=tuple)
 
 
+class WebSurfaceRelationHint(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    relation_type: RelationType
+    to_asset_id: str = Field(min_length=1)
+    confidence: float = Field(default=0.75, ge=0.0, le=1.0)
+    evidence_refs: tuple[EvidenceReference, ...] = Field(default_factory=tuple)
+
+
+class ExtractedAsnSignals(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    relation_hints: tuple[WebSurfaceRelationHint, ...] = Field(default_factory=tuple)
+    technology_tokens: tuple[str, ...] = Field(default_factory=tuple)
+
+
 class WebAgentWorkerReport(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -584,6 +600,7 @@ class WebSurfaceProbeWorker:
         evidence_refs: list[EvidenceReference] = []
         tool_result_envelopes: list[ToolResultEnvelope] = []
         surface_fragments: list[WebSurface] = [_surface_from_target(target)]
+        relation_hints: list[WebSurfaceRelationHint] = []
         findings: list[CandidateFinding] = []
         for command in commands:
             result = self.runner.run(command)
@@ -615,6 +632,13 @@ class WebSurfaceProbeWorker:
                 evidence_hint=(artifact.artifact_uri if artifact else None),
                 artifact_hash=(artifact.artifact_hash if artifact else None),
             )
+            parsed = _materialize_screenshot_hints(
+                parsed,
+                run_id=run_id,
+                asset=asset,
+                source_tool=command.tool_name,
+            )
+            parsed = _attach_command_evidence_to_parsed_result(parsed, command_evidence_ref)
             tool_result_envelopes.append(
                 _web_tool_result_envelope(
                     run_id=run_id,
@@ -629,10 +653,19 @@ class WebSurfaceProbeWorker:
                     agent_context=agent_context,
                 )
             )
-            surface_fragments.append(_attach_evidence_to_service_observations(parsed.web_surface, command_evidence_ref))
+            surface_fragments.append(parsed.web_surface)
+            relation_hints.extend(parsed.relation_hints)
             findings.extend(parsed.candidate_findings)
             warnings.extend(parsed.warnings)
         web_surface = _merge_web_surfaces(surface_fragments)
+        relations = tuple(
+            _dedupe_relations(
+                (
+                    *_relations_for_asset_surface(asset, web_surface),
+                    *_relations_from_hints(asset, relation_hints),
+                )
+            )
+        )
         return WebSurfaceProbeAssetResult(
             asset_id=asset.asset_id,
             target=target,
@@ -654,7 +687,7 @@ class WebSurfaceProbeWorker:
                 ),
             ),
             web_surface=web_surface,
-            relations=_relations_for_asset_surface(asset, web_surface),
+            relations=relations,
             candidate_findings=tuple(findings),
             evidence_refs=tuple(evidence_refs),
             warnings=tuple(warnings),
@@ -837,6 +870,8 @@ def _web_tool_summary(
         f"urls={len(surface.urls)}",
         f"services={len(surface.service_observations)}",
         f"technologies={len(surface.technologies)}",
+        f"relations={len(parsed.relation_hints)}",
+        f"screenshots={len(surface.screenshots)}",
         f"findings={len(parsed.candidate_findings)}",
     ]
     if surface.waf:
@@ -893,6 +928,30 @@ def _web_tool_key_facts(
         rows.append({"type": "technology_fingerprint", "technologies": list(surface.technologies[:8])})
     if surface.waf or surface.cdn:
         rows.append({"type": "boundary_signal", "waf": surface.waf or "", "cdn": surface.cdn or ""})
+    if parsed.relation_hints:
+        rows.append(
+            {
+                "type": "asset_relation_hints",
+                "relations": [
+                    {
+                        "relation_type": hint.relation_type.value,
+                        "to_asset_id": hint.to_asset_id,
+                        "confidence": hint.confidence,
+                    }
+                    for hint in parsed.relation_hints[:8]
+                ],
+            }
+        )
+    if surface.screenshots:
+        rows.append(
+            {
+                "type": "visual_evidence",
+                "screenshots": [
+                    {"evidence_id": ref.evidence_id, "artifact_uri": ref.artifact_uri}
+                    for ref in surface.screenshots[:4]
+                ],
+            }
+        )
     for finding in parsed.candidate_findings[:4]:
         rows.append(
             {
@@ -1075,7 +1134,9 @@ class ParsedWebSurfaceResult(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     web_surface: WebSurface = Field(default_factory=WebSurface)
+    relation_hints: tuple[WebSurfaceRelationHint, ...] = Field(default_factory=tuple)
     candidate_findings: tuple[CandidateFinding, ...] = Field(default_factory=tuple)
+    screenshot_hints: tuple[str, ...] = Field(default_factory=tuple)
     warnings: tuple[str, ...] = Field(default_factory=tuple)
 
 
@@ -1129,8 +1190,13 @@ def parse_httpx_jsonl(stdout: str) -> ParsedWebSurfaceResult:
     login_interfaces: list[str] = []
     exposure_signals: list[str] = []
     technologies: list[str] = []
+    cdn_values: list[str] = []
+    waf_values: list[str] = []
     services: list[str] = []
     service_observations: list[WebServiceObservation] = []
+    relation_hints: list[WebSurfaceRelationHint] = []
+    findings: list[CandidateFinding] = []
+    screenshot_hints: list[str] = []
     warnings: list[str] = []
     for line_number, document in _iter_jsonl(stdout, "httpx", warnings):
         if not isinstance(document, dict):
@@ -1139,14 +1205,34 @@ def parse_httpx_jsonl(stdout: str) -> ParsedWebSurfaceResult:
         url = _first_string(document, ("url", "input", "host"))
         if url:
             normalized_url = _url_with_scheme(url, document)
-            urls.append(normalized_url)
-            classification = _classify_web_url(normalized_url)
-            observed_paths.extend(classification["observed_paths"])
-            api_endpoints.extend(classification["api_endpoints"])
-            admin_interfaces.extend(classification["admin_interfaces"])
-            login_interfaces.extend(classification["login_interfaces"])
-            exposure_signals.extend(classification["exposure_signals"])
-            services.append(_service_from_url(normalized_url))
+            discovered_urls = [normalized_url]
+            for redirect_url in _extract_redirect_targets(document, base_url=normalized_url):
+                discovered_urls.append(redirect_url)
+                relation_hints.append(
+                    WebSurfaceRelationHint(
+                        relation_type=RelationType.REDIRECTS_TO,
+                        to_asset_id=_external_node_id("url", redirect_url),
+                        confidence=0.85,
+                    )
+                )
+                if _is_cross_domain(normalized_url, redirect_url):
+                    exposure_signals.append(f"redirect:cross_domain:{redirect_url}")
+            for discovered_url in discovered_urls:
+                urls.append(discovered_url)
+                classification = _classify_web_url(discovered_url)
+                observed_paths.extend(classification["observed_paths"])
+                api_endpoints.extend(classification["api_endpoints"])
+                admin_interfaces.extend(classification["admin_interfaces"])
+                login_interfaces.extend(classification["login_interfaces"])
+                exposure_signals.extend(classification["exposure_signals"])
+                services.append(_service_from_url(discovered_url))
+                findings.extend(
+                    _candidate_findings_from_web_classification(
+                        source_tool="httpx",
+                        url=discovered_url,
+                        classification=classification,
+                    )
+                )
         tech_values = document.get("tech")
         if isinstance(tech_values, list):
             technologies.extend(str(item) for item in tech_values if str(item).strip())
@@ -1156,6 +1242,34 @@ def parse_httpx_jsonl(stdout: str) -> ParsedWebSurfaceResult:
         title = document.get("title")
         if isinstance(title, str) and title.strip():
             technologies.append(f"title:{title.strip()[:80]}")
+        for favicon_value in _extract_named_values(document, ("favicon", "favicon_hash", "favicon-mmh3", "favicon_mmh3")):
+            technologies.append(f"favicon:{favicon_value}")
+        for cdn in _extract_named_values(document, ("cdn_name", "cdn", "cdn_provider")):
+            cdn_values.append(cdn)
+            technologies.append(f"cdn-provider:{cdn}")
+        for waf in _extract_named_values(document, ("waf", "waf_name", "waf_provider", "firewall")):
+            waf_values.append(waf)
+            technologies.append(f"waf-provider:{waf}")
+        asn_result = _extract_asn_targets(document)
+        relation_hints.extend(asn_result.relation_hints)
+        technologies.extend(asn_result.technology_tokens)
+        for ip_value in _extract_ip_values(document):
+            relation_hints.append(
+                WebSurfaceRelationHint(
+                    relation_type=RelationType.RESOLVES_TO,
+                    to_asset_id=_external_node_id("ip", ip_value),
+                    confidence=0.8,
+                )
+            )
+        for cname in _extract_cname_values(document):
+            relation_hints.append(
+                WebSurfaceRelationHint(
+                    relation_type=RelationType.CNAME_TO,
+                    to_asset_id=_external_node_id("cname", cname),
+                    confidence=0.8,
+                )
+            )
+        screenshot_hints.extend(_extract_screenshot_hints(document))
         if url:
             service_observations.append(
                 _service_observation_from_url(
@@ -1175,9 +1289,14 @@ def parse_httpx_jsonl(stdout: str) -> ParsedWebSurfaceResult:
             login_interfaces=tuple(_dedupe(login_interfaces)),
             exposure_signals=tuple(_dedupe(exposure_signals)),
             technologies=tuple(_dedupe(technologies)),
+            waf=", ".join(_dedupe(waf_values)) or None,
+            cdn=", ".join(_dedupe(cdn_values)) or None,
             services=tuple(_dedupe(services)),
             service_observations=tuple(_dedupe_service_observations(service_observations)),
         ),
+        relation_hints=tuple(_dedupe_relation_hints(relation_hints)),
+        candidate_findings=tuple(_dedupe_candidate_findings(findings)),
+        screenshot_hints=tuple(_dedupe(screenshot_hints)),
         warnings=tuple(warnings),
     )
 
@@ -1197,12 +1316,18 @@ def parse_nuclei_jsonl(
             continue
         info = document.get("info") if isinstance(document.get("info"), dict) else {}
         title = _coerce_str(info.get("name")) or _coerce_str(document.get("template-id")) or "Nuclei safe finding"
-        category = _coerce_str(document.get("template-id")) or "nuclei_safe"
+        template_id = _coerce_str(document.get("template-id")) or "nuclei_safe"
+        tags = _nuclei_tags(info.get("tags"))
+        category = _web_finding_family(template_id=template_id, title=title, tags=tags)
         severity = _coerce_str(info.get("severity")) or "unknown"
         evidence_id = f"evidence_{run_id}_{asset.asset_id}_nuclei"
+        matched_at = _coerce_str(document.get("matched-at")) or _coerce_str(document.get("host")) or asset.value
+        finding_digest = hashlib.sha256(
+            "\x00".join((run_id, asset.asset_id, template_id, matched_at, category)).encode("utf-8")
+        ).hexdigest()[:16]
         findings.append(
             CandidateFinding(
-                finding_id=f"finding_{run_id}_{len(findings) + 1}",
+                finding_id=f"finding_{run_id}_{category}_{finding_digest}",
                 title=title,
                 category=category,
                 severity_signal=severity,
@@ -1219,7 +1344,7 @@ def parse_nuclei_jsonl(
                 ),
             )
         )
-    return ParsedWebSurfaceResult(candidate_findings=tuple(findings), warnings=tuple(warnings))
+    return ParsedWebSurfaceResult(candidate_findings=tuple(_dedupe_candidate_findings(findings)), warnings=tuple(warnings))
 
 
 def parse_wafw00f_output(stdout: str) -> ParsedWebSurfaceResult:
@@ -1229,9 +1354,11 @@ def parse_wafw00f_output(stdout: str) -> ParsedWebSurfaceResult:
         document = json.loads(stdout)
     except json.JSONDecodeError:
         detected = _best_effort_keyword(stdout, ("cloudflare", "akamai", "imperva", "sucuri", "aws", "azure"))
-        return ParsedWebSurfaceResult(web_surface=WebSurface(waf=detected))
+        technologies = (f"waf-provider:{detected}",) if detected else ()
+        return ParsedWebSurfaceResult(web_surface=WebSurface(waf=detected, technologies=technologies))
     waf = _extract_named_value(document, ("waf", "firewall", "detected_by", "manufacturer"))
-    return ParsedWebSurfaceResult(web_surface=WebSurface(waf=waf))
+    technologies = (f"waf-provider:{waf}",) if waf else ()
+    return ParsedWebSurfaceResult(web_surface=WebSurface(waf=waf, technologies=technologies))
 
 
 def parse_cdncheck_output(stdout: str) -> ParsedWebSurfaceResult:
@@ -1239,22 +1366,34 @@ def parse_cdncheck_output(stdout: str) -> ParsedWebSurfaceResult:
         return ParsedWebSurfaceResult()
     warnings: list[str] = []
     cdn_values: list[str] = []
+    technologies: list[str] = []
+    relation_hints: list[WebSurfaceRelationHint] = []
     for _, document in _iter_jsonl(stdout, "cdncheck", warnings):
         cdn = _extract_named_value(document, ("cdn", "provider", "matched"))
         if cdn:
             cdn_values.append(cdn)
+            technologies.append(f"cdn-provider:{cdn}")
+        asn_result = _extract_asn_targets(document)
+        technologies.extend(asn_result.technology_tokens)
+        relation_hints.extend(asn_result.relation_hints)
     if not cdn_values:
         detected = _best_effort_keyword(stdout, ("cloudflare", "akamai", "fastly", "cloudfront", "azure", "google"))
         if detected:
             cdn_values.append(detected)
+            technologies.append(f"cdn-provider:{detected}")
     return ParsedWebSurfaceResult(
-        web_surface=WebSurface(cdn=", ".join(_dedupe(cdn_values)) or None),
+        web_surface=WebSurface(
+            cdn=", ".join(_dedupe(cdn_values)) or None,
+            technologies=tuple(_dedupe(technologies)),
+        ),
+        relation_hints=tuple(_dedupe_relation_hints(relation_hints)),
         warnings=tuple(warnings),
     )
 
 
 def parse_tlsx_jsonl(stdout: str) -> ParsedWebSurfaceResult:
     technologies: list[str] = []
+    relation_hints: list[WebSurfaceRelationHint] = []
     warnings: list[str] = []
     for _, document in _iter_jsonl(stdout, "tlsx", warnings):
         issuer = _extract_named_value(document, ("issuer_cn", "issuer", "issuer_org"))
@@ -1263,7 +1402,20 @@ def parse_tlsx_jsonl(stdout: str) -> ParsedWebSurfaceResult:
             technologies.append(f"tls-issuer:{issuer}")
         if subject:
             technologies.append(f"tls-subject:{subject}")
-    return ParsedWebSurfaceResult(web_surface=WebSurface(technologies=tuple(_dedupe(technologies))), warnings=tuple(warnings))
+        for certificate_name in _extract_certificate_names(document):
+            technologies.append(f"tls-san:{certificate_name}")
+            relation_hints.append(
+                WebSurfaceRelationHint(
+                    relation_type=RelationType.CERTIFICATE_NAMES,
+                    to_asset_id=_external_node_id("cert-name", certificate_name),
+                    confidence=0.9,
+                )
+            )
+    return ParsedWebSurfaceResult(
+        web_surface=WebSurface(technologies=tuple(_dedupe(technologies))),
+        relation_hints=tuple(_dedupe_relation_hints(relation_hints)),
+        warnings=tuple(warnings),
+    )
 
 
 def parse_katana_jsonl(stdout: str) -> ParsedWebSurfaceResult:
@@ -1275,6 +1427,7 @@ def parse_katana_jsonl(stdout: str) -> ParsedWebSurfaceResult:
     exposure_signals: list[str] = []
     services: list[str] = []
     service_observations: list[WebServiceObservation] = []
+    findings: list[CandidateFinding] = []
     warnings: list[str] = []
     for _, document in _iter_jsonl(stdout, "katana", warnings):
         url = _first_string(document, ("request", "url", "endpoint"))
@@ -1288,6 +1441,13 @@ def parse_katana_jsonl(stdout: str) -> ParsedWebSurfaceResult:
             admin_interfaces.extend(classification["admin_interfaces"])
             login_interfaces.extend(classification["login_interfaces"])
             exposure_signals.extend(classification["exposure_signals"])
+            findings.extend(
+                _candidate_findings_from_web_classification(
+                    source_tool="katana",
+                    url=url,
+                    classification=classification,
+                )
+            )
     return ParsedWebSurfaceResult(
         web_surface=WebSurface(
             urls=tuple(_dedupe(urls)),
@@ -1299,6 +1459,7 @@ def parse_katana_jsonl(stdout: str) -> ParsedWebSurfaceResult:
             services=tuple(_dedupe(services)),
             service_observations=tuple(_dedupe_service_observations(service_observations)),
         ),
+        candidate_findings=tuple(_dedupe_candidate_findings(findings)),
         warnings=tuple(warnings),
     )
 
@@ -1672,6 +1833,484 @@ def _coerce_technology_tuple(value: object) -> tuple[str, ...]:
     return tuple(_dedupe(str(item) for item in value if str(item).strip()))
 
 
+def _materialize_screenshot_hints(
+    parsed: ParsedWebSurfaceResult,
+    *,
+    run_id: str,
+    asset: Asset,
+    source_tool: str,
+) -> ParsedWebSurfaceResult:
+    if not parsed.screenshot_hints:
+        return parsed
+    screenshot_refs = tuple(
+        _screenshot_evidence_ref(run_id=run_id, asset=asset, source_tool=source_tool, artifact_uri=hint)
+        for hint in parsed.screenshot_hints
+    )
+    surface = parsed.web_surface.model_copy(
+        update={
+            "screenshots": tuple(
+                _dedupe_evidence_refs((*parsed.web_surface.screenshots, *screenshot_refs))
+            )
+        }
+    )
+    return parsed.model_copy(update={"web_surface": surface})
+
+
+def _attach_command_evidence_to_parsed_result(
+    parsed: ParsedWebSurfaceResult,
+    evidence_ref: EvidenceReference | None,
+) -> ParsedWebSurfaceResult:
+    if evidence_ref is None:
+        return parsed
+    surface = _attach_evidence_to_service_observations(parsed.web_surface, evidence_ref)
+    findings = tuple(_attach_evidence_to_candidate_findings(parsed.candidate_findings, evidence_ref))
+    relation_hints = tuple(_attach_evidence_to_relation_hints(parsed.relation_hints, evidence_ref))
+    return parsed.model_copy(
+        update={
+            "web_surface": surface,
+            "candidate_findings": findings,
+            "relation_hints": relation_hints,
+        }
+    )
+
+
+def _attach_evidence_to_candidate_findings(
+    findings: Iterable[CandidateFinding],
+    evidence_ref: EvidenceReference,
+) -> list[CandidateFinding]:
+    enriched: list[CandidateFinding] = []
+    for finding in findings:
+        enriched.append(
+            finding.model_copy(
+                update={
+                    "evidence_refs": tuple(
+                        _dedupe_evidence_refs((*finding.evidence_refs, evidence_ref))
+                    )
+                }
+            )
+        )
+    return enriched
+
+
+def _attach_evidence_to_relation_hints(
+    hints: Iterable[WebSurfaceRelationHint],
+    evidence_ref: EvidenceReference,
+) -> list[WebSurfaceRelationHint]:
+    enriched: list[WebSurfaceRelationHint] = []
+    for hint in hints:
+        enriched.append(
+            hint.model_copy(
+                update={
+                    "evidence_refs": tuple(_dedupe_evidence_refs((*hint.evidence_refs, evidence_ref)))
+                }
+            )
+        )
+    return enriched
+
+
+def _relations_from_hints(
+    asset: Asset,
+    hints: Iterable[WebSurfaceRelationHint],
+) -> tuple[AssetRelation, ...]:
+    relations: list[AssetRelation] = []
+    for hint in hints:
+        relations.append(
+            AssetRelation(
+                relation_id=_relation_id(asset.asset_id, hint.relation_type, hint.to_asset_id),
+                from_asset_id=asset.asset_id,
+                to_asset_id=hint.to_asset_id,
+                relation_type=hint.relation_type,
+                confidence=hint.confidence if not hint.evidence_refs else max(hint.confidence, 0.9),
+                evidence_refs=hint.evidence_refs,
+            )
+        )
+    return tuple(_dedupe_relations(relations))
+
+
+def _relation_id(from_asset_id: str, relation_type: RelationType, to_asset_id: str) -> str:
+    relation_key = f"{from_asset_id}:{to_asset_id}:{relation_type.value}"
+    digest = hashlib.sha256(relation_key.encode("utf-8")).hexdigest()[:20]
+    return f"rel_{digest}"
+
+
+def _external_node_id(prefix: str, value: str) -> str:
+    normalized = " ".join(value.strip().split()).lower()
+    return f"{prefix}:{normalized}"
+
+
+def _screenshot_evidence_ref(
+    *,
+    run_id: str,
+    asset: Asset,
+    source_tool: str,
+    artifact_uri: str,
+) -> EvidenceReference:
+    digest = hashlib.sha256(
+        "\x00".join((run_id, asset.asset_id, source_tool, artifact_uri)).encode("utf-8")
+    ).hexdigest()[:16]
+    return EvidenceReference(
+        evidence_id=f"evidence_{run_id}_{asset.asset_id}_{source_tool}_screenshot_{digest}",
+        stage=EvidenceStage.WEB_ASSET,
+        target_binding=_target_binding(asset),
+        artifact_uri=artifact_uri,
+        evidence_type=EvidenceType.SCREENSHOT,
+        confidence=0.8,
+    )
+
+
+def _extract_redirect_targets(document: dict[str, Any], *, base_url: str) -> tuple[str, ...]:
+    targets: list[str] = []
+    for key in ("final_url", "final-url", "location", "redirect", "redirect_url"):
+        for value in _extract_string_values(document.get(key)):
+            target = _absolute_url(value, base_url=base_url)
+            if target and target != base_url:
+                targets.append(target)
+    for key in ("chain", "redirect_chain", "redirects"):
+        for value in _extract_string_values(document.get(key)):
+            target = _absolute_url(value, base_url=base_url)
+            if target and target != base_url:
+                targets.append(target)
+    return tuple(_dedupe(targets))
+
+
+def _absolute_url(value: str, *, base_url: str) -> str | None:
+    candidate = value.strip()
+    if not candidate:
+        return None
+    base = urlsplit(base_url if "://" in base_url else f"https://{base_url}")
+    if candidate.startswith("//"):
+        return f"{base.scheme or 'https'}:{candidate}"
+    if candidate.startswith("/"):
+        if not base.netloc:
+            return None
+        return f"{base.scheme or 'https'}://{base.netloc}{candidate}"
+    if "://" in candidate:
+        return candidate
+    if "." in candidate and not candidate.startswith("."):
+        return f"{base.scheme or 'https'}://{candidate}"
+    return None
+
+
+def _host_from_url(value: str) -> str | None:
+    parsed = urlsplit(value if "://" in value else f"https://{value}")
+    return parsed.hostname
+
+
+def _is_cross_domain(source_url: str, target_url: str) -> bool:
+    source_host = (_host_from_url(source_url) or "").lower()
+    target_host = (_host_from_url(target_url) or "").lower()
+    return bool(source_host and target_host and source_host != target_host)
+
+
+def _extract_ip_values(document: Mapping[str, Any]) -> tuple[str, ...]:
+    values: list[str] = []
+    for key in ("a", "aaaa", "ip", "ips", "host_ip", "host_ips"):
+        values.extend(_extract_string_values(document.get(key)))
+    return tuple(_dedupe(value for value in values if _looks_like_ip_literal(value)))
+
+
+def _extract_cname_values(document: Mapping[str, Any]) -> tuple[str, ...]:
+    values: list[str] = []
+    for key in ("cname", "cnames", "cname_chain", "cname-chain"):
+        values.extend(_extract_string_values(document.get(key)))
+    return tuple(_dedupe(_normalize_dns_name(value) for value in values if _normalize_dns_name(value)))
+
+
+def _extract_certificate_names(document: object) -> tuple[str, ...]:
+    values: list[str] = []
+    if isinstance(document, Mapping):
+        for key in (
+            "san",
+            "sans",
+            "dns_names",
+            "dns_names_san",
+            "subject_an",
+            "subject_alt_names",
+            "subject_alt_name",
+            "certificate_names",
+        ):
+            values.extend(_extract_string_values(document.get(key)))
+        for key in ("tls", "certificate", "cert", "ssl"):
+            values.extend(_extract_certificate_names(document.get(key)))
+    elif isinstance(document, Sequence) and not isinstance(document, (str, bytes, bytearray)):
+        for item in document:
+            values.extend(_extract_certificate_names(item))
+    return tuple(_dedupe(_normalize_dns_name(value) for value in values if _normalize_dns_name(value)))
+
+
+def _extract_asn_targets(document: object) -> ExtractedAsnSignals:
+    values: list[tuple[str | None, str | None]] = []
+    _collect_asn_values(document, values)
+    relation_hints: list[WebSurfaceRelationHint] = []
+    technology_tokens: list[str] = []
+    for number, org in values:
+        normalized_number = _normalize_asn_number(number)
+        normalized_org = _normalize_asn_org(org)
+        if normalized_number:
+            to_asset_id = _external_node_id("asn", normalized_number)
+            technology_tokens.append(f"asn:{normalized_number}")
+        elif normalized_org:
+            to_asset_id = _external_node_id("asn-org", normalized_org)
+        else:
+            continue
+        if normalized_org:
+            technology_tokens.append(f"asn-org:{normalized_org}")
+        relation_hints.append(
+            WebSurfaceRelationHint(
+                relation_type=RelationType.BELONGS_TO_ASN,
+                to_asset_id=to_asset_id,
+                confidence=0.75,
+            )
+        )
+    return ExtractedAsnSignals(
+        relation_hints=tuple(_dedupe_relation_hints(relation_hints)),
+        technology_tokens=tuple(_dedupe(technology_tokens)),
+    )
+
+
+def _collect_asn_values(document: object, values: list[tuple[str | None, str | None]]) -> None:
+    if isinstance(document, Mapping):
+        asn_number = _first_string(document, ("asn", "asn_number", "asn_num", "number"))
+        asn_org = _first_string(document, ("asn_org", "as_org", "org", "organization", "provider"))
+        if asn_number or asn_org:
+            values.append((asn_number, asn_org))
+        for key in ("asn", "as", "autonomous_system", "network", "cdn"):
+            nested = document.get(key)
+            if nested is not document:
+                _collect_asn_values(nested, values)
+    elif isinstance(document, Sequence) and not isinstance(document, (str, bytes, bytearray)):
+        for item in document:
+            _collect_asn_values(item, values)
+
+
+def _extract_screenshot_hints(document: Mapping[str, Any]) -> tuple[str, ...]:
+    values: list[str] = []
+    for key in ("screenshot_path", "screenshot", "screenshot_file", "stored_response_path", "response_path"):
+        values.extend(_extract_string_values(document.get(key)))
+    return tuple(_dedupe(value for value in values if _looks_like_artifact_hint(value)))
+
+
+def _extract_named_values(document: object, keys: tuple[str, ...]) -> tuple[str, ...]:
+    values: list[str] = []
+    if isinstance(document, Mapping):
+        for key in keys:
+            values.extend(_extract_string_values(document.get(key)))
+        for nested in document.values():
+            values.extend(_extract_named_values(nested, keys))
+    elif isinstance(document, Sequence) and not isinstance(document, (str, bytes, bytearray)):
+        for item in document:
+            values.extend(_extract_named_values(item, keys))
+    return tuple(_dedupe(values))
+
+
+def _extract_string_values(value: object) -> list[str]:
+    if isinstance(value, str):
+        return [value.strip()] if value.strip() else []
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return [str(value)]
+    if isinstance(value, Mapping):
+        values: list[str] = []
+        for nested in value.values():
+            values.extend(_extract_string_values(nested))
+        return values
+    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
+        values: list[str] = []
+        for item in value:
+            values.extend(_extract_string_values(item))
+        return values
+    return []
+
+
+def _normalize_dns_name(value: str) -> str | None:
+    normalized = value.strip().strip(".").lower()
+    if normalized.startswith("*."):
+        normalized = normalized[2:]
+    if not normalized or " " in normalized or "." not in normalized:
+        return None
+    if "@" in normalized or "/" in normalized:
+        return None
+    return normalized
+
+
+def _normalize_asn_number(value: str | None) -> str | None:
+    if not value:
+        return None
+    cleaned = value.strip().upper().replace("ASN", "AS")
+    digits = "".join(char for char in cleaned if char.isdigit())
+    if not digits:
+        return None
+    return f"AS{digits}"
+
+
+def _normalize_asn_org(value: str | None) -> str | None:
+    if not value:
+        return None
+    cleaned = " ".join(value.strip().split())
+    return cleaned[:120] or None
+
+
+def _looks_like_ip_literal(value: str) -> bool:
+    cleaned = value.strip().strip("[]")
+    if not cleaned:
+        return False
+    if ":" in cleaned:
+        return all(part == "" or all(char in "0123456789abcdefABCDEF" for char in part) for part in cleaned.split(":"))
+    parts = cleaned.split(".")
+    if len(parts) != 4:
+        return False
+    try:
+        return all(0 <= int(part) <= 255 for part in parts)
+    except ValueError:
+        return False
+
+
+def _looks_like_artifact_hint(value: str) -> bool:
+    lowered = value.strip().lower()
+    if not lowered:
+        return False
+    return (
+        lowered.startswith(("http://", "https://", "file:", "artifact:", "web-surface://"))
+        or any(lowered.endswith(suffix) for suffix in (".png", ".jpg", ".jpeg", ".webp", ".html", ".mhtml"))
+        or "/" in lowered
+        or "\\" in lowered
+    )
+
+
+def _candidate_findings_from_web_classification(
+    *,
+    source_tool: str,
+    url: str,
+    classification: Mapping[str, Sequence[str]],
+) -> tuple[CandidateFinding, ...]:
+    findings: list[CandidateFinding] = []
+    families: list[tuple[str, str, str]] = []
+    lowered = url.lower()
+    if url in classification.get("admin_interfaces", ()):
+        families.append(("admin-interface", "Exposed admin or management interface", "info"))
+    if url in classification.get("login_interfaces", ()):
+        families.append(("login-interface", "Login or SSO interface discovered", "info"))
+    if url in classification.get("api_endpoints", ()):
+        title = "API schema endpoint discovered" if _looks_like_api_schema_url(url) else "API endpoint discovered"
+        category = "api-schema-exposed" if _looks_like_api_schema_url(url) else "api-endpoint"
+        families.append((category, title, "info"))
+    if url in classification.get("exposure_signals", ()) or any(signal.endswith(url) for signal in classification.get("exposure_signals", ())):
+        families.append((_web_exposure_family_for_url(lowered), "Potential Web exposure signal", "low"))
+    if _looks_like_cloud_storage_url(url):
+        families.append(("cloud-storage-exposure", "Cloud object storage endpoint discovered", "low"))
+    return tuple(
+        _candidate_finding(
+            source_tool=source_tool,
+            url=url,
+            category=category,
+            title=title,
+            severity=severity,
+        )
+        for category, title, severity in _dedupe_candidate_family_tuples(families)
+    )
+
+
+def _candidate_finding(
+    *,
+    source_tool: str,
+    url: str,
+    category: str,
+    title: str,
+    severity: str,
+) -> CandidateFinding:
+    digest = hashlib.sha256("\x00".join((source_tool, url, category)).encode("utf-8")).hexdigest()[:16]
+    return CandidateFinding(
+        finding_id=f"finding_{source_tool}_{category}_{digest}",
+        title=f"{title}: {url}",
+        category=category,
+        severity_signal=severity,
+        stage_cap="l3_candidate",
+    )
+
+
+def _dedupe_candidate_family_tuples(values: Iterable[tuple[str, str, str]]) -> list[tuple[str, str, str]]:
+    by_category: dict[str, tuple[str, str, str]] = {}
+    for category, title, severity in values:
+        by_category.setdefault(category, (category, title, severity))
+    return [by_category[key] for key in sorted(by_category)]
+
+
+def _web_exposure_family_for_url(lowered_url: str) -> str:
+    if "/.env" in lowered_url or "/config" in lowered_url or ".ini" in lowered_url:
+        return "exposed-config"
+    if "/.git" in lowered_url:
+        return "exposed-vcs"
+    if "/backup" in lowered_url or lowered_url.endswith((".bak", ".sql", ".zip", ".tar", ".gz")):
+        return "exposed-backup"
+    if "/debug" in lowered_url or "/actuator" in lowered_url or "/server-status" in lowered_url or "/phpinfo" in lowered_url:
+        return "debug-interface"
+    return "web-exposure-signal"
+
+
+def _looks_like_api_schema_url(url: str) -> bool:
+    lowered = url.lower()
+    return any(
+        marker in lowered
+        for marker in (
+            "/swagger",
+            "/openapi",
+            "/api-docs",
+            "/graphql/schema",
+            "/graphql",
+            "openapi.json",
+            "swagger.json",
+            "swagger.yaml",
+            "openapi.yaml",
+        )
+    )
+
+
+def _looks_like_cloud_storage_url(url: str) -> bool:
+    lowered = url.lower()
+    return any(
+        marker in lowered
+        for marker in (
+            "s3.amazonaws.com",
+            ".s3.",
+            "blob.core.windows.net",
+            "storage.googleapis.com",
+            "firebaseio.com",
+            "supabase.co",
+            "digitaloceanspaces.com",
+        )
+    )
+
+
+def _nuclei_tags(value: object) -> tuple[str, ...]:
+    if isinstance(value, str):
+        return tuple(_dedupe(part for part in value.replace(";", ",").split(",") if part.strip()))
+    return tuple(_dedupe(_extract_string_values(value)))
+
+
+def _web_finding_family(*, template_id: str, title: str, tags: Sequence[str]) -> str:
+    haystack = " ".join([template_id, title, *tags]).lower()
+    if "cors" in haystack:
+        return "cors-misconfiguration"
+    if "open-redirect" in haystack or "redirect" in haystack:
+        return "open-redirect-signal"
+    if "takeover" in haystack or "dangling" in haystack:
+        return "takeover-signal"
+    if "missing" in haystack and "header" in haystack:
+        return "missing-security-headers"
+    if "header" in haystack and ("security" in haystack or "misconfig" in haystack):
+        return "security-header-misconfiguration"
+    if any(token in haystack for token in ("s3", "bucket", "blob", "cloud", "firebase", "storage")):
+        return "cloud-exposure"
+    if any(token in haystack for token in ("panel", "admin", "dashboard", "console", "login")):
+        return "exposed-panel"
+    if any(token in haystack for token in ("env", "config", "secret", "credential")):
+        return "exposed-config"
+    if any(token in haystack for token in ("backup", "dump", "sql", "archive")):
+        return "exposed-backup"
+    if any(token in haystack for token in ("graphql", "swagger", "openapi", "api-doc")):
+        return "api-schema-exposed"
+    return _safe_path_part(template_id.lower().replace("_", "-")) or "nuclei-safe-signal"
+
+
 def _attach_evidence_to_service_observations(
     surface: WebSurface,
     evidence_ref: EvidenceReference | None,
@@ -1690,11 +2329,9 @@ def _attach_evidence_to_service_observations(
 def _relations_for_asset_surface(asset: Asset, surface: WebSurface) -> tuple[AssetRelation, ...]:
     relations: list[AssetRelation] = []
     for observation in surface.service_observations:
-        relation_key = f"{asset.asset_id}:{observation.service_id}:hosts_service"
-        digest = hashlib.sha256(relation_key.encode("utf-8")).hexdigest()[:20]
         relations.append(
             AssetRelation(
-                relation_id=f"rel_{digest}",
+                relation_id=_relation_id(asset.asset_id, RelationType.HOSTS_SERVICE, observation.service_id),
                 from_asset_id=asset.asset_id,
                 to_asset_id=observation.service_id,
                 relation_type=RelationType.HOSTS_SERVICE,
@@ -1779,7 +2416,7 @@ def _merge_web_surfaces(surfaces: Iterable[WebSurface]) -> WebSurface:
         cdn=", ".join(_dedupe(cdn_values)) or None,
         services=tuple(_dedupe(services)),
         service_observations=tuple(_dedupe_service_observations(service_observations)),
-        screenshots=tuple(screenshots),
+        screenshots=tuple(_dedupe_evidence_refs(screenshots)),
     )
 
 
@@ -1803,10 +2440,14 @@ def _classify_web_url(url: str) -> dict[str, list[str]]:
             "/graphql",
             "/swagger",
             "/openapi",
+            "/api-docs",
             "/v1/",
             "/v2/",
             "/rest/",
             "/rpc/",
+            ".json",
+            ".yaml",
+            ".yml",
         ),
     ):
         classification["api_endpoints"].append(url)
@@ -1820,6 +2461,8 @@ def _classify_web_url(url: str) -> dict[str, list[str]]:
             "/manager",
             "/dashboard",
             "/backend",
+            "/cms",
+            "/control",
         ),
     ):
         classification["admin_interfaces"].append(url)
@@ -1844,13 +2487,19 @@ def _classify_web_url(url: str) -> dict[str, list[str]]:
             "/config",
             "/backup",
             ".bak",
+            ".zip",
+            ".tar",
+            ".gz",
             ".sql",
             "/debug",
             "/actuator",
             "/server-status",
             "/phpinfo",
+            "/.aws/credentials",
         ),
     ):
+        classification["exposure_signals"].append(url)
+    if _looks_like_cloud_storage_url(url):
         classification["exposure_signals"].append(url)
     return classification
 
@@ -2380,6 +3029,44 @@ def _dedupe_evidence_refs(values: Iterable[EvidenceReference]) -> list[EvidenceR
 def _dedupe_relations(values: Iterable[AssetRelation]) -> list[AssetRelation]:
     by_id = {value.relation_id: value for value in values}
     return [by_id[key] for key in sorted(by_id)]
+
+
+def _dedupe_relation_hints(values: Iterable[WebSurfaceRelationHint]) -> list[WebSurfaceRelationHint]:
+    by_key: dict[tuple[str, str], WebSurfaceRelationHint] = {}
+    for value in values:
+        key = (value.relation_type.value, value.to_asset_id)
+        current = by_key.get(key)
+        if current is None:
+            by_key[key] = value
+            continue
+        by_key[key] = current.model_copy(
+            update={
+                "confidence": max(current.confidence, value.confidence),
+                "evidence_refs": tuple(_dedupe_evidence_refs((*current.evidence_refs, *value.evidence_refs))),
+            }
+        )
+    return [by_key[key] for key in sorted(by_key)]
+
+
+def _dedupe_candidate_findings(values: Iterable[CandidateFinding]) -> list[CandidateFinding]:
+    by_id: dict[str, CandidateFinding] = {}
+    for value in values:
+        current = by_id.get(value.finding_id)
+        if current is None:
+            by_id[value.finding_id] = value
+            continue
+        by_id[value.finding_id] = current.model_copy(
+            update={
+                "severity_signal": _max_severity_signal(current.severity_signal, value.severity_signal),
+                "evidence_refs": tuple(_dedupe_evidence_refs((*current.evidence_refs, *value.evidence_refs))),
+            }
+        )
+    return [by_id[key] for key in sorted(by_id)]
+
+
+def _max_severity_signal(left: str, right: str) -> str:
+    order = {"unknown": 0, "info": 1, "low": 2, "medium": 3, "high": 4, "critical": 5}
+    return right if order.get(right.lower(), 0) > order.get(left.lower(), 0) else left
 
 
 def _dedupe_service_observations(values: Iterable[WebServiceObservation]) -> list[WebServiceObservation]:

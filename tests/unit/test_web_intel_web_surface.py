@@ -22,6 +22,7 @@ from netsec_web_intel_agent import (  # noqa: E402
     parse_naabu_jsonl,
     parse_nmap_xml,
     parse_nuclei_jsonl,
+    parse_tlsx_jsonl,
     web_probe_target,
 )
 
@@ -300,6 +301,31 @@ def test_httpx_jsonl_parser_extracts_urls_services_and_technologies() -> None:
     assert parsed.web_surface.service_observations[0].status_code == 200
 
 
+def test_httpx_jsonl_parser_extracts_boundary_relations_and_screenshot_hints() -> None:
+    parsed = parse_httpx_jsonl(
+        '{"url":"https://app.example.test","final_url":"https://login.example.test/sso",'
+        '"a":["198.51.100.10"],"cname":["edge.vendor.test"],'
+        '"asn":{"number":"AS64500","org":"Example Transit"},'
+        '"cdn_name":"CloudFront","waf":"AWS WAF",'
+        '"favicon_hash":"12345","screenshot_path":"runtime/screenshots/app.png"}\n'
+    )
+
+    relation_pairs = {(hint.relation_type.value, hint.to_asset_id) for hint in parsed.relation_hints}
+
+    assert "https://login.example.test/sso" in parsed.web_surface.urls
+    assert "redirect:cross_domain:https://login.example.test/sso" in parsed.web_surface.exposure_signals
+    assert ("redirects_to", "url:https://login.example.test/sso") in relation_pairs
+    assert ("resolves_to", "ip:198.51.100.10") in relation_pairs
+    assert ("cname_to", "cname:edge.vendor.test") in relation_pairs
+    assert ("belongs_to_asn", "asn:as64500") in relation_pairs
+    assert parsed.web_surface.cdn == "CloudFront"
+    assert parsed.web_surface.waf == "AWS WAF"
+    assert "cdn-provider:CloudFront" in parsed.web_surface.technologies
+    assert "waf-provider:AWS WAF" in parsed.web_surface.technologies
+    assert "favicon:12345" in parsed.web_surface.technologies
+    assert parsed.screenshot_hints == ("runtime/screenshots/app.png",)
+
+
 def test_web_surface_probe_builds_hosts_service_relations() -> None:
     result = WebSurfaceProbeWorker().run(
         (approved_asset(),),
@@ -310,6 +336,33 @@ def test_web_surface_probe_builds_hosts_service_relations() -> None:
     assert {relation.relation_type.value for relation in result.relations} == {"hosts_service"}
     assert result.relations[0].from_asset_id == "asset-web-1"
     assert result.relations[0].to_asset_id.startswith("websvc_")
+
+
+def test_web_surface_probe_materializes_parser_relation_hints_and_screenshot_evidence(tmp_path: Path) -> None:
+    runner = FakeWebSurfaceRunner(
+        {
+            "httpx": '{"url":"https://www.example.test","final_url":"https://login.example.test/sso",'
+            '"a":["203.0.113.11"],"screenshot_path":"runtime/screenshots/www.png"}\n'
+        }
+    )
+
+    result = WebSurfaceProbeWorker(runner=runner, artifact_store=WebSurfaceArtifactStore(tmp_path)).run(
+        (approved_asset(),),
+        profile=WebSurfaceProbeProfile(
+            dry_run=False,
+            include_tlsx=False,
+            include_wafw00f=False,
+            include_cdncheck=False,
+        ),
+    )
+
+    relation_pairs = {(relation.relation_type.value, relation.to_asset_id) for relation in result.relations}
+
+    assert ("redirects_to", "url:https://login.example.test/sso") in relation_pairs
+    assert ("resolves_to", "ip:203.0.113.11") in relation_pairs
+    assert result.web_surface.screenshots[0].evidence_type.value == "screenshot"
+    assert result.tool_result_envelopes[0].key_facts
+    assert any(fact["type"] == "asset_relation_hints" for fact in result.tool_result_envelopes[0].key_facts)
 
 
 def test_katana_jsonl_parser_classifies_web_api_admin_login_and_exposure_surface() -> None:
@@ -331,6 +384,23 @@ def test_katana_jsonl_parser_classifies_web_api_admin_login_and_exposure_surface
     assert "/api/v1/users" in parsed.web_surface.observed_paths
 
 
+def test_katana_jsonl_parser_creates_web_family_candidate_findings() -> None:
+    parsed = parse_katana_jsonl(
+        "\n".join(
+            [
+                '{"url":"https://app.example.test/openapi.json"}',
+                '{"url":"https://app.example.test/admin"}',
+                '{"url":"https://app.example.test/.env"}',
+                '{"url":"https://files.s3.amazonaws.com/public"}',
+            ]
+        )
+    )
+
+    categories = {finding.category for finding in parsed.candidate_findings}
+
+    assert {"api-schema-exposed", "admin-interface", "exposed-config", "cloud-storage-exposure"} <= categories
+
+
 def test_nuclei_jsonl_parser_creates_l3_candidate_findings() -> None:
     parsed = parse_nuclei_jsonl(
         '{"template-id":"exposed-panel","info":{"name":"Exposed admin panel","severity":"medium"}}\n',
@@ -342,6 +412,41 @@ def test_nuclei_jsonl_parser_creates_l3_candidate_findings() -> None:
     assert parsed.candidate_findings[0].category == "exposed-panel"
     assert parsed.candidate_findings[0].severity_signal == "medium"
     assert parsed.candidate_findings[0].evidence_refs[0].artifact_uri == "web-surface://test/nuclei"
+
+
+def test_nuclei_jsonl_parser_normalizes_common_web_families() -> None:
+    parsed = parse_nuclei_jsonl(
+        "\n".join(
+            [
+                '{"template-id":"http-missing-security-headers","info":{"name":"Missing security headers","severity":"low","tags":"misconfig,headers"}}',
+                '{"template-id":"cors-misconfiguration","info":{"name":"CORS Misconfiguration","severity":"medium","tags":["cors"]}}',
+                '{"template-id":"s3-bucket-exposure","info":{"name":"S3 Bucket Exposure","severity":"medium","tags":["cloud","exposure"]}}',
+            ]
+        ),
+        run_id="web_surface_test",
+        asset=approved_asset(),
+        evidence_hint="web-surface://test/nuclei",
+    )
+
+    assert {finding.category for finding in parsed.candidate_findings} == {
+        "cloud-exposure",
+        "cors-misconfiguration",
+        "missing-security-headers",
+    }
+
+
+def test_tlsx_jsonl_parser_extracts_certificate_name_relations() -> None:
+    parsed = parse_tlsx_jsonl(
+        '{"host":"app.example.test","issuer_cn":"Example CA","subject_cn":"app.example.test",'
+        '"dns_names":["app.example.test","api.example.test","*.edge.example.test"]}\n'
+    )
+
+    relation_pairs = {(hint.relation_type.value, hint.to_asset_id) for hint in parsed.relation_hints}
+
+    assert "tls-issuer:Example CA" in parsed.web_surface.technologies
+    assert "tls-san:api.example.test" in parsed.web_surface.technologies
+    assert ("certificate_names", "cert-name:api.example.test") in relation_pairs
+    assert ("certificate_names", "cert-name:edge.example.test") in relation_pairs
 
 
 def test_naabu_and_nmap_parsers_create_service_observations() -> None:
