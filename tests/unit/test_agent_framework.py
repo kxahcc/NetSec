@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / "services" / "knowledge-service"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from netsec_agent_framework import NetSecAgentGlobalState, build_netsec_v2_graph_spec, build_netsec_v2_migration_plan, detect_agent_framework_stack  # noqa: E402
+from netsec_agent_framework import AgentGraphRunRequest, run_netsec_v2_graph  # noqa: E402
 from netsec_agent_framework.langgraph_backend import (  # noqa: E402
     AgentFrameworkDependencyError,
     compile_netsec_v2_langgraph,
@@ -72,6 +73,58 @@ def test_global_state_maps_to_langgraph_state_without_losing_agent_controls() ->
     assert graph_state["tool_manifest_hashes"] == ["abc123"]
 
 
+def test_graph_runtime_interrupts_and_checkpoints_long_task_state() -> None:
+    response = run_netsec_v2_graph(
+        AgentGraphRunRequest(
+            initial_state=NetSecAgentGlobalState(
+                engagement_id="eng-1",
+                operator_intent="test example.com",
+                candidate_asset_ids=("asset-candidate-1",),
+            ),
+        )
+    )
+
+    assert response.schema_version == "netsec.agent_graph_run/1"
+    assert response.status == "interrupted"
+    assert response.final_state.current_node == "scope_confirmation"
+    assert response.pending_interrupts
+    assert {item.gate_type for item in response.pending_interrupts} >= {"scope_confirmation", "asset_approval"}
+    assert response.checkpoints
+    assert response.final_state.graph_thread_id
+
+
+def test_graph_runtime_can_reach_host_stage_and_report_when_state_is_confirmed() -> None:
+    response = run_netsec_v2_graph(
+        AgentGraphRunRequest(
+            initial_state=NetSecAgentGlobalState(
+                engagement_id="eng-1",
+                operator_intent="continue approved target",
+                scope_snapshot_id="scope-1",
+                approved_asset_ids=("asset-1",),
+                web_assessment_id="assessment-1",
+                selected_target_ids=("asset-1",),
+                host_run_ids=("host-run-1",),
+                evidence_refs=("ev-1",),
+            ),
+        )
+    )
+
+    assert response.status == "completed"
+    assert response.final_state.current_node == "report_recovery"
+    assert response.final_state.current_phase == "reporting"
+    assert [item.node_id for item in response.node_runs] == [
+        "operator_intake",
+        "scope_confirmation",
+        "web_asset_discovery",
+        "web_surface_assessment",
+        "target_selection",
+        "host_pentest",
+        "evidence_judge",
+        "skill_distiller",
+        "report_recovery",
+    ]
+
+
 def test_langgraph_compile_reports_missing_dependency_or_compiles() -> None:
     try:
         graph = compile_netsec_v2_langgraph()
@@ -96,3 +149,18 @@ def test_control_plane_exposes_agent_framework_overview() -> None:
     assert payload["status"]["schema_version"] == "netsec.agent_framework_status/1"
     assert payload["graph"]["framework_target"] == "langgraph_state_graph"
     assert payload["migration_plan"]["current_phase"] == "adapter_alpha"
+
+    graph_response = client.post(
+        "/agent-framework/graph:dry-run",
+        json={
+            "initial_state": {
+                "engagement_id": "eng-1",
+                "operator_intent": "test example.com",
+                "candidate_asset_ids": ["asset-candidate-1"],
+            }
+        },
+    )
+    assert graph_response.status_code == 200
+    graph_payload = graph_response.json()
+    assert graph_payload["status"] == "interrupted"
+    assert graph_payload["pending_interrupts"][0]["node_id"] == "scope_confirmation"

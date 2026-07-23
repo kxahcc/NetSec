@@ -34,10 +34,13 @@ if str(_AGENT_FRAMEWORK_ROOT) not in sys.path:
 from netsec_agent_framework import (
     AgentFrameworkMigrationPlan,
     AgentFrameworkStatus,
+    AgentGraphRunRequest,
+    AgentGraphRunResponse,
     AgentGraphSpec,
     build_netsec_v2_graph_spec,
     build_netsec_v2_migration_plan,
     detect_agent_framework_stack,
+    run_netsec_v2_graph,
 )
 from netsec_skill_service import NetSecSkill, SkillRecommendation, SkillRecommendationContext, SkillRegistry, SkillStatus
 from netsec_skill_service import (
@@ -2433,6 +2436,10 @@ def create_app(
             graph=build_netsec_v2_graph_spec(),
             migration_plan=build_netsec_v2_migration_plan(),
         )
+
+    @app.post("/agent-framework/graph:dry-run", response_model=AgentGraphRunResponse)
+    def dry_run_agent_framework_graph(request: AgentGraphRunRequest) -> AgentGraphRunResponse:
+        return run_netsec_v2_graph(request.model_copy(update={"dry_run": True}))
 
     @app.post("/flow-evals:run", response_model=FlowEvalResponse)
     def run_flow_eval(request: FlowEvalRequest) -> FlowEvalResponse:
