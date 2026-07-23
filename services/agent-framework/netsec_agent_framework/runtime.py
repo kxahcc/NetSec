@@ -85,7 +85,7 @@ class AgentGraphRunResponse(BaseModel):
     notes: tuple[str, ...] = Field(default_factory=tuple)
 
 
-def run_netsec_v2_graph(request: AgentGraphRunRequest) -> AgentGraphRunResponse:
+def run_netsec_v2_graph(request: AgentGraphRunRequest, *, node_handlers: dict[str, Any] | None = None) -> AgentGraphRunResponse:
     """Run a safe framework-level graph simulation over NetSec global state.
 
     This is intentionally dry-run by default. It validates the long-task graph
@@ -118,8 +118,8 @@ def run_netsec_v2_graph(request: AgentGraphRunRequest) -> AgentGraphRunResponse:
 
     if dependency_status.ready:
         try:
-            result = _run_langgraph_dry(request)
-            notes.append("Compiled LangGraph backend executed with NetSec dry-run service handlers.")
+            result = _run_langgraph_dry(request, node_handlers=node_handlers)
+            notes.append("Compiled LangGraph backend executed with injected NetSec node handlers.")
         except AgentFrameworkDependencyError:
             result = _run_spec_dry(request)
             backend = "spec_dry_run"
@@ -135,7 +135,11 @@ def run_netsec_v2_graph(request: AgentGraphRunRequest) -> AgentGraphRunResponse:
     )
 
 
-def _run_langgraph_dry(request: AgentGraphRunRequest) -> AgentGraphRunResponse:
+def _run_langgraph_dry(
+    request: AgentGraphRunRequest,
+    *,
+    node_handlers: dict[str, Any] | None = None,
+) -> AgentGraphRunResponse:
     spec = build_netsec_v2_graph_spec()
     nodes_by_id = {node.node_id: node for node in spec.nodes}
     state = _prepare_state(request.initial_state, request=request)
@@ -206,7 +210,7 @@ def _run_langgraph_dry(request: AgentGraphRunRequest) -> AgentGraphRunResponse:
         )
 
     graph = compile_netsec_v2_langgraph(
-        node_handlers=build_netsec_dry_run_node_handlers(),
+        node_handlers=node_handlers or build_netsec_dry_run_node_handlers(),
         entrypoint=entrypoint,
     )
     graph_state = global_state_to_langgraph_state(state)

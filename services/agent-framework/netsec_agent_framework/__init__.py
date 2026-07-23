@@ -38,6 +38,12 @@ from .langgraph_backend import (
     global_state_to_langgraph_state,
     langgraph_state_to_global_state,
 )
+from .service_handlers import (
+    AgentGraphServiceCall,
+    AgentGraphServiceCaller,
+    AgentGraphServiceResult,
+    build_service_node_handlers,
+)
 
 __all__ = [
     "AgentFrameworkComponent",
@@ -50,6 +56,9 @@ __all__ = [
     "AgentGraphNodeRunRecord",
     "AgentGraphRunRequest",
     "AgentGraphRunResponse",
+    "AgentGraphServiceCall",
+    "AgentGraphServiceCaller",
+    "AgentGraphServiceResult",
     "HostPentestLangGraphState",
     "HostPentestStageState",
     "AgentFrameworkCheckpointPolicy",
@@ -65,6 +74,7 @@ __all__ = [
     "detect_agent_framework_stack",
     "compile_host_pentest_langgraph",
     "build_netsec_dry_run_node_handlers",
+    "build_service_node_handlers",
     "global_state_to_langgraph_state",
     "host_stage_state_to_langgraph_state",
     "langgraph_state_to_global_state",

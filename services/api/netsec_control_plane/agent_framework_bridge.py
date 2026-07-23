@@ -8,7 +8,15 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from netsec_agent_framework import AgentGraphRunRequest, AgentGraphRunResponse, NetSecAgentGlobalState, run_netsec_v2_graph
+from netsec_agent_framework import (
+    AgentGraphRunRequest,
+    AgentGraphRunResponse,
+    AgentGraphServiceCall,
+    AgentGraphServiceResult,
+    NetSecAgentGlobalState,
+    build_service_node_handlers,
+    run_netsec_v2_graph,
+)
 from netsec_v2_contracts import (
     AgentEvent,
     ApprovalDecision,
@@ -257,7 +265,8 @@ def run_engagement_agent_graph_dry_run(
             fork_from_checkpoint_id=request.fork_from_checkpoint_id,
             dry_run=True,
             reason=request.reason,
-        )
+        ),
+        node_handlers=build_service_node_handlers(_engagement_graph_service_caller(state)),
     )
     event = append_engagement_agent_graph_run_event(
         store,
@@ -273,6 +282,159 @@ def run_engagement_agent_graph_dry_run(
         graph_run=graph_run,
         event=event,
     )
+
+
+def _engagement_graph_service_caller(
+    state: EngagementAgentFrameworkStateResponse,
+):
+    """Return a compact Control Plane-backed service caller for graph nodes.
+
+    This caller binds compiled LangGraph execution to real Engagement facts
+    without giving the framework package direct access to the Control Plane
+    store. It is still dry-run: it summarizes current assets, assessments,
+    handoffs, evidence, Knowledge and Skills, and prepares the same state
+    lanes that production service handlers will update after real worker runs.
+    """
+
+    source_metrics = dict(state.metrics)
+    source_warnings = tuple(state.warnings)
+
+    def caller(call: AgentGraphServiceCall, global_state: NetSecAgentGlobalState) -> AgentGraphServiceResult:
+        metrics: dict[str, int | float | str | bool] = {
+            "service_handler_source_asset_count": source_metrics.get("asset_count", 0),
+            "service_handler_source_event_count": source_metrics.get("event_count", 0),
+            "service_handler_warning_count": len(source_warnings),
+        }
+        audit_payload: dict[str, Any] = {
+            "source_sha256": state.source_sha256,
+            "netsec_service": call.netsec_service,
+            "warnings": list(source_warnings[:6]),
+        }
+        if call.node_id == "operator_intake":
+            return AgentGraphServiceResult(
+                node_id=call.node_id,
+                metrics={**metrics, "operator_intake_bound": True},
+                notes=("Operator intent and scope snapshot were derived from Control Plane event stream.",),
+                audit_payload=audit_payload,
+            )
+        if call.node_id == "scope_confirmation":
+            status = "completed" if global_state.scope_snapshot_id else "blocked"
+            return AgentGraphServiceResult(
+                node_id=call.node_id,
+                status=status,
+                blockers=() if status == "completed" else ("scope_snapshot_missing",),
+                metrics={
+                    **metrics,
+                    "candidate_asset_count": len(global_state.candidate_asset_ids),
+                    "approved_asset_count": len(global_state.approved_asset_ids),
+                },
+                notes=("ScopePolicySnapshot and asset approval facts are bound to this graph run.",),
+                audit_payload=audit_payload,
+            )
+        if call.node_id == "web_asset_discovery":
+            return AgentGraphServiceResult(
+                node_id=call.node_id,
+                status="completed" if global_state.approved_asset_ids else "deferred",
+                active_worker_ids=("passive_recon", "asset_normalization", "ownership_boundary"),
+                knowledge_refs=global_state.knowledge_refs,
+                metrics={
+                    **metrics,
+                    "approved_asset_count": len(global_state.approved_asset_ids),
+                    "candidate_asset_count": len(global_state.candidate_asset_ids),
+                },
+                notes=("Web Asset worker service boundary is bound; real discovery remains explicit worker execution.",),
+                audit_payload=audit_payload,
+            )
+        if call.node_id == "web_surface_assessment":
+            assessment_ready = bool(global_state.web_assessment_id)
+            return AgentGraphServiceResult(
+                node_id=call.node_id,
+                status="completed" if assessment_ready else "deferred",
+                active_worker_ids=("web_surface_assessment", "technology_waf", "safe_validation"),
+                evidence_refs=global_state.evidence_refs,
+                knowledge_refs=global_state.knowledge_refs,
+                skill_refs=global_state.skill_refs,
+                metrics={
+                    **metrics,
+                    "web_assessment_bound": assessment_ready,
+                    "candidate_finding_count": int(source_metrics.get("candidate_finding_count") or 0),
+                    "web_service_observation_count": int(source_metrics.get("web_service_observation_count") or 0),
+                },
+                notes=("Web assessment package, safe-validation candidates and evidence refs are bound when present.",),
+                audit_payload={
+                    **audit_payload,
+                    "web_surface": global_state.metadata.get("web_surface", {}),
+                    "candidate_finding_ids": global_state.metadata.get("candidate_finding_ids", []),
+                },
+            )
+        if call.node_id == "target_selection":
+            needs_handoff = bool(global_state.selected_target_ids and not global_state.host_run_ids)
+            return AgentGraphServiceResult(
+                node_id=call.node_id,
+                status="deferred" if needs_handoff else "completed",
+                blockers=("host_runs_not_prepared_for_selected_targets",) if needs_handoff else (),
+                metrics={
+                    **metrics,
+                    "selected_target_count": len(global_state.selected_target_ids),
+                    "host_run_count": len(global_state.host_run_ids),
+                },
+                notes=("Stage 2 handoff gate is bound to selected targets and isolated Host runs.",),
+                audit_payload=audit_payload,
+            )
+        if call.node_id == "host_pentest":
+            return AgentGraphServiceResult(
+                node_id=call.node_id,
+                status="completed" if global_state.host_run_ids else "deferred",
+                active_worker_ids=("host_pentest",),
+                evidence_refs=global_state.evidence_refs,
+                knowledge_refs=global_state.knowledge_refs,
+                skill_refs=global_state.skill_refs,
+                metrics={
+                    **metrics,
+                    "host_run_count": len(global_state.host_run_ids),
+                    "running_host_run_count": int(source_metrics.get("running_host_run_count") or 0),
+                    "terminal_host_run_count": int(source_metrics.get("terminal_host_run_count") or 0),
+                },
+                notes=("Host Pentest stage is bound as V2 Stage 2; real actions remain Host runtime responsibility.",),
+                audit_payload={
+                    **audit_payload,
+                    "tool_manifest_hashes": list(global_state.tool_manifest_hashes),
+                },
+            )
+        if call.node_id == "evidence_judge":
+            return AgentGraphServiceResult(
+                node_id=call.node_id,
+                status="completed" if global_state.evidence_refs else "deferred",
+                evidence_refs=global_state.evidence_refs,
+                metrics={**metrics, "evidence_ref_count": len(global_state.evidence_refs)},
+                notes=("Evidence Judge service boundary is bound to strict evidence refs, not raw banner claims.",),
+                audit_payload=audit_payload,
+            )
+        if call.node_id == "skill_distiller":
+            return AgentGraphServiceResult(
+                node_id=call.node_id,
+                status="completed" if global_state.evidence_refs else "deferred",
+                skill_refs=global_state.skill_refs,
+                metrics={
+                    **metrics,
+                    "skill_ref_count": len(global_state.skill_refs),
+                    "skill_distillation_candidate_count": 1 if global_state.evidence_refs else 0,
+                },
+                notes=("Skill Distiller boundary is bound; draft publication remains separate Human Gate workflow.",),
+                audit_payload=audit_payload,
+            )
+        return AgentGraphServiceResult(
+            node_id=call.node_id,
+            metrics={
+                **metrics,
+                "final_blocker_count": len(global_state.blockers),
+                "final_evidence_ref_count": len(global_state.evidence_refs),
+            },
+            notes=("Report and recovery service boundary summarized graph facts for UI and audit.",),
+            audit_payload=audit_payload,
+        )
+
+    return caller
 
 
 def append_engagement_agent_graph_run_event(

@@ -412,4 +412,10 @@ def test_engagement_backed_graph_state_reaches_host_stage_with_refs() -> None:
     assert state["knowledge_refs"] == ["kb-nginx-1"]
     assert state["skill_refs"] == ["web-safe-recon"]
     assert run_response.status_code == 200
-    assert run_response.json()["graph_run"]["final_state"]["current_node"] in {"report_recovery", "skill_distiller", "evidence_judge"}
+    graph_run = run_response.json()["graph_run"]
+    assert graph_run["final_state"]["current_node"] in {"report_recovery", "skill_distiller", "evidence_judge"}
+    if detect_agent_framework_stack().ready:
+        metadata = graph_run["final_state"]["metadata"]
+        handled_nodes = {item["node_id"] for item in metadata["service_handler_results"]}
+        assert {"host_pentest", "evidence_judge"} <= handled_nodes
+        assert metadata["last_service_handler_status"] in {"completed", "deferred"}
