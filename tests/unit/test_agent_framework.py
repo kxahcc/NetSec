@@ -2214,6 +2214,152 @@ def test_agent_worker_runner_dry_run_executes_control_plane_tool_loop() -> None:
     assert final_task["lease"]["status"] == "released"
 
 
+def test_agent_worker_runner_recorded_replay_executes_multi_turn_tool_loop(tmp_path: Path) -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            settings=ServerSettings(host="127.0.0.1", port=8000),
+        )
+    )
+    store.create_engagement(EngagementCreateRequest(engagement_id="eng-agent-worker-replay-1", root_domains=("example.test",)))
+    created = client.post(
+        "/engagements/eng-agent-worker-replay-1/agent-runtime/tasks",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "worker_kind": "web_surface",
+            "title": "Replay Web surface worker",
+            "objective": "Replay a production-shaped multi-turn Agent worker loop.",
+            "priority": 90,
+            "actor_id": "operator",
+        },
+    )
+    assert created.status_code == 200
+    task_id = created.json()["task"]["task_id"]
+
+    replay_path = tmp_path / "web_surface_replay.json"
+    replay_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "netsec.recorded_llm_replay/1",
+                "name": "web_surface_multi_turn_replay",
+                "turns": [
+                    {
+                        "match": {"worker_kind": "web_surface", "agent_role": "web_asset_intelligence"},
+                        "content": "Replay turn 1: inspect callable Web surface tools for {node_id}.",
+                        "tool_calls": [
+                            {
+                                "id": "replay-call-tool-search",
+                                "tool_id": "tool_search",
+                                "arguments": {
+                                    "query": "web surface http probing screenshot crawl",
+                                    "phase": "{phase}",
+                                    "limit": 4,
+                                    "reason": "Find approved built-in adapters before deciding the Web surface plan.",
+                                },
+                            }
+                        ],
+                        "usage": {"prompt_tokens": 310, "completion_tokens": 80},
+                    },
+                    {
+                        "match": {"worker_kind": "web_surface"},
+                        "content": "Replay turn 2: load compact current-context before finalizing.",
+                        "tool_calls": [
+                            {
+                                "id": "replay-call-current-context",
+                                "tool_id": "resource_read",
+                                "arguments": {
+                                    "uri": "netsec://current-context",
+                                    "mode": "head",
+                                    "max_chars": 2400,
+                                    "reason": "Read only the compact context slice needed for the final worker response.",
+                                },
+                            }
+                        ],
+                        "usage": {"prompt_tokens": 420, "completion_tokens": 90},
+                    },
+                    {
+                        "content": {
+                            "status": "completed",
+                            "summary": "Recorded replay completed the Web surface worker after tool discovery and focused context read.",
+                            "next_action": "Promote this replay shape to Kali DeepSeek validation with the same ToolResultEnvelope ledger.",
+                            "evidence_judgements": [],
+                            "failure_attribution": {},
+                            "repair_actions": [],
+                        },
+                        "usage": {"prompt_tokens": 530, "completion_tokens": 140},
+                    },
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    config_text = (ROOT / "configs" / "lab.example.yaml").read_text(encoding="utf-8")
+    output_root = tmp_path / "agent-worker-replay"
+    output_root.mkdir(parents=True, exist_ok=True)
+    config_path = output_root / "lab.test.yaml"
+    config_path.write_text(
+        config_text.replace("output_dir: artifacts/runs", f"output_dir: {output_root.as_posix()}/runs"),
+        encoding="utf-8",
+    )
+    http = _TestClientJsonHttp(client)
+
+    summary = run_agent_worker_runner(
+        AgentWorkerRunnerConfig(
+            control_plane_url="http://testserver",
+            engagement_id="eng-agent-worker-replay-1",
+            actor_id="agent_worker_replay_test",
+            runner_id="unit-replay-runner",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tools.example.yaml"),
+            max_tasks=1,
+            max_turns_per_task=3,
+            execute_tools=False,
+            dry_run_llm=False,
+            recorded_llm_path=str(replay_path),
+            interval_seconds=0,
+            heartbeat_enabled=True,
+            reason="unit recorded Agent worker runner replay",
+        ),
+        client=http,
+    )
+
+    assert summary.claimed_count == 1
+    assert summary.completed_count == 1
+    assert summary.failed_count == 0
+    assert summary.warnings == ()
+    assert summary.tasks[0].task_id == task_id
+    assert summary.tasks[0].status == "completed"
+    assert summary.tasks[0].turn_count == 3
+    assert summary.tasks[0].tool_call_count == 2
+    assert summary.tasks[0].envelope_count == 2
+    assert summary.tasks[0].llm_provider == "recorded_replay"
+    assert summary.tasks[0].llm_model == "web_surface_replay"
+    assert summary.tasks[0].dry_run_llm is False
+    assert summary.tasks[0].execute_tools is False
+
+    history = client.get(f"/engagements/eng-agent-worker-replay-1/agent-runtime/tasks/{task_id}/tool-loop")
+    assert history.status_code == 200
+    history_payload = history.json()
+    assert history_payload["metrics"]["turn_count"] == 3
+    assert history_payload["metrics"]["tool_call_count"] == 2
+    assert history_payload["metrics"]["tool_result_envelope_count"] == 2
+    assert history_payload["metrics"]["latest_status"] == "completed"
+    assert history_payload["turns"][0]["metadata"]["provider"]["provider"] == "recorded_replay"
+    assert history_payload["turns"][0]["tool_calls"][0]["tool_id"] == "tool_search"
+    assert history_payload["turns"][1]["tool_calls"][0]["tool_id"] == "resource_read"
+    assert history_payload["turns"][1]["tool_result_envelope_refs"]
+    assert history_payload["turns"][2]["metadata"]["usage"]["completion_tokens"] == 140
+
+    events = client.get("/engagements/eng-agent-worker-replay-1/events").json()["events"]
+    assert any(event["event_type"] == "agent_runtime.resource_read" for event in events)
+    runtime = client.get("/engagements/eng-agent-worker-replay-1/agent-runtime").json()
+    final_task = next(task for task in runtime["tasks"] if task["task_id"] == task_id)
+    assert final_task["status"] == "completed"
+    assert final_task["lease"]["status"] == "released"
+
+
 def test_engagement_graph_production_handlers_materialize_host_evidence_skill_tasks() -> None:
     store = InMemoryControlPlaneStore()
     client = TestClient(

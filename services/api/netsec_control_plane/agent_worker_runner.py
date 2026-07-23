@@ -20,6 +20,7 @@ from agent.core.tool_registry import ToolRegistry
 from agent.llm.base import LLMProvider, LLMResult, usage_from_result
 from agent.llm.factory import build_provider
 from agent.llm.fallback import FallbackLLMProvider, LLMRoute, llm_route_metadata
+from agent.llm.recorded import RecordedReplayProvider
 from agent.integrations.mcp import BOOTSTRAP_TOOL_IDS, call_registered_tool, mcp_bootstrap_model_tools
 from agent.storage.evidence import EvidenceStore
 from agent.storage.session import SessionStore
@@ -54,6 +55,8 @@ class AgentWorkerRunnerConfig:
     execute_tools: bool = False
     dry_run_llm: bool = True
     allow_model_dry_run_fallback: bool = True
+    recorded_llm_path: str = ""
+    recorded_llm_strict: bool = True
     dynamic_bootstrap_tools: bool = True
     agent_roles: tuple[str, ...] = ()
     worker_kinds: tuple[str, ...] = ()
@@ -172,7 +175,7 @@ def run_agent_worker_runner(
     skipped_count = 0
     task_summaries: list[AgentWorkerTaskSummary] = []
     warnings: list[str] = []
-    if not env_loaded and not config.dry_run_llm:
+    if not env_loaded and not _effective_dry_run_llm(config) and not config.recorded_llm_path:
         warnings.append(f"model secret file was not found or empty: {config.model_secret_path}")
 
     try:
@@ -342,7 +345,7 @@ def _run_claimed_task(
                 execution_id=execution_id,
                 llm_provider=str(provider_meta.get("provider") or ""),
                 llm_model=str(provider_meta.get("model") or ""),
-                dry_run_llm=config.dry_run_llm,
+                dry_run_llm=_effective_dry_run_llm(config),
                 execute_tools=config.execute_tools,
             )
 
@@ -426,7 +429,7 @@ def _run_claimed_task(
                 "route": route_meta,
                 "usage": usage,
                 "runner_id": runner_id,
-                "dry_run_llm": config.dry_run_llm,
+                "dry_run_llm": _effective_dry_run_llm(config),
                 "execute_tools": config.execute_tools,
             },
         )
@@ -474,7 +477,7 @@ def _run_claimed_task(
         execution_id=execution_id,
         llm_provider=str(provider_meta.get("provider") or ""),
         llm_model=str(provider_meta.get("model") or ""),
-        dry_run_llm=config.dry_run_llm,
+        dry_run_llm=_effective_dry_run_llm(config),
         execute_tools=config.execute_tools,
     )
 
@@ -495,7 +498,7 @@ class _TaskToolRuntime:
         app_config = load_app_config(config.config_path)
         apply_runtime_environment(app_config)
         self.registry = ToolRegistry.from_file(config.tools_path)
-        self.store = EvidenceStore(app_config.run.output_dir, run_id=str(task.get("host_run_id") or task.get("task_id") or "agent-worker"))
+        self.store = EvidenceStore(app_config.run.output_dir, run_id=_local_worker_artifact_run_id(task))
         self.session = SessionStore(self.store.run_dir, self.store.run_id)
         self.scope = _scope_from_envelope(envelope, fallback=app_config.scope)
         self.mode = str(envelope.get("risk_mode") or app_config.run.mode or "safe_recon")
@@ -906,7 +909,29 @@ def _build_task_provider(
         "selected_route": selected.get("selected_route") or "primary",
         "fallback_count": selected.get("fallback_count") or 0,
     }
-    if config.dry_run_llm:
+    if config.recorded_llm_path:
+        replay_path = Path(config.recorded_llm_path).expanduser()
+        provider_meta.update(
+            {
+                "provider": "recorded_replay",
+                "model": replay_path.stem,
+                "configured": replay_path.exists(),
+                "selected_route": "recorded_replay",
+                "fallback_count": 0,
+                "recorded_replay": True,
+                "recorded_replay_path": str(replay_path),
+                "recorded_replay_strict": config.recorded_llm_strict,
+            }
+        )
+        return (
+            RecordedReplayProvider.from_file(
+                replay_path,
+                context=_recorded_replay_context(envelope=envelope, task=task, role=role),
+                strict=config.recorded_llm_strict,
+            ),
+            provider_meta,
+        )
+    if _effective_dry_run_llm(config):
         provider_meta["provider"] = provider_meta.get("provider") or "dry_run"
         provider_meta["model"] = provider_meta.get("model") or "deterministic-agent-worker"
         provider_meta["dry_run"] = True
@@ -953,6 +978,10 @@ def _build_task_provider(
             ]
         )
     return provider, provider_meta
+
+
+def _effective_dry_run_llm(config: AgentWorkerRunnerConfig) -> bool:
+    return bool(config.dry_run_llm and not config.recorded_llm_path)
 
 
 def _provider_from_status(status: dict[str, Any]) -> LLMProvider:
@@ -1241,7 +1270,7 @@ def _report_task_failure(
         summary=f"Agent worker failed: {type(exc).__name__}: {exc}",
         next_action="Inspect worker logs/configuration, then retry or fork.",
         blocker="agent_worker_runtime_error",
-        dry_run_llm=config.dry_run_llm,
+        dry_run_llm=_effective_dry_run_llm(config),
         execute_tools=config.execute_tools,
     )
 
@@ -1305,7 +1334,7 @@ def _post_runner_heartbeat(
             "metadata": {
                 "runner_kind": "agent_worker_runner",
                 "execute_tools": config.execute_tools,
-                "dry_run_llm": config.dry_run_llm,
+                "dry_run_llm": _effective_dry_run_llm(config),
                 "agent_roles": ",".join(config.agent_roles),
                 "worker_kinds": ",".join(config.worker_kinds),
                 "last_task_id": str((last_task or {}).get("task_id") or ""),
@@ -1352,6 +1381,14 @@ def _target_host(value: str) -> str:
     if ":" in text and text.count(":") == 1:
         text = text.split(":", 1)[0]
     return text
+
+
+def _local_worker_artifact_run_id(task: dict[str, Any]) -> str:
+    raw = str(task.get("host_run_id") or task.get("task_id") or "agent-worker")
+    worker_kind = str(task.get("worker_kind") or task.get("agent_role") or "agent-worker")
+    safe_kind = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in worker_kind).strip("._-")[:28]
+    digest = hashlib.sha256(raw.encode("utf-8", errors="replace")).hexdigest()[:16]
+    return f"aw-{safe_kind or 'worker'}-{digest}"
 
 
 def _dry_run_tool_call(envelope: dict[str, Any]) -> dict[str, Any]:
@@ -1915,6 +1952,25 @@ def _budget_from_context(context: dict[str, Any]) -> dict[str, int | str | bool]
         "per_run_token_budget": _safe_int(model_provider.get("per_run_token_budget"), default=0),
         "selected_route": str(model_provider.get("selected_route") or ""),
         "raw_artifact_policy": "deferred_resource_read",
+    }
+
+
+def _recorded_replay_context(*, envelope: dict[str, Any], task: dict[str, Any], role: str) -> dict[str, Any]:
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    target = envelope.get("target")
+    return {
+        "engagement_id": str(envelope.get("engagement_id") or task.get("engagement_id") or ""),
+        "run_id": str(envelope.get("run_id") or task.get("host_run_id") or ""),
+        "task_id": str(task.get("task_id") or ""),
+        "agent_role": role,
+        "worker_kind": str(task.get("worker_kind") or ""),
+        "phase": str(task.get("phase") or envelope.get("node_phase") or ""),
+        "node_id": str(envelope.get("node_id") or metadata.get("host_stage_node") or task.get("worker_kind") or ""),
+        "node_title": str(envelope.get("node_title") or task.get("title") or ""),
+        "target_asset_id": str(envelope.get("target_asset_id") or ",".join(str(item) for item in task.get("target_asset_ids") or ())),
+        "target": json.dumps(target, ensure_ascii=False, default=str) if isinstance(target, (dict, list, tuple)) else str(target or ""),
+        "risk_mode": str(envelope.get("risk_mode") or ""),
+        "autonomy_mode": str(envelope.get("autonomy_mode") or ""),
     }
 
 

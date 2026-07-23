@@ -268,6 +268,19 @@ def build_parser() -> argparse.ArgumentParser:
         help="Fail the task when the configured model provider is unavailable instead of falling back to dry-run LLM.",
     )
     parser.add_argument(
+        "--agent-worker-recorded-llm",
+        default=os.getenv("NETSEC_V2_AGENT_WORKER_RECORDED_LLM", ""),
+        help=(
+            "Path to a recorded LLM replay fixture. This exercises the production Agent worker tool-loop "
+            "without calling a live model provider."
+        ),
+    )
+    parser.add_argument(
+        "--agent-worker-recorded-llm-relaxed",
+        action="store_true",
+        help="Allow recorded replay to skip non-matching fixture turns instead of failing fast.",
+    )
+    parser.add_argument(
         "--agent-worker-secret-path",
         default=os.getenv("NETSEC_V2_MODEL_SECRET_PATH", "runtime/secrets/model-provider.env"),
         help="Dotenv file containing model API keys written by the local Web/config flow.",
@@ -383,8 +396,10 @@ def main(argv: list[str] | None = None) -> int:
                     max_turns_per_task=args.agent_worker_max_turns,
                     interval_seconds=args.agent_worker_interval,
                     execute_tools=args.agent_worker_execute_tools,
-                    dry_run_llm=not args.agent_worker_real_llm,
+                    dry_run_llm=not args.agent_worker_real_llm and not bool(args.agent_worker_recorded_llm),
                     allow_model_dry_run_fallback=not args.agent_worker_no_model_dry_run_fallback,
+                    recorded_llm_path=args.agent_worker_recorded_llm,
+                    recorded_llm_strict=not args.agent_worker_recorded_llm_relaxed,
                     agent_roles=tuple(args.agent_worker_role or ()),
                     worker_kinds=tuple(args.agent_worker_kind or ()),
                     host_run_id=args.agent_worker_host_run_id,

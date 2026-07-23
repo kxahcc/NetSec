@@ -293,7 +293,7 @@ V2 现在有两类后台 runner：
 - `worker-pool-runner`：偏调度器，按 Worker Pool policy 做 safe worker tick、物化/领取/执行安全非 Host worker。
 - `agent-worker-runner`：偏真实 LLM/tool-loop 执行器，领取单个 Runtime task，拉取 `AgentNodeExecutionEnvelope`，让 LLM 决定工具调用，生成 `ToolResultEnvelope`，再把每轮 tool-loop 回写控制面。
 
-迁移到 Kali 后建议按三步走：
+迁移到 Kali 后建议按四步走：
 
 1. 先跑 dry-run Agent worker，确认控制面任务、envelope、tool-loop history、heartbeat 和 lease release 都正常，不调用真实模型、不执行 Kali 工具：
 
@@ -305,7 +305,20 @@ python -m netsec_control_plane \
   --agent-worker-max-turns 2
 ```
 
-2. 配好 Web/API 中的 model provider 或 `runtime/secrets/model-provider.env` 后，再启用真实 LLM，但仍不执行真实工具，让模型只走工具发现和计划回写：
+2. 用 recorded LLM replay 验证多轮 function calling、`ToolResultEnvelope`、`resource_read` 和 tool-loop ledger。该模式不调用真实模型，也不执行真实 Kali 工具，但走真实 Agent worker runner：
+
+```bash
+python -m netsec_control_plane \
+  --agent-worker-run <engagement_id> \
+  --control-plane-url http://127.0.0.1:8765 \
+  --agent-worker-recorded-llm runtime/replays/web_surface_replay.json \
+  --agent-worker-max-tasks 1 \
+  --agent-worker-max-turns 3
+```
+
+Replay fixture 使用 `netsec.recorded_llm_replay/1`，每个 turn 可包含 `match`、`content`、`tool_calls` 和 `usage`；`tool_calls` 使用 OpenAI function-call 形状或简写 `{tool_id, arguments}`。默认 strict 模式会在 worker kind/role 不匹配、fixture 耗尽或调用不可用工具时失败；确需调试可加 `--agent-worker-recorded-llm-relaxed`。
+
+3. 配好 Web/API 中的 model provider 或 `runtime/secrets/model-provider.env` 后，再启用真实 LLM，但仍不执行真实工具，让模型只走工具发现和计划回写：
 
 ```bash
 python -m netsec_control_plane \
@@ -316,7 +329,7 @@ python -m netsec_control_plane \
   --agent-worker-max-turns 4
 ```
 
-3. 确认工具 registry、scope、速率、授权目标和 dry-run tool-loop 都正确后，再显式启用真实 Tool Runtime：
+4. 确认工具 registry、scope、速率、授权目标和 dry-run/replay tool-loop 都正确后，再显式启用真实 Tool Runtime：
 
 ```bash
 python -m netsec_control_plane \
