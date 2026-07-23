@@ -356,6 +356,7 @@ def test_control_plane_builds_agent_framework_state_from_engagement_events() -> 
     )
 
     state_response = client.get("/engagements/eng-framework-state-1/agent-framework/state")
+    context_response = client.get("/engagements/eng-framework-state-1/agent-context/preflight")
     run_response = client.post(
         "/engagements/eng-framework-state-1/agent-framework/graph:dry-run",
         json={"explicit_goal": "Assess example.test from current engagement state", "max_nodes": 6},
@@ -367,6 +368,11 @@ def test_control_plane_builds_agent_framework_state_from_engagement_events() -> 
     assert state_payload["global_state"]["current_node"] == "scope_confirmation"
     assert state_payload["global_state"]["candidate_asset_ids"] == [ingestion.assets[0].asset_id]
     assert state_payload["global_state"]["context_cache_key"]
+    assert context_response.status_code == 200
+    if detect_agent_framework_stack().ready:
+        framework_context = context_response.json()["framework_context_assembly"]
+        assert framework_context["schema_version"] == "netsec.agent_context_assembly/1"
+        assert framework_context["compression_policy"]["strategy"] == "pinned_hot_retrieved_deferred"
     assert run_response.status_code == 200
     assert run_response.json()["graph_run"]["status"] == "interrupted"
     assert run_response.json()["graph_run"]["pending_interrupts"][0]["interrupt_id"] == "approve_assets"

@@ -32,6 +32,7 @@ if str(_AGENT_FRAMEWORK_ROOT) not in sys.path:
     sys.path.insert(0, str(_AGENT_FRAMEWORK_ROOT))
 
 from netsec_agent_framework import (
+    AgentContextAssemblyOutput,
     AgentFrameworkMigrationPlan,
     AgentFrameworkStatus,
     AgentGraphRunRequest,
@@ -39,11 +40,13 @@ from netsec_agent_framework import (
     AgentGraphSpec,
     NetSecAgentGlobalState,
     build_host_pentest_graph_spec,
+    build_agent_context_assembly_chain,
     build_netsec_v2_graph_spec,
     build_netsec_v2_migration_plan,
     detect_agent_framework_stack,
     run_netsec_v2_graph,
 )
+from netsec_agent_framework.langchain_adapters import AgentFrameworkDependencyError as AgentFrameworkAdapterDependencyError
 from netsec_skill_service import NetSecSkill, SkillRecommendation, SkillRecommendationContext, SkillRegistry, SkillStatus
 from netsec_skill_service import (
     SkillDistillationCheck,
@@ -1093,6 +1096,7 @@ class AgentContextResponse(BaseModel):
     conversation_memory: ConversationMemorySnapshot
     model_provider: RoleModelProviderStatus | None = None
     context_plan: AgentContextPackPlan
+    framework_context_assembly: AgentContextAssemblyOutput | None = None
     runtime_context: AgentRuntimeContext
     tool_catalog: AgentToolCapabilityCatalog
     skill_context: SkillRecommendationContext
@@ -6407,6 +6411,25 @@ def _build_agent_context_response(
     }
     context_fingerprint = _agent_context_fingerprint(payload_for_hash)
     runtime_context = runtime_context.model_copy(update={"context_fingerprint": context_fingerprint})
+    framework_context_assembly = _build_framework_context_assembly(
+        engagement_id=engagement_id,
+        agent_role=agent_role,
+        flow_state=flow_state,
+        explicit_goal=effective_request.explicit_goal,
+        scope_snapshot=engagement.scope_snapshot,
+        assets=assets,
+        target_assets=target_assets,
+        assessment=assessment,
+        host_run=host_run,
+        events=events,
+        context_plan=context_plan,
+        tool_catalog=tool_catalog,
+        knowledge_query=knowledge_query,
+        knowledge_hits=knowledge_hits,
+        skill_recommendations=skill_recommendations,
+        conversation_memory=conversation_memory,
+        context_cache_key=intake_history.context_cache.cache_key,
+    )
     return AgentContextResponse(
         engagement_id=engagement_id,
         agent_role=agent_role,
@@ -6424,6 +6447,7 @@ def _build_agent_context_response(
         conversation_memory=conversation_memory,
         model_provider=model_provider,
         context_plan=context_plan,
+        framework_context_assembly=framework_context_assembly,
         runtime_context=runtime_context,
         tool_catalog=tool_catalog,
         skill_context=skill_context,
@@ -6435,6 +6459,167 @@ def _build_agent_context_response(
         prompt_brief=prompt_brief,
         context_fingerprint=context_fingerprint,
     )
+
+
+def _build_framework_context_assembly(
+    *,
+    engagement_id: str,
+    agent_role: str,
+    flow_state: FlowStateResponse,
+    explicit_goal: str | None,
+    scope_snapshot: ScopePolicySnapshot,
+    assets: tuple[Asset, ...],
+    target_assets: tuple[Asset, ...],
+    assessment: WebAssessmentRecord | None,
+    host_run: HostRunRecord | None,
+    events: tuple[AgentEvent, ...],
+    context_plan: AgentContextPackPlan,
+    tool_catalog: AgentToolCapabilityCatalog,
+    knowledge_query: KnowledgeQuery,
+    knowledge_hits: tuple[KnowledgeSearchHit, ...],
+    skill_recommendations: tuple[SkillRecommendation, ...],
+    conversation_memory: ConversationMemorySnapshot,
+    context_cache_key: str,
+) -> AgentContextAssemblyOutput | None:
+    try:
+        evidence_refs = collect_evidence_refs(
+            assessment_refs=assessment.evidence_refs if assessment else (),
+            host_events=events,
+        )
+        candidate_asset_ids = tuple(asset.asset_id for asset in assets if asset.status is AssetStatus.CANDIDATE)
+        approved_asset_ids = tuple(asset.asset_id for asset in assets if asset.status is AssetStatus.APPROVED)
+        selected_target_ids = tuple(asset.asset_id for asset in target_assets)
+        skill_refs = tuple(
+            _dedupe_terms(
+                [
+                    *[
+                        str(getattr(recommendation.skill, "name", "") or "")
+                        for recommendation in skill_recommendations
+                    ],
+                    *(
+                        list(host_run.handoff.skill_refs)
+                        if host_run is not None and getattr(host_run, "handoff", None) is not None
+                        else []
+                    ),
+                ]
+            )
+        )
+        knowledge_refs = tuple(_knowledge_hit_source_id(hit) for hit in knowledge_hits if _knowledge_hit_source_id(hit))
+        memory_refs = tuple(
+            str(getattr(item, "memory_id", "") or "")
+            for item in conversation_memory.retained_items[:16]
+            if getattr(item, "memory_id", "")
+        )
+        global_state = NetSecAgentGlobalState(
+            engagement_id=engagement_id,
+            current_node=_agent_framework_node_for_phase(flow_state.current_phase),
+            current_phase=flow_state.current_phase,
+            autonomy_mode=_autonomy_mode_for_context_plan(context_plan),
+            operator_intent=explicit_goal or "",
+            scope_snapshot_id=scope_snapshot.snapshot_id,
+            candidate_asset_ids=candidate_asset_ids,
+            approved_asset_ids=approved_asset_ids,
+            web_assessment_id=_framework_web_assessment_id(assessment),
+            selected_target_ids=selected_target_ids,
+            host_run_ids=(host_run.run_id,) if host_run else (),
+            evidence_refs=tuple(ref.evidence_id for ref in evidence_refs),
+            knowledge_refs=knowledge_refs,
+            skill_refs=skill_refs,
+            loaded_skill_names=skill_refs,
+            conversation_memory_refs=memory_refs,
+            context_cache_key=context_cache_key,
+            blockers=flow_state.blockers,
+            next_action=flow_state.recommended_actions[0] if flow_state.recommended_actions else "",
+            metrics={
+                "context_plan_warning_count": len(context_plan.warnings),
+                "knowledge_hit_count": len(knowledge_hits),
+                "skill_recommendation_count": len(skill_recommendations),
+                "target_asset_count": len(target_assets),
+            },
+            metadata={
+                "source": "control_plane_agent_context_response",
+                "flow_ready_for_handoff": flow_state.ready_for_handoff,
+                "context_fingerprint_source": "agent_context_response",
+            },
+        )
+
+        def current_hits_search(query: str, filters: dict[str, Any]) -> list[dict[str, Any]]:
+            return [hit.model_dump(mode="json") for hit in knowledge_hits]
+
+        chain = build_agent_context_assembly_chain(knowledge_search=current_hits_search)
+        output = chain.invoke(
+            {
+                "global_state": global_state,
+                "agent_role": agent_role,
+                "current_phase": flow_state.current_phase,
+                "objective": explicit_goal or context_plan.objective,
+                "context_plan": context_plan.model_dump(mode="json"),
+                "tool_catalog": tool_catalog.model_dump(mode="json"),
+                "knowledge_query": " ".join(context_plan.query_focus),
+                "knowledge_filters": {"agent_role": agent_role, "current_phase": flow_state.current_phase},
+                "selected_skill_refs": skill_refs,
+                "conversation_memory_refs": memory_refs,
+            }
+        )
+        return AgentContextAssemblyOutput.model_validate(output)
+    except AgentFrameworkAdapterDependencyError:
+        return None
+
+
+def _agent_framework_node_for_phase(current_phase: str) -> str:
+    if current_phase in {"scope_confirmation", "asset_review"}:
+        return "scope_confirmation"
+    if current_phase in {"asset_discovery", "passive_discovery"}:
+        return "web_asset_discovery"
+    if current_phase in {"web_surface_assessment", "web_surface_coverage", "safe_validation"}:
+        return "web_surface_assessment"
+    if current_phase in {"stage2_handoff", "host_run_start"}:
+        return "target_selection"
+    if current_phase in {"host_pentest_running", "host_run_review", "host_pentest"}:
+        return "host_pentest"
+    if current_phase in {"evidence_judge", "report"}:
+        return "evidence_judge" if current_phase == "evidence_judge" else "report_recovery"
+    return "operator_intake"
+
+
+def _framework_web_assessment_id(assessment: WebAssessmentRecord | None) -> str:
+    if assessment is None:
+        return ""
+    seed = {
+        "engagement_id": assessment.engagement_id,
+        "asset_ids": list(assessment.asset_ids),
+        "updated_at": assessment.updated_at.isoformat(),
+        "evidence_ids": [ref.evidence_id for ref in assessment.evidence_refs],
+    }
+    encoded = json.dumps(seed, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")
+    return f"web-assessment-{hashlib.sha256(encoded).hexdigest()[:16]}"
+
+
+def _knowledge_hit_source_id(hit: KnowledgeSearchHit) -> str:
+    return str(hit.source.source_id or "")
+
+
+def _autonomy_mode_for_context_plan(context_plan: AgentContextPackPlan) -> str:
+    policy = context_plan.llm_contract.state_control_policy
+    if "lab_expansive" in policy:
+        return "lab_expansive"
+    if "balanced_verification" in policy:
+        return "balanced_verification"
+    if "operator_gated" in policy:
+        return "operator_gated"
+    return "bounded_exploration"
+
+
+def _dedupe_terms(values: Iterable[str]) -> tuple[str, ...]:
+    seen: set[str] = set()
+    result: list[str] = []
+    for raw in values:
+        value = str(raw or "").strip()
+        if not value or value in seen:
+            continue
+        seen.add(value)
+        result.append(value)
+    return tuple(result)
 
 
 def _engagement_summary(
