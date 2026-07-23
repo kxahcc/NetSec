@@ -80,6 +80,7 @@ def build_engagement_report(
         _finding_section(candidate_findings),
         _evidence_section(all_evidence_refs),
         _host_run_section(host_runs, host_syncs_by_run=host_syncs_by_run),
+        _host_tool_runtime_section(host_runs),
         _host_evidence_section(host_evidence_syncs),
         _agent_action_section(agent_actions),
         _runtime_dispatch_decision_section(dispatch_decisions),
@@ -104,6 +105,7 @@ def build_engagement_report(
             1 for action in agent_actions if (action.source_plan_id or "").startswith("runtime-task:")
         ),
         "runtime_dispatch_decision_count": len(dispatch_decisions),
+        "host_tool_runtime_manifest_count": sum(1 for run in host_runs if _host_tool_runtime_manifest_summary(run).get("available")),
         "latest_runtime_dispatch_decision_severity": dispatch_decisions[0]["severity"] if dispatch_decisions else "unavailable",
         "latest_runtime_dispatch_problem_count": int(dispatch_decisions[0]["problem_count"]) if dispatch_decisions else 0,
         "latest_runtime_dispatch_missing_tool_count": len(dispatch_decisions[0]["missing_required_tool_ids"]) if dispatch_decisions else 0,
@@ -374,6 +376,69 @@ def _host_run_llm_summary(run: HostRunRecord) -> dict[str, Any]:
         "llm_budget_status": str(budget.get("status") or "unavailable"),
         "llm_budget_remaining_tokens": budget.get("remaining_tokens"),
         "llm_last_route": _route_label(route),
+    }
+
+
+def _host_tool_runtime_section(host_runs: tuple[HostRunRecord, ...]) -> ReportSection:
+    summaries = [_host_tool_runtime_manifest_summary(run) for run in host_runs]
+    available = [item for item in summaries if item.get("available")]
+    if not available:
+        return ReportSection(
+            section_id="host_tool_runtime",
+            title="Host Tool Runtime manifest",
+            summary="No Host Tool Runtime manifest has been synced or persisted yet.",
+        )
+    return ReportSection(
+        section_id="host_tool_runtime",
+        title="Host Tool Runtime manifest",
+        summary=(
+            "Per-Host-run Tool Runtime envelope: bootstrap function tools, native Kali adapters, "
+            "missing tool repairs, gated tools, and optional external MCP connector visibility."
+        ),
+        items=_bounded_items(available),
+    )
+
+
+def _host_tool_runtime_manifest_summary(run: HostRunRecord) -> dict[str, Any]:
+    run_dir = _host_run_dir(run)
+    if run_dir is None:
+        return {"run_id": run.run_id, "available": False}
+    try:
+        session = SessionStore.open_existing(run_dir, run.run_id)
+        manifest = session.load_tool_runtime_manifest() or {}
+    except (OSError, json.JSONDecodeError):
+        manifest = {}
+    if not manifest:
+        return {"run_id": run.run_id, "available": False}
+    metrics = manifest.get("metrics") if isinstance(manifest.get("metrics"), dict) else {}
+    native_tools = manifest.get("registered_native_tools") if isinstance(manifest.get("registered_native_tools"), list) else []
+    missing_native_tools = [
+        str(item.get("tool_id") or "")
+        for item in native_tools
+        if isinstance(item, dict)
+        and item.get("availability") == "missing"
+        and str(item.get("tool_id") or "")
+    ][:8]
+    top_native_tools = [
+        str(item.get("tool_id") or "")
+        for item in native_tools[:8]
+        if isinstance(item, dict) and str(item.get("tool_id") or "")
+    ]
+    return {
+        "run_id": run.run_id,
+        "available": True,
+        "manifest_hash": str(manifest.get("manifest_hash") or ""),
+        "runtime_model": str(manifest.get("runtime_model") or ""),
+        "phase": str(manifest.get("phase") or ""),
+        "mode": str(manifest.get("mode") or ""),
+        "bootstrap_tool_count": _int_value(metrics.get("bootstrap_tool_count")),
+        "registered_native_tool_count": _int_value(metrics.get("registered_native_tool_count")),
+        "missing_native_tool_count": _int_value(metrics.get("missing_native_tool_count")),
+        "gated_native_tool_count": _int_value(metrics.get("gated_native_tool_count")),
+        "external_mcp_tool_count": _int_value(metrics.get("external_mcp_tool_count")),
+        "top_native_tools": top_native_tools,
+        "missing_native_tools": missing_native_tools,
+        "warnings": [str(item) for item in (manifest.get("warnings") or [])[:5] if str(item).strip()],
     }
 
 

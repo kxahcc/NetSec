@@ -26,6 +26,7 @@ from agent.integrations.tool_runtime_client import (
     build_tool_runtime_client,
     tool_runtime_client_snapshot,
 )
+from agent.integrations.tool_runtime_manifest import HostToolRuntimeManifestConfig, build_host_tool_runtime_manifest
 from agent.integrations.skills import export_run_skill
 from agent.mcp_server import handle_request
 from agent.reports.writer import write_run_reports
@@ -368,6 +369,48 @@ def test_native_tool_runtime_client_lists_and_calls_tools(tmp_path: Path) -> Non
     transcript = session.load_transcript()
     assert any(entry["event_type"] == "tool_runtime_tools_list" for entry in transcript)
     assert any(entry["event_type"] == "tool_runtime_tool_call" for entry in transcript)
+
+
+def test_host_tool_runtime_manifest_describes_native_boundary(tmp_path: Path) -> None:
+    config = _write_config(tmp_path)
+    registry = ToolRegistry.from_file("configs/tools.example.yaml")
+
+    manifest = build_host_tool_runtime_manifest(
+        registry=registry,
+        config_path=config,
+        tools_path="configs/tools.example.yaml",
+        config=HostToolRuntimeManifestConfig(phase="service_enumeration", mode="safe_recon"),
+        client_snapshot={"kind": "native_tool_runtime_client"},
+    ).as_dict()
+
+    assert manifest["schema_version"] == "netsec.host_tool_runtime_manifest/1"
+    assert manifest["runtime_model"] == "builtin_function_tools_plus_native_kali_adapters_with_optional_external_mcp_clients"
+    assert "native Tool Runtime" in manifest["boundary_policy"]["external_mcp"] or "MCP" in manifest["boundary_policy"]["external_mcp"]
+    assert any(item["tool_id"] == "tool_search" for item in manifest["bootstrap_tools"])
+    assert any(item["tool_id"] == "nmap_service_scan" for item in manifest["registered_native_tools"])
+    assert manifest["metrics"]["bootstrap_tool_count"] >= 5
+    assert manifest["metrics"]["registered_native_tool_count"] >= 1
+
+
+def test_orchestrator_writes_host_tool_runtime_manifest_snapshot(tmp_path: Path) -> None:
+    config = _write_config(tmp_path)
+    orchestrator = RunOrchestrator(
+        config_path=str(config),
+        tools_path="configs/tools.example.yaml",
+        execute=False,
+        planner="deepseek",
+        provider=_FakeProvider(),
+    )
+
+    state = orchestrator.run(target="192.168.78.130", max_steps=1)
+    session = SessionStore.open_existing(tmp_path / "runs" / state.run_id, state.run_id)
+    manifest = session.load_tool_runtime_manifest()
+    index = session.load_session_index()
+
+    assert manifest is not None
+    assert manifest["schema_version"] == "netsec.host_tool_runtime_manifest/1"
+    assert manifest["client"]["kind"] == "native_tool_runtime_client"
+    assert index["tool_runtime_manifest_hash"] == manifest["manifest_hash"]
 
 
 def test_tool_runtime_builder_defaults_to_first_party_native_client(tmp_path: Path) -> None:
@@ -768,6 +811,11 @@ def test_cli_mcp_tools_and_skills_list(tmp_path: Path, capsys) -> None:
 
     assert main(["--config", str(config), "tool-runtime", "tools", "--phase", "service_enumeration"]) == 0
     assert "nmap_service_scan" in capsys.readouterr().out
+
+    assert main(["--config", str(config), "tool-runtime", "manifest", "--phase", "service_enumeration"]) == 0
+    manifest_out = capsys.readouterr().out
+    assert "NetSec Agent Tool Runtime Manifest" in manifest_out
+    assert "nmap_service_scan" in manifest_out
 
     assert main(["--config", str(config), "skills", "list", "--output-dir", str(skills_root)]) == 0
     assert "example-skill" in capsys.readouterr().out

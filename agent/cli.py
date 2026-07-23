@@ -39,6 +39,7 @@ from agent.core.tool_registry import ToolRegistry
 from agent.core.targets import candidate_rows, format_candidate_table
 from agent.core.skills import load_skill_by_name, load_skill_memory, search_skills
 from agent.core.tool_discovery import discover_known_tools
+from agent.core.v2_context import load_v2_agent_context_file
 from agent.integrations.mcp import (
     mcp_prompt_content,
     mcp_prompt_descriptors,
@@ -48,6 +49,7 @@ from agent.integrations.mcp import (
     registry_to_mcp_tools,
 )
 from agent.integrations.skills import export_run_skill
+from agent.integrations.tool_runtime_manifest import HostToolRuntimeManifestConfig, build_host_tool_runtime_manifest
 from agent.reports.bundle import export_run_bundle
 from agent.llm.factory import build_provider
 from agent.storage.evidence import EvidenceStore
@@ -335,6 +337,16 @@ def _add_tool_runtime_inspection_subcommands(
     tools.add_argument("--no-bootstrap", action="store_true", help="Do not include bootstrap tools in the descriptor list")
     runtime = subcommands.add_parser("runtime", help="Print Tool Runtime resources and run/session views")
     runtime.add_argument("--json", action="store_true", help="Print machine-readable runtime output")
+    manifest = subcommands.add_parser("manifest", help="Print the Host Tool Runtime manifest given to V2 Host runs")
+    manifest.add_argument("--phase", default="", help="Current Host phase used to scope registered native tools")
+    manifest.add_argument("--json", action="store_true", help="Print machine-readable manifest output")
+    manifest.add_argument("--max-tools", type=int, default=24, help="Maximum registered native tools to include")
+    manifest.add_argument(
+        "--agent-context-file",
+        "--v2-context-file",
+        dest="agent_context_file",
+        help="Optional V2 Agent Context Pack JSON to include tool catalog / external MCP preflight summary",
+    )
     resources = subcommands.add_parser("resources", help="Print Tool Runtime resource descriptors")
     resources.add_argument("--json", action="store_true", help="Print machine-readable resource descriptors")
     resource = subcommands.add_parser("resource", help="Read one Tool Runtime resource payload")
@@ -1005,6 +1017,77 @@ def _cmd_tool_runtime_inspection(args: argparse.Namespace, *, legacy_mcp: bool) 
             print(f"  run_id: {payload['latest_session'].get('run_id')}")
             print(f"  resume_ready: {payload['latest_session'].get('resume_ready')}")
             print(f"  checkpoint_count: {payload['latest_session'].get('checkpoint_count')}")
+        return 0
+    if args.mcp_command == "manifest":
+        app_config = load_app_config(args.config)
+        apply_runtime_environment(app_config)
+        registry = ToolRegistry.from_file(args.tools)
+        v2_context = load_v2_agent_context_file(getattr(args, "agent_context_file", None))
+        manifest = build_host_tool_runtime_manifest(
+            registry=registry,
+            config_path=args.config,
+            tools_path=args.tools,
+            config=HostToolRuntimeManifestConfig(
+                phase=getattr(args, "phase", "") or "",
+                mode=app_config.run.mode,
+                max_tools=getattr(args, "max_tools", 24),
+                reason="cli_tool_runtime_manifest",
+            ),
+            client_snapshot={
+                "kind": "native_tool_runtime_client",
+                "transport": "native_in_process",
+                "tool_runtime_model": "builtin_functions_plus_native_adapters",
+                "config_path": str(args.config),
+                "tools_path": str(args.tools),
+            },
+            v2_agent_context=v2_context,
+        ).as_dict()
+        if args.json:
+            print(json.dumps(manifest, ensure_ascii=False, indent=2, default=str))
+            return 0
+        print("NetSec Agent MCP Bridge Manifest" if legacy_mcp else "NetSec Agent Tool Runtime Manifest")
+        print("=================================" if legacy_mcp else "===================================")
+        print(f"schema: {manifest.get('schema_version')}")
+        print(f"runtime: {manifest.get('runtime_model')}")
+        print(f"phase: {manifest.get('phase') or 'all'}  mode: {manifest.get('mode')}")
+        print(f"hash: {manifest.get('manifest_hash')}")
+        metrics = manifest.get("metrics") if isinstance(manifest.get("metrics"), dict) else {}
+        print(
+            "tools: "
+            f"bootstrap={metrics.get('bootstrap_tool_count', 0)} "
+            f"native={metrics.get('registered_native_tool_count', 0)} "
+            f"missing={metrics.get('missing_native_tool_count', 0)} "
+            f"external_mcp={metrics.get('external_mcp_tool_count', 0)}"
+        )
+        v2_context_summary = manifest.get("v2_context") if isinstance(manifest.get("v2_context"), dict) else {}
+        if v2_context_summary.get("context_fingerprint"):
+            print(
+                "v2_context: "
+                f"{v2_context_summary.get('engagement_id')} "
+                f"role={v2_context_summary.get('agent_role')} "
+                f"phase={v2_context_summary.get('current_phase')}"
+            )
+        warnings = manifest.get("warnings") if isinstance(manifest.get("warnings"), list) else []
+        if warnings:
+            print("")
+            print("Warnings:")
+            for warning in warnings:
+                print(f"- {warning}")
+        print("")
+        print("Bootstrap:")
+        for item in manifest.get("bootstrap_tools", [])[:8]:
+            if isinstance(item, dict):
+                print(f"- {item.get('tool_id')}: {item.get('description')}")
+        print("")
+        print("Native adapters:")
+        for item in manifest.get("registered_native_tools", [])[:12]:
+            if isinstance(item, dict):
+                print(
+                    f"- {item.get('tool_id')} "
+                    f"risk={item.get('risk_level')} "
+                    f"availability={item.get('availability')} "
+                    f"binary={item.get('binary')}"
+                )
         return 0
     if args.mcp_command == "resources":
         payload = {"resources": mcp_resource_descriptors(config_path=args.config, tools_path=args.tools)}

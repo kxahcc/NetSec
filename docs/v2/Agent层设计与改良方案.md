@@ -253,28 +253,33 @@ V1 的问题不是“不够能打”，而是它还缺少真正成熟 agent 必�
 
 ### 7.2 改良方式
 
-不破坏 V1 内核，只在外面加层：
+Host Pentest Agent 的 V2 主路径可以改造 V1 中不合理、手工化或与成熟 agent substrate 冲突的部分。保留的是 `present` legacy 输出语义和既有能力资产，不保留内部 MCP 化、固定实验路径、手工 export、上下文过载、工具裸调用等早期原型形态。
+
+改良方向：
 
 - 把运行时知识和 approved Skills 注入 prompt/context
 - 把工具调用改成“先发现、再选择、再执行、再复盘”
 - 把失败观察接到 critic / flow judge / repair loop
 - 把 run/session/evidence 通过 control plane 镜像出来
+- 把本地 Kali 工具、shell、文件、搜索、Metasploit、listener 和 helper 统一放进 native Tool Runtime
+- 把 MCP 保留为 external connector，只有用户配置、probe、审核后的 server tool 才进入模型可见目录
 
 ### 7.3 与 `present` 的关系
 
 `present` 保持 legacy 冻结，不能因为 V2 升级而漂移。
 
-V2 只改：
+V2 主路径要改：
 
 - 新入口
 - 新控制面
 - 新知识/Skill/Readiness/报告视图
 - 新 handoff 流程
+- Host runtime 的工具目录、上下文加载、模型预算、失败修复、证据同步和恢复链路
 
 不改：
 
 - `present` 的旧输出语义
-- V1 的基本行为边界
+- 既有可复用 Host 渗透能力中经过验证的证据标准和安全 gate
 
 ## 8. Web UI 如何管理前后两块
 

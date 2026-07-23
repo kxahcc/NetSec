@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -97,6 +98,11 @@ class HostRunRecoverySessionIndex(BaseModel):
     llm_usage_totals: dict[str, int] = Field(default_factory=dict)
     llm_budget: dict[str, Any] = Field(default_factory=dict)
     llm_last_route: dict[str, Any] = Field(default_factory=dict)
+    tool_runtime_manifest_path: str = ""
+    tool_runtime_manifest_snapshot: str = ""
+    tool_runtime_manifest_hash: str = ""
+    tool_runtime_manifest_phase: str = ""
+    tool_runtime_manifest_runtime_model: str = ""
 
 
 class HostRunRecoveryLLMUsage(BaseModel):
@@ -110,6 +116,26 @@ class HostRunRecoveryLLMUsage(BaseModel):
     last_route: dict[str, Any] = Field(default_factory=dict)
     routes: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     path: str = ""
+
+
+class HostRunToolRuntimeManifestSummary(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    available: bool = False
+    path: str = ""
+    snapshot_path: str = ""
+    manifest_hash: str = ""
+    runtime_model: str = ""
+    phase: str = ""
+    mode: str = ""
+    bootstrap_tool_count: int = 0
+    registered_native_tool_count: int = 0
+    missing_native_tool_count: int = 0
+    gated_native_tool_count: int = 0
+    external_mcp_tool_count: int = 0
+    top_native_tools: tuple[str, ...] = Field(default_factory=tuple)
+    missing_native_tools: tuple[str, ...] = Field(default_factory=tuple)
+    warnings: tuple[str, ...] = Field(default_factory=tuple)
 
 
 class HostRunSnapshotCheck(BaseModel):
@@ -138,6 +164,7 @@ class HostRunRecoveryResponse(BaseModel):
     latest_checkpoint: HostRunRecoveryCheckpointSummary | None = None
     latest_recap: dict[str, Any] | None = None
     llm_usage: HostRunRecoveryLLMUsage = Field(default_factory=HostRunRecoveryLLMUsage)
+    tool_runtime_manifest: HostRunToolRuntimeManifestSummary = Field(default_factory=HostRunToolRuntimeManifestSummary)
 
 
 def build_host_run_recovery_response(
@@ -173,6 +200,7 @@ def build_host_run_recovery_response(
     replay_summary = session.build_replay_summary(limit=limit)
     flow = HostRunRecoveryFlowSummary.model_validate(replay_summary.get("flow", {}))
     llm_usage = HostRunRecoveryLLMUsage.model_validate(replay_summary.get("llm_usage", {}))
+    tool_runtime_manifest = _tool_runtime_manifest_summary(session, session_index)
     checkpoint_summaries = tuple(
         _mark_latest_checkpoint(
             HostRunRecoveryCheckpointSummary.model_validate(item),
@@ -204,6 +232,7 @@ def build_host_run_recovery_response(
         latest_checkpoint=latest_checkpoint,
         latest_recap=latest_recap if isinstance(latest_recap, dict) else None,
         llm_usage=llm_usage,
+        tool_runtime_manifest=tool_runtime_manifest,
     )
 
 
@@ -227,3 +256,58 @@ def _mark_latest_checkpoint(
     if latest_checkpoint_path and checkpoint.checkpoint_path == latest_checkpoint_path:
         return checkpoint.model_copy(update={"is_latest": True})
     return checkpoint
+
+
+def _tool_runtime_manifest_summary(
+    session: SessionStore,
+    session_index: HostRunRecoverySessionIndex,
+) -> HostRunToolRuntimeManifestSummary:
+    try:
+        manifest = session.load_tool_runtime_manifest() or {}
+    except (OSError, json.JSONDecodeError):
+        manifest = {}
+    if not manifest:
+        return HostRunToolRuntimeManifestSummary(
+            path=session_index.tool_runtime_manifest_path,
+            snapshot_path=session_index.tool_runtime_manifest_snapshot,
+            manifest_hash=session_index.tool_runtime_manifest_hash,
+        )
+    metrics = manifest.get("metrics") if isinstance(manifest.get("metrics"), dict) else {}
+    native_tools = manifest.get("registered_native_tools") if isinstance(manifest.get("registered_native_tools"), list) else []
+    top_native_tools = tuple(
+        str(item.get("tool_id") or "")
+        for item in native_tools[:8]
+        if isinstance(item, dict) and str(item.get("tool_id") or "")
+    )
+    missing_native_tools = tuple(
+        str(item.get("tool_id") or "")
+        for item in native_tools
+        if isinstance(item, dict)
+        and item.get("availability") == "missing"
+        and str(item.get("tool_id") or "")
+    )[:8]
+    warnings = tuple(str(item) for item in (manifest.get("warnings") or [])[:8] if str(item).strip())
+    return HostRunToolRuntimeManifestSummary(
+        available=True,
+        path=session_index.tool_runtime_manifest_path or str(session.tool_runtime_manifest_path),
+        snapshot_path=session_index.tool_runtime_manifest_snapshot,
+        manifest_hash=str(manifest.get("manifest_hash") or session_index.tool_runtime_manifest_hash),
+        runtime_model=str(manifest.get("runtime_model") or session_index.tool_runtime_manifest_runtime_model),
+        phase=str(manifest.get("phase") or session_index.tool_runtime_manifest_phase),
+        mode=str(manifest.get("mode") or session_index.mode),
+        bootstrap_tool_count=_int_metric(metrics, "bootstrap_tool_count"),
+        registered_native_tool_count=_int_metric(metrics, "registered_native_tool_count"),
+        missing_native_tool_count=_int_metric(metrics, "missing_native_tool_count"),
+        gated_native_tool_count=_int_metric(metrics, "gated_native_tool_count"),
+        external_mcp_tool_count=_int_metric(metrics, "external_mcp_tool_count"),
+        top_native_tools=top_native_tools,
+        missing_native_tools=missing_native_tools,
+        warnings=warnings,
+    )
+
+
+def _int_metric(metrics: dict[str, Any], key: str) -> int:
+    try:
+        return int(metrics.get(key) or 0)
+    except (TypeError, ValueError):
+        return 0

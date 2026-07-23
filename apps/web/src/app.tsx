@@ -8144,6 +8144,36 @@ export default function App() {
                     : ""}
                 </p>
                 <p>
+                  Tool Runtime{" "}
+                  {hostRunRecovery.tool_runtime_manifest?.available ? (
+                    <>
+                      {compact(hostRunRecovery.tool_runtime_manifest.runtime_model || "native", 36)}
+                      {" · "}native {hostRunRecovery.tool_runtime_manifest.registered_native_tool_count}
+                      {" / missing "}
+                      {hostRunRecovery.tool_runtime_manifest.missing_native_tool_count}
+                      {" / external MCP "}
+                      {hostRunRecovery.tool_runtime_manifest.external_mcp_tool_count}
+                    </>
+                  ) : (
+                    "manifest pending"
+                  )}
+                </p>
+                {hostRunRecovery.tool_runtime_manifest?.top_native_tools?.length ? (
+                  <p>
+                    Native tools{" "}
+                    {hostRunRecovery.tool_runtime_manifest.top_native_tools.slice(0, 5).map((tool) => (
+                      <span className="badge" key={tool}>
+                        {compact(tool, 24)}
+                      </span>
+                    ))}
+                  </p>
+                ) : null}
+                {hostRunRecovery.tool_runtime_manifest?.warnings?.length ? (
+                  <p className="muted">
+                    Tool warnings: {hostRunRecovery.tool_runtime_manifest.warnings.slice(0, 2).join(" / ")}
+                  </p>
+                ) : null}
+                <p>
                   Snapshot {hostRunRecovery.snapshot_check?.ok ? "ok" : "pending"}
                   {hostRunRecovery.snapshot_check?.reason ? ` · ${hostRunRecovery.snapshot_check.reason}` : ""}
                   {hostRunRecovery.latest_recap ? ` · recap ${compact(latestRecapHeadline(hostRunRecovery), 48) || "available"}` : ""}

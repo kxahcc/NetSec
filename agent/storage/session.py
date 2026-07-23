@@ -37,6 +37,7 @@ class SessionStore:
         self.recap_path = self.session_dir / "recap.json"
         self.context_path = self.session_dir / "context.json"
         self.v2_agent_context_path = self.session_dir / "v2-agent-context.json"
+        self.tool_runtime_manifest_path = self.session_dir / "tool-runtime-manifest.json"
         self.llm_usage_path = self.session_dir / "llm-usage.json"
         self.metasploit_path = self.session_dir / "metasploit.json"
         self.kali_shell_path = self.session_dir / "kali-shell.json"
@@ -129,6 +130,9 @@ class SessionStore:
                 "v2_agent_context_path": str(self.v2_agent_context_path),
                 "v2_agent_context_snapshot": str(self.snapshots_dir / "v2-agent-context.json"),
                 "v2_agent_context_fingerprint": str(self._index.get("v2_agent_context_fingerprint", "")),
+                "tool_runtime_manifest_path": str(self.tool_runtime_manifest_path),
+                "tool_runtime_manifest_snapshot": str(self.snapshots_dir / "tool-runtime-manifest.json"),
+                "tool_runtime_manifest_hash": str(self._index.get("tool_runtime_manifest_hash", "")),
                 "llm_usage_path": str(self.llm_usage_path),
                 "llm_usage_totals": _usage_payload(self._index.get("llm_usage_totals")),
                 "llm_budget": _dict_payload(self._index.get("llm_budget")),
@@ -295,6 +299,54 @@ class SessionStore:
 
     def load_v2_agent_context_snapshot(self) -> dict[str, Any] | None:
         for path in (self.v2_agent_context_path, self.snapshots_dir / "v2-agent-context.json"):
+            if path.exists():
+                return json.loads(path.read_text(encoding="utf-8"))
+        return None
+
+    def write_tool_runtime_manifest(self, payload: dict[str, Any]) -> Path:
+        self._ensure_dirs()
+        manifest = {
+            "run_id": self.run_id,
+            "created_at": utc_now(),
+            **_jsonable(payload),
+        }
+        self.tool_runtime_manifest_path.write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        snapshot_path = self.write_snapshot("tool-runtime-manifest.json", manifest)
+        manifest_hash = str(manifest.get("manifest_hash") or "")
+        metrics = manifest.get("metrics") if isinstance(manifest.get("metrics"), dict) else {}
+        self.record_event(
+            "tool_runtime_manifest",
+            {
+                "path": str(self.tool_runtime_manifest_path),
+                "snapshot": str(snapshot_path),
+                "manifest_hash": manifest_hash,
+                "phase": str(manifest.get("phase") or ""),
+                "mode": str(manifest.get("mode") or ""),
+                "runtime_model": str(manifest.get("runtime_model") or ""),
+                "bootstrap_tool_count": int(metrics.get("bootstrap_tool_count") or 0),
+                "registered_native_tool_count": int(metrics.get("registered_native_tool_count") or 0),
+                "missing_native_tool_count": int(metrics.get("missing_native_tool_count") or 0),
+                "external_mcp_tool_count": int(metrics.get("external_mcp_tool_count") or 0),
+            },
+        )
+        self._update_index(
+            {
+                **self._index,
+                "updated_at": utc_now(),
+                "tool_runtime_manifest_path": str(self.tool_runtime_manifest_path),
+                "tool_runtime_manifest_snapshot": str(snapshot_path),
+                "tool_runtime_manifest_hash": manifest_hash,
+                "tool_runtime_manifest_phase": str(manifest.get("phase") or ""),
+                "tool_runtime_manifest_runtime_model": str(manifest.get("runtime_model") or ""),
+            }
+        )
+        return self.tool_runtime_manifest_path
+
+    def load_tool_runtime_manifest(self) -> dict[str, Any] | None:
+        for path in (self.tool_runtime_manifest_path, self.snapshots_dir / "tool-runtime-manifest.json"):
             if path.exists():
                 return json.loads(path.read_text(encoding="utf-8"))
         return None

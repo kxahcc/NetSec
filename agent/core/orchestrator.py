@@ -65,6 +65,7 @@ from agent.core.v2_context import (
 )
 from agent.core.work_orders import pending_discovery_work_orders, tool_satisfies_any_work_order
 from agent.integrations.tool_runtime_client import ToolRuntimeCallResult, build_tool_runtime_client, tool_runtime_client_snapshot
+from agent.integrations.tool_runtime_manifest import HostToolRuntimeManifestConfig, build_host_tool_runtime_manifest
 from agent.integrations.metasploit import MetasploitRPCClient, MetasploitRPCConfig, MetasploitRPCError
 from agent.llm.base import usage_from_result
 from agent.llm.fallback import FallbackLLMProvider, LLMFallbackExhaustedError, LLMRoute, llm_route_metadata
@@ -3679,7 +3680,7 @@ class RunOrchestrator:
                     self.store.record_event("human_gate_declined", {"tool_id": tool_id, "reasons": reasons, "via": "tool_runtime"})
                     self.session.record_event("human_gate_declined", {"tool_id": tool_id, "reasons": list(reasons), "via": "tool_runtime"})
         self._emit("tool_execution_started", {"tool_id": tool_id, "execute": self.execute, "via": "tool_runtime"})
-        self._apply_runtime_tool_registration(result.output)
+        self._apply_runtime_tool_registration(result.output, state=state, scope=scope)
         return result.output
 
     def _v2_agent_tool_proposal_preflight(
@@ -3800,6 +3801,7 @@ class RunOrchestrator:
             system_prompt=self._system_prompt(),
         )
         self._record_v2_agent_context_loaded(state)
+        self._write_tool_runtime_manifest(state, scope, reason="session_start")
 
     def _system_prompt(self) -> str:
         v2_context = compose_v2_system_context(self.v2_agent_context)
@@ -3823,6 +3825,33 @@ class RunOrchestrator:
         }
         self.store.record_event("v2_agent_context_loaded", payload)
         self._emit("v2_agent_context_loaded", payload)
+
+    def _write_tool_runtime_manifest(self, state: RunState, scope: Scope, *, reason: str) -> None:
+        manifest = build_host_tool_runtime_manifest(
+            registry=self.registry,
+            config_path=self.config_path,
+            tools_path=self.tools_path,
+            config=HostToolRuntimeManifestConfig(
+                phase=state.phase,
+                mode=self.app_config.run.mode,
+                reason=reason,
+            ),
+            client_snapshot=tool_runtime_client_snapshot(self._tool_runtime_client_for(scope)),
+            v2_agent_context=self.v2_agent_context,
+        )
+        path = self.session.write_tool_runtime_manifest(manifest.as_dict())
+        payload = {
+            "run_id": state.run_id,
+            "path": str(path),
+            "manifest_hash": manifest.manifest_hash,
+            "phase": state.phase,
+            "mode": self.app_config.run.mode,
+            "reason": reason,
+            "metrics": manifest.metrics,
+            "warnings": list(manifest.warnings),
+        }
+        self.store.record_event("tool_runtime_manifest", payload)
+        self._emit("tool_runtime_manifest", payload)
 
     def _refresh_skill_recommendations(self, state: RunState, scope: Scope, *, reason: str) -> None:
         _ = scope
@@ -4098,7 +4127,7 @@ class RunOrchestrator:
         self.store.record_event("prompt_profile", profile)
         return profile
 
-    def _apply_runtime_tool_registration(self, output: Any) -> None:
+    def _apply_runtime_tool_registration(self, output: Any, *, state: RunState, scope: Scope) -> None:
         for finding in getattr(output, "parsed_findings", ()) or ():
             if not isinstance(finding, dict):
                 continue
@@ -4131,6 +4160,7 @@ class RunOrchestrator:
                         "risk_level": registered.risk_level,
                     },
                 )
+                self._write_tool_runtime_manifest(state, scope, reason="tool_registration_enabled")
 
     def _restore_registry_from_checkpoint(self, payload: dict[str, Any]) -> None:
         raw_tools = payload.get("tool_registry")

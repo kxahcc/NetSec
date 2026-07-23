@@ -1911,6 +1911,24 @@ export interface HostRunRecoveryLLMUsage {
   path: string;
 }
 
+export interface HostRunToolRuntimeManifestSummary {
+  available: boolean;
+  path: string;
+  snapshot_path: string;
+  manifest_hash: string;
+  runtime_model: string;
+  phase: string;
+  mode: string;
+  bootstrap_tool_count: number;
+  registered_native_tool_count: number;
+  missing_native_tool_count: number;
+  gated_native_tool_count: number;
+  external_mcp_tool_count: number;
+  top_native_tools: string[];
+  missing_native_tools: string[];
+  warnings: string[];
+}
+
 export interface HostRunRecoveryFlowSummary {
   turn_count: number;
   checkpoint_count: number;
@@ -1970,6 +1988,7 @@ export interface HostRunRecoveryResponse {
   latest_checkpoint?: HostRunRecoveryCheckpointSummary | null;
   latest_recap?: Record<string, unknown> | null;
   llm_usage: HostRunRecoveryLLMUsage;
+  tool_runtime_manifest: HostRunToolRuntimeManifestSummary;
 }
 
 export interface HostRunResumeResponse {
