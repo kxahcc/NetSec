@@ -4675,6 +4675,12 @@ def create_app(
                 "config": config.model_dump(mode="json"),
             },
         )
+        state_after_dispatch = build_engagement_agent_framework_state_from_store(
+            active_store,
+            engagement_id,
+            explicit_goal=request.explicit_goal,
+            branch_id=request.branch_id,
+        )
         return {
             "schema_version": "netsec.engagement_agent_graph_post_dispatch/1",
             "graph_run_id": graph_run_id,
@@ -4683,6 +4689,7 @@ def create_app(
             "loop": loop.model_dump(mode="json"),
             "event": link_event.model_dump(mode="json"),
             "metrics": loop.metrics,
+            "state_after_dispatch": state_after_dispatch.model_dump(mode="json"),
         }
 
     @app.get(

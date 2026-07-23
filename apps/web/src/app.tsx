@@ -1879,8 +1879,8 @@ export default function App() {
       reason: "web console requested engagement-backed Agent graph production-plan run",
     })) as EngagementAgentGraphRunResponse;
     setLastAgentFrameworkRun(payload);
-    setAgentFrameworkState(payload.state);
     const postDispatch = payload.post_graph_dispatch;
+    setAgentFrameworkState(postDispatch?.state_after_dispatch || payload.state);
     const postDispatchSummary = postDispatch?.skipped
       ? ` Post-dispatch skipped: ${postDispatch.skipped_reason || "not available"}.`
       : postDispatch?.loop

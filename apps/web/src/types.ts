@@ -490,6 +490,7 @@ export interface EngagementAgentGraphPostDispatch {
   loop?: AgentRuntimeDispatchLoopResponse | null;
   event?: AgentEvent | null;
   metrics?: Record<string, number | string | boolean>;
+  state_after_dispatch?: EngagementAgentFrameworkStateResponse | null;
 }
 
 export interface EngagementAgentGraphRunResponse {

@@ -699,6 +699,7 @@ def test_engagement_graph_post_dispatch_runs_bounded_safe_worker_loop() -> None:
         return
 
     assert post_dispatch["skipped"] is False
+    assert post_dispatch["state_after_dispatch"]["global_state"]["engagement_id"] == "eng-framework-post-dispatch-1"
     loop = post_dispatch["loop"]
     assert loop["metrics"]["round_count"] >= 1
     assert loop["metrics"]["executed_task_count"] >= 1
@@ -801,6 +802,7 @@ def test_engagement_graph_post_dispatch_prepares_host_handoff_without_starting_r
         return
 
     loop = post_dispatch["loop"]
+    assert post_dispatch["state_after_dispatch"]["global_state"]["host_run_ids"]
     result_worker_kinds = {
         result["worker_kind"] for dispatch in loop["dispatches"] for result in dispatch["task_results"]
     }
