@@ -141,6 +141,7 @@ from .agent_runtime import (
     AgentRuntimeSchedulerAssignment,
     AgentRuntimeSchedulerTickRequest,
     AgentRuntimeSchedulerTickResponse,
+    AgentRuntimeSession,
     AgentRuntimeSnapshot,
     AgentRuntimeTask,
     AgentRuntimeTaskCancelRequest,
@@ -504,6 +505,7 @@ class AgentRuntimeDispatchExecution(BaseModel):
     artifact_refs: tuple[str, ...] = Field(default_factory=tuple)
     context_fingerprint: str = ""
     context_plan_summary: dict[str, Any] = Field(default_factory=dict)
+    framework_context_assembly_summary: dict[str, Any] = Field(default_factory=dict)
     context_recommended_actions: tuple[str, ...] = Field(default_factory=tuple)
     metrics: dict[str, int | float | str | bool] = Field(default_factory=dict)
     metadata: dict[str, Any] = Field(default_factory=dict)
@@ -524,6 +526,7 @@ class AgentRuntimeDispatchTaskResult(BaseModel):
     artifact_refs: tuple[str, ...] = Field(default_factory=tuple)
     context_fingerprint: str = ""
     context_plan_summary: dict[str, Any] = Field(default_factory=dict)
+    framework_context_assembly_summary: dict[str, Any] = Field(default_factory=dict)
     context_recommended_actions: tuple[str, ...] = Field(default_factory=tuple)
     metrics: dict[str, int | float | str | bool] = Field(default_factory=dict)
     metadata: dict[str, Any] = Field(default_factory=dict)
@@ -696,6 +699,27 @@ class AgentRuntimeWorkerPoolTickResponse(BaseModel):
     loop: AgentRuntimeDispatchLoopResponse | None = None
     event: AgentEvent
     status: AgentRuntimeWorkerPoolStatusResponse
+
+
+class AgentRuntimeSessionControlRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="operator", min_length=1, max_length=120)
+    reason: str = Field(default="", max_length=1000)
+    include_child_tasks: bool = True
+    worker_pool_control: Literal["unchanged", "pause", "resume"] = "unchanged"
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class AgentRuntimeSessionMutationResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    session: AgentRuntimeSession
+    affected_task_ids: tuple[str, ...] = Field(default_factory=tuple)
+    events: tuple[AgentEvent, ...] = Field(default_factory=tuple)
+    worker_pool_status: AgentRuntimeWorkerPoolStatusResponse | None = None
+    snapshot: AgentRuntimeSnapshot
 
 
 class AgentRuntimeWorkerPoolRunnerHeartbeatRequest(BaseModel):
@@ -1730,6 +1754,233 @@ def create_app(
     @app.get("/engagements/{engagement_id}/agent-runtime", response_model=AgentRuntimeSnapshot)
     def get_engagement_agent_runtime(engagement_id: str) -> AgentRuntimeSnapshot:
         return current_engagement_agent_runtime(engagement_id)
+
+    @app.post(
+        "/engagements/{engagement_id}/agent-runtime/sessions/{session_id}:pause",
+        response_model=AgentRuntimeSessionMutationResponse,
+    )
+    def pause_engagement_agent_runtime_session(
+        engagement_id: str,
+        session_id: str,
+        request: AgentRuntimeSessionControlRequest,
+    ) -> AgentRuntimeSessionMutationResponse:
+        snapshot = current_engagement_agent_runtime(engagement_id)
+        session = _runtime_session_by_id(snapshot, session_id)
+        tasks = _runtime_session_tasks(snapshot, session, include_child_tasks=request.include_child_tasks)
+        events: list[AgentEvent] = []
+        affected: list[str] = []
+        timestamp = datetime.now(timezone.utc)
+        for task in tasks:
+            if task.status in {"completed", "cancelled", "failed", "waiting_user"}:
+                continue
+            affected.append(task.task_id)
+            events.append(
+                active_store.append_event(
+                    engagement_id,
+                    event_type="agent_runtime.task_updated",
+                    actor=request.actor_id,
+                    run_id=task.host_run_id,
+                    payload={
+                        "task_id": task.task_id,
+                        "update": {
+                            "status": "waiting_user",
+                            "next_action": request.reason
+                            or "Runtime session paused by operator; continue the session when ready.",
+                            "lease": None,
+                            "metadata": {
+                                **request.metadata,
+                                "session_control_action": "pause",
+                                "session_id": session.session_id,
+                                "paused_at": timestamp.isoformat(),
+                            },
+                            "summary": request.reason or f"Paused runtime session {session.session_id}.",
+                        },
+                    },
+                )
+            )
+        events.append(
+            active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.session_paused",
+                actor=request.actor_id,
+                run_id=session.host_run_id,
+                payload={
+                    "schema_version": "netsec.agent_runtime_session_control/1",
+                    "session_id": session.session_id,
+                    "root_task_id": session.root_task_id,
+                    "affected_task_ids": affected,
+                    "reason": request.reason,
+                    "metadata": request.metadata,
+                },
+            )
+        )
+        worker_pool_status = _apply_session_worker_pool_control(
+            engagement_id,
+            control=request.worker_pool_control,
+            actor_id=request.actor_id,
+            reason=request.reason or f"operator paused session {session.session_id}",
+            events=events,
+        )
+        updated_snapshot = current_engagement_agent_runtime(engagement_id)
+        return AgentRuntimeSessionMutationResponse(
+            engagement_id=engagement_id,
+            session=_runtime_session_by_id(updated_snapshot, session.session_id),
+            affected_task_ids=tuple(affected),
+            events=tuple(events),
+            worker_pool_status=worker_pool_status,
+            snapshot=updated_snapshot,
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/agent-runtime/sessions/{session_id}:continue",
+        response_model=AgentRuntimeSessionMutationResponse,
+    )
+    def continue_engagement_agent_runtime_session(
+        engagement_id: str,
+        session_id: str,
+        request: AgentRuntimeSessionControlRequest,
+    ) -> AgentRuntimeSessionMutationResponse:
+        snapshot = current_engagement_agent_runtime(engagement_id)
+        session = _runtime_session_by_id(snapshot, session_id)
+        tasks = _runtime_session_tasks(snapshot, session, include_child_tasks=request.include_child_tasks)
+        events: list[AgentEvent] = []
+        affected: list[str] = []
+        timestamp = datetime.now(timezone.utc)
+        for task in tasks:
+            if task.status in {"completed", "cancelled", "failed", "running", "ready"}:
+                continue
+            affected.append(task.task_id)
+            events.append(
+                active_store.append_event(
+                    engagement_id,
+                    event_type="agent_runtime.task_updated",
+                    actor=request.actor_id,
+                    run_id=task.host_run_id,
+                    payload={
+                        "task_id": task.task_id,
+                        "update": {
+                            "status": "ready",
+                            "next_action": request.reason
+                            or "Runtime session continued; scheduler or worker pool can claim the next ready task.",
+                            "lease": None,
+                            "metadata": {
+                                **request.metadata,
+                                "session_control_action": "continue",
+                                "session_id": session.session_id,
+                                "continued_at": timestamp.isoformat(),
+                            },
+                            "summary": request.reason or f"Continued runtime session {session.session_id}.",
+                        },
+                    },
+                )
+            )
+        events.append(
+            active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.session_continued",
+                actor=request.actor_id,
+                run_id=session.host_run_id,
+                payload={
+                    "schema_version": "netsec.agent_runtime_session_control/1",
+                    "session_id": session.session_id,
+                    "root_task_id": session.root_task_id,
+                    "affected_task_ids": affected,
+                    "reason": request.reason,
+                    "metadata": request.metadata,
+                },
+            )
+        )
+        worker_pool_status = _apply_session_worker_pool_control(
+            engagement_id,
+            control=request.worker_pool_control,
+            actor_id=request.actor_id,
+            reason=request.reason or f"operator continued session {session.session_id}",
+            events=events,
+        )
+        updated_snapshot = current_engagement_agent_runtime(engagement_id)
+        return AgentRuntimeSessionMutationResponse(
+            engagement_id=engagement_id,
+            session=_runtime_session_by_id(updated_snapshot, session.session_id),
+            affected_task_ids=tuple(affected),
+            events=tuple(events),
+            worker_pool_status=worker_pool_status,
+            snapshot=updated_snapshot,
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/agent-runtime/sessions/{session_id}:fork",
+        response_model=AgentRuntimeSessionMutationResponse,
+    )
+    def fork_engagement_agent_runtime_session(
+        engagement_id: str,
+        session_id: str,
+        request: AgentRuntimeSessionControlRequest,
+    ) -> AgentRuntimeSessionMutationResponse:
+        snapshot = current_engagement_agent_runtime(engagement_id)
+        session = _runtime_session_by_id(snapshot, session_id)
+        source = next((task for task in snapshot.tasks if task.task_id == session.root_task_id), None)
+        if source is None:
+            raise ContractViolation(f"runtime session {session_id} has no root task to fork")
+        forked_task = task_from_retry_request(
+            source,
+            AgentRuntimeTaskRetryRequest(
+                branch_mode="fork",
+                status="ready",
+                title=f"Fork: {source.title}",
+                objective=source.objective,
+                next_action=request.reason
+                or "Forked runtime session; review inherited context and continue along the alternate path.",
+                reason=request.reason or f"fork runtime session {session.session_id}",
+                actor_id=request.actor_id,
+                metadata={
+                    **request.metadata,
+                    "session_control_action": "fork",
+                    "source_session_id": session.session_id,
+                },
+            ),
+            engagement_id=engagement_id,
+        )
+        events = [
+            active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.task_created",
+                actor=request.actor_id,
+                run_id=forked_task.host_run_id,
+                payload={"task": forked_task.model_dump(mode="json")},
+            ),
+            active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.session_forked",
+                actor=request.actor_id,
+                run_id=session.host_run_id,
+                payload={
+                    "schema_version": "netsec.agent_runtime_session_control/1",
+                    "session_id": forked_task.session_id,
+                    "source_session_id": session.session_id,
+                    "source_task_id": source.task_id,
+                    "forked_task_id": forked_task.task_id,
+                    "branch_id": forked_task.branch_id,
+                    "reason": request.reason,
+                    "metadata": request.metadata,
+                },
+            ),
+        ]
+        worker_pool_status = _apply_session_worker_pool_control(
+            engagement_id,
+            control=request.worker_pool_control,
+            actor_id=request.actor_id,
+            reason=request.reason or f"operator forked session {session.session_id}",
+            events=events,
+        )
+        updated_snapshot = current_engagement_agent_runtime(engagement_id)
+        return AgentRuntimeSessionMutationResponse(
+            engagement_id=engagement_id,
+            session=_runtime_session_by_id(updated_snapshot, forked_task.session_id),
+            affected_task_ids=(forked_task.task_id,),
+            events=tuple(events),
+            worker_pool_status=worker_pool_status,
+            snapshot=updated_snapshot,
+        )
 
     @app.post(
         "/engagements/{engagement_id}/agent-runtime:materialize-plan",
@@ -4669,6 +4920,58 @@ def create_app(
             snapshot=snapshot,
         )
 
+    def _runtime_session_by_id(snapshot: AgentRuntimeSnapshot, session_id: str) -> AgentRuntimeSession:
+        session = next((item for item in snapshot.sessions if item.session_id == session_id), None)
+        if session is None:
+            raise ContractViolation(f"unknown agent runtime session {session_id}")
+        return session
+
+    def _runtime_session_tasks(
+        snapshot: AgentRuntimeSnapshot,
+        session: AgentRuntimeSession,
+        *,
+        include_child_tasks: bool = True,
+    ) -> tuple[AgentRuntimeTask, ...]:
+        tasks = tuple(task for task in snapshot.tasks if task.session_id == session.session_id)
+        if not include_child_tasks:
+            tasks = tuple(task for task in tasks if task.task_id == session.root_task_id)
+        if not tasks:
+            raise ContractViolation(f"runtime session {session.session_id} has no tasks")
+        return tasks
+
+    def _apply_session_worker_pool_control(
+        engagement_id: str,
+        *,
+        control: Literal["unchanged", "pause", "resume"],
+        actor_id: str,
+        reason: str,
+        events: list[AgentEvent],
+    ) -> AgentRuntimeWorkerPoolStatusResponse | None:
+        if control == "unchanged":
+            return None
+        current = _runtime_worker_pool_status(engagement_id).policy
+        policy = current.model_copy(
+            update={
+                "enabled": True if control == "resume" else current.enabled,
+                "paused": control == "pause",
+                "notes": current.notes,
+            }
+        )
+        events.append(
+            active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.worker_pool_configured",
+                actor=actor_id,
+                payload={
+                    "schema_version": "netsec.agent_runtime_worker_pool/1",
+                    "policy": policy.model_dump(mode="json"),
+                    "reason": reason,
+                    "session_control_action": control,
+                },
+            )
+        )
+        return _runtime_worker_pool_status(engagement_id)
+
     def _runtime_task_by_id(engagement_id: str, task_id: str) -> AgentRuntimeTask:
         snapshot = current_engagement_agent_runtime(engagement_id)
         task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
@@ -4749,6 +5052,69 @@ def create_app(
             "recommended_actions": list(plan.recommended_actions[:8]),
         }
 
+    def _runtime_task_framework_assembly_summary(context: AgentContextResponse) -> dict[str, Any]:
+        assembly = context.framework_context_assembly
+        if assembly is None:
+            return {
+                "schema_version": "netsec.agent_context_assembly_summary/1",
+                "available": False,
+                "agent_context_fingerprint": context.context_fingerprint,
+                "warnings": ["LangChain/LCEL framework context assembly is not available for this runtime context."],
+            }
+        section_keys = list(assembly.context_sections.keys())
+        tool_contract = dict(assembly.tool_contract or {})
+        compression = dict(assembly.compression_policy or {})
+        citations = tuple(_runtime_assembly_citation_ref(item) for item in assembly.citations)
+        retrieval_documents = tuple(dict(item) for item in assembly.retrieval_documents[:8])
+        return {
+            "schema_version": "netsec.agent_context_assembly_summary/1",
+            "available": True,
+            "agent_context_fingerprint": context.context_fingerprint,
+            "assembly_fingerprint": assembly.context_fingerprint,
+            "agent_role": assembly.agent_role,
+            "current_phase": assembly.current_phase,
+            "objective": _compact_event_text(assembly.objective, 360),
+            "system_prompt_preview": _compact_event_text(assembly.system_prompt, 700),
+            "task_prompt_preview": _compact_event_text(assembly.task_prompt, 900),
+            "context_section_keys": section_keys[:12],
+            "tool_contract": {
+                "bootstrap_tool_ids": list(tool_contract.get("bootstrap_tool_ids") or ())[:12],
+                "native_callable_tool_ids": list(tool_contract.get("native_callable_tool_ids") or ())[:24],
+                "external_mcp_tool_ids": list(tool_contract.get("external_mcp_tool_ids") or ())[:12],
+                "missing_required_tool_ids": list(tool_contract.get("missing_required_tool_ids") or ())[:12],
+                "gated_tool_ids": list(tool_contract.get("gated_tool_ids") or ())[:12],
+                "tool_call_policy": _compact_event_text(tool_contract.get("tool_call_policy"), 500),
+            },
+            "retrieval": {
+                "document_count": len(assembly.retrieval_documents),
+                "citation_count": len(assembly.citations),
+                "citation_refs": [ref for ref in citations if ref][:12],
+                "source_ids": [
+                    str(item.get("source_id") or item.get("metadata", {}).get("source_id") or "")
+                    for item in retrieval_documents
+                    if isinstance(item, dict)
+                ][:12],
+            },
+            "compression_policy": {
+                "strategy": compression.get("strategy") or "",
+                "pinned_budget_hint": compression.get("pinned_budget_hint"),
+                "hot_budget_hint": compression.get("hot_budget_hint"),
+                "retrieved_budget_hint": compression.get("retrieved_budget_hint"),
+                "deferred_policy": _compact_event_text(compression.get("deferred_policy"), 360),
+                "cache_keys": list(compression.get("cache_keys") or ())[:12],
+            },
+            "warnings": list(assembly.warnings[:12]),
+        }
+
+    def _runtime_assembly_citation_ref(value: Any) -> str:
+        if not isinstance(value, dict):
+            return ""
+        for key in ("source_id", "url", "title", "chunk_id"):
+            raw = value.get(key)
+            if raw:
+                return _compact_event_text(raw, 180)
+        return ""
+
     def _context_plan_lane(context: AgentContextResponse, lane_name: str) -> dict[str, Any]:
         for lane in context.context_plan.retrieval_lanes:
             if lane.lane == lane_name:
@@ -4776,6 +5142,7 @@ def create_app(
             )
         context = _build_runtime_task_agent_context(engagement_id, task)
         context_plan_summary = _runtime_task_context_plan_summary(context)
+        framework_context_assembly_summary = _runtime_task_framework_assembly_summary(context)
         context_event = active_store.append_event(
             engagement_id,
             event_type="agent_runtime.worker_context_planned",
@@ -4789,6 +5156,7 @@ def create_app(
                 "worker_kind": task.worker_kind,
                 "context_fingerprint": context.context_fingerprint,
                 "context_plan": context_plan_summary,
+                "framework_context_assembly": framework_context_assembly_summary,
             },
         )
         try:
@@ -4807,15 +5175,22 @@ def create_app(
                 next_action="Review the blocker in Agent Actions, repair the environment or adjust scope, then retry/fork the runtime task.",
                 metrics={"dispatch_exception": True},
             )
-        if not execution.context_fingerprint:
+        if not execution.context_fingerprint or not execution.context_plan_summary or not execution.framework_context_assembly_summary:
             execution = execution.model_copy(
                 update={
-                    "context_fingerprint": context.context_fingerprint,
-                    "context_plan_summary": context_plan_summary,
-                    "context_recommended_actions": tuple(context.context_plan.recommended_actions),
+                    "context_fingerprint": execution.context_fingerprint or context.context_fingerprint,
+                    "context_plan_summary": execution.context_plan_summary or context_plan_summary,
+                    "framework_context_assembly_summary": (
+                        execution.framework_context_assembly_summary or framework_context_assembly_summary
+                    ),
+                    "context_recommended_actions": execution.context_recommended_actions
+                    or tuple(context.context_plan.recommended_actions),
                     "metrics": {
                         **execution.metrics,
                         "context_plan_warning_count": len(context.context_plan.warnings),
+                        "framework_context_assembly_warning_count": len(
+                            framework_context_assembly_summary.get("warnings") or ()
+                        ),
                         "missing_required_tool_count": len(context.context_plan.tool_preflight.missing_required_tool_ids),
                         "gated_tool_count": len(context.context_plan.tool_preflight.gated_tool_ids),
                     },
@@ -4844,8 +5219,12 @@ def create_app(
                     "dry_run": request.dry_run,
                     "agent_context_fingerprint": execution.context_fingerprint,
                     "context_plan_summary": execution.context_plan_summary,
+                    "framework_context_assembly_summary": execution.framework_context_assembly_summary,
                     "context_plan_recommended_actions": list(execution.context_recommended_actions),
                     "context_plan_warnings": list(context.context_plan.warnings),
+                    "framework_context_assembly_warnings": list(
+                        execution.framework_context_assembly_summary.get("warnings") or ()
+                    ),
                     "retrieval_lane_statuses": {
                         lane.lane: lane.status for lane in context.context_plan.retrieval_lanes
                     },
@@ -4869,6 +5248,7 @@ def create_app(
                 artifact_refs=execution.artifact_refs,
                 context_fingerprint=execution.context_fingerprint,
                 context_plan_summary=execution.context_plan_summary,
+                framework_context_assembly_summary=execution.framework_context_assembly_summary,
                 context_recommended_actions=execution.context_recommended_actions,
                 metrics=execution.metrics,
                 metadata=execution.metadata,
@@ -4890,7 +5270,7 @@ def create_app(
         if task.worker_kind == "dns_ownership":
             return _dispatch_dns_ownership_worker(engagement_id, task)
         if task.worker_kind == "web_surface":
-            return _dispatch_web_surface_worker(engagement_id, task, request)
+            return _dispatch_web_surface_worker(engagement_id, task, request, context)
         if task.worker_kind == "safe_validation":
             return _dispatch_safe_validation_worker(engagement_id, task, context)
         if task.worker_kind == "knowledge_retriever":
@@ -4975,6 +5355,7 @@ def create_app(
         engagement_id: str,
         task: AgentRuntimeTask,
         request: AgentRuntimeDispatchRequest,
+        context: AgentContextResponse,
     ) -> AgentRuntimeDispatchExecution:
         asset_ids = _dispatch_target_asset_ids(engagement_id, task)
         if not asset_ids:
@@ -4993,6 +5374,7 @@ def create_app(
         artifact_refs = tuple(ref.artifact_uri for ref in response.run.evidence_refs if ref.artifact_uri)
         failure_categories = tuple(_dedupe_preserve_order(failure.failure_category for failure in failures))
         failed_tool_names = tuple(_dedupe_preserve_order(failure.tool_name for failure in failures))
+        framework_context_assembly_summary = _runtime_task_framework_assembly_summary(context)
         return AgentRuntimeDispatchExecution(
             status="failed" if failures else "completed",
             summary=(
@@ -5008,6 +5390,10 @@ def create_app(
             blockers=tuple(f"{failure.tool_name}: {failure.failure_reason}" for failure in failures),
             evidence_refs=evidence_refs,
             artifact_refs=artifact_refs,
+            context_fingerprint=context.context_fingerprint,
+            context_plan_summary=_runtime_task_context_plan_summary(context),
+            framework_context_assembly_summary=framework_context_assembly_summary,
+            context_recommended_actions=context.context_plan.recommended_actions,
             metrics={
                 "dry_run": profile.dry_run,
                 "asset_count": len(asset_ids),
@@ -5016,9 +5402,11 @@ def create_app(
                 "failure_count": len(failures),
                 "candidate_finding_count": len(response.run.candidate_findings),
                 "evidence_ref_count": len(response.run.evidence_refs),
+                "framework_context_assembly_warning_count": len(framework_context_assembly_summary.get("warnings") or ()),
             },
             metadata=(
                 {
+                    "framework_context_assembly_summary": framework_context_assembly_summary,
                     "failure_category": failure_categories[0],
                     "failure_categories": list(failure_categories),
                     "tool_names": list(failed_tool_names),
@@ -5029,7 +5417,7 @@ def create_app(
                     },
                 }
                 if failures
-                else {}
+                else {"framework_context_assembly_summary": framework_context_assembly_summary}
             ),
             events=new_events,
         )
@@ -6454,33 +6842,31 @@ def _build_agent_context_response(
         tool_catalog=tool_catalog,
         context_plan=context_plan,
     )
-    runtime_context = build_agent_runtime_context_from_payload(
-        {
-            "engagement_id": engagement_id,
-            "agent_role": agent_role,
-            "requested_goal": effective_request.explicit_goal,
-            "current_phase": flow_state.current_phase,
-            "scope_snapshot": engagement.scope_snapshot.model_dump(mode="json"),
-            "target_asset_ids": [asset.asset_id for asset in target_assets],
-            "target_assets": [asset.model_dump(mode="json") for asset in target_assets],
-            "host_run": host_run.model_dump(mode="json") if host_run else None,
-            "flow_state": flow_state.model_dump(mode="json"),
-            "web_assessment": web_assessment.model_dump(mode="json"),
-            "operator_intake": intake_history.latest_plan.model_dump(mode="json") if intake_history.latest_plan else None,
-            "conversation_tail": [turn.model_dump(mode="json") for turn in intake_history.conversation_tail],
-            "context_cache": intake_history.context_cache.model_dump(mode="json"),
-            "conversation_memory": conversation_memory.model_dump(mode="json"),
-            "skill_recommendations": [rec.model_dump(mode="json") for rec in skill_recommendations],
-            "knowledge_hits": [hit.model_dump(mode="json") for hit in knowledge_hits],
-            "model_provider": model_provider.model_dump(mode="json") if model_provider else None,
-            "context_plan": context_plan.model_dump(mode="json"),
-            "tool_catalog": tool_catalog.model_dump(mode="json"),
-            "safety_policy": safety_policy.model_dump(mode="json"),
-            "guidance_policy": guidance_policy.model_dump(mode="json"),
-            "prompt_brief": prompt_brief.model_dump(mode="json"),
-        },
-        events=events,
-    )
+    runtime_context_payload = {
+        "engagement_id": engagement_id,
+        "agent_role": agent_role,
+        "requested_goal": effective_request.explicit_goal,
+        "current_phase": flow_state.current_phase,
+        "scope_snapshot": engagement.scope_snapshot.model_dump(mode="json"),
+        "target_asset_ids": [asset.asset_id for asset in target_assets],
+        "target_assets": [asset.model_dump(mode="json") for asset in target_assets],
+        "host_run": host_run.model_dump(mode="json") if host_run else None,
+        "flow_state": flow_state.model_dump(mode="json"),
+        "web_assessment": web_assessment.model_dump(mode="json"),
+        "operator_intake": intake_history.latest_plan.model_dump(mode="json") if intake_history.latest_plan else None,
+        "conversation_tail": [turn.model_dump(mode="json") for turn in intake_history.conversation_tail],
+        "context_cache": intake_history.context_cache.model_dump(mode="json"),
+        "conversation_memory": conversation_memory.model_dump(mode="json"),
+        "skill_recommendations": [rec.model_dump(mode="json") for rec in skill_recommendations],
+        "knowledge_hits": [hit.model_dump(mode="json") for hit in knowledge_hits],
+        "model_provider": model_provider.model_dump(mode="json") if model_provider else None,
+        "context_plan": context_plan.model_dump(mode="json"),
+        "tool_catalog": tool_catalog.model_dump(mode="json"),
+        "safety_policy": safety_policy.model_dump(mode="json"),
+        "guidance_policy": guidance_policy.model_dump(mode="json"),
+        "prompt_brief": prompt_brief.model_dump(mode="json"),
+    }
+    runtime_context = build_agent_runtime_context_from_payload(runtime_context_payload, events=events)
     payload_for_hash = {
         "schema_version": "netsec.agent_context/1",
         "engagement_id": engagement_id,
@@ -6526,6 +6912,11 @@ def _build_agent_context_response(
         conversation_memory=conversation_memory,
         context_cache_key=intake_history.context_cache.cache_key,
     )
+    if framework_context_assembly is not None:
+        runtime_context_payload["framework_context_assembly"] = framework_context_assembly.model_dump(mode="json")
+        runtime_context = build_agent_runtime_context_from_payload(runtime_context_payload, events=events).model_copy(
+            update={"context_fingerprint": context_fingerprint}
+        )
     return AgentContextResponse(
         engagement_id=engagement_id,
         agent_role=agent_role,

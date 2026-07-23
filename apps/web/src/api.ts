@@ -256,6 +256,21 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  pauseAgentRuntimeSession: (engagementId: string, sessionId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/sessions/${encodeURIComponent(sessionId)}:pause`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  continueAgentRuntimeSession: (engagementId: string, sessionId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/sessions/${encodeURIComponent(sessionId)}:continue`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  forkAgentRuntimeSession: (engagementId: string, sessionId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/sessions/${encodeURIComponent(sessionId)}:fork`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   reapExpiredAgentRuntimeLeases: (engagementId: string, body: unknown) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime:reap-expired-leases`, {
       method: "POST",

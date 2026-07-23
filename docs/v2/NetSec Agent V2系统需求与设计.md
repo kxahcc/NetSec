@@ -11,7 +11,7 @@ NetSec Agent V2 是面向授权安全测试的智能渗透测试平台，产品�
 
 V2 的目标不是把几个开源项目直接拼接成新外壳，而是形成 NetSec 自己的系统：参考 PentAGI、Strix、PentestAgent 的成熟实现，选择性复用代码、接口模式和产品经验，最终落到可维护、可审计、可扩展的一方平台。
 
-V2 默认入口不得从识别到的 IP/Host 直接跳到端口扫描或深度利用。资产必须先完成归属、CDN/WAF、共享 IP、第三方 SaaS、跨域跳转等边界判断，由用户确认 scope，再由 Web Agent 形成 Web surface、安全候选和推荐路径。Host Agent 只消费已批准且已被 Web assessment 覆盖的目标 handoff。
+V2 默认入口由 LLM/Supervisor 根据用户意图和目标形态选择起点：域名、组织、CIDR、ASN、URL 等外部入口优先进入 Web/ASM 阶段，先完成归属、CDN/WAF、共享 IP、第三方 SaaS、跨域跳转等边界判断，再由 Web Agent 形成 Web surface、安全候选和推荐路径；用户明确给出并批准的 IP、IP:port 或具体 service 可以直接进入 Stage 2 Host review/handoff。平台在两类路径上都保持目标锁定、证据、审计、配额和高危 gate，不用硬编码规则替代模型的入口判断。
 
 ## 2. 总体流程
 
@@ -51,11 +51,12 @@ AI 负责资产分析、路径规划、工具编排、失败归因和修复；�
 | R-V2-015 | Web 可配置模型供应商与本地 key | Operator Console 能配置 provider/model/base URL/API path/auth env/API key；key 不进入前端响应、命令、普通事件或 git |
 | R-V2-016 | Kali 工具链可迁移可预检 | 部署文档列出 Web 安全与 Host 渗透所需工具、安装方式、验证命令和缺失影响 |
 | R-V2-017 | 智能基础设施要提升 Agent 有效性 | Knowledge、Skill、状态、多 Agent、上下文和工具调用管理必须降低噪声、减少无用功、提高推进效率 |
-| R-V2-018 | V2 默认路径必须体现 ASM/Web 入口先行 | Web UI/API 默认流程为域名输入、资产发现、Web 攻击面、用户确认、Web 安全候选、目标选择、Host 深测；Host handoff 阻断未完成 Web assessment 覆盖的资产 |
+| R-V2-018 | V2 默认路径必须体现 ASM/Web 入口先行，并允许明确授权的 direct Host 起点 | Web UI/API 能验证域名/组织/CIDR/ASN/URL → Web/ASM → 用户确认 → Host 深测，也能验证 IP/IP:port/service → 批准 → direct Host review；Host handoff 精确阻断未完成 Web assessment 覆盖的 Web/domain 目标，不阻断已批准 direct IP/service |
 | R-V2-019 | 仓库拓扑必须清晰且目标无关 | `deploy/knowledge/packages/runtime` 等目录职责明确；固定 lab 清单不作为产品默认输入；生成物、运行物、参考资料和真实 scope/secrets 不进 git |
 | R-V2-020 | Host/V1 运行环境必须配置驱动 | Metasploit RPC、模型、OSINT 和集成参数从 `configs/`/Web runtime 配置下发，CLI/MCP/Web Host scheduler 行为一致，避免反复手工 `export` |
 | R-V2-021 | LLM 引导必须动态平衡自治与约束 | Agent Context Pack 提供阶段目标、自治模式、可探索空间、状态跃迁证据、漂移信号、停止条件和恢复动作，避免过度限制或完全放任 |
 | R-V2-022 | 系统必须能自检实现与设计目标的符合度 | Operator Console 和 API 能输出 expected-vs-implemented Conformance 报告，列出能力状态、证据、偏差、下一步和对应需求/计划/验收引用 |
+| R-V2-023 | Web 必须能管理长任务 Agent 会话 | Operator Console 能查看多个 Agent session，单个 session 可暂停、继续、分叉，并能追踪 root task、模型 route、上下文窗口、事件、checkpoint、证据和 Worker Pool 联动状态 |
 
 ## 4. 控制面架构
 
@@ -109,7 +110,7 @@ Host Pentest Agent 是 V1 的稳定服务适配层。它接收 `PentestHandoff`�
 
 V1 继续负责端口/服务复核、漏洞假设、Metasploit/PoC、proof-loop、Command Primitive、L4/L5 和报告证据。V2 首发硬验收终点为可验证 Command Primitive；反馈型 L4 与 L5 保持现有能力并保留原有人机门控。
 
-Host run 在控制面中分为 `prepared` 与 `start` 两个显式用户动作。`prepared` 只生成 `PentestHandoff`、V1 invocation、隔离 namespace 和审计事件；`start` 才由 scheduler 启动 V1 进程。V2 默认 `handoffs:preview` 与 `host-runs:prepare` 要求目标资产已批准且已被 Web surface assessment 覆盖。V2 scheduler 不追加 `--execute` 或 `--confirmed`，也不允许从 V2 启动 `present` legacy path。高风险执行仍由 V1 的 Risk Mode、PolicyEngine、ScopeGuard 和 Human Gate 决定。
+Host run 在控制面中分为 `prepared` 与 `start` 两个显式用户动作。`prepared` 只生成 `PentestHandoff`、V1 invocation、隔离 namespace 和审计事件；`start` 才由 scheduler 启动 Host 进程。`handoffs:preview` 与 `host-runs:prepare` 使用 Stage2-ready 语义：Web/domain/URL 目标需要最新 Web surface assessment 覆盖；用户明确输入并批准的 IP、IP:port 或具体 service 可作为 direct Host target，不强制补 Web assessment。V2 scheduler 不追加 `--execute` 或 `--confirmed`，也不允许从 V2 启动 `present` legacy path。高风险执行仍由 Risk Mode、PolicyEngine、ScopeGuard 和 Human Gate 决定。
 
 模型 provider 元数据由 Web/API 配置并映射到 V1 CLI 的 `--provider`、`--model`、`--base-url`、`--api-path`、`--auth-env` 参数；API key 作为本地 runtime secret 注入 Host Agent 子进程环境，不写入 invocation 命令。V2 模型配置采用“全局默认 + 角色 Profile”的结构：Supervisor、Web Asset Intelligence、Host Pentest、Knowledge、Skill Distiller、Evidence Judge 均可配置 provider/model/base URL/API path/auth env、temperature、上下文/输出 token 限制、每 run token 预算、工具调用上限和 fallback chain。角色默认继承全局 provider，允许覆盖部分字段或使用完全独立 route；控制面只返回 env 名称、configured 状态、有效 route、预算和 fallback 健康，不返回 key 值。Host handoff、Agent Context Pack、Readiness 和 Web 控制台均以角色级 resolved profile 为准，使模型能力、预算和运行 gate 与具体 Agent 职责绑定。Host runtime 已消费角色 Profile：`max_context_tokens` 驱动运行上下文裁剪，`max_tool_calls` 在真实工具执行前形成结构化预算反馈和审计事件，fallback chain 在 primary provider 失败或 route 不可用时切换备用模型并记录 route 审计；`per_run_token_budget` 已基于真实 LLM usage 累计变成跨 turn 硬预算，预算耗尽时在下一次模型调用前写入 `llm_run_token_budget_deferred`、生成 checkpoint，并把 budget/route/usage 快照暴露给恢复视图与统一报告。
 
@@ -135,7 +136,7 @@ checkpoint 用于恢复同一任务；Skill 用于全新任务复用经验。二
 
 ## 9. 多 Agent 与上下文
 
-平台级 Supervisor 负责阶段调度、用户中断、任务状态和资源预算。Web Asset Agent 内部使用真实专业 worker：Passive Recon、DNS/Ownership、Web Surface、Technology/WAF、Safe Validation。Host Pentest Agent 作为独立服务运行，保留 V1 状态和工具体系。Knowledge、Skill Distiller、Evidence Judge 是共享服务，不直接拥有攻击工具。
+平台级 Supervisor 负责阶段调度、用户中断、任务状态和资源预算。Web Asset Agent 内部使用真实专业 worker：Passive Recon、DNS/Ownership、Web Surface、Technology/WAF、Safe Validation。Host Pentest Agent 作为 Stage 2 Agent 服务运行，复用 V1 已验证能力，同时把上下文、Knowledge/Skill、Tool Runtime、模型预算和恢复链路迁入统一 V2 agent substrate。Knowledge、Skill Distiller、Evidence Judge 是共享服务，不直接拥有攻击工具。
 
 Agent 间只通过版本化 handoff schema、event schema 和 evidence references 交流。禁止共享无限制原始上下文、工具密钥或未脱敏运行证据。
 

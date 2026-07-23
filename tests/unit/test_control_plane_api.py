@@ -1140,6 +1140,80 @@ def test_control_plane_api_exposes_agent_runtime_board_and_task_updates() -> Non
     assert any(event["event_type"] == "agent_runtime.task_updated" for event in client.get("/engagements/eng-agent-runtime-1/events").json()["events"])
 
 
+def test_control_plane_api_controls_agent_runtime_session_pause_continue_and_fork() -> None:
+    client = TestClient(create_app())
+    engagement_id = "eng-agent-runtime-session-control-1"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    created = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "title": "Session-managed Web worker",
+            "objective": "Exercise long-running Agent session control.",
+            "worker_kind": "web_surface",
+            "priority": 80,
+            "actor_id": "operator",
+        },
+    )
+    assert created.status_code == 200
+    task = created.json()["task"]
+    task_id = task["task_id"]
+    session_id = task["session_id"]
+
+    paused = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/sessions/{session_id}:pause",
+        json={
+            "actor_id": "operator",
+            "reason": "pause for operator review",
+            "worker_pool_control": "pause",
+        },
+    )
+    paused_payload = paused.json()
+    assert paused.status_code == 200
+    assert paused_payload["session"]["status"] == "paused"
+    assert paused_payload["affected_task_ids"] == [task_id]
+    assert paused_payload["worker_pool_status"]["policy"]["paused"] is True
+    assert next(item for item in paused_payload["snapshot"]["tasks"] if item["task_id"] == task_id)["status"] == "waiting_user"
+
+    continued = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/sessions/{session_id}:continue",
+        json={
+            "actor_id": "operator",
+            "reason": "continue after review",
+            "worker_pool_control": "resume",
+        },
+    )
+    continued_payload = continued.json()
+    assert continued.status_code == 200
+    assert continued_payload["session"]["status"] == "active"
+    assert continued_payload["affected_task_ids"] == [task_id]
+    assert continued_payload["worker_pool_status"]["desired_state"] == "running"
+    assert next(item for item in continued_payload["snapshot"]["tasks"] if item["task_id"] == task_id)["status"] == "ready"
+
+    forked = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/sessions/{session_id}:fork",
+        json={
+            "actor_id": "operator",
+            "reason": "branch alternate Web surface strategy",
+        },
+    )
+    forked_payload = forked.json()
+    assert forked.status_code == 200
+    assert forked_payload["session"]["session_id"] != session_id
+    assert forked_payload["session"]["session_id"].startswith(f"{session_id}:fork:")
+    assert forked_payload["affected_task_ids"] == [forked_payload["session"]["root_task_id"]]
+    fork_task = next(item for item in forked_payload["snapshot"]["tasks"] if item["task_id"] == forked_payload["session"]["root_task_id"])
+    assert fork_task["source_task_id"] == task_id
+    assert fork_task["metadata"]["source_session_id"] == session_id
+    assert fork_task["metadata"]["session_control_action"] == "fork"
+
+    events = client.get(f"/engagements/{engagement_id}/events").json()["events"]
+    event_types = [event["event_type"] for event in events]
+    assert "agent_runtime.session_paused" in event_types
+    assert "agent_runtime.session_continued" in event_types
+    assert "agent_runtime.session_forked" in event_types
+
+
 def test_control_plane_api_materializes_runtime_worker_plan_idempotently() -> None:
     client = TestClient(create_app())
     client.post(
@@ -1363,6 +1437,10 @@ def test_control_plane_api_dispatches_safe_web_surface_runtime_worker() -> None:
     assert payload["task_results"][0]["context_fingerprint"]
     assert payload["task_results"][0]["context_plan_summary"]["schema_version"] == "netsec.agent_context_plan/1"
     assert payload["task_results"][0]["context_plan_summary"]["tool_preflight"]["bootstrap_tool_count"] >= 1
+    assert payload["task_results"][0]["framework_context_assembly_summary"]["schema_version"] == "netsec.agent_context_assembly_summary/1"
+    if payload["task_results"][0]["framework_context_assembly_summary"]["available"]:
+        assert payload["task_results"][0]["framework_context_assembly_summary"]["assembly_fingerprint"]
+        assert payload["task_results"][0]["framework_context_assembly_summary"]["tool_contract"]["bootstrap_tool_ids"]
     assert payload["decision"]["schema_version"] == "netsec.agent_runtime_dispatch_decision/1"
     assert payload["decision"]["severity"] in {"ok", "review"}
     assert payload["decision"]["stop_reason_hint"] in {"continue", "deferred"}
@@ -1382,8 +1460,15 @@ def test_control_plane_api_dispatches_safe_web_surface_runtime_worker() -> None:
     assert any(event["event_type"] == "web_surface.assessed" for event in events)
     assert any(event["event_type"] == "agent_runtime.worker_reported" for event in events)
     assert any(event["event_type"] == "agent_runtime.dispatch_completed" for event in events)
+    context_event = next(event for event in events if event["event_type"] == "agent_runtime.worker_context_planned")
+    assert context_event["payload"]["framework_context_assembly"]["schema_version"] == "netsec.agent_context_assembly_summary/1"
+    assert context_event["payload"]["framework_context_assembly"]["agent_context_fingerprint"] == payload["task_results"][0]["context_fingerprint"]
     worker_report = next(event for event in events if event["event_type"] == "agent_runtime.worker_reported")
     assert worker_report["payload"]["metadata"]["agent_context_fingerprint"] == payload["task_results"][0]["context_fingerprint"]
+    assert (
+        worker_report["payload"]["metadata"]["framework_context_assembly_summary"]["schema_version"]
+        == "netsec.agent_context_assembly_summary/1"
+    )
     assert worker_report["payload"]["metadata"]["retrieval_lane_statuses"]["knowledge"] in {
         "ready",
         "empty",

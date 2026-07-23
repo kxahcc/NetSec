@@ -380,7 +380,7 @@ Cockpit 的职责是把自然语言转换成一个可审查的 `OperatorIntakePl
 - `confirmation_cards`：列出用户需要确认的 Scope、模型、Skill、联网、主动探测或 handoff 决策；
 - `next_actions`：给 UI/Supervisor 展示下一步，但不自动执行目标侧动作。
 
-当前实现采用 rule-first planner，后续可将 planner backend 替换为 LLM/LangGraph Supervisor。外部 API 契约保持稳定，避免未来替换框架时影响 Web UI、CLI 或 MCP。
+当前实现已经从 rule-first planner 过渡到 LLM-first intake route + LangGraph/LangChain framework adapter 的 alpha 形态。确定性逻辑只负责提取候选事实、生成可审查 plan、保持 target-lock 和写审计；入口选择、阶段建议、Skill/Knowledge 使用和后续修复路径要逐步交给 LLM/Supervisor。外部 API 契约保持稳定，避免框架迭代引起 Web UI、CLI 或 external MCP connector 破坏性变化。
 
 该设计解决两个问题：
 
@@ -440,19 +440,39 @@ LLM 看到的是可行动摘要，而不是无限长历史：
 - Host Pentest：承接 V1/V2 handoff，执行端口/服务/PoC/Command Primitive/L4/L5 proof loop。
 - Knowledge / Skill / Evidence Judge：作为共享服务型 worker，不直接拥有攻击工具。
 
-当前实现已经让 Runtime 进入三条链路：
+当前实现已经让 Runtime 进入四条链路：
 
 1. Control Plane API：`GET /engagements/{id}/agent-runtime` 与 task create/update API。
 2. Host bridge：`runtime_context` 进入 `v2-agent-context.json`、system prompt、stable prefix 与 runtime delta。
-3. Web UI：`Agent Runtime Board` 与 Agent Guidance 的 `Runtime graph` 显示任务、会话、worker plan 和压缩窗口。
+3. Framework context assembly：`framework_context_assembly` 进入 Worker dispatch、Web surface worker、Host context file 与 Host stable system context。
+4. Web UI：`Agent Runtime Board` 与 Agent Guidance 的 `Runtime graph` 显示任务、会话、worker plan、压缩窗口和 framework assembly 摘要。
 
 后续增强方向：
 
-- 将 event-sourced alpha task board 升级为有 lease、retry、resume、branch 元数据的真实 worker scheduler。
+- 将 event-sourced task/session board 继续升级为真实长任务 worker scheduler，完成后台 daemon、WebSocket 协作、中断恢复和 Kali 实机校准。
 - 将 conversation tail 升级为可检索、可标注、可裁剪的一等 memory store。
 - 将 Knowledge/Skill retrieval、tool catalog、runtime budget 与真实 LLM prompt cache 合并为统一 token 策略。
 - 在 Kali + 真实 LLM + MCP 工具调用下校准 worker 输出 schema、失败归因和工具修复闭环。
-## 14. 2026-07-23 工具体系纠偏：内置 Tool Runtime 与外部 MCP Client
+
+## 14. 长任务 Agent Session：中断、继续、分叉与复盘
+
+成熟 Agent 产品必须让用户看到“这个 Agent 会话现在在哪、为什么停、能从哪里继续”。V2 把 session 提升为 Web 控制面一等对象：
+
+- `AgentRuntimeSession` 聚合 root task、同 session tasks、model route、context fingerprint、context window、checkpoint refs、evidence refs、budget 和事件计数。
+- `pause` 把可运行任务转为 `waiting_user`，让用户在不中断证据链的情况下暂停长任务。
+- `continue` 把 paused/deferred/blocker 任务恢复为 `ready`，交给 worker pool 或人工调度继续执行。
+- `fork` 从 root task 创建独立 branch session，用于替代假设、不同 Skill、不同验证策略或 checkpoint 分支，不覆盖原证据。
+- Worker Pool 联动只影响调度 desired state，不改变历史 task/event；这样用户可以暂停整个会话，也可以只暂停 worker pool 保留手工操作空间。
+
+session 与 checkpoint/Skill 的关系：
+
+- session：当前任务的运行会话边界。
+- checkpoint：同一个 Host/run 的恢复点。
+- fork：从当前任务或 checkpoint 派生另一条路径。
+- Skill：成功经验跨新任务复用，不依赖原 session。
+
+这条设计让 Web UI 能像 Codex/PentAGI 这类成熟 Agent 产品一样管理多个任务会话，而不是只展示一堆离散 API 调用记录。
+## 15. 2026-07-23 工具体系纠偏：内置 Tool Runtime 与外部 MCP Client
 
 V2 不再把本地 Kali 工具默认理解为“内部 MCP Server”。成熟 Agent 产品的默认形态应是：平台内置 function tools 与 native adapters，MCP 作为用户可配置的外部 Server 连接能力。
 

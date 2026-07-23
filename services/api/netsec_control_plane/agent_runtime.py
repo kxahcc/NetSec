@@ -742,6 +742,12 @@ def task_from_retry_request(
 ) -> AgentRuntimeTask:
     branch_id = _task_id("branch", request.branch_mode, source.task_id, uuid4().hex[:8])
     title_prefix = {"retry": "Retry", "resume": "Resume", "fork": "Fork"}[request.branch_mode]
+    source_session_id = source.session_id or _session_id(engagement_id, source.agent_role, source.host_run_id)
+    session_id = (
+        f"{source_session_id}:fork:{branch_id[-16:]}"
+        if request.branch_mode == "fork"
+        else source_session_id
+    )
     return source.model_copy(
         update={
             "task_id": _task_id(request.branch_mode, source.agent_role, source.worker_kind, uuid4().hex[:10]),
@@ -754,6 +760,7 @@ def task_from_retry_request(
             "attempt": source.attempt + 1,
             "branch_id": branch_id,
             "source_task_id": source.task_id,
+            "session_id": session_id,
             "lease": None,
             "next_action": request.next_action.strip()
             or f"{title_prefix} branch from {source.task_id}; review prior blockers and continue with fresh context.",
@@ -766,6 +773,7 @@ def task_from_retry_request(
                 "branch_mode": request.branch_mode,
                 "branch_id": branch_id,
                 "source_task_id": source.task_id,
+                "source_session_id": source_session_id,
                 "branch_reason": request.reason,
             },
         }
@@ -937,6 +945,7 @@ def build_agent_runtime_context_window(
     tool_catalog = _dict(latest.get("tool_catalog"))
     context_plan = _dict(latest.get("context_plan"))
     context_cache = _dict(latest.get("context_cache"))
+    framework_assembly = _dict(latest.get("framework_context_assembly"))
     sections = (
         _section(
             "scope_policy",
@@ -1060,6 +1069,20 @@ def build_agent_runtime_context_window(
             )
             or tuple(str(item) for item in _list(context_plan.get("query_focus"))[:8] if item),
             reason="The action envelope prevents both over-tight prompts and unbounded state drift.",
+        ),
+        _section(
+            "framework_context_assembly",
+            "LangChain/LCEL model-facing context assembly",
+            "AgentContextAssemblyOutput",
+            "pinned",
+            _framework_context_assembly_payload(framework_assembly),
+            refs=_framework_context_assembly_refs(framework_assembly),
+            retained=bool(framework_assembly),
+            reason=(
+                "This is the canonical framework-assembled prompt/tool/RAG envelope consumed by workers and Host bridge."
+                if framework_assembly
+                else "Framework context assembly is unavailable; fall back to context_plan and runtime sections."
+            ),
         ),
         _section(
             "conversation_memory",
@@ -1908,6 +1931,65 @@ def _web_assessment_refs(assessment: Any | None) -> tuple[str, ...]:
         if evidence_id:
             refs.append(str(evidence_id))
     return tuple(_dedupe(refs))
+
+
+def _framework_context_assembly_payload(assembly: dict[str, Any]) -> dict[str, Any]:
+    if not assembly:
+        return {}
+    tool_contract = _dict(assembly.get("tool_contract"))
+    compression = _dict(assembly.get("compression_policy"))
+    sections = _dict(assembly.get("context_sections"))
+    return {
+        "assembly_fingerprint": assembly.get("context_fingerprint"),
+        "agent_role": assembly.get("agent_role"),
+        "current_phase": assembly.get("current_phase"),
+        "objective": _clip(assembly.get("objective"), 360),
+        "system_prompt_preview": _clip(assembly.get("system_prompt"), 700),
+        "task_prompt_preview": _clip(assembly.get("task_prompt"), 900),
+        "context_section_keys": tuple(sections.keys())[:12],
+        "tool_contract": {
+            "bootstrap_tool_ids": _strings(tool_contract.get("bootstrap_tool_ids"), limit=12),
+            "native_callable_tool_ids": _strings(tool_contract.get("native_callable_tool_ids"), limit=24),
+            "external_mcp_tool_ids": _strings(tool_contract.get("external_mcp_tool_ids"), limit=12),
+            "missing_required_tool_ids": _strings(tool_contract.get("missing_required_tool_ids"), limit=12),
+            "gated_tool_ids": _strings(tool_contract.get("gated_tool_ids"), limit=12),
+            "tool_call_policy": _clip(tool_contract.get("tool_call_policy"), 500),
+        },
+        "retrieval": {
+            "document_count": len(_list(assembly.get("retrieval_documents"))),
+            "citation_count": len(_list(assembly.get("citations"))),
+            "citation_refs": _framework_context_assembly_refs(assembly),
+        },
+        "compression": {
+            "strategy": compression.get("strategy"),
+            "pinned_budget_hint": compression.get("pinned_budget_hint"),
+            "hot_budget_hint": compression.get("hot_budget_hint"),
+            "retrieved_budget_hint": compression.get("retrieved_budget_hint"),
+            "deferred_policy": _clip(compression.get("deferred_policy"), 360),
+            "cache_keys": _strings(compression.get("cache_keys"), limit=12),
+        },
+        "warnings": _strings(assembly.get("warnings"), limit=12),
+    }
+
+
+def _framework_context_assembly_refs(assembly: dict[str, Any]) -> tuple[str, ...]:
+    refs: list[str] = []
+    if not assembly:
+        return ()
+    if assembly.get("context_fingerprint"):
+        refs.append(str(assembly.get("context_fingerprint")))
+    for citation in _list(assembly.get("citations"))[:12]:
+        item = _dict(citation)
+        ref = str(item.get("source_id") or item.get("url") or item.get("title") or item.get("chunk_id") or "")
+        if ref:
+            refs.append(ref)
+    for document in _list(assembly.get("retrieval_documents"))[:12]:
+        item = _dict(document)
+        metadata = _dict(item.get("metadata"))
+        ref = str(item.get("source_id") or metadata.get("source_id") or item.get("chunk_id") or metadata.get("chunk_id") or "")
+        if ref:
+            refs.append(ref)
+    return tuple(_dedupe(refs)[:16])
 
 
 def _host_run_summary(run: Any) -> dict[str, Any]:

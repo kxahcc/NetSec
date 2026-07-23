@@ -1231,6 +1231,7 @@ export interface AgentRuntimeDispatchTaskResult {
   artifact_refs: string[];
   context_fingerprint: string;
   context_plan_summary: Record<string, unknown>;
+  framework_context_assembly_summary: Record<string, unknown>;
   context_recommended_actions: string[];
   metrics: Record<string, number | string | boolean>;
   metadata: Record<string, unknown>;
@@ -1464,6 +1465,23 @@ export interface AgentRuntimeTaskRetryRequest {
   metadata?: Record<string, unknown>;
 }
 
+export interface AgentRuntimeSessionControlRequest {
+  actor_id?: string;
+  reason?: string;
+  include_child_tasks?: boolean;
+  worker_pool_control?: "unchanged" | "pause" | "resume";
+  metadata?: Record<string, unknown>;
+}
+
+export interface AgentRuntimeSessionMutationResponse {
+  engagement_id: string;
+  session: AgentRuntimeSession;
+  affected_task_ids: string[];
+  events: AgentEvent[];
+  worker_pool_status?: AgentRuntimeWorkerPoolStatusResponse | null;
+  snapshot: AgentRuntimeSnapshot;
+}
+
 export interface AgentRuntimePlanRequest {
   actor_id?: string;
   include_supervisor?: boolean;
@@ -1690,6 +1708,30 @@ export interface AgentContextPackPlan {
   recommended_actions: string[];
 }
 
+export interface AgentContextAssemblyOutput {
+  schema_version: "netsec.agent_context_assembly/1";
+  agent_role: string;
+  current_phase: string;
+  objective: string;
+  context_fingerprint: string;
+  system_prompt: string;
+  task_prompt: string;
+  context_sections: Record<string, unknown>;
+  retrieval_documents: Array<Record<string, unknown>>;
+  citations: Array<Record<string, unknown>>;
+  tool_contract: {
+    bootstrap_tool_ids?: string[];
+    native_callable_tool_ids?: string[];
+    external_mcp_tool_ids?: string[];
+    missing_required_tool_ids?: string[];
+    gated_tool_ids?: string[];
+    tool_call_policy?: string;
+    [key: string]: unknown;
+  };
+  compression_policy: Record<string, unknown>;
+  warnings: string[];
+}
+
 export interface AgentContextResponse {
   schema_version: string;
   engagement_id: string;
@@ -1708,6 +1750,7 @@ export interface AgentContextResponse {
   conversation_memory: ConversationMemorySnapshot;
   model_provider?: RoleModelProviderStatus | null;
   context_plan: AgentContextPackPlan;
+  framework_context_assembly?: AgentContextAssemblyOutput | null;
   runtime_context: AgentRuntimeContext;
   skill_context: Record<string, unknown>;
   skill_recommendations: SkillRecommendation[];

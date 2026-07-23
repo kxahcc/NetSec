@@ -40,6 +40,8 @@ import type {
   AgentRuntimeTaskReleaseRequest,
   AgentRuntimeTaskRetryRequest,
   AgentRuntimeTaskUpdateRequest,
+  AgentRuntimeSessionControlRequest,
+  AgentRuntimeSessionMutationResponse,
   AgentRuntimeWorkerReportRequest,
   AgentRuntimeWorkerReportResponse,
   AgentActionCandidate,
@@ -998,6 +1000,12 @@ export default function App() {
   });
   const [agentContextNotice, setAgentContextNotice] = useState("Load guidance to inspect the current autonomy envelope.");
   const [runtimeNotice, setRuntimeNotice] = useState("Create or select a runtime task to edit it from the web console.");
+  const [selectedRuntimeSessionId, setSelectedRuntimeSessionId] = useState("");
+  const [runtimeSessionForm, setRuntimeSessionForm] = useState({
+    reason: "",
+    includeChildTasks: true,
+    workerPoolControl: "unchanged",
+  });
   const [memoryNotice, setMemoryNotice] = useState("Conversation memory is derived from the engagement event stream.");
   const [agentAutonomyOverride, setAgentAutonomyOverride] = useState("auto");
   const [proposalEvaluation, setProposalEvaluation] = useState<AgentProposalEvaluationResponse | null>(null);
@@ -1173,6 +1181,10 @@ export default function App() {
     () => agentRuntime?.tasks.find((task) => task.task_id === selectedRuntimeTaskId) || null,
     [agentRuntime, selectedRuntimeTaskId],
   );
+  const selectedRuntimeSession = useMemo(
+    () => agentRuntime?.sessions.find((session) => session.session_id === selectedRuntimeSessionId) || null,
+    [agentRuntime, selectedRuntimeSessionId],
+  );
   const selectedRuntimeTaskMetadata = useMemo(
     () => (selectedRuntimeTask ? objectValue(selectedRuntimeTask.metadata) : null),
     [selectedRuntimeTask],
@@ -1265,6 +1277,8 @@ export default function App() {
         error: "",
       });
       setSelectedMemoryId("");
+      setSelectedRuntimeSessionId("");
+      setRuntimeSessionForm({ reason: "", includeChildTasks: true, workerPoolControl: "unchanged" });
       setProposalEvaluation(null);
       setAgentContextNotice("Load guidance to inspect the current autonomy envelope.");
       setMemoryNotice("Conversation memory is derived from the engagement event stream.");
@@ -1423,6 +1437,23 @@ export default function App() {
       return agentRuntime.tasks[0]?.task_id || "";
     });
   }, [agentRuntime]);
+
+  useEffect(() => {
+    if (!agentRuntime?.sessions.length) {
+      setSelectedRuntimeSessionId("");
+      return;
+    }
+    setSelectedRuntimeSessionId((current) => {
+      if (current && agentRuntime.sessions.some((session) => session.session_id === current)) {
+        return current;
+      }
+      const selectedTaskSession = agentRuntime.tasks.find((task) => task.task_id === selectedRuntimeTaskId)?.session_id;
+      if (selectedTaskSession && agentRuntime.sessions.some((session) => session.session_id === selectedTaskSession)) {
+        return selectedTaskSession;
+      }
+      return agentRuntime.sessions[0]?.session_id || "";
+    });
+  }, [agentRuntime, selectedRuntimeTaskId]);
 
   useEffect(() => {
     if (!conversationMemory?.items.length && !conversationMemory?.retained_items.length) {
@@ -2427,9 +2458,62 @@ export default function App() {
     const payload = (await api.retryAgentRuntimeTask(currentEngagementId, task.task_id, body)) as AgentRuntimeMutationResponse;
     setAgentRuntime(payload.snapshot);
     setSelectedRuntimeTaskId(payload.task.task_id);
+    setSelectedRuntimeSessionId(payload.task.session_id);
     focusRuntimeTask(payload.task);
     setRuntimeNotice(`Created ${body.branch_mode} branch ${compact(payload.task.task_id, 24)}.`);
     setNotice("Runtime branch task created.");
+    await refreshEngagement(currentEngagementId);
+  }
+
+  function requireSelectedRuntimeSession() {
+    if (!selectedRuntimeSession) {
+      throw new Error("Select a runtime session first.");
+    }
+    return selectedRuntimeSession;
+  }
+
+  function runtimeSessionControlRequest(action: "pause" | "continue" | "fork"): AgentRuntimeSessionControlRequest {
+    return {
+      actor_id: "operator",
+      reason:
+        runtimeSessionForm.reason.trim() ||
+        (action === "pause"
+          ? "operator paused runtime session from Web console"
+          : action === "continue"
+            ? "operator continued runtime session from Web console"
+            : "operator forked runtime session from Web console"),
+      include_child_tasks: runtimeSessionForm.includeChildTasks,
+      worker_pool_control: runtimeSessionForm.workerPoolControl as AgentRuntimeSessionControlRequest["worker_pool_control"],
+      metadata: {
+        controlled_from_web: true,
+        control_action: action,
+      },
+    };
+  }
+
+  async function controlSelectedRuntimeSession(action: "pause" | "continue" | "fork") {
+    if (!currentEngagementId) {
+      throw new Error("Create or select an engagement first.");
+    }
+    const session = requireSelectedRuntimeSession();
+    const body = runtimeSessionControlRequest(action);
+    const call =
+      action === "pause"
+        ? api.pauseAgentRuntimeSession
+        : action === "continue"
+          ? api.continueAgentRuntimeSession
+          : api.forkAgentRuntimeSession;
+    const payload = (await call(currentEngagementId, session.session_id, body)) as AgentRuntimeSessionMutationResponse;
+    setAgentRuntime(payload.snapshot);
+    setSelectedRuntimeSessionId(payload.session.session_id);
+    setSelectedRuntimeTaskId(payload.session.root_task_id);
+    if (payload.worker_pool_status) {
+      setRuntimeWorkerPool(payload.worker_pool_status);
+    }
+    setRuntimeNotice(
+      `${action} session ${compact(payload.session.session_id, 24)}; affected ${payload.affected_task_ids.length} task(s).`,
+    );
+    setNotice(`Runtime session ${action} completed.`);
     await refreshEngagement(currentEngagementId);
   }
 
@@ -4996,6 +5080,84 @@ export default function App() {
                         </div>
                       </div>
                     </div>
+                    {agentContext.framework_context_assembly ? (
+                      <div className="proposal-box">
+                        <div className="worker-report-head">
+                          <strong>Framework context assembly</strong>
+                          <Badge tone={agentContext.framework_context_assembly.warnings.length ? "warn" : "ok"}>
+                            {compact(agentContext.framework_context_assembly.context_fingerprint, 18)}
+                          </Badge>
+                        </div>
+                        <p className="muted">
+                          This is the LangChain/LCEL assembled prompt + RAG + Skill + Tool Runtime envelope that workers and the Host
+                          bridge should consume.
+                        </p>
+                        <div className="two-column-list">
+                          <div>
+                            <h4>Tool contract</h4>
+                            <ul className="compact-list">
+                              <li>
+                                Native callable:{" "}
+                                {agentContext.framework_context_assembly.tool_contract.native_callable_tool_ids?.length ?? 0}
+                              </li>
+                              <li>
+                                External MCP:{" "}
+                                {agentContext.framework_context_assembly.tool_contract.external_mcp_tool_ids?.length ?? 0}
+                              </li>
+                              <li>
+                                Missing:{" "}
+                                {agentContext.framework_context_assembly.tool_contract.missing_required_tool_ids
+                                  ?.slice(0, 5)
+                                  .join(", ") || "none"}
+                              </li>
+                              <li>
+                                Gated:{" "}
+                                {agentContext.framework_context_assembly.tool_contract.gated_tool_ids?.slice(0, 5).join(", ") ||
+                                  "none"}
+                              </li>
+                            </ul>
+                          </div>
+                          <div>
+                            <h4>Context + citations</h4>
+                            <ul className="compact-list">
+                              <li>
+                                Sections:{" "}
+                                {Object.keys(agentContext.framework_context_assembly.context_sections).slice(0, 6).join(", ") ||
+                                  "none"}
+                              </li>
+                              <li>Retrieved docs: {agentContext.framework_context_assembly.retrieval_documents.length}</li>
+                              <li>Citations: {agentContext.framework_context_assembly.citations.length}</li>
+                              <li>
+                                Compression:{" "}
+                                {compact(
+                                  String(objectValue(agentContext.framework_context_assembly.compression_policy)?.strategy || "default"),
+                                  80,
+                                )}
+                              </li>
+                            </ul>
+                          </div>
+                        </div>
+                        {agentContext.framework_context_assembly.warnings.length ? (
+                          <ul className="compact-list">
+                            {agentContext.framework_context_assembly.warnings.slice(0, 4).map((warning) => (
+                              <li key={warning}>
+                                <Badge tone="warn">warning</Badge> {compact(warning, 180)}
+                              </li>
+                            ))}
+                          </ul>
+                        ) : null}
+                        <details>
+                          <summary>Model-facing prompt previews</summary>
+                          <pre>{compact(agentContext.framework_context_assembly.system_prompt, 1000)}</pre>
+                          <pre>{compact(agentContext.framework_context_assembly.task_prompt, 1200)}</pre>
+                        </details>
+                      </div>
+                    ) : (
+                      <div className="warning-box">
+                        Framework context assembly is not available. Install the LangChain dependencies before treating this context as
+                        the production model-facing envelope.
+                      </div>
+                    )}
                     <details>
                       <summary>Prompt and transition brief</summary>
                       <div className="two-column-list">
@@ -6803,6 +6965,9 @@ export default function App() {
                           <button className="mini" onClick={() => setSelectedRuntimeTaskId(task.task_id)}>
                             Select
                           </button>
+                          <button className="mini" onClick={() => setSelectedRuntimeSessionId(task.session_id)}>
+                            Session
+                          </button>
                           <button className="mini" onClick={() => focusRuntimeTask(task)}>
                             Edit
                           </button>
@@ -6827,16 +6992,107 @@ export default function App() {
                   </ul>
                 </div>
               </div>
-              <details>
-                <summary>Session summaries</summary>
+              <details open>
+                <summary>Agent sessions</summary>
+                <div className="callout">
+                  <div className="worker-report-head">
+                    <strong>Session manager</strong>
+                    {selectedRuntimeSession ? (
+                      <Badge tone={selectedRuntimeSession.status}>{selectedRuntimeSession.status}</Badge>
+                    ) : (
+                      <Badge tone="neutral">no session selected</Badge>
+                    )}
+                  </div>
+                  <p className="muted">
+                    Sessions are long-running Agent conversations over runtime tasks. Pause/continue is cooperative and auditable;
+                    fork creates a separate branch session with its own root task.
+                  </p>
+                  <div className="form-grid three-col compact-form">
+                    <label>
+                      Session reason
+                      <input
+                        placeholder="why pause/continue/fork?"
+                        value={runtimeSessionForm.reason}
+                        onChange={(event) => setRuntimeSessionForm({ ...runtimeSessionForm, reason: event.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Worker pool control
+                      <select
+                        value={runtimeSessionForm.workerPoolControl}
+                        onChange={(event) => setRuntimeSessionForm({ ...runtimeSessionForm, workerPoolControl: event.target.value })}
+                      >
+                        <option value="unchanged">unchanged</option>
+                        <option value="pause">pause pool</option>
+                        <option value="resume">resume pool</option>
+                      </select>
+                    </label>
+                    <label className="checkbox-line">
+                      <input
+                        type="checkbox"
+                        checked={runtimeSessionForm.includeChildTasks}
+                        onChange={(event) =>
+                          setRuntimeSessionForm({ ...runtimeSessionForm, includeChildTasks: event.target.checked })
+                        }
+                      />
+                      Include child tasks
+                    </label>
+                  </div>
+                  <div className="button-row">
+                    <button
+                      onClick={() => runAction(() => controlSelectedRuntimeSession("pause"), "Pause runtime session failed")}
+                      disabled={!selectedRuntimeSession || selectedRuntimeSession.status === "completed"}
+                    >
+                      Pause session
+                    </button>
+                    <button
+                      className="primary"
+                      onClick={() => runAction(() => controlSelectedRuntimeSession("continue"), "Continue runtime session failed")}
+                      disabled={!selectedRuntimeSession || selectedRuntimeSession.status === "completed"}
+                    >
+                      Continue session
+                    </button>
+                    <button
+                      onClick={() => runAction(() => controlSelectedRuntimeSession("fork"), "Fork runtime session failed")}
+                      disabled={!selectedRuntimeSession}
+                    >
+                      Fork session
+                    </button>
+                  </div>
+                  {selectedRuntimeSession ? (
+                    <div className="summary-strip">
+                      <span>{selectedRuntimeSession.agent_role}</span>
+                      <span>root {compact(selectedRuntimeSession.root_task_id, 18)}</span>
+                      <span>route {compact(selectedRuntimeSession.model_route, 24)}</span>
+                      <span>events {selectedRuntimeSession.event_count}</span>
+                      <span>checkpoints {selectedRuntimeSession.checkpoint_refs.length}</span>
+                      <span>evidence {selectedRuntimeSession.evidence_refs.length}</span>
+                    </div>
+                  ) : null}
+                </div>
                 <ul className="compact-list">
-                  {agentRuntime.sessions.slice(0, 5).map((session) => (
+                  {agentRuntime.sessions.slice(0, 8).map((session) => (
                     <li key={session.session_id}>
-                      <strong>{session.agent_role}</strong> <Badge tone={session.status}>{session.status}</Badge>{" "}
-                      {compact(session.session_id, 20)} / route {compact(session.model_route, 24)} / task{" "}
-                      {compact(session.root_task_id, 20)}
+                      <div className="summary-strip">
+                        <strong>{session.agent_role}</strong>
+                        <Badge tone={session.status}>{session.status}</Badge>
+                        {session.session_id === selectedRuntimeSessionId && <Badge tone="ok">selected</Badge>}
+                      </div>
+                      <p className="muted">
+                        {compact(session.session_id, 42)} / route {compact(session.model_route, 24)} / root{" "}
+                        {compact(session.root_task_id, 20)} / window {session.context_window.overflow_state}
+                      </p>
+                      <div className="button-row">
+                        <button className="mini" onClick={() => setSelectedRuntimeSessionId(session.session_id)}>
+                          Select
+                        </button>
+                        <button className="mini" onClick={() => setSelectedRuntimeTaskId(session.root_task_id)}>
+                          Root task
+                        </button>
+                      </div>
                     </li>
                   ))}
+                  {!agentRuntime.sessions.length && <Empty>No runtime sessions yet.</Empty>}
                 </ul>
               </details>
               <details>

@@ -66,6 +66,7 @@ def summarize_v2_agent_context(payload: dict[str, Any] | None) -> dict[str, Any]
     runtime_context = _runtime_context_summary(payload.get("runtime_context"))
     tool_catalog = _tool_catalog_summary(payload.get("tool_catalog"))
     context_plan = _context_plan_summary(payload.get("context_plan"))
+    framework_context = _framework_context_assembly_summary(payload.get("framework_context_assembly"))
     return {
         "kind": AGENT_CONTEXT_SUMMARY_KIND,
         "schema_version": str(payload.get("schema_version") or ""),
@@ -83,6 +84,7 @@ def summarize_v2_agent_context(payload: dict[str, Any] | None) -> dict[str, Any]
         "runtime_context": runtime_context,
         "tool_catalog": tool_catalog,
         "context_plan": context_plan,
+        "framework_context_assembly": framework_context,
         "target_assets": _target_assets(payload.get("target_assets")),
         "host_run": {
             "run_id": str(host_run.get("run_id") or ""),
@@ -173,8 +175,12 @@ def compose_v2_system_context(summary: dict[str, Any] | None) -> str:
     runtime_window = _dict(runtime_context.get("context_window"))
     tool_catalog = _dict(summary.get("tool_catalog"))
     context_plan = _dict(summary.get("context_plan"))
+    framework_context = _dict(summary.get("framework_context_assembly"))
     tool_preflight = _dict(context_plan.get("tool_preflight"))
     llm_contract = _dict(context_plan.get("llm_contract"))
+    framework_tool_contract = _dict(framework_context.get("tool_contract"))
+    framework_retrieval = _dict(framework_context.get("retrieval"))
+    framework_compression = _dict(framework_context.get("compression_policy"))
     conversation_tail = _list(summary.get("conversation_tail"))
     role_budget = _dict(runtime_policy.get("role_budget"))
     hard_boundaries = "; ".join(_strings(guidance_policy.get("hard_boundaries"), limit=3, chars=220))
@@ -198,6 +204,9 @@ def compose_v2_system_context(summary: dict[str, Any] | None) -> str:
         f"- context_plan strategy={context_plan.get('planner_strategy') or ''}",
         f"- retrieval_lanes={', '.join(_context_lane_labels(context_plan.get('retrieval_lanes'), limit=4))}",
         f"- tool_preflight native={len(_list(tool_preflight.get('native_callable_tool_ids')))} external_mcp={len(_list(tool_preflight.get('external_mcp_tool_ids')))} missing={', '.join(_strings(tool_preflight.get('missing_required_tool_ids'), limit=6, chars=80)) or 'none'} gated={', '.join(_strings(tool_preflight.get('gated_tool_ids'), limit=6, chars=80)) or 'none'}",
+        f"- framework_context available={framework_context.get('available')} assembly={framework_context.get('assembly_fingerprint') or 'none'} docs={framework_retrieval.get('document_count') or 0} citations={framework_retrieval.get('citation_count') or 0} sections={', '.join(_strings(framework_context.get('context_section_keys'), limit=6, chars=80))}",
+        f"- framework_tool_contract native={len(_list(framework_tool_contract.get('native_callable_tool_ids')))} external_mcp={len(_list(framework_tool_contract.get('external_mcp_tool_ids')))} missing={', '.join(_strings(framework_tool_contract.get('missing_required_tool_ids'), limit=6, chars=80)) or 'none'}",
+        f"- framework_compression={framework_compression.get('strategy') or 'unknown'} deferred={framework_compression.get('deferred_policy') or ''}",
         f"- llm_contract must_do={'; '.join(_strings(llm_contract.get('must_do'), limit=3, chars=220))}",
         f"- llm_contract tool_policy={llm_contract.get('tool_call_policy') or ''}",
         f"- autonomy_mode={guidance_policy.get('autonomy_mode') or 'unknown'}; explore inside the envelope, use drift/stall signals to change tactics, and reserve hard stops for scope, evidence, or gated high-risk execution.",
@@ -207,6 +216,7 @@ def compose_v2_system_context(summary: dict[str, Any] | None) -> str:
         f"- stall_recovery={stall_recovery}",
         f"- drift_signals={drift_signals}",
         f"- task_brief={prompt_brief.get('task_prompt') or ''}",
+        f"- framework_task_prompt={framework_context.get('task_prompt_preview') or ''}",
         f"- safety_policy={safety_policy.get('usage_policy') or ''}",
         "- Treat this bridge as scoped planning memory with citations; it does not authorize bypassing ScopeGuard, PolicyEngine, risk mode, or Human Gate.",
     ]
@@ -570,6 +580,73 @@ def _context_plan_summary(value: Any) -> dict[str, Any]:
         "warnings": _strings(plan.get("warnings"), limit=8, chars=220),
         "recommended_actions": _strings(plan.get("recommended_actions"), limit=8, chars=220),
     }
+
+
+def _framework_context_assembly_summary(value: Any) -> dict[str, Any]:
+    assembly = _dict(value)
+    if not assembly:
+        return {
+            "available": False,
+            "assembly_fingerprint": "",
+            "context_section_keys": [],
+            "tool_contract": {},
+            "retrieval": {"document_count": 0, "citation_count": 0, "citation_refs": []},
+            "compression_policy": {},
+            "warnings": ["framework_context_assembly is not attached to this Host context file"],
+        }
+    tool_contract = _dict(assembly.get("tool_contract"))
+    compression = _dict(assembly.get("compression_policy"))
+    citations = _list(assembly.get("citations"))
+    documents = _list(assembly.get("retrieval_documents"))
+    return {
+        "available": True,
+        "schema_version": str(assembly.get("schema_version") or ""),
+        "agent_role": str(assembly.get("agent_role") or ""),
+        "current_phase": str(assembly.get("current_phase") or ""),
+        "objective": _clip(assembly.get("objective"), 420),
+        "assembly_fingerprint": str(assembly.get("context_fingerprint") or ""),
+        "system_prompt_preview": _clip(assembly.get("system_prompt"), 700),
+        "task_prompt_preview": _clip(assembly.get("task_prompt"), 900),
+        "context_section_keys": list(_dict(assembly.get("context_sections")).keys())[:12],
+        "tool_contract": {
+            "bootstrap_tool_ids": _strings(tool_contract.get("bootstrap_tool_ids"), limit=12, chars=100),
+            "native_callable_tool_ids": _strings(tool_contract.get("native_callable_tool_ids"), limit=24, chars=100),
+            "external_mcp_tool_ids": _strings(tool_contract.get("external_mcp_tool_ids"), limit=12, chars=120),
+            "missing_required_tool_ids": _strings(tool_contract.get("missing_required_tool_ids"), limit=12, chars=120),
+            "gated_tool_ids": _strings(tool_contract.get("gated_tool_ids"), limit=12, chars=120),
+            "tool_call_policy": _clip(tool_contract.get("tool_call_policy"), 500),
+        },
+        "retrieval": {
+            "document_count": len(documents),
+            "citation_count": len(citations),
+            "citation_refs": _framework_citation_refs(citations, documents),
+        },
+        "compression_policy": {
+            "strategy": str(compression.get("strategy") or ""),
+            "pinned_budget_hint": compression.get("pinned_budget_hint"),
+            "hot_budget_hint": compression.get("hot_budget_hint"),
+            "retrieved_budget_hint": compression.get("retrieved_budget_hint"),
+            "deferred_policy": _clip(compression.get("deferred_policy"), 360),
+            "cache_keys": _strings(compression.get("cache_keys"), limit=12, chars=160),
+        },
+        "warnings": _strings(assembly.get("warnings"), limit=12, chars=240),
+    }
+
+
+def _framework_citation_refs(citations: list[Any], documents: list[Any]) -> list[str]:
+    refs: list[str] = []
+    for citation in citations[:12]:
+        item = _dict(citation)
+        ref = str(item.get("source_id") or item.get("url") or item.get("title") or item.get("chunk_id") or "")
+        if ref:
+            refs.append(_clip(ref, 180))
+    for document in documents[:12]:
+        item = _dict(document)
+        metadata = _dict(item.get("metadata"))
+        ref = str(item.get("source_id") or metadata.get("source_id") or item.get("chunk_id") or metadata.get("chunk_id") or "")
+        if ref:
+            refs.append(_clip(ref, 180))
+    return _dedupe(refs)[:16]
 
 
 def _context_lane_summary(value: Any) -> dict[str, Any]:
