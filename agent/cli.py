@@ -152,6 +152,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--ask-model", action="store_true", help="Legacy heuristic fallback option; normal run is already model-driven")
     run.add_argument("--planner", default="deepseek", choices=["deepseek", "heuristic"], help="Planner to use; heuristic is fallback/testing only")
     run.add_argument("--provider", help="Override LLM provider name, e.g. deepseek or ollama")
+    run.add_argument("--backend", help="Override LLM provider backend, e.g. auto, litellm, legacy_openai_compatible")
     run.add_argument("--model", help="Override model name")
     run.add_argument("--base-url", help="Override provider base URL")
     run.add_argument("--api-path", help="Override provider API path")
@@ -235,6 +236,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     runs_resume.add_argument("--planner", default="deepseek", choices=["deepseek", "heuristic"], help="Planner to use after resume")
     runs_resume.add_argument("--provider", help="Override LLM provider name")
+    runs_resume.add_argument("--backend", help="Override LLM provider backend")
     runs_resume.add_argument("--model", help="Override model name")
     runs_resume.add_argument("--base-url", help="Override provider base URL")
     runs_resume.add_argument("--api-path", help="Override provider API path")
@@ -908,6 +910,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             "allowed_hosts": list(app_config.scope.allowed_hosts),
             "denied_hosts": list(app_config.scope.denied_hosts),
             "llm_provider": app_config.llm.provider,
+            "llm_backend": app_config.llm.backend,
             "llm_model": app_config.llm.model,
             "llm_base_url": app_config.llm.base_url,
             "llm_api_path": app_config.llm.api_path,
@@ -932,7 +935,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     print(f"Lab: {app_config.lab.name}")
     print(f"Mode: {app_config.run.mode}")
     print(f"Output: {app_config.run.output_dir}")
-    print(f"LLM: {app_config.llm.provider} / {app_config.llm.model} (env: {app_config.llm.auth_env})")
+    print(f"LLM: {app_config.llm.backend} · {app_config.llm.provider} / {app_config.llm.model} (env: {app_config.llm.auth_env})")
     print(f"Base URL: {app_config.llm.base_url}{app_config.llm.api_path}")
     print(f"Metasploit: adapter={runtime_env.get('NETSEC_MSF_ADAPTER', '<unset>')} rpc={runtime_env.get('MSF_RPC_HOST', '<unset>')}:{runtime_env.get('MSF_RPC_PORT', '<unset>')} workspace={runtime_env.get('MSF_WORKSPACE', '<unset>')}")
     print("")
@@ -1246,6 +1249,7 @@ def cmd_profiles(args: argparse.Namespace) -> int:
             },
             "llm": {
                 "provider": app_config.llm.provider,
+                "backend": app_config.llm.backend,
                 "model": app_config.llm.model,
                 "endpoint": f"{app_config.llm.base_url}{app_config.llm.api_path}",
                 "auth_env": app_config.llm.auth_env,
@@ -1354,7 +1358,7 @@ def _runtime(args: argparse.Namespace, execute: bool, confirmed: bool) -> tuple[
 
 def _override_llm_config(llm_config, args: argparse.Namespace):
     payload = asdict(llm_config)
-    for field in ("provider", "model", "base_url", "api_path", "auth_env"):
+    for field in ("provider", "backend", "model", "base_url", "api_path", "auth_env"):
         value = getattr(args, field, None)
         if value:
             payload[field] = value
@@ -1578,7 +1582,10 @@ def _print_run_banner(
 ) -> None:
     mode = "resume" if resume else "run"
     print(f"[*] NetSec Agent {mode}")
-    print(f"    planner={getattr(args, 'planner', 'deepseek')} provider={llm_config.provider} model={llm_config.model}")
+    print(
+        f"    planner={getattr(args, 'planner', 'deepseek')} "
+        f"provider={getattr(llm_config, 'backend', 'auto')}:{llm_config.provider} model={llm_config.model}"
+    )
     print(f"    endpoint={llm_config.base_url}{llm_config.api_path}")
     print(f"    execute={execute} confirmed={confirmed}")
     target = getattr(args, "target", None) or getattr(args, "manifest", None) or getattr(args, "authorized_scope", None) or getattr(args, "run_id", "")

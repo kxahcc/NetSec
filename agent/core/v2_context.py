@@ -221,7 +221,7 @@ def compose_v2_system_context(summary: dict[str, Any] | None) -> str:
         f"- llm_contract must_do={'; '.join(_strings(llm_contract.get('must_do'), limit=3, chars=220))}",
         f"- llm_contract tool_policy={llm_contract.get('tool_call_policy') or ''}",
         f"- autonomy_mode={guidance_policy.get('autonomy_mode') or 'unknown'}; explore inside the envelope, use drift/stall signals to change tactics, and reserve hard stops for scope, evidence, or gated high-risk execution.",
-        f"- role_model={model_provider.get('provider') or 'unknown'}/{model_provider.get('model') or 'unknown'} route={model_provider.get('selected_route') or 'primary'} context_tokens={role_budget.get('max_context_tokens') or 'default'} output_tokens={role_budget.get('max_output_tokens') or 'default'} run_token_budget={role_budget.get('per_run_token_budget') or 'default'} max_tool_calls={role_budget.get('max_tool_calls') or 'default'} fallback={model_provider.get('fallback_configured_count') or 0}/{model_provider.get('fallback_count') or 0}",
+        f"- role_model={model_provider.get('resolved_backend') or model_provider.get('backend') or 'auto'}:{model_provider.get('provider') or 'unknown'}/{model_provider.get('model') or 'unknown'} route={model_provider.get('selected_route') or 'primary'} context_tokens={role_budget.get('max_context_tokens') or 'default'} output_tokens={role_budget.get('max_output_tokens') or 'default'} run_token_budget={role_budget.get('per_run_token_budget') or 'default'} max_tool_calls={role_budget.get('max_tool_calls') or 'default'} fallback={model_provider.get('fallback_configured_count') or 0}/{model_provider.get('fallback_count') or 0}",
         f"- hard_boundaries={hard_boundaries}",
         f"- soft_constraints={soft_constraints}",
         f"- stall_recovery={stall_recovery}",
@@ -811,6 +811,8 @@ def _model_provider_summary(value: Any) -> dict[str, Any]:
     return {
         "role": str(provider.get("role") or ""),
         "provider": str(provider.get("provider") or ""),
+        "backend": str(provider.get("backend") or "auto"),
+        "resolved_backend": str(provider.get("resolved_backend") or provider.get("backend") or "auto"),
         "model": str(provider.get("model") or ""),
         "base_url": _clip(provider.get("base_url"), 260),
         "api_path": _clip(provider.get("api_path"), 120),
@@ -826,6 +828,8 @@ def _model_provider_summary(value: Any) -> dict[str, Any]:
         "fallback_chain": [
             {
                 "provider": str(item.get("provider") or ""),
+                "backend": str(item.get("backend") or "auto"),
+                "resolved_backend": str(item.get("resolved_backend") or item.get("backend") or "auto"),
                 "model": str(item.get("model") or ""),
                 "base_url": _clip(item.get("base_url"), 260),
                 "api_path": _clip(item.get("api_path"), 120),

@@ -2076,6 +2076,8 @@ def _stable_v2_agent_context(v2_agent_context: dict[str, Any] | None) -> dict[st
         "model_provider": {
             "role": model_provider.get("role"),
             "provider": model_provider.get("provider"),
+            "backend": model_provider.get("backend"),
+            "resolved_backend": model_provider.get("resolved_backend"),
             "model": model_provider.get("model"),
             "configured": model_provider.get("configured"),
             "selected_route": model_provider.get("selected_route"),
@@ -2201,6 +2203,8 @@ def _slim_v2_agent_context_for_delta(v2_agent_context: dict[str, Any]) -> dict[s
         "model_provider": {
             "role": model_provider.get("role"),
             "provider": model_provider.get("provider"),
+            "backend": model_provider.get("backend"),
+            "resolved_backend": model_provider.get("resolved_backend"),
             "model": model_provider.get("model"),
             "configured": model_provider.get("configured"),
             "selected_route": model_provider.get("selected_route"),

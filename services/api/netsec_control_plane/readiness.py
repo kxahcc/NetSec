@@ -195,6 +195,8 @@ def build_readiness_summary(
                     ),
                     metadata={
                         "provider": model_provider.provider if model_provider else "invalid",
+                        "backend": model_provider.backend if model_provider else "invalid",
+                        "resolved_backend": model_provider.resolved_backend if model_provider else "invalid",
                         "model": model_provider.model if model_provider else "invalid",
                         "configured": model_configured,
                         "secret_configured_by": model_provider.secret_configured_by if model_provider else "",
@@ -929,7 +931,10 @@ def _model_summary(*, model_provider: ModelProviderStatus | None, error: str | N
     if model_provider is None:
         return "Model provider status is unavailable."
     key_state = "key ready" if model_provider.configured else "key missing"
-    return f"{model_provider.provider}/{model_provider.model}; {key_state}; auth env {model_provider.auth_env or 'none'}."
+    return (
+        f"{model_provider.resolved_backend}:{model_provider.provider}/{model_provider.model}; "
+        f"{key_state}; auth env {model_provider.auth_env or 'none'}."
+    )
 
 
 def _build_install_hints(*, passive_tools: tuple[Any, ...], web_surface_tools: tuple[Any, ...]) -> tuple[ReadinessInstallHint, ...]:

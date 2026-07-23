@@ -900,6 +900,8 @@ def _build_task_provider(
     provider_meta = {
         "role": role,
         "provider": str(selected.get("provider") or ""),
+        "backend": str(selected.get("backend") or "auto"),
+        "resolved_backend": str(selected.get("resolved_backend") or selected.get("backend") or "auto"),
         "model": str(selected.get("model") or ""),
         "base_url": selected.get("base_url"),
         "api_path": selected.get("api_path"),
@@ -954,6 +956,7 @@ def _build_task_provider(
                 provider=build_provider(
                     LLMConfig(
                         provider=str(route.get("provider") or ""),
+                        backend=str(route.get("backend") or "auto"),
                         model=str(route.get("model") or ""),
                         base_url=str(route.get("base_url") or ""),
                         api_path=str(route.get("api_path") or "/chat/completions"),
@@ -987,6 +990,7 @@ def _effective_dry_run_llm(config: AgentWorkerRunnerConfig) -> bool:
 def _provider_from_status(status: dict[str, Any]) -> LLMProvider:
     config = LLMConfig(
         provider=str(status.get("provider") or ""),
+        backend=str(status.get("backend") or "auto"),
         base_url=str(status.get("base_url") or ""),
         api_path=str(status.get("api_path") or "/chat/completions"),
         model=str(status.get("model") or ""),

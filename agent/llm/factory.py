@@ -2,27 +2,46 @@ from __future__ import annotations
 
 from agent.core.models import LLMConfig
 from agent.llm.deepseek import DeepSeekProvider
+from agent.llm.litellm_provider import LiteLLMProvider, provider_key
 from agent.llm.openai_compatible import OpenAICompatibleProvider
 from agent.llm.ollama import OllamaProvider
 from agent.llm.recorded import RecordedReplayProvider
 
 
 def build_provider(config: LLMConfig):
-    provider = config.provider.lower()
+    backend = provider_key(getattr(config, "backend", "auto"))
+    provider = provider_key(config.provider)
     if provider.startswith("deepseek"):
+        if _use_litellm_backend(backend):
+            return LiteLLMProvider(config)
         return DeepSeekProvider(config)
     if provider in {
         "openai",
+        "anthropic",
+        "claude",
+        "google",
+        "google_gemini",
+        "gemini",
+        "qwen",
+        "dashscope",
+        "alibaba_dashscope",
+        "moonshot",
+        "kimi",
+        "zhipu",
+        "glm",
         "openai_compatible",
         "openrouter",
         "siliconflow",
         "volcengine",
-        "dashscope",
         "vllm",
         "lmstudio",
     } or provider.endswith("_compatible"):
+        if _use_litellm_backend(backend):
+            return LiteLLMProvider(config)
         return OpenAICompatibleProvider(config)
     if provider.startswith("ollama"):
+        if _use_litellm_backend(backend):
+            return LiteLLMProvider(config)
         return OllamaProvider(config)
     if provider in {"local", "deephat"}:
         return OllamaProvider(config)
@@ -32,3 +51,17 @@ def build_provider(config: LLMConfig):
             raise ValueError("Recorded replay provider requires fixture path in base_url or api_path")
         return RecordedReplayProvider(replay_path)
     raise ValueError(f"Unsupported LLM provider: {config.provider}")
+
+
+def _use_litellm_backend(backend: str) -> bool:
+    if backend in {"litellm", "litellm_chat"}:
+        return True
+    if backend in {"legacy", "legacy_openai_compatible", "openai_compatible", "deepseek_legacy", "ollama_legacy"}:
+        return False
+    if backend in {"", "auto"}:
+        try:
+            import litellm  # noqa: F401
+        except ImportError:
+            return False
+        return True
+    return False

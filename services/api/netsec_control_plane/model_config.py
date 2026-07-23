@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import json
 import os
+import importlib.util
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from agent.llm.litellm_provider import litellm_api_base, litellm_custom_provider, litellm_model_name, provider_key
 
 MODEL_CONFIG_SCHEMA_VERSION = "netsec-v2-model-provider/1"
 ModelAgentRole = Literal[
@@ -27,6 +30,14 @@ MODEL_AGENT_ROLES: tuple[ModelAgentRole, ...] = (
     "evidence_judge",
 )
 
+MODEL_PROVIDER_BACKENDS: tuple[str, ...] = (
+    "auto",
+    "litellm",
+    "legacy_openai_compatible",
+    "ollama_legacy",
+    "recorded_replay",
+)
+
 
 class ModelProviderDefaults(BaseModel):
     """Operator-visible defaults for V2 model routing.
@@ -39,6 +50,7 @@ class ModelProviderDefaults(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     provider: str = Field(default="deepseek_official", min_length=1)
+    backend: str = Field(default="auto", min_length=1)
     model: str = Field(default="deepseek-v4-pro", min_length=1)
     base_url: str | None = Field(default="https://api.deepseek.com")
     api_path: str | None = Field(default="/chat/completions")
@@ -51,6 +63,7 @@ class ModelProviderOverrides(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     provider: str | None = Field(default=None, min_length=1)
+    backend: str | None = Field(default=None, min_length=1)
     model: str | None = Field(default=None, min_length=1)
     base_url: str | None = None
     api_path: str | None = None
@@ -63,6 +76,7 @@ class ModelProviderRoute(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     provider: str = Field(min_length=1)
+    backend: str = Field(default="auto", min_length=1)
     model: str = Field(min_length=1)
     base_url: str | None = None
     api_path: str | None = None
@@ -73,6 +87,7 @@ class ModelProviderRoute(BaseModel):
     def to_defaults(self) -> ModelProviderDefaults:
         return ModelProviderDefaults(
             provider=self.provider,
+            backend=self.backend,
             model=self.model,
             base_url=self.base_url,
             api_path=self.api_path,
@@ -90,6 +105,8 @@ class ModelProviderStatus(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     provider: str
+    backend: str = "auto"
+    resolved_backend: str = "auto"
     model: str
     base_url: str | None
     api_path: str | None
@@ -99,6 +116,74 @@ class ModelProviderStatus(BaseModel):
     config_path: str | None = None
     secret_path: str | None = None
     secret_configured_by: str | None = None
+
+
+class ModelProviderPreset(BaseModel):
+    """Operator-facing provider preset, without pinning the product to a static model list."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    provider: str
+    backend: str = "litellm"
+    label: str
+    default_base_url: str | None = None
+    default_api_path: str | None = "/chat/completions"
+    default_auth_env: str | None = None
+    requires_api_key: bool = True
+    family: str = ""
+    notes: str = ""
+
+
+class ModelProviderCapability(BaseModel):
+    """Safe provider capability view used by Web and readiness checks."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    schema_version: str = "netsec-v2-model-provider-capability/1"
+    provider: str
+    backend: str
+    resolved_backend: str
+    model: str
+    configured: bool
+    requires_api_key: bool
+    auth_env: str | None = None
+    base_url: str | None = None
+    api_path: str | None = None
+    litellm_available: bool
+    litellm_model: str
+    api_base_hint: str | None = None
+    custom_llm_provider: str | None = None
+    supports_tool_calling: bool
+    supports_json_mode: bool
+    supports_streaming: bool
+    supports_prompt_cache: bool = False
+    supports_multimodal: bool = False
+    context_window_tokens: int | None = None
+    provider_family: str = ""
+    warnings: tuple[str, ...] = Field(default_factory=tuple)
+    recommended_backend: str = "litellm"
+
+
+class ModelProviderCapabilityCatalog(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    schema_version: str = "netsec-v2-model-provider-capability-catalog/1"
+    litellm_available: bool
+    default_backend: str
+    supported_backends: tuple[str, ...] = MODEL_PROVIDER_BACKENDS
+    presets: tuple[ModelProviderPreset, ...] = Field(default_factory=tuple)
+    active_provider: ModelProviderCapability
+    role_capabilities: tuple[ModelProviderCapability, ...] = Field(default_factory=tuple)
+
+
+class ModelProviderCheckRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    role: ModelAgentRole | None = None
+    model_overrides: ModelProviderOverrides = Field(default_factory=ModelProviderOverrides)
+    live_probe: bool = False
+    include_tools: bool = True
+    actor_id: str = Field(default="operator", min_length=1)
 
 
 class ModelRoleProfileDocument(BaseModel):
@@ -113,6 +198,7 @@ class ModelRoleProfileDocument(BaseModel):
     role: ModelAgentRole
     inherit_default: bool = True
     provider: str | None = Field(default=None, min_length=1)
+    backend: str | None = Field(default=None, min_length=1)
     model: str | None = Field(default=None, min_length=1)
     base_url: str | None = None
     api_path: str | None = None
@@ -130,6 +216,7 @@ class ModelRoleProfileDocument(BaseModel):
     def overrides(self) -> ModelProviderOverrides:
         return ModelProviderOverrides(
             provider=self.provider,
+            backend=self.backend,
             model=self.model,
             base_url=self.base_url,
             api_path=self.api_path,
@@ -150,6 +237,7 @@ class ModelRoleProfileUpdate(BaseModel):
 
     inherit_default: bool = True
     provider: str | None = Field(default=None, min_length=1)
+    backend: str | None = Field(default=None, min_length=1)
     model: str | None = Field(default=None, min_length=1)
     base_url: str | None = None
     api_path: str | None = None
@@ -173,6 +261,7 @@ class RoleModelProviderStatus(ModelProviderStatus):
     inherit_default: bool
     inherited_from_default: bool
     profile_provider: str | None = None
+    profile_backend: str | None = None
     profile_model: str | None = None
     profile_base_url: str | None = None
     profile_api_path: str | None = None
@@ -191,6 +280,20 @@ class RoleModelProviderStatus(ModelProviderStatus):
     notes: str = ""
 
 
+class ModelProviderCheckResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    checked_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    model_provider: ModelProviderStatus | RoleModelProviderStatus
+    capability: ModelProviderCapability
+    live_probe: bool = False
+    probe_status: str = "not_run"
+    probe_error_type: str | None = None
+    probe_error: str | None = None
+    usage: dict[str, int] = Field(default_factory=dict)
+    route_metadata: dict[str, Any] = Field(default_factory=dict)
+
+
 class ModelProviderUpdate(BaseModel):
     """User-supplied local model configuration.
 
@@ -202,6 +305,7 @@ class ModelProviderUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     provider: str | None = Field(default=None, min_length=1)
+    backend: str | None = Field(default=None, min_length=1)
     model: str | None = Field(default=None, min_length=1)
     base_url: str | None = None
     api_path: str | None = None
@@ -216,6 +320,7 @@ class ModelProviderConfigDocument(BaseModel):
 
     schema_version: str = MODEL_CONFIG_SCHEMA_VERSION
     provider: str = Field(min_length=1)
+    backend: str = Field(default="auto", min_length=1)
     model: str = Field(min_length=1)
     base_url: str | None = None
     api_path: str | None = None
@@ -227,6 +332,7 @@ class ModelProviderConfigDocument(BaseModel):
     def to_defaults(self) -> ModelProviderDefaults:
         return ModelProviderDefaults(
             provider=self.provider,
+            backend=self.backend,
             model=self.model,
             base_url=self.base_url,
             api_path=self.api_path,
@@ -263,6 +369,7 @@ class LocalModelConfigStore:
         if not self.config_path.exists():
             return ModelProviderConfigDocument(
                 provider=self.initial_defaults.provider,
+                backend=self.initial_defaults.backend,
                 model=self.initial_defaults.model,
                 base_url=self.initial_defaults.base_url,
                 api_path=self.initial_defaults.api_path,
@@ -323,6 +430,7 @@ class LocalModelConfigStore:
         auth_env = _coerce_optional(update.auth_env, current.auth_env)
         document = ModelProviderConfigDocument(
             provider=update.provider or current.provider,
+            backend=update.backend or current.backend,
             model=update.model or current.model,
             base_url=_coerce_optional(update.base_url, current.base_url),
             api_path=_coerce_optional(update.api_path, current.api_path),
@@ -350,6 +458,7 @@ class LocalModelConfigStore:
             role=role_name,
             inherit_default=update.inherit_default,
             provider=_empty_to_none(update.provider),
+            backend=_empty_to_none(update.backend),
             model=_empty_to_none(update.model),
             base_url=_empty_to_none(update.base_url),
             api_path=_empty_to_none(update.api_path),
@@ -429,6 +538,7 @@ def model_defaults_from_env(environ: Mapping[str, str] | None = None) -> ModelPr
     env = environ if environ is not None else os.environ
     return ModelProviderDefaults(
         provider=env.get("NETSEC_V2_LLM_PROVIDER", "deepseek_official"),
+        backend=env.get("NETSEC_V2_LLM_BACKEND", "auto"),
         model=env.get("NETSEC_V2_LLM_MODEL", "deepseek-v4-pro"),
         base_url=env.get("NETSEC_V2_LLM_BASE_URL", "https://api.deepseek.com"),
         api_path=env.get("NETSEC_V2_LLM_API_PATH", "/chat/completions"),
@@ -446,8 +556,11 @@ def resolve_model_provider_status(
     override = overrides or ModelProviderOverrides()
     auth_env = _coerce_optional(override.auth_env, defaults.auth_env)
     provider = override.provider or defaults.provider
+    backend = override.backend or defaults.backend
     return ModelProviderStatus(
         provider=provider,
+        backend=backend,
+        resolved_backend=resolve_provider_backend(provider=provider, backend=backend),
         model=override.model or defaults.model,
         base_url=_coerce_optional(override.base_url, defaults.base_url),
         api_path=_coerce_optional(override.api_path, defaults.api_path),
@@ -497,6 +610,7 @@ def resolve_role_model_provider_status(
         inherit_default=profile.inherit_default,
         inherited_from_default=profile.inherit_default and not _has_override(profile.overrides()),
         profile_provider=profile.provider,
+        profile_backend=profile.backend,
         profile_model=profile.model,
         profile_base_url=profile.base_url,
         profile_api_path=profile.api_path,
@@ -514,6 +628,196 @@ def resolve_role_model_provider_status(
         max_tool_calls=profile.max_tool_calls,
         notes=profile.notes,
     )
+
+
+def model_provider_capability_catalog(
+    status: ModelProviderStatus,
+    role_statuses: tuple[RoleModelProviderStatus, ...] = (),
+) -> ModelProviderCapabilityCatalog:
+    return ModelProviderCapabilityCatalog(
+        litellm_available=litellm_available(),
+        default_backend="auto",
+        presets=provider_presets(),
+        active_provider=model_provider_capability(status),
+        role_capabilities=tuple(model_provider_capability(item) for item in role_statuses),
+    )
+
+
+def provider_presets() -> tuple[ModelProviderPreset, ...]:
+    return (
+        ModelProviderPreset(
+            provider="openai",
+            label="OpenAI",
+            default_base_url="https://api.openai.com/v1",
+            default_api_path="/chat/completions",
+            default_auth_env="OPENAI_API_KEY",
+            family="international_cloud",
+            notes="Use model names from the selected account/project; LiteLLM handles OpenAI chat/tool calls.",
+        ),
+        ModelProviderPreset(
+            provider="anthropic",
+            label="Anthropic Claude",
+            default_base_url=None,
+            default_api_path="/chat/completions",
+            default_auth_env="ANTHROPIC_API_KEY",
+            family="international_cloud",
+            notes="Claude models are routed through LiteLLM with Anthropic-compatible tool call normalization.",
+        ),
+        ModelProviderPreset(
+            provider="google_gemini",
+            label="Google Gemini",
+            default_base_url=None,
+            default_api_path="/chat/completions",
+            default_auth_env="GEMINI_API_KEY",
+            family="international_cloud",
+            notes="Gemini routing uses LiteLLM; keep model names configurable instead of pinning a static list.",
+        ),
+        ModelProviderPreset(
+            provider="deepseek_official",
+            label="DeepSeek",
+            default_base_url="https://api.deepseek.com",
+            default_api_path="/chat/completions",
+            default_auth_env="DEEPSEEK_API_KEY",
+            family="domestic_cloud",
+            notes="Default NetSec route; can use LiteLLM or the legacy direct DeepSeek client.",
+        ),
+        ModelProviderPreset(
+            provider="dashscope",
+            label="Alibaba Cloud DashScope / Qwen",
+            default_base_url=None,
+            default_api_path="/chat/completions",
+            default_auth_env="DASHSCOPE_API_KEY",
+            family="domestic_cloud",
+            notes="Use Qwen/DashScope model identifiers supported by the configured account and LiteLLM.",
+        ),
+        ModelProviderPreset(
+            provider="moonshot",
+            label="Moonshot / Kimi",
+            default_base_url=None,
+            default_api_path="/chat/completions",
+            default_auth_env="MOONSHOT_API_KEY",
+            family="domestic_cloud",
+            notes="Kimi/Moonshot models stay configurable and route through the shared provider backend.",
+        ),
+        ModelProviderPreset(
+            provider="zhipu",
+            label="Zhipu / GLM",
+            default_base_url=None,
+            default_api_path="/chat/completions",
+            default_auth_env="ZHIPUAI_API_KEY",
+            family="domestic_cloud",
+            notes="GLM-family routing through LiteLLM; model name remains operator controlled.",
+        ),
+        ModelProviderPreset(
+            provider="siliconflow",
+            label="SiliconFlow",
+            default_base_url="https://api.siliconflow.cn/v1",
+            default_api_path="/chat/completions",
+            default_auth_env="SILICONFLOW_API_KEY",
+            family="gateway",
+            notes="Gateway provider for multiple hosted models; NetSec stores only route metadata and local secret env.",
+        ),
+        ModelProviderPreset(
+            provider="openrouter",
+            label="OpenRouter",
+            default_base_url="https://openrouter.ai/api/v1",
+            default_api_path="/chat/completions",
+            default_auth_env="OPENROUTER_API_KEY",
+            family="gateway",
+            notes="Gateway route for international and open-weight models; use role budgets to control cost.",
+        ),
+        ModelProviderPreset(
+            provider="openai_compatible",
+            label="Custom OpenAI-compatible",
+            default_base_url="http://127.0.0.1:8000/v1",
+            default_api_path="/chat/completions",
+            default_auth_env="MODEL_API_KEY",
+            family="custom_endpoint",
+            notes="Use for vLLM, LM Studio, corporate gateways or other OpenAI-compatible endpoints.",
+        ),
+        ModelProviderPreset(
+            provider="ollama",
+            label="Ollama",
+            default_base_url="http://127.0.0.1:11434",
+            default_api_path="/api/chat",
+            default_auth_env=None,
+            requires_api_key=False,
+            family="local",
+            notes="Local model route; useful for offline testing, fallback and low-risk summarization roles.",
+        ),
+        ModelProviderPreset(
+            provider="vllm",
+            label="vLLM",
+            default_base_url="http://127.0.0.1:8000/v1",
+            default_api_path="/chat/completions",
+            default_auth_env=None,
+            requires_api_key=False,
+            family="local",
+            notes="Self-hosted OpenAI-compatible runtime; configure base URL and model served by vLLM.",
+        ),
+    )
+
+
+def model_provider_capability(status: ModelProviderStatus) -> ModelProviderCapability:
+    provider = status.provider
+    backend = status.backend or "auto"
+    resolved_backend = status.resolved_backend or resolve_provider_backend(provider=provider, backend=backend)
+    normalized = provider_key(provider)
+    family = _provider_family(normalized)
+    warnings: list[str] = []
+    if resolved_backend == "litellm" and not litellm_available():
+        warnings.append("LiteLLM backend selected but the Python package is not importable in this environment.")
+    if not status.configured:
+        warnings.append("Provider route is not configured; set the referenced auth_env secret or choose a local route.")
+    if normalized in {"openai_compatible", "vllm", "lmstudio"} and not status.base_url:
+        warnings.append("OpenAI-compatible backends should define base_url so the worker can route requests.")
+    supports_tool_calling = normalized not in {"recorded", "recorded_replay", "fixture"}
+    return ModelProviderCapability(
+        provider=provider,
+        backend=backend,
+        resolved_backend=resolved_backend,
+        model=status.model,
+        configured=status.configured,
+        requires_api_key=not _local_no_key_provider(normalized),
+        auth_env=status.auth_env,
+        base_url=status.base_url,
+        api_path=status.api_path,
+        litellm_available=litellm_available(),
+        litellm_model=litellm_model_name(provider, status.model),
+        api_base_hint=litellm_api_base(status.base_url, status.api_path),
+        custom_llm_provider=litellm_custom_provider(provider),
+        supports_tool_calling=supports_tool_calling,
+        supports_json_mode=supports_tool_calling,
+        supports_streaming=supports_tool_calling,
+        supports_prompt_cache=normalized in {"openai", "anthropic", "google", "google_gemini", "gemini"},
+        supports_multimodal=normalized in {"openai", "anthropic", "google", "google_gemini", "gemini"},
+        context_window_tokens=_context_window_hint(status.model),
+        provider_family=family,
+        warnings=tuple(warnings),
+        recommended_backend="litellm" if normalized not in {"recorded", "recorded_replay", "fixture"} else "recorded_replay",
+    )
+
+
+def resolve_provider_backend(*, provider: str, backend: str | None) -> str:
+    normalized_backend = provider_key(backend or "auto")
+    normalized_provider = provider_key(provider)
+    if normalized_provider in {"recorded", "recorded_replay", "replay", "fixture"}:
+        return "recorded_replay"
+    if normalized_backend in {"litellm", "litellm_chat"}:
+        return "litellm"
+    if normalized_backend in {"legacy", "legacy_openai_compatible", "openai_compatible", "deepseek_legacy", "ollama_legacy"}:
+        return normalized_backend
+    if normalized_backend not in {"", "auto"}:
+        return normalized_backend
+    if litellm_available():
+        return "litellm"
+    if normalized_provider.startswith("ollama") or normalized_provider in {"local", "deephat"}:
+        return "ollama_legacy"
+    return "legacy_openai_compatible"
+
+
+def litellm_available() -> bool:
+    return importlib.util.find_spec("litellm") is not None
 
 
 def default_role_profile(role: ModelAgentRole | str) -> ModelRoleProfileDocument:
@@ -572,6 +876,43 @@ def default_role_profile(role: ModelAgentRole | str) -> ModelRoleProfileDocument
     return ModelRoleProfileDocument(role=role_name, **values)
 
 
+def _provider_family(normalized_provider: str) -> str:
+    if normalized_provider in {"deepseek_official", "deepseek", "qwen", "dashscope", "alibaba_dashscope", "moonshot", "kimi", "zhipu", "glm"}:
+        return "domestic_cloud"
+    if normalized_provider in {"openai", "anthropic", "claude", "google", "google_gemini", "gemini"}:
+        return "international_cloud"
+    if normalized_provider in {"openrouter", "siliconflow", "volcengine"}:
+        return "gateway"
+    if normalized_provider in {"ollama", "local", "local_ollama", "vllm", "lmstudio", "deephat"}:
+        return "local"
+    if normalized_provider in {"openai_compatible"} or normalized_provider.endswith("_compatible"):
+        return "custom_endpoint"
+    if normalized_provider in {"recorded", "recorded_replay", "replay", "fixture"}:
+        return "offline_replay"
+    return "custom"
+
+
+def _local_no_key_provider(normalized_provider: str) -> bool:
+    return normalized_provider in {"ollama", "local", "local_ollama", "vllm", "lmstudio", "deephat", "recorded", "recorded_replay", "fixture"}
+
+
+def _context_window_hint(model: str) -> int | None:
+    normalized = str(model or "").lower()
+    if "1m" in normalized or "1000000" in normalized:
+        return 1_000_000
+    if "256k" in normalized or "250k" in normalized:
+        return 262_144
+    if "200k" in normalized:
+        return 200_000
+    if "128k" in normalized or "131072" in normalized:
+        return 131_072
+    if "64k" in normalized or "65536" in normalized:
+        return 65_536
+    if "32k" in normalized or "32768" in normalized:
+        return 32_768
+    return None
+
+
 def _coerce_optional(value: str | None, fallback: str | None) -> str | None:
     if value is None:
         return fallback
@@ -584,6 +925,7 @@ def _has_override(overrides: ModelProviderOverrides) -> bool:
         value is not None
         for value in (
             overrides.provider,
+            overrides.backend,
             overrides.model,
             overrides.base_url,
             overrides.api_path,
@@ -595,7 +937,7 @@ def _has_override(overrides: ModelProviderOverrides) -> bool:
 def _is_configured(provider: str, auth_env: str | None, environ: Mapping[str, str]) -> bool:
     if not auth_env:
         return True
-    if provider.lower() in {"ollama", "local", "local_ollama"} and not environ.get(auth_env):
+    if provider.lower() in {"ollama", "local", "local_ollama", "vllm", "lmstudio"} and not environ.get(auth_env):
         return True
     return bool(environ.get(auth_env))
 
@@ -632,6 +974,7 @@ def _role_primary_route(
     return (
         ModelProviderDefaults(
             provider=profile.provider or defaults.provider,
+            backend=profile.backend or defaults.backend,
             model=profile.model or defaults.model,
             base_url=profile.base_url,
             api_path=profile.api_path,

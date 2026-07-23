@@ -107,10 +107,11 @@ go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest
 export PATH="$PATH:$HOME/go/bin"
 ```
 
-常用 API/OSINT/model key 建议先通过 Web 界面配置模型 key。当前 Web 已支持全局默认模型与角色级模型 Profile：Supervisor、Web Asset Intelligence、Host Pentest、Knowledge、Skill Distiller、Evidence Judge 可分别配置 provider/model/base URL/API path/auth env/key、预算、工具调用上限和 fallback chain；key 只写入本地 ignored secret，不会回显。Knowledge Gateway 当前支持只读检索、运行时 catalog 和可选 embedding 索引，OSINT key 后续仍会接入 Knowledge/Connector 配置。当前也可先用环境变量准备：
+常用 API/OSINT/model key 建议先通过 Web 界面配置模型 key。当前 Web 已支持全局默认模型与角色级模型 Profile：Supervisor、Web Asset Intelligence、Host Pentest、Knowledge、Skill Distiller、Evidence Judge 可分别配置 provider/backend/model/base URL/API path/auth env/key、预算、工具调用上限和 fallback chain；key 只写入本地 ignored secret，不会回显。模型 runtime 默认 `backend=auto`，优先使用 LiteLLM 统一接入 OpenAI、Anthropic、Gemini、DeepSeek、Qwen/DashScope、Moonshot/Kimi、Zhipu/GLM、SiliconFlow、OpenRouter、Ollama、vLLM 和任意 OpenAI-compatible endpoint；如需排障，可显式切到 `litellm` 或 legacy backend。Knowledge Gateway 当前支持只读检索、运行时 catalog 和可选 embedding 索引，OSINT key 后续仍会接入 Knowledge/Connector 配置。当前也可先用环境变量准备：
 
 ```bash
 export DEEPSEEK_API_KEY="..."
+export NETSEC_V2_LLM_BACKEND=auto
 export NETSEC_V2_LLM_PROVIDER=deepseek_official
 export NETSEC_V2_LLM_MODEL=deepseek-v4-pro
 export NETSEC_V2_LLM_BASE_URL=https://api.deepseek.com
@@ -151,6 +152,7 @@ python -m netsec_control_plane \
   --host 127.0.0.1 \
   --port 8765 \
   --model-provider deepseek_official \
+  --model-backend auto \
   --model-name deepseek-v4-pro \
   --model-base-url https://api.deepseek.com \
   --model-api-path /chat/completions \
@@ -188,7 +190,13 @@ curl http://127.0.0.1:8765/web-intel/passive-discovery/tools
 
 ```bash
 curl http://127.0.0.1:8765/model-provider
+curl http://127.0.0.1:8765/model-provider/capabilities
+curl -X POST http://127.0.0.1:8765/model-provider:check \
+  -H 'Content-Type: application/json' \
+  -d '{"role":"host_pentest","live_probe":false,"actor_id":"operator"}'
 ```
+
+`/model-provider:check` 默认只做本地 capability/configured 检查，不调用真实 provider。Web 面板中的 `Live probe` 或 API 中 `live_probe=true` 才会发送极小模型连通性请求；迁移到 Kali 后建议先用非 live check 确认 provider/backend/key 解析，再用 live probe 单独验证真实 API。
 
 ### 4.1 可选：启动外部 Worker Pool runner
 
@@ -263,6 +271,7 @@ curl -X PUT http://127.0.0.1:8765/model-provider/roles/host_pentest \
   -d '{
     "inherit_default": false,
     "provider": "deepseek_official",
+    "backend": "auto",
     "model": "deepseek-v4-pro",
     "base_url": "https://api.deepseek.com",
     "api_path": "/chat/completions",
@@ -272,7 +281,7 @@ curl -X PUT http://127.0.0.1:8765/model-provider/roles/host_pentest \
     "per_run_token_budget": 1500000,
     "max_tool_calls": 256,
     "fallback_chain": [
-      {"provider": "ollama", "model": "DeepHat-V1-7B", "base_url": "http://127.0.0.1:11434", "api_path": "/api/chat", "auth_env": null, "label": "local fallback", "reason": "offline Kali fallback"}
+      {"provider": "ollama", "backend": "auto", "model": "DeepHat-V1-7B", "base_url": "http://127.0.0.1:11434", "api_path": "/api/chat", "auth_env": null, "label": "local fallback", "reason": "offline Kali fallback"}
     ],
     "actor_id": "operator"
   }'

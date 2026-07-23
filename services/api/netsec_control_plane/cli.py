@@ -46,6 +46,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Default LLM provider passed to Host Agent runs, e.g. deepseek_official or ollama.",
     )
     parser.add_argument(
+        "--model-backend",
+        default=os.getenv("NETSEC_V2_LLM_BACKEND"),
+        help="Default provider backend, e.g. auto, litellm, legacy_openai_compatible.",
+    )
+    parser.add_argument(
         "--model-name",
         default=os.getenv("NETSEC_V2_LLM_MODEL"),
         help="Default model name passed to Host Agent runs.",
@@ -297,6 +302,7 @@ def settings_from_args(args: argparse.Namespace) -> ServerSettings:
     env_defaults = model_defaults_from_env()
     model_defaults = ModelProviderDefaults(
         provider=args.model_provider or env_defaults.provider,
+        backend=args.model_backend or env_defaults.backend,
         model=args.model_name or env_defaults.model,
         base_url=args.model_base_url or env_defaults.base_url,
         api_path=args.model_api_path or env_defaults.api_path,

@@ -4,6 +4,7 @@ from agent.core.models import LLMConfig
 from agent.llm.deepseek import DeepSeekProvider
 from agent.llm.factory import build_provider
 from agent.llm.fallback import FallbackLLMProvider, LLMFallbackExhaustedError, LLMRoute, llm_route_metadata
+from agent.llm.litellm_provider import LiteLLMProvider, litellm_api_base, litellm_model_name
 from agent.llm.ollama import OllamaProvider
 from agent.llm.base import LLMResult
 
@@ -16,6 +17,7 @@ def test_provider_factory_switches_by_name() -> None:
             api_path="/chat/completions",
             model="deepseek-v4-pro",
             auth_env="DEEPSEEK_API_KEY",
+            backend="deepseek_legacy",
         )
     )
     ollama = build_provider(
@@ -25,11 +27,30 @@ def test_provider_factory_switches_by_name() -> None:
             api_path="/api/chat",
             model="DeepHat-V1-7B",
             auth_env="IGNORED",
+            backend="ollama_legacy",
         )
     )
 
     assert isinstance(deepseek, DeepSeekProvider)
     assert isinstance(ollama, OllamaProvider)
+
+
+def test_provider_factory_can_use_litellm_backend_without_vendor_specific_client() -> None:
+    provider = build_provider(
+        LLMConfig(
+            provider="anthropic",
+            backend="litellm",
+            base_url="",
+            api_path="/chat/completions",
+            model="claude-sonnet-latest",
+            auth_env="ANTHROPIC_API_KEY",
+        )
+    )
+
+    assert isinstance(provider, LiteLLMProvider)
+    assert litellm_model_name("deepseek_official", "deepseek-chat") == "deepseek/deepseek-chat"
+    assert litellm_model_name("openrouter", "anthropic/claude-sonnet-4") == "anthropic/claude-sonnet-4"
+    assert litellm_api_base("https://models.example.test", "/v1/chat/completions") == "https://models.example.test/v1"
 
 
 class _FailingProvider:

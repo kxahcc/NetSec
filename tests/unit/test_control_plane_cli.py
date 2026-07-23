@@ -73,6 +73,8 @@ def test_control_plane_cli_accepts_default_model_provider_overrides() -> None:
             [
                 "--model-provider",
                 "openai_compatible",
+                "--model-backend",
+                "litellm",
                 "--model-name",
                 "compatible-model",
                 "--model-base-url",
@@ -86,6 +88,7 @@ def test_control_plane_cli_accepts_default_model_provider_overrides() -> None:
     )
 
     assert settings.model_defaults.provider == "openai_compatible"
+    assert settings.model_defaults.backend == "litellm"
     assert settings.model_defaults.model == "compatible-model"
     assert settings.model_defaults.base_url == "https://models.example.test"
     assert settings.model_defaults.api_path == "/v1/chat/completions"
@@ -208,6 +211,15 @@ def _write_worker_pool_preflight_repo(root: Path) -> Path:
         "#!/usr/bin/env bash\n",
         encoding="utf-8",
     )
+    (root / "deploy" / "systemd" / "netsec-v2-agent-worker@.service").write_text("[Service]\n", encoding="utf-8")
+    (root / "deploy" / "scripts" / "kali" / "run-agent-worker-service.sh").write_text(
+        "#!/usr/bin/env bash\n",
+        encoding="utf-8",
+    )
+    (root / "deploy" / "scripts" / "kali" / "install-agent-worker-user-service.sh").write_text(
+        "#!/usr/bin/env bash\n",
+        encoding="utf-8",
+    )
     (root / ".venv" / "bin" / "python").write_text("#!/usr/bin/env python\n", encoding="utf-8")
     return root / ".venv" / "bin" / "python"
 
@@ -215,11 +227,20 @@ def _write_worker_pool_preflight_repo(root: Path) -> Path:
 def _write_worker_pool_service_home(root: Path, engagement_id: str) -> None:
     (root / ".config" / "systemd" / "user").mkdir(parents=True)
     (root / ".config" / "netsec-agent" / "v2-worker-pool").mkdir(parents=True)
+    (root / ".config" / "netsec-agent" / "v2-agent-worker").mkdir(parents=True)
     (root / ".config" / "systemd" / "user" / "netsec-v2-worker-pool@.service").write_text(
         "[Service]\n",
         encoding="utf-8",
     )
+    (root / ".config" / "systemd" / "user" / "netsec-v2-agent-worker@.service").write_text(
+        "[Service]\n",
+        encoding="utf-8",
+    )
     (root / ".config" / "netsec-agent" / "v2-worker-pool" / f"{engagement_id}.env").write_text(
+        "NETSEC_V2_CONTROL_PLANE_URL=http://127.0.0.1:8765\n",
+        encoding="utf-8",
+    )
+    (root / ".config" / "netsec-agent" / "v2-agent-worker" / f"{engagement_id}.env").write_text(
         "NETSEC_V2_CONTROL_PLANE_URL=http://127.0.0.1:8765\n",
         encoding="utf-8",
     )

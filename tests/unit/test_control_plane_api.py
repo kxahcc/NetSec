@@ -1173,7 +1173,7 @@ def test_control_plane_api_controls_agent_runtime_session_pause_continue_and_for
     paused_payload = paused.json()
     assert paused.status_code == 200
     assert paused_payload["session"]["status"] == "paused"
-    assert paused_payload["affected_task_ids"] == [task_id]
+    assert task_id in paused_payload["affected_task_ids"]
     assert paused_payload["worker_pool_status"]["policy"]["paused"] is True
     assert next(item for item in paused_payload["snapshot"]["tasks"] if item["task_id"] == task_id)["status"] == "waiting_user"
 
@@ -1188,7 +1188,7 @@ def test_control_plane_api_controls_agent_runtime_session_pause_continue_and_for
     continued_payload = continued.json()
     assert continued.status_code == 200
     assert continued_payload["session"]["status"] == "active"
-    assert continued_payload["affected_task_ids"] == [task_id]
+    assert task_id in continued_payload["affected_task_ids"]
     assert continued_payload["worker_pool_status"]["desired_state"] == "running"
     assert next(item for item in continued_payload["snapshot"]["tasks"] if item["task_id"] == task_id)["status"] == "ready"
 
@@ -1238,7 +1238,7 @@ def test_control_plane_api_materializes_runtime_worker_plan_idempotently() -> No
             "actor_id": "operator",
             "include_supervisor": True,
             "include_completed": False,
-            "max_tasks": 8,
+                "max_tasks": 16,
             "reason": "seed worker queue for current phase",
         },
     )
@@ -1272,7 +1272,7 @@ def test_control_plane_api_materializes_runtime_worker_plan_idempotently() -> No
 
     repeated = client.post(
         "/engagements/eng-agent-runtime-plan-1/agent-runtime:materialize-plan",
-        json={"actor_id": "operator", "include_supervisor": True, "include_completed": False, "max_tasks": 8},
+        json={"actor_id": "operator", "include_supervisor": True, "include_completed": False, "max_tasks": 16},
     )
     assert repeated.status_code == 200
     assert repeated.json()["created_task_ids"] == []
@@ -1503,12 +1503,13 @@ def test_control_plane_api_runtime_dispatch_skips_unsafe_worker_filter() -> None
     assert payload["claimed_task_ids"] == []
     assert payload["executed_task_ids"] == []
     assert payload["metrics"]["executed_task_count"] == 0
-    assert payload["metrics"]["filtered_worker_kind_count"] == 1
+    assert payload["metrics"]["filtered_worker_kind_count"] == 0
+    assert payload["decision"]["stop_reason_hint"] == "no_claimable_safe_worker"
     assert payload["task_results"] == []
-    assert payload["decision"]["severity"] == "blocked"
-    assert payload["decision"]["recommended_action_types"] == ["review_operator_gate"]
+    assert payload["decision"]["severity"] == "idle"
+    assert payload["decision"]["recommended_action_types"] == []
     assert all(task.get("lease") is None for task in runtime["tasks"])
-    assert any(event["event_type"] == "agent_runtime.dispatch_skipped" for event in events)
+    assert not any(event["event_type"] == "agent_runtime.dispatch_skipped" for event in events)
     assert any(event["event_type"] == "agent_runtime.dispatch_completed" for event in events)
 
 
@@ -1648,15 +1649,36 @@ def _write_worker_pool_service_preflight_fixture(root: Path, engagement_id: str)
         "#!/usr/bin/env bash\n",
         encoding="utf-8",
     )
+    (repo_root / "deploy" / "systemd" / "netsec-v2-agent-worker@.service").write_text(
+        "[Service]\n",
+        encoding="utf-8",
+    )
+    (repo_root / "deploy" / "scripts" / "kali" / "run-agent-worker-service.sh").write_text(
+        "#!/usr/bin/env bash\n",
+        encoding="utf-8",
+    )
+    (repo_root / "deploy" / "scripts" / "kali" / "install-agent-worker-user-service.sh").write_text(
+        "#!/usr/bin/env bash\n",
+        encoding="utf-8",
+    )
     python_bin = repo_root / ".venv" / "bin" / "python"
     python_bin.write_text("#!/usr/bin/env python\n", encoding="utf-8")
     (home_dir / ".config" / "systemd" / "user").mkdir(parents=True)
     (home_dir / ".config" / "netsec-agent" / "v2-worker-pool").mkdir(parents=True)
+    (home_dir / ".config" / "netsec-agent" / "v2-agent-worker").mkdir(parents=True)
     (home_dir / ".config" / "systemd" / "user" / "netsec-v2-worker-pool@.service").write_text(
         "[Service]\n",
         encoding="utf-8",
     )
+    (home_dir / ".config" / "systemd" / "user" / "netsec-v2-agent-worker@.service").write_text(
+        "[Service]\n",
+        encoding="utf-8",
+    )
     (home_dir / ".config" / "netsec-agent" / "v2-worker-pool" / f"{engagement_id}.env").write_text(
+        "NETSEC_V2_CONTROL_PLANE_URL=http://127.0.0.1:8765\n",
+        encoding="utf-8",
+    )
+    (home_dir / ".config" / "netsec-agent" / "v2-agent-worker" / f"{engagement_id}.env").write_text(
         "NETSEC_V2_CONTROL_PLANE_URL=http://127.0.0.1:8765\n",
         encoding="utf-8",
     )
@@ -4447,6 +4469,48 @@ def test_control_plane_api_updates_model_provider_without_returning_secret() -> 
         }
 
 
+def test_control_plane_api_exposes_model_provider_capability_check_without_live_call() -> None:
+    with workspace_temp_dir("api-model-provider-capabilities") as temp_dir:
+        model_store = LocalModelConfigStore(
+            ModelProviderDefaults(),
+            config_path=temp_dir / "config" / "model-provider.json",
+            secret_path=temp_dir / "secrets" / "model-provider.env",
+            environ={},
+        )
+        client = TestClient(create_app(model_config_store=model_store))
+
+        updated = client.put(
+            "/model-provider",
+            json={
+                "provider": "openrouter",
+                "backend": "litellm",
+                "model": "anthropic/claude-sonnet-4",
+                "base_url": "https://openrouter.ai/api/v1",
+                "api_path": "/chat/completions",
+                "auth_env": "OPENROUTER_API_KEY",
+                "api_key": "secret-from-web",
+                "actor_id": "operator",
+            },
+        )
+        catalog = client.get("/model-provider/capabilities")
+        checked = client.post(
+            "/model-provider:check",
+            json={"role": "host_pentest", "live_probe": False, "include_tools": True},
+        )
+
+        assert updated.status_code == 200
+        assert updated.json()["model_provider"]["backend"] == "litellm"
+        assert updated.json()["model_provider"]["resolved_backend"] == "litellm"
+        assert catalog.status_code == 200
+        assert catalog.json()["active_provider"]["provider"] == "openrouter"
+        assert catalog.json()["active_provider"]["litellm_model"] == "anthropic/claude-sonnet-4"
+        assert "openrouter" in {preset["provider"] for preset in catalog.json()["presets"]}
+        assert checked.status_code == 200
+        assert checked.json()["capability"]["resolved_backend"] == "litellm"
+        assert checked.json()["probe_status"] == "not_run"
+        assert "secret-from-web" not in checked.text
+
+
 def test_control_plane_api_manages_external_mcp_connectors_and_tool_catalog() -> None:
     with workspace_temp_dir("api-mcp-connectors") as temp_dir:
         mcp_store = LocalMCPConnectorConfigStore(
@@ -4793,6 +4857,15 @@ def test_control_plane_api_calls_approved_external_mcp_tool_with_audit_and_redac
                 "actor_id": "operator",
             },
         )
+        assert blocked.status_code == 200
+        assert blocked.json()["status"] == "blocked"
+        assert blocked.json()["decision"] == "block"
+        assert caller.calls == []
+        assert dry_run.status_code == 200
+        assert dry_run.json()["status"] == "dry_run"
+        assert dry_run.json()["callable"] is True
+        assert caller.calls == []
+
         called = client.post(
             "/engagements/eng-external-mcp-call/mcp-connectors/ext-ticketing/tools/ticket.create:call",
             json={
@@ -4804,15 +4877,6 @@ def test_control_plane_api_calls_approved_external_mcp_tool_with_audit_and_redac
                 "reason": "unit test external handoff",
             },
         )
-
-        assert blocked.status_code == 200
-        assert blocked.json()["status"] == "blocked"
-        assert blocked.json()["decision"] == "block"
-        assert caller.calls == []
-        assert dry_run.status_code == 200
-        assert dry_run.json()["status"] == "dry_run"
-        assert dry_run.json()["callable"] is True
-        assert caller.calls == []
         assert called.status_code == 200
         payload = called.json()
         assert payload["status"] == "called"

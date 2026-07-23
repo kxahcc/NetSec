@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import os
@@ -11,7 +12,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 import sys
 from typing import Any, Literal
-from urllib import request as urllib_request
 from urllib.parse import parse_qs, quote, urlparse
 from uuid import uuid4
 
@@ -24,6 +24,10 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from agent.core.config import apply_runtime_environment, load_app_config
+from agent.core.models import LLMConfig
+from agent.llm.base import usage_from_result
+from agent.llm.factory import build_provider
+from agent.llm.fallback import llm_route_metadata
 
 _KNOWLEDGE_SERVICE_ROOT = Path(__file__).resolve().parents[2] / "knowledge-service"
 if str(_KNOWLEDGE_SERVICE_ROOT) not in sys.path:
@@ -116,6 +120,7 @@ from netsec_v2_contracts import (
     ToolResultEnvelope,
     ToolResultFreshness,
     WebSurface,
+    require_asset_approved,
     require_quota_available,
 )
 from netsec_web_intel_agent import DiscoveredAsset, build_asset_assessment_package
@@ -208,11 +213,16 @@ from .host_scheduler import HostRunExecutor, HostRunScheduler, LocalHostRunExecu
 from .model_config import (
     LocalModelConfigStore,
     ModelAgentRole,
+    ModelProviderCapabilityCatalog,
+    ModelProviderCheckRequest,
+    ModelProviderCheckResponse,
     ModelProviderOverrides,
     ModelProviderStatus,
     ModelProviderUpdate,
     ModelRoleProfileUpdate,
     RoleModelProviderStatus,
+    model_provider_capability,
+    model_provider_capability_catalog,
 )
 from .mcp_config import (
     LocalMCPConnectorConfigStore,
@@ -1639,6 +1649,41 @@ HOST_AGENT_INTEGRATION_ENV_KEYS = (
 )
 
 
+@contextlib.contextmanager
+def _temporary_model_provider_environment(env: dict[str, str]):
+    previous: dict[str, str | None] = {}
+    for key, value in env.items():
+        previous[key] = os.environ.get(key)
+        os.environ[key] = value
+    try:
+        yield
+    finally:
+        for key, value in previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+def _model_provider_probe_tools() -> list[dict[str, Any]]:
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": "netsec_probe_noop",
+                "description": "No-op capability probe. Do not call unless the model decides a tool call is needed.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "status": {"type": "string", "description": "Probe status."},
+                    },
+                    "required": ["status"],
+                },
+            },
+        }
+    ]
+
+
 def _build_operator_intake_plan_for_control_plane(
     request: OperatorIntakeRequest,
     *,
@@ -1673,70 +1718,47 @@ def _build_llm_intake_router_from_model_config(model_config_store: LocalModelCon
         role = model_config_store.get_role_status("supervisor")
     except ValueError:
         return None
-    if not role.configured or not role.base_url or not role.model:
+    if not role.configured or not role.model:
         return None
     environ = model_config_store.effective_environment()
     api_key = environ.get(role.auth_env or "") if role.auth_env else ""
     if role.auth_env and not api_key:
         return None
-    endpoint = _join_url(role.base_url, role.api_path or "/chat/completions")
+    provider = build_provider(
+        LLMConfig(
+            provider=role.provider,
+            backend=role.backend,
+            model=role.model,
+            base_url=role.base_url or "",
+            api_path=role.api_path or "/chat/completions",
+            auth_env=role.auth_env or "",
+        )
+    )
 
     def call(prompt: str, schema_hint: dict[str, Any]) -> dict[str, Any]:
-        payload: dict[str, Any] = {
-            "model": role.model,
-            "messages": [
-                {
-                    "role": "system",
-                    "content": (
-                        "You are a NetSec Agent V2 intake supervisor. "
-                        "Return strict JSON only; do not include markdown."
-                    ),
-                },
-                {
-                    "role": "user",
-                    "content": prompt
-                    + "\n\nSchema hint:\n"
-                    + json.dumps(schema_hint, ensure_ascii=False, sort_keys=True),
-                },
-            ],
-            "temperature": role.temperature if role.temperature is not None else 0.1,
-            "response_format": {"type": "json_object"},
-        }
-        if role.max_output_tokens:
-            payload["max_tokens"] = min(role.max_output_tokens, 1200)
-        headers = {"Content-Type": "application/json"}
-        if api_key:
-            headers["Authorization"] = f"Bearer {api_key}"
-        req = urllib_request.Request(
-            endpoint,
-            data=json.dumps(payload).encode("utf-8"),
-            headers=headers,
-            method="POST",
-        )
-        with urllib_request.urlopen(req, timeout=20) as response:  # nosec B310 - operator-configured local/LLM endpoint
-            body = response.read().decode("utf-8")
-        raw = json.loads(body)
-        content = _extract_chat_completion_content(raw)
+        with _temporary_model_provider_environment(environ):
+            result = provider.chat(
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "You are a NetSec Agent V2 intake supervisor. "
+                            "Return strict JSON only; do not include markdown."
+                        ),
+                    },
+                    {
+                        "role": "user",
+                        "content": prompt
+                        + "\n\nSchema hint:\n"
+                        + json.dumps(schema_hint, ensure_ascii=False, sort_keys=True),
+                    },
+                ],
+                temperature=role.temperature if role.temperature is not None else 0.1,
+            )
+        content = str(result.message.get("content") or "")
         return _load_json_object_from_model_content(content)
 
     return call
-
-
-def _extract_chat_completion_content(raw: dict[str, Any]) -> str:
-    choices = raw.get("choices")
-    if isinstance(choices, list) and choices:
-        first = choices[0]
-        if isinstance(first, dict):
-            message = first.get("message")
-            if isinstance(message, dict) and isinstance(message.get("content"), str):
-                return message["content"]
-            if isinstance(first.get("text"), str):
-                return first["text"]
-    if isinstance(raw.get("message"), dict) and isinstance(raw["message"].get("content"), str):
-        return raw["message"]["content"]
-    if isinstance(raw.get("response"), str):
-        return raw["response"]
-    return json.dumps(raw)
 
 
 def _load_json_object_from_model_content(content: str) -> dict[str, Any]:
@@ -1753,12 +1775,6 @@ def _load_json_object_from_model_content(content: str) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ValueError("LLM intake router did not return a JSON object")
     return payload
-
-
-def _join_url(base_url: str, api_path: str) -> str:
-    return base_url.rstrip("/") + "/" + api_path.lstrip("/")
-
-
 def _online_search_configured(environ: dict[str, str]) -> bool:
     """Best-effort control-plane check for optional internet search connectors.
 
@@ -3159,6 +3175,76 @@ def create_app(
         except ValueError as exc:
             raise ContractViolation(str(exc)) from exc
         return ModelProviderStatusResponse(model_provider=status, role_profiles=role_profiles)
+
+    @app.get("/model-provider/capabilities", response_model=ModelProviderCapabilityCatalog)
+    def model_provider_capabilities() -> ModelProviderCapabilityCatalog:
+        try:
+            status = active_model_config_store.get_status()
+            role_profiles = active_model_config_store.list_role_statuses()
+        except ValueError as exc:
+            raise ContractViolation(str(exc)) from exc
+        return model_provider_capability_catalog(status, role_profiles)
+
+    @app.post("/model-provider:check", response_model=ModelProviderCheckResponse)
+    def check_model_provider(request: ModelProviderCheckRequest) -> ModelProviderCheckResponse:
+        try:
+            if request.role:
+                status = active_model_config_store.get_role_status(request.role, request.model_overrides)
+            else:
+                status = active_model_config_store.get_status(request.model_overrides)
+        except ValueError as exc:
+            raise ContractViolation(str(exc)) from exc
+        capability = model_provider_capability(status)
+        response = ModelProviderCheckResponse(model_provider=status, capability=capability, live_probe=request.live_probe)
+        if not request.live_probe:
+            return response
+        if not status.configured:
+            return response.model_copy(
+                update={
+                    "probe_status": "skipped_unconfigured",
+                    "probe_error": "Selected route is not configured; save a local secret or choose a no-key local provider.",
+                }
+            )
+        try:
+            with _temporary_model_provider_environment(active_model_config_store.effective_environment()):
+                result = build_provider(
+                    LLMConfig(
+                        provider=status.provider,
+                        backend=status.backend,
+                        base_url=status.base_url or "",
+                        api_path=status.api_path or "/chat/completions",
+                        model=status.model,
+                        auth_env=status.auth_env or "",
+                    )
+                ).chat(
+                    messages=[
+                        {
+                            "role": "system",
+                            "content": "You are a NetSec Agent model connectivity probe. Reply with compact JSON.",
+                        },
+                        {
+                            "role": "user",
+                            "content": '{"probe":"netsec_model_provider_check","response":"ok"}',
+                        },
+                    ],
+                    tools=_model_provider_probe_tools() if request.include_tools else None,
+                    temperature=0,
+                )
+        except Exception as exc:  # noqa: BLE001 - live provider checks must return safe diagnostics, not crash UI.
+            return response.model_copy(
+                update={
+                    "probe_status": "failed",
+                    "probe_error_type": type(exc).__name__,
+                    "probe_error": str(exc)[:800],
+                }
+            )
+        return response.model_copy(
+            update={
+                "probe_status": "ok",
+                "usage": usage_from_result(result),
+                "route_metadata": llm_route_metadata(result),
+            }
+        )
 
     @app.put("/model-provider", response_model=ModelProviderStatusResponse)
     def update_model_provider(request: ModelProviderUpdateRequest) -> ModelProviderStatusResponse:
@@ -6551,6 +6637,19 @@ def create_app(
                     },
                 }
             )
+        execution = execution.model_copy(
+            update={
+                "metrics": {
+                    "context_plan_warning_count": len(context.context_plan.warnings),
+                    "framework_context_assembly_warning_count": len(
+                        framework_context_assembly_summary.get("warnings") or ()
+                    ),
+                    "missing_required_tool_count": len(context.context_plan.tool_preflight.missing_required_tool_ids),
+                    "gated_tool_count": len(context.context_plan.tool_preflight.gated_tool_ids),
+                    **execution.metrics,
+                },
+            }
+        )
         report = report_engagement_agent_runtime_worker_result(
             engagement_id,
             task.task_id,
@@ -7675,6 +7774,7 @@ def create_app(
                 tools_path=request.tools_path,
                 max_steps=request.max_steps,
                 provider=built.model_provider.provider,
+                backend=built.model_provider.backend,
                 model=built.model_provider.model,
                 base_url=built.model_provider.base_url,
                 api_path=built.model_provider.api_path,
@@ -7717,6 +7817,7 @@ def create_app(
                 tools_path=request.tools_path,
                 max_steps=request.max_steps,
                 provider=built.model_provider.provider,
+                backend=built.model_provider.backend,
                 model=built.model_provider.model,
                 base_url=built.model_provider.base_url,
                 api_path=built.model_provider.api_path,
@@ -13919,11 +14020,20 @@ def _build_stage2_handoffs(
     *,
     model_config_store: LocalModelConfigStore,
 ) -> Stage2HandoffBuild:
+    if not request.asset_ids:
+        raise ContractViolation("target selection requires at least one asset")
+    active_quotas = _active_quotas_for_engagement(store, engagement_id)
+    require_quota_available(active_quotas, "deep_test_targets", requested=len(request.asset_ids))
+    selected_assets = tuple(store.get_asset(engagement_id, asset_id) for asset_id in request.asset_ids)
+    for asset in selected_assets:
+        require_asset_approved(asset)
+    _assessment_for_stage2_handoff(store, engagement_id, selected_assets)
+
     selection = store.select_targets(
         engagement_id,
         request.asset_ids,
         actor_id=request.actor_id,
-        quotas=_active_quotas_for_engagement(store, engagement_id),
+        quotas=active_quotas,
         reason=request.reason,
     )
     assessment = _assessment_for_stage2_handoff(store, engagement_id, selection.selected_assets)
@@ -13959,6 +14069,7 @@ def _build_stage2_handoffs(
             tools_path=request.tools_path,
             max_steps=request.max_steps,
             provider=model_provider.provider,
+            backend=model_provider.backend,
             model=model_provider.model,
             base_url=model_provider.base_url,
             api_path=model_provider.api_path,

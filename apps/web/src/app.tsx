@@ -89,6 +89,8 @@ import type {
   KnowledgeSearchResponse,
   LayeredQuotas,
   ModelAgentRole,
+  ModelProviderCapabilityCatalog,
+  ModelProviderCheckResponse,
   ModelProviderStatus,
   ModelProviderStatusResponse,
   ModelProviderRoute,
@@ -298,6 +300,7 @@ function parseFallbackRoutes(value: string): ModelProviderRoute[] {
     }
     return {
       provider: String(route.provider),
+      backend: typeof route.backend === "string" && route.backend.trim() ? route.backend : "auto",
       model: String(route.model),
       base_url: typeof route.base_url === "string" && route.base_url.trim() ? route.base_url : null,
       api_path: typeof route.api_path === "string" && route.api_path.trim() ? route.api_path : null,
@@ -481,9 +484,10 @@ function llmBudgetTone(status?: string): string {
 function llmRouteLabel(route?: Record<string, unknown> | null): string {
   if (!route) return "-";
   const provider = String(route.provider || "");
+  const backend = String(route.backend || "");
   const model = String(route.model || "");
   const label = String(route.label || "route");
-  return provider || model ? `${label}: ${provider}/${model}` : label || "-";
+  return provider || model ? `${label}: ${backend ? `${backend} · ` : ""}${provider}/${model}` : label || "-";
 }
 
 function readinessTone(status?: string): string {
@@ -724,6 +728,8 @@ function Empty({ children }: { children: React.ReactNode }) {
 export default function App() {
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [modelProvider, setModelProvider] = useState<ModelProviderStatus | null>(null);
+  const [modelProviderCapabilities, setModelProviderCapabilities] = useState<ModelProviderCapabilityCatalog | null>(null);
+  const [modelProviderCheck, setModelProviderCheck] = useState<ModelProviderCheckResponse | null>(null);
   const [roleProfiles, setRoleProfiles] = useState<RoleModelProviderStatus[]>([]);
   const [selectedModelRole, setSelectedModelRole] = useState<ModelAgentRole>("host_pentest");
   const [mcpConnectorConfig, setMcpConnectorConfig] = useState<MCPConnectorConfigResponse | null>(null);
@@ -791,6 +797,7 @@ export default function App() {
   });
   const [modelForm, setModelForm] = useState({
     provider: "deepseek_official",
+    backend: "auto",
     model: "deepseek-chat",
     baseUrl: "",
     apiPath: "",
@@ -800,6 +807,7 @@ export default function App() {
   const [roleModelForm, setRoleModelForm] = useState({
     inheritDefault: true,
     provider: "",
+    backend: "",
     model: "",
     baseUrl: "",
     apiPath: "",
@@ -1578,6 +1586,7 @@ export default function App() {
     setModelForm((current) => ({
       ...current,
       provider: modelProvider.provider || current.provider,
+      backend: modelProvider.backend || current.backend,
       model: modelProvider.model || current.model,
       baseUrl: modelProvider.base_url || "",
       apiPath: modelProvider.api_path || "",
@@ -1592,6 +1601,7 @@ export default function App() {
     setRoleModelForm({
       inheritDefault: selectedRoleProfile.inherit_default,
       provider: selectedRoleProfile.profile_provider || "",
+      backend: selectedRoleProfile.profile_backend || "",
       model: selectedRoleProfile.profile_model || "",
       baseUrl: selectedRoleProfile.profile_base_url || "",
       apiPath: selectedRoleProfile.profile_api_path || "",
@@ -1684,6 +1694,7 @@ export default function App() {
     const [
       healthPayload,
       modelPayload,
+      modelCapabilityPayload,
       mcpConnectorPayload,
       frameworkPayload,
       engagementPayload,
@@ -1696,6 +1707,7 @@ export default function App() {
     ] = await Promise.all([
       safe(api.health() as Promise<HealthStatus>),
       safe(api.modelProvider() as Promise<ModelProviderStatusResponse>),
+      safe(api.modelProviderCapabilities() as Promise<ModelProviderCapabilityCatalog>),
       safe(api.mcpConnectors() as Promise<MCPConnectorConfigResponse>),
       safe(api.agentFramework() as Promise<AgentFrameworkOverviewResponse>),
       safe(api.listEngagements() as Promise<{ engagements: EngagementSummary[] }>),
@@ -1711,6 +1723,7 @@ export default function App() {
       setModelProvider(modelPayload.model_provider);
       setRoleProfiles(modelPayload.role_profiles || []);
     }
+    if (modelCapabilityPayload) setModelProviderCapabilities(modelCapabilityPayload);
     if (mcpConnectorPayload) setMcpConnectorConfig(mcpConnectorPayload);
     if (frameworkPayload) setAgentFramework(frameworkPayload);
     if (engagementPayload) setEngagements(engagementPayload.engagements || []);
@@ -3037,6 +3050,7 @@ export default function App() {
   async function saveModelProvider() {
     const payload = (await api.updateModelProvider({
       provider: modelForm.provider,
+      backend: modelForm.backend,
       model: modelForm.model,
       base_url: modelForm.baseUrl || null,
       api_path: modelForm.apiPath || null,
@@ -3047,7 +3061,29 @@ export default function App() {
     setModelProvider(payload.model_provider);
     setRoleProfiles(payload.role_profiles || []);
     setModelForm((current) => ({ ...current, apiKey: "" }));
+    await refreshModelProviderCapabilities();
     setNotice("Saved model provider metadata and runtime secret.");
+  }
+
+  async function refreshModelProviderCapabilities() {
+    const payload = (await api.modelProviderCapabilities()) as ModelProviderCapabilityCatalog;
+    setModelProviderCapabilities(payload);
+  }
+
+  async function checkModelProvider(liveProbe = false) {
+    const payload = (await api.checkModelProvider({
+      role: selectedModelRole,
+      live_probe: liveProbe,
+      include_tools: true,
+      actor_id: "operator",
+    })) as ModelProviderCheckResponse;
+    setModelProviderCheck(payload);
+    setNotice(
+      liveProbe
+        ? `Model live probe ${payload.probe_status} for ${payload.capability.provider}/${payload.capability.model}.`
+        : `Checked model capability for ${payload.capability.provider}/${payload.capability.model}.`,
+    );
+    await refreshModelProviderCapabilities();
   }
 
   function mcpConnectorUpdateRequest(): MCPConnectorUpdateRequest {
@@ -3289,6 +3325,7 @@ export default function App() {
     const request: ModelRoleProfileUpdateRequest = {
       inherit_default: roleModelForm.inheritDefault,
       provider: blankToNull(roleModelForm.provider),
+      backend: blankToNull(roleModelForm.backend),
       model: blankToNull(roleModelForm.model),
       base_url: blankToNull(roleModelForm.baseUrl),
       api_path: blankToNull(roleModelForm.apiPath),
@@ -3308,6 +3345,7 @@ export default function App() {
     setModelProvider(payload.model_provider);
     setRoleProfiles(payload.role_profiles || []);
     setRoleModelForm((current) => ({ ...current, apiKey: "", clearApiKey: false }));
+    await refreshModelProviderCapabilities();
     setNotice(`Saved ${ROLE_LABELS[selectedModelRole]} model profile without exposing secrets.`);
   }
 
@@ -4209,7 +4247,28 @@ export default function App() {
           <div className="form-grid one-col">
             <label>
               Provider
-              <input value={modelForm.provider} onChange={(event) => setModelForm({ ...modelForm, provider: event.target.value })} />
+              <input
+                list="model-provider-presets"
+                value={modelForm.provider}
+                onChange={(event) => setModelForm({ ...modelForm, provider: event.target.value })}
+              />
+            </label>
+            <datalist id="model-provider-presets">
+              {(modelProviderCapabilities?.presets || []).map((preset) => (
+                <option key={preset.provider} value={preset.provider}>
+                  {preset.label}
+                </option>
+              ))}
+            </datalist>
+            <label>
+              Backend
+              <select value={modelForm.backend} onChange={(event) => setModelForm({ ...modelForm, backend: event.target.value })}>
+                {(modelProviderCapabilities?.supported_backends || ["auto", "litellm", "legacy_openai_compatible", "ollama_legacy"]).map((backend) => (
+                  <option key={backend} value={backend}>
+                    {backend}
+                  </option>
+                ))}
+              </select>
             </label>
             <label>
               Model
@@ -4237,7 +4296,47 @@ export default function App() {
               />
             </label>
           </div>
-          <button onClick={() => runAction(saveModelProvider, "Save model provider failed")}>Save model config</button>
+          <div className="button-row">
+            <button onClick={() => runAction(saveModelProvider, "Save model provider failed")}>Save model config</button>
+            <button onClick={() => runAction(() => checkModelProvider(false), "Check model capability failed")}>
+              Check capability
+            </button>
+            <button onClick={() => runAction(() => checkModelProvider(true), "Live model probe failed")}>
+              Live probe
+            </button>
+          </div>
+          {modelProviderCapabilities && (
+            <div className="callout">
+              <strong>Provider substrate</strong> · LiteLLM{" "}
+              {modelProviderCapabilities.litellm_available ? "available" : "not installed"} · active backend{" "}
+              {modelProviderCapabilities.active_provider.resolved_backend} · litellm model{" "}
+              {modelProviderCapabilities.active_provider.litellm_model || "-"}
+              <br />
+              Capabilities: tools {String(modelProviderCapabilities.active_provider.supports_tool_calling)} · JSON{" "}
+              {String(modelProviderCapabilities.active_provider.supports_json_mode)} · streaming{" "}
+              {String(modelProviderCapabilities.active_provider.supports_streaming)} · family{" "}
+              {modelProviderCapabilities.active_provider.provider_family}
+              {modelProviderCapabilities.active_provider.warnings.length ? (
+                <ul>
+                  {modelProviderCapabilities.active_provider.warnings.map((warning) => (
+                    <li key={warning}>{warning}</li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          )}
+          {modelProviderCheck && (
+            <div className="callout">
+              <strong>Last provider check</strong> · {modelProviderCheck.capability.provider}/
+              {modelProviderCheck.capability.model} · backend {modelProviderCheck.capability.resolved_backend} · probe{" "}
+              {modelProviderCheck.probe_status}
+              {modelProviderCheck.probe_error ? (
+                <p className="muted">
+                  {modelProviderCheck.probe_error_type || "error"}: {modelProviderCheck.probe_error}
+                </p>
+              ) : null}
+            </div>
+          )}
 
           <h3>Role model profiles</h3>
           <div className="summary-strip">
@@ -4251,7 +4350,7 @@ export default function App() {
                 >
                   {ROLE_LABELS[profile.role]}{" "}
                   <Badge tone={roleProfileTone(profile)}>
-                    {profile.selected_route}:{profile.provider}/{profile.model}
+                    {profile.selected_route}:{profile.resolved_backend}/{profile.provider}/{profile.model}
                   </Badge>
                 </button>
               ))
@@ -4262,7 +4361,7 @@ export default function App() {
           {selectedRoleProfile && (
             <div className="callout">
               <strong>{ROLE_LABELS[selectedRoleProfile.role]}</strong> · route {selectedRoleProfile.selected_route} ·{" "}
-              {selectedRoleProfile.configured ? "configured" : "needs key/provider"}
+              backend {selectedRoleProfile.resolved_backend} · {selectedRoleProfile.configured ? "configured" : "needs key/provider"}
               <br />
               Budget: {selectedRoleProfile.per_run_token_budget || "-"} tokens · tool calls{" "}
               {selectedRoleProfile.max_tool_calls ?? "-"} · fallback {selectedRoleProfile.fallback_configured_count}/
@@ -4296,10 +4395,25 @@ export default function App() {
             <label>
               Role provider
               <input
+                list="model-provider-presets"
                 placeholder={roleModelForm.inheritDefault ? "blank = inherit global provider" : "required"}
                 value={roleModelForm.provider}
                 onChange={(event) => setRoleModelForm({ ...roleModelForm, provider: event.target.value })}
               />
+            </label>
+            <label>
+              Role backend
+              <select
+                value={roleModelForm.backend}
+                onChange={(event) => setRoleModelForm({ ...roleModelForm, backend: event.target.value })}
+              >
+                <option value="">blank = inherit/default auto</option>
+                {(modelProviderCapabilities?.supported_backends || ["auto", "litellm", "legacy_openai_compatible", "ollama_legacy"]).map((backend) => (
+                  <option key={backend} value={backend}>
+                    {backend}
+                  </option>
+                ))}
+              </select>
             </label>
             <label>
               Role model

@@ -50,6 +50,7 @@ scope:
 
 llm:
   provider: deepseek_official
+  backend: auto
   base_url: https://api.deepseek.com
   api_path: /chat/completions
   model: deepseek-v4-pro

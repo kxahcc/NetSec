@@ -8,6 +8,8 @@ export interface HealthStatus {
 export interface ModelProviderStatus {
   configured: boolean;
   provider: string;
+  backend: string;
+  resolved_backend: string;
   model: string;
   base_url: string | null;
   api_path: string | null;
@@ -28,6 +30,7 @@ export type ModelAgentRole =
 
 export interface ModelProviderRoute {
   provider: string;
+  backend?: string | null;
   model: string;
   base_url: string | null;
   api_path: string | null;
@@ -41,6 +44,7 @@ export interface RoleModelProviderStatus extends ModelProviderStatus {
   inherit_default: boolean;
   inherited_from_default: boolean;
   profile_provider: string | null;
+  profile_backend: string | null;
   profile_model: string | null;
   profile_base_url: string | null;
   profile_api_path: string | null;
@@ -64,9 +68,70 @@ export interface ModelProviderStatusResponse {
   role_profiles: RoleModelProviderStatus[];
 }
 
+export interface ModelProviderPreset {
+  provider: string;
+  backend: string;
+  label: string;
+  default_base_url: string | null;
+  default_api_path: string | null;
+  default_auth_env: string | null;
+  requires_api_key: boolean;
+  family: string;
+  notes: string;
+}
+
+export interface ModelProviderCapability {
+  schema_version: string;
+  provider: string;
+  backend: string;
+  resolved_backend: string;
+  model: string;
+  configured: boolean;
+  requires_api_key: boolean;
+  auth_env: string | null;
+  base_url: string | null;
+  api_path: string | null;
+  litellm_available: boolean;
+  litellm_model: string;
+  api_base_hint: string | null;
+  custom_llm_provider: string | null;
+  supports_tool_calling: boolean;
+  supports_json_mode: boolean;
+  supports_streaming: boolean;
+  supports_prompt_cache: boolean;
+  supports_multimodal: boolean;
+  context_window_tokens: number | null;
+  provider_family: string;
+  warnings: string[];
+  recommended_backend: string;
+}
+
+export interface ModelProviderCapabilityCatalog {
+  schema_version: string;
+  litellm_available: boolean;
+  default_backend: string;
+  supported_backends: string[];
+  presets: ModelProviderPreset[];
+  active_provider: ModelProviderCapability;
+  role_capabilities: ModelProviderCapability[];
+}
+
+export interface ModelProviderCheckResponse {
+  checked_at: string;
+  model_provider: ModelProviderStatus;
+  capability: ModelProviderCapability;
+  live_probe: boolean;
+  probe_status: string;
+  probe_error_type: string | null;
+  probe_error: string | null;
+  usage: Record<string, number>;
+  route_metadata: Record<string, unknown>;
+}
+
 export interface ModelRoleProfileUpdateRequest {
   inherit_default: boolean;
   provider?: string | null;
+  backend?: string | null;
   model?: string | null;
   base_url?: string | null;
   api_path?: string | null;

@@ -81,6 +81,25 @@ def test_adapter_includes_v2_agent_context_file_without_secret_command_payload()
     }
 
 
+def test_adapter_preserves_model_backend_for_host_runtime() -> None:
+    invocation = build_v1_run_invocation(
+        handoff(PentestTarget(asset_id="asset-1", ip="192.0.2.10", host="www.example.test", port=443, service="https")),
+        provider="openrouter",
+        backend="litellm",
+        model="anthropic/claude-sonnet-4",
+    )
+    resumed = build_v1_resume_invocation(
+        handoff(PentestTarget(asset_id="asset-1", ip="192.0.2.10", host="www.example.test", port=443, service="https")),
+        checkpoint="checkpoint-0002",
+        base_command=invocation.command,
+    )
+
+    assert "--backend" in invocation.command
+    assert "litellm" in invocation.command
+    assert "--backend" in resumed.command
+    assert "litellm" in resumed.command
+
+
 def test_adapter_builds_v1_resume_command_from_existing_run_context() -> None:
     original = build_v1_run_invocation(
         handoff(PentestTarget(asset_id="asset-1", ip="192.0.2.10", host="www.example.test", port=443, service="https")),

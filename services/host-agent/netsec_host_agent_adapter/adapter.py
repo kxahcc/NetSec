@@ -47,6 +47,7 @@ def build_v1_run_invocation(
     max_steps: int | None = None,
     planner: str = "deepseek",
     provider: str | None = None,
+    backend: str | None = None,
     model: str | None = None,
     base_url: str | None = None,
     api_path: str | None = None,
@@ -76,6 +77,8 @@ def build_v1_run_invocation(
     ]
     if provider:
         command.extend(["--provider", provider])
+    if backend:
+        command.extend(["--backend", backend])
     if model:
         command.extend(["--model", model])
     if base_url:
@@ -141,6 +144,7 @@ def build_v1_resume_invocation(
     max_steps: int | None = None,
     planner: str = "deepseek",
     provider: str | None = None,
+    backend: str | None = None,
     model: str | None = None,
     base_url: str | None = None,
     api_path: str | None = None,
@@ -171,6 +175,7 @@ def build_v1_resume_invocation(
             mode=handoff.risk_mode.value,
             planner=planner,
             provider=provider,
+            backend=backend,
             model=model,
             base_url=base_url,
             api_path=api_path,
@@ -261,6 +266,7 @@ def _default_resume_command(
     mode: str,
     planner: str,
     provider: str | None,
+    backend: str | None,
     model: str | None,
     base_url: str | None,
     api_path: str | None,
@@ -286,6 +292,8 @@ def _default_resume_command(
     command.extend(["--mode", mode, "--planner", planner])
     if provider:
         command.extend(["--provider", provider])
+    if backend:
+        command.extend(["--backend", backend])
     if model:
         command.extend(["--model", model])
     if base_url:

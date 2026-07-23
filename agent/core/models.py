@@ -62,6 +62,7 @@ class LLMConfig:
     api_path: str
     model: str
     auth_env: str
+    backend: str = "auto"
     local_fallback: dict[str, Any] = field(default_factory=dict)
 
 

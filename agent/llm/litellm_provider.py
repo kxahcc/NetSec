@@ -1,0 +1,153 @@
+from __future__ import annotations
+
+import json
+import os
+from typing import Any
+
+from agent.core.models import LLMConfig
+from agent.llm.base import LLMResult, extract_message_and_tool_calls, extract_usage
+
+
+class LiteLLMProvider:
+    """Mature multi-provider chat backend for NetSec Agent roles.
+
+    NetSec keeps its own role profile, budget, audit and ToolResultEnvelope
+    contracts. LiteLLM is used underneath as the provider-normalization layer so
+    the platform can route to current commercial, domestic, gateway and local
+    OpenAI-compatible models without adding a handwritten client for each one.
+    """
+
+    def __init__(self, config: LLMConfig) -> None:
+        self.config = config
+
+    def chat(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        temperature: float = 0.2,
+        tool_choice: str = "auto",
+    ) -> LLMResult:
+        try:
+            import litellm  # type: ignore[import-not-found]
+        except ImportError as exc:  # pragma: no cover - exercised through factory/capability tests.
+            raise RuntimeError(
+                "LiteLLM backend is not installed. Install requirements.txt or set provider backend to a legacy adapter."
+            ) from exc
+
+        payload: dict[str, Any] = {
+            "model": litellm_model_name(self.config.provider, self.config.model),
+            "messages": messages,
+            "temperature": temperature,
+        }
+        api_key = os.environ.get(self.config.auth_env) if self.config.auth_env else None
+        if api_key:
+            payload["api_key"] = api_key
+        api_base = litellm_api_base(self.config.base_url, self.config.api_path)
+        if api_base:
+            payload["api_base"] = api_base
+        custom_provider = litellm_custom_provider(self.config.provider)
+        if custom_provider:
+            payload["custom_llm_provider"] = custom_provider
+        if tools:
+            payload["tools"] = tools
+            payload["tool_choice"] = tool_choice
+
+        raw_value = litellm.completion(**payload)
+        raw = normalize_litellm_response(raw_value)
+        raw.setdefault(
+            "_netsec_llm_backend",
+            {
+                "backend": "litellm",
+                "provider": self.config.provider,
+                "model": self.config.model,
+                "litellm_model": payload["model"],
+                "api_base_configured": bool(api_base),
+                "custom_llm_provider": custom_provider or "",
+            },
+        )
+        message, tool_calls = extract_message_and_tool_calls(raw)
+        return LLMResult(raw=raw, message=message, tool_calls=tool_calls, usage=extract_usage(raw))
+
+
+def normalize_litellm_response(value: Any) -> dict[str, Any]:
+    if isinstance(value, dict):
+        return dict(value)
+    if hasattr(value, "model_dump"):
+        dumped = value.model_dump()
+        if isinstance(dumped, dict):
+            return dumped
+    if hasattr(value, "dict"):
+        dumped = value.dict()
+        if isinstance(dumped, dict):
+            return dumped
+    try:
+        return json.loads(json.dumps(value, default=_json_default))
+    except TypeError:
+        return {"raw": repr(value)}
+
+
+def litellm_api_base(base_url: str | None, api_path: str | None = None) -> str | None:
+    base = (base_url or "").strip().rstrip("/")
+    path = (api_path or "").strip()
+    if not base:
+        return None
+    normalized_path = "/" + path.lstrip("/") if path else ""
+    for suffix in ("/chat/completions", "/api/chat"):
+        if normalized_path.endswith(suffix):
+            prefix = normalized_path[: -len(suffix)].rstrip("/")
+            return f"{base}{prefix}".rstrip("/") or base
+    return base
+
+
+def litellm_model_name(provider: str, model: str) -> str:
+    normalized_provider = provider_key(provider)
+    normalized_model = str(model or "").strip()
+    if not normalized_model:
+        return normalized_model
+    if "/" in normalized_model:
+        return normalized_model
+    prefix = {
+        "anthropic": "anthropic",
+        "claude": "anthropic",
+        "deepseek": "deepseek",
+        "deepseek_official": "deepseek",
+        "gemini": "gemini",
+        "google": "gemini",
+        "google_gemini": "gemini",
+        "dashscope": "dashscope",
+        "qwen": "dashscope",
+        "alibaba_dashscope": "dashscope",
+        "moonshot": "moonshot",
+        "kimi": "moonshot",
+        "zhipu": "zhipu",
+        "glm": "zhipu",
+        "siliconflow": "siliconflow",
+        "openrouter": "openrouter",
+        "ollama": "ollama",
+        "local_ollama": "ollama",
+        "vllm": "openai",
+        "lmstudio": "openai",
+        "openai_compatible": "openai",
+    }.get(normalized_provider)
+    if not prefix or normalized_provider == "openai":
+        return normalized_model
+    return f"{prefix}/{normalized_model}"
+
+
+def litellm_custom_provider(provider: str) -> str | None:
+    normalized = provider_key(provider)
+    if normalized in {"openai_compatible", "vllm", "lmstudio"}:
+        return "openai"
+    return None
+
+
+def provider_key(provider: str) -> str:
+    return str(provider or "").strip().lower().replace("-", "_")
+
+
+def _json_default(value: Any) -> Any:
+    if hasattr(value, "model_dump"):
+        return value.model_dump()
+    if hasattr(value, "__dict__"):
+        return value.__dict__
+    return repr(value)

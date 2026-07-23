@@ -669,6 +669,7 @@ class RunOrchestrator:
                     {
                         "label": label,
                         "provider": route_config.provider,
+                        "backend": route_config.backend,
                         "model": route_config.model,
                         "source": str(route.get("source") or ""),
                         "reason": "unsupported_or_invalid_provider",
@@ -695,6 +696,9 @@ class RunOrchestrator:
                 {
                     "label": route.label,
                     "provider": route.provider_name,
+                    "backend": getattr(getattr(route, "provider", None), "config", None).backend
+                    if getattr(getattr(route, "provider", None), "config", None)
+                    else "",
                     "model": route.model,
                     "source": route.source,
                     "configured": route.configured,
@@ -4308,9 +4312,10 @@ def _gate_target(arguments: dict[str, Any], state: RunState | None) -> str:
     return ""
 
 
-def _llm_config_identity(config: LLMConfig) -> tuple[str, str, str, str, str]:
+def _llm_config_identity(config: LLMConfig) -> tuple[str, str, str, str, str, str]:
     return (
         str(config.provider or "").strip().lower(),
+        str(getattr(config, "backend", "auto") or "auto").strip().lower(),
         str(config.model or "").strip(),
         str(config.base_url or "").rstrip("/"),
         "/" + str(config.api_path or "").lstrip("/"),
@@ -4320,6 +4325,7 @@ def _llm_config_identity(config: LLMConfig) -> tuple[str, str, str, str, str]:
 
 def _llm_config_from_route(base: LLMConfig, route: dict[str, Any]) -> LLMConfig:
     provider = str(route.get("provider") or base.provider or "").strip()
+    backend = str(route.get("backend") or getattr(base, "backend", "auto") or "auto").strip()
     model = str(route.get("model") or base.model or "").strip()
     base_url = str(route.get("base_url") or _default_llm_base_url(provider) or base.base_url or "").strip()
     api_path = str(route.get("api_path") or _default_llm_api_path(provider) or base.api_path or "").strip()
@@ -4327,6 +4333,7 @@ def _llm_config_from_route(base: LLMConfig, route: dict[str, Any]) -> LLMConfig:
     return replace(
         base,
         provider=provider or base.provider,
+        backend=backend or getattr(base, "backend", "auto"),
         model=model or base.model,
         base_url=base_url or base.base_url,
         api_path=api_path or base.api_path,

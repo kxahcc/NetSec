@@ -104,6 +104,7 @@ def load_app_config(path: str | Path) -> AppConfig:
             api_path=str(llm_raw.get("api_path", "/chat/completions")),
             model=str(llm_raw.get("model", "deepseek-v4-pro")),
             auth_env=str(llm_raw.get("auth_env", "DEEPSEEK_API_KEY")),
+            backend=str(llm_raw.get("backend", "auto")),
             local_fallback=dict(llm_raw.get("local_fallback", {})),
         ),
         integrations=IntegrationsConfig(

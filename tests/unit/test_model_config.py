@@ -14,6 +14,8 @@ from netsec_control_plane.model_config import (  # noqa: E402
     LocalModelConfigStore,
     ModelProviderDefaults,
     ModelProviderUpdate,
+    model_provider_capability,
+    model_provider_capability_catalog,
     model_defaults_from_env,
     resolve_model_provider_status,
 )
@@ -33,6 +35,7 @@ def test_model_defaults_can_be_loaded_from_environment_without_exposing_secret()
     defaults = model_defaults_from_env(
         {
             "NETSEC_V2_LLM_PROVIDER": "ollama",
+            "NETSEC_V2_LLM_BACKEND": "litellm",
             "NETSEC_V2_LLM_MODEL": "llama3.1",
             "NETSEC_V2_LLM_BASE_URL": "http://127.0.0.1:11434",
             "NETSEC_V2_LLM_AUTH_ENV": "OLLAMA_API_KEY",
@@ -41,7 +44,9 @@ def test_model_defaults_can_be_loaded_from_environment_without_exposing_secret()
     status = resolve_model_provider_status(defaults, environ={})
 
     assert defaults.provider == "ollama"
+    assert defaults.backend == "litellm"
     assert status.configured is True
+    assert status.resolved_backend == "litellm"
     assert "API_KEY_VALUE" not in status.model_dump_json()
 
 
@@ -57,6 +62,7 @@ def test_local_model_config_store_writes_non_secret_config_and_secret_env() -> N
         status = store.update(
             ModelProviderUpdate(
                 provider="openai_compatible",
+                backend="litellm",
                 model="gpt-compatible",
                 base_url="https://models.example.test",
                 api_path="/v1/chat/completions",
@@ -69,6 +75,8 @@ def test_local_model_config_store_writes_non_secret_config_and_secret_env() -> N
         config_text = store.config_path.read_text(encoding="utf-8")
         secret_text = store.secret_path.read_text(encoding="utf-8")
         assert status.provider == "openai_compatible"
+        assert status.backend == "litellm"
+        assert status.resolved_backend == "litellm"
         assert status.configured is True
         assert status.secret_configured_by == "runtime_secret_file"
         assert "super-secret-value" not in config_text
@@ -92,3 +100,34 @@ def test_local_model_config_store_can_clear_saved_key() -> None:
 
         assert status.configured is False
         assert not store.secret_path.exists()
+
+
+def test_model_provider_capability_catalog_exposes_backend_and_presets() -> None:
+    defaults = ModelProviderDefaults(
+        provider="openai_compatible",
+        backend="litellm",
+        model="agentic-model",
+        base_url="https://models.example.test",
+        api_path="/v1/chat/completions",
+        auth_env="MODEL_API_KEY",
+    )
+    status = resolve_model_provider_status(defaults, environ={"MODEL_API_KEY": "secret"})
+    capability = model_provider_capability(status)
+    catalog = model_provider_capability_catalog(status)
+
+    assert capability.provider == "openai_compatible"
+    assert capability.backend == "litellm"
+    assert capability.resolved_backend == "litellm"
+    assert capability.litellm_model == "openai/agentic-model"
+    assert capability.api_base_hint == "https://models.example.test/v1"
+    assert capability.custom_llm_provider == "openai"
+    assert capability.supports_tool_calling is True
+    assert {preset.provider for preset in catalog.presets} >= {
+        "openai",
+        "anthropic",
+        "deepseek_official",
+        "dashscope",
+        "openrouter",
+        "ollama",
+        "vllm",
+    }
