@@ -1025,7 +1025,49 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
             "node_required_refs": ("command_primitive_refs", "evidence_judgements"),
             "accepted_shapes": {
                 "command_primitive_refs": ["command_primitive:<stable-id>"],
+                "command_primitives": [
+                    {
+                        "id": "command_primitive:<id>",
+                        "proof_type": "callback|readback|session",
+                        "evidence_ref": "ev:<target-bound-id>",
+                    }
+                ],
+                "evidence_ref_ids": ["ev:<target-bound-id>"],
                 "evidence_judgements": [{"level": "command_primitive", "status": "accepted|needs_evidence"}],
+            },
+        }
+    if node_id == "l4_control_validation":
+        return {
+            **base,
+            "node_required_refs": ("l4_control_refs", "evidence_judgements"),
+            "accepted_shapes": {
+                "l4_control_refs": ["l4_control:<stable-id>"],
+                "control_validations": [
+                    {
+                        "id": "l4_control:<id>",
+                        "control_channel": "...",
+                        "evidence_ref": "ev:<target-bound-id>",
+                    }
+                ],
+                "evidence_ref_ids": ["ev:<target-bound-id>"],
+                "evidence_judgements": [{"level": "l4_control", "status": "accepted|needs_evidence"}],
+            },
+        }
+    if node_id == "l5_impact_validation":
+        return {
+            **base,
+            "node_required_refs": ("l5_impact_refs", "evidence_judgements"),
+            "accepted_shapes": {
+                "l5_impact_refs": ["l5_impact:<stable-id>"],
+                "impact_validations": [
+                    {
+                        "id": "l5_impact:<id>",
+                        "impact_type": "...",
+                        "before_after_evidence_ref": "ev:<target-bound-id>",
+                    }
+                ],
+                "evidence_ref_ids": ["ev:<target-bound-id>"],
+                "evidence_judgements": [{"level": "l5_impact", "status": "accepted|needs_evidence"}],
             },
         }
     return base
@@ -1397,6 +1439,65 @@ def _normalize_final_agent_response(
         repair_actions = list(_dedupe_strings((*repair_actions, "bind_l3_candidate_to_evidence_ref")))
         blocker = blocker or "host_l3_candidate_without_evidence_ref"
 
+    if node_id == "poc_strategy_selection" and status == "completed" and not structured_refs.get("poc_strategy_refs"):
+        status = "deferred"
+        summary = "Host PoC strategy final response did not include poc_strategy_refs."
+        next_action = "Reflect with L3 evidence, Knowledge/Skill context and emit explicit PoC/tool/helper strategy refs."
+        failure_attribution = {
+            **failure_attribution,
+            "category": failure_attribution.get("category") or "strategy_selection",
+            "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), "host_poc_strategy_refs_missing")),
+        }
+        repair_actions = list(_dedupe_strings((*repair_actions, "emit_poc_strategy_refs", "bind_strategy_to_evidence_standard")))
+        blocker = blocker or "host_poc_strategy_refs_missing"
+
+    strict_proof_nodes = {
+        "command_primitive_verification": (
+            "command_primitive_refs",
+            ("command", "command_primitive"),
+            "command_primitive_without_evidence_ref",
+            "bind_command_primitive_to_callback_readback_or_session_evidence",
+        ),
+        "l4_control_validation": (
+            "l4_control_refs",
+            ("l4", "l4_control", "feedback_control", "control"),
+            "l4_control_without_evidence_ref",
+            "bind_l4_control_to_feedback_or_before_after_evidence",
+        ),
+        "l5_impact_validation": (
+            "l5_impact_refs",
+            ("l5", "l5_impact", "impact"),
+            "l5_impact_without_evidence_ref",
+            "bind_l5_impact_to_before_after_evidence",
+        ),
+    }
+    if node_id in strict_proof_nodes and status == "completed":
+        ref_key, accepted_levels, missing_blocker, repair_action = strict_proof_nodes[node_id]
+        proof_refs = structured_refs.get(ref_key) or ()
+        evidence_bound = bool(evidence_ref_ids or _accepted_evidence_judgement_refs(evidence_judgements, accepted_levels))
+        if not proof_refs:
+            status = "deferred"
+            summary = f"Host {node_id} final response did not include {ref_key}."
+            next_action = "Continue the Host proof-loop and emit structured proof refs only after target-bound evidence is available."
+            failure_attribution = {
+                **failure_attribution,
+                "category": failure_attribution.get("category") or "evidence_gap",
+                "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), f"{ref_key}_missing")),
+            }
+            repair_actions = list(_dedupe_strings((*repair_actions, repair_action)))
+            blocker = blocker or f"{ref_key}_missing"
+        elif not evidence_bound:
+            status = "deferred"
+            summary = f"Host {node_id} final response included {ref_key} without target-bound evidence refs."
+            next_action = "Bind exact callback/readback/session/before-after evidence, then ask Evidence Judge to re-evaluate."
+            failure_attribution = {
+                **failure_attribution,
+                "category": failure_attribution.get("category") or "evidence_gap",
+                "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), missing_blocker)),
+            }
+            repair_actions = list(_dedupe_strings((*repair_actions, repair_action)))
+            blocker = blocker or missing_blocker
+
     if status in {"blocked", "deferred", "failed"} and not failure_attribution.get("category"):
         failure_attribution["category"] = "no_progress"
     if repair_actions:
@@ -1476,6 +1577,33 @@ def _structured_refs_from_response(
             node_id=node_id,
         )
     )
+    refs["command_primitive_refs"].extend(
+        _refs_from_object_list(
+            parsed.get("command_primitives") or parsed.get("command_primitive_proofs") or parsed.get("rce_proofs"),
+            prefix="command_primitive",
+            envelope=envelope,
+            task=task,
+            node_id=node_id,
+        )
+    )
+    refs["l4_control_refs"].extend(
+        _refs_from_object_list(
+            parsed.get("control_validations") or parsed.get("l4_controls") or parsed.get("feedback_control_proofs"),
+            prefix="l4_control",
+            envelope=envelope,
+            task=task,
+            node_id=node_id,
+        )
+    )
+    refs["l5_impact_refs"].extend(
+        _refs_from_object_list(
+            parsed.get("impact_validations") or parsed.get("l5_impacts") or parsed.get("impact_proofs"),
+            prefix="l5_impact",
+            envelope=envelope,
+            task=task,
+            node_id=node_id,
+        )
+    )
     for judgement in _dict_tuple(parsed.get("evidence_judgements") or parsed.get("judgements")):
         level = str(judgement.get("level") or judgement.get("evidence_level") or "").lower()
         status = str(judgement.get("status") or judgement.get("decision") or "").lower()
@@ -1493,7 +1621,27 @@ def _structured_refs_from_response(
             refs["candidate_finding_refs"].append(candidate_ref)
         if level in {"command", "command_primitive"} and ref:
             refs["command_primitive_refs"].append(ref)
+        if level in {"l4", "l4_control", "feedback_control", "control"} and ref:
+            refs["l4_control_refs"].append(ref)
+        if level in {"l5", "l5_impact", "impact"} and ref:
+            refs["l5_impact_refs"].append(ref)
     return {key: _dedupe_strings(values) for key, values in refs.items() if values}
+
+
+def _accepted_evidence_judgement_refs(
+    judgements: tuple[dict[str, Any], ...],
+    levels: tuple[str, ...],
+) -> tuple[str, ...]:
+    accepted_statuses = {"accepted", "supported", "valid", "completed", "verified", "proven"}
+    level_set = {str(item).lower() for item in levels}
+    refs: list[str] = []
+    for judgement in judgements:
+        level = str(judgement.get("level") or judgement.get("evidence_level") or "").lower()
+        status = str(judgement.get("status") or judgement.get("decision") or "").lower()
+        ref = str(judgement.get("evidence_id") or judgement.get("ref") or judgement.get("finding_id") or "").strip()
+        if level in level_set and status in accepted_statuses and ref:
+            refs.append(ref)
+    return _dedupe_strings(refs)
 
 
 def _refs_from_object_list(

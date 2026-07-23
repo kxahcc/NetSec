@@ -228,6 +228,9 @@ def compile_host_pentest_langgraph(
             "l2_hypothesis_generation": "l2_hypothesis_generation",
             "l3_safe_validation": "l3_safe_validation",
             "poc_strategy_selection": "poc_strategy_selection",
+            "command_primitive_verification": "command_primitive_verification",
+            "l4_control_validation": "l4_control_validation",
+            "l5_impact_validation": "l5_impact_validation",
             "host_report_recovery": "host_report_recovery",
         },
     )
@@ -408,6 +411,9 @@ def _host_edges() -> tuple[AgentGraphEdge, ...]:
         AgentGraphEdge(source="host_evidence_judge", target="l2_hypothesis_generation", condition="repair_hypothesis"),
         AgentGraphEdge(source="host_evidence_judge", target="l3_safe_validation", condition="repair_validation"),
         AgentGraphEdge(source="host_evidence_judge", target="poc_strategy_selection", condition="repair_poc"),
+        AgentGraphEdge(source="host_evidence_judge", target="command_primitive_verification", condition="repair_command_primitive"),
+        AgentGraphEdge(source="host_evidence_judge", target="l4_control_validation", condition="repair_l4_control"),
+        AgentGraphEdge(source="host_evidence_judge", target="l5_impact_validation", condition="repair_l5_impact"),
         AgentGraphEdge(source="host_evidence_judge", target="host_report_recovery", condition="evidence_accepted_or_blocked"),
     )
 
@@ -468,4 +474,10 @@ def _route_after_host_evidence(state: HostPentestLangGraphState) -> str:
         return "l3_safe_validation"
     if any("repair_poc" in item or "poc_strategy" in item for item in repair_actions):
         return "poc_strategy_selection"
+    if any("repair_command" in item or "command_primitive" in item for item in repair_actions):
+        return "command_primitive_verification"
+    if any("repair_l4" in item or "l4_control" in item or "feedback_control" in item for item in repair_actions):
+        return "l4_control_validation"
+    if any("repair_l5" in item or "l5_impact" in item or "impact_validation" in item for item in repair_actions):
+        return "l5_impact_validation"
     return "host_report_recovery"

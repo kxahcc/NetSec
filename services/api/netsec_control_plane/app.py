@@ -5526,7 +5526,18 @@ def create_app(
         task = _runtime_task_by_id(engagement_id, task_id)
         turn_id = _stable_task_id("tool_loop_turn", engagement_id, task_id, request.execution_id, request.turn_index)
         tool_result_refs = tuple(envelope.envelope_id for envelope in request.tool_result_envelopes)
-        evidence_ref_ids = tuple(ref.evidence_id for ref in request.evidence_refs)
+        combined_evidence_refs: list[EvidenceReference] = []
+        seen_evidence_ids: set[str] = set()
+        for ref in request.evidence_refs:
+            if ref.evidence_id and ref.evidence_id not in seen_evidence_ids:
+                combined_evidence_refs.append(ref)
+                seen_evidence_ids.add(ref.evidence_id)
+        for envelope in request.tool_result_envelopes:
+            for ref in envelope.evidence_refs:
+                if ref.evidence_id and ref.evidence_id not in seen_evidence_ids:
+                    combined_evidence_refs.append(ref)
+                    seen_evidence_ids.add(ref.evidence_id)
+        evidence_ref_ids = tuple(ref.evidence_id for ref in combined_evidence_refs)
         failure_category = str(request.failure_attribution.get("category") or request.metadata.get("failure_category") or "")
         reflection_required = bool(
             request.status in {"blocked", "deferred", "failed"}
@@ -5534,7 +5545,7 @@ def create_app(
             or failure_category
             or request.failure_attribution
         )
-        judge_required = bool(request.evidence_refs or request.evidence_judgements or tool_result_refs)
+        judge_required = bool(combined_evidence_refs or request.evidence_judgements or tool_result_refs)
         payload = {
             "schema_version": "netsec.agent_tool_loop_turn/1",
             "turn_id": turn_id,
@@ -5550,7 +5561,7 @@ def create_app(
             "tool_calls": [call.model_dump(mode="json") for call in request.tool_calls],
             "tool_result_envelopes": [envelope.model_dump(mode="json") for envelope in request.tool_result_envelopes],
             "tool_result_envelope_refs": list(tool_result_refs),
-            "evidence_refs": [ref.model_dump(mode="json") for ref in request.evidence_refs],
+            "evidence_refs": [ref.model_dump(mode="json") for ref in combined_evidence_refs],
             "evidence_ref_ids": list(evidence_ref_ids),
             "evidence_judgements": list(request.evidence_judgements),
             "failure_attribution": request.failure_attribution,
@@ -5610,7 +5621,7 @@ def create_app(
                         "tool_loop_turn_index": request.turn_index,
                         "tool_call_count": len(request.tool_calls),
                         "tool_result_envelope_count": len(request.tool_result_envelopes),
-                        "evidence_ref_count": len(request.evidence_refs),
+                        "evidence_ref_count": len(combined_evidence_refs),
                         "evidence_judgement_count": len(request.evidence_judgements),
                         "reflection_required": reflection_required,
                         "judge_required": judge_required,
@@ -5624,6 +5635,8 @@ def create_app(
                         "tool_loop_execution_id": request.execution_id,
                         "tool_result_envelopes": [envelope.model_dump(mode="json") for envelope in request.tool_result_envelopes],
                         "tool_result_envelope_refs": list(tool_result_refs),
+                        "evidence_refs": [ref.model_dump(mode="json") for ref in combined_evidence_refs],
+                        "evidence_ref_ids": list(evidence_ref_ids),
                         "evidence_judgements": list(request.evidence_judgements),
                         "failure_attribution": request.failure_attribution,
                         "repair_actions": list(request.repair_actions),
@@ -5761,7 +5774,9 @@ def create_app(
             }
 
         node_id = str(task.metadata.get("host_stage_node") or task.phase or "").strip()
-        evidence_ref_ids = tuple(ref.evidence_id for ref in request.evidence_refs if ref.evidence_id)
+        evidence_ref_ids = tuple(_strings_from_any(progress.get("evidence_ref_ids"))) or tuple(
+            ref.evidence_id for ref in request.evidence_refs if ref.evidence_id
+        )
         blockers = base_blockers
         if (
             node_id == "l2_hypothesis_generation"
@@ -5802,6 +5817,73 @@ def create_app(
                     "stage_completion_projected_from_tool_loop": True,
                 }
             )
+
+        if node_id == "poc_strategy_selection" and status == "completed" and not progress.get("poc_strategy_refs"):
+            status = "deferred"
+            blockers = _dedupe_preserve_order((*blockers, "host_poc_strategy_refs_missing"))
+            summary = "Host PoC Agent turn completed, but did not emit structured poc_strategy_refs."
+            next_action = next_action or "Reflect with L3 evidence plus Knowledge/Skill context, then emit explicit strategy refs."
+            metadata.update(
+                {
+                    "failure_category": "strategy_selection",
+                    "repair_actions": ["emit_poc_strategy_refs", "bind_strategy_to_evidence_standard"],
+                    "stage_completion_projected_from_tool_loop": True,
+                }
+            )
+
+        strict_proof_nodes: dict[str, tuple[str, tuple[str, ...], str, str]] = {
+            "command_primitive_verification": (
+                "command_primitive_refs",
+                ("command", "command_primitive"),
+                "command_primitive_without_evidence_ref",
+                "bind_command_primitive_to_callback_readback_or_session_evidence",
+            ),
+            "l4_control_validation": (
+                "l4_control_refs",
+                ("l4", "l4_control", "feedback_control", "control"),
+                "l4_control_without_evidence_ref",
+                "bind_l4_control_to_feedback_or_before_after_evidence",
+            ),
+            "l5_impact_validation": (
+                "l5_impact_refs",
+                ("l5", "l5_impact", "impact"),
+                "l5_impact_without_evidence_ref",
+                "bind_l5_impact_to_before_after_evidence",
+            ),
+        }
+        if node_id in strict_proof_nodes and status == "completed":
+            ref_key, accepted_levels, missing_blocker, repair_action = strict_proof_nodes[node_id]
+            proof_refs = tuple(_strings_from_any(progress.get(ref_key)))
+            evidence_bound = bool(
+                evidence_ref_ids or _host_stage_accepted_evidence_judgement_refs(request.evidence_judgements, accepted_levels)
+            )
+            if not proof_refs:
+                status = "deferred"
+                blockers = _dedupe_preserve_order((*blockers, f"{ref_key}_missing"))
+                summary = f"Host {node_id} completed a tool-loop turn, but did not emit {ref_key}."
+                next_action = next_action or "Continue the Host proof-loop and emit structured proof refs only after target-bound evidence is available."
+                metadata.update(
+                    {
+                        "failure_category": "evidence_gap",
+                        "repair_actions": [repair_action],
+                        "stage_completion_projected_from_tool_loop": True,
+                    }
+                )
+            elif not evidence_bound:
+                status = "deferred"
+                blockers = _dedupe_preserve_order((*blockers, missing_blocker))
+                summary = f"Host {node_id} emitted {ref_key}, but no target-bound EvidenceReference was attached."
+                next_action = (
+                    next_action
+                    or "Bind exact callback/readback/session/before-after evidence, then ask Evidence Judge to re-evaluate."
+                )
+                metadata.update(
+                    {
+                        "failure_category": "evidence_gap",
+                        "repair_actions": [repair_action],
+                        "stage_completion_projected_from_tool_loop": True,
+                    }
+                )
 
         return {
             "status": status,
@@ -5853,7 +5935,18 @@ def create_app(
         metadata = request.metadata if isinstance(request.metadata, dict) else {}
         tool_result_refs = tuple(envelope.envelope_id for envelope in request.tool_result_envelopes if envelope.envelope_id)
         tool_resource_refs = _host_stage_tool_result_resource_refs(request.tool_result_envelopes)
-        evidence_ref_ids = tuple(ref.evidence_id for ref in request.evidence_refs if ref.evidence_id)
+        combined_evidence_refs: list[EvidenceReference] = []
+        seen_evidence_ids: set[str] = set()
+        for ref in request.evidence_refs:
+            if ref.evidence_id and ref.evidence_id not in seen_evidence_ids:
+                combined_evidence_refs.append(ref)
+                seen_evidence_ids.add(ref.evidence_id)
+        for envelope in request.tool_result_envelopes:
+            for ref in envelope.evidence_refs:
+                if ref.evidence_id and ref.evidence_id not in seen_evidence_ids:
+                    combined_evidence_refs.append(ref)
+                    seen_evidence_ids.add(ref.evidence_id)
+        evidence_ref_ids = tuple(ref.evidence_id for ref in combined_evidence_refs)
         service_refs = _service_refs_from_tool_result_envelopes(request.tool_result_envelopes)
         hypothesis_refs = _derive_host_hypothesis_refs(
             node_id=node_id,
@@ -5898,7 +5991,7 @@ def create_app(
             "tool_result_envelope_refs": list(tool_result_refs),
             "tool_result_resource_refs": list(tool_resource_refs),
             "evidence_ref_ids": list(evidence_ref_ids),
-            "evidence_refs": [ref.model_dump(mode="json") for ref in request.evidence_refs],
+            "evidence_refs": [ref.model_dump(mode="json") for ref in combined_evidence_refs],
             "evidence_judgements": list(request.evidence_judgements),
             "repair_actions": list(repair_actions),
             "failure_attribution": request.failure_attribution,
@@ -5914,7 +6007,7 @@ def create_app(
                 "host_stage_node": node_id,
                 "turn_status": request.status,
                 "reflection_required": request.status in {"blocked", "deferred", "failed"} or bool(repair_actions),
-                "judge_required": bool(request.evidence_refs or request.evidence_judgements or tool_result_refs),
+                "judge_required": bool(combined_evidence_refs or request.evidence_judgements or tool_result_refs),
                 "parsed_final_json": bool(parsed_content),
             },
         }
@@ -5932,6 +6025,33 @@ def create_app(
             derived["candidate_finding_refs"] = list(l3_candidate_refs)
         if poc_strategy_refs:
             derived["poc_strategy_refs"] = list(poc_strategy_refs)
+        command_primitive_refs = _derive_host_command_primitive_refs(
+            node_id=node_id,
+            task=task,
+            parsed_content=parsed_content,
+            metadata=metadata,
+            request=request,
+        )
+        l4_control_refs = _derive_host_l4_control_refs(
+            node_id=node_id,
+            task=task,
+            parsed_content=parsed_content,
+            metadata=metadata,
+            request=request,
+        )
+        l5_impact_refs = _derive_host_l5_impact_refs(
+            node_id=node_id,
+            task=task,
+            parsed_content=parsed_content,
+            metadata=metadata,
+            request=request,
+        )
+        if command_primitive_refs:
+            derived["command_primitive_refs"] = list(command_primitive_refs)
+        if l4_control_refs:
+            derived["l4_control_refs"] = list(l4_control_refs)
+        if l5_impact_refs:
+            derived["l5_impact_refs"] = list(l5_impact_refs)
         if not any(
             derived.get(key)
             for key in (
@@ -5940,6 +6060,9 @@ def create_app(
                 "work_order_refs",
                 "l3_candidate_refs",
                 "poc_strategy_refs",
+                "command_primitive_refs",
+                "l4_control_refs",
+                "l5_impact_refs",
                 "evidence_ref_ids",
                 "tool_result_envelope_refs",
                 "repair_actions",
@@ -5959,6 +6082,9 @@ def create_app(
             "work_order_refs",
             "l3_candidate_refs",
             "poc_strategy_refs",
+            "command_primitive_refs",
+            "l4_control_refs",
+            "l5_impact_refs",
             "tool_result_envelope_refs",
             "tool_result_resource_refs",
             "evidence_ref_ids",
@@ -12043,7 +12169,6 @@ def _host_stage_tool_result_resource_refs(envelopes: tuple[ToolResultEnvelope, .
             refs.append(f"netsec://tool-result-envelope/{envelope.envelope_id}")
     return _dedupe_preserve_order(refs)
 
-
 def _host_stage_refs_from_events(
     events: tuple[AgentEvent, ...],
     run_id: str,
@@ -12057,12 +12182,15 @@ def _host_stage_refs_from_events(
         payload = event.payload if isinstance(event.payload, dict) else {}
         for key in keys:
             refs.extend(_strings_from_any(payload.get(key)))
+        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        for key in keys:
+            refs.extend(_strings_from_any(metadata.get(key)))
         task = payload.get("task")
         if isinstance(task, dict):
-            metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+            task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
             for key in keys:
                 refs.extend(_strings_from_any(task.get(key)))
-                refs.extend(_strings_from_any(metadata.get(key)))
+                refs.extend(_strings_from_any(task_metadata.get(key)))
     return _dedupe_preserve_order(refs)
 
 
@@ -12098,7 +12226,6 @@ def _host_stage_command_primitive_refs(
     ]
     refs.extend(_host_stage_refs_from_events(events, run_id, ("command_primitive_refs", "command_refs", "rce_refs")))
     return _dedupe_preserve_order(refs)
-
 
 def _host_stage_phase(
     host_run: HostRunRecord,
@@ -12218,10 +12345,149 @@ def _host_stage_next_action(
     if status == "blocked":
         return "Inspect recovery, sync evidence, and prepare resume/fork before continuing the Host proof-loop."
     if phase == "host_evidence_judge":
-        return "Calibrate Host evidence levels and decide whether to repair L1/L2/L3/PoC or report accepted proof."
+        return "Calibrate Host evidence levels and decide whether to repair L1/L2/L3/PoC/Command/L4/L5 or report accepted proof."
     if phase == "command_primitive_verification":
         return "Verify command primitive with callback, readback or session evidence before claiming control."
     return "Continue the Host LangGraph proof-loop from the current phase using bounded context and evidence refs."
+
+
+def _derive_host_command_primitive_refs(
+    *,
+    node_id: str,
+    task: AgentRuntimeTask,
+    parsed_content: dict[str, Any],
+    metadata: dict[str, Any],
+    request: AgentToolLoopTurnRequest,
+) -> tuple[str, ...]:
+    refs: list[str] = []
+    if node_id == "command_primitive_verification":
+        for key in ("command_primitive_refs", "command_primitive_proofs", "command_refs", "rce_refs"):
+            refs.extend(_strings_from_any(metadata.get(key)))
+            refs.extend(_strings_from_any(parsed_content.get(key)))
+        raw_primitives = parsed_content.get("command_primitives") or parsed_content.get("command_primitive_proofs")
+        if isinstance(raw_primitives, (list, tuple)):
+            for index, item in enumerate(raw_primitives, start=1):
+                if isinstance(item, dict):
+                    ref = str(item.get("command_primitive_id") or item.get("id") or item.get("ref") or "").strip()
+                    label = str(item.get("summary") or item.get("title") or item.get("proof_type") or item.get("command") or "").strip()
+                else:
+                    ref = ""
+                    label = str(item or "").strip()
+                if ref:
+                    refs.append(ref)
+                elif label:
+                    refs.append(_stable_host_stage_ref("command_primitive", task, node_id, label, str(index)))
+        for envelope in request.tool_result_envelopes:
+            level = str(envelope.evidence_level or "").lower()
+            if level in {"command", "command_primitive"} and envelope.envelope_id:
+                refs.append(f"tool_result:{envelope.envelope_id}:command_primitive")
+    for judgement in request.evidence_judgements:
+        if not isinstance(judgement, dict):
+            continue
+        level = str(judgement.get("level") or judgement.get("evidence_level") or "").lower()
+        status = str(judgement.get("status") or judgement.get("decision") or "").lower()
+        ref = str(judgement.get("ref") or judgement.get("evidence_id") or judgement.get("finding_id") or "").strip()
+        if level in {"command", "command_primitive"} and status in {"accepted", "supported", "valid", "completed", "verified", "proven"}:
+            refs.append(ref or _stable_host_stage_ref("command_primitive", task, node_id, json.dumps(judgement, sort_keys=True)))
+    return _dedupe_preserve_order(refs)
+
+
+def _derive_host_l4_control_refs(
+    *,
+    node_id: str,
+    task: AgentRuntimeTask,
+    parsed_content: dict[str, Any],
+    metadata: dict[str, Any],
+    request: AgentToolLoopTurnRequest,
+) -> tuple[str, ...]:
+    refs: list[str] = []
+    if node_id == "l4_control_validation":
+        for key in ("l4_control_refs", "l4_refs", "control_refs"):
+            refs.extend(_strings_from_any(metadata.get(key)))
+            refs.extend(_strings_from_any(parsed_content.get(key)))
+        raw_controls = parsed_content.get("control_validations") or parsed_content.get("l4_controls") or parsed_content.get("feedback_control_proofs")
+        if isinstance(raw_controls, (list, tuple)):
+            for index, item in enumerate(raw_controls, start=1):
+                if isinstance(item, dict):
+                    ref = str(item.get("l4_control_id") or item.get("id") or item.get("ref") or "").strip()
+                    label = str(item.get("summary") or item.get("title") or item.get("control_channel") or item.get("approach") or "").strip()
+                else:
+                    ref = ""
+                    label = str(item or "").strip()
+                if ref:
+                    refs.append(ref)
+                elif label:
+                    refs.append(_stable_host_stage_ref("l4_control", task, node_id, label, str(index)))
+        for envelope in request.tool_result_envelopes:
+            level = str(envelope.evidence_level or "").lower()
+            if level in {"l4", "l4_control", "feedback_control", "control"} and envelope.envelope_id:
+                refs.append(f"tool_result:{envelope.envelope_id}:l4_control")
+    for judgement in request.evidence_judgements:
+        if not isinstance(judgement, dict):
+            continue
+        level = str(judgement.get("level") or judgement.get("evidence_level") or "").lower()
+        status = str(judgement.get("status") or judgement.get("decision") or "").lower()
+        ref = str(judgement.get("ref") or judgement.get("evidence_id") or judgement.get("finding_id") or "").strip()
+        if level in {"l4", "l4_control", "feedback_control", "control"} and status in {"accepted", "supported", "valid", "completed", "verified", "proven"}:
+            refs.append(ref or _stable_host_stage_ref("l4_control", task, node_id, json.dumps(judgement, sort_keys=True)))
+    return _dedupe_preserve_order(refs)
+
+
+def _derive_host_l5_impact_refs(
+    *,
+    node_id: str,
+    task: AgentRuntimeTask,
+    parsed_content: dict[str, Any],
+    metadata: dict[str, Any],
+    request: AgentToolLoopTurnRequest,
+) -> tuple[str, ...]:
+    refs: list[str] = []
+    if node_id == "l5_impact_validation":
+        for key in ("l5_impact_refs", "l5_refs", "impact_refs"):
+            refs.extend(_strings_from_any(metadata.get(key)))
+            refs.extend(_strings_from_any(parsed_content.get(key)))
+        raw_impacts = parsed_content.get("impact_validations") or parsed_content.get("l5_impacts") or parsed_content.get("impact_proofs")
+        if isinstance(raw_impacts, (list, tuple)):
+            for index, item in enumerate(raw_impacts, start=1):
+                if isinstance(item, dict):
+                    ref = str(item.get("l5_impact_id") or item.get("id") or item.get("ref") or "").strip()
+                    label = str(item.get("summary") or item.get("title") or item.get("impact_type") or item.get("before_after_evidence_ref") or "").strip()
+                else:
+                    ref = ""
+                    label = str(item or "").strip()
+                if ref:
+                    refs.append(ref)
+                elif label:
+                    refs.append(_stable_host_stage_ref("l5_impact", task, node_id, label, str(index)))
+        for envelope in request.tool_result_envelopes:
+            level = str(envelope.evidence_level or "").lower()
+            if level in {"l5", "l5_impact", "impact"} and envelope.envelope_id:
+                refs.append(f"tool_result:{envelope.envelope_id}:l5_impact")
+    for judgement in request.evidence_judgements:
+        if not isinstance(judgement, dict):
+            continue
+        level = str(judgement.get("level") or judgement.get("evidence_level") or "").lower()
+        status = str(judgement.get("status") or judgement.get("decision") or "").lower()
+        ref = str(judgement.get("ref") or judgement.get("evidence_id") or judgement.get("finding_id") or "").strip()
+        if level in {"l5", "l5_impact", "impact"} and status in {"accepted", "supported", "valid", "completed", "verified", "proven"}:
+            refs.append(ref or _stable_host_stage_ref("l5_impact", task, node_id, json.dumps(judgement, sort_keys=True)))
+    return _dedupe_preserve_order(refs)
+
+
+def _host_stage_accepted_evidence_judgement_refs(
+    judgements: tuple[dict[str, Any], ...],
+    levels: tuple[str, ...],
+) -> tuple[str, ...]:
+    accepted_statuses = {"accepted", "supported", "valid", "completed", "verified", "proven"}
+    level_set = {str(item).lower() for item in levels}
+    refs: list[str] = []
+    for judgement in judgements:
+        level = str(judgement.get("level") or judgement.get("evidence_level") or "").lower()
+        status = str(judgement.get("status") or judgement.get("decision") or "").lower()
+        ref = str(judgement.get("ref") or judgement.get("evidence_id") or judgement.get("finding_id") or "").strip()
+        if level in level_set and status in accepted_statuses and ref:
+            refs.append(ref)
+    return _dedupe_preserve_order(refs)
 
 
 def _host_run_context_fingerprint(
