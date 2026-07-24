@@ -1,6 +1,6 @@
 # NetSec Agent V2 Kali 部署与人工验证指南（最新版）
 
-状态：Kali 首轮实机部署与人工验证入口
+状态：可以迁移到 Kali 进行首轮实机部署与人工验证
 适用场景：从 Windows 开发目录直接复制整个项目到 Kali，完成环境安装、Web 控制面启动、Knowledge/Skill/模型配置、两阶段 Agent 流程验证，以及真实 Kali 工具执行前的分层检查。
 
 本指南以当前 V2 项目真实依赖为准。NetSec Agent V2 不是“只需要 Kali 工具”的单脚本项目，它包含：
@@ -14,6 +14,21 @@
 | Ollama + bge-m3 | 可选但推荐 | 本地 Knowledge embedding/reindex |
 | LLM provider/API key | 真实 Agent 必须 | DeepSeek、OpenAI-compatible、Ollama、vLLM、OpenRouter 等 provider |
 | Kali 安全工具 | 真实工具执行必须 | subfinder、httpx、nmap、nuclei、katana、Metasploit 等 |
+
+当前结论：
+
+- 可以把当前项目目录复制到 Kali 开始测试。
+- Windows 侧已经验证了产品控制面、React Web UI、FastAPI 路由契约、SQLite 持久化、Knowledge/Skill 基础链路、模型配置 API、SSE 实时事件和 dry-run 主流程。
+- Kali 首测需要验证的是真实系统环境：真实 LLM provider、真实 Kali 工具、真实授权靶场、Metasploit RPC、Ollama embedding、长任务恢复和工具输出质量。
+- 模型 provider、API key、角色模型、预算和 fallback 可以在 Web UI 中配置；不需要每次启动前手工 `export DEEPSEEK_API_KEY`。
+- 数据库和 embedding provider 当前仍是启动级运行参数，建议写进启动脚本或 systemd environment；Knowledge source、reindex、搜索、Skill 审核、任务与报告在 Web UI 中操作。
+
+当前已知限制：
+
+- 还没有在你的 Kali 环境里跑过真实 LLM + 真实工具 + 真实授权靶场，所以首测应按 dry-run、真实 LLM 不执行工具、真实 LLM 执行工具三层逐步放开。
+- Knowledge embedding 可以用 `disabled`、`ollama`、OpenAI-compatible provider，但当前不是 Web 热切换；变更 embedding provider 后需要重启控制面并重新 reindex。
+- PostgreSQL/pgvector 是成熟产品方向，但首轮不建议把它作为阻塞项；先用 SQLite 跑通，再迁移到 PostgreSQL/pgvector 做长期运行验证。
+- Web UI 默认走 SSE 事件流；WebSocket 是可选增强，不是首测阻塞项。
 
 首轮目标不是马上打靶，而是按顺序确认：
 
@@ -221,25 +236,41 @@ integrations:
     password: netsec-pass
 ```
 
-`configs/lab.local.yaml` 是本地文件，不要提交 git。真实授权范围、模型 key、OSINT key、凭据、目标清单都应放在本地配置、Web runtime secret、系统 keyring 或运行时数据库中。
+`configs/lab.local.yaml` 是本地文件，不要提交 git。它主要用于 Metasploit、本地工具、默认 provider 名称、运行时路径等启动级配置。
 
-模型 key 可以先用环境变量：
-
-```bash
-export DEEPSEEK_API_KEY="你的 key"
-```
-
-也可以启动 Web 后在 Model Provider 页面配置。Web 配置中的 key 是 write-only，会写入本地 ignored secret，例如：
+模型 API key 推荐启动 Web 后在 Model Provider 页面配置，不需要每次打开系统前手工 `export`。Web 配置中的 key 是 write-only，会写入本地 ignored secret，例如：
 
 ```text
 runtime/secrets/model-provider.env
 ```
 
-控制面和 Agent worker 会读取对应的 `auth_env`，但 API/事件/报告不会回显 key 值。
+控制面和 Agent worker 会读取对应的 `auth_env`，但 API、事件、报告、Host invocation 命令不会回显 key 值。后续如果你使用 systemd 启动 worker，也让 service wrapper 读取同一个 secret 文件。
+
+仍需要在启动命令中明确的通常只有：
+
+- `--runtime-config configs/lab.local.yaml`
+- `--database-url sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3` 或 PostgreSQL URL
+- `--knowledge-embedding-provider ...`
+- `--knowledge-embedding-model ...`
+- `--knowledge-embedding-base-url ...`
+
+这些属于服务运行方式，建议固定在 `deploy/scripts/kali/` 的启动脚本或 systemd unit 里；不是每天手工导出的一堆 key。
 
 ---
 
 ## 5. 数据库与 Knowledge/向量检索
+
+### 5.0 选择结论
+
+首轮 Kali 测试建议使用 SQLite；成熟生产方向是 PostgreSQL/pgvector。
+
+原因很简单：第一次迁移最需要确认的是控制面、Web、模型、工具和两阶段 Agent 主链路是否能跑通。SQLite 依赖少、可持久化、便于排错，已经足够验证 Engagement、任务、Knowledge catalog、Skill、报告、恢复和 Host handoff。PostgreSQL/pgvector 更适合长期运行、多 worker、多任务并发、较大 Knowledge、向量 ANN 检索和后续产品化部署，但会额外引入数据库安装、权限、扩展版本、备份和运维变量。
+
+推荐节奏：
+
+1. 第一轮：SQLite + disabled embedding，确认 Web 和主流程启动。
+2. 第二轮：SQLite + Ollama `bge-m3`，确认本地语义检索和 reindex。
+3. 第三轮：PostgreSQL/pgvector，验证成熟部署形态和长期运行性能。
 
 ### 5.1 推荐首测：SQLite 持久化
 
@@ -249,13 +280,12 @@ runtime/secrets/model-provider.env
 
 ```bash
 mkdir -p artifacts/dev
-export NETSEC_V2_DATABASE_URL="sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3"
-```
-
-后续启动控制面时传：
-
-```bash
---database-url "$NETSEC_V2_DATABASE_URL"
+python -m netsec_control_plane \
+  --host 127.0.0.1 \
+  --port 8765 \
+  --runtime-config configs/lab.local.yaml \
+  --database-url sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3 \
+  --knowledge-embedding-provider disabled
 ```
 
 SQLite 足够验证：
@@ -275,6 +305,13 @@ SQLite 足够验证：
 - SQL/embedding：SQLite/PostgreSQL 存储 catalog、chunks、embedding_json、index runs。
 
 即使 embedding 关闭，系统仍可做本地 hybrid/关键词/metadata 检索。启用 embedding 后，检索质量更接近成熟 RAG。
+
+当前需要区分两类配置：
+
+- Web 可管理：Knowledge source 导入/更新/停用、reindex、搜索、版本比较、回滚、Skill 推荐与审核。
+- 启动级配置：embedding provider、embedding model、embedding base URL、embedding dimension、数据库 URL。
+
+也就是说，知识库日常维护在 Web 里做；embedding 后端当前在服务启动时选定。
 
 ### 5.3 推荐本地 embedding：Ollama + bge-m3
 
@@ -303,7 +340,14 @@ ollama list
 
 ### 5.4 PostgreSQL/pgvector 可选说明
 
-V2 的目标生产方向是 PostgreSQL/pgvector，但当前 Kali 首测不要求 pgvector。当前代码已经有 SQL store、Knowledge SQL schema、embedding provider、pgvector DDL 指引；实际检索路径可以先通过 SQLite + `embedding_json` 跑通。
+V2 的目标生产方向是 PostgreSQL/pgvector，但当前 Kali 首测不要求 pgvector。当前代码已经有 SQL store、Knowledge SQL schema、embedding provider、index run 记录和 pgvector DDL 指引；实际检索路径可以先通过 SQLite + `embedding_json` 跑通。
+
+进入以下场景时再优先切 PostgreSQL/pgvector：
+
+- 需要长期保留大量 Engagement、事件、证据、Knowledge chunk 和 Skill 版本。
+- 需要多 worker 并发和更稳定的事务隔离。
+- Knowledge 规模增长后，需要 pgvector ANN 与数据库侧索引性能。
+- 准备把系统从单机首测推进到持续使用的产品化环境。
 
 如果你要提前验证 PostgreSQL：
 
@@ -320,10 +364,17 @@ sudo -u postgres createdb -O netsec netsec_v2
 sudo -u postgres psql -d netsec_v2 -c 'CREATE EXTENSION IF NOT EXISTS vector;'
 ```
 
-启动时使用：
+启动时使用类似：
 
 ```bash
-export NETSEC_V2_DATABASE_URL='postgresql+psycopg://netsec:<password>@127.0.0.1:5432/netsec_v2'
+python -m netsec_control_plane \
+  --host 127.0.0.1 \
+  --port 8765 \
+  --runtime-config configs/lab.local.yaml \
+  --database-url 'postgresql+psycopg://netsec:<password>@127.0.0.1:5432/netsec_v2' \
+  --knowledge-embedding-provider ollama \
+  --knowledge-embedding-model bge-m3 \
+  --knowledge-embedding-base-url http://127.0.0.1:11434
 ```
 
 如果 pgvector 包不可用，不要在首轮测试被它卡住，先用 SQLite 完成产品流程验证。
@@ -494,14 +545,16 @@ curl http://127.0.0.1:8765/model-provider
 curl http://127.0.0.1:8765/model-provider/capabilities
 ```
 
+`/health` 中 `sse_supported` 应为 `true`。Web UI 默认使用 SSE 实时事件；`websocket_supported` 取决于当前 Python 依赖是否包含 WebSocket transport，缺失时不会阻断首测。
+
 ---
 
 ## 9. 模型 Provider 配置
 
-Web UI 是推荐配置入口：
+Web UI 是推荐配置入口。正常使用时，在这里配置 provider、model、API key、角色模型和 fallback，不需要在启动前手工 `export` 一堆模型环境变量：
 
 1. 打开 `/app/`。
-2. 进入 Model Provider / Runtime 配置区域。
+2. 进入设置 / Model Provider / Runtime 配置区域。
 3. 配置全局默认模型。
 4. 按需为不同角色配置独立模型：
    - Supervisor
@@ -513,18 +566,6 @@ Web UI 是推荐配置入口：
 
 建议首轮先使用一个稳定主模型，例如 DeepSeek/OpenAI-compatible provider，再配置一个本地 Ollama fallback。
 
-环境变量方式示例：
-
-```bash
-export DEEPSEEK_API_KEY="你的 key"
-export NETSEC_V2_LLM_BACKEND=auto
-export NETSEC_V2_LLM_PROVIDER=deepseek_official
-export NETSEC_V2_LLM_MODEL=deepseek-v4-pro
-export NETSEC_V2_LLM_BASE_URL=https://api.deepseek.com
-export NETSEC_V2_LLM_API_PATH=/chat/completions
-export NETSEC_V2_LLM_AUTH_ENV=DEEPSEEK_API_KEY
-```
-
 当前系统通过 LiteLLM/兼容层接入多 provider。对 OpenAI-compatible 模型供应商，关键是配置：
 
 - `provider`
@@ -535,6 +576,13 @@ export NETSEC_V2_LLM_AUTH_ENV=DEEPSEEK_API_KEY
 - `auth_env`
 - `api_key`
 - fallback chain
+
+保存后配置会分成两类文件：
+
+- 非 secret：`runtime/config/model-provider.json`
+- secret：`runtime/secrets/model-provider.env`
+
+`api_key` 只写入 secret 文件；API 响应、事件流、报告和日志只显示 configured 状态，不显示 key。
 
 只做本地配置检查，不调用真实模型：
 
@@ -626,10 +674,10 @@ cd ../..
 | Web build | `npm ci && npm run typecheck && npm run build` | `apps/web/dist/index.html` 存在 |
 | 工具预检 | `bash deploy/scripts/kali/check-tooling.sh --json` | required 工具齐，recommended 缺失有明确 install hint |
 | 离线流程评估 | `python -m netsec_control_plane --run-flow-eval domain_to_host_handoff_dry_run --flow-eval-root-domain example.test --flow-eval-subdomain www.example.test` | 返回 passed |
-| 控制面健康 | `curl /health` | 返回 ok |
+| 控制面健康 | `curl /health` | 返回 ok，`sse_supported=true` |
 | Web UI | 打开 `/app/` | 页面可加载，任务/Runtime/Knowledge/Skill/Report 面板可见 |
 | Knowledge | `/knowledge:search` 或 Web 搜索 | 有 citation 或明确无结果原因 |
-| 模型配置 | `/model-provider:check` live_probe=false | configured 状态与 key/env 一致 |
+| 模型配置 | Web 保存 provider/key 后 `/model-provider:check` live_probe=false | configured 状态与 `runtime/secrets/model-provider.env` 一致，不回显 key |
 | Agent dry-run | `--agent-worker-run` 不带 real/execution 参数 | 任务可领取、tool-loop history 可见 |
 | 真实 LLM | `--agent-worker-real-llm` 不带 execute tools | LLM 能给计划/工具意图，不执行 Kali 命令 |
 | 真实工具 | `--agent-worker-real-llm --agent-worker-execute-tools` | 只在授权 scope 内执行，ToolResultEnvelope/Evidence 可见 |
@@ -865,7 +913,7 @@ Worker Pool runner 偏调度和 safe worker tick，不应自动启动 Host RCE/L
 | `msfrpcd` 不通 | Host Metasploit 阻断 | 用 `msfrpcd -U msf -P netsec-pass -a 127.0.0.1 -p 55552 -S` 手工启动验证 |
 | Knowledge 没持久化 | 重启后 catalog/index 消失 | 使用 `--database-url sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3` |
 | embedding 无效果 | Knowledge 只有关键词命中 | 启用 Ollama + bge-m3，并 reindex |
-| 模型 key 不生效 | provider check 显示 unconfigured | 检查 `auth_env` 和环境变量/secret 文件一致 |
+| 模型 key 不生效 | provider check 显示 unconfigured | 在 Web Model Provider 重新保存 key，检查 `auth_env` 与 `runtime/secrets/model-provider.env` 一致 |
 | live probe 失败 | base URL/API path/model 错误 | 先 `live_probe=false` 检查配置，再单独 live probe |
 | 非回环绑定失败 | 启动拒绝 `0.0.0.0` | 使用 SSH tunnel；非回环必须启用认证保护 |
 | 真实工具没有执行 | Agent worker 只产出计划 | 真实执行必须显式加 `--agent-worker-execute-tools` |
