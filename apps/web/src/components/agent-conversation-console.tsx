@@ -175,10 +175,10 @@ export function AgentConversationConsole({
             <div className="agent-composer-footer">
               <div className="agent-composer-hints">
                 <Badge tone={plan ? "ok" : "neutral"}>{plan ? L("已规划", "planned") : L("待规划", "draft")}</Badge>
-                <button className="composer-chip" type="button" onClick={() => onOpenWorkspace("scope")}>
+                <button className="composer-chip" type="button" onClick={() => onOpenWorkspace("settings")}>
                   {L("模型", "Model")} · {compact(modelLabel, 28)}
                 </button>
-                <button className="composer-chip" type="button" onClick={() => onOpenWorkspace("scope")}>
+                <button className="composer-chip" type="button" onClick={() => onOpenWorkspace("settings")}>
                   {L("权限", "Access")} · {compact(accessLabel, 24)}
                 </button>
                 <button className="composer-chip" type="button" onClick={() => onOpenWorkspace("knowledge")}>

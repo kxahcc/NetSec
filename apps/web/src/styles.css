@@ -391,8 +391,40 @@ h3 {
   transform: translateY(-50%) rotate(45deg);
 }
 
+.workspace-settings-button {
+  position: relative;
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  gap: 0.55rem;
+  align-items: center;
+  width: 100%;
+  min-height: auto;
+  padding: 0.52rem 0.58rem;
+  border-color: transparent;
+  border-radius: 14px;
+  background: transparent;
+  text-align: left;
+}
+
+.workspace-settings-button:hover:not(:disabled) {
+  transform: none;
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.workspace-settings-button.active {
+  border-color: rgba(15, 118, 110, 0.22);
+  background:
+    linear-gradient(135deg, rgba(15, 118, 110, 0.11), rgba(37, 99, 235, 0.1)),
+    #fff;
+}
+
+.workspace-settings-button.active .workspace-nav-icon {
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  color: #fff;
+}
+
 .sidebar-footer {
-  display: flex;
+  display: grid;
   flex-wrap: wrap;
   gap: 0.45rem;
   padding-top: 0.75rem;
@@ -454,7 +486,8 @@ h3 {
 .workspace-grid[data-workspace="skills"] > .workspace-slot:not([data-workspace="skills"]),
 .workspace-grid[data-workspace="host"] > .workspace-slot:not([data-workspace="host"]),
 .workspace-grid[data-workspace="reports"] > .workspace-slot:not([data-workspace="reports"]),
-.workspace-grid[data-workspace="validation"] > .workspace-slot:not([data-workspace="validation"]) {
+.workspace-grid[data-workspace="validation"] > .workspace-slot:not([data-workspace="validation"]),
+.workspace-grid[data-workspace="settings"] > .workspace-slot:not([data-workspace="settings"]) {
   display: none;
 }
 
@@ -497,6 +530,116 @@ h3 {
 
 .span-12 {
   grid-column: 1 / -1;
+}
+
+.workspace-overview {
+  display: grid;
+  gap: 0.9rem;
+  border-color: rgba(255, 255, 255, 0.96);
+  background:
+    radial-gradient(circle at 96% 0%, rgba(37, 99, 235, 0.12), transparent 24%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(249, 252, 253, 0.94));
+}
+
+.workspace-overview-main {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  align-items: flex-start;
+}
+
+.workspace-overview-main h2 {
+  margin-bottom: 0.35rem;
+  font-size: clamp(1.18rem, 1.7vw, 1.58rem);
+  letter-spacing: -0.03em;
+}
+
+.workspace-overview-main p:not(.eyebrow) {
+  max-width: 820px;
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.48;
+}
+
+.workspace-overview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  justify-content: flex-end;
+}
+
+.workspace-overview-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(148px, 1fr));
+  gap: 0.62rem;
+}
+
+.overview-metric {
+  display: grid;
+  gap: 0.28rem;
+  min-height: 82px;
+  padding: 0.68rem;
+  border: 1px solid rgba(214, 224, 230, 0.86);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.78);
+}
+
+.overview-metric div {
+  display: grid;
+  gap: 0.1rem;
+}
+
+.overview-metric strong {
+  color: var(--ink);
+  font-size: 1.35rem;
+  letter-spacing: -0.04em;
+}
+
+.overview-metric span,
+.overview-metric small {
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.35;
+}
+
+.workspace-overview-extra {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  align-items: center;
+}
+
+.settings-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.75rem;
+}
+
+.settings-grid button {
+  display: grid;
+  gap: 0.35rem;
+  min-height: 120px;
+  padding: 0.85rem;
+  border-radius: 18px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(248, 250, 252, 0.94));
+  text-align: left;
+}
+
+.settings-grid button:hover:not(:disabled) {
+  transform: translateY(-2px);
+  border-color: rgba(37, 99, 235, 0.24);
+  box-shadow: 0 14px 28px rgba(37, 99, 235, 0.08);
+}
+
+.settings-grid strong {
+  color: var(--ink);
+  font-size: 1rem;
+}
+
+.settings-grid span {
+  color: var(--muted);
+  line-height: 1.45;
 }
 
 .badge {

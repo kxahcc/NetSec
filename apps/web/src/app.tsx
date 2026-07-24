@@ -6,6 +6,7 @@ import { RuntimeDecisionCard } from "./components/runtime-decision";
 import { SessionCockpitCard } from "./components/session-cockpit";
 import { HostEvidencePanel, RunRecoveryPanel } from "./components/host-evidence-board";
 import { KnowledgeCatalogPanel, KnowledgeGatewayPanel } from "./components/knowledge-board";
+import { WorkspaceOverview } from "./components/product-workspace";
 import { AuditEventsPanel, ReportPanel } from "./components/report-audit-board";
 import { SkillBoardPanel } from "./components/skill-board";
 import { Badge, Empty, LanguageSelector, Panel } from "./components/ui";
@@ -203,23 +204,35 @@ type WorkspaceId =
   | "skills"
   | "host"
   | "reports"
-  | "validation";
+  | "validation"
+  | "settings";
 
-const WORKSPACE_ITEMS: Array<{
+const WORKSPACE_META: Record<WorkspaceId, {
   id: WorkspaceId;
   labelKey: string;
   descriptionKey: string;
   icon: string;
-}> = [
-  { id: "cockpit", labelKey: "nav.cockpit", descriptionKey: "nav.cockpit.desc", icon: "✦" },
-  { id: "scope", labelKey: "nav.scope", descriptionKey: "nav.scope.desc", icon: "◎" },
-  { id: "assets", labelKey: "nav.assets", descriptionKey: "nav.assets.desc", icon: "◇" },
-  { id: "runtime", labelKey: "nav.runtime", descriptionKey: "nav.runtime.desc", icon: "↯" },
-  { id: "knowledge", labelKey: "nav.knowledge", descriptionKey: "nav.knowledge.desc", icon: "◌" },
-  { id: "skills", labelKey: "nav.skills", descriptionKey: "nav.skills.desc", icon: "✧" },
-  { id: "host", labelKey: "nav.host", descriptionKey: "nav.host.desc", icon: "⌁" },
-  { id: "reports", labelKey: "nav.reports", descriptionKey: "nav.reports.desc", icon: "▤" },
-  { id: "validation", labelKey: "nav.validation", descriptionKey: "nav.validation.desc", icon: "✓" },
+}> = {
+  cockpit: { id: "cockpit", labelKey: "nav.cockpit", descriptionKey: "nav.cockpit.desc", icon: "✦" },
+  runtime: { id: "runtime", labelKey: "nav.runtime", descriptionKey: "nav.runtime.desc", icon: "↯" },
+  assets: { id: "assets", labelKey: "nav.assets", descriptionKey: "nav.assets.desc", icon: "◇" },
+  host: { id: "host", labelKey: "nav.host", descriptionKey: "nav.host.desc", icon: "⌁" },
+  reports: { id: "reports", labelKey: "nav.reports", descriptionKey: "nav.reports.desc", icon: "▤" },
+  knowledge: { id: "knowledge", labelKey: "nav.knowledge", descriptionKey: "nav.knowledge.desc", icon: "◌" },
+  skills: { id: "skills", labelKey: "nav.skills", descriptionKey: "nav.skills.desc", icon: "✧" },
+  settings: { id: "settings", labelKey: "nav.settings", descriptionKey: "nav.settings.desc", icon: "⚙" },
+  scope: { id: "scope", labelKey: "nav.settings.model", descriptionKey: "nav.settings.model.desc", icon: "◎" },
+  validation: { id: "validation", labelKey: "nav.settings.validation", descriptionKey: "nav.settings.validation.desc", icon: "✓" },
+};
+
+const WORKSPACE_ITEMS = [
+  WORKSPACE_META.cockpit,
+  WORKSPACE_META.runtime,
+  WORKSPACE_META.assets,
+  WORKSPACE_META.host,
+  WORKSPACE_META.reports,
+  WORKSPACE_META.knowledge,
+  WORKSPACE_META.skills,
 ];
 
 const WORKSPACE_STORAGE_KEY = "netsec.v2.activeWorkspace";
@@ -229,11 +242,15 @@ function readStoredWorkspace(): WorkspaceId {
     return "cockpit";
   }
   const requested = new URLSearchParams(window.location.search).get("workspace");
-  if (WORKSPACE_ITEMS.some((item) => item.id === requested)) {
+  if (isWorkspaceId(requested)) {
     return requested as WorkspaceId;
   }
   const stored = window.localStorage.getItem(WORKSPACE_STORAGE_KEY);
-  return WORKSPACE_ITEMS.some((item) => item.id === stored) ? (stored as WorkspaceId) : "cockpit";
+  return isWorkspaceId(stored) ? (stored as WorkspaceId) : "cockpit";
+}
+
+function isWorkspaceId(value: string | null): value is WorkspaceId {
+  return Boolean(value && Object.prototype.hasOwnProperty.call(WORKSPACE_META, value));
 }
 
 function isDirectHostAsset(asset: Asset): boolean {
@@ -4275,7 +4292,7 @@ export default function App() {
     }
   }
 
-  const activeWorkspaceItem = WORKSPACE_ITEMS.find((item) => item.id === activeWorkspace) || WORKSPACE_ITEMS[0];
+  const activeWorkspaceItem = WORKSPACE_META[activeWorkspace] || WORKSPACE_META.cockpit;
 
   return (
     <div className="app-shell product-shell">
@@ -4327,6 +4344,18 @@ export default function App() {
             ))}
           </nav>
           <div className="sidebar-footer">
+            <button
+              className={`workspace-settings-button ${
+                activeWorkspace === "settings" || activeWorkspace === "scope" || activeWorkspace === "validation" ? "active" : ""
+              }`}
+              data-tooltip={t("nav.settings.desc")}
+              title={t("nav.settings.desc")}
+              onClick={() => setActiveWorkspace("settings")}
+              type="button"
+            >
+              <span className="workspace-nav-icon" aria-hidden="true">{WORKSPACE_META.settings.icon}</span>
+              <span className="workspace-nav-label">{t("nav.settings")}</span>
+            </button>
             <Badge tone={health?.status === "ok" ? "ok" : "warn"}>
               {health ? `${health.host}:${health.port}` : "API ..."}
             </Badge>
@@ -4811,6 +4840,61 @@ export default function App() {
           </div>
         </Panel>
         </div>
+        </div>
+
+        <div className="workspace-slot" data-workspace="settings">
+        <WorkspaceOverview
+          eyebrow="Settings"
+          title={locale === "zh-CN" ? "系统设置" : "Settings"}
+          description={
+            locale === "zh-CN"
+              ? "系统配置不进入主业务导航；这里统一管理模型、API Key、MCP、Knowledge 数据库、Kali 工具、Worker、权限与部署状态。"
+              : "System configuration is separated from the business navigation; manage models, API keys, MCP, Knowledge DB, Kali tools, workers, permissions and deployment state here."
+          }
+          metrics={[
+            { label: "LLM", value: modelProvider?.configured ? "ready" : "missing" },
+            { label: "MCP", value: String(mcpConnectorConfig?.metrics.connector_count || 0) },
+            { label: "Knowledge", value: `${knowledgeCatalog.length} src` },
+            { label: "Kali", value: readiness?.overall_status || "unchecked" },
+            { label: "Worker", value: runtimeWorkerPool?.desired_state || "manual" },
+          ]}
+          actions={
+            <>
+              <button type="button" onClick={() => setActiveWorkspace("scope")}>
+                {locale === "zh-CN" ? "模型 / Scope / MCP" : "Model / Scope / MCP"}
+              </button>
+              <button type="button" onClick={() => setActiveWorkspace("validation")}>
+                {locale === "zh-CN" ? "部署验证" : "Deployment validation"}
+              </button>
+            </>
+          }
+        >
+          <Badge tone={hostModelReady ? "ok" : "warn"}>{hostModelReady ? "model ready" : "model missing"}</Badge>
+          <Badge tone={mcpConnectorConfig?.metrics.tool_schema_approved_count ? "ok" : "neutral"}>
+            MCP approved {String(mcpConnectorConfig?.metrics.tool_schema_approved_count || 0)}
+          </Badge>
+          <Badge tone={readinessTone(readiness?.overall_status)}>{readiness?.overall_status || "readiness pending"}</Badge>
+        </WorkspaceOverview>
+        <Panel title={locale === "zh-CN" ? "设置分类" : "Settings areas"} eyebrow="Configuration" span="span-12">
+          <div className="settings-grid">
+            <button type="button" onClick={() => setActiveWorkspace("scope")}>
+              <strong>{locale === "zh-CN" ? "模型与任务边界" : "Models & scope"}</strong>
+              <span>{locale === "zh-CN" ? "Provider、角色模型、Scope、风险模式、配额和 MCP。": "Providers, role models, scope, risk, quotas and MCP."}</span>
+            </button>
+            <button type="button" onClick={() => setActiveWorkspace("knowledge")}>
+              <strong>Knowledge</strong>
+              <span>{locale === "zh-CN" ? "知识源、向量索引、联网引用和 embedding。": "Sources, vector indexes, online citations and embedding."}</span>
+            </button>
+            <button type="button" onClick={() => setActiveWorkspace("validation")}>
+              <strong>{locale === "zh-CN" ? "Kali 与 Worker" : "Kali & worker"}</strong>
+              <span>{locale === "zh-CN" ? "工具预检、后台 worker、服务和一致性验证。": "Tool preflight, background workers, services and conformance."}</span>
+            </button>
+            <button type="button" onClick={() => setActiveWorkspace("reports")}>
+              <strong>{locale === "zh-CN" ? "审计与数据" : "Audit & data"}</strong>
+              <span>{locale === "zh-CN" ? "事件流、报告、证据、运行状态和本地数据。": "Events, reports, evidence, runtime state and local data."}</span>
+            </button>
+          </div>
+        </Panel>
         </div>
 
         <div className="workspace-slot" data-workspace="scope">
@@ -5805,6 +5889,40 @@ export default function App() {
         </div>
 
         <div className="workspace-slot" data-workspace="runtime">
+        <WorkspaceOverview
+          eyebrow="Task Center"
+          title={locale === "zh-CN" ? "任务中心" : "Task Center"}
+          description={
+            locale === "zh-CN"
+              ? "管理所有 Engagement、Agent 会话、阶段状态和待确认操作；点击具体任务后回到 Agent 对话入口查看完整交互与执行流。"
+              : "Manage engagements, Agent sessions, stage status and pending decisions; open a task in the Agent cockpit to inspect the full interaction and execution stream."
+          }
+          metrics={[
+            { label: locale === "zh-CN" ? "任务" : "Tasks", value: agentRuntime?.tasks.length || 0 },
+            { label: locale === "zh-CN" ? "会话" : "Sessions", value: agentRuntime?.sessions.length || 0 },
+            { label: locale === "zh-CN" ? "等待确认" : "Pending", value: agentActions.filter((action) => !["completed", "rejected", "superseded"].includes(action.status)).length },
+            { label: locale === "zh-CN" ? "Worker" : "Workers", value: agentRuntime?.workers.length || 0 },
+            { label: locale === "zh-CN" ? "分叉" : "Branches", value: String(agentRuntime?.metrics.branched_task_count || 0) },
+          ]}
+          actions={
+            <>
+              <button type="button" className="primary" onClick={() => setActiveWorkspace("cockpit")}>
+                {locale === "zh-CN" ? "打开当前任务对话" : "Open cockpit"}
+              </button>
+              <button type="button" onClick={() => currentEngagementId && runAction(() => refreshEngagement(currentEngagementId), "Refresh task center failed")}>
+                {t("common.refresh")}
+              </button>
+            </>
+          }
+        >
+          <Badge tone={agentRuntime?.context_window.overflow_state === "ok" ? "ok" : "warn"}>
+            context {agentRuntime?.context_window.overflow_state || "none"}
+          </Badge>
+          <Badge tone={runtimeWorkerPool?.desired_state === "running" ? "ok" : runtimeWorkerPool?.desired_state === "paused" ? "warn" : "neutral"}>
+            pool {runtimeWorkerPool?.desired_state || "manual"}
+          </Badge>
+          <Badge tone={eventStreamConnected ? "ok" : "neutral"}>{eventFeedTransport}</Badge>
+        </WorkspaceOverview>
         <Panel title={t("panel.flow.title")} eyebrow={t("panel.flow.eyebrow")} span="span-8">
           {flowState ? (
             <>
@@ -9007,6 +9125,36 @@ export default function App() {
         </div>
 
         <div className="workspace-slot" data-workspace="assets">
+        <WorkspaceOverview
+          eyebrow="Stage 1 / ASM"
+          title={locale === "zh-CN" ? "资产与 Web 攻击面" : "Assets & Web Attack Surface"}
+          description={
+            locale === "zh-CN"
+              ? "展示 Stage 1 任务沉淀出的资产、关系、归属判断、Web/API surface 和安全候选；可从这里选择资产生成 Stage 2 Host 深测任务。"
+              : "Inspect Stage 1 assets, relations, ownership, Web/API surface and candidates; select approved assets here to create Stage 2 Host pentest tasks."
+          }
+          metrics={[
+            { label: locale === "zh-CN" ? "资产总数" : "Assets", value: assets.length },
+            { label: locale === "zh-CN" ? "已选择" : "Selected", value: selectedAssets.length },
+            { label: locale === "zh-CN" ? "待审批" : "Need approval", value: selectedPendingApproval.length },
+            { label: locale === "zh-CN" ? "可交接" : "Handoff-ready", value: selectedReadyForHandoff.length },
+            { label: "Web surface", value: webAssessment?.candidate_findings.length || 0 },
+          ]}
+          actions={
+            <>
+              <button type="button" onClick={() => currentEngagementId && runAction(() => refreshEngagement(currentEngagementId), "Refresh assets failed")}>
+                {t("common.refresh")}
+              </button>
+              <button type="button" className="primary" disabled={!selectedReadyForHandoff.length} onClick={() => runAction(previewHandoff, "Preview handoff failed")}>
+                {locale === "zh-CN" ? "生成 Host 交接" : "Create Host handoff"}
+              </button>
+            </>
+          }
+        >
+          <Badge tone={assetGraph ? "ok" : "neutral"}>{assetGraph ? `${assetGraph.nodes.length} graph nodes` : "no graph"}</Badge>
+          <Badge tone={lastWebProbe ? "ok" : "neutral"}>{lastWebProbe ? "probe ready" : "probe pending"}</Badge>
+          <Badge tone={missingWebTools.length ? "warn" : "ok"}>{missingWebTools.length ? `${missingWebTools.length} tools missing` : "tools ready"}</Badge>
+        </WorkspaceOverview>
         <Panel title={t("panel.assets.title")} eyebrow={t("panel.assets.eyebrow")} span="span-8">
           <div className="form-grid three-col">
             <label>
@@ -9467,6 +9615,37 @@ export default function App() {
         </div>
 
         <div className="workspace-slot" data-workspace="knowledge">
+        <WorkspaceOverview
+          eyebrow="Knowledge / RAG"
+          title={locale === "zh-CN" ? "Knowledge 知识库" : "Knowledge Base"}
+          description={
+            locale === "zh-CN"
+              ? "维护系统知识源、联网引用、TTL/hash、向量索引和 embedding 配置；Agent 对话入口可以选择让当前任务加载这些知识。"
+              : "Maintain knowledge sources, online citations, TTL/hash, vector indexing and embedding configuration; tasks can load these sources from the Agent cockpit."
+          }
+          metrics={[
+            { label: locale === "zh-CN" ? "知识源" : "Sources", value: knowledgeCatalog.length },
+            { label: locale === "zh-CN" ? "检索命中" : "Hits", value: knowledgeHits.length },
+            { label: locale === "zh-CN" ? "索引任务" : "Index runs", value: knowledgeIndexRuns.length },
+            { label: locale === "zh-CN" ? "联网结果" : "Online refs", value: lastOnlineSearch?.search.results.length || 0 },
+          ]}
+          actions={
+            <>
+              <button type="button" onClick={() => runAction(searchKnowledge, "Knowledge search failed")}>
+                {locale === "zh-CN" ? "检索知识库" : "Search"}
+              </button>
+              <button type="button" className="primary" onClick={() => runAction(importKnowledgeSource, "Import knowledge failed")}>
+                {locale === "zh-CN" ? "导入/更新知识" : "Import source"}
+              </button>
+            </>
+          }
+        >
+          <Badge tone={knowledgeCatalog.some((entry) => entry.source.status === "active") ? "ok" : "neutral"}>
+            active {knowledgeCatalog.filter((entry) => entry.source.status === "active").length}
+          </Badge>
+          <Badge tone={lastOnlineSearch ? "ok" : "neutral"}>{lastOnlineSearch?.search.provider || "online gateway"}</Badge>
+          <Badge tone={knowledgeIndexRuns.length ? "ok" : "neutral"}>{knowledgeIndexRuns[0]?.backend || "index idle"}</Badge>
+        </WorkspaceOverview>
         <KnowledgeGatewayPanel
           knowledgeForm={knowledgeForm}
           setKnowledgeForm={setKnowledgeForm}
@@ -9500,6 +9679,36 @@ export default function App() {
         </div>
 
         <div className="workspace-slot" data-workspace="skills">
+        <WorkspaceOverview
+          eyebrow="Skills / Experience"
+          title={locale === "zh-CN" ? "Skills 经验库" : "Skills"}
+          description={
+            locale === "zh-CN"
+              ? "管理可复用测试经验：成功路径生成草稿、脱敏评测、审核发布、废弃回滚，并在 Agent 对话入口按任务加载。"
+              : "Manage reusable testing experience: draft successful paths, sanitize/evaluate, review/publish, deprecate/rollback and load them per task."
+          }
+          metrics={[
+            { label: locale === "zh-CN" ? "已发布" : "Approved", value: approvedSkills.length },
+            { label: locale === "zh-CN" ? "推荐" : "Recommended", value: skillRecommendations.length },
+            { label: locale === "zh-CN" ? "草稿" : "Drafts", value: skillDrafts.length },
+            { label: locale === "zh-CN" ? "评测" : "Evals", value: skillEvaluations.length },
+            { label: locale === "zh-CN" ? "当前加载" : "Loaded", value: selectedSkillRefs.length },
+          ]}
+          actions={
+            <>
+              <button type="button" onClick={() => runAction(recommendSkills, "Recommend Skills failed")}>
+                {locale === "zh-CN" ? "推荐 Skills" : "Recommend"}
+              </button>
+              <button type="button" className="primary" onClick={() => runAction(refreshSkillDrafts, "Refresh Skill drafts failed")}>
+                {locale === "zh-CN" ? "刷新草稿" : "Refresh drafts"}
+              </button>
+            </>
+          }
+        >
+          <Badge tone={selectedSkillRefs.length ? "ok" : "neutral"}>{selectedSkillRefs.length ? "skills loaded" : "not loaded"}</Badge>
+          <Badge tone={skillDrafts.length ? "warn" : "neutral"}>{skillDrafts.length} drafts</Badge>
+          <Badge tone={approvedSkills.length ? "ok" : "neutral"}>{approvedSkills.length} approved</Badge>
+        </WorkspaceOverview>
         <SkillBoardPanel
           runAction={runAction}
           recommendSkills={recommendSkills}
@@ -9533,6 +9742,36 @@ export default function App() {
         </div>
 
         <div className="workspace-slot" data-workspace="host">
+        <WorkspaceOverview
+          eyebrow="Stage 2 / Host Pentest"
+          title={locale === "zh-CN" ? "Host 深测与 Checkpoint" : "Host Pentest & Checkpoints"}
+          description={
+            locale === "zh-CN"
+              ? "管理已确认目标的 Host 深测结果、PoC/proof-loop、Command Primitive、证据同步、checkpoint 恢复和从中间状态分叉。"
+              : "Manage Host pentest results, PoC/proof-loop, Command Primitive, evidence sync, checkpoint recovery and mid-state forks for approved targets."
+          }
+          metrics={[
+            { label: locale === "zh-CN" ? "Host runs" : "Host runs", value: hostRuns.length },
+            { label: locale === "zh-CN" ? "已选择" : "Selected", value: selectedHostRun ? compact(selectedHostRun.run_id, 12) : "-" },
+            { label: "Evidence", value: evidenceRefs.length },
+            { label: "Checkpoint", value: hostRunRecovery?.checkpoint_summaries.length || selectedHostEvidenceRecovery?.checkpoint_summaries.length || 0 },
+            { label: locale === "zh-CN" ? "待门控" : "Gates", value: selectedHostActionGateIds.length },
+          ]}
+          actions={
+            <>
+              <button type="button" onClick={() => setActiveWorkspace("cockpit")}>
+                {locale === "zh-CN" ? "回到任务对话" : "Open cockpit"}
+              </button>
+              <button type="button" className="primary" disabled={!selectedHostRunId} onClick={() => runAction(() => loadHostRunRecovery(currentEngagementId, selectedHostRunId), "Load Host recovery failed")}>
+                {locale === "zh-CN" ? "载入恢复状态" : "Load recovery"}
+              </button>
+            </>
+          }
+        >
+          <Badge tone={hostModelReady ? "ok" : "warn"}>{hostModelReady ? "host model ready" : "model missing"}</Badge>
+          <Badge tone={selectedHostEvidenceSync ? "ok" : "neutral"}>{selectedHostEvidenceSync ? "evidence synced" : "no sync"}</Badge>
+          <Badge tone={hostStageState ? "ok" : "neutral"}>{hostStageState ? hostStageState.state.phase || "host graph" : "no host graph"}</Badge>
+        </WorkspaceOverview>
         <HostEvidencePanel
           hostModelReady={hostModelReady}
           selectedSkillRefs={selectedSkillRefs}
@@ -9602,6 +9841,37 @@ export default function App() {
         </div>
 
         <div className="workspace-slot" data-workspace="reports">
+        <WorkspaceOverview
+          eyebrow="Evidence / Report"
+          title={locale === "zh-CN" ? "报告与证据" : "Reports & Evidence"}
+          description={
+            locale === "zh-CN"
+              ? "统一管理 Evidence Explorer、审计轨迹、资产发现路径、Host 攻击链和 Markdown 报告；报告应按任务、资产和 Engagement 汇总。"
+              : "Manage Evidence Explorer, audit trail, asset discovery path, Host attack chain and Markdown reports across tasks, assets and engagements."
+          }
+          metrics={[
+            { label: "Evidence", value: evidenceRefs.length },
+            { label: locale === "zh-CN" ? "审计事件" : "Audit events", value: events.length },
+            { label: locale === "zh-CN" ? "报告状态" : "Report", value: report ? "ready" : "draft" },
+            { label: locale === "zh-CN" ? "实时轨迹" : "Live feed", value: eventStreamConnected ? "on" : "off" },
+          ]}
+          actions={
+            <>
+              <button type="button" onClick={() => currentEngagementId && runAction(() => refreshEngagement(currentEngagementId), "Refresh report failed")}>
+                {t("common.refresh")}
+              </button>
+              <button type="button" className="primary" onClick={() => setActiveWorkspace("cockpit")}>
+                {locale === "zh-CN" ? "回到任务对话" : "Open cockpit"}
+              </button>
+            </>
+          }
+        >
+          <Badge tone={evidenceCounts.command_primitive || evidenceCounts.l4 || evidenceCounts.l5 ? "ok" : "neutral"}>
+            CP {String(evidenceCounts.command_primitive || 0)} / L4 {String(evidenceCounts.l4 || 0)} / L5 {String(evidenceCounts.l5 || 0)}
+          </Badge>
+          <Badge tone={liveEventsEnabled ? "ok" : "neutral"}>{eventFeedTransport}</Badge>
+          <Badge tone={report ? "ok" : "neutral"}>{responseLanguage}</Badge>
+        </WorkspaceOverview>
         <ReportPanel report={report} responseLanguage={responseLanguage} />
 
         <AuditEventsPanel
