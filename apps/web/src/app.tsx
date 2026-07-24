@@ -228,6 +228,10 @@ function readStoredWorkspace(): WorkspaceId {
   if (typeof window === "undefined") {
     return "cockpit";
   }
+  const requested = new URLSearchParams(window.location.search).get("workspace");
+  if (WORKSPACE_ITEMS.some((item) => item.id === requested)) {
+    return requested as WorkspaceId;
+  }
   const stored = window.localStorage.getItem(WORKSPACE_STORAGE_KEY);
   return WORKSPACE_ITEMS.some((item) => item.id === stored) ? (stored as WorkspaceId) : "cockpit";
 }
@@ -716,6 +720,13 @@ export default function App() {
 
   useEffect(() => {
     window.localStorage.setItem(WORKSPACE_STORAGE_KEY, activeWorkspace);
+    const url = new URL(window.location.href);
+    if (activeWorkspace === "cockpit") {
+      url.searchParams.delete("workspace");
+    } else {
+      url.searchParams.set("workspace", activeWorkspace);
+    }
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
   }, [activeWorkspace]);
 
   const [intakeForm, setIntakeForm] = useState({
@@ -3226,11 +3237,19 @@ export default function App() {
     });
     applyIntakePlanToManualForm(payload.plan);
     setOperatorIntakeNotice(
-      `Committed ${payload.engagement.engagement_id}: ${payload.plan.start_phase}, ${
-        payload.ingestion?.assets?.length || 0
-      } candidate asset(s) seeded.`,
+      locale === "zh-CN"
+        ? `已创建 ${payload.engagement.engagement_id}：起点 ${payload.plan.start_phase}，已写入 ${
+            payload.ingestion?.assets?.length || 0
+          } 个候选资产。`
+        : `Committed ${payload.engagement.engagement_id}: ${payload.plan.start_phase}, ${
+            payload.ingestion?.assets?.length || 0
+          } candidate asset(s) seeded.`,
     );
-    setNotice(`Created engagement ${payload.engagement.engagement_id} from Agent Cockpit intake.`);
+    setNotice(
+      locale === "zh-CN"
+        ? `已从 Agent 对话入口创建任务 ${payload.engagement.engagement_id}。`
+        : `Created engagement ${payload.engagement.engagement_id} from Agent Cockpit intake.`,
+    );
     await refreshGlobal();
     await refreshEngagement(payload.engagement.engagement_id);
   }
@@ -4264,9 +4283,6 @@ export default function App() {
         <div>
           <p className="eyebrow">NetSec Agent V2</p>
           <h1>{t("app.title")}</h1>
-          <p className="header-copy">
-            {t("app.subtitle")}
-          </p>
         </div>
         <div className="status-grid">
           <LanguageSelector />
@@ -4319,21 +4335,22 @@ export default function App() {
         </aside>
 
         <section className="workspace-main">
-          <div className="workspace-titlebar">
-            <div>
-              <p className="eyebrow">{t("workspace.current")}</p>
-              <h2>{t(activeWorkspaceItem.labelKey)}</h2>
-              <p className="muted">{t(activeWorkspaceItem.descriptionKey)}</p>
+          {activeWorkspace !== "cockpit" ? (
+            <div className="workspace-titlebar">
+              <div>
+                <p className="eyebrow">{t("workspace.current")}</p>
+                <h2>{t(activeWorkspaceItem.labelKey)}</h2>
+              </div>
+              <div className="workspace-actions">
+                <button type="button" onClick={() => setActiveWorkspace("cockpit")}>
+                  {t("nav.backToCockpit")}
+                </button>
+                <button type="button" onClick={() => currentEngagementId && runAction(() => refreshEngagement(currentEngagementId))}>
+                  {t("common.refresh")}
+                </button>
+              </div>
             </div>
-            <div className="workspace-actions">
-              <button type="button" onClick={() => setActiveWorkspace("cockpit")}>
-                {t("nav.backToCockpit")}
-              </button>
-              <button type="button" onClick={() => currentEngagementId && runAction(() => refreshEngagement(currentEngagementId))}>
-                {t("common.refresh")}
-              </button>
-            </div>
-          </div>
+          ) : null}
 
           <main className="dashboard-grid workspace-grid" data-workspace={activeWorkspace}>
         <div className="workspace-slot" data-workspace="cockpit">
@@ -4348,9 +4365,17 @@ export default function App() {
               message: defaultUrlExampleMessage(locale),
             })
           }
-          canCommit={Boolean(operatorIntakePlan && !operatorIntakePlan.blockers.length)}
+          canCommit={Boolean(intakeForm.message.trim() && (!operatorIntakePlan || !operatorIntakePlan.blockers.length))}
           busy={busy}
           notice={operatorIntakeNotice}
+          modelLabel={
+            hostModelProfile
+              ? `${hostModelProfile.provider}/${hostModelProfile.model}`
+              : modelProvider
+                ? `${modelProvider.provider}/${modelProvider.model}`
+                : "未配置"
+          }
+          accessLabel={`${intakeForm.autonomyMode} / ${intakeForm.riskMode}`}
           currentEngagementId={currentEngagementId}
           plan={operatorIntakePlan}
           history={operatorIntakeHistory}

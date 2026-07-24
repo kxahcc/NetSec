@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import { Badge, Empty, Panel } from "./ui";
+import { Badge, Empty } from "./ui";
 import { useI18n } from "../i18n";
 import { actionStatusTone, compact, runtimeTaskTone } from "../ui-format";
 import type {
@@ -40,6 +40,8 @@ export function AgentConversationConsole({
   canCommit,
   busy,
   notice,
+  modelLabel,
+  accessLabel,
   currentEngagementId,
   plan,
   history,
@@ -69,6 +71,8 @@ export function AgentConversationConsole({
   canCommit: boolean;
   busy: boolean;
   notice: string;
+  modelLabel: string;
+  accessLabel: string;
   currentEngagementId: string;
   plan: OperatorIntakePlan | null;
   history: OperatorIntakeHistoryResponse | null;
@@ -117,13 +121,13 @@ export function AgentConversationConsole({
   );
 
   return (
-    <Panel title={L("Agent 工作台", "Agent Workspace")} eyebrow={L("对话式控制台", "Conversation Console")} span="span-12">
+    <section className="panel span-12 agent-console-panel">
       <div className="agent-product-console">
         <section className="agent-chat-pane" aria-label={L("Agent 对话", "Agent conversation")}>
           <div className="agent-chat-toolbar">
             <div>
-              <p className="eyebrow">{L("自然语言入口", "Natural-language entry")}</p>
-              <h3>{L("告诉 NetSec Agent 要测试什么", "Tell NetSec Agent what to test")}</h3>
+              <p className="eyebrow">{L("任务会话", "Task session")}</p>
+              <h3>{currentEngagementId || L("新的授权测试", "New authorized test")}</h3>
             </div>
             <div className="agent-console-tabs" aria-label={L("快捷视图", "Quick views")}>
               <button type="button" className="active" onClick={() => onOpenWorkspace("cockpit")}>
@@ -138,35 +142,6 @@ export function AgentConversationConsole({
               <button type="button" onClick={() => onOpenWorkspace("reports")}>
                 {L("报告", "Report")}
               </button>
-            </div>
-          </div>
-
-          <div className="agent-composer-card">
-            <textarea
-              className="agent-composer-input"
-              value={promptValue}
-              onChange={(event) => onPromptChange(event.target.value)}
-              placeholder={L(
-                "例如：对 example.com 做授权外部入口测试；或测试 10.10.10.5:8080；或从 192.168.1.0/24 发现 Web 攻击面。",
-                "e.g. assess example.com as an authorized external entry; test 10.10.10.5:8080; or discover Web attack surface from 192.168.1.0/24.",
-              )}
-            />
-            <div className="agent-composer-footer">
-              <div className="agent-composer-hints">
-                <Badge tone={plan ? "ok" : "neutral"}>{plan ? L("已规划", "planned") : L("等待规划", "draft")}</Badge>
-                <span>{compact(notice || L("先规划，后确认执行。", "Plan first, confirm later."), 78)}</span>
-              </div>
-              <div className="button-row agent-composer-actions">
-                <button className="primary" type="button" disabled={busy} onClick={onPlan}>
-                  {busy ? L("处理中", "Working") : L("让 Agent 规划", "Plan")}
-                </button>
-                <button type="button" disabled={!canCommit || busy} onClick={onCommit}>
-                  {L("确认并创建任务", "Confirm engagement")}
-                </button>
-                <button type="button" onClick={onUseExample}>
-                  {L("URL 示例", "URL example")}
-                </button>
-              </div>
             </div>
           </div>
 
@@ -185,6 +160,48 @@ export function AgentConversationConsole({
             {visibleTurns.map((turn) => (
               <ConversationBubble key={turn.id} turn={turn} L={L} />
             ))}
+          </div>
+
+          <div className="agent-composer-card">
+            <textarea
+              className="agent-composer-input"
+              value={promptValue}
+              onChange={(event) => onPromptChange(event.target.value)}
+              placeholder={L(
+                "描述域名、URL、CIDR、IP、端口或你的测试目标，Agent 会识别起点并生成可审查方案。",
+                "Describe a domain, URL, CIDR, IP, port or test goal. The Agent will infer the start point and produce a reviewable plan.",
+              )}
+            />
+            <div className="agent-composer-footer">
+              <div className="agent-composer-hints">
+                <Badge tone={plan ? "ok" : "neutral"}>{plan ? L("已规划", "planned") : L("待规划", "draft")}</Badge>
+                <button className="composer-chip" type="button" onClick={() => onOpenWorkspace("scope")}>
+                  {L("模型", "Model")} · {compact(modelLabel, 28)}
+                </button>
+                <button className="composer-chip" type="button" onClick={() => onOpenWorkspace("scope")}>
+                  {L("权限", "Access")} · {compact(accessLabel, 24)}
+                </button>
+                <button className="composer-chip" type="button" onClick={() => onOpenWorkspace("knowledge")}>
+                  Knowledge · {plan?.runtime_config.knowledge_default || "auto"}
+                </button>
+                <button className="composer-chip" type="button" onClick={() => onOpenWorkspace("skills")}>
+                  Skills · {plan?.runtime_config.skill_loading_default || "auto"}
+                </button>
+                <span>{compact(notice || L("先规划，或直接创建任务。", "Plan first, or create the task directly."), 72)}</span>
+              </div>
+              <div className="button-row agent-composer-actions">
+                <button type="button" onClick={onUseExample}>
+                  {L("示例", "Example")}
+                </button>
+                <button type="button" disabled={busy || !promptValue.trim()} onClick={onPlan}>
+                  {L("规划", "Plan")}
+                </button>
+                <button className="primary" type="button" disabled={!canCommit || busy} onClick={onCommit}>
+                  {busy ? L("处理中", "Working") : L("创建任务", "Create task")}
+                </button>
+              </div>
+            </div>
+            {advancedSlot ? <div className="composer-settings">{advancedSlot}</div> : null}
           </div>
         </section>
 
@@ -363,7 +380,6 @@ export function AgentConversationConsole({
             </div>
           </section>
 
-          {advancedSlot}
           {debugSlot}
           {currentEngagementId ? (
             <section className="inspector-card compact-audit">
@@ -384,7 +400,7 @@ export function AgentConversationConsole({
           ) : null}
         </aside>
       </div>
-    </Panel>
+    </section>
   );
 }
 

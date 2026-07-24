@@ -11,7 +11,7 @@
   --warn: #b45309;
   --danger: #b42318;
   --shadow: 0 14px 40px rgba(27, 39, 51, 0.08);
-  --topbar-height: 92px;
+  --topbar-height: 74px;
   font-family:
     Inter,
     "HarmonyOS Sans SC",
@@ -157,7 +157,7 @@ h3 {
   grid-template-columns: minmax(280px, 1fr) auto;
   gap: 1rem;
   align-items: center;
-  padding: 0.72rem 1.25rem;
+  padding: 0.62rem 1.15rem;
   border-bottom: 1px solid rgba(255, 255, 255, 0.8);
   background: rgba(255, 255, 255, 0.72);
   backdrop-filter: blur(18px);
@@ -625,7 +625,13 @@ h3 {
   display: grid;
   grid-template-columns: minmax(520px, 1fr) minmax(320px, 390px);
   gap: 1rem;
-  min-height: calc(100vh - 214px);
+  height: calc(100vh - 138px);
+  min-height: 640px;
+}
+
+.agent-console-panel {
+  padding: 0.8rem;
+  overflow: hidden;
 }
 
 .agent-chat-pane,
@@ -635,8 +641,11 @@ h3 {
 
 .agent-chat-pane {
   display: grid;
-  grid-template-rows: auto auto minmax(360px, 1fr);
-  gap: 0.9rem;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 0.72rem;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
 }
 
 .agent-chat-toolbar,
@@ -691,18 +700,24 @@ h3 {
 }
 
 .agent-composer-card {
+  position: sticky;
+  bottom: 0;
+  z-index: 8;
   display: grid;
-  gap: 0.7rem;
-  padding: 0.85rem;
-  border-radius: 20px;
+  gap: 0.55rem;
+  padding: 0.72rem;
+  border-radius: 22px;
   background:
     radial-gradient(circle at 100% 0%, rgba(37, 99, 235, 0.12), transparent 25%),
     linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(248, 251, 253, 0.94));
+  backdrop-filter: blur(14px);
 }
 
 .agent-composer-input {
-  min-height: 118px;
-  border-color: #bfdbfe;
+  min-height: 92px;
+  max-height: 180px;
+  border-color: rgba(37, 99, 235, 0.22);
+  border-radius: 17px;
   background: #fff;
   line-height: 1.56;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
@@ -725,10 +740,35 @@ h3 {
   font-size: 0.84rem;
 }
 
+.composer-chip {
+  min-height: 26px;
+  padding: 0.18rem 0.48rem;
+  border: 0;
+  border-radius: 999px;
+  background: #eef4f8;
+  color: #3d556d;
+  font-size: 0.78rem;
+  font-weight: 750;
+}
+
+.composer-chip:hover:not(:disabled) {
+  transform: none;
+  background: #e0eef8;
+}
+
 .agent-composer-actions {
   flex-shrink: 0;
   justify-content: flex-end;
   margin: 0;
+}
+
+.composer-settings {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.composer-settings .advanced-details {
+  background: rgba(248, 250, 252, 0.72);
 }
 
 .agent-thread {
@@ -736,9 +776,10 @@ h3 {
   align-content: start;
   gap: 0.78rem;
   overflow: auto;
-  min-height: 360px;
-  max-height: calc(100vh - 420px);
-  padding: 0.15rem 0.35rem 0.65rem 0.15rem;
+  min-height: 0;
+  max-height: none;
+  padding: 0.15rem 0.35rem 0.55rem 0.15rem;
+  scroll-padding-bottom: 160px;
 }
 
 .demo-banner {
@@ -918,7 +959,7 @@ h3 {
   display: grid;
   align-content: start;
   gap: 0.75rem;
-  max-height: calc(100vh - 214px);
+  max-height: 100%;
   overflow: auto;
   padding-right: 0.18rem;
 }
