@@ -14,6 +14,7 @@ export function SessionCockpitCard({
   loadSelectedRuntimeSessionCockpit,
   setSelectedRuntimeTaskId,
   focusRuntimeTask,
+  onOpenWorkspace,
   loadRuntimeTaskExecutionEnvelope,
   controlSelectedRuntimeSession,
   tickRuntimeWorkerPool,
@@ -26,6 +27,7 @@ export function SessionCockpitCard({
   loadSelectedRuntimeSessionCockpit: () => Promise<unknown> | unknown;
   setSelectedRuntimeTaskId: (value: string) => void;
   focusRuntimeTask: (task: AgentRuntimeTask) => void;
+  onOpenWorkspace: (workspace: string) => void;
   loadRuntimeTaskExecutionEnvelope: (taskId: string) => Promise<unknown> | unknown;
   controlSelectedRuntimeSession: (action: RuntimeSessionControl, sourceTaskId?: string) => Promise<unknown> | unknown;
   tickRuntimeWorkerPool: () => Promise<unknown> | unknown;
@@ -181,7 +183,12 @@ export function SessionCockpitCard({
                 className="mini"
                 disabled={!target.enabled}
                 title={target.reason}
-                onClick={() => setNotice(`${target.label}: ${target.reason}`)}
+                onClick={() => {
+                  setSelectedRuntimeTaskId(focus.task_id);
+                  focusRuntimeTask(focus);
+                  onOpenWorkspace(workspaceForNavigationPanel(target.panel));
+                  setNotice(`${target.label}: ${target.endpoint}`);
+                }}
               >
                 {target.label}
               </button>
@@ -255,10 +262,26 @@ export function SessionCockpitCard({
         <button disabled={!operations.has("tick_worker_pool")} onClick={() => runAction(tickRuntimeWorkerPool, L("Worker pool tick 失败", "Worker pool tick failed"))}>
           Tick pool
         </button>
-        <button onClick={() => setNotice(L("请查看 Agent Actions、Evidence Explorer 和统一报告面板。", "See Agent Actions, Evidence Explorer and the unified report panel."))}>
-          {L("证据 / 动作 / 报告", "Evidence / Actions / Report")}
+        <button
+          onClick={() => {
+            setSelectedRuntimeTaskId(focus.task_id);
+            focusRuntimeTask(focus);
+            onOpenWorkspace(cockpit.actions.length ? "runtime" : "reports");
+          }}
+        >
+          {cockpit.actions.length
+            ? L("打开动作队列", "Open action queue")
+            : L("打开证据与报告", "Open evidence & report")}
         </button>
       </div>
     </div>
   );
+}
+
+function workspaceForNavigationPanel(panel: string): string {
+  if (panel === "knowledge") return "knowledge";
+  if (panel === "skills") return "skills";
+  if (panel === "evidence" || panel === "report") return "reports";
+  if (panel === "recovery") return "host";
+  return "runtime";
 }

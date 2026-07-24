@@ -19,7 +19,7 @@ export function WorkspaceOverview({
 }: {
   eyebrow: string;
   title: string;
-  description: string;
+  description?: string;
   metrics: WorkspaceMetric[];
   actions?: ReactNode;
   children?: ReactNode;
@@ -27,12 +27,14 @@ export function WorkspaceOverview({
   return (
     <section className="panel span-12 workspace-overview">
       <div className="workspace-overview-main">
-        <div>
+        <div className="workspace-overview-title">
           <p className="eyebrow">{eyebrow}</p>
           <h2>{title}</h2>
-          <p>{description}</p>
         </div>
-        {actions ? <div className="workspace-overview-actions">{actions}</div> : null}
+        <div className="workspace-overview-toolbar">
+          {description ? <InfoHint text={description} /> : null}
+          {actions ? <div className="workspace-overview-actions">{actions}</div> : null}
+        </div>
       </div>
       <div className="workspace-overview-metrics">
         {metrics.map((metric) => (
@@ -48,5 +50,37 @@ export function WorkspaceOverview({
       </div>
       {children ? <div className="workspace-overview-extra">{children}</div> : null}
     </section>
+  );
+}
+
+export function InfoHint({ text }: { text: string }) {
+  return (
+    <span className="info-hint" tabIndex={0} aria-label={text} data-tooltip={text}>
+      i
+    </span>
+  );
+}
+
+export function AdvancedSection({
+  title,
+  description,
+  defaultOpen = false,
+  className = "span-12",
+  children,
+}: {
+  title: string;
+  description?: string;
+  defaultOpen?: boolean;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <details className={`advanced-product-section ${className}`} open={defaultOpen}>
+      <summary>
+        <span>{title}</span>
+        {description ? <InfoHint text={description} /> : null}
+      </summary>
+      <div className="advanced-product-body">{children}</div>
+    </details>
   );
 }

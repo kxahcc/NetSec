@@ -96,6 +96,24 @@ export function AgentConversationConsole({
 }) {
   const { locale } = useI18n();
   const L = (zh: string, en: string) => (locale === "zh-CN" ? zh : en);
+  const modeLabel = (value?: string | null) => {
+    const normalized = value || "auto";
+    if (locale !== "zh-CN") return normalized;
+    return (
+      {
+        auto: "自动",
+        manual: "手动",
+        disabled: "关闭",
+        enabled: "开启",
+        recommend: "推荐",
+        running: "运行中",
+        paused: "已暂停",
+        idle: "空闲",
+        on: "开启",
+        off: "关闭",
+      }[normalized] || normalized
+    );
+  };
   const pendingActions = actions.filter((action) => !["completed", "rejected", "superseded"].includes(action.status));
   const latestTurn = cockpit?.latest_tool_loop || toolLoop?.latest_turn || toolLoop?.turns.at(-1) || null;
   const focusTask = cockpit?.focus_task.task || selectedRuntimeTask || null;
@@ -105,7 +123,6 @@ export function AgentConversationConsole({
     Boolean(cockpit) ||
     Boolean(toolLoop?.turns.length) ||
     pendingActions.length > 0;
-  const demo = buildDemoTurns(L);
   const turns = buildConversationTurns({
     L,
     plan,
@@ -115,7 +132,7 @@ export function AgentConversationConsole({
     promptValue,
     actions: pendingActions,
   });
-  const visibleTurns = hasLiveConversation ? turns : turns.length ? [...turns, ...demo.slice(1)] : demo;
+  const visibleTurns = hasLiveConversation ? turns : turns;
   const operations = new Set(
     cockpit?.available_operations.filter((operation) => operation.enabled).map((operation) => operation.operation_id) || [],
   );
@@ -147,14 +164,15 @@ export function AgentConversationConsole({
 
           <div className="agent-thread" aria-live="polite">
             {!hasLiveConversation ? (
-              <div className="demo-banner">
-                <Badge tone="neutral">{L("示例预览", "Demo preview")}</Badge>
-                <span>
+              <div className="agent-empty-state">
+                <Badge tone="neutral">{L("暂无会话", "No session yet")}</Badge>
+                <h3>{L("描述授权目标后开始规划", "Describe an authorized target to begin")}</h3>
+                <p>
                   {L(
-                    "当前还没有真实任务事件，下面用产品预览展示未来真实执行流的呈现方式。",
-                    "No live task events yet; this preview shows how the real execution stream will look.",
+                    "这里仅展示真实的规划、任务、工具调用、证据和用户确认事件。创建任务后，Agent 的执行流会出现在这里。",
+                    "Only real plans, tasks, tool calls, evidence and operator decisions appear here. Create a task to start the live Agent stream.",
                   )}
-                </span>
+                </p>
               </div>
             ) : null}
             {visibleTurns.map((turn) => (
@@ -182,10 +200,10 @@ export function AgentConversationConsole({
                   {L("权限", "Access")} · {compact(accessLabel, 24)}
                 </button>
                 <button className="composer-chip" type="button" onClick={() => onOpenWorkspace("knowledge")}>
-                  Knowledge · {plan?.runtime_config.knowledge_default || "auto"}
+                  Knowledge · {modeLabel(plan?.runtime_config.knowledge_default)}
                 </button>
                 <button className="composer-chip" type="button" onClick={() => onOpenWorkspace("skills")}>
-                  Skills · {plan?.runtime_config.skill_loading_default || "auto"}
+                  Skills · {modeLabel(plan?.runtime_config.skill_loading_default)}
                 </button>
                 <span>{compact(notice || L("先规划，或直接创建任务。", "Plan first, or create the task directly."), 72)}</span>
               </div>
@@ -227,7 +245,7 @@ export function AgentConversationConsole({
               </span>
               <span>
                 <strong>{cockpit?.evidence_count || focusTask?.evidence_refs.length || 0}</strong>
-                Evidence
+                {L("证据", "Evidence")}
               </span>
             </div>
             <p className="muted">
@@ -258,7 +276,7 @@ export function AgentConversationConsole({
           <section className="inspector-card">
             <div className="inspector-head">
               <div>
-                <p className="eyebrow">Human-in-the-loop</p>
+                <p className="eyebrow">{L("人工确认", "Human-in-the-loop")}</p>
                 <h3>{L("等待用户处理", "Operator queue")}</h3>
               </div>
               <Badge tone={pendingActions.length ? "warn" : plan?.confirmation_cards.length ? "warn" : "ok"}>
@@ -297,7 +315,7 @@ export function AgentConversationConsole({
                 <h3>{L("工具与观测", "Tools & observations")}</h3>
               </div>
               <Badge tone={latestTurn ? runtimeTaskTone(latestTurn.status) : "neutral"}>
-                {latestTurn ? `turn ${latestTurn.turn_index}` : "idle"}
+                {latestTurn ? `turn ${latestTurn.turn_index}` : modeLabel("idle")}
               </Badge>
             </div>
             {latestTurn ? (
@@ -328,7 +346,7 @@ export function AgentConversationConsole({
                 <h3>{L("上下文连接", "Context links")}</h3>
               </div>
               <Badge tone={cockpit?.context_connectors.context_cache_enabled ? "ok" : "neutral"}>
-                cache {cockpit?.context_connectors.context_cache_enabled ? "on" : "off"}
+                {L("缓存", "cache")} {modeLabel(cockpit?.context_connectors.context_cache_enabled ? "on" : "off")}
               </Badge>
             </div>
             <div className="summary-strip inspector-summary">
@@ -356,7 +374,7 @@ export function AgentConversationConsole({
                 <h3>{L("暂停、继续、分叉", "Pause, continue, fork")}</h3>
               </div>
               <Badge tone={cockpit?.worker_pool.desired_state === "running" ? "ok" : "warn"}>
-                {cockpit?.worker_pool.desired_state || "manual"}
+                {modeLabel(cockpit?.worker_pool.desired_state || "manual")}
               </Badge>
             </div>
             <div className="button-row inspector-actions">
@@ -375,7 +393,7 @@ export function AgentConversationConsole({
                 {L("分叉", "Fork")}
               </button>
               <button type="button" disabled={operations.size > 0 && !operations.has("tick_worker_pool")} onClick={onTick}>
-                Tick
+                {L("推进", "Tick")}
               </button>
             </div>
           </section>
@@ -412,7 +430,7 @@ function ConversationBubble({ turn, L }: { turn: ConversationTurnView; L: (zh: s
         <div className="bubble-head">
           <strong>{turn.title}</strong>
           <div className="summary-strip bubble-tags">
-            {turn.tone ? <Badge tone={turn.tone}>{turn.role === "gate" ? L("等待确认", "waiting") : turn.tone}</Badge> : null}
+            {turn.tone ? <Badge tone={turn.tone}>{turn.role === "gate" ? L("等待确认", "waiting") : toneLabel(turn.tone, L)}</Badge> : null}
             {turn.tags?.slice(0, 5).map((tag) => (
               <span key={tag}>{tag}</span>
             ))}
@@ -488,7 +506,7 @@ function buildConversationTurns({
         refs: [item.plan_id, item.run_id, item.payload_ref].filter(Boolean) as string[],
       });
     });
-  } else if (plan || promptValue.trim()) {
+  } else if (plan) {
     turns.push({
       id: "operator-current-prompt",
       role: "operator",
@@ -641,56 +659,6 @@ function toolTurnToView(turn: AgentToolLoopTurnRecord, L: (zh: string, en: strin
   };
 }
 
-function buildDemoTurns(L: (zh: string, en: string) => string): ConversationTurnView[] {
-  return [
-    {
-      id: "demo-operator",
-      role: "operator",
-      title: L("你", "You"),
-      body: L(
-        "请对 example.com 做授权外部入口测试，先做子域名和 Web/API 攻击面识别，再由我确认目标后进入 Host 深测。",
-        "Assess example.com as an authorized external entry. Start with subdomain and Web/API attack-surface intelligence, then let me confirm targets before Host deep testing.",
-      ),
-      tags: [L("自然语言目标", "natural-language target")],
-    },
-    {
-      id: "demo-agent-plan",
-      role: "agent",
-      title: L("Agent 规划摘要", "Agent planning summary"),
-      tone: "ok",
-      body: L(
-        "我会从 Stage 1 Web Asset Intelligence 开始：被动发现子域与证书关系，归一化资产，判断 CDN/WAF/第三方边界，再生成需要你确认的 Scope 与探测配额。",
-        "I will start from Stage 1 Web Asset Intelligence: passive discovery, certificate and DNS relations, asset normalization, CDN/WAF/third-party boundary review, then produce scope and quota cards for operator confirmation.",
-      ),
-      tags: ["Stage 1", "Knowledge on", "Skills auto"],
-    },
-    {
-      id: "demo-gate",
-      role: "gate",
-      title: L("等待用户确认", "Waiting for operator confirmation"),
-      tone: "warn",
-      body: L(
-        "确认 root domain、允许范围、主动探测配额和是否加载 Web/API 相关 Skills。确认前不会对目标侧执行主动工具。",
-        "Confirm root domain, allowed scope, active probe quotas and whether to load Web/API Skills. Target-facing tools wait for confirmation.",
-      ),
-      tags: ["Scope", "Quota", "Skills"],
-    },
-    {
-      id: "demo-tool",
-      role: "tool",
-      title: L("工具调用预览", "Tool call preview"),
-      tone: "neutral",
-      body: L(
-        "确认后，Agent 会把工具输出压缩成 ObservationEnvelope：保留摘要、关键事实、证据引用、失败归因和按需读取入口，避免长日志直接污染上下文。",
-        "After confirmation, the Agent compresses tool output into ObservationEnvelope: summary, key facts, evidence refs, failure attribution and lazy resource loaders instead of flooding the context with raw logs.",
-      ),
-      command: "httpx -l approved_hosts.txt -json -tech-detect -title -status-code -follow-redirects",
-      tags: ["httpx", "ObservationEnvelope", "Evidence refs"],
-      refs: ["artifact://demo/httpx.jsonl", "evidence://demo/web-surface"],
-    },
-  ];
-}
-
 function roleTitle(role: ConversationTurnView["role"], L: (zh: string, en: string) => string): string {
   if (role === "operator") return L("你", "You");
   if (role === "tool") return L("工具", "Tool");
@@ -705,6 +673,18 @@ function avatarLabel(role: ConversationTurnView["role"]): string {
   if (role === "gate") return "!";
   if (role === "system") return "S";
   return "A";
+}
+
+function toneLabel(tone: string, L: (zh: string, en: string) => string): string {
+  return (
+    {
+      ok: L("正常", "ok"),
+      warn: L("注意", "warn"),
+      neutral: L("中性", "neutral"),
+      danger: L("高风险", "danger"),
+      ready: L("就绪", "ready"),
+    }[tone] || tone
+  );
 }
 
 function formatTime(value: string): string {

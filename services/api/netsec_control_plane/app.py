@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import importlib.util
 import json
 import os
 import time
@@ -3287,6 +3288,8 @@ def create_app(
             "host": active_settings.host,
             "port": active_settings.port,
             "auth_enabled": active_settings.auth_enabled,
+            "websocket_supported": _websocket_transport_supported(),
+            "sse_supported": True,
         }
 
     @app.get("/agent-framework", response_model=AgentFrameworkOverviewResponse)
@@ -11599,6 +11602,10 @@ def _react_console_dist() -> Path:
 
 def _react_console_index() -> Path:
     return _react_console_dist() / "index.html"
+
+
+def _websocket_transport_supported() -> bool:
+    return importlib.util.find_spec("websockets") is not None or importlib.util.find_spec("wsproto") is not None
 
 
 def _offline_eval_for_engagement(engagement: EngagementRecord) -> FlowEvalResponse | None:

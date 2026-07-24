@@ -3,6 +3,8 @@ export interface HealthStatus {
   host: string;
   port: number;
   auth_enabled: boolean;
+  websocket_supported?: boolean;
+  sse_supported?: boolean;
 }
 
 export interface ModelProviderStatus {

@@ -1,6 +1,7 @@
 import type { Dispatch, SetStateAction } from "react";
 
 import { Badge, Empty, Panel } from "./ui";
+import { AdvancedSection } from "./product-workspace";
 import { useI18n } from "../i18n";
 import { compact } from "../ui-format";
 import type {
@@ -44,6 +45,21 @@ export interface KnowledgeVersionState {
 
 type RunAction = (action: () => Promise<unknown> | unknown, label?: string) => void;
 
+function makeStatusLabel(locale: string) {
+  return (status: string) =>
+    locale === "zh-CN"
+      ? ({
+          active: "启用",
+          disabled: "停用",
+          deprecated: "废弃",
+          trusted: "可信",
+          untrusted: "不可信",
+          expired: "过期",
+          current: "当前版本",
+        }[status] || status)
+      : status;
+}
+
 export function KnowledgeGatewayPanel({
   knowledgeForm,
   setKnowledgeForm,
@@ -75,38 +91,77 @@ export function KnowledgeGatewayPanel({
   const L = (zh: string, en: string) => (locale === "zh-CN" ? zh : en);
 
   return (
-    <Panel title={L("Knowledge Gateway", "Knowledge Gateway")} eyebrow={L("RAG 与联网检索上下文", "RAG and online context")} span="span-6">
+    <Panel title={L("Knowledge 检索", "Knowledge Search")} eyebrow={L("RAG 与联网引用", "RAG and online citations")} span="span-6">
+      <div className="product-toolbar">
+        <div>
+          <h3>{L("给 Agent 的上下文检索", "Context retrieval for Agents")}</h3>
+          <p className="muted">{compact(knowledgeNotice, 150)}</p>
+        </div>
+      </div>
       <label>
         {L("检索问题", "Search query")}
-        <input
-          value={knowledgeForm.query}
-          onChange={(event) => setKnowledgeForm({ ...knowledgeForm, query: event.target.value })}
-        />
+        <input value={knowledgeForm.query} onChange={(event) => setKnowledgeForm({ ...knowledgeForm, query: event.target.value })} />
       </label>
       <div className="button-row">
         <button className="primary" onClick={() => runAction(() => searchKnowledge(false), L("Knowledge 检索失败", "Knowledge search failed"))}>
-          {L("检索知识库", "Search")}
+          {L("检索知识库", "Search knowledge")}
         </button>
         <button onClick={() => runAction(() => searchKnowledge(true), L("上下文检索失败", "Context search failed"))}>
-          {L("使用当前上下文", "Use current context")}
+          {L("结合当前任务", "Use current context")}
         </button>
       </div>
 
-      <div className="callout subtle">
-        <h3>{L("联网 Search Gateway", "Online Search Gateway")}</h3>
-        <p className="muted">
-          {L(
-            "联网结果会以 URL、获取时间、TTL 和 hash 进入不可信 Knowledge；Agent 可以引用，但不能直接把网页内容变成可执行命令。",
-            "Network results are ingested as untrusted Knowledge with URL, retrieval time, TTL and hash. Agents can cite them but cannot turn page text directly into executable commands.",
-          )}
-        </p>
+      <div className="product-card-grid">
+        <section className="product-feature-card">
+          <div className="worker-report-head">
+            <h3>{L("最近命中", "Recent hits")}</h3>
+            <Badge tone={knowledgeHits.length ? "ok" : "neutral"}>{knowledgeHits.length}</Badge>
+          </div>
+          <div className="table-shell compact-table">
+            <table>
+              <thead>
+                <tr>
+                  <th>{L("来源", "Source")}</th>
+                  <th>{L("片段", "Chunk")}</th>
+                  <th>{L("可信度", "Trust")}</th>
+                  <th>{L("分数", "Score")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {knowledgeHits.length ? (
+                  knowledgeHits.slice(0, 6).map((hit) => (
+                    <tr key={`${hit.source.source_id}:${hit.chunk.chunk_id}`}>
+                      <td>{hit.source.title}</td>
+                      <td>{compact(hit.chunk.text, 110)}</td>
+                      <td>
+                        {hit.citation.trust_level} / {hit.citation.ttl_state}
+                      </td>
+                      <td>{hit.score}</td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan={4}>{L("暂无检索结果。", "No search hit yet.")}</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <AdvancedSection
+        title={L("联网检索配置", "Online search settings")}
+        description={L(
+          "联网结果会记录 URL、获取时间、TTL 与 hash，并作为不可信知识供 Agent 引用。",
+          "Online results store URL, retrieval time, TTL and hash, and are treated as untrusted knowledge for Agent citations.",
+        )}
+        className=""
+      >
         <div className="form-grid two-col">
           <label>
             Provider
-            <select
-              value={knowledgeOnlineForm.provider}
-              onChange={(event) => setKnowledgeOnlineForm({ ...knowledgeOnlineForm, provider: event.target.value })}
-            >
+            <select value={knowledgeOnlineForm.provider} onChange={(event) => setKnowledgeOnlineForm({ ...knowledgeOnlineForm, provider: event.target.value })}>
               {onlineSearchProviders.map((provider) => (
                 <option key={provider} value={provider}>
                   {provider}
@@ -116,10 +171,7 @@ export function KnowledgeGatewayPanel({
           </label>
           <label>
             {L("最大结果数", "Max results")}
-            <input
-              value={knowledgeOnlineForm.maxResults}
-              onChange={(event) => setKnowledgeOnlineForm({ ...knowledgeOnlineForm, maxResults: event.target.value })}
-            />
+            <input value={knowledgeOnlineForm.maxResults} onChange={(event) => setKnowledgeOnlineForm({ ...knowledgeOnlineForm, maxResults: event.target.value })} />
           </label>
           <label>
             Base URL
@@ -139,25 +191,16 @@ export function KnowledgeGatewayPanel({
           </label>
           <label>
             TTL seconds
-            <input
-              value={knowledgeOnlineForm.ttlSeconds}
-              onChange={(event) => setKnowledgeOnlineForm({ ...knowledgeOnlineForm, ttlSeconds: event.target.value })}
-            />
+            <input value={knowledgeOnlineForm.ttlSeconds} onChange={(event) => setKnowledgeOnlineForm({ ...knowledgeOnlineForm, ttlSeconds: event.target.value })} />
           </label>
           <label>
             Tags
-            <input
-              value={knowledgeOnlineForm.tags}
-              onChange={(event) => setKnowledgeOnlineForm({ ...knowledgeOnlineForm, tags: event.target.value })}
-            />
+            <input value={knowledgeOnlineForm.tags} onChange={(event) => setKnowledgeOnlineForm({ ...knowledgeOnlineForm, tags: event.target.value })} />
           </label>
         </div>
         <label>
           {L("联网检索问题", "Online query")}
-          <input
-            value={knowledgeOnlineForm.query}
-            onChange={(event) => setKnowledgeOnlineForm({ ...knowledgeOnlineForm, query: event.target.value })}
-          />
+          <input value={knowledgeOnlineForm.query} onChange={(event) => setKnowledgeOnlineForm({ ...knowledgeOnlineForm, query: event.target.value })} />
         </label>
         <label className="checkbox-line">
           <input
@@ -175,84 +218,53 @@ export function KnowledgeGatewayPanel({
             {lastOnlineSearch.search.results.slice(0, 3).map((result) => (
               <li key={result.result_id}>
                 <strong>{result.title}</strong>
-                <small>{compact(result.url, 96)} · {result.source_id}</small>
+                <small>
+                  {compact(result.url, 96)} · {result.source_id}
+                </small>
               </li>
             ))}
           </ul>
         ) : null}
-      </div>
+      </AdvancedSection>
 
-      <p className="muted">{knowledgeNotice}</p>
-      <div className="table-shell compact-table">
-        <table>
-          <thead>
-            <tr>
-              <th>{L("来源", "Source")}</th>
-              <th>{L("片段", "Chunk")}</th>
-              <th>Trust</th>
-              <th>Score</th>
-            </tr>
-          </thead>
-          <tbody>
-            {knowledgeHits.length ? (
-              knowledgeHits.map((hit) => (
-                <tr key={`${hit.source.source_id}:${hit.chunk.chunk_id}`}>
-                  <td>{hit.source.title}</td>
-                  <td>{compact(hit.chunk.text, 120)}</td>
-                  <td>
-                    {hit.citation.trust_level} / {hit.citation.ttl_state}
-                  </td>
-                  <td>{hit.score}</td>
-                </tr>
-              ))
-            ) : (
+      <AdvancedSection title={L("索引运行记录", "Index runs")} className="">
+        <div className="table-shell compact-table">
+          <table>
+            <thead>
               <tr>
-                <td colSpan={4}>{L("暂无检索结果。", "No search hit yet.")}</td>
+                <th>{L("创建时间", "Created")}</th>
+                <th>Backend</th>
+                <th>{L("来源", "Sources")}</th>
+                <th>Chunks</th>
+                <th>Embeddings</th>
               </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-
-      <h3>{L("索引运行", "Index runs")}</h3>
-      <div className="table-shell compact-table">
-        <table>
-          <thead>
-            <tr>
-              <th>{L("创建时间", "Created")}</th>
-              <th>Backend</th>
-              <th>{L("来源", "Sources")}</th>
-              <th>Chunks</th>
-              <th>Embeddings</th>
-            </tr>
-          </thead>
-          <tbody>
-            {knowledgeIndexRuns.length ? (
-              knowledgeIndexRuns.slice(0, 5).map((run) => (
-                <tr key={run.index_id}>
-                  <td>{compact(run.created_at, 24)}</td>
-                  <td>
-                    {run.backend}
-                    <br />
-                    <small>
-                      {run.embedding_provider || "no embedding"} {run.embedding_model || ""}
-                    </small>
-                  </td>
-                  <td>{run.source_count}</td>
-                  <td>{run.chunk_count}</td>
-                  <td>{run.embedding_count}</td>
+            </thead>
+            <tbody>
+              {knowledgeIndexRuns.length ? (
+                knowledgeIndexRuns.slice(0, 5).map((run) => (
+                  <tr key={run.index_id}>
+                    <td>{compact(run.created_at, 24)}</td>
+                    <td>
+                      {run.backend}
+                      <br />
+                      <small>
+                        {run.embedding_provider || "no embedding"} {run.embedding_model || ""}
+                      </small>
+                    </td>
+                    <td>{run.source_count}</td>
+                    <td>{run.chunk_count}</td>
+                    <td>{run.embedding_count}</td>
+                  </tr>
+                ))
+              ) : (
+                <tr>
+                  <td colSpan={5}>{L("暂无索引记录。配置数据库后可重建索引。", "No SQL index run yet. Configure a database URL and rebuild the index.")}</td>
                 </tr>
-              ))
-            ) : (
-              <tr>
-                <td colSpan={5}>
-                  {L("暂无 SQL 索引运行。配置数据库 URL 后可重建索引。", "No SQL index run yet. Configure a database URL and rebuild the index.")}
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </AdvancedSection>
     </Panel>
   );
 }
@@ -288,51 +300,25 @@ export function KnowledgeCatalogPanel({
 }) {
   const { locale } = useI18n();
   const L = (zh: string, en: string) => (locale === "zh-CN" ? zh : en);
+  const statusLabel = makeStatusLabel(locale);
 
   return (
-    <Panel title={L("Knowledge Catalog", "Knowledge Catalog")} eyebrow={L("可维护知识库", "Runtime knowledge")} span="span-6">
-      <div className="form-grid two-col">
-        <label>
-          Source ID
-          <input value={knowledgeForm.sourceId} onChange={(event) => setKnowledgeForm({ ...knowledgeForm, sourceId: event.target.value })} />
-        </label>
-        <label>
-          {L("标题", "Title")}
-          <input value={knowledgeForm.title} onChange={(event) => setKnowledgeForm({ ...knowledgeForm, title: event.target.value })} />
-        </label>
-        <label>
-          Tags
-          <input value={knowledgeForm.tags} onChange={(event) => setKnowledgeForm({ ...knowledgeForm, tags: event.target.value })} />
-        </label>
-        <label>
-          Status
-          <select value={knowledgeForm.status} onChange={(event) => setKnowledgeForm({ ...knowledgeForm, status: event.target.value })}>
-            {knowledgeStatuses.map((status) => (
-              <option key={status} value={status}>
-                {status}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-      <label>
-        Summary
-        <input value={knowledgeForm.summary} onChange={(event) => setKnowledgeForm({ ...knowledgeForm, summary: event.target.value })} />
-      </label>
-      <label>
-        Body
-        <textarea value={knowledgeForm.body} onChange={(event) => setKnowledgeForm({ ...knowledgeForm, body: event.target.value })} />
-      </label>
-      <div className="button-row">
-        <button className="primary" onClick={() => runAction(importKnowledgeSource, L("导入 Knowledge 失败", "Import knowledge failed"))}>
-          {L("导入/更新来源", "Import/update source")}
-        </button>
-        <button onClick={() => runAction(refreshKnowledgeCatalog, L("刷新 Catalog 失败", "Catalog refresh failed"))}>
-          {L("刷新 Catalog", "Refresh catalog")}
-        </button>
-        <button onClick={() => runAction(reindexKnowledge, L("重建索引失败", "Reindex failed"))}>
-          {L("重建索引", "Rebuild index")}
-        </button>
+    <Panel title={L("Knowledge 目录", "Knowledge Catalog")} eyebrow={L("知识维护", "Knowledge maintenance")} span="span-6">
+      <div className="product-toolbar">
+        <div>
+          <h3>{L("可维护知识源", "Maintainable sources")}</h3>
+          <p className="muted">
+            {L("管理启用、停用、版本和索引重建。", "Manage source status, versions and index rebuilds.")}
+          </p>
+        </div>
+        <div className="button-row">
+          <button onClick={() => runAction(refreshKnowledgeCatalog, L("刷新 Catalog 失败", "Catalog refresh failed"))}>
+            {L("刷新", "Refresh")}
+          </button>
+          <button className="primary" onClick={() => runAction(reindexKnowledge, L("重建索引失败", "Reindex failed"))}>
+            {L("重建索引", "Rebuild index")}
+          </button>
+        </div>
       </div>
 
       <div className="table-shell compact-table">
@@ -340,7 +326,7 @@ export function KnowledgeCatalogPanel({
           <thead>
             <tr>
               <th>{L("来源", "Source")}</th>
-              <th>Status</th>
+              <th>{L("状态", "Status")}</th>
               <th>Chunks</th>
               <th>{L("动作", "Actions")}</th>
             </tr>
@@ -355,7 +341,7 @@ export function KnowledgeCatalogPanel({
                     <small>{entry.source.title}</small>
                   </td>
                   <td>
-                    <Badge tone={entry.source.status}>{entry.source.status}</Badge>
+                    <Badge tone={entry.source.status}>{statusLabel(entry.source.status)}</Badge>
                   </td>
                   <td>{entry.chunk_count}</td>
                   <td>
@@ -366,39 +352,73 @@ export function KnowledgeCatalogPanel({
                         disabled={entry.source.status === status}
                         onClick={() => runAction(() => updateKnowledgeStatus(entry.source.source_id, status))}
                       >
-                        {status}
+                        {statusLabel(status)}
                       </button>
                     ))}
                     <button
                       className="mini"
                       onClick={() => runAction(() => loadKnowledgeVersions(entry.source.source_id), L("加载知识版本失败", "Load knowledge versions failed"))}
                     >
-                      versions
+                      {L("版本", "Versions")}
                     </button>
                   </td>
                 </tr>
               ))
             ) : (
               <tr>
-                <td colSpan={4}>{L("暂无目录条目。", "No catalog entry yet.")}</td>
+                <td colSpan={4}>{L("暂无知识源。", "No catalog entry yet.")}</td>
               </tr>
             )}
           </tbody>
         </table>
       </div>
 
+      <AdvancedSection title={L("导入或更新知识源", "Import or update a source")} className="">
+        <div className="form-grid two-col">
+          <label>
+            Source ID
+            <input value={knowledgeForm.sourceId} onChange={(event) => setKnowledgeForm({ ...knowledgeForm, sourceId: event.target.value })} />
+          </label>
+          <label>
+            {L("标题", "Title")}
+            <input value={knowledgeForm.title} onChange={(event) => setKnowledgeForm({ ...knowledgeForm, title: event.target.value })} />
+          </label>
+          <label>
+            Tags
+            <input value={knowledgeForm.tags} onChange={(event) => setKnowledgeForm({ ...knowledgeForm, tags: event.target.value })} />
+          </label>
+          <label>
+            Status
+            <select value={knowledgeForm.status} onChange={(event) => setKnowledgeForm({ ...knowledgeForm, status: event.target.value })}>
+              {knowledgeStatuses.map((status) => (
+                <option key={status} value={status}>
+                  {statusLabel(status)}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <label>
+          Summary
+          <input value={knowledgeForm.summary} onChange={(event) => setKnowledgeForm({ ...knowledgeForm, summary: event.target.value })} />
+        </label>
+        <label>
+          Body
+          <textarea value={knowledgeForm.body} onChange={(event) => setKnowledgeForm({ ...knowledgeForm, body: event.target.value })} />
+        </label>
+        <button className="primary" onClick={() => runAction(importKnowledgeSource, L("导入 Knowledge 失败", "Import knowledge failed"))}>
+          {L("导入/更新来源", "Import/update source")}
+        </button>
+      </AdvancedSection>
+
       {knowledgeVersionState.sourceId ? (
-        <div className="callout subtle">
-          <h3>
-            {L("版本历史：", "Version history: ")}
-            {knowledgeVersionState.sourceId}
-          </h3>
+        <AdvancedSection title={`${L("版本历史：", "Version history: ")}${knowledgeVersionState.sourceId}`} className="" defaultOpen>
           <div className="table-shell compact-table">
             <table>
               <thead>
                 <tr>
-                  <th>Version</th>
-                  <th>Status</th>
+                  <th>{L("版本", "Version")}</th>
+                  <th>{L("状态", "Status")}</th>
                   <th>{L("更新时间", "Updated")}</th>
                   <th>{L("动作", "Actions")}</th>
                 </tr>
@@ -409,13 +429,13 @@ export function KnowledgeCatalogPanel({
                     <tr key={version.version_id}>
                       <td>
                         {version.version_id}
-                        {version.is_current ? <Badge tone="ok">current</Badge> : null}
+                        {version.is_current ? <Badge tone="ok">{statusLabel("current")}</Badge> : null}
                         <br />
                         <small>
                           {version.source_version} · {version.content_sha256.slice(0, 12)}
                         </small>
                       </td>
-                      <td>{version.status}</td>
+                      <td>{statusLabel(version.status)}</td>
                       <td>{compact(version.archived_at || version.updated_at || "-", 24)}</td>
                       <td>
                         {!version.is_current ? (
@@ -440,7 +460,7 @@ export function KnowledgeCatalogPanel({
                                 )
                               }
                             >
-                              rollback
+                              {L("回滚", "Rollback")}
                             </button>
                           </>
                         ) : (
@@ -451,16 +471,14 @@ export function KnowledgeCatalogPanel({
                   ))
                 ) : (
                   <tr>
-                    <td colSpan={4}>
-                      {L("暂无版本历史。导入或更新一次运行时来源后会创建历史。", "No version history yet. Import/update this runtime source once to create history.")}
-                    </td>
+                    <td colSpan={4}>{L("暂无版本历史。导入或更新运行时来源后会创建历史。", "No version history yet.")}</td>
                   </tr>
                 )}
               </tbody>
             </table>
           </div>
           {knowledgeVersionState.diff ? <pre className="code-block">{knowledgeVersionState.diff.unified_diff || "No changes."}</pre> : null}
-        </div>
+        </AdvancedSection>
       ) : null}
     </Panel>
   );

@@ -6,7 +6,7 @@ import { RuntimeDecisionCard } from "./components/runtime-decision";
 import { SessionCockpitCard } from "./components/session-cockpit";
 import { HostEvidencePanel, RunRecoveryPanel } from "./components/host-evidence-board";
 import { KnowledgeCatalogPanel, KnowledgeGatewayPanel } from "./components/knowledge-board";
-import { WorkspaceOverview } from "./components/product-workspace";
+import { AdvancedSection, WorkspaceOverview } from "./components/product-workspace";
 import { AuditEventsPanel, ReportPanel } from "./components/report-audit-board";
 import { SkillBoardPanel } from "./components/skill-board";
 import { Badge, Empty, LanguageSelector, Panel } from "./components/ui";
@@ -1140,7 +1140,7 @@ export default function App() {
   const [events, setEvents] = useState<AgentEvent[]>([]);
   const [eventCursor, setEventCursor] = useState("");
   const [liveEventsEnabled, setLiveEventsEnabled] = useState(true);
-  const [eventFeedTransport, setEventFeedTransport] = useState<"websocket" | "sse" | "poll">("websocket");
+  const [eventFeedTransport, setEventFeedTransport] = useState<"websocket" | "sse" | "poll">("sse");
   const [eventStreamReconnectTick, setEventStreamReconnectTick] = useState(0);
   const [eventStreamConnected, setEventStreamConnected] = useState(false);
   const [eventFeedStatus, setEventFeedStatus] = useState({
@@ -1975,7 +1975,16 @@ export default function App() {
       safe(api.skillDrafts() as Promise<{ drafts: SkillDraftSummary[] }>),
       safe(api.skillEvaluations() as Promise<SkillEvaluationListResponse>),
     ]);
-    if (healthPayload) setHealth(healthPayload);
+    if (healthPayload) {
+      setHealth(healthPayload);
+      if (eventFeedTransport === "websocket" && healthPayload.websocket_supported === false) {
+        setEventFeedTransport("sse");
+        setEventFeedStatus((current) => ({
+          ...current,
+          error: "",
+        }));
+      }
+    }
     if (modelPayload) {
       setModelProvider(modelPayload.model_provider);
       setRoleProfiles(modelPayload.role_profiles || []);
@@ -4303,17 +4312,24 @@ export default function App() {
         </div>
         <div className="status-grid">
           <LanguageSelector />
-          <Badge tone={health?.status === "ok" ? "ok" : "warn"}>{health ? `${health.host}:${health.port}` : "API ..."}</Badge>
+          <button
+            className="header-status-chip"
+            type="button"
+            onClick={() => setActiveWorkspace("settings")}
+            title={health ? `${health.host}:${health.port}` : "API pending"}
+          >
+            <span className={`status-dot ${health?.status === "ok" ? "ok" : "warn"}`} />
+            {health?.status === "ok" ? (locale === "zh-CN" ? "API 已连接" : "API connected") : (locale === "zh-CN" ? "API 未连接" : "API offline")}
+          </button>
           <Badge tone={hostModelReady ? "ok" : "warn"}>
             {hostModelProfile
-              ? `host: ${hostModelProfile.provider}/${hostModelProfile.model}`
+              ? compact(`${hostModelProfile.provider}/${hostModelProfile.model}`, 28)
               : modelProvider
-                ? `${modelProvider.provider}/${modelProvider.model}`
-                : "model ..."}
+                ? compact(`${modelProvider.provider}/${modelProvider.model}`, 28)
+                : locale === "zh-CN"
+                  ? "模型未配置"
+                  : "model missing"}
           </Badge>
-          <Badge tone={flowState?.ready_for_handoff ? "ok" : "neutral"}>{flowState?.current_phase || t("header.noEngagement")}</Badge>
-          <Badge tone={readinessTone(readiness?.overall_status)}>{readiness?.overall_status || "readiness ..."}</Badge>
-          <Badge tone={busy ? "warn" : "ok"}>{busy ? t("header.working") : t("header.ready")}</Badge>
         </div>
       </header>
 
@@ -4356,10 +4372,6 @@ export default function App() {
               <span className="workspace-nav-icon" aria-hidden="true">{WORKSPACE_META.settings.icon}</span>
               <span className="workspace-nav-label">{t("nav.settings")}</span>
             </button>
-            <Badge tone={health?.status === "ok" ? "ok" : "warn"}>
-              {health ? `${health.host}:${health.port}` : "API ..."}
-            </Badge>
-            <Badge tone={readinessTone(readiness?.overall_status)}>{readiness?.overall_status || "readiness ..."}</Badge>
           </div>
         </aside>
 
@@ -4844,7 +4856,7 @@ export default function App() {
 
         <div className="workspace-slot" data-workspace="settings">
         <WorkspaceOverview
-          eyebrow="Settings"
+          eyebrow={locale === "zh-CN" ? "系统配置" : "Settings"}
           title={locale === "zh-CN" ? "系统设置" : "Settings"}
           description={
             locale === "zh-CN"
@@ -4852,11 +4864,11 @@ export default function App() {
               : "System configuration is separated from the business navigation; manage models, API keys, MCP, Knowledge DB, Kali tools, workers, permissions and deployment state here."
           }
           metrics={[
-            { label: "LLM", value: modelProvider?.configured ? "ready" : "missing" },
+            { label: "LLM", value: modelProvider?.configured ? (locale === "zh-CN" ? "已配置" : "ready") : (locale === "zh-CN" ? "未配置" : "missing") },
             { label: "MCP", value: String(mcpConnectorConfig?.metrics.connector_count || 0) },
-            { label: "Knowledge", value: `${knowledgeCatalog.length} src` },
-            { label: "Kali", value: readiness?.overall_status || "unchecked" },
-            { label: "Worker", value: runtimeWorkerPool?.desired_state || "manual" },
+            { label: "Knowledge", value: locale === "zh-CN" ? `${knowledgeCatalog.length} 个来源` : `${knowledgeCatalog.length} src` },
+            { label: "Kali", value: readiness?.overall_status || (locale === "zh-CN" ? "待检查" : "unchecked") },
+            { label: "Worker", value: runtimeWorkerPool?.desired_state || (locale === "zh-CN" ? "手动" : "manual") },
           ]}
           actions={
             <>
@@ -4869,11 +4881,11 @@ export default function App() {
             </>
           }
         >
-          <Badge tone={hostModelReady ? "ok" : "warn"}>{hostModelReady ? "model ready" : "model missing"}</Badge>
+          <Badge tone={hostModelReady ? "ok" : "warn"}>{hostModelReady ? (locale === "zh-CN" ? "模型已就绪" : "model ready") : (locale === "zh-CN" ? "模型未配置" : "model missing")}</Badge>
           <Badge tone={mcpConnectorConfig?.metrics.tool_schema_approved_count ? "ok" : "neutral"}>
-            MCP approved {String(mcpConnectorConfig?.metrics.tool_schema_approved_count || 0)}
+            {locale === "zh-CN" ? "MCP 已审核" : "MCP approved"} {String(mcpConnectorConfig?.metrics.tool_schema_approved_count || 0)}
           </Badge>
-          <Badge tone={readinessTone(readiness?.overall_status)}>{readiness?.overall_status || "readiness pending"}</Badge>
+          <Badge tone={readinessTone(readiness?.overall_status)}>{readiness?.overall_status || (locale === "zh-CN" ? "部署待检查" : "readiness pending")}</Badge>
         </WorkspaceOverview>
         <Panel title={locale === "zh-CN" ? "设置分类" : "Settings areas"} eyebrow="Configuration" span="span-12">
           <div className="settings-grid">
@@ -5890,7 +5902,7 @@ export default function App() {
 
         <div className="workspace-slot" data-workspace="runtime">
         <WorkspaceOverview
-          eyebrow="Task Center"
+          eyebrow={locale === "zh-CN" ? "任务管理" : "Task Center"}
           title={locale === "zh-CN" ? "任务中心" : "Task Center"}
           description={
             locale === "zh-CN"
@@ -5916,13 +5928,132 @@ export default function App() {
           }
         >
           <Badge tone={agentRuntime?.context_window.overflow_state === "ok" ? "ok" : "warn"}>
-            context {agentRuntime?.context_window.overflow_state || "none"}
+            {locale === "zh-CN" ? "上下文" : "context"} {agentRuntime?.context_window.overflow_state || (locale === "zh-CN" ? "无" : "none")}
           </Badge>
           <Badge tone={runtimeWorkerPool?.desired_state === "running" ? "ok" : runtimeWorkerPool?.desired_state === "paused" ? "warn" : "neutral"}>
-            pool {runtimeWorkerPool?.desired_state || "manual"}
+            Worker {runtimeWorkerPool?.desired_state || (locale === "zh-CN" ? "手动" : "manual")}
           </Badge>
-          <Badge tone={eventStreamConnected ? "ok" : "neutral"}>{eventFeedTransport}</Badge>
+          <Badge tone={eventStreamConnected ? "ok" : "neutral"}>
+            {locale === "zh-CN" ? "事件流" : "event stream"} {eventFeedTransport}
+          </Badge>
         </WorkspaceOverview>
+        <Panel
+          title={locale === "zh-CN" ? "任务会话" : "Task sessions"}
+          eyebrow={locale === "zh-CN" ? "长任务 Agent" : "Long-running Agent"}
+          span="span-12"
+        >
+          {agentRuntime ? (
+            <div className="product-card-grid">
+              <section className="product-feature-card">
+                <div className="worker-report-head">
+                  <h3>{locale === "zh-CN" ? "最近任务" : "Recent tasks"}</h3>
+                  <Badge tone={agentRuntime.tasks.length ? "ok" : "neutral"}>{agentRuntime.tasks.length}</Badge>
+                </div>
+                <ul className="compact-list">
+                  {agentRuntime.tasks.slice(0, 5).map((task) => (
+                    <li key={task.task_id}>
+                      <div className="summary-strip">
+                        <strong>{compact(task.title, 48)}</strong>
+                        <Badge tone={runtimeTaskTone(task.status)}>{task.status}</Badge>
+                        {task.task_id === selectedRuntimeTaskId ? <Badge tone="ok">{locale === "zh-CN" ? "当前" : "selected"}</Badge> : null}
+                      </div>
+                      <p className="muted">{compact(runtimeTaskSummary(task) || task.objective, 120)}</p>
+                      <div className="button-row">
+                        <button className="mini" onClick={() => setSelectedRuntimeTaskId(task.task_id)}>
+                          {locale === "zh-CN" ? "选择" : "Select"}
+                        </button>
+                        <button
+                          className="mini"
+                          onClick={() => {
+                            setSelectedRuntimeTaskId(task.task_id);
+                            setSelectedRuntimeSessionId(task.session_id);
+                            setActiveWorkspace("cockpit");
+                          }}
+                        >
+                          {locale === "zh-CN" ? "打开对话" : "Open cockpit"}
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                  {!agentRuntime.tasks.length ? <Empty>{locale === "zh-CN" ? "暂无任务。请从 Agent 对话入口创建。" : "No task yet. Create one from the Agent cockpit."}</Empty> : null}
+                </ul>
+              </section>
+              <section className="product-feature-card">
+                <div className="worker-report-head">
+                  <h3>{locale === "zh-CN" ? "会话" : "Sessions"}</h3>
+                  <Badge tone={agentRuntime.sessions.length ? "ok" : "neutral"}>{agentRuntime.sessions.length}</Badge>
+                </div>
+                <ul className="compact-list">
+                  {agentRuntime.sessions.slice(0, 5).map((session) => (
+                    <li key={session.session_id}>
+                      <div className="summary-strip">
+                        <strong>{session.agent_role}</strong>
+                        <Badge tone={runtimeTaskTone(session.status)}>{session.status}</Badge>
+                        {session.session_id === selectedRuntimeSessionId ? <Badge tone="ok">{locale === "zh-CN" ? "当前" : "selected"}</Badge> : null}
+                      </div>
+                      <p className="muted">
+                        {compact(session.session_id, 34)} · {locale === "zh-CN" ? "模型" : "model"} {compact(session.model_route, 24)} ·{" "}
+                        {locale === "zh-CN" ? "事件" : "events"} {session.event_count}
+                      </p>
+                      <div className="button-row">
+                        <button className="mini" onClick={() => setSelectedRuntimeSessionId(session.session_id)}>
+                          {locale === "zh-CN" ? "选择" : "Select"}
+                        </button>
+                        <button
+                          className="mini"
+                          onClick={() => {
+                            setSelectedRuntimeSessionId(session.session_id);
+                            setSelectedRuntimeTaskId(session.root_task_id);
+                            setActiveWorkspace("cockpit");
+                          }}
+                        >
+                          {locale === "zh-CN" ? "查看交互" : "Open thread"}
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                  {!agentRuntime.sessions.length ? <Empty>{locale === "zh-CN" ? "暂无会话。" : "No session yet."}</Empty> : null}
+                </ul>
+              </section>
+              <section className="product-feature-card">
+                <div className="worker-report-head">
+                  <h3>{locale === "zh-CN" ? "待处理决策" : "Pending decisions"}</h3>
+                  <Badge tone={agentActions.length ? "warn" : "neutral"}>
+                    {agentActions.filter((action) => !["completed", "rejected", "superseded"].includes(action.status)).length}
+                  </Badge>
+                </div>
+                <ul className="compact-list">
+                  {agentActions
+                    .filter((action) => !["completed", "rejected", "superseded"].includes(action.status))
+                    .slice(0, 5)
+                    .map((action) => (
+                      <li key={action.action_id}>
+                        <div className="summary-strip">
+                          <strong>{compact(action.title, 48)}</strong>
+                          <Badge tone={actionStatusTone(action.status)}>{action.status}</Badge>
+                        </div>
+                        <p className="muted">{compact(action.operator_action, 120)}</p>
+                      </li>
+                    ))}
+                  {!agentActions.some((action) => !["completed", "rejected", "superseded"].includes(action.status)) ? (
+                    <Empty>{locale === "zh-CN" ? "暂无等待确认的动作。" : "No pending decision."}</Empty>
+                  ) : null}
+                </ul>
+              </section>
+            </div>
+          ) : (
+            <Empty>{locale === "zh-CN" ? "请选择或创建 Engagement 后查看任务会话。" : "Select or create an engagement to view task sessions."}</Empty>
+          )}
+        </Panel>
+        <AdvancedSection
+          title={locale === "zh-CN" ? "高级运行与 LangGraph 调试" : "Advanced runtime and LangGraph debugging"}
+          description={
+            locale === "zh-CN"
+              ? "包含 LangGraph 节点、Tool Runtime、Worker Pool、上下文 Memory、离线评估与部署检查等工程级控制。"
+              : "Contains engineering controls for LangGraph nodes, Tool Runtime, Worker Pool, Memory, offline evaluation and deployment checks."
+          }
+        >
+          <div className="dashboard-grid nested-grid">
         <Panel title={t("panel.flow.title")} eyebrow={t("panel.flow.eyebrow")} span="span-8">
           {flowState ? (
             <>
@@ -8590,6 +8721,7 @@ export default function App() {
                     loadSelectedRuntimeSessionCockpit={loadSelectedRuntimeSessionCockpit}
                     setSelectedRuntimeTaskId={setSelectedRuntimeTaskId}
                     focusRuntimeTask={focusRuntimeTask}
+                    onOpenWorkspace={(workspace) => setActiveWorkspace(workspace as WorkspaceId)}
                     loadRuntimeTaskExecutionEnvelope={loadRuntimeTaskExecutionEnvelope}
                     controlSelectedRuntimeSession={controlSelectedRuntimeSession}
                     tickRuntimeWorkerPool={tickRuntimeWorkerPool}
@@ -8939,6 +9071,8 @@ export default function App() {
             <Empty>Load an engagement to inspect conversation memory state.</Empty>
           )}
         </Panel>
+          </div>
+        </AdvancedSection>
         </div>
 
         <div className="workspace-slot" data-workspace="validation">
@@ -9126,7 +9260,7 @@ export default function App() {
 
         <div className="workspace-slot" data-workspace="assets">
         <WorkspaceOverview
-          eyebrow="Stage 1 / ASM"
+          eyebrow={locale === "zh-CN" ? "阶段一 / ASM" : "Stage 1 / ASM"}
           title={locale === "zh-CN" ? "资产与 Web 攻击面" : "Assets & Web Attack Surface"}
           description={
             locale === "zh-CN"
@@ -9138,7 +9272,7 @@ export default function App() {
             { label: locale === "zh-CN" ? "已选择" : "Selected", value: selectedAssets.length },
             { label: locale === "zh-CN" ? "待审批" : "Need approval", value: selectedPendingApproval.length },
             { label: locale === "zh-CN" ? "可交接" : "Handoff-ready", value: selectedReadyForHandoff.length },
-            { label: "Web surface", value: webAssessment?.candidate_findings.length || 0 },
+            { label: locale === "zh-CN" ? "Web 候选" : "Web surface", value: webAssessment?.candidate_findings.length || 0 },
           ]}
           actions={
             <>
@@ -9151,14 +9285,18 @@ export default function App() {
             </>
           }
         >
-          <Badge tone={assetGraph ? "ok" : "neutral"}>{assetGraph ? `${assetGraph.nodes.length} graph nodes` : "no graph"}</Badge>
-          <Badge tone={lastWebProbe ? "ok" : "neutral"}>{lastWebProbe ? "probe ready" : "probe pending"}</Badge>
-          <Badge tone={missingWebTools.length ? "warn" : "ok"}>{missingWebTools.length ? `${missingWebTools.length} tools missing` : "tools ready"}</Badge>
+          <Badge tone={assetGraph ? "ok" : "neutral"}>
+            {assetGraph ? `${assetGraph.nodes.length} ${locale === "zh-CN" ? "图节点" : "graph nodes"}` : locale === "zh-CN" ? "资产图待生成" : "no graph"}
+          </Badge>
+          <Badge tone={lastWebProbe ? "ok" : "neutral"}>{lastWebProbe ? (locale === "zh-CN" ? "探测已完成" : "probe ready") : (locale === "zh-CN" ? "探测待执行" : "probe pending")}</Badge>
+          <Badge tone={missingWebTools.length ? "warn" : "ok"}>
+            {missingWebTools.length ? `${missingWebTools.length} ${locale === "zh-CN" ? "个工具缺失" : "tools missing"}` : locale === "zh-CN" ? "工具就绪" : "tools ready"}
+          </Badge>
         </WorkspaceOverview>
         <Panel title={t("panel.assets.title")} eyebrow={t("panel.assets.eyebrow")} span="span-8">
           <div className="form-grid three-col">
             <label>
-              Asset type
+              {locale === "zh-CN" ? "资产类型" : "Asset type"}
               <select value={assetForm.assetType} onChange={(event) => setAssetForm({ ...assetForm, assetType: event.target.value })}>
                 {["subdomain", "url", "ip", "service"].map((type) => (
                   <option key={type} value={type}>
@@ -9168,11 +9306,11 @@ export default function App() {
               </select>
             </label>
             <label>
-              Value
+              {locale === "zh-CN" ? "资产值" : "Value"}
               <input value={assetForm.value} onChange={(event) => setAssetForm({ ...assetForm, value: event.target.value })} />
             </label>
             <label>
-              Risk flag
+              {locale === "zh-CN" ? "风险标记" : "Risk flag"}
               <select value={assetForm.riskFlag} onChange={(event) => setAssetForm({ ...assetForm, riskFlag: event.target.value })}>
                 {["", "cdn", "shared_ip", "cross_domain_redirect", "third_party_saas"].map((flag) => (
                   <option key={flag || "none"} value={flag}>
@@ -9183,26 +9321,26 @@ export default function App() {
             </label>
           </div>
           <div className="button-row">
-            <button onClick={() => runAction(ingestCandidateAsset, "Asset ingest failed")}>Ingest candidate</button>
+            <button onClick={() => runAction(ingestCandidateAsset, "Asset ingest failed")}>{locale === "zh-CN" ? "添加候选资产" : "Ingest candidate"}</button>
             <button disabled={!selectedAssetIds.length} onClick={() => runAction(approveSelectedAssets, "Approve failed")}>
-              Approve selected
+              {locale === "zh-CN" ? "批准所选" : "Approve selected"}
             </button>
             <button disabled={!selectedAssetIds.length} onClick={() => runAction(rejectSelectedAssets, "Reject failed")}>
-              Reject selected
+              {locale === "zh-CN" ? "拒绝所选" : "Reject selected"}
             </button>
-            <button onClick={() => setSelectedAssetIds(assets.map((asset) => asset.asset_id))}>Select all</button>
-            <button onClick={() => setSelectedAssetIds([])}>Clear</button>
+            <button onClick={() => setSelectedAssetIds(assets.map((asset) => asset.asset_id))}>{locale === "zh-CN" ? "全选" : "Select all"}</button>
+            <button onClick={() => setSelectedAssetIds([])}>{locale === "zh-CN" ? "清空" : "Clear"}</button>
           </div>
           <div className="table-shell">
             <table>
               <thead>
                 <tr>
                   <th></th>
-                  <th>Type</th>
-                  <th>Value</th>
-                  <th>Status</th>
-                  <th>Ownership</th>
-                  <th>Flags</th>
+                  <th>{locale === "zh-CN" ? "类型" : "Type"}</th>
+                  <th>{locale === "zh-CN" ? "值" : "Value"}</th>
+                  <th>{locale === "zh-CN" ? "状态" : "Status"}</th>
+                  <th>{locale === "zh-CN" ? "归属" : "Ownership"}</th>
+                  <th>{locale === "zh-CN" ? "标记" : "Flags"}</th>
                 </tr>
               </thead>
               <tbody>
@@ -9227,7 +9365,7 @@ export default function App() {
                   ))
                 ) : (
                   <tr>
-                    <td colSpan={6}>No assets yet.</td>
+                    <td colSpan={6}>{locale === "zh-CN" ? "暂无资产。" : "No assets yet."}</td>
                   </tr>
                 )}
               </tbody>
@@ -9235,81 +9373,94 @@ export default function App() {
           </div>
           <div className="gate-grid">
             <div className="gate-card">
-              <strong>Selected assets</strong>
+              <strong>{locale === "zh-CN" ? "已选择资产" : "Selected assets"}</strong>
               <span>{selectedAssets.length}</span>
-              <small>Operator-picked candidates for approval, probing or handoff.</small>
+              <small>{locale === "zh-CN" ? "用于审批、探测或交接的候选资产。" : "Operator-picked candidates for approval, probing or handoff."}</small>
             </div>
             <div className="gate-card">
-              <strong>Need approval</strong>
+              <strong>{locale === "zh-CN" ? "待审批" : "Need approval"}</strong>
               <span>{selectedPendingApproval.length}</span>
-              <small>Candidate/rejected assets cannot enter active Web probing.</small>
+              <small>{locale === "zh-CN" ? "候选资产需确认后进入主动探测。" : "Candidate/rejected assets cannot enter active Web probing."}</small>
             </div>
             <div className="gate-card">
-              <strong>Need Web assessment</strong>
+              <strong>{locale === "zh-CN" ? "待 Web 评估" : "Need Web assessment"}</strong>
               <span>{selectedMissingAssessment.length}</span>
-              <small>Web/domain targets need Web coverage; direct IP/service targets can continue after approval.</small>
+              <small>{locale === "zh-CN" ? "域名/Web 目标需先形成 Web surface；直连 IP/服务可审批后交接。" : "Web/domain targets need Web coverage; direct IP/service targets can continue after approval."}</small>
             </div>
             <div className="gate-card">
-              <strong>Handoff-ready</strong>
+              <strong>{locale === "zh-CN" ? "可交接" : "Handoff-ready"}</strong>
               <span>{selectedReadyForHandoff.length}</span>
-              <small>Approved direct Host or Web-covered assets can prepare isolated Host runs.</small>
+              <small>{locale === "zh-CN" ? "可生成隔离的 Host 深测任务。" : "Approved direct Host or Web-covered assets can prepare isolated Host runs."}</small>
             </div>
           </div>
 
-          <h3>Discovery and safe probes</h3>
+          <AdvancedSection
+            title={locale === "zh-CN" ? "主动探测控制" : "Discovery and safe probe controls"}
+            description={
+              locale === "zh-CN"
+                ? "用于被动发现、HTTP/Web surface 探测和 safe templates 验证；默认折叠，避免参数面板挤占资产结果。"
+                : "Controls passive discovery, HTTP/Web surface probing and safe-template validation; collapsed by default to keep results readable."
+            }
+            className=""
+          >
+          <h3>{locale === "zh-CN" ? "发现与安全探测" : "Discovery and safe probes"}</h3>
           <div className="tool-health">
             <div>
-              <strong>Passive recon tools</strong>
+              <strong>{locale === "zh-CN" ? "被动发现工具" : "Passive recon tools"}</strong>
               <div className="tool-badges">
                 {passiveTools.map((tool) => (
                   <Badge key={tool.binary} tone={tool.available ? "ok" : "warn"}>
                     {tool.binary}
                   </Badge>
                 ))}
-                {!passiveTools.length && <span className="muted">not inspected</span>}
+                {!passiveTools.length && <span className="muted">{locale === "zh-CN" ? "未检查" : "not inspected"}</span>}
               </div>
             </div>
             <div>
-              <strong>Web surface tools</strong>
+              <strong>{locale === "zh-CN" ? "Web 攻击面工具" : "Web surface tools"}</strong>
               <div className="tool-badges">
                 {webTools.map((tool) => (
                   <Badge key={tool.binary} tone={tool.available ? "ok" : "warn"}>
                     {tool.binary}
                   </Badge>
                 ))}
-                {!webTools.length && <span className="muted">not inspected</span>}
+                {!webTools.length && <span className="muted">{locale === "zh-CN" ? "未检查" : "not inspected"}</span>}
               </div>
             </div>
-            <button onClick={() => runAction(refreshGlobal, "Tool inspection failed")}>Refresh tool status</button>
+            <button onClick={() => runAction(refreshGlobal, "Tool inspection failed")}>{locale === "zh-CN" ? "刷新工具状态" : "Refresh tool status"}</button>
           </div>
           {(missingPassiveTools.length > 0 || missingWebTools.length > 0) && (
             <p className="muted">
-              Missing tools are allowed during dry-run, but real Kali execution should install/configure:{" "}
-              {[...missingPassiveTools, ...missingWebTools].join(", ")}.
+              {locale === "zh-CN"
+                ? `Dry-run 可继续；Kali 实测前建议安装/配置：${[...missingPassiveTools, ...missingWebTools].join(", ")}。`
+                : `Missing tools are allowed during dry-run, but real Kali execution should install/configure: ${[
+                    ...missingPassiveTools,
+                    ...missingWebTools,
+                  ].join(", ")}.`}
             </p>
           )}
           <div className="form-grid three-col">
             <label>
-              Passive connectors
+              {locale === "zh-CN" ? "被动连接器" : "Passive connectors"}
               <input
                 value={passiveForm.connectorNames}
                 onChange={(event) => setPassiveForm({ ...passiveForm, connectorNames: event.target.value })}
               />
             </label>
             <label>
-              Max probe assets
+              {locale === "zh-CN" ? "最大探测资产数" : "Max probe assets"}
               <input value={probeForm.maxAssets} onChange={(event) => setProbeForm({ ...probeForm, maxAssets: event.target.value })} />
             </label>
             <label>
-              Selection
-              <input readOnly value={`${selectedAssetIds.length} selected`} />
+              {locale === "zh-CN" ? "当前选择" : "Selection"}
+              <input readOnly value={locale === "zh-CN" ? `已选择 ${selectedAssetIds.length} 个` : `${selectedAssetIds.length} selected`} />
             </label>
           </div>
           <div className="toggle-grid">
             {[
-              ["Passive dry-run", passiveForm.dryRun, (value: boolean) => setPassiveForm({ ...passiveForm, dryRun: value })],
-              ["Ingest candidates", passiveForm.ingestCandidates, (value: boolean) => setPassiveForm({ ...passiveForm, ingestCandidates: value })],
-              ["Web dry-run", probeForm.dryRun, (value: boolean) => setProbeForm({ ...probeForm, dryRun: value })],
+              [locale === "zh-CN" ? "被动 dry-run" : "Passive dry-run", passiveForm.dryRun, (value: boolean) => setPassiveForm({ ...passiveForm, dryRun: value })],
+              [locale === "zh-CN" ? "写入候选资产" : "Ingest candidates", passiveForm.ingestCandidates, (value: boolean) => setPassiveForm({ ...passiveForm, ingestCandidates: value })],
+              [locale === "zh-CN" ? "Web dry-run" : "Web dry-run", probeForm.dryRun, (value: boolean) => setProbeForm({ ...probeForm, dryRun: value })],
               ["tlsx", probeForm.includeTlsx, (value: boolean) => setProbeForm({ ...probeForm, includeTlsx: value })],
               ["wafw00f", probeForm.includeWafw00f, (value: boolean) => setProbeForm({ ...probeForm, includeWafw00f: value })],
               ["cdncheck", probeForm.includeCdncheck, (value: boolean) => setProbeForm({ ...probeForm, includeCdncheck: value })],
@@ -9329,36 +9480,37 @@ export default function App() {
             ))}
           </div>
           <div className="button-row">
-            <button onClick={() => runAction(runPassiveDiscovery, "Passive discovery failed")}>Run passive discovery</button>
+            <button onClick={() => runAction(runPassiveDiscovery, "Passive discovery failed")}>{locale === "zh-CN" ? "运行被动发现" : "Run passive discovery"}</button>
             <button
               className="primary"
               disabled={!selectedAssets.length || selectedPendingApproval.length > 0}
               onClick={() => runAction(runWebSurfaceProbe, "Web probe failed")}
             >
-              Run Web surface probe
+              {locale === "zh-CN" ? "运行 Web 攻击面探测" : "Run Web surface probe"}
             </button>
             <button disabled={!selectedReadyForHandoff.length} onClick={() => runAction(previewHandoff, "Handoff preview failed")}>
-              Preview handoff
+              {locale === "zh-CN" ? "预览交接" : "Preview handoff"}
             </button>
             <button disabled={!selectedReadyForHandoff.length} onClick={() => runAction(prepareHostRuns, "Prepare Host run failed")}>
-              Prepare Host run
+              {locale === "zh-CN" ? "创建 Host 任务" : "Prepare Host run"}
             </button>
           </div>
+          </AdvancedSection>
         </Panel>
 
         <Panel title={t("panel.webAssessment.title")} eyebrow={t("panel.webAssessment.eyebrow")} span="span-4">
           {webAssessment?.assessment_present ? (
             <>
               <div className="metric-grid">
-                <span>{webAssessment.asset_ids.length} assessed assets</span>
+                <span>{webAssessment.asset_ids.length} {locale === "zh-CN" ? "个已评估资产" : "assessed assets"}</span>
                 <span>{webAssessment.web_surface.urls.length} URLs</span>
-                <span>{webAssessment.candidate_findings.length} candidates</span>
-                <span>{webAssessment.evidence_refs.length} evidence refs</span>
+                <span>{webAssessment.candidate_findings.length} {locale === "zh-CN" ? "个候选发现" : "candidates"}</span>
+                <span>{webAssessment.evidence_refs.length} {locale === "zh-CN" ? "条证据引用" : "evidence refs"}</span>
               </div>
               {lastWebProbe ? (
                 <div className="agent-run-card">
                   <div>
-                    <span className="eyebrow">Latest Web Agent run</span>
+                    <span className="eyebrow">{locale === "zh-CN" ? "最近 Web Agent 运行" : "Latest Web Agent run"}</span>
                     <p className="muted">
                       {lastWebProbe.run.run_id} · context{" "}
                       {compact(lastWebProbe.run.agent_context?.context_fingerprint || "-", 18)}
@@ -9380,8 +9532,9 @@ export default function App() {
                           <Badge tone={report.status}>{report.status}</Badge>
                         </div>
                         <small>
-                          planned {report.planned_command_count} / executed {report.executed_command_count} / failures{" "}
-                          {report.failure_count}
+                          {locale === "zh-CN" ? "计划" : "planned"} {report.planned_command_count} /{" "}
+                          {locale === "zh-CN" ? "已执行" : "executed"} {report.executed_command_count} /{" "}
+                          {locale === "zh-CN" ? "失败" : "failures"} {report.failure_count}
                         </small>
                         {report.recommended_next_steps.length ? (
                           <p className="muted">{report.recommended_next_steps.slice(0, 2).join(" / ")}</p>
@@ -9391,7 +9544,7 @@ export default function App() {
                   </div>
                   {lastWebProbe.run.command_failures.length ? (
                     <>
-                      <h3>Failure attribution</h3>
+                      <h3>{locale === "zh-CN" ? "失败归因" : "Failure attribution"}</h3>
                       <ul className="compact-list">
                         {lastWebProbe.run.command_failures.slice(0, 4).map((failure) => (
                           <li key={`${failure.asset_id}-${failure.tool_name}-${failure.failure_category}`}>
@@ -9405,7 +9558,7 @@ export default function App() {
                   {lastWebProbe.run.repair_plan && lastWebProbe.run.repair_plan.action_count ? (
                     <div className="repair-plan">
                       <div className="worker-report-head">
-                        <h3>Repair plan</h3>
+                        <h3>{locale === "zh-CN" ? "修复计划" : "Repair plan"}</h3>
                         <Badge tone={lastWebProbe.run.repair_plan.requires_user_confirmation ? "warn" : "ok"}>
                           {lastWebProbe.run.repair_plan.status}
                         </Badge>
@@ -9416,7 +9569,7 @@ export default function App() {
                           <li key={action.action_id}>
                             <strong>{action.title}</strong>{" "}
                             <Badge tone={action.requires_user_confirmation ? "warn" : "ready"}>
-                              {action.requires_user_confirmation ? "user review" : "agent retry"}
+                              {action.requires_user_confirmation ? (locale === "zh-CN" ? "用户确认" : "user review") : (locale === "zh-CN" ? "Agent 重试" : "agent retry")}
                             </Badge>
                             <br />
                             <span className="muted">
@@ -9430,14 +9583,14 @@ export default function App() {
                   ) : null}
                 </div>
               ) : null}
-              <h3>Technologies</h3>
+              <h3>{locale === "zh-CN" ? "技术栈" : "Technologies"}</h3>
               <p className="muted">{webAssessment.web_surface.technologies.join(", ") || "-"}</p>
-              <h3>Attack surface</h3>
+              <h3>{locale === "zh-CN" ? "攻击面" : "Attack surface"}</h3>
               <div className="surface-grid">
                 <span>API {webAssessment.web_surface.api_endpoints.length}</span>
-                <span>Admin {webAssessment.web_surface.admin_interfaces.length}</span>
-                <span>Login {webAssessment.web_surface.login_interfaces.length}</span>
-                <span>Exposure {webAssessment.web_surface.exposure_signals.length}</span>
+                <span>{locale === "zh-CN" ? "后台" : "Admin"} {webAssessment.web_surface.admin_interfaces.length}</span>
+                <span>{locale === "zh-CN" ? "登录" : "Login"} {webAssessment.web_surface.login_interfaces.length}</span>
+                <span>{locale === "zh-CN" ? "暴露面" : "Exposure"} {webAssessment.web_surface.exposure_signals.length}</span>
               </div>
               <ul className="compact-list">
                 {[
@@ -9449,7 +9602,7 @@ export default function App() {
                   <li key={item}>{compact(item, 90)}</li>
                 ))}
               </ul>
-              <h3>Findings</h3>
+              <h3>{locale === "zh-CN" ? "安全候选" : "Findings"}</h3>
               <ul className="compact-list">
                 {webAssessment.candidate_findings.map((finding: CandidateFinding) => (
                   <li key={finding.finding_id}>
@@ -9457,9 +9610,10 @@ export default function App() {
                   </li>
                 ))}
               </ul>
-              <h3>Asset graph</h3>
+              <h3>{locale === "zh-CN" ? "资产关系图" : "Asset graph"}</h3>
               <p className="muted">
-                {assetGraph?.nodes.length || 0} nodes / {assetGraph?.edges.length || 0} relation edges
+                {assetGraph?.nodes.length || 0} {locale === "zh-CN" ? "个节点" : "nodes"} / {assetGraph?.edges.length || 0}{" "}
+                {locale === "zh-CN" ? "条关系边" : "relation edges"}
               </p>
               <AssetGraphViz
                 graph={assetGraph}
@@ -9468,16 +9622,20 @@ export default function App() {
               />
             </>
           ) : (
-            <Empty>Run Web surface probe for Web/domain targets, or approve a direct IP/service target for Stage 2.</Empty>
+            <Empty>
+              {locale === "zh-CN"
+                ? "请先对 Web/域名目标运行 Web 攻击面探测；直连 IP/服务目标可批准后进入 Stage 2。"
+                : "Run Web surface probe for Web/domain targets, or approve a direct IP/service target for Stage 2."}
+            </Empty>
           )}
         </Panel>
 
         <Panel title={t("panel.actions.title")} eyebrow={t("panel.actions.eyebrow")} span="span-4">
           <div className="metric-grid">
-            <span>{agentActionMetrics.total || agentActions.length} total</span>
-            <span>{agentActionMetrics.awaiting_user || 0} awaiting user</span>
-            <span>{agentActionMetrics.ready_for_retry || 0} ready retry</span>
-            <span>{agentActionMetrics.auto_retry_eligible || 0} auto-safe</span>
+            <span>{agentActionMetrics.total || agentActions.length} {locale === "zh-CN" ? "总数" : "total"}</span>
+            <span>{agentActionMetrics.awaiting_user || 0} {locale === "zh-CN" ? "待用户确认" : "awaiting user"}</span>
+            <span>{agentActionMetrics.ready_for_retry || 0} {locale === "zh-CN" ? "可重试" : "ready retry"}</span>
+            <span>{agentActionMetrics.auto_retry_eligible || 0} {locale === "zh-CN" ? "自动安全" : "auto-safe"}</span>
           </div>
           {agentActions.length ? (
             <ul className="compact-list">
@@ -9506,19 +9664,19 @@ export default function App() {
                       disabled={busy || terminal || action.status === "ready_for_retry"}
                       onClick={() => runAction(() => decideAgentAction(action, "approve"), "Agent action approval failed")}
                     >
-                      Approve
+                      {locale === "zh-CN" ? "批准" : "Approve"}
                     </button>
                     <button
                       disabled={busy || terminal}
                       onClick={() => runAction(() => decideAgentAction(action, "reject"), "Agent action rejection failed")}
                     >
-                      Reject
+                      {locale === "zh-CN" ? "拒绝" : "Reject"}
                     </button>
                       <button
                         disabled={busy || terminal}
                         onClick={() => runAction(() => decideAgentAction(action, "complete"), "Agent action completion failed")}
                       >
-                        Complete
+                        {locale === "zh-CN" ? "完成" : "Complete"}
                       </button>
                       {isWebRetryAction ? (
                         <>
@@ -9526,14 +9684,14 @@ export default function App() {
                             disabled={busy || action.status !== "ready_for_retry"}
                             onClick={() => runAction(() => previewAgentActionRetry(action), "Retry preview failed")}
                           >
-                            Preview retry
+                            {locale === "zh-CN" ? "预览重试" : "Preview retry"}
                           </button>
                           <button
                             className="primary"
                             disabled={busy || action.status !== "ready_for_retry"}
                             onClick={() => runAction(() => runAgentActionRetry(action), "Safe retry failed")}
                           >
-                            Run safe retry
+                            {locale === "zh-CN" ? "执行安全重试" : "Run safe retry"}
                           </button>
                         </>
                       ) : null}
@@ -9543,7 +9701,7 @@ export default function App() {
                           disabled={busy || terminal || action.status !== "ready_for_retry"}
                           onClick={() => runAction(() => retryRuntimeTaskFromAction(action), "Runtime task retry failed")}
                         >
-                          Retry runtime task
+                          {locale === "zh-CN" ? "重试运行任务" : "Retry runtime task"}
                         </button>
                       ) : null}
                       {isHostAction ? (
@@ -9552,7 +9710,7 @@ export default function App() {
                             disabled={busy}
                             onClick={() => runAction(() => focusHostAgentAction(action), "Focus Host run failed")}
                           >
-                            Focus Host run
+                            {locale === "zh-CN" ? "定位 Host 任务" : "Focus Host run"}
                           </button>
                           {action.action_type === "prepare_host_resume" ? (
                             <button
@@ -9560,7 +9718,7 @@ export default function App() {
                               disabled={busy || terminal}
                               onClick={() => runAction(() => prepareResumeFromHostAction(action), "Prepare Host resume failed")}
                             >
-                              Prepare resume
+                              {locale === "zh-CN" ? "准备恢复" : "Prepare resume"}
                             </button>
                           ) : null}
                           {action.action_type === "sync_host_evidence" ? (
@@ -9569,7 +9727,7 @@ export default function App() {
                               disabled={busy || terminal}
                               onClick={() => runAction(() => syncHostEvidenceFromAction(action), "Sync Host evidence failed")}
                             >
-                              Sync evidence
+                              {locale === "zh-CN" ? "同步证据" : "Sync evidence"}
                             </button>
                           ) : null}
                         </>
@@ -9580,18 +9738,22 @@ export default function App() {
               })}
             </ul>
           ) : (
-            <Empty>No repair/action candidates yet. Failed Web or Host Agent steps will create reviewable actions here.</Empty>
+            <Empty>
+              {locale === "zh-CN"
+                ? "暂无待处理动作。Web 或 Host Agent 的失败修复和人工确认会出现在这里。"
+                : "No repair/action candidates yet. Failed Web or Host Agent steps will create reviewable actions here."}
+            </Empty>
           )}
           {agentActionRetryPreview ? (
             <div className="retry-preview">
               <div className="worker-report-head">
-                <strong>Retry preview</strong>
+                <strong>{locale === "zh-CN" ? "重试预览" : "Retry preview"}</strong>
                 <Badge tone={agentActionRetryPreview.ready ? "ok" : "warn"}>
-                  {agentActionRetryPreview.ready ? "ready" : "blocked"}
+                  {agentActionRetryPreview.ready ? (locale === "zh-CN" ? "就绪" : "ready") : (locale === "zh-CN" ? "阻断" : "blocked")}
                 </Badge>
               </div>
               <p className="muted">
-                assets {agentActionRetryPreview.asset_ids.length} · commands{" "}
+                {locale === "zh-CN" ? "资产" : "assets"} {agentActionRetryPreview.asset_ids.length} · {locale === "zh-CN" ? "命令" : "commands"}{" "}
                 {agentActionRetryPreview.planned_commands.length}
               </p>
               {agentActionRetryPreview.blockers.length ? (
@@ -9616,7 +9778,7 @@ export default function App() {
 
         <div className="workspace-slot" data-workspace="knowledge">
         <WorkspaceOverview
-          eyebrow="Knowledge / RAG"
+          eyebrow={locale === "zh-CN" ? "知识增强 / RAG" : "Knowledge / RAG"}
           title={locale === "zh-CN" ? "Knowledge 知识库" : "Knowledge Base"}
           description={
             locale === "zh-CN"
@@ -9641,10 +9803,10 @@ export default function App() {
           }
         >
           <Badge tone={knowledgeCatalog.some((entry) => entry.source.status === "active") ? "ok" : "neutral"}>
-            active {knowledgeCatalog.filter((entry) => entry.source.status === "active").length}
+            {locale === "zh-CN" ? "启用来源" : "active"} {knowledgeCatalog.filter((entry) => entry.source.status === "active").length}
           </Badge>
-          <Badge tone={lastOnlineSearch ? "ok" : "neutral"}>{lastOnlineSearch?.search.provider || "online gateway"}</Badge>
-          <Badge tone={knowledgeIndexRuns.length ? "ok" : "neutral"}>{knowledgeIndexRuns[0]?.backend || "index idle"}</Badge>
+          <Badge tone={lastOnlineSearch ? "ok" : "neutral"}>{lastOnlineSearch?.search.provider || (locale === "zh-CN" ? "联网网关待机" : "online gateway")}</Badge>
+          <Badge tone={knowledgeIndexRuns.length ? "ok" : "neutral"}>{knowledgeIndexRuns[0]?.backend || (locale === "zh-CN" ? "索引待机" : "index idle")}</Badge>
         </WorkspaceOverview>
         <KnowledgeGatewayPanel
           knowledgeForm={knowledgeForm}
@@ -9680,7 +9842,7 @@ export default function App() {
 
         <div className="workspace-slot" data-workspace="skills">
         <WorkspaceOverview
-          eyebrow="Skills / Experience"
+          eyebrow={locale === "zh-CN" ? "经验复用 / Skills" : "Skills / Experience"}
           title={locale === "zh-CN" ? "Skills 经验库" : "Skills"}
           description={
             locale === "zh-CN"
@@ -9705,9 +9867,11 @@ export default function App() {
             </>
           }
         >
-          <Badge tone={selectedSkillRefs.length ? "ok" : "neutral"}>{selectedSkillRefs.length ? "skills loaded" : "not loaded"}</Badge>
-          <Badge tone={skillDrafts.length ? "warn" : "neutral"}>{skillDrafts.length} drafts</Badge>
-          <Badge tone={approvedSkills.length ? "ok" : "neutral"}>{approvedSkills.length} approved</Badge>
+          <Badge tone={selectedSkillRefs.length ? "ok" : "neutral"}>
+            {selectedSkillRefs.length ? (locale === "zh-CN" ? "已加载" : "skills loaded") : (locale === "zh-CN" ? "未加载" : "not loaded")}
+          </Badge>
+          <Badge tone={skillDrafts.length ? "warn" : "neutral"}>{skillDrafts.length} {locale === "zh-CN" ? "个草稿" : "drafts"}</Badge>
+          <Badge tone={approvedSkills.length ? "ok" : "neutral"}>{approvedSkills.length} {locale === "zh-CN" ? "个已发布" : "approved"}</Badge>
         </WorkspaceOverview>
         <SkillBoardPanel
           runAction={runAction}
@@ -9743,7 +9907,7 @@ export default function App() {
 
         <div className="workspace-slot" data-workspace="host">
         <WorkspaceOverview
-          eyebrow="Stage 2 / Host Pentest"
+          eyebrow={locale === "zh-CN" ? "阶段二 / Host 深测" : "Stage 2 / Host Pentest"}
           title={locale === "zh-CN" ? "Host 深测与 Checkpoint" : "Host Pentest & Checkpoints"}
           description={
             locale === "zh-CN"
@@ -9751,9 +9915,9 @@ export default function App() {
               : "Manage Host pentest results, PoC/proof-loop, Command Primitive, evidence sync, checkpoint recovery and mid-state forks for approved targets."
           }
           metrics={[
-            { label: locale === "zh-CN" ? "Host runs" : "Host runs", value: hostRuns.length },
+            { label: locale === "zh-CN" ? "Host 任务" : "Host runs", value: hostRuns.length },
             { label: locale === "zh-CN" ? "已选择" : "Selected", value: selectedHostRun ? compact(selectedHostRun.run_id, 12) : "-" },
-            { label: "Evidence", value: evidenceRefs.length },
+            { label: locale === "zh-CN" ? "证据" : "Evidence", value: evidenceRefs.length },
             { label: "Checkpoint", value: hostRunRecovery?.checkpoint_summaries.length || selectedHostEvidenceRecovery?.checkpoint_summaries.length || 0 },
             { label: locale === "zh-CN" ? "待门控" : "Gates", value: selectedHostActionGateIds.length },
           ]}
@@ -9768,9 +9932,9 @@ export default function App() {
             </>
           }
         >
-          <Badge tone={hostModelReady ? "ok" : "warn"}>{hostModelReady ? "host model ready" : "model missing"}</Badge>
-          <Badge tone={selectedHostEvidenceSync ? "ok" : "neutral"}>{selectedHostEvidenceSync ? "evidence synced" : "no sync"}</Badge>
-          <Badge tone={hostStageState ? "ok" : "neutral"}>{hostStageState ? hostStageState.state.phase || "host graph" : "no host graph"}</Badge>
+          <Badge tone={hostModelReady ? "ok" : "warn"}>{hostModelReady ? (locale === "zh-CN" ? "Host 模型就绪" : "host model ready") : (locale === "zh-CN" ? "模型未配置" : "model missing")}</Badge>
+          <Badge tone={selectedHostEvidenceSync ? "ok" : "neutral"}>{selectedHostEvidenceSync ? (locale === "zh-CN" ? "证据已同步" : "evidence synced") : (locale === "zh-CN" ? "未同步证据" : "no sync")}</Badge>
+          <Badge tone={hostStageState ? "ok" : "neutral"}>{hostStageState ? hostStageState.state.phase || "host graph" : locale === "zh-CN" ? "Host 图待生成" : "no host graph"}</Badge>
         </WorkspaceOverview>
         <HostEvidencePanel
           hostModelReady={hostModelReady}
@@ -9842,7 +10006,7 @@ export default function App() {
 
         <div className="workspace-slot" data-workspace="reports">
         <WorkspaceOverview
-          eyebrow="Evidence / Report"
+          eyebrow={locale === "zh-CN" ? "证据 / 报告" : "Evidence / Report"}
           title={locale === "zh-CN" ? "报告与证据" : "Reports & Evidence"}
           description={
             locale === "zh-CN"
@@ -9850,10 +10014,10 @@ export default function App() {
               : "Manage Evidence Explorer, audit trail, asset discovery path, Host attack chain and Markdown reports across tasks, assets and engagements."
           }
           metrics={[
-            { label: "Evidence", value: evidenceRefs.length },
+            { label: locale === "zh-CN" ? "证据" : "Evidence", value: evidenceRefs.length },
             { label: locale === "zh-CN" ? "审计事件" : "Audit events", value: events.length },
-            { label: locale === "zh-CN" ? "报告状态" : "Report", value: report ? "ready" : "draft" },
-            { label: locale === "zh-CN" ? "实时轨迹" : "Live feed", value: eventStreamConnected ? "on" : "off" },
+            { label: locale === "zh-CN" ? "报告状态" : "Report", value: report ? (locale === "zh-CN" ? "就绪" : "ready") : (locale === "zh-CN" ? "草稿" : "draft") },
+            { label: locale === "zh-CN" ? "实时轨迹" : "Live feed", value: eventStreamConnected ? (locale === "zh-CN" ? "开启" : "on") : (locale === "zh-CN" ? "关闭" : "off") },
           ]}
           actions={
             <>
