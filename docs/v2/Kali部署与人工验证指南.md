@@ -1,131 +1,346 @@
-﻿# NetSec Agent V2 Kali 部署与人工验证指南
+# NetSec Agent V2 Kali 部署与人工验证指南（最新版）
 
-状态：alpha 验证入口  
-目标：让操作者可以把当前 V2 项目移动到 Kali VM，启动控制面，在浏览器里验证“域名输入 → 资产发现 → Web 攻击面 → 用户确认 → Web 安全候选 → 选择目标 → Host Agent 深测”的两阶段流程。
+状态：Kali 首轮实机部署与人工验证入口
+适用场景：从 Windows 开发目录直接复制整个项目到 Kali，完成环境安装、Web 控制面启动、Knowledge/Skill/模型配置、两阶段 Agent 流程验证，以及真实 Kali 工具执行前的分层检查。
 
-## 1. Windows 主机打包
+本指南以当前 V2 项目真实依赖为准。NetSec Agent V2 不是“只需要 Kali 工具”的单脚本项目，它包含：
 
-在 Windows 仓库根目录运行：
+| 层级 | 是否必须 | 作用 |
+| --- | --- | --- |
+| Python 3.13+ / venv / pip | 必须 | FastAPI 控制面、Agent runtime、LangGraph/LangChain、Knowledge/Skill、Host adapter |
+| Node.js / npm | 必须，若使用新版 Web UI | 构建 React/Vite Operator Console，访问 `/app/` |
+| SQLite | 推荐首测必用 | 控制面状态、任务、Knowledge catalog、Skill、报告、恢复信息持久化 |
+| PostgreSQL/pgvector | 可选/后续生产化验证 | 生产级数据库与向量库方向；当前首测不必卡在这一步 |
+| Ollama + bge-m3 | 可选但推荐 | 本地 Knowledge embedding/reindex |
+| LLM provider/API key | 真实 Agent 必须 | DeepSeek、OpenAI-compatible、Ollama、vLLM、OpenRouter 等 provider |
+| Kali 安全工具 | 真实工具执行必须 | subfinder、httpx、nmap、nuclei、katana、Metasploit 等 |
 
-```powershell
-powershell -ExecutionPolicy Bypass -File ./deploy/scripts/host/package-v2-for-kali.ps1
-```
-
-脚本使用 `git archive HEAD` 生成 zip 包，只包含已提交源码，不包含 `ref/`、`artifacts/`、运行证据、模型缓存、数据库卷或 secrets。
-打包时会把 `NETSEC_PACKAGE_MANIFEST.json` 和 `NETSEC_SBOM.cdx.json` 写入 zip，并在 zip 旁生成 `.manifest.json`、`.sbom.cdx.json` 与 `.sha256` sidecar。manifest 记录来源 branch/commit、必需路径、Kali 入口脚本、验证命令和明确排除的运行态目录；SBOM 以 CycloneDX 风格记录 Python/Web 依赖、NOTICE 和 upstream manifest 元数据；`.sha256` 用于复制到 Kali 后核对包完整性。
-
-如果准备正式迁移，推荐先在 Windows 侧跑聚合 release gate：
-
-```powershell
-powershell -ExecutionPolicy Bypass -File ./deploy/scripts/host/prepare-v2-kali-release.ps1
-```
-
-该脚本会集中完成 Python 编译、release-focused 回归、React typecheck/build、Kali package dry-run、zip 内 manifest/SBOM 检查，并在包目录写出 `NETSEC_V2_WINDOWS_TO_KALI_PREFLIGHT.json` 与 `NETSEC_V2_KALI_HANDOFF.md`。只有临时开发演练时才使用 `-AllowDirty -PackageAllowDirty`；正式迁移包应来自 clean HEAD。
-
-生成路径示例：
+首轮目标不是马上打靶，而是按顺序确认：
 
 ```text
-artifacts\packages\netsec-agent-v2-codex-v2-development-<commit>.zip
-artifacts\packages\netsec-agent-v2-codex-v2-development-<commit>.zip.manifest.json
-artifacts\packages\netsec-agent-v2-codex-v2-development-<commit>.zip.sbom.cdx.json
-artifacts\packages\netsec-agent-v2-codex-v2-development-<commit>.zip.sha256
+目录复制干净
+  ↓
+Python / Web / DB / Knowledge / Tooling 环境就绪
+  ↓
+控制面启动，/app/ 可访问
+  ↓
+模型、Knowledge、Skill 可配置与检索
+  ↓
+Engagement → 资产发现 → 审批 → Web surface → Handoff → Host run 准备
+  ↓
+Agent worker dry-run → 真实 LLM 不执行工具 → 真实 LLM + 真实工具
 ```
 
-把 zip、`.manifest.json`、`.sbom.cdx.json` 和 `.sha256` 一起复制到 Kali VM。
+所有真实扫描、验证和利用只能面向你确认授权的靶场或资产。
 
-## 2. Kali VM 解包
+---
 
-在 Kali VM 中：
+## 1. 从 Windows 复制项目目录
+
+你可以直接复制整个目录到 Kali，不必使用打包脚本。
+
+PowerShell 示例：
+
+```powershell
+scp -r "C:\Users\kxahc\Desktop\netsec" kali@<KALI_IP>:~/netsec
+```
+
+如果你想减少复制体积，可以在复制时排除运行产物；不要删除 Windows 源目录里的 `ref/`，它是你保留的参考资料：
 
 ```bash
-mkdir -p ~/netsec-v2
-unzip netsec-agent-v2-*.zip -d ~/netsec-v2
-cd ~/netsec-v2
+rsync -av \
+  --exclude runtime \
+  --exclude artifacts \
+  --exclude .pytest_cache \
+  --exclude apps/web/node_modules \
+  --exclude apps/web/dist \
+  ./netsec/ kali@<KALI_IP>:~/netsec/
 ```
 
-解包后先做只读包校验：
+`ref/` 不参与运行，也不进 git。保留它不会影响系统启动；空间有限时可以在“复制命令”中排除。
+
+到 Kali 后：
+
+```bash
+cd ~/netsec
+test -f pyproject.toml
+test -d services/api/netsec_control_plane
+test -d apps/web
+```
+
+如果 shell 脚本因为 Windows 换行出错：
+
+```bash
+sudo apt install -y dos2unix
+find deploy/scripts/kali -name '*.sh' -exec dos2unix {} +
+chmod +x deploy/scripts/kali/*.sh
+```
+
+可选：如果你使用的是 zip 包而不是直接复制目录，再运行包校验：
 
 ```bash
 bash deploy/scripts/kali/verify-v2-package.sh
 ```
 
-该校验不会安装依赖、不会启动服务、不会调用模型或 Kali 工具；它只确认 manifest/SBOM schema、关键源码/文档/部署入口是否存在、运行态目录是否误混入包，以及 shell 入口脚本是否语法有效。刚解包时也可以使用更严格的清洁检查：
+直接复制目录时没有 `NETSEC_PACKAGE_MANIFEST.json` 是正常的，不需要跑 package verifier。
+
+---
+
+## 2. 安装 Kali 基础环境
+
+先安装基础包：
 
 ```bash
-bash deploy/scripts/kali/verify-v2-package.sh --strict-clean
+sudo apt update
+sudo apt install -y \
+  git curl jq ripgrep unzip build-essential pkg-config \
+  python3 python3-venv python3-pip python3-dev \
+  nodejs npm \
+  sqlite3
 ```
 
-校验通过后，建议立即运行只读工具链预检：
+检查 Python：
 
 ```bash
-bash deploy/scripts/kali/check-tooling.sh --json
+python3 --version
 ```
 
-该输出使用 `netsec.v2.kali_tooling_check/1` schema，按 runtime、passive discovery、Web surface、boundary detection、safe validation、Host stage 和 sandbox 等阶段列出工具路径、版本、缺失项、安装提示和 identity warning。它不执行扫描、不安装包、不启动服务、不调用模型。
-
-## 3. Kali 端安装与预检
-
-运行：
+当前项目 `pyproject.toml` 要求 Python `>=3.13`。如果 Kali 的 `python3` 低于 3.13，不要改坏系统 Python，使用单独的 Python 3.13 解释器创建 venv：
 
 ```bash
-bash deploy/scripts/kali/bootstrap-v2-control-plane.sh
+python3.13 --version
+python3.13 -m venv .venv
 ```
 
-该脚本会：
+如果系统没有 `python3.13`，可选择 Kali/apt 可用的 Python 3.13 包、pyenv、源码安装或你已有的 3.13 运行时。原则是：项目 venv 用 Python 3.13+，系统 Python 保持不动。
 
-- 创建 `.venv`
-- 安装 `requirements.txt`
-- 安装当前仓库为 editable 包
-- 运行 V2 聚焦测试
-- 检查常用 Kali/Web 安全工具是否在 PATH 中
-- 打印控制面启动命令
-
-也可以先只做语法检查：
+激活 venv 并安装 Python 依赖：
 
 ```bash
-bash -n deploy/scripts/kali/bootstrap-v2-control-plane.sh
+source .venv/bin/activate
+python -m pip install --upgrade pip setuptools wheel
+python -m pip install -r requirements.txt
+python -m pip install -e .
 ```
 
-### 3.0 本地 runtime 配置
+快速确认核心包可 import：
 
-仓库默认 `configs/lab.example.yaml` 保持目标无关。真实授权范围、Metasploit RPC、模型/OSINT/API 凭据等应写入本地复制文件或 Web runtime secret，不要提交到 git：
+```bash
+python - <<'PY'
+import fastapi, uvicorn, sqlalchemy, langchain, langgraph, litellm
+import netsec_control_plane, netsec_agent_framework
+print("python runtime ok")
+PY
+```
+
+如果出现 `No module named netsec_control_plane`，通常是 venv 没激活或忘了执行：
+
+```bash
+python -m pip install -e .
+```
+
+---
+
+## 3. 构建 React Web UI
+
+`apps/web/node_modules` 和 `apps/web/dist` 不应从 Windows 复制过来，Kali 上需要重新构建。
+
+```bash
+cd apps/web
+npm ci
+npm run typecheck
+npm run build
+cd ../..
+```
+
+构建成功后应存在：
+
+```bash
+test -f apps/web/dist/index.html
+```
+
+控制面启动后优先访问：
+
+```text
+http://127.0.0.1:8765/app/
+```
+
+如果没有构建 React，系统会回退到旧静态控制台：
+
+```text
+http://127.0.0.1:8765/console/operator-console.html
+```
+
+后续主要以 `/app/` 为产品级操作入口，CLI 只作为开发、维护和分层验证工具。
+
+如果 `npm ci` 或 `vite build` 因 Node 版本过低失败，建议安装 Node.js 20 LTS 或更高版本。可以用 Kali apt、NodeSource、nvm 或你本地常用方式安装。安装后重新确认：
+
+```bash
+node --version
+npm --version
+```
+
+---
+
+## 4. 本地 runtime 配置与 secrets
+
+复制本地配置文件：
 
 ```bash
 cp configs/lab.example.yaml configs/lab.local.yaml
+mkdir -p artifacts/dev runtime/secrets runtime/evidence logs
 ```
 
-在 `configs/lab.local.yaml` 中维护 `scope` 和 `integrations.metasploit`。本地托管的 Metasploit RPC 默认使用 `username: msf`、`password: netsec-pass`、`port: 55552`；如果你要覆盖默认密码，再设置 `password_env` 对应的环境变量：
+编辑：
 
 ```bash
-# 可选：只有覆盖 configs/lab.local.yaml 中的 password 时才需要
-export MSF_RPC_PASS='<local-msf-rpc-password>'
-python -m netsec_control_plane --host 127.0.0.1 --port 8765 --runtime-config configs/lab.local.yaml
+nano configs/lab.local.yaml
 ```
 
-如果 `integrations.metasploit.auto_start_rpc: true`，Host Agent 执行 Metasploit 工具前会在本机 loopback 上尝试启动 `msfrpcd`；如设为 `false`，系统只连接已有 RPC 服务并在未就绪时给出明确阻断原因。
+重点检查：
 
-### 3.1 Kali 工具链安装清单
+```yaml
+llm:
+  provider: deepseek_official
+  backend: auto
+  base_url: https://api.deepseek.com
+  api_path: /chat/completions
+  model: deepseek-v4-pro
+  auth_env: DEEPSEEK_API_KEY
 
-V2 alpha 目前已经接入被动发现 dry-run、Host handoff、Host run 启动和 V1 invocation。后续 Web Asset Agent 的真实执行会逐步用到更多工具；建议在 Kali 中按需准备：
+integrations:
+  metasploit:
+    enabled: true
+    adapter: rpc
+    auto_start_rpc: true
+    host: 127.0.0.1
+    port: 55552
+    ssl: false
+    uri: /api/
+    username: msf
+    password: netsec-pass
+```
 
-| 阶段 | 工具 | 用途 | 安装提示 | 验证命令 |
-| --- | --- | --- | --- | --- |
-| 被动发现 | `subfinder` | 子域枚举 | ProjectDiscovery go install 或 release 包 | `subfinder -version` |
-| 被动发现 | `amass` | 子域/ASN/OSINT | `sudo apt install amass` 或 OWASP release | `amass -version` |
-| DNS/HTTP | `httpx` | HTTP/HTTPS 存活与标题/技术栈探测 | ProjectDiscovery go install，注意不要混淆 Python `httpx` 包 | `httpx -version` |
-| DNS/TLS | `tlsx` | TLS 证书与握手信息 | ProjectDiscovery go install | `tlsx -version` |
-| 边界识别 | `wafw00f` | WAF 识别 | `sudo apt install wafw00f` 或 pipx | `wafw00f --version` |
-| 边界识别 | `cdncheck` | CDN/云边界判断 | ProjectDiscovery go install | `cdncheck -version` |
-| 端口/服务 | `naabu` | 快速端口探测 | ProjectDiscovery go install | `naabu -version` |
-| 端口/服务 | `nmap` | 服务复核与版本指纹 | Kali 默认或 `sudo apt install nmap` | `nmap --version` |
-| Web surface | `katana` | 爬取 URL、路径与入口 | ProjectDiscovery go install | `katana -version` |
-| 安全验证 | `nuclei` | safe templates、暴露面、弱配置候选验证；V2 Stage 1 默认限制 info/low/medium、exposure/misconfig/tech，并排除高危/侵入性标签 | ProjectDiscovery go install | `nuclei -version` |
-| Web 指纹 | `whatweb` | Web 技术栈辅助识别 | Kali 默认或 `sudo apt install whatweb` | `whatweb --version` |
-| Stage 2 | `msfconsole`/`msfrpcd` | V1 Host Agent 的 Metasploit 能力 | Kali 默认或 `sudo apt install metasploit-framework` | `msfconsole --version` |
-| 可选 Knowledge embedding | `ollama` + `bge-m3` | 本地 Knowledge embedding 索引 | 按 Ollama 官方方式安装后执行 `ollama pull bge-m3` | `ollama list` |
-| 可选截图 | Chromium/Playwright | 页面截图、可视化证据 | 后续 Web Surface worker 接入时安装 | `chromium --version` |
+`configs/lab.local.yaml` 是本地文件，不要提交 git。真实授权范围、模型 key、OSINT key、凭据、目标清单都应放在本地配置、Web runtime secret、系统 keyring 或运行时数据库中。
 
-ProjectDiscovery Go 工具可采用类似方式安装（以实际版本和 GOPATH 为准；若 Kali apt 的 Go 版本偏旧，优先使用官方 Go tarball、ProjectDiscovery release binary 或 Docker 镜像）：
+模型 key 可以先用环境变量：
+
+```bash
+export DEEPSEEK_API_KEY="你的 key"
+```
+
+也可以启动 Web 后在 Model Provider 页面配置。Web 配置中的 key 是 write-only，会写入本地 ignored secret，例如：
+
+```text
+runtime/secrets/model-provider.env
+```
+
+控制面和 Agent worker 会读取对应的 `auth_env`，但 API/事件/报告不会回显 key 值。
+
+---
+
+## 5. 数据库与 Knowledge/向量检索
+
+### 5.1 推荐首测：SQLite 持久化
+
+不要用纯内存做首轮完整验证。内存 store 重启会丢 Engagement、任务、Knowledge catalog、Skill 状态和报告。
+
+推荐启动时使用 SQLite：
+
+```bash
+mkdir -p artifacts/dev
+export NETSEC_V2_DATABASE_URL="sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3"
+```
+
+后续启动控制面时传：
+
+```bash
+--database-url "$NETSEC_V2_DATABASE_URL"
+```
+
+SQLite 足够验证：
+
+- Engagement / Scope / Assets
+- Worker task / session / pause / resume / fork
+- Knowledge catalog 与 index run
+- Skill draft / approved / deprecated / rollback
+- Evidence refs / Report preview / Audit events
+
+### 5.2 Knowledge 默认行为
+
+当前 Knowledge 层有三部分：
+
+- `knowledge/`：内置审核知识源，随源码迁移。
+- Knowledge Gateway：检索、引用、TTL、trust level、catalog 管理。
+- SQL/embedding：SQLite/PostgreSQL 存储 catalog、chunks、embedding_json、index runs。
+
+即使 embedding 关闭，系统仍可做本地 hybrid/关键词/metadata 检索。启用 embedding 后，检索质量更接近成熟 RAG。
+
+### 5.3 推荐本地 embedding：Ollama + bge-m3
+
+如果 Kali 上安装了 Ollama：
+
+```bash
+ollama pull bge-m3
+ollama list
+```
+
+控制面启动时加：
+
+```bash
+--knowledge-embedding-provider ollama \
+--knowledge-embedding-model bge-m3 \
+--knowledge-embedding-base-url http://127.0.0.1:11434
+```
+
+如果暂时没有 Ollama，可以先用：
+
+```bash
+--knowledge-embedding-provider disabled
+```
+
+`hash` provider 只用于离线测试和路径验证，不作为真实语义检索质量参考。
+
+### 5.4 PostgreSQL/pgvector 可选说明
+
+V2 的目标生产方向是 PostgreSQL/pgvector，但当前 Kali 首测不要求 pgvector。当前代码已经有 SQL store、Knowledge SQL schema、embedding provider、pgvector DDL 指引；实际检索路径可以先通过 SQLite + `embedding_json` 跑通。
+
+如果你要提前验证 PostgreSQL：
+
+```bash
+sudo apt install -y postgresql postgresql-contrib
+sudo systemctl enable --now postgresql
+sudo -u postgres createuser --pwprompt netsec
+sudo -u postgres createdb -O netsec netsec_v2
+```
+
+如果 Kali 源里有 pgvector 包，安装后创建扩展：
+
+```bash
+sudo -u postgres psql -d netsec_v2 -c 'CREATE EXTENSION IF NOT EXISTS vector;'
+```
+
+启动时使用：
+
+```bash
+export NETSEC_V2_DATABASE_URL='postgresql+psycopg://netsec:<password>@127.0.0.1:5432/netsec_v2'
+```
+
+如果 pgvector 包不可用，不要在首轮测试被它卡住，先用 SQLite 完成产品流程验证。
+
+---
+
+## 6. 安装 Kali 安全工具
+
+先安装 Kali/apt 常用工具：
+
+```bash
+sudo apt install -y \
+  nmap whatweb wafw00f amass metasploit-framework exploitdb \
+  ffuf gobuster sqlmap smbclient
+```
+
+安装 ProjectDiscovery 工具。Go 方式示例：
 
 ```bash
 sudo apt install -y golang-go
@@ -136,13 +351,172 @@ go install github.com/projectdiscovery/cdncheck/cmd/cdncheck@latest
 go install github.com/projectdiscovery/naabu/v2/cmd/naabu@latest
 go install github.com/projectdiscovery/katana/cmd/katana@latest
 go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest
-export PATH="$PATH:$HOME/go/bin"
+export PATH="$HOME/go/bin:$PATH"
 ```
 
-常用 API/OSINT/model key 建议先通过 Web 界面配置模型 key。当前 Web 已支持全局默认模型与角色级模型 Profile：Supervisor、Web Asset Intelligence、Host Pentest、Knowledge、Skill Distiller、Evidence Judge 可分别配置 provider/backend/model/base URL/API path/auth env/key、预算、工具调用上限和 fallback chain；key 只写入本地 ignored secret，不会回显。模型 runtime 默认 `backend=auto`，优先使用 LiteLLM 统一接入 OpenAI、Anthropic、Gemini、DeepSeek、Qwen/DashScope、Moonshot/Kimi、Zhipu/GLM、SiliconFlow、OpenRouter、Ollama、vLLM 和任意 OpenAI-compatible endpoint；如需排障，可显式切到 `litellm` 或 legacy backend。Knowledge Gateway 当前支持只读检索、运行时 catalog 和可选 embedding 索引，OSINT key 后续仍会接入 Knowledge/Connector 配置。当前也可先用环境变量准备：
+确认 `httpx` 是 ProjectDiscovery 版本，不是 Python 包同名命令：
 
 ```bash
-export DEEPSEEK_API_KEY="..."
+which httpx
+httpx -version
+httpx -h | grep -Ei 'projectdiscovery|status-code|tech-detect|json'
+```
+
+如果系统已有错误的 `httpx`，确保 `$HOME/go/bin` 在 PATH 前面：
+
+```bash
+export PATH="$HOME/go/bin:$PATH"
+```
+
+必要时也可以给工具注册表准备 `pd-httpx` 别名：
+
+```bash
+mkdir -p "$HOME/.local/bin"
+ln -sf "$HOME/go/bin/httpx" "$HOME/.local/bin/pd-httpx"
+export PATH="$HOME/.local/bin:$HOME/go/bin:$PATH"
+```
+
+更新 Nuclei templates 时请记录版本；Stage 1 默认只应使用 safe/non-destructive 验证：
+
+```bash
+nuclei -version
+nuclei -update-templates
+```
+
+运行只读工具预检：
+
+```bash
+bash deploy/scripts/kali/check-tooling.sh
+bash deploy/scripts/kali/check-tooling.sh --json
+```
+
+该脚本不会扫描目标、不会安装包、不会调用模型。它会检查 runtime、passive discovery、Web surface、boundary detection、safe validation、Host stage、sandbox 等工具状态。
+
+预检里常见工具含义：
+
+| 阶段 | 工具 | 作用 |
+| --- | --- | --- |
+| runtime | `python3`、`git`、`curl`、`jq`、`rg` | 控制面和维护命令 |
+| passive discovery | `subfinder`、`amass` | 子域、OSINT、候选资产 |
+| web surface | `httpx`、`tlsx`、`katana`、`ffuf`、`gobuster` | HTTP 存活、TLS、路径、入口识别 |
+| boundary detection | `wafw00f`、`cdncheck` | WAF/CDN/边界判断 |
+| safe validation | `nuclei` | safe templates、暴露面、弱配置候选 |
+| host bridge | `naabu`、`nmap` | 端口/服务复核 |
+| host stage | `msfconsole`、`msfrpcd`、`searchsploit`、`whatweb` | Host Pentest / Metasploit / 指纹 |
+| optional aux | `sqlmap`、`enum4linux-ng`、`netexec`、`smbclient`、`xfreerdp3` | 明确授权后的辅助验证 |
+
+OSINT 工具的 provider key 按各工具自己的配置方式维护，例如 subfinder provider config。没有 OSINT key 时系统仍能 dry-run 或跑低质量公开源，但发现效果会下降。
+
+---
+
+## 7. Metasploit RPC
+
+默认配置使用本地 loopback RPC：
+
+```yaml
+username: msf
+password: netsec-pass
+host: 127.0.0.1
+port: 55552
+ssl: false
+```
+
+如果 `auto_start_rpc: true`，Host Agent 会在需要 Metasploit 时尝试自动启动 `msfrpcd`。如果你想先手工验证：
+
+```bash
+msfconsole --version
+msfrpcd -U msf -P netsec-pass -a 127.0.0.1 -p 55552 -S
+```
+
+另开终端确认端口：
+
+```bash
+ss -ltnp | grep 55552
+```
+
+如果你改了密码，要同步修改 `configs/lab.local.yaml` 或对应 `MSF_RPC_PASS`。
+
+---
+
+## 8. 启动 V2 控制面
+
+推荐启动命令：
+
+```bash
+source .venv/bin/activate
+
+python -m netsec_control_plane \
+  --host 127.0.0.1 \
+  --port 8765 \
+  --runtime-config configs/lab.local.yaml \
+  --database-url sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3 \
+  --knowledge-embedding-provider ollama \
+  --knowledge-embedding-model bge-m3 \
+  --knowledge-embedding-base-url http://127.0.0.1:11434
+```
+
+如果暂时不启用 Ollama：
+
+```bash
+python -m netsec_control_plane \
+  --host 127.0.0.1 \
+  --port 8765 \
+  --runtime-config configs/lab.local.yaml \
+  --database-url sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3 \
+  --knowledge-embedding-provider disabled
+```
+
+浏览器打开：
+
+```text
+http://127.0.0.1:8765/app/
+```
+
+如果你从 Windows 宿主机访问 Kali VM，推荐 SSH tunnel：
+
+```bash
+ssh -L 8765:127.0.0.1:8765 kali@<KALI_IP>
+```
+
+然后在 Windows 浏览器打开：
+
+```text
+http://127.0.0.1:8765/app/
+```
+
+不要直接把控制面绑定到 `0.0.0.0`。当前 alpha 对非回环绑定有保护，只有显式 `--auth-enabled` 才允许非 loopback，但正式认证硬化仍要后续实机验证。
+
+健康检查：
+
+```bash
+curl http://127.0.0.1:8765/health
+curl http://127.0.0.1:8765/model-provider
+curl http://127.0.0.1:8765/model-provider/capabilities
+```
+
+---
+
+## 9. 模型 Provider 配置
+
+Web UI 是推荐配置入口：
+
+1. 打开 `/app/`。
+2. 进入 Model Provider / Runtime 配置区域。
+3. 配置全局默认模型。
+4. 按需为不同角色配置独立模型：
+   - Supervisor
+   - Web Asset Intelligence
+   - Host Pentest
+   - Knowledge
+   - Skill Distiller
+   - Evidence Judge
+
+建议首轮先使用一个稳定主模型，例如 DeepSeek/OpenAI-compatible provider，再配置一个本地 Ollama fallback。
+
+环境变量方式示例：
+
+```bash
+export DEEPSEEK_API_KEY="你的 key"
 export NETSEC_V2_LLM_BACKEND=auto
 export NETSEC_V2_LLM_PROVIDER=deepseek_official
 export NETSEC_V2_LLM_MODEL=deepseek-v4-pro
@@ -151,100 +525,258 @@ export NETSEC_V2_LLM_API_PATH=/chat/completions
 export NETSEC_V2_LLM_AUTH_ENV=DEEPSEEK_API_KEY
 ```
 
-V1/Host Agent 预检：
+当前系统通过 LiteLLM/兼容层接入多 provider。对 OpenAI-compatible 模型供应商，关键是配置：
+
+- `provider`
+- `backend`
+- `model`
+- `base_url`
+- `api_path`
+- `auth_env`
+- `api_key`
+- fallback chain
+
+只做本地配置检查，不调用真实模型：
 
 ```bash
-python -m agent doctor --json
-python -m agent list-tools
-```
-
-## 4. 启动 V2 控制面
-
-默认只绑定本机回环地址。快速验证可以使用内存 alpha store：
-
-```bash
-source .venv/bin/activate
-python -m netsec_control_plane --host 127.0.0.1 --port 8765
-```
-
-如果要验证重启恢复，使用本地 SQLite 开发库：
-
-```bash
-mkdir -p artifacts/dev
-python -m netsec_control_plane \
-  --host 127.0.0.1 \
-  --port 8765 \
-  --database-url sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3
-```
-
-如果希望启动时指定默认模型配置：
-
-```bash
-python -m netsec_control_plane \
-  --host 127.0.0.1 \
-  --port 8765 \
-  --model-provider deepseek_official \
-  --model-backend auto \
-  --model-name deepseek-v4-pro \
-  --model-base-url https://api.deepseek.com \
-  --model-api-path /chat/completions \
-  --model-auth-env DEEPSEEK_API_KEY
-```
-
-如果希望在 Kali 本地启用 Knowledge embedding 索引，可先准备 Ollama 与 `bge-m3`，然后带数据库启动控制面：
-
-```bash
-ollama pull bge-m3
-python -m netsec_control_plane \
-  --host 127.0.0.1 \
-  --port 8765 \
-  --database-url sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3 \
-  --knowledge-embedding-provider ollama \
-  --knowledge-embedding-model bge-m3 \
-  --knowledge-embedding-base-url http://127.0.0.1:11434
-```
-
-默认 `--knowledge-embedding-provider disabled`，不会强制依赖 Ollama。`hash` provider 只用于离线测试和降级验证，不作为生产语义检索模型。
-
-浏览器打开：
-
-```text
-先访问 `http://127.0.0.1:8765/app/`；如果还没有生成 React 构建，再退回 `http://127.0.0.1:8765/console/operator-console.html`
-```
-
-可选：检查 Kali 内被动发现工具可用性：
-
-```bash
-curl http://127.0.0.1:8765/web-intel/passive-discovery/tools
-```
-
-可选：检查模型配置状态。响应只会显示 env 名称、configured 状态、角色预算和 fallback 健康，不会返回 key：
-
-```bash
-curl http://127.0.0.1:8765/model-provider
-curl http://127.0.0.1:8765/model-provider/capabilities
 curl -X POST http://127.0.0.1:8765/model-provider:check \
   -H 'Content-Type: application/json' \
   -d '{"role":"host_pentest","live_probe":false,"actor_id":"operator"}'
 ```
 
-`/model-provider:check` 默认只做本地 capability/configured 检查，不调用真实 provider。Web 面板中的 `Live probe` 或 API 中 `live_probe=true` 才会发送极小模型连通性请求；迁移到 Kali 后建议先用非 live check 确认 provider/backend/key 解析，再用 live probe 单独验证真实 API。
+要测试真实连通性，再在 Web UI 或 API 中开启 live probe。live probe 会发送极小模型请求，建议在确认 key 和 base URL 正确后单独执行。
 
-### 4.1 可选：启动外部 Worker Pool runner
+---
 
-V2 当前已经有事件溯源的 Worker Pool Control。控制面负责保存 policy、展示状态、写审计事件；外部 runner 负责按 policy 调用安全 worker-pool tick。这个 runner 只执行 Stage 1 安全非 Host worker，不会自动启动 Host Pentest、RCE、L4 或 L5。
+## 10. Knowledge 与 Skill 首测
 
-先在 Web 的 `Agent Runtime Board -> Worker Pool Control` 中保存策略：
+启动控制面后，先在 Web UI 做：
 
-- `Enabled`：开启 worker pool。
-- `Paused`：取消勾选后进入 running。
-- `Dispatch safe workers` 区域：配置 worker kinds、dry-run、max tasks、loop max rounds 和停止条件。
-- `External runners`：启动 runner 后会显示 runner id、online/stopped、hostname、PID、tick 计数、最近 heartbeat 和 stopped/error 状态。
+1. 打开 Knowledge 页面。
+2. 确认内置 knowledge sources 可见。
+3. 如果启用了数据库，执行 reindex。
+4. 如果启用了 Ollama embedding，确认 index run 中有 embedding count。
+5. 搜索一个基础问题，例如 `nmap service fingerprint`、`web safe recon`。
 
-然后在 Kali 另开一个终端运行一次 tick：
+API 方式：
+
+```bash
+curl -X POST http://127.0.0.1:8765/knowledge:search \
+  -H 'Content-Type: application/json' \
+  -d '{"query":"nmap service fingerprint","max_results":3}'
+```
+
+预期：
+
+- 返回 hits。
+- 每个 hit 带 citation。
+- expired/disabled source 不应进入生产检索。
+- 搜索结果作为辅助上下文，不直接变成可执行命令。
+
+Skill 验证：
+
+1. 打开 Skill 页面。
+2. 确认 approved skills 可见。
+3. 在 Engagement 上下文中执行 Recommend skills。
+4. 确认推荐理由与当前目标、技术栈、阶段相关。
+5. 后续真实成功路径会进入 Skill draft，需人工审核后发布。
+
+checkpoint 用于恢复同一任务，Skill 用于新任务复用经验；二者不要混淆。
+
+---
+
+## 11. Bootstrap 脚本说明
+
+仓库提供了 Kali bootstrap：
+
+```bash
+bash deploy/scripts/kali/bootstrap-v2-control-plane.sh
+```
+
+它会：
+
+- 创建 `.venv`
+- 安装 `requirements.txt`
+- `pip install -e .`
+- 跑 V2 聚焦测试
+- 跑 Kali 工具快速检查
+- 打印启动命令
+
+注意：该脚本当前不负责构建 React Web UI。要使用 `/app/`，仍需单独执行：
+
+```bash
+cd apps/web
+npm ci
+npm run build
+cd ../..
+```
+
+首次迁移建议跑一次 bootstrap；后续日常迭代可以手动安装依赖，只跑必要验证。
+
+---
+
+## 12. 离线与分层验证矩阵
+
+按顺序验证，不要一开始就真实执行工具。
+
+| 阶段 | 命令/操作 | 通过标准 |
+| --- | --- | --- |
+| 目录检查 | `test -f pyproject.toml && test -d services/api/netsec_control_plane` | 项目结构完整 |
+| Python runtime | `python -m pip install -e .` + import smoke | 核心包可 import |
+| Web build | `npm ci && npm run typecheck && npm run build` | `apps/web/dist/index.html` 存在 |
+| 工具预检 | `bash deploy/scripts/kali/check-tooling.sh --json` | required 工具齐，recommended 缺失有明确 install hint |
+| 离线流程评估 | `python -m netsec_control_plane --run-flow-eval domain_to_host_handoff_dry_run --flow-eval-root-domain example.test --flow-eval-subdomain www.example.test` | 返回 passed |
+| 控制面健康 | `curl /health` | 返回 ok |
+| Web UI | 打开 `/app/` | 页面可加载，任务/Runtime/Knowledge/Skill/Report 面板可见 |
+| Knowledge | `/knowledge:search` 或 Web 搜索 | 有 citation 或明确无结果原因 |
+| 模型配置 | `/model-provider:check` live_probe=false | configured 状态与 key/env 一致 |
+| Agent dry-run | `--agent-worker-run` 不带 real/execution 参数 | 任务可领取、tool-loop history 可见 |
+| 真实 LLM | `--agent-worker-real-llm` 不带 execute tools | LLM 能给计划/工具意图，不执行 Kali 命令 |
+| 真实工具 | `--agent-worker-real-llm --agent-worker-execute-tools` | 只在授权 scope 内执行，ToolResultEnvelope/Evidence 可见 |
+
+离线流程评估命令：
+
+```bash
+python -m netsec_control_plane \
+  --run-flow-eval domain_to_host_handoff_dry_run \
+  --flow-eval-root-domain example.test \
+  --flow-eval-subdomain www.example.test
+```
+
+---
+
+## 13. Web 产品流程验证
+
+### 13.1 域名 / CIDR / ASN 入口
+
+用于验证完整 Stage 1 → Stage 2：
+
+1. 创建 Engagement。
+2. 用自然语言或表单输入授权 root domain、CIDR 或 ASN。
+3. 检查系统识别出的起点建议。
+4. 运行 Passive Discovery。
+5. 查看候选资产、来源、关系、归属置信度。
+6. 批量审批 in-scope 资产，拒绝 out-of-scope、第三方 SaaS、共享 CDN 风险资产。
+7. 运行 Web Surface Probe，先 dry-run，再真实执行。
+8. 查看 Web/API/后台/登录/路径/弱配置/暴露面候选。
+9. 执行 Skill 推荐并选择适用 Skill。
+10. Preview Handoff。
+11. Prepare Host Run。
+12. 明确点击 Start 后才启动 Host Agent。
+
+预期：
+
+- 候选资产不会自动变成主动扫描目标。
+- Stage 1 Web Agent 默认只做非破坏性验证。
+- Web surface evidence 绑定到 asset/service/run。
+- Handoff 中包含 approved scope、Web surface、候选漏洞、Skill refs、证据引用。
+- 多选资产会创建相互隔离的 Host runs。
+
+### 13.2 URL / Web/API/后台路径入口
+
+用于验证 Web surface 起点：
+
+1. 输入明确 URL，例如 `https://example.test/admin`。
+2. 系统应把它理解为 Web/API surface 起点。
+3. 仍需锁定授权边界。
+4. 运行 Web surface / safe validation。
+5. 产出候选发现与证据引用。
+6. 再选择是否 handoff 到 Host Agent。
+
+### 13.3 直接 IP / IP:port / IP:port service 入口
+
+用于验证 Stage 2 直达路径：
+
+```text
+192.168.56.10
+192.168.56.10:80
+192.168.56.10:445 smb
+```
+
+预期：
+
+- 这类输入可以等价为用户给定明确授权目标。
+- 不强制先走域名资产发现或 Web assessment。
+- 系统仍要把目标锁定在用户给出的 IP/host/port/scope 内，避免漂移到其它资产。
+- Host Agent 可进入端口/服务复核、漏洞假设、PoC/Metasploit、Command Primitive 等 Stage 2 流程。
+
+这部分是对 V1 能力的 V2 化接入，不是把直接 IP 再塞回 Web/ASM 前置阶段。
+
+---
+
+## 14. Agent worker 验证
+
+另开终端，保持控制面运行。
+
+### 14.1 Dry-run Agent worker
+
+不调用真实模型，不执行真实工具：
 
 ```bash
 source .venv/bin/activate
+
+python -m netsec_control_plane \
+  --agent-worker-run <ENGAGEMENT_ID> \
+  --control-plane-url http://127.0.0.1:8765 \
+  --agent-worker-max-tasks 1 \
+  --agent-worker-max-turns 2
+```
+
+预期：
+
+- Web Runtime Task detail 可看到任务被领取。
+- Agent envelope 可加载。
+- tool-loop history 有 dry-run 记录。
+- lease 能释放或完成。
+
+### 14.2 真实 LLM，不执行工具
+
+```bash
+python -m netsec_control_plane \
+  --agent-worker-run <ENGAGEMENT_ID> \
+  --control-plane-url http://127.0.0.1:8765 \
+  --agent-worker-real-llm \
+  --agent-worker-max-tasks 1 \
+  --agent-worker-max-turns 4
+```
+
+预期：
+
+- LLM 能读取上下文、Knowledge/Skill refs、目标约束、工具能力。
+- LLM 产生计划、工具意图或下一步建议。
+- 不执行 Kali 命令。
+
+### 14.3 真实 LLM + 真实工具
+
+确认 scope、目标、配额、工具预检、模型配置无误后：
+
+```bash
+python -m netsec_control_plane \
+  --agent-worker-run <ENGAGEMENT_ID> \
+  --control-plane-url http://127.0.0.1:8765 \
+  --agent-worker-real-llm \
+  --agent-worker-execute-tools \
+  --agent-worker-max-tasks 1 \
+  --agent-worker-max-turns 6
+```
+
+预期：
+
+- 工具调用走 Tool Runtime envelope。
+- 长输出被压缩为 summary/key facts/evidence refs/artifact URI。
+- 原始输出进入 runtime/artifacts，不直接塞满上下文。
+- Evidence Judge 能区分 banner、attempted、callback、readback、session、Command Primitive 等证据等级。
+- 失败能进入 failure category/reflection，而不是反复盲跑。
+
+---
+
+## 15. Worker Pool runner 可选后台模式
+
+首轮建议手动跑 `agent-worker-runner`。等 Web 流程确认后，再安装 worker pool user service。
+
+一次性 runner：
+
+```bash
 python -m netsec_control_plane \
   --worker-pool-run <ENGAGEMENT_ID> \
   --control-plane-url http://127.0.0.1:8765 \
@@ -252,22 +784,7 @@ python -m netsec_control_plane \
   --worker-pool-max-ticks 1
 ```
 
-如果需要在本地实验中持续轮询，可设定最大 tick 数和间隔：
-
-```bash
-python -m netsec_control_plane \
-  --worker-pool-run <ENGAGEMENT_ID> \
-  --control-plane-url http://127.0.0.1:8765 \
-  --worker-pool-runner-id kali-runner-loop-1 \
-  --worker-pool-max-ticks 20 \
-  --worker-pool-interval 10
-```
-
-runner 默认会上报 heartbeat；Web 会从 `agent_runtime.worker_pool_runner_heartbeat` 审计事件派生在线状态。如果需要兼容调试，可加 `--worker-pool-disable-heartbeat`。如果 policy 处于 disabled 或 paused，runner 默认会在第一次 skipped tick 后停止。确实需要人工强制验证控制链路时，可以加 `--worker-pool-force-tick`；该动作仍然只会走 safe worker dispatcher，并会在审计事件中留痕。
-
-人工按 `Ctrl+C` 停止 runner 时，CLI 会先上报 `stopping`，再上报 `stopped: operator_interrupt`，并返回退出码 `130`。因此 Web 的 `External runners`、`Readiness` 和报告会把它显示为已停止，而不是误判为未知崩溃。
-
-如果要把 runner 作为 Kali 用户级后台服务运行，可以安装 systemd user service：
+安装 user service：
 
 ```bash
 deploy/scripts/kali/install-worker-pool-user-service.sh <ENGAGEMENT_ID> \
@@ -282,162 +799,166 @@ deploy/scripts/kali/check-worker-pool-service.sh <ENGAGEMENT_ID> \
 systemctl --user start netsec-v2-worker-pool@<ENGAGEMENT_ID>.service
 systemctl --user status netsec-v2-worker-pool@<ENGAGEMENT_ID>.service
 journalctl --user -u netsec-v2-worker-pool@<ENGAGEMENT_ID>.service -f
+```
 
+service 启动后再检查在线 heartbeat：
+
+```bash
 deploy/scripts/kali/check-worker-pool-service.sh <ENGAGEMENT_ID> \
   --repo "$PWD" \
   --url http://127.0.0.1:8765 \
   --require-online-runner
 ```
 
-`check-worker-pool-service.sh` 是只读预检：它不会启动 service、不会 tick worker pool、不会扫描目标，也不会修改 Engagement。第一次运行用于确认仓库资产、venv Python、用户级 service/env 文件、控制面和 Worker Pool policy；service 启动后加 `--require-online-runner`，用于确认 Web `External runners` 已能看到在线 heartbeat。
+Worker Pool runner 偏调度和 safe worker tick，不应自动启动 Host RCE/L4/L5。Host run 启动仍应由用户在 Web UI 中确认。
 
-同样的检查也可以在 Web 中执行：`Agent Runtime Board -> Worker Pool Control -> Service preflight`。Windows 开发阶段默认不勾选 systemd；迁移到 Kali 并安装 user service 后，可勾选 `Check systemd user service`，service 启动后再勾选 `Require online runner`。
+---
 
-该 service 使用 `KillSignal=SIGINT`，所以 `systemctl --user stop ...` 也会触发 runner 的 graceful stop heartbeat。确认 Web 的 `External runners` 出现对应 runner id 后，再开启/取消暂停 Worker Pool Control。
+## 16. Evidence / Report / Recovery 验证
 
-可选：用 API 更新某个角色模型 Profile。示例会让 Host Pentest Agent 使用独立 auth env，并保留一个 Ollama fallback；`api_key` 仍是 write-only：
+在 Web UI 中检查：
 
-```bash
-curl -X PUT http://127.0.0.1:8765/model-provider/roles/host_pentest \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "inherit_default": false,
-    "provider": "deepseek_official",
-    "backend": "auto",
-    "model": "deepseek-v4-pro",
-    "base_url": "https://api.deepseek.com",
-    "api_path": "/chat/completions",
-    "auth_env": "HOST_MODEL_KEY",
-    "api_key": "...",
-    "temperature": 0.1,
-    "per_run_token_budget": 1500000,
-    "max_tool_calls": 256,
-    "fallback_chain": [
-      {"provider": "ollama", "backend": "auto", "model": "DeepHat-V1-7B", "base_url": "http://127.0.0.1:11434", "api_path": "/api/chat", "auth_env": null, "label": "local fallback", "reason": "offline Kali fallback"}
-    ],
-    "actor_id": "operator"
-  }'
-```
-
-创建 Engagement 后，可检查只读部署与流程 readiness。该接口只汇总状态，不执行工具、不写事件、不改变 gate：
-
-```bash
-curl http://127.0.0.1:8765/engagements/<engagement_id>/readiness
-```
-
-如果需要从 Kali VM 外部访问控制面，不要直接绑定 `0.0.0.0`。当前 alpha 只允许在显式 `--auth-enabled` 时解除非回环绑定保护；正式认证还在后续 P8 硬化阶段。
-
-## 4.1 Agent worker dry-run 与真实执行切换
-
-V2 现在有两类后台 runner：
-
-- `worker-pool-runner`：偏调度器，按 Worker Pool policy 做 safe worker tick、物化/领取/执行安全非 Host worker。
-- `agent-worker-runner`：偏真实 LLM/tool-loop 执行器，领取单个 Runtime task，拉取 `AgentNodeExecutionEnvelope`，让 LLM 决定工具调用，生成 `ToolResultEnvelope`，再把每轮 tool-loop 回写控制面。
-
-迁移到 Kali 后建议按四步走：
-
-1. 先跑 dry-run Agent worker，确认控制面任务、envelope、tool-loop history、heartbeat 和 lease release 都正常，不调用真实模型、不执行 Kali 工具：
-
-```bash
-python -m netsec_control_plane \
-  --agent-worker-run <engagement_id> \
-  --control-plane-url http://127.0.0.1:8765 \
-  --agent-worker-max-tasks 1 \
-  --agent-worker-max-turns 2
-```
-
-2. 用 recorded LLM replay 验证多轮 function calling、`ToolResultEnvelope`、`resource_read` 和 tool-loop ledger。该模式不调用真实模型，也不执行真实 Kali 工具，但走真实 Agent worker runner：
-
-```bash
-python -m netsec_control_plane \
-  --agent-worker-run <engagement_id> \
-  --control-plane-url http://127.0.0.1:8765 \
-  --agent-worker-recorded-llm runtime/replays/web_surface_replay.json \
-  --agent-worker-max-tasks 1 \
-  --agent-worker-max-turns 3
-```
-
-Replay fixture 使用 `netsec.recorded_llm_replay/1`，每个 turn 可包含 `match`、`content`、`tool_calls` 和 `usage`；`tool_calls` 使用 OpenAI function-call 形状或简写 `{tool_id, arguments}`。默认 strict 模式会在 worker kind/role 不匹配、fixture 耗尽或调用不可用工具时失败；确需调试可加 `--agent-worker-recorded-llm-relaxed`。
-
-3. 配好 Web/API 中的 model provider 或 `runtime/secrets/model-provider.env` 后，再启用真实 LLM，但仍不执行真实工具，让模型只走工具发现和计划回写：
-
-```bash
-python -m netsec_control_plane \
-  --agent-worker-run <engagement_id> \
-  --control-plane-url http://127.0.0.1:8765 \
-  --agent-worker-real-llm \
-  --agent-worker-max-tasks 1 \
-  --agent-worker-max-turns 4
-```
-
-4. 确认工具 registry、scope、速率、授权目标和 dry-run/replay tool-loop 都正确后，再显式启用真实 Tool Runtime：
-
-```bash
-python -m netsec_control_plane \
-  --agent-worker-run <engagement_id> \
-  --control-plane-url http://127.0.0.1:8765 \
-  --agent-worker-real-llm \
-  --agent-worker-execute-tools \
-  --agent-worker-max-tasks 1 \
-  --agent-worker-max-turns 6
-```
-
-Web UI 中可在 Runtime Task detail 点击 `Load Agent envelope` 查看该任务的执行包与 tool-loop 历史。LLM 不需要在主 prompt 中接收全部原始日志；需要状态或原始证据时，使用 `resource_read` 读取 `netsec://current-context`、`netsec://current-session`、`netsec://tool-result-envelope/<id>`、`netsec://event/<id>`、`netsec://evidence/<id>` 或 artifact 片段。
-
-## 5. 人工验证流程
-
-在 Operator Console 中按顺序验证：
-
-| 步骤 | 操作 | 预期结果 |
-| --- | --- | --- |
-| 1 | 创建 Engagement，输入授权 root domain | 页面显示 `ScopePolicySnapshot`，事件流出现 `engagement.created` |
-| 2 | 检查 Flow State | current phase 为 `asset_discovery`，recommended actions 提示运行 passive discovery 或导入候选资产 |
-| 3 | 检查 Readiness 面板并在 `Model Provider` 面板配置全局 provider/model/base URL/API path/auth env/key；按需配置 Host/Web/Knowledge 等 Role model profiles | Readiness 显示 loopback/auth、数据库、全局与角色模型 key、Kali 工具、Stage2 gate、evidence/recovery、Knowledge/Skill 状态；key 不出现在响应、事件或命令中 |
-| 4 | 点击 `Run passive discovery` | Handoff 面板显示 dry-run planned commands；资产表出现 scope seed candidates；事件流出现 `passive_discovery.completed` 和 `assets.ingested`；Flow State 推进到 scope confirmation |
-| 5 | 点击 `Recommend skills` | Skill 面板展示 approved Skill 推荐，例如 `web-safe-recon`，用户可勾选 |
-| 6 | 可选：手工导入额外候选资产，例如 `www.example.test` | 资产表出现 `candidate`，事件流出现新的 `assets.ingested` |
-| 7 | 对 CDN/shared IP/cross-domain 等风险资产检查提示 | Handoff 面板显示 boundary assessment |
-| 8 | 使用 `Select visible` 或逐项勾选多个资产，再点击 `Approve selected` | 选中资产状态变为 `approved`，事件流出现 `assets.approved`；明显越界资产可用 `Reject selected` 批量拒绝；Flow State 显示待 Web assessment 覆盖 |
-| 9 | 在运行 Web surface 前尝试 `Preview handoff` 或 `Prepare Host run` | 控制面返回缺少 Web assessment 的阻断信息，不产生 Host run |
-| 10 | 保持 `Dry-run Web surface commands first` 勾选，点击 `Run web surface probe` | Web Surface 面板显示 httpx/tlsx/wafw00f/cdncheck 等 planned commands；若显式勾选 katana、Nuclei safe、naabu 或 Nmap，也会显示对应安全命令；事件流出现 `web_surface.assessed`，assessment 记录实际覆盖资产、Web service observations 和 `hosts_service` relations；Flow State 显示可进入 Stage 2 handoff |
-| 11 | 在授权 Kali 环境确认命令后，可取消 dry-run 再次点击 `Run web surface probe` | 控制面执行 allowlist 内安全工具，记录 command results、Web surface、URL/path/API/后台/登录/暴露面分类、service observations、relations、候选 findings 和 warnings；启用 naabu/Nmap 时还会进行 `port_scan` 配额检查；stdout/stderr artifact 写入 `runtime/evidence/web-surface/` |
-| 12 | 检查 Web Security Candidates | 看到最新 Stage 1 assessment 的 assessed assets、URL/API/后台/登录/暴露面摘要、候选 findings、stage cap 和 evidence IDs |
-| 13 | 检查 Asset Graph | 看到 candidate/approved asset 节点、Web service 节点、`hosts_service` 关系边、confidence 和 relation evidence IDs；dry-run 关系边可无 evidence IDs |
-| 14 | 检查 Evidence Explorer | 看到 Stage 1 evidence refs、target binding、artifact URI/hash 和 confidence；dry-run 可能为空，真实执行应有 artifact refs |
-| 15 | Preview handoff | 事件流出现 `targets.selected` 与 `handoffs.previewed`，Handoff 面板显示每个选中资产的 `PentestHandoff`、选中的 `skill_refs`、Web surface、模型配置元数据和 V1 `python -m agent run` invocation |
-| 16 | 点击 `Prepare Host run` | Host Runs 表为每个选中目标出现独立 `prepared` run；事件流出现 `host_run.prepared` 和 `host_runs.prepared`；此时仍不会自动执行 V1；Flow State 推进到 Host run start |
-| 17 | 检查命令、目标、Scope、风险模式和模型配置后点击 Host Runs 表内 `Start` | scheduler 启动 V1 Host Agent 进程；Host Runs 表显示 `running`、PID 和日志目录；事件流出现 `host_run.started` |
-
-`Preview handoff` 与 `Prepare Host run` 都不会自动启动 Host runtime。它们默认要求目标已批准且已被最新 Web surface assessment 覆盖；明确授权的 direct IP/service 目标可作为 Stage2-ready 入口，不强制 Web assessment。Host handoff/prepare 默认不再固定 `max_steps=3`，深测轮数由本地 runtime 配置与角色模型预算控制。Host runtime 会按角色模型 Profile 或本地 `llm.local_fallback` 构建 provider routes；如果 primary 模型失败或缺少 key，成功切到 fallback 时会在 session/event 中出现 `llm_provider_route_selected`。只有操作者在 Host Runs 表中点击 `Start`，控制面才会启动进程。scheduler 不追加 `--execute` 或 `--confirmed`；后续 `agent-worker-runner --agent-worker-execute-tools` 也必须显式启用。
-
-## 6. 验证结果回填
-
-在 Kali VM 完成验证后，把以下信息回填到 `docs/v2/实现状态.md`：
-
-| 字段 | 示例 |
+| 面板 | 验证内容 |
 | --- | --- |
-| 包 commit | `1c42baf` |
-| Kali Python | `python --version` |
-| bootstrap 结果 | V2 聚焦测试通过/失败 |
-| 控制面 URL | `http://127.0.0.1:8765/app/`（无构建时回退到 `/console/operator-console.html`） |
-| 数据库模式 | in-memory 或 `sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3` |
-| 人工流程结果 | Engagement、candidate、approval、handoff preview 是否全部成功 |
-| Flow State 结果 | current_phase、metrics、blockers、recommended actions 是否随流程推进变化 |
-| Readiness 结果 | `/engagements/{id}/readiness` 的 overall_status、ready_for_kali_execution、ready_for_stage2、categories、install_hints 是否与 Kali 工具和流程状态一致 |
-| Web surface 结果 | assessed asset ids、planned commands、command results、artifact_uri/artifact_hash、URL/path/API/后台/登录/暴露面分类、service observations、relations、技术栈/CDN/WAF、候选 findings、warnings |
-| Web Security Candidates | assessment_present、assessed asset ids、surface summary、candidate findings、stage cap、evidence IDs |
-| Asset Graph 结果 | asset nodes、web_service nodes、relation edges、confidence、relation evidence IDs |
-| Report Preview | `report_id`、source/markdown hash、safety boundary、Web surface、Host runs、Worker Pool runner 状态、Readiness/Kali validation、修复建议、audit trail 和 Markdown 下载是否可用 |
-| Host run 结果 | 是否进入 prepared/running/succeeded/failed，PID、exit code、日志目录 |
-| 模型配置 | provider/model/base URL/API path/auth env、configured 状态；不要记录 key 值 |
-| 证据 | 终端输出、页面截图、事件列表、handoff invocation、Host run 日志 |
+| Session Cockpit | 当前任务、对话、状态、pause/continue/fork |
+| Runtime Board | worker task、runner heartbeat、tool-loop history、Agent envelope |
+| Knowledge Board | source、catalog、index run、citation、TTL、reindex |
+| Skill Board | approved/draft/deprecated/rejected、推荐、评测、发布、rollback |
+| Host Evidence Board | Host run 状态、checkpoint、evidence refs、proof-loop |
+| Report Audit Board | report preview、Markdown 下载、audit trail、readiness、Kali validation |
 
-## 7. 当前边界
+报告应能呈现：
 
-- `present` legacy 输出语义保持冻结；Host Pentest 作为 V2 Stage 2 可继续向统一 LangGraph/Tool Runtime/Knowledge/Skill/Evidence Judge 体系迁移。
-- Host run 当前可从 Web 准备、显式启动、记录 PID/日志路径并持久化状态；Host checkpoint/证据回传、高危审批队列统一视图和取消/重试仍需继续硬化。
-- Web Asset Agent 在 Windows 侧已具备被动发现 dry-run/fixture、subfinder/amass parser、DNS/CNAME/ASN/cert-name relation matrix、CDN/WAF/云/SaaS/shared IP/wildcard DNS flags、受控本地 runner、归一化、去重、边界确认、多资产审批/拒绝、approved-only Web surface probe、assessment 覆盖 gate、真实执行 artifact 落盘、Nuclei safe policy、截图 evidence contract、Web/API/后台/登录/暴露面/弱配置/云暴露候选分类、Web service observations、`hosts_service` relations、Web Security Candidates、Asset Graph alpha、passive/probe relation handoff package 和资产包构建；Kali 阶段重点验证真实工具安装、真实 OSINT provider 凭据/速率、真实截图浏览器、Nuclei 模板版本锁定、CDN/WAF/所有权判断质量和目标反馈效果。
-- Skill 在 Windows 侧已具备 approved registry、上下文推荐、Web 选择入口、自动草稿生成、脱敏/secret/evidence/duplicate 检查、审核发布、Markdown import/export、approved/draft/deprecated/rejected 状态、版本历史、unified diff、rollback、离线评测和 eval history；Kali 阶段重点校准真实 run 的 Skill 命中率、成功率、误用率和跨 run 效果统计。
-- Knowledge 当前具备可插拔 retrieval backend、本地 hybrid 检索、SQL index run 记录、可选 embedding provider（disabled/hash/Ollama/OpenAI-compatible）、Catalog import/update/status/reindex、版本历史、unified diff、rollback，以及 Online Search Gateway（DuckDuckGo HTML/SearXNG/Tavily）到 runtime Knowledge 的 untrusted citation 入库；`requirements.txt` 会安装 `scikit-learn` 用于 TF-IDF semantic rerank。PostgreSQL/pgvector ANN 性能、真实联网 provider 凭据/速率和过期网络资料自动刷新仍在 Kali/后续实机校准中完成。
-- 控制面已支持内存 store 和 SQLAlchemy SQL store；SQLite 用于 alpha 重启恢复验证，PostgreSQL/pgvector 生产部署仍在 P6/P8 前置工作中。
-- Operator Console 现在优先使用 React/Vite 入口 `/app/`；旧静态 console 仅作为回退入口保留。
+- 授权输入与 ScopePolicySnapshot
+- 资产发现路径
+- 资产审批与拒绝记录
+- Web attack surface
+- Web 安全候选
+- Host attack chain
+- 证据等级
+- 工具输出 artifact URI/hash
+- Skill 沉淀草稿
+- 修复建议
+- 审计事件
+
+重启恢复验证：
+
+1. 使用 SQLite 启动控制面。
+2. 创建 Engagement 并完成至少一次资产审批或 Web assessment。
+3. 停止控制面。
+4. 用同一个 `--database-url` 重启。
+5. Web UI 中应仍能看到 Engagement、事件、Knowledge/Skill 状态、Host run 记录和报告预览。
+
+---
+
+## 17. 常见环境问题与处理
+
+| 问题 | 现象 | 处理 |
+| --- | --- | --- |
+| Python 版本过低 | `requires-python >=3.13` 或 import 异常 | 使用 Python 3.13+ 创建独立 `.venv` |
+| venv 未激活 | `No module named netsec_control_plane` | `source .venv/bin/activate && python -m pip install -e .` |
+| pip externally managed | pip 拒绝装系统环境 | 必须使用 venv，不要全局安装 |
+| Node 太旧 | `npm ci` / Vite build 失败 | 安装 Node 20 LTS 或更高版本 |
+| `/app/` 404 或空白 | React dist 不存在 | `cd apps/web && npm ci && npm run build` |
+| `httpx` 错误 | check-tooling identity warning | 确认 ProjectDiscovery httpx 在 PATH 前面 |
+| `nuclei` 模板缺失 | nuclei 无结果或报 templates | `nuclei -update-templates`，记录模板版本 |
+| `msfrpcd` 不通 | Host Metasploit 阻断 | 用 `msfrpcd -U msf -P netsec-pass -a 127.0.0.1 -p 55552 -S` 手工启动验证 |
+| Knowledge 没持久化 | 重启后 catalog/index 消失 | 使用 `--database-url sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3` |
+| embedding 无效果 | Knowledge 只有关键词命中 | 启用 Ollama + bge-m3，并 reindex |
+| 模型 key 不生效 | provider check 显示 unconfigured | 检查 `auth_env` 和环境变量/secret 文件一致 |
+| live probe 失败 | base URL/API path/model 错误 | 先 `live_probe=false` 检查配置，再单独 live probe |
+| 非回环绑定失败 | 启动拒绝 `0.0.0.0` | 使用 SSH tunnel；非回环必须启用认证保护 |
+| 真实工具没有执行 | Agent worker 只产出计划 | 真实执行必须显式加 `--agent-worker-execute-tools` |
+| 运行状态丢失 | 使用内存 store | 改用 SQLite 或 PostgreSQL database URL |
+
+---
+
+## 18. 首轮实测记录模板
+
+完成 Kali 首测后，把结果回填到 `docs/v2/实现状态.md` 或你的测试记录中：
+
+| 项 | 记录 |
+| --- | --- |
+| 项目 commit | `git rev-parse --short HEAD` |
+| Kali 版本 | `cat /etc/os-release` |
+| Python | `python --version` |
+| Node/npm | `node --version && npm --version` |
+| 控制面 URL | `http://127.0.0.1:8765/app/` |
+| 数据库 | SQLite / PostgreSQL URL，不记录密码 |
+| Knowledge embedding | disabled / ollama bge-m3 / openai-compatible |
+| 模型 provider | provider、backend、model、base URL、auth env，不记录 key |
+| Kali tooling | `check-tooling.sh --json` 摘要 |
+| Web build | typecheck/build 是否通过 |
+| Engagement 流程 | 创建、资产发现、审批、Web surface、handoff、Host run 是否成功 |
+| Direct IP 流程 | 是否能直接进入 Stage 2 |
+| Agent worker | dry-run、real LLM、execute-tools 三层结果 |
+| Evidence/Report | artifact URI/hash、证据等级、报告预览是否正常 |
+| 问题与修复 | 环境问题、工具缺失、模型错误、Agent 决策问题 |
+
+---
+
+## 19. 推荐首轮命令总览
+
+最短可执行路径：
+
+```bash
+cd ~/netsec
+
+sudo apt update
+sudo apt install -y git curl jq ripgrep unzip build-essential pkg-config \
+  python3 python3-venv python3-pip python3-dev nodejs npm sqlite3 \
+  nmap whatweb wafw00f amass metasploit-framework exploitdb ffuf gobuster sqlmap smbclient
+
+python3 --version
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip setuptools wheel
+python -m pip install -r requirements.txt
+python -m pip install -e .
+
+cd apps/web
+npm ci
+npm run typecheck
+npm run build
+cd ../..
+
+cp configs/lab.example.yaml configs/lab.local.yaml
+mkdir -p artifacts/dev runtime/secrets runtime/evidence logs
+
+bash deploy/scripts/kali/check-tooling.sh --json
+
+python -m netsec_control_plane \
+  --run-flow-eval domain_to_host_handoff_dry_run \
+  --flow-eval-root-domain example.test \
+  --flow-eval-subdomain www.example.test
+
+python -m netsec_control_plane \
+  --host 127.0.0.1 \
+  --port 8765 \
+  --runtime-config configs/lab.local.yaml \
+  --database-url sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3 \
+  --knowledge-embedding-provider disabled
+```
+
+浏览器打开：
+
+```text
+http://127.0.0.1:8765/app/
+```
+
+如果启用 Ollama Knowledge embedding，把最后启动命令换成：
+
+```bash
+ollama pull bge-m3
+
+python -m netsec_control_plane \
+  --host 127.0.0.1 \
+  --port 8765 \
+  --runtime-config configs/lab.local.yaml \
+  --database-url sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3 \
+  --knowledge-embedding-provider ollama \
+  --knowledge-embedding-model bge-m3 \
+  --knowledge-embedding-base-url http://127.0.0.1:11434
+```
+
+然后按 Web UI 流程从 dry-run 到真实 LLM、真实工具逐层放开。
