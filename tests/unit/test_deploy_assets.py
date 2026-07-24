@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import json
+import subprocess
+import sys
 from pathlib import Path
 
 
@@ -52,3 +55,93 @@ def test_worker_pool_service_preflight_script_is_read_only() -> None:
     assert "systemctl --user start" not in checker
     assert "systemctl --user enable" not in checker
     assert "agent-runtime/worker-pool:tick" not in checker
+
+
+def test_windows_kali_package_script_embeds_manifest_and_sidecars() -> None:
+    script = (REPO_ROOT / "deploy" / "scripts" / "host" / "package-v2-for-kali.ps1").read_text(encoding="utf-8")
+
+    assert "NETSEC_PACKAGE_MANIFEST.json" in script
+    assert "NETSEC_SBOM.cdx.json" in script
+    assert "netsec.v2.kali_package_manifest/1" in script
+    assert "netsec.v2.kali_package_sidecar/1" in script
+    assert "generate_v2_sbom.py" in script
+    assert ".sbom.cdx.json" in script
+    assert "Get-FileHash -Algorithm SHA256" in script
+    assert ".manifest.json" in script
+    assert ".sha256" in script
+    assert "git archive --format zip --output $archive HEAD" in script
+    assert "Only committed tracked files from HEAD are packaged" in script
+    assert "deploy/scripts/kali/verify-v2-package.sh" in script
+    assert "docs/v2/Kali部署与人工验证指南.md" in script
+    assert "artifacts/" in script
+    assert "runtime/" in script
+    assert "ref/" in script
+    assert "netsec_agent.egg-info/" in script
+    assert ".venv/" in script
+
+
+def test_kali_package_verifier_is_read_only_and_checks_manifest() -> None:
+    verifier = (REPO_ROOT / "deploy" / "scripts" / "kali" / "verify-v2-package.sh").read_text(encoding="utf-8")
+
+    assert "NETSEC_PACKAGE_MANIFEST.json" in verifier
+    assert "NETSEC_SBOM.cdx.json" in verifier
+    assert "netsec.v2.kali_package_manifest/1" in verifier
+    assert "netsec.v2.sbom/1" in verifier
+    assert "CycloneDX" in verifier
+    assert "--strict-clean" in verifier
+    assert "required_paths" in verifier
+    assert "bash -n" in verifier
+    assert "bootstrap-v2-control-plane.sh" in verifier
+    assert "check-tooling.sh" in verifier
+    assert "run-agent-worker-service.sh" in verifier
+    assert "run-worker-pool-service.sh" in verifier
+    assert "pip install" not in verifier
+    assert "systemctl --user start" not in verifier
+    assert "systemctl --user enable" not in verifier
+    assert "python -m netsec_control_plane" not in verifier
+    assert "agent-runtime/worker-pool:tick" not in verifier
+
+
+def test_kali_bootstrap_runs_package_verifier_when_manifest_exists() -> None:
+    bootstrap = (REPO_ROOT / "deploy" / "scripts" / "kali" / "bootstrap-v2-control-plane.sh").read_text(
+        encoding="utf-8"
+    )
+
+    assert '[[ -f "NETSEC_PACKAGE_MANIFEST.json" ]]' in bootstrap
+    assert "bash deploy/scripts/kali/verify-v2-package.sh" in bootstrap
+    assert "Package manifest not found; continuing as a source checkout/bootstrap run." in bootstrap
+
+
+def test_generate_v2_sbom_from_python_and_web_manifests(tmp_path: Path) -> None:
+    output = tmp_path / "sbom.cdx.json"
+    script = REPO_ROOT / "deploy" / "scripts" / "host" / "generate_v2_sbom.py"
+
+    subprocess.run(
+        [
+            sys.executable,
+            str(script),
+            "--repo-root",
+            str(REPO_ROOT),
+            "--output",
+            str(output),
+            "--branch",
+            "codex/v2-development",
+            "--commit",
+            "abcdef1234567890",
+        ],
+        check=True,
+    )
+
+    payload = json.loads(output.read_text(encoding="utf-8"))
+    assert payload["bomFormat"] == "CycloneDX"
+    assert payload["specVersion"] == "1.5"
+    assert any(item["name"] == "netsec:schema_version" and item["value"] == "netsec.v2.sbom/1" for item in payload["properties"])
+
+    components = payload["components"]
+    names = {item["name"] for item in components}
+    assert "pydantic" in names
+    assert "fastapi" in names
+    assert "react" in names
+    assert any(item.get("purl", "").startswith("pkg:pypi/") for item in components)
+    assert any(item.get("purl", "").startswith("pkg:npm/") for item in components)
+    assert payload["metadata"]["component"]["version"] == "abcdef123456"

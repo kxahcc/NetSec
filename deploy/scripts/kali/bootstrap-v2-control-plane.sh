@@ -12,6 +12,12 @@ if [[ ! -f "pyproject.toml" || ! -d "services/api/netsec_control_plane" ]]; then
   exit 2
 fi
 
+if [[ -f "NETSEC_PACKAGE_MANIFEST.json" ]]; then
+  bash deploy/scripts/kali/verify-v2-package.sh
+else
+  echo "Package manifest not found; continuing as a source checkout/bootstrap run."
+fi
+
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip

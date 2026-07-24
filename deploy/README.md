@@ -15,7 +15,9 @@ Current alpha deployment path:
 
 | File | Purpose |
 | --- | --- |
-| `deploy/scripts/host/package-v2-for-kali.ps1` | Create a tracked-source zip for transfer to Kali VM |
+| `deploy/scripts/host/package-v2-for-kali.ps1` | Create a tracked-source zip for transfer to Kali VM, embedding `NETSEC_PACKAGE_MANIFEST.json` / `NETSEC_SBOM.cdx.json` and emitting `.manifest.json` / `.sbom.cdx.json` / `.sha256` sidecars |
+| `deploy/scripts/host/generate_v2_sbom.py` | Generate a CycloneDX-style SBOM from Python requirements, Web package-lock, NOTICE, and upstream manifest metadata |
+| `deploy/scripts/kali/verify-v2-package.sh` | Read-only package verification after unzip: checks manifest schema, required paths, generated-path hygiene, and shell entrypoint syntax |
 | `deploy/scripts/kali/bootstrap-v2-control-plane.sh` | Create venv, install dependencies, run V2 focused tests, and print startup command |
 | `deploy/systemd/netsec-v2-worker-pool@.service` | User-level systemd template for safe Worker Pool runner processes |
 | `deploy/scripts/kali/install-worker-pool-user-service.sh` | Install the worker-pool user service and per-engagement environment file on Kali |

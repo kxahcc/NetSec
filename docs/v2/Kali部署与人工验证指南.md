@@ -12,14 +12,18 @@ powershell -ExecutionPolicy Bypass -File ./deploy/scripts/host/package-v2-for-ka
 ```
 
 脚本使用 `git archive HEAD` 生成 zip 包，只包含已提交源码，不包含 `ref/`、`artifacts/`、运行证据、模型缓存、数据库卷或 secrets。
+打包时会把 `NETSEC_PACKAGE_MANIFEST.json` 和 `NETSEC_SBOM.cdx.json` 写入 zip，并在 zip 旁生成 `.manifest.json`、`.sbom.cdx.json` 与 `.sha256` sidecar。manifest 记录来源 branch/commit、必需路径、Kali 入口脚本、验证命令和明确排除的运行态目录；SBOM 以 CycloneDX 风格记录 Python/Web 依赖、NOTICE 和 upstream manifest 元数据；`.sha256` 用于复制到 Kali 后核对包完整性。
 
 生成路径示例：
 
 ```text
 artifacts\packages\netsec-agent-v2-codex-v2-development-<commit>.zip
+artifacts\packages\netsec-agent-v2-codex-v2-development-<commit>.zip.manifest.json
+artifacts\packages\netsec-agent-v2-codex-v2-development-<commit>.zip.sbom.cdx.json
+artifacts\packages\netsec-agent-v2-codex-v2-development-<commit>.zip.sha256
 ```
 
-把该 zip 复制到 Kali VM。
+把 zip、`.manifest.json`、`.sbom.cdx.json` 和 `.sha256` 一起复制到 Kali VM。
 
 ## 2. Kali VM 解包
 
@@ -29,6 +33,18 @@ artifacts\packages\netsec-agent-v2-codex-v2-development-<commit>.zip
 mkdir -p ~/netsec-v2
 unzip netsec-agent-v2-*.zip -d ~/netsec-v2
 cd ~/netsec-v2
+```
+
+解包后先做只读包校验：
+
+```bash
+bash deploy/scripts/kali/verify-v2-package.sh
+```
+
+该校验不会安装依赖、不会启动服务、不会调用模型或 Kali 工具；它只确认 manifest/SBOM schema、关键源码/文档/部署入口是否存在、运行态目录是否误混入包，以及 shell 入口脚本是否语法有效。刚解包时也可以使用更严格的清洁检查：
+
+```bash
+bash deploy/scripts/kali/verify-v2-package.sh --strict-clean
 ```
 
 ## 3. Kali 端安装与预检
