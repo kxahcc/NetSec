@@ -465,6 +465,23 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  knowledgeSourceVersions: (sourceId: string) =>
+    requestJson(`/knowledge/sources/${encodeURIComponent(sourceId)}/versions`),
+  diffKnowledgeSourceVersions: (sourceId: string, body: unknown) =>
+    requestJson(`/knowledge/sources/${encodeURIComponent(sourceId)}/versions:diff`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  rollbackKnowledgeSource: (sourceId: string, body: unknown) =>
+    requestJson(`/knowledge/sources/${encodeURIComponent(sourceId)}:rollback`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  onlineKnowledgeSearch: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/knowledge/online-search`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   knowledgeIndexRuns: () => requestJson("/knowledge/index-runs"),
   reindexKnowledge: (body: unknown) =>
     requestJson("/knowledge:reindex", {
@@ -472,6 +489,35 @@ export const api = {
       body: JSON.stringify(body),
     }),
   skills: () => requestJson("/skills"),
+  importSkill: (body: unknown) =>
+    requestJson("/skills:import", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  exportSkill: (skillName: string) => requestJson(`/skills/${encodeURIComponent(skillName)}:export`),
+  skillVersions: (skillName: string) => requestJson(`/skills/${encodeURIComponent(skillName)}/versions`),
+  diffSkillVersions: (skillName: string, body: unknown) =>
+    requestJson(`/skills/${encodeURIComponent(skillName)}/versions:diff`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  rollbackSkill: (skillName: string, body: unknown) =>
+    requestJson(`/skills/${encodeURIComponent(skillName)}:rollback`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateSkillStatus: (skillName: string, body: unknown) =>
+    requestJson(`/skills/${encodeURIComponent(skillName)}:status`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  evaluateSkill: (skillName: string, body: unknown) =>
+    requestJson(`/skills/${encodeURIComponent(skillName)}:evaluate`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  skillEvaluations: (skillName?: string) =>
+    requestJson(skillName ? `/skills/evaluations?skill_name=${encodeURIComponent(skillName)}` : "/skills/evaluations"),
   recommendSkills: (body: unknown) =>
     requestJson("/skills:recommend", {
       method: "POST",

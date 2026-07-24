@@ -53,7 +53,7 @@ from netsec_knowledge_service import (  # noqa: E402
     KnowledgeRegistry,
     KnowledgeSqlCatalogStore,
 )
-from netsec_skill_service import SkillDraftStore, SkillRegistry  # noqa: E402
+from netsec_skill_service import SkillDraftStore, SkillLifecycleStore, SkillRegistry  # noqa: E402
 from netsec_web_intel_agent import DiscoveredAsset  # noqa: E402
 from netsec_v2_contracts import (  # noqa: E402
     AgentActionCandidate,
@@ -691,6 +691,52 @@ def test_control_plane_api_online_search_imports_untrusted_knowledge_and_memory(
     )
 
 
+def test_control_plane_api_knowledge_versions_diff_and_rollback(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime-knowledge"
+    registry = KnowledgeRegistry(root=tmp_path / "builtin-knowledge", extra_roots=(runtime_root,))
+    catalog = KnowledgeCatalogStore(runtime_root=runtime_root, registry=registry)
+    client = TestClient(create_app(knowledge_registry=registry, knowledge_catalog_store=catalog))
+    base_payload = {
+        "actor_id": "operator",
+        "source_id": "operator-web-note",
+        "title": "Operator Web Note",
+        "source_type": "imported_file",
+        "status": "active",
+        "trust_level": "operator_reviewed",
+        "summary": "Operator-reviewed Web note.",
+        "tags": ["web", "stage1"],
+        "applies_to": {
+            "technologies": ["generic-web"],
+            "services": ["http", "https"],
+            "vulnerability_families": ["exposure"],
+            "asset_types": ["subdomain"],
+            "stages": ["web_asset"],
+        },
+    }
+    client.post("/knowledge/sources:upsert", json={**base_payload, "body": "# Note\n\nFirst body."})
+    client.post("/knowledge/sources:upsert", json={**base_payload, "body": "# Note\n\nSecond body."})
+
+    versions = client.get("/knowledge/sources/operator-web-note/versions").json()
+    archived_version = next(item for item in versions["versions"] if not item["is_current"])
+    diff = client.post(
+        "/knowledge/sources/operator-web-note/versions:diff",
+        json={"left_version_id": archived_version["version_id"], "right_version_id": "current"},
+    )
+    rollback = client.post(
+        "/knowledge/sources/operator-web-note:rollback",
+        json={"actor_id": "operator", "version_id": archived_version["version_id"], "reason": "unit rollback"},
+    )
+    search = client.post("/knowledge:search", json={"query": "First body", "max_results": 3}).json()
+
+    assert versions["versions"][0]["is_current"] is True
+    assert diff.status_code == 200
+    assert "Second body" in diff.json()["unified_diff"]
+    assert rollback.status_code == 200
+    assert rollback.json()["entry"]["source"]["metadata"]["rollback_from_version_id"] == archived_version["version_id"]
+    assert search["hits"]
+    assert "First body" in search["hits"][0]["chunk"]["text"]
+
+
 def test_conversation_memory_prioritizes_role_specific_channels() -> None:
     events = (
         AgentEvent(
@@ -876,6 +922,93 @@ def test_control_plane_api_lists_and_recommends_approved_skills() -> None:
     assert recommended.status_code == 200
     assert recommended.json()["recommendations"][0]["skill"]["name"] == "web-safe-recon"
     assert "service:https" in recommended.json()["recommendations"][0]["reasons"]
+
+
+def test_control_plane_api_skill_lifecycle_import_export_evaluate_and_status(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime-skills"
+    registry = SkillRegistry(runtime_root)
+    lifecycle = SkillLifecycleStore(registry=registry, runtime_root=runtime_root, eval_root=tmp_path / "skill-evals")
+    client = TestClient(create_app(skill_registry=registry, skill_lifecycle_store=lifecycle))
+    markdown = """---
+schema_version: v2.skill/1
+name: imported-web-review
+version: 0.1.0
+status: approved
+summary: Imported operator-reviewed Web Skill.
+applies_to:
+  technologies:
+    - generic-web
+  services:
+    - https
+  vulnerability_families:
+    - exposure
+  asset_types:
+    - subdomain
+  risk_modes:
+    - safe_recon
+risk: safe_recon
+evidence_requirements:
+  - Keep target-bound evidence.
+review:
+  sanitized: true
+  reviewed_by: pytest
+---
+# Imported Web Review
+
+Use approved scope, ScopeGuard, target-bound evidence, and Human Gate review before any risky step.
+"""
+
+    imported = client.post("/skills:import", json={"actor_id": "operator", "markdown": markdown})
+    exported = client.get("/skills/imported-web-review:export")
+    evaluated = client.post(
+        "/skills/imported-web-review:evaluate",
+        json={
+            "actor_id": "operator",
+            "scenarios": [
+                {
+                    "scenario_id": "web-exposure",
+                    "technologies": ["generic-web"],
+                    "services": ["https"],
+                    "vulnerability_families": ["exposure"],
+                    "asset_type": "subdomain",
+                    "risk_mode": "safe_recon",
+                    "evidence_refs": ["evidence-1"],
+                }
+            ],
+        },
+    )
+    evaluations = client.get("/skills/evaluations?skill_name=imported-web-review")
+    updated = client.post(
+        "/skills/imported-web-review:status",
+        json={"actor_id": "operator", "status": "deprecated", "notes": "superseded"},
+    )
+    versions = client.get("/skills/imported-web-review/versions")
+    archived_version = next(item for item in versions.json()["versions"] if not item["is_current"])
+    diff = client.post(
+        "/skills/imported-web-review/versions:diff",
+        json={"left_version_id": archived_version["version_id"], "right_version_id": "current"},
+    )
+    rollback = client.post(
+        "/skills/imported-web-review:rollback",
+        json={"actor_id": "operator", "version_id": archived_version["version_id"], "reason": "restore"},
+    )
+
+    assert imported.status_code == 200
+    assert imported.json()["skill"]["status"] == "approved"
+    assert exported.status_code == 200
+    assert exported.json()["markdown_sha256"]
+    assert evaluated.status_code == 200
+    assert evaluated.json()["evaluation"]["status"] == "passed"
+    assert evaluations.status_code == 200
+    assert evaluations.json()["evaluations"][0]["skill_name"] == "imported-web-review"
+    assert updated.status_code == 200
+    assert updated.json()["skill"]["status"] == "deprecated"
+    assert versions.status_code == 200
+    assert versions.json()["versions"][0]["is_current"] is True
+    assert diff.status_code == 200
+    assert "deprecated" in diff.json()["unified_diff"]
+    assert rollback.status_code == 200
+    assert rollback.json()["skill"]["status"] == "approved"
 
 
 def test_control_plane_api_builds_stage1_agent_context_pack() -> None:

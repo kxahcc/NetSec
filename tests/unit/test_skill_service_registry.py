@@ -15,9 +15,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "skill
 
 from netsec_skill_service import (  # noqa: E402
     NetSecSkill,
+    SkillDiffRequest,
+    SkillEvaluationRequest,
+    SkillEvaluationScenario,
+    SkillImportRequest,
+    SkillLifecycleStore,
+    SkillRollbackRequest,
     SkillRecommendationContext,
     SkillRegistry,
     SkillStatus,
+    SkillStatusUpdateRequest,
     load_skill_file,
 )
 from netsec_v2_contracts import AssetType, RiskMode  # noqa: E402
@@ -170,3 +177,78 @@ def test_runtime_approved_skills_override_builtin_duplicates(monkeypatch: pytest
         assert skills[0].path is not None
         assert str(runtime_root) in skills[0].path
         assert skills[0].summary == "Runtime copy"
+
+
+def test_skill_lifecycle_import_export_evaluate_and_status_update() -> None:
+    with disposable_skills_root() as builtin_root, disposable_skills_root() as runtime_root:
+        registry = SkillRegistry(runtime_root, extra_roots=(builtin_root,))
+        lifecycle = SkillLifecycleStore(
+            registry=registry,
+            runtime_root=runtime_root,
+            eval_root=runtime_root / ".evals",
+        )
+        markdown = f"""---
+{approved_skill_frontmatter("imported-web-review", status="draft").strip()}
+---
+# Imported Web Review
+
+Use approved scope, ScopeGuard, target-bound evidence, and Human Gate review before any risky step.
+"""
+
+        imported, import_path = lifecycle.import_skill(
+            SkillImportRequest(
+                actor_id="pytest",
+                markdown=markdown,
+                force_status=SkillStatus.APPROVED,
+                notes="pytest import",
+            )
+        )
+        exported = lifecycle.export_skill(imported.name)
+        evaluated = lifecycle.evaluate_skill(
+            imported.name,
+            SkillEvaluationRequest(
+                actor_id="pytest",
+                scenarios=(
+                    SkillEvaluationScenario(
+                        scenario_id="web-exposure",
+                        technologies=("generic-web",),
+                        services=("https",),
+                        vulnerability_families=("exposure",),
+                        asset_type=AssetType.SUBDOMAIN,
+                        risk_mode=RiskMode.SAFE_RECON,
+                        evidence_refs=("evidence-1",),
+                    ),
+                ),
+            ),
+        )
+        updated, updated_path = lifecycle.update_status(
+            imported.name,
+            SkillStatusUpdateRequest(actor_id="pytest", status=SkillStatus.DEPRECATED, notes="superseded"),
+        )
+        versions = lifecycle.list_skill_versions(imported.name)
+        archived = next(item for item in versions.versions if not item.is_current)
+        diff = lifecycle.diff_skill_versions(
+            imported.name,
+            SkillDiffRequest(left_version_id=archived.version_id, right_version_id="current"),
+        )
+        restored, restored_path = lifecycle.rollback_skill(
+            imported.name,
+            SkillRollbackRequest(actor_id="pytest", version_id=archived.version_id, reason="restore previous approval"),
+        )
+        evals = lifecycle.list_evaluations(imported.name)
+
+        assert imported.status is SkillStatus.APPROVED
+        assert import_path.exists()
+        assert exported.skill.name == imported.name
+        assert exported.markdown_sha256
+        assert evaluated.evaluation.status == "passed"
+        assert evaluated.evaluation.record_path
+        assert evals and evals[0].eval_id == evaluated.evaluation.eval_id
+        assert updated.status is SkillStatus.DEPRECATED
+        assert updated_path.exists()
+        assert versions.versions[0].is_current is True
+        assert archived.managed is True
+        assert diff.changed is True
+        assert "deprecated" in diff.unified_diff
+        assert restored.status is SkillStatus.APPROVED
+        assert restored_path.exists()

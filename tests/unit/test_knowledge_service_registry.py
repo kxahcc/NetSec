@@ -19,6 +19,8 @@ from netsec_knowledge_service import (  # noqa: E402
     KnowledgeEmbeddingConfig,
     KnowledgeQuery,
     KnowledgeRegistry,
+    KnowledgeSourceDiffRequest,
+    KnowledgeSourceRollbackRequest,
     KnowledgeStatus,
     KnowledgeSourceType,
     LexicalKnowledgeRetrievalBackend,
@@ -237,6 +239,62 @@ def test_knowledge_catalog_store_upserts_statuses_and_reindexes(tmp_path: Path) 
     assert reindexed.chunk_count >= 1
     assert store.index_snapshot_path.exists()
     assert store.index_snapshot_path.read_text(encoding="utf-8")
+
+
+def test_knowledge_catalog_versions_diff_and_rollback(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime-knowledge"
+    registry = KnowledgeRegistry(root=tmp_path / "builtin", extra_roots=(runtime_root,))
+    store = KnowledgeCatalogStore(runtime_root=runtime_root, registry=registry)
+
+    store.upsert_source(
+        KnowledgeSourceUpsertRequest(
+            actor_id="operator",
+            source_id="operator-web-note",
+            title="Operator Web Note",
+            body="# Operator Web Note\n\nFirst reviewed Web evidence rule.\n",
+            source_type="imported_file",
+            status="active",
+            trust_level="operator_reviewed",
+            summary="Operator-reviewed Web note.",
+            tags=("web", "stage1"),
+        )
+    )
+    store.upsert_source(
+        KnowledgeSourceUpsertRequest(
+            actor_id="operator",
+            source_id="operator-web-note",
+            title="Operator Web Note",
+            body="# Operator Web Note\n\nSecond reviewed Web evidence rule with WAF context.\n",
+            source_type="imported_file",
+            status="active",
+            trust_level="operator_reviewed",
+            summary="Operator-reviewed Web note.",
+            tags=("web", "stage1", "waf"),
+        )
+    )
+
+    versions = store.list_source_versions("operator-web-note")
+    archived = next(item for item in versions.versions if not item.is_current)
+    diff = store.diff_source_versions(
+        "operator-web-note",
+        KnowledgeSourceDiffRequest(left_version_id=archived.version_id, right_version_id="current"),
+    )
+
+    assert versions.versions[0].is_current is True
+    assert archived.managed is True
+    assert diff.changed is True
+    assert "Second reviewed Web evidence rule" in diff.unified_diff
+
+    restored = store.rollback_source(
+        "operator-web-note",
+        KnowledgeSourceRollbackRequest(actor_id="operator", version_id=archived.version_id, reason="test rollback"),
+    )
+    response = registry.search(KnowledgeQuery(query="first reviewed evidence", max_results=3))
+
+    assert restored.source.source_id == "operator-web-note"
+    assert "rollback_from_version_id" in restored.source.metadata
+    assert response.hits
+    assert "First reviewed Web evidence rule" in response.hits[0].chunk.text
 
 
 def test_knowledge_sql_schema_initializes_vector_ready_tables() -> None:

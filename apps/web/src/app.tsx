@@ -84,10 +84,14 @@ import type {
   HostStageRunResponse,
   KnowledgeCatalogEntry,
   KnowledgeCatalogMutationResponse,
+  EngagementKnowledgeOnlineSearchResponse,
   KnowledgeIndexRunRecord,
   KnowledgeIndexRunListResponse,
   KnowledgeSearchHit,
   KnowledgeSearchResponse,
+  KnowledgeSourceDiffResponse,
+  KnowledgeSourceVersionRecord,
+  KnowledgeSourceVersionListResponse,
   LayeredQuotas,
   ModelAgentRole,
   ModelProviderCapabilityCatalog,
@@ -117,8 +121,16 @@ import type {
   ReportResponse,
   RoleModelProviderStatus,
   SkillDraftSummary,
+  SkillDiffResponse,
+  SkillEvaluationListResponse,
+  SkillEvaluationRecord,
+  SkillEvaluationResponse,
+  SkillExportResponse,
+  SkillLifecycleMutationResponse,
   SkillRecommendation,
   SkillSummary,
+  SkillVersionListResponse,
+  SkillVersionRecord,
   ToolAvailability,
   ToolResourceReadResponse,
   WebAssessmentResponse,
@@ -130,6 +142,8 @@ const RISK_MODES = ["safe_recon", "standard_verify", "rce_confirm", "crash_confi
 const AUTONOMY_MODES = ["auto", "bounded_exploration", "balanced_verification", "lab_expansive", "operator_gated"];
 const CLAIM_LEVELS = ["none", "candidate", "attempted", "vulnerability", "rce", "command_primitive", "l4", "l5"];
 const KNOWLEDGE_STATUSES = ["active", "draft", "disabled", "deprecated", "rejected"];
+const ONLINE_SEARCH_PROVIDERS = ["duckduckgo_html", "searxng", "tavily"];
+const SKILL_STATUSES = ["approved", "draft", "deprecated", "rejected"];
 const SKILL_SUCCESS_LEVELS = ["stage1_candidate", "l3_candidate", "command_primitive", "l4_control", "l5_impact"];
 const MCP_AGENT_ROLES = ["supervisor", "web_asset_intelligence", "host_pentest"];
 const MCP_SCHEMA_REVIEW_STATUSES = ["not_started", "pending", "approved", "rejected"];
@@ -883,10 +897,40 @@ export default function App() {
     body:
       "# Operator Web Recon Note\n\nUse approved Web surface evidence, ownership confidence, WAF/CDN signals, and target-bound artifacts before recommending a Host Agent handoff.",
   });
+  const [knowledgeOnlineForm, setKnowledgeOnlineForm] = useState({
+    provider: "duckduckgo_html",
+    query: "latest nuclei safe templates web exposure",
+    maxResults: "5",
+    baseUrl: "",
+    apiKeyEnv: "",
+    ttlSeconds: "604800",
+    persistResults: true,
+    status: "active",
+    tags: "online-search,web,untrusted",
+  });
+  const [knowledgeVersionState, setKnowledgeVersionState] = useState<{
+    sourceId: string;
+    versions: KnowledgeSourceVersionRecord[];
+    diff?: KnowledgeSourceDiffResponse | null;
+  }>({
+    sourceId: "",
+    versions: [],
+    diff: null,
+  });
   const [skillForm, setSkillForm] = useState({
     draftName: "",
     draftTitle: "",
     successLevel: "l3_candidate",
+  });
+  const [skillLifecycleForm, setSkillLifecycleForm] = useState({
+    selectedSkill: "",
+    status: "deprecated",
+    importMarkdown:
+      "---\nschema_version: v2.skill/1\nname: imported-web-review\nversion: 0.1.0\nstatus: draft\nsummary: Imported reviewed Skill draft.\nreview:\n  sanitized: true\n---\n# Imported Web Review\n\nUse only target-bound evidence and approved scope.\n",
+    evalTechnologies: "web",
+    evalServices: "http,https",
+    evalFamilies: "exposure,weak-configuration",
+    evalEvidenceRefs: "manual-evidence-ref",
   });
   const [proposalForm, setProposalForm] = useState({
     toolGroup: "web_surface_safe_probe",
@@ -1126,9 +1170,21 @@ export default function App() {
   const [knowledgeHits, setKnowledgeHits] = useState<KnowledgeSearchHit[]>([]);
   const [knowledgeCatalog, setKnowledgeCatalog] = useState<KnowledgeCatalogEntry[]>([]);
   const [knowledgeIndexRuns, setKnowledgeIndexRuns] = useState<KnowledgeIndexRunRecord[]>([]);
+  const [lastOnlineSearch, setLastOnlineSearch] = useState<EngagementKnowledgeOnlineSearchResponse | null>(null);
   const [approvedSkills, setApprovedSkills] = useState<SkillSummary[]>([]);
   const [skillRecommendations, setSkillRecommendations] = useState<SkillRecommendation[]>([]);
   const [skillDrafts, setSkillDrafts] = useState<SkillDraftSummary[]>([]);
+  const [skillEvaluations, setSkillEvaluations] = useState<SkillEvaluationRecord[]>([]);
+  const [lastSkillExport, setLastSkillExport] = useState<SkillExportResponse | null>(null);
+  const [skillVersionState, setSkillVersionState] = useState<{
+    skillName: string;
+    versions: SkillVersionRecord[];
+    diff?: SkillDiffResponse | null;
+  }>({
+    skillName: "",
+    versions: [],
+    diff: null,
+  });
   const [passiveTools, setPassiveTools] = useState<ToolAvailability[]>([]);
   const [webTools, setWebTools] = useState<ToolAvailability[]>([]);
   const eventCursorRef = useRef("");
@@ -1740,6 +1796,7 @@ export default function App() {
       indexRunPayload,
       skillPayload,
       draftPayload,
+      skillEvalPayload,
     ] = await Promise.all([
       safe(api.health() as Promise<HealthStatus>),
       safe(api.modelProvider() as Promise<ModelProviderStatusResponse>),
@@ -1753,6 +1810,7 @@ export default function App() {
       safe(api.knowledgeIndexRuns() as Promise<KnowledgeIndexRunListResponse>),
       safe(api.skills() as Promise<{ skills: SkillSummary[] }>),
       safe(api.skillDrafts() as Promise<{ drafts: SkillDraftSummary[] }>),
+      safe(api.skillEvaluations() as Promise<SkillEvaluationListResponse>),
     ]);
     if (healthPayload) setHealth(healthPayload);
     if (modelPayload) {
@@ -1769,6 +1827,7 @@ export default function App() {
     if (indexRunPayload) setKnowledgeIndexRuns(indexRunPayload.index_runs || []);
     if (skillPayload) setApprovedSkills(skillPayload.skills || []);
     if (draftPayload) setSkillDrafts(draftPayload.drafts || []);
+    if (skillEvalPayload) setSkillEvaluations(skillEvalPayload.evaluations || []);
   }
 
   async function refreshEngagement(
@@ -3685,6 +3744,68 @@ export default function App() {
     setKnowledgeNotice(`Knowledge reindexed. ${json(payload)}`);
   }
 
+  async function runOnlineKnowledgeSearch() {
+    if (!currentEngagementId) throw new Error("Create or select an engagement first.");
+    const contextQuery = buildKnowledgeRequest(true);
+    const payload = (await api.onlineKnowledgeSearch(currentEngagementId, {
+      actor_id: "operator",
+      provider: knowledgeOnlineForm.provider,
+      query: knowledgeOnlineForm.query,
+      max_results: Number(knowledgeOnlineForm.maxResults) || 5,
+      base_url: knowledgeOnlineForm.baseUrl || null,
+      api_key_env: knowledgeOnlineForm.apiKeyEnv || null,
+      ttl_seconds: Number(knowledgeOnlineForm.ttlSeconds) || 604800,
+      persist_results: knowledgeOnlineForm.persistResults,
+      status: knowledgeOnlineForm.status,
+      tags: csv(knowledgeOnlineForm.tags),
+      applies_to: {
+        technologies: contextQuery.technologies,
+        services: contextQuery.services,
+        vulnerability_families: contextQuery.vulnerability_families,
+        asset_types: contextQuery.asset_types,
+        stages: contextQuery.stages,
+      },
+      reason: "React console Knowledge Gateway online refresh.",
+    })) as EngagementKnowledgeOnlineSearchResponse;
+    setLastOnlineSearch(payload);
+    await refreshKnowledgeCatalog();
+    setKnowledgeNotice(
+      `Online search returned ${payload.search.results.length} result(s); imported ${payload.imported_entries.length}.`,
+    );
+  }
+
+  async function loadKnowledgeVersions(sourceId: string) {
+    const payload = (await api.knowledgeSourceVersions(sourceId)) as KnowledgeSourceVersionListResponse;
+    setKnowledgeVersionState({ sourceId, versions: payload.versions || [], diff: null });
+    setKnowledgeNotice(`Loaded ${payload.versions?.length || 0} version(s) for ${sourceId}.`);
+  }
+
+  async function diffKnowledgeAgainstCurrent(sourceId: string, versionId: string) {
+    const payload = (await api.diffKnowledgeSourceVersions(sourceId, {
+      left_version_id: versionId,
+      right_version_id: "current",
+      context_lines: 3,
+    })) as KnowledgeSourceDiffResponse;
+    setKnowledgeVersionState((current) => ({
+      sourceId,
+      versions: current.sourceId === sourceId ? current.versions : [],
+      diff: payload,
+    }));
+    setKnowledgeNotice(payload.changed ? `Diff loaded for ${sourceId}.` : `No diff between selected version and current.`);
+  }
+
+  async function rollbackKnowledgeSource(sourceId: string, versionId: string) {
+    const payload = (await api.rollbackKnowledgeSource(sourceId, {
+      actor_id: "operator",
+      version_id: versionId,
+      reason: "React console rollback after operator review.",
+      status: "active",
+    })) as KnowledgeCatalogMutationResponse;
+    await refreshKnowledgeCatalog();
+    await loadKnowledgeVersions(sourceId);
+    setKnowledgeNotice(`Rolled back ${payload.entry.source.source_id} from ${versionId}.`);
+  }
+
   function buildSkillContext() {
     const surface = webAssessment?.web_surface;
     const observedServices = surface?.service_observations?.map((item) => item.service).filter(Boolean) || [];
@@ -3712,6 +3833,12 @@ export default function App() {
     setSkillDrafts(payload.drafts || []);
   }
 
+  async function refreshSkillEvaluations(skillName = skillLifecycleForm.selectedSkill) {
+    const payload = (await api.skillEvaluations(skillName || undefined)) as SkillEvaluationListResponse;
+    setSkillEvaluations(payload.evaluations || []);
+    setSkillNotice(`Loaded ${payload.evaluations?.length || 0} Skill evaluation record(s).`);
+  }
+
   async function generateSkillDraft() {
     if (!currentEngagementId) throw new Error("Create or select an engagement first.");
     const payload = await api.distillSkillDraft(currentEngagementId, {
@@ -3735,6 +3862,98 @@ export default function App() {
     await refreshGlobal();
     await refreshSkillDrafts();
     setSkillNotice(`Approved Skill draft ${skillName}.`);
+  }
+
+  async function importSkillMarkdown() {
+    const payload = (await api.importSkill({
+      actor_id: "operator",
+      markdown: skillLifecycleForm.importMarkdown,
+      replace_existing: true,
+      notes: "Imported from React console Skill lifecycle manager.",
+    })) as SkillLifecycleMutationResponse;
+    setSkillLifecycleForm((current) => ({ ...current, selectedSkill: payload.skill.name }));
+    await refreshGlobal();
+    setSkillNotice(`Imported Skill ${payload.skill.name} to ${payload.path}.`);
+  }
+
+  async function exportSelectedSkill(skillName = skillLifecycleForm.selectedSkill) {
+    if (!skillName) throw new Error("Select or type a Skill name first.");
+    const payload = (await api.exportSkill(skillName)) as SkillExportResponse;
+    setLastSkillExport(payload);
+    setSkillLifecycleForm((current) => ({
+      ...current,
+      selectedSkill: payload.skill.name,
+      importMarkdown: payload.markdown,
+    }));
+    setSkillNotice(`Exported ${payload.skill.name}; sha256 ${payload.markdown_sha256.slice(0, 12)}...`);
+  }
+
+  async function loadSkillVersions(skillName = skillLifecycleForm.selectedSkill) {
+    if (!skillName) throw new Error("Select or type a Skill name first.");
+    const payload = (await api.skillVersions(skillName)) as SkillVersionListResponse;
+    setSkillVersionState({ skillName: payload.skill_name, versions: payload.versions || [], diff: null });
+    setSkillNotice(`Loaded ${payload.versions?.length || 0} version(s) for ${payload.skill_name}.`);
+  }
+
+  async function diffSkillAgainstCurrent(skillName: string, versionId: string) {
+    const payload = (await api.diffSkillVersions(skillName, {
+      left_version_id: versionId,
+      right_version_id: "current",
+      context_lines: 3,
+    })) as SkillDiffResponse;
+    setSkillVersionState((current) => ({
+      skillName,
+      versions: current.skillName === skillName ? current.versions : [],
+      diff: payload,
+    }));
+    setSkillNotice(payload.changed ? `Skill diff loaded for ${skillName}.` : "No Skill diff found.");
+  }
+
+  async function rollbackSelectedSkill(skillName: string, versionId: string) {
+    const payload = (await api.rollbackSkill(skillName, {
+      actor_id: "operator",
+      version_id: versionId,
+      reason: "React console Skill rollback after operator review.",
+    })) as SkillLifecycleMutationResponse;
+    await refreshGlobal();
+    await loadSkillVersions(skillName);
+    setSkillNotice(`Rolled back Skill ${payload.skill.name} from ${versionId}.`);
+  }
+
+  async function updateSelectedSkillStatus(skillName = skillLifecycleForm.selectedSkill, status = skillLifecycleForm.status) {
+    if (!skillName) throw new Error("Select or type a Skill name first.");
+    const payload = (await api.updateSkillStatus(skillName, {
+      actor_id: "operator",
+      status,
+      notes: "React console Skill lifecycle status update.",
+    })) as SkillLifecycleMutationResponse;
+    await refreshGlobal();
+    setSkillNotice(`Updated Skill ${payload.skill.name} to ${payload.skill.status}.`);
+  }
+
+  async function evaluateSelectedSkill(skillName = skillLifecycleForm.selectedSkill) {
+    const targetSkill = skillName || approvedSkills[0]?.name || skillDrafts[0]?.name;
+    if (!targetSkill) throw new Error("Select or import a Skill before evaluation.");
+    const payload = (await api.evaluateSkill(targetSkill, {
+      actor_id: "operator",
+      persist: true,
+      notes: "React console offline Skill evaluation.",
+      scenarios: [
+        {
+          scenario_id: "current-web-context",
+          technologies: csv(skillLifecycleForm.evalTechnologies),
+          services: csv(skillLifecycleForm.evalServices),
+          vulnerability_families: csv(skillLifecycleForm.evalFamilies),
+          asset_type: selectedAssets[0]?.asset_type || assetForm.assetType || "subdomain",
+          risk_mode: engagementForm.riskMode,
+          evidence_refs: csv(skillLifecycleForm.evalEvidenceRefs),
+          expected_stage: "web_asset",
+        },
+      ],
+    })) as SkillEvaluationResponse;
+    setSkillLifecycleForm((current) => ({ ...current, selectedSkill: payload.skill.name }));
+    await refreshSkillEvaluations(payload.skill.name);
+    setSkillNotice(`Evaluated ${payload.skill.name}: ${payload.evaluation.status} (${payload.evaluation.score}).`);
   }
 
   function toggleAsset(assetId: string) {
@@ -8974,6 +9193,91 @@ export default function App() {
             </button>
             <button onClick={() => runAction(() => searchKnowledge(true), "Context search failed")}>Use current context</button>
           </div>
+          <div className="callout subtle">
+            <h3>Online Search Gateway</h3>
+            <p className="muted">
+              Network results are imported as untrusted Knowledge with URL, retrieval time, TTL and hash; Agents can cite
+              them but cannot turn them directly into executable commands.
+            </p>
+            <div className="form-grid two-col">
+              <label>
+                Provider
+                <select
+                  value={knowledgeOnlineForm.provider}
+                  onChange={(event) => setKnowledgeOnlineForm({ ...knowledgeOnlineForm, provider: event.target.value })}
+                >
+                  {ONLINE_SEARCH_PROVIDERS.map((provider) => (
+                    <option key={provider} value={provider}>{provider}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Max results
+                <input
+                  value={knowledgeOnlineForm.maxResults}
+                  onChange={(event) => setKnowledgeOnlineForm({ ...knowledgeOnlineForm, maxResults: event.target.value })}
+                />
+              </label>
+              <label>
+                Base URL
+                <input
+                  placeholder="optional, e.g. SearXNG URL"
+                  value={knowledgeOnlineForm.baseUrl}
+                  onChange={(event) => setKnowledgeOnlineForm({ ...knowledgeOnlineForm, baseUrl: event.target.value })}
+                />
+              </label>
+              <label>
+                API key env
+                <input
+                  placeholder="optional, e.g. TAVILY_API_KEY"
+                  value={knowledgeOnlineForm.apiKeyEnv}
+                  onChange={(event) => setKnowledgeOnlineForm({ ...knowledgeOnlineForm, apiKeyEnv: event.target.value })}
+                />
+              </label>
+              <label>
+                TTL seconds
+                <input
+                  value={knowledgeOnlineForm.ttlSeconds}
+                  onChange={(event) => setKnowledgeOnlineForm({ ...knowledgeOnlineForm, ttlSeconds: event.target.value })}
+                />
+              </label>
+              <label>
+                Tags
+                <input
+                  value={knowledgeOnlineForm.tags}
+                  onChange={(event) => setKnowledgeOnlineForm({ ...knowledgeOnlineForm, tags: event.target.value })}
+                />
+              </label>
+            </div>
+            <label>
+              Online query
+              <input
+                value={knowledgeOnlineForm.query}
+                onChange={(event) => setKnowledgeOnlineForm({ ...knowledgeOnlineForm, query: event.target.value })}
+              />
+            </label>
+            <label className="checkbox-line">
+              <input
+                type="checkbox"
+                checked={knowledgeOnlineForm.persistResults}
+                onChange={(event) => setKnowledgeOnlineForm({ ...knowledgeOnlineForm, persistResults: event.target.checked })}
+              />
+              Persist results into runtime Knowledge
+            </label>
+            <button onClick={() => runAction(runOnlineKnowledgeSearch, "Online Knowledge search failed")}>
+              Search online and ingest
+            </button>
+            {lastOnlineSearch ? (
+              <ul className="compact-list">
+                {lastOnlineSearch.search.results.slice(0, 3).map((result) => (
+                  <li key={result.result_id}>
+                    <strong>{result.title}</strong>
+                    <small>{compact(result.url, 96)} · {result.source_id}</small>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
           <p className="muted">{knowledgeNotice}</p>
           <div className="table-shell compact-table">
             <table>
@@ -9106,6 +9410,12 @@ export default function App() {
                             {status}
                           </button>
                         ))}
+                        <button
+                          className="mini"
+                          onClick={() => runAction(() => loadKnowledgeVersions(entry.source.source_id), "Load knowledge versions failed")}
+                        >
+                          versions
+                        </button>
                       </td>
                     </tr>
                   ))
@@ -9117,6 +9427,76 @@ export default function App() {
               </tbody>
             </table>
           </div>
+          {knowledgeVersionState.sourceId ? (
+            <div className="callout subtle">
+              <h3>Version history: {knowledgeVersionState.sourceId}</h3>
+              <div className="table-shell compact-table">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Version</th>
+                      <th>Status</th>
+                      <th>Updated</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {knowledgeVersionState.versions.length ? (
+                      knowledgeVersionState.versions.map((version) => (
+                        <tr key={version.version_id}>
+                          <td>
+                            {version.version_id}
+                            {version.is_current ? <Badge tone="ok">current</Badge> : null}
+                            <br />
+                            <small>{version.source_version} · {version.content_sha256.slice(0, 12)}</small>
+                          </td>
+                          <td>{version.status}</td>
+                          <td>{compact(version.archived_at || version.updated_at || "-", 24)}</td>
+                          <td>
+                            {!version.is_current ? (
+                              <>
+                                <button
+                                  className="mini"
+                                  onClick={() =>
+                                    runAction(
+                                      () => diffKnowledgeAgainstCurrent(knowledgeVersionState.sourceId, version.version_id),
+                                      "Knowledge diff failed",
+                                    )
+                                  }
+                                >
+                                  diff
+                                </button>
+                                <button
+                                  className="mini"
+                                  onClick={() =>
+                                    runAction(
+                                      () => rollbackKnowledgeSource(knowledgeVersionState.sourceId, version.version_id),
+                                      "Knowledge rollback failed",
+                                    )
+                                  }
+                                >
+                                  rollback
+                                </button>
+                              </>
+                            ) : (
+                              <span className="muted">active file</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    ) : (
+                      <tr>
+                        <td colSpan={4}>No version history yet. Import/update this runtime source once to create history.</td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              {knowledgeVersionState.diff ? (
+                <pre className="code-block">{knowledgeVersionState.diff.unified_diff || "No changes."}</pre>
+              ) : null}
+            </div>
+          ) : null}
         </Panel>
 
         <Panel title="Skills" eyebrow="Reusable experience" span="span-6">
@@ -9191,7 +9571,210 @@ export default function App() {
             )}
           </div>
           <h3>Approved Skills</h3>
-          <p className="muted">{approvedSkills.map((skill) => skill.name).join(", ") || "-"}</p>
+          <div className="card-list">
+            {approvedSkills.length ? (
+              approvedSkills.map((skill) => (
+                <div className="skill-card" key={skill.name}>
+                  <div>
+                    <strong>{skill.title || skill.name}</strong>
+                    <small>{skill.summary}</small>
+                    <em>{skill.name}@{skill.version} · {skill.status}</em>
+                  </div>
+                  <div className="button-row">
+                    <button
+                      className="mini"
+                      onClick={() => {
+                        setSkillLifecycleForm((current) => ({ ...current, selectedSkill: skill.name }));
+                        runAction(() => exportSelectedSkill(skill.name), "Export Skill failed");
+                      }}
+                    >
+                      export
+                    </button>
+                    <button
+                      className="mini"
+                      onClick={() => {
+                        setSkillLifecycleForm((current) => ({ ...current, selectedSkill: skill.name }));
+                        runAction(() => evaluateSelectedSkill(skill.name), "Evaluate Skill failed");
+                      }}
+                    >
+                      eval
+                    </button>
+                  </div>
+                </div>
+              ))
+            ) : (
+              <Empty>No approved Skill yet.</Empty>
+            )}
+          </div>
+          <h3>Lifecycle & offline eval</h3>
+          <div className="form-grid two-col">
+            <label>
+              Skill name
+              <input
+                value={skillLifecycleForm.selectedSkill}
+                onChange={(event) => setSkillLifecycleForm({ ...skillLifecycleForm, selectedSkill: event.target.value })}
+              />
+            </label>
+            <label>
+              New status
+              <select
+                value={skillLifecycleForm.status}
+                onChange={(event) => setSkillLifecycleForm({ ...skillLifecycleForm, status: event.target.value })}
+              >
+                {SKILL_STATUSES.map((status) => (
+                  <option key={status} value={status}>{status}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Eval technologies
+              <input
+                value={skillLifecycleForm.evalTechnologies}
+                onChange={(event) => setSkillLifecycleForm({ ...skillLifecycleForm, evalTechnologies: event.target.value })}
+              />
+            </label>
+            <label>
+              Eval services
+              <input
+                value={skillLifecycleForm.evalServices}
+                onChange={(event) => setSkillLifecycleForm({ ...skillLifecycleForm, evalServices: event.target.value })}
+              />
+            </label>
+            <label>
+              Eval families
+              <input
+                value={skillLifecycleForm.evalFamilies}
+                onChange={(event) => setSkillLifecycleForm({ ...skillLifecycleForm, evalFamilies: event.target.value })}
+              />
+            </label>
+            <label>
+              Eval evidence refs
+              <input
+                value={skillLifecycleForm.evalEvidenceRefs}
+                onChange={(event) => setSkillLifecycleForm({ ...skillLifecycleForm, evalEvidenceRefs: event.target.value })}
+              />
+            </label>
+          </div>
+          <div className="button-row">
+            <button onClick={() => runAction(() => updateSelectedSkillStatus(), "Update Skill status failed")}>
+              Update status
+            </button>
+            <button onClick={() => runAction(() => exportSelectedSkill(), "Export Skill failed")}>Export</button>
+            <button onClick={() => runAction(() => evaluateSelectedSkill(), "Evaluate Skill failed")}>Evaluate</button>
+            <button onClick={() => runAction(() => loadSkillVersions(), "Load Skill versions failed")}>Versions</button>
+            <button onClick={() => runAction(() => refreshSkillEvaluations(), "Refresh Skill evals failed")}>Refresh evals</button>
+          </div>
+          <label>
+            Skill Markdown import/export
+            <textarea
+              value={skillLifecycleForm.importMarkdown}
+              onChange={(event) => setSkillLifecycleForm({ ...skillLifecycleForm, importMarkdown: event.target.value })}
+            />
+          </label>
+          <button onClick={() => runAction(importSkillMarkdown, "Import Skill failed")}>Import Skill Markdown</button>
+          {lastSkillExport ? (
+            <p className="muted">
+              Last export: {lastSkillExport.skill.name}@{lastSkillExport.skill.version} · {lastSkillExport.markdown_sha256.slice(0, 16)}
+            </p>
+          ) : null}
+          <div className="table-shell compact-table">
+            <table>
+              <thead>
+                <tr>
+                  <th>Eval</th>
+                  <th>Skill</th>
+                  <th>Status</th>
+                  <th>Checks</th>
+                </tr>
+              </thead>
+              <tbody>
+                {skillEvaluations.length ? (
+                  skillEvaluations.slice(0, 8).map((record) => (
+                    <tr key={record.eval_id}>
+                      <td>{compact(record.eval_id, 24)}<br /><small>{compact(record.created_at, 24)}</small></td>
+                      <td>{record.skill_name}@{record.skill_version}</td>
+                      <td><Badge tone={record.status === "passed" ? "ok" : record.status === "failed" ? "bad" : "warn"}>{record.status} {record.score}</Badge></td>
+                      <td>{record.checks.map((check) => `${check.passed ? "OK" : "FAIL"} ${check.check_id}`).join(" / ")}</td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan={4}>No Skill evaluation record yet.</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+          {skillVersionState.skillName ? (
+            <div className="callout subtle">
+              <h3>Skill version history: {skillVersionState.skillName}</h3>
+              <div className="table-shell compact-table">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Version</th>
+                      <th>Status</th>
+                      <th>Updated</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {skillVersionState.versions.length ? (
+                      skillVersionState.versions.map((version) => (
+                        <tr key={version.version_id}>
+                          <td>
+                            {version.version_id}
+                            {version.is_current ? <Badge tone="ok">current</Badge> : null}
+                            <br />
+                            <small>{version.skill_version} · {version.markdown_sha256.slice(0, 12)}</small>
+                          </td>
+                          <td>{version.status}</td>
+                          <td>{compact(version.archived_at || version.updated_at || "-", 24)}</td>
+                          <td>
+                            {!version.is_current ? (
+                              <>
+                                <button
+                                  className="mini"
+                                  onClick={() =>
+                                    runAction(
+                                      () => diffSkillAgainstCurrent(skillVersionState.skillName, version.version_id),
+                                      "Skill diff failed",
+                                    )
+                                  }
+                                >
+                                  diff
+                                </button>
+                                <button
+                                  className="mini"
+                                  onClick={() =>
+                                    runAction(
+                                      () => rollbackSelectedSkill(skillVersionState.skillName, version.version_id),
+                                      "Skill rollback failed",
+                                    )
+                                  }
+                                >
+                                  rollback
+                                </button>
+                              </>
+                            ) : (
+                              <span className="muted">active file</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    ) : (
+                      <tr>
+                        <td colSpan={4}>No Skill version history yet. Import or update this runtime Skill once.</td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              {skillVersionState.diff ? (
+                <pre className="code-block">{skillVersionState.diff.unified_diff || "No changes."}</pre>
+              ) : null}
+            </div>
+          ) : null}
         </Panel>
 
         <Panel title="Evidence & Host runs" eyebrow="Stage 2" span="span-6">

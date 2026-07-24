@@ -200,6 +200,57 @@ class KnowledgeCatalogResponse(BaseModel):
     entries: tuple[KnowledgeCatalogEntry, ...] = Field(default_factory=tuple)
 
 
+class KnowledgeSourceVersionRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    version_id: str = Field(min_length=1)
+    source_id: str = Field(min_length=1)
+    source_version: str = Field(min_length=1)
+    status: KnowledgeStatus
+    title: str
+    content_sha256: str = Field(min_length=64, max_length=64)
+    markdown_sha256: str = Field(min_length=64, max_length=64)
+    markdown_path: str
+    is_current: bool = False
+    managed: bool = False
+    archived_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+class KnowledgeSourceVersionListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    source_id: str
+    versions: tuple[KnowledgeSourceVersionRecord, ...] = Field(default_factory=tuple)
+
+
+class KnowledgeSourceDiffRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    left_version_id: str = Field(default="current", min_length=1)
+    right_version_id: str = Field(default="current", min_length=1)
+    context_lines: int = Field(default=3, ge=0, le=20)
+
+
+class KnowledgeSourceDiffResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    source_id: str
+    left: KnowledgeSourceVersionRecord
+    right: KnowledgeSourceVersionRecord
+    unified_diff: str
+    changed: bool
+
+
+class KnowledgeSourceRollbackRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="operator", min_length=1)
+    version_id: str = Field(min_length=1)
+    reason: str | None = Field(default=None, max_length=500)
+    status: KnowledgeStatus | None = None
+
+
 class KnowledgeSourceUpsertRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

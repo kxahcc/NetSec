@@ -123,3 +123,150 @@ class SkillRecommendation(BaseModel):
     skill: NetSecSkill
     score: int = Field(ge=0)
     reasons: tuple[str, ...] = Field(default_factory=tuple)
+
+
+class SkillStatusUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="operator", min_length=1)
+    status: SkillStatus
+    notes: str | None = Field(default=None, max_length=1000)
+
+
+class SkillImportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="operator", min_length=1)
+    markdown: str = Field(min_length=1)
+    replace_existing: bool = True
+    force_status: SkillStatus | None = None
+    notes: str | None = Field(default=None, max_length=1000)
+
+
+class SkillExportResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    skill: NetSecSkill
+    markdown: str
+    markdown_sha256: str = Field(min_length=64, max_length=64)
+
+
+class SkillVersionRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    version_id: str = Field(min_length=1)
+    skill_name: str = Field(min_length=1)
+    skill_version: str = Field(min_length=1)
+    status: SkillStatus
+    title: str | None = None
+    markdown_sha256: str = Field(min_length=64, max_length=64)
+    markdown_path: str
+    is_current: bool = False
+    managed: bool = False
+    archived_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+class SkillVersionListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    skill_name: str
+    versions: tuple[SkillVersionRecord, ...] = Field(default_factory=tuple)
+
+
+class SkillDiffRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    left_version_id: str = Field(default="current", min_length=1)
+    right_version_id: str = Field(default="current", min_length=1)
+    context_lines: int = Field(default=3, ge=0, le=20)
+
+
+class SkillDiffResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    skill_name: str
+    left: SkillVersionRecord
+    right: SkillVersionRecord
+    unified_diff: str
+    changed: bool
+
+
+class SkillRollbackRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="operator", min_length=1)
+    version_id: str = Field(min_length=1)
+    reason: str | None = Field(default=None, max_length=500)
+    status: SkillStatus | None = None
+
+
+class SkillEvaluationScenario(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    scenario_id: str = Field(default="manual-review", min_length=1, max_length=160)
+    technologies: tuple[str, ...] = Field(default_factory=tuple)
+    services: tuple[str, ...] = Field(default_factory=tuple)
+    vulnerability_families: tuple[str, ...] = Field(default_factory=tuple)
+    asset_type: AssetType | None = None
+    risk_mode: RiskMode | None = None
+    evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
+    expected_stage: str | None = Field(default=None, max_length=80)
+
+    @field_validator("technologies", "services", "vulnerability_families", "evidence_refs", mode="before")
+    @classmethod
+    def normalize_scenario_tuple(cls, value: object) -> tuple[str, ...]:
+        if value is None:
+            return ()
+        if isinstance(value, str):
+            value = (value,)
+        if not isinstance(value, (list, tuple)):
+            raise TypeError("scenario tuple field must be a string or list")
+        return tuple(sorted({str(item).strip().lower() for item in value if str(item).strip()}))
+
+
+class SkillEvaluationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="operator", min_length=1)
+    scenarios: tuple[SkillEvaluationScenario, ...] = Field(default_factory=tuple)
+    notes: str | None = Field(default=None, max_length=1000)
+    persist: bool = True
+
+
+class SkillEvaluationCheck(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    check_id: str
+    passed: bool
+    severity: Literal["info", "warning", "blocker"]
+    detail: str
+
+
+class SkillEvaluationRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    eval_id: str
+    skill_name: str
+    skill_version: str
+    status: Literal["passed", "warning", "failed"]
+    score: int = Field(ge=0)
+    checks: tuple[SkillEvaluationCheck, ...] = Field(default_factory=tuple)
+    scenario_count: int = Field(ge=0)
+    actor_id: str
+    notes: str | None = None
+    record_path: str | None = None
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class SkillEvaluationResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    skill: NetSecSkill
+    evaluation: SkillEvaluationRecord
+
+
+class SkillEvaluationListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    evaluations: tuple[SkillEvaluationRecord, ...] = Field(default_factory=tuple)

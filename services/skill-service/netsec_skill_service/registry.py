@@ -59,10 +59,15 @@ def default_runtime_approved_skills_root() -> Path:
 def load_skill_file(path: str | Path) -> NetSecSkill:
     skill_path = Path(path)
     text = skill_path.read_text(encoding="utf-8")
+    return load_skill_markdown(text, path=str(skill_path))
+
+
+def load_skill_markdown(text: str, *, path: str | None = None) -> NetSecSkill:
     frontmatter, body = _split_frontmatter(text)
     metadata = _normalize_frontmatter(frontmatter)
     metadata["body"] = body.strip()
-    metadata["path"] = str(skill_path)
+    if path is not None:
+        metadata["path"] = path
     return NetSecSkill.model_validate(metadata)
 
 

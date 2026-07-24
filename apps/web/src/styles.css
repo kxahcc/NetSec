@@ -1001,6 +1001,18 @@ tr:last-child td {
   font-size: 0.76rem;
 }
 
+.code-block {
+  background: #111827;
+  border-radius: 12px;
+  color: #d1d5db;
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-size: 0.76rem;
+  max-height: 320px;
+  overflow: auto;
+  padding: 0.85rem;
+  white-space: pre-wrap;
+}
+
 tr.row-selected td {
   background: #f3f8ff;
 }

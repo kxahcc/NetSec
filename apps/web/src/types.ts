@@ -2327,6 +2327,66 @@ export interface KnowledgeCatalogMutationResponse {
   entry: KnowledgeCatalogEntry;
 }
 
+export interface KnowledgeSourceVersionRecord {
+  version_id: string;
+  source_id: string;
+  source_version: string;
+  status: string;
+  title: string;
+  content_sha256: string;
+  markdown_sha256: string;
+  markdown_path: string;
+  is_current: boolean;
+  managed: boolean;
+  archived_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface KnowledgeSourceVersionListResponse {
+  source_id: string;
+  versions: KnowledgeSourceVersionRecord[];
+}
+
+export interface KnowledgeSourceDiffResponse {
+  source_id: string;
+  left: KnowledgeSourceVersionRecord;
+  right: KnowledgeSourceVersionRecord;
+  unified_diff: string;
+  changed: boolean;
+}
+
+export interface KnowledgeOnlineSearchResult {
+  result_id: string;
+  provider: string;
+  query: string;
+  rank: number;
+  title: string;
+  url: string;
+  snippet: string;
+  retrieved_at: string;
+  ttl_seconds: number;
+  content_sha256: string;
+  source_id: string;
+  body_markdown: string;
+  metadata: Record<string, string | number | boolean>;
+}
+
+export interface EngagementKnowledgeOnlineSearchResponse {
+  engagement_id: string;
+  search: {
+    schema_version: string;
+    provider: string;
+    query: string;
+    fetched_at: string;
+    results: KnowledgeOnlineSearchResult[];
+    warnings: string[];
+    metrics: Record<string, string | number | boolean>;
+  };
+  imported_entries: KnowledgeCatalogEntry[];
+  event?: AgentEvent | null;
+  metrics: Record<string, string | number | boolean>;
+}
+
 export interface KnowledgeIndexRunRecord {
   index_id: string;
   backend: string;
@@ -2372,6 +2432,74 @@ export interface SkillDraftSummary extends SkillSummary {
   duplicate_candidates: string[];
   redacted_targets: string[];
   manifest_path?: string | null;
+}
+
+export interface SkillLifecycleMutationResponse {
+  skill: SkillSummary;
+  path: string;
+}
+
+export interface SkillExportResponse {
+  skill: SkillSummary;
+  markdown: string;
+  markdown_sha256: string;
+}
+
+export interface SkillVersionRecord {
+  version_id: string;
+  skill_name: string;
+  skill_version: string;
+  status: string;
+  title?: string | null;
+  markdown_sha256: string;
+  markdown_path: string;
+  is_current: boolean;
+  managed: boolean;
+  archived_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface SkillVersionListResponse {
+  skill_name: string;
+  versions: SkillVersionRecord[];
+}
+
+export interface SkillDiffResponse {
+  skill_name: string;
+  left: SkillVersionRecord;
+  right: SkillVersionRecord;
+  unified_diff: string;
+  changed: boolean;
+}
+
+export interface SkillEvaluationCheck {
+  check_id: string;
+  passed: boolean;
+  severity: string;
+  detail: string;
+}
+
+export interface SkillEvaluationRecord {
+  eval_id: string;
+  skill_name: string;
+  skill_version: string;
+  status: string;
+  score: number;
+  checks: SkillEvaluationCheck[];
+  scenario_count: number;
+  actor_id: string;
+  notes?: string | null;
+  record_path?: string | null;
+  created_at: string;
+}
+
+export interface SkillEvaluationResponse {
+  skill: SkillSummary;
+  evaluation: SkillEvaluationRecord;
+}
+
+export interface SkillEvaluationListResponse {
+  evaluations: SkillEvaluationRecord[];
 }
 
 export interface HostRunRecord {

@@ -70,6 +70,12 @@ from netsec_agent_framework.langgraph_backend import AgentFrameworkDependencyErr
 from netsec_agent_framework.langchain_adapters import AgentFrameworkDependencyError as AgentFrameworkAdapterDependencyError
 from netsec_skill_service import NetSecSkill, SkillRecommendation, SkillRecommendationContext, SkillRegistry, SkillStatus
 from netsec_skill_service import (
+    SkillEvaluationListResponse,
+    SkillEvaluationRequest,
+    SkillEvaluationResponse,
+    SkillExportResponse,
+    SkillDiffRequest,
+    SkillDiffResponse,
     SkillDistillationCheck,
     SkillDistillationInput,
     SkillDistillationRequest,
@@ -77,6 +83,11 @@ from netsec_skill_service import (
     SkillDistiller,
     SkillDraftRecord,
     SkillDraftStore,
+    SkillImportRequest,
+    SkillLifecycleStore,
+    SkillRollbackRequest,
+    SkillStatusUpdateRequest,
+    SkillVersionListResponse,
 )
 from netsec_knowledge_service import (
     KnowledgeCatalogEntry,
@@ -92,9 +103,13 @@ from netsec_knowledge_service import (
     KnowledgeSearchHit,
     KnowledgeSearchResponse,
     KnowledgeSource,
+    KnowledgeSourceDiffRequest,
+    KnowledgeSourceDiffResponse,
+    KnowledgeSourceRollbackRequest,
     KnowledgeSourceStatusUpdateRequest,
     KnowledgeSourceType,
     KnowledgeSourceUpsertRequest,
+    KnowledgeSourceVersionListResponse,
     KnowledgeStatus,
     KnowledgeSqlCatalogStore,
     KnowledgeIndexRunRecord,
@@ -1266,6 +1281,13 @@ class SkillDraftApprovalResponse(BaseModel):
     event: AgentEvent
 
 
+class SkillLifecycleMutationResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    skill: NetSecSkill
+    path: str
+
+
 class KnowledgeSourceListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -1929,6 +1951,7 @@ def create_app(
     settings: ServerSettings | None = None,
     skill_registry: SkillRegistry | None = None,
     skill_draft_store: SkillDraftStore | None = None,
+    skill_lifecycle_store: SkillLifecycleStore | None = None,
     knowledge_registry: KnowledgeRegistry | None = None,
     knowledge_catalog_store: KnowledgeCatalogStore | None = None,
     host_run_executor: HostRunExecutor | None = None,
@@ -1943,6 +1966,7 @@ def create_app(
     active_store = store or create_control_plane_store(active_settings.database_url)
     active_skill_registry = skill_registry or SkillRegistry()
     active_skill_draft_store = skill_draft_store or SkillDraftStore()
+    active_skill_lifecycle_store = skill_lifecycle_store or SkillLifecycleStore(registry=active_skill_registry)
     active_model_config_store = model_config_store or LocalModelConfigStore(active_settings.model_defaults)
     active_mcp_connector_store = mcp_connector_store or LocalMCPConnectorConfigStore()
     active_mcp_connector_prober = mcp_connector_prober or DefaultMCPConnectorProber()
@@ -1974,6 +1998,7 @@ def create_app(
     app.state.settings = active_settings
     app.state.skill_registry = active_skill_registry
     app.state.skill_draft_store = active_skill_draft_store
+    app.state.skill_lifecycle_store = active_skill_lifecycle_store
     app.state.knowledge_registry = active_knowledge_registry
     app.state.knowledge_sql_store = active_knowledge_sql_store
     app.state.knowledge_catalog_store = active_knowledge_catalog_store
@@ -4494,6 +4519,67 @@ def create_app(
             event=event,
         )
 
+    @app.post("/skills:import", response_model=SkillLifecycleMutationResponse)
+    def import_skill(request: SkillImportRequest) -> SkillLifecycleMutationResponse:
+        try:
+            skill, path = active_skill_lifecycle_store.import_skill(request)
+        except (ValueError, FileNotFoundError) as exc:
+            raise ContractViolation(str(exc)) from exc
+        return SkillLifecycleMutationResponse(skill=skill, path=str(path))
+
+    @app.get("/skills/{skill_name}:export", response_model=SkillExportResponse)
+    def export_skill(skill_name: str) -> SkillExportResponse:
+        try:
+            return active_skill_lifecycle_store.export_skill(skill_name)
+        except FileNotFoundError as exc:
+            raise ContractViolation(str(exc)) from exc
+
+    @app.get("/skills/{skill_name}/versions", response_model=SkillVersionListResponse)
+    def list_skill_versions(skill_name: str) -> SkillVersionListResponse:
+        return active_skill_lifecycle_store.list_skill_versions(skill_name)
+
+    @app.post("/skills/{skill_name}/versions:diff", response_model=SkillDiffResponse)
+    def diff_skill_versions(skill_name: str, request: SkillDiffRequest) -> SkillDiffResponse:
+        try:
+            return active_skill_lifecycle_store.diff_skill_versions(skill_name, request)
+        except (FileNotFoundError, ValueError) as exc:
+            raise ContractViolation(str(exc)) from exc
+
+    @app.post("/skills/{skill_name}:rollback", response_model=SkillLifecycleMutationResponse)
+    def rollback_skill(skill_name: str, request: SkillRollbackRequest) -> SkillLifecycleMutationResponse:
+        try:
+            skill, path = active_skill_lifecycle_store.rollback_skill(skill_name, request)
+        except (FileNotFoundError, ValueError) as exc:
+            raise ContractViolation(str(exc)) from exc
+        return SkillLifecycleMutationResponse(skill=skill, path=str(path))
+
+    @app.post("/skills/{skill_name}:status", response_model=SkillLifecycleMutationResponse)
+    def update_skill_status(
+        skill_name: str,
+        request: SkillStatusUpdateRequest,
+    ) -> SkillLifecycleMutationResponse:
+        try:
+            skill, path = active_skill_lifecycle_store.update_status(skill_name, request)
+        except (ValueError, FileNotFoundError) as exc:
+            raise ContractViolation(str(exc)) from exc
+        return SkillLifecycleMutationResponse(skill=skill, path=str(path))
+
+    @app.post("/skills/{skill_name}:evaluate", response_model=SkillEvaluationResponse)
+    def evaluate_skill(
+        skill_name: str,
+        request: SkillEvaluationRequest,
+    ) -> SkillEvaluationResponse:
+        try:
+            return active_skill_lifecycle_store.evaluate_skill(skill_name, request)
+        except FileNotFoundError as exc:
+            raise ContractViolation(str(exc)) from exc
+
+    @app.get("/skills/evaluations", response_model=SkillEvaluationListResponse)
+    def list_skill_evaluations(skill_name: str | None = None) -> SkillEvaluationListResponse:
+        return SkillEvaluationListResponse(
+            evaluations=active_skill_lifecycle_store.list_evaluations(skill_name=skill_name)
+        )
+
     @app.get("/knowledge/sources", response_model=KnowledgeSourceListResponse)
     def list_knowledge_sources(include_non_production: bool = False, include_expired: bool = False) -> KnowledgeSourceListResponse:
         statuses = tuple(KnowledgeStatus) if include_non_production else (KnowledgeStatus.ACTIVE,)
@@ -4740,6 +4826,31 @@ def create_app(
     ) -> KnowledgeCatalogMutationResponse:
         try:
             entry = active_knowledge_catalog_store.update_source_status(source_id, request)
+        except (FileNotFoundError, ValueError) as exc:
+            raise ContractViolation(str(exc)) from exc
+        return KnowledgeCatalogMutationResponse(entry=entry)
+
+    @app.get("/knowledge/sources/{source_id}/versions", response_model=KnowledgeSourceVersionListResponse)
+    def list_knowledge_source_versions(source_id: str) -> KnowledgeSourceVersionListResponse:
+        return active_knowledge_catalog_store.list_source_versions(source_id)
+
+    @app.post("/knowledge/sources/{source_id}/versions:diff", response_model=KnowledgeSourceDiffResponse)
+    def diff_knowledge_source_versions(
+        source_id: str,
+        request: KnowledgeSourceDiffRequest,
+    ) -> KnowledgeSourceDiffResponse:
+        try:
+            return active_knowledge_catalog_store.diff_source_versions(source_id, request)
+        except (FileNotFoundError, ValueError) as exc:
+            raise ContractViolation(str(exc)) from exc
+
+    @app.post("/knowledge/sources/{source_id}:rollback", response_model=KnowledgeCatalogMutationResponse)
+    def rollback_knowledge_source(
+        source_id: str,
+        request: KnowledgeSourceRollbackRequest,
+    ) -> KnowledgeCatalogMutationResponse:
+        try:
+            entry = active_knowledge_catalog_store.rollback_source(source_id, request)
         except (FileNotFoundError, ValueError) as exc:
             raise ContractViolation(str(exc)) from exc
         return KnowledgeCatalogMutationResponse(entry=entry)

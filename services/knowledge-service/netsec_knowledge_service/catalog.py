@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import difflib
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -12,9 +13,14 @@ from .models import (
     KnowledgeCatalogEntry,
     KnowledgeReindexResponse,
     KnowledgeSource,
+    KnowledgeSourceDiffRequest,
+    KnowledgeSourceDiffResponse,
+    KnowledgeSourceRollbackRequest,
     KnowledgeSourceStatusUpdateRequest,
     KnowledgeSourceType,
     KnowledgeSourceUpsertRequest,
+    KnowledgeSourceVersionListResponse,
+    KnowledgeSourceVersionRecord,
     KnowledgeStatus,
     KnowledgeTrustLevel,
 )
@@ -145,6 +151,98 @@ class KnowledgeCatalogStore:
         self.reindex()
         return self._entry_for_path(runtime_path)
 
+    def list_source_versions(self, source_id: str) -> KnowledgeSourceVersionListResponse:
+        normalized = source_id.strip().lower()
+        versions: list[KnowledgeSourceVersionRecord] = []
+        try:
+            source, _ = self.registry.find_source(normalized, statuses=tuple(KnowledgeStatus))
+        except FileNotFoundError:
+            source = None
+        if source is not None and source.path:
+            versions.append(
+                _version_record_for_path(
+                    Path(source.path),
+                    version_id="current",
+                    is_current=True,
+                    runtime_root=self.runtime_root,
+                )
+            )
+        for path in sorted(self._version_archive_dir(normalized).glob("*.md"), reverse=True):
+            try:
+                versions.append(
+                    _version_record_for_path(
+                        path,
+                        version_id=path.stem,
+                        is_current=False,
+                        runtime_root=self.runtime_root,
+                    )
+                )
+            except (OSError, ValueError):
+                continue
+        return KnowledgeSourceVersionListResponse(
+            source_id=normalized,
+            versions=tuple(versions),
+        )
+
+    def diff_source_versions(
+        self,
+        source_id: str,
+        request: KnowledgeSourceDiffRequest,
+    ) -> KnowledgeSourceDiffResponse:
+        left_path, left_record = self._resolve_version_path(source_id, request.left_version_id)
+        right_path, right_record = self._resolve_version_path(source_id, request.right_version_id)
+        left_lines = left_path.read_text(encoding="utf-8").splitlines(keepends=True)
+        right_lines = right_path.read_text(encoding="utf-8").splitlines(keepends=True)
+        diff = "".join(
+            difflib.unified_diff(
+                left_lines,
+                right_lines,
+                fromfile=f"{left_record.source_id}@{left_record.version_id}",
+                tofile=f"{right_record.source_id}@{right_record.version_id}",
+                n=request.context_lines,
+            )
+        )
+        return KnowledgeSourceDiffResponse(
+            source_id=source_id.strip().lower(),
+            left=left_record,
+            right=right_record,
+            unified_diff=diff,
+            changed=bool(diff),
+        )
+
+    def rollback_source(
+        self,
+        source_id: str,
+        request: KnowledgeSourceRollbackRequest,
+    ) -> KnowledgeCatalogEntry:
+        normalized = source_id.strip().lower()
+        rollback_path, rollback_record = self._resolve_version_path(normalized, request.version_id)
+        rollback_source, _ = load_knowledge_file(rollback_path)
+        body = _read_body(rollback_path)
+        runtime_path = self._runtime_markdown_path(normalized)
+        metadata = dict(rollback_source.metadata)
+        metadata.update(
+            {
+                "last_updated_by": request.actor_id,
+                "runtime_managed": True,
+                "rollback_from_version_id": rollback_record.version_id,
+            }
+        )
+        if request.reason:
+            metadata["rollback_reason"] = request.reason[:500]
+        restored = KnowledgeSource.model_validate(
+            {
+                **rollback_source.model_dump(mode="python", exclude={"path"}),
+                "status": request.status or rollback_source.status,
+                "metadata": metadata,
+                "path": str(runtime_path),
+                "updated_at": _utc_now(),
+            }
+        )
+        self._write_source(runtime_path, restored, body)
+        self.reindex()
+        return self._entry_for_path(runtime_path)
+
     def reindex(self) -> KnowledgeReindexResponse:
         generated_at = _utc_now()
         documents = self.registry.iter_documents()
@@ -202,8 +300,53 @@ class KnowledgeCatalogStore:
         return self.runtime_root / _safe_path_part(source_id) / "KNOWLEDGE.md"
 
     def _write_source(self, path: Path, source: KnowledgeSource, body: str) -> None:
+        if path.exists():
+            self._archive_current_source(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(knowledge_to_markdown(source, body), encoding="utf-8")
+
+    def _archive_current_source(self, path: Path) -> Path | None:
+        try:
+            existing_source, _ = load_knowledge_file(path)
+            existing_text = path.read_text(encoding="utf-8")
+        except (OSError, ValueError):
+            return None
+        archived_at = _utc_now()
+        archive_name = (
+            f"{archived_at.strftime('%Y%m%dT%H%M%S%fZ')}-"
+            f"{_safe_path_part(existing_source.version)}-{existing_source.content_sha256[:12]}.md"
+        )
+        archive_path = self._version_archive_dir(existing_source.source_id) / archive_name
+        archive_path.parent.mkdir(parents=True, exist_ok=True)
+        archive_path.write_text(existing_text, encoding="utf-8")
+        return archive_path
+
+    def _version_archive_dir(self, source_id: str) -> Path:
+        return self.runtime_root / _safe_path_part(source_id) / "versions"
+
+    def _resolve_version_path(self, source_id: str, version_id: str) -> tuple[Path, KnowledgeSourceVersionRecord]:
+        normalized = source_id.strip().lower()
+        requested = version_id.strip()
+        if requested == "current":
+            source, _ = self.registry.find_source(normalized, statuses=tuple(KnowledgeStatus))
+            if not source.path:
+                raise FileNotFoundError(f"knowledge source {normalized} has no current markdown path")
+            path = Path(source.path)
+            return path, _version_record_for_path(
+                path,
+                version_id="current",
+                is_current=True,
+                runtime_root=self.runtime_root,
+            )
+        candidate = self._version_archive_dir(normalized) / f"{requested}.md"
+        if not candidate.exists():
+            raise FileNotFoundError(f"unknown knowledge source version {normalized}@{requested}")
+        return candidate, _version_record_for_path(
+            candidate,
+            version_id=candidate.stem,
+            is_current=False,
+            runtime_root=self.runtime_root,
+        )
 
     def _last_reindexed_at(self) -> datetime | None:
         if not self.index_snapshot_path.exists():
@@ -222,6 +365,40 @@ def knowledge_to_markdown(source: KnowledgeSource, body: str) -> str:
     payload = source.model_dump(mode="json", exclude={"path"})
     frontmatter = yaml.safe_dump(payload, sort_keys=False, allow_unicode=True).strip()
     return f"---\n{frontmatter}\n---\n{body.strip()}\n"
+
+
+def _version_record_for_path(
+    path: Path,
+    *,
+    version_id: str,
+    is_current: bool,
+    runtime_root: Path,
+) -> KnowledgeSourceVersionRecord:
+    source, _ = load_knowledge_file(path)
+    markdown_text = path.read_text(encoding="utf-8")
+    archived_at = _archived_at_from_version_id(version_id) if not is_current else None
+    return KnowledgeSourceVersionRecord(
+        version_id=version_id,
+        source_id=source.source_id,
+        source_version=source.version,
+        status=source.status,
+        title=source.title,
+        content_sha256=source.content_sha256,
+        markdown_sha256=hashlib.sha256(markdown_text.encode("utf-8")).hexdigest(),
+        markdown_path=str(path),
+        is_current=is_current,
+        managed=_is_relative_to(path, runtime_root),
+        archived_at=archived_at,
+        updated_at=source.updated_at,
+    )
+
+
+def _archived_at_from_version_id(version_id: str) -> datetime | None:
+    prefix = version_id.split("-", 1)[0]
+    try:
+        return datetime.strptime(prefix, "%Y%m%dT%H%M%S%fZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
 
 
 def _read_body(path: Path) -> str:
