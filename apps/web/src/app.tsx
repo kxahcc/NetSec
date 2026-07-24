@@ -209,16 +209,17 @@ const WORKSPACE_ITEMS: Array<{
   id: WorkspaceId;
   labelKey: string;
   descriptionKey: string;
+  icon: string;
 }> = [
-  { id: "cockpit", labelKey: "nav.cockpit", descriptionKey: "nav.cockpit.desc" },
-  { id: "scope", labelKey: "nav.scope", descriptionKey: "nav.scope.desc" },
-  { id: "assets", labelKey: "nav.assets", descriptionKey: "nav.assets.desc" },
-  { id: "runtime", labelKey: "nav.runtime", descriptionKey: "nav.runtime.desc" },
-  { id: "knowledge", labelKey: "nav.knowledge", descriptionKey: "nav.knowledge.desc" },
-  { id: "skills", labelKey: "nav.skills", descriptionKey: "nav.skills.desc" },
-  { id: "host", labelKey: "nav.host", descriptionKey: "nav.host.desc" },
-  { id: "reports", labelKey: "nav.reports", descriptionKey: "nav.reports.desc" },
-  { id: "validation", labelKey: "nav.validation", descriptionKey: "nav.validation.desc" },
+  { id: "cockpit", labelKey: "nav.cockpit", descriptionKey: "nav.cockpit.desc", icon: "✦" },
+  { id: "scope", labelKey: "nav.scope", descriptionKey: "nav.scope.desc", icon: "◎" },
+  { id: "assets", labelKey: "nav.assets", descriptionKey: "nav.assets.desc", icon: "◇" },
+  { id: "runtime", labelKey: "nav.runtime", descriptionKey: "nav.runtime.desc", icon: "↯" },
+  { id: "knowledge", labelKey: "nav.knowledge", descriptionKey: "nav.knowledge.desc", icon: "◌" },
+  { id: "skills", labelKey: "nav.skills", descriptionKey: "nav.skills.desc", icon: "✧" },
+  { id: "host", labelKey: "nav.host", descriptionKey: "nav.host.desc", icon: "⌁" },
+  { id: "reports", labelKey: "nav.reports", descriptionKey: "nav.reports.desc", icon: "▤" },
+  { id: "validation", labelKey: "nav.validation", descriptionKey: "nav.validation.desc", icon: "✓" },
 ];
 
 const WORKSPACE_STORAGE_KEY = "netsec.v2.activeWorkspace";
@@ -4297,10 +4298,14 @@ export default function App() {
               <button
                 key={item.id}
                 className={`workspace-nav-item ${activeWorkspace === item.id ? "active" : ""}`}
+                aria-label={`${t(item.labelKey)}：${t(item.descriptionKey)}`}
+                data-tooltip={t(item.descriptionKey)}
+                title={t(item.descriptionKey)}
                 onClick={() => setActiveWorkspace(item.id)}
                 type="button"
               >
-                <span>{t(item.labelKey)}</span>
+                <span className="workspace-nav-icon" aria-hidden="true">{item.icon}</span>
+                <span className="workspace-nav-label">{t(item.labelKey)}</span>
                 <small>{t(item.descriptionKey)}</small>
               </button>
             ))}

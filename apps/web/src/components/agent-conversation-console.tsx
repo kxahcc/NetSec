@@ -154,7 +154,7 @@ export function AgentConversationConsole({
             <div className="agent-composer-footer">
               <div className="agent-composer-hints">
                 <Badge tone={plan ? "ok" : "neutral"}>{plan ? L("已规划", "planned") : L("等待规划", "draft")}</Badge>
-                <span>{compact(notice || L("输入授权目标后先让 Agent 生成可审查方案。", "Describe an authorized target and ask the Agent to plan first."), 120)}</span>
+                <span>{compact(notice || L("先规划，后确认执行。", "Plan first, confirm later."), 78)}</span>
               </div>
               <div className="button-row agent-composer-actions">
                 <button className="primary" type="button" disabled={busy} onClick={onPlan}>
@@ -217,8 +217,8 @@ export function AgentConversationConsole({
               {compact(
                 cockpit?.next_action ||
                   focusTask?.next_action ||
-                  L("从自然语言入口创建任务，或在 Runtime 工作区选择已有会话继续。", "Create a task from the composer, or select a session in Runtime to continue."),
-                170,
+                  L("等待创建任务或选择会话。", "Waiting for a task or session."),
+                96,
               )}
             </p>
             <div className="button-row inspector-actions">
@@ -269,7 +269,7 @@ export function AgentConversationConsole({
                 ))}
               </div>
             ) : (
-              <Empty>{L("当前没有等待确认的操作。", "No pending operator decision.")}</Empty>
+              <Empty>{L("暂无待确认操作。", "No pending decision.")}</Empty>
             )}
           </section>
 
@@ -300,7 +300,7 @@ export function AgentConversationConsole({
                 ) : null}
               </div>
             ) : (
-              <Empty>{L("还没有真实工具循环。", "No live tool loop yet.")}</Empty>
+              <Empty>{L("暂无工具循环。", "No tool loop.")}</Empty>
             )}
           </section>
 
