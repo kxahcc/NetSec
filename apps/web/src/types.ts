@@ -2696,6 +2696,9 @@ export interface HostPentestStageState {
   l4_control_refs: string[];
   l5_impact_refs: string[];
   evidence_refs: string[];
+  checkpoint_refs: string[];
+  resume_plan_refs: string[];
+  failure_attribution_refs: string[];
   knowledge_refs: string[];
   skill_refs: string[];
   loaded_skill_names: string[];

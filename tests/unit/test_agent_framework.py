@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -49,6 +50,7 @@ from netsec_agent_framework.langchain_adapters import (  # noqa: E402
 )
 from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore, ServerSettings, create_app  # noqa: E402
 from netsec_control_plane.agent_worker_runner import AgentWorkerRunnerConfig, run_agent_worker_runner  # noqa: E402
+from agent.storage.session import SessionStore  # noqa: E402
 from netsec_v2_contracts import (  # noqa: E402
     AssetType,
     CandidateFinding,
@@ -56,6 +58,7 @@ from netsec_v2_contracts import (  # noqa: E402
     EvidenceStage,
     EvidenceType,
     HostRunRecord,
+    HostRunStatus,
     PentestHandoff,
     PentestTarget,
     RunIsolation,
@@ -2156,6 +2159,206 @@ def test_agent_worker_recorded_replay_advances_host_report_recovery(tmp_path: Pa
     assert progress_events[-1]["payload"]["host_stage_node"] == "host_report_recovery"
     assert progress_events[-1]["payload"]["evidence_ref_ids"] == [f"ev-{engagement_id}-web-1"]
     assert "review_recovery_capsule" in progress_events[-1]["payload"]["repair_actions"]
+
+
+def test_agent_worker_recorded_replay_advances_host_repair_reflection(tmp_path: Path) -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            settings=ServerSettings(host="127.0.0.1", port=8000),
+        )
+    )
+    engagement_id = "eng-host-repair-reflection-replay-1"
+    _, run_id = _prepare_host_stage_fixture(
+        client,
+        store,
+        engagement_id=engagement_id,
+    )
+
+    task, summary, state, history, progress_events = _run_host_stage_recorded_replay(
+        client,
+        tmp_path,
+        engagement_id=engagement_id,
+        run_id=run_id,
+        node_id="host_repair_reflection",
+        final_content={
+            "status": "completed",
+            "summary": "Recorded Host repair reflection attributed a failed proof-loop to missing readback evidence.",
+            "next_action": "Retry Command Primitive verification from a checkpoint-backed branch after binding readback evidence.",
+            "failure_attribution": {
+                "category": "evidence_gap",
+                "blockers": ["command_primitive_without_evidence_ref"],
+            },
+            "failure_attribution_refs": ["failure_attribution:host-repair-readback-gap"],
+            "repair_actions": [
+                "repair_command_primitive",
+                "prepare_resume_or_fork_from_latest_checkpoint",
+            ],
+            "checkpoint_refs": ["checkpoint-repair-0001"],
+            "resume_plans": [
+                {
+                    "id": "resume_plan:host-repair-command-branch",
+                    "checkpoint_id": "checkpoint-repair-0001",
+                    "reason": "Fork before retrying Command Primitive proof binding.",
+                }
+            ],
+            "evidence_judgements": [],
+        },
+        first_tool_query="host repair reflection failure attribution checkpoint resume",
+    )
+
+    assert summary["claimed_count"] == 1
+    assert summary["completed_count"] == 1
+    assert summary["failed_count"] == 0
+    assert summary["tasks"][0]["task_id"] == task["task_id"]
+    assert summary["tasks"][0]["status"] == "completed"
+    assert history["metrics"]["latest_status"] == "completed"
+    assert "checkpoint-repair-0001" in state["state"]["checkpoint_refs"]
+    assert "resume_plan:host-repair-command-branch" in state["state"]["resume_plan_refs"]
+    assert "failure_attribution:host-repair-readback-gap" in state["state"]["failure_attribution_refs"]
+    assert progress_events
+    assert progress_events[-1]["payload"]["host_stage_node"] == "host_repair_reflection"
+    assert "repair_command_primitive" in progress_events[-1]["payload"]["repair_actions"]
+    assert "checkpoint-repair-0001" in progress_events[-1]["payload"]["checkpoint_refs"]
+    assert "resume_plan:host-repair-command-branch" in progress_events[-1]["payload"]["resume_plan_refs"]
+
+
+def test_agent_worker_recorded_replay_advances_host_checkpoint_resume(tmp_path: Path) -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            settings=ServerSettings(host="127.0.0.1", port=8000),
+        )
+    )
+    engagement_id = "eng-host-checkpoint-resume-replay-1"
+    _, run_id = _prepare_host_stage_fixture(
+        client,
+        store,
+        engagement_id=engagement_id,
+    )
+
+    task, summary, state, history, progress_events = _run_host_stage_recorded_replay(
+        client,
+        tmp_path,
+        engagement_id=engagement_id,
+        run_id=run_id,
+        node_id="host_checkpoint_resume",
+        final_content={
+            "status": "completed",
+            "summary": "Recorded Host checkpoint resume selected a concrete checkpoint and prepared a fork plan.",
+            "next_action": "Ask the operator to approve local prepare-resume before starting the resumed Host runtime.",
+            "checkpoint_refs": ["checkpoint-resume-0002"],
+            "resume_plans": [
+                {
+                    "id": "resume_plan:host-checkpoint-resume-0002",
+                    "checkpoint_id": "checkpoint-resume-0002",
+                    "next_action": "prepare local resume command only",
+                }
+            ],
+            "failure_attribution": {
+                "category": "checkpoint_resume_required",
+                "blockers": ["host_runtime_failed"],
+            },
+            "repair_actions": ["prepare_resume_or_fork_from_latest_checkpoint"],
+            "evidence_judgements": [],
+        },
+        first_tool_query="host checkpoint resume fork recovery state",
+    )
+
+    assert summary["claimed_count"] == 1
+    assert summary["completed_count"] == 1
+    assert summary["failed_count"] == 0
+    assert summary["tasks"][0]["task_id"] == task["task_id"]
+    assert history["metrics"]["latest_status"] == "completed"
+    assert "checkpoint-resume-0002" in state["state"]["checkpoint_refs"]
+    assert "resume_plan:host-checkpoint-resume-0002" in state["state"]["resume_plan_refs"]
+    assert progress_events
+    assert progress_events[-1]["payload"]["host_stage_node"] == "host_checkpoint_resume"
+    assert progress_events[-1]["payload"]["checkpoint_refs"] == ["checkpoint-resume-0002"]
+    assert progress_events[-1]["payload"]["resume_plan_refs"] == ["resume_plan:host-checkpoint-resume-0002"]
+
+
+def test_host_stage_checkpoint_resume_node_prepares_local_resume_when_approved(tmp_path: Path) -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            settings=ServerSettings(host="127.0.0.1", port=8000),
+        )
+    )
+    engagement_id = "eng-host-checkpoint-resume-node-1"
+    _, run_id = _prepare_host_stage_fixture(
+        client,
+        store,
+        engagement_id=engagement_id,
+    )
+    run_dir = tmp_path / "runtime" / "host-runs" / run_id
+    session = SessionStore(run_dir, run_id)
+    session.record_start(
+        config={"llm": {"provider": "deepseek_official", "model": "deepseek-chat"}},
+        intent={"mode": "resume", "selected_target": "admin.example.test"},
+        scope={"allowed_hosts": ["admin.example.test"], "denied_hosts": [], "allow_subnet_targets": False},
+        tools=[{"tool_id": "nmap", "available": True}],
+        system_prompt="NetSec V2 Host checkpoint resume test",
+    )
+    checkpoint_payload = {
+        "phase": "command_primitive_verification",
+        "step_index": 7,
+        "event": "checkpoint.recovery",
+        "pending_actions": ["prepare_resume_or_fork_from_latest_checkpoint"],
+    }
+    session.write_checkpoint(checkpoint_payload)
+    latest_checkpoint = session.load_latest_checkpoint()
+    assert latest_checkpoint is not None
+    session.record_resume(latest_checkpoint)
+
+    record = store.get_host_run(engagement_id, run_id)
+    failed = record.model_copy(
+        update={
+            "log_artifact_uri": str(run_dir),
+            "status": HostRunStatus.FAILED,
+            "execution_requested": True,
+            "process_id": None,
+            "last_message": "failed after checkpoint for LangGraph resume node",
+            "exit_code": 1,
+            "started_at": datetime.now(timezone.utc),
+            "completed_at": datetime.now(timezone.utc),
+            "updated_at": datetime.now(timezone.utc),
+        }
+    )
+    store.update_host_run(failed, actor="operator")
+
+    state = client.get(f"/engagements/{engagement_id}/host-runs/{run_id}/agent-framework/state")
+    assert state.status_code == 200
+    assert state.json()["state"]["phase"] == "host_checkpoint_resume"
+    assert latest_checkpoint["checkpoint_id"] in state.json()["state"]["checkpoint_refs"]
+
+    run = client.post(
+        f"/engagements/{engagement_id}/host-runs/{run_id}/agent-framework:run",
+        json={
+            "actor_id": "operator",
+            "start_node": "host_checkpoint_resume",
+            "approved_gate_ids": ["host_checkpoint_resume"],
+            "max_nodes": 1,
+            "reason": "unit approve checkpoint resume node prepare",
+        },
+    )
+
+    assert run.status_code == 200
+    payload = run.json()
+    if not detect_agent_framework_stack().ready:
+        assert payload["backend"] == "dependency_missing"
+        return
+    assert payload["node_executions"][0]["node_id"] == "host_checkpoint_resume"
+    assert payload["node_executions"][0]["status"] == "completed"
+    resumed = store.get_host_run(engagement_id, run_id)
+    assert resumed.status == HostRunStatus.PREPARED
+    assert "runs" in resumed.invocation_command
+    assert "resume" in resumed.invocation_command
+    assert latest_checkpoint["checkpoint_id"] in resumed.invocation_command
+    assert "--target" not in resumed.invocation_command
 
 
 def test_host_l3_candidate_without_evidence_ref_is_deferred() -> None:

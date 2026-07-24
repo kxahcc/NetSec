@@ -111,6 +111,9 @@ class AgentNodeObservationFeedback(BaseModel):
     status: str
     summary: str
     evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
+    checkpoint_refs: tuple[str, ...] = Field(default_factory=tuple)
+    resume_plan_refs: tuple[str, ...] = Field(default_factory=tuple)
+    failure_attribution_refs: tuple[str, ...] = Field(default_factory=tuple)
     tool_result_envelope_refs: tuple[str, ...] = Field(default_factory=tuple)
     tool_result_resource_refs: tuple[str, ...] = Field(default_factory=tuple)
     stale_or_superseded_refs: tuple[str, ...] = Field(default_factory=tuple)
@@ -226,6 +229,7 @@ def build_host_node_execution_envelope(
             "evidence_insufficient",
             "scope_drift",
             "operator_gate",
+            "checkpoint_resume_required",
             "no_progress",
         ),
         reflection_policy=_reflection_policy(node_id),
@@ -277,6 +281,9 @@ def build_host_node_observation_feedback(
         status=status,
         summary=_compact_text(summary, 1200),
         evidence_refs=tuple(_strings(evidence_refs, limit=32)),
+        checkpoint_refs=tuple(_strings(metadata.get("checkpoint_refs"), limit=16)),
+        resume_plan_refs=tuple(_strings(metadata.get("resume_plan_refs"), limit=16)),
+        failure_attribution_refs=tuple(_strings(metadata.get("failure_attribution_refs"), limit=16)),
         tool_result_envelope_refs=tuple(_strings(tool_result_envelope_refs, limit=32)),
         tool_result_resource_refs=tuple(_strings(tool_result_resource_refs, limit=32)),
         stale_or_superseded_refs=stale_refs,
@@ -1177,6 +1184,8 @@ def _reasoning_patterns(node_id: str) -> tuple[str, ...]:
         "l4_control_validation": ("react", "feedback_control_validation", "evidence_judge_feedback"),
         "l5_impact_validation": ("plan_execute", "before_after_validation", "evidence_judge_feedback"),
         "host_evidence_judge": ("evidence_judge", "reflection_router", "failure_attribution"),
+        "host_repair_reflection": ("reflection", "failure_attribution", "retry_planning", "multi_perspective_repair_review"),
+        "host_checkpoint_resume": ("checkpoint_resume", "conversation_fork", "human_in_the_loop", "state_rehydration"),
         "host_report_recovery": ("report_recovery", "skill_distillation_signal", "checkpoint_resume"),
     }
     return mapping.get(node_id, ("react", "plan_execute"))
@@ -1195,6 +1204,8 @@ def _node_objective(node_id: str, state: Any) -> str:
         "l4_control_validation": "Validate feedback-capable control when risk mode and operator approval allow it.",
         "l5_impact_validation": "Validate operator-selected impact with before/after evidence in full-lab mode.",
         "host_evidence_judge": "Judge evidence levels, reject attempted-only claims and route repair/reflection.",
+        "host_repair_reflection": "Attribute the blocked proof-loop cause and choose a bounded repair, retry, or checkpoint fork plan.",
+        "host_checkpoint_resume": "Prepare or review checkpoint-backed Host resume/fork state without starting target-facing execution.",
         "host_report_recovery": "Summarize report/recovery state and signal Skill distillation candidates.",
     }
     return objectives.get(node_id, f"Execute Host stage node {node_id} for {target}.")
@@ -1225,6 +1236,9 @@ def _context_refs(
             "l4_control_refs": _strings(getattr(state, "l4_control_refs", ()), limit=12),
             "l5_impact_refs": _strings(getattr(state, "l5_impact_refs", ()), limit=12),
             "evidence_refs": _strings(getattr(state, "evidence_refs", ()), limit=24),
+            "checkpoint_refs": _strings(getattr(state, "checkpoint_refs", ()), limit=12),
+            "resume_plan_refs": _strings(getattr(state, "resume_plan_refs", ()), limit=12),
+            "failure_attribution_refs": _strings(getattr(state, "failure_attribution_refs", ()), limit=12),
             "tool_result_envelope_refs": _strings(getattr(state, "tool_result_envelope_refs", ()), limit=24),
             "tool_result_resource_refs": _strings(getattr(state, "tool_result_resource_refs", ()), limit=24),
             "knowledge_refs": _strings(getattr(state, "knowledge_refs", ()), limit=16),
@@ -1292,6 +1306,8 @@ def _resource_uri(ref: str) -> str:
 def _read_mode_for_node(node_id: str) -> tuple[ToolReadMode, str]:
     if node_id in {"command_primitive_verification", "l4_control_validation", "l5_impact_validation", "host_evidence_judge"}:
         return "grep", "success|session|callback|readback|proof|error|failed|timeout|denied"
+    if node_id in {"host_repair_reflection", "host_checkpoint_resume"}:
+        return "grep", "checkpoint|resume|fork|repair|failure|error|failed|blocked|evidence|stale|superseded"
     if node_id in {"l3_safe_validation", "poc_strategy_selection"}:
         return "grep", "vulnerable|not vulnerable|candidate|error|failed|timeout|missing|denied"
     if node_id == "l1_service_recheck":
@@ -1302,6 +1318,10 @@ def _read_mode_for_node(node_id: str) -> tuple[ToolReadMode, str]:
 def _resource_read_reason(node_id: str) -> str:
     if node_id == "host_evidence_judge":
         return "Inspect exact observation lines needed to accept, downgrade or repair evidence claims."
+    if node_id == "host_repair_reflection":
+        return "Inspect exact blocker, failed observation or stale/superseded tool output before choosing repair."
+    if node_id == "host_checkpoint_resume":
+        return "Inspect checkpoint/recovery metadata before recommending or preparing resume/fork state."
     if node_id in {"command_primitive_verification", "l4_control_validation", "l5_impact_validation"}:
         return "Confirm proof details from raw tool output without loading the full artifact into the prompt."
     if node_id in {"l3_safe_validation", "poc_strategy_selection"}:
@@ -1417,6 +1437,15 @@ def _expected_outputs(node_id: str) -> tuple[AgentExecutionOutputContract, ...]:
         "host_evidence_judge": (
             AgentExecutionOutputContract(key="evidence_judgements", refs_field="evidence_refs", description="Strict level judgement and repair route.", required=True),
         ),
+        "host_repair_reflection": (
+            AgentExecutionOutputContract(key="failure_attribution", refs_field="failure_attribution_refs", description="Specific blocked/deferred cause tied to observations, tool output, checkpoint or gate state.", required=True),
+            AgentExecutionOutputContract(key="repair_actions", refs_field="repair_actions", description="Concrete repair/retry/fork actions with prerequisites and evidence expectations.", required=True),
+            AgentExecutionOutputContract(key="resume_plans", refs_field="resume_plan_refs", description="Checkpoint-backed resume/fork plan when retrying in-place would lose auditability.", required=False),
+        ),
+        "host_checkpoint_resume": (
+            AgentExecutionOutputContract(key="checkpoint_refs", refs_field="checkpoint_refs", description="Concrete checkpoint ids or paths selected for resume/fork.", required=True),
+            AgentExecutionOutputContract(key="resume_plans", refs_field="resume_plan_refs", description="Prepared resume/fork plan with source checkpoint, reason, gate status and next runtime action.", required=True),
+        ),
     }
     return (*mapping.get(node_id, ()), *defaults)
 
@@ -1433,6 +1462,14 @@ def _evidence_requirements(node_id: str) -> tuple[str, ...]:
         "l4_control_validation": ("L4 requires feedback-capable control; blind attempted execution is insufficient.",),
         "l5_impact_validation": ("L5 requires operator-selected impact with before/after or externally observable proof.",),
         "host_evidence_judge": ("Downgrade attempted-only, stale, superseded, or unbound evidence instead of promoting it.",),
+        "host_repair_reflection": (
+            "Repair actions must cite the blocker, failed tool result, stale observation, missing evidence or checkpoint they address.",
+            "Retry/fork plans preserve prior evidence and do not overwrite the original path.",
+        ),
+        "host_checkpoint_resume": (
+            "Resume plans must bind to concrete checkpoint ids/paths and keep previous evidence immutable.",
+            "Preparing resume is local state management; target-facing resumed execution remains a separate runtime action.",
+        ),
     }
     return (*common, *specific.get(node_id, ()))
 
@@ -1449,6 +1486,8 @@ def _success_criteria(node_id: str) -> tuple[str, ...]:
         "l4_control_validation": ("L4 feedback-control proof exists or a gated/negative result is explicit.",),
         "l5_impact_validation": ("L5 impact proof exists or the impact path is explicitly deferred/rejected.",),
         "host_evidence_judge": ("Accepted evidence, downgrade, blocker, or repair route is explicit and auditable.",),
+        "host_repair_reflection": ("A concrete failure attribution maps to bounded repair actions or a checkpoint-backed fork/resume plan.",),
+        "host_checkpoint_resume": ("A resumable checkpoint/fork plan is visible, or unrecoverable checkpoint absence is explicit.",),
         "host_report_recovery": ("Report/recovery refs are ready and Skill distillation signal is preserved.",),
     }
     return mapping.get(node_id, ("Node status, next action and evidence refs are explicit.",))
@@ -1456,7 +1495,7 @@ def _success_criteria(node_id: str) -> tuple[str, ...]:
 
 def _reflection_policy(node_id: str) -> dict[str, Any]:
     return {
-        "enabled": node_id not in {"host_context_bootstrap", "host_high_risk_gate", "host_report_recovery"},
+        "enabled": node_id not in {"host_context_bootstrap", "host_high_risk_gate", "host_checkpoint_resume", "host_report_recovery"},
         "trigger_on": ["blocked", "failed", "deferred", "stale_observation", "evidence_insufficient"],
         "failure_taxonomy": [
             "dependency_missing",
@@ -1468,14 +1507,14 @@ def _reflection_policy(node_id: str) -> dict[str, Any]:
             "scope_drift",
             "no_progress",
         ],
-        "expected_output": "repair_actions with one concrete retry, alternate tool, narrower scope, or evidence downgrade.",
+        "expected_output": "repair_actions with one concrete retry, alternate tool, narrower scope, evidence downgrade, or checkpoint resume/fork plan.",
     }
 
 
 def _judge_policy(node_id: str) -> dict[str, Any]:
     return {
         "enabled": node_id
-        in {"l3_safe_validation", "command_primitive_verification", "l4_control_validation", "l5_impact_validation", "host_evidence_judge"},
+        in {"l3_safe_validation", "command_primitive_verification", "l4_control_validation", "l5_impact_validation", "host_evidence_judge", "host_repair_reflection"},
         "judge_worker": "host_evidence_judge",
         "strict_levels": ["attempted", "l3_candidate", "command_primitive", "l4_control", "l5_impact"],
         "downgrade_policy": "Unbound, stale, superseded, banner-only or attempted-only observations remain candidates or failures.",
@@ -1504,6 +1543,9 @@ def _host_node_task_prompt(*, node_id: str, state: Any, base_prompt: str = "") -
         f"Service refs: {', '.join(_strings(getattr(state, 'service_finding_refs', ()), limit=8)) or 'none'}",
         f"Hypothesis refs: {', '.join(_strings(getattr(state, 'hypothesis_refs', ()), limit=8)) or 'none'}",
         f"Evidence refs: {', '.join(_strings(getattr(state, 'evidence_refs', ()), limit=8)) or 'none'}",
+        f"Checkpoint refs: {', '.join(_strings(getattr(state, 'checkpoint_refs', ()), limit=8)) or 'none'}",
+        f"Resume plan refs: {', '.join(_strings(getattr(state, 'resume_plan_refs', ()), limit=8)) or 'none'}",
+        f"Failure attribution refs: {', '.join(_strings(getattr(state, 'failure_attribution_refs', ()), limit=8)) or 'none'}",
         f"Tool envelopes: {', '.join(_strings(getattr(state, 'tool_result_envelope_refs', ()), limit=8)) or 'none'}",
         f"Deferred resources: {', '.join(_strings(getattr(state, 'tool_result_resource_refs', ()), limit=8)) or 'none'}",
         f"Next action: {getattr(state, 'next_action', '')}",
@@ -1546,6 +1588,10 @@ def _native_intent(node_id: str) -> str:
         return "Inspect available mature tools/modules/helpers before proposing a gated strategy."
     if node_id in {"command_primitive_verification", "l4_control_validation", "l5_impact_validation"}:
         return "Execute only after gate/risk conditions and capture target-origin proof as evidence."
+    if node_id == "host_repair_reflection":
+        return "Inspect failed observations, dependency state, prior attempts and checkpoint state before proposing repair."
+    if node_id == "host_checkpoint_resume":
+        return "Prepare or inspect local checkpoint resume/fork state without starting target-facing execution."
     return "Use only when relevant to the node objective and current context."
 
 

@@ -1574,6 +1574,9 @@ def _structured_refs_from_response(
         "command_primitive_refs": [],
         "l4_control_refs": [],
         "l5_impact_refs": [],
+        "checkpoint_refs": [],
+        "resume_plan_refs": [],
+        "failure_attribution_refs": [],
     }
     for key in ("hypothesis_refs", "candidate_finding_refs", "l2_refs"):
         refs["hypothesis_refs"].extend(_strings(parsed.get(key)))
@@ -1588,6 +1591,12 @@ def _structured_refs_from_response(
     refs["command_primitive_refs"].extend(_strings(parsed.get("command_primitive_refs")))
     refs["l4_control_refs"].extend(_strings(parsed.get("l4_control_refs")))
     refs["l5_impact_refs"].extend(_strings(parsed.get("l5_impact_refs")))
+    for key in ("checkpoint_refs", "checkpoint_ids", "checkpoint_ref_ids"):
+        refs["checkpoint_refs"].extend(_strings(parsed.get(key)))
+    for key in ("resume_plan_refs", "resume_refs", "prepared_resume_refs"):
+        refs["resume_plan_refs"].extend(_strings(parsed.get(key)))
+    for key in ("failure_attribution_refs", "failure_refs", "failure_ids"):
+        refs["failure_attribution_refs"].extend(_strings(parsed.get(key)))
     refs["hypothesis_refs"].extend(
         _refs_from_object_list(parsed.get("hypotheses"), prefix="hypothesis", envelope=envelope, task=task, node_id=node_id)
     )
@@ -1645,6 +1654,34 @@ def _structured_refs_from_response(
             node_id=node_id,
         )
     )
+    refs["resume_plan_refs"].extend(
+        _refs_from_object_list(
+            parsed.get("resume_plans") or parsed.get("checkpoint_resume_plans"),
+            prefix="resume_plan",
+            envelope=envelope,
+            task=task,
+            node_id=node_id,
+        )
+    )
+    for item in _dict_tuple(parsed.get("resume_plans") or parsed.get("checkpoint_resume_plans")):
+        for key in ("checkpoint_ref", "checkpoint_id", "checkpoint_path", "source_checkpoint_id", "source_checkpoint_path"):
+            value = str(item.get(key) or "").strip()
+            if value:
+                refs["checkpoint_refs"].append(value)
+    failure = parsed.get("failure_attribution") if isinstance(parsed.get("failure_attribution"), dict) else {}
+    if failure:
+        explicit = str(failure.get("id") or failure.get("ref") or failure.get("failure_attribution_id") or "").strip()
+        refs["failure_attribution_refs"].append(
+            explicit
+            or _stable_ref(
+                "failure_attribution",
+                envelope,
+                task,
+                node_id,
+                str(failure.get("category") or ""),
+                ",".join(_strings(failure.get("blockers"))),
+            )
+        )
     for judgement in _dict_tuple(parsed.get("evidence_judgements") or parsed.get("judgements")):
         level = str(judgement.get("level") or judgement.get("evidence_level") or "").lower()
         status = str(judgement.get("status") or judgement.get("decision") or "").lower()

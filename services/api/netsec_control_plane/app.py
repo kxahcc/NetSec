@@ -6777,6 +6777,9 @@ def create_app(
             "l4_control_refs": list(_strings_from_any(metadata.get("l4_control_refs"))),
             "l5_impact_refs": list(_strings_from_any(metadata.get("l5_impact_refs"))),
             "evidence_ref_ids": list(evidence_ref_ids),
+            "checkpoint_refs": list(_strings_from_any(metadata.get("checkpoint_refs"))),
+            "resume_plan_refs": list(_strings_from_any(metadata.get("resume_plan_refs"))),
+            "failure_attribution_refs": list(_strings_from_any(metadata.get("failure_attribution_refs"))),
             "repair_actions": list(_strings_from_any(metadata.get("repair_actions"))),
             "failure_attribution": {
                 "category": str(metadata.get("failure_category") or ""),
@@ -6847,6 +6850,9 @@ def create_app(
                 "failure_category": str(metadata.get("failure_category") or ""),
                 "tool_result_envelope_refs": [],
                 "evidence_ref_ids": list(evidence_ref_ids),
+                "checkpoint_refs": list(_strings_from_any(metadata.get("checkpoint_refs"))),
+                "resume_plan_refs": list(_strings_from_any(metadata.get("resume_plan_refs"))),
+                "failure_attribution_refs": list(_strings_from_any(metadata.get("failure_attribution_refs"))),
                 "reflection_required": bool(request.status in {"blocked", "deferred", "failed"} or blockers or request.repair_actions),
                 "judge_required": bool(evidence_ref_ids or request.evidence_judgements or node_id in {"host_evidence_judge", "command_primitive_verification", "l4_control_validation", "l5_impact_validation"}),
             },
@@ -7008,6 +7014,40 @@ def create_app(
                     }
                 )
 
+        if node_id == "host_repair_reflection" and status == "completed":
+            has_repair_output = bool(
+                progress.get("repair_actions")
+                or progress.get("resume_plan_refs")
+                or progress.get("failure_attribution_refs")
+                or request.failure_attribution
+            )
+            if not has_repair_output:
+                status = "deferred"
+                blockers = _dedupe_preserve_order((*blockers, "host_repair_reflection_output_missing"))
+                summary = "Host repair reflection completed, but did not emit failure attribution, repair action or resume plan refs."
+                next_action = next_action or "Reflect on the latest blocker/tool observation and emit structured repair_actions or resume_plan_refs."
+                metadata.update(
+                    {
+                        "failure_category": "repair_reflection",
+                        "repair_actions": ["emit_failure_attribution_and_repair_actions"],
+                        "stage_completion_projected_from_tool_loop": True,
+                    }
+                )
+
+        if node_id == "host_checkpoint_resume" and status == "completed":
+            if not progress.get("checkpoint_refs") or not progress.get("resume_plan_refs"):
+                status = "deferred"
+                blockers = _dedupe_preserve_order((*blockers, "host_checkpoint_resume_plan_incomplete"))
+                summary = "Host checkpoint resume completed, but checkpoint_refs or resume_plan_refs were missing."
+                next_action = next_action or "Select a concrete checkpoint and emit a resume/fork plan before preparing the branch."
+                metadata.update(
+                    {
+                        "failure_category": "checkpoint_resume",
+                        "repair_actions": ["select_checkpoint_and_emit_resume_plan_refs"],
+                        "stage_completion_projected_from_tool_loop": True,
+                    }
+                )
+
         return {
             "status": status,
             "summary": summary,
@@ -7106,6 +7146,28 @@ def create_app(
         )
         repair_actions = _dedupe_preserve_order((*request.repair_actions, *_strings_from_any(parsed_content.get("repair_actions"))))
         failure_category = str(request.failure_attribution.get("category") or metadata.get("failure_category") or "")
+        checkpoint_refs = _derive_host_checkpoint_refs_from_progress(
+            task=task,
+            node_id=node_id,
+            parsed_content=parsed_content,
+            metadata=metadata,
+            request=request,
+        )
+        resume_plan_refs = _derive_host_resume_plan_refs_from_progress(
+            task=task,
+            node_id=node_id,
+            parsed_content=parsed_content,
+            metadata=metadata,
+            checkpoint_refs=checkpoint_refs,
+        )
+        failure_attribution_refs = _derive_host_failure_attribution_refs_from_progress(
+            task=task,
+            node_id=node_id,
+            parsed_content=parsed_content,
+            metadata=metadata,
+            request=request,
+            failure_category=failure_category,
+        )
         derived: dict[str, Any] = {
             "schema_version": "netsec.host_stage_tool_loop_progress/1",
             "task_id": task.task_id,
@@ -7124,6 +7186,9 @@ def create_app(
             "repair_actions": list(repair_actions),
             "failure_attribution": request.failure_attribution,
             "failure_category": failure_category,
+            "checkpoint_refs": list(checkpoint_refs),
+            "resume_plan_refs": list(resume_plan_refs),
+            "failure_attribution_refs": list(failure_attribution_refs),
             "derivation_source": "llm_tool_loop_structured_output",
             "claim_boundary": (
                 "Derived Host stage refs are planning/progress refs only. ToolResultEnvelope remains observation; "
@@ -7195,10 +7260,104 @@ def create_app(
                 "tool_result_envelope_refs",
                 "repair_actions",
                 "failure_category",
+                "checkpoint_refs",
+                "resume_plan_refs",
+                "failure_attribution_refs",
             )
         ):
             return {}
         return derived
+
+    def _derive_host_checkpoint_refs_from_progress(
+        *,
+        task: AgentRuntimeTask,
+        node_id: str,
+        parsed_content: dict[str, Any],
+        metadata: dict[str, Any],
+        request: AgentToolLoopTurnRequest,
+    ) -> tuple[str, ...]:
+        refs: list[str] = []
+        for key in ("checkpoint_refs", "checkpoint_ids", "checkpoint_ref_ids", "checkpoints"):
+            refs.extend(_strings_from_any(metadata.get(key)))
+            refs.extend(_strings_from_any(parsed_content.get(key)))
+        for key in ("checkpoint", "latest_checkpoint", "source_checkpoint_id", "source_checkpoint_path"):
+            refs.extend(_strings_from_any(metadata.get(key)))
+            refs.extend(_strings_from_any(parsed_content.get(key)))
+            refs.extend(_strings_from_any(request.failure_attribution.get(key)))
+        for item in _dicts_from_any(parsed_content.get("resume_plans") or parsed_content.get("checkpoint_resume_plans")):
+            for key in ("checkpoint_ref", "checkpoint_id", "checkpoint_path", "source_checkpoint_id", "source_checkpoint_path"):
+                value = str(item.get(key) or "").strip()
+                if value:
+                    refs.append(value)
+        return _dedupe_preserve_order(refs)
+
+    def _derive_host_resume_plan_refs_from_progress(
+        *,
+        task: AgentRuntimeTask,
+        node_id: str,
+        parsed_content: dict[str, Any],
+        metadata: dict[str, Any],
+        checkpoint_refs: tuple[str, ...],
+    ) -> tuple[str, ...]:
+        refs: list[str] = []
+        for key in ("resume_plan_refs", "resume_refs", "prepared_resume_refs"):
+            refs.extend(_strings_from_any(metadata.get(key)))
+            refs.extend(_strings_from_any(parsed_content.get(key)))
+        for index, item in enumerate(
+            _dicts_from_any(parsed_content.get("resume_plans") or parsed_content.get("checkpoint_resume_plans")),
+            start=1,
+        ):
+            explicit = str(item.get("id") or item.get("ref") or item.get("resume_plan_id") or "").strip()
+            if explicit:
+                refs.append(explicit)
+                continue
+            checkpoint = str(
+                item.get("checkpoint_ref")
+                or item.get("checkpoint_id")
+                or item.get("checkpoint_path")
+                or next(iter(checkpoint_refs), "")
+            ).strip()
+            reason = str(item.get("reason") or item.get("summary") or item.get("next_action") or node_id).strip()
+            refs.append(_stable_host_stage_ref("resume_plan", task, node_id, checkpoint, reason, str(index)))
+        if node_id == "host_checkpoint_resume" and checkpoint_refs and not refs:
+            refs.append(_stable_host_stage_ref("resume_plan", task, node_id, ",".join(checkpoint_refs[:3])))
+        return _dedupe_preserve_order(refs)
+
+    def _derive_host_failure_attribution_refs_from_progress(
+        *,
+        task: AgentRuntimeTask,
+        node_id: str,
+        parsed_content: dict[str, Any],
+        metadata: dict[str, Any],
+        request: AgentToolLoopTurnRequest,
+        failure_category: str,
+    ) -> tuple[str, ...]:
+        refs: list[str] = []
+        for key in ("failure_attribution_refs", "failure_refs", "failure_ids"):
+            refs.extend(_strings_from_any(metadata.get(key)))
+            refs.extend(_strings_from_any(parsed_content.get(key)))
+        failure = request.failure_attribution or {}
+        parsed_failure = parsed_content.get("failure_attribution") if isinstance(parsed_content.get("failure_attribution"), dict) else {}
+        blockers = _dedupe_preserve_order(
+            (
+                *_strings_from_any(failure.get("blockers")),
+                *_strings_from_any(parsed_failure.get("blockers")),
+                *_strings_from_any(metadata.get("blockers")),
+            )
+        )
+        category = str(failure.get("category") or parsed_failure.get("category") or failure_category or "").strip()
+        if category or blockers or request.status in {"blocked", "deferred", "failed"}:
+            refs.append(
+                _stable_host_stage_ref(
+                    "failure_attribution",
+                    task,
+                    node_id,
+                    category,
+                    ",".join(blockers[:8]),
+                    str(request.turn_index),
+                )
+            )
+        return _dedupe_preserve_order(refs)
 
     def _compact_host_stage_progress_metadata(progress: dict[str, Any]) -> dict[str, Any]:
         if not progress:
@@ -7213,6 +7372,9 @@ def create_app(
             "command_primitive_refs",
             "l4_control_refs",
             "l5_impact_refs",
+            "checkpoint_refs",
+            "resume_plan_refs",
+            "failure_attribution_refs",
             "tool_result_envelope_refs",
             "tool_result_resource_refs",
             "evidence_ref_ids",
@@ -9346,6 +9508,9 @@ def create_app(
         command_refs = _host_stage_command_primitive_refs(evidence_refs, events, host_run.run_id)
         l4_refs = _host_stage_refs_from_events(events, run_id, ("l4_control_refs", "l4_refs"))
         l5_refs = _host_stage_refs_from_events(events, run_id, ("l5_impact_refs", "l5_refs"))
+        checkpoint_refs = _host_stage_checkpoint_refs(recovery, events, run_id)
+        resume_plan_refs = _host_stage_resume_plan_refs(recovery, events, run_id)
+        failure_attribution_refs = _host_stage_failure_attribution_refs(events, run_id)
         phase = _host_stage_phase(host_run, recovery, evidence_refs, command_refs, l4_refs, l5_refs)
         latest_node_id, latest_node_status = _host_stage_latest_node_execution(host_events)
         tool_loop_summary = _host_stage_tool_loop_summary(host_events)
@@ -9385,6 +9550,9 @@ def create_app(
             l4_control_refs=l4_refs,
             l5_impact_refs=l5_refs,
             evidence_refs=tuple(ref.evidence_id for ref in evidence_refs),
+            checkpoint_refs=checkpoint_refs,
+            resume_plan_refs=resume_plan_refs,
+            failure_attribution_refs=failure_attribution_refs,
             tool_result_envelope_refs=tool_result_envelope_refs,
             tool_result_resource_refs=tool_result_resource_refs,
             knowledge_refs=knowledge_refs,
@@ -9403,6 +9571,9 @@ def create_app(
                 "tool_result_envelope_count": len(tool_result_envelopes),
                 "tool_result_resource_ref_count": len(tool_result_resource_refs),
                 "checkpoint_count": recovery.flow.checkpoint_count,
+                "checkpoint_ref_count": len(checkpoint_refs),
+                "resume_plan_ref_count": len(resume_plan_refs),
+                "failure_attribution_ref_count": len(failure_attribution_refs),
                 "l3_candidate_ref_count": len(l3_candidate_refs),
                 "command_primitive_ref_count": len(command_refs),
                 "l4_ref_count": len(l4_refs),
@@ -9418,6 +9589,9 @@ def create_app(
                 "execution_requested": host_run.execution_requested,
                 "recovery_latest_phase": recovery.flow.latest_phase,
                 "latest_checkpoint": recovery.flow.latest_checkpoint,
+                "resume_ready": recovery.flow.resume_ready or recovery.session_index.resume_ready,
+                "source_checkpoint_id": recovery.session_index.source_checkpoint_id,
+                "source_checkpoint_path": recovery.session_index.source_checkpoint_path,
                 "context_fingerprint": _host_run_context_fingerprint(host_run, events, recovery),
                 "host_graph_id": build_host_pentest_graph_spec().graph_id,
                 "latest_host_stage_node": latest_node_id,
@@ -9442,8 +9616,10 @@ def create_app(
                     "host_run": host_run.model_dump(mode="json"),
                     "recovery": recovery.model_dump(mode="json"),
                     "event_ids": [event.event_id for event in host_events],
-                "evidence_refs": [ref.evidence_id for ref in evidence_refs],
-                "tool_result_envelope_refs": list(tool_result_envelope_refs),
+                    "evidence_refs": [ref.evidence_id for ref in evidence_refs],
+                    "tool_result_envelope_refs": list(tool_result_envelope_refs),
+                    "checkpoint_refs": list(checkpoint_refs),
+                    "resume_plan_refs": list(resume_plan_refs),
                 },
                 sort_keys=True,
                 ensure_ascii=False,
@@ -9465,6 +9641,9 @@ def create_app(
                 "event_count": len(host_events),
                 "evidence_ref_count": len(evidence_refs),
                 "checkpoint_count": recovery.flow.checkpoint_count,
+                "checkpoint_ref_count": len(checkpoint_refs),
+                "resume_plan_ref_count": len(resume_plan_refs),
+                "failure_attribution_ref_count": len(failure_attribution_refs),
             },
             warnings=tuple(blockers),
         )
@@ -9539,11 +9718,20 @@ def create_app(
                         "owns_attack_tools": node.owns_attack_tools,
                         "requires_explicit_host_runtime_start": _host_stage_node_requires_start(node.node_id, state),
                         "requires_human_gate": node.node_id
-                        in {"host_high_risk_gate", "command_primitive_verification", "l4_control_validation", "l5_impact_validation"},
+                        in {
+                            "host_high_risk_gate",
+                            "command_primitive_verification",
+                            "l4_control_validation",
+                            "l5_impact_validation",
+                            "host_checkpoint_resume",
+                        },
                         "knowledge_refs": list(state.knowledge_refs),
                         "skill_refs": list(state.skill_refs),
                         "tool_result_envelope_refs": list(state.tool_result_envelope_refs[:24]),
                         "tool_result_resource_refs": list(state.tool_result_resource_refs[:24]),
+                        "checkpoint_refs": list(state.checkpoint_refs[:12]),
+                        "resume_plan_refs": list(state.resume_plan_refs[:12]),
+                        "failure_attribution_refs": list(state.failure_attribution_refs[:12]),
                         "tool_result_envelope_summaries": [
                             item
                             for item in (
@@ -9676,6 +9864,9 @@ def create_app(
             "l4_control_refs",
             "l5_impact_refs",
             "evidence_refs",
+            "checkpoint_refs",
+            "resume_plan_refs",
+            "failure_attribution_refs",
             "tool_result_envelope_refs",
             "tool_result_resource_refs",
             "knowledge_refs",
@@ -9768,6 +9959,17 @@ def create_app(
                 _dedupe_preserve_order((*state.l5_impact_refs, *_strings_from_any(execution.metadata.get("l5_impact_refs"))))
             ),
             "evidence_refs": list(_dedupe_preserve_order((*state.evidence_refs, *execution.evidence_refs))),
+            "checkpoint_refs": list(
+                _dedupe_preserve_order((*state.checkpoint_refs, *_strings_from_any(execution.metadata.get("checkpoint_refs"))))
+            ),
+            "resume_plan_refs": list(
+                _dedupe_preserve_order((*state.resume_plan_refs, *_strings_from_any(execution.metadata.get("resume_plan_refs"))))
+            ),
+            "failure_attribution_refs": list(
+                _dedupe_preserve_order(
+                    (*state.failure_attribution_refs, *_strings_from_any(execution.metadata.get("failure_attribution_refs")))
+                )
+            ),
             "tool_result_envelope_refs": list(
                 _dedupe_preserve_order(
                     (
@@ -10021,7 +10223,12 @@ def create_app(
                 },
             )
 
-        if host_run.status.value in {"failed", "cancelled"} and node_id not in {"host_evidence_judge", "host_report_recovery"}:
+        if host_run.status.value in {"failed", "cancelled"} and node_id not in {
+            "host_evidence_judge",
+            "host_repair_reflection",
+            "host_checkpoint_resume",
+            "host_report_recovery",
+        }:
             return emit(
                 engagement_id=engagement_id,
                 run_id=run_id,
@@ -10398,6 +10605,8 @@ def create_app(
 
         if node_id == "host_evidence_judge":
             recovery = build_host_run_recovery_response(engagement_id, host_run)
+            checkpoint_refs = _host_stage_checkpoint_refs(recovery, active_store.list_events(engagement_id), run_id)
+            repair_actions = tuple(recovery.flow.pending_actions) or tuple(stage_state.repair_actions)
             return emit(
                 engagement_id=engagement_id,
                 run_id=run_id,
@@ -10422,9 +10631,197 @@ def create_app(
                 },
                 metadata={
                     "failure_category": "" if stage_state.evidence_refs or recovery.session_available else "evidence_gap",
-                    "repair_actions": list(recovery.flow.pending_actions),
+                    "repair_actions": list(repair_actions),
+                    "checkpoint_refs": list(checkpoint_refs),
+                    "resume_plan_refs": list(stage_state.resume_plan_refs),
+                    "failure_attribution_refs": list(stage_state.failure_attribution_refs),
                     "tool_result_envelope_refs": list(stage_state.tool_result_envelope_refs[:24]),
                     "tool_result_resource_refs": list(stage_state.tool_result_resource_refs[:24]),
+                },
+            )
+
+        if node_id == "host_repair_reflection":
+            recovery = build_host_run_recovery_response(engagement_id, host_run)
+            checkpoint_refs = _dedupe_preserve_order(
+                (*stage_state.checkpoint_refs, *_host_stage_checkpoint_refs(recovery, active_store.list_events(engagement_id), run_id))
+            )
+            repair_actions = tuple(stage_state.repair_actions)
+            if not repair_actions and stage_state.blockers:
+                repair_actions = ("inspect_blocker_and_choose_retry_or_fork",)
+            if checkpoint_refs and any(
+                token in " ".join((*repair_actions, *stage_state.blockers)).lower()
+                for token in ("checkpoint", "resume", "fork", "runtime_failed", "runtime_cancelled")
+            ):
+                resume_plan_refs = _dedupe_preserve_order(
+                    (
+                        *stage_state.resume_plan_refs,
+                        _stable_task_id(
+                            "resume_plan",
+                            engagement_id,
+                            run_id,
+                            checkpoint_refs[0],
+                            "repair_reflection",
+                        ),
+                    )
+                )
+            else:
+                resume_plan_refs = tuple(stage_state.resume_plan_refs)
+            if repair_actions or stage_state.failure_attribution_refs or stage_state.blockers:
+                return emit(
+                    engagement_id=engagement_id,
+                    run_id=run_id,
+                    node_id=node_id,
+                    actor_id=actor_id,
+                    status="completed",
+                    summary=(
+                        f"Host repair reflection mapped {len(stage_state.blockers)} blocker(s), "
+                        f"{len(repair_actions)} repair action(s), and {len(checkpoint_refs)} checkpoint ref(s)."
+                    ),
+                    next_action=(
+                        "Route the selected repair action, or prepare a checkpoint resume/fork when retrying in place would lose auditability."
+                    ),
+                    blockers=(),
+                    evidence_refs=stage_state.evidence_refs,
+                    metrics={
+                        **context_summary,
+                        "checkpoint_ref_count": len(checkpoint_refs),
+                        "resume_plan_ref_count": len(resume_plan_refs),
+                        "repair_action_count": len(repair_actions),
+                    },
+                    metadata={
+                        "failure_category": "repair_reflection",
+                        "repair_actions": list(repair_actions),
+                        "checkpoint_refs": list(checkpoint_refs),
+                        "resume_plan_refs": list(resume_plan_refs),
+                        "failure_attribution_refs": list(stage_state.failure_attribution_refs),
+                        "tool_result_envelope_refs": list(stage_state.tool_result_envelope_refs[:24]),
+                        "tool_result_resource_refs": list(stage_state.tool_result_resource_refs[:24]),
+                    },
+                )
+            return emit(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                node_id=node_id,
+                actor_id=actor_id,
+                status="deferred",
+                summary="Host repair reflection has no blocker, repair action or failure attribution to analyze.",
+                next_action="Continue the Host proof-loop until a concrete blocker or evidence gap appears.",
+                blockers=("host_repair_reflection_inputs_missing",),
+                evidence_refs=stage_state.evidence_refs,
+                metrics=context_summary,
+                metadata={"failure_category": "no_progress"},
+            )
+
+        if node_id == "host_checkpoint_resume":
+            recovery = build_host_run_recovery_response(engagement_id, host_run)
+            checkpoint_refs = _dedupe_preserve_order(
+                (*stage_state.checkpoint_refs, *_host_stage_checkpoint_refs(recovery, active_store.list_events(engagement_id), run_id))
+            )
+            selected_checkpoint = _host_stage_selected_resume_checkpoint(recovery, checkpoint_refs)
+            approved_gate_set = {item for item in _strings_from_any(approved_gate_ids)}
+            resume_gate_approved = bool(
+                approved_gate_set.intersection(
+                    {
+                        "host_checkpoint_resume",
+                        "host_resume_or_fork",
+                        f"{run_id}:host_checkpoint_resume",
+                        f"{run_id}:checkpoint_resume",
+                        f"{run_id}:host_resume_or_fork",
+                    }
+                )
+            )
+            if not selected_checkpoint:
+                return emit(
+                    engagement_id=engagement_id,
+                    run_id=run_id,
+                    node_id=node_id,
+                    actor_id=actor_id,
+                    status="blocked",
+                    summary="Host checkpoint resume was requested, but no recoverable checkpoint is available.",
+                    next_action="Create a fresh Host run or return to repair reflection with a different strategy.",
+                    blockers=("host_checkpoint_unavailable",),
+                    evidence_refs=stage_state.evidence_refs,
+                    metrics={**context_summary, "checkpoint_ref_count": len(checkpoint_refs)},
+                    metadata={
+                        "failure_category": "checkpoint_resume",
+                        "repair_actions": ["create_fresh_host_run_or_select_alternate_strategy"],
+                        "checkpoint_refs": list(checkpoint_refs),
+                    },
+                )
+            resume_plan_ref = _stable_task_id("resume_plan", engagement_id, run_id, selected_checkpoint)
+            if not resume_gate_approved:
+                return emit(
+                    engagement_id=engagement_id,
+                    run_id=run_id,
+                    node_id=node_id,
+                    actor_id=actor_id,
+                    status="waiting_user",
+                    summary=f"Host checkpoint resume is ready from checkpoint {selected_checkpoint}, waiting for operator decision.",
+                    next_action="Approve checkpoint resume/fork, modify the selected checkpoint, or stop this Host branch.",
+                    blockers=("host_checkpoint_resume_requires_operator_decision",),
+                    evidence_refs=stage_state.evidence_refs,
+                    metrics={**context_summary, "checkpoint_ref_count": len(checkpoint_refs), "resume_plan_ref_count": 1},
+                    metadata={
+                        "failure_category": "operator_gate",
+                        "requires_user_confirmation": True,
+                        "pending_gate_ids": ["host_checkpoint_resume"],
+                        "checkpoint_refs": list(checkpoint_refs),
+                        "resume_plan_refs": [resume_plan_ref],
+                        "selected_checkpoint": selected_checkpoint,
+                    },
+                )
+            try:
+                resumed_record = active_host_scheduler.prepare_resume_host_run(
+                    engagement_id,
+                    run_id,
+                    checkpoint=selected_checkpoint,
+                    actor=actor_id,
+                )
+            except ContractViolation as exc:
+                return emit(
+                    engagement_id=engagement_id,
+                    run_id=run_id,
+                    node_id=node_id,
+                    actor_id=actor_id,
+                    status="blocked",
+                    summary=f"Host checkpoint resume preparation failed: {exc}",
+                    next_action="Inspect recovery/checkpoint metadata, then choose another checkpoint or create a fresh Host run.",
+                    blockers=("host_checkpoint_resume_prepare_failed",),
+                    evidence_refs=stage_state.evidence_refs,
+                    metrics={**context_summary, "checkpoint_ref_count": len(checkpoint_refs)},
+                    metadata={
+                        "failure_category": "checkpoint_resume",
+                        "repair_actions": ["inspect_checkpoint_manifest_or_select_alternate_checkpoint"],
+                        "checkpoint_refs": list(checkpoint_refs),
+                        "resume_plan_refs": [resume_plan_ref],
+                        "error": str(exc),
+                    },
+                )
+            return emit(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                node_id=node_id,
+                actor_id=actor_id,
+                status="completed",
+                summary=f"Host checkpoint resume prepared from {selected_checkpoint}; target-facing execution has not started.",
+                next_action="Review the prepared resume command/context, then explicitly start the resumed Host runtime if desired.",
+                evidence_refs=stage_state.evidence_refs,
+                artifact_refs=(f"host_run:{resumed_record.run_id}:resume_prepared",),
+                metrics={
+                    **context_summary,
+                    "checkpoint_ref_count": len(checkpoint_refs),
+                    "resume_plan_ref_count": 1,
+                    "resume_prepared": True,
+                },
+                metadata={
+                    "checkpoint_refs": list(checkpoint_refs),
+                    "resume_plan_refs": [resume_plan_ref],
+                    "selected_checkpoint": selected_checkpoint,
+                    "resolved_gate_ids": ["host_checkpoint_resume"],
+                    "approved_gate_ids": list(approved_gate_set),
+                    "approved_gate_consumed": True,
+                    "host_run_status_after_prepare": resumed_record.status.value,
+                    "invocation_command": list(resumed_record.invocation_command),
                 },
             )
 
@@ -10505,6 +10902,9 @@ def create_app(
             "l4_control_ref_count": len(state.l4_control_refs),
             "l5_impact_ref_count": len(state.l5_impact_refs),
             "evidence_ref_count": len(state.evidence_refs),
+            "checkpoint_ref_count": len(state.checkpoint_refs),
+            "resume_plan_ref_count": len(state.resume_plan_refs),
+            "failure_attribution_ref_count": len(state.failure_attribution_refs),
             "tool_result_envelope_ref_count": len(state.tool_result_envelope_refs),
             "tool_result_resource_ref_count": len(state.tool_result_resource_refs),
             "knowledge_ref_count": len(state.knowledge_refs),
@@ -13554,6 +13954,122 @@ def _host_stage_command_primitive_refs(
     refs.extend(_host_stage_refs_from_events(events, run_id, ("command_primitive_refs", "command_refs", "rce_refs")))
     return _dedupe_preserve_order(refs)
 
+
+def _host_stage_checkpoint_refs(
+    recovery: HostRunRecoveryResponse,
+    events: tuple[AgentEvent, ...],
+    run_id: str,
+) -> tuple[str, ...]:
+    refs: list[str] = []
+    if recovery.latest_checkpoint and recovery.latest_checkpoint.checkpoint_id:
+        refs.append(recovery.latest_checkpoint.checkpoint_id)
+    if recovery.flow.latest_checkpoint:
+        refs.append(recovery.flow.latest_checkpoint)
+    if recovery.session_index.latest_checkpoint:
+        refs.append(recovery.session_index.latest_checkpoint)
+    if recovery.session_index.source_checkpoint_id:
+        refs.append(recovery.session_index.source_checkpoint_id)
+    if recovery.session_index.source_checkpoint_path:
+        refs.append(recovery.session_index.source_checkpoint_path)
+    for checkpoint in recovery.checkpoint_summaries:
+        refs.append(checkpoint.checkpoint_id)
+        refs.append(checkpoint.checkpoint_path)
+    refs.extend(
+        _host_stage_refs_from_events(
+            events,
+            run_id,
+            ("checkpoint_refs", "checkpoint_ids", "checkpoint_ref_ids", "checkpoints"),
+        )
+    )
+    refs.extend(
+        _host_stage_refs_from_events(
+            events,
+            run_id,
+            ("latest_checkpoint", "checkpoint", "source_checkpoint_id", "source_checkpoint_path"),
+        )
+    )
+    return _dedupe_preserve_order(refs)
+
+
+def _host_stage_resume_plan_refs(
+    recovery: HostRunRecoveryResponse,
+    events: tuple[AgentEvent, ...],
+    run_id: str,
+) -> tuple[str, ...]:
+    refs: list[str] = []
+    if recovery.flow.resume_ready or recovery.session_index.resume_ready:
+        source = (
+            recovery.session_index.source_checkpoint_id
+            or recovery.flow.latest_checkpoint
+            or (recovery.latest_checkpoint.checkpoint_id if recovery.latest_checkpoint else "")
+            or "latest"
+        )
+        refs.append(f"resume_plan:{run_id}:{_safe_task_part(source)}")
+    refs.extend(
+        _host_stage_refs_from_events(
+            events,
+            run_id,
+            ("resume_plan_refs", "resume_plans", "resume_refs", "prepared_resume_refs"),
+        )
+    )
+    for event in events:
+        if event.run_id not in {None, "", run_id}:
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if event.event_type == "host_run.resume_prepared":
+            checkpoint = str(payload.get("checkpoint") or "latest").strip()
+            refs.append(f"resume_plan:{run_id}:{_safe_task_part(checkpoint)}")
+        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        refs.extend(_strings_from_any(metadata.get("resume_plan_refs")))
+    return _dedupe_preserve_order(refs)
+
+
+def _host_stage_failure_attribution_refs(
+    events: tuple[AgentEvent, ...],
+    run_id: str,
+) -> tuple[str, ...]:
+    refs: list[str] = []
+    for event in events:
+        if event.run_id not in {None, "", run_id}:
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        refs.extend(_strings_from_any(payload.get("failure_attribution_refs")))
+        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        refs.extend(_strings_from_any(metadata.get("failure_attribution_refs")))
+        failure = payload.get("failure_attribution") if isinstance(payload.get("failure_attribution"), dict) else {}
+        category = str(failure.get("category") or metadata.get("failure_category") or "").strip()
+        blockers = _strings_from_any(failure.get("blockers")) or _strings_from_any(payload.get("blockers"))
+        if category or blockers:
+            seed = json.dumps(
+                {
+                    "event_id": event.event_id,
+                    "category": category,
+                    "blockers": blockers[:8],
+                    "status": payload.get("status") or "",
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+            )
+            refs.append(f"failure_attribution:{hashlib.sha256(seed.encode('utf-8')).hexdigest()[:16]}")
+    return _dedupe_preserve_order(refs)
+
+
+def _host_stage_selected_resume_checkpoint(
+    recovery: HostRunRecoveryResponse,
+    checkpoint_refs: tuple[str, ...],
+) -> str:
+    if recovery.latest_checkpoint and recovery.latest_checkpoint.checkpoint_id:
+        return recovery.latest_checkpoint.checkpoint_id
+    if recovery.session_index.source_checkpoint_id:
+        return recovery.session_index.source_checkpoint_id
+    if recovery.flow.latest_checkpoint:
+        return recovery.flow.latest_checkpoint
+    for ref in checkpoint_refs:
+        text = str(ref or "").strip()
+        if text:
+            return text
+    return ""
+
 def _host_stage_phase(
     host_run: HostRunRecord,
     recovery: HostRunRecoveryResponse,
@@ -13562,6 +14078,13 @@ def _host_stage_phase(
     l4_refs: tuple[str, ...],
     l5_refs: tuple[str, ...],
 ) -> str:
+    if host_run.status.value in {"failed", "cancelled"} and (
+        recovery.flow.resume_ready
+        or recovery.session_index.resume_ready
+        or recovery.flow.checkpoint_count > 0
+        or recovery.checkpoint_summaries
+    ):
+        return "host_checkpoint_resume"
     latest = recovery.flow.latest_phase or recovery.session_index.latest_phase
     if latest:
         return str(latest)
@@ -13638,6 +14161,8 @@ def _host_stage_pending_gates(
         gates.append("host_runtime_start")
     if phase in {"poc_strategy_selection", "host_high_risk_gate"} and not command_refs:
         gates.append("host_high_risk_action")
+    if phase == "host_checkpoint_resume" and host_run.status.value in {"failed", "cancelled", "prepared"}:
+        gates.append("host_checkpoint_resume")
     if host_run.handoff.risk_mode.value in {"rce_confirm", "full_lab"} and command_refs and not l4_refs:
         gates.append("l4_control_validation")
     if host_run.handoff.risk_mode.value == "full_lab" and l4_refs and not l5_refs:
@@ -13884,8 +14409,21 @@ def _host_stage_node_task_status(
         return "completed" if state.l5_impact_refs else ("waiting_user" if "l5_impact_validation" in state.pending_gate_ids else "planned")
     if node_id == "host_evidence_judge":
         return "ready" if state.l3_candidate_refs or state.evidence_refs or state.command_primitive_refs else "planned"
+    if node_id == "host_repair_reflection":
+        return "ready" if state.repair_actions or state.failure_attribution_refs or state.blockers else "planned"
+    if node_id == "host_checkpoint_resume":
+        if state.resume_plan_refs or state.checkpoint_refs:
+            return "waiting_user" if "host_checkpoint_resume" in state.pending_gate_ids or state.status == "blocked" else "ready"
+        return "planned"
     if node_id == "host_report_recovery":
-        return "ready" if state.status in {"completed", "blocked", "repairing"} or state.l3_candidate_refs or state.evidence_refs else "planned"
+        return (
+            "ready"
+            if state.status in {"completed", "blocked", "repairing"}
+            or state.l3_candidate_refs
+            or state.evidence_refs
+            or state.resume_plan_refs
+            else "planned"
+        )
     return "planned"
 
 
@@ -13901,6 +14439,8 @@ def _host_stage_node_objective(node_id: str, state: HostPentestStageState) -> st
         "l4_control_validation": "Validate feedback-control only when risk mode and operator approval allow it.",
         "l5_impact_validation": "Validate impact only in full-lab mode with before/after evidence and explicit approval.",
         "host_evidence_judge": "Judge evidence levels and route repair without conflating attempted output with success.",
+        "host_repair_reflection": "Attribute failed/deferred Host proof-loop progress and choose a repair, retry, downgrade or checkpoint fork path.",
+        "host_checkpoint_resume": "Prepare or review checkpoint-backed Host resume/fork state while preserving prior evidence and audit history.",
         "host_report_recovery": "Summarize recovery, checkpoints, evidence and Skill distillation signal for this Host run.",
     }
     return f"{objectives.get(node_id, 'Continue Host stage node.')} Target: {state.target}."
@@ -13917,7 +14457,9 @@ def _host_stage_node_dependencies(node_id: str) -> tuple[str, ...]:
         "l4_control_validation": ("command_primitive_verification",),
         "l5_impact_validation": ("l4_control_validation",),
         "host_evidence_judge": ("l3_safe_validation", "command_primitive_verification"),
-        "host_report_recovery": ("host_evidence_judge",),
+        "host_repair_reflection": ("host_evidence_judge",),
+        "host_checkpoint_resume": ("host_repair_reflection",),
+        "host_report_recovery": ("host_evidence_judge", "host_checkpoint_resume"),
     }
     return dependencies.get(node_id, ())
 
@@ -13934,6 +14476,8 @@ def _host_stage_node_priority(node_id: str, status: str) -> int:
         "l4_control_validation": 78,
         "l5_impact_validation": 74,
         "host_evidence_judge": 80,
+        "host_repair_reflection": 79,
+        "host_checkpoint_resume": 83,
         "host_report_recovery": 68,
     }.get(node_id, 60)
     if status == "waiting_user":
@@ -13952,13 +14496,26 @@ def _host_stage_node_next_action(node_id: str, state: HostPentestStageState, sta
         return "Ask the operator to approve, modify, fork or reject the high-risk Host action proposal."
     if node_id == "host_evidence_judge":
         return "Compare evidence refs against required proof level and route repair if evidence is incomplete."
+    if node_id == "host_repair_reflection":
+        return "Analyze blockers/failures and emit concrete repair_actions or checkpoint resume/fork plan refs."
+    if node_id == "host_checkpoint_resume":
+        return "Review checkpoint resume/fork plan, then approve prepare-resume or keep the branch paused."
     if status == "planned":
         return "Keep this node planned until prerequisite Host stage facts are available."
     return f"Continue Host stage node {node_id} with cited Knowledge/Skill context and target-bound evidence."
 
 
 def _host_stage_node_requires_start(node_id: str, state: HostPentestStageState) -> bool:
-    return "host_runtime_not_started" in state.blockers and node_id != "host_context_bootstrap"
+    return "host_runtime_not_started" in state.blockers and node_id in {
+        "l1_service_recheck",
+        "l2_hypothesis_generation",
+        "l3_safe_validation",
+        "poc_strategy_selection",
+        "host_high_risk_gate",
+        "command_primitive_verification",
+        "l4_control_validation",
+        "l5_impact_validation",
+    }
 
 
 def _stable_task_id(*parts: Any) -> str:
@@ -13982,6 +14539,14 @@ def _strings_from_any(value: Any) -> list[str]:
     if isinstance(value, (list, tuple, set)):
         return [str(item).strip() for item in value if str(item).strip()]
     return [str(value).strip()] if str(value).strip() else []
+
+
+def _dicts_from_any(value: Any) -> tuple[dict[str, Any], ...]:
+    if isinstance(value, dict):
+        return (dict(value),)
+    if isinstance(value, (list, tuple, set)):
+        return tuple(dict(item) for item in value if isinstance(item, dict))
+    return ()
 
 
 def _skill_name_from_ref(ref: str) -> str:

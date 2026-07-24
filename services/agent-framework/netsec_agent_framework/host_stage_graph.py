@@ -43,6 +43,9 @@ class HostPentestStageState(BaseModel):
     l4_control_refs: tuple[str, ...] = Field(default_factory=tuple)
     l5_impact_refs: tuple[str, ...] = Field(default_factory=tuple)
     evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
+    checkpoint_refs: tuple[str, ...] = Field(default_factory=tuple)
+    resume_plan_refs: tuple[str, ...] = Field(default_factory=tuple)
+    failure_attribution_refs: tuple[str, ...] = Field(default_factory=tuple)
     tool_result_envelope_refs: tuple[str, ...] = Field(default_factory=tuple)
     tool_result_resource_refs: tuple[str, ...] = Field(default_factory=tuple)
     knowledge_refs: tuple[str, ...] = Field(default_factory=tuple)
@@ -77,6 +80,9 @@ class HostPentestLangGraphState(TypedDict, total=False):
     l4_control_refs: list[str]
     l5_impact_refs: list[str]
     evidence_refs: list[str]
+    checkpoint_refs: list[str]
+    resume_plan_refs: list[str]
+    failure_attribution_refs: list[str]
     tool_result_envelope_refs: list[str]
     tool_result_resource_refs: list[str]
     knowledge_refs: list[str]
@@ -114,6 +120,9 @@ def build_host_pentest_graph_spec() -> AgentGraphSpec:
             "l4_control_refs": "Feedback-control validation refs when enabled by risk mode/operator.",
             "l5_impact_refs": "Impact proof refs when enabled by risk mode/operator.",
             "evidence_refs": "Strictly levelled evidence refs shared with the platform Evidence Judge.",
+            "checkpoint_refs": "Concrete Host session/checkpoint ids or paths available for resume/fork.",
+            "resume_plan_refs": "Operator-visible resume/fork plans generated from failure attribution and checkpoints.",
+            "failure_attribution_refs": "Failure-analysis records that explain blocked/deferred proof-loop progress.",
             "tool_result_envelope_refs": "Compact, lifecycle-aware observation envelopes for recent tool executions.",
             "tool_result_resource_refs": "Deferred artifact/resource URIs that the LLM can read with focused head/tail/range/grep/jsonpath requests.",
             "knowledge_refs": "Cited Knowledge/RAG refs loaded for this Host run.",
@@ -158,11 +167,11 @@ def build_host_pentest_graph_spec() -> AgentGraphSpec:
             },
             {
                 "interrupt_id": "host_resume_or_fork",
-                "node_id": "host_report_recovery",
+                "node_id": "host_checkpoint_resume",
                 "gate_type": "resume_or_fork",
                 "required": False,
                 "decision_options": ("continue", "retry_node", "fork_from_checkpoint", "stop"),
-                "state_refs": ("host_run_id", "repair_actions", "blockers", "evidence_refs"),
+                "state_refs": ("host_run_id", "checkpoint_refs", "resume_plan_refs", "repair_actions", "blockers", "evidence_refs"),
                 "reason": "Long Host runs can resume or branch from checkpoints after failures or alternative TTP choices.",
             },
         ),
@@ -234,8 +243,30 @@ def compile_host_pentest_langgraph(
             "command_primitive_verification": "command_primitive_verification",
             "l4_control_validation": "l4_control_validation",
             "l5_impact_validation": "l5_impact_validation",
+            "host_repair_reflection": "host_repair_reflection",
+            "host_checkpoint_resume": "host_checkpoint_resume",
             "host_report_recovery": "host_report_recovery",
         },
+    )
+    graph.add_conditional_edges(
+        "host_repair_reflection",
+        _route_after_repair_reflection,
+        {
+            "l1_service_recheck": "l1_service_recheck",
+            "l2_hypothesis_generation": "l2_hypothesis_generation",
+            "l3_safe_validation": "l3_safe_validation",
+            "poc_strategy_selection": "poc_strategy_selection",
+            "command_primitive_verification": "command_primitive_verification",
+            "l4_control_validation": "l4_control_validation",
+            "l5_impact_validation": "l5_impact_validation",
+            "host_checkpoint_resume": "host_checkpoint_resume",
+            "host_report_recovery": "host_report_recovery",
+        },
+    )
+    graph.add_conditional_edges(
+        "host_checkpoint_resume",
+        _route_after_checkpoint_resume,
+        {"host_context_bootstrap": "host_context_bootstrap", "host_report_recovery": "host_report_recovery"},
     )
     graph.add_edge("host_report_recovery", END)
     if checkpointer is not None:
@@ -264,6 +295,9 @@ def host_stage_state_to_langgraph_state(state: HostPentestStageState) -> HostPen
         "l4_control_refs": list(state.l4_control_refs),
         "l5_impact_refs": list(state.l5_impact_refs),
         "evidence_refs": list(state.evidence_refs),
+        "checkpoint_refs": list(state.checkpoint_refs),
+        "resume_plan_refs": list(state.resume_plan_refs),
+        "failure_attribution_refs": list(state.failure_attribution_refs),
         "tool_result_envelope_refs": list(state.tool_result_envelope_refs),
         "tool_result_resource_refs": list(state.tool_result_resource_refs),
         "knowledge_refs": list(state.knowledge_refs),
@@ -380,16 +414,34 @@ def _host_nodes() -> tuple[AgentGraphNode, ...]:
             title="Host evidence judge and repair router",
             kind="evidence_worker",
             agent_role="evidence_judge",
-            state_reads=("l3_candidate_refs", "evidence_refs", "tool_result_envelope_refs", "command_primitive_refs", "l4_control_refs", "l5_impact_refs"),
-            state_writes=("blockers", "repair_actions", "next_action"),
+            state_reads=("l3_candidate_refs", "evidence_refs", "tool_result_envelope_refs", "command_primitive_refs", "l4_control_refs", "l5_impact_refs", "checkpoint_refs"),
+            state_writes=("blockers", "repair_actions", "failure_attribution_refs", "next_action"),
             netsec_service="agent.core.flow_judge",
+        ),
+        AgentGraphNode(
+            node_id="host_repair_reflection",
+            title="Host repair reflection and retry planner",
+            kind="host_stage_worker",
+            agent_role="host_pentest",
+            state_reads=("blockers", "repair_actions", "failure_attribution_refs", "tool_result_envelope_refs", "checkpoint_refs", "evidence_refs"),
+            state_writes=("repair_actions", "resume_plan_refs", "blockers", "next_action"),
+            netsec_service="agent.core.reflection",
+        ),
+        AgentGraphNode(
+            node_id="host_checkpoint_resume",
+            title="Host checkpoint resume and fork preparation",
+            kind="human_gate",
+            agent_role="host_pentest",
+            state_reads=("host_run_id", "checkpoint_refs", "resume_plan_refs", "repair_actions", "evidence_refs"),
+            state_writes=("pending_gate_ids", "resume_plan_refs", "blockers", "next_action"),
+            netsec_service="netsec_control_plane.host_scheduler",
         ),
         AgentGraphNode(
             node_id="host_report_recovery",
             title="Host report, recovery and Skill distillation signal",
             kind="report_worker",
             agent_role="host_pentest",
-            state_reads=("evidence_refs", "repair_actions", "blockers"),
+            state_reads=("evidence_refs", "repair_actions", "blockers", "checkpoint_refs", "resume_plan_refs", "failure_attribution_refs"),
             state_writes=("status", "next_action"),
             netsec_service="netsec_control_plane.recovery",
         ),
@@ -418,6 +470,19 @@ def _host_edges() -> tuple[AgentGraphEdge, ...]:
         AgentGraphEdge(source="host_evidence_judge", target="command_primitive_verification", condition="repair_command_primitive"),
         AgentGraphEdge(source="host_evidence_judge", target="l4_control_validation", condition="repair_l4_control"),
         AgentGraphEdge(source="host_evidence_judge", target="l5_impact_validation", condition="repair_l5_impact"),
+        AgentGraphEdge(source="host_evidence_judge", target="host_repair_reflection", condition="reflection_or_repair_plan_required"),
+        AgentGraphEdge(source="host_evidence_judge", target="host_checkpoint_resume", condition="checkpoint_resume_required"),
+        AgentGraphEdge(source="host_repair_reflection", target="l1_service_recheck", condition="repair_discovery"),
+        AgentGraphEdge(source="host_repair_reflection", target="l2_hypothesis_generation", condition="repair_hypothesis"),
+        AgentGraphEdge(source="host_repair_reflection", target="l3_safe_validation", condition="repair_validation"),
+        AgentGraphEdge(source="host_repair_reflection", target="poc_strategy_selection", condition="repair_poc"),
+        AgentGraphEdge(source="host_repair_reflection", target="command_primitive_verification", condition="repair_command_primitive"),
+        AgentGraphEdge(source="host_repair_reflection", target="l4_control_validation", condition="repair_l4_control"),
+        AgentGraphEdge(source="host_repair_reflection", target="l5_impact_validation", condition="repair_l5_impact"),
+        AgentGraphEdge(source="host_repair_reflection", target="host_checkpoint_resume", condition="resume_or_fork_from_checkpoint"),
+        AgentGraphEdge(source="host_repair_reflection", target="host_report_recovery", condition="repair_blocked_or_operator_review"),
+        AgentGraphEdge(source="host_checkpoint_resume", target="host_context_bootstrap", condition="resume_prepared"),
+        AgentGraphEdge(source="host_checkpoint_resume", target="host_report_recovery", condition="resume_waiting_or_unavailable"),
         AgentGraphEdge(source="host_evidence_judge", target="host_report_recovery", condition="evidence_accepted_or_blocked"),
     )
 
@@ -470,6 +535,8 @@ def _route_after_l4(state: HostPentestLangGraphState) -> str:
 
 def _route_after_host_evidence(state: HostPentestLangGraphState) -> str:
     repair_actions = tuple(str(item) for item in state.get("repair_actions") or [])
+    if any("checkpoint" in item or "resume" in item or "fork" in item for item in repair_actions):
+        return "host_checkpoint_resume"
     if any("repair_l1" in item or "service_recheck" in item for item in repair_actions):
         return "l1_service_recheck"
     if any("repair_l2" in item or "hypothesis" in item for item in repair_actions):
@@ -484,4 +551,37 @@ def _route_after_host_evidence(state: HostPentestLangGraphState) -> str:
         return "l4_control_validation"
     if any("repair_l5" in item or "l5_impact" in item or "impact_validation" in item for item in repair_actions):
         return "l5_impact_validation"
+    if repair_actions or state.get("failure_attribution_refs"):
+        return "host_repair_reflection"
+    return "host_report_recovery"
+
+
+def _route_after_repair_reflection(state: HostPentestLangGraphState) -> str:
+    repair_actions = tuple(str(item) for item in state.get("repair_actions") or [])
+    if any("checkpoint" in item or "resume" in item or "fork" in item for item in repair_actions):
+        return "host_checkpoint_resume"
+    if any("repair_l1" in item or "service_recheck" in item for item in repair_actions):
+        return "l1_service_recheck"
+    if any("repair_l2" in item or "hypothesis" in item for item in repair_actions):
+        return "l2_hypothesis_generation"
+    if any("repair_l3" in item or "safe_validation" in item for item in repair_actions):
+        return "l3_safe_validation"
+    if any("repair_poc" in item or "poc_strategy" in item for item in repair_actions):
+        return "poc_strategy_selection"
+    if any("repair_command" in item or "command_primitive" in item for item in repair_actions):
+        return "command_primitive_verification"
+    if any("repair_l4" in item or "l4_control" in item or "feedback_control" in item for item in repair_actions):
+        return "l4_control_validation"
+    if any("repair_l5" in item or "l5_impact" in item or "impact_validation" in item for item in repair_actions):
+        return "l5_impact_validation"
+    return "host_report_recovery"
+
+
+def _route_after_checkpoint_resume(state: HostPentestLangGraphState) -> str:
+    blockers = tuple(str(item) for item in state.get("blockers") or [])
+    metadata = state.get("metadata") or {}
+    resume_prepared = bool(metadata.get("resume_prepared") or metadata.get("approved_gate_consumed"))
+    resume_refs = tuple(str(item) for item in state.get("resume_plan_refs") or [])
+    if resume_refs and not resume_prepared and not any("resume_unavailable" in item or "operator" in item for item in blockers):
+        return "host_context_bootstrap"
     return "host_report_recovery"

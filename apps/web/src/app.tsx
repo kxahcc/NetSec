@@ -616,6 +616,9 @@ interface HostStageProgressSummary {
   tool_result_envelope_refs: string[];
   tool_result_resource_refs: string[];
   evidence_ref_ids: string[];
+  checkpoint_refs: string[];
+  resume_plan_refs: string[];
+  failure_attribution_refs: string[];
   repair_actions: string[];
 }
 
@@ -644,6 +647,9 @@ function hostStageProgressSummary(value: unknown): HostStageProgressSummary | nu
     tool_result_envelope_refs: stringArrayValue(record.tool_result_envelope_refs, 8),
     tool_result_resource_refs: stringArrayValue(record.tool_result_resource_refs, 8),
     evidence_ref_ids: stringArrayValue(record.evidence_ref_ids, 8),
+    checkpoint_refs: stringArrayValue(record.checkpoint_refs, 8),
+    resume_plan_refs: stringArrayValue(record.resume_plan_refs, 8),
+    failure_attribution_refs: stringArrayValue(record.failure_attribution_refs, 8),
     repair_actions: stringArrayValue(record.repair_actions, 8),
   };
 }
@@ -7456,6 +7462,15 @@ export default function App() {
                           {selectedRuntimeTaskHostProgress.evidence_ref_ids.length ? (
                             <span>{selectedRuntimeTaskHostProgress.evidence_ref_ids.length} evidence ref(s)</span>
                           ) : null}
+                          {selectedRuntimeTaskHostProgress.checkpoint_refs.length ? (
+                            <span>{selectedRuntimeTaskHostProgress.checkpoint_refs.length} checkpoint(s)</span>
+                          ) : null}
+                          {selectedRuntimeTaskHostProgress.resume_plan_refs.length ? (
+                            <span>{selectedRuntimeTaskHostProgress.resume_plan_refs.length} resume plan(s)</span>
+                          ) : null}
+                          {selectedRuntimeTaskHostProgress.failure_attribution_refs.length ? (
+                            <span>{selectedRuntimeTaskHostProgress.failure_attribution_refs.length} failure ref(s)</span>
+                          ) : null}
                         </div>
                         {selectedRuntimeTaskHostProgress.tool_result_envelope_refs.length ? (
                           <p className="muted">
@@ -7688,6 +7703,16 @@ export default function App() {
                                     <p className="muted">
                                       {turnProgress.failure_category ? `Failure: ${turnProgress.failure_category}` : "Repair required"}
                                       {turnProgress.repair_actions.length ? ` · repairs ${turnProgress.repair_actions.slice(0, 3).join(", ")}` : ""}
+                                    </p>
+                                  ) : null}
+                                  {turnProgress &&
+                                  (turnProgress.checkpoint_refs.length ||
+                                    turnProgress.resume_plan_refs.length ||
+                                    turnProgress.failure_attribution_refs.length) ? (
+                                    <p className="muted">
+                                      Checkpoints {turnProgress.checkpoint_refs.length} · resume plans{" "}
+                                      {turnProgress.resume_plan_refs.length} · failure refs{" "}
+                                      {turnProgress.failure_attribution_refs.length}
                                     </p>
                                   ) : null}
                                   {turn.tool_calls.length ? (
@@ -9814,6 +9839,9 @@ export default function App() {
                         <span>{numberValue(metrics.tool_loop_turn_count)} tool-loop turn(s)</span>
                         <span>{numberValue(metrics.projected_tool_loop_turn_count)} coordinator projection</span>
                         <span>{numberValue(metrics.real_tool_loop_turn_count)} real worker</span>
+                        <span>{hostStageState.state.checkpoint_refs.length} checkpoint</span>
+                        <span>{hostStageState.state.resume_plan_refs.length} resume plan</span>
+                        <span>{hostStageState.state.failure_attribution_refs.length} failure ref</span>
                         {latestNode ? <span>latest {latestNode}</span> : null}
                         {latestTurn ? <span>turn {compact(latestTurn, 18)}</span> : null}
                         {metadata.latest_tool_loop_projection ? <Badge tone="neutral">projection</Badge> : null}
