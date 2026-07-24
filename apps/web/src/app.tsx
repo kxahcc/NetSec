@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { api } from "./api";
+import { AgentConversationConsole } from "./components/agent-conversation-console";
 import { RuntimeDecisionCard } from "./components/runtime-decision";
 import { SessionCockpitCard } from "./components/session-cockpit";
 import { HostEvidencePanel, RunRecoveryPanel } from "./components/host-evidence-board";
@@ -192,6 +193,43 @@ const RUNTIME_TASK_STATUSES = [
 ];
 
 const TERMINAL_HOST_RUN_STATUSES = new Set(["succeeded", "failed", "cancelled"]);
+
+type WorkspaceId =
+  | "cockpit"
+  | "scope"
+  | "assets"
+  | "runtime"
+  | "knowledge"
+  | "skills"
+  | "host"
+  | "reports"
+  | "validation";
+
+const WORKSPACE_ITEMS: Array<{
+  id: WorkspaceId;
+  labelKey: string;
+  descriptionKey: string;
+}> = [
+  { id: "cockpit", labelKey: "nav.cockpit", descriptionKey: "nav.cockpit.desc" },
+  { id: "scope", labelKey: "nav.scope", descriptionKey: "nav.scope.desc" },
+  { id: "assets", labelKey: "nav.assets", descriptionKey: "nav.assets.desc" },
+  { id: "runtime", labelKey: "nav.runtime", descriptionKey: "nav.runtime.desc" },
+  { id: "knowledge", labelKey: "nav.knowledge", descriptionKey: "nav.knowledge.desc" },
+  { id: "skills", labelKey: "nav.skills", descriptionKey: "nav.skills.desc" },
+  { id: "host", labelKey: "nav.host", descriptionKey: "nav.host.desc" },
+  { id: "reports", labelKey: "nav.reports", descriptionKey: "nav.reports.desc" },
+  { id: "validation", labelKey: "nav.validation", descriptionKey: "nav.validation.desc" },
+];
+
+const WORKSPACE_STORAGE_KEY = "netsec.v2.activeWorkspace";
+
+function readStoredWorkspace(): WorkspaceId {
+  if (typeof window === "undefined") {
+    return "cockpit";
+  }
+  const stored = window.localStorage.getItem(WORKSPACE_STORAGE_KEY);
+  return WORKSPACE_ITEMS.some((item) => item.id === stored) ? (stored as WorkspaceId) : "cockpit";
+}
 
 function isDirectHostAsset(asset: Asset): boolean {
   return asset.asset_type === "ip" || asset.asset_type === "service";
@@ -658,6 +696,7 @@ async function safe<T>(promise: Promise<T>): Promise<T | null> {
 
 export default function App() {
   const { locale, responseLanguage, t } = useI18n();
+  const [activeWorkspace, setActiveWorkspace] = useState<WorkspaceId>(() => readStoredWorkspace());
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [modelProvider, setModelProvider] = useState<ModelProviderStatus | null>(null);
   const [modelProviderCapabilities, setModelProviderCapabilities] = useState<ModelProviderCapabilityCatalog | null>(null);
@@ -673,6 +712,10 @@ export default function App() {
   const [skillNotice, setSkillNotice] = useState(() => t("notice.skill"));
   const [handoffPreview, setHandoffPreview] = useState<string>(() => t("notice.handoff"));
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    window.localStorage.setItem(WORKSPACE_STORAGE_KEY, activeWorkspace);
+  }, [activeWorkspace]);
 
   const [intakeForm, setIntakeForm] = useState({
     message: defaultIntakeMessage(locale),
@@ -4212,16 +4255,17 @@ export default function App() {
     }
   }
 
+  const activeWorkspaceItem = WORKSPACE_ITEMS.find((item) => item.id === activeWorkspace) || WORKSPACE_ITEMS[0];
+
   return (
-    <div className="app-shell">
-      <header className="app-header">
+    <div className="app-shell product-shell">
+      <header className="app-header product-header">
         <div>
           <p className="eyebrow">NetSec Agent V2</p>
           <h1>{t("app.title")}</h1>
           <p className="header-copy">
             {t("app.subtitle")}
           </p>
-          <p className="muted">{t("agent.languageHint")}</p>
         </div>
         <div className="status-grid">
           <LanguageSelector />
@@ -4239,7 +4283,215 @@ export default function App() {
         </div>
       </header>
 
-      <main className="dashboard-grid">
+      <div className="operator-shell">
+        <aside className="workspace-sidebar" aria-label={t("nav.label")}>
+          <div className="sidebar-brand">
+            <span className="brand-mark">N2</span>
+            <div>
+              <strong>{t("nav.product")}</strong>
+              <small>{currentEngagementId || t("header.noEngagement")}</small>
+            </div>
+          </div>
+          <nav className="workspace-nav">
+            {WORKSPACE_ITEMS.map((item) => (
+              <button
+                key={item.id}
+                className={`workspace-nav-item ${activeWorkspace === item.id ? "active" : ""}`}
+                onClick={() => setActiveWorkspace(item.id)}
+                type="button"
+              >
+                <span>{t(item.labelKey)}</span>
+                <small>{t(item.descriptionKey)}</small>
+              </button>
+            ))}
+          </nav>
+          <div className="sidebar-footer">
+            <Badge tone={health?.status === "ok" ? "ok" : "warn"}>
+              {health ? `${health.host}:${health.port}` : "API ..."}
+            </Badge>
+            <Badge tone={readinessTone(readiness?.overall_status)}>{readiness?.overall_status || "readiness ..."}</Badge>
+          </div>
+        </aside>
+
+        <section className="workspace-main">
+          <div className="workspace-titlebar">
+            <div>
+              <p className="eyebrow">{t("workspace.current")}</p>
+              <h2>{t(activeWorkspaceItem.labelKey)}</h2>
+              <p className="muted">{t(activeWorkspaceItem.descriptionKey)}</p>
+            </div>
+            <div className="workspace-actions">
+              <button type="button" onClick={() => setActiveWorkspace("cockpit")}>
+                {t("nav.backToCockpit")}
+              </button>
+              <button type="button" onClick={() => currentEngagementId && runAction(() => refreshEngagement(currentEngagementId))}>
+                {t("common.refresh")}
+              </button>
+            </div>
+          </div>
+
+          <main className="dashboard-grid workspace-grid" data-workspace={activeWorkspace}>
+        <div className="workspace-slot" data-workspace="cockpit">
+        <AgentConversationConsole
+          promptValue={intakeForm.message}
+          onPromptChange={(message) => setIntakeForm({ ...intakeForm, message })}
+          onPlan={() => runAction(planOperatorIntake, t("error.planIntake"))}
+          onCommit={() => runAction(commitOperatorIntake, t("error.commitIntake"))}
+          onUseExample={() =>
+            setIntakeForm({
+              ...intakeForm,
+              message: defaultUrlExampleMessage(locale),
+            })
+          }
+          canCommit={Boolean(operatorIntakePlan && !operatorIntakePlan.blockers.length)}
+          busy={busy}
+          notice={operatorIntakeNotice}
+          currentEngagementId={currentEngagementId}
+          plan={operatorIntakePlan}
+          history={operatorIntakeHistory}
+          runtime={agentRuntime}
+          selectedRuntimeTask={selectedRuntimeTask}
+          selectedRuntimeSession={selectedRuntimeSession}
+          cockpit={runtimeSessionCockpit}
+          toolLoop={lastRuntimeTaskToolLoop}
+          actions={agentActions}
+          events={events}
+          onOpenWorkspace={(workspace) => setActiveWorkspace(workspace as WorkspaceId)}
+          onRefresh={() =>
+            currentEngagementId
+              ? runAction(() => refreshEngagement(currentEngagementId), "Refresh engagement failed")
+              : setNotice(t("notice.intake"))
+          }
+          onLoadCockpit={() => runAction(() => loadSelectedRuntimeSessionCockpit(), "Load session cockpit failed")}
+          onLoadEnvelope={(taskId) =>
+            taskId && runAction(() => loadRuntimeTaskExecutionEnvelope(taskId), "Load Agent execution envelope failed")
+          }
+          onPause={() => runAction(() => controlSelectedRuntimeSession("pause"), "Pause runtime session failed")}
+          onContinue={() => runAction(() => controlSelectedRuntimeSession("continue"), "Continue runtime session failed")}
+          onFork={(taskId) => runAction(() => controlSelectedRuntimeSession("fork", taskId), "Fork runtime session failed")}
+          onTick={() => runAction(tickRuntimeWorkerPool, "Worker pool tick failed")}
+          advancedSlot={
+            <details className="advanced-details">
+              <summary>{t("cockpit.advanced")}</summary>
+              <div className="form-grid one-col">
+                <label>
+                  {t("field.optionalEngagementId")}
+                  <input
+                    value={intakeForm.engagementId}
+                    onChange={(event) => setIntakeForm({ ...intakeForm, engagementId: event.target.value })}
+                    placeholder={t("field.optionalEngagementId.placeholder")}
+                  />
+                </label>
+                <label>
+                  {t("field.startPhase")}
+                  <select
+                    value={intakeForm.preferredStartPhase}
+                    onChange={(event) => setIntakeForm({ ...intakeForm, preferredStartPhase: event.target.value })}
+                  >
+                    <option value="auto">Auto</option>
+                    <option value="asset_discovery">Asset discovery</option>
+                    <option value="scope_confirmation">Scope confirmation</option>
+                    <option value="web_surface_assessment">Web surface assessment</option>
+                    <option value="host_pentest_direct_review">Host pentest direct review</option>
+                  </select>
+                </label>
+                <label>
+                  {t("field.riskMode")}
+                  <select
+                    value={intakeForm.riskMode}
+                    onChange={(event) => setIntakeForm({ ...intakeForm, riskMode: event.target.value })}
+                  >
+                    <option value="auto">Auto</option>
+                    {RISK_MODES.map((mode) => (
+                      <option key={mode} value={mode}>
+                        {mode}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  {t("field.autonomy")}
+                  <select
+                    value={intakeForm.autonomyMode}
+                    onChange={(event) => setIntakeForm({ ...intakeForm, autonomyMode: event.target.value })}
+                  >
+                    {AUTONOMY_MODES.map((mode) => (
+                      <option key={mode} value={mode}>
+                        {mode}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  {t("field.onlineSearch")}
+                  <select
+                    value={intakeForm.onlineSearch}
+                    onChange={(event) => setIntakeForm({ ...intakeForm, onlineSearch: event.target.value })}
+                  >
+                    <option value="auto">Auto</option>
+                    <option value="enabled">Enabled</option>
+                    <option value="disabled">Disabled</option>
+                  </select>
+                </label>
+                <label>
+                  {t("field.skillLoading")}
+                  <select
+                    value={intakeForm.skillMode}
+                    onChange={(event) => setIntakeForm({ ...intakeForm, skillMode: event.target.value })}
+                  >
+                    <option value="auto">Auto recommend</option>
+                    <option value="manual">Manual select</option>
+                    <option value="disabled">Disabled</option>
+                  </select>
+                </label>
+              </div>
+              <div className="checkbox-row">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={intakeForm.knowledgeEnabled}
+                    onChange={(event) => setIntakeForm({ ...intakeForm, knowledgeEnabled: event.target.checked })}
+                  />
+                  {t("field.knowledgeOn")}
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={intakeForm.useContextCache}
+                    onChange={(event) => setIntakeForm({ ...intakeForm, useContextCache: event.target.checked })}
+                  />
+                  {t("field.contextCache")}
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={intakeForm.seedCandidateAssets}
+                    onChange={(event) => setIntakeForm({ ...intakeForm, seedCandidateAssets: event.target.checked })}
+                  />
+                  {t("field.seedCandidates")}
+                </label>
+              </div>
+            </details>
+          }
+          debugSlot={
+            operatorIntakePlan ? (
+              <details className="debug-details">
+                <summary>{t("debug.planStructure")}</summary>
+                <pre className="json-view intake-json">
+                  {json({
+                    plan_id: operatorIntakePlan.plan_id,
+                    engagement_request: operatorIntakePlan.engagement_request,
+                    passive_profile: operatorIntakePlan.passive_profile,
+                    web_probe_profile: operatorIntakePlan.web_probe_profile,
+                    agent_context_defaults: operatorIntakePlan.agent_context_defaults,
+                    token_policy: operatorIntakePlan.runtime_config.token_policy,
+                  })}
+                </pre>
+              </details>
+            ) : null
+          }
+        />
+        <div className="legacy-cockpit-details">
         <Panel title={t("cockpit.title")} eyebrow={t("cockpit.eyebrow")} span="span-12">
           <div className="cockpit-layout">
             <div className="cockpit-main">
@@ -4296,8 +4548,8 @@ export default function App() {
                           <p key={`${target.target_type}-${target.value}-${target.port || ""}`}>
                             <strong>{target.target_type}</strong> {target.value}
                             <span>
-                              {target.port ? `port ${target.port} / ` : ""}
-                              confidence {target.confidence.toFixed(2)} / {target.reason}
+                              {target.port ? `${t("cockpit.port")} ${target.port} / ` : ""}
+                              {t("cockpit.confidence")} {target.confidence.toFixed(2)} / {target.reason}
                             </span>
                           </p>
                         ))}
@@ -4320,37 +4572,37 @@ export default function App() {
                       </div>
                     </div>
                     <div>
-                      <h3>LLM-first decision trace</h3>
+                      <h3>{t("cockpit.decisionTrace")}</h3>
                       <div className="compact-list">
                         <p>
                           <strong>{operatorIntakePlan.intake_route.decision_envelope.decision_backend}</strong>
                           <span>
-                            owner {operatorIntakePlan.intake_route.decision_envelope.decision_owner} / confidence{" "}
+                            {t("cockpit.owner")} {operatorIntakePlan.intake_route.decision_envelope.decision_owner} / {t("cockpit.confidence")}{" "}
                             {operatorIntakePlan.intake_route.routing_confidence.toFixed(2)}
                           </span>
                         </p>
                         <p>
-                          <strong>Decision space</strong>
+                          <strong>{t("cockpit.decisionSpace")}</strong>
                           <span>{operatorIntakePlan.intake_route.decision_envelope.allowed_decision_space.join(" / ")}</span>
                         </p>
                         <p>
-                          <strong>Trace</strong>
+                          <strong>{t("cockpit.trace")}</strong>
                           <span>{operatorIntakePlan.intake_route.decision_envelope.reasoning_trace.slice(0, 6).join(" / ")}</span>
                         </p>
                         <p>
-                          <strong>Repair hint</strong>
+                          <strong>{t("cockpit.repairHint")}</strong>
                           <span>{operatorIntakePlan.intake_route.decision_envelope.repair_hint}</span>
                         </p>
                       </div>
                     </div>
                     <div>
-                      <h3>Next actions</h3>
+                      <h3>{t("cockpit.nextActions")}</h3>
                       <div className="compact-list">
                         {operatorIntakePlan.next_actions.map((action) => (
                           <p key={action}>
                             <strong>{action}</strong>
                             <span>
-                              This is a planned control-plane action, not automatic target-facing execution.
+                              {t("cockpit.plannedActionNote")}
                             </span>
                           </p>
                         ))}
@@ -4374,126 +4626,131 @@ export default function App() {
                 </div>
               ) : (
                 <div className="callout">
-                  The Cockpit is the preferred V2 entry point: it maps natural language to ScopePolicySnapshot,
-                  Web Asset Agent or Host Agent start phase, Knowledge/Skill/search defaults, and confirmation cards.
+                  {t("cockpit.emptyGuide")}
                 </div>
               )}
             </div>
             <aside className="cockpit-side">
-              <div className="form-grid one-col">
-                <label>
-                  Optional engagement ID
-                  <input
-                    value={intakeForm.engagementId}
-                    onChange={(event) => setIntakeForm({ ...intakeForm, engagementId: event.target.value })}
-                    placeholder="blank = deterministic generated ID"
-                  />
-                </label>
-                <label>
-                  Start phase
-                  <select
-                    value={intakeForm.preferredStartPhase}
-                    onChange={(event) => setIntakeForm({ ...intakeForm, preferredStartPhase: event.target.value })}
-                  >
-                    <option value="auto">Auto</option>
-                    <option value="asset_discovery">Asset discovery</option>
-                    <option value="scope_confirmation">Scope confirmation</option>
-                    <option value="web_surface_assessment">Web surface assessment</option>
-                    <option value="host_pentest_direct_review">Host pentest direct review</option>
-                  </select>
-                </label>
-                <label>
-                  Risk mode
-                  <select
-                    value={intakeForm.riskMode}
-                    onChange={(event) => setIntakeForm({ ...intakeForm, riskMode: event.target.value })}
-                  >
-                    <option value="auto">Auto</option>
-                    {RISK_MODES.map((mode) => (
-                      <option key={mode} value={mode}>
-                        {mode}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Autonomy
-                  <select
-                    value={intakeForm.autonomyMode}
-                    onChange={(event) => setIntakeForm({ ...intakeForm, autonomyMode: event.target.value })}
-                  >
-                    {AUTONOMY_MODES.map((mode) => (
-                      <option key={mode} value={mode}>
-                        {mode}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Online search
-                  <select
-                    value={intakeForm.onlineSearch}
-                    onChange={(event) => setIntakeForm({ ...intakeForm, onlineSearch: event.target.value })}
-                  >
-                    <option value="auto">Auto</option>
-                    <option value="enabled">Enabled</option>
-                    <option value="disabled">Disabled</option>
-                  </select>
-                </label>
-                <label>
-                  Skill loading
-                  <select
-                    value={intakeForm.skillMode}
-                    onChange={(event) => setIntakeForm({ ...intakeForm, skillMode: event.target.value })}
-                  >
-                    <option value="auto">Auto recommend</option>
-                    <option value="manual">Manual select</option>
-                    <option value="disabled">Disabled</option>
-                  </select>
-                </label>
-              </div>
-              <div className="checkbox-row">
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={intakeForm.knowledgeEnabled}
-                    onChange={(event) => setIntakeForm({ ...intakeForm, knowledgeEnabled: event.target.checked })}
-                  />
-                  Knowledge on
-                </label>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={intakeForm.useContextCache}
-                    onChange={(event) => setIntakeForm({ ...intakeForm, useContextCache: event.target.checked })}
-                  />
-                  Context cache
-                </label>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={intakeForm.seedCandidateAssets}
-                    onChange={(event) => setIntakeForm({ ...intakeForm, seedCandidateAssets: event.target.checked })}
-                  />
-                  Seed candidates
-                </label>
-              </div>
+              <details className="advanced-details">
+                <summary>{t("cockpit.advanced")}</summary>
+                <div className="form-grid one-col">
+                  <label>
+                    {t("field.optionalEngagementId")}
+                    <input
+                      value={intakeForm.engagementId}
+                      onChange={(event) => setIntakeForm({ ...intakeForm, engagementId: event.target.value })}
+                      placeholder={t("field.optionalEngagementId.placeholder")}
+                    />
+                  </label>
+                  <label>
+                    {t("field.startPhase")}
+                    <select
+                      value={intakeForm.preferredStartPhase}
+                      onChange={(event) => setIntakeForm({ ...intakeForm, preferredStartPhase: event.target.value })}
+                    >
+                      <option value="auto">Auto</option>
+                      <option value="asset_discovery">Asset discovery</option>
+                      <option value="scope_confirmation">Scope confirmation</option>
+                      <option value="web_surface_assessment">Web surface assessment</option>
+                      <option value="host_pentest_direct_review">Host pentest direct review</option>
+                    </select>
+                  </label>
+                  <label>
+                    {t("field.riskMode")}
+                    <select
+                      value={intakeForm.riskMode}
+                      onChange={(event) => setIntakeForm({ ...intakeForm, riskMode: event.target.value })}
+                    >
+                      <option value="auto">Auto</option>
+                      {RISK_MODES.map((mode) => (
+                        <option key={mode} value={mode}>
+                          {mode}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    {t("field.autonomy")}
+                    <select
+                      value={intakeForm.autonomyMode}
+                      onChange={(event) => setIntakeForm({ ...intakeForm, autonomyMode: event.target.value })}
+                    >
+                      {AUTONOMY_MODES.map((mode) => (
+                        <option key={mode} value={mode}>
+                          {mode}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    {t("field.onlineSearch")}
+                    <select
+                      value={intakeForm.onlineSearch}
+                      onChange={(event) => setIntakeForm({ ...intakeForm, onlineSearch: event.target.value })}
+                    >
+                      <option value="auto">Auto</option>
+                      <option value="enabled">Enabled</option>
+                      <option value="disabled">Disabled</option>
+                    </select>
+                  </label>
+                  <label>
+                    {t("field.skillLoading")}
+                    <select
+                      value={intakeForm.skillMode}
+                      onChange={(event) => setIntakeForm({ ...intakeForm, skillMode: event.target.value })}
+                    >
+                      <option value="auto">Auto recommend</option>
+                      <option value="manual">Manual select</option>
+                      <option value="disabled">Disabled</option>
+                    </select>
+                  </label>
+                </div>
+                <div className="checkbox-row">
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={intakeForm.knowledgeEnabled}
+                      onChange={(event) => setIntakeForm({ ...intakeForm, knowledgeEnabled: event.target.checked })}
+                    />
+                    {t("field.knowledgeOn")}
+                  </label>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={intakeForm.useContextCache}
+                      onChange={(event) => setIntakeForm({ ...intakeForm, useContextCache: event.target.checked })}
+                    />
+                    {t("field.contextCache")}
+                  </label>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={intakeForm.seedCandidateAssets}
+                      onChange={(event) => setIntakeForm({ ...intakeForm, seedCandidateAssets: event.target.checked })}
+                    />
+                    {t("field.seedCandidates")}
+                  </label>
+                </div>
+              </details>
               {operatorIntakePlan && (
-                <pre className="json-view intake-json">
-                  {json({
-                    plan_id: operatorIntakePlan.plan_id,
-                    engagement_request: operatorIntakePlan.engagement_request,
-                    passive_profile: operatorIntakePlan.passive_profile,
-                    web_probe_profile: operatorIntakePlan.web_probe_profile,
-                    agent_context_defaults: operatorIntakePlan.agent_context_defaults,
-                    token_policy: operatorIntakePlan.runtime_config.token_policy,
-                  })}
-                </pre>
+                <details className="debug-details">
+                  <summary>{t("debug.planStructure")}</summary>
+                  <pre className="json-view intake-json">
+                    {json({
+                      plan_id: operatorIntakePlan.plan_id,
+                      engagement_request: operatorIntakePlan.engagement_request,
+                      passive_profile: operatorIntakePlan.passive_profile,
+                      web_probe_profile: operatorIntakePlan.web_probe_profile,
+                      agent_context_defaults: operatorIntakePlan.agent_context_defaults,
+                      token_policy: operatorIntakePlan.runtime_config.token_policy,
+                    })}
+                  </pre>
+                </details>
               )}
               {operatorIntakeHistory ? (
                 <div className="callout">
                   <div className="worker-report-head">
-                    <strong>Memory & cache</strong>
+                    <strong>{t("field.memoryCache")}</strong>
                     <Badge tone={operatorIntakeHistory.context_cache.enabled ? "ok" : "neutral"}>
                       {operatorIntakeHistory.context_cache.enabled ? "cache on" : "cache off"}
                     </Badge>
@@ -4523,8 +4780,11 @@ export default function App() {
             </aside>
           </div>
         </Panel>
+        </div>
+        </div>
 
-        <Panel title="Engagement & model" eyebrow="Scope + provider" span="span-4">
+        <div className="workspace-slot" data-workspace="scope">
+        <Panel title={t("panel.scope.title")} eyebrow={t("panel.scope.eyebrow")} span="span-4">
           <div className="form-grid one-col">
             <label>
               Existing engagements
@@ -5512,8 +5772,10 @@ export default function App() {
             </details>
           </details>
         </Panel>
+        </div>
 
-        <Panel title="Flow State" eyebrow="Supervisor guidance" span="span-8">
+        <div className="workspace-slot" data-workspace="runtime">
+        <Panel title={t("panel.flow.title")} eyebrow={t("panel.flow.eyebrow")} span="span-8">
           {flowState ? (
             <>
               <FlowRibbon flowState={flowState} />
@@ -6191,7 +6453,7 @@ export default function App() {
           )}
         </Panel>
 
-        <Panel title="Agent Framework Graph" eyebrow="LangGraph state + checkpoints" span="span-4">
+        <Panel title={t("panel.framework.title")} eyebrow={t("panel.framework.eyebrow")} span="span-4">
           <div className="summary-strip">
             <Badge tone={agentFramework?.status.ready ? "ok" : "warn"}>
               {agentFramework?.status.ready ? "framework ready" : "framework partial"}
@@ -6431,7 +6693,7 @@ export default function App() {
           </details>
         </Panel>
 
-        <Panel title="Agent Runtime Board" eyebrow="Tasks + sessions + context window" span="span-8">
+        <Panel title={t("panel.runtime.title")} eyebrow={t("panel.runtime.eyebrow")} span="span-8">
           {agentRuntime ? (
             <>
               <div className="summary-strip">
@@ -8291,7 +8553,7 @@ export default function App() {
           )}
         </Panel>
 
-        <Panel title="Conversation Memory" eyebrow="Derived memory + annotation" span="span-4">
+        <Panel title={t("panel.memory.title")} eyebrow={t("panel.memory.eyebrow")} span="span-4">
           {conversationMemory ? (
             <>
               <div className="summary-strip">
@@ -8529,8 +8791,10 @@ export default function App() {
             <Empty>Load an engagement to inspect conversation memory state.</Empty>
           )}
         </Panel>
+        </div>
 
-        <Panel title="Conformance" eyebrow="Expected vs implemented" span="span-4">
+        <div className="workspace-slot" data-workspace="validation">
+        <Panel title={t("panel.conformance.title")} eyebrow={t("panel.conformance.eyebrow")} span="span-4">
           {conformance ? (
             <>
               <div className="summary-strip">
@@ -8593,7 +8857,7 @@ export default function App() {
           )}
         </Panel>
 
-        <Panel title="Offline Flow Eval" eyebrow="Development validation" span="span-4">
+        <Panel title={t("panel.flowEval.title")} eyebrow={t("panel.flowEval.eyebrow")} span="span-4">
           <p className="muted">
             Run an isolated in-memory scenario to verify domain → Web surface → Host handoff flow without real LLM
             calls or Kali tools.
@@ -8651,7 +8915,7 @@ export default function App() {
           )}
         </Panel>
 
-        <Panel title="Readiness" eyebrow="Kali validation" span="span-4">
+        <Panel title={t("panel.readiness.title")} eyebrow={t("panel.readiness.eyebrow")} span="span-4">
           {readiness ? (
             <>
               <div className="summary-strip">
@@ -8710,8 +8974,10 @@ export default function App() {
             <Empty>Create an engagement to validate Kali readiness.</Empty>
           )}
         </Panel>
+        </div>
 
-        <Panel title="Assets & Web surface" eyebrow="Stage 1" span="span-8">
+        <div className="workspace-slot" data-workspace="assets">
+        <Panel title={t("panel.assets.title")} eyebrow={t("panel.assets.eyebrow")} span="span-8">
           <div className="form-grid three-col">
             <label>
               Asset type
@@ -8902,7 +9168,7 @@ export default function App() {
           </div>
         </Panel>
 
-        <Panel title="Web Assessment" eyebrow="Surface + findings" span="span-4">
+        <Panel title={t("panel.webAssessment.title")} eyebrow={t("panel.webAssessment.eyebrow")} span="span-4">
           {webAssessment?.assessment_present ? (
             <>
               <div className="metric-grid">
@@ -9028,7 +9294,7 @@ export default function App() {
           )}
         </Panel>
 
-        <Panel title="Agent Actions" eyebrow="Repair queue" span="span-4">
+        <Panel title={t("panel.actions.title")} eyebrow={t("panel.actions.eyebrow")} span="span-4">
           <div className="metric-grid">
             <span>{agentActionMetrics.total || agentActions.length} total</span>
             <span>{agentActionMetrics.awaiting_user || 0} awaiting user</span>
@@ -9168,7 +9434,9 @@ export default function App() {
             </div>
           ) : null}
         </Panel>
+        </div>
 
+        <div className="workspace-slot" data-workspace="knowledge">
         <KnowledgeGatewayPanel
           knowledgeForm={knowledgeForm}
           setKnowledgeForm={setKnowledgeForm}
@@ -9199,7 +9467,9 @@ export default function App() {
           knowledgeCatalog={knowledgeCatalog}
           knowledgeVersionState={knowledgeVersionState}
         />
+        </div>
 
+        <div className="workspace-slot" data-workspace="skills">
         <SkillBoardPanel
           runAction={runAction}
           recommendSkills={recommendSkills}
@@ -9230,7 +9500,9 @@ export default function App() {
           diffSkillAgainstCurrent={diffSkillAgainstCurrent}
           rollbackSelectedSkill={rollbackSelectedSkill}
         />
+        </div>
 
+        <div className="workspace-slot" data-workspace="host">
         <HostEvidencePanel
           hostModelReady={hostModelReady}
           selectedSkillRefs={selectedSkillRefs}
@@ -9297,7 +9569,9 @@ export default function App() {
           recoveryNotice={recoveryNotice}
           runAction={runAction}
         />
+        </div>
 
+        <div className="workspace-slot" data-workspace="reports">
         <ReportPanel report={report} responseLanguage={responseLanguage} />
 
         <AuditEventsPanel
@@ -9313,7 +9587,10 @@ export default function App() {
           runAction={runAction}
           pollEngagementEvents={pollEngagementEvents}
         />
-      </main>
+        </div>
+          </main>
+        </section>
+      </div>
     </div>
   );
 }

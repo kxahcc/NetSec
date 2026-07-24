@@ -7,6 +7,7 @@ __pycache__/
 .eggs/
 
 /artifacts/
+/output/
 
 # Local research and intermediate development material
 /ref/
