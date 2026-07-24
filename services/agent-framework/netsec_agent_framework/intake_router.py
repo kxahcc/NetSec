@@ -110,6 +110,7 @@ def route_operator_intake(
     *,
     preferred_start_phase: IntakeStartPhase | Literal["auto"] = "auto",
     llm_router: LLMIntakeRouter | None = None,
+    response_language: Literal["zh-CN", "en-US"] = "en-US",
 ) -> AgentIntakeRoute:
     """Classify an operator's natural-language entry request.
 
@@ -122,12 +123,13 @@ def route_operator_intake(
     """
 
     normalized = _normalize(message)
-    prompt, prompt_fingerprint = _router_prompt(normalized)
+    prompt, prompt_fingerprint = _router_prompt(normalized, response_language=response_language)
     fallback = _deterministic_route(
         normalized,
         preferred_start_phase=preferred_start_phase,
         backend="deterministic_fallback",
         prompt_fingerprint=prompt_fingerprint,
+        response_language=response_language,
     )
     if preferred_start_phase != "auto":
         route = fallback.model_copy(update={"router_backend": "operator_override"})
@@ -150,11 +152,18 @@ def route_operator_intake(
         route = fallback.model_copy(
             update={
                 "router_backend": "invalid_llm_fallback",
-                "warnings": (*fallback.warnings, f"LLM intake router output was invalid; deterministic fallback used: {type(exc).__name__}."),
+                "warnings": (
+                    *fallback.warnings,
+                    (
+                        f"LLM intake router 输出无效，已使用 deterministic fallback：{type(exc).__name__}。"
+                        if response_language == "zh-CN"
+                        else f"LLM intake router output was invalid; deterministic fallback used: {type(exc).__name__}."
+                    ),
+                ),
             }
         )
         return route.model_copy(update={"decision_envelope": _decision_envelope_for_route(route)})
-    return _safety_patch_route(route, fallback=fallback)
+    return _safety_patch_route(route, fallback=fallback, response_language=response_language)
 
 
 def _deterministic_route(
@@ -163,15 +172,20 @@ def _deterministic_route(
     preferred_start_phase: IntakeStartPhase | Literal["auto"],
     backend: IntakeRouterBackend,
     prompt_fingerprint: str,
+    response_language: Literal["zh-CN", "en-US"],
 ) -> AgentIntakeRoute:
     targets = _extract_target_hints(message)
     ports = tuple(_dedupe_ints(target.port for target in targets if target.port))
     service_hints = tuple(_dedupe(_extract_service_words(message)))
     start_phase, factors = _start_phase(message, targets=targets, preferred=preferred_start_phase)
-    warnings = list(_warnings(message, targets=targets, start_phase=start_phase))
+    warnings = list(_warnings(message, targets=targets, start_phase=start_phase, response_language=response_language))
     blockers: list[str] = []
     if not targets:
-        blockers.append("No domain, CIDR, ASN, URL, IP, or service target was recognized.")
+        blockers.append(
+            "未识别到域名、CIDR、ASN、URL、IP 或 service 目标。"
+            if response_language == "zh-CN"
+            else "No domain, CIDR, ASN, URL, IP, or service target was recognized."
+        )
     route = AgentIntakeRoute(
         message_hash=_sha256(message),
         normalized_goal=message,
@@ -193,21 +207,38 @@ def _deterministic_route(
     return route.model_copy(update={"decision_envelope": _decision_envelope_for_route(route)})
 
 
-def _safety_patch_route(route: AgentIntakeRoute, *, fallback: AgentIntakeRoute) -> AgentIntakeRoute:
+def _safety_patch_route(
+    route: AgentIntakeRoute,
+    *,
+    fallback: AgentIntakeRoute,
+    response_language: Literal["zh-CN", "en-US"] = "en-US",
+) -> AgentIntakeRoute:
     target_hints = route.target_hints or fallback.target_hints
     phase = route.recommended_start_phase
     warnings = list(route.warnings)
     blockers = list(route.blockers)
     factors = list(route.route_factors)
     if any(target.target_type in {"ip", "service"} for target in target_hints):
-        warnings.append("Direct IP/service input must remain candidate scope until operator confirmation.")
+        warnings.append(
+            "直接 IP/service 输入在用户确认前保持为 candidate scope。"
+            if response_language == "zh-CN"
+            else "Direct IP/service input must remain candidate scope until operator confirmation."
+        )
         factors.append("direct_ip_or_service_hint")
     if any(target.target_type in {"cidr", "asn"} for target in target_hints) and phase == "host_pentest_direct_review":
         phase = "asset_discovery"
-        warnings.append("CIDR/ASN input was routed back to asset_discovery; Host deep testing requires selected approved targets.")
+        warnings.append(
+            "CIDR/ASN 输入已回退到 asset_discovery；Host 深测需要用户选择已批准目标。"
+            if response_language == "zh-CN"
+            else "CIDR/ASN input was routed back to asset_discovery; Host deep testing requires selected approved targets."
+        )
         factors.append("cidr_asn_host_route_repaired")
     if not target_hints:
-        blockers.append("No validated target hints were available after LLM routing.")
+        blockers.append(
+            "LLM 路由后没有可用的已验证目标线索。"
+            if response_language == "zh-CN"
+            else "No validated target hints were available after LLM routing."
+        )
     patched = route.model_copy(
         update={
             "recommended_start_phase": phase,
@@ -272,10 +303,16 @@ def _decision_envelope_for_route(route: AgentIntakeRoute) -> AgentIntakeDecision
     )
 
 
-def _router_prompt(message: str) -> tuple[str, str]:
+def _router_prompt(message: str, *, response_language: Literal["zh-CN", "en-US"] = "en-US") -> tuple[str, str]:
+    language_instruction = (
+        "Use Simplified Chinese for user-facing summaries, warnings, next actions, and confirmation rationale; keep technical identifiers unchanged."
+        if response_language == "zh-CN"
+        else "Use English for user-facing summaries, warnings, next actions, and confirmation rationale; keep technical identifiers unchanged."
+    )
     template = (
         "You are the NetSec Agent V2 intake supervisor. Interpret the operator's natural-language request as an experienced red-team lead.\n"
         "Return only JSON matching schema netsec.agent_intake_route/1.\n"
+        f"Response language policy: {language_instruction}\n"
         "Choose one starting phase from: asset_discovery, scope_confirmation, web_surface_assessment, host_pentest_direct_review.\n"
         "Use your judgement from the requested target shape, intent, risk, and any supplied ports/services:\n"
         "- asset_discovery is usually appropriate for root domains, organizations, CIDR/ASN ranges, or broad external-entry discovery.\n"
@@ -423,14 +460,32 @@ def _start_phase(
     return "asset_discovery", ["default_external_entry"]
 
 
-def _warnings(message: str, *, targets: tuple[AgentIntakeTargetHint, ...], start_phase: IntakeStartPhase) -> tuple[str, ...]:
+def _warnings(
+    message: str,
+    *,
+    targets: tuple[AgentIntakeTargetHint, ...],
+    start_phase: IntakeStartPhase,
+    response_language: Literal["zh-CN", "en-US"] = "en-US",
+) -> tuple[str, ...]:
     warnings: list[str] = []
     if any(target.target_type in {"ip", "service"} for target in targets):
-        warnings.append("Direct IP/service input becomes candidate scope first; Host execution still requires approval and handoff.")
+        warnings.append(
+            "直接 IP/service 输入会先成为候选 scope；Host 执行仍需要批准和 handoff。"
+            if response_language == "zh-CN"
+            else "Direct IP/service input becomes candidate scope first; Host execution still requires approval and handoff."
+        )
     if start_phase == "host_pentest_direct_review":
-        warnings.append("Direct Host route starts at review/handoff planning, not immediate exploitation.")
+        warnings.append(
+            "直接 Host 路径从 review/handoff planning 开始，不会立即进入利用执行。"
+            if response_language == "zh-CN"
+            else "Direct Host route starts at review/handoff planning, not immediate exploitation."
+        )
     if any(target.target_type == "url" and target.path not in {"", "/"} for target in targets):
-        warnings.append("URL path is a surface hint, not authorization expansion or vulnerability proof.")
+        warnings.append(
+            "URL path 是攻击面线索，不代表授权范围扩大或漏洞成立。"
+            if response_language == "zh-CN"
+            else "URL path is a surface hint, not authorization expansion or vulnerability proof."
+        )
     return tuple(warnings)
 
 

@@ -278,6 +278,7 @@ export interface OperatorRuntimeConfigPlan {
   online_search_default: string;
   skill_loading_default: string;
   use_context_cache: boolean;
+  response_language: string;
   cache_policy: Record<string, unknown>;
   token_policy: Record<string, unknown>;
 }
@@ -2080,6 +2081,8 @@ export interface AgentContextResponse {
   prompt_brief: {
     system_prompt: string;
     task_prompt: string;
+    response_language: string;
+    response_language_instruction: string;
     phase_notes: string[];
     recommended_actions: string[];
     citations: KnowledgeSearchHit[];
@@ -3010,6 +3013,7 @@ export interface ReportResponse {
   source_sha256: string;
   markdown_sha256: string;
   title: string;
+  response_language: string;
 }
 
 export interface AssetGraphResponse {

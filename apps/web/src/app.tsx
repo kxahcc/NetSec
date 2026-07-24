@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { api } from "./api";
+import { Badge, Empty, LanguageSelector, Panel } from "./components/ui";
+import { defaultIntakeMessage, defaultUrlExampleMessage, useI18n } from "./i18n";
 import { AssetGraphViz, FlowRibbon } from "./visuals";
 import type {
   AgentEvent,
@@ -221,6 +223,8 @@ const DEFAULT_QUOTAS: LayeredQuotas = {
   port_scan: 100,
   deep_test_targets: 5,
 };
+const DEFAULT_QUOTA_REASON_ZH = "用户复核后调整当前运行配额。";
+const DEFAULT_QUOTA_REASON_EN = "Adjust active runtime quotas after operator review.";
 
 function readStoredEngagementId(): string {
   if (typeof window === "undefined") {
@@ -674,11 +678,8 @@ async function safe<T>(promise: Promise<T>): Promise<T | null> {
   }
 }
 
-function Badge({ children, tone = "neutral" }: { children: React.ReactNode; tone?: string }) {
-  return <span className={`badge ${tone}`}>{children}</span>;
-}
-
 function RuntimeDecisionCard({ decision, compactMode = false }: { decision?: AgentRuntimeDispatchDecision | null; compactMode?: boolean }) {
+  const { t } = useI18n();
   if (!decision) {
     return null;
   }
@@ -690,12 +691,12 @@ function RuntimeDecisionCard({ decision, compactMode = false }: { decision?: Age
   return (
     <div className="callout">
       <div className="worker-report-head">
-        <strong>Runtime decision</strong>
+        <strong>{t("runtime.decision")}</strong>
         <div className="summary-strip">
           <Badge tone={runtimeDecisionTone(decision.severity)}>{decision.severity}</Badge>
-          <span>{decision.problem_count} problem(s)</span>
-          <span>{decision.auto_retry_candidate_count} retry cue(s)</span>
-          {decision.requires_user_attention ? <Badge tone="warn">needs review</Badge> : null}
+          <span>{t("runtime.problem", { count: decision.problem_count })}</span>
+          <span>{t("runtime.retry", { count: decision.auto_retry_candidate_count })}</span>
+          {decision.requires_user_attention ? <Badge tone="warn">{t("runtime.needsReview")}</Badge> : null}
         </div>
       </div>
       <p className="muted">{compact(decision.summary, compactMode ? 180 : 260)}</p>
@@ -726,35 +727,8 @@ function RuntimeDecisionCard({ decision, compactMode = false }: { decision?: Age
   );
 }
 
-function Panel({
-  title,
-  eyebrow,
-  span = "span-6",
-  children,
-}: {
-  title: string;
-  eyebrow?: string;
-  span?: "span-4" | "span-5" | "span-6" | "span-7" | "span-8" | "span-12";
-  children: React.ReactNode;
-}) {
-  return (
-    <section className={`panel ${span}`}>
-      <div className="panel-head">
-        <div>
-          <p className="eyebrow">{eyebrow}</p>
-          <h2>{title}</h2>
-        </div>
-      </div>
-      {children}
-    </section>
-  );
-}
-
-function Empty({ children }: { children: React.ReactNode }) {
-  return <p className="empty">{children}</p>;
-}
-
 export default function App() {
+  const { locale, responseLanguage, t } = useI18n();
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [modelProvider, setModelProvider] = useState<ModelProviderStatus | null>(null);
   const [modelProviderCapabilities, setModelProviderCapabilities] = useState<ModelProviderCapabilityCatalog | null>(null);
@@ -765,15 +739,14 @@ export default function App() {
   const [selectedMcpConnectorId, setSelectedMcpConnectorId] = useState("");
   const [selectedMcpToolName, setSelectedMcpToolName] = useState("");
   const [currentEngagementId, setCurrentEngagementId] = useState(readStoredEngagementId);
-  const [notice, setNotice] = useState("Ready.");
-  const [knowledgeNotice, setKnowledgeNotice] = useState("Import or refresh runtime knowledge sources to manage the catalog.");
-  const [skillNotice, setSkillNotice] = useState("Recommend approved Skills after a Web assessment is available.");
-  const [handoffPreview, setHandoffPreview] = useState<string>("Preview handoff after approving Stage2-ready assets.");
+  const [notice, setNotice] = useState(() => t("notice.ready"));
+  const [knowledgeNotice, setKnowledgeNotice] = useState(() => t("notice.knowledge"));
+  const [skillNotice, setSkillNotice] = useState(() => t("notice.skill"));
+  const [handoffPreview, setHandoffPreview] = useState<string>(() => t("notice.handoff"));
   const [busy, setBusy] = useState(false);
 
   const [intakeForm, setIntakeForm] = useState({
-    message:
-      "对 example.com 做授权外部入口测试，先做子域和 Web/API 攻击面识别，再由我确认目标后进入 Host 深测。",
+    message: defaultIntakeMessage(locale),
     engagementId: "",
     preferredStartPhase: "auto",
     riskMode: "auto",
@@ -786,9 +759,7 @@ export default function App() {
   });
   const [operatorIntakePlan, setOperatorIntakePlan] = useState<OperatorIntakePlan | null>(null);
   const [operatorIntakeHistory, setOperatorIntakeHistory] = useState<OperatorIntakeHistoryResponse | null>(null);
-  const [operatorIntakeNotice, setOperatorIntakeNotice] = useState(
-    "Describe a domain, CIDR, ASN, URL, IP, or host:port. The planner will create a reviewable starting point.",
-  );
+  const [operatorIntakeNotice, setOperatorIntakeNotice] = useState(() => t("notice.intake"));
 
   const [engagementForm, setEngagementForm] = useState({
     engagementId: readStoredEngagementId() || "eng-v2-alpha",
@@ -800,7 +771,7 @@ export default function App() {
   const [quotaState, setQuotaState] = useState<QuotaStateResponse | null>(null);
   const [quotaForm, setQuotaForm] = useState<{ quotas: Record<keyof LayeredQuotas, string>; reason: string }>({
     quotas: quotaFormFrom(DEFAULT_QUOTAS),
-    reason: "Adjust active runtime quotas after operator review.",
+    reason: t("quota.reason"),
   });
   const [assetForm, setAssetForm] = useState({
     assetType: "subdomain",
@@ -1135,7 +1106,7 @@ export default function App() {
     requireOnlineRunner: false,
     checkSystemd: false,
   });
-  const [agentContextNotice, setAgentContextNotice] = useState("Load guidance to inspect the current autonomy envelope.");
+  const [agentContextNotice, setAgentContextNotice] = useState(() => t("notice.guidance"));
   const [runtimeNotice, setRuntimeNotice] = useState("Create or select a runtime task to edit it from the web console.");
   const [selectedRuntimeSessionId, setSelectedRuntimeSessionId] = useState("");
   const [runtimeSessionCockpit, setRuntimeSessionCockpit] = useState<AgentRuntimeSessionCockpitResponse | null>(null);
@@ -1144,7 +1115,7 @@ export default function App() {
     includeChildTasks: true,
     workerPoolControl: "unchanged",
   });
-  const [memoryNotice, setMemoryNotice] = useState("Conversation memory is derived from the engagement event stream.");
+  const [memoryNotice, setMemoryNotice] = useState(() => t("notice.memory"));
   const [agentAutonomyOverride, setAgentAutonomyOverride] = useState("auto");
   const [proposalEvaluation, setProposalEvaluation] = useState<AgentProposalEvaluationResponse | null>(null);
   const [readiness, setReadiness] = useState<ReadinessResponse | null>(null);
@@ -1415,6 +1386,31 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    setNotice(t("notice.ready"));
+    setKnowledgeNotice(t("notice.knowledge"));
+    setSkillNotice(t("notice.skill"));
+    setHandoffPreview(t("notice.handoff"));
+    setAgentContextNotice(t("notice.guidance"));
+    setMemoryNotice(t("notice.memory"));
+    setQuotaForm((current) => ({
+      ...current,
+      reason: [DEFAULT_QUOTA_REASON_ZH, DEFAULT_QUOTA_REASON_EN, ""].includes(current.reason)
+        ? t("quota.reason")
+        : current.reason,
+    }));
+    setIntakeForm((current) => {
+      const knownDefaults = [defaultIntakeMessage("zh-CN"), defaultIntakeMessage("en-US")];
+      return knownDefaults.includes(current.message) ? { ...current, message: defaultIntakeMessage(locale) } : current;
+    });
+    if (!operatorIntakePlan) {
+      setOperatorIntakeNotice(t("notice.intake"));
+    }
+    if (currentEngagementId) {
+      void refreshEngagement(currentEngagementId, { silent: true, includeEvents: false });
+    }
+  }, [locale]);
+
+  useEffect(() => {
     if (currentEngagementId) {
       setLastWebProbe(null);
       setAgentActionRetryPreview(null);
@@ -1449,8 +1445,8 @@ export default function App() {
       setRuntimeSessionCockpit(null);
       setRuntimeSessionForm({ reason: "", includeChildTasks: true, workerPoolControl: "unchanged" });
       setProposalEvaluation(null);
-      setAgentContextNotice("Load guidance to inspect the current autonomy envelope.");
-      setMemoryNotice("Conversation memory is derived from the engagement event stream.");
+      setAgentContextNotice(t("notice.guidance"));
+      setMemoryNotice(t("notice.memory"));
       void refreshEngagement(currentEngagementId);
     }
   }, [currentEngagementId]);
@@ -2046,7 +2042,7 @@ export default function App() {
       safe(api.hostRuns(engagementId) as Promise<{ host_runs: HostRunRecord[] }>),
       includeEvents ? safe(api.events(engagementId) as Promise<EventListResponse>) : Promise.resolve(null),
       safe(api.agentActions(engagementId) as Promise<AgentActionCandidateListResponse>),
-      safe(api.report(engagementId) as Promise<ReportResponse>),
+      safe(api.report(engagementId, { language: responseLanguage }) as Promise<ReportResponse>),
       safe(api.operatorIntakeHistory(engagementId) as Promise<OperatorIntakeHistoryResponse>),
       safe(api.quotas(engagementId) as Promise<QuotaStateResponse>),
     ]);
@@ -2091,7 +2087,7 @@ export default function App() {
       if (operatorIntakePayload.latest_plan) {
         setOperatorIntakePlan(operatorIntakePayload.latest_plan);
         setOperatorIntakeNotice(
-          `Restored intake ${compact(operatorIntakePayload.latest_plan.plan_id, 18)} from engagement history.`,
+          t("cockpit.restored", { planId: compact(operatorIntakePayload.latest_plan.plan_id, 18) }),
         );
       }
     }
@@ -2187,6 +2183,7 @@ export default function App() {
       autonomy_mode_override: agentAutonomyOverride === "auto" ? null : agentAutonomyOverride,
       max_knowledge_hits: 5,
       max_skill_recommendations: 5,
+      response_language: responseLanguage,
     })) as AgentContextResponse;
     setAgentContext(payload);
     setAgentToolCatalog(payload.tool_catalog);
@@ -3166,6 +3163,7 @@ export default function App() {
       use_context_cache: intakeForm.useContextCache,
       max_knowledge_hits: 6,
       max_skill_recommendations: 6,
+      response_language: responseLanguage,
     };
   }
 
@@ -3198,7 +3196,11 @@ export default function App() {
     setOperatorIntakePlan(payload);
     applyIntakePlanToManualForm(payload);
     setOperatorIntakeNotice(
-      `Planned ${payload.start_phase} for ${payload.targets.length} target hint(s), ${payload.initial_discoveries.length} seed candidate(s).`,
+      t("cockpit.planned", {
+        phase: payload.start_phase,
+        targets: payload.targets.length,
+        seeds: payload.initial_discoveries.length,
+      }),
     );
   }
 
@@ -3220,7 +3222,7 @@ export default function App() {
           role: "operator",
           event_type: payload.event.event_type,
           actor: payload.event.actor,
-          summary: `Operator intake committed: ${payload.plan.normalized_goal}`,
+          summary: t("cockpit.committed", { goal: payload.plan.normalized_goal }),
           plan_id: payload.plan.plan_id,
           run_id: payload.event.run_id,
           payload_ref: `event:${payload.event.event_id}`,
@@ -3288,7 +3290,7 @@ export default function App() {
         : current.asns,
       riskMode: selected?.scope_snapshot.risk_mode || current.riskMode,
     }));
-    setHandoffPreview("Preview handoff after approving Stage2-ready assets.");
+    setHandoffPreview(t("notice.handoff"));
     setSelectedHostRunId("");
     setHostRunRecovery(null);
     setRecoveryNotice("Loading Host run recovery state...");
@@ -4282,13 +4284,14 @@ export default function App() {
       <header className="app-header">
         <div>
           <p className="eyebrow">NetSec Agent V2</p>
-          <h1>Mature ASM + Pentest Agent Console</h1>
+          <h1>{t("app.title")}</h1>
           <p className="header-copy">
-            Two-stage Web Asset Intelligence and Host Pentest orchestration with scope gates, evidence, knowledge,
-            Skills, model configuration and operator decisions.
+            {t("app.subtitle")}
           </p>
+          <p className="muted">{t("agent.languageHint")}</p>
         </div>
         <div className="status-grid">
+          <LanguageSelector />
           <Badge tone={health?.status === "ok" ? "ok" : "warn"}>{health ? `${health.host}:${health.port}` : "API ..."}</Badge>
           <Badge tone={hostModelReady ? "ok" : "warn"}>
             {hostModelProfile
@@ -4297,44 +4300,44 @@ export default function App() {
                 ? `${modelProvider.provider}/${modelProvider.model}`
                 : "model ..."}
           </Badge>
-          <Badge tone={flowState?.ready_for_handoff ? "ok" : "neutral"}>{flowState?.current_phase || "no engagement"}</Badge>
+          <Badge tone={flowState?.ready_for_handoff ? "ok" : "neutral"}>{flowState?.current_phase || t("header.noEngagement")}</Badge>
           <Badge tone={readinessTone(readiness?.overall_status)}>{readiness?.overall_status || "readiness ..."}</Badge>
-          <Badge tone={busy ? "warn" : "ok"}>{busy ? "working" : "ready"}</Badge>
+          <Badge tone={busy ? "warn" : "ok"}>{busy ? t("header.working") : t("header.ready")}</Badge>
         </div>
       </header>
 
       <main className="dashboard-grid">
-        <Panel title="Agent Cockpit" eyebrow="Natural-language start" span="span-12">
+        <Panel title={t("cockpit.title")} eyebrow={t("cockpit.eyebrow")} span="span-12">
           <div className="cockpit-layout">
             <div className="cockpit-main">
               <label>
-                Tell NetSec Agent what to test
+                {t("cockpit.promptLabel")}
                 <textarea
                   className="cockpit-prompt"
                   value={intakeForm.message}
                   onChange={(event) => setIntakeForm({ ...intakeForm, message: event.target.value })}
-                  placeholder="e.g. 对 example.com 做授权外部入口测试；或测试 10.10.10.5:8080；或从 192.168.1.0/24 发现 Web 攻击面"
+                  placeholder={t("cockpit.placeholder")}
                 />
               </label>
               <div className="button-row">
-                <button className="primary" onClick={() => runAction(planOperatorIntake, "Plan intake failed")}>
-                  Plan with Agent
+                <button className="primary" onClick={() => runAction(planOperatorIntake, t("error.planIntake"))}>
+                  {t("cockpit.plan")}
                 </button>
                 <button
-                  onClick={() => runAction(commitOperatorIntake, "Commit intake failed")}
+                  onClick={() => runAction(commitOperatorIntake, t("error.commitIntake"))}
                   disabled={Boolean(operatorIntakePlan?.blockers?.length)}
                 >
-                  Confirm and create engagement
+                  {t("cockpit.commit")}
                 </button>
                 <button
                   onClick={() =>
                     setIntakeForm({
                       ...intakeForm,
-                      message: "测试 http://example.test:8080/admin，先识别 Web 技术栈和后台/API，再由我决定是否进入 Host 深测。",
+                      message: defaultUrlExampleMessage(locale),
                     })
                   }
                 >
-                  Use URL example
+                  {t("cockpit.useUrlExample")}
                 </button>
               </div>
               <p className="muted">{operatorIntakeNotice}</p>
@@ -4345,15 +4348,16 @@ export default function App() {
                     <span>{operatorIntakePlan.inferred_intent}</span>
                     <span>{String((operatorIntakePlan.engagement_request as Record<string, unknown>).risk_mode || "-")}</span>
                     <span>{operatorIntakePlan.runtime_config.selected_entry_role}</span>
-                    <span>{operatorIntakePlan.runtime_config.knowledge_default} knowledge</span>
-                    <span>{operatorIntakePlan.runtime_config.online_search_default} search</span>
-                    <span>{operatorIntakePlan.runtime_config.skill_loading_default} skills</span>
-                    <span>{operatorIntakePlan.runtime_config.use_context_cache ? "cache on" : "cache off"}</span>
+                    <span>{operatorIntakePlan.runtime_config.knowledge_default} {t("cockpit.knowledge")}</span>
+                    <span>{operatorIntakePlan.runtime_config.online_search_default} {t("cockpit.search")}</span>
+                    <span>{operatorIntakePlan.runtime_config.skill_loading_default} {t("cockpit.skills")}</span>
+                    <span>{operatorIntakePlan.runtime_config.use_context_cache ? t("cockpit.cacheOn") : t("cockpit.cacheOff")}</span>
+                    <span>{t("agent.responseLanguage")}: {operatorIntakePlan.runtime_config.response_language || responseLanguage}</span>
                     <span>{operatorIntakePlan.intake_route.decision_envelope.decision_owner}</span>
                   </div>
                   <div className="intake-grid">
                     <div>
-                      <h3>Inferred targets</h3>
+                      <h3>{t("cockpit.targets")}</h3>
                       <div className="compact-list">
                         {operatorIntakePlan.targets.slice(0, 6).map((target) => (
                           <p key={`${target.target_type}-${target.value}-${target.port || ""}`}>
@@ -4364,17 +4368,17 @@ export default function App() {
                             </span>
                           </p>
                         ))}
-                        {!operatorIntakePlan.targets.length && <Empty>No target hint extracted.</Empty>}
+                        {!operatorIntakePlan.targets.length && <Empty>{t("cockpit.noTargets")}</Empty>}
                       </div>
                     </div>
                     <div>
-                      <h3>Operator decisions</h3>
+                      <h3>{t("cockpit.decisions")}</h3>
                       <div className="card-list">
                         {operatorIntakePlan.confirmation_cards.slice(0, 5).map((card) => (
                           <div className="decision-card" key={card.card_id}>
                             <div>
                               <strong>{card.title}</strong>
-                              {card.required && <Badge tone="warn">required</Badge>}
+                              {card.required && <Badge tone="warn">{t("cockpit.required")}</Badge>}
                             </div>
                             <p>{card.summary}</p>
                             <small>{card.options.join(" / ")}</small>
@@ -4424,12 +4428,12 @@ export default function App() {
                     <div className={operatorIntakePlan.blockers.length ? "warning-box" : "callout"}>
                       {operatorIntakePlan.blockers.length > 0 && (
                         <p>
-                          <strong>Blockers:</strong> {operatorIntakePlan.blockers.join(" / ")}
+                          <strong>{t("cockpit.blockers")}</strong> {operatorIntakePlan.blockers.join(" / ")}
                         </p>
                       )}
                       {operatorIntakePlan.warnings.length > 0 && (
                         <p>
-                          <strong>Warnings:</strong> {operatorIntakePlan.warnings.join(" / ")}
+                          <strong>{t("cockpit.warnings")}</strong> {operatorIntakePlan.warnings.join(" / ")}
                         </p>
                       )}
                     </div>
@@ -4648,7 +4652,7 @@ export default function App() {
             </label>
           </div>
           <div className="button-row">
-            <button className="primary" onClick={() => runAction(createEngagement, "Create engagement failed")}>
+            <button className="primary" onClick={() => runAction(createEngagement, t("error.createEngagement"))}>
               Create engagement
             </button>
             <button onClick={() => currentEngagementId && runAction(() => refreshEngagement(currentEngagementId))}>
@@ -10546,7 +10550,7 @@ export default function App() {
                 <p>
                   Model {hostRunRecovery.session_index.llm_provider || "-"} / {hostRunRecovery.session_index.llm_model || "-"} ·{" "}
                   {hostRunRecovery.session_index.last_control_action || "no control action"}{" "}
-                  {hostRunRecovery.session_index.last_control_reason ? `鈥?${hostRunRecovery.session_index.last_control_reason}` : ""}
+                  {hostRunRecovery.session_index.last_control_reason ? ` · ${hostRunRecovery.session_index.last_control_reason}` : ""}
                 </p>
                 <p>
                   LLM usage {tokenText(hostRunRecovery.llm_usage?.totals?.total_tokens)} tokens ·{" "}
@@ -10638,7 +10642,7 @@ export default function App() {
                     Cancel run
                   </button>
                 </div>
-                <p className="muted">Use 鈥渓atest鈥?to resume from the most recent checkpoint, or pick one from the trail below.</p>
+                <p className="muted">Use "latest" to resume from the most recent checkpoint, or pick one from the trail below.</p>
               </div>
 
               <h3>LLM budget and routes</h3>
@@ -10731,27 +10735,28 @@ export default function App() {
           )}
         </Panel>
 
-        <Panel title="Report" eyebrow="Unified output" span="span-8">
+        <Panel title={t("report.title")} eyebrow={t("report.eyebrow")} span="span-8">
           {report ? (
             <>
               <div className="summary-strip">
                 <span>{report.report_id}</span>
-                <span>source {compact(report.source_sha256, 16)}</span>
-                <span>markdown {compact(report.markdown_sha256, 16)}</span>
+                <span>{t("report.source")} {compact(report.source_sha256, 16)}</span>
+                <span>{t("report.markdown")} {compact(report.markdown_sha256, 16)}</span>
+                <span>{t("agent.responseLanguage")}: {report.response_language || responseLanguage}</span>
               </div>
               <pre className="report-view">{report.markdown}</pre>
             </>
           ) : (
-            <Empty>Create an engagement to preview a report.</Empty>
+            <Empty>{t("report.empty")}</Empty>
           )}
         </Panel>
 
-        <Panel title="Audit events" eyebrow="Append-only live trail" span="span-4">
+        <Panel title={t("audit.title")} eyebrow={t("audit.eyebrow")} span="span-4">
           <div className="summary-strip">
-            <span>{events.length} shown / {eventFeedStatus.totalEventCount || events.length} total</span>
-            <span>{eventFeedStatus.lastNewEventCount} new</span>
+            <span>{t("audit.shown", { shown: events.length, total: eventFeedStatus.totalEventCount || events.length })}</span>
+            <span>{t("audit.new", { count: eventFeedStatus.lastNewEventCount })}</span>
             <Badge tone={liveEventsEnabled && !eventFeedStatus.error ? "ok" : eventFeedStatus.error ? "danger" : "neutral"}>
-              {liveEventsEnabled ? "live" : "paused"}
+              {liveEventsEnabled ? t("audit.live") : t("audit.paused")}
             </Badge>
             <Badge
               tone={
@@ -10772,8 +10777,8 @@ export default function App() {
                     : "sse"
                   : "poll"}
             </Badge>
-            {eventFeedStatus.hasMore ? <Badge tone="warn">more</Badge> : null}
-            {!eventFeedStatus.cursorFound ? <Badge tone="warn">cursor reset</Badge> : null}
+            {eventFeedStatus.hasMore ? <Badge tone="warn">{t("audit.more")}</Badge> : null}
+            {!eventFeedStatus.cursorFound ? <Badge tone="warn">{t("audit.cursorReset")}</Badge> : null}
           </div>
           <div className="button-row">
             <label className="checkbox-line">
@@ -10782,7 +10787,7 @@ export default function App() {
                 checked={liveEventsEnabled}
                 onChange={(event) => setLiveEventsEnabled(event.target.checked)}
               />
-              Live events
+              {t("audit.liveEvents")}
             </label>
             <select
               value={eventFeedTransport}
@@ -10793,13 +10798,13 @@ export default function App() {
               <option value="sse">SSE stream</option>
               <option value="poll">Poll fallback</option>
             </select>
-            <button onClick={() => runAction(() => pollEngagementEvents(), "Event poll failed")} disabled={!currentEngagementId}>
-              Poll now
+            <button onClick={() => runAction(() => pollEngagementEvents(), t("error.eventPoll"))} disabled={!currentEngagementId}>
+              {t("audit.pollNow")}
             </button>
           </div>
           <p className="muted">
             Cursor {compact(eventCursor, 24) || "-"}
-            {eventFeedStatus.lastPollAt ? ` · last update ${new Date(eventFeedStatus.lastPollAt).toLocaleTimeString()}` : ""}
+            {eventFeedStatus.lastPollAt ? ` · ${t("audit.lastUpdate")} ${new Date(eventFeedStatus.lastPollAt).toLocaleTimeString()}` : ""}
             {eventFeedStatus.error ? ` · ${eventFeedStatus.error}` : ""}
           </p>
           <ol className="event-list">
@@ -10811,7 +10816,7 @@ export default function App() {
               </li>
             ))}
           </ol>
-          {!events.length && <Empty>No event yet.</Empty>}
+          {!events.length && <Empty>{t("audit.noEvents")}</Empty>}
         </Panel>
       </main>
     </div>

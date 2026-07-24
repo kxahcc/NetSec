@@ -231,6 +231,7 @@ from .host_evidence import (
     sync_host_run_evidence,
 )
 from .host_scheduler import HostRunExecutor, HostRunScheduler, LocalHostRunExecutor
+from .localization import ResponseLanguage, normalize_response_language, response_language_instruction, response_language_label
 from .model_config import (
     LocalModelConfigStore,
     ModelAgentRole,
@@ -1333,6 +1334,7 @@ class AgentContextRequest(BaseModel):
     max_skill_recommendations: int = Field(default=5, ge=1, le=10)
     include_untrusted_knowledge: bool = True
     include_expired_knowledge: bool = False
+    response_language: ResponseLanguage = "en-US"
 
 
 class AgentSafetyPolicy(BaseModel):
@@ -1377,6 +1379,8 @@ class AgentPromptBrief(BaseModel):
 
     system_prompt: str
     task_prompt: str
+    response_language: ResponseLanguage = "en-US"
+    response_language_instruction: str = ""
     phase_notes: tuple[str, ...] = Field(default_factory=tuple)
     recommended_actions: tuple[str, ...] = Field(default_factory=tuple)
     citations: tuple[KnowledgeSearchHit, ...] = Field(default_factory=tuple)
@@ -2093,7 +2097,7 @@ def create_app(
             agent_tool_catalogs=agent_tool_catalogs,
         )
 
-    def current_engagement_report(engagement_id: str) -> EngagementReportResponse:
+    def current_engagement_report(engagement_id: str, *, response_language: ResponseLanguage = "en-US") -> EngagementReportResponse:
         engagement = active_store.get_engagement(engagement_id)
         assets = active_store.list_assets(engagement_id)
         assessment = active_store.get_web_assessment(engagement_id)
@@ -2130,6 +2134,7 @@ def create_app(
             flow_state=flow_state,
             readiness=readiness,
             conformance=conformance,
+            response_language=response_language,
         )
 
     def current_engagement_agent_runtime(engagement_id: str) -> AgentRuntimeSnapshot:
@@ -4455,12 +4460,12 @@ def create_app(
         )
 
     @app.get("/engagements/{engagement_id}/report", response_model=EngagementReportResponse)
-    def get_engagement_report(engagement_id: str) -> EngagementReportResponse:
-        return current_engagement_report(engagement_id)
+    def get_engagement_report(engagement_id: str, language: str = Query("en-US")) -> EngagementReportResponse:
+        return current_engagement_report(engagement_id, response_language=normalize_response_language(language))
 
     @app.get("/engagements/{engagement_id}/report.md", response_class=PlainTextResponse)
-    def download_engagement_report_markdown(engagement_id: str) -> PlainTextResponse:
-        report = current_engagement_report(engagement_id)
+    def download_engagement_report_markdown(engagement_id: str, language: str = Query("en-US")) -> PlainTextResponse:
+        report = current_engagement_report(engagement_id, response_language=normalize_response_language(language))
         return PlainTextResponse(
             report.markdown,
             media_type="text/markdown; charset=utf-8",
@@ -12053,6 +12058,9 @@ def _agent_context_request_with_intake_defaults(
         update["include_untrusted_knowledge"] = bool(defaults.get("include_untrusted_knowledge"))
     if "include_expired_knowledge" not in fields_set and "include_expired_knowledge" in defaults:
         update["include_expired_knowledge"] = bool(defaults.get("include_expired_knowledge"))
+    default_response_language = defaults.get("response_language") or latest_plan.runtime_config.response_language
+    if "response_language" not in fields_set and default_response_language in {"zh-CN", "en-US"}:
+        update["response_language"] = default_response_language
     return request.model_copy(update=update) if update else request
 
 
@@ -13402,6 +13410,8 @@ def _build_agent_prompt_brief(
     tool_catalog: AgentToolCapabilityCatalog | None = None,
     context_plan: AgentContextPackPlan | None = None,
 ) -> AgentPromptBrief:
+    language_instruction = response_language_instruction(request.response_language)
+    language_label = response_language_label(request.response_language)
     target_summary = ", ".join(f"{asset.asset_type.value}:{asset.value}" for asset in target_assets[:4]) or "no explicit target"
     top_skill_names = ", ".join(rec.skill.name for rec in skill_recommendations[:3]) or "none"
     top_knowledge_sources = ", ".join(hit.source.source_id for hit in knowledge_hits[:3]) or "none"
@@ -13415,6 +13425,7 @@ def _build_agent_prompt_brief(
         f"while the platform supplies schemas, target-lock, audit, persistence, budgets and evidence transitions. "
         f"Hard boundaries: {'; '.join(guidance_policy.hard_boundaries[:3])}. "
         f"Stall recovery: {'; '.join(guidance_policy.stall_recovery_actions[:3])}. "
+        f"Response language: {language_label}. {language_instruction} "
         f"{safety_policy.usage_policy}"
     )
     task_prompt_parts = [
@@ -13426,6 +13437,7 @@ def _build_agent_prompt_brief(
         f"Visible callable tools: {top_tool_names}.",
         f"Autonomy envelope: {guidance_policy.autonomy_mode}.",
         f"Allowed transitions: {'; '.join(guidance_policy.allowed_state_transitions[:3])}.",
+        f"Response language policy: {language_instruction}",
     ]
     if operator_intake is not None:
         intake_targets = ", ".join(f"{target.target_type}:{target.value}" for target in operator_intake.targets[:4]) or "none"
@@ -13488,6 +13500,8 @@ def _build_agent_prompt_brief(
     return AgentPromptBrief(
         system_prompt=system_prompt,
         task_prompt=" ".join(part for part in task_prompt_parts if part).strip(),
+        response_language=request.response_language,
+        response_language_instruction=language_instruction,
         phase_notes=tuple(_dedupe_preserve_order([flow_state.current_phase, *flow_state.blockers[:3], *flow_state.recommended_actions[:3]])),
         recommended_actions=flow_state.recommended_actions,
         citations=knowledge_hits,

@@ -20,6 +20,7 @@ from .host_evidence import (
 )
 from .agent_actions import collect_agent_action_candidates
 from .readiness import ReadinessResponse
+from .localization import ResponseLanguage
 from .store import EngagementRecord, WebAssessmentRecord
 
 MAX_REPORT_ITEMS = 100
@@ -42,6 +43,7 @@ class EngagementReportResponse(BaseModel):
     engagement_id: str
     report_id: str
     generated_at: datetime
+    response_language: ResponseLanguage = "en-US"
     title: str
     executive_summary: str
     safety_boundary: tuple[str, ...]
@@ -62,6 +64,7 @@ def build_engagement_report(
     flow_state: Any,
     readiness: ReadinessResponse | None = None,
     conformance: ConformanceReportResponse | None = None,
+    response_language: ResponseLanguage = "en-US",
 ) -> EngagementReportResponse:
     flow = flow_state.model_dump(mode="json")
     generated_at = datetime.now(timezone.utc)
@@ -73,7 +76,7 @@ def build_engagement_report(
     host_syncs_by_run = _syncs_by_run(host_evidence_syncs)
     agent_actions = collect_agent_action_candidates(events)
     dispatch_decisions = _runtime_dispatch_decisions(events)
-    sections = (
+    sections = _localize_sections((
         _scope_section(engagement.scope_snapshot),
         _asset_section(assets),
         _web_surface_section(assessment),
@@ -89,7 +92,7 @@ def build_engagement_report(
         _readiness_section(readiness),
         _conformance_section(conformance),
         _audit_section(events),
-    )
+    ), response_language=response_language)
     metrics = {
         **{key: value for key, value in flow.get("metrics", {}).items() if isinstance(value, (int, bool, str))},
         "event_count": len(events),
@@ -123,14 +126,9 @@ def build_engagement_report(
         host_evidence_syncs=host_evidence_syncs,
         agent_actions=agent_actions,
         flow=flow,
+        response_language=response_language,
     )
-    safety_boundary = (
-        "Stage 1 Web Asset Intelligence remains non-destructive and records candidate findings only.",
-        "Stage 2 handoff requires approved Stage2-ready assets: Web/domain assets need Web surface coverage, while explicit IP/service targets may enter direct Host review.",
-        "Host Agent RCE, L4 and L5 actions remain under the V1 ScopeGuard, PolicyEngine and Human Gate.",
-        "Synced Host evidence stays target-bound and references run artifacts rather than embedding raw content.",
-        "The report references target-bound evidence artifacts and does not embed raw tool output or secrets.",
-    )
+    safety_boundary = _safety_boundary(response_language)
     source_sha256 = _sha256_json(
         {
             "schema_version": REPORT_SCHEMA_VERSION,
@@ -144,11 +142,16 @@ def build_engagement_report(
             "sections": [section.model_dump(mode="json") for section in sections],
         }
     )
-    title = f"NetSec Agent V2 Engagement Report: {engagement.engagement_id}"
+    title = (
+        f"NetSec Agent V2 测试报告：{engagement.engagement_id}"
+        if response_language == "zh-CN"
+        else f"NetSec Agent V2 Engagement Report: {engagement.engagement_id}"
+    )
     response = EngagementReportResponse(
         engagement_id=engagement.engagement_id,
         report_id=f"rpt_{source_sha256[:16]}",
         generated_at=generated_at,
+        response_language=response_language,
         title=title,
         executive_summary=executive_summary,
         safety_boundary=safety_boundary,
@@ -180,11 +183,20 @@ def _executive_summary(
     host_evidence_syncs: tuple[HostRunEvidenceSyncRecord, ...],
     agent_actions: tuple[Any, ...],
     flow: dict[str, Any],
+    response_language: ResponseLanguage = "en-US",
 ) -> str:
     approved_count = sum(1 for asset in assets if asset.status.value == "approved")
     url_count = len(assessment.web_surface.urls) if assessment else 0
     finding_count = len(assessment.candidate_findings) if assessment else 0
     open_action_count = sum(1 for action in agent_actions if action.status.value in {"awaiting_user", "ready_for_retry", "proposed"})
+    if response_language == "zh-CN":
+        return (
+            f"当前阶段为 {flow.get('current_phase', 'unknown')}。"
+            f"本次任务包含 {len(assets)} 个资产、{approved_count} 个已批准资产、"
+            f"{url_count} 个已观测 Web URL、{finding_count} 个非破坏性 Web 候选发现、"
+            f"{len(host_runs)} 条 Host Agent run 记录、{len(host_evidence_syncs)} 个已同步 Host 证据包，"
+            f"以及 {open_action_count} 个等待修复、重试、审批或恢复的 Agent 动作。"
+        )
     return (
         f"Current phase is {flow.get('current_phase', 'unknown')}. "
         f"The engagement contains {len(assets)} asset(s), {approved_count} approved asset(s), "
@@ -192,6 +204,61 @@ def _executive_summary(
         f"{len(host_runs)} Host Agent run record(s), {len(host_evidence_syncs)} synced host evidence package(s), "
         f"and {open_action_count} open agent action(s) for repair, retry, approval or recovery."
     )
+
+
+def _safety_boundary(response_language: ResponseLanguage) -> tuple[str, ...]:
+    if response_language == "zh-CN":
+        return (
+            "Stage 1 Web Asset Intelligence 默认只执行非破坏性分析与验证，发现结果进入候选证据。",
+            "Stage 2 handoff 需要已批准且适合深测的资产；Web/域名资产需要 Web surface 覆盖，用户明确给出的 IP/service 可直接进入 Host review。",
+            "Host Agent 的 RCE、L4 和 L5 动作仍由 ScopeGuard、PolicyEngine 与 Human Gate 控制。",
+            "同步的 Host 证据必须绑定目标，并引用 run artifact，不在报告中嵌入原始敏感输出。",
+            "报告引用目标侧证据 artifact，不嵌入原始工具长输出或 secret。",
+        )
+    return (
+        "Stage 1 Web Asset Intelligence remains non-destructive and records candidate findings only.",
+        "Stage 2 handoff requires approved Stage2-ready assets: Web/domain assets need Web surface coverage, while explicit IP/service targets may enter direct Host review.",
+        "Host Agent RCE, L4 and L5 actions remain under the V1 ScopeGuard, PolicyEngine and Human Gate.",
+        "Synced Host evidence stays target-bound and references run artifacts rather than embedding raw content.",
+        "The report references target-bound evidence artifacts and does not embed raw tool output or secrets.",
+    )
+
+
+_ZH_SECTION_TEXT: dict[str, tuple[str, str]] = {
+    "scope": ("授权范围与边界", "Stage 1 和 Stage 2 共用的不可变授权快照。"),
+    "assets": ("资产清单", "当前 Engagement 中发现、归一化和审批后的资产。"),
+    "web_surface": ("Web 攻击面", "Web Asset Intelligence Agent 发现的 URL、技术栈、WAF/CDN 与入口信号。"),
+    "web_findings": ("候选安全发现", "非破坏性验证得到的 Web 暴露面、弱配置或漏洞候选。"),
+    "evidence": ("证据引用", "所有结论引用的目标绑定证据、artifact、session 或 readback 指针。"),
+    "host_runs": ("Host Pentest Run", "已准备或执行的 Host Pentest Agent 深测 run。"),
+    "host_tool_runtime": ("Host 工具运行时", "Host Agent 的工具 manifest、上下文包和本地执行桥接状态。"),
+    "host_evidence": ("Host 证据同步", "从 Host Agent run 同步回平台的证据包。"),
+    "agent_actions": ("Agent 动作队列", "等待用户审批、重试、修复或恢复的 Agent 动作。"),
+    "runtime_dispatch_decisions": ("运行时调度决策", "Agent Runtime dispatcher 对任务、阻塞点和重试机会的结构化判断。"),
+    "remediation": ("修复建议", "基于当前候选发现、证据和流程状态生成的修复与下一步建议。"),
+    "flow_state": ("流程状态", "两阶段 Agent 流程的当前阶段、阻塞点和推荐动作。"),
+    "readiness": ("就绪度", "迁移到 Kali 或进入真实工具/模型执行前的就绪检查。"),
+    "conformance": ("实现符合度", "当前实现与 V2 成熟 Agent 目标之间的符合度、差距和下一步。"),
+    "audit": ("审计事件", "Engagement 的追加式事件流摘要。"),
+}
+
+
+def _localize_sections(
+    sections: tuple[ReportSection, ...],
+    *,
+    response_language: ResponseLanguage,
+) -> tuple[ReportSection, ...]:
+    if response_language != "zh-CN":
+        return sections
+    localized: list[ReportSection] = []
+    for section in sections:
+        zh = _ZH_SECTION_TEXT.get(section.section_id)
+        if zh is None:
+            localized.append(section)
+            continue
+        title, summary = zh
+        localized.append(section.model_copy(update={"title": title, "summary": summary}))
+    return tuple(localized)
 
 
 def _scope_section(scope: ScopePolicySnapshot) -> ReportSection:
@@ -998,30 +1065,31 @@ def _filename_token(value: str) -> str:
 
 
 def _markdown_report(report: EngagementReportResponse) -> str:
+    zh = report.response_language == "zh-CN"
     lines = [
         f"# {report.title}",
         "",
-        f"Report ID: `{report.report_id}`",
+        f"{'报告 ID' if zh else 'Report ID'}: `{report.report_id}`",
         "",
-        f"Generated at: `{report.generated_at.isoformat()}`",
+        f"{'生成时间' if zh else 'Generated at'}: `{report.generated_at.isoformat()}`",
         "",
-        f"Source SHA-256: `{report.source_sha256}`",
+        f"{'来源 SHA-256' if zh else 'Source SHA-256'}: `{report.source_sha256}`",
         "",
-        "## Executive summary",
+        "## 执行摘要" if zh else "## Executive summary",
         "",
         report.executive_summary,
         "",
-        "## Safety boundary",
+        "## 安全边界" if zh else "## Safety boundary",
         "",
         *[f"- {item}" for item in report.safety_boundary],
         "",
     ]
     for section in report.sections:
-        lines.extend(_markdown_section(section))
+        lines.extend(_markdown_section(section, response_language=report.response_language))
     return "\n".join(lines).rstrip() + "\n"
 
 
-def _markdown_section(section: ReportSection) -> list[str]:
+def _markdown_section(section: ReportSection, *, response_language: ResponseLanguage = "en-US") -> list[str]:
     lines = [
         f"## {section.title}",
         "",
@@ -1029,7 +1097,7 @@ def _markdown_section(section: ReportSection) -> list[str]:
         "",
     ]
     if not section.items:
-        lines.extend(["No items recorded.", ""])
+        lines.extend(["暂无记录。", ""] if response_language == "zh-CN" else ["No items recorded.", ""])
         return lines
     keys = _section_keys(section.items)
     lines.append(_markdown_table(keys, section.items))

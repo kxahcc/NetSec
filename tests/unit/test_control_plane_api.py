@@ -340,6 +340,42 @@ def test_control_plane_api_plans_operator_intake_from_natural_language() -> None
     assert "operator_intake:commit" in payload["next_actions"]
 
 
+def test_control_plane_api_propagates_response_language_to_intake_and_agent_context() -> None:
+    client = TestClient(create_app())
+
+    committed = client.post(
+        "/operator-intake:commit",
+        json={
+            "message": "请对 example.com 做授权 Web/API 攻击面识别，先不要进入 Host 深测。",
+            "engagement_id": "eng-intake-language",
+            "response_language": "zh-CN",
+            "seed_candidate_assets": True,
+            "online_search": "disabled",
+        },
+    )
+
+    payload = committed.json()
+    assert committed.status_code == 200
+    assert payload["plan"]["runtime_config"]["response_language"] == "zh-CN"
+    assert payload["plan"]["agent_context_defaults"]["response_language"] == "zh-CN"
+    assert any(card["title"] == "确认授权范围" for card in payload["plan"]["confirmation_cards"])
+
+    context = client.post(
+        "/engagements/eng-intake-language/agent-context",
+        json={
+            "agent_role": "auto",
+            "max_knowledge_hits": 1,
+            "max_skill_recommendations": 1,
+        },
+    )
+
+    context_payload = context.json()
+    assert context.status_code == 200
+    assert context_payload["prompt_brief"]["response_language"] == "zh-CN"
+    assert "Response language: 简体中文" in context_payload["prompt_brief"]["system_prompt"]
+    assert "Simplified Chinese" in context_payload["prompt_brief"]["response_language_instruction"]
+
+
 def test_control_plane_api_commits_direct_ip_intake_as_candidate_assets_only() -> None:
     model_store = LocalModelConfigStore(ModelProviderDefaults(), environ={})
     client = TestClient(create_app(model_config_store=model_store))
@@ -4189,6 +4225,20 @@ def test_control_plane_api_returns_unified_report_preview_without_secret_leakage
         assert markdown.headers["x-netsec-report-source-sha256"] == response.json()["source_sha256"]
         assert "attachment; filename=\"netsec-v2-eng-report-api-1-" in markdown.headers["content-disposition"]
         assert "secret-from-web" not in markdown.text
+
+        zh_response = client.get("/engagements/eng-report-api-1/report?language=zh-CN")
+        assert zh_response.status_code == 200
+        assert zh_response.json()["response_language"] == "zh-CN"
+        assert zh_response.json()["title"] == "NetSec Agent V2 测试报告：eng-report-api-1"
+        assert "## 执行摘要" in zh_response.json()["markdown"]
+        assert "## 安全边界" in zh_response.json()["markdown"]
+        assert "## Web 攻击面" in zh_response.json()["markdown"]
+        assert "secret-from-web" not in zh_response.text
+
+        zh_markdown = client.get("/engagements/eng-report-api-1/report.md?language=zh-CN")
+        assert zh_markdown.status_code == 200
+        assert "## 执行摘要" in zh_markdown.text
+        assert "secret-from-web" not in zh_markdown.text
 
 
 def test_control_plane_api_runs_web_surface_probe_for_approved_assets_and_enriches_handoff() -> None:

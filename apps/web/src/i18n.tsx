@@ -1,0 +1,212 @@
+import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import type { ReactNode } from "react";
+
+export type Locale = "zh-CN" | "en-US";
+
+const STORAGE_KEY = "netsec.v2.locale";
+
+const DICTIONARY: Record<Locale, Record<string, string>> = {
+  "zh-CN": {
+    "app.title": "成熟 ASM + 渗透 Agent 控制台",
+    "app.subtitle":
+      "以 Web Asset Intelligence 与 Host Pentest 两阶段为核心，统一管理 Scope、证据、知识库、Skills、模型配置、任务会话和用户决策。",
+    "language.label": "界面语言",
+    "language.zh": "中文",
+    "language.en": "English",
+    "notice.ready": "就绪。",
+    "notice.knowledge": "导入或刷新运行时知识源，维护系统知识库。",
+    "notice.skill": "Web assessment 可用后推荐已批准 Skills。",
+    "notice.handoff": "批准 Stage2-ready 资产后预览 handoff。",
+    "notice.intake": "描述域名、CIDR、ASN、URL、IP 或 host:port，Agent 会生成可审查的起点方案。",
+    "notice.guidance": "加载 guidance 以查看当前自治边界。",
+    "notice.memory": "Conversation memory 来自 Engagement 事件流。",
+    "quota.reason": "用户复核后调整当前运行配额。",
+    "cockpit.title": "Agent Cockpit",
+    "cockpit.eyebrow": "自然语言启动",
+    "cockpit.promptLabel": "告诉 NetSec Agent 要测试什么",
+    "cockpit.plan": "让 Agent 规划",
+    "cockpit.commit": "确认并创建任务",
+    "cockpit.useUrlExample": "使用 URL 示例",
+    "cockpit.placeholder":
+      "例如：对 example.com 做授权外部入口测试；或测试 10.10.10.5:8080；或从 192.168.1.0/24 发现 Web 攻击面",
+    "cockpit.targets": "识别出的目标",
+    "cockpit.decisions": "用户决策点",
+    "cockpit.noTargets": "尚未识别出目标提示。",
+    "cockpit.blockers": "阻塞项：",
+    "cockpit.warnings": "提醒：",
+    "cockpit.required": "必需",
+    "cockpit.knowledge": "知识库",
+    "cockpit.search": "联网搜索",
+    "cockpit.skills": "Skills",
+    "cockpit.cacheOn": "缓存开",
+    "cockpit.cacheOff": "缓存关",
+    "cockpit.planned": "已规划 {phase}：{targets} 个目标提示，{seeds} 个种子候选。",
+    "cockpit.restored": "已从任务历史恢复 intake {planId}。",
+    "cockpit.committed": "Operator intake 已确认：{goal}",
+    "header.noEngagement": "未选择任务",
+    "header.working": "执行中",
+    "header.ready": "就绪",
+    "report.title": "报告",
+    "report.eyebrow": "统一输出",
+    "report.source": "来源",
+    "report.markdown": "Markdown",
+    "report.empty": "创建 Engagement 后即可预览报告。",
+    "audit.title": "审计事件",
+    "audit.eyebrow": "追加式实时轨迹",
+    "audit.liveEvents": "实时事件",
+    "audit.pollNow": "立即轮询",
+    "audit.noEvents": "暂无事件。",
+    "audit.shown": "已显示 {shown} / 共 {total}",
+    "audit.new": "{count} 条新增",
+    "audit.live": "实时",
+    "audit.paused": "暂停",
+    "audit.more": "更多",
+    "audit.cursorReset": "游标重置",
+    "audit.lastUpdate": "最近更新",
+    "agent.responseLanguage": "Agent 输出语言",
+    "agent.languageHint": "LLM 中间摘要、用户问题和报告叙述将跟随当前语言；工具名、证据 ID、命令和协议字段保持原值。",
+    "runtime.decision": "运行时决策",
+    "runtime.problem": "{count} 个问题",
+    "runtime.retry": "{count} 个重试线索",
+    "runtime.needsReview": "需要复核",
+    "error.planIntake": "Intake 规划失败",
+    "error.commitIntake": "Intake 确认失败",
+    "error.createEngagement": "创建 Engagement 失败",
+    "error.eventPoll": "事件轮询失败",
+  },
+  "en-US": {
+    "app.title": "Mature ASM + Pentest Agent Console",
+    "app.subtitle":
+      "Two-stage Web Asset Intelligence and Host Pentest orchestration with scope gates, evidence, knowledge, Skills, model configuration and operator decisions.",
+    "language.label": "Language",
+    "language.zh": "中文",
+    "language.en": "English",
+    "notice.ready": "Ready.",
+    "notice.knowledge": "Import or refresh runtime knowledge sources to manage the catalog.",
+    "notice.skill": "Recommend approved Skills after a Web assessment is available.",
+    "notice.handoff": "Preview handoff after approving Stage2-ready assets.",
+    "notice.intake": "Describe a domain, CIDR, ASN, URL, IP, or host:port. The planner will create a reviewable starting point.",
+    "notice.guidance": "Load guidance to inspect the current autonomy envelope.",
+    "notice.memory": "Conversation memory is derived from the engagement event stream.",
+    "quota.reason": "Adjust active runtime quotas after operator review.",
+    "cockpit.title": "Agent Cockpit",
+    "cockpit.eyebrow": "Natural-language start",
+    "cockpit.promptLabel": "Tell NetSec Agent what to test",
+    "cockpit.plan": "Plan with Agent",
+    "cockpit.commit": "Confirm and create engagement",
+    "cockpit.useUrlExample": "Use URL example",
+    "cockpit.placeholder":
+      "e.g. assess example.com as an authorized external entry; test 10.10.10.5:8080; or discover Web attack surface from 192.168.1.0/24",
+    "cockpit.targets": "Inferred targets",
+    "cockpit.decisions": "Operator decisions",
+    "cockpit.noTargets": "No target hint extracted.",
+    "cockpit.blockers": "Blockers:",
+    "cockpit.warnings": "Warnings:",
+    "cockpit.required": "required",
+    "cockpit.knowledge": "knowledge",
+    "cockpit.search": "search",
+    "cockpit.skills": "skills",
+    "cockpit.cacheOn": "cache on",
+    "cockpit.cacheOff": "cache off",
+    "cockpit.planned": "Planned {phase} for {targets} target hint(s), {seeds} seed candidate(s).",
+    "cockpit.restored": "Restored intake {planId} from engagement history.",
+    "cockpit.committed": "Operator intake committed: {goal}",
+    "header.noEngagement": "no engagement",
+    "header.working": "working",
+    "header.ready": "ready",
+    "report.title": "Report",
+    "report.eyebrow": "Unified output",
+    "report.source": "source",
+    "report.markdown": "markdown",
+    "report.empty": "Create an engagement to preview a report.",
+    "audit.title": "Audit events",
+    "audit.eyebrow": "Append-only live trail",
+    "audit.liveEvents": "Live events",
+    "audit.pollNow": "Poll now",
+    "audit.noEvents": "No event yet.",
+    "audit.shown": "{shown} shown / {total} total",
+    "audit.new": "{count} new",
+    "audit.live": "live",
+    "audit.paused": "paused",
+    "audit.more": "more",
+    "audit.cursorReset": "cursor reset",
+    "audit.lastUpdate": "last update",
+    "agent.responseLanguage": "Agent response language",
+    "agent.languageHint": "LLM intermediate summaries, operator questions and report narrative follow this language; tool names, evidence IDs, commands and protocol fields stay unchanged.",
+    "runtime.decision": "Runtime decision",
+    "runtime.problem": "{count} problem(s)",
+    "runtime.retry": "{count} retry cue(s)",
+    "runtime.needsReview": "needs review",
+    "error.planIntake": "Plan intake failed",
+    "error.commitIntake": "Commit intake failed",
+    "error.createEngagement": "Create engagement failed",
+    "error.eventPoll": "Event poll failed",
+  },
+};
+
+interface I18nContextValue {
+  locale: Locale;
+  setLocale: (locale: Locale) => void;
+  t: (key: string, vars?: Record<string, string | number | boolean>) => string;
+  responseLanguage: Locale;
+}
+
+const I18nContext = createContext<I18nContextValue | null>(null);
+
+export function LanguageProvider({ children }: { children: ReactNode }) {
+  const [locale, setLocaleState] = useState<Locale>(() => readStoredLocale());
+
+  useEffect(() => {
+    document.documentElement.lang = locale;
+    window.localStorage.setItem(STORAGE_KEY, locale);
+  }, [locale]);
+
+  const value = useMemo<I18nContextValue>(
+    () => ({
+      locale,
+      responseLanguage: locale,
+      setLocale: setLocaleState,
+      t: (key, vars) => interpolate(DICTIONARY[locale][key] || DICTIONARY["en-US"][key] || key, vars),
+    }),
+    [locale],
+  );
+
+  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
+}
+
+export function useI18n(): I18nContextValue {
+  const value = useContext(I18nContext);
+  if (!value) {
+    throw new Error("useI18n must be used inside LanguageProvider");
+  }
+  return value;
+}
+
+export function defaultIntakeMessage(locale: Locale): string {
+  if (locale === "zh-CN") {
+    return "请对 example.com 做授权外部入口测试，先做子域名和 Web/API 攻击面识别，再由我确认目标后进入 Host 深测。";
+  }
+  return "Assess example.com as an authorized external entry. Start with subdomain and Web/API attack-surface intelligence, then let me confirm targets before Host deep testing.";
+}
+
+export function defaultUrlExampleMessage(locale: Locale): string {
+  if (locale === "zh-CN") {
+    return "测试 http://example.test:8080/admin，先识别 Web 技术栈、后台入口和 API 暴露面，再由我决定是否进入 Host 深测。";
+  }
+  return "Test http://example.test:8080/admin. Identify the Web technology stack, admin entry and API exposure first, then let me decide whether to enter Host deep testing.";
+}
+
+function readStoredLocale(): Locale {
+  if (typeof window === "undefined") {
+    return "zh-CN";
+  }
+  const stored = window.localStorage.getItem(STORAGE_KEY);
+  if (stored === "zh-CN" || stored === "en-US") {
+    return stored;
+  }
+  return window.navigator.language.toLowerCase().startsWith("en") ? "en-US" : "zh-CN";
+}
+
+function interpolate(template: string, vars: Record<string, string | number | boolean> = {}): string {
+  return Object.entries(vars).reduce((text, [key, value]) => text.replaceAll(`{${key}}`, String(value)), template);
+}

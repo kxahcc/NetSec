@@ -15,6 +15,7 @@ from netsec_web_intel_agent import DiscoveredAsset, PassiveDiscoveryProfile, Web
 from netsec_agent_framework import AgentIntakeRoute, AgentIntakeTargetHint, LLMIntakeRouter, route_operator_intake
 
 from .engagements import EngagementCreateRequest
+from .localization import ResponseLanguage, response_language_instruction
 from .model_config import ModelAgentRole, RoleModelProviderStatus
 
 
@@ -59,6 +60,7 @@ class OperatorIntakeRequest(BaseModel):
     max_skill_recommendations: int = Field(default=6, ge=1, le=12)
     max_context_tokens: int | None = Field(default=None, ge=4096)
     deep_test_target_budget: int | None = Field(default=None, ge=0, le=100)
+    response_language: ResponseLanguage = "en-US"
 
     @field_validator("message")
     @classmethod
@@ -98,6 +100,7 @@ class OperatorRuntimeConfigPlan(BaseModel):
     online_search_default: OperatorOnlineSearchMode
     skill_loading_default: OperatorSkillMode
     use_context_cache: bool
+    response_language: ResponseLanguage = "en-US"
     cache_policy: dict[str, Any] = Field(default_factory=dict)
     token_policy: dict[str, Any] = Field(default_factory=dict)
 
@@ -164,6 +167,7 @@ def build_operator_intake_plan(
         request.message,
         preferred_start_phase=request.preferred_start_phase,
         llm_router=llm_router,
+        response_language=request.response_language,
     )
     targets = _targets_from_intake_route(intake_route) or _extract_targets(request.message)
     roots = _allowed_roots_from_targets(targets)
@@ -172,12 +176,12 @@ def build_operator_intake_plan(
     blockers: list[str] = []
     warnings: list[str] = []
     if not roots:
-        blockers.append("No root domain, CIDR, ASN, URL host, or IP could be extracted from the request.")
+        blockers.append(_localized_text(request, "未能从请求中识别根域名、CIDR、ASN、URL host 或 IP。", "No root domain, CIDR, ASN, URL host, or IP could be extracted from the request."))
         roots = ("example.invalid",)
     if any(target.target_type == "ip" for target in targets):
-        warnings.append("Direct IP input is converted to /32 scope and must still pass user confirmation before active testing.")
+        warnings.append(_localized_text(request, "直接 IP 输入会转换为 /32 scope，主动测试前仍需要用户确认。", "Direct IP input is converted to /32 scope and must still pass user confirmation before active testing."))
     if any(target.target_type == "url" and target.path not in (None, "", "/") for target in targets):
-        warnings.append("URL paths are treated as Web surface hints, not as proof of vulnerability or authorization expansion.")
+        warnings.append(_localized_text(request, "URL path 会作为 Web surface 线索处理，不代表漏洞成立或授权范围扩大。", "URL paths are treated as Web surface hints, not as proof of vulnerability or authorization expansion."))
 
     risk_mode = _risk_mode_for_request(request, targets)
     quotas = LayeredQuotas()
@@ -224,11 +228,11 @@ def build_operator_intake_plan(
     )
     next_actions = _next_actions_for_start_phase(start_phase)
     if request.online_search == "enabled" and not online_search_configured:
-        warnings.append("Online search was requested but no configured search connector was detected; Knowledge remains enabled.")
+        warnings.append(_localized_text(request, "已请求联网搜索，但未检测到已配置搜索 connector；Knowledge 仍保持启用。", "Online search was requested but no configured search connector was detected; Knowledge remains enabled."))
     if request.knowledge_enabled and knowledge_source_count == 0:
-        warnings.append("Knowledge is enabled, but the runtime catalog currently has no indexed source count from the control plane.")
+        warnings.append(_localized_text(request, "Knowledge 已启用，但控制面当前没有可用的已索引知识源计数。", "Knowledge is enabled, but the runtime catalog currently has no indexed source count from the control plane."))
     if request.skill_mode != "disabled" and not approved_skill_names:
-        warnings.append("Skill loading is enabled, but no approved Skill was reported by the registry snapshot.")
+        warnings.append(_localized_text(request, "Skill 加载已启用，但 registry 快照中还没有 approved Skill。", "Skill loading is enabled, but no approved Skill was reported by the registry snapshot."))
     warnings.extend(intake_route.warnings)
     blockers.extend(intake_route.blockers)
     return OperatorIntakePlan(
@@ -534,12 +538,14 @@ def _runtime_config_plan(
         ),
         skill_loading_default=request.skill_mode,
         use_context_cache=request.use_context_cache,
+        response_language=request.response_language,
         cache_policy={
             "context_cache_key": _cache_key(request.message, selected_entry_role),
             "cache_reads_enabled": request.use_context_cache,
             "cache_writes_enabled": request.use_context_cache,
             "cache_scope": "engagement_intake_and_agent_context",
             "knowledge_source_count_at_plan": knowledge_source_count,
+            "response_language": request.response_language,
         },
         token_policy={
             "max_knowledge_hits": request.max_knowledge_hits,
@@ -547,6 +553,7 @@ def _runtime_config_plan(
             "max_context_tokens": request.max_context_tokens,
             "prompt_slimming": "phase_scoped_context_pack",
             "raw_tool_output_policy": "artifact_reference_only",
+            "response_language_instruction": response_language_instruction(request.response_language),
         },
     )
 
@@ -604,7 +611,13 @@ def _agent_context_defaults(
         "include_expired_knowledge": False,
         "start_phase_hint": start_phase,
         "port_hints": list(extracted_ports),
+        "response_language": request.response_language,
+        "response_language_instruction": response_language_instruction(request.response_language),
     }
+
+
+def _localized_text(request: OperatorIntakeRequest, zh_cn: str, en_us: str) -> str:
+    return zh_cn if request.response_language == "zh-CN" else en_us
 
 
 def _confirmation_cards(
@@ -621,8 +634,12 @@ def _confirmation_cards(
     cards: list[OperatorInteractionCard] = [
         OperatorInteractionCard(
             card_id="confirm_scope",
-            title="Confirm authorized scope",
-            summary=f"Authorized roots inferred: {', '.join(roots[:8])}. Candidate assets remain unapproved until reviewed.",
+            title=_localized_text(request, "确认授权范围", "Confirm authorized scope"),
+            summary=_localized_text(
+                request,
+                f"识别到授权根范围：{', '.join(roots[:8])}。候选资产在复核前不会自动批准。",
+                f"Authorized roots inferred: {', '.join(roots[:8])}. Candidate assets remain unapproved until reviewed.",
+            ),
             action_type="confirm_scope",
             required=True,
             options=("create_engagement", "edit_scope", "cancel"),
@@ -632,8 +649,12 @@ def _confirmation_cards(
         cards.append(
             OperatorInteractionCard(
                 card_id="configure_model",
-                title="Configure model route",
-                summary="No configured Supervisor/Web/Host model route was detected. Configure provider/key before real LLM execution.",
+                title=_localized_text(request, "配置模型路由", "Configure model route"),
+                summary=_localized_text(
+                    request,
+                    "未检测到已配置的 Supervisor/Web/Host 模型路由；真实 LLM 执行前需要配置 provider/key。",
+                    "No configured Supervisor/Web/Host model route was detected. Configure provider/key before real LLM execution.",
+                ),
                 action_type="configure_model",
                 required=True,
                 options=("open_model_config", "continue_dry_run_only"),
@@ -643,10 +664,14 @@ def _confirmation_cards(
         cards.append(
             OperatorInteractionCard(
                 card_id="select_skills",
-                title="Select or defer Skills",
-                summary=(
-                    f"{len(tuple(approved_skill_names))} approved Skill(s) are available. "
-                    "The first run can use recommendations, then later successful paths can become drafts."
+                title=_localized_text(request, "选择或暂缓 Skills", "Select or defer Skills"),
+                summary=_localized_text(
+                    request,
+                    f"当前有 {len(tuple(approved_skill_names))} 个 approved Skill。首次运行可使用推荐，成功路径后续可沉淀为草稿。",
+                    (
+                        f"{len(tuple(approved_skill_names))} approved Skill(s) are available. "
+                        "The first run can use recommendations, then later successful paths can become drafts."
+                    ),
                 ),
                 action_type="select_skills",
                 required=False,
@@ -657,8 +682,12 @@ def _confirmation_cards(
         cards.append(
             OperatorInteractionCard(
                 card_id="knowledge_gateway",
-                title="Connect Knowledge Gateway",
-                summary=f"Knowledge is enabled by default; current catalog snapshot reports {knowledge_source_count} source(s).",
+                title=_localized_text(request, "连接 Knowledge Gateway", "Connect Knowledge Gateway"),
+                summary=_localized_text(
+                    request,
+                    f"Knowledge 默认启用；当前 catalog 快照包含 {knowledge_source_count} 个 source。",
+                    f"Knowledge is enabled by default; current catalog snapshot reports {knowledge_source_count} source(s).",
+                ),
                 action_type="enable_online_search" if request.online_search != "disabled" else "select_skills",
                 required=False,
                 options=("use_current_catalog", "import_more_knowledge", "reindex"),
@@ -668,10 +697,13 @@ def _confirmation_cards(
         cards.append(
             OperatorInteractionCard(
                 card_id="online_search",
-                title="Online search mode",
-                summary=(
+                title=_localized_text(request, "联网搜索模式", "Online search mode"),
+                summary=_localized_text(
+                    request,
+                    "联网搜索会作为带引用的不可信上下文使用。"
+                    + ("已检测到 connector 配置。" if online_search_configured else "尚未检测到已配置 connector。"),
                     "Online search is planned as untrusted cited context. "
-                    + ("A connector appears configured." if online_search_configured else "No configured connector was detected yet.")
+                    + ("A connector appears configured." if online_search_configured else "No configured connector was detected yet."),
                 ),
                 action_type="enable_online_search",
                 required=False,
@@ -682,8 +714,12 @@ def _confirmation_cards(
         cards.append(
             OperatorInteractionCard(
                 card_id="run_passive_discovery",
-                title="Run passive discovery first",
-                summary="Recommended first execution step is passive asset discovery; discovered assets stay candidate until approved.",
+                title=_localized_text(request, "先执行被动发现", "Run passive discovery first"),
+                summary=_localized_text(
+                    request,
+                    "推荐第一步执行被动资产发现；发现资产在用户批准前保持 candidate。",
+                    "Recommended first execution step is passive asset discovery; discovered assets stay candidate until approved.",
+                ),
                 action_type="run_passive_discovery",
                 required=False,
                 options=("dry_run_plan", "run_passive_connectors", "skip_to_manual_assets"),
@@ -693,8 +729,12 @@ def _confirmation_cards(
         cards.append(
             OperatorInteractionCard(
                 card_id="run_web_surface_probe",
-                title="Probe approved Web surface",
-                summary="Recommended active step is safe Web probing after approving the URL/host candidate.",
+                title=_localized_text(request, "探测已批准 Web 攻击面", "Probe approved Web surface"),
+                summary=_localized_text(
+                    request,
+                    "推荐在批准 URL/host 候选后执行安全 Web 探测。",
+                    "Recommended active step is safe Web probing after approving the URL/host candidate.",
+                ),
                 action_type="run_web_surface_probe",
                 required=False,
                 options=("approve_then_dry_run_probe", "approve_then_run_safe_probe", "edit_assets"),
@@ -704,8 +744,12 @@ def _confirmation_cards(
         cards.append(
             OperatorInteractionCard(
                 card_id="prepare_host_handoff",
-                title="Review direct Host handoff",
-                summary="Direct IP/service input must be confirmed and normalized before Host Pentest run preparation.",
+                title=_localized_text(request, "复核直接 Host handoff", "Review direct Host handoff"),
+                summary=_localized_text(
+                    request,
+                    "直接 IP/service 输入需要先确认并归一化，然后再准备 Host Pentest run。",
+                    "Direct IP/service input must be confirmed and normalized before Host Pentest run preparation.",
+                ),
                 action_type="prepare_host_handoff",
                 required=True,
                 options=("create_candidate_and_review", "optional_web_probe_first", "cancel"),
@@ -715,8 +759,12 @@ def _confirmation_cards(
         cards.append(
             OperatorInteractionCard(
                 card_id="port_hint",
-                title="Port hints captured",
-                summary="Port hints will be carried as service candidates and Agent context hints; they do not bypass scope approval.",
+                title=_localized_text(request, "已捕获端口线索", "Port hints captured"),
+                summary=_localized_text(
+                    request,
+                    "端口线索会作为 service candidate 和 Agent context hint 传递，不会绕过 scope approval。",
+                    "Port hints will be carried as service candidates and Agent context hints; they do not bypass scope approval.",
+                ),
                 action_type="approve_assets",
                 required=False,
                 options=("keep_port_hints", "remove_port_hints"),

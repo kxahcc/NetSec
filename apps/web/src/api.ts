@@ -420,7 +420,14 @@ export const api = {
     ),
   hostEvidenceSyncDetail: (engagementId: string, syncId: string) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/host-runs/evidence-syncs/${encodeURIComponent(syncId)}`),
-  report: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/report`),
+  report: (engagementId: string, options: { language?: string } = {}) => {
+    const params = new URLSearchParams();
+    if (options.language) {
+      params.set("language", options.language);
+    }
+    const suffix = params.toString() ? `?${params.toString()}` : "";
+    return requestJson(`/engagements/${encodeURIComponent(engagementId)}/report${suffix}`);
+  },
   hostRuns: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/host-runs`),
   hostStageFrameworkState: (engagementId: string, runId: string) =>
     requestJson(

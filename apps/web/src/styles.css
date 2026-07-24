@@ -177,6 +177,29 @@ h3 {
   max-width: 520px;
 }
 
+.language-selector {
+  display: grid;
+  grid-template-columns: auto minmax(116px, 1fr);
+  gap: 0.45rem;
+  align-items: center;
+  min-height: 34px;
+  padding: 0.22rem 0.35rem 0.22rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.82);
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.language-selector select {
+  min-height: 28px;
+  padding: 0.25rem 0.45rem;
+  border-radius: 999px;
+  background: #f8fbfd;
+  font-size: 0.78rem;
+}
+
 .dashboard-grid {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
