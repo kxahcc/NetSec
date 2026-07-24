@@ -161,3 +161,4 @@ done
 
 echo "Shell entrypoint syntax checks passed."
 echo "Package verification completed. Next: bash deploy/scripts/kali/bootstrap-v2-control-plane.sh"
+echo "After bootstrap, run: bash deploy/scripts/kali/check-tooling.sh --json"

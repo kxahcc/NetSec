@@ -247,12 +247,28 @@ export interface AgentIntakeRoute {
   requires_scope_confirmation: boolean;
   should_seed_candidate_assets: boolean;
   direct_host_requires_web_assessment: boolean;
+  decision_envelope: AgentIntakeDecisionEnvelope;
   llm_prompt_fingerprint: string;
   reasoning_summary: string;
   route_factors: string[];
   warnings: string[];
   blockers: string[];
   next_actions: string[];
+}
+
+export interface AgentIntakeDecisionEnvelope {
+  schema_version: string;
+  decision_owner: string;
+  decision_backend: string;
+  llm_first: boolean;
+  fallback_used: boolean;
+  prompt_fingerprint: string;
+  allowed_decision_space: string[];
+  context_inputs: string[];
+  target_lock_summary: string[];
+  platform_invariants: string[];
+  reasoning_trace: string[];
+  repair_hint: string;
 }
 
 export interface OperatorRuntimeConfigPlan {

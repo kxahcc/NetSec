@@ -66,6 +66,7 @@ from .agent_execution import (
     compact_agent_execution_envelope,
 )
 from .intake_router import (
+    AgentIntakeDecisionEnvelope,
     AgentIntakeRoute,
     AgentIntakeTargetHint,
     LLMIntakeRouter,
@@ -95,6 +96,7 @@ __all__ = [
     "AgentNodeExecutionEnvelope",
     "AgentNodeObservationFeedback",
     "AgentIntakeRoute",
+    "AgentIntakeDecisionEnvelope",
     "AgentIntakeTargetHint",
     "LLMIntakeRouter",
     "HostPentestLangGraphState",

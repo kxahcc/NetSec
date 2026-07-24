@@ -87,6 +87,7 @@ def build_conformance_report(
     sync_event_count = sum(1 for event in events if event.event_type.startswith("host_run.evidence_sync"))
 
     capabilities = (
+        _llm_first_decision_capability(event_types=event_types, events=events),
         _two_stage_capability(
             flow=flow,
             approved_assets=approved_assets,
@@ -111,6 +112,11 @@ def build_conformance_report(
             terminal_host_runs=terminal_host_runs,
             readiness=readiness,
         ),
+        _host_proof_loop_migration_capability(
+            host_runs=host_runs,
+            event_types=event_types,
+        ),
+        _long_task_runtime_capability(event_types=event_types),
         _knowledge_skill_capability(readiness),
         _evidence_recovery_capability(
             assessment=assessment,
@@ -152,6 +158,46 @@ def build_conformance_report(
             "offline_eval_status": offline_eval.status if offline_eval else "not_run",
             "flow_phase": str(flow.get("current_phase") or ""),
         },
+    )
+
+
+def _llm_first_decision_capability(
+    *,
+    event_types: tuple[str, ...],
+    events: tuple[AgentEvent, ...],
+) -> ConformanceCapability:
+    committed = tuple(event for event in events if event.event_type == "operator_intake.committed")
+    latest_plan = _latest_intake_plan_payload(committed)
+    route = latest_plan.get("intake_route") if isinstance(latest_plan.get("intake_route"), dict) else {}
+    envelope = route.get("decision_envelope") if isinstance(route.get("decision_envelope"), dict) else {}
+    decision_owner = str(envelope.get("decision_owner") or route.get("router_backend") or "none")
+    router_backend = str(route.get("router_backend") or "none")
+    if decision_owner == "llm_supervisor":
+        status: ConformanceStatus = "met"
+    elif committed:
+        status = "partial"
+    else:
+        status = "missing"
+    gaps: list[str] = []
+    if not committed:
+        gaps.append("No natural-language Operator Cockpit intake has been committed in this engagement.")
+    elif decision_owner != "llm_supervisor":
+        gaps.append("Latest intake did not use a live structured LLM supervisor route; deterministic/operator fallback is visible by design.")
+    return ConformanceCapability(
+        capability_id="cap.llm_first_decision_envelope",
+        title="LLM-first decision envelope",
+        expected="Entry-point and strategy decisions should expose an LLM/Supervisor decision envelope; deterministic logic should remain a visible fallback/normalizer, not a hidden product decision engine.",
+        implemented_as="AgentIntakeRoute.decision_envelope, structured LLM router, operator override and deterministic fallback trace shown in Operator Console.",
+        status=status,
+        evidence=(
+            f"operator_intake_events={event_types.count('operator_intake.committed')}",
+            f"latest_decision_owner={decision_owner}",
+            f"latest_router_backend={router_backend}",
+        ),
+        gaps=tuple(gaps),
+        next_actions=("Configure a Supervisor model route, run Operator Cockpit plan/commit, and confirm decision_owner=llm_supervisor before real Kali validation.",),
+        source_refs=("R-V2-009", "R-V2-017", "R-V2-021", "AC-021"),
+        critical=False,
     )
 
 
@@ -333,6 +379,81 @@ def _host_agent_capability(
         next_actions=("Run a Kali VM Host handoff against an authorized lab and sync evidence after completion.",),
         source_refs=("R-V2-004", "R-V2-012", "WP-P4-02", "WP-P8-07", "AC-006", "AC-008"),
         critical=True,
+    )
+
+
+def _host_proof_loop_migration_capability(
+    *,
+    host_runs: tuple[HostRunRecord, ...],
+    event_types: tuple[str, ...],
+) -> ConformanceCapability:
+    host_stage_progress = event_types.count("agent_runtime.host_stage_tool_loop_progress")
+    tool_loop_turns = event_types.count("agent_runtime.tool_loop_turn_recorded")
+    production_handler_events = event_types.count("agent_runtime.production_service_handler_completed")
+    if host_stage_progress:
+        status: ConformanceStatus = "needs_runtime_validation"
+    elif host_runs:
+        status = "partial"
+    else:
+        status = "missing"
+    gaps: list[str] = [
+        "Real Kali Host proof-loop, Metasploit session restore, target-side Command Primitive evidence and L4/L5 feedback remain runtime validation items."
+    ]
+    if not host_stage_progress:
+        gaps.append("Current engagement has not yet produced Host stage LangGraph/tool-loop progress events.")
+    return ConformanceCapability(
+        capability_id="cap.host_proof_loop_migration",
+        title="Host proof-loop migration to Agent Runtime",
+        expected="Host L1/L2/L3/PoC/Command Primitive/L4/L5 should keep migrating from legacy hand-written loops into LangGraph nodes, Tool Runtime envelopes, Evidence Judge feedback, repair reflection and checkpoint resume.",
+        implemented_as="Host stage LangGraph state, AgentNodeExecutionEnvelope, recorded replay matrix, production runtime handler, failure attribution refs, repair refs and checkpoint-resume refs.",
+        status=status,
+        evidence=(
+            f"host_runs={len(host_runs)}",
+            f"host_stage_progress_events={host_stage_progress}",
+            f"tool_loop_turn_events={tool_loop_turns}",
+            f"production_handler_completed_events={production_handler_events}",
+        ),
+        gaps=tuple(_dedupe(gaps)),
+        next_actions=("On Kali, run recorded replay first, then real LLM without tools, then real Tool Runtime, and verify proof-loop events before judging exploitation effectiveness.",),
+        source_refs=("R-V2-004", "R-V2-009", "R-V2-012", "WP-P2-08", "WP-P8-08", "AC-031"),
+        critical=True,
+    )
+
+
+def _long_task_runtime_capability(*, event_types: tuple[str, ...]) -> ConformanceCapability:
+    task_events = sum(1 for event_type in event_types if event_type.startswith("agent_runtime.task_"))
+    session_events = sum(1 for event_type in event_types if event_type.startswith("agent_runtime.session_"))
+    heartbeat_events = sum(1 for event_type in event_types if event_type.endswith("_heartbeat"))
+    worker_reports = event_types.count("agent_runtime.worker_reported")
+    if heartbeat_events and worker_reports:
+        status: ConformanceStatus = "needs_runtime_validation"
+    elif task_events or session_events:
+        status = "partial"
+    else:
+        status = "partial"
+    gaps = [
+        "WebSocket endpoint is available, but real Kali daemon uptime, reconnect behavior and long-run resume stability still require VM validation."
+    ]
+    if not heartbeat_events:
+        gaps.append("No external runner heartbeat is visible in the current engagement yet.")
+    return ConformanceCapability(
+        capability_id="cap.long_task_session_runtime",
+        title="Long-task Agent session runtime",
+        expected="Web UI should manage durable Agent sessions with pause/continue/fork, live events, worker heartbeat, background runners and resumable task state.",
+        implemented_as="Agent Runtime task/session APIs, Session Cockpit, Worker Pool runner, Agent worker user service, SSE stream, WebSocket stream and poll fallback.",
+        status=status,
+        evidence=(
+            f"task_events={task_events}",
+            f"session_events={session_events}",
+            f"runner_heartbeat_events={heartbeat_events}",
+            f"worker_reports={worker_reports}",
+            "websocket_endpoint=/engagements/{engagement_id}/events:ws",
+            "sse_endpoint=/engagements/{engagement_id}/events:stream",
+        ),
+        gaps=tuple(gaps),
+        next_actions=("Install the Kali user services, keep initial workers in dry-run/replay, then enable real LLM/tool execution after heartbeat and resume checks pass.",),
+        source_refs=("R-V2-009", "R-V2-011", "R-V2-021", "R-V2-023", "AC-026", "AC-029"),
+        critical=False,
     )
 
 
@@ -548,3 +669,13 @@ def _dedupe(values: Sequence[str]) -> tuple[str, ...]:
         seen.add(text)
         rows.append(text)
     return tuple(rows)
+
+
+def _latest_intake_plan_payload(events: tuple[AgentEvent, ...]) -> dict[str, Any]:
+    if not events:
+        return {}
+    payload = events[-1].payload
+    if not isinstance(payload, dict):
+        return {}
+    plan = payload.get("plan")
+    return plan if isinstance(plan, dict) else {}

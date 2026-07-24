@@ -15,7 +15,7 @@ from typing import Any, Literal
 from urllib.parse import parse_qs, quote, urlparse
 from uuid import uuid4
 
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, Query, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from fastapi.responses import PlainTextResponse
 from fastapi.responses import RedirectResponse
@@ -4030,6 +4030,104 @@ def create_app(
                 "X-Accel-Buffering": "no",
             },
         )
+
+    @app.websocket("/engagements/{engagement_id}/events:ws")
+    async def websocket_events(
+        websocket: WebSocket,
+        engagement_id: str,
+        after_event_id: str | None = None,
+        max_events: int = Query(default=1000, ge=1, le=5000),
+        idle_timeout_seconds: float = Query(default=120.0, ge=0.0, le=300.0),
+        poll_interval_seconds: float = Query(default=1.0, ge=0.1, le=15.0),
+    ) -> None:
+        await websocket.accept()
+        try:
+            active_store.get_engagement(engagement_id)
+        except Exception as exc:  # noqa: BLE001 - websocket clients need structured close feedback.
+            await websocket.send_json(
+                {
+                    "type": "stream_error",
+                    "engagement_id": engagement_id,
+                    "error": str(exc),
+                }
+            )
+            await websocket.close(code=4404)
+            return
+
+        cursor = after_event_id
+        sent_count = 0
+        idle_deadline = time.monotonic() + idle_timeout_seconds
+        cursor_reset_reported = False
+        await websocket.send_json(
+            {
+                "type": "stream_opened",
+                "engagement_id": engagement_id,
+                "cursor": cursor,
+                "transport": "websocket",
+            }
+        )
+        try:
+            while sent_count < max_events:
+                all_events = active_store.list_events(engagement_id)
+                selected_events, cursor_found, has_more, truncated = _select_events_after_cursor(
+                    all_events,
+                    after_event_id=cursor,
+                    limit=max_events - sent_count,
+                )
+                if cursor and not cursor_found and not cursor_reset_reported:
+                    cursor_reset_reported = True
+                    await websocket.send_json(
+                        {
+                            "type": "cursor_reset",
+                            "engagement_id": engagement_id,
+                            "requested_cursor": cursor,
+                            "recovered_event_count": len(selected_events),
+                            "total_event_count": len(all_events),
+                            "truncated": truncated,
+                        }
+                    )
+                if selected_events:
+                    for event in selected_events:
+                        cursor = event.event_id
+                        sent_count += 1
+                        await websocket.send_json(
+                            {
+                                "type": "agent_event",
+                                "engagement_id": engagement_id,
+                                "cursor": cursor,
+                                "event": event.model_dump(mode="json"),
+                                "sent_count": sent_count,
+                                "has_more": has_more,
+                            }
+                        )
+                    idle_deadline = time.monotonic() + idle_timeout_seconds
+                    if sent_count >= max_events:
+                        break
+                    continue
+                if idle_timeout_seconds <= 0 or time.monotonic() >= idle_deadline:
+                    break
+                await websocket.send_json(
+                    {
+                        "type": "heartbeat",
+                        "engagement_id": engagement_id,
+                        "cursor": cursor,
+                        "total_event_count": len(all_events),
+                        "sent_count": sent_count,
+                    }
+                )
+                await asyncio.sleep(poll_interval_seconds)
+            await websocket.send_json(
+                {
+                    "type": "stream_closed",
+                    "engagement_id": engagement_id,
+                    "cursor": cursor,
+                    "sent_count": sent_count,
+                    "reason": "max_events" if sent_count >= max_events else "idle_timeout",
+                }
+            )
+            await websocket.close()
+        except WebSocketDisconnect:
+            return
 
     @app.get("/engagements/{engagement_id}/agent-actions", response_model=AgentActionCandidateListResponse)
     def list_agent_action_candidates(engagement_id: str) -> AgentActionCandidateListResponse:

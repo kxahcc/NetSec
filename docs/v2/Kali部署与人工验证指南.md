@@ -14,6 +14,14 @@ powershell -ExecutionPolicy Bypass -File ./deploy/scripts/host/package-v2-for-ka
 脚本使用 `git archive HEAD` 生成 zip 包，只包含已提交源码，不包含 `ref/`、`artifacts/`、运行证据、模型缓存、数据库卷或 secrets。
 打包时会把 `NETSEC_PACKAGE_MANIFEST.json` 和 `NETSEC_SBOM.cdx.json` 写入 zip，并在 zip 旁生成 `.manifest.json`、`.sbom.cdx.json` 与 `.sha256` sidecar。manifest 记录来源 branch/commit、必需路径、Kali 入口脚本、验证命令和明确排除的运行态目录；SBOM 以 CycloneDX 风格记录 Python/Web 依赖、NOTICE 和 upstream manifest 元数据；`.sha256` 用于复制到 Kali 后核对包完整性。
 
+如果准备正式迁移，推荐先在 Windows 侧跑聚合 release gate：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File ./deploy/scripts/host/prepare-v2-kali-release.ps1
+```
+
+该脚本会集中完成 Python 编译、release-focused 回归、React typecheck/build、Kali package dry-run、zip 内 manifest/SBOM 检查，并在包目录写出 `NETSEC_V2_WINDOWS_TO_KALI_PREFLIGHT.json` 与 `NETSEC_V2_KALI_HANDOFF.md`。只有临时开发演练时才使用 `-AllowDirty -PackageAllowDirty`；正式迁移包应来自 clean HEAD。
+
 生成路径示例：
 
 ```text
@@ -46,6 +54,14 @@ bash deploy/scripts/kali/verify-v2-package.sh
 ```bash
 bash deploy/scripts/kali/verify-v2-package.sh --strict-clean
 ```
+
+校验通过后，建议立即运行只读工具链预检：
+
+```bash
+bash deploy/scripts/kali/check-tooling.sh --json
+```
+
+该输出使用 `netsec.v2.kali_tooling_check/1` schema，按 runtime、passive discovery、Web surface、boundary detection、safe validation、Host stage 和 sandbox 等阶段列出工具路径、版本、缺失项、安装提示和 identity warning。它不执行扫描、不安装包、不启动服务、不调用模型。
 
 ## 3. Kali 端安装与预检
 

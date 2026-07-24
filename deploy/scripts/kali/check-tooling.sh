@@ -1,158 +1,451 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
-echo "[*] NetSec Agent Kali tooling check"
-echo "[*] This script only checks local commands and versions. It does not scan any target."
-echo
+FORMAT="text"
+STRICT=0
 
-REQUIRED=(
-  python3
-  git
-  curl
-  jq
-  rg
-  nmap
-  msfconsole
-  searchsploit
-)
+usage() {
+  cat <<'EOF'
+Usage: bash deploy/scripts/kali/check-tooling.sh [--json] [--strict]
 
-RECOMMENDED=(
-  docker
-  nuclei
-  ffuf
-  gobuster
-  whatweb
-  nikto
-  sqlmap
-  enum4linux-ng
-  netexec
-  smbclient
-  xfreerdp3
-)
+Read-only NetSec Agent V2 Kali tooling check.
 
-OPTIONAL=(
-  rustscan
-  masscan
-  pd-httpx
-  evil-winrm
-  msfrpcd
-)
+The script checks local command availability, versions, coarse identity, Python
+virtualenv status and Docker reachability. It does not scan targets, start
+services, call models, update templates, or change system packages.
 
-missing_required=0
-missing_recommended=0
-warnings=0
-
-check_cmd() {
-  local level="$1"
-  local cmd="$2"
-  local status="OK"
-  local path="-"
-  local version="-"
-
-  if command -v "$cmd" >/dev/null 2>&1; then
-    path="$(command -v "$cmd")"
-    case "$cmd" in
-      python3) version="$(python3 --version 2>&1 | head -n 1)" ;;
-      git) version="$(git --version 2>&1 | head -n 1)" ;;
-      curl) version="$(curl --version 2>&1 | head -n 1)" ;;
-      jq) version="$(jq --version 2>&1 | head -n 1)" ;;
-      rg) version="$(rg --version 2>&1 | head -n 1)" ;;
-      nmap) version="$(nmap --version 2>&1 | head -n 1)" ;;
-      msfconsole) version="$(msfconsole --version 2>&1 | head -n 1)" ;;
-      searchsploit) version="$(searchsploit 2>&1 | head -n 1)" ;;
-      docker) version="$(docker --version 2>&1 | head -n 1)" ;;
-      nuclei) version="$(nuclei -version 2>&1 | head -n 1)" ;;
-      ffuf) version="$(ffuf -V 2>&1 | head -n 1)" ;;
-      gobuster) version="$(gobuster version 2>&1 | head -n 1)" ;;
-      whatweb) version="$(whatweb --version 2>&1 | head -n 1)" ;;
-      nikto) version="$(nikto -Version 2>&1 | head -n 1)" ;;
-      sqlmap) version="$(sqlmap --version 2>&1 | head -n 1)" ;;
-      enum4linux-ng) version="$(enum4linux-ng --version 2>&1 | head -n 1)" ;;
-      netexec) version="$(netexec --version 2>&1 | head -n 1)" ;;
-      smbclient) version="$(smbclient --version 2>&1 | head -n 1)" ;;
-      xfreerdp3) version="$(xfreerdp3 /version 2>&1 | head -n 1)" ;;
-      rustscan) version="$(rustscan --version 2>&1 | head -n 1)" ;;
-      masscan) version="$(masscan --version 2>&1 | head -n 1)" ;;
-      pd-httpx)
-        raw_version="$(pd-httpx -version 2>&1 | head -n 20 | tr '\n' ' ')"
-        help_text="$(pd-httpx -h 2>&1 | head -n 80)"
-        if printf "%s\n%s\n" "$raw_version" "$help_text" | grep -Eqi "projectdiscovery|status-code|tech-detect|follow-redirects|json"; then
-          version="ProjectDiscovery httpx: $raw_version"
-        else
-          version="Present, but identity is unclear: $raw_version"
-          warnings=$((warnings + 1))
-        fi
-        ;;
-      evil-winrm) version="$(evil-winrm --version 2>&1 | head -n 1)" ;;
-      msfrpcd) version="$(msfrpcd -h 2>&1 | head -n 1)" ;;
-      *) version="$($cmd --version 2>&1 | head -n 1)" ;;
-    esac
-  else
-    status="MISSING"
-    if [[ "$level" == "required" ]]; then
-      missing_required=$((missing_required + 1))
-    elif [[ "$level" == "recommended" ]]; then
-      missing_recommended=$((missing_recommended + 1))
-    fi
-  fi
-
-  printf "%-12s %-18s %-8s %-34s %s\n" "$level" "$cmd" "$status" "$path" "$version"
+Options:
+  --json    Emit a machine-readable netsec.v2.kali_tooling_check/1 payload.
+  --strict  Return non-zero when recommended tools or identity warnings exist.
+EOF
 }
 
-printf "%-12s %-18s %-8s %-34s %s\n" "level" "command" "status" "path" "version"
-printf "%-12s %-18s %-8s %-34s %s\n" "-----" "-------" "------" "----" "-------"
-
-for cmd in "${REQUIRED[@]}"; do
-  check_cmd "required" "$cmd"
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --json)
+      FORMAT="json"
+      shift
+      ;;
+    --strict)
+      STRICT=1
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "Unknown argument: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
 done
 
-for cmd in "${RECOMMENDED[@]}"; do
-  check_cmd "recommended" "$cmd"
-done
-
-for cmd in "${OPTIONAL[@]}"; do
-  check_cmd "optional" "$cmd"
-done
-
-echo
-echo "[*] Python virtual environment check"
-if [[ -n "${VIRTUAL_ENV:-}" ]]; then
-  echo "[+] Active venv: $VIRTUAL_ENV"
-else
-  echo "[!] No active venv detected. Expected workflow:"
-  echo "    python3 -m venv .venv"
-  echo "    source .venv/bin/activate"
-fi
-
-echo
-echo "[*] Docker permission check"
-if command -v docker >/dev/null 2>&1; then
-  if docker info >/dev/null 2>&1; then
-    echo "[+] Docker is reachable by current user."
+if ! command -v python3 >/dev/null 2>&1; then
+  if [[ "$FORMAT" == "json" ]]; then
+    cat <<'EOF'
+{
+  "schema_version": "netsec.v2.kali_tooling_check/1",
+  "status": "blocked",
+  "summary": {
+    "required_missing": 1,
+    "recommended_missing": 0,
+    "identity_warnings": 0,
+    "tools_checked": 1
+  },
+  "tools": [
+    {
+      "name": "python3",
+      "level": "required",
+      "stage": "runtime",
+      "present": false,
+      "install_hint": "Install python3, python3-venv and python3-pip through Kali apt."
+    }
+  ],
+  "operator_notes": [
+    "This shell fallback is read-only and target-agnostic."
+  ]
+}
+EOF
   else
-    echo "[!] Docker exists but current user may need sudo, service start, or docker group refresh."
+    echo "[!] python3 is missing. Install python3, python3-venv and python3-pip through Kali apt." >&2
   fi
-else
-  echo "[!] Docker command not found."
-fi
-
-echo
-if [[ "$missing_required" -gt 0 ]]; then
-  echo "[!] Missing required tools: $missing_required"
-  echo "[!] Install or fix required tools before Agent development."
   exit 1
 fi
 
-if [[ "$missing_recommended" -gt 0 ]]; then
-  echo "[!] Missing recommended tools: $missing_recommended"
-  echo "[!] Agent can start with reduced capability, but tool coverage will be weaker."
-else
-  echo "[+] Required and recommended tool checks passed."
-fi
+python3 - "$FORMAT" "$STRICT" <<'PY'
+from __future__ import annotations
 
-if [[ "$warnings" -gt 0 ]]; then
-  echo "[!] Tool identity warnings: $warnings"
-  echo "[!] Review same-name tools such as httpx/pd-httpx before exposing them to the Agent."
-fi
+import json
+import os
+import shutil
+import subprocess
+import sys
+from datetime import datetime, timezone
+from typing import Any
 
-echo "[+] Tooling check complete."
+
+fmt = sys.argv[1]
+strict = sys.argv[2] == "1"
+
+
+TOOLS: list[dict[str, Any]] = [
+    {
+        "name": "python3",
+        "level": "required",
+        "stage": "runtime",
+        "verify": ["python3", "--version"],
+        "install_hint": "Install python3, python3-venv and python3-pip through Kali apt.",
+    },
+    {
+        "name": "git",
+        "level": "required",
+        "stage": "runtime",
+        "verify": ["git", "--version"],
+        "install_hint": "Install git through Kali apt.",
+    },
+    {
+        "name": "curl",
+        "level": "required",
+        "stage": "runtime",
+        "verify": ["curl", "--version"],
+        "install_hint": "Install curl through Kali apt.",
+    },
+    {
+        "name": "jq",
+        "level": "required",
+        "stage": "runtime",
+        "verify": ["jq", "--version"],
+        "install_hint": "Install jq through Kali apt for API/debug workflows.",
+    },
+    {
+        "name": "rg",
+        "level": "required",
+        "stage": "runtime",
+        "verify": ["rg", "--version"],
+        "install_hint": "Install ripgrep through Kali apt.",
+    },
+    {
+        "name": "subfinder",
+        "level": "recommended",
+        "stage": "passive_discovery",
+        "verify": ["subfinder", "-version"],
+        "install_hint": "Install ProjectDiscovery subfinder from a pinned release or go install.",
+    },
+    {
+        "name": "amass",
+        "level": "recommended",
+        "stage": "passive_discovery",
+        "verify": ["amass", "-version"],
+        "install_hint": "Install OWASP Amass through Kali apt or upstream release.",
+    },
+    {
+        "name": "httpx",
+        "level": "recommended",
+        "stage": "web_surface",
+        "verify": ["httpx", "-version"],
+        "identity": "projectdiscovery_httpx",
+        "install_hint": "Install ProjectDiscovery httpx; verify it is not a same-name Python utility.",
+    },
+    {
+        "name": "tlsx",
+        "level": "recommended",
+        "stage": "web_surface",
+        "verify": ["tlsx", "-version"],
+        "install_hint": "Install ProjectDiscovery tlsx from a pinned release or go install.",
+    },
+    {
+        "name": "wafw00f",
+        "level": "recommended",
+        "stage": "boundary_detection",
+        "verify": ["wafw00f", "--version"],
+        "install_hint": "Install wafw00f through Kali apt or pipx.",
+    },
+    {
+        "name": "cdncheck",
+        "level": "recommended",
+        "stage": "boundary_detection",
+        "verify": ["cdncheck", "-version"],
+        "install_hint": "Install ProjectDiscovery cdncheck from a pinned release or go install.",
+    },
+    {
+        "name": "katana",
+        "level": "recommended",
+        "stage": "web_surface",
+        "verify": ["katana", "-version"],
+        "install_hint": "Install ProjectDiscovery katana for safe URL/path crawling.",
+    },
+    {
+        "name": "nuclei",
+        "level": "recommended",
+        "stage": "safe_validation",
+        "verify": ["nuclei", "-version"],
+        "install_hint": "Install ProjectDiscovery nuclei and keep safe templates pinned/updated.",
+    },
+    {
+        "name": "naabu",
+        "level": "recommended",
+        "stage": "web_surface_host_bridge",
+        "verify": ["naabu", "-version"],
+        "install_hint": "Install ProjectDiscovery naabu for bounded approved-asset port discovery.",
+    },
+    {
+        "name": "nmap",
+        "level": "required",
+        "stage": "web_surface_host_bridge",
+        "verify": ["nmap", "--version"],
+        "install_hint": "Install nmap through Kali apt.",
+    },
+    {
+        "name": "whatweb",
+        "level": "recommended",
+        "stage": "host_stage_fingerprinting",
+        "verify": ["whatweb", "--version"],
+        "install_hint": "Install whatweb through Kali apt.",
+    },
+    {
+        "name": "msfconsole",
+        "level": "required",
+        "stage": "host_stage_validation",
+        "verify": ["msfconsole", "--version"],
+        "install_hint": "Install metasploit-framework through Kali apt.",
+    },
+    {
+        "name": "msfrpcd",
+        "level": "recommended",
+        "stage": "host_stage_validation",
+        "verify": ["msfrpcd", "-h"],
+        "install_hint": "Install metasploit-framework and confirm msfrpcd is on PATH.",
+    },
+    {
+        "name": "searchsploit",
+        "level": "recommended",
+        "stage": "host_stage_validation",
+        "verify": ["searchsploit"],
+        "install_hint": "Install exploitdb/searchsploit through Kali apt.",
+    },
+    {
+        "name": "docker",
+        "level": "optional",
+        "stage": "sandbox",
+        "verify": ["docker", "--version"],
+        "install_hint": "Install Docker only if sandboxed browser/tool workers are enabled.",
+    },
+    {
+        "name": "ffuf",
+        "level": "optional",
+        "stage": "web_surface",
+        "verify": ["ffuf", "-V"],
+        "install_hint": "Install ffuf for optional content discovery workers.",
+    },
+    {
+        "name": "gobuster",
+        "level": "optional",
+        "stage": "web_surface",
+        "verify": ["gobuster", "version"],
+        "install_hint": "Install gobuster for optional content discovery workers.",
+    },
+    {
+        "name": "sqlmap",
+        "level": "optional",
+        "stage": "web_candidate_followup",
+        "verify": ["sqlmap", "--version"],
+        "install_hint": "Install sqlmap only for explicitly approved follow-up validation.",
+    },
+    {
+        "name": "enum4linux-ng",
+        "level": "optional",
+        "stage": "host_stage_aux",
+        "verify": ["enum4linux-ng", "--version"],
+        "install_hint": "Install enum4linux-ng for optional SMB enumeration.",
+    },
+    {
+        "name": "netexec",
+        "level": "optional",
+        "stage": "host_stage_aux",
+        "verify": ["netexec", "--version"],
+        "install_hint": "Install NetExec for optional authenticated service checks.",
+    },
+    {
+        "name": "smbclient",
+        "level": "optional",
+        "stage": "host_stage_aux",
+        "verify": ["smbclient", "--version"],
+        "install_hint": "Install smbclient through Kali apt.",
+    },
+    {
+        "name": "xfreerdp3",
+        "level": "optional",
+        "stage": "host_stage_aux",
+        "verify": ["xfreerdp3", "/version"],
+        "install_hint": "Install FreeRDP if RDP validation is in scope.",
+    },
+]
+
+
+def run_version(argv: list[str], timeout: float = 5.0) -> tuple[str, str]:
+    try:
+        completed = subprocess.run(
+            argv,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=timeout,
+            check=False,
+        )
+    except Exception as exc:  # noqa: BLE001 - verifier reports operator-facing failure.
+        return "", f"{type(exc).__name__}: {exc}"
+    output = " ".join(line.strip() for line in completed.stdout.splitlines() if line.strip())
+    return output[:500], ""
+
+
+def identity_check(tool: dict[str, Any], version: str) -> tuple[str, str]:
+    identity = str(tool.get("identity") or "")
+    if identity != "projectdiscovery_httpx":
+        return "ok", ""
+    help_text, help_error = run_version(["httpx", "-h"], timeout=5.0)
+    combined = f"{version}\n{help_text}".lower()
+    markers = ("projectdiscovery", "status-code", "tech-detect", "follow-redirects", "json")
+    if any(marker in combined for marker in markers) and not help_error:
+        return "ok", ""
+    return (
+        "warn",
+        "httpx exists but does not look like ProjectDiscovery httpx; install/pin the correct binary before exposing it to the Agent.",
+    )
+
+
+def check_tool(tool: dict[str, Any]) -> dict[str, Any]:
+    name = str(tool["name"])
+    path = shutil.which(name)
+    present = path is not None
+    version = ""
+    warning = ""
+    error = ""
+    identity_status = "not_checked"
+    if present:
+        version, error = run_version(list(tool.get("verify") or [name, "--version"]))
+        if tool.get("identity"):
+            identity_status, warning = identity_check(tool, version)
+    return {
+        "name": name,
+        "level": tool["level"],
+        "stage": tool["stage"],
+        "present": present,
+        "path": path or "",
+        "version": version,
+        "verify_command": " ".join(tool.get("verify") or [name, "--version"]),
+        "identity_status": identity_status,
+        "warning": warning,
+        "error": error,
+        "install_hint": tool["install_hint"],
+    }
+
+
+rows = [check_tool(tool) for tool in TOOLS]
+missing_required = [row for row in rows if row["level"] == "required" and not row["present"]]
+missing_recommended = [row for row in rows if row["level"] == "recommended" and not row["present"]]
+identity_warnings = [row for row in rows if row["warning"]]
+
+docker_status = {
+    "present": shutil.which("docker") is not None,
+    "reachable": False,
+    "warning": "",
+}
+if docker_status["present"]:
+    try:
+        subprocess.run(["docker", "info"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=True)
+        docker_status["reachable"] = True
+    except Exception:
+        docker_status["warning"] = "Docker exists but is not reachable by the current user; start service or refresh group/sudo settings if sandbox workers are enabled."
+else:
+    docker_status["warning"] = "Docker is optional unless sandbox/browser workers are enabled."
+
+venv_status = {
+    "active": bool(os.environ.get("VIRTUAL_ENV")),
+    "path": os.environ.get("VIRTUAL_ENV", ""),
+    "expected_workflow": "Create .venv, activate it, then install repository requirements during bootstrap.",
+}
+
+status = "ok"
+if missing_required:
+    status = "blocked"
+elif strict and (missing_recommended or identity_warnings):
+    status = "blocked"
+elif missing_recommended or identity_warnings or docker_status["warning"]:
+    status = "warn"
+
+payload = {
+    "schema_version": "netsec.v2.kali_tooling_check/1",
+    "generated_at": datetime.now(timezone.utc).isoformat(),
+    "status": status,
+    "strict": strict,
+    "reference_commands": [
+        "nmap --version",
+        "msfconsole --version",
+        "nuclei -version",
+        "subfinder -version",
+    ],
+    "summary": {
+        "required_missing": len(missing_required),
+        "recommended_missing": len(missing_recommended),
+        "identity_warnings": len(identity_warnings),
+        "tools_checked": len(rows),
+    },
+    "tools": rows,
+    "venv": venv_status,
+    "docker": docker_status,
+    "operator_notes": [
+        "This check is read-only and target-agnostic.",
+        "Install missing Kali packages with apt install, upstream pinned releases, or project-specific package managers according to the stage hint.",
+        "Local Kali scanners and shell/file/search capabilities are native Tool Runtime adapters, not internal MCP servers.",
+        "External MCP connectors are optional and should be configured/reviewed separately in the Web UI.",
+    ],
+}
+
+if fmt == "json":
+    print(json.dumps(payload, indent=2, ensure_ascii=False))
+else:
+    print("[*] NetSec Agent V2 Kali tooling check")
+    print("[*] Read-only: no scans, no package installs, no model calls, no service starts.")
+    print()
+    print(f"{'level':<12} {'stage':<26} {'command':<18} {'status':<10} {'path':<36} version")
+    print(f"{'-----':<12} {'-----':<26} {'-------':<18} {'------':<10} {'----':<36} -------")
+    for row in rows:
+        row_status = "OK" if row["present"] and not row["warning"] else ("WARN" if row["present"] else "MISSING")
+        print(
+            f"{row['level']:<12} {row['stage']:<26} {row['name']:<18} {row_status:<10} "
+            f"{(row['path'] or '-'):<36} {row['version'] or row['warning'] or row['install_hint']}"
+        )
+    print()
+    if venv_status["active"]:
+        print(f"[+] Active venv: {venv_status['path']}")
+    else:
+        print(f"[!] No active venv detected. Expected: {venv_status['expected_workflow']}")
+    if docker_status["warning"]:
+        print(f"[!] Docker: {docker_status['warning']}")
+    else:
+        print("[+] Docker is reachable by current user.")
+    print()
+    print(
+        "[*] Summary: "
+        f"required_missing={len(missing_required)}, "
+        f"recommended_missing={len(missing_recommended)}, "
+        f"identity_warnings={len(identity_warnings)}, "
+        f"status={status}"
+    )
+    if missing_required:
+        print("[!] Required tools missing:")
+        for row in missing_required:
+            print(f"    - {row['name']} ({row['stage']}): {row['install_hint']}")
+    if missing_recommended:
+        print("[!] Recommended tools missing; Agent can start, but capability will be reduced:")
+        for row in missing_recommended:
+            print(f"    - {row['name']} ({row['stage']}): {row['install_hint']}")
+    if identity_warnings:
+        print("[!] Tool identity warnings:")
+        for row in identity_warnings:
+            print(f"    - {row['name']}: {row['warning']}")
+
+raise SystemExit(1 if status == "blocked" else 0)
+PY

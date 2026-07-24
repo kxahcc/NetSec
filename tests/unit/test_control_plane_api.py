@@ -293,6 +293,14 @@ def test_control_plane_api_runs_engagement_asset_approval_and_selection_flow() -
     assert "web_surface.assessed" not in streamed.text
     assert "event: cursor_reset" in reset_stream.text
     assert "event: agent_event" in reset_stream.text
+    with client.websocket_connect("/engagements/eng-1/events:ws?max_events=1&idle_timeout_seconds=0") as websocket:
+        opened = websocket.receive_json()
+        message = websocket.receive_json()
+        closed = websocket.receive_json()
+    assert opened["type"] == "stream_opened"
+    assert message["type"] == "agent_event"
+    assert message["event"]["event_type"] == "engagement.created"
+    assert closed["type"] == "stream_closed"
 
 
 def test_control_plane_api_plans_operator_intake_from_natural_language() -> None:
@@ -319,6 +327,12 @@ def test_control_plane_api_plans_operator_intake_from_natural_language() -> None
     assert payload["intake_route"]["schema_version"] == "netsec.agent_intake_route/1"
     assert payload["intake_route"]["recommended_start_phase"] == payload["start_phase"]
     assert payload["intake_route"]["recommended_agent_role"] == "web_asset_intelligence"
+    assert payload["intake_route"]["decision_envelope"]["schema_version"] == "netsec.agent_intake_decision_envelope/1"
+    assert payload["intake_route"]["decision_envelope"]["decision_owner"] in {
+        "deterministic_fallback",
+        "llm_supervisor",
+    }
+    assert "target_locked_to_supplied_or_approved_assets" in payload["intake_route"]["decision_envelope"]["platform_invariants"]
     assert "example.com" in payload["engagement_request"]["root_domains"]
     assert any(target["target_type"] == "url" and target["port"] == 8080 for target in payload["targets"])
     assert any(item["asset_type"] == "url" for item in payload["initial_discoveries"])

@@ -362,6 +362,9 @@ def test_intake_router_classifies_natural_language_entry_points() -> None:
     assert any(target.target_type == "service" and target.port == 8443 for target in service_route.target_hints)
     assert service_route.requires_scope_confirmation is True
     assert service_route.direct_host_requires_web_assessment is False
+    assert service_route.decision_envelope.schema_version == "netsec.agent_intake_decision_envelope/1"
+    assert service_route.decision_envelope.decision_owner == "deterministic_fallback"
+    assert "target_locked_to_supplied_or_approved_assets" in service_route.decision_envelope.platform_invariants
     assert url_route.recommended_start_phase == "web_surface_assessment"
 
 
@@ -386,6 +389,9 @@ def test_intake_router_prefers_structured_llm_decision_when_available() -> None:
     assert route.recommended_agent_role == "web_asset_intelligence"
     assert any(target.value == "portal.example.test" for target in route.target_hints)
     assert "llm_web_surface_judgement" in route.route_factors
+    assert route.decision_envelope.decision_owner == "llm_supervisor"
+    assert route.decision_envelope.llm_first is True
+    assert route.decision_envelope.fallback_used is False
 
 
 def test_global_state_maps_to_langgraph_state_without_losing_agent_controls() -> None:

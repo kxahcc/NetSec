@@ -78,12 +78,16 @@ def test_conformance_report_tracks_expected_vs_implemented_flow() -> None:
     assert payload["overall_status"] in {"aligned", "partially_aligned"}
     assert payload["alignment_score"] >= early_payload["alignment_score"]
     capabilities = {item["capability_id"]: item for item in payload["capabilities"]}
+    assert capabilities["cap.llm_first_decision_envelope"]["status"] in {"missing", "partial", "met"}
     assert capabilities["cap.two_stage_flow"]["status"] == "met"
     assert capabilities["cap.scope_approval_gate"]["status"] == "met"
     assert capabilities["cap.web_asset_intelligence"]["status"] == "met"
     assert capabilities["cap.offline_eval_replay"]["status"] == "met"
     assert capabilities["cap.host_pentest_agent_adapter"]["status"] in {"partial", "needs_runtime_validation"}
+    assert capabilities["cap.host_proof_loop_migration"]["status"] in {"partial", "needs_runtime_validation", "missing"}
+    assert capabilities["cap.long_task_session_runtime"]["status"] in {"partial", "needs_runtime_validation"}
     assert "agent_context_file=True" in capabilities["cap.host_pentest_agent_adapter"]["evidence"]
+    assert "websocket_endpoint=/engagements/{engagement_id}/events:ws" in capabilities["cap.long_task_session_runtime"]["evidence"]
     assert payload["maintenance_notes"]
 
 

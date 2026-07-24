@@ -446,6 +446,14 @@ function objectValue(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 }
 
+function parseStreamJson(value: unknown): Record<string, unknown> | null {
+  try {
+    return objectValue(JSON.parse(String(value || "{}")));
+  } catch {
+    return null;
+  }
+}
+
 function stringArrayValue(value: unknown, limit = 8): string[] {
   return Array.isArray(value) ? value.map((item) => String(item)).filter(Boolean).slice(0, limit) : [];
 }
@@ -1159,7 +1167,8 @@ export default function App() {
   const [events, setEvents] = useState<AgentEvent[]>([]);
   const [eventCursor, setEventCursor] = useState("");
   const [liveEventsEnabled, setLiveEventsEnabled] = useState(true);
-  const [eventFeedTransport, setEventFeedTransport] = useState<"sse" | "poll">("sse");
+  const [eventFeedTransport, setEventFeedTransport] = useState<"websocket" | "sse" | "poll">("websocket");
+  const [eventStreamReconnectTick, setEventStreamReconnectTick] = useState(0);
   const [eventStreamConnected, setEventStreamConnected] = useState(false);
   const [eventFeedStatus, setEventFeedStatus] = useState({
     lastPollAt: "",
@@ -1481,6 +1490,141 @@ export default function App() {
   }, [currentEngagementId, eventCursor, eventFeedTransport, liveEventsEnabled]);
 
   useEffect(() => {
+    if (!currentEngagementId || !liveEventsEnabled || eventFeedTransport !== "websocket") {
+      setEventStreamConnected(false);
+      return;
+    }
+    if (typeof window === "undefined" || typeof window.WebSocket === "undefined") {
+      setEventFeedStatus((current) => ({
+        ...current,
+        error: "WebSocket is not available; switch to SSE or poll transport.",
+      }));
+      return;
+    }
+    let closed = false;
+    let reconnectTimer: number | null = null;
+    const scheduleReconnect = (reason: string) => {
+      if (closed) {
+        return;
+      }
+      setEventStreamConnected(false);
+      setEventFeedStatus((current) => ({
+        ...current,
+        lastPollAt: new Date().toISOString(),
+        error: reason,
+      }));
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+      }
+      reconnectTimer = window.setTimeout(() => {
+        if (!closed && liveEventsEnabled && eventFeedTransport === "websocket") {
+          setEventStreamReconnectTick((current) => current + 1);
+        }
+      }, 1500);
+    };
+    const socket = new window.WebSocket(
+      api.eventsWebSocketUrl(currentEngagementId, {
+        afterEventId: eventCursorRef.current || null,
+        maxEvents: 1000,
+        idleTimeoutSeconds: 120,
+        pollIntervalSeconds: 1,
+      }),
+    );
+    socket.onopen = () => {
+      if (closed) {
+        return;
+      }
+      setEventStreamConnected(true);
+      setEventFeedStatus((current) => ({
+        ...current,
+        lastPollAt: new Date().toISOString(),
+        error: "",
+      }));
+    };
+    socket.onmessage = (message) => {
+      const data = parseStreamJson(message.data);
+      if (!data) {
+        scheduleReconnect("WebSocket stream returned malformed JSON; reconnecting from the last event cursor.");
+        return;
+      }
+      const type = String(data?.type || "");
+      if (type === "agent_event") {
+        const event = objectValue(data?.event) as unknown as AgentEvent | null;
+        const cursor = String(data?.cursor || event?.event_id || "");
+        if (!event?.event_id) {
+          return;
+        }
+        eventCursorRef.current = cursor || event.event_id;
+        setEventCursor(eventCursorRef.current);
+        setEvents((current) => mergeEvents(current, [event]));
+        setEventFeedStatus((current) => ({
+          ...current,
+          lastPollAt: new Date().toISOString(),
+          lastNewEventCount: 1,
+          totalEventCount: current.totalEventCount + 1,
+          hasMore: Boolean(data?.has_more),
+          cursorFound: true,
+          error: "",
+        }));
+        scheduleSilentEngagementRefresh(currentEngagementId);
+        return;
+      }
+      if (type === "cursor_reset") {
+        setEventFeedStatus((current) => ({
+          ...current,
+          lastPollAt: new Date().toISOString(),
+          lastNewEventCount: numberValue(data?.recovered_event_count, 0),
+          totalEventCount: numberValue(data?.total_event_count, current.totalEventCount),
+          hasMore: false,
+          cursorFound: false,
+          error: "",
+        }));
+        return;
+      }
+      if (type === "heartbeat" || type === "stream_opened") {
+        const cursor = String(data?.cursor || eventCursorRef.current || "");
+        if (cursor) {
+          eventCursorRef.current = cursor;
+          setEventCursor(cursor);
+        }
+        setEventFeedStatus((current) => ({
+          ...current,
+          lastPollAt: new Date().toISOString(),
+          totalEventCount: numberValue(data?.total_event_count, current.totalEventCount),
+          error: "",
+        }));
+        return;
+      }
+      if (type === "stream_closed") {
+        scheduleReconnect("WebSocket stream reached its idle/max-events boundary; reconnecting from the last cursor.");
+        return;
+      }
+      if (type === "stream_error") {
+        scheduleReconnect(String(data?.error || "WebSocket stream error; reconnecting."));
+      }
+    };
+    socket.onerror = () => {
+      if (closed) {
+        return;
+      }
+      scheduleReconnect("WebSocket stream interrupted; reconnecting from the last event cursor.");
+    };
+    socket.onclose = () => {
+      if (!closed) {
+        scheduleReconnect("WebSocket stream closed; reconnecting from the last event cursor.");
+      }
+    };
+    return () => {
+      closed = true;
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+      }
+      socket.close();
+      setEventStreamConnected(false);
+    };
+  }, [currentEngagementId, eventFeedTransport, eventStreamReconnectTick, liveEventsEnabled]);
+
+  useEffect(() => {
     if (!currentEngagementId || !liveEventsEnabled || eventFeedTransport !== "sse") {
       setEventStreamConnected(false);
       return;
@@ -1513,7 +1657,15 @@ export default function App() {
       }));
     };
     source.addEventListener("agent_event", (message) => {
-      const data = objectValue(JSON.parse(message.data));
+      const data = parseStreamJson(message.data);
+      if (!data) {
+        setEventFeedStatus((current) => ({
+          ...current,
+          lastPollAt: new Date().toISOString(),
+          error: "SSE agent_event payload was malformed; EventSource will continue from the last cursor.",
+        }));
+        return;
+      }
       const event = objectValue(data?.event) as unknown as AgentEvent | null;
       const cursor = String(data?.cursor || event?.event_id || "");
       if (!event?.event_id) {
@@ -1534,7 +1686,10 @@ export default function App() {
       scheduleSilentEngagementRefresh(currentEngagementId);
     });
     source.addEventListener("cursor_reset", (message) => {
-      const data = objectValue(JSON.parse(message.data));
+      const data = parseStreamJson(message.data);
+      if (!data) {
+        return;
+      }
       setEventFeedStatus((current) => ({
         ...current,
         lastPollAt: new Date().toISOString(),
@@ -1546,7 +1701,10 @@ export default function App() {
       }));
     });
     source.addEventListener("heartbeat", (message) => {
-      const data = objectValue(JSON.parse(message.data));
+      const data = parseStreamJson(message.data);
+      if (!data) {
+        return;
+      }
       const cursor = String(data?.cursor || eventCursorRef.current || "");
       if (cursor) {
         eventCursorRef.current = cursor;
@@ -4191,6 +4349,7 @@ export default function App() {
                     <span>{operatorIntakePlan.runtime_config.online_search_default} search</span>
                     <span>{operatorIntakePlan.runtime_config.skill_loading_default} skills</span>
                     <span>{operatorIntakePlan.runtime_config.use_context_cache ? "cache on" : "cache off"}</span>
+                    <span>{operatorIntakePlan.intake_route.decision_envelope.decision_owner}</span>
                   </div>
                   <div className="intake-grid">
                     <div>
@@ -4221,6 +4380,30 @@ export default function App() {
                             <small>{card.options.join(" / ")}</small>
                           </div>
                         ))}
+                      </div>
+                    </div>
+                    <div>
+                      <h3>LLM-first decision trace</h3>
+                      <div className="compact-list">
+                        <p>
+                          <strong>{operatorIntakePlan.intake_route.decision_envelope.decision_backend}</strong>
+                          <span>
+                            owner {operatorIntakePlan.intake_route.decision_envelope.decision_owner} / confidence{" "}
+                            {operatorIntakePlan.intake_route.routing_confidence.toFixed(2)}
+                          </span>
+                        </p>
+                        <p>
+                          <strong>Decision space</strong>
+                          <span>{operatorIntakePlan.intake_route.decision_envelope.allowed_decision_space.join(" / ")}</span>
+                        </p>
+                        <p>
+                          <strong>Trace</strong>
+                          <span>{operatorIntakePlan.intake_route.decision_envelope.reasoning_trace.slice(0, 6).join(" / ")}</span>
+                        </p>
+                        <p>
+                          <strong>Repair hint</strong>
+                          <span>{operatorIntakePlan.intake_route.decision_envelope.repair_hint}</span>
+                        </p>
                       </div>
                     </div>
                     <div>
@@ -10570,8 +10753,24 @@ export default function App() {
             <Badge tone={liveEventsEnabled && !eventFeedStatus.error ? "ok" : eventFeedStatus.error ? "danger" : "neutral"}>
               {liveEventsEnabled ? "live" : "paused"}
             </Badge>
-            <Badge tone={eventFeedTransport === "sse" && eventStreamConnected ? "ok" : eventFeedTransport === "sse" ? "warn" : "neutral"}>
-              {eventFeedTransport === "sse" ? (eventStreamConnected ? "sse connected" : "sse") : "poll"}
+            <Badge
+              tone={
+                eventFeedTransport !== "poll" && eventStreamConnected
+                  ? "ok"
+                  : eventFeedTransport !== "poll"
+                    ? "warn"
+                    : "neutral"
+              }
+            >
+              {eventFeedTransport === "websocket"
+                ? eventStreamConnected
+                  ? "ws connected"
+                  : "websocket"
+                : eventFeedTransport === "sse"
+                  ? eventStreamConnected
+                    ? "sse connected"
+                    : "sse"
+                  : "poll"}
             </Badge>
             {eventFeedStatus.hasMore ? <Badge tone="warn">more</Badge> : null}
             {!eventFeedStatus.cursorFound ? <Badge tone="warn">cursor reset</Badge> : null}
@@ -10587,9 +10786,10 @@ export default function App() {
             </label>
             <select
               value={eventFeedTransport}
-              onChange={(event) => setEventFeedTransport(event.target.value as "sse" | "poll")}
+              onChange={(event) => setEventFeedTransport(event.target.value as "websocket" | "sse" | "poll")}
               aria-label="Event feed transport"
             >
+              <option value="websocket">WebSocket stream</option>
               <option value="sse">SSE stream</option>
               <option value="poll">Poll fallback</option>
             </select>

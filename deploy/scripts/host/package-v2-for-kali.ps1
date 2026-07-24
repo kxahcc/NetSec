@@ -34,6 +34,7 @@ try {
         "configs/tools.example.yaml",
         "deploy/README.md",
         "deploy/scripts/host/generate_v2_sbom.py",
+        "deploy/scripts/host/prepare-v2-kali-release.ps1",
         "deploy/scripts/kali/bootstrap-v2-control-plane.sh",
         "deploy/scripts/kali/check-tooling.sh",
         "deploy/scripts/kali/verify-v2-package.sh",
@@ -103,6 +104,7 @@ try {
             "python -m netsec_control_plane --host 127.0.0.1 --port 8765 --runtime-config configs/lab.local.yaml"
         )
         validation_commands = @(
+            "powershell -ExecutionPolicy Bypass -File deploy/scripts/host/prepare-v2-kali-release.ps1",
             "python -m pytest tests/unit/test_agent_framework.py --basetemp runtime/pytest-tmp",
             "python -m pytest tests/unit/test_control_plane_api.py --basetemp runtime/pytest-tmp-control",
             "npm --prefix apps/web run typecheck"

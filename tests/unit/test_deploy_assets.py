@@ -71,6 +71,7 @@ def test_windows_kali_package_script_embeds_manifest_and_sidecars() -> None:
     assert ".sha256" in script
     assert "git archive --format zip --output $archive HEAD" in script
     assert "Only committed tracked files from HEAD are packaged" in script
+    assert "prepare-v2-kali-release.ps1" in script
     assert "deploy/scripts/kali/verify-v2-package.sh" in script
     assert "docs/v2/Kali部署与人工验证指南.md" in script
     assert "artifacts/" in script
@@ -78,6 +79,23 @@ def test_windows_kali_package_script_embeds_manifest_and_sidecars() -> None:
     assert "ref/" in script
     assert "netsec_agent.egg-info/" in script
     assert ".venv/" in script
+
+
+def test_windows_kali_release_preflight_script_groups_windows_checks() -> None:
+    script = (REPO_ROOT / "deploy" / "scripts" / "host" / "prepare-v2-kali-release.ps1").read_text(
+        encoding="utf-8"
+    )
+
+    assert "netsec.v2.windows_kali_release_preflight/1" in script
+    assert "python -m compileall" in script
+    assert "tests/unit/test_agent_framework.py" in script
+    assert "tests/unit/test_control_plane_api.py" in script
+    assert "npm.cmd --prefix apps/web run typecheck" in script
+    assert "npm.cmd --prefix apps/web run build" in script
+    assert "package-v2-for-kali.ps1" in script
+    assert "NETSEC_V2_KALI_HANDOFF.md" in script
+    assert "git archive HEAD" in script
+    assert "uncommitted changes are never included unless committed first" in script
 
 
 def test_kali_package_verifier_is_read_only_and_checks_manifest() -> None:
@@ -95,6 +113,7 @@ def test_kali_package_verifier_is_read_only_and_checks_manifest() -> None:
     assert "check-tooling.sh" in verifier
     assert "run-agent-worker-service.sh" in verifier
     assert "run-worker-pool-service.sh" in verifier
+    assert "check-tooling.sh --json" in verifier
     assert "pip install" not in verifier
     assert "systemctl --user start" not in verifier
     assert "systemctl --user enable" not in verifier
@@ -110,6 +129,31 @@ def test_kali_bootstrap_runs_package_verifier_when_manifest_exists() -> None:
     assert '[[ -f "NETSEC_PACKAGE_MANIFEST.json" ]]' in bootstrap
     assert "bash deploy/scripts/kali/verify-v2-package.sh" in bootstrap
     assert "Package manifest not found; continuing as a source checkout/bootstrap run." in bootstrap
+
+
+def test_kali_tooling_checker_is_read_only_json_and_stage_aware() -> None:
+    checker = (REPO_ROOT / "deploy" / "scripts" / "kali" / "check-tooling.sh").read_text(encoding="utf-8")
+
+    assert "netsec.v2.kali_tooling_check/1" in checker
+    assert "--json" in checker
+    assert "--strict" in checker
+    assert "passive_discovery" in checker
+    assert "web_surface" in checker
+    assert "boundary_detection" in checker
+    assert "safe_validation" in checker
+    assert "host_stage_validation" in checker
+    assert "projectdiscovery_httpx" in checker
+    assert "native Tool Runtime adapters" in checker
+    assert "External MCP connectors are optional" in checker
+    assert "apt install" in checker
+    assert "nmap --version" in checker
+    assert "msfconsole --version" in checker
+    assert "nuclei -version" in checker
+    assert "subfinder -version" in checker
+    assert "does not scan targets" in checker or "no scans" in checker
+    assert "pip install" not in checker
+    assert "systemctl --user start" not in checker
+    assert "agent-runtime/worker-pool:tick" not in checker
 
 
 def test_generate_v2_sbom_from_python_and_web_manifests(tmp_path: Path) -> None:

@@ -43,14 +43,12 @@ python -m pytest --basetemp artifacts/pytest-tmp \
   tests/unit/test_stage_handoff_builder.py
 
 echo
-echo "Kali tool availability quick check:"
-for tool in subfinder amass httpx tlsx wafw00f cdncheck naabu nmap katana nuclei whatweb msfconsole ollama; do
-  if command -v "$tool" >/dev/null 2>&1; then
-    echo "  [ok] $tool"
-  else
-    echo "  [missing] $tool"
-  fi
-done
+echo "Kali native Tool Runtime availability quick check:"
+if ! bash deploy/scripts/kali/check-tooling.sh; then
+  echo
+  echo "[!] Tooling check reported missing required tools. Control plane bootstrap can still finish,"
+  echo "    but real Agent execution should stay in dry-run/replay until tooling readiness is fixed."
+fi
 
 cat <<EOF
 
@@ -81,6 +79,9 @@ Open on the Kali VM:
 
 After creating an engagement, inspect read-only deployment readiness with:
   curl http://${HOST}:${PORT}/engagements/<engagement_id>/readiness
+
+For machine-readable Kali Tool Runtime readiness:
+  bash deploy/scripts/kali/check-tooling.sh --json
 
 Keep HOST at 127.0.0.1 unless authentication is enabled.
 EOF

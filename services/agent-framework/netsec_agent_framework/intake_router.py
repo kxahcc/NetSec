@@ -43,6 +43,39 @@ class AgentIntakeTargetHint(BaseModel):
     evidence: str = ""
 
 
+class AgentIntakeDecisionEnvelope(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    schema_version: Literal["netsec.agent_intake_decision_envelope/1"] = "netsec.agent_intake_decision_envelope/1"
+    decision_owner: Literal["llm_supervisor", "operator_override", "deterministic_fallback", "invalid_llm_fallback"] = "deterministic_fallback"
+    decision_backend: IntakeRouterBackend = "deterministic_fallback"
+    llm_first: bool = False
+    fallback_used: bool = True
+    prompt_fingerprint: str = ""
+    allowed_decision_space: tuple[str, ...] = (
+        "asset_discovery",
+        "scope_confirmation",
+        "web_surface_assessment",
+        "host_pentest_direct_review",
+    )
+    context_inputs: tuple[str, ...] = (
+        "operator_message",
+        "candidate_target_facts",
+        "role_model_profile",
+        "knowledge_skill_snapshot",
+        "scope_policy_snapshot",
+    )
+    target_lock_summary: tuple[str, ...] = Field(default_factory=tuple)
+    platform_invariants: tuple[str, ...] = (
+        "operator_scope_confirmation_required",
+        "target_locked_to_supplied_or_approved_assets",
+        "evidence_claims_need_target_bound_refs",
+        "high_risk_execution_requires_explicit_gate",
+    )
+    reasoning_trace: tuple[str, ...] = Field(default_factory=tuple)
+    repair_hint: str = ""
+
+
 class AgentIntakeRoute(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -60,6 +93,7 @@ class AgentIntakeRoute(BaseModel):
     requires_scope_confirmation: bool = True
     should_seed_candidate_assets: bool = True
     direct_host_requires_web_assessment: bool = False
+    decision_envelope: AgentIntakeDecisionEnvelope = Field(default_factory=AgentIntakeDecisionEnvelope)
     llm_prompt_fingerprint: str = ""
     reasoning_summary: str = ""
     route_factors: tuple[str, ...] = Field(default_factory=tuple)
@@ -96,7 +130,8 @@ def route_operator_intake(
         prompt_fingerprint=prompt_fingerprint,
     )
     if preferred_start_phase != "auto":
-        return fallback.model_copy(update={"router_backend": "operator_override"})
+        route = fallback.model_copy(update={"router_backend": "operator_override"})
+        return route.model_copy(update={"decision_envelope": _decision_envelope_for_route(route)})
     if llm_router is None:
         return fallback
     try:
@@ -112,12 +147,13 @@ def route_operator_intake(
             }
         )
     except Exception as exc:
-        return fallback.model_copy(
+        route = fallback.model_copy(
             update={
                 "router_backend": "invalid_llm_fallback",
                 "warnings": (*fallback.warnings, f"LLM intake router output was invalid; deterministic fallback used: {type(exc).__name__}."),
             }
         )
+        return route.model_copy(update={"decision_envelope": _decision_envelope_for_route(route)})
     return _safety_patch_route(route, fallback=fallback)
 
 
@@ -136,7 +172,7 @@ def _deterministic_route(
     blockers: list[str] = []
     if not targets:
         blockers.append("No domain, CIDR, ASN, URL, IP, or service target was recognized.")
-    return AgentIntakeRoute(
+    route = AgentIntakeRoute(
         message_hash=_sha256(message),
         normalized_goal=message,
         router_backend=backend,
@@ -154,6 +190,7 @@ def _deterministic_route(
         blockers=tuple(blockers),
         next_actions=_next_actions(start_phase),
     )
+    return route.model_copy(update={"decision_envelope": _decision_envelope_for_route(route)})
 
 
 def _safety_patch_route(route: AgentIntakeRoute, *, fallback: AgentIntakeRoute) -> AgentIntakeRoute:
@@ -171,7 +208,7 @@ def _safety_patch_route(route: AgentIntakeRoute, *, fallback: AgentIntakeRoute) 
         factors.append("cidr_asn_host_route_repaired")
     if not target_hints:
         blockers.append("No validated target hints were available after LLM routing.")
-    return route.model_copy(
+    patched = route.model_copy(
         update={
             "recommended_start_phase": phase,
             "recommended_agent_role": _agent_role(phase),
@@ -187,6 +224,51 @@ def _safety_patch_route(route: AgentIntakeRoute, *, fallback: AgentIntakeRoute) 
             "blockers": tuple(_dedupe(blockers)),
             "next_actions": _next_actions(phase),
         }
+    )
+    return patched.model_copy(update={"decision_envelope": _decision_envelope_for_route(patched)})
+
+
+def _decision_envelope_for_route(route: AgentIntakeRoute) -> AgentIntakeDecisionEnvelope:
+    backend = route.router_backend
+    owner: Literal["llm_supervisor", "operator_override", "deterministic_fallback", "invalid_llm_fallback"]
+    if backend == "llm_structured":
+        owner = "llm_supervisor"
+    elif backend == "operator_override":
+        owner = "operator_override"
+    elif backend == "invalid_llm_fallback":
+        owner = "invalid_llm_fallback"
+    else:
+        owner = "deterministic_fallback"
+    fallback_used = backend in {"deterministic_fallback", "invalid_llm_fallback"}
+    trace = tuple(
+        _dedupe(
+            [
+                f"backend={backend}",
+                f"phase={route.recommended_start_phase}",
+                f"role={route.recommended_agent_role}",
+                f"intent={route.inferred_intent}",
+                f"confidence={route.routing_confidence:.2f}",
+                *route.route_factors,
+            ]
+        )
+    )
+    return AgentIntakeDecisionEnvelope(
+        decision_owner=owner,
+        decision_backend=backend,
+        llm_first=backend == "llm_structured",
+        fallback_used=fallback_used,
+        prompt_fingerprint=route.llm_prompt_fingerprint,
+        target_lock_summary=tuple(f"{target.target_type}:{target.value}" for target in route.target_hints[:8]),
+        reasoning_trace=trace,
+        repair_hint=(
+            "Configure a Supervisor model route and retry planning if deterministic fallback was not intended."
+            if backend == "deterministic_fallback"
+            else (
+                "Inspect model JSON output and retry; deterministic fallback preserved target-lock semantics."
+                if backend == "invalid_llm_fallback"
+                else "Review confirmation cards, then commit the plan or adjust the operator request."
+            )
+        ),
     )
 
 
