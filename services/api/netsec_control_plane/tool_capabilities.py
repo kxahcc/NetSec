@@ -807,7 +807,7 @@ def _tool_group_for_registry_tool(tool_id: str, category: str) -> str:
         return "poc_validation"
     if "impact" in normalized:
         return "impact_proposal"
-    if "nmap" in normalized or "rustscan" in normalized or "masscan" in normalized:
+    if "nmap" in normalized or "rustscan" in normalized or "masscan" in normalized or "fscan" in normalized:
         return "service_recheck"
     if any(item in normalized for item in ("http", "curl", "whatweb", "web", "nikto", "ffuf", "gobuster", "ferox")):
         return "web_surface_safe_probe"
@@ -847,6 +847,9 @@ def _install_hint(binary: str) -> str | None:
         "nuclei": "Install ProjectDiscovery nuclei and templates, then run nuclei -version.",
         "naabu": "Install ProjectDiscovery naabu, then run naabu -version.",
         "nmap": "Install nmap from Kali apt, then run nmap --version.",
+        "rustscan": "Install rustscan from Kali apt, Cargo, or a pinned upstream release, then run rustscan --version.",
+        "fscan": "Install fscan from a reviewed upstream release or local Kali tools directory, ensure it is on PATH, then run fscan -h.",
+        "masscan": "Install masscan from Kali apt and keep rates bounded by policy, then run masscan --version.",
         "msfconsole": "Install metasploit-framework and configure integrations.metasploit in configs/lab.local.yaml.",
         "msfrpcd": "Install metasploit-framework and configure local msfrpcd RPC credentials.",
     }

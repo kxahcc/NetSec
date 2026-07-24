@@ -13,7 +13,7 @@
 | PostgreSQL/pgvector | 可选/后续生产化验证 | 生产级数据库与向量库方向；当前首测不必卡在这一步 |
 | Ollama + bge-m3 | 可选但推荐 | 本地 Knowledge embedding/reindex |
 | LLM provider/API key | 真实 Agent 必须 | DeepSeek、OpenAI-compatible、Ollama、vLLM、OpenRouter 等 provider |
-| Kali 安全工具 | 真实工具执行必须 | subfinder、httpx、nmap、nuclei、katana、Metasploit 等 |
+| Kali 安全工具 | 真实工具执行必须 | subfinder、httpx、nmap、rustscan、fscan、nuclei、katana、Metasploit 等 |
 
 当前结论：
 
@@ -388,7 +388,7 @@ python -m netsec_control_plane \
 ```bash
 sudo apt install -y \
   nmap whatweb wafw00f amass metasploit-framework exploitdb \
-  ffuf gobuster sqlmap smbclient
+  ffuf gobuster sqlmap smbclient masscan
 ```
 
 安装 ProjectDiscovery 工具。Go 方式示例：
@@ -427,6 +427,22 @@ ln -sf "$HOME/go/bin/httpx" "$HOME/.local/bin/pd-httpx"
 export PATH="$HOME/.local/bin:$HOME/go/bin:$PATH"
 ```
 
+安装 Host Stage 快速发现/枚举增强工具：
+
+```bash
+# rustscan：如果 Kali apt 源可用，优先直接安装；否则用 Cargo 或官方 release。
+sudo apt install -y rustscan || true
+rustscan --version || true
+
+# fscan：从你审核过的 release 或本地 Kali 工具目录放入 PATH。
+mkdir -p "$HOME/.local/bin"
+# 示例：cp ~/tools/fscan "$HOME/.local/bin/fscan"
+chmod +x "$HOME/.local/bin/fscan" 2>/dev/null || true
+fscan -h || true
+```
+
+`rustscan_fast_ports` 已在 Host Agent 工具注册表中；`fscan_intranet_enum` 是 V2 新增的 Host Stage 枚举工具，默认带 `-nobr`，用于已授权 IP/CIDR 的主机、端口、服务和 Web 指纹候选发现。fscan 的弱口令、POC、写入或命令类能力不通过这个默认工具暴露；后续如果要用，需要拆成单独高风险工具或 Skill，并经过对应模式与审批。
+
 更新 Nuclei templates 时请记录版本；Stage 1 默认只应使用 safe/non-destructive 验证：
 
 ```bash
@@ -453,6 +469,7 @@ bash deploy/scripts/kali/check-tooling.sh --json
 | boundary detection | `wafw00f`、`cdncheck` | WAF/CDN/边界判断 |
 | safe validation | `nuclei` | safe templates、暴露面、弱配置候选 |
 | host bridge | `naabu`、`nmap` | 端口/服务复核 |
+| host discovery | `rustscan`、`fscan`、`masscan` | 已授权 IP/CIDR 的快速端口、服务和主机面候选发现；后续仍需 nmap/httpx/whatweb 复核 |
 | host stage | `msfconsole`、`msfrpcd`、`searchsploit`、`whatweb` | Host Pentest / Metasploit / 指纹 |
 | optional aux | `sqlmap`、`enum4linux-ng`、`netexec`、`smbclient`、`xfreerdp3` | 明确授权后的辅助验证 |
 
@@ -955,7 +972,7 @@ cd ~/netsec
 sudo apt update
 sudo apt install -y git curl jq ripgrep unzip build-essential pkg-config \
   python3 python3-venv python3-pip python3-dev nodejs npm sqlite3 \
-  nmap whatweb wafw00f amass metasploit-framework exploitdb ffuf gobuster sqlmap smbclient
+  nmap whatweb wafw00f amass metasploit-framework exploitdb ffuf gobuster sqlmap smbclient masscan
 
 python3 --version
 python3 -m venv .venv

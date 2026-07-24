@@ -119,7 +119,7 @@ def tool_satisfies_any_work_order(tool_id: str, arguments: dict[str, Any], order
 
 def tool_satisfies_work_order(tool_id: str, arguments: dict[str, Any], order: AttackWorkOrder) -> bool:
     if order.kind == "broad_port_discovery":
-        if tool_id in {"rustscan_fast_ports", "masscan_fast_ports"}:
+        if tool_id in {"rustscan_fast_ports", "fscan_intranet_enum", "masscan_fast_ports"}:
             return _arguments_cover_target(arguments, order.target)
         if tool_id == "nmap_scan":
             profile = str(arguments.get("scan_profile") or "").lower()
@@ -217,9 +217,10 @@ def _broad_port_discovery_order(state: RunState, existing: AttackWorkOrder | Non
                 "Use a full-port discovery tool, then let per-port service_fingerprint work orders drive version follow-up."
             )
         ),
-        suggested_tools=["nmap_scan", "nmap_service_scan"],
+        suggested_tools=["rustscan_fast_ports", "fscan_intranet_enum", "nmap_scan", "nmap_service_scan"],
         suggested_arguments=[
             {"tool_id": "rustscan_fast_ports", "arguments": {"target": target, "rate_limit": 4000}},
+            {"tool_id": "fscan_intranet_enum", "arguments": {"target": target, "disable_bruteforce": True}},
             {"tool_id": "nmap_scan", "arguments": {"target": target, "scan_profile": "full_tcp"}},
             {"tool_id": "nmap_service_scan", "arguments": {"target": target, "service_detection": True}},
         ],
@@ -702,7 +703,7 @@ def _service_evidence(service: ServiceFinding) -> str:
 def _broad_discovery_evidence(state: RunState) -> list[str]:
     evidence: list[str] = []
     for observation in state.observations[-10:]:
-        if observation.tool_id in {"nmap_scan", "nmap_service_scan", "rustscan_fast_ports", "masscan_fast_ports"}:
+        if observation.tool_id in {"nmap_scan", "nmap_service_scan", "rustscan_fast_ports", "fscan_intranet_enum", "masscan_fast_ports"}:
             evidence.append(f"{observation.tool_id} status={observation.status} args={observation.request_arguments}")
     return evidence[-4:]
 
@@ -964,7 +965,7 @@ def _has_full_service_discovery_observation(state: RunState, target: str) -> boo
         args = observation.request_arguments if isinstance(observation.request_arguments, dict) else {}
         if target and not _arguments_cover_target(args, target):
             continue
-        if observation.tool_id in {"rustscan_fast_ports", "masscan_fast_ports"}:
+        if observation.tool_id in {"rustscan_fast_ports", "fscan_intranet_enum", "masscan_fast_ports"}:
             return True
         if observation.tool_id == "nmap_scan":
             profile = str(args.get("scan_profile") or "").lower()

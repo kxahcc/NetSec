@@ -93,6 +93,9 @@ class PolicyEngine:
         command_target_errors = self._validate_command_targets(tool, tool_call.arguments)
         if command_target_errors:
             return PolicyDecision(Decision.BLOCK, tuple(command_target_errors), tool_call)
+        forbidden_arg_errors = self._validate_forbidden_arguments(tool, tool_call.arguments)
+        if forbidden_arg_errors:
+            return PolicyDecision(Decision.BLOCK, tuple(forbidden_arg_errors), tool_call)
 
         min_mode = tool_required_mode(tool)
         if not mode_satisfies(self.mode, min_mode):
@@ -144,6 +147,22 @@ class PolicyEngine:
                     continue
                 if not self._is_allowed_host(host):
                     errors.append(f"Target {host} is outside allowed scope {self.scope.allowed_hosts}.")
+        return errors
+
+    def _validate_forbidden_arguments(self, tool: ToolSpec, arguments: dict[str, Any]) -> list[str]:
+        forbidden = tool.policy.get("forbidden_args") or ()
+        if not isinstance(forbidden, (list, tuple, set)):
+            return []
+        forbidden_names = {str(item).strip().lower() for item in forbidden if str(item).strip()}
+        if not forbidden_names:
+            return []
+        errors: list[str] = []
+        for key, value in arguments.items():
+            if str(key).strip().lower() not in forbidden_names:
+                continue
+            if value in (None, "", [], {}, False):
+                continue
+            errors.append(f"{tool.id} does not expose argument {key!r}; use a reviewed high-risk tool or Skill for that capability.")
         return errors
 
     def _validate_command_targets(self, tool: ToolSpec, arguments: dict[str, Any]) -> list[str]:

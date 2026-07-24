@@ -232,7 +232,7 @@ def build_runtime_context(
             "guidance": [
                 "When only bootstrap tools are visible, search capabilities with tool_search, load exact schema with tool_detail when needed, then execute through tool_call using tool_id and arguments.",
                 "Prefer capability-level adapters such as nmap_scan and metasploit_module_run/options/workspace_state when they fit.",
-                "For efficient discovery, rustscan_fast_ports and masscan_fast_ports may identify open ports quickly when policy permits, but they are fast finders only. Follow them with nmap_scan/nmap_service_scan service_version for the discovered ports and explicit HTTP/HTTPS fingerprinting per host:port before final reports or attack-surface selection.",
+                "For efficient discovery, rustscan_fast_ports, fscan_intranet_enum, and masscan_fast_ports may identify host/port/service candidates quickly when policy permits, but they are fast finders only. Follow them with nmap_scan/nmap_service_scan service_version for the discovered ports and explicit HTTP/HTTPS fingerprinting per host:port before final reports or attack-surface selection.",
                 "Use kali_bash_exec/status/kill as the persistent Kali operator shell for dependency installation, helper scripts, payload wrappers, listeners, PoC iteration, and before/after target proof.",
                 "When proof work needs concurrency, split listener, trigger, and observer roles into separate kali_bash_exec sessions or background jobs, keep session_id values distinct, and use kali_bash_status to inspect live log tails before retrying.",
                 "For Python dependencies on Kali, prefer the project virtualenv: .venv/bin/python -m pip install ...; do not stop solely because system Python reports externally-managed-environment.",
@@ -584,7 +584,7 @@ def prompt_delta_from_runtime(context: dict[str, Any]) -> dict[str, Any]:
         )[:6],
         "proof_rules": {
             "fast_discovery_followup": (
-                "rustscan/masscan are fast port finders; follow with nmap service_version and per-port HTTP fingerprints before branch selection."
+                "rustscan/fscan/masscan are fast discovery tools; follow with nmap service_version and per-port HTTP fingerprints before branch selection."
             ),
             "channel_confirmation": (
                 "After L3 focus selection, first prove an exploitable channel or command primitive on that surface. L4/L5-looking evidence at this point is capability evidence that should mark command_primitive and trigger the post-primitive operator direction branch."
@@ -963,6 +963,7 @@ def _prioritized_tool_index_sample(
         "xfreerdp",
         "hydra",
         "rustscan",
+        "fscan",
         "masscan",
         "nmap_scan",
         "nmap_service_scan",
@@ -2672,7 +2673,7 @@ def _coverage_gaps(state: RunState) -> list[str]:
     gaps: list[str] = []
     open_ports = {service.port for service in state.services if service.state == "open"}
     observed_tools = {observation.tool_id for observation in state.observations}
-    fast_scan_seen = bool(observed_tools.intersection({"rustscan_fast_ports", "masscan_fast_ports"}))
+    fast_scan_seen = bool(observed_tools.intersection({"rustscan_fast_ports", "fscan_intranet_enum", "masscan_fast_ports"}))
     nmap_scan_seen = bool(observed_tools.intersection({"nmap_service_scan", "nmap_scan"}))
     full_scan_seen = _has_full_service_discovery_observation(state)
     targeted_followup_seen = _has_targeted_service_followup_observation(state)
@@ -2683,7 +2684,7 @@ def _coverage_gaps(state: RunState) -> list[str]:
         if fast_scan_seen:
             gaps.append("Fast port discovery is recorded, but service/version follow-up is missing; run nmap_scan/nmap_service_scan service_version for discovered ports before final report or attack-surface branching.")
         else:
-            gaps.append("No structured port/service scan is recorded; prefer nmap_service_scan or nmap_scan full_tcp, or rustscan/masscan followed by nmap service_version, before final report.")
+            gaps.append("No structured port/service scan is recorded; prefer nmap_service_scan or nmap_scan full_tcp, or rustscan/fscan/masscan followed by nmap service_version, before final report.")
     if state.intent.mode == "full_lab" and fast_scan_seen and targeted_followup_seen and not full_scan_seen:
         if pending_service_ports:
             ports = ", ".join(str(port) for port in pending_service_ports[:12])

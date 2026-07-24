@@ -127,6 +127,7 @@ MANDATORY_WORK_ORDER_NEUTRAL_TOOLS = {
 }
 MANDATORY_WORK_ORDER_DISCOVERY_TOOLS = {
     "curl_http_probe",
+    "fscan_intranet_enum",
     "httpx_probe",
     "masscan_fast_ports",
     "nmap_host_discovery",
@@ -5382,11 +5383,11 @@ def _attack_surface_branch_discovery_gap(state: RunState, candidates: list[dict[
         "candidate_counts": {"l3_attack_surfaces": l3_count, "validation_ready_l2_candidates": l2_count},
         "coverage": coverage,
         "required_next_steps": [
-            "Run broad single-target port discovery with rustscan_fast_ports, masscan_fast_ports, or nmap_scan scan_profile=full_tcp; then follow per-port service_fingerprint work orders.",
+            "Run broad single-target port discovery with rustscan_fast_ports, fscan_intranet_enum, masscan_fast_ports, or nmap_scan scan_profile=full_tcp; then follow per-port service_fingerprint work orders.",
             "Enumerate each open HTTP/HTTPS/non-standard web service separately with httpx_probe, whatweb_fingerprint, or curl_http_probe using the explicit host:port URL.",
             "Then synthesize/validate hypotheses and present attack-surface choices with port-level labels such as tcp:8080/http, not generic http.",
         ],
-        "allowed_fast_path_tools": ["rustscan_fast_ports", "masscan_fast_ports", "nmap_scan", "nmap_service_scan", "httpx_probe", "whatweb_fingerprint", "curl_http_probe"],
+        "allowed_fast_path_tools": ["rustscan_fast_ports", "fscan_intranet_enum", "masscan_fast_ports", "nmap_scan", "nmap_service_scan", "httpx_probe", "whatweb_fingerprint", "curl_http_probe"],
     }
 
 
@@ -5450,7 +5451,7 @@ def _service_discovery_coverage(state: RunState) -> dict[str, Any]:
             "demo_ports": sorted(demo_ports),
             "full_nmap_discovery": False,
             "fast_scan_seen": any(
-                observation.tool_id in {"rustscan_fast_ports", "masscan_fast_ports"}
+                observation.tool_id in {"rustscan_fast_ports", "fscan_intranet_enum", "masscan_fast_ports"}
                 for observation in state.observations
             ),
             "targeted_service_followup_seen": any(
@@ -5475,7 +5476,7 @@ def _service_discovery_coverage(state: RunState) -> dict[str, Any]:
         }
     observed = list(state.observations)
     full_nmap = any(_observation_is_full_nmap_discovery(observation) for observation in observed)
-    fast_scan = any(observation.tool_id in {"rustscan_fast_ports", "masscan_fast_ports"} for observation in observed)
+    fast_scan = any(observation.tool_id in {"rustscan_fast_ports", "fscan_intranet_enum", "masscan_fast_ports"} for observation in observed)
     targeted_followup = any(_observation_is_targeted_service_version_followup(observation) for observation in observed)
     pending_orders = pending_discovery_work_orders(state, max_items=12)
     service_orders = [order for order in pending_orders if order.kind == "service_fingerprint"]
@@ -5553,7 +5554,7 @@ def _observation_is_full_nmap_discovery(observation: Any) -> bool:
     tool_id = str(getattr(observation, "tool_id", "") or "")
     args = getattr(observation, "request_arguments", {}) if hasattr(observation, "request_arguments") else {}
     args = args if isinstance(args, dict) else {}
-    if tool_id in {"rustscan_fast_ports", "masscan_fast_ports"}:
+    if tool_id in {"rustscan_fast_ports", "fscan_intranet_enum", "masscan_fast_ports"}:
         return True
     if tool_id == "nmap_scan":
         profile = str(args.get("scan_profile") or "").lower()

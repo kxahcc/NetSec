@@ -58,7 +58,7 @@ def normalize_tool_arguments(tool: ToolSpec, arguments: dict[str, Any]) -> dict[
         _normalize_metasploit_search_args(args)
     elif tool.id == "metasploit_console_rpc":
         _normalize_commands(args)
-    elif tool.id == "masscan_fast_ports":
+    elif tool.id in {"masscan_fast_ports", "fscan_intranet_enum"}:
         _normalize_ports(args)
     elif tool.id == "hydra_configured_credential_check":
         _normalize_target_only_args(args)

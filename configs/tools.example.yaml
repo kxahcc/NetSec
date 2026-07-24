@@ -125,6 +125,29 @@ tools:
     output_parser: port_list_parser
     retry_strategies: [lower_rate, fallback_nmap]
 
+  - id: fscan_intranet_enum
+    binary: fscan
+    category: host_surface_enumeration
+    phases: [target_confirmation, port_discovery, service_enumeration, web_enumeration, vulnerability_hypothesis]
+    visible_to_llm: true
+    direct_execution_from_mode: standard_verify
+    risk_level: medium
+    timeout_seconds: 900
+    notes: Fast host/intranet enumeration for explicitly authorized IP/CIDR targets. The default profile disables brute force and does not expose credential, exploit, Redis write, or destructive options; fscan findings remain discovery/candidate evidence and should be followed by nmap/httpx/whatweb or protocol-specific verification before L3/RCE conclusions.
+    input_schema:
+      target: ip_or_cidr
+      ports: optional_port_list
+      mode: optional_enum_all_web_smb_ssh_rdp_winrm_mysql_mssql_postgres_redis_mongodb_ftp
+      disable_bruteforce: optional_boolean
+      no_ping: optional_boolean
+    output_parser: fscan_summary_parser
+    policy:
+      defaults:
+        mode: all
+        disable_bruteforce: true
+      forbidden_args: [user, username, password, pass, pwd, hash, hashes, command, cmd, redis_write, poc, exploit]
+    retry_strategies: [restrict_ports, disable_ping, fallback_nmap]
+
   - id: masscan_fast_ports
     binary: masscan
     category: discovery

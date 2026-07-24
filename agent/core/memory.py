@@ -12,7 +12,7 @@ from agent.core.tool_registry import ToolRegistry
 
 PHASE_TOOL_HINTS: dict[str, set[str]] = {
     "target_confirmation": {"nmap_host_discovery", "nmap_scan", "nmap_ping_sweep", "arp_scan_discovery", "fping_sweep"},
-    "port_discovery": {"nmap_host_discovery", "nmap_service_scan", "nmap_scan", "nmap_ping_sweep", "rustscan_fast_ports", "masscan_fast_ports"},
+    "port_discovery": {"nmap_host_discovery", "nmap_service_scan", "nmap_scan", "nmap_ping_sweep", "rustscan_fast_ports", "fscan_intranet_enum", "masscan_fast_ports"},
     "service_enumeration": {
         "nmap_service_scan",
         "nmap_scan",

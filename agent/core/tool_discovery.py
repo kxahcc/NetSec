@@ -24,6 +24,7 @@ KNOWN_KALI_TOOLS: tuple[KnownTool, ...] = (
     KnownTool("arp-scan", "target_discovery", ("target_confirmation", "port_discovery"), "low"),
     KnownTool("fping", "target_discovery", ("target_confirmation", "port_discovery"), "low"),
     KnownTool("rustscan", "discovery", ("port_discovery",), "medium"),
+    KnownTool("fscan", "host_surface_enumeration", ("target_confirmation", "port_discovery", "service_enumeration", "vulnerability_hypothesis"), "medium", "Fast authorized host/intranet surface enumeration. Default reviewed adapter disables brute force and treats risk findings as candidates."),
     KnownTool("masscan", "discovery", ("port_discovery",), "high"),
     KnownTool("curl", "web_enumeration", ("service_enumeration", "web_enumeration", "validation"), "low"),
     KnownTool("whatweb", "web_enumeration", ("service_enumeration", "web_enumeration"), "low"),
@@ -98,6 +99,29 @@ KNOWN_KALI_TOOLS: tuple[KnownTool, ...] = (
 
 
 REGISTRATION_TEMPLATES: dict[str, dict[str, Any]] = {
+    "fscan": {
+        "id": "fscan_intranet_enum",
+        "binary": "fscan",
+        "category": "host_surface_enumeration",
+        "phases": ["target_confirmation", "port_discovery", "service_enumeration", "web_enumeration", "vulnerability_hypothesis"],
+        "direct_execution_from_mode": "standard_verify",
+        "risk_level": "medium",
+        "timeout_seconds": 900,
+        "input_schema": {
+            "target": "ip_or_cidr",
+            "ports": "optional_port_list",
+            "mode": "optional_enum_all_web_smb_ssh_rdp_winrm_mysql_mssql_postgres_redis_mongodb_ftp",
+            "disable_bruteforce": "optional_boolean",
+            "no_ping": "optional_boolean",
+        },
+        "output_parser": "fscan_summary_parser",
+        "policy": {
+            "defaults": {"mode": "all", "disable_bruteforce": True},
+            "forbidden_args": ["user", "username", "password", "pass", "pwd", "hash", "hashes", "command", "cmd", "redis_write", "poc", "exploit"],
+        },
+        "notes": "Fast host/intranet enumeration for explicitly authorized IP/CIDR targets. Findings are discovery/candidate evidence and require follow-up verification.",
+        "retry_strategies": ["restrict_ports", "disable_ping", "fallback_nmap"],
+    },
     "feroxbuster": {
         "id": "feroxbuster_content_discovery",
         "binary": "feroxbuster",

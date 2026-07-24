@@ -40,6 +40,8 @@ def parse_tool_output(tool_id: str, stdout: str, stderr: str = "", parser_name: 
         return parse_host_discovery(stdout, stderr, source=tool_id)
     if tool_id == "rustscan_fast_ports":
         return parse_rustscan(stdout, stderr)
+    if tool_id == "fscan_intranet_enum":
+        return parse_fscan(stdout, stderr)
     if tool_id == "masscan_fast_ports":
         return parse_masscan(stdout, stderr)
     if tool_id == "curl_http_probe":
@@ -305,6 +307,212 @@ def parse_rustscan(stdout: str, stderr: str = "") -> list[dict[str, Any]]:
     findings.extend(candidates.values())
     findings.extend(services.values())
     return findings
+
+
+def parse_fscan(stdout: str, stderr: str = "") -> list[dict[str, Any]]:
+    text = "\n".join(part for part in (stdout, stderr) if part)
+    findings: list[dict[str, Any]] = []
+    seen_services: set[tuple[str, int, str, str]] = set()
+    seen_candidates: set[tuple[str, int]] = set()
+    for item in _iter_fscan_records(text):
+        for finding in _fscan_record_to_findings(item):
+            key = _fscan_finding_key(finding)
+            if key in seen_services:
+                continue
+            seen_services.add(key)
+            findings.append(finding)
+            host = str(finding.get("host") or "")
+            port = int(finding.get("port") or 0) if str(finding.get("port") or "").isdigit() else 0
+            if host and port and (host, port) not in seen_candidates:
+                seen_candidates.add((host, port))
+                findings.append(
+                    {
+                        "type": "target_candidate",
+                        "host": host,
+                        "open_ports": [port],
+                        "services": [str(finding.get("service") or "unknown")],
+                        "score": 10,
+                        "reasons": [f"fscan observed {host}:{port}"],
+                        "confirmed": False,
+                    }
+                )
+    if findings:
+        return findings
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        parsed = _parse_fscan_text_line(stripped)
+        if parsed:
+            findings.extend(parsed)
+    if not findings and text.strip():
+        findings.append({"type": "llm_structured_extraction_candidate", "source": "fscan", "summary_preview": text.strip()[:1200]})
+    return findings
+
+
+def _iter_fscan_records(text: str) -> list[dict[str, Any]]:
+    records: list[dict[str, Any]] = []
+    stripped = text.strip()
+    if not stripped:
+        return records
+    try:
+        payload = json.loads(stripped)
+    except json.JSONDecodeError:
+        payload = None
+    if isinstance(payload, list):
+        records.extend(item for item in payload if isinstance(item, dict))
+    elif isinstance(payload, dict):
+        if isinstance(payload.get("data"), list):
+            records.extend(item for item in payload["data"] if isinstance(item, dict))
+        else:
+            records.append(payload)
+    for line in text.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(item, dict):
+            records.append(item)
+    return records
+
+
+def _fscan_record_to_findings(item: dict[str, Any]) -> list[dict[str, Any]]:
+    raw_target = str(item.get("target") or item.get("url") or item.get("addr") or item.get("host") or item.get("ip") or "")
+    url = str(item.get("url") or "")
+    parsed_url = urlparse(url if "://" in url else f"http://{url}") if url else None
+    host = str(item.get("host") or item.get("ip") or "")
+    if not host and parsed_url and parsed_url.hostname:
+        host = parsed_url.hostname
+    if not host:
+        host_match = re.search(r"\b(?P<host>\d+\.\d+\.\d+\.\d+)\b", raw_target)
+        host = host_match.group("host") if host_match else ""
+    port_value = item.get("port") or item.get("rport")
+    port = _safe_int(port_value)
+    if not port and parsed_url and parsed_url.port:
+        port = parsed_url.port
+    if not port:
+        port_match = re.search(r":(?P<port>\d{1,5})(?:\D|$)", raw_target)
+        port = _safe_int(port_match.group("port")) if port_match else 0
+    service = str(item.get("service") or item.get("protocol") or item.get("type") or item.get("module") or "").strip().lower() or "unknown"
+    title = str(item.get("title") or item.get("web_title") or "")
+    status_code = _safe_int(item.get("status") or item.get("status_code") or item.get("code"))
+    banner = str(item.get("banner") or item.get("info") or item.get("result") or item.get("message") or item.get("raw") or item)
+    findings: list[dict[str, Any]] = []
+    if host and port:
+        finding: dict[str, Any] = {
+            "type": "service",
+            "host": host,
+            "port": port,
+            "protocol": "tcp",
+            "state": "open",
+            "service": service,
+            "product": str(item.get("product") or item.get("name") or ""),
+            "version": str(item.get("version") or ""),
+            "banner": banner[:1000],
+            "source": "fscan",
+            "confidence": 0.65,
+        }
+        if url:
+            finding["url"] = url
+        if status_code:
+            finding["status_code"] = status_code
+        if title:
+            finding["title"] = title
+        findings.append(finding)
+    vuln_text = " ".join(str(item.get(key) or "") for key in ("vuln", "poc", "vulnerability", "risk", "severity", "result", "info")).strip()
+    if host and vuln_text and re.search(r"\b(?:cve-\d{4}-\d+|vuln|poc|unauthorized|weak|risk|漏洞)\b", vuln_text, re.IGNORECASE):
+        findings.append(
+            {
+                "type": "vulnerability_candidate",
+                "host": host,
+                "port": port or None,
+                "source": "fscan",
+                "status": "candidate",
+                "evidence_level": "candidate_signal",
+                "summary": vuln_text[:1000],
+                "notes": "fscan signal requires independent Evidence Judge validation before exploit/RCE conclusions.",
+            }
+        )
+    return findings
+
+
+def _parse_fscan_text_line(line: str) -> list[dict[str, Any]]:
+    findings: list[dict[str, Any]] = []
+    host_port = re.search(r"(?P<host>\d+\.\d+\.\d+\.\d+)\s*[:\s]\s*(?P<port>\d{1,5})", line)
+    if host_port:
+        host = host_port.group("host")
+        port = int(host_port.group("port"))
+        service_match = re.search(r"\b(?P<service>http|https|smb|ssh|rdp|winrm|mysql|mssql|postgresql?|redis|mongodb|ftp|msrpc)\b", line, re.IGNORECASE)
+        service = service_match.group("service").lower() if service_match else "unknown"
+        findings.append(
+            {
+                "type": "service",
+                "host": host,
+                "port": port,
+                "protocol": "tcp",
+                "state": "open",
+                "service": service,
+                "product": "",
+                "version": "",
+                "banner": line[:1000],
+                "source": "fscan",
+                "confidence": 0.6,
+            }
+        )
+        findings.append(
+            {
+                "type": "target_candidate",
+                "host": host,
+                "open_ports": [port],
+                "services": [service],
+                "score": 10,
+                "reasons": [f"fscan observed {host}:{port}"],
+                "confirmed": False,
+            }
+        )
+    url_match = re.search(r"https?://[^\s\]\"']+", line, re.IGNORECASE)
+    if url_match:
+        url = url_match.group(0).rstrip(".,);]")
+        parsed = urlparse(url)
+        finding: dict[str, Any] = {"type": "web_fingerprint", "source": "fscan", "url": url, "raw": line[:1000]}
+        if parsed.hostname:
+            finding["host"] = parsed.hostname
+        if parsed.port:
+            finding["port"] = parsed.port
+        findings.append(finding)
+    if re.search(r"\b(?:cve-\d{4}-\d+|vuln|poc|unauthorized|weak|risk|漏洞)\b", line, re.IGNORECASE):
+        vuln: dict[str, Any] = {
+            "type": "vulnerability_candidate",
+            "source": "fscan",
+            "status": "candidate",
+            "evidence_level": "candidate_signal",
+            "summary": line[:1000],
+            "notes": "fscan signal requires independent Evidence Judge validation before exploit/RCE conclusions.",
+        }
+        if host_port:
+            vuln["host"] = host_port.group("host")
+            vuln["port"] = int(host_port.group("port"))
+        findings.append(vuln)
+    return findings
+
+
+def _fscan_finding_key(finding: dict[str, Any]) -> tuple[str, int, str, str]:
+    return (
+        str(finding.get("host") or ""),
+        _safe_int(finding.get("port")),
+        str(finding.get("service") or ""),
+        str(finding.get("type") or ""),
+    )
+
+
+def _safe_int(value: Any) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
 
 
 def _record_fast_service(

@@ -78,6 +78,7 @@ class ToolExecutor:
             "arp_scan_discovery": _build_arp_scan_discovery,
             "fping_sweep": _build_fping_sweep,
             "rustscan_fast_ports": _build_rustscan_fast_ports,
+            "fscan_intranet_enum": _build_fscan_intranet_enum,
             "curl_http_probe": _build_curl_http_probe,
             "whatweb_fingerprint": _build_whatweb_fingerprint,
             "httpx_probe": _build_httpx_probe,
@@ -1375,6 +1376,37 @@ def _build_rustscan_fast_ports(tool: ToolSpec, args: dict[str, Any]) -> list[str
     command = ["rustscan", "-a", _required(args, "target"), "--ulimit", "5000"]
     if args.get("rate_limit"):
         command.extend(["-b", str(args["rate_limit"])])
+    return command
+
+
+def _build_fscan_intranet_enum(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
+    args = _apply_tool_defaults(tool, args)
+    target = _required(args, "target")
+    command = ["fscan", "-h", target, "-silent", "-nocolor", "-json", "-no"]
+    if args.get("ports"):
+        command.extend(["-p", _csv(args["ports"])])
+    mode = str(args.get("mode") or "all").strip().lower()
+    allowed_modes = {
+        "all",
+        "web",
+        "smb",
+        "ssh",
+        "rdp",
+        "winrm",
+        "mysql",
+        "mssql",
+        "postgres",
+        "postgresql",
+        "redis",
+        "mongodb",
+        "ftp",
+    }
+    if mode and mode in allowed_modes:
+        command.extend(["-m", mode])
+    if args.get("disable_bruteforce") is not False:
+        command.append("-nobr")
+    if args.get("no_ping"):
+        command.append("-np")
     return command
 
 

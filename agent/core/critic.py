@@ -453,7 +453,7 @@ def _service_discovery_gap(state: RunState) -> list[str]:
         return []
     observed = list(state.observations)
     full_nmap = any(_observation_is_full_nmap_discovery(observation) for observation in observed)
-    fast_scan = any(str(getattr(observation, "tool_id", "") or "") in {"rustscan_fast_ports", "masscan_fast_ports"} for observation in observed)
+    fast_scan = any(str(getattr(observation, "tool_id", "") or "") in {"rustscan_fast_ports", "fscan_intranet_enum", "masscan_fast_ports"} for observation in observed)
     targeted_followup = any(_observation_is_targeted_service_followup(observation) for observation in observed)
     pending_orders = pending_discovery_work_orders(state, max_items=8)
     gaps: list[str] = []

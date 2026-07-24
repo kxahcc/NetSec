@@ -7,7 +7,9 @@ import subprocess
 import sys
 
 from agent.core.executor import ToolExecutor
-from agent.core.models import Decision, PolicyDecision, ToolCall
+from agent.core.models import Decision, PolicyDecision, Scope, ToolCall
+from agent.core.parsers import parse_tool_output
+from agent.core.policy import PolicyEngine
 from agent.core.tool_arguments import normalize_tool_arguments
 from agent.core import tool_discovery
 from agent.core.tool_registry import ToolRegistry
@@ -38,10 +40,14 @@ def test_tool_registry_loads_and_exports_deepseek_schema() -> None:
     registry = ToolRegistry.from_file("configs/tools.example.yaml")
 
     tool = registry.get("nmap_service_scan")
+    fscan = registry.get("fscan_intranet_enum")
     schemas = registry.to_deepseek_tools(phase="service_enumeration")
 
     assert tool.binary == "nmap"
+    assert fscan.binary == "fscan"
+    assert fscan.direct_execution_from_mode == "standard_verify"
     assert any(item["function"]["name"] == "nmap_service_scan" for item in schemas)
+    assert any(item["function"]["name"] == "fscan_intranet_enum" for item in schemas)
 
 
 def test_metasploit_argument_normalizer_drops_bad_rhost_and_bind_lhost() -> None:
@@ -211,6 +217,50 @@ def test_nmap_service_scan_respects_model_selected_ports(tmp_path: Path) -> None
     assert output.status == "dry_run"
     assert output.command[output.command.index("-p") + 1] == "80,445"
     assert "--open" not in output.command
+
+
+def test_fscan_intranet_enum_builds_safe_default_command(tmp_path: Path) -> None:
+    registry = ToolRegistry.from_file("configs/tools.example.yaml")
+    tool = registry.get("fscan_intranet_enum")
+    call = ToolCall(tool_id=tool.id, arguments={"target": "192.168.78.130", "ports": "80,445"})
+    decision = PolicyDecision(Decision.ALLOW, ("test",), call)
+    store = EvidenceStore(tmp_path)
+    executor = ToolExecutor(store, dry_run=True)
+
+    output = executor.execute(tool, decision)
+
+    assert output.status == "dry_run"
+    assert output.command[:3] == ("fscan", "-h", "192.168.78.130")
+    assert "-nobr" in output.command
+    assert "-json" in output.command
+    assert "-p" in output.command
+    assert output.command[output.command.index("-p") + 1] == "80,445"
+    assert "-u" not in output.command
+
+
+def test_fscan_forbidden_arguments_are_blocked() -> None:
+    registry = ToolRegistry.from_file("configs/tools.example.yaml")
+    tool = registry.get("fscan_intranet_enum")
+    call = ToolCall(tool_id=tool.id, arguments={"target": "192.168.78.130", "password": "secret"})
+
+    decision = PolicyEngine(Scope(allowed_hosts=("192.168.78.130",)), mode="standard_verify").evaluate(tool, call)
+
+    assert decision.decision == Decision.BLOCK
+    assert any("does not expose argument" in reason for reason in decision.reasons)
+
+
+def test_fscan_parser_returns_candidates_not_successful_exploit() -> None:
+    findings = parse_tool_output(
+        "fscan_intranet_enum",
+        '{"host":"192.168.78.130","port":445,"service":"smb","result":"CVE-2020-0796 vuln signal"}\n'
+        "[+] http://192.168.78.130:8080 [200] title: demo\n",
+    )
+
+    assert any(item.get("type") == "service" and item.get("port") == 445 for item in findings)
+    candidate = next(item for item in findings if item.get("type") == "vulnerability_candidate")
+    assert candidate["status"] == "candidate"
+    assert candidate["evidence_level"] == "candidate_signal"
+    assert not any(item.get("type") == "target_command_result" and item.get("control_evidence") for item in findings)
 
 
 def test_executor_builds_new_safe_adapters(tmp_path: Path) -> None:

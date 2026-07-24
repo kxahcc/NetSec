@@ -198,6 +198,27 @@ TOOLS: list[dict[str, Any]] = [
         "install_hint": "Install nmap through Kali apt.",
     },
     {
+        "name": "rustscan",
+        "level": "recommended",
+        "stage": "host_stage_discovery",
+        "verify": ["rustscan", "--version"],
+        "install_hint": "Install rustscan through Kali apt, Cargo, or a pinned upstream release for fast approved-target port discovery.",
+    },
+    {
+        "name": "fscan",
+        "level": "recommended",
+        "stage": "host_stage_discovery",
+        "verify": ["fscan", "-h"],
+        "install_hint": "Install fscan from a reviewed upstream release or local Kali tools directory; keep it on PATH for authorized Host-stage enumeration.",
+    },
+    {
+        "name": "masscan",
+        "level": "optional",
+        "stage": "host_stage_discovery",
+        "verify": ["masscan", "--version"],
+        "install_hint": "Install masscan through Kali apt only if you need policy-bounded high-speed discovery.",
+    },
+    {
         "name": "whatweb",
         "level": "recommended",
         "stage": "host_stage_fingerprinting",
@@ -382,6 +403,8 @@ payload = {
     "strict": strict,
     "reference_commands": [
         "nmap --version",
+        "rustscan --version",
+        "fscan -h",
         "msfconsole --version",
         "nuclei -version",
         "subfinder -version",

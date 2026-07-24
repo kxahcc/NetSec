@@ -102,7 +102,7 @@ def build_readiness_summary(
     tool_hints = _build_install_hints(passive_tools=passive_tools, web_surface_tools=web_surface_tools)
     host_tool_hints = tuple(
         _host_tool_hint(tool)
-        for tool in ("whatweb", "msfconsole")
+        for tool in ("rustscan", "fscan", "masscan", "whatweb", "msfconsole")
     )
     install_hints = (*tool_hints, *host_tool_hints)
     missing_tools = tuple(hint.tool for hint in install_hints if not hint.present)
@@ -254,9 +254,9 @@ def build_readiness_summary(
                 _check(
                     "host_tools",
                     "Host-stage helper tools",
-                    "ok" if _any_present(host_tool_hints, ("msfconsole", "whatweb")) else "warn",
-                    _tool_summary(host_tool_hints, ("whatweb", "msfconsole")),
-                    remediation="Install whatweb and metasploit-framework on Kali for richer Host Agent validation.",
+                    "ok" if _any_present(host_tool_hints, ("msfconsole", "whatweb", "rustscan", "fscan")) else "warn",
+                    _tool_summary(host_tool_hints, ("rustscan", "fscan", "masscan", "whatweb", "msfconsole")),
+                    remediation="Install Host-stage discovery/fingerprinting helpers before real Host Agent validation.",
                 ),
             ),
         ),
@@ -1069,6 +1069,9 @@ _TOOL_HINTS: dict[str, tuple[str, str, str]] = {
     "nuclei": ("safe_validation", "Install ProjectDiscovery nuclei and keep safe templates updated.", "nuclei -version"),
     "naabu": ("web_surface", "Install ProjectDiscovery naabu for bounded port discovery.", "naabu -version"),
     "nmap": ("web_surface_host_bridge", "Install nmap through Kali apt if it is not already present.", "nmap --version"),
+    "rustscan": ("host_stage_discovery", "Install rustscan through Kali apt, Cargo, or a pinned upstream release for fast approved-target port discovery.", "rustscan --version"),
+    "fscan": ("host_stage_discovery", "Install fscan from a reviewed upstream release or local Kali tools directory; keep it on PATH for authorized Host-stage enumeration.", "fscan -h"),
+    "masscan": ("host_stage_discovery", "Install masscan through Kali apt if you want high-speed discovery; rates remain policy bounded.", "masscan --version"),
     "whatweb": ("host_stage_fingerprinting", "Install whatweb through Kali apt for auxiliary Web fingerprinting.", "whatweb --version"),
     "msfconsole": ("host_stage_validation", "Install metasploit-framework through Kali apt for V1 Host Agent Metasploit capability.", "msfconsole --version"),
     "python": ("runtime", "Use the repository virtualenv on Kali.", _PYTHON_VERIFY),
