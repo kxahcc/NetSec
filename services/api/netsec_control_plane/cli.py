@@ -32,7 +32,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--runtime-config",
-        default=os.getenv("NETSEC_V2_RUNTIME_CONFIG", "configs/lab.example.yaml"),
+        default=os.getenv("NETSEC_V2_RUNTIME_CONFIG", "configs/runtime.example.yaml"),
         help="Target-agnostic NetSec runtime config passed to Host Agent integration setup.",
     )
     parser.add_argument(

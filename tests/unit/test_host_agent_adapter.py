@@ -111,7 +111,7 @@ def test_adapter_builds_v1_resume_command_from_existing_run_context() -> None:
         base_command=original.command,
     )
 
-    assert resumed.command[:5] == ("python", "-m", "agent", "--config", "configs/lab.example.yaml")
+    assert resumed.command[:5] == ("python", "-m", "agent", "--config", "configs/runtime.example.yaml")
     assert "runs" in resumed.command
     assert "resume" in resumed.command
     assert "checkpoint-0002" in resumed.command

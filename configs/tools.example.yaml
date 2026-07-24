@@ -133,19 +133,34 @@ tools:
     direct_execution_from_mode: standard_verify
     risk_level: medium
     timeout_seconds: 900
-    notes: Fast host/intranet enumeration for explicitly authorized IP/CIDR targets. The default profile disables brute force and does not expose credential, exploit, Redis write, or destructive options; fscan findings remain discovery/candidate evidence and should be followed by nmap/httpx/whatweb or protocol-specific verification before L3/RCE conclusions.
+    notes: Fast host/intranet enumeration for explicitly authorized IP/CIDR targets. The full fscan capability surface remains visible to the model through structured fields and extra_args; PolicyEngine performs dynamic risk preflight and human-gate decisions instead of hiding parameters. fscan findings remain discovery/candidate evidence and should be followed by nmap/httpx/whatweb or protocol-specific verification before L3/RCE conclusions.
     input_schema:
       target: ip_or_cidr
       ports: optional_port_list
       mode: optional_enum_all_web_smb_ssh_rdp_winrm_mysql_mssql_postgres_redis_mongodb_ftp
       disable_bruteforce: optional_boolean
       no_ping: optional_boolean
+      risk_profile: optional_enum_recon_credential_poc_exploit_command
+      username: optional_string
+      user: optional_string_alias_for_username
+      password: optional_sensitive_string
+      password_ref: optional_secret_ref
+      credential_id: optional_credential_ref
+      hash: optional_ntlm_hash
+      ntlm_hash: optional_ntlm_hash
+      bruteforce: optional_boolean
+      poc: optional_boolean
+      exploit: optional_boolean
+      command: optional_target_command
+      redis_write: optional_boolean
+      redis_public_key: optional_authorized_key_path_or_value
+      extra_args: optional_argv_tokens
     output_parser: fscan_summary_parser
     policy:
       defaults:
         mode: all
-        disable_bruteforce: true
-      forbidden_args: [user, username, password, pass, pwd, hash, hashes, command, cmd, redis_write, poc, exploit]
+      secret_next_flags: [-pwd, --password, -pass, --pass, -hash, --hash, -pwdf, --password-file]
+      dynamic_risk: credential_poc_exploit_command
     retry_strategies: [restrict_ports, disable_ping, fallback_nmap]
 
   - id: masscan_fast_ports

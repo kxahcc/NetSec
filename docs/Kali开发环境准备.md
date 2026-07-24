@@ -165,7 +165,7 @@ python3 deploy/scripts/kali/test_ollama.py
 3. 创建并激活 `.venv`。
 4. 运行 `deploy/scripts/kali/check-tooling.sh`，确认完整工具面。
 5. Kali 测试 DeepSeek API。
-6. 更新 `configs/lab.example.yaml` 和 `configs/tools.example.yaml`。
+6. 更新 `configs/runtime.example.yaml` 和 `configs/tools.example.yaml`；真实本地部署复制为 ignored 的 `configs/runtime.local.yaml`。
 7. 开始 Agent 项目骨架开发。
 8. DeepSeek 主线完成后，再回头测试 Ollama/DeepHat 替换。
 

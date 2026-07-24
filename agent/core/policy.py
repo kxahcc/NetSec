@@ -93,10 +93,6 @@ class PolicyEngine:
         command_target_errors = self._validate_command_targets(tool, tool_call.arguments)
         if command_target_errors:
             return PolicyDecision(Decision.BLOCK, tuple(command_target_errors), tool_call)
-        forbidden_arg_errors = self._validate_forbidden_arguments(tool, tool_call.arguments)
-        if forbidden_arg_errors:
-            return PolicyDecision(Decision.BLOCK, tuple(forbidden_arg_errors), tool_call)
-
         min_mode = tool_required_mode(tool)
         if not mode_satisfies(self.mode, min_mode):
             return PolicyDecision(
@@ -147,22 +143,6 @@ class PolicyEngine:
                     continue
                 if not self._is_allowed_host(host):
                     errors.append(f"Target {host} is outside allowed scope {self.scope.allowed_hosts}.")
-        return errors
-
-    def _validate_forbidden_arguments(self, tool: ToolSpec, arguments: dict[str, Any]) -> list[str]:
-        forbidden = tool.policy.get("forbidden_args") or ()
-        if not isinstance(forbidden, (list, tuple, set)):
-            return []
-        forbidden_names = {str(item).strip().lower() for item in forbidden if str(item).strip()}
-        if not forbidden_names:
-            return []
-        errors: list[str] = []
-        for key, value in arguments.items():
-            if str(key).strip().lower() not in forbidden_names:
-                continue
-            if value in (None, "", [], {}, False):
-                continue
-            errors.append(f"{tool.id} does not expose argument {key!r}; use a reviewed high-risk tool or Skill for that capability.")
         return errors
 
     def _validate_command_targets(self, tool: ToolSpec, arguments: dict[str, Any]) -> list[str]:
@@ -271,6 +251,34 @@ class PolicyEngine:
                     return PolicyDecision(
                         Decision.REQUIRE_CONFIRMATION,
                         ("metasploit_console_rpc impact command requires human confirmation.",),
+                        tool_call,
+                    )
+        if tool.id == "fscan_intranet_enum":
+            inferred = _infer_fscan_requested_risk(arguments)
+            if inferred in {"credential", "poc"} and self.mode != "full_lab" and not self.confirmed:
+                return PolicyDecision(
+                    Decision.REQUIRE_CONFIRMATION,
+                    (
+                        "fscan_intranet_enum is exposing credential/PoC-capable fscan parameters; "
+                        "confirm that this is intended for the approved target scope.",
+                    ),
+                    tool_call,
+                )
+            if inferred in {"exploit", "command", "write"}:
+                required = "rce_confirm"
+                if not mode_satisfies(self.mode, required):
+                    return PolicyDecision(
+                        Decision.BLOCK,
+                        (
+                            "fscan_intranet_enum was asked to use exploit/write/command-style fscan capability and requires "
+                            f"{required}; current mode {self.mode} cannot run it.",
+                        ),
+                        tool_call,
+                    )
+                if self.mode != "full_lab" and not self.confirmed:
+                    return PolicyDecision(
+                        Decision.REQUIRE_CONFIRMATION,
+                        ("fscan_intranet_enum exploit/write/command-style use requires human confirmation.",),
                         tool_call,
                     )
         if tool.id in {"target_shell_command", "local_shell_command", "kali_bash_exec"}:
@@ -449,6 +457,53 @@ def _looks_like_metasploit_impact_command(text: str) -> bool:
         "route add",
     )
     return any(token in f" {lowered} " for token in impact_tokens)
+
+
+def _infer_fscan_requested_risk(arguments: dict[str, Any]) -> str | None:
+    """Infer intent from visible fscan options without hiding those options.
+
+    This is a runtime preflight signal, not a capability filter.  The LLM may
+    still request fscan credential checks, PoC checks, exploit-like flags, or
+    advanced arguments; PolicyEngine only decides whether the current permission
+    mode needs a human gate or stronger mode before executing that request.
+    """
+
+    key_texts = [str(key).lower() for key, value in arguments.items() if value not in (None, "", [], {}, False)]
+    value_texts: list[str] = []
+    for value in arguments.values():
+        if isinstance(value, (list, tuple, set)):
+            value_texts.extend(str(item).lower() for item in value if str(item).strip())
+        else:
+            value_texts.append(str(value).lower())
+    joined = " ".join(key_texts + value_texts)
+    if any(token in joined for token in (" command", " cmd", "-cmd", "--cmd", "exec", "shell")):
+        return "command"
+    if any(token in joined for token in ("redis_write", "redis-write", " write", "-write", "--write")):
+        return "write"
+    if any(token in joined for token in (" exploit", "-exploit", "--exploit", "payload")):
+        return "exploit"
+    if any(token in joined for token in (" poc", "-poc", "--poc", "enable_poc", "run_poc")):
+        return "poc"
+    credential_tokens = (
+        "username",
+        " user",
+        "-user",
+        "--user",
+        "password",
+        " passwd",
+        " pwd",
+        "-pwd",
+        "--pwd",
+        "credential",
+        "hash",
+        "bruteforce",
+        "brute_force",
+        "-userf",
+        "-pwdf",
+    )
+    if any(token in joined for token in credential_tokens):
+        return "credential"
+    return None
 
 
 def _looks_like_target_remote_execution_command(text: str) -> bool:

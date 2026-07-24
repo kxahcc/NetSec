@@ -220,7 +220,7 @@ def _broad_port_discovery_order(state: RunState, existing: AttackWorkOrder | Non
         suggested_tools=["rustscan_fast_ports", "fscan_intranet_enum", "nmap_scan", "nmap_service_scan"],
         suggested_arguments=[
             {"tool_id": "rustscan_fast_ports", "arguments": {"target": target, "rate_limit": 4000}},
-            {"tool_id": "fscan_intranet_enum", "arguments": {"target": target, "disable_bruteforce": True}},
+            {"tool_id": "fscan_intranet_enum", "arguments": {"target": target}},
             {"tool_id": "nmap_scan", "arguments": {"target": target, "scan_profile": "full_tcp"}},
             {"tool_id": "nmap_service_scan", "arguments": {"target": target, "service_detection": True}},
         ],

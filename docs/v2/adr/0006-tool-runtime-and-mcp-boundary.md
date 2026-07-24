@@ -15,6 +15,11 @@ V2 是成熟化重构，不长期保留“本地 Kali 工具都 MCP 化”的默
   - bootstrap function tools：`tool_search`、`tool_detail`、`resource_read`、`prompt_get`、`tool_call`；
   - native Kali adapters：Nmap、Nuclei、httpx、Katana、Metasploit、kali_bash、local_file、target_shell 等；
   - 统一经过 ToolRegistry、PolicyEngine、ScopeGuard、Parser、EvidenceStore 和 SessionStore。
+- Tool Runtime 采用“能力完整暴露 + 动态风险治理”：
+  - 工具 schema 不使用 `forbidden_args` 这类适配层禁用列表；
+  - credential、PoC、exploit、命令、写入等能力应作为可见参数、扩展 `extra_args` 或更专用工具暴露给 LLM；
+  - PolicyEngine 只根据 scope、risk intent、permission mode、Human Gate 和审计要求决定 allow、confirm、defer 或 mode escalation；
+  - Evidence Judge 继续独立判断证据等级，工具尝试、banner、候选信号不能直接升级为成功利用。
 - MCP 作为 `external MCP client connector`：
   - 用户可在配置/Web 中声明外部 MCP Server；
   - 外部 server 的工具 schema 必须经过角色、阶段、风险、可见性和审核过滤；

@@ -24,7 +24,7 @@ from agent.storage.evidence import EvidenceStore
 from agent.storage.session import SessionStore
 
 
-DEFAULT_CONFIG = "configs/lab.example.yaml"
+DEFAULT_CONFIG = "configs/runtime.example.yaml"
 DEFAULT_TOOLS = "configs/tools.example.yaml"
 
 

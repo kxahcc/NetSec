@@ -30,7 +30,7 @@ try {
         "THIRD_PARTY_NOTICES.md",
         "pyproject.toml",
         "requirements.txt",
-        "configs/lab.example.yaml",
+        "configs/runtime.example.yaml",
         "configs/tools.example.yaml",
         "deploy/README.md",
         "deploy/scripts/host/generate_v2_sbom.py",
@@ -101,7 +101,7 @@ try {
         kali_entrypoints = @(
             "bash deploy/scripts/kali/verify-v2-package.sh",
             "bash deploy/scripts/kali/bootstrap-v2-control-plane.sh",
-            "python -m netsec_control_plane --host 127.0.0.1 --port 8765 --runtime-config configs/lab.local.yaml"
+            "python -m netsec_control_plane --host 127.0.0.1 --port 8765 --runtime-config configs/runtime.local.yaml"
         )
         validation_commands = @(
             "powershell -ExecutionPolicy Bypass -File deploy/scripts/host/prepare-v2-kali-release.ps1",

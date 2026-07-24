@@ -173,20 +173,18 @@ netsec-agent --help
 
 ## 5. 配置文件
 
-### 5.1 `configs/lab.example.yaml`
+### 5.1 `configs/runtime.example.yaml`
 
-这是实验室和运行配置模板，主要包含：
+这是 V2 runtime profile 配置模板，主要包含：
 
-- `lab.name`：实验室名称。
-- `lab.manifest`：默认 target manifest 路径。
+- `runtime_profile.name`：本地运行配置名称。
+- `runtime_profile.target_manifest`：仅用于开发/CLI replay 的可选 target manifest；正常产品流程从 Web Engagement、批准资产或显式 CLI target 获取目标。
 - `run.mode`：默认风险模式。
 - `run.output_dir`：run 输出目录，默认 `artifacts/runs`。
 - `run.max_llm_turns`：默认 LLM loop turn 预算。
 - `run.context_token_budget`：上下文预算。DeepSeek v4 pro 默认可使用较大窗口，当前示例是 `131072`。
-- `run.tool_schema_mode`：模型可见工具 schema 策略。默认 `mcp_dynamic`，即只暴露稳定的 MCP bootstrap 工具，再由模型按需 `tool_search/tool_detail/tool_call`。
-- `run.mcp_client_mode`：主 Agent 连接 MCP 工具服务的方式，取值为 `in_process`、`stdio` 或 `remote_http`。默认 `in_process`。
-- `run.mcp_remote_url`：当 `mcp_client_mode=remote_http` 时使用的 HTTP JSON-RPC MCP endpoint。
-- `run.mcp_stdio_command`：当 `mcp_client_mode=stdio` 时自定义子进程 MCP server 命令；留空使用默认命令。
+- `run.tool_schema_mode`：模型可见工具 schema 策略。V2 默认 `native_dynamic`，即内置 Tool Runtime 向 LLM 暴露可检索、可审计的 function/native tool 能力。
+- `run.tool_client_mode`：Host Agent 工具执行客户端。V2 默认 `native`；外部 MCP server 通过 `configs/mcp_servers.example.yaml` 或 Web 设置作为 optional connector 管理。
 - `run.interactive_attack_surface_selection`：当高阶模式形成一个或多个高置信漏洞攻击面时，是否暂停并让操作者确认分支。这些候选可以是已验证 L3，也可以是由明确产品/版本/应用证据支撑的 validation-ready 候选，例如 ActiveMQ OpenWire 5.18.x / CVE-2023-46604 或 Log4Shell lab/JNDI 线索 / CVE-2021-44228。选择前会写入 `attack_surface_selection_branch` checkpoint，便于后续 resume 回来换另一条路径。
 - `run.attack_surface_focus`：非交互预选攻击面字符串，可填服务、端口、CVE、候选 id 或标题片段，例如 `tcp:8080`、`log4j`、`CVE-2021-44228`。这是自动化/回放入口，不要求操作者在测试前已知漏洞；未匹配到候选时不会阻塞运行。
 - `run.interactive_control_strategy_selection`：已有 Command Primitive 或反馈型 L4 后，是否询问 post-primitive direction，例如继续追求 session/远程命令输出，还是直接用已证明 primitive 推进 L5。选择前会写入 `control_strategy_selection_branch` checkpoint。
@@ -1190,4 +1188,3 @@ export NETSEC_AGENT_LANG=ascii
 - RCE / Crash 前先确认快照、授权范围和恢复方案。
 - 不要把 API key、目标凭据、RPC 密码写入仓库。
 - 工具运行结果可能包含敏感信息，导出 bundle 前先确认分享范围。
-

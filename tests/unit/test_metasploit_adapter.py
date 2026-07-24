@@ -46,10 +46,10 @@ def test_config_driven_metasploit_runtime_environment(tmp_path: Path, monkeypatc
     ):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("NETSEC_TEST_MSF_PASS", "configured-secret")
-    config_path = tmp_path / "lab.yaml"
+    config_path = tmp_path / "runtime.yaml"
     config_path.write_text(
         f"""
-lab:
+runtime_profile:
   name: config-driven
 run:
   mode: safe_recon
@@ -94,11 +94,63 @@ integrations:
     assert rpc.password == "configured-secret"
 
 
+def test_config_driven_online_search_environment(tmp_path: Path, monkeypatch) -> None:
+    for key in (
+        "NETSEC_ONLINE_SEARCH_ENABLED",
+        "NETSEC_ONLINE_SEARCH_DEFAULT_MODE",
+        "NETSEC_ONLINE_SEARCH_DEFAULT_PROVIDER",
+        "DUCKDUCKGO_ENABLED",
+        "NETSEC_SEARXNG_URL",
+        "NETSEC_TAVILY_API_KEY_ENV",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    config_path = tmp_path / "runtime.yaml"
+    config_path.write_text(
+        f"""
+runtime_profile:
+  name: search-config
+run:
+  mode: standard_verify
+  output_dir: {tmp_path.as_posix()}/runs
+scope:
+  allowed_hosts: []
+llm:
+  provider: deepseek_official
+  base_url: https://api.deepseek.com
+  api_path: /chat/completions
+  model: deepseek-v4-pro
+  auth_env: DEEPSEEK_API_KEY
+online_search:
+  enabled: true
+  default_mode: auto
+  default_provider: searxng
+  providers:
+    duckduckgo_html:
+      enabled: false
+    searxng:
+      enabled: true
+      base_url: http://127.0.0.1:18888
+    tavily:
+      enabled: true
+      api_key_env: NETSEC_TEST_TAVILY_KEY
+""",
+        encoding="utf-8",
+    )
+
+    applied = apply_runtime_environment(load_app_config(config_path))
+
+    assert applied["NETSEC_ONLINE_SEARCH_ENABLED"] == "1"
+    assert applied["NETSEC_ONLINE_SEARCH_DEFAULT_PROVIDER"] == "searxng"
+    assert applied["DUCKDUCKGO_ENABLED"] == "0"
+    assert applied["NETSEC_SEARXNG_URL"] == "http://127.0.0.1:18888"
+    assert applied["NETSEC_TAVILY_API_KEY_ENV"] == "NETSEC_TEST_TAVILY_KEY"
+
+
 def test_example_config_provides_local_metasploit_rpc_default_password(monkeypatch) -> None:
     for key in ("MSF_RPC_PASS", "NETSEC_MSF_ADAPTER", "NETSEC_MSF_AUTO_START"):
         monkeypatch.delenv(key, raising=False)
 
-    applied = apply_runtime_environment(load_app_config("configs/lab.example.yaml"))
+    applied = apply_runtime_environment(load_app_config("configs/runtime.example.yaml"))
     rpc = MetasploitRPCConfig.from_env()
 
     assert applied["MSF_RPC_PASS"] == "***"

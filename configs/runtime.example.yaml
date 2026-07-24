@@ -1,0 +1,152 @@
+runtime_profile:
+  name: netsec-v2-local-kali
+  # Optional target manifest for developer/CLI replay only. Product runs should
+  # receive target/scope from Web Engagements, approved assets, or explicit CLI
+  # arguments; do not store real customer target inventories in this file.
+  target_manifest:
+
+run:
+  mode: standard_verify
+  output_dir: artifacts/runs
+  max_llm_turns: 16
+  context_token_budget: 131072
+  transcript_compaction_message_threshold: 48
+  transcript_compaction_recent_messages: 24
+  transcript_compaction_high_watermark_tokens: 64000
+  tool_schema_mode: native_dynamic
+  tool_client_mode: native
+  interactive_attack_surface_selection: true
+  attack_surface_focus:
+  interactive_control_strategy_selection: true
+  control_strategy:
+  interactive_l4_command_selection: true
+  l4_command:
+  interactive_impact_goal_selection: true
+  impact_goal:
+  tool_output_analysis_enabled: true
+  tool_output_analysis_mode: target_facing
+  tool_output_analysis_max_chars: 6000
+  flow_judge_enabled: true
+  flow_judge_max_chars: 5000
+  auto_skill_search: true
+  max_auto_skills: 3
+  auto_knowledge_search: true
+  max_auto_knowledge: 3
+  require_human_gate_for:
+    - rce
+    - crash
+    - high_risk_script
+
+scope:
+  allowed_hosts: []
+  denied_hosts: []
+  allow_subnet_targets: false
+  max_hosts_per_run: 1
+  notes:
+    - "Keep runtime profiles target-agnostic. Authorize targets through Web scope confirmation or explicit CLI arguments."
+    - "Discovered assets stay candidate until the operator approves the ScopePolicySnapshot."
+    - "Do not commit real target inventories, credentials, runtime evidence, or customer scope data."
+
+llm:
+  provider: deepseek_official
+  backend: auto
+  base_url: https://api.deepseek.com
+  api_path: /chat/completions
+  model: deepseek-v4-pro
+  auth_env: DEEPSEEK_API_KEY
+  local_fallback:
+    provider: ollama
+    model: DeepHat-V1-7B
+    base_url: http://127.0.0.1:11434
+
+model_providers:
+  # The Web Settings page writes local provider selections/secrets into runtime/
+  # and environment-backed secret files. This template only declares defaults and
+  # supported connector shapes; do not place production API keys here.
+  default: deepseek_official
+  supported_backends:
+    - litellm
+    - openai_compatible
+    - ollama
+    - recorded_replay
+  secrets_file: runtime/secrets/model-provider.env
+
+knowledge:
+  enabled: true
+  database_url_env: NETSEC_V2_DATABASE_URL
+  preferred_store: postgresql_pgvector
+  fallback_store: sqlite_fts
+  embedding:
+    provider: ollama
+    model: bge-m3
+    base_url: http://127.0.0.1:11434
+    dimension: 1024
+  rerank:
+    enabled: true
+    provider: local
+  maintenance:
+    allow_web_import: true
+    retain_source_hash: true
+    require_citation: true
+    untrusted_online_ttl_hours: 168
+
+online_search:
+  enabled: true
+  default_mode: auto
+  default_provider: duckduckgo_html
+  untrusted_by_default: true
+  import_to_knowledge: true
+  ttl_seconds: 604800
+  providers:
+    duckduckgo_html:
+      enabled: true
+    searxng:
+      enabled: false
+      base_url: http://127.0.0.1:8080
+    tavily:
+      enabled: false
+      api_key_env: TAVILY_API_KEY
+
+tools:
+  registry_path: configs/tools.example.yaml
+  native_runtime: true
+  # Local Kali tools are built-in Tool Runtime adapters, not MCP servers. Tools
+  # stay visible to the LLM; ScopeGuard/PolicyEngine/Human Gate/Evidence Judge
+  # control execution and conclusions.
+  nmap:
+    enabled: true
+    timeout_seconds: 300
+  metasploit:
+    enabled: true
+    enable_after: standard_verify
+  shell:
+    enabled: true
+    enable_after: standard_verify
+  local_files:
+    enabled: true
+  external_mcp:
+    enabled: true
+    config_path: configs/mcp_servers.example.yaml
+
+integrations:
+  metasploit:
+    enabled: true
+    adapter: rpc
+    auto_start_rpc: true
+    host: 127.0.0.1
+    port: 55552
+    ssl: false
+    uri: /api/
+    username: msf
+    password_env: MSF_RPC_PASS
+    password: netsec-pass
+    workspace: netsec-agent
+    timeout_seconds: 120
+
+reporting:
+  formats:
+    - markdown
+    - json
+  include_raw_outputs: true
+  include_attack_chain_trace: true
+  include_attack_mapping: true

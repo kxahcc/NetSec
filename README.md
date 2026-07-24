@@ -37,7 +37,7 @@ Domain / CIDR / ASN
 
 Top-level `lab/` and `scripts/` are intentionally not product roots. Fixed target inventories must be passed through local runtime configuration, Web-approved scope, or Knowledge/Evidence records, and must not be tracked as repository files.
 
-For real labs, copy `configs/lab.example.yaml` to an ignored local file such as `configs/lab.local.yaml` and pass it with `--runtime-config`.
+For real Kali deployments or authorized labs, copy `configs/runtime.example.yaml` to an ignored local file such as `configs/runtime.local.yaml` and pass it with `--runtime-config`.
 
 ## Primary docs
 

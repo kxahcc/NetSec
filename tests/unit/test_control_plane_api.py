@@ -118,6 +118,10 @@ def test_control_plane_host_agent_environment_uses_runtime_config(tmp_path: Path
         "MSF_RPC_PASS",
         "MSF_RPC_TIMEOUT",
         "MSF_WORKSPACE",
+        "NETSEC_ONLINE_SEARCH_ENABLED",
+        "NETSEC_ONLINE_SEARCH_DEFAULT_PROVIDER",
+        "DUCKDUCKGO_ENABLED",
+        "NETSEC_SEARXNG_URL",
         "DEEPSEEK_API_KEY",
     ):
         monkeypatch.delenv(key, raising=False)
@@ -127,7 +131,7 @@ def test_control_plane_host_agent_environment_uses_runtime_config(tmp_path: Path
     secret_path.write_text("DEEPSEEK_API_KEY=model-secret\n", encoding="utf-8")
     config_path.write_text(
         f"""
-lab:
+runtime_profile:
   name: web-controlled-host
 run:
   mode: safe_recon
@@ -151,6 +155,15 @@ integrations:
     password_env: NETSEC_TEST_MSF_PASS
     workspace: web-host-run
     timeout_seconds: 91
+online_search:
+  enabled: true
+  default_provider: searxng
+  providers:
+    duckduckgo_html:
+      enabled: false
+    searxng:
+      enabled: true
+      base_url: http://127.0.0.1:18080
 """,
         encoding="utf-8",
     )
@@ -167,6 +180,10 @@ integrations:
     assert env["MSF_RPC_PASS"] == "msf-secret"
     assert env["MSF_WORKSPACE"] == "web-host-run"
     assert env["MSF_RPC_TIMEOUT"] == "91"
+    assert env["NETSEC_ONLINE_SEARCH_ENABLED"] == "1"
+    assert env["NETSEC_ONLINE_SEARCH_DEFAULT_PROVIDER"] == "searxng"
+    assert env["DUCKDUCKGO_ENABLED"] == "0"
+    assert env["NETSEC_SEARXNG_URL"] == "http://127.0.0.1:18080"
     assert env["DEEPSEEK_API_KEY"] == "model-secret"
 
 

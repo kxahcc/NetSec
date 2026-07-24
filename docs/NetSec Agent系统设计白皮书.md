@@ -212,8 +212,8 @@ CLI / start / Workbench
 
 ### 4.6 配置
 
-- `configs/lab.example.yaml`
-  - 实验室、run、scope、LLM、report 配置。
+- `configs/runtime.example.yaml`
+  - V2 runtime profile、run、scope、LLM、Knowledge/联网搜索、Tool Runtime、integration 和 report 配置。
 
 - `configs/tools.example.yaml`
   - 工具能力注册表。
@@ -1645,7 +1645,7 @@ LLM tool_call
 - `docs/Agent实现总览与同步说明.md`
 - `docs/Agent工具面与动态编排设计.md`
 - `docs/Agent CLI与用户交互设计.md`
-- `configs/lab.example.yaml`
+- `configs/runtime.example.yaml`
 - `configs/tools.example.yaml`
 
 同步目标不是复制实现细节，而是保证核心语义一致：LLM-first、evidence-first、attack-chain ledger、operator branch、policy boundary、prompt/cache discipline。
@@ -1680,4 +1680,3 @@ LLM tool_call
 ## 25. 设计基准一句话
 
 NetSec Agent 的目标不是“自动运行一串渗透命令”，而是“为大模型提供一个安全、可审计、可恢复、可扩展的 Kali 工具操作环境，使模型能在授权实验室内基于真实反馈自主完成攻击链推进”。
-

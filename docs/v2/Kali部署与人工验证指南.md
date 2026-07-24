@@ -202,14 +202,14 @@ npm --version
 复制本地配置文件：
 
 ```bash
-cp configs/lab.example.yaml configs/lab.local.yaml
+cp configs/runtime.example.yaml configs/runtime.local.yaml
 mkdir -p artifacts/dev runtime/secrets runtime/evidence logs
 ```
 
 编辑：
 
 ```bash
-nano configs/lab.local.yaml
+nano configs/runtime.local.yaml
 ```
 
 重点检查：
@@ -236,7 +236,7 @@ integrations:
     password: netsec-pass
 ```
 
-`configs/lab.local.yaml` 是本地文件，不要提交 git。它主要用于 Metasploit、本地工具、默认 provider 名称、运行时路径等启动级配置。
+`configs/runtime.local.yaml` 是本地文件，不要提交 git。它主要用于 Metasploit、本地工具、默认 provider 名称、运行时路径、Knowledge/联网搜索默认项等启动级配置。
 
 模型 API key 推荐启动 Web 后在 Model Provider 页面配置，不需要每次打开系统前手工 `export`。Web 配置中的 key 是 write-only，会写入本地 ignored secret，例如：
 
@@ -248,7 +248,7 @@ runtime/secrets/model-provider.env
 
 仍需要在启动命令中明确的通常只有：
 
-- `--runtime-config configs/lab.local.yaml`
+- `--runtime-config configs/runtime.local.yaml`
 - `--database-url sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3` 或 PostgreSQL URL
 - `--knowledge-embedding-provider ...`
 - `--knowledge-embedding-model ...`
@@ -283,7 +283,7 @@ mkdir -p artifacts/dev
 python -m netsec_control_plane \
   --host 127.0.0.1 \
   --port 8765 \
-  --runtime-config configs/lab.local.yaml \
+  --runtime-config configs/runtime.local.yaml \
   --database-url sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3 \
   --knowledge-embedding-provider disabled
 ```
@@ -370,7 +370,7 @@ sudo -u postgres psql -d netsec_v2 -c 'CREATE EXTENSION IF NOT EXISTS vector;'
 python -m netsec_control_plane \
   --host 127.0.0.1 \
   --port 8765 \
-  --runtime-config configs/lab.local.yaml \
+  --runtime-config configs/runtime.local.yaml \
   --database-url 'postgresql+psycopg://netsec:<password>@127.0.0.1:5432/netsec_v2' \
   --knowledge-embedding-provider ollama \
   --knowledge-embedding-model bge-m3 \
@@ -441,7 +441,7 @@ chmod +x "$HOME/.local/bin/fscan" 2>/dev/null || true
 fscan -h || true
 ```
 
-`rustscan_fast_ports` 已在 Host Agent 工具注册表中；`fscan_intranet_enum` 是 V2 新增的 Host Stage 枚举工具，默认带 `-nobr`，用于已授权 IP/CIDR 的主机、端口、服务和 Web 指纹候选发现。fscan 的弱口令、POC、写入或命令类能力不通过这个默认工具暴露；后续如果要用，需要拆成单独高风险工具或 Skill，并经过对应模式与审批。
+`rustscan_fast_ports` 已在 Host Agent 工具注册表中；`fscan_intranet_enum` 是 V2 新增的 Host Stage 枚举工具，用于已授权 IP/CIDR 的主机、端口、服务和 Web 指纹候选发现。fscan 的 credential、PoC、exploit、写入、命令类参数不在适配层禁用：这些能力通过结构化字段与 `extra_args` 对 LLM 可见，系统通过 ScopeGuard、PolicyEngine、Human Gate、审计和 Evidence Judge 管理风险与结论。fscan 输出仍只作为发现/候选证据，不能直接升级成成功利用。
 
 更新 Nuclei templates 时请记录版本；Stage 1 默认只应使用 safe/non-destructive 验证：
 
@@ -458,6 +458,32 @@ bash deploy/scripts/kali/check-tooling.sh --json
 ```
 
 该脚本不会扫描目标、不会安装包、不会调用模型。它会检查 runtime、passive discovery、Web surface、boundary detection、safe validation、Host stage、sandbox 等工具状态。
+
+安装fscan:
+
+```
+sudo apt update
+sudo apt install -y git golang-go build-essential
+
+git clone https://github.com/shadow1ng/fscan.git
+cd fscan
+
+go build -ldflags="-s -w" -trimpath -o fscan .
+sudo install -m 755 fscan /usr/local/bin/fscan
+
+fscan -h
+```
+
+如果你想要 Web 界面版，再编一个：
+
+```
+go build -tags web -ldflags="-s -w" -trimpath -o fscan-web .
+sudo install -m 755 fscan-web /usr/local/bin/fscan-web
+
+fscan-web -h
+```
+
+如果你不想编译，也可以去官方 Releases 下载对应 Kali 架构的 Linux 发行包再解压使用。
 
 预检里常见工具含义：
 
@@ -502,7 +528,7 @@ msfrpcd -U msf -P netsec-pass -a 127.0.0.1 -p 55552 -S
 ss -ltnp | grep 55552
 ```
 
-如果你改了密码，要同步修改 `configs/lab.local.yaml` 或对应 `MSF_RPC_PASS`。
+如果你改了密码，要同步修改 `configs/runtime.local.yaml` 或对应 `MSF_RPC_PASS`。
 
 ---
 
@@ -516,7 +542,7 @@ source .venv/bin/activate
 python -m netsec_control_plane \
   --host 127.0.0.1 \
   --port 8765 \
-  --runtime-config configs/lab.local.yaml \
+  --runtime-config configs/runtime.local.yaml \
   --database-url sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3 \
   --knowledge-embedding-provider ollama \
   --knowledge-embedding-model bge-m3 \
@@ -529,7 +555,7 @@ python -m netsec_control_plane \
 python -m netsec_control_plane \
   --host 127.0.0.1 \
   --port 8765 \
-  --runtime-config configs/lab.local.yaml \
+  --runtime-config configs/runtime.local.yaml \
   --database-url sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3 \
   --knowledge-embedding-provider disabled
 ```
@@ -987,7 +1013,7 @@ npm run typecheck
 npm run build
 cd ../..
 
-cp configs/lab.example.yaml configs/lab.local.yaml
+cp configs/runtime.example.yaml configs/runtime.local.yaml
 mkdir -p artifacts/dev runtime/secrets runtime/evidence logs
 
 bash deploy/scripts/kali/check-tooling.sh --json
@@ -1000,7 +1026,7 @@ python -m netsec_control_plane \
 python -m netsec_control_plane \
   --host 127.0.0.1 \
   --port 8765 \
-  --runtime-config configs/lab.local.yaml \
+  --runtime-config configs/runtime.local.yaml \
   --database-url sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3 \
   --knowledge-embedding-provider disabled
 ```
@@ -1019,7 +1045,7 @@ ollama pull bge-m3
 python -m netsec_control_plane \
   --host 127.0.0.1 \
   --port 8765 \
-  --runtime-config configs/lab.local.yaml \
+  --runtime-config configs/runtime.local.yaml \
   --database-url sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3 \
   --knowledge-embedding-provider ollama \
   --knowledge-embedding-model bge-m3 \

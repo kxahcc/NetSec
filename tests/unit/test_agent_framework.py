@@ -215,7 +215,7 @@ def _materialize_isolated_host_stage_task(
 
 
 def _write_agent_worker_test_config(tmp_path: Path, *, name: str) -> Path:
-    config_text = (ROOT / "configs" / "lab.example.yaml").read_text(encoding="utf-8")
+    config_text = (ROOT / "configs" / "runtime.example.yaml").read_text(encoding="utf-8")
     output_root = tmp_path / name
     output_root.mkdir(parents=True, exist_ok=True)
     config_path = output_root / "lab.test.yaml"
@@ -1859,7 +1859,7 @@ def test_agent_worker_recorded_replay_advances_host_l2_progress(tmp_path: Path) 
         ),
         encoding="utf-8",
     )
-    config_text = (ROOT / "configs" / "lab.example.yaml").read_text(encoding="utf-8")
+    config_text = (ROOT / "configs" / "runtime.example.yaml").read_text(encoding="utf-8")
     output_root = tmp_path / "host-l2-replay"
     output_root.mkdir(parents=True, exist_ok=True)
     config_path = output_root / "lab.test.yaml"
@@ -2911,7 +2911,7 @@ def test_agent_worker_runner_dry_run_executes_control_plane_tool_loop() -> None:
     )
     assert created.status_code == 200
     task_id = created.json()["task"]["task_id"]
-    config_text = (ROOT / "configs" / "lab.example.yaml").read_text(encoding="utf-8")
+    config_text = (ROOT / "configs" / "runtime.example.yaml").read_text(encoding="utf-8")
     output_root = ROOT / "runtime" / "pytest" / "agent-worker-runner"
     output_root.mkdir(parents=True, exist_ok=True)
     config_path = output_root / "lab.test.yaml"
@@ -3063,7 +3063,7 @@ def test_agent_worker_runner_recorded_replay_executes_multi_turn_tool_loop(tmp_p
         ),
         encoding="utf-8",
     )
-    config_text = (ROOT / "configs" / "lab.example.yaml").read_text(encoding="utf-8")
+    config_text = (ROOT / "configs" / "runtime.example.yaml").read_text(encoding="utf-8")
     output_root = tmp_path / "agent-worker-replay"
     output_root.mkdir(parents=True, exist_ok=True)
     config_path = output_root / "lab.test.yaml"

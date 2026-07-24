@@ -227,7 +227,7 @@ try {
             "bash deploy/scripts/kali/verify-v2-package.sh --strict-clean",
             "bash deploy/scripts/kali/bootstrap-v2-control-plane.sh",
             "bash deploy/scripts/kali/check-tooling.sh --json",
-            "python -m netsec_control_plane --host 127.0.0.1 --port 8765 --runtime-config configs/lab.local.yaml"
+            "python -m netsec_control_plane --host 127.0.0.1 --port 8765 --runtime-config configs/runtime.local.yaml"
         )
         operator_notes = @(
             "Use -AllowDirty only for local development preflight; final migration packages should be clean HEAD packages.",
@@ -258,7 +258,7 @@ try {
         "bash deploy/scripts/kali/verify-v2-package.sh --strict-clean",
         "bash deploy/scripts/kali/bootstrap-v2-control-plane.sh",
         "bash deploy/scripts/kali/check-tooling.sh --json",
-        "python -m netsec_control_plane --host 127.0.0.1 --port 8765 --runtime-config configs/lab.local.yaml",
+        "python -m netsec_control_plane --host 127.0.0.1 --port 8765 --runtime-config configs/runtime.local.yaml",
         "```",
         "",
         "## Notes",

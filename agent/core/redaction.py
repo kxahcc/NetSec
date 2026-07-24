@@ -24,6 +24,9 @@ SECRET_EXACT_KEYS = {
     "secret_ref",
     "token",
     "credential",
+    "hash",
+    "hashes",
+    "ntlm_hash",
 }
 
 SECRET_KEY_SUFFIXES = (
@@ -40,6 +43,9 @@ SECRET_KEY_SUFFIXES = (
     "_secret",
     "_secret_ref",
     "_credential",
+    "_hash",
+    "_hashes",
+    "_ntlm_hash",
 )
 
 ANSI_CSI_RE = re.compile(r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]")

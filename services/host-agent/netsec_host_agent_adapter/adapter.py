@@ -40,7 +40,7 @@ def select_v1_direct_target(handoff: PentestHandoff) -> str:
 def build_v1_run_invocation(
     handoff: PentestHandoff,
     *,
-    config_path: str = "configs/lab.example.yaml",
+    config_path: str = "configs/runtime.example.yaml",
     tools_path: str = "configs/tools.example.yaml",
     execute: bool = False,
     confirmed: bool = False,
@@ -139,7 +139,7 @@ def build_v1_resume_invocation(
     *,
     checkpoint: str | None = None,
     base_command: tuple[str, ...] = (),
-    config_path: str = "configs/lab.example.yaml",
+    config_path: str = "configs/runtime.example.yaml",
     tools_path: str = "configs/tools.example.yaml",
     max_steps: int | None = None,
     planner: str = "deepseek",

@@ -61,7 +61,7 @@ from agent.ui.workbench import run_textual_workbench
 from agent.ui.wizard import options_to_run_kwargs, run_start_wizard
 
 
-DEFAULT_CONFIG = "configs/lab.example.yaml"
+DEFAULT_CONFIG = "configs/runtime.example.yaml"
 DEFAULT_TOOLS = "configs/tools.example.yaml"
 
 
@@ -112,7 +112,7 @@ def main(argv: list[str] | None = None) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="DeepSeek-driven NetSec Agent prototype")
-    parser.add_argument("--config", default=DEFAULT_CONFIG, help="Lab config YAML path")
+    parser.add_argument("--config", default=DEFAULT_CONFIG, help="V2 runtime profile YAML path")
     parser.add_argument("--tools", default=DEFAULT_TOOLS, help="Tool registry YAML path")
 
     subparsers = parser.add_subparsers(dest="command")
@@ -263,7 +263,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     config = subparsers.add_parser("config", help="Configuration utilities")
     config_sub = config.add_subparsers(dest="config_command", required=True)
-    config_sub.add_parser("validate", help="Validate lab and tool registry config")
+    config_sub.add_parser("validate", help="Validate runtime profile and tool registry config")
 
     doctor = subparsers.add_parser("doctor", help="Check config, registry, and local tool availability without scanning")
     doctor.add_argument("--json", action="store_true", help="Print machine-readable doctor output")
@@ -304,7 +304,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     profiles = subparsers.add_parser("profiles", help="Inspect runtime profiles and risk modes")
     profiles_sub = profiles.add_subparsers(dest="profiles_command", required=True)
-    profiles_sub.add_parser("show", help="Show the effective lab/model/tool profile")
+    profiles_sub.add_parser("show", help="Show the effective runtime/model/tool profile")
     profiles_sub.add_parser("modes", help="Show supported risk modes and gate behavior")
 
     tui = subparsers.add_parser("tui", help="Open optional Textual run browser")
@@ -904,7 +904,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         )
     payload = {
         "config": {
-            "lab": asdict(app_config.lab),
+            "runtime_profile": asdict(app_config.lab),
             "mode": app_config.run.mode,
             "output_dir": str(app_config.run.output_dir),
             "allowed_hosts": list(app_config.scope.allowed_hosts),
@@ -932,7 +932,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
     print("NetSec Agent Doctor")
     print("===================")
-    print(f"Lab: {app_config.lab.name}")
+    print(f"Runtime profile: {app_config.lab.name}")
     print(f"Mode: {app_config.run.mode}")
     print(f"Output: {app_config.run.output_dir}")
     print(f"LLM: {app_config.llm.backend} · {app_config.llm.provider} / {app_config.llm.model} (env: {app_config.llm.auth_env})")
@@ -958,7 +958,7 @@ def cmd_config(args: argparse.Namespace) -> int:
     print(
         json.dumps(
             {
-                "lab": asdict(app_config.lab),
+                "runtime_profile": asdict(app_config.lab),
                 "integrations": {
                     "metasploit": asdict(app_config.integrations.metasploit),
                     "applied_env": runtime_env,
@@ -1232,7 +1232,7 @@ def cmd_profiles(args: argparse.Namespace) -> int:
             for phase in tool.phases:
                 tools_by_phase.setdefault(phase, []).append(tool.id)
         payload = {
-            "lab": {
+            "runtime_profile": {
                 "name": app_config.lab.name,
                 "manifest": str(app_config.lab.manifest or ""),
             },

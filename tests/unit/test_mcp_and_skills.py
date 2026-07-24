@@ -479,7 +479,7 @@ def test_stdio_mcp_client_spawns_detached_subprocess(tmp_path: Path, monkeypatch
     store = EvidenceStore(tmp_path / "runs")
     session = SessionStore(store.run_dir, store.run_id)
     client = mcp_client.StdioMCPToolClient(
-        config_path="configs/lab.example.yaml",
+        config_path="configs/runtime.example.yaml",
         tools_path="configs/tools.example.yaml",
         registry=registry,
         store=store,

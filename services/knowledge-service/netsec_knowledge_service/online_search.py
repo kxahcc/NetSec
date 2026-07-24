@@ -134,7 +134,12 @@ class KnowledgeOnlineSearchGateway:
         return self._duckduckgo_html_results(request_model)
 
     def _searxng_results(self, request_model: KnowledgeOnlineSearchRequest) -> tuple[dict[str, str], ...]:
-        base_url = (request_model.base_url or "http://127.0.0.1:8080").rstrip("/")
+        base_url = (
+            request_model.base_url
+            or os.getenv("NETSEC_SEARXNG_URL")
+            or os.getenv("SEARXNG_URL")
+            or "http://127.0.0.1:8080"
+        ).rstrip("/")
         url = f"{base_url}/search?{parse.urlencode({'q': request_model.query, 'format': 'json'})}"
         status, body, _content_type = self._fetch(url, {"Accept": "application/json"}, None, request_model.timeout_seconds)
         if status >= 400:
@@ -152,7 +157,7 @@ class KnowledgeOnlineSearchGateway:
         )
 
     def _tavily_results(self, request_model: KnowledgeOnlineSearchRequest) -> tuple[dict[str, str], ...]:
-        api_key_env = request_model.api_key_env or "TAVILY_API_KEY"
+        api_key_env = request_model.api_key_env or os.getenv("NETSEC_TAVILY_API_KEY_ENV") or "TAVILY_API_KEY"
         api_key = os.getenv(api_key_env, "")
         if not api_key:
             raise RuntimeError(f"Tavily API key env {api_key_env} is not configured.")
@@ -188,6 +193,8 @@ class KnowledgeOnlineSearchGateway:
         )
 
     def _duckduckgo_html_results(self, request_model: KnowledgeOnlineSearchRequest) -> tuple[dict[str, str], ...]:
+        if str(os.getenv("DUCKDUCKGO_ENABLED", "1")).strip().lower() in {"0", "false", "no", "off"}:
+            raise RuntimeError("DuckDuckGo HTML search is disabled by runtime configuration.")
         base_url = request_model.base_url or "https://duckduckgo.com/html/"
         url = f"{base_url}?{parse.urlencode({'q': request_model.query})}"
         status, body, _content_type = self._fetch(

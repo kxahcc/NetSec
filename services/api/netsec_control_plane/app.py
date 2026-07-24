@@ -24,7 +24,7 @@ from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
-from agent.core.config import apply_runtime_environment, load_app_config
+from agent.core.config import apply_online_search_environment, apply_runtime_environment, load_app_config
 from agent.core.models import LLMConfig
 from agent.llm.base import usage_from_result
 from agent.llm.factory import build_provider
@@ -1526,7 +1526,7 @@ class HandoffPreviewRequest(BaseModel):
     risk_mode: RiskMode | None = None
     skill_refs: tuple[str, ...] = Field(default_factory=tuple)
     max_steps: int | None = Field(default=None, ge=1)
-    config_path: str = "configs/lab.example.yaml"
+    config_path: str = "configs/runtime.example.yaml"
     tools_path: str = "configs/tools.example.yaml"
     model_overrides: ModelProviderOverrides = Field(default_factory=ModelProviderOverrides)
 
@@ -1819,6 +1819,17 @@ HOST_AGENT_INTEGRATION_ENV_KEYS = (
     "MSF_RPC_PASS",
     "MSF_RPC_TIMEOUT",
     "MSF_WORKSPACE",
+    "NETSEC_ONLINE_SEARCH_ENABLED",
+    "NETSEC_ONLINE_SEARCH_DEFAULT_MODE",
+    "NETSEC_ONLINE_SEARCH_DEFAULT_PROVIDER",
+    "NETSEC_ONLINE_SEARCH_IMPORT_TO_KNOWLEDGE",
+    "NETSEC_ONLINE_SEARCH_UNTRUSTED_BY_DEFAULT",
+    "NETSEC_ONLINE_SEARCH_TTL_SECONDS",
+    "DUCKDUCKGO_ENABLED",
+    "NETSEC_SEARXNG_URL",
+    "SEARXNG_URL",
+    "NETSEC_TAVILY_API_KEY_ENV",
+    "TAVILY_API_KEY",
 )
 
 
@@ -1957,6 +1968,10 @@ def _online_search_configured(environ: dict[str, str]) -> bool:
     ready.
     """
 
+    if _env_false(environ.get("NETSEC_ONLINE_SEARCH_ENABLED")):
+        return False
+    if _env_true(environ.get("DUCKDUCKGO_ENABLED")):
+        return True
     configured_keys = (
         "NETSEC_SEARCH_PROVIDER",
         "NETSEC_SEARXNG_URL",
@@ -1965,11 +1980,18 @@ def _online_search_configured(environ: dict[str, str]) -> bool:
         "PERPLEXITY_API_KEY",
         "GOOGLE_API_KEY",
         "GOOGLE_CSE_ID",
-        "DUCKDUCKGO_ENABLED",
         "SPLITUS_API_KEY",
         "SPLOITUS_API_KEY",
     )
-    return any(bool(environ.get(key)) for key in configured_keys)
+    return any(bool(str(environ.get(key) or "").strip()) for key in configured_keys)
+
+
+def _env_true(value: str | None) -> bool:
+    return str(value or "").strip().lower() in {"1", "true", "yes", "on", "enabled"}
+
+
+def _env_false(value: str | None) -> bool:
+    return str(value or "").strip().lower() in {"0", "false", "no", "off", "disabled"}
 
 
 def _host_agent_environment(model_config_store: LocalModelConfigStore, *, runtime_config_path: str) -> dict[str, str]:
@@ -2010,6 +2032,10 @@ def create_app(
     active_skill_draft_store = skill_draft_store or SkillDraftStore()
     active_skill_lifecycle_store = skill_lifecycle_store or SkillLifecycleStore(registry=active_skill_registry)
     active_model_config_store = model_config_store or LocalModelConfigStore(active_settings.model_defaults)
+    try:
+        apply_online_search_environment(load_app_config(active_settings.runtime_config_path), overwrite=False)
+    except (FileNotFoundError, ValueError):
+        pass
     active_mcp_connector_store = mcp_connector_store or LocalMCPConnectorConfigStore()
     active_mcp_connector_prober = mcp_connector_prober or DefaultMCPConnectorProber()
     active_mcp_external_tool_caller = mcp_external_tool_caller or DefaultMCPExternalToolCaller()

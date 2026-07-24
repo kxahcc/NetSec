@@ -850,7 +850,7 @@ def _install_hint(binary: str) -> str | None:
         "rustscan": "Install rustscan from Kali apt, Cargo, or a pinned upstream release, then run rustscan --version.",
         "fscan": "Install fscan from a reviewed upstream release or local Kali tools directory, ensure it is on PATH, then run fscan -h.",
         "masscan": "Install masscan from Kali apt and keep rates bounded by policy, then run masscan --version.",
-        "msfconsole": "Install metasploit-framework and configure integrations.metasploit in configs/lab.local.yaml.",
+        "msfconsole": "Install metasploit-framework and configure integrations.metasploit in configs/runtime.local.yaml.",
         "msfrpcd": "Install metasploit-framework and configure local msfrpcd RPC credentials.",
     }
     if binary == "internal":

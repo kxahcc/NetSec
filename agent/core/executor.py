@@ -1228,6 +1228,15 @@ def _redacted_arguments(arguments: dict[str, Any], *, tool: ToolSpec | None = No
         return {}
     if tool is not None and tool.id in {"target_shell_command", "local_shell_command", "kali_bash_exec"} and isinstance(arguments.get("command"), str):
         redacted["command"] = _redact_shell_command(str(arguments["command"]), tool.policy)
+    if tool is not None:
+        for key in ("extra_args", "advanced_args", "argv"):
+            if key not in arguments:
+                continue
+            value = arguments.get(key)
+            if isinstance(value, str):
+                redacted[key] = _redact_shell_command(value, tool.policy)
+            elif isinstance(value, (list, tuple)):
+                redacted[key] = _redact_command_args([str(item) for item in value], tool.policy)
     return redacted
 
 
@@ -1403,11 +1412,32 @@ def _build_fscan_intranet_enum(tool: ToolSpec, args: dict[str, Any]) -> list[str
     }
     if mode and mode in allowed_modes:
         command.extend(["-m", mode])
-    if args.get("disable_bruteforce") is not False:
+    if args.get("disable_bruteforce") is True or args.get("bruteforce") is False:
         command.append("-nobr")
     if args.get("no_ping"):
         command.append("-np")
-    return command
+    username = str(args.get("username") or args.get("user") or "").strip()
+    if username:
+        command.extend(["-user", username])
+    password = str(args.get("password") or "").strip()
+    password_ref = str(args.get("password_ref") or "").strip()
+    if password_ref:
+        try:
+            password = resolve_secret_ref(password_ref)
+        except CredentialResolutionError as exc:
+            raise ToolExecutionError(str(exc)) from exc
+    if password:
+        command.extend(["-pwd", password])
+    hash_value = str(args.get("hash") or args.get("ntlm_hash") or "").strip()
+    if hash_value:
+        command.extend(["-hash", hash_value])
+    redis_public_key = str(args.get("redis_public_key") or "").strip()
+    if redis_public_key:
+        command.extend(["-rf", redis_public_key])
+    extra_args = args.get("extra_args") or args.get("advanced_args") or []
+    if extra_args:
+        command.extend(_fscan_extra_args(extra_args))
+    return CommandPlan(argv=command, display_argv=_redact_command_args(command, tool.policy))
 
 
 def _build_curl_http_probe(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
@@ -2386,6 +2416,32 @@ def _safe_nmap_extra_args(value: Any) -> list[str]:
             raise ToolExecutionError(f"Cannot parse nmap extra arg: {exc}") from exc
         safe_args.extend(parts)
     return safe_args
+
+
+def _fscan_extra_args(value: Any) -> list[str]:
+    """Parse advanced fscan arguments as argv tokens without hiding capability.
+
+    The adapter deliberately accepts an explicit argv-style extension point so
+    the model can use fscan options that are not yet represented as first-class
+    schema fields.  Shell metacharacters are rejected because Tool Runtime owns
+    process execution; risk and approval semantics are handled by PolicyEngine.
+    """
+
+    if not isinstance(value, (list, tuple)):
+        value = [value]
+    parts: list[str] = []
+    for item in value:
+        text = str(item).strip()
+        if not text:
+            continue
+        if any(token in text for token in ("\x00", "\n", "\r", ";", "&", "|", "`", "$(", ">", "<")):
+            raise ToolExecutionError("fscan extra_args must be argv tokens, not shell syntax")
+        try:
+            parsed = shlex.split(text, posix=os.name != "nt")
+        except ValueError as exc:
+            raise ToolExecutionError(f"Cannot parse fscan extra arg: {exc}") from exc
+        parts.extend(parsed)
+    return parts
 
 
 def _safe_local_argv(command: str, policy: dict[str, Any]) -> list[str]:

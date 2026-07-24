@@ -61,9 +61,9 @@ def test_control_plane_cli_accepts_database_url() -> None:
 
 def test_control_plane_cli_accepts_runtime_config_path() -> None:
     parser = build_parser()
-    settings = settings_from_args(parser.parse_args(["--runtime-config", "configs/lab.local.yaml"]))
+    settings = settings_from_args(parser.parse_args(["--runtime-config", "configs/runtime.local.yaml"]))
 
-    assert settings.runtime_config_path == "configs/lab.local.yaml"
+    assert settings.runtime_config_path == "configs/runtime.local.yaml"
 
 
 def test_control_plane_cli_accepts_default_model_provider_overrides() -> None:

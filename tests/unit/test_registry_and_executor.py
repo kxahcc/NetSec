@@ -219,7 +219,7 @@ def test_nmap_service_scan_respects_model_selected_ports(tmp_path: Path) -> None
     assert "--open" not in output.command
 
 
-def test_fscan_intranet_enum_builds_safe_default_command(tmp_path: Path) -> None:
+def test_fscan_intranet_enum_exposes_default_capability_without_forced_nobr(tmp_path: Path) -> None:
     registry = ToolRegistry.from_file("configs/tools.example.yaml")
     tool = registry.get("fscan_intranet_enum")
     call = ToolCall(tool_id=tool.id, arguments={"target": "192.168.78.130", "ports": "80,445"})
@@ -231,22 +231,77 @@ def test_fscan_intranet_enum_builds_safe_default_command(tmp_path: Path) -> None
 
     assert output.status == "dry_run"
     assert output.command[:3] == ("fscan", "-h", "192.168.78.130")
-    assert "-nobr" in output.command
+    assert "-nobr" not in output.command
     assert "-json" in output.command
     assert "-p" in output.command
     assert output.command[output.command.index("-p") + 1] == "80,445"
     assert "-u" not in output.command
 
 
-def test_fscan_forbidden_arguments_are_blocked() -> None:
+def test_fscan_disable_bruteforce_is_model_selected_not_forced(tmp_path: Path) -> None:
     registry = ToolRegistry.from_file("configs/tools.example.yaml")
     tool = registry.get("fscan_intranet_enum")
-    call = ToolCall(tool_id=tool.id, arguments={"target": "192.168.78.130", "password": "secret"})
+    call = ToolCall(tool_id=tool.id, arguments={"target": "192.168.78.130", "disable_bruteforce": True})
+    decision = PolicyDecision(Decision.ALLOW, ("test",), call)
+    store = EvidenceStore(tmp_path)
+    executor = ToolExecutor(store, dry_run=True)
+
+    output = executor.execute(tool, decision)
+
+    assert output.status == "dry_run"
+    assert "-nobr" in output.command
+
+
+def test_fscan_credential_arguments_are_gated_not_disabled() -> None:
+    registry = ToolRegistry.from_file("configs/tools.example.yaml")
+    tool = registry.get("fscan_intranet_enum")
+    call = ToolCall(tool_id=tool.id, arguments={"target": "192.168.78.130", "extra_args": ["-user", "admin", "-pwd", "secret"]})
 
     decision = PolicyEngine(Scope(allowed_hosts=("192.168.78.130",)), mode="standard_verify").evaluate(tool, call)
 
-    assert decision.decision == Decision.BLOCK
-    assert any("does not expose argument" in reason for reason in decision.reasons)
+    assert decision.decision == Decision.REQUIRE_CONFIRMATION
+    assert any("credential/PoC-capable" in reason for reason in decision.reasons)
+
+
+def test_fscan_advanced_arguments_execute_with_secret_redaction(tmp_path: Path) -> None:
+    registry = ToolRegistry.from_file("configs/tools.example.yaml")
+    tool = registry.get("fscan_intranet_enum")
+    call = ToolCall(
+        tool_id=tool.id,
+        arguments={"target": "192.168.78.130", "extra_args": ["-user", "admin", "-pwd", "secret"]},
+    )
+    decision = PolicyDecision(Decision.ALLOW, ("confirmed",), call)
+    store = EvidenceStore(tmp_path)
+    executor = ToolExecutor(store, dry_run=True)
+
+    output = executor.execute(tool, decision)
+
+    assert output.status == "dry_run"
+    assert "-user" in output.command
+    assert "-pwd" in output.command
+    assert "secret" not in output.command
+    assert output.request_arguments["extra_args"] == ["-user", "admin", "-pwd", "<redacted>"]
+
+
+def test_fscan_structured_credential_arguments_map_to_fscan_flags_and_redact(tmp_path: Path) -> None:
+    registry = ToolRegistry.from_file("configs/tools.example.yaml")
+    tool = registry.get("fscan_intranet_enum")
+    call = ToolCall(
+        tool_id=tool.id,
+        arguments={"target": "192.168.78.130", "username": "admin", "password": "secret", "hash": "aad3b435"},
+    )
+    decision = PolicyDecision(Decision.ALLOW, ("confirmed",), call)
+    store = EvidenceStore(tmp_path)
+    executor = ToolExecutor(store, dry_run=True)
+
+    output = executor.execute(tool, decision)
+
+    assert output.status == "dry_run"
+    assert output.command[output.command.index("-user") + 1] == "admin"
+    assert output.command[output.command.index("-pwd") + 1] == "<redacted>"
+    assert output.command[output.command.index("-hash") + 1] == "<redacted>"
+    assert output.request_arguments["password"] == "[REDACTED]"
+    assert output.request_arguments["hash"] == "[REDACTED]"
 
 
 def test_fscan_parser_returns_candidates_not_successful_exploit() -> None:
