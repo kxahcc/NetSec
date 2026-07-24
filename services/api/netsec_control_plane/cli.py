@@ -273,6 +273,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Fail the task when the configured model provider is unavailable instead of falling back to dry-run LLM.",
     )
     parser.add_argument(
+        "--agent-worker-no-auto-reap",
+        action="store_true",
+        help="Disable automatic pre-claim expired lease reaping for this Agent worker runner.",
+    )
+    parser.add_argument(
         "--agent-worker-recorded-llm",
         default=os.getenv("NETSEC_V2_AGENT_WORKER_RECORDED_LLM", ""),
         help=(
@@ -409,6 +414,7 @@ def main(argv: list[str] | None = None) -> int:
                     agent_roles=tuple(args.agent_worker_role or ()),
                     worker_kinds=tuple(args.agent_worker_kind or ()),
                     host_run_id=args.agent_worker_host_run_id,
+                    auto_reap_expired_leases=not args.agent_worker_no_auto_reap,
                     heartbeat_enabled=not args.worker_pool_disable_heartbeat,
                     reason=args.agent_worker_reason or args.worker_pool_reason,
                 )

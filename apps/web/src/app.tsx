@@ -1,8 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { api } from "./api";
+import { RuntimeDecisionCard } from "./components/runtime-decision";
+import { SessionCockpitCard } from "./components/session-cockpit";
+import { HostEvidencePanel, RunRecoveryPanel } from "./components/host-evidence-board";
+import { KnowledgeCatalogPanel, KnowledgeGatewayPanel } from "./components/knowledge-board";
+import { AuditEventsPanel, ReportPanel } from "./components/report-audit-board";
+import { SkillBoardPanel } from "./components/skill-board";
 import { Badge, Empty, LanguageSelector, Panel } from "./components/ui";
 import { defaultIntakeMessage, defaultUrlExampleMessage, useI18n } from "./i18n";
+import { actionStatusTone, compact, runtimeDecisionTone, runtimeTaskTone } from "./ui-format";
 import { AssetGraphViz, FlowRibbon } from "./visuals";
 import type {
   AgentEvent,
@@ -19,7 +26,6 @@ import type {
   AgentRuntimeTaskCreateRequest,
   AgentRuntimeDispatchLoopRequest,
   AgentRuntimeDispatchLoopResponse,
-  AgentRuntimeDispatchDecision,
   AgentRuntimeDispatchJobListResponse,
   AgentRuntimeDispatchJobRecord,
   AgentRuntimeWorkerPoolStatusResponse,
@@ -245,11 +251,6 @@ function splitListText(value: string): string[] {
     .split(/[\n,;]+/g)
     .map((item) => item.trim())
     .filter(Boolean);
-}
-
-function compact(value: unknown, maxLength = 120): string {
-  const text = String(value ?? "-");
-  return text.length > maxLength ? `${text.slice(0, maxLength - 3)}...` : text;
 }
 
 function numberValue(value: unknown, fallback = 0): number {
@@ -564,29 +565,6 @@ function mcpExternalCallTone(status?: string): string {
   return "neutral";
 }
 
-function actionStatusTone(status?: string): string {
-  if (status === "ready_for_retry" || status === "completed") return "ok";
-  if (status === "awaiting_user") return "warn";
-  if (status === "rejected") return "danger";
-  return "neutral";
-}
-
-function runtimeTaskTone(status?: string): string {
-  if (status === "running" || status === "completed" || status === "ready") return "ok";
-  if (status === "waiting_user" || status === "planned" || status === "deferred") return "warn";
-  if (status === "blocked") return "blocked";
-  if (status === "failed" || status === "cancelled") return "danger";
-  return "neutral";
-}
-
-function runtimeDecisionTone(severity?: string): string {
-  if (severity === "ok") return "ok";
-  if (severity === "idle") return "neutral";
-  if (severity === "review" || severity === "action_required") return "warn";
-  if (severity === "blocked") return "danger";
-  return "neutral";
-}
-
 function conformanceTone(status?: string): string {
   if (status === "aligned" || status === "met") return "ok";
   if (status === "partially_aligned" || status === "partial" || status === "needs_runtime_validation") return "warn";
@@ -676,55 +654,6 @@ async function safe<T>(promise: Promise<T>): Promise<T | null> {
   } catch {
     return null;
   }
-}
-
-function RuntimeDecisionCard({ decision, compactMode = false }: { decision?: AgentRuntimeDispatchDecision | null; compactMode?: boolean }) {
-  const { t } = useI18n();
-  if (!decision) {
-    return null;
-  }
-  const categories = [
-    ...decision.blocker_categories.slice(0, 3),
-    ...decision.deferred_lanes.slice(0, 2),
-    ...decision.missing_required_tool_ids.slice(0, 2).map((tool) => `missing:${tool}`),
-  ];
-  return (
-    <div className="callout">
-      <div className="worker-report-head">
-        <strong>{t("runtime.decision")}</strong>
-        <div className="summary-strip">
-          <Badge tone={runtimeDecisionTone(decision.severity)}>{decision.severity}</Badge>
-          <span>{t("runtime.problem", { count: decision.problem_count })}</span>
-          <span>{t("runtime.retry", { count: decision.auto_retry_candidate_count })}</span>
-          {decision.requires_user_attention ? <Badge tone="warn">{t("runtime.needsReview")}</Badge> : null}
-        </div>
-      </div>
-      <p className="muted">{compact(decision.summary, compactMode ? 180 : 260)}</p>
-      {decision.next_action ? <p className="warning-box">{compact(decision.next_action, compactMode ? 180 : 260)}</p> : null}
-      {categories.length ? (
-        <div className="summary-strip">
-          {categories.map((category) => (
-            <Badge key={category} tone="warn">
-              {compact(category, 36)}
-            </Badge>
-          ))}
-        </div>
-      ) : null}
-      {!compactMode && decision.task_cues.length ? (
-        <ul className="compact-list">
-          {decision.task_cues.slice(0, 3).map((cue, index) => (
-            <li key={`${String(cue.task_id || "cue")}-${index}`}>
-              <strong>{compact(cue.worker_kind || cue.task_id || "worker", 38)}</strong>{" "}
-              <Badge tone={runtimeTaskTone(String(cue.status || ""))}>{String(cue.status || "unknown")}</Badge>{" "}
-              {cue.action_type ? <Badge tone="ready">{compact(cue.action_type, 38)}</Badge> : null}
-              <br />
-              <span className="muted">{compact(cue.next_action || cue.summary || "", 180)}</span>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-    </div>
-  );
 }
 
 export default function App() {
@@ -1093,6 +1022,7 @@ export default function App() {
   const [runtimeWorkerPoolForm, setRuntimeWorkerPoolForm] = useState({
     enabled: false,
     paused: true,
+    autoReapExpiredLeases: true,
     tickIntervalSeconds: "10",
     notes: "manual alpha worker-pool control; background daemon not attached yet",
     forceTick: false,
@@ -1820,6 +1750,7 @@ export default function App() {
       ...current,
       enabled: runtimeWorkerPool.policy.enabled,
       paused: runtimeWorkerPool.policy.paused,
+      autoReapExpiredLeases: runtimeWorkerPool.policy.auto_reap_expired_leases,
       tickIntervalSeconds: String(runtimeWorkerPool.policy.tick_interval_seconds),
       notes: runtimeWorkerPool.policy.notes || current.notes,
     }));
@@ -2513,6 +2444,7 @@ export default function App() {
       actor_id: "operator",
       enabled: runtimeWorkerPoolForm.enabled,
       paused: runtimeWorkerPoolForm.enabled ? runtimeWorkerPoolForm.paused : true,
+      auto_reap_expired_leases: runtimeWorkerPoolForm.autoReapExpiredLeases,
       dispatch: runtimeDispatchRequest(),
       max_rounds: optionalInt(runtimeDispatchForm.loopMaxRounds) ?? 3,
       stop_on_no_claims: runtimeDispatchForm.loopStopOnNoClaims,
@@ -2642,6 +2574,7 @@ export default function App() {
     const payload = (await api.tickAgentRuntimeWorkerPool(currentEngagementId, {
       actor_id: "worker_pool",
       force: runtimeWorkerPoolForm.forceTick,
+      sweep_expired_leases: runtimeWorkerPoolForm.autoReapExpiredLeases,
       reason: runtimeWorkerPoolForm.forceTick ? "forced manual worker-pool tick" : "manual worker-pool tick",
     })) as AgentRuntimeWorkerPoolTickResponse;
     setLastRuntimeWorkerPoolTick(payload);
@@ -2652,7 +2585,7 @@ export default function App() {
     }
     setRuntimeNotice(
       payload.executed
-        ? `Worker pool tick ${compact(payload.tick_id, 24)} executed and stopped at ${payload.loop?.stop_reason || "completed"}.`
+        ? `Worker pool tick ${compact(payload.tick_id, 24)} executed and stopped at ${payload.loop?.stop_reason || "completed"}; reaped ${payload.expired_task_ids.length} expired lease(s).`
         : `Worker pool tick ${compact(payload.tick_id, 24)} skipped: ${payload.skipped_reason}.`,
     );
     setNotice(payload.executed ? "Worker pool tick executed." : `Worker pool tick skipped: ${payload.skipped_reason}.`);
@@ -4268,7 +4201,7 @@ export default function App() {
     await afterMutation(`Created runtime retry task ${payload.task.task_id}.`);
   }
 
-  async function runAction(action: () => Promise<void>, failurePrefix = "Action failed") {
+  async function runAction(action: () => Promise<unknown> | unknown, failurePrefix = "Action failed") {
     setBusy(true);
     try {
       await action();
@@ -6530,6 +6463,8 @@ export default function App() {
                       {runtimeWorkerPool?.desired_state || "disabled"}
                     </Badge>
                     <span>{runtimeWorkerPool?.active_lease_count ?? 0} active leases</span>
+                    <span>{runtimeWorkerPool?.expired_lease_count ?? 0} expired leases</span>
+                    <span>{runtimeWorkerPool?.stale_runner_count ?? 0} stale runners</span>
                     <span>{runtimeWorkerPool?.open_task_count ?? 0} open tasks</span>
                     <span>{runtimeWorkerPool?.blocker_count ?? 0} blockers</span>
                     {runtimeWorkerPool?.latest_job ? <span>last {runtimeWorkerPool.latest_job.job_type}</span> : null}
@@ -6540,6 +6475,15 @@ export default function App() {
                     "Configure the desired worker-pool state. External worker-pool and agent-worker services can consume this policy, while the Web tick remains available for manual bounded runs."}
                 </p>
                 <RuntimeDecisionCard decision={runtimeWorkerPool?.latest_decision} compactMode />
+                {runtimeWorkerPool?.recovery_recommendations.length ? (
+                  <ul className="compact-list">
+                    {runtimeWorkerPool.recovery_recommendations.map((item) => (
+                      <li key={item}>
+                        <Badge tone="warn">恢复建议</Badge> {compact(item, 180)}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
                 <div className="form-grid three-col">
                   <label>
                     Tick interval seconds
@@ -6606,6 +6550,16 @@ export default function App() {
                     />
                     Force manual tick
                   </label>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={runtimeWorkerPoolForm.autoReapExpiredLeases}
+                      onChange={(event) =>
+                        setRuntimeWorkerPoolForm({ ...runtimeWorkerPoolForm, autoReapExpiredLeases: event.target.checked })
+                      }
+                    />
+                    自动回收过期 lease
+                  </label>
                 </div>
                 <div className="button-row">
                   <button className="primary" onClick={() => runAction(updateRuntimeWorkerPool, "Save worker pool failed")}>
@@ -6642,6 +6596,9 @@ export default function App() {
                             {" "}
                             · LLM {runner.dry_run_llm ? "dry-run" : "real"} · tools{" "}
                             {runner.execute_tools ? "execute" : "dry-run"}
+                            {` · reap ${runner.auto_reap_expired_leases ? "on" : "off"}`}
+                            {runner.ttl_seconds ? ` · ttl ${runner.ttl_seconds}s` : ""}
+                            {runner.max_turns_per_task ? ` · max turns ${runner.max_turns_per_task}` : ""}
                             {runner.last_task_id ? ` · last task ${compact(runner.last_task_id, 18)} ${runner.last_task_status}` : ""}
                           </span>
                         ) : null}
@@ -8214,198 +8171,19 @@ export default function App() {
                     Sessions are long-running Agent conversations over runtime tasks. Pause/continue is cooperative and auditable;
                     fork creates a separate branch session with its own root task.
                   </p>
-                  {runtimeSessionCockpit ? (
-                    (() => {
-                      const cockpit = runtimeSessionCockpit;
-                      const focus = cockpit.focus_task.task;
-                      const sessionMatches = cockpit.session.session_id === selectedRuntimeSessionId;
-                      const operations = new Set(
-                        cockpit.available_operations.filter((operation) => operation.enabled).map((operation) => operation.operation_id),
-                      );
-                      return (
-                        <div className="callout">
-                          <div className="worker-report-head">
-                            <strong>Session Cockpit</strong>
-                            <div className="summary-strip">
-                              <Badge tone={runtimeTaskTone(focus.status)}>{focus.status}</Badge>
-                              <Badge tone={cockpit.focus_task.recommended_view === "review" ? "warn" : "neutral"}>
-                                {cockpit.focus_task.recommended_view}
-                              </Badge>
-                              {cockpit.focus_task.has_active_lease ? <Badge tone="ok">active lease</Badge> : null}
-                              {cockpit.latest_tool_loop ? <Badge tone="ready">turn {cockpit.latest_tool_loop.turn_index}</Badge> : null}
-                              <span>{cockpit.child_tasks.length} child task(s)</span>
-                              <span>{cockpit.evidence_count} evidence ref(s)</span>
-                              <span>{cockpit.actions.length} action(s)</span>
-                            </div>
-                          </div>
-                          {!sessionMatches ? (
-                            <p className="muted">Cockpit is refreshing for the newly selected session.</p>
-                          ) : null}
-                          <p className="muted">
-                            <strong>{focus.title}</strong> 路 {focus.worker_kind} 路 {compact(focus.task_id, 24)}
-                          </p>
-                          <p className="muted">
-                            <strong>Next:</strong> {compact(cockpit.next_action || focus.next_action || "Load the Agent envelope or tick the worker pool.", 260)}
-                          </p>
-                          <div className="summary-strip">
-                            <Badge
-                              tone={
-                                cockpit.worker_pool.desired_state === "running"
-                                  ? "ok"
-                                  : cockpit.worker_pool.desired_state === "paused"
-                                    ? "warn"
-                                    : "neutral"
-                              }
-                            >
-                              pool {cockpit.worker_pool.desired_state}
-                            </Badge>
-                            <span>{cockpit.worker_pool.active_lease_count} lease(s)</span>
-                            <span>{cockpit.runners.filter((runner) => runner.online).length}/{cockpit.runners.length} runner(s) online</span>
-                            <span>report {compact(cockpit.report_id || "current", 20)}</span>
-                            <span>events {cockpit.event_count}</span>
-                          </div>
-                          <div className="callout subtle">
-                            <div className="worker-report-head">
-                              <strong>Context connectors</strong>
-                              <div className="summary-strip">
-                                <Badge tone={cockpit.context_connectors.operator_intake_plan_id ? "ok" : "neutral"}>
-                                  intake {cockpit.context_connectors.operator_intake_plan_id ? "loaded" : "none"}
-                                </Badge>
-                                <Badge tone={cockpit.context_connectors.context_overflow_state === "ok" ? "ok" : "warn"}>
-                                  ctx {cockpit.context_connectors.context_overflow_state || "unknown"}
-                                </Badge>
-                                <Badge tone={cockpit.context_connectors.context_cache_enabled ? "ok" : "neutral"}>
-                                  cache {cockpit.context_connectors.context_cache_enabled ? "on" : "off"}
-                                </Badge>
-                              </div>
-                            </div>
-                            <p className="muted">
-                              Route {compact(cockpit.context_connectors.model_route || cockpit.session.model_route || "default", 80)} ·
-                              Knowledge {cockpit.context_connectors.knowledge_default || "default"} / search{" "}
-                              {cockpit.context_connectors.online_search_default || "operator"} / skills{" "}
-                              {cockpit.context_connectors.skill_loading_default || "recommend"}
-                            </p>
-                            {cockpit.context_connectors.operator_goal ? (
-                              <p className="muted">Goal: {compact(cockpit.context_connectors.operator_goal, 220)}</p>
-                            ) : null}
-                            <div className="summary-strip">
-                              <span>{cockpit.context_connectors.active_knowledge_source_count} active knowledge source(s)</span>
-                              <span>{cockpit.context_connectors.approved_skill_count} approved skill(s)</span>
-                              <span>{cockpit.context_connectors.retrieved_knowledge_ref_count} retrieved ref(s)</span>
-                              <span>{cockpit.context_connectors.loaded_skill_ref_count} loaded skill ref(s)</span>
-                            </div>
-                            {cockpit.navigation_targets.length ? (
-                              <div className="summary-strip">
-                                {cockpit.navigation_targets.slice(0, 8).map((target) => (
-                                  <button
-                                    key={target.target_id}
-                                    className="mini"
-                                    disabled={!target.enabled}
-                                    title={target.reason}
-                                    onClick={() => setNotice(`${target.label}: ${target.reason}`)}
-                                  >
-                                    {target.label}
-                                  </button>
-                                ))}
-                              </div>
-                            ) : null}
-                          </div>
-                          {cockpit.latest_tool_loop ? (
-                            <p className="muted">
-                              Latest turn: {compact(cockpit.latest_tool_loop.summary || cockpit.latest_tool_loop.chosen_action, 220)}
-                              {cockpit.latest_tool_loop.reflection_required ? " 路 reflection" : ""}
-                              {cockpit.latest_tool_loop.judge_required ? " 路 judge" : ""}
-                            </p>
-                          ) : (
-                            <p className="muted">No tool-loop turn yet. Load the envelope, then let a worker produce the first observation.</p>
-                          )}
-                          {cockpit.warnings.length ? (
-                            <ul className="compact-list">
-                              {cockpit.warnings.slice(0, 4).map((warning) => (
-                                <li key={warning}>
-                                  <Badge tone="warn">note</Badge> {compact(warning, 180)}
-                                </li>
-                              ))}
-                            </ul>
-                          ) : null}
-                          {cockpit.actions.length ? (
-                            <ul className="compact-list">
-                              {cockpit.actions.slice(0, 3).map((action) => (
-                                <li key={action.action_id}>
-                                  <Badge tone={actionStatusTone(action.status)}>{action.status}</Badge>{" "}
-                                  <strong>{compact(action.title, 80)}</strong>
-                                  <br />
-                                  <span className="muted">{compact(action.operator_action, 180)}</span>
-                                </li>
-                              ))}
-                            </ul>
-                          ) : null}
-                          <div className="button-row">
-                            <button
-                              className="primary"
-                              onClick={() => runAction(() => loadSelectedRuntimeSessionCockpit(), "Load session cockpit failed")}
-                            >
-                              Refresh cockpit
-                            </button>
-                            <button
-                              onClick={() => {
-                                setSelectedRuntimeTaskId(focus.task_id);
-                                focusRuntimeTask(focus);
-                              }}
-                            >
-                              Select focus
-                            </button>
-                            <button
-                              disabled={!operations.has("load_agent_envelope")}
-                              onClick={() => runAction(() => loadRuntimeTaskExecutionEnvelope(focus.task_id), "Load Agent execution envelope failed")}
-                            >
-                              Load envelope + loop
-                            </button>
-                            <button
-                              disabled={!operations.has("pause_session")}
-                              onClick={() => runAction(() => controlSelectedRuntimeSession("pause"), "Pause runtime session failed")}
-                            >
-                              Pause
-                            </button>
-                            <button
-                              className={operations.has("continue_session") ? "primary" : ""}
-                              disabled={!operations.has("continue_session")}
-                              onClick={() => runAction(() => controlSelectedRuntimeSession("continue"), "Continue runtime session failed")}
-                            >
-                              Continue
-                            </button>
-                            <button
-                              disabled={!operations.has("fork_session")}
-                              onClick={() =>
-                                runAction(() => controlSelectedRuntimeSession("fork", focus.task_id), "Fork runtime session failed")
-                              }
-                            >
-                              Fork here
-                            </button>
-                            <button
-                              disabled={!operations.has("tick_worker_pool")}
-                              onClick={() => runAction(tickRuntimeWorkerPool, "Worker pool tick failed")}
-                            >
-                              Tick pool
-                            </button>
-                            <button onClick={() => setNotice("Review the Agent Actions panel and unified Report panel below.")}>
-                              Evidence / actions / report
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })()
-                  ) : (
-                    <div className="callout">
-                      <p className="muted">Select a runtime session to load its cockpit, focus task, tool-loop and action queue.</p>
-                      <button
-                        disabled={!selectedRuntimeSession}
-                        onClick={() => runAction(() => loadSelectedRuntimeSessionCockpit(), "Load session cockpit failed")}
-                      >
-                        Load cockpit
-                      </button>
-                    </div>
-                  )}
+                  <SessionCockpitCard
+                    cockpit={runtimeSessionCockpit}
+                    selectedRuntimeSession={selectedRuntimeSession}
+                    selectedRuntimeSessionId={selectedRuntimeSessionId}
+                    setNotice={setNotice}
+                    runAction={runAction}
+                    loadSelectedRuntimeSessionCockpit={loadSelectedRuntimeSessionCockpit}
+                    setSelectedRuntimeTaskId={setSelectedRuntimeTaskId}
+                    focusRuntimeTask={focusRuntimeTask}
+                    loadRuntimeTaskExecutionEnvelope={loadRuntimeTaskExecutionEnvelope}
+                    controlSelectedRuntimeSession={controlSelectedRuntimeSession}
+                    tickRuntimeWorkerPool={tickRuntimeWorkerPool}
+                  />
                   <div className="form-grid three-col compact-form">
                     <label>
                       Session reason
@@ -9391,1433 +9169,150 @@ export default function App() {
           ) : null}
         </Panel>
 
-        <Panel title="Knowledge Gateway" eyebrow="RAG context" span="span-6">
-          <label>
-            Search query
-            <input
-              value={knowledgeForm.query}
-              onChange={(event) => setKnowledgeForm({ ...knowledgeForm, query: event.target.value })}
-            />
-          </label>
-          <div className="button-row">
-            <button className="primary" onClick={() => runAction(() => searchKnowledge(false), "Knowledge search failed")}>
-              Search
-            </button>
-            <button onClick={() => runAction(() => searchKnowledge(true), "Context search failed")}>Use current context</button>
-          </div>
-          <div className="callout subtle">
-            <h3>Online Search Gateway</h3>
-            <p className="muted">
-              Network results are imported as untrusted Knowledge with URL, retrieval time, TTL and hash; Agents can cite
-              them but cannot turn them directly into executable commands.
-            </p>
-            <div className="form-grid two-col">
-              <label>
-                Provider
-                <select
-                  value={knowledgeOnlineForm.provider}
-                  onChange={(event) => setKnowledgeOnlineForm({ ...knowledgeOnlineForm, provider: event.target.value })}
-                >
-                  {ONLINE_SEARCH_PROVIDERS.map((provider) => (
-                    <option key={provider} value={provider}>{provider}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Max results
-                <input
-                  value={knowledgeOnlineForm.maxResults}
-                  onChange={(event) => setKnowledgeOnlineForm({ ...knowledgeOnlineForm, maxResults: event.target.value })}
-                />
-              </label>
-              <label>
-                Base URL
-                <input
-                  placeholder="optional, e.g. SearXNG URL"
-                  value={knowledgeOnlineForm.baseUrl}
-                  onChange={(event) => setKnowledgeOnlineForm({ ...knowledgeOnlineForm, baseUrl: event.target.value })}
-                />
-              </label>
-              <label>
-                API key env
-                <input
-                  placeholder="optional, e.g. TAVILY_API_KEY"
-                  value={knowledgeOnlineForm.apiKeyEnv}
-                  onChange={(event) => setKnowledgeOnlineForm({ ...knowledgeOnlineForm, apiKeyEnv: event.target.value })}
-                />
-              </label>
-              <label>
-                TTL seconds
-                <input
-                  value={knowledgeOnlineForm.ttlSeconds}
-                  onChange={(event) => setKnowledgeOnlineForm({ ...knowledgeOnlineForm, ttlSeconds: event.target.value })}
-                />
-              </label>
-              <label>
-                Tags
-                <input
-                  value={knowledgeOnlineForm.tags}
-                  onChange={(event) => setKnowledgeOnlineForm({ ...knowledgeOnlineForm, tags: event.target.value })}
-                />
-              </label>
-            </div>
-            <label>
-              Online query
-              <input
-                value={knowledgeOnlineForm.query}
-                onChange={(event) => setKnowledgeOnlineForm({ ...knowledgeOnlineForm, query: event.target.value })}
-              />
-            </label>
-            <label className="checkbox-line">
-              <input
-                type="checkbox"
-                checked={knowledgeOnlineForm.persistResults}
-                onChange={(event) => setKnowledgeOnlineForm({ ...knowledgeOnlineForm, persistResults: event.target.checked })}
-              />
-              Persist results into runtime Knowledge
-            </label>
-            <button onClick={() => runAction(runOnlineKnowledgeSearch, "Online Knowledge search failed")}>
-              Search online and ingest
-            </button>
-            {lastOnlineSearch ? (
-              <ul className="compact-list">
-                {lastOnlineSearch.search.results.slice(0, 3).map((result) => (
-                  <li key={result.result_id}>
-                    <strong>{result.title}</strong>
-                    <small>{compact(result.url, 96)} · {result.source_id}</small>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-          </div>
-          <p className="muted">{knowledgeNotice}</p>
-          <div className="table-shell compact-table">
-            <table>
-              <thead>
-                <tr>
-                  <th>Source</th>
-                  <th>Chunk</th>
-                  <th>Trust</th>
-                  <th>Score</th>
-                </tr>
-              </thead>
-              <tbody>
-                {knowledgeHits.length ? (
-                  knowledgeHits.map((hit) => (
-                    <tr key={`${hit.source.source_id}:${hit.chunk.chunk_id}`}>
-                      <td>{hit.source.title}</td>
-                      <td>{compact(hit.chunk.text, 120)}</td>
-                      <td>{hit.citation.trust_level} / {hit.citation.ttl_state}</td>
-                      <td>{hit.score}</td>
-                    </tr>
-                  ))
-                ) : (
-                  <tr>
-                    <td colSpan={4}>No search hit yet.</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-          <h3>Index runs</h3>
-          <div className="table-shell compact-table">
-            <table>
-              <thead>
-                <tr>
-                  <th>Created</th>
-                  <th>Backend</th>
-                  <th>Sources</th>
-                  <th>Chunks</th>
-                  <th>Embeddings</th>
-                </tr>
-              </thead>
-              <tbody>
-                {knowledgeIndexRuns.length ? (
-                  knowledgeIndexRuns.slice(0, 5).map((run) => (
-                    <tr key={run.index_id}>
-                      <td>{compact(run.created_at, 24)}</td>
-                      <td>
-                        {run.backend}
-                        <br />
-                        <small>{run.embedding_provider || "no embedding"} {run.embedding_model || ""}</small>
-                      </td>
-                      <td>{run.source_count}</td>
-                      <td>{run.chunk_count}</td>
-                      <td>{run.embedding_count}</td>
-                    </tr>
-                  ))
-                ) : (
-                  <tr>
-                    <td colSpan={5}>No SQL index run yet. Configure a database URL and rebuild the index.</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </Panel>
+        <KnowledgeGatewayPanel
+          knowledgeForm={knowledgeForm}
+          setKnowledgeForm={setKnowledgeForm}
+          knowledgeOnlineForm={knowledgeOnlineForm}
+          setKnowledgeOnlineForm={setKnowledgeOnlineForm}
+          onlineSearchProviders={ONLINE_SEARCH_PROVIDERS}
+          runAction={runAction}
+          searchKnowledge={searchKnowledge}
+          runOnlineKnowledgeSearch={runOnlineKnowledgeSearch}
+          lastOnlineSearch={lastOnlineSearch}
+          knowledgeNotice={knowledgeNotice}
+          knowledgeHits={knowledgeHits}
+          knowledgeIndexRuns={knowledgeIndexRuns}
+        />
 
-        <Panel title="Knowledge Catalog" eyebrow="Runtime knowledge" span="span-6">
-          <div className="form-grid two-col">
-            <label>
-              Source ID
-              <input value={knowledgeForm.sourceId} onChange={(event) => setKnowledgeForm({ ...knowledgeForm, sourceId: event.target.value })} />
-            </label>
-            <label>
-              Title
-              <input value={knowledgeForm.title} onChange={(event) => setKnowledgeForm({ ...knowledgeForm, title: event.target.value })} />
-            </label>
-            <label>
-              Tags
-              <input value={knowledgeForm.tags} onChange={(event) => setKnowledgeForm({ ...knowledgeForm, tags: event.target.value })} />
-            </label>
-            <label>
-              Status
-              <select value={knowledgeForm.status} onChange={(event) => setKnowledgeForm({ ...knowledgeForm, status: event.target.value })}>
-                {KNOWLEDGE_STATUSES.map((status) => (
-                  <option key={status} value={status}>{status}</option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <label>
-            Summary
-            <input value={knowledgeForm.summary} onChange={(event) => setKnowledgeForm({ ...knowledgeForm, summary: event.target.value })} />
-          </label>
-          <label>
-            Body
-            <textarea value={knowledgeForm.body} onChange={(event) => setKnowledgeForm({ ...knowledgeForm, body: event.target.value })} />
-          </label>
-          <div className="button-row">
-            <button className="primary" onClick={() => runAction(importKnowledgeSource, "Import knowledge failed")}>
-              Import/update source
-            </button>
-            <button onClick={() => runAction(refreshKnowledgeCatalog, "Catalog refresh failed")}>Refresh catalog</button>
-            <button onClick={() => runAction(reindexKnowledge, "Reindex failed")}>Rebuild index</button>
-          </div>
-          <div className="table-shell compact-table">
-            <table>
-              <thead>
-                <tr>
-                  <th>Source</th>
-                  <th>Status</th>
-                  <th>Chunks</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {knowledgeCatalog.length ? (
-                  knowledgeCatalog.map((entry) => (
-                    <tr key={entry.source.source_id}>
-                      <td>{entry.source.source_id}<br /><small>{entry.source.title}</small></td>
-                      <td><Badge tone={entry.source.status}>{entry.source.status}</Badge></td>
-                      <td>{entry.chunk_count}</td>
-                      <td>
-                        {["active", "disabled", "deprecated"].map((status) => (
-                          <button
-                            className="mini"
-                            key={status}
-                            disabled={entry.source.status === status}
-                            onClick={() => runAction(() => updateKnowledgeStatus(entry.source.source_id, status))}
-                          >
-                            {status}
-                          </button>
-                        ))}
-                        <button
-                          className="mini"
-                          onClick={() => runAction(() => loadKnowledgeVersions(entry.source.source_id), "Load knowledge versions failed")}
-                        >
-                          versions
-                        </button>
-                      </td>
-                    </tr>
-                  ))
-                ) : (
-                  <tr>
-                    <td colSpan={4}>No catalog entry yet.</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-          {knowledgeVersionState.sourceId ? (
-            <div className="callout subtle">
-              <h3>Version history: {knowledgeVersionState.sourceId}</h3>
-              <div className="table-shell compact-table">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Version</th>
-                      <th>Status</th>
-                      <th>Updated</th>
-                      <th>Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {knowledgeVersionState.versions.length ? (
-                      knowledgeVersionState.versions.map((version) => (
-                        <tr key={version.version_id}>
-                          <td>
-                            {version.version_id}
-                            {version.is_current ? <Badge tone="ok">current</Badge> : null}
-                            <br />
-                            <small>{version.source_version} · {version.content_sha256.slice(0, 12)}</small>
-                          </td>
-                          <td>{version.status}</td>
-                          <td>{compact(version.archived_at || version.updated_at || "-", 24)}</td>
-                          <td>
-                            {!version.is_current ? (
-                              <>
-                                <button
-                                  className="mini"
-                                  onClick={() =>
-                                    runAction(
-                                      () => diffKnowledgeAgainstCurrent(knowledgeVersionState.sourceId, version.version_id),
-                                      "Knowledge diff failed",
-                                    )
-                                  }
-                                >
-                                  diff
-                                </button>
-                                <button
-                                  className="mini"
-                                  onClick={() =>
-                                    runAction(
-                                      () => rollbackKnowledgeSource(knowledgeVersionState.sourceId, version.version_id),
-                                      "Knowledge rollback failed",
-                                    )
-                                  }
-                                >
-                                  rollback
-                                </button>
-                              </>
-                            ) : (
-                              <span className="muted">active file</span>
-                            )}
-                          </td>
-                        </tr>
-                      ))
-                    ) : (
-                      <tr>
-                        <td colSpan={4}>No version history yet. Import/update this runtime source once to create history.</td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-              {knowledgeVersionState.diff ? (
-                <pre className="code-block">{knowledgeVersionState.diff.unified_diff || "No changes."}</pre>
-              ) : null}
-            </div>
-          ) : null}
-        </Panel>
+        <KnowledgeCatalogPanel
+          knowledgeForm={knowledgeForm}
+          setKnowledgeForm={setKnowledgeForm}
+          knowledgeStatuses={KNOWLEDGE_STATUSES}
+          runAction={runAction}
+          importKnowledgeSource={importKnowledgeSource}
+          refreshKnowledgeCatalog={refreshKnowledgeCatalog}
+          reindexKnowledge={reindexKnowledge}
+          updateKnowledgeStatus={updateKnowledgeStatus}
+          loadKnowledgeVersions={loadKnowledgeVersions}
+          diffKnowledgeAgainstCurrent={diffKnowledgeAgainstCurrent}
+          rollbackKnowledgeSource={rollbackKnowledgeSource}
+          knowledgeCatalog={knowledgeCatalog}
+          knowledgeVersionState={knowledgeVersionState}
+        />
 
-        <Panel title="Skills" eyebrow="Reusable experience" span="span-6">
-          <div className="button-row">
-            <button className="primary" onClick={() => runAction(recommendSkills, "Skill recommendation failed")}>
-              Recommend skills
-            </button>
-            <button onClick={() => runAction(refreshSkillDrafts, "Draft refresh failed")}>Refresh drafts</button>
-          </div>
-          <p className="muted">{skillNotice}</p>
-          <h3>Recommendations</h3>
-          <div className="card-list">
-            {skillRecommendations.length ? (
-              skillRecommendations.map((item) => (
-                <label className="skill-pick" key={item.skill.name}>
-                  <input
-                    type="checkbox"
-                    checked={selectedSkillRefs.includes(item.skill.name)}
-                    onChange={() => toggleSkill(item.skill.name)}
-                  />
-                  <span>
-                    <strong>{item.skill.title || item.skill.name}</strong>
-                    <small>{item.skill.summary}</small>
-                    <em>{item.reasons.join(", ")}</em>
-                  </span>
-                  <Badge tone="ok">{item.score}</Badge>
-                </label>
-              ))
-            ) : (
-              <Empty>No recommended Skill yet.</Empty>
-            )}
-          </div>
-          <h3>Distill draft</h3>
-          <div className="form-grid two-col">
-            <label>
-              Draft name
-              <input value={skillForm.draftName} onChange={(event) => setSkillForm({ ...skillForm, draftName: event.target.value })} />
-            </label>
-            <label>
-              Success level
-              <select
-                value={skillForm.successLevel}
-                onChange={(event) => setSkillForm({ ...skillForm, successLevel: event.target.value })}
-              >
-                {SKILL_SUCCESS_LEVELS.map((level) => (
-                  <option key={level} value={level}>{level}</option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <button onClick={() => runAction(generateSkillDraft, "Generate Skill draft failed")}>Generate Skill draft</button>
-          <h3>Drafts</h3>
-          <div className="card-list">
-            {skillDrafts.length ? (
-              skillDrafts.map((draft) => (
-                <div className="skill-card" key={draft.name}>
-                  <div>
-                    <strong>{draft.title || draft.name}</strong>
-                    <small>{draft.summary}</small>
-                    <em>{draft.checks.map((check) => `${check.passed ? "OK" : "FAIL"} ${check.check_id}`).join(" / ")}</em>
-                  </div>
-                  <button
-                    disabled={!draft.ready_for_review}
-                    onClick={() => runAction(() => approveSkillDraft(draft.name), "Approve Skill draft failed")}
-                  >
-                    Approve
-                  </button>
-                </div>
-              ))
-            ) : (
-              <Empty>No draft yet.</Empty>
-            )}
-          </div>
-          <h3>Approved Skills</h3>
-          <div className="card-list">
-            {approvedSkills.length ? (
-              approvedSkills.map((skill) => (
-                <div className="skill-card" key={skill.name}>
-                  <div>
-                    <strong>{skill.title || skill.name}</strong>
-                    <small>{skill.summary}</small>
-                    <em>{skill.name}@{skill.version} · {skill.status}</em>
-                  </div>
-                  <div className="button-row">
-                    <button
-                      className="mini"
-                      onClick={() => {
-                        setSkillLifecycleForm((current) => ({ ...current, selectedSkill: skill.name }));
-                        runAction(() => exportSelectedSkill(skill.name), "Export Skill failed");
-                      }}
-                    >
-                      export
-                    </button>
-                    <button
-                      className="mini"
-                      onClick={() => {
-                        setSkillLifecycleForm((current) => ({ ...current, selectedSkill: skill.name }));
-                        runAction(() => evaluateSelectedSkill(skill.name), "Evaluate Skill failed");
-                      }}
-                    >
-                      eval
-                    </button>
-                  </div>
-                </div>
-              ))
-            ) : (
-              <Empty>No approved Skill yet.</Empty>
-            )}
-          </div>
-          <h3>Lifecycle & offline eval</h3>
-          <div className="form-grid two-col">
-            <label>
-              Skill name
-              <input
-                value={skillLifecycleForm.selectedSkill}
-                onChange={(event) => setSkillLifecycleForm({ ...skillLifecycleForm, selectedSkill: event.target.value })}
-              />
-            </label>
-            <label>
-              New status
-              <select
-                value={skillLifecycleForm.status}
-                onChange={(event) => setSkillLifecycleForm({ ...skillLifecycleForm, status: event.target.value })}
-              >
-                {SKILL_STATUSES.map((status) => (
-                  <option key={status} value={status}>{status}</option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Eval technologies
-              <input
-                value={skillLifecycleForm.evalTechnologies}
-                onChange={(event) => setSkillLifecycleForm({ ...skillLifecycleForm, evalTechnologies: event.target.value })}
-              />
-            </label>
-            <label>
-              Eval services
-              <input
-                value={skillLifecycleForm.evalServices}
-                onChange={(event) => setSkillLifecycleForm({ ...skillLifecycleForm, evalServices: event.target.value })}
-              />
-            </label>
-            <label>
-              Eval families
-              <input
-                value={skillLifecycleForm.evalFamilies}
-                onChange={(event) => setSkillLifecycleForm({ ...skillLifecycleForm, evalFamilies: event.target.value })}
-              />
-            </label>
-            <label>
-              Eval evidence refs
-              <input
-                value={skillLifecycleForm.evalEvidenceRefs}
-                onChange={(event) => setSkillLifecycleForm({ ...skillLifecycleForm, evalEvidenceRefs: event.target.value })}
-              />
-            </label>
-          </div>
-          <div className="button-row">
-            <button onClick={() => runAction(() => updateSelectedSkillStatus(), "Update Skill status failed")}>
-              Update status
-            </button>
-            <button onClick={() => runAction(() => exportSelectedSkill(), "Export Skill failed")}>Export</button>
-            <button onClick={() => runAction(() => evaluateSelectedSkill(), "Evaluate Skill failed")}>Evaluate</button>
-            <button onClick={() => runAction(() => loadSkillVersions(), "Load Skill versions failed")}>Versions</button>
-            <button onClick={() => runAction(() => refreshSkillEvaluations(), "Refresh Skill evals failed")}>Refresh evals</button>
-          </div>
-          <label>
-            Skill Markdown import/export
-            <textarea
-              value={skillLifecycleForm.importMarkdown}
-              onChange={(event) => setSkillLifecycleForm({ ...skillLifecycleForm, importMarkdown: event.target.value })}
-            />
-          </label>
-          <button onClick={() => runAction(importSkillMarkdown, "Import Skill failed")}>Import Skill Markdown</button>
-          {lastSkillExport ? (
-            <p className="muted">
-              Last export: {lastSkillExport.skill.name}@{lastSkillExport.skill.version} · {lastSkillExport.markdown_sha256.slice(0, 16)}
-            </p>
-          ) : null}
-          <div className="table-shell compact-table">
-            <table>
-              <thead>
-                <tr>
-                  <th>Eval</th>
-                  <th>Skill</th>
-                  <th>Status</th>
-                  <th>Checks</th>
-                </tr>
-              </thead>
-              <tbody>
-                {skillEvaluations.length ? (
-                  skillEvaluations.slice(0, 8).map((record) => (
-                    <tr key={record.eval_id}>
-                      <td>{compact(record.eval_id, 24)}<br /><small>{compact(record.created_at, 24)}</small></td>
-                      <td>{record.skill_name}@{record.skill_version}</td>
-                      <td><Badge tone={record.status === "passed" ? "ok" : record.status === "failed" ? "bad" : "warn"}>{record.status} {record.score}</Badge></td>
-                      <td>{record.checks.map((check) => `${check.passed ? "OK" : "FAIL"} ${check.check_id}`).join(" / ")}</td>
-                    </tr>
-                  ))
-                ) : (
-                  <tr>
-                    <td colSpan={4}>No Skill evaluation record yet.</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-          {skillVersionState.skillName ? (
-            <div className="callout subtle">
-              <h3>Skill version history: {skillVersionState.skillName}</h3>
-              <div className="table-shell compact-table">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Version</th>
-                      <th>Status</th>
-                      <th>Updated</th>
-                      <th>Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {skillVersionState.versions.length ? (
-                      skillVersionState.versions.map((version) => (
-                        <tr key={version.version_id}>
-                          <td>
-                            {version.version_id}
-                            {version.is_current ? <Badge tone="ok">current</Badge> : null}
-                            <br />
-                            <small>{version.skill_version} · {version.markdown_sha256.slice(0, 12)}</small>
-                          </td>
-                          <td>{version.status}</td>
-                          <td>{compact(version.archived_at || version.updated_at || "-", 24)}</td>
-                          <td>
-                            {!version.is_current ? (
-                              <>
-                                <button
-                                  className="mini"
-                                  onClick={() =>
-                                    runAction(
-                                      () => diffSkillAgainstCurrent(skillVersionState.skillName, version.version_id),
-                                      "Skill diff failed",
-                                    )
-                                  }
-                                >
-                                  diff
-                                </button>
-                                <button
-                                  className="mini"
-                                  onClick={() =>
-                                    runAction(
-                                      () => rollbackSelectedSkill(skillVersionState.skillName, version.version_id),
-                                      "Skill rollback failed",
-                                    )
-                                  }
-                                >
-                                  rollback
-                                </button>
-                              </>
-                            ) : (
-                              <span className="muted">active file</span>
-                            )}
-                          </td>
-                        </tr>
-                      ))
-                    ) : (
-                      <tr>
-                        <td colSpan={4}>No Skill version history yet. Import or update this runtime Skill once.</td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-              {skillVersionState.diff ? (
-                <pre className="code-block">{skillVersionState.diff.unified_diff || "No changes."}</pre>
-              ) : null}
-            </div>
-          ) : null}
-        </Panel>
+        <SkillBoardPanel
+          runAction={runAction}
+          recommendSkills={recommendSkills}
+          refreshSkillDrafts={refreshSkillDrafts}
+          skillNotice={skillNotice}
+          skillRecommendations={skillRecommendations}
+          selectedSkillRefs={selectedSkillRefs}
+          toggleSkill={toggleSkill}
+          skillForm={skillForm}
+          setSkillForm={setSkillForm}
+          skillSuccessLevels={SKILL_SUCCESS_LEVELS}
+          generateSkillDraft={generateSkillDraft}
+          skillDrafts={skillDrafts}
+          approveSkillDraft={approveSkillDraft}
+          approvedSkills={approvedSkills}
+          setSkillLifecycleForm={setSkillLifecycleForm}
+          exportSelectedSkill={exportSelectedSkill}
+          evaluateSelectedSkill={evaluateSelectedSkill}
+          skillLifecycleForm={skillLifecycleForm}
+          skillStatuses={SKILL_STATUSES}
+          updateSelectedSkillStatus={updateSelectedSkillStatus}
+          loadSkillVersions={loadSkillVersions}
+          refreshSkillEvaluations={refreshSkillEvaluations}
+          importSkillMarkdown={importSkillMarkdown}
+          lastSkillExport={lastSkillExport}
+          skillEvaluations={skillEvaluations}
+          skillVersionState={skillVersionState}
+          diffSkillAgainstCurrent={diffSkillAgainstCurrent}
+          rollbackSelectedSkill={rollbackSelectedSkill}
+        />
 
-        <Panel title="Evidence & Host runs" eyebrow="Stage 2" span="span-6">
-          {!hostModelReady && (
-            <div className="warning-box">
-              Configure the Host Pentest Agent model profile before starting real Host Agent runs. Prepared runs remain reviewable.
-            </div>
-          )}
-          {selectedSkillRefs.length > 0 && (
-            <p className="muted">Selected Skill refs for next handoff: {selectedSkillRefs.join(", ")}</p>
-          )}
-          <p className="muted">
-            Recovery focus: {selectedHostRun ? `${selectedHostRun.run_id} · ${hostRunTargetLabel(selectedHostRun)}` : recoveryNotice}
-          </p>
-          {selectedHostRun ? (
-            <div className="callout">
-              <div className="worker-report-head">
-                <strong>Host LangGraph proof-loop</strong>
-                <Badge tone={hostStageState?.state.status === "running" ? "ok" : hostStageState?.state.status === "blocked" ? "warn" : "neutral"}>
-                  {hostStageState?.state.status || "not loaded"}
-                </Badge>
-              </div>
-              {hostStageState ? (
-                <>
-                  <p className="muted">
-                    {hostStageState.state.phase} / {hostStageState.graph.nodes.length} node(s) /{" "}
-                    {hostStageState.state.evidence_refs.length} evidence / {hostStageState.state.skill_refs.length} skills /{" "}
-                    {hostStageState.state.knowledge_refs.length} knowledge
-                  </p>
-                  {(() => {
-                    const metrics = hostStageState.state.metrics || {};
-                    const metadata = hostStageState.state.metadata || {};
-                    const latestTurn = String(metadata.latest_tool_loop_turn_id || "");
-                    const latestNode = String(metadata.latest_tool_loop_node || "");
-                    return (
-                      <div className="summary-strip">
-                        <span>{numberValue(metrics.tool_loop_turn_count)} tool-loop turn(s)</span>
-                        <span>{numberValue(metrics.projected_tool_loop_turn_count)} coordinator projection</span>
-                        <span>{numberValue(metrics.real_tool_loop_turn_count)} real worker</span>
-                        <span>{hostStageState.state.checkpoint_refs.length} checkpoint</span>
-                        <span>{hostStageState.state.resume_plan_refs.length} resume plan</span>
-                        <span>{hostStageState.state.failure_attribution_refs.length} failure ref</span>
-                        {latestNode ? <span>latest {latestNode}</span> : null}
-                        {latestTurn ? <span>turn {compact(latestTurn, 18)}</span> : null}
-                        {metadata.latest_tool_loop_projection ? <Badge tone="neutral">projection</Badge> : null}
-                      </div>
-                    );
-                  })()}
-                  <p className="muted">{compact(hostStageState.state.next_action, 180)}</p>
-                  {hostStageState.state.pending_gate_ids.length ? (
-                    <p className="muted">Pending gates: {hostStageState.state.pending_gate_ids.join(", ")}</p>
-                  ) : null}
-                  {hostStageState.node_tasks.length ? (
-                    <div className="worker-report-grid">
-                      {hostStageState.node_tasks.slice(0, 6).map((task) => (
-                        <div className="worker-report" key={task.task_id}>
-                          <div className="worker-report-head">
-                            <strong>{compact(task.node_id, 34)}</strong>
-                            <Badge tone={runtimeTaskTone(task.status)}>{task.status}</Badge>
-                          </div>
-                          <p className="muted">
-                            {task.requires_explicit_host_runtime_start
-                              ? "Start gate · "
-                              : task.requires_human_gate
-                                ? "Human gate · "
-                                : ""}
-                            {compact(task.next_action, 140)}
-                          </p>
-                          {task.reasoning_patterns.length || task.tool_intent_count || task.resource_read_intent_count ? (
-                            <p className="muted">
-                              Agent {task.reasoning_patterns.slice(0, 3).join(" + ") || "planned"} · tools{" "}
-                              {task.tool_intent_count} · resources {task.resource_read_intent_count}
-                            </p>
-                          ) : null}
-                          <button
-                            className="ghost"
-                            onClick={() =>
-                              runAction(
-                                () => loadRuntimeTaskExecutionEnvelope(task.task_id),
-                                "Load Host Agent execution envelope failed",
-                              )
-                            }
-                          >
-                            Load Agent envelope
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="muted">Host proof-loop tasks are not materialized yet.</p>
-                  )}
-                </>
-              ) : (
-                <p className="muted">Select a Host run to load its framework stage state.</p>
-              )}
-              {lastHostStageMaterialize?.run_id === selectedHostRun.run_id ? (
-                <p className="muted">
-                  Last materialize: {lastHostStageMaterialize.created_task_ids.length} created /{" "}
-                  {lastHostStageMaterialize.reused_task_ids.length} reused
-                  {lastHostStageMaterialize.host_stage_context_file
-                    ? ` · sidecar ${lastHostStageMaterialize.host_stage_context_file}`
-                    : ""}
-                </p>
-              ) : null}
-              {lastRuntimeTaskExecutionEnvelope?.host_run_id === selectedHostRun.run_id ? (
-                <div className="worker-report">
-                  {(() => {
-                    const envelope = lastRuntimeTaskExecutionEnvelope.execution_envelope;
-                    const patterns = stringArrayValue(envelope.reasoning_patterns, 5);
-                    const toolIntents = objectArrayValue(envelope.tool_intents, 6);
-                    const resourceReads = objectArrayValue(envelope.resource_read_plan, 4);
-                    const criteria = stringArrayValue(envelope.success_criteria, 3);
-                    const requirements = stringArrayValue(envelope.evidence_requirements, 3);
-                    return (
-                      <>
-                        <div className="worker-report-head">
-                          <strong>Agent execution envelope</strong>
-                          <Badge tone="neutral">{String(envelope.node_id || "node")}</Badge>
-                        </div>
-                        <p className="muted">
-                          {patterns.join(" + ") || "planned"} · tools {toolIntents.length} · resources {resourceReads.length} · ctx{" "}
-                          {compact(lastRuntimeTaskExecutionEnvelope.context_fingerprint, 16)}
-                        </p>
-                        {toolIntents.length ? (
-                          <p className="muted">
-                            Tool intents:{" "}
-                            {toolIntents
-                              .map((tool) => `${String(tool.tool_id || "-")}${Boolean(tool.requires_human_gate) ? "(gate)" : ""}`)
-                              .join(", ")}
-                          </p>
-                        ) : null}
-                        {resourceReads.length ? (
-                          <p className="muted">
-                            Resource reads:{" "}
-                            {resourceReads
-                              .map((resource) => `${String(resource.mode || "head")}:${compact(resource.uri, 48)}`)
-                              .join(", ")}
-                          </p>
-                        ) : null}
-                        {criteria.length ? <p className="muted">Success: {criteria.map((item) => compact(item, 120)).join(" · ")}</p> : null}
-                        {requirements.length ? (
-                          <p className="muted">Evidence: {requirements.map((item) => compact(item, 120)).join(" · ")}</p>
-                        ) : null}
-                      </>
-                    );
-                  })()}
-                </div>
-              ) : null}
-              {lastHostStageRun?.run_id === selectedHostRun.run_id ? (
-                <div className="worker-report">
-                  <div className="worker-report-head">
-                    <strong>Last coordinator run</strong>
-                    <Badge tone={lastHostStageRun.status === "completed" ? "ok" : lastHostStageRun.status === "failed" ? "bad" : "warn"}>
-                      {lastHostStageRun.backend} / {lastHostStageRun.status}
-                    </Badge>
-                  </div>
-                  <p className="muted">
-                    {lastHostStageRun.node_executions.length} node(s) executed
-                    {typeof lastHostStageRun.metrics.entrypoint === "string"
-                      ? ` · entry ${lastHostStageRun.metrics.entrypoint}`
-                      : ""}
-                  </p>
-                  {lastHostStageRun.node_executions.slice(0, 5).map((execution) => (
-                    <div className="compact-list-item" key={`${execution.node_id}:${execution.task_id || execution.status}`}>
-                      <p className="muted">
-                        {execution.node_id}: {execution.status} · {compact(execution.summary, 180)}
-                      </p>
-                      <p className="muted">
-                        Agent {execution.reasoning_patterns.slice(0, 3).join(" + ") || "planned"} · tools{" "}
-                        {execution.tool_intent_count} · resources {execution.resource_read_intent_count}
-                        {execution.reflection_required ? " · reflection" : ""}
-                        {execution.judge_required ? " · judge" : ""}
-                      </p>
-                    </div>
-                  ))}
-                  {lastHostStageRun.notes.length ? <p className="muted">{compact(lastHostStageRun.notes.join(" "), 220)}</p> : null}
-                </div>
-              ) : null}
-              <div className="button-row">
-                <button onClick={() => runAction(() => loadHostRunRecovery(currentEngagementId, selectedHostRun.run_id), "Load Host stage failed")}>
-                  Reload Host stage
-                </button>
-                <button className="primary" onClick={() => runAction(materializeSelectedHostStage, "Materialize Host stage failed")}>
-                  Materialize Host proof-loop tasks
-                </button>
-                <button onClick={() => runAction(runSelectedHostStageCoordinator, "Run Host stage coordinator failed")}>
-                  Run Host stage coordinator
-                </button>
-                <button
-                  disabled={!selectedHostActionGateIds.length}
-                  onClick={() =>
-                    runAction(
-                      () => runSelectedHostStageCoordinator({ approvedGateIds: selectedHostActionGateIds }),
-                      "Approve Host stage gate failed",
-                    )
-                  }
-                >
-                  Approve pending gate + continue
-                </button>
-              </div>
-            </div>
-          ) : null}
-          <pre className="json-view">{handoffPreview}</pre>
-          <h3>Host runs</h3>
-          <div className="table-shell compact-table">
-            <table>
-              <thead>
-                <tr>
-                  <th>Run</th>
-                  <th>Status</th>
-                  <th>Target</th>
-                  <th>Inspect</th>
-                  <th>Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {hostRuns.length ? (
-                  hostRuns.map((run) => (
-                    <tr key={run.run_id} className={run.run_id === selectedHostRunId ? "row-selected" : ""}>
-                      <td>{run.run_id}</td>
-                      <td><Badge tone={run.status}>{run.status}</Badge></td>
-                      <td>{run.handoff?.target?.host || run.handoff?.target?.ip || run.handoff?.target?.url || "-"}</td>
-                      <td>
-                        <button className="mini" onClick={() => setSelectedHostRunId(run.run_id)}>
-                          {run.run_id === selectedHostRunId ? "Selected" : "Inspect"}
-                        </button>
-                      </td>
-                      <td>
-                        <button
-                          className="mini"
-                          disabled={run.status !== "prepared" || !hostModelReady}
-                          onClick={() => runAction(() => startHostRun(run.run_id), "Start Host run failed")}
-                        >
-                          Start
-                        </button>
-                        <button
-                          className="mini danger"
-                          disabled={TERMINAL_HOST_RUN_STATUSES.has(run.status)}
-                          onClick={() => runAction(() => cancelHostRun(run.run_id), "Cancel Host run failed")}
-                        >
-                          Cancel
-                        </button>
-                      </td>
-                    </tr>
-                  ))
-                ) : (
-                  <tr>
-                    <td colSpan={5}>No Host run prepared.</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-          <h3>Evidence refs</h3>
-          <div className="summary-strip">
-            <span>{evidenceCounts.web_asset || 0} Stage 1</span>
-            <span>{evidenceCounts.host_pentest || 0} Stage 2</span>
-            <span>{evidenceRefs.length} total</span>
-          </div>
-          <div className="compact-list">
-            {evidenceRefs.slice(0, 6).map((ref) => (
-              <p key={ref.evidence_id}>
-                <strong>{ref.evidence_id}</strong> {ref.stage}/{ref.evidence_type} on {targetLabel(ref.target_binding)}
-              </p>
-            ))}
-            {!evidenceRefs.length && <Empty>No evidence refs yet.</Empty>}
-          </div>
+        <HostEvidencePanel
+          hostModelReady={hostModelReady}
+          selectedSkillRefs={selectedSkillRefs}
+          selectedHostRun={selectedHostRun}
+          hostRunTargetLabel={hostRunTargetLabel}
+          recoveryNotice={recoveryNotice}
+          hostStageState={hostStageState}
+          lastHostStageMaterialize={lastHostStageMaterialize}
+          lastRuntimeTaskExecutionEnvelope={lastRuntimeTaskExecutionEnvelope}
+          lastHostStageRun={lastHostStageRun}
+          loadRuntimeTaskExecutionEnvelope={loadRuntimeTaskExecutionEnvelope}
+          currentEngagementId={currentEngagementId}
+          loadHostRunRecovery={loadHostRunRecovery}
+          materializeSelectedHostStage={materializeSelectedHostStage}
+          runSelectedHostStageCoordinator={runSelectedHostStageCoordinator}
+          selectedHostActionGateIds={selectedHostActionGateIds}
+          handoffPreview={handoffPreview}
+          hostRuns={hostRuns}
+          selectedHostRunId={selectedHostRunId}
+          setSelectedHostRunId={setSelectedHostRunId}
+          startHostRun={startHostRun}
+          cancelHostRun={cancelHostRun}
+          TERMINAL_HOST_RUN_STATUSES={TERMINAL_HOST_RUN_STATUSES}
+          evidenceCounts={evidenceCounts}
+          evidenceRefs={evidenceRefs}
+          targetLabel={targetLabel}
+          hostEvidenceSyncs={hostEvidenceSyncs}
+          selectedHostEvidenceSyncRecord={selectedHostEvidenceSyncRecord}
+          latestHostEvidenceSync={latestHostEvidenceSync}
+          selectedHostEvidenceSyncId={selectedHostEvidenceSyncId}
+          setSelectedHostEvidenceSyncId={setSelectedHostEvidenceSyncId}
+          selectedHostEvidenceSyncDetail={selectedHostEvidenceSyncDetail}
+          hostEvidenceArtifactSearch={hostEvidenceArtifactSearch}
+          setHostEvidenceArtifactSearch={setHostEvidenceArtifactSearch}
+          hostEvidenceArtifactScope={hostEvidenceArtifactScope}
+          setHostEvidenceArtifactScope={setHostEvidenceArtifactScope}
+          selectedHostEvidenceArtifacts={selectedHostEvidenceArtifacts}
+          selectedHostEvidenceArtifactCounts={selectedHostEvidenceArtifactCounts}
+          selectedHostEvidenceArtifactRefs={selectedHostEvidenceArtifactRefs}
+          selectedHostEvidenceRecovery={selectedHostEvidenceRecovery}
+          hostEvidenceSyncsForSelectedRun={hostEvidenceSyncsForSelectedRun}
+          selectedHostEvidenceSync={selectedHostEvidenceSync}
+          runAction={runAction}
+          stringArrayValue={stringArrayValue}
+          objectArrayValue={objectArrayValue}
+        />
 
-          <h3>Host evidence syncs</h3>
-          <div className="summary-strip">
-            <span>{hostEvidenceSyncs.length} sync package(s)</span>
-            <span>{hostEvidenceSyncs.reduce((count, sync) => count + sync.evidence_ref_count, 0)} evidence refs</span>
-            <span>{hostEvidenceSyncs.reduce((count, sync) => count + sync.artifact_count, 0)} artifacts</span>
-            <span>{new Set(hostEvidenceSyncs.map((sync) => sync.run_id)).size} run(s)</span>
-          </div>
-          {selectedHostEvidenceSyncRecord ? (
-            <div className="callout">
-              <p>
-                <strong>{selectedHostEvidenceSyncRecord.sync_id}</strong> / {selectedHostEvidenceSyncRecord.run_id}
-                {selectedHostEvidenceSyncRecord.sync_id === latestHostEvidenceSync?.sync_id && <Badge tone="ready">latest</Badge>}
-                {selectedHostEvidenceSyncRecord.sync_id === selectedHostEvidenceSyncId && <Badge tone="ok">inspecting</Badge>}
-              </p>
-              <p>
-                Event{" "}
-                {selectedHostEvidenceSyncDetail?.event.event_id
-                  ? compact(selectedHostEvidenceSyncDetail.event.event_id, 26)
-                  : "loading lineage"}{" "}
-                / {selectedHostEvidenceSyncDetail?.event.event_type || "sync event"} /{" "}
-                {selectedHostEvidenceSyncDetail ? compact(selectedHostEvidenceSyncDetail.event.created_at, 18) : "-"}
-              </p>
-              <p>
-                Run dir {compact(selectedHostEvidenceSyncRecord.run_dir, 72)} / session{" "}
-                {selectedHostEvidenceSyncRecord.session_available
-                  ? compact(selectedHostEvidenceSyncRecord.session_dir || "-", 72)
-                  : "missing"}
-              </p>
-              <p>
-                Latest recap{" "}
-                {compact(selectedHostEvidenceSyncRecord.latest_recap_headline || selectedHostEvidenceSyncRecord.latest_checkpoint || "-", 72)} /{" "}
-                {selectedHostEvidenceSyncRecord.evidence_ref_count} evidence ref(s)
-              </p>
-              <p>
-                Artifacts {selectedHostEvidenceSyncRecord.artifact_count} / {selectedHostEvidenceSyncRecord.raw_artifact_count} raw /{" "}
-                {selectedHostEvidenceSyncRecord.support_artifact_count} support
-                {Object.keys(selectedHostEvidenceArtifactCounts).length
-                  ? ` / ${Object.entries(selectedHostEvidenceArtifactCounts)
-                      .map(([kind, count]) => `${kind}:${count}`)
-                      .join(", ")}`
-                  : ""}
-              </p>
-              <p>{selectedHostEvidenceSyncRecord.warnings.length ? selectedHostEvidenceSyncRecord.warnings.join(" / ") : "No sync warnings."}</p>
-              <div className="button-row">
-                <input
-                  value={hostEvidenceArtifactSearch}
-                  onChange={(event) => setHostEvidenceArtifactSearch(event.target.value)}
-                  placeholder="Filter artifact path, hash, tool, stream"
-                  aria-label="Artifact filter"
-                />
-                <select
-                  value={hostEvidenceArtifactScope}
-                  onChange={(event) => setHostEvidenceArtifactScope(event.target.value as "all" | "raw" | "support")}
-                  aria-label="Artifact scope"
-                >
-                  <option value="all">All artifacts</option>
-                  <option value="raw">Raw only</option>
-                  <option value="support">Support only</option>
-                </select>
-              </div>
-              {selectedHostEvidenceArtifacts.length > 0 ? (
-                <div className="table-shell compact-table">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Kind</th>
-                        <th>Artifact</th>
-                        <th>Type</th>
-                        <th>Observed</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {selectedHostEvidenceArtifacts.slice(0, 8).map((artifact) => (
-                        <tr key={`${selectedHostEvidenceSyncRecord.sync_id}-${artifact.kind}-${artifact.sequence}-${artifact.artifact_uri}`}>
-                          <td>{artifact.kind}</td>
-                          <td>
-                            <div>{compact(artifact.artifact_uri, 64)}</div>
-                            <div className="muted">
-                              {artifact.artifact_hash ? compact(artifact.artifact_hash, 40) : "-"} / seq {artifact.sequence}
-                            </div>
-                          </td>
-                          <td>
-                            {artifact.evidence_type}
-                            <div className="muted">
-                              {artifact.tool_id || "-"}{artifact.stream ? ` / ${artifact.stream}` : ""}
-                            </div>
-                          </td>
-                          <td>{compact(artifact.observed_at, 18)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <Empty>No artifact summaries match the current filter.</Empty>
-              )}
-              <h4>Sync evidence refs</h4>
-              <div className="summary-strip">
-                <span>{selectedHostEvidenceSyncRecord.evidence_ref_count} ref(s)</span>
-                <span>{selectedHostEvidenceArtifactRefs.web_asset || 0} Stage 1</span>
-                <span>{selectedHostEvidenceArtifactRefs.host_pentest || 0} Stage 2</span>
-              </div>
-              {selectedHostEvidenceSyncRecord.evidence_refs.length > 0 ? (
-                <div className="table-shell compact-table">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Stage</th>
-                        <th>Target</th>
-                        <th>Evidence</th>
-                        <th>Artifact</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {selectedHostEvidenceSyncRecord.evidence_refs.slice(0, 6).map((ref) => (
-                        <tr key={ref.evidence_id}>
-                          <td>{ref.stage}</td>
-                          <td>{targetLabel(ref.target_binding)}</td>
-                          <td>
-                            <div>{ref.evidence_type}</div>
-                            <div className="muted">
-                              {ref.artifact_hash ? compact(ref.artifact_hash, 38) : "-"} / confidence {ref.confidence.toFixed(2)}
-                            </div>
-                          </td>
-                          <td>
-                            <div>{compact(ref.artifact_uri, 56)}</div>
-                            <div className="muted">{compact(ref.observed_at, 18)}</div>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <Empty>No sync evidence refs recorded yet.</Empty>
-              )}
-              {selectedHostEvidenceRecovery ? (
-                <>
-                  <h4>Recovery capsule</h4>
-                  <div className="summary-strip">
-                    <span>{selectedHostEvidenceRecovery.session_index.latest_phase || selectedHostEvidenceRecovery.flow.latest_phase || "idle"}</span>
-                    <span>step {selectedHostEvidenceRecovery.session_index.latest_step_index || selectedHostEvidenceRecovery.flow.latest_step_index || 0}</span>
-                    <span>{selectedHostEvidenceRecovery.session_index.checkpoint_count || selectedHostEvidenceRecovery.flow.checkpoint_count || 0} checkpoint(s)</span>
-                    <span>{selectedHostEvidenceRecovery.session_index.resume_ready ? "resume ready" : "not ready"}</span>
-                    <span>{selectedHostEvidenceRecovery.session_index.source_run_id ? `fork ${compact(selectedHostEvidenceRecovery.session_index.source_run_id, 18)}` : "no fork"}</span>
-                  </div>
-                  <div className="table-shell compact-table">
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>Checkpoint</th>
-                          <th>Phase / step</th>
-                          <th>Pending</th>
-                          <th>Created</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {selectedHostEvidenceRecovery.checkpoint_summaries.length ? (
-                          selectedHostEvidenceRecovery.checkpoint_summaries.slice(-4).map((checkpoint) => (
-                            <tr key={`${selectedHostEvidenceRecovery.run_id}-${checkpoint.checkpoint_id}`}>
-                              <td>
-                                <strong>{checkpoint.checkpoint_id}</strong>
-                                {checkpoint.is_latest && <Badge tone="ready">latest</Badge>}
-                              </td>
-                              <td>
-                                {checkpoint.phase || "-"} / step {checkpoint.step_index}
-                                <div className="muted">{checkpoint.event || "checkpoint"}</div>
-                              </td>
-                              <td>{checkpoint.pending_actions.join(", ") || "-"}</td>
-                              <td>{compact(checkpoint.created_at, 18)}</td>
-                            </tr>
-                          ))
-                        ) : (
-                          <tr>
-                            <td colSpan={4}>No checkpoint trail recorded yet.</td>
-                          </tr>
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                  <div className="table-shell compact-table">
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>Timestamp</th>
-                          <th>Event</th>
-                          <th>Summary</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {selectedHostEvidenceRecovery.transcript_tail.length ? (
-                          selectedHostEvidenceRecovery.transcript_tail.slice(-6).map((entry) => (
-                            <tr key={`${selectedHostEvidenceRecovery.run_id}-${entry.timestamp}-${entry.event_type}-${entry.summary}`}>
-                              <td>{compact(entry.timestamp, 18)}</td>
-                              <td>
-                                {entry.event_type}
-                                <div className="muted">
-                                  {entry.phase || "-"} / step {entry.step_index ?? "-"}
-                                </div>
-                              </td>
-                              <td>{compact(entry.summary, 96)}</td>
-                            </tr>
-                          ))
-                        ) : (
-                          <tr>
-                            <td colSpan={3}>No transcript tail available.</td>
-                          </tr>
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                </>
-              ) : (
-                <Empty>Recovery capsule not loaded yet.</Empty>
-              )}
-            </div>
-          ) : (
-            <Empty>No Host evidence syncs yet.</Empty>
-          )}
-          <p className="muted">
-            {selectedHostRunId
-              ? `Filtered to run ${selectedHostRunId}. Inspect another Host run to switch the view.`
-              : "Showing all synced Host evidence packages, newest first."}
-          </p>
-          <div className="table-shell compact-table">
-            <table>
-              <thead>
-                <tr>
-                  <th>Sync</th>
-                  <th>Run / synced</th>
-                  <th>Refs</th>
-                  <th>Artifacts</th>
-                  <th>Snapshot</th>
-                  <th>Recap / warnings</th>
-                </tr>
-              </thead>
-              <tbody>
-                {hostEvidenceSyncsForSelectedRun.map((sync) => (
-                  <tr key={sync.sync_id} className={sync.sync_id === selectedHostEvidenceSync?.sync_id ? "row-selected" : ""}>
-                    <td>
-                      <strong>{sync.sync_id}</strong>
-                      {sync.run_id === selectedHostRunId && <Badge tone="ready">selected run</Badge>}
-                      {sync.sync_id === selectedHostEvidenceSyncId && <Badge tone="ok">inspecting</Badge>}
-                      <div>
-                        <button className="mini" onClick={() => setSelectedHostEvidenceSyncId(sync.sync_id)}>
-                          Inspect
-                        </button>
-                      </div>
-                    </td>
-                    <td>
-                      {sync.run_id}
-                      <div className="muted">{compact(sync.synced_at, 18)}</div>
-                    </td>
-                    <td>{sync.evidence_ref_count}</td>
-                    <td>
-                      {sync.artifact_count}
-                      <div className="muted">{sync.raw_artifact_count} raw / {sync.support_artifact_count} support</div>
-                    </td>
-                    <td>
-                      <Badge tone={sync.snapshot_ok ? "ok" : "warn"}>{sync.snapshot_ok ? "snapshot ok" : "snapshot warn"}</Badge>
-                    </td>
-                    <td>
-                      <div>{compact(sync.latest_recap_headline || sync.latest_checkpoint || "-", 48)}</div>
-                      <div className="muted">{sync.warnings.length ? sync.warnings.join(" / ") : "No warnings."}</div>
-                    </td>
-                  </tr>
-                ))}
-                {!hostEvidenceSyncsForSelectedRun.length && (
-                  <tr>
-                    <td colSpan={6}>No Host evidence syncs recorded yet.</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </Panel>
+        <RunRecoveryPanel
+          hostRunRecovery={hostRunRecovery}
+          hostRunTargetLabel={hostRunTargetLabel}
+          tokenText={tokenText}
+          llmBudgetTone={llmBudgetTone}
+          llmRouteLabel={llmRouteLabel}
+          latestRecapHeadline={latestRecapHeadline}
+          memoryNames={memoryNames}
+          recoveryCheckpointInput={recoveryCheckpointInput}
+          setRecoveryCheckpointInput={setRecoveryCheckpointInput}
+          prepareResumeHostRun={prepareResumeHostRun}
+          syncHostRunEvidence={syncHostRunEvidence}
+          selectedHostRun={selectedHostRun}
+          selectedHostRunId={selectedHostRunId}
+          cancelHostRun={cancelHostRun}
+          TERMINAL_HOST_RUN_STATUSES={TERMINAL_HOST_RUN_STATUSES}
+          recoveryNotice={recoveryNotice}
+          runAction={runAction}
+        />
 
-        <Panel title="Run Recovery" eyebrow="Checkpoint and fork view" span="span-6">
-          {hostRunRecovery ? (
-            <>
-              <div className="summary-strip">
-                <span>{hostRunRecovery.session_index.latest_phase || hostRunRecovery.flow.latest_phase || "idle"}</span>
-                <span>step {hostRunRecovery.session_index.latest_step_index || hostRunRecovery.flow.latest_step_index || 0}</span>
-                <span>{hostRunRecovery.session_index.checkpoint_count || hostRunRecovery.flow.checkpoint_count || 0} checkpoint(s)</span>
-                <span>{hostRunRecovery.flow.resume_count || 0} resume(s)</span>
-                <span>{hostRunRecovery.session_index.resume_ready ? "resume ready" : "not ready"}</span>
-                <span>{hostRunRecovery.session_index.source_run_id ? `fork ${compact(hostRunRecovery.session_index.source_run_id, 18)}` : "no fork"}</span>
-              </div>
-              <div className="callout">
-                <p>
-                  <strong>{hostRunRecovery.host_run.run_id}</strong> · {hostRunTargetLabel(hostRunRecovery.host_run)}
-                </p>
-                <p>
-                  Model {hostRunRecovery.session_index.llm_provider || "-"} / {hostRunRecovery.session_index.llm_model || "-"} ·{" "}
-                  {hostRunRecovery.session_index.last_control_action || "no control action"}{" "}
-                  {hostRunRecovery.session_index.last_control_reason ? ` · ${hostRunRecovery.session_index.last_control_reason}` : ""}
-                </p>
-                <p>
-                  LLM usage {tokenText(hostRunRecovery.llm_usage?.totals?.total_tokens)} tokens ·{" "}
-                  <Badge tone={llmBudgetTone(String(hostRunRecovery.llm_usage?.budget?.status || ""))}>
-                    {String(hostRunRecovery.llm_usage?.budget?.status || "untracked")}
-                  </Badge>{" "}
-                  remaining {tokenText(hostRunRecovery.llm_usage?.budget?.remaining_tokens)} / limit{" "}
-                  {tokenText(hostRunRecovery.llm_usage?.budget?.limit_tokens)}
-                </p>
-                <p>
-                  Route {llmRouteLabel(hostRunRecovery.llm_usage?.last_route)}
-                  {hostRunRecovery.llm_usage?.last_route?.fallback_used ? " · fallback used" : ""}
-                  {hostRunRecovery.llm_usage?.last_route?.failure_count
-                    ? ` · ${hostRunRecovery.llm_usage.last_route.failure_count} failed route(s)`
-                    : ""}
-                </p>
-                <p>
-                  Tool Runtime{" "}
-                  {hostRunRecovery.tool_runtime_manifest?.available ? (
-                    <>
-                      {compact(hostRunRecovery.tool_runtime_manifest.runtime_model || "native", 36)}
-                      {" · "}native {hostRunRecovery.tool_runtime_manifest.registered_native_tool_count}
-                      {" / missing "}
-                      {hostRunRecovery.tool_runtime_manifest.missing_native_tool_count}
-                      {" / external MCP "}
-                      {hostRunRecovery.tool_runtime_manifest.external_mcp_tool_count}
-                    </>
-                  ) : (
-                    "manifest pending"
-                  )}
-                </p>
-                {hostRunRecovery.tool_runtime_manifest?.top_native_tools?.length ? (
-                  <p>
-                    Native tools{" "}
-                    {hostRunRecovery.tool_runtime_manifest.top_native_tools.slice(0, 5).map((tool) => (
-                      <span className="badge" key={tool}>
-                        {compact(tool, 24)}
-                      </span>
-                    ))}
-                  </p>
-                ) : null}
-                {hostRunRecovery.tool_runtime_manifest?.warnings?.length ? (
-                  <p className="muted">
-                    Tool warnings: {hostRunRecovery.tool_runtime_manifest.warnings.slice(0, 2).join(" / ")}
-                  </p>
-                ) : null}
-                <p>
-                  Snapshot {hostRunRecovery.snapshot_check?.ok ? "ok" : "pending"}
-                  {hostRunRecovery.snapshot_check?.reason ? ` · ${hostRunRecovery.snapshot_check.reason}` : ""}
-                  {hostRunRecovery.latest_recap ? ` · recap ${compact(latestRecapHeadline(hostRunRecovery), 48) || "available"}` : ""}
-                </p>
-                <p>
-                  Skills {hostRunRecovery.session_index.recommended_skills.length} recommended /{" "}
-                  {hostRunRecovery.session_index.loaded_skills.length} loaded
-                  {hostRunRecovery.session_index.loaded_skills.length
-                    ? ` · ${memoryNames(hostRunRecovery.session_index.loaded_skills.slice(0, 2))}`
-                    : ""}
-                </p>
-                <p>
-                  Knowledge {hostRunRecovery.session_index.recommended_knowledge.length} recommended /{" "}
-                  {hostRunRecovery.session_index.loaded_knowledge.length} loaded
-                  {hostRunRecovery.session_index.loaded_knowledge.length
-                    ? ` · ${memoryNames(hostRunRecovery.session_index.loaded_knowledge.slice(0, 2))}`
-                    : ""}
-                </p>
-                <div className="button-row">
-                  <input
-                    value={recoveryCheckpointInput}
-                    onChange={(event) => setRecoveryCheckpointInput(event.target.value)}
-                    placeholder="latest or checkpoint-0001"
-                    aria-label="Checkpoint"
-                  />
-                  <button className="primary" onClick={() => runAction(prepareResumeHostRun, "Prepare resume failed")}>
-                    Prepare resume
-                  </button>
-                  <button
-                    onClick={() => runAction(syncHostRunEvidence, "Sync Host evidence failed")}
-                    disabled={!selectedHostRun?.log_artifact_uri}
-                  >
-                    Sync evidence
-                  </button>
-                  <button
-                    className="danger"
-                    onClick={() =>
-                      selectedHostRunId && runAction(() => cancelHostRun(selectedHostRunId), "Cancel Host run failed")
-                    }
-                    disabled={!selectedHostRun || TERMINAL_HOST_RUN_STATUSES.has(selectedHostRun.status)}
-                  >
-                    Cancel run
-                  </button>
-                </div>
-                <p className="muted">Use "latest" to resume from the most recent checkpoint, or pick one from the trail below.</p>
-              </div>
+        <ReportPanel report={report} responseLanguage={responseLanguage} />
 
-              <h3>LLM budget and routes</h3>
-              <div className="compact-list">
-                {hostRunRecovery.llm_usage?.routes?.length ? (
-                  hostRunRecovery.llm_usage.routes.slice(-3).reverse().map((route, index) => (
-                    <p key={`${String(route.timestamp || index)}-${String(route.label || "route")}`}>
-                      <strong>{llmRouteLabel(route)}</strong>
-                      <span>
-                        {String(route.source || "runtime")} · step {String(route.step_index ?? "?")} ·{" "}
-                        {route.fallback_used ? "fallback" : "primary"}
-                      </span>
-                    </p>
-                  ))
-                ) : (
-                  <Empty>No LLM route telemetry yet.</Empty>
-                )}
-                {hostRunRecovery.llm_usage?.budget_events?.length ? (
-                  <p className="muted">
-                    Latest budget event:{" "}
-                    {compact(
-                      String(
-                        hostRunRecovery.llm_usage.budget_events[hostRunRecovery.llm_usage.budget_events.length - 1]?.reason ||
-                          hostRunRecovery.llm_usage.budget_events[hostRunRecovery.llm_usage.budget_events.length - 1]?.type ||
-                          "",
-                      ),
-                      160,
-                    )}
-                  </p>
-                ) : null}
-              </div>
-
-              <h3>Checkpoint trail</h3>
-              <div className="table-shell compact-table">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Checkpoint</th>
-                      <th>Phase / step</th>
-                      <th>Pending</th>
-                      <th>Created</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {hostRunRecovery.checkpoint_summaries.length ? (
-                      hostRunRecovery.checkpoint_summaries.slice(-6).map((checkpoint) => (
-                        <tr key={checkpoint.checkpoint_id} className={checkpoint.is_latest ? "row-selected" : ""}>
-                          <td>
-                            <strong>{checkpoint.checkpoint_id}</strong>
-                            {checkpoint.is_latest && <Badge tone="ready">latest</Badge>}
-                            <div>
-                              <button className="mini" onClick={() => setRecoveryCheckpointInput(checkpoint.checkpoint_id)}>
-                                Use
-                              </button>
-                            </div>
-                          </td>
-                          <td>
-                            {checkpoint.phase || "-"} / step {checkpoint.step_index}
-                            <div className="muted">{checkpoint.event || "checkpoint"}</div>
-                          </td>
-                          <td>{checkpoint.pending_actions.join(", ") || "-"}</td>
-                          <td>{compact(checkpoint.created_at, 18)}</td>
-                        </tr>
-                      ))
-                    ) : (
-                      <tr>
-                        <td colSpan={4}>No checkpoints captured yet.</td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-
-              <h3>Transcript tail</h3>
-              <div className="compact-list">
-                {hostRunRecovery.transcript_tail.length ? (
-                  hostRunRecovery.transcript_tail.slice(-6).reverse().map((entry) => (
-                    <p key={`${entry.timestamp}-${entry.event_type}`}>
-                      <strong>{entry.event_type}</strong> {entry.phase || "phase?"} / step {entry.step_index ?? "?"}
-                      <span>{compact(entry.summary, 132)}</span>
-                    </p>
-                  ))
-                ) : (
-                  <Empty>No transcript tail yet.</Empty>
-                )}
-              </div>
-            </>
-          ) : (
-            <Empty>{recoveryNotice}</Empty>
-          )}
-        </Panel>
-
-        <Panel title={t("report.title")} eyebrow={t("report.eyebrow")} span="span-8">
-          {report ? (
-            <>
-              <div className="summary-strip">
-                <span>{report.report_id}</span>
-                <span>{t("report.source")} {compact(report.source_sha256, 16)}</span>
-                <span>{t("report.markdown")} {compact(report.markdown_sha256, 16)}</span>
-                <span>{t("agent.responseLanguage")}: {report.response_language || responseLanguage}</span>
-              </div>
-              <pre className="report-view">{report.markdown}</pre>
-            </>
-          ) : (
-            <Empty>{t("report.empty")}</Empty>
-          )}
-        </Panel>
-
-        <Panel title={t("audit.title")} eyebrow={t("audit.eyebrow")} span="span-4">
-          <div className="summary-strip">
-            <span>{t("audit.shown", { shown: events.length, total: eventFeedStatus.totalEventCount || events.length })}</span>
-            <span>{t("audit.new", { count: eventFeedStatus.lastNewEventCount })}</span>
-            <Badge tone={liveEventsEnabled && !eventFeedStatus.error ? "ok" : eventFeedStatus.error ? "danger" : "neutral"}>
-              {liveEventsEnabled ? t("audit.live") : t("audit.paused")}
-            </Badge>
-            <Badge
-              tone={
-                eventFeedTransport !== "poll" && eventStreamConnected
-                  ? "ok"
-                  : eventFeedTransport !== "poll"
-                    ? "warn"
-                    : "neutral"
-              }
-            >
-              {eventFeedTransport === "websocket"
-                ? eventStreamConnected
-                  ? "ws connected"
-                  : "websocket"
-                : eventFeedTransport === "sse"
-                  ? eventStreamConnected
-                    ? "sse connected"
-                    : "sse"
-                  : "poll"}
-            </Badge>
-            {eventFeedStatus.hasMore ? <Badge tone="warn">{t("audit.more")}</Badge> : null}
-            {!eventFeedStatus.cursorFound ? <Badge tone="warn">{t("audit.cursorReset")}</Badge> : null}
-          </div>
-          <div className="button-row">
-            <label className="checkbox-line">
-              <input
-                type="checkbox"
-                checked={liveEventsEnabled}
-                onChange={(event) => setLiveEventsEnabled(event.target.checked)}
-              />
-              {t("audit.liveEvents")}
-            </label>
-            <select
-              value={eventFeedTransport}
-              onChange={(event) => setEventFeedTransport(event.target.value as "websocket" | "sse" | "poll")}
-              aria-label="Event feed transport"
-            >
-              <option value="websocket">WebSocket stream</option>
-              <option value="sse">SSE stream</option>
-              <option value="poll">Poll fallback</option>
-            </select>
-            <button onClick={() => runAction(() => pollEngagementEvents(), t("error.eventPoll"))} disabled={!currentEngagementId}>
-              {t("audit.pollNow")}
-            </button>
-          </div>
-          <p className="muted">
-            Cursor {compact(eventCursor, 24) || "-"}
-            {eventFeedStatus.lastPollAt ? ` · ${t("audit.lastUpdate")} ${new Date(eventFeedStatus.lastPollAt).toLocaleTimeString()}` : ""}
-            {eventFeedStatus.error ? ` · ${eventFeedStatus.error}` : ""}
-          </p>
-          <ol className="event-list">
-            {events.slice(-12).reverse().map((event) => (
-              <li key={event.event_id}>
-                <strong>{event.event_type}</strong>
-                <span>{event.actor}</span>
-                <code>{event.event_id}</code>
-              </li>
-            ))}
-          </ol>
-          {!events.length && <Empty>{t("audit.noEvents")}</Empty>}
-        </Panel>
+        <AuditEventsPanel
+          events={events}
+          eventFeedStatus={eventFeedStatus}
+          liveEventsEnabled={liveEventsEnabled}
+          setLiveEventsEnabled={setLiveEventsEnabled}
+          eventFeedTransport={eventFeedTransport}
+          setEventFeedTransport={setEventFeedTransport}
+          eventStreamConnected={eventStreamConnected}
+          eventCursor={eventCursor}
+          currentEngagementId={currentEngagementId}
+          runAction={runAction}
+          pollEngagementEvents={pollEngagementEvents}
+        />
       </main>
     </div>
   );

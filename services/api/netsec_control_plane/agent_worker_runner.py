@@ -63,6 +63,7 @@ class AgentWorkerRunnerConfig:
     host_run_id: str | None = None
     include_planned: bool = True
     include_waiting_user: bool = False
+    auto_reap_expired_leases: bool = True
     heartbeat_enabled: bool = True
     reason: str = "external agent worker run"
 
@@ -119,6 +120,7 @@ class AgentWorkerRunnerSummary:
     failed_count: int
     skipped_count: int
     heartbeat_count: int
+    expired_lease_count: int
     interrupted: bool
     stop_reason: str
     tasks: tuple[AgentWorkerTaskSummary, ...] = field(default_factory=tuple)
@@ -134,6 +136,7 @@ class AgentWorkerRunnerSummary:
             "failed_count": self.failed_count,
             "skipped_count": self.skipped_count,
             "heartbeat_count": self.heartbeat_count,
+            "expired_lease_count": self.expired_lease_count,
             "interrupted": self.interrupted,
             "stop_reason": self.stop_reason,
             "tasks": [task.as_dict() for task in self.tasks],
@@ -173,6 +176,7 @@ def run_agent_worker_runner(
     completed_count = 0
     failed_count = 0
     skipped_count = 0
+    expired_lease_count = 0
     task_summaries: list[AgentWorkerTaskSummary] = []
     warnings: list[str] = []
     if not env_loaded and not _effective_dry_run_llm(config) and not config.recorded_llm_path:
@@ -187,6 +191,7 @@ def run_agent_worker_runner(
             if stop_requested():
                 stop_reason = "stop_requested"
                 break
+            expired_lease_count += _reap_expired_leases(http, config, runner_id=runner_id)
             claim = _claim_next_task(http, config, runner_id=runner_id, index=claimed_count + 1)
             if not bool(claim.get("claimed")):
                 skipped_count += 1
@@ -236,6 +241,7 @@ def run_agent_worker_runner(
             failed_count=failed_count,
             skipped_count=skipped_count,
             heartbeat_count=heartbeat_count,
+            expired_lease_count=expired_lease_count,
             interrupted=True,
             stop_reason=stop_reason,
             tasks=tuple(task_summaries),
@@ -255,6 +261,7 @@ def run_agent_worker_runner(
         failed_count=failed_count,
         skipped_count=skipped_count,
         heartbeat_count=heartbeat_count,
+        expired_lease_count=expired_lease_count,
         interrupted=False,
         stop_reason=stop_reason,
         tasks=tuple(task_summaries),
@@ -743,6 +750,31 @@ class _DryRunLLMProvider:
             tool_calls=(),
             usage={"prompt_tokens": _estimate_tokens(messages), "completion_tokens": 180},
         )
+
+
+def _reap_expired_leases(
+    client: JsonHttpClient,
+    config: AgentWorkerRunnerConfig,
+    *,
+    runner_id: str,
+) -> int:
+    if not config.auto_reap_expired_leases:
+        return 0
+    path = f"/engagements/{quote(config.engagement_id, safe='')}/agent-runtime:reap-expired-leases"
+    try:
+        response = client.post_json(
+            path,
+            {
+                "actor_id": config.actor_id,
+                "reason": f"{config.reason}; agent_worker_runner={runner_id}; pre-claim lease sweep",
+            },
+        )
+    except Exception:
+        return 0
+    expired = response.get("expired_task_ids") if isinstance(response, dict) else ()
+    if isinstance(expired, (list, tuple)):
+        return len(expired)
+    return 0
 
 
 def _claim_next_task(
@@ -1339,6 +1371,9 @@ def _post_runner_heartbeat(
                 "runner_kind": "agent_worker_runner",
                 "execute_tools": config.execute_tools,
                 "dry_run_llm": _effective_dry_run_llm(config),
+                "auto_reap_expired_leases": config.auto_reap_expired_leases,
+                "ttl_seconds": config.ttl_seconds,
+                "max_turns_per_task": config.max_turns_per_task,
                 "agent_roles": ",".join(config.agent_roles),
                 "worker_kinds": ",".join(config.worker_kinds),
                 "last_task_id": str((last_task or {}).get("task_id") or ""),

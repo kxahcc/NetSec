@@ -796,6 +796,7 @@ class AgentRuntimeWorkerPoolPolicy(BaseModel):
     enabled: bool = False
     paused: bool = True
     dispatch: AgentRuntimeDispatchRequest = Field(default_factory=AgentRuntimeDispatchRequest)
+    auto_reap_expired_leases: bool = True
     max_rounds: int = Field(default=3, ge=1, le=12)
     stop_on_no_claims: bool = True
     stop_on_blocker: bool = True
@@ -816,9 +817,12 @@ class AgentRuntimeWorkerPoolStatusResponse(BaseModel):
     latest_job: AgentRuntimeDispatchJobRecord | None = None
     latest_decision: AgentRuntimeDispatchDecision = Field(default_factory=AgentRuntimeDispatchDecision)
     active_lease_count: int = 0
+    expired_lease_count: int = 0
+    stale_runner_count: int = 0
     open_task_count: int = 0
     blocker_count: int = 0
     next_action: str = ""
+    recovery_recommendations: tuple[str, ...] = Field(default_factory=tuple)
     snapshot: AgentRuntimeSnapshot
 
 
@@ -829,6 +833,7 @@ class AgentRuntimeWorkerPoolUpdateRequest(BaseModel):
     enabled: bool = False
     paused: bool = True
     dispatch: AgentRuntimeDispatchRequest = Field(default_factory=AgentRuntimeDispatchRequest)
+    auto_reap_expired_leases: bool = True
     max_rounds: int = Field(default=3, ge=1, le=12)
     stop_on_no_claims: bool = True
     stop_on_blocker: bool = True
@@ -848,6 +853,7 @@ class AgentRuntimeWorkerPoolTickRequest(BaseModel):
 
     actor_id: str = Field(default="worker_pool", min_length=1, max_length=120)
     force: bool = False
+    sweep_expired_leases: bool = True
     reason: str = Field(default="runtime worker pool tick", max_length=800)
 
 
@@ -858,6 +864,7 @@ class AgentRuntimeWorkerPoolTickResponse(BaseModel):
     tick_id: str
     executed: bool
     skipped_reason: str = ""
+    expired_task_ids: tuple[str, ...] = Field(default_factory=tuple)
     loop: AgentRuntimeDispatchLoopResponse | None = None
     event: AgentEvent
     status: AgentRuntimeWorkerPoolStatusResponse
@@ -890,6 +897,8 @@ class AgentRuntimeSessionCockpitWorkerPoolSummary(BaseModel):
 
     desired_state: Literal["disabled", "paused", "running"]
     active_lease_count: int = 0
+    expired_lease_count: int = 0
+    stale_runner_count: int = 0
     open_task_count: int = 0
     blocker_count: int = 0
     latest_job_id: str = ""
@@ -898,6 +907,7 @@ class AgentRuntimeSessionCockpitWorkerPoolSummary(BaseModel):
     latest_decision_severity: str = ""
     latest_decision_summary: str = ""
     next_action: str = ""
+    recovery_recommendations: tuple[str, ...] = Field(default_factory=tuple)
 
 
 class AgentRuntimeSessionCockpitOperation(BaseModel):
@@ -959,6 +969,29 @@ class AgentRuntimeSessionCockpitNavigationTarget(BaseModel):
     reason: str = ""
 
 
+class AgentRuntimeSessionCockpitObservationFeedback(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal["netsec.agent_runtime_session_observation_feedback/1"] = (
+        "netsec.agent_runtime_session_observation_feedback/1"
+    )
+    feedback_id: str = ""
+    execution_id: str = ""
+    node_id: str = ""
+    task_id: str = ""
+    source_event_id: str = ""
+    status: str = ""
+    summary: str = ""
+    next_action: str = ""
+    reflection_required: bool = False
+    judge_required: bool = False
+    failure_category: str = ""
+    blockers: tuple[str, ...] = Field(default_factory=tuple)
+    evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
+    tool_result_resource_refs: tuple[str, ...] = Field(default_factory=tuple)
+    created_at: str = ""
+
+
 class AgentRuntimeSessionCockpitResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -969,6 +1002,7 @@ class AgentRuntimeSessionCockpitResponse(BaseModel):
     focus_task: AgentRuntimeSessionCockpitFocusTask
     child_tasks: tuple[AgentRuntimeTask, ...] = Field(default_factory=tuple)
     latest_tool_loop: AgentToolLoopTurnRecord | None = None
+    latest_observation_feedback: AgentRuntimeSessionCockpitObservationFeedback | None = None
     worker_pool: AgentRuntimeSessionCockpitWorkerPoolSummary
     runners: tuple[AgentRuntimeWorkerPoolRunnerRecord, ...] = Field(default_factory=tuple)
     actions: tuple[AgentActionCandidate, ...] = Field(default_factory=tuple)
@@ -1035,6 +1069,9 @@ class AgentRuntimeWorkerPoolRunnerRecord(BaseModel):
     runner_kind: str = "worker_pool_runner"
     dry_run_llm: bool = False
     execute_tools: bool = False
+    auto_reap_expired_leases: bool = False
+    ttl_seconds: int = 0
+    max_turns_per_task: int = 0
     agent_roles: str = ""
     worker_kinds: str = ""
     last_task_id: str = ""
@@ -3080,6 +3117,32 @@ def create_app(
             },
         )
         events: list[AgentEvent] = [report_event, update_event]
+        observation_feedback = (
+            request.metadata.get("observation_feedback")
+            if isinstance(request.metadata.get("observation_feedback"), dict)
+            else None
+        )
+        if observation_feedback:
+            events.append(
+                active_store.append_event(
+                    engagement_id,
+                    event_type="agent_runtime.observation_feedback_recorded",
+                    actor=request.actor_id,
+                    run_id=task.host_run_id,
+                    payload={
+                        "schema_version": "netsec.agent_runtime_observation_feedback_event/1",
+                        "task_id": task_id,
+                        "report_id": report_id,
+                        "worker_id": request.worker_id or (task.lease.worker_id if task.lease else task.worker_kind),
+                        "worker_kind": task.worker_kind,
+                        "agent_role": task.agent_role,
+                        "context_fingerprint": request.metadata.get("agent_context_fingerprint")
+                        or request.metadata.get("context_fingerprint")
+                        or "",
+                        "feedback": observation_feedback,
+                    },
+                )
+            )
         final_task = updated_task
         if request.release_lease:
             final_task = task_with_release(
@@ -5510,6 +5573,7 @@ def create_app(
             enabled=request.enabled,
             paused=request.paused if request.enabled else True,
             dispatch=request.dispatch,
+            auto_reap_expired_leases=request.auto_reap_expired_leases,
             max_rounds=request.max_rounds,
             stop_on_no_claims=request.stop_on_no_claims,
             stop_on_blocker=request.stop_on_blocker,
@@ -5541,6 +5605,14 @@ def create_app(
     ) -> AgentRuntimeWorkerPoolTickResponse:
         active_store.get_engagement(engagement_id)
         tick_id = f"runtime_worker_pool_tick_{uuid4().hex}"
+        initial_status = _runtime_worker_pool_status(engagement_id)
+        initial_policy = initial_status.policy
+        expired_task_ids, reap_events = _runtime_reap_expired_leases_if_enabled(
+            engagement_id=engagement_id,
+            actor_id=request.actor_id,
+            enabled=request.sweep_expired_leases and initial_policy.auto_reap_expired_leases,
+            reason=f"{request.reason}; worker_pool_tick_id={tick_id}",
+        )
         status = _runtime_worker_pool_status(engagement_id)
         policy = status.policy
         skipped_reason = ""
@@ -5560,6 +5632,7 @@ def create_app(
                     "tick_id": tick_id,
                     "skipped_reason": skipped_reason,
                     "reason": request.reason,
+                    "expired_task_ids": list(expired_task_ids),
                     "policy": policy.model_dump(mode="json"),
                 },
             )
@@ -5568,6 +5641,7 @@ def create_app(
                 tick_id=tick_id,
                 executed=False,
                 skipped_reason=skipped_reason,
+                expired_task_ids=expired_task_ids,
                 event=event,
                 status=_runtime_worker_pool_status(engagement_id),
             )
@@ -5594,6 +5668,7 @@ def create_app(
                 "reason": request.reason,
                 "loop_id": loop.loop_id,
                 "stop_reason": loop.stop_reason,
+                "expired_task_ids": list(expired_task_ids),
                 "executed_task_count": loop.metrics.get("executed_task_count", 0),
                 "round_count": loop.metrics.get("round_count", 0),
                 "policy": policy.model_dump(mode="json"),
@@ -5603,6 +5678,7 @@ def create_app(
             engagement_id=engagement_id,
             tick_id=tick_id,
             executed=True,
+            expired_task_ids=expired_task_ids,
             loop=loop,
             event=event,
             status=_runtime_worker_pool_status(engagement_id),
@@ -5761,6 +5837,51 @@ def create_app(
             return default
         return max(minimum, min(maximum, value))
 
+    def _runtime_reap_expired_leases_if_enabled(
+        *,
+        engagement_id: str,
+        actor_id: str,
+        enabled: bool,
+        reason: str,
+    ) -> tuple[tuple[str, ...], tuple[AgentEvent, ...]]:
+        if not enabled:
+            return (), ()
+        snapshot = current_engagement_agent_runtime(engagement_id)
+        expired_task_ids, events = sweep_expired_task_leases(
+            engagement_id=engagement_id,
+            snapshot=snapshot,
+            actor_id=actor_id,
+            reason=reason or "worker pool auto-reaped expired runtime leases before dispatch",
+        )
+        appended: list[AgentEvent] = []
+        for event in events:
+            appended.append(
+                active_store.append_event(
+                    engagement_id,
+                    event_type=event.event_type,
+                    actor=event.actor,
+                    run_id=event.run_id,
+                    payload={
+                        **(event.payload if isinstance(event.payload, dict) else {}),
+                        "auto_reaped_by_worker_pool": True,
+                    },
+                )
+            )
+        if expired_task_ids:
+            appended.append(
+                active_store.append_event(
+                    engagement_id,
+                    event_type="agent_runtime.worker_pool_expired_leases_reaped",
+                    actor=actor_id,
+                    payload={
+                        "schema_version": "netsec.agent_runtime_worker_pool/1",
+                        "expired_task_ids": list(expired_task_ids),
+                        "reason": reason,
+                    },
+                )
+            )
+        return expired_task_ids, tuple(appended)
+
     def _runtime_worker_pool_status(engagement_id: str) -> AgentRuntimeWorkerPoolStatusResponse:
         events = active_store.list_events(engagement_id)
         latest_config_event = _latest_event_of_type(events, "agent_runtime.worker_pool_configured")
@@ -5775,10 +5896,18 @@ def create_app(
             if isinstance(raw_policy, dict):
                 policy = AgentRuntimeWorkerPoolPolicy.model_validate(raw_policy)
         snapshot = current_engagement_agent_runtime(engagement_id)
+        runners = _collect_worker_pool_runners(events, stale_after_seconds=120, limit=100)
         latest_job = next(iter(_collect_runtime_dispatch_jobs(events, limit=1)), None)
         active_lease_count = int(snapshot.metrics.get("active_lease_count") or 0)
+        expired_lease_count = int(snapshot.metrics.get("expired_lease_count") or 0)
+        stale_runner_count = sum(1 for runner in runners if not runner.online)
         open_tasks = tuple(task for task in snapshot.tasks if task.status not in {"completed", "cancelled"})
         blocker_count = sum(len(task.blockers) for task in snapshot.tasks)
+        recovery_recommendations = _runtime_worker_pool_recovery_recommendations(
+            snapshot=snapshot,
+            stale_runner_count=stale_runner_count,
+            policy=policy,
+        )
         desired_state: Literal["disabled", "paused", "running"]
         if not policy.enabled:
             desired_state = "disabled"
@@ -5786,6 +5915,12 @@ def create_app(
         elif policy.paused:
             desired_state = "paused"
             next_action = "Resume the worker pool or run a forced manual tick after reviewing pending blockers."
+        elif expired_lease_count:
+            desired_state = "running"
+            next_action = "Run a worker-pool tick to auto-reap expired leases, then retry/resume affected tasks from the Session Cockpit."
+        elif stale_runner_count and not active_lease_count:
+            desired_state = "running"
+            next_action = "Start or restart the background worker runner; latest runner heartbeat is stale."
         else:
             desired_state = "running"
             next_action = (
@@ -5807,11 +5942,39 @@ def create_app(
                 stop_reason_hint="no_dispatch_job",
             ),
             active_lease_count=active_lease_count,
+            expired_lease_count=expired_lease_count,
+            stale_runner_count=stale_runner_count,
             open_task_count=len(open_tasks),
             blocker_count=blocker_count,
             next_action=next_action,
+            recovery_recommendations=recovery_recommendations,
             snapshot=snapshot,
         )
+
+    def _runtime_worker_pool_recovery_recommendations(
+        *,
+        snapshot: AgentRuntimeSnapshot,
+        stale_runner_count: int,
+        policy: AgentRuntimeWorkerPoolPolicy,
+    ) -> tuple[str, ...]:
+        recommendations: list[str] = []
+        expired_tasks = tuple(task for task in snapshot.tasks if task.lease is not None and task.lease.status == "expired")
+        if expired_tasks:
+            recommendations.append(
+                f"回收 {len(expired_tasks)} 个过期运行 lease，并在任务会话里选择 retry/resume/fork。"
+            )
+        if stale_runner_count:
+            recommendations.append(
+                f"{stale_runner_count} 个后台 runner 心跳已过期；重启 daemon 或切换为 Web 手动 tick。"
+            )
+        if policy.enabled and policy.paused:
+            recommendations.append("Worker Pool 已暂停；确认当前任务后从 Session Cockpit 继续。")
+        blocked_or_deferred = tuple(task for task in snapshot.tasks if task.status in {"blocked", "deferred", "failed"})
+        if blocked_or_deferred:
+            recommendations.append(
+                f"{len(blocked_or_deferred)} 个任务需要查看 blocker / evidence / repair action 后恢复。"
+            )
+        return tuple(recommendations[:4])
 
     def _runtime_session_by_id(snapshot: AgentRuntimeSnapshot, session_id: str) -> AgentRuntimeSession:
         session = next((item for item in snapshot.sessions if item.session_id == session_id), None)
@@ -5868,6 +6031,12 @@ def create_app(
         worker_pool_status = _runtime_worker_pool_status(engagement_id)
         runners = _collect_worker_pool_runners(events, stale_after_seconds=120, limit=6)
         evidence_ids = _runtime_session_evidence_ids(session, tasks, latest_turn)
+        latest_observation_feedback = _runtime_session_latest_observation_feedback(
+            events,
+            session=session,
+            tasks=tasks,
+            focus_task=focus_task,
+        )
         focus = AgentRuntimeSessionCockpitFocusTask(
             task=focus_task,
             is_root=focus_task.task_id == root_task.task_id,
@@ -5916,6 +6085,7 @@ def create_app(
             focus_task=focus,
             child_tasks=tuple(task for task in tasks if task.task_id != root_task.task_id),
             latest_tool_loop=latest_turn,
+            latest_observation_feedback=latest_observation_feedback,
             worker_pool=_runtime_session_worker_pool_summary(worker_pool_status),
             runners=tuple(runners),
             actions=action_candidates,
@@ -5993,6 +6163,80 @@ def create_app(
             return "review"
         return "execute"
 
+    def _runtime_session_latest_observation_feedback(
+        events: tuple[AgentEvent, ...],
+        *,
+        session: AgentRuntimeSession,
+        tasks: tuple[AgentRuntimeTask, ...],
+        focus_task: AgentRuntimeTask,
+    ) -> AgentRuntimeSessionCockpitObservationFeedback | None:
+        task_ids = {task.task_id for task in tasks}
+        preferred_task_ids = {focus_task.task_id}
+        if session.root_task_id:
+            preferred_task_ids.add(session.root_task_id)
+        candidates: list[AgentRuntimeSessionCockpitObservationFeedback] = []
+        for event in reversed(events):
+            payload = event.payload if isinstance(event.payload, dict) else {}
+            feedback: dict[str, Any] = {}
+            task_id = str(payload.get("task_id") or "")
+            if event.event_type == "agent_runtime.observation_feedback_recorded":
+                raw_feedback = payload.get("feedback")
+                if isinstance(raw_feedback, dict):
+                    feedback = raw_feedback
+            elif event.event_type == "agent_runtime.worker_reported":
+                metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+                raw_feedback = metadata.get("observation_feedback")
+                if isinstance(raw_feedback, dict):
+                    feedback = raw_feedback
+            elif event.event_type == "agent_runtime.host_stage_observation_feedback":
+                feedback = payload
+                task_id = _runtime_session_host_stage_feedback_task_id(feedback, tasks)
+            if not feedback:
+                continue
+            if task_id and task_id not in task_ids:
+                continue
+            if not task_id and session.host_run_id and event.run_id and event.run_id != session.host_run_id:
+                continue
+            candidate = AgentRuntimeSessionCockpitObservationFeedback(
+                feedback_id=str(feedback.get("feedback_id") or ""),
+                execution_id=str(feedback.get("execution_id") or ""),
+                node_id=str(feedback.get("node_id") or payload.get("worker_kind") or ""),
+                task_id=task_id,
+                source_event_id=event.event_id,
+                status=str(feedback.get("status") or payload.get("status") or ""),
+                summary=_compact_event_text(str(feedback.get("summary") or payload.get("summary") or ""), 800),
+                next_action=_compact_event_text(str(feedback.get("next_action") or payload.get("next_action") or ""), 800),
+                reflection_required=bool(feedback.get("reflection_required")),
+                judge_required=bool(feedback.get("judge_required")),
+                failure_category=str(feedback.get("failure_category") or ""),
+                blockers=tuple(_strings_from_any(feedback.get("blockers"))[:12]),
+                evidence_refs=tuple(_strings_from_any(feedback.get("evidence_refs"))[:24]),
+                tool_result_resource_refs=tuple(
+                    _strings_from_any(
+                        feedback.get("tool_result_resource_refs")
+                        or feedback.get("tool_result_envelope_refs")
+                        or payload.get("artifact_refs")
+                    )[:24]
+                ),
+                created_at=str(feedback.get("created_at") or event.created_at.isoformat()),
+            )
+            if task_id in preferred_task_ids:
+                return candidate
+            candidates.append(candidate)
+        return candidates[0] if candidates else None
+
+    def _runtime_session_host_stage_feedback_task_id(
+        feedback: dict[str, Any],
+        tasks: tuple[AgentRuntimeTask, ...],
+    ) -> str:
+        node_id = str(feedback.get("node_id") or "").strip()
+        if not node_id:
+            return ""
+        for task in tasks:
+            if str(task.metadata.get("host_stage_node") or task.phase or "").strip() == node_id:
+                return task.task_id
+        return ""
+
     def _runtime_session_action_candidates(
         events: tuple[AgentEvent, ...],
         *,
@@ -6034,6 +6278,8 @@ def create_app(
         return AgentRuntimeSessionCockpitWorkerPoolSummary(
             desired_state=status.desired_state,
             active_lease_count=status.active_lease_count,
+            expired_lease_count=status.expired_lease_count,
+            stale_runner_count=status.stale_runner_count,
             open_task_count=status.open_task_count,
             blocker_count=status.blocker_count,
             latest_job_id=latest_job.job_id if latest_job is not None else "",
@@ -6042,6 +6288,7 @@ def create_app(
             latest_decision_severity=status.latest_decision.severity,
             latest_decision_summary=status.latest_decision.summary,
             next_action=status.next_action,
+            recovery_recommendations=status.recovery_recommendations,
         )
 
     def _runtime_session_cockpit_context_connectors(
@@ -7278,6 +7525,7 @@ def create_app(
             "host_stage_node": node_id,
             "turn_id": turn_id,
             "source_event_id": source_event_id,
+            "host_stage_projection": bool(metadata.get("host_stage_projection")),
             "status": request.status,
             "summary": request.summary or request.thought_summary or request.chosen_action,
             "next_action": request.next_action,
@@ -7302,6 +7550,8 @@ def create_app(
                 "worker_kind": task.worker_kind,
                 "host_stage_node": node_id,
                 "turn_status": request.status,
+                "host_stage_projection": bool(metadata.get("host_stage_projection")),
+                "production_worker_turn": not bool(metadata.get("host_stage_projection")),
                 "reflection_required": request.status in {"blocked", "deferred", "failed"} or bool(repair_actions),
                 "judge_required": bool(combined_evidence_refs or request.evidence_judgements or tool_result_refs),
                 "parsed_final_json": bool(parsed_content),
@@ -7484,6 +7734,7 @@ def create_app(
             "repair_actions",
             "failure_category",
             "derivation_source",
+            "host_stage_projection",
         )
         return {key: progress[key] for key in keys if key in progress and progress[key]}
 
@@ -10147,6 +10398,156 @@ def create_app(
             return None
         return sorted(candidates, key=lambda task: (task.updated_at, task.created_at, task.task_id), reverse=True)[0]
 
+    def _latest_host_stage_tool_loop_progress_event(
+        *,
+        engagement_id: str,
+        run_id: str,
+        node_id: str,
+        task_id: str = "",
+        final_only: bool,
+        production_only: bool,
+    ) -> AgentEvent | None:
+        events = active_store.list_events(engagement_id)
+        for event in reversed(events):
+            if event.event_type != "agent_runtime.host_stage_tool_loop_progress":
+                continue
+            if event.run_id != run_id:
+                continue
+            payload = event.payload if isinstance(event.payload, dict) else {}
+            if str(payload.get("host_stage_node") or "") != node_id:
+                continue
+            if task_id and str(payload.get("task_id") or "") != task_id:
+                continue
+            if final_only and str(payload.get("status") or "") == "running":
+                continue
+            if production_only and _host_stage_progress_is_projection(payload, events=events):
+                continue
+            return event
+        return None
+
+    def _host_stage_progress_is_projection(
+        payload: dict[str, Any],
+        *,
+        events: tuple[AgentEvent, ...],
+    ) -> bool:
+        if bool(payload.get("host_stage_projection")):
+            return True
+        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        if bool(metadata.get("host_stage_projection")):
+            return True
+        source_event_id = str(payload.get("source_event_id") or "")
+        if not source_event_id:
+            return False
+        source_event = next((event for event in events if event.event_id == source_event_id), None)
+        if source_event is None:
+            return False
+        source_payload = source_event.payload if isinstance(source_event.payload, dict) else {}
+        source_metadata = source_payload.get("metadata") if isinstance(source_payload.get("metadata"), dict) else {}
+        return bool(source_metadata.get("host_stage_projection"))
+
+    def _host_stage_effective_status_from_real_progress(
+        progress: dict[str, Any],
+        task: AgentRuntimeTask | None,
+    ) -> str:
+        progress_status = str(progress.get("status") or "deferred")
+        if task is None:
+            return progress_status
+        if task.status in {"completed", "waiting_user", "blocked", "deferred", "failed"}:
+            return task.status
+        if progress_status == "running":
+            return "deferred"
+        return progress_status
+
+    def _host_stage_real_progress_summary(
+        progress: dict[str, Any],
+        task: AgentRuntimeTask | None,
+    ) -> str:
+        if task is not None:
+            summary = str(task.metadata.get("last_worker_report_summary") or task.metadata.get("summary") or "").strip()
+            if summary:
+                return summary
+        return str(progress.get("summary") or "Host stage consumed production LLM tool-loop progress.").strip()
+
+    def _host_stage_real_progress_next_action(
+        progress: dict[str, Any],
+        task: AgentRuntimeTask | None,
+    ) -> str:
+        if task is not None and task.next_action:
+            return task.next_action
+        return str(progress.get("next_action") or "Continue Host proof-loop routing from the latest production worker turn.").strip()
+
+    def _host_stage_real_progress_blockers(
+        progress: dict[str, Any],
+        task: AgentRuntimeTask | None,
+    ) -> tuple[str, ...]:
+        failure = progress.get("failure_attribution") if isinstance(progress.get("failure_attribution"), dict) else {}
+        return _dedupe_preserve_order(
+            (
+                *(task.blockers if task is not None else ()),
+                *_strings_from_any(failure.get("blockers")),
+                *_strings_from_any(progress.get("blockers")),
+            )
+        )
+
+    def _host_stage_real_progress_metadata(
+        progress: dict[str, Any],
+        *,
+        progress_event: AgentEvent,
+        node_task: AgentRuntimeTask | None,
+    ) -> dict[str, Any]:
+        task_metadata = node_task.metadata if node_task is not None and isinstance(node_task.metadata, dict) else {}
+        metadata: dict[str, Any] = {
+            "real_tool_loop_consumed_by_host_graph": True,
+            "source_progress_event_id": progress_event.event_id,
+            "source_tool_loop_turn_id": str(progress.get("turn_id") or ""),
+            "source_tool_loop_event_id": str(progress.get("source_event_id") or ""),
+            "host_stage_node": str(progress.get("host_stage_node") or ""),
+            "tool_result_envelope_refs": list(_strings_from_any(progress.get("tool_result_envelope_refs"))),
+            "tool_result_resource_refs": list(_strings_from_any(progress.get("tool_result_resource_refs"))),
+            "evidence_ref_ids": list(_strings_from_any(progress.get("evidence_ref_ids"))),
+            "evidence_judgements": [
+                dict(item)
+                for item in (progress.get("evidence_judgements") if isinstance(progress.get("evidence_judgements"), list) else [])
+                if isinstance(item, dict)
+            ],
+            "repair_actions": list(_strings_from_any(progress.get("repair_actions"))),
+            "failure_category": str(progress.get("failure_category") or task_metadata.get("failure_category") or ""),
+            "framework_context_assembly_summary": task_metadata.get("framework_context_assembly_summary") or {},
+            "production_service_handler": task_metadata.get("production_service_handler") or {},
+            "observation_feedback": task_metadata.get("observation_feedback") or {},
+            "artifact_refs": task_metadata.get("last_worker_report_artifact_refs") or [],
+            "turn_index": int(task_metadata.get("tool_loop_turn_index") or 0),
+            "host_stage_projection": False,
+        }
+        for key in (
+            "service_finding_refs",
+            "hypothesis_refs",
+            "work_order_refs",
+            "l3_candidate_refs",
+            "poc_strategy_refs",
+            "command_primitive_refs",
+            "l4_control_refs",
+            "l5_impact_refs",
+            "checkpoint_refs",
+            "resume_plan_refs",
+            "failure_attribution_refs",
+            "knowledge_refs",
+            "skill_refs",
+            "loaded_skill_names",
+        ):
+            values = _strings_from_any(progress.get(key)) or _strings_from_any(task_metadata.get(key))
+            if values:
+                metadata[key] = list(values)
+        if node_task is not None:
+            metadata.update(
+                {
+                    "task_status_from_worker_report": node_task.status,
+                    "last_worker_report_id": str(task_metadata.get("last_worker_report_id") or ""),
+                    "last_worker_report_at": str(task_metadata.get("last_worker_report_at") or ""),
+                }
+            )
+        return metadata
+
     def _evaluate_host_stage_node(
         *,
         engagement_id: str,
@@ -10189,7 +10590,7 @@ def create_app(
             },
         )
 
-        def emit(**kwargs: Any) -> AgentRuntimeDispatchExecution:
+        def emit(*, project_tool_loop: bool = True, **kwargs: Any) -> AgentRuntimeDispatchExecution:
             metadata = dict(kwargs.get("metadata") or {})
             observed_envelope_refs = tuple(
                 _dedupe_preserve_order(
@@ -10240,21 +10641,76 @@ def create_app(
                 run_id=run_id,
                 payload=feedback.model_dump(mode="json"),
             )
-            projection_events = _append_projected_host_stage_tool_loop_turn(
-                engagement_id=engagement_id,
-                run_id=run_id,
-                node_id=node_id,
-                actor_id=actor_id,
-                status=str(kwargs.get("status") or ""),
-                summary=str(kwargs.get("summary") or ""),
-                next_action=str(kwargs.get("next_action") or ""),
-                blockers=tuple(_strings_from_any(kwargs.get("blockers"))),
-                evidence_ref_ids=tuple(_strings_from_any(kwargs.get("evidence_refs"))),
-                metadata=metadata,
+            projection_events = (
+                _append_projected_host_stage_tool_loop_turn(
+                    engagement_id=engagement_id,
+                    run_id=run_id,
+                    node_id=node_id,
+                    actor_id=actor_id,
+                    status=str(kwargs.get("status") or ""),
+                    summary=str(kwargs.get("summary") or ""),
+                    next_action=str(kwargs.get("next_action") or ""),
+                    blockers=tuple(_strings_from_any(kwargs.get("blockers"))),
+                    evidence_ref_ids=tuple(_strings_from_any(kwargs.get("evidence_refs"))),
+                    metadata=metadata,
+                )
+                if project_tool_loop
+                else ()
             )
             return _host_stage_node_execution(
                 **kwargs,
                 extra_events=(plan_event, feedback_event, *projection_events),
+            )
+
+        real_progress_node_task = _host_stage_runtime_task_for_node(engagement_id, run_id, node_id)
+        real_progress_event = _latest_host_stage_tool_loop_progress_event(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            node_id=node_id,
+            task_id=real_progress_node_task.task_id if real_progress_node_task is not None else "",
+            final_only=True,
+            production_only=True,
+        )
+        if real_progress_event is not None:
+            progress_payload = real_progress_event.payload if isinstance(real_progress_event.payload, dict) else {}
+            node_task = real_progress_node_task
+            effective_status = _host_stage_effective_status_from_real_progress(progress_payload, node_task)
+            progress_metadata = _host_stage_real_progress_metadata(
+                progress_payload,
+                progress_event=real_progress_event,
+                node_task=node_task,
+            )
+            return emit(
+                project_tool_loop=False,
+                engagement_id=engagement_id,
+                run_id=run_id,
+                node_id=node_id,
+                actor_id=actor_id,
+                status=effective_status,
+                summary=_host_stage_real_progress_summary(progress_payload, node_task),
+                next_action=_host_stage_real_progress_next_action(progress_payload, node_task),
+                blockers=_host_stage_real_progress_blockers(progress_payload, node_task),
+                evidence_refs=_dedupe_preserve_order(
+                    (
+                        *stage_state.evidence_refs,
+                        *_strings_from_any(progress_payload.get("evidence_ref_ids")),
+                        *(node_task.evidence_refs if node_task is not None else ()),
+                    )
+                ),
+                artifact_refs=_dedupe_preserve_order(
+                    (
+                        *_strings_from_any(progress_payload.get("tool_result_resource_refs")),
+                        *_strings_from_any(progress_metadata.get("artifact_refs")),
+                    )
+                ),
+                metrics={
+                    **context_summary,
+                    "real_tool_loop_consumed": True,
+                    "real_tool_loop_turn_index": int(progress_metadata.get("turn_index") or 0),
+                    "tool_result_envelope_ref_count": len(_strings_from_any(progress_payload.get("tool_result_envelope_refs"))),
+                    "tool_result_resource_ref_count": len(_strings_from_any(progress_payload.get("tool_result_resource_refs"))),
+                },
+                metadata=progress_metadata,
             )
 
         if node_id == "host_context_bootstrap":
@@ -15289,6 +15745,9 @@ def _worker_pool_runner_record_from_event(
         runner_kind=str(metadata.get("runner_kind") or "worker_pool_runner"),
         dry_run_llm=bool(metadata.get("dry_run_llm", False)),
         execute_tools=bool(metadata.get("execute_tools", False)),
+        auto_reap_expired_leases=bool(metadata.get("auto_reap_expired_leases", False)),
+        ttl_seconds=int(metadata.get("ttl_seconds") or 0),
+        max_turns_per_task=int(metadata.get("max_turns_per_task") or 0),
         agent_roles=str(metadata.get("agent_roles") or ""),
         worker_kinds=str(metadata.get("worker_kinds") or ""),
         last_task_id=str(metadata.get("last_task_id") or ""),

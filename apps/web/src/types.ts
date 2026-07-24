@@ -1541,6 +1541,7 @@ export interface AgentRuntimeWorkerPoolPolicy {
   enabled: boolean;
   paused: boolean;
   dispatch: AgentRuntimeDispatchRequest;
+  auto_reap_expired_leases: boolean;
   max_rounds: number;
   stop_on_no_claims: boolean;
   stop_on_blocker: boolean;
@@ -1559,9 +1560,12 @@ export interface AgentRuntimeWorkerPoolStatusResponse {
   latest_job?: AgentRuntimeDispatchJobRecord | null;
   latest_decision: AgentRuntimeDispatchDecision;
   active_lease_count: number;
+  expired_lease_count: number;
+  stale_runner_count: number;
   open_task_count: number;
   blocker_count: number;
   next_action: string;
+  recovery_recommendations: string[];
   snapshot: AgentRuntimeSnapshot;
 }
 
@@ -1570,6 +1574,7 @@ export interface AgentRuntimeWorkerPoolUpdateRequest {
   enabled?: boolean;
   paused?: boolean;
   dispatch?: AgentRuntimeDispatchRequest;
+  auto_reap_expired_leases?: boolean;
   max_rounds?: number;
   stop_on_no_claims?: boolean;
   stop_on_blocker?: boolean;
@@ -1587,6 +1592,7 @@ export interface AgentRuntimeWorkerPoolUpdateResponse extends AgentRuntimeWorker
 export interface AgentRuntimeWorkerPoolTickRequest {
   actor_id?: string;
   force?: boolean;
+  sweep_expired_leases?: boolean;
   reason?: string;
 }
 
@@ -1595,6 +1601,7 @@ export interface AgentRuntimeWorkerPoolTickResponse {
   tick_id: string;
   executed: boolean;
   skipped_reason: string;
+  expired_task_ids: string[];
   loop?: AgentRuntimeDispatchLoopResponse | null;
   event: AgentEvent;
   status: AgentRuntimeWorkerPoolStatusResponse;
@@ -1625,6 +1632,9 @@ export interface AgentRuntimeWorkerPoolRunnerRecord {
   runner_kind: string;
   dry_run_llm: boolean;
   execute_tools: boolean;
+  auto_reap_expired_leases: boolean;
+  ttl_seconds: number;
+  max_turns_per_task: number;
   agent_roles: string;
   worker_kinds: string;
   last_task_id: string;
@@ -1709,6 +1719,8 @@ export interface AgentRuntimeSessionMutationResponse {
 export interface AgentRuntimeSessionCockpitWorkerPoolSummary {
   desired_state: "disabled" | "paused" | "running";
   active_lease_count: number;
+  expired_lease_count: number;
+  stale_runner_count: number;
   open_task_count: number;
   blocker_count: number;
   latest_job_id: string;
@@ -1717,6 +1729,7 @@ export interface AgentRuntimeSessionCockpitWorkerPoolSummary {
   latest_decision_severity: string;
   latest_decision_summary: string;
   next_action: string;
+  recovery_recommendations: string[];
 }
 
 export interface AgentRuntimeSessionCockpitOperation {
@@ -1770,6 +1783,25 @@ export interface AgentRuntimeSessionCockpitNavigationTarget {
   reason: string;
 }
 
+export interface AgentRuntimeSessionCockpitObservationFeedback {
+  schema_version: "netsec.agent_runtime_session_observation_feedback/1";
+  feedback_id: string;
+  execution_id: string;
+  node_id: string;
+  task_id: string;
+  source_event_id: string;
+  status: string;
+  summary: string;
+  next_action: string;
+  reflection_required: boolean;
+  judge_required: boolean;
+  failure_category: string;
+  blockers: string[];
+  evidence_refs: string[];
+  tool_result_resource_refs: string[];
+  created_at: string;
+}
+
 export interface AgentRuntimeSessionCockpitResponse {
   schema_version: "netsec.agent_runtime_session_cockpit/1";
   engagement_id: string;
@@ -1778,6 +1810,7 @@ export interface AgentRuntimeSessionCockpitResponse {
   focus_task: AgentRuntimeSessionCockpitFocusTask;
   child_tasks: AgentRuntimeTask[];
   latest_tool_loop?: AgentToolLoopTurnRecord | null;
+  latest_observation_feedback?: AgentRuntimeSessionCockpitObservationFeedback | null;
   worker_pool: AgentRuntimeSessionCockpitWorkerPoolSummary;
   runners: AgentRuntimeWorkerPoolRunnerRecord[];
   actions: AgentActionCandidate[];
