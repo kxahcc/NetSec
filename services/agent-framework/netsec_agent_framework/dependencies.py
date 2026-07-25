@@ -30,7 +30,24 @@ _COMPONENTS: tuple[tuple[str, str, bool, str], ...] = (
         True,
         "StateGraph runtime for supervisor, multi-worker routing, checkpointable control flow and resume/fork.",
     ),
+    (
+        "langgraph_checkpoint_sqlite",
+        "langgraph.checkpoint.sqlite",
+        True,
+        "Durable local checkpoint/resume/fork storage used by the default Windows/Kali standalone deployment.",
+    ),
+    (
+        "langgraph_checkpoint_postgres",
+        "langgraph.checkpoint.postgres",
+        False,
+        "Production PostgreSQL checkpoint backend for multi-process deployments.",
+    ),
 )
+
+_DISTRIBUTIONS = {
+    "langgraph_checkpoint_sqlite": "langgraph-checkpoint-sqlite",
+    "langgraph_checkpoint_postgres": "langgraph-checkpoint-postgres",
+}
 
 
 def detect_agent_framework_stack() -> AgentFrameworkStatus:
@@ -57,15 +74,19 @@ def _component_status(
     required: bool,
     purpose: str,
 ) -> AgentFrameworkComponent:
-    installed = util.find_spec(import_name) is not None
+    try:
+        installed = util.find_spec(import_name) is not None
+    except (ImportError, ModuleNotFoundError):
+        installed = False
+    distribution = _DISTRIBUTIONS.get(name, import_name.replace("_", "-"))
     version = ""
     if installed:
         try:
-            version = metadata.version(import_name.replace("_", "-"))
+            version = metadata.version(distribution)
         except metadata.PackageNotFoundError:
             version = ""
     status = "ready" if installed else ("missing" if required else "optional_missing")
-    remediation = "" if installed else f"Install Python dependency `{import_name.replace('_', '-')}` from requirements.txt."
+    remediation = "" if installed else f"Install Python dependency `{distribution}` from requirements.txt."
     return AgentFrameworkComponent(
         name=name,  # type: ignore[arg-type]
         import_name=import_name,

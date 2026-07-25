@@ -7,6 +7,57 @@ export interface HealthStatus {
   sse_supported?: boolean;
 }
 
+export interface SystemStatus {
+  schema_version: string;
+  generated_at: string;
+  api: HealthStatus;
+  runtime: {
+    runtime_config_path: string;
+    tools_path: string;
+    database_mode: string;
+    database_configured: boolean;
+  };
+  model: {
+    configured: boolean;
+    provider: string;
+    model: string;
+    backend: string;
+    resolved_backend: string;
+    role_count: number;
+    role_configured_count: number;
+  };
+  knowledge: {
+    source_count: number;
+    active_source_count: number;
+    embedding_provider: string;
+    embedding_model?: string | null;
+    embedding_configured: boolean;
+    sql_schema?: Record<string, unknown> | null;
+  };
+  skills: {
+    approved_count: number;
+    draft_count: number;
+    draft_error?: string | null;
+  };
+  mcp: {
+    connector_count: number;
+    enabled_count: number;
+    approved_tool_count: number;
+    source: string;
+  };
+  tools: {
+    passive_total: number;
+    passive_available: number;
+    web_total: number;
+    web_available: number;
+    missing_count: number;
+    missing: Array<{ name: string; install_hint: string; stage: string }>;
+  };
+  blockers: string[];
+  warnings: string[];
+  recommended_actions: string[];
+}
+
 export interface ModelProviderStatus {
   configured: boolean;
   provider: string;
@@ -277,7 +328,7 @@ export interface OperatorRuntimeConfigPlan {
   model_roles: RoleModelProviderStatus[];
   selected_entry_role: ModelAgentRole;
   knowledge_default: string;
-  online_search_default: string;
+  network_context_default: string;
   skill_loading_default: string;
   use_context_cache: boolean;
   response_language: string;
@@ -329,6 +380,11 @@ export interface OperatorIntakeCommitResponse {
   flow_state: FlowStateResponse;
   event: AgentEvent;
   run_initial_discovery_requested: boolean;
+  runtime_plan?: AgentRuntimePlanResponse | null;
+  graph_execution?: EngagementAgentGraphRunResponse | null;
+  worker_pool?: AgentRuntimeWorkerPoolStatusResponse | null;
+  confirmed_seed_asset_ids: string[];
+  graph_start_error: string;
 }
 
 export interface OperatorConversationTurn {
@@ -540,6 +596,8 @@ export interface EngagementAgentGraphRunHistoryRecord {
   backend: string;
   status: string;
   dry_run: boolean;
+  graph_runtime_mode?: string;
+  graph_runtime_trace?: Record<string, unknown>;
   source_sha256: string;
   initial_state_sha256: string;
   final_state_sha256: string;
@@ -648,6 +706,9 @@ export interface Asset {
 
 export interface EvidenceReference {
   evidence_id: string;
+  mission_id?: string | null;
+  conversation_id?: string | null;
+  graph_run_id?: string | null;
   stage: string;
   evidence_type: string;
   target_binding: Record<string, string | number | null>;
@@ -827,6 +888,7 @@ export interface WebAgentContextSummary {
   target_asset_values: string[];
   skill_names: string[];
   knowledge_source_ids: string[];
+  risk_mode: string;
   allowed_tool_groups: string[];
   blocked_tool_groups: string[];
   human_gate_points: string[];
@@ -1227,6 +1289,10 @@ export interface AgentRuntimeTaskLease {
 export interface AgentRuntimeTask {
   task_id: string;
   engagement_id: string;
+  mission_id: string;
+  conversation_id: string;
+  graph_run_id: string;
+  parent_mission_id: string;
   agent_role: string;
   title: string;
   objective: string;
@@ -1256,6 +1322,10 @@ export interface AgentRuntimeTask {
 export interface AgentRuntimeSession {
   session_id: string;
   engagement_id: string;
+  mission_id: string;
+  conversation_id: string;
+  graph_run_id: string;
+  parent_mission_id: string;
   agent_role: string;
   status: string;
   root_task_id: string;
@@ -1275,6 +1345,9 @@ export interface AgentRuntimeSession {
 export interface AgentRuntimeContext {
   schema_version: string;
   engagement_id: string;
+  mission_id: string;
+  conversation_id: string;
+  graph_run_id: string;
   agent_role: string;
   current_phase: string;
   session_id: string;
@@ -1296,6 +1369,7 @@ export interface AgentRuntimeSnapshot {
   current_phase: string;
   current_task_id: string;
   sessions: AgentRuntimeSession[];
+  archived_session_ids: string[];
   tasks: AgentRuntimeTask[];
   workers: AgentRuntimeWorkerDescriptor[];
   context_window: AgentRuntimeContextWindow;
@@ -1306,6 +1380,10 @@ export interface AgentRuntimeSnapshot {
 
 export interface AgentRuntimeTaskCreateRequest {
   agent_role: "supervisor" | "web_asset_intelligence" | "host_pentest" | "knowledge" | "skill_distiller" | "evidence_judge";
+  mission_id?: string;
+  conversation_id?: string;
+  graph_run_id?: string;
+  parent_mission_id?: string;
   title: string;
   objective: string;
   phase?: string | null;
@@ -1703,6 +1781,7 @@ export interface AgentRuntimeTaskRetryRequest {
 export interface AgentRuntimeSessionControlRequest {
   actor_id?: string;
   reason?: string;
+  operator_message?: string;
   include_child_tasks?: boolean;
   source_task_id?: string;
   worker_pool_control?: "unchanged" | "pause" | "resume";
@@ -1764,7 +1843,7 @@ export interface AgentRuntimeSessionCockpitContextConnectors {
   operator_goal: string;
   model_route: string;
   knowledge_default: string;
-  online_search_default: string;
+  network_context_default: string;
   skill_loading_default: string;
   context_cache_enabled: boolean;
   context_fingerprint: string;
@@ -1800,8 +1879,220 @@ export interface AgentRuntimeSessionCockpitObservationFeedback {
   failure_category: string;
   blockers: string[];
   evidence_refs: string[];
+  evidence_judgements: Record<string, unknown>[];
+  tool_result_envelope_refs: string[];
   tool_result_resource_refs: string[];
+  stale_or_superseded_refs: string[];
+  repair_actions: string[];
   created_at: string;
+}
+
+export interface AgentConversationSummary {
+  conversation_id: string;
+  engagement_id: string;
+  mission_id: string;
+  mission_type: "web_asset" | "host_pentest" | string;
+  parent_mission_id: string;
+  session_id: string;
+  root_task_id: string;
+  host_run_id: string;
+  graph_run_id: string;
+  conversation_type: "primary" | "branch" | string;
+  title: string;
+  summary: string;
+  status: string;
+  current_phase: string;
+  is_branch: boolean;
+  branch_id: string;
+  source_session_id: string;
+  source_task_id: string;
+  report_ready: boolean;
+  pending_action_count: number;
+  evidence_count: number;
+  archived: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AgentConversationListResponse {
+  conversations: AgentConversationSummary[];
+  generated_at: string;
+}
+
+export type MissionType = "web_asset" | "host_pentest";
+export type MissionStatus = "planned" | "running" | "waiting_user" | "paused" | "completed" | "failed" | "cancelled";
+export type ConversationType = "primary" | "branch";
+export type GraphRunStatus = "planned" | "running" | "interrupted" | "paused" | "completed" | "failed" | "cancelled";
+export type ActionRequestStatus =
+  | "proposed"
+  | "waiting_user"
+  | "approved"
+  | "rejected"
+  | "executing"
+  | "failed"
+  | "completed"
+  | "expired"
+  | "superseded";
+export type ActionRequestDecision = "approve" | "reject" | "cancel";
+
+export interface MissionTargetBinding {
+  asset_id?: string | null;
+  domain?: string | null;
+  ip?: string | null;
+  url?: string | null;
+  service?: string | null;
+  port?: number | null;
+  run_id?: string | null;
+}
+
+export interface Mission {
+  schema_version: "v2.contracts/1";
+  mission_id: string;
+  engagement_id: string;
+  mission_type: MissionType;
+  title: string;
+  objective: string;
+  status: MissionStatus;
+  scope_snapshot_id: string;
+  primary_conversation_id: string;
+  active_graph_run_id?: string | null;
+  parent_mission_id?: string | null;
+  source_handoff_id?: string | null;
+  target?: MissionTargetBinding | null;
+  host_run_ids: string[];
+  knowledge_refs: string[];
+  skill_refs: string[];
+  evidence_refs: string[];
+  report_id?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ConversationRecord {
+  schema_version: "v2.contracts/1";
+  conversation_id: string;
+  engagement_id: string;
+  mission_id: string;
+  conversation_type: ConversationType;
+  title: string;
+  status: MissionStatus;
+  runtime_session_id: string;
+  graph_thread_id: string;
+  root_task_id?: string | null;
+  active_graph_run_id?: string | null;
+  parent_conversation_id?: string | null;
+  fork_checkpoint_id?: string | null;
+  message_cursor?: string | null;
+  evidence_refs: string[];
+  archived: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AgentGraphRunRecord {
+  schema_version: "v2.contracts/1";
+  graph_run_id: string;
+  engagement_id: string;
+  mission_id: string;
+  conversation_id: string;
+  thread_id: string;
+  backend: string;
+  checkpoint_durable: boolean;
+  status: GraphRunStatus;
+  entrypoint: string;
+  branch_id: string;
+  checkpoint_namespace: string;
+  checkpoint_id?: string | null;
+  parent_graph_run_id?: string | null;
+  parent_checkpoint_id?: string | null;
+  host_run_id?: string | null;
+  current_node?: string | null;
+  interrupt_action_request_id?: string | null;
+  started_at?: string | null;
+  completed_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ActionRequest {
+  schema_version: "v2.contracts/1";
+  action_request_id: string;
+  engagement_id: string;
+  mission_id: string;
+  conversation_id: string;
+  graph_run_id: string;
+  host_run_id?: string | null;
+  gate_type: string;
+  risk: string;
+  title: string;
+  proposed_action: string;
+  target?: MissionTargetBinding | null;
+  status: ActionRequestStatus;
+  decision?: ActionRequestDecision | null;
+  decision_reason?: string | null;
+  decided_by?: string | null;
+  decided_at?: string | null;
+  resume_payload: Record<string, unknown>;
+  last_requested_resume_payload: Record<string, unknown>;
+  execution_attempts: number;
+  execution_error?: string | null;
+  execution_started_at?: string | null;
+  execution_failed_at?: string | null;
+  created_at: string;
+  expires_at?: string | null;
+  updated_at: string;
+}
+
+export interface MissionListResponse {
+  missions: Mission[];
+  generated_at: string;
+}
+
+export interface MissionDetailResponse {
+  mission: Mission;
+  conversations: ConversationRecord[];
+  graph_runs: AgentGraphRunRecord[];
+  action_requests: ActionRequest[];
+}
+
+export interface ConversationTimelineResponse {
+  engagement_id: string;
+  mission_id: string;
+  conversation_id: string;
+  events: AgentEvent[];
+  action_requests: ActionRequest[];
+  event_cursor: string;
+}
+
+export interface ConversationArchiveResponse {
+  engagement_id: string;
+  conversation_id: string;
+  archived: boolean;
+  conversation: ConversationRecord;
+  event: AgentEvent;
+}
+
+export interface ActionRequestListResponse {
+  action_requests: ActionRequest[];
+  pending_count: number;
+}
+
+export interface ActionRequestDecisionResponse {
+  action_request: ActionRequest;
+  decision_event: AgentEvent;
+  execution_started_event: AgentEvent;
+  graph_resumed: boolean;
+  execution_error: string;
+  graph_run?: Record<string, unknown> | null;
+  host_graph_run?: Record<string, unknown> | null;
+}
+
+export interface AgentRuntimeSessionArchiveResponse {
+  engagement_id: string;
+  session_id: string;
+  archived: boolean;
+  event: AgentEvent;
+  snapshot: AgentRuntimeSnapshot;
 }
 
 export interface AgentRuntimeSessionCockpitResponse {
@@ -1868,6 +2159,9 @@ export interface AgentRuntimeMutationResponse {
 
 export interface ConversationMemoryQuery {
   agent_role?: "auto" | "supervisor" | "web_asset_intelligence" | "host_pentest";
+  mission_id?: string;
+  conversation_id?: string;
+  graph_run_id?: string;
   query?: string;
   asset_ids?: string[];
   host_run_id?: string | null;
@@ -1882,6 +2176,9 @@ export interface ConversationMemoryAnnotation {
   annotation_id: string;
   source_memory_id: string;
   source_event_id?: string | null;
+  mission_id?: string;
+  conversation_id?: string;
+  graph_run_id?: string;
   actor_id: string;
   label: string;
   note: string;
@@ -2082,6 +2379,9 @@ export interface AgentContextAssemblyOutput {
 export interface AgentContextResponse {
   schema_version: string;
   engagement_id: string;
+  mission_id: string;
+  conversation_id: string;
+  graph_run_id: string;
   agent_role: string;
   current_phase: string;
   requested_goal?: string | null;
@@ -2105,6 +2405,7 @@ export interface AgentContextResponse {
   knowledge_query: Record<string, unknown>;
   knowledge_hits: KnowledgeSearchHit[];
   safety_policy: {
+    risk_mode: string;
     allowed_tool_groups: string[];
     blocked_tool_groups: string[];
     human_gate_points: string[];
@@ -2140,6 +2441,7 @@ export interface AgentProposalEvaluationResponse {
   required_evidence: string[];
   required_operator_escalations: string[];
   recommended_repair_actions: string[];
+  risk_mode?: string;
   allowed_tool_groups: string[];
   blocked_tool_groups: string[];
   exploration_budget: Record<string, unknown>;
@@ -2960,6 +3262,9 @@ export interface HostEvidenceArtifactSummary {
 export interface AgentEvent {
   event_id: string;
   engagement_id: string;
+  mission_id?: string | null;
+  conversation_id?: string | null;
+  graph_run_id?: string | null;
   event_type: string;
   actor: string;
   run_id?: string | null;
@@ -3043,12 +3348,38 @@ export interface AgentActionRetryResponse {
 }
 
 export interface ReportResponse {
+  engagement_id?: string;
   report_id: string;
   markdown: string;
   source_sha256: string;
   markdown_sha256: string;
   title: string;
   response_language: string;
+  executive_summary?: string;
+  safety_boundary?: string[];
+  metrics?: Record<string, string | number | boolean>;
+  sections?: Array<{
+    section_id: string;
+    title: string;
+    summary: string;
+    items: Array<Record<string, unknown>>;
+  }>;
+}
+
+export interface EngagementSkillSelectionResponse {
+  engagement_id: string;
+  mission_id?: string;
+  conversation_id?: string;
+  skill_refs: string[];
+  event?: AgentEvent | null;
+}
+
+export interface MissionKnowledgeSelectionResponse {
+  engagement_id: string;
+  mission_id: string;
+  conversation_id: string;
+  knowledge_refs: string[];
+  event?: AgentEvent | null;
 }
 
 export interface AssetGraphResponse {

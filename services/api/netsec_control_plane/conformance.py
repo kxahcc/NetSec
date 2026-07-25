@@ -486,7 +486,7 @@ def _knowledge_skill_capability(readiness: ReadinessResponse) -> ConformanceCapa
             f"skill_drafts={skill_draft_count}",
         ),
         gaps=tuple(gaps),
-        next_actions=("Continue pgvector ANN, online-search Gateway, Skill offline evaluation and richer publish/reject/deprecate lifecycle.",),
+        next_actions=("Continue pgvector ANN, direct-HTTP network context, Skill offline evaluation and richer publish/reject/deprecate lifecycle.",),
         source_refs=("R-V2-006", "R-V2-008", "WP-P6-02", "WP-P7-02", "AC-011", "AC-012"),
         critical=False,
     )

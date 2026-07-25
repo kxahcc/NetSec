@@ -76,7 +76,7 @@ def test_tool_output_analyst_converts_log4shell_scanner_positive_to_validation_r
     analyst = ToolOutputAnalyst(provider, enabled=True)
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="validation",
     )
@@ -137,7 +137,7 @@ def test_tool_output_analyst_drops_session_action_cve_attribution_without_cve_ev
     analyst = ToolOutputAnalyst(provider, enabled=True)
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -164,7 +164,7 @@ def test_tool_output_analyst_drops_session_action_cve_attribution_without_cve_ev
 def test_observer_uses_llm_analysis_validation_result_as_l3_attack_surface() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="validation",
     )
@@ -231,7 +231,7 @@ def test_tool_output_analyst_can_emit_log4shell_l2_hypothesis_from_http_probe() 
     analyst = ToolOutputAnalyst(provider, enabled=True)
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="service_enumeration",
     )
@@ -277,7 +277,7 @@ def test_tool_output_analyst_downgrades_passive_fingerprint_false_l3() -> None:
     analyst = ToolOutputAnalyst(provider, enabled=True, mode="always")
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="service_enumeration",
     )
@@ -324,7 +324,7 @@ def test_tool_output_analyst_target_facing_mode_analyzes_plain_service_for_l2() 
     analyst = ToolOutputAnalyst(provider, enabled=True)
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="service_enumeration",
     )
@@ -351,7 +351,7 @@ def test_tool_output_analyst_target_facing_mode_analyzes_plain_service_for_l2() 
 def test_unvalidated_cve_hypothesis_keeps_validation_order_without_hard_blocking_other_rce() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -438,7 +438,7 @@ def test_unvalidated_cve_hypothesis_keeps_validation_order_without_hard_blocking
 def test_rce_is_blocked_until_broad_discovery_without_attack_surface_focus() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -482,7 +482,7 @@ def test_rce_is_blocked_until_broad_discovery_without_attack_surface_focus() -> 
 def test_attack_surface_queue_deduplicates_same_target_service_cve() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )

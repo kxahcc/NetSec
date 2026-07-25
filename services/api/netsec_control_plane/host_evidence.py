@@ -90,6 +90,9 @@ def sync_host_run_evidence(
         event_type=HOST_EVIDENCE_SYNC_EVENT,
         actor=actor,
         run_id=host_run.run_id,
+        mission_id=host_run.mission_id,
+        conversation_id=host_run.conversation_id,
+        graph_run_id=host_run.graph_run_id,
         payload=sync.model_dump(mode="json"),
     )
     return HostRunEvidenceSyncResponse(
@@ -374,6 +377,9 @@ def _build_evidence_refs(host_run: HostRunRecord, sources: list[dict[str, Any]])
         refs.append(
             EvidenceReference(
                 evidence_id=f"host_evidence_{host_run.run_id}_{kind}_{ref_digest}",
+                mission_id=host_run.mission_id,
+                conversation_id=host_run.conversation_id,
+                graph_run_id=host_run.graph_run_id,
                 stage=EvidenceStage.HOST_PENTEST,
                 target_binding=binding,
                 artifact_uri=artifact_uri,

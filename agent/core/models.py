@@ -94,18 +94,12 @@ class IntegrationsConfig:
 
 
 @dataclass(frozen=True)
-class OnlineSearchRuntimeConfig:
-    enabled: bool = True
-    default_mode: str = "auto"
-    default_provider: str = "duckduckgo_html"
+class NetworkContextRuntimeConfig:
+    mode: str = "builtin_direct_http"
+    html_search_url: str = "https://duckduckgo.com/html/"
     untrusted_by_default: bool = True
     import_to_knowledge: bool = True
     ttl_seconds: int = 604800
-    duckduckgo_enabled: bool = True
-    searxng_enabled: bool = False
-    searxng_base_url: str = "http://127.0.0.1:8080"
-    tavily_enabled: bool = False
-    tavily_api_key_env: str = "TAVILY_API_KEY"
 
 
 @dataclass(frozen=True)
@@ -115,7 +109,7 @@ class AppConfig:
     scope: Scope
     llm: LLMConfig
     integrations: IntegrationsConfig = field(default_factory=IntegrationsConfig)
-    online_search: OnlineSearchRuntimeConfig = field(default_factory=OnlineSearchRuntimeConfig)
+    network_context: NetworkContextRuntimeConfig = field(default_factory=NetworkContextRuntimeConfig)
 
 
 @dataclass(frozen=True)

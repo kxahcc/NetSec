@@ -86,7 +86,7 @@ flowchart TD
 1. 先按技术栈、阶段、服务、漏洞族过滤。
 2. 再按可信度、TTL、来源类型筛选。
 3. 再输出短片段和引用。
-4. 联网来源只做补充，不直接生成动作。
+4. `direct_http` 联网来源只做带引用的不可信上下文，不直接升级为成功证据。
 
 ### 3.4 对 LLM 的使用方式
 
@@ -376,8 +376,8 @@ Cockpit 的职责是把自然语言转换成一个可审查的 `OperatorIntakePl
 - `start_phase`：`asset_discovery`、`web_surface_assessment` 或 `host_pentest_direct_review`；
 - `engagement_request`：将授权根、风险模式和配额转换成 `ScopePolicySnapshot` 输入；
 - `initial_discoveries`：把显式 URL/IP/service 作为 candidate assets；
-- `runtime_config`：记录模型角色、Knowledge 默认状态、Skill 加载策略、联网搜索模式、上下文缓存与 token 策略；
-- `confirmation_cards`：列出用户需要确认的 Scope、模型、Skill、联网、主动探测或 handoff 决策；
+- `runtime_config`：记录模型角色、Knowledge 默认状态、Skill 加载策略、`direct_http` 联网上下文、上下文缓存与 token 策略；
+- `confirmation_cards`：列出用户需要确认的 Scope、模型、Skill、Knowledge、主动探测或 handoff 决策；
 - `next_actions`：给 UI/Supervisor 展示下一步，但不自动执行目标侧动作。
 
 当前实现已经从 rule-first planner 过渡到 LLM-first intake route + LangGraph/LangChain framework adapter 的 alpha 形态。确定性逻辑只负责提取候选事实、生成可审查 plan、保持 target-lock 和写审计；入口选择、阶段建议、Skill/Knowledge 使用和后续修复路径要逐步交给 LLM/Supervisor。外部 API 契约保持稳定，避免框架迭代引起 Web UI、CLI 或 external MCP connector 破坏性变化。

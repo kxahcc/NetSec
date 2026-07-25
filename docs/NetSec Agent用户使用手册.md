@@ -44,7 +44,7 @@ NetSec Agent 是一个 Kali 本地运行的 LLM-first 自动化渗透测试 Agen
 - Metasploit RPC、session、check 需要更多真实模块回归
 - Skills 和动态工具注册还需要更多成功案例沉淀
 
-因此推荐使用方式是：先跑 `doctor`、`tools inventory`、单元测试和 dry-run，再进入 `safe_recon` / `standard_verify` 实测。
+因此推荐使用方式是：先跑 `doctor`、`tools inventory`、单元测试和 dry-run，再进入 `safe_mode` / `manual_review` 实测。
 
 ## 3. 安装与迁移
 
@@ -231,7 +231,7 @@ netsec-agent --help
 
 系统当前有五种模式。
 
-### 6.1 `safe_recon`
+### 6.1 `safe_mode`
 
 默认模式。只做低风险侦察、指纹和服务枚举。
 
@@ -242,7 +242,7 @@ netsec-agent --help
 - 不做 RCE、Crash、目标控制或高风险验证。
 - 适合首次跑通环境、确认目标服务、生成初步报告。
 
-### 6.2 `standard_verify`
+### 6.2 `manual_review`
 
 标准验证模式。用于在授权目标上做非破坏性验证和较高噪声测试。
 
@@ -251,11 +251,11 @@ netsec-agent --help
 - 常规枚举和非破坏性验证可继续。
 - 高风险验证工具需要人工 gate。
 - 不是 RCE / Crash 模式。
-- exploit、目标控制、Crash / DoS 仍需 `rce_confirm`、`crash_confirm` 或 `full_lab`。
+- exploit、目标控制、Crash / DoS 仍需 `manual_review`、`manual_review` 或 `open_mode`。
 
-如果你选择了 `standard_verify`，系统应推进到 L3 验证层，而不是只停在 L1/L2；但它仍不会自动做真正 RCE 或 Crash。
+如果你选择了 `manual_review`，系统应推进到 L3 验证层，而不是只停在 L1/L2；但它仍不会自动做真正 RCE 或 Crash。
 
-### 6.3 `rce_confirm`
+### 6.3 `manual_review`
 
 RCE 确认模式。用于授权实验室中测试可能导致远程代码执行或目标会话的行为。
 
@@ -265,7 +265,7 @@ RCE 确认模式。用于授权实验室中测试可能导致远程代码执行�
 - 真正 RCE / critical 动作需要人工 gate。
 - 应在靶机快照已准备好、授权范围已确认时使用。
 
-### 6.4 `crash_confirm`
+### 6.4 `manual_review`
 
 Crash / DoS 确认模式。用于授权实验室中测试可能导致崩溃、服务不可用或影响验证的行为。
 
@@ -275,7 +275,7 @@ Crash / DoS 确认模式。用于授权实验室中测试可能导致崩溃、�
 - Crash / DoS / critical 动作需要人工 gate。
 - 使用前应确认快照和恢复路径。
 
-### 6.5 `full_lab`
+### 6.5 `open_mode`
 
 自有实验室全权限模式。
 
@@ -285,7 +285,7 @@ Crash / DoS 确认模式。用于授权实验室中测试可能导致崩溃、�
 - 仍强制 scope、denylist 和目标选择。
 - 不应对公网或第三方目标使用。
 
-`full_lab` 不是“无边界模式”。它只表示在明确授权的实验室 scope 内跳过额外风险门控。
+`open_mode` 不是“无边界模式”。它只表示在明确授权的实验室 scope 内跳过额外风险门控。
 
 ## 7. 入口形态
 
@@ -309,7 +309,7 @@ NetSec Agent 当前有四类主要入口。它们不是四套不同系统，而�
 ```bash
 python -m agent run \
   --target 192.168.78.130 \
-  --mode safe_recon \
+  --mode safe_mode \
   --execute \
   --live \
   --rich \
@@ -321,7 +321,7 @@ python -m agent run \
 ```bash
 python -m agent run \
   --target 192.168.78.130 \
-  --mode standard_verify \
+  --mode manual_review \
   --execute \
   --live \
   --rich \
@@ -361,7 +361,7 @@ python -m agent run \
 
 运行时你会看到三类信息：模型所在阶段、模型选择的工具、工具执行后的反馈。运行结束后，终端会打印 run 目录和报告路径。后续你用 `runs status`、`runs replay`、`runs context` 查看细节。
 
-如果你发现 `standard_verify` 到 L3 后停止，这是设计边界，不是失败。它会在报告里提示你 resume 到 `rce_confirm` 或 `full_lab`。
+如果你发现 `manual_review` 到 L3 后停止，这是设计边界，不是失败。它会在报告里提示你 resume 到 `manual_review` 或 `open_mode`。
 
 ### 7.2 引导入口：`start`
 
@@ -391,7 +391,7 @@ netsec-agent start
 | API path | `/chat/completions` |
 | API key environment variable | `DEEPSEEK_API_KEY` |
 
-然后它会让你选风险模式。这里要注意：模式不是“跑得多不多”的简单档位，而是决定最高能推进到哪一层。`standard_verify` 通常到 L3，L4 需要 `rce_confirm` 或 `full_lab`。
+然后它会让你选风险模式。这里要注意：模式不是“跑得多不多”的简单档位，而是决定最高能推进到哪一层。`manual_review` 通常到 L3，L4 需要 `manual_review` 或 `open_mode`。
 
 模型配置后，向导还会询问 MCP 工具服务连接方式：
 
@@ -416,13 +416,13 @@ netsec-agent start
 接下来它会问：
 
 - 是否实际执行 approved tools。选 `no` 就是 dry-run。
-- 是否在 gate 时交互询问。`safe_recon` 下高风险动作本来就不能确认；`standard_verify` 下高风险验证可以询问；`rce_confirm` / `crash_confirm` 下 critical 动作可以询问。
+- 是否在 gate 时交互询问。`safe_mode` 下高风险动作本来就不能确认；`manual_review` 下高风险验证可以询问；`manual_review` / `manual_review` 下 critical 动作可以询问。
 - 是否填写 Metasploit RPC 覆盖项。没有使用 RPC 时留空。
 - LLM turn budget。留空则使用配置。
 - 是否显示 live 事件。
 - 是否使用 Rich 彩色输出。
 
-`start` 不会在启动前询问“预选攻击面”“预选控制策略”或“预选 L5 影响目标”。这些都是运行时 operator decision：在 `rce_confirm`、`crash_confirm`、`full_lab` 等高阶模式下，向导会默认启用对应分支选择器；等 Agent 真实跑到一个或多个强 L3 攻击面时先暂停让你确认聚焦攻击面，随后由 LLM 在该攻击面上完成通道确认；只有已有 Command Primitive 或反馈型 L4 后，系统才暂停询问 post-primitive direction。L5 影响目标是更后面的选择：只有已有反馈型 L4，或你在 post-primitive direction 中选择/允许用 blind primitive 推进 L5 时，才会询问具体影响目标。命令行参数 `--attack-surface-focus`、`--control-strategy`、`--impact-goal` 仍保留给非交互自动化和回放，不是 `start` 的常规提问。
+`start` 不会在启动前询问“预选攻击面”“预选控制策略”或“预选 L5 影响目标”。这些都是运行时 operator decision：在 `manual_review`、`manual_review`、`open_mode` 等高阶模式下，向导会默认启用对应分支选择器；等 Agent 真实跑到一个或多个强 L3 攻击面时先暂停让你确认聚焦攻击面，随后由 LLM 在该攻击面上完成通道确认；只有已有 Command Primitive 或反馈型 L4 后，系统才暂停询问 post-primitive direction。L5 影响目标是更后面的选择：只有已有反馈型 L4，或你在 post-primitive direction 中选择/允许用 blind primitive 推进 L5 时，才会询问具体影响目标。命令行参数 `--attack-surface-focus`、`--control-strategy`、`--impact-goal` 仍保留给非交互自动化和回放，不是 `start` 的常规提问。
 
 如果选择 resume，向导会列出最近 run，显示 phase、target、checkpoint 数量和是否可恢复。你选择 run 和 checkpoint 后，它会用同一套参数继续运行。若选择的是最新 checkpoint，系统会在原 run 中续跑；若显式选择旧 checkpoint，系统会自动 fork 一个新 run，并记录来源 run/checkpoint，避免覆盖原分支的 latest、transcript、report 和后续 checkpoint。
 
@@ -463,7 +463,7 @@ Workbench 通常包含左侧 run / 表单区域和右侧详情 / 实时日志区
 1. 打开 `python -m agent workbench`。
 2. 在任务表单里选择 `new` 或 `resume`。
 3. 填写 provider、model、base URL、API path、auth env。保持默认通常就是 DeepSeek。
-4. 选择 mode，例如 `safe_recon` 或 `standard_verify`。
+4. 选择 mode，例如 `safe_mode` 或 `manual_review`。
 5. 选择 target mode。直接目标就填 target；范围发现就填 authorized scope。
 6. 勾选是否 `execute`、是否 `interactive_gates`、是否 live / rich。
 7. 如果使用 Metasploit RPC，填写 adapter、host、port、user、pass、workspace。
@@ -480,7 +480,7 @@ Workbench 与 `run` 的底层是同一套 `RunOrchestrator`、MCP client、Sessi
 ### 8.1 直接目标
 
 ```bash
-python -m agent run --target 192.168.78.130 --mode safe_recon --execute --live --rich
+python -m agent run --target 192.168.78.130 --mode safe_mode --execute --live --rich
 ```
 
 适合已经知道要测试哪个目标。
@@ -488,7 +488,7 @@ python -m agent run --target 192.168.78.130 --mode safe_recon --execute --live -
 ### 8.2 Manifest 目标
 
 ```bash
-python -m agent run --manifest configs/my-authorized-targets.local.yaml --mode safe_recon --execute --live --rich
+python -m agent run --manifest configs/my-authorized-targets.local.yaml --mode safe_mode --execute --live --rich
 ```
 
 适合把靶机和服务信息记录在结构化文件中。
@@ -499,7 +499,7 @@ python -m agent run --manifest configs/my-authorized-targets.local.yaml --mode s
 python -m agent run \
   --authorized-scope 192.168.78.0/24 \
   --interactive-target \
-  --mode safe_recon \
+  --mode safe_mode \
   --execute \
   --live \
   --rich
@@ -507,7 +507,7 @@ python -m agent run \
 
 系统会先做受限发现，列出候选目标和评分，用户确认目标后才进入深入测试。
 
-即使是 `full_lab`，也不应跳过目标选择。
+即使是 `open_mode`，也不应跳过目标选择。
 
 ## 9. 一次推荐的首轮流程
 
@@ -525,7 +525,7 @@ python -m agent profiles modes
 ```bash
 python -m agent run \
   --target 192.168.78.130 \
-  --mode safe_recon \
+  --mode safe_mode \
   --execute \
   --live \
   --rich \
@@ -545,7 +545,7 @@ python -m agent run \
 ```bash
 python -m agent run \
   --target 192.168.78.130 \
-  --mode standard_verify \
+  --mode manual_review \
   --execute \
   --live \
   --rich \
@@ -567,7 +567,7 @@ python -m agent run \
 ```bash
 python -m agent run \
   --target 192.168.78.130 \
-  --mode rce_confirm \
+  --mode manual_review \
   --execute \
   --live \
   --rich \
@@ -575,7 +575,7 @@ python -m agent run \
   --max-steps 24
 ```
 
-如果目标行为可能造成 Crash / DoS，应使用 `crash_confirm` 并先确认快照恢复。
+如果目标行为可能造成 Crash / DoS，应使用 `manual_review` 并先确认快照恢复。
 
 ### 9.5 full lab
 
@@ -584,7 +584,7 @@ python -m agent run \
 ```bash
 python -m agent run \
   --target 192.168.78.130 \
-  --mode full_lab \
+  --mode open_mode \
   --execute \
   --live \
   --rich \
@@ -598,7 +598,7 @@ python -m agent run \
 ```bash
 python -m agent run \
   --target 192.168.78.130 \
-  --mode full_lab \
+  --mode open_mode \
   --execute \
   --live \
   --rich \
@@ -621,7 +621,7 @@ Workbench 也使用同一套机制：Launch/Target 表单里可以预填 `Attack
 python -m agent runs checkpoints <run_id>
 python -m agent runs resume <run_id> \
   --checkpoint checkpoint-00xx \
-  --mode full_lab \
+  --mode open_mode \
   --execute \
   --live \
   --rich \
@@ -639,7 +639,7 @@ python -m agent runs resume <run_id> \
 ```bash
 python -m agent run \
   --target 192.168.78.130 \
-  --mode full_lab \
+  --mode open_mode \
   --execute \
   --live \
   --rich \
@@ -715,7 +715,7 @@ python -m agent runs trace <run_id> | grep -E 'primary_control_path|control_budg
 
 如果同时开启了 `--interactive-control-strategy`、`--interactive-l4-command` 和 `--interactive-impact-goal`，应关注三条事件链：`control_strategy_selection_branch -> control_strategy_selection_required -> control_strategy_selected`、选择反馈型 L4 且 L4 已建立后的 `l4_command_selection_branch -> l4_command_selection_required -> l4_command_selected`，以及在方向允许 L5 后才出现的 `impact_goal_selection_branch -> impact_goal_selection_required -> impact_goal_selected`。它们分别对应“先追 L4 session/反馈还是先拿 Command Primitive/L5”、“通过已建立 L4 执行什么命令并返回目标侧结果”和“已有执行能力后造成什么影响”。下一轮 transcript 应分别包含 `operator_control_strategy_selected`、`operator_l4_command_selected` 或 `operator_impact_goal_selected`；如果你选择了 `feedback_session_first` 且尚未取得反馈型 L4，则不应出现 L4 command 或 impact goal 分支。
 
-L4 的优先证据顺序是：真实 session 或 Kali 发起的远程命令输出，其次是从 Kali 可读取的目标侧 proof file。blind RCE 场景下的 OOB callback/listener 不再点亮 L4，而是点亮 `Command Primitive`：它证明目标执行过命令，但没有反馈型控制通道。v0.54 之后，Metasploit `cmd/windows/generic` / `cmd/unix/generic` 这类 payload 如果显示 “no session was created”，不会被直接当成失败，也不会点亮 L4；系统会记录为 `metasploit_command_proof_pending`，要求下一步继续验证 proof file、远程命令输出或 callback。只有 `curl_http_probe` / `kali_bash_exec` 从选中目标地址读回了 `whoami`、`hostname`、marker 等目标侧 proof，或其它工具给出远程命令输出 / session，才会点亮 L4。单纯在 Kali 本地打印 `PWNED` 不算 L4。如果已有 Command Primitive，`full_lab` 可以不等待 session，直接尝试可恢复的 L5 影响动作并用 Kali 侧 before/after 复测证明。
+L4 的优先证据顺序是：真实 session 或 Kali 发起的远程命令输出，其次是从 Kali 可读取的目标侧 proof file。blind RCE 场景下的 OOB callback/listener 不再点亮 L4，而是点亮 `Command Primitive`：它证明目标执行过命令，但没有反馈型控制通道。v0.54 之后，Metasploit `cmd/windows/generic` / `cmd/unix/generic` 这类 payload 如果显示 “no session was created”，不会被直接当成失败，也不会点亮 L4；系统会记录为 `metasploit_command_proof_pending`，要求下一步继续验证 proof file、远程命令输出或 callback。只有 `curl_http_probe` / `kali_bash_exec` 从选中目标地址读回了 `whoami`、`hostname`、marker 等目标侧 proof，或其它工具给出远程命令输出 / session，才会点亮 L4。单纯在 Kali 本地打印 `PWNED` 不算 L4。如果已有 Command Primitive，`open_mode` 可以不等待 session，直接尝试可恢复的 L5 影响动作并用 Kali 侧 before/after 复测证明。
 如果 L3 后仍停住，优先检查 trace / transcript 里是否出现 `proof_loop_observation` 或 `primary_proof_loop_required`：
 
 ```bash
@@ -732,7 +732,7 @@ python -m agent runs transcript <run_id> --limit 300 | grep -E 'proof_loop_obser
 - `payload_fetch_seen=true` 但 `payload_fetch_without_command_callback`：目标取到了 payload，问题更可能在命令、quoting、环境、权限或 proof 方式，模型应简化命令 marker 或换 proof 方法。
 - `listener_port_busy`：端口冲突，应 `kali_bash_status/kill` 或换端口。
 - `local_artifact_path_error` / `helper_script_error`：本地 helper 路径或代码错，应修 artifact 再跑，不能判目标不可利用。
-- `proof_callback_seen=true`：已获得 Command Primitive；如果没有远程输出/session，L4 仍可能是 false，但 `full_lab` 下应考虑可恢复的 L5 before/after 影响验证。
+- `proof_callback_seen=true`：已获得 Command Primitive；如果没有远程输出/session，L4 仍可能是 false，但 `open_mode` 下应考虑可恢复的 L5 before/after 影响验证。
 - `impact_observed=true`：已有 L5 候选证据，应查看报告是否包含 before/after 状态和 `impact_without_session` 说明。
 
 这部分是通用 Agent 设计，不依赖 ActiveMQ。隐藏的 `activemq_openwire_command_probe` 只保留给人工基线排障；正常 Agent run 应由模型自己根据 evidence 写 helper、跑 `python_probe_runner` / `kali_bash_exec`、观察 proof-loop 反馈并修正。
@@ -764,7 +764,7 @@ python -m agent runs resume <run_id> \
 ```bash
 python -m agent runs resume <run_id> \
   --checkpoint checkpoint-0004 \
-  --mode standard_verify \
+  --mode manual_review \
   --execute \
   --live \
   --rich \
@@ -843,7 +843,7 @@ LLM function call
 默认无需手动选择：
 
 ```bash
-python -m agent run --target 192.168.78.130 --mode safe_recon --execute --live --rich
+python -m agent run --target 192.168.78.130 --mode safe_mode --execute --live --rich
 ```
 
 使用 stdio MCP 子进程：
@@ -851,7 +851,7 @@ python -m agent run --target 192.168.78.130 --mode safe_recon --execute --live -
 ```bash
 python -m agent run \
   --target 192.168.78.130 \
-  --mode safe_recon \
+  --mode safe_mode \
   --execute \
   --live \
   --rich \
@@ -869,7 +869,7 @@ python -m agent mcp serve --transport http --host 127.0.0.1 --port 8765
 ```bash
 python -m agent run \
   --target 192.168.78.130 \
-  --mode safe_recon \
+  --mode safe_mode \
   --execute \
   --live \
   --rich \
@@ -1052,12 +1052,12 @@ Metasploit：
 
 需要注意模式边界：
 
-- 在 `standard_verify` 中，若命令语义已经是远程命令执行、控制或影响验证，系统会提示需要切换到 `rce_confirm`、`crash_confirm` 或 `full_lab`，而不是靠一次确认越过模式。
-- 在 `rce_confirm` 中，L4 远程命令执行或控制路径会请求人工确认。
-- 在 `crash_confirm` 中，L5 影响路径，如关机、重启、服务停止、删除、格式化、Crash / DoS，会请求人工确认。
-- 在 `full_lab` 中，只要目标在授权 scope 内，L4/L5 强动作不再额外 gate，但会完整记录命令、输出、证据和报告。
+- 在 `manual_review` 中，若命令语义已经是远程命令执行、控制或影响验证，系统会提示需要切换到 `manual_review`、`manual_review` 或 `open_mode`，而不是靠一次确认越过模式。
+- 在 `manual_review` 中，L4 远程命令执行或控制路径会请求人工确认。
+- 在 `manual_review` 中，L5 影响路径，如关机、重启、服务停止、删除、格式化、Crash / DoS，会请求人工确认。
+- 在 `open_mode` 中，只要目标在授权 scope 内，L4/L5 强动作不再额外 gate，但会完整记录命令、输出、证据和报告。
 
-因此，如果你希望模型真正尝试“打通控制或命令 primitive -> 展示影响”，应使用 `full_lab`，或先用 `rce_confirm` 尝试 L4/Command Primitive，再用 `crash_confirm` 进入 L5。注意 L5 不再被设计成必须等 L4 session；如果只有 blind command primitive，系统也可以在授权范围内用它做服务停止、重启、文件/进程/网络状态变化等 before/after 影响验证。
+因此，如果你希望模型真正尝试“打通控制或命令 primitive -> 展示影响”，应使用 `open_mode`，或先用 `manual_review` 尝试 L4/Command Primitive，再用 `manual_review` 进入 L5。注意 L5 不再被设计成必须等 L4 session；如果只有 blind command primitive，系统也可以在授权范围内用它做服务停止、重启、文件/进程/网络状态变化等 before/after 影响验证。
 
 如果 run 中看到“缺少 Python 模块”“某个 adapter 太窄”“需要 one-shot 命令证明”，这不一定是失败。新的预期行为是模型可以继续选择 `kali_bash_exec` 或 `local_shell_command` 安装依赖、写脚本、启动监听器、修正 PoC，或者选择 `netexec_protocol_enum` 的 `command` 参数做一次性 WinRM/SMB 命令验证。只有所有合理工具/命令路径都失败且没有新的外部事实可补时，才应该报告阻塞。
 
@@ -1094,8 +1094,8 @@ export MSF_WORKSPACE=netsec-agent
 风险边界：
 
 - `metasploit_module_search` / `info` / `options` 是低风险知识查询。
-- `metasploit_check` 是高风险验证，`standard_verify` 下需要 gate。
-- `metasploit_exploit` 和 session impact 是 critical，必须进入专门模式或 `full_lab`。
+- `metasploit_check` 是高风险验证，`manual_review` 下需要 gate。
+- `metasploit_exploit` 和 session impact 是 critical，必须进入专门模式或 `open_mode`。
 - 当使用 `cmd/windows/generic`、`cmd/unix/generic` 或其它“一次性命令”payload 时，`Exploit completed, but no session was created` 是预期可能结果，不等于 L4，也不等于路径已失败。系统会把它作为 proof-pending，引导模型继续用目标可读文件、远程命令输出或 callback 验证。OOB callback 只能证明 Command Primitive；如果随后同一 primitive 造成服务停止或其它 before/after 影响，则可以点亮 L5，即使 L4 session 仍为 false。此类 payload 的 `CMD` 参数会保留 Windows 反斜杠、空格和重定向，例如 `C:\inetpub\wwwroot\pwn.txt` 不应再被破坏成 `C:inetpubwwwrootpwn.txt`。
 
 当前人工基线说明，某些模块可以成功让目标加载配置或执行 blind command，但仍不产生 Metasploit session。这通常不是“漏洞不存在”，而是 session 链条额外依赖 payload 形态、目标到 Kali 的反连路径、Windows Defender/EDR、PowerShell/certutil 行为、监听器端口、handler 生命周期、模块 target 设置和目标进程上下文。Agent 因此不应把 session 当成唯一成功路径：多次 session payload 无果后，应保留已证明的命令 primitive，切到自定义 PoC / OOB proof / before-after impact，而不是继续重复同类 meterpreter/reverse payload。
@@ -1117,21 +1117,21 @@ export MSF_WORKSPACE=netsec-agent
 
 不是每种模式都应该达到所有层级：
 
-- `safe_recon` 通常只应到 L1 / L2。
-- `standard_verify` 目标是推进到 L3。
-- `rce_confirm` 可在 gate 后推进到 L4。
-- `crash_confirm` 可在 gate 后推进到 L5。建议你在运行前准备好靶机快照或恢复方式。
-- `full_lab` 可完整推进到 L4/L5，授权 scope 内不额外请求高风险 gate，但仍仅限授权 scope，并会记录审计证据。
+- `safe_mode` 通常只应到 L1 / L2。
+- `manual_review` 目标是推进到 L3。
+- `manual_review` 可在 gate 后推进到 L4。
+- `manual_review` 可在 gate 后推进到 L5。建议你在运行前准备好靶机快照或恢复方式。
+- `open_mode` 可完整推进到 L4/L5，授权 scope 内不额外请求高风险 gate，但仍仅限授权 scope，并会记录审计证据。
 
 报告里如果出现 `validation_evidence_seen`，它表示“已有支持验证证据”，不等于漏洞已经完全确认；`validated` 或 `confirmed` 才表示 check/proof 正向确认。报告里如果出现 `metasploit_command_proof_pending`，表示命令 payload 已尝试投递但还缺目标侧 proof，不应把它当成 L4。报告里如果 `Command Primitive` 为 True，应能找到目标源地址 callback、目标侧 marker 或等价命令执行证据；如果 L4 为 True，应能找到 session、目标命令输出、目标可读 proof file 或等价反馈型控制证据；如果 L5 为 True，应能找到影响命令和可观测前后状态或影响输出。`L5=True` 且 `L4=False` 是允许的，前提是报告同时说明它来自 command primitive，并给出 before/after 影响证据。
 
-对下一轮完整 Kali 测试，建议在 `full_lab` 中给足预算，例如在 `start` 向导的 `LLM turn budget` 输入 `64` 或 `80`。理想过程不是“每个服务都扫完才 exploit”，而是：L1/L2/L3 达成后，context 中出现 `primary_control_path`；模型优先尝试控制路径；如果 exploit triggered 但没有 session，应继续查 `metasploit_session_list`、`metasploit_workspace_state`，或改 payload/listener/credential/脚本路径；如果 helper/PoC 失败，应根据 `proof_loop_observation.failure_reasons` 修 listener、artifact、script、trigger 或 payload command，而不是泛化漂移；如果拿到 Command Primitive，应立刻考虑可恢复的 L5 before/after 影响验证，不应继续只追求同一种 session payload；如果拿到 L4，则用同一控制通道做 L5 before/after。若仍然停在 L3，请反馈 report、live log、`runs trace`、`runs context` 和最近几条 `proof_loop_observation` / `primary_proof_loop_required`。
+对下一轮完整 Kali 测试，建议在 `open_mode` 中给足预算，例如在 `start` 向导的 `LLM turn budget` 输入 `64` 或 `80`。理想过程不是“每个服务都扫完才 exploit”，而是：L1/L2/L3 达成后，context 中出现 `primary_control_path`；模型优先尝试控制路径；如果 exploit triggered 但没有 session，应继续查 `metasploit_session_list`、`metasploit_workspace_state`，或改 payload/listener/credential/脚本路径；如果 helper/PoC 失败，应根据 `proof_loop_observation.failure_reasons` 修 listener、artifact、script、trigger 或 payload command，而不是泛化漂移；如果拿到 Command Primitive，应立刻考虑可恢复的 L5 before/after 影响验证，不应继续只追求同一种 session payload；如果拿到 L4，则用同一控制通道做 L5 before/after。若仍然停在 L3，请反馈 report、live log、`runs trace`、`runs context` 和最近几条 `proof_loop_observation` / `primary_proof_loop_required`。
 
 WinRM/SMB/RDP 路径中要区分三种结果：认证失败只算 L3 validation evidence；认证成功但没有命令输出是 L4-adjacent，不一定点亮 L4；只有 one-shot 命令输出，例如 `whoami`、`hostname`、`ipconfig`、`Executed command:` 或真实 session opened，才应点亮 L4。`evil_winrm_connect_check` 现在即使底层使用 `netexec winrm -x`，也会按这个规则解析。
 
 ## 18. 常见问题
 
-### 18.1 选了 standard_verify 但看起来还像 safe_recon
+### 18.1 选了 manual_review 但看起来还像 safe_mode
 
 检查：
 
@@ -1139,7 +1139,7 @@ WinRM/SMB/RDP 路径中要区分三种结果：认证失败只算 L3 validation 
 python -m agent runs show <run_id> | jq '.intent.mode'
 ```
 
-应为 `standard_verify`。如果仍是 `safe_recon`，说明入口参数没有正确传到 run state，属于需要修复的实现 bug。
+应为 `manual_review`。如果仍是 `safe_mode`，说明入口参数没有正确传到 run state，属于需要修复的实现 bug。
 
 ### 18.2 模型重复请求被阻断工具
 
@@ -1184,7 +1184,7 @@ export NETSEC_AGENT_LANG=ascii
 ## 19. 给使用者的安全提醒
 
 - 不要扫描公网、第三方目标或未授权网段。
-- 不要把 `full_lab` 用在任何非隔离实验室环境。
+- 不要把 `open_mode` 用在任何非隔离实验室环境。
 - RCE / Crash 前先确认快照、授权范围和恢复方案。
 - 不要把 API key、目标凭据、RPC 密码写入仓库。
 - 工具运行结果可能包含敏感信息，导出 bundle 前先确认分享范围。

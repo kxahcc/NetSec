@@ -74,6 +74,10 @@ class NetSecAgentGlobalState(BaseModel):
 
     schema_version: Literal["netsec.agent_global_state/1"] = "netsec.agent_global_state/1"
     engagement_id: str = ""
+    mission_id: str = ""
+    conversation_id: str = ""
+    graph_run_id: str = ""
+    parent_mission_id: str = ""
     graph_thread_id: str = ""
     branch_id: str = ""
     parent_branch_id: str = ""
@@ -189,7 +193,7 @@ def default_human_interrupts() -> tuple[AgentFrameworkHumanInterrupt, ...]:
             gate_type="high_risk_action",
             decision_options=("approve_once", "modify", "reject", "fork_before_action"),
             state_refs=("host_run_ids", "tool_manifest_hashes", "evidence_refs"),
-            reason="RCE, L4/L5, credential, persistence, exfiltration or impact actions require explicit approval.",
+            reason="High-risk Host actions require explicit approval only when the active risk mode is manual_review.",
         ),
         AgentFrameworkHumanInterrupt(
             interrupt_id="publish_skill",

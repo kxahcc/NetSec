@@ -53,6 +53,31 @@ def test_provider_factory_can_use_litellm_backend_without_vendor_specific_client
     assert litellm_api_base("https://models.example.test", "/v1/chat/completions") == "https://models.example.test/v1"
 
 
+def test_provider_factory_routes_modern_providers_through_litellm() -> None:
+    provider_cases = {
+        "groq": "groq/llama-3.3-70b-versatile",
+        "mistral": "mistral/mistral-large-latest",
+        "xai": "xai/grok-4",
+        "doubao": "volcengine/doubao-seed-1-6",
+        "aws_bedrock": "bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0",
+        "perplexity": "perplexity/sonar-pro",
+    }
+
+    for provider_name, expected_litellm_model in provider_cases.items():
+        provider = build_provider(
+            LLMConfig(
+                provider=provider_name,
+                backend="litellm",
+                base_url="",
+                api_path="/chat/completions",
+                model=expected_litellm_model.split("/", 1)[1],
+                auth_env=f"{provider_name.upper()}_API_KEY",
+            )
+        )
+        assert isinstance(provider, LiteLLMProvider)
+        assert litellm_model_name(provider_name, expected_litellm_model.split("/", 1)[1]) == expected_litellm_model
+
+
 class _FailingProvider:
     def chat(self, messages, tools=None, temperature=0.2, tool_choice="auto"):
         raise RuntimeError("LLM API HTTP 503: transient upstream error")

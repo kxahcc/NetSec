@@ -1,5 +1,106 @@
+const API_BASE_STORAGE_KEY = "netsec.v2.apiBase";
+export const API_BASE_CHANGED_EVENT = "netsec:v2-api-base-changed";
+
+function configuredApiBase(): string {
+  const value = (import.meta.env.VITE_NETSEC_API_BASE || "").trim().replace(/\/+$/, "");
+  return value;
+}
+
+function defaultApiBase(): string {
+  if (typeof window === "undefined") {
+    return "";
+  }
+  const configured = configuredApiBase();
+  if (configured) {
+    return configured;
+  }
+  const { protocol, hostname, port } = window.location;
+  if (port === "4173" || port === "5173") {
+    return `${protocol}//${hostname || "127.0.0.1"}:8765`;
+  }
+  return "";
+}
+
+export function getApiBase(): string {
+  if (typeof window === "undefined") {
+    return "";
+  }
+  return window.localStorage.getItem(API_BASE_STORAGE_KEY) || defaultApiBase();
+}
+
+export function setApiBase(value: string): string {
+  if (typeof window === "undefined") {
+    return "";
+  }
+  const previous = getApiBase();
+  const normalized = value.trim().replace(/\/+$/, "");
+  if (normalized) {
+    window.localStorage.setItem(API_BASE_STORAGE_KEY, normalized);
+  } else {
+    window.localStorage.removeItem(API_BASE_STORAGE_KEY);
+  }
+  const next = getApiBase();
+  if (next !== previous) {
+    window.dispatchEvent(
+      new CustomEvent(API_BASE_CHANGED_EVENT, {
+        detail: { previous, next },
+      }),
+    );
+  }
+  return next;
+}
+
+function apiUrl(path: string): string {
+  if (/^https?:\/\//i.test(path)) {
+    return path;
+  }
+  const base = getApiBase();
+  if (!base) {
+    return path;
+  }
+  return `${base}${path.startsWith("/") ? path : `/${path}`}`;
+}
+
+function apiWebSocketUrl(path: string): string {
+  const url = apiUrl(path);
+  if (/^https:\/\//i.test(url)) {
+    return url.replace(/^https:\/\//i, "wss://");
+  }
+  if (/^http:\/\//i.test(url)) {
+    return url.replace(/^http:\/\//i, "ws://");
+  }
+  if (typeof window === "undefined") {
+    return url;
+  }
+  const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+  return `${protocol}//${window.location.host}${url.startsWith("/") ? url : `/${url}`}`;
+}
+
+function errorMessage(payload: unknown, fallback: string): string {
+  if (payload && typeof payload === "object" && "detail" in payload) {
+    const detail = (payload as { detail?: unknown }).detail;
+    if (typeof detail === "string") return detail;
+    if (Array.isArray(detail)) {
+      return detail
+        .map((item) => {
+          if (item && typeof item === "object") {
+            const loc = Array.isArray((item as { loc?: unknown }).loc)
+              ? (item as { loc: unknown[] }).loc.join(".")
+              : "";
+            const msg = String((item as { msg?: unknown }).msg || "invalid value");
+            return loc ? `${loc}: ${msg}` : msg;
+          }
+          return String(item);
+        })
+        .join("; ");
+    }
+    if (detail) return JSON.stringify(detail);
+  }
+  return fallback;
+}
+
 export async function requestJson<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const response = await fetch(path, {
+  const response = await fetch(apiUrl(path), {
     headers: {
       "Content-Type": "application/json",
       ...(options.headers || {}),
@@ -8,13 +109,14 @@ export async function requestJson<T>(path: string, options: RequestInit = {}): P
   });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(payload.detail || `HTTP ${response.status}`);
+    throw new Error(errorMessage(payload, `HTTP ${response.status}`));
   }
   return payload as T;
 }
 
 export const api = {
   health: () => requestJson("/health"),
+  systemStatus: () => requestJson("/system/status"),
   modelProvider: () => requestJson("/model-provider"),
   modelProviderCapabilities: () => requestJson("/model-provider/capabilities"),
   checkModelProvider: (body: unknown) =>
@@ -114,6 +216,33 @@ export const api = {
       body: JSON.stringify(body),
     }),
   listEngagements: () => requestJson("/engagements"),
+  missions: () => requestJson("/missions"),
+  engagementMissions: (engagementId: string) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/missions`),
+  missionDetail: (missionId: string) => requestJson(`/missions/${encodeURIComponent(missionId)}`),
+  missionConversations: (missionId: string) =>
+    requestJson(`/missions/${encodeURIComponent(missionId)}/conversations`),
+  conversationTimeline: (conversationId: string) =>
+    requestJson(`/conversations/${encodeURIComponent(conversationId)}/timeline`),
+  archiveConversation: (conversationId: string, actorId = "operator", reason = "archive conversation from Web UI") => {
+    const params = new URLSearchParams({ actor_id: actorId, reason });
+    return requestJson(`/conversations/${encodeURIComponent(conversationId)}?${params.toString()}`, {
+      method: "DELETE",
+    });
+  },
+  conversationActionRequests: (conversationId: string) =>
+    requestJson(`/conversations/${encodeURIComponent(conversationId)}/action-requests`),
+  decideActionRequest: (actionRequestId: string, body: unknown) =>
+    requestJson(`/action-requests/${encodeURIComponent(actionRequestId)}:decide`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  agentConversations: (includeArchived = false) =>
+    requestJson(`/agent-conversations?include_archived=${includeArchived ? "true" : "false"}`),
+  engagementAgentConversations: (engagementId: string, includeArchived = false) =>
+    requestJson(
+      `/engagements/${encodeURIComponent(engagementId)}/agent-conversations?include_archived=${includeArchived ? "true" : "false"}`,
+    ),
   listAssets: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/assets`),
   ingestAssets: (engagementId: string, body: unknown) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/assets:ingest`, {
@@ -305,6 +434,23 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  forkConversation: (conversationId: string, body: unknown) =>
+    requestJson(`/conversations/${encodeURIComponent(conversationId)}:fork`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  archiveAgentRuntimeSession: (
+    engagementId: string,
+    sessionId: string,
+    actorId = "operator",
+    reason = "archive conversation from Web UI",
+  ) => {
+    const params = new URLSearchParams({ actor_id: actorId, reason });
+    return requestJson(
+      `/engagements/${encodeURIComponent(engagementId)}/agent-runtime/sessions/${encodeURIComponent(sessionId)}?${params.toString()}`,
+      { method: "DELETE" },
+    );
+  },
   reapExpiredAgentRuntimeLeases: (engagementId: string, body: unknown) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime:reap-expired-leases`, {
       method: "POST",
@@ -360,7 +506,7 @@ export const api = {
       params.set("poll_interval_seconds", String(options.pollIntervalSeconds));
     }
     const suffix = params.toString() ? `?${params.toString()}` : "";
-    return `/engagements/${encodeURIComponent(engagementId)}/events:stream${suffix}`;
+    return apiUrl(`/engagements/${encodeURIComponent(engagementId)}/events:stream${suffix}`);
   },
   eventsWebSocketUrl: (
     engagementId: string,
@@ -385,8 +531,7 @@ export const api = {
       params.set("poll_interval_seconds", String(options.pollIntervalSeconds));
     }
     const suffix = params.toString() ? `?${params.toString()}` : "";
-    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    return `${protocol}//${window.location.host}/engagements/${encodeURIComponent(engagementId)}/events:ws${suffix}`;
+    return apiWebSocketUrl(`/engagements/${encodeURIComponent(engagementId)}/events:ws${suffix}`);
   },
   agentActions: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-actions`),
   approveAgentAction: (engagementId: string, actionId: string, body: unknown) =>
@@ -428,6 +573,13 @@ export const api = {
     const suffix = params.toString() ? `?${params.toString()}` : "";
     return requestJson(`/engagements/${encodeURIComponent(engagementId)}/report${suffix}`);
   },
+  missionReport: (missionId: string, options: { language?: string; conversationId?: string } = {}) => {
+    const params = new URLSearchParams();
+    if (options.language) params.set("language", options.language);
+    if (options.conversationId) params.set("conversation_id", options.conversationId);
+    const suffix = params.toString() ? `?${params.toString()}` : "";
+    return requestJson(`/missions/${encodeURIComponent(missionId)}/report${suffix}`);
+  },
   hostRuns: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/host-runs`),
   hostStageFrameworkState: (engagementId: string, runId: string) =>
     requestJson(
@@ -456,11 +608,6 @@ export const api = {
     }),
   prepareHostRuns: (engagementId: string, body: unknown) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/host-runs:prepare`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  startHostRun: (engagementId: string, runId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/host-runs/${encodeURIComponent(runId)}:start`, {
       method: "POST",
       body: JSON.stringify(body),
     }),
@@ -510,8 +657,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  onlineKnowledgeSearch: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/knowledge/online-search`, {
+  fetchNetworkContext: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/knowledge/network-context:fetch`, {
       method: "POST",
       body: JSON.stringify(body),
     }),
@@ -522,6 +669,35 @@ export const api = {
       body: JSON.stringify(body),
     }),
   skills: () => requestJson("/skills"),
+  engagementSkillSelection: (engagementId: string) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/skills:selection`),
+  updateEngagementSkillSelection: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/skills:selection`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  missionSkillSelection: (missionId: string, options: { conversationId?: string } = {}) => {
+    const params = new URLSearchParams();
+    if (options.conversationId) params.set("conversation_id", options.conversationId);
+    const query = params.toString();
+    return requestJson(`/missions/${encodeURIComponent(missionId)}/skills:selection${query ? `?${query}` : ""}`);
+  },
+  updateMissionSkillSelection: (missionId: string, body: unknown) =>
+    requestJson(`/missions/${encodeURIComponent(missionId)}/skills:selection`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  missionKnowledgeSelection: (missionId: string, options: { conversationId?: string } = {}) => {
+    const params = new URLSearchParams();
+    if (options.conversationId) params.set("conversation_id", options.conversationId);
+    const query = params.toString();
+    return requestJson(`/missions/${encodeURIComponent(missionId)}/knowledge:selection${query ? `?${query}` : ""}`);
+  },
+  updateMissionKnowledgeSelection: (missionId: string, body: unknown) =>
+    requestJson(`/missions/${encodeURIComponent(missionId)}/knowledge:selection`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
   importSkill: (body: unknown) =>
     requestJson("/skills:import", {
       method: "POST",

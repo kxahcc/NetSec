@@ -31,6 +31,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional SQLAlchemy database URL. Uses in-memory alpha store when omitted.",
     )
     parser.add_argument(
+        "--langgraph-checkpoint-uri",
+        default=os.getenv("NETSEC_V2_LANGGRAPH_CHECKPOINT_URI"),
+        help=(
+            "Optional dedicated LangGraph checkpoint URI. Defaults to the configured PostgreSQL URL, "
+            "or runtime/state/langgraph-checkpoints.sqlite3 for a standalone deployment."
+        ),
+    )
+    parser.add_argument(
         "--runtime-config",
         default=os.getenv("NETSEC_V2_RUNTIME_CONFIG", "configs/runtime.example.yaml"),
         help="Target-agnostic NetSec runtime config passed to Host Agent integration setup.",
@@ -318,6 +326,7 @@ def settings_from_args(args: argparse.Namespace) -> ServerSettings:
         port=args.port,
         auth_enabled=args.auth_enabled,
         database_url=args.database_url,
+        langgraph_checkpoint_uri=args.langgraph_checkpoint_uri,
         runtime_config_path=args.runtime_config,
         tools_path=args.tools_path,
         model_defaults=model_defaults,

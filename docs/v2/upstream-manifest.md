@@ -6,7 +6,7 @@
 
 | 项目 | URL | 本地参考路径 | 当前本地 commit | License | V2 用途 | 当前引入状态 |
 | --- | --- | --- | --- | --- | --- | --- |
-| PentAGI | https://github.com/vxcontrol/pentagi | `ref/upstream/pentagi` | `879e87c2c2688c4a95eac9c1aaf3cd6f6123ebe3` | MIT | 控制面、Web UI、GraphQL/实时事件、PostgreSQL/pgvector、Knowledge、联网搜索、观测、Docker 参考 | 仅参考，未复制文件 |
+| PentAGI | https://github.com/vxcontrol/pentagi | `ref/upstream/pentagi` | `879e87c2c2688c4a95eac9c1aaf3cd6f6123ebe3` | MIT | 控制面、Web UI、GraphQL/实时事件、PostgreSQL/pgvector、Knowledge、联网/引用、观测、Docker 参考 | 仅参考，未复制文件 |
 | Strix | https://github.com/usestrix/strix | `ref/upstream/strix` | `f967e6017b9523f5c14b699ebdb64bfadbc288d2` | Apache-2.0 | Web Asset Agent、sandbox、Agent graph、Markdown Skills、Web 工具链参考 | 仅参考，未复制文件 |
 | PentestAgent | https://github.com/GH05TCREW/pentestagent | `ref/upstream/pentestagent` | `06c39e7574303d9b1825d6145af024f838b7f60a` | MIT | MCP 子 Agent、worker pool、RAG tool optimizer、conversation fork 参考 | 仅参考，未复制文件 |
 
@@ -23,4 +23,3 @@
 3. 引入文件前先更新本 manifest，再更新 `THIRD_PARTY_NOTICES.md`。
 4. 每个本地 patch 必须记录升级冲突面和回归范围。
 5. upstream 代码不得覆盖 NetSec 的 Scope、Policy、Evidence、Human Gate 和 V1/present 兼容边界。
-

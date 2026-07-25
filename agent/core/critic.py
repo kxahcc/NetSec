@@ -106,7 +106,7 @@ def assess_latest_feedback(state: RunState, feedback: dict[str, Any]) -> Harness
         )
 
     exhausted = _exhausted_path_for_latest_feedback(state, feedback)
-    if exhausted is not None and state.summary.l3_validation and state.intent.mode in {"rce_confirm", "full_lab"} and not state.summary.l4_control:
+    if exhausted is not None and state.summary.l3_validation and state.intent.mode in {"manual_review", "open_mode"} and not state.summary.l4_control:
         return HarnessCriticAssessment(
             status="path_exhausted_switch_required",
             reason=(
@@ -119,7 +119,7 @@ def assess_latest_feedback(state: RunState, feedback: dict[str, Any]) -> Harness
             warnings=("path_exhausted",),
         )
 
-    if state.summary.l3_validation and state.intent.mode in {"safe_recon", "standard_verify"}:
+    if state.summary.l3_validation and state.intent.mode in {"safe_mode", "manual_review"}:
         return HarnessCriticAssessment(
             status="gate_boundary",
             reason="L3 attack-surface evidence exists; further RCE/control or impact actions require an explicit stronger mode and gate.",
@@ -149,7 +149,7 @@ def assess_latest_feedback(state: RunState, feedback: dict[str, Any]) -> Harness
 
     if (
         state.summary.l3_validation
-        and state.intent.mode in {"rce_confirm", "crash_confirm", "full_lab"}
+        and state.intent.mode in {"manual_review", "manual_review", "open_mode"}
         and not state.attack_surface_focus
         and not state.attack_surface_selection_confirmed
         and not (state.summary.command_primitive or state.summary.l4_control or state.summary.l5_impact)
@@ -171,7 +171,7 @@ def assess_latest_feedback(state: RunState, feedback: dict[str, Any]) -> Harness
     if (
         possible_evidence
         and state.summary.l3_validation
-        and state.intent.mode in {"rce_confirm", "crash_confirm", "full_lab"}
+        and state.intent.mode in {"manual_review", "manual_review", "open_mode"}
         and not (state.summary.command_primitive or state.summary.l4_control or state.summary.l5_impact)
     ):
         return HarnessCriticAssessment(
@@ -189,7 +189,7 @@ def assess_latest_feedback(state: RunState, feedback: dict[str, Any]) -> Harness
 
     if (
         state.summary.l3_validation
-        and state.intent.mode == "full_lab"
+        and state.intent.mode == "open_mode"
         and state.summary.command_primitive
         and not state.operator_control_strategy_confirmed
     ):
@@ -208,7 +208,7 @@ def assess_latest_feedback(state: RunState, feedback: dict[str, Any]) -> Harness
     strategy_id = str((state.operator_control_strategy or {}).get("id") or "").strip()
     if (
         state.summary.l3_validation
-        and state.intent.mode == "full_lab"
+        and state.intent.mode == "open_mode"
         and state.summary.command_primitive
         and state.operator_control_strategy_confirmed
         and not state.operator_impact_goal_confirmed
@@ -230,7 +230,7 @@ def assess_latest_feedback(state: RunState, feedback: dict[str, Any]) -> Harness
         )
     if (
         state.summary.l3_validation
-        and state.intent.mode == "full_lab"
+        and state.intent.mode == "open_mode"
         and state.summary.command_primitive
         and not state.summary.l5_impact
         and state.operator_control_strategy_confirmed
@@ -238,7 +238,7 @@ def assess_latest_feedback(state: RunState, feedback: dict[str, Any]) -> Harness
         return HarnessCriticAssessment(
             status="impact_path_required_from_command_primitive",
             reason=(
-                "full_lab has a target command primitive even though a persistent/interactive L4 control channel is missing. "
+                "open_mode has a target command primitive even though a persistent/interactive L4 control channel is missing. "
                 "Planner may continue session/control attempts if useful, but should not block L5 on session success; move to impact_validation, "
                 "use the proven primitive for a bounded impact action, and verify before/after target state from Kali."
             ),
@@ -251,7 +251,7 @@ def assess_latest_feedback(state: RunState, feedback: dict[str, Any]) -> Harness
     if (
         proof_loop
         and state.summary.l3_validation
-        and state.intent.mode in {"rce_confirm", "full_lab"}
+        and state.intent.mode in {"manual_review", "open_mode"}
         and not state.summary.l4_control
         and not state.summary.command_primitive
     ):
@@ -270,7 +270,7 @@ def assess_latest_feedback(state: RunState, feedback: dict[str, Any]) -> Harness
             warnings=("proof_loop_followup_required",),
         )
 
-    if state.summary.l3_validation and state.intent.mode in {"rce_confirm", "full_lab"} and not state.summary.l4_control:
+    if state.summary.l3_validation and state.intent.mode in {"manual_review", "open_mode"} and not state.summary.l4_control:
         primary = select_primary_control_path(state, max_items=3)
         unresolved_count = unresolved_surface_count(state)
         primary_text = ""
@@ -290,7 +290,7 @@ def assess_latest_feedback(state: RunState, feedback: dict[str, Any]) -> Harness
                 "tools support it; do not report solely because validation activity occurred. "
                 f"Unresolved L3 attack-surface candidates currently visible: {unresolved_count}. "
                 "Work through the unresolved L3/control queue. Prefer real session or Kali-initiated remote command output for L4; "
-                "if the exploit is blind, try a target-readable proof file or OOB callback to establish a command primitive. In full_lab, a command primitive can drive L5 even if L4 session/control remains missing. Also try materially different "
+                "if the exploit is blind, try a target-readable proof file or OOB callback to establish a command primitive. In open_mode, a command primitive can drive L5 even if L4 session/control remains missing. Also try materially different "
                 "exploit/session/workspace follow-up, payload/listener options, credential candidates, "
                 "LLM-built PoC scripts, or another active path until one path reaches hard control evidence or all paths "
                 "are genuinely exhausted."
@@ -301,7 +301,7 @@ def assess_latest_feedback(state: RunState, feedback: dict[str, Any]) -> Harness
             warnings=("l4_missing",),
         )
 
-    if state.summary.l4_control and state.intent.mode in {"full_lab", "crash_confirm"} and not state.summary.l5_impact:
+    if state.summary.l4_control and state.intent.mode in {"open_mode", "manual_review"} and not state.summary.l5_impact:
         return HarnessCriticAssessment(
             status="impact_path_required",
             reason=(
@@ -677,7 +677,7 @@ def _credential_candidate_gap(state: RunState) -> list[str]:
 def _credential_command_proof_gap(state: RunState) -> dict[str, str] | None:
     if not state.summary.l3_validation:
         return None
-    if state.intent.mode not in {"rce_confirm", "full_lab"}:
+    if state.intent.mode not in {"manual_review", "open_mode"}:
         return None
     if not _active_focus_allows_windows_command_proof(state):
         return None

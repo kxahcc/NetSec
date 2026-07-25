@@ -35,7 +35,7 @@ def handoff(target: PentestTarget) -> PentestHandoff:
                 category="web_exposure",
             ),
         ),
-        risk_mode=RiskMode.RCE_CONFIRM,
+        risk_mode=RiskMode.MANUAL_REVIEW,
         run_isolation=RunIsolation(
             run_namespace="run-asset-1",
             evidence_namespace="evidence-asset-1",
@@ -58,7 +58,7 @@ def test_adapter_builds_v1_run_command_without_present_path() -> None:
     assert "present" not in invocation.command
     assert "--target" in invocation.command
     assert "--mode" in invocation.command
-    assert "rce_confirm" in invocation.command
+    assert "manual_review" in invocation.command
     assert invocation.handoff_context["scope_snapshot_id"] == "scope-1"
 
 

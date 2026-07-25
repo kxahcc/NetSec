@@ -41,6 +41,8 @@ class EngagementReportResponse(BaseModel):
 
     schema_version: str = Field(default=REPORT_SCHEMA_VERSION)
     engagement_id: str
+    mission_id: str = ""
+    conversation_id: str = ""
     report_id: str
     generated_at: datetime
     response_language: ResponseLanguage = "en-US"
@@ -65,6 +67,9 @@ def build_engagement_report(
     readiness: ReadinessResponse | None = None,
     conformance: ConformanceReportResponse | None = None,
     response_language: ResponseLanguage = "en-US",
+    mission_id: str = "",
+    conversation_id: str = "",
+    mission_title: str = "",
 ) -> EngagementReportResponse:
     flow = flow_state.model_dump(mode="json")
     generated_at = datetime.now(timezone.utc)
@@ -87,9 +92,9 @@ def build_engagement_report(
         _host_evidence_section(host_evidence_syncs),
         _agent_action_section(agent_actions),
         _runtime_dispatch_decision_section(dispatch_decisions),
-        _remediation_section(assessment, flow),
-        _flow_section(flow),
-        _readiness_section(readiness),
+        _remediation_section(assessment, flow, response_language=response_language),
+        _flow_section(flow, response_language=response_language),
+        _readiness_section(readiness, response_language=response_language),
         _conformance_section(conformance),
         _audit_section(events),
     ), response_language=response_language)
@@ -133,6 +138,8 @@ def build_engagement_report(
         {
             "schema_version": REPORT_SCHEMA_VERSION,
             "engagement_id": engagement.engagement_id,
+            "mission_id": mission_id,
+            "conversation_id": conversation_id,
             "scope_snapshot_id": engagement.scope_snapshot.snapshot_id,
             "executive_summary": executive_summary,
             "safety_boundary": list(safety_boundary),
@@ -142,13 +149,15 @@ def build_engagement_report(
             "sections": [section.model_dump(mode="json") for section in sections],
         }
     )
-    title = (
+    title = mission_title or (
         f"NetSec Agent V2 测试报告：{engagement.engagement_id}"
         if response_language == "zh-CN"
         else f"NetSec Agent V2 Engagement Report: {engagement.engagement_id}"
     )
     response = EngagementReportResponse(
         engagement_id=engagement.engagement_id,
+        mission_id=mission_id,
+        conversation_id=conversation_id,
         report_id=f"rpt_{source_sha256[:16]}",
         generated_at=generated_at,
         response_language=response_language,
@@ -172,7 +181,8 @@ def build_engagement_report(
 
 def markdown_report_filename(report: EngagementReportResponse) -> str:
     engagement_token = _filename_token(report.engagement_id)
-    return f"netsec-v2-{engagement_token}-{report.report_id}.md"
+    mission_token = f"-{_filename_token(report.mission_id)}" if report.mission_id else ""
+    return f"netsec-v2-{engagement_token}{mission_token}-{report.report_id}.md"
 
 
 def _executive_summary(
@@ -190,8 +200,9 @@ def _executive_summary(
     finding_count = len(assessment.candidate_findings) if assessment else 0
     open_action_count = sum(1 for action in agent_actions if action.status.value in {"awaiting_user", "ready_for_retry", "proposed"})
     if response_language == "zh-CN":
+        phase_label = _zh_flow_phase(str(flow.get("current_phase") or "unknown"))
         return (
-            f"当前阶段为 {flow.get('current_phase', 'unknown')}。"
+            f"当前阶段为 {phase_label}。"
             f"本次任务包含 {len(assets)} 个资产、{approved_count} 个已批准资产、"
             f"{url_count} 个已观测 Web URL、{finding_count} 个非破坏性 Web 候选发现、"
             f"{len(host_runs)} 条 Host Agent run 记录、{len(host_evidence_syncs)} 个已同步 Host 证据包，"
@@ -204,6 +215,26 @@ def _executive_summary(
         f"{len(host_runs)} Host Agent run record(s), {len(host_evidence_syncs)} synced host evidence package(s), "
         f"and {open_action_count} open agent action(s) for repair, retry, approval or recovery."
     )
+
+
+def _zh_flow_phase(value: str) -> str:
+    normalized = value.strip().lower()
+    labels = {
+        "engagement_created": "任务已创建",
+        "asset_discovery": "资产发现",
+        "scope_confirmation": "范围确认",
+        "web_surface_assessment": "Web 攻击面评估",
+        "target_selection": "目标选择",
+        "handoff_ready": "Host 交接就绪",
+        "host_pentest_prepared": "Host 深测已准备",
+        "host_run_start": "Host 运行准备",
+        "host_pentest_running": "Host 深测运行中",
+        "host_pentest_completed": "Host 深测已完成",
+        "host_pentest_failed": "Host 深测失败",
+        "host_run_review": "Host 运行复核",
+        "report": "报告汇总",
+    }
+    return labels.get(normalized, value.replace("_", " "))
 
 
 def _safety_boundary(response_language: ResponseLanguage) -> tuple[str, ...]:
@@ -768,7 +799,12 @@ def _task_cue_summary(cues: tuple[dict[str, Any], ...]) -> list[str]:
     return summaries
 
 
-def _remediation_section(assessment: WebAssessmentRecord | None, flow: dict[str, Any]) -> ReportSection:
+def _remediation_section(
+    assessment: WebAssessmentRecord | None,
+    flow: dict[str, Any],
+    *,
+    response_language: ResponseLanguage = "en-US",
+) -> ReportSection:
     items: list[dict[str, Any]] = []
     if assessment is None:
         items.append(
@@ -841,7 +877,7 @@ def _remediation_section(assessment: WebAssessmentRecord | None, flow: dict[str,
             {
                 "priority": "workflow",
                 "driver": "flow_state",
-                "recommendation": action,
+                "recommendation": _localized_workflow_action(str(action), response_language),
                 "evidence_ids": [],
             }
         )
@@ -853,26 +889,62 @@ def _remediation_section(assessment: WebAssessmentRecord | None, flow: dict[str,
     )
 
 
-def _flow_section(flow: dict[str, Any]) -> ReportSection:
+def _flow_section(
+    flow: dict[str, Any],
+    *,
+    response_language: ResponseLanguage = "en-US",
+) -> ReportSection:
+    current_phase = str(flow.get("current_phase") or "")
+    recommended_actions = [
+        _localized_workflow_action(str(action), response_language)
+        for action in flow.get("recommended_actions", [])
+    ]
     return ReportSection(
         section_id="flow_state",
         title="Flow state and gate guidance",
         summary="Supervisor read-only summary of phase, gates, blockers and recommended next actions.",
         items=(
             {
-                "current_phase": flow.get("current_phase"),
+                "current_phase": _zh_flow_phase(current_phase) if response_language == "zh-CN" else current_phase,
                 "ready_for_handoff": flow.get("ready_for_handoff"),
                 "model_provider": flow.get("metrics", {}).get("model_provider"),
                 "model": flow.get("metrics", {}).get("model"),
                 "blockers": flow.get("blockers", []),
-                "recommended_actions": flow.get("recommended_actions", []),
+                "recommended_actions": recommended_actions,
                 "metrics": flow.get("metrics", {}),
             },
         ),
     )
 
 
-def _readiness_section(readiness: ReadinessResponse | None) -> ReportSection:
+def _localized_workflow_action(value: str, response_language: ResponseLanguage) -> str:
+    if response_language != "zh-CN":
+        return value
+    normalized = value.strip().lower()
+    if "start prepared host runs" in normalized:
+        return "核对目标、Scope、模型供应商和风险模式后，启动已准备的 Host run。"
+    if "monitor host runs" in normalized:
+        return "监控 Host run、审计事件和目标绑定证据。"
+    if "configure the model provider" in normalized:
+        return "配置模型供应商和 API Key 后再开始真实 Host Agent 执行。"
+    if "ownership/risk" in normalized or "approve in-scope assets" in normalized:
+        return "复核资产归属与风险标记，并批准范围内资产或拒绝范围外资产。"
+    if "web surface probe" in normalized:
+        return "对尚未覆盖的已批准 Web/域名资产执行 Web 攻击面探测。"
+    if "preview handoff" in normalized:
+        return "预览交接包并核对 Scope、模型与命令，再准备隔离的 Host Agent run。"
+    if "passive discovery" in normalized or "ingest candidate assets" in normalized:
+        return "在授权根范围内执行被动发现或导入候选资产。"
+    if "web security candidates" in normalized:
+        return "复核 Web 安全候选，并选择与技术栈和漏洞族匹配的 Skills。"
+    return value
+
+
+def _readiness_section(
+    readiness: ReadinessResponse | None,
+    *,
+    response_language: ResponseLanguage = "en-US",
+) -> ReportSection:
     if readiness is None:
         return ReportSection(
             section_id="readiness",
@@ -885,7 +957,10 @@ def _readiness_section(readiness: ReadinessResponse | None) -> ReportSection:
         "ready_for_stage2": readiness.ready_for_stage2,
         "blockers": list(readiness.blockers[:5]),
         "warnings": list(readiness.warnings[:5]),
-        "recommended_actions": list(readiness.recommended_actions[:5]),
+        "recommended_actions": [
+            _localized_workflow_action(str(action), response_language)
+            for action in readiness.recommended_actions[:5]
+        ],
     }
     category_items = [
         {

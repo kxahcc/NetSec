@@ -18,8 +18,8 @@ applies_to:
     - subdomain
     - url
   risk_modes:
-    - safe_recon
-risk: safe_recon
+    - safe_mode
+risk: safe_mode
 evidence_requirements:
   - Source URL, command output, or operator-approved scope seed must be retained before promoting a finding.
   - Banner or title text alone is only a weak signal and cannot prove exploitability.

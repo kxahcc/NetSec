@@ -1,5 +1,8 @@
 import type { ReactNode } from "react";
 
+import { InfoCircleOutlined } from "@ant-design/icons";
+import { Collapse, Tooltip } from "antd";
+
 import { Badge } from "./ui";
 
 export type WorkspaceMetric = {
@@ -7,6 +10,16 @@ export type WorkspaceMetric = {
   value: ReactNode;
   tone?: string;
   hint?: string;
+  statusLabel?: ReactNode;
+};
+
+export type WorkspaceOverviewProps = {
+  eyebrow: string;
+  title: string;
+  description?: string;
+  metrics: WorkspaceMetric[];
+  actions?: ReactNode;
+  children?: ReactNode;
 };
 
 export function WorkspaceOverview({
@@ -16,14 +29,7 @@ export function WorkspaceOverview({
   metrics,
   actions,
   children,
-}: {
-  eyebrow: string;
-  title: string;
-  description?: string;
-  metrics: WorkspaceMetric[];
-  actions?: ReactNode;
-  children?: ReactNode;
-}) {
+}: WorkspaceOverviewProps) {
   return (
     <section className="panel span-12 workspace-overview">
       <div className="workspace-overview-main">
@@ -44,7 +50,7 @@ export function WorkspaceOverview({
               <span>{metric.label}</span>
             </div>
             {metric.hint ? <small>{metric.hint}</small> : null}
-            {metric.tone ? <Badge tone={metric.tone}>{metric.tone}</Badge> : null}
+            {metric.statusLabel && metric.tone ? <Badge tone={metric.tone}>{metric.statusLabel}</Badge> : null}
           </div>
         ))}
       </div>
@@ -55,32 +61,61 @@ export function WorkspaceOverview({
 
 export function InfoHint({ text }: { text: string }) {
   return (
-    <span className="info-hint" tabIndex={0} aria-label={text} data-tooltip={text}>
-      i
-    </span>
+    <Tooltip title={text} placement="topRight" overlayClassName="product-info-tooltip">
+      <InfoCircleOutlined
+        className="info-hint"
+        role="img"
+        tabIndex={0}
+        aria-label={text}
+        onClick={(event) => event.stopPropagation()}
+      />
+    </Tooltip>
   );
 }
 
 export function AdvancedSection({
   title,
   description,
+  meta,
   defaultOpen = false,
   className = "span-12",
+  bodyClassName = "",
   children,
 }: {
-  title: string;
+  title: ReactNode;
   description?: string;
+  meta?: ReactNode;
   defaultOpen?: boolean;
   className?: string;
+  bodyClassName?: string;
   children: ReactNode;
 }) {
+  const extra = meta || description ? (
+    <span className="advanced-product-extra">
+      {meta ? <span className="advanced-product-meta">{meta}</span> : null}
+      {description ? <InfoHint text={description} /> : null}
+    </span>
+  ) : null;
+
   return (
-    <details className={`advanced-product-section ${className}`} open={defaultOpen}>
-      <summary>
-        <span>{title}</span>
-        {description ? <InfoHint text={description} /> : null}
-      </summary>
-      <div className="advanced-product-body">{children}</div>
-    </details>
+    <section className={`advanced-product-section ${className}`}>
+      <Collapse
+        className="advanced-product-collapse"
+        bordered={false}
+        defaultActiveKey={defaultOpen ? ["content"] : []}
+        items={[
+          {
+            key: "content",
+            label: <span className="advanced-product-title">{title}</span>,
+            extra,
+            children: (
+              <div className={`advanced-product-body ${bodyClassName}`.trim()}>
+                {children}
+              </div>
+            ),
+          },
+        ]}
+      />
+    </section>
   );
 }

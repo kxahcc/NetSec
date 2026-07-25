@@ -1392,13 +1392,13 @@ def _merge_flow_judgement(state: RunState, judgement: FlowJudgement) -> None:
 def _maybe_apply_control_reason_l5_judgement(state: RunState, *, action: str, reason: str) -> bool:
     if state.summary.l5_impact:
         return False
-    if state.intent.mode not in {"full_lab", "crash_confirm"}:
+    if state.intent.mode not in {"open_mode", "manual_review"}:
         return False
     if not reason or not _control_reason_claims_l5_success(reason):
         return False
     if not (state.summary.command_primitive or state.summary.l4_control):
         return False
-    if not (state.operator_impact_goal_confirmed or _feedback_l4_satisfies_full_lab_impact(state, l4_control=state.summary.l4_control)):
+    if not (state.operator_impact_goal_confirmed or _feedback_l4_satisfies_open_mode_impact(state, l4_control=state.summary.l4_control)):
         return False
     if action not in {"report", "continue", "phase_change", "stop"}:
         return False
@@ -1905,7 +1905,7 @@ def _refresh_summary(state: RunState) -> None:
     )
     l4_control = _operator_selected_l4_path(state) and l4_capability
     impact_goal_ready = state.operator_impact_goal_confirmed or not _operator_focus_branch_active(state)
-    l5_from_feedback_l4 = _feedback_l4_satisfies_full_lab_impact(state, l4_control=l4_control)
+    l5_from_feedback_l4 = _feedback_l4_satisfies_open_mode_impact(state, l4_control=l4_control)
     l5_impact = (_operator_selected_l5_path(state) and impact_goal_ready and l5_capability) or l5_from_feedback_l4
     command_primitive = (
         _has_structured_command_primitive_evidence(state)
@@ -1943,7 +1943,7 @@ def _refresh_summary(state: RunState) -> None:
 def _operator_selected_l4_path(state: RunState) -> bool:
     if not _operator_focus_branch_active(state):
         return True
-    if state.intent.mode == "rce_confirm":
+    if state.intent.mode == "manual_review":
         return True
     if not state.operator_control_strategy_confirmed:
         return False
@@ -1954,9 +1954,9 @@ def _operator_selected_l4_path(state: RunState) -> bool:
 def _operator_selected_l5_path(state: RunState) -> bool:
     if not _operator_focus_branch_active(state):
         return True
-    if state.intent.mode == "crash_confirm":
+    if state.intent.mode == "manual_review":
         return True
-    if state.intent.mode != "full_lab":
+    if state.intent.mode != "open_mode":
         return False
     if not state.operator_control_strategy_confirmed:
         return False
@@ -1964,8 +1964,8 @@ def _operator_selected_l5_path(state: RunState) -> bool:
     return strategy_id in {"command_primitive_then_impact", "parallel_minimal_proof"}
 
 
-def _feedback_l4_satisfies_full_lab_impact(state: RunState, *, l4_control: bool) -> bool:
-    if state.intent.mode != "full_lab":
+def _feedback_l4_satisfies_open_mode_impact(state: RunState, *, l4_control: bool) -> bool:
+    if state.intent.mode != "open_mode":
         return False
     if not l4_control:
         return False
@@ -1976,7 +1976,7 @@ def _feedback_l4_satisfies_full_lab_impact(state: RunState, *, l4_control: bool)
 
 
 def _operator_focus_branch_active(state: RunState) -> bool:
-    if state.intent.mode != "full_lab":
+    if state.intent.mode != "open_mode":
         return False
     return bool(state.attack_surface_focus or state.attack_surface_selection_confirmed)
 
@@ -2413,7 +2413,7 @@ def _finding_request_host(finding: dict[str, Any]) -> str:
 def _target_command_observed_service_regression(state: RunState, finding: dict[str, Any]) -> bool:
     if str(finding.get("type") or "") != "target_command_result":
         return False
-    if state.intent.mode not in {"full_lab", "crash_confirm"}:
+    if state.intent.mode not in {"open_mode", "manual_review"}:
         return False
     service_states = finding.get("service_states")
     if not isinstance(service_states, list):
@@ -2475,23 +2475,23 @@ def _refresh_next_actions(state: RunState) -> None:
         actions.append(
             "Observed services already count as L2 candidate evidence; synthesize at least one explicit vulnerability hypothesis from the latest service evidence before concluding."
         )
-    if state.intent.mode in {"standard_verify", "rce_confirm", "crash_confirm", "full_lab"} and state.hypotheses and not state.summary.l3_validation:
+    if state.intent.mode in {"manual_review", "manual_review", "manual_review", "open_mode"} and state.hypotheses and not state.summary.l3_validation:
         actions.append(f"{state.intent.mode} should identify and test at least one structured attack surface before final reporting.")
     if state.summary.l3_validation and not state.summary.l4_control:
         credential_command_action = _credential_command_proof_next_action(state)
         if credential_command_action:
             actions.append(credential_command_action)
-        if state.intent.mode == "standard_verify":
+        if state.intent.mode == "manual_review":
             actions.append(
-                "Mode boundary reached: standard_verify has identified/tested attack surfaces but will not perform L4 control. "
-                "Report this clearly and suggest resume with rce_confirm or full_lab if the operator wants to continue."
+                "Mode boundary reached: manual_review has identified/tested attack surfaces but will not perform L4 control. "
+                "Report this clearly and suggest resume with manual_review or open_mode if the operator wants to continue."
             )
-        elif state.intent.mode == "safe_recon":
+        elif state.intent.mode == "safe_mode":
             actions.append(
-                "Mode boundary reached: safe_recon cannot perform validation/control escalation. "
-                "Suggest standard_verify for non-destructive validation or rce_confirm/full_lab for L4 control."
+                "Mode boundary reached: safe_mode cannot perform validation/control escalation. "
+                "Suggest manual_review for non-destructive validation or manual_review/open_mode for L4 control."
             )
-        elif state.intent.mode in {"rce_confirm", "full_lab"}:
+        elif state.intent.mode in {"manual_review", "open_mode"}:
             actions.append(
                 f"{state.intent.mode} permits moving from L3 attack surfaces toward L4 control through registered control/session tools and LLM-built PoC iteration."
             )
@@ -2524,7 +2524,7 @@ def _refresh_next_actions(state: RunState) -> None:
             actions.append(
                 "Observed payload/config delivery is proof-pending; keep that primitive and verify a small command proof, target-readable proof file, target-source callback, or session before switching to broad enumeration."
             )
-    if state.summary.l4_control and not state.summary.l5_impact and state.intent.mode in {"crash_confirm", "full_lab"}:
+    if state.summary.l4_control and not state.summary.l5_impact and state.intent.mode in {"manual_review", "open_mode"}:
         actions.append(
             f"{state.intent.mode} permits moving from L4 control toward L5 impact validation when evidence, snapshot state, and registered tools support it."
         )

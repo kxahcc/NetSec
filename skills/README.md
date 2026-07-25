@@ -17,7 +17,7 @@ applies_to:
   technologies: []
   services: []
   vulnerability_families: []
-risk: safe_recon
+risk: safe_mode
 evidence_requirements: []
 source_run: null
 review:

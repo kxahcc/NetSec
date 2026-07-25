@@ -86,7 +86,7 @@ def test_context_budget_hard_caps_after_report_metadata_is_added() -> None:
 def test_critic_assessment_recommends_phase_change_after_discovery() -> None:
     state = RunState(
         run_id="run-1",
-        intent=RunIntent(mode="safe_recon", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="safe_mode", target_input_type="direct_target", target="192.168.78.130"),
         phase="port_discovery",
     )
     state.summary.l1_discovery = True
@@ -101,7 +101,7 @@ def test_critic_assessment_recommends_phase_change_after_discovery() -> None:
 def test_critic_recommends_hypothesis_phase_after_versioned_service_evidence() -> None:
     state = RunState(
         run_id="run-1",
-        intent=RunIntent(mode="safe_recon", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="safe_mode", target_input_type="direct_target", target="192.168.78.130"),
         phase="service_enumeration",
         selected_target="192.168.78.130",
     )
@@ -131,10 +131,10 @@ def test_critic_recommends_hypothesis_phase_after_versioned_service_evidence() -
     assert assessment.suggested_next_phase == "vulnerability_hypothesis"
 
 
-def test_critic_recommends_impact_phase_after_full_lab_l4_control() -> None:
+def test_critic_recommends_impact_phase_after_open_mode_l4_control() -> None:
     state = RunState(
         run_id="run-1",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         phase="rce_confirmation",
         selected_target="192.168.78.130",
     )
@@ -155,7 +155,7 @@ def test_critic_recommends_impact_phase_after_full_lab_l4_control() -> None:
 def test_critic_does_not_interrupt_rce_proof_work_with_stale_credential_gap() -> None:
     state = RunState(
         run_id="run-1",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         phase="rce_confirmation",
         selected_target="192.168.78.130",
     )
@@ -180,7 +180,7 @@ def test_critic_does_not_interrupt_rce_proof_work_with_stale_credential_gap() ->
 def test_critic_requests_bounded_credentials_only_for_terminal_operator_credential_ask() -> None:
     state = RunState(
         run_id="run-1",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         phase="rce_confirmation",
         selected_target="192.168.78.130",
     )
@@ -221,7 +221,7 @@ def test_critic_control_parser_accepts_only_contract_actions() -> None:
 def test_critic_requests_model_evidence_judgement_for_possible_session_evidence() -> None:
     state = RunState(
         run_id="run-1",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         phase="rce_confirmation",
         selected_target="192.168.78.130",
     )

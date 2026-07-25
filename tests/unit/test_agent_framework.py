@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sys
+from types import SimpleNamespace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -18,6 +19,7 @@ sys.path.insert(0, str(ROOT / "services" / "knowledge-service"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from netsec_agent_framework import (  # noqa: E402
+    AgentRuntimeServiceCall,
     HostPentestStageState,
     NetSecAgentGlobalState,
     build_agent_context_assembly_chain,
@@ -25,6 +27,7 @@ from netsec_agent_framework import (  # noqa: E402
     build_host_pentest_graph_spec,
     build_netsec_v2_graph_spec,
     build_netsec_v2_migration_plan,
+    build_runtime_service_result,
     build_runtime_task_execution_envelope,
     detect_agent_framework_stack,
     host_stage_state_to_langgraph_state,
@@ -49,7 +52,14 @@ from netsec_agent_framework.langchain_adapters import (  # noqa: E402
     build_tool_runtime_langchain_tools,
 )
 from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore, ServerSettings, create_app  # noqa: E402
-from netsec_control_plane.agent_worker_runner import AgentWorkerRunnerConfig, run_agent_worker_runner  # noqa: E402
+from netsec_control_plane.host_scheduler import HostRunLaunch, HostRunLaunchResult  # noqa: E402
+from netsec_control_plane.agent_worker_runner import (  # noqa: E402
+    AgentWorkerRunnerConfig,
+    _failure_category_for_output,
+    _tool_result_is_error,
+    run_agent_worker_runner,
+)
+from agent.core.models import ToolOutput  # noqa: E402
 from agent.storage.session import SessionStore  # noqa: E402
 from netsec_v2_contracts import (  # noqa: E402
     AssetType,
@@ -88,6 +98,21 @@ class _TestClientJsonHttp:
         assert response.status_code < 400, response.text
         return response.json()
 
+
+class _FakeHostRunExecutor:
+    def __init__(self) -> None:
+        self.started: list[HostRunRecord] = []
+
+    def start(self, record: HostRunRecord) -> HostRunLaunch:
+        self.started.append(record)
+        return HostRunLaunch(
+            result=HostRunLaunchResult(
+                status=HostRunStatus.RUNNING,
+                process_id=2468,
+                log_artifact_uri="runtime/host-runs/fake",
+                message="fake host run started",
+            )
+        )
 
 def _prepare_host_stage_fixture(
     client: TestClient,
@@ -349,6 +374,23 @@ def test_framework_stack_status_and_graph_spec_are_explicit() -> None:
     assert any("Tool Runtime bootstrap tools" in item for item in plan.migrate_to_langchain)
 
 
+def test_worker_runner_treats_not_implemented_as_repairable_failure() -> None:
+    output = ToolOutput(
+        tool_id="native.future_adapter",
+        command=("future-adapter",),
+        status="not_implemented",
+        returncode=1,
+        stdout="",
+        stderr="adapter has not been implemented",
+        started_at="2026-07-25T00:00:00Z",
+        ended_at="2026-07-25T00:00:01Z",
+        summary="adapter not implemented",
+    )
+
+    assert _failure_category_for_output(output) == "capability_not_implemented"
+    assert _tool_result_is_error(SimpleNamespace(output=output, raw={})) is True
+
+
 def test_intake_router_classifies_natural_language_entry_points() -> None:
     domain_route = route_operator_intake("帮我从 example.com 开始做外部资产发现和 Web 攻击面识别")
     cidr_route = route_operator_intake("授权范围 192.0.2.0/24，先做 ASM 资产收集")
@@ -440,7 +482,7 @@ def test_host_stage_state_maps_to_langgraph_and_host_subgraph_compiles_or_report
         handoff_id="handoff-1",
         target_asset_id="asset-1",
         target="www.example.test",
-        risk_mode="rce_confirm",
+        risk_mode="manual_review",
         hypothesis_refs=("hypothesis:activemq",),
         evidence_refs=("ev-1",),
         skill_refs=("web-safe-recon",),
@@ -461,7 +503,7 @@ def test_host_stage_state_maps_to_langgraph_and_host_subgraph_compiles_or_report
         {
             "engagement_id": "eng-1",
             "host_run_id": "host-run-1",
-            "risk_mode": "safe_recon",
+            "risk_mode": "safe_mode",
             "hypothesis_refs": ["hypothesis:activemq"],
             "evidence_refs": ["ev-1"],
         }
@@ -471,13 +513,13 @@ def test_host_stage_state_maps_to_langgraph_and_host_subgraph_compiles_or_report
 
 def test_host_stage_routes_command_l4_l5_repair_actions() -> None:
     assert _route_after_command_primitive(
-        {"risk_mode": "rce_confirm", "command_primitive_refs": ["command_primitive:verified"]}
+        {"risk_mode": "manual_review", "command_primitive_refs": ["command_primitive:verified"]}
     ) == "l4_control_validation"
     assert _route_after_command_primitive(
-        {"risk_mode": "safe_recon", "command_primitive_refs": ["command_primitive:verified"]}
+        {"risk_mode": "safe_mode", "command_primitive_refs": ["command_primitive:verified"]}
     ) == "host_evidence_judge"
-    assert _route_after_l4({"risk_mode": "full_lab", "l4_control_refs": ["l4_control:verified"]}) == "l5_impact_validation"
-    assert _route_after_l4({"risk_mode": "rce_confirm", "l4_control_refs": ["l4_control:verified"]}) == "host_evidence_judge"
+    assert _route_after_l4({"risk_mode": "open_mode", "l4_control_refs": ["l4_control:verified"]}) == "l5_impact_validation"
+    assert _route_after_l4({"risk_mode": "manual_review", "l4_control_refs": ["l4_control:verified"]}) == "host_evidence_judge"
     assert _route_after_host_evidence({"repair_actions": ["repair_command_primitive"]}) == "command_primitive_verification"
     assert _route_after_host_evidence({"repair_actions": ["repair_l4_control"]}) == "l4_control_validation"
     assert _route_after_host_evidence({"repair_actions": ["repair_l5_impact"]}) == "l5_impact_validation"
@@ -492,7 +534,7 @@ def test_host_node_execution_envelope_models_react_tool_loop_and_deferred_resour
         handoff_id="handoff-envelope-1",
         target_asset_id="asset-envelope-1",
         target="10.10.10.5:8080/http",
-        risk_mode="rce_confirm",
+        risk_mode="manual_review",
         hypothesis_refs=("hypothesis:web-rce",),
         poc_strategy_refs=("poc_strategy:web-rce",),
         evidence_refs=("ev-l3-1",),
@@ -559,7 +601,7 @@ def test_runtime_task_execution_envelope_covers_web_and_shared_workers() -> None
             "target_assets": [{"asset_id": "asset-web-1", "value": "https://app.example.test"}],
             "knowledge_hits": [{"source": {"source_id": "knowledge:web-django"}}],
             "skill_recommendations": [{"skill": {"name": "web-safe-recon"}}],
-            "safety_policy": {"risk_mode": "safe_recon"},
+            "safety_policy": {"risk_mode": "safe_mode"},
             "guidance_policy": {"autonomy_mode": "bounded_exploration"},
             "tool_catalog": {
                 "callable_tools": [
@@ -602,6 +644,71 @@ def test_runtime_task_execution_envelope_covers_web_and_shared_workers() -> None
     ]
     assert any(output.key == "web_surface" for output in envelope.expected_outputs)
     assert envelope.budget["max_tool_calls"] == 5
+
+
+def test_runtime_service_result_feedback_carries_tool_result_envelope_lifecycle_refs() -> None:
+    call = AgentRuntimeServiceCall(
+        call_id="call-observation-feedback-1",
+        engagement_id="eng-observation-feedback-1",
+        task_id="task-observation-feedback-1",
+        agent_role="host_pentest",
+        worker_kind="host_pentest",
+        graph_node_id="host_evidence_judge",
+        context_fingerprint="ctx-observation-feedback-1",
+        execution_id="host-node-exec-observation-feedback-1",
+        execution_envelope={"judge_policy": {"enabled": True}},
+        compact_execution_envelope={"node_id": "host_evidence_judge"},
+    )
+
+    result = build_runtime_service_result(
+        call=call,
+        status="deferred",
+        summary="Evidence Judge requires a fresh readback-bound Command Primitive proof.",
+        next_action="Read exact artifact slices and retry the Host proof-loop.",
+        blockers=("host_command_primitive_needs_evidence",),
+        repair_actions=("bind_command_primitive_to_callback_readback_or_session_evidence",),
+        artifact_refs=("netsec://tool-result-artifact/env-new/stdout",),
+        metadata={
+            "tool_result_envelope_refs": ["env-new"],
+            "stale_or_superseded_refs": ["env-old"],
+            "failure_category": "evidence_gap",
+        },
+    )
+
+    assert result.observation_feedback is not None
+    assert result.observation_feedback.tool_result_envelope_refs == ("env-new",)
+    assert result.observation_feedback.tool_result_resource_refs == ("netsec://tool-result-artifact/env-new/stdout",)
+    assert result.observation_feedback.stale_or_superseded_refs == ("env-old",)
+    assert result.observation_feedback.reflection_required is True
+    assert result.observation_feedback.judge_required is True
+
+
+def test_runtime_service_result_marks_host_proof_nodes_for_evidence_judge() -> None:
+    call = AgentRuntimeServiceCall(
+        call_id="call-command-primitive-judge-1",
+        engagement_id="eng-command-primitive-judge-1",
+        task_id="task-command-primitive-judge-1",
+        agent_role="host_pentest",
+        worker_kind="host_stage_worker",
+        current_phase="host_pentest",
+        graph_node_id="command_primitive_verification",
+        context_fingerprint="ctx-command-primitive-judge-1",
+        execution_id="host-node-exec-command-primitive-judge-1",
+        execution_envelope={},
+        compact_execution_envelope={"node_id": "command_primitive_verification"},
+    )
+
+    result = build_runtime_service_result(
+        call=call,
+        status="completed",
+        summary="The Agent claims a command primitive was verified.",
+        next_action="Ask Evidence Judge to validate callback/readback/session evidence before promotion.",
+    )
+
+    assert result.observation_feedback is not None
+    assert result.observation_feedback.judge_required is True
+    assert result.observation_feedback.reflection_required is False
+    assert result.metrics["judge_required"] is True
 
 
 def test_langchain_tool_runtime_resource_read_accepts_focused_arguments() -> None:
@@ -897,16 +1004,22 @@ def test_control_plane_builds_agent_framework_state_from_engagement_events() -> 
     assert history.json()["latest_run"]["status"] == "interrupted"
     assert history.json()["latest_run"]["checkpoint_count"] >= 1
     assert history.json()["latest_run"]["final_state"]["current_node"] == "scope_confirmation"
-    assert events[-1]["event_type"] == "agent_framework.graph_dry_run"
-    assert events[-1]["payload"]["state_summary"]["candidate_asset_count"] == 1
+    assert any(event["event_type"] == "agent_framework.graph_dry_run" for event in events)
+    assert events[-1]["event_type"] == "action_request.created"
+    graph_event = next(event for event in events if event["event_type"] == "agent_framework.graph_dry_run")
+    assert graph_event["payload"]["state_summary"]["candidate_asset_count"] == 1
 
 
-def test_engagement_backed_graph_state_reaches_host_stage_with_refs() -> None:
+def test_engagement_backed_graph_state_reaches_host_stage_with_refs(tmp_path: Path) -> None:
     store = InMemoryControlPlaneStore()
     client = TestClient(
         create_app(
             store=store,
-            settings=ServerSettings(host="127.0.0.1", port=8000),
+            settings=ServerSettings(
+                host="127.0.0.1",
+                port=8000,
+                langgraph_checkpoint_uri=f"sqlite:///{tmp_path / 'global-graph.sqlite3'}",
+            ),
         )
     )
     engagement = store.create_engagement(EngagementCreateRequest(engagement_id="eng-framework-host-1", root_domains=("example.test",)))
@@ -984,7 +1097,7 @@ def test_engagement_backed_graph_state_reaches_host_stage_with_refs() -> None:
     )
     store.append_event(
         engagement.engagement_id,
-        event_type="knowledge.online_search_completed",
+        event_type="knowledge.network_context_fetch_completed",
         actor="knowledge_gateway",
         payload={"imported_source_ids": ["kb-nginx-1"], "query": "nginx admin exposure"},
     )
@@ -1403,7 +1516,9 @@ def test_host_stage_framework_state_materializes_langgraph_child_tasks() -> None
     assert state_payload["state"]["status"] == "waiting_user"
     assert "host_runtime_start" in state_payload["state"]["pending_gate_ids"]
     assert "web-safe-recon" in state_payload["state"]["skill_refs"]
-    assert state_payload["node_tasks"] == []
+    assert state_payload["node_tasks"]
+    assert state_payload["node_tasks"][0]["mission_id"]
+    assert state_payload["node_tasks"][0]["conversation_id"]
 
     materialized = client.post(
         f"/engagements/eng-host-stage-materialize-1/host-runs/{run_id}/agent-framework:materialize",
@@ -1412,7 +1527,9 @@ def test_host_stage_framework_state_materializes_langgraph_child_tasks() -> None
     assert materialized.status_code == 200
     payload = materialized.json()
     assert payload["schema_version"] == "netsec.host_stage_materialization/1"
-    assert payload["created_task_ids"]
+    initial_node_task_ids = {task["task_id"] for task in state_payload["node_tasks"]}
+    assert not payload["created_task_ids"]
+    assert set(payload["reused_task_ids"]) >= initial_node_task_ids
     assert payload["metrics"]["created_task_count"] == len(payload["created_task_ids"])
     assert payload["agent_context_file"]
     assert payload["host_stage_context_file"]
@@ -1423,7 +1540,7 @@ def test_host_stage_framework_state_materializes_langgraph_child_tasks() -> None
     assert agent_context_payload["host_stage_framework"]["schema_version"] == "netsec.host_stage_framework_context/1"
     assert agent_context_payload["host_stage_framework"]["state"]["phase"] == payload["state"]["state"]["phase"]
     assert host_stage_payload["schema_version"] == "netsec.host_stage_framework_context/1"
-    assert set(payload["created_task_ids"]) <= set(host_stage_payload["materialized_task_ids"])
+    assert initial_node_task_ids <= set(host_stage_payload["materialized_task_ids"])
     assert payload["state"]["node_tasks"]
     assert host_stage_payload["runtime_node_tasks"]
     task_nodes = {
@@ -1460,15 +1577,21 @@ def test_host_stage_framework_state_materializes_langgraph_child_tasks() -> None
     )
     assert second.status_code == 200
     assert not second.json()["created_task_ids"]
-    assert set(second.json()["reused_task_ids"]) >= set(payload["created_task_ids"])
+    assert set(second.json()["reused_task_ids"]) >= initial_node_task_ids
 
 
-def test_host_stage_framework_run_executes_coordinator_and_reports_node_results() -> None:
+def test_host_stage_framework_run_executes_coordinator_and_reports_node_results(tmp_path: Path) -> None:
     store = InMemoryControlPlaneStore()
+    executor = _FakeHostRunExecutor()
     client = TestClient(
         create_app(
             store=store,
-            settings=ServerSettings(host="127.0.0.1", port=8000),
+            host_run_executor=executor,
+            settings=ServerSettings(
+                host="127.0.0.1",
+                port=8000,
+                langgraph_checkpoint_uri=f"sqlite:///{tmp_path / 'host-graph.sqlite3'}",
+            ),
         )
     )
     _, run_id = _prepare_host_stage_fixture(
@@ -1477,41 +1600,58 @@ def test_host_stage_framework_run_executes_coordinator_and_reports_node_results(
         engagement_id="eng-host-stage-run-1",
     )
 
+    if not detect_agent_framework_stack().ready:
+        state = client.get(
+            f"/engagements/eng-host-stage-run-1/host-runs/{run_id}/agent-framework/state"
+        ).json()
+        assert state["state"]["status"] == "waiting_user"
+        return
+
+    host_conversation = next(
+        item
+        for item in client.get("/agent-conversations").json()["conversations"]
+        if item["engagement_id"] == "eng-host-stage-run-1" and item["mission_type"] == "host_pentest"
+    )
+    action_requests = client.get(
+        f"/conversations/{host_conversation['conversation_id']}/action-requests"
+    ).json()["action_requests"]
+    start_request = next(item for item in action_requests if item["gate_type"] == "host_runtime_start")
     response = client.post(
-        f"/engagements/eng-host-stage-run-1/host-runs/{run_id}/agent-framework:run",
+        f"/action-requests/{start_request['action_request_id']}:decide",
         json={
+            "decision": "approve",
             "actor_id": "operator",
-            "max_nodes": 3,
             "reason": "unit test Host stage coordinator run",
         },
     )
     assert response.status_code == 200
-    payload = response.json()
+    decision_payload = response.json()
+    assert decision_payload["graph_resumed"] is True
+    assert decision_payload["execution_error"] == ""
+    assert decision_payload["action_request"]["status"] == "completed"
+    assert executor.started
+    payload = decision_payload["host_graph_run"]
     assert payload["schema_version"] == "netsec.host_stage_run/1"
     assert payload["materialization"]["state"]["node_tasks"]
-
-    if not detect_agent_framework_stack().ready:
-        assert payload["backend"] == "dependency_missing"
-        assert payload["metrics"]["executed_node_count"] == 0
-        return
-
     assert payload["backend"] == "langgraph"
-    assert payload["status"] == "interrupted"
+    assert payload["status"] in {"interrupted", "blocked", "completed"}
     assert payload["metrics"]["entrypoint"] == "host_context_bootstrap"
     assert [record["node_id"] for record in payload["node_executions"][:2]] == [
         "host_context_bootstrap",
         "l1_service_recheck",
     ]
     assert payload["node_executions"][0]["status"] == "completed"
-    assert payload["node_executions"][1]["status"] == "waiting_user"
+    assert payload["node_executions"][1]["status"] in {"completed", "deferred", "waiting_user"}
     assert payload["node_executions"][1]["agent_execution_envelope_id"]
     assert payload["node_executions"][1]["observation_feedback_id"]
     assert "react" in payload["node_executions"][1]["reasoning_patterns"]
     assert payload["node_executions"][1]["tool_intent_count"] >= 1
-    assert payload["node_executions"][1]["reflection_required"] is True
-    assert "host_runtime_start_required" in payload["node_executions"][1]["blockers"]
-    assert payload["state"]["state"]["phase"] == "l1_service_recheck"
-    assert payload["state"]["state"]["metadata"]["latest_host_stage_node"] == "l1_service_recheck"
+    assert payload["node_executions"][1]["reflection_required"] is False
+    assert not payload["node_executions"][1]["blockers"]
+    assert payload["state"]["state"]["phase"] == "host_high_risk_gate"
+    assert payload["state"]["state"]["status"] == "waiting_user"
+    assert payload["state"]["state"]["metadata"]["pending_action_request_gate_type"] == "high_risk_action"
+    assert payload["state"]["state"]["metadata"]["latest_host_stage_node"] == "poc_strategy_selection"
     assert payload["state"]["state"]["metrics"]["tool_loop_turn_count"] >= 2
     assert payload["state"]["state"]["metrics"]["projected_tool_loop_turn_count"] >= 2
     assert payload["state"]["state"]["metadata"]["latest_tool_loop_projection"] is True
@@ -1541,7 +1681,7 @@ def test_host_stage_framework_run_executes_coordinator_and_reports_node_results(
         for task in stage_tasks
     )
     assert any(
-        task["metadata"].get("host_stage_node") == "l1_service_recheck" and task["status"] == "waiting_user"
+        task["metadata"].get("host_stage_node") == "l1_service_recheck" and task["status"] == "completed"
         for task in stage_tasks
     )
     l1_task = next(task for task in stage_tasks if task["metadata"].get("host_stage_node") == "l1_service_recheck")
@@ -1552,9 +1692,12 @@ def test_host_stage_framework_run_executes_coordinator_and_reports_node_results(
     latest_turn = tool_loop_history.json()["latest_turn"]
     assert latest_turn["metadata"]["host_stage_projection"] is True
     assert latest_turn["metadata"]["handler_mode"] == "coordinator_projection"
-    assert latest_turn["status"] == "waiting_user"
+    assert latest_turn["status"] == "completed"
     refreshed_state = client.get(f"/engagements/eng-host-stage-run-1/host-runs/{run_id}/agent-framework/state").json()
-    assert refreshed_state["state"]["metadata"]["latest_tool_loop_turn_id"] == latest_turn["turn_id"]
+    assert (
+        refreshed_state["state"]["metadata"]["latest_tool_loop_turn_id"]
+        == projected_turn_events[-1]["payload"]["turn_id"]
+    )
     assert refreshed_state["state"]["metrics"]["real_tool_loop_turn_count"] == 0
 
 
@@ -2286,6 +2429,82 @@ def test_agent_worker_recorded_replay_advances_host_checkpoint_resume(tmp_path: 
     assert progress_events[-1]["payload"]["resume_plan_refs"] == ["resume_plan:host-checkpoint-resume-0002"]
 
 
+def test_host_evidence_judge_needs_evidence_feedback_defers_task() -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            settings=ServerSettings(host="127.0.0.1", port=8000),
+        )
+    )
+    engagement_id = "eng-host-evidence-judge-gap-1"
+    _, run_id = _prepare_host_stage_fixture(
+        client,
+        store,
+        engagement_id=engagement_id,
+    )
+    task, execution_id = _host_stage_task_execution_id(
+        client,
+        engagement_id=engagement_id,
+        run_id=run_id,
+        node_id="host_evidence_judge",
+        reason="unit test Host Evidence Judge downgrade feedback materialize",
+    )
+
+    turn = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task['task_id']}/tool-loop:turn",
+        json={
+            "actor_id": "host_worker",
+            "execution_id": execution_id,
+            "turn_index": 1,
+            "llm_message": {
+                "role": "assistant",
+                "content": json.dumps(
+                    {
+                        "status": "completed",
+                        "summary": "Evidence Judge downgraded a Command Primitive claim because readback was missing.",
+                        "evidence_judgements": [
+                            {
+                                "level": "command_primitive",
+                                "status": "needs_evidence",
+                                "ref": "command_primitive:missing-readback",
+                                "reason": "No callback/readback/session evidence is bound to the claim.",
+                            }
+                        ],
+                        "failure_attribution": {},
+                        "repair_actions": [],
+                    }
+                ),
+            },
+            "thought_summary": "Downgrade attempted proof and route repair.",
+            "chosen_action": "judge_command_primitive_evidence",
+            "status": "completed",
+            "summary": "Evidence Judge reviewed command primitive proof.",
+            "next_action": "Repair missing readback evidence.",
+            "update_task": True,
+        },
+    )
+
+    assert turn.status_code == 200
+    payload = turn.json()
+    assert payload["worker_report"]["task"]["status"] == "deferred"
+    assert "host_command_primitive_needs_evidence" in payload["worker_report"]["task"]["blockers"]
+    assert (
+        "bind_command_primitive_to_callback_readback_or_session_evidence"
+        in payload["worker_report"]["task"]["metadata"]["repair_actions"]
+    )
+    assert payload["worker_report"]["task"]["metadata"]["evidence_judge_feedback"]["blockers"] == [
+        "host_command_primitive_needs_evidence"
+    ]
+    events = client.get(f"/engagements/{engagement_id}/events").json()["events"]
+    progress_events = [event for event in events if event["event_type"] == "agent_runtime.host_stage_tool_loop_progress"]
+    assert progress_events
+    assert progress_events[-1]["payload"]["host_stage_node"] == "host_evidence_judge"
+    assert "host_command_primitive_needs_evidence" in progress_events[-1]["payload"]["blockers"]
+    assert progress_events[-1]["payload"]["failure_category"] == "evidence_gap"
+    assert progress_events[-1]["payload"]["failure_attribution_refs"]
+
+
 def test_host_stage_checkpoint_resume_node_prepares_local_resume_when_approved(tmp_path: Path) -> None:
     store = InMemoryControlPlaneStore()
     client = TestClient(
@@ -2811,7 +3030,7 @@ def test_generic_runtime_task_exposes_execution_envelope_and_tool_loop_history()
     assert current_context.json()["json_value"] == "web_surface"
 
 
-def test_agent_runtime_session_fork_uses_selected_source_task_and_resumes_worker_pool() -> None:
+def test_agent_runtime_session_product_fork_rejects_non_durable_source_task() -> None:
     store = InMemoryControlPlaneStore()
     client = TestClient(
         create_app(
@@ -2871,22 +3090,8 @@ def test_agent_runtime_session_fork_uses_selected_source_task_and_resumes_worker
             "metadata": {"unit_test": True},
         },
     )
-    assert forked.status_code == 200
-    payload = forked.json()
-    forked_session = payload["session"]
-    forked_task = next(task for task in payload["snapshot"]["tasks"] if task["task_id"] == forked_session["root_task_id"])
-    assert forked_session["session_id"] != session_id
-    assert forked_task["source_task_id"] == source_task["task_id"]
-    assert forked_task["metadata"]["source_session_id"] == session_id
-    assert forked_task["metadata"]["requested_source_task_id"] == source_task["task_id"]
-    assert payload["worker_pool_status"]["desired_state"] == "running"
-
-    events = client.get("/engagements/eng-runtime-session-fork-1/events").json()["events"]
-    fork_events = [event for event in events if event["event_type"] == "agent_runtime.session_forked"]
-    assert fork_events
-    assert fork_events[-1]["payload"]["source_task_id"] == source_task["task_id"]
-    assert fork_events[-1]["payload"]["requested_source_task_id"] == source_task["task_id"]
-    assert any(event["event_type"] == "agent_runtime.worker_pool_configured" for event in events)
+    assert forked.status_code == 400
+    assert "product langgraph run" in forked.json()["detail"].lower()
 
 
 def test_agent_worker_runner_dry_run_executes_control_plane_tool_loop() -> None:

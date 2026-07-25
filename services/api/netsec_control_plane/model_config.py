@@ -727,6 +727,60 @@ def provider_presets() -> tuple[ModelProviderPreset, ...]:
             notes="Gateway route for international and open-weight models; use role budgets to control cost.",
         ),
         ModelProviderPreset(
+            provider="doubao",
+            label="Volcengine Doubao / Ark",
+            default_base_url="https://ark.cn-beijing.volces.com/api/v3",
+            default_api_path="/chat/completions",
+            default_auth_env="ARK_API_KEY",
+            family="domestic_cloud",
+            notes="Volcengine/Doubao route through LiteLLM; keep concrete model identifiers operator controlled.",
+        ),
+        ModelProviderPreset(
+            provider="groq",
+            label="Groq",
+            default_base_url=None,
+            default_api_path="/chat/completions",
+            default_auth_env="GROQ_API_KEY",
+            family="international_cloud",
+            notes="Low-latency hosted model route through LiteLLM for tool-loop and summarization roles.",
+        ),
+        ModelProviderPreset(
+            provider="mistral",
+            label="Mistral",
+            default_base_url=None,
+            default_api_path="/chat/completions",
+            default_auth_env="MISTRAL_API_KEY",
+            family="international_cloud",
+            notes="Mistral route through LiteLLM; useful as a configurable international cloud fallback.",
+        ),
+        ModelProviderPreset(
+            provider="xai",
+            label="xAI / Grok",
+            default_base_url=None,
+            default_api_path="/chat/completions",
+            default_auth_env="XAI_API_KEY",
+            family="international_cloud",
+            notes="xAI route through LiteLLM with model names controlled by the operator.",
+        ),
+        ModelProviderPreset(
+            provider="perplexity",
+            label="Perplexity",
+            default_base_url=None,
+            default_api_path="/chat/completions",
+            default_auth_env="PERPLEXITY_API_KEY",
+            family="international_cloud",
+            notes="Perplexity route through LiteLLM; useful for provider experiments and citation-oriented roles.",
+        ),
+        ModelProviderPreset(
+            provider="together",
+            label="Together AI",
+            default_base_url=None,
+            default_api_path="/chat/completions",
+            default_auth_env="TOGETHER_API_KEY",
+            family="gateway",
+            notes="Hosted open-weight model gateway through LiteLLM.",
+        ),
+        ModelProviderPreset(
             provider="openai_compatible",
             label="Custom OpenAI-compatible",
             default_base_url="http://127.0.0.1:8000/v1",
@@ -877,11 +931,45 @@ def default_role_profile(role: ModelAgentRole | str) -> ModelRoleProfileDocument
 
 
 def _provider_family(normalized_provider: str) -> str:
-    if normalized_provider in {"deepseek_official", "deepseek", "qwen", "dashscope", "alibaba_dashscope", "moonshot", "kimi", "zhipu", "glm"}:
+    if normalized_provider in {
+        "deepseek_official",
+        "deepseek",
+        "qwen",
+        "qwen_dashscope",
+        "dashscope",
+        "alibaba_dashscope",
+        "moonshot",
+        "kimi",
+        "zhipu",
+        "glm",
+        "doubao",
+        "doubao_ark",
+        "ark",
+        "volcengine",
+        "bytedance",
+    }:
         return "domestic_cloud"
-    if normalized_provider in {"openai", "anthropic", "claude", "google", "google_gemini", "gemini"}:
+    if normalized_provider in {
+        "openai",
+        "azure",
+        "azure_openai",
+        "anthropic",
+        "claude",
+        "google",
+        "google_gemini",
+        "gemini",
+        "groq",
+        "mistral",
+        "cohere",
+        "xai",
+        "grok",
+        "bedrock",
+        "aws_bedrock",
+        "replicate",
+        "perplexity",
+    }:
         return "international_cloud"
-    if normalized_provider in {"openrouter", "siliconflow", "volcengine"}:
+    if normalized_provider in {"openrouter", "siliconflow", "together", "together_ai", "fireworks", "fireworks_ai"}:
         return "gateway"
     if normalized_provider in {"ollama", "local", "local_ollama", "vllm", "lmstudio", "deephat"}:
         return "local"

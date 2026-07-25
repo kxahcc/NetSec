@@ -502,7 +502,7 @@ server 暴露的是同一套 MCP methods：
 | 服务枚举 | `nmap_service_scan`, `nmap_scan` | `service_enumeration` | medium | 将开放端口转成产品、版本、banner 和 CPE 类证据。nmap XML 是优先解析路径，文本解析是回退路径。 |
 | HTTP 指纹 | `curl_http_probe`, `whatweb_fingerprint`, `httpx_probe` | `service_enumeration`, `web_enumeration` | low | 用于确认 Web 服务状态码、标题、header、技术栈和入口 URL。它们给 LLM 提供低成本高信号上下文。 |
 | Web 内容发现 | `ffuf_content_discovery`, `gobuster_content_discovery`, `feroxbuster_content_discovery` | `web_enumeration` | medium | 用于在已确认 Web surface 上寻找路径、管理台或公开资源。wordlist、目标 URL 和速率应受 policy / template 控制。 |
-| Web 扫描与验证 | `nikto_web_scan`, `nuclei_fingerprint`, `nuclei_safe_templates`, `sqlmap_safe_probe`, `wpscan_fingerprint` | `web_enumeration`, `vulnerability_hypothesis`, `validation` | low 到 high | 指纹类和验证类拆开。`nuclei_fingerprint` 允许 safe recon；`nuclei_safe_templates` 和 `sqlmap_safe_probe` 属于验证能力，通常需要 `standard_verify` 和 gate。 |
+| Web 扫描与验证 | `nikto_web_scan`, `nuclei_fingerprint`, `nuclei_safe_templates`, `sqlmap_safe_probe`, `wpscan_fingerprint` | `web_enumeration`, `vulnerability_hypothesis`, `validation` | low 到 high | 指纹类和验证类拆开。`nuclei_fingerprint` 允许 safe recon；`nuclei_safe_templates` 和 `sqlmap_safe_probe` 属于验证能力，通常需要 `manual_review` 和 gate。 |
 | Windows / SMB 枚举 | `smbclient_enum`, `enum4linux_ng`, `netexec_protocol_enum` | `service_enumeration`, `validation` | low 到 high | 用于 SMB share、匿名访问、域/主机信息、协议能力等枚举。`netexec` 风险更高，必须让 policy 决定 gate。 |
 | Windows 连接检查 | `xfreerdp_connect_check`, `evil_winrm_connect_check` | `validation`, `rce_confirmation` | high 到 critical | 用于实验室授权凭据或会话验证。`evil-winrm` 被视为 session / RCE 类能力，不应在低模式中出现实际连接。 |
 | 知识查询 | `searchsploit_lookup`, `metasploit_module_search`, `metasploit_module_info`, `metasploit_module_options` | `vulnerability_hypothesis`, `validation` | low | 帮助模型把服务版本和已知漏洞知识连接起来。它们不直接证明漏洞存在，只提供候选路径和模块信息。 |
@@ -512,7 +512,7 @@ server 暴露的是同一套 MCP methods：
 | 工具发现 / 注册 | `tool_inventory_query`, `tool_registration_propose`, `tool_registration_enable` | 全阶段或枚举/验证阶段 | low | 让模型知道 Kali 装了什么，并启用已审核模板。库存会轻量暴露 Java/Maven/JNDI helper 等 specialized helpers，例如常见路径下的 marshalsec/Rogue-JNDI/JNDIExploit jar；这些不是漏洞专用 adapter，仍需通过受控 Kali 执行面启动。未知工具只能 proposal，不能自动变成任意目标测试命令。 |
 | 本地辅助 / Kali 执行面 | `local_shell_command`, `local_file_read`, `local_file_list`, `local_file_write_artifact` | 全阶段或 report | low 到 critical 动态判定 | `local_shell_command` 是 Kali 侧通用执行面，可用于环境检查、依赖安装、helper script、pipeline，以及从 Kali 发起的目标相关命令。它不是绕过 harness 的裸 shell，仍通过 MCP、Policy、EvidenceStore 和 SessionStore；命令语义如果构成 RCE/control 或 L5 impact，会按当前 mode/gate 动态升级风险。`local_file_write_artifact` 可写 helper artifact 或运行材料，但写文件本身不参与 L4/L5 成就判定。 |
 | 持久 Kali Operator Shell | `kali_bash_exec`, `kali_bash_status`, `kali_bash_kill` | 全阶段，重点是 `validation`, `rce_confirmation`, `impact_validation` | medium 到 critical 动态判定 | 这是面向 LLM 自主测试的持久 Bash 能力。相比一次性的 `local_shell_command`，它保留 `session_id`、cwd/env、stdin、后台 job 和 job log，适合安装依赖、写脚本、启动监听器、等待回连、反复修改 PoC、做 before/after 观察。它仍是注册工具和 MCP function call，不会绕过 scope、mode、gate、timeout、脱敏、evidence 或 session 审计。 |
-| 通用目标命令 | `target_shell_command` | `validation`, `rce_confirmation`, `impact_validation` | high 到 critical 动态判定 | 当显式 target metadata 有助于证据追踪时，模型可以用此能力在授权目标上组合 Kali 工具、Python helper、管道/链式 shell 命令来拿硬证据。它同样是 MCP function call，受 scope、mode、gate、timeout、脱敏、evidence/session 审计约束。RCE/control 类命令需要 `rce_confirm` 或 `full_lab`；关机、重启、删除、格式化、服务停止等 L5 影响类命令需要 `crash_confirm` 或 `full_lab`。 |
+| 通用目标命令 | `target_shell_command` | `validation`, `rce_confirmation`, `impact_validation` | high 到 critical 动态判定 | 当显式 target metadata 有助于证据追踪时，模型可以用此能力在授权目标上组合 Kali 工具、Python helper、管道/链式 shell 命令来拿硬证据。它同样是 MCP function call，受 scope、mode、gate、timeout、脱敏、evidence/session 审计约束。RCE/control 类命令需要 `manual_review` 或 `open_mode`；关机、重启、删除、格式化、服务停止等 L5 影响类命令需要 `manual_review` 或 `open_mode`。 |
 | 离线审计 | `john_offline_audit`, `hashcat_offline_audit` | `validation`, `report` | high | 只用于本地 artifact 的离线实验室审计，不负责从目标提取凭据。 |
 | 凭据检查 | `hydra_configured_credential_check` | `validation` | critical | 只允许单个已配置实验室凭据检查，不暴露大规模爆破列表。 |
 | 自定义验证 | `python_probe_runner` | `validation` | high | 用于受控的本地 probe 脚本。它不是任意 payload 入口，脚本引用和参数必须受 policy 约束。 |
@@ -596,29 +596,29 @@ WinRM/SMB/RDP 这类 one-shot 控制证据要特别区分“认证成功”和�
 
 ### 9.2 风险模式语义
 
-`safe_recon`：
+`safe_mode`：
 
 - 只做低风险侦察。
 - 高风险工具直接 blocked。
 - confirmation 不能越过 mode floor。
 
-`standard_verify`：
+`manual_review`：
 
 - 允许验证和较高噪声测试。
 - 高风险验证需要 gate。
 - critical / RCE / Crash 仍需专门模式。
 
-`rce_confirm`：
+`manual_review`：
 
 - 普通测试默认可继续。
 - RCE / critical 需要 gate。
 
-`crash_confirm`：
+`manual_review`：
 
 - 普通测试默认可继续。
 - Crash / DoS / critical 需要 gate。
 
-`full_lab`：
+`open_mode`：
 
 - 授权 scope 内不额外 gate。
 - 仍强制 scope、denylist、目标选择。
@@ -628,8 +628,8 @@ WinRM/SMB/RDP 这类 one-shot 控制证据要特别区分“认证成功”和�
 某些工具的风险不只由工具 id 决定，还和参数有关：
 
 - `nmap_scan` 的 `targeted_scripts`、`udp_light` 在 safe recon 下阻断，在 standard verify 起需要 gate。
-- `metasploit_module_run` 若对 exploit module 执行 `run`，要求 `rce_confirm`。
-- `metasploit_console_rpc` 若包含 exploit / session impact 命令，要求 `rce_confirm`。
+- `metasploit_module_run` 若对 exploit module 执行 `run`，要求 `manual_review`。
+- `metasploit_console_rpc` 若包含 exploit / session impact 命令，要求 `manual_review`。
 - `masscan_fast_ports` 会限制 rate。
 
 这些动态判断是安全策略，不是渗透流程硬编码。
@@ -1259,7 +1259,7 @@ Metasploit banner、ASCII art、数据库提示等会在 adapter 层清洗，减
 
 Metasploit session 成功是强 L4 证据，但不是唯一有效路径。人工基线已经证明，某些目标会成功加载 exploit 提供的配置并执行 blind command，却因为 payload、反连、Defender/EDR、handler、目标进程权限或模块 target 细节无法建立 meterpreter/shell session。在这种情况下，`Exploit completed, but no session was created` 只能说明 session 没开，不等于漏洞不可用。系统应将 generic command payload 记录为 proof-pending；如果随后观察到目标源地址 callback，则点亮 Command Primitive；如果随后通过同一 primitive 让服务停止、崩溃、重启或产生其它 before/after 状态变化，则可以点亮 L5，即使 L4 session 仍为 false。
 
-因此 evidence layer 采用三层并列判断：Command Primitive 证明“能让目标执行命令”，L4 证明“能拿到反馈型控制”，L5 证明“能造成可观测影响”。Agent 在 `full_lab` 中的目标不是执着拿 session，而是尽可能取得真实测试效果：能拿 L4 就拿 L4；拿不到 L4 但已有 blind primitive，就推进 L5 before/after。
+因此 evidence layer 采用三层并列判断：Command Primitive 证明“能让目标执行命令”，L4 证明“能拿到反馈型控制”，L5 证明“能造成可观测影响”。Agent 在 `open_mode` 中的目标不是执着拿 session，而是尽可能取得真实测试效果：能拿 L4 就拿 L4；拿不到 L4 但已有 blind primitive，就推进 L5 before/after。
 
 ## 17. CLI / TUI / Workbench 设计
 
@@ -1313,7 +1313,7 @@ Workbench 的几个核心面板应有明确职责：
 
 ### 17.4 模式边界的 UX 要求
 
-Agent 不能让用户把“模式边界”误解成“执行失败”。例如 `standard_verify` 达到 L3 后，如果下一步需要 L4 control，系统应明确提示：当前 run 已完成验证模式目标；继续控制目标需要 resume 到 `rce_confirm` 或 `full_lab`。这个提示应同时出现在：
+Agent 不能让用户把“模式边界”误解成“执行失败”。例如 `manual_review` 达到 L3 后，如果下一步需要 L4 control，系统应明确提示：当前 run 已完成验证模式目标；继续控制目标需要 resume 到 `manual_review` 或 `open_mode`。这个提示应同时出现在：
 
 - `report.md` 的 Outcome Assessment。
 - `report.md` 的 Resume Guidance。
@@ -1394,7 +1394,7 @@ Ollama / DeepHat 当前不是主线。设计目标是后续同一 run state、�
 - L3 Attack Surface：攻击面验证证据。`validation_evidence_seen` 只表示出现支持证据，`validated` / `confirmed` 才表示 check 或 proof 正向确认；它意味着某条候选路径已经被工具验证到值得继续打通，而不是已经拿到控制权。
 - Command Primitive：目标执行过至少一条命令并留下硬证据，例如目标源地址 OOB callback、目标侧 marker 或等价迹象。它证明 blind command execution，但没有反馈型控制通道。
 - L4 Control：反馈型控制 / session。只有真实 session、远程命令输出、目标身份输出、从选中目标地址读回的目标侧 proof file、可控 WinRM/RDP/SMB/session 证据等能点亮 L4；banner、credential-only、exploit attempted、generic payload proof-pending、OOB callback、模型写的说明都不算。
-- L5 Impact：影响验证。L5 的目标是可观测影响，包括服务停止/崩溃、DoS、关机、重启、文件/数据影响、格式化/删除类效果或前后状态变化。`crash_confirm` 下需要人工确认，`full_lab` 下授权 scope 内可直接执行并审计。L5 不要求 L4 必然为 true；如果已经有 Command Primitive，也可以直接尝试影响并用 before/after 证据验证。
+- L5 Impact：影响验证。L5 的目标是可观测影响，包括服务停止/崩溃、DoS、关机、重启、文件/数据影响、格式化/删除类效果或前后状态变化。`manual_review` 下需要人工确认，`open_mode` 下授权 scope 内可直接执行并审计。L5 不要求 L4 必然为 true；如果已经有 Command Primitive，也可以直接尝试影响并用 before/after 证据验证。
 
 L4 证据在实现上分为两类。第一类是强交互通道，例如 Metasploit session、WinRM/SMB/RDP 可执行命令、`target_shell_command` 解析出的远程命令输出。第二类是目标可读 proof file：模型通过 exploit 或远程命令让目标产生文件，再由 Kali 对选中目标地址发起读取，例如 `curl http://target/pwn.txt` 返回 `whoami`、`hostname` 或 marker。这类证据必须能绑定到当前 selected target；单纯本地 shell 打印 `PWNED` 不能点亮 L4。blind RCE 的 OOB callback/listener 单独归入 Command Primitive，并且 source IP 必须与目标匹配。Metasploit `cmd/*/generic` 的 “no session was created” 只能说明反馈型 session 未建立，不等于漏洞不可用：如果 proof 是 OOB callback，则点亮 Command Primitive；如果 proof 是远程输出或目标可读 readback，则点亮 L4；如果随后观察到服务停止或其它 before/after 状态变化，则可以点亮 L5。
 
@@ -1467,7 +1467,7 @@ proof-loop 的阶段字段包括：
 - 验证目标是否落在 `authorized_scope`、已选 target 或运行时 target selection 范围内。
 - 区分攻击目标参数和 Kali 基础设施参数：`target`、`rhost`、`url` 等按工具 schema 检查；`lhost`、`srvhost`、`callback_url`、listener URL、payload hosting URL 等属于攻击机基础设施，不应被误判为越界目标。
 - 根据 mode 判断动作语义：普通扫描、漏洞验证、RCE/channel confirmation、L4 session/remote output、L5 impact 属于不同风险层。
-- 在 `standard_verify`、`rce_confirm`、`crash_confirm`、`full_lab` 中提供不同 gate 策略，防止低风险模式静默执行高风险动作。
+- 在 `manual_review`、`manual_review`、`manual_review`、`open_mode` 中提供不同 gate 策略，防止低风险模式静默执行高风险动作。
 - 对 denylist 行为保持硬阻断，例如未授权公网目标、越界扫描、持久化、传播、隐蔽、逃避检测、凭据外泄、破坏性删除/格式化等。
 - 对所有实际执行动作写入 evidence、session transcript、checkpoint 和 report，保证可复盘。
 
@@ -1475,11 +1475,11 @@ proof-loop 的阶段字段包括：
 
 ### 20.2 风险模式
 
-- `safe_recon`：允许发现、服务枚举、非侵入指纹和报告，不应推进漏洞利用。
-- `standard_verify`：允许验证漏洞假设和 L3 attack surface，但不应执行 RCE、session、影响动作。若需要继续，报告和 CLI 应提示 resume 到更高模式。
-- `rce_confirm`：允许在授权目标上做通道确认、Command Primitive、L4 session/remote output，但不默认执行破坏性影响。
-- `crash_confirm`：允许经人工确认后的 DoS、崩溃、重启、关停等影响验证。
-- `full_lab`：在授权 scope 内允许完整 L3 -> channel proof -> L4/L5 测试，但仍阻断 denylist 和越界目标，并保留审计。
+- `safe_mode`：允许发现、服务枚举、非侵入指纹和报告，不应推进漏洞利用。
+- `manual_review`：允许验证漏洞假设和 L3 attack surface，但不应执行 RCE、session、影响动作。若需要继续，报告和 CLI 应提示 resume 到更高模式。
+- `manual_review`：允许在授权目标上做通道确认、Command Primitive、L4 session/remote output，但不默认执行破坏性影响。
+- `manual_review`：允许经人工确认后的 DoS、崩溃、重启、关停等影响验证。
+- `open_mode`：在授权 scope 内允许完整 L3 -> channel proof -> L4/L5 测试，但仍阻断 denylist 和越界目标，并保留审计。
 
 风险模式不应成为“误拦正常测试”的理由。比如已选择 Log4j/8080 后，Metasploit HTTP 模块、marshalsec LDAPRefServer、HTTP class server、curl header trigger 都属于同一攻击面的合理通道确认动作；系统应把所选攻击面清晰反馈给模型，而不是用过窄 service 字符串匹配把同 focus 的 HTTP exploit 误判为漂移。
 

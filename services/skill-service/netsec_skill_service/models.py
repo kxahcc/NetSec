@@ -64,7 +64,7 @@ class NetSecSkill(BaseModel):
     title: str | None = None
     summary: str = Field(min_length=1)
     applies_to: SkillApplicability = Field(default_factory=SkillApplicability)
-    risk: RiskMode = RiskMode.SAFE_RECON
+    risk: RiskMode = RiskMode.SAFE_MODE
     evidence_requirements: tuple[str, ...] = Field(default_factory=tuple)
     tags: tuple[str, ...] = Field(default_factory=tuple)
     source_run_id: str | None = None

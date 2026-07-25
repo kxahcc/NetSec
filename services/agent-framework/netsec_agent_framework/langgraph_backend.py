@@ -16,6 +16,10 @@ class AgentFrameworkDependencyError(RuntimeError):
 class NetSecV2GraphState(TypedDict, total=False):
     schema_version: str
     engagement_id: str
+    mission_id: str
+    conversation_id: str
+    graph_run_id: str
+    parent_mission_id: str
     graph_thread_id: str
     branch_id: str
     parent_branch_id: str
@@ -131,6 +135,10 @@ def global_state_to_langgraph_state(state: NetSecAgentGlobalState) -> NetSecV2Gr
     return {
         "schema_version": state.schema_version,
         "engagement_id": state.engagement_id,
+        "mission_id": state.mission_id,
+        "conversation_id": state.conversation_id,
+        "graph_run_id": state.graph_run_id,
+        "parent_mission_id": state.parent_mission_id,
         "graph_thread_id": state.graph_thread_id,
         "branch_id": state.branch_id,
         "parent_branch_id": state.parent_branch_id,
@@ -171,6 +179,10 @@ def langgraph_state_to_global_state(
     updates: dict[str, Any] = {}
     for field in (
         "engagement_id",
+        "mission_id",
+        "conversation_id",
+        "graph_run_id",
+        "parent_mission_id",
         "graph_thread_id",
         "branch_id",
         "parent_branch_id",
@@ -319,4 +331,4 @@ def _has_target_selection_basis(state: NetSecV2GraphState) -> bool:
     ready_ids = metadata.get("stage2_ready_asset_ids") if isinstance(metadata, dict) else None
     if isinstance(ready_ids, (list, tuple, set)) and any(str(item).strip() for item in ready_ids):
         return True
-    return bool(state.get("approved_asset_ids"))
+    return False

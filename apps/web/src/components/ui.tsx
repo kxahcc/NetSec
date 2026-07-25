@@ -1,4 +1,6 @@
 import type { ReactNode } from "react";
+import { Select } from "antd";
+import { TranslationOutlined } from "@ant-design/icons";
 
 import { useI18n, type Locale } from "../i18n";
 
@@ -7,18 +9,22 @@ export function Badge({ children, tone = "neutral" }: { children: ReactNode; ton
 }
 
 export function Panel({
+  id,
   title,
   eyebrow,
   span = "span-6",
+  className = "",
   children,
 }: {
+  id?: string;
   title: string;
   eyebrow?: string;
   span?: "span-4" | "span-5" | "span-6" | "span-7" | "span-8" | "span-12";
+  className?: string;
   children: ReactNode;
 }) {
   return (
-    <section className={`panel ${span}`}>
+    <section id={id} className={`panel ${span} ${className}`.trim()}>
       <div className="panel-head">
         <div>
           {eyebrow ? <p className="eyebrow">{eyebrow}</p> : null}
@@ -37,12 +43,20 @@ export function Empty({ children }: { children: ReactNode }) {
 export function LanguageSelector() {
   const { locale, setLocale, t } = useI18n();
   return (
-    <label className="language-selector">
-      <span>{t("language.label")}</span>
-      <select value={locale} onChange={(event) => setLocale(event.target.value as Locale)}>
-        <option value="zh-CN">{t("language.zh")}</option>
-        <option value="en-US">{t("language.en")}</option>
-      </select>
-    </label>
+    <Select
+      variant="filled"
+      size="middle"
+      className="language-select"
+      prefix={<TranslationOutlined aria-hidden />}
+      value={locale}
+      aria-label={t("language.label")}
+      title={t("language.label")}
+      popupMatchSelectWidth={false}
+      onChange={(value) => setLocale(value as Locale)}
+      options={[
+        { value: "zh-CN", label: t("language.zh") },
+        { value: "en-US", label: t("language.en") },
+      ]}
+    />
   );
 }

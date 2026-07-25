@@ -6,7 +6,7 @@ runtime_profile:
   target_manifest:
 
 run:
-  mode: standard_verify
+  mode: manual_review
   output_dir: artifacts/runs
   max_llm_turns: 16
   context_token_budget: 131072
@@ -90,22 +90,13 @@ knowledge:
     require_citation: true
     untrusted_online_ttl_hours: 168
 
-online_search:
-  enabled: true
-  default_mode: auto
-  default_provider: duckduckgo_html
+network_context:
+  mode: builtin_direct_http
+  # API-free HTML results page used only when the operator enters a free-text query; explicit URLs are fetched directly.
+  html_search_url: https://duckduckgo.com/html/
   untrusted_by_default: true
   import_to_knowledge: true
   ttl_seconds: 604800
-  providers:
-    duckduckgo_html:
-      enabled: true
-    searxng:
-      enabled: false
-      base_url: http://127.0.0.1:8080
-    tavily:
-      enabled: false
-      api_key_env: TAVILY_API_KEY
 
 tools:
   registry_path: configs/tools.example.yaml
@@ -118,10 +109,10 @@ tools:
     timeout_seconds: 300
   metasploit:
     enabled: true
-    enable_after: standard_verify
+    enable_after: manual_review
   shell:
     enabled: true
-    enable_after: standard_verify
+    enable_after: manual_review
   local_files:
     enabled: true
   external_mcp:

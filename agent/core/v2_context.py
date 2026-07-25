@@ -117,6 +117,7 @@ def summarize_v2_agent_context(payload: dict[str, Any] | None) -> dict[str, Any]
         "knowledge": _knowledge_hits(payload.get("knowledge_hits")),
         "model_provider": model_provider,
         "safety_policy": {
+            "risk_mode": str(safety_policy.get("risk_mode") or host_run.get("risk_mode") or payload.get("risk_mode") or ""),
             "allowed_tool_groups": _strings(safety_policy.get("allowed_tool_groups"), limit=12),
             "blocked_tool_groups": _strings(safety_policy.get("blocked_tool_groups"), limit=12),
             "human_gate_points": _strings(safety_policy.get("human_gate_points"), limit=10),
@@ -220,7 +221,7 @@ def compose_v2_system_context(summary: dict[str, Any] | None) -> str:
         f"- host_stage_next={host_stage_framework.get('next_action') or ''}",
         f"- llm_contract must_do={'; '.join(_strings(llm_contract.get('must_do'), limit=3, chars=220))}",
         f"- llm_contract tool_policy={llm_contract.get('tool_call_policy') or ''}",
-        f"- autonomy_mode={guidance_policy.get('autonomy_mode') or 'unknown'}; explore inside the envelope, use drift/stall signals to change tactics, and reserve hard stops for scope, evidence, or gated high-risk execution.",
+        f"- autonomy_mode={guidance_policy.get('autonomy_mode') or 'unknown'}; explore inside the envelope, use drift/stall signals to change tactics, and let the selected risk mode decide whether high-risk execution blocks, gates, or runs.",
         f"- role_model={model_provider.get('resolved_backend') or model_provider.get('backend') or 'auto'}:{model_provider.get('provider') or 'unknown'}/{model_provider.get('model') or 'unknown'} route={model_provider.get('selected_route') or 'primary'} context_tokens={role_budget.get('max_context_tokens') or 'default'} output_tokens={role_budget.get('max_output_tokens') or 'default'} run_token_budget={role_budget.get('per_run_token_budget') or 'default'} max_tool_calls={role_budget.get('max_tool_calls') or 'default'} fallback={model_provider.get('fallback_configured_count') or 0}/{model_provider.get('fallback_count') or 0}",
         f"- hard_boundaries={hard_boundaries}",
         f"- soft_constraints={soft_constraints}",
@@ -307,6 +308,20 @@ def _strings(value: Any, *, limit: int, chars: int = 160) -> list[str]:
     return [_clip(item, chars) for item in _list(value)[:limit] if str(item).strip()]
 
 
+def _dedupe(values: list[str]) -> list[str]:
+    """Return non-empty strings once while preserving observation order."""
+
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for raw in values:
+        value = str(raw).strip()
+        if not value or value in seen:
+            continue
+        seen.add(value)
+        ordered.append(value)
+    return ordered
+
+
 def _clip(value: Any, limit: int) -> str:
     text = " ".join(str(value or "").split())
     if len(text) <= limit:
@@ -365,7 +380,7 @@ def _operator_intake_summary(value: Any) -> dict[str, Any]:
         "runtime_config": {
             "selected_entry_role": str(runtime_config.get("selected_entry_role") or ""),
             "knowledge_default": str(runtime_config.get("knowledge_default") or ""),
-            "online_search_default": str(runtime_config.get("online_search_default") or ""),
+            "network_context_default": str(runtime_config.get("network_context_default") or ""),
             "skill_loading_default": str(runtime_config.get("skill_loading_default") or ""),
             "use_context_cache": bool(runtime_config.get("use_context_cache"))
             if "use_context_cache" in runtime_config

@@ -12,13 +12,16 @@ from pydantic import BaseModel, ConfigDict, Field
 from netsec_agent_framework import (
     AgentGraphRunRequest,
     AgentGraphRunResponse,
+    AgentGraphRuntimeConfig,
     AgentGraphServiceCall,
     AgentGraphServiceResult,
+    NetSecGraphExecutionRuntime,
     NetSecAgentGlobalState,
     build_service_node_handlers,
-    run_netsec_v2_graph,
 )
 from netsec_v2_contracts import (
+    ActionRequest,
+    ActionRequestStatus,
     AgentEvent,
     ApprovalDecision,
     ApprovalDecisionType,
@@ -32,6 +35,13 @@ from netsec_v2_contracts import (
 
 from .conversation_memory import ConversationMemoryQuery, build_conversation_memory_snapshot
 from .host_evidence import collect_evidence_refs
+from .mission_identity import (
+    graph_run_id_for,
+    graph_thread_id_for,
+    runtime_conversation_id,
+    stable_product_id,
+    stage1_mission_id,
+)
 from .agent_runtime import (
     AgentRuntimeTask,
     AgentRuntimeTaskCreateRequest,
@@ -79,8 +89,17 @@ class EngagementAgentGraphRunRequest(BaseModel):
     max_nodes: int = Field(default=12, ge=1, le=100)
     require_langgraph: bool = False
     approved_interrupt_ids: tuple[str, ...] = Field(default_factory=tuple)
+    mission_id: str = Field(default="", max_length=180)
+    conversation_id: str = Field(default="", max_length=180)
+    graph_run_id: str = Field(default="", max_length=180)
+    graph_thread_id: str = Field(default="", max_length=180)
+    parent_mission_id: str = Field(default="", max_length=180)
     resume_from_checkpoint_id: str = Field(default="", max_length=180)
     fork_from_checkpoint_id: str = Field(default="", max_length=180)
+    source_thread_id: str = Field(default="", max_length=180)
+    source_checkpoint_namespace: str = Field(default="", max_length=240)
+    resume_payload: dict[str, Any] = Field(default_factory=dict)
+    materialize_fork_only: bool = False
     branch_id: str = Field(default="", max_length=180)
     reason: str = Field(default="operator requested engagement-backed Agent graph dry-run", max_length=800)
     handler_mode: Literal["binding", "production_plan"] = "production_plan"
@@ -108,6 +127,8 @@ class EngagementAgentGraphRunHistoryRecord(BaseModel):
     backend: str
     status: str
     dry_run: bool = True
+    graph_runtime_mode: str = ""
+    graph_runtime_trace: dict[str, Any] = Field(default_factory=dict)
     source_sha256: str = ""
     initial_state_sha256: str = ""
     final_state_sha256: str = ""
@@ -145,6 +166,11 @@ def build_engagement_agent_framework_state(
     approvals: tuple[ApprovalDecision, ...],
     explicit_goal: str = "",
     branch_id: str = "",
+    mission_id: str = "",
+    conversation_id: str = "",
+    graph_run_id: str = "",
+    graph_thread_id: str = "",
+    parent_mission_id: str = "",
 ) -> EngagementAgentFrameworkStateResponse:
     candidate_asset_ids = tuple(asset.asset_id for asset in assets if asset.status is AssetStatus.CANDIDATE)
     approved_asset_ids = tuple(asset.asset_id for asset in assets if asset.status is AssetStatus.APPROVED)
@@ -157,11 +183,21 @@ def build_engagement_agent_framework_state(
     knowledge_refs = _extract_knowledge_refs(events, assessment)
     latest_intake_plan = _latest_operator_intake_plan_payload(events)
     latest_intake_route = _operator_intake_route_payload(latest_intake_plan)
+    resolved_mission_id = mission_id or stage1_mission_id(engagement.engagement_id)
+    resolved_conversation_id = conversation_id or runtime_conversation_id(
+        engagement.engagement_id,
+        "supervisor",
+    )
+    resolved_graph_run_id = graph_run_id or graph_run_id_for(resolved_conversation_id, branch_id)
+    resolved_graph_thread_id = graph_thread_id or graph_thread_id_for(resolved_conversation_id)
     memory = build_conversation_memory_snapshot(
         engagement_id=engagement.engagement_id,
         events=events,
         query=ConversationMemoryQuery(
             agent_role="supervisor",
+            mission_id=resolved_mission_id,
+            conversation_id=resolved_conversation_id,
+            graph_run_id=resolved_graph_run_id,
             max_items=48,
             max_memory_tokens=6000,
             include_deferred=False,
@@ -205,6 +241,11 @@ def build_engagement_agent_framework_state(
     )
     state = NetSecAgentGlobalState(
         engagement_id=engagement.engagement_id,
+        mission_id=resolved_mission_id,
+        conversation_id=resolved_conversation_id,
+        graph_run_id=resolved_graph_run_id,
+        parent_mission_id=parent_mission_id,
+        graph_thread_id=resolved_graph_thread_id,
         branch_id=branch_id,
         current_node=current_node,
         current_phase=current_phase,
@@ -228,6 +269,10 @@ def build_engagement_agent_framework_state(
         metrics=metrics,
         metadata={
             "source": "control_plane_event_sourced_bridge",
+            "mission_id": resolved_mission_id,
+            "conversation_id": resolved_conversation_id,
+            "graph_run_id": resolved_graph_run_id,
+            "graph_thread_id": resolved_graph_thread_id,
             "scope_allowed_roots": list(engagement.scope_snapshot.allowed_roots),
             "risk_mode": engagement.scope_snapshot.risk_mode.value,
             "active_quotas": engagement.scope_snapshot.quotas.model_dump(mode="json"),
@@ -272,6 +317,11 @@ def build_engagement_agent_framework_state_from_store(
     *,
     explicit_goal: str = "",
     branch_id: str = "",
+    mission_id: str = "",
+    conversation_id: str = "",
+    graph_run_id: str = "",
+    graph_thread_id: str = "",
+    parent_mission_id: str = "",
 ) -> EngagementAgentFrameworkStateResponse:
     return build_engagement_agent_framework_state(
         engagement=store.get_engagement(engagement_id),
@@ -282,6 +332,11 @@ def build_engagement_agent_framework_state_from_store(
         approvals=store.list_approvals(engagement_id),
         explicit_goal=explicit_goal,
         branch_id=branch_id,
+        mission_id=mission_id,
+        conversation_id=conversation_id,
+        graph_run_id=graph_run_id,
+        graph_thread_id=graph_thread_id,
+        parent_mission_id=parent_mission_id,
     )
 
 
@@ -289,14 +344,42 @@ def run_engagement_agent_graph_dry_run(
     store: ControlPlaneStore,
     engagement_id: str,
     request: EngagementAgentGraphRunRequest,
+    *,
+    checkpoint_uri: str = "",
 ) -> EngagementAgentGraphRunResponse:
     state = build_engagement_agent_framework_state_from_store(
         store,
         engagement_id,
         explicit_goal=request.explicit_goal,
         branch_id=request.branch_id,
+        mission_id=request.mission_id,
+        conversation_id=request.conversation_id,
+        graph_run_id=request.graph_run_id,
+        graph_thread_id=request.graph_thread_id,
+        parent_mission_id=request.parent_mission_id,
     )
-    graph_run = run_netsec_v2_graph(
+    graph_runtime = NetSecGraphExecutionRuntime(
+        config=AgentGraphRuntimeConfig(
+            runtime_id=f"engagement:{engagement_id}:global",
+            mode="dry_run",
+            require_langgraph=request.require_langgraph,
+            thread_id=(
+                request.source_thread_id
+                if request.resume_from_checkpoint_id and request.source_thread_id
+                else request.graph_thread_id or state.global_state.graph_thread_id
+            ),
+            branch_id=request.branch_id or state.global_state.branch_id,
+            checkpoint_uri=checkpoint_uri,
+            event_sink="control_plane.agent_framework.graph_run",
+            metadata={
+                "engagement_id": engagement_id,
+                "actor": request.actor_id,
+                "handler_mode": request.handler_mode,
+            },
+        ),
+        node_handlers=build_service_node_handlers(_engagement_graph_service_caller(state)),
+    )
+    graph_run = graph_runtime.run(
         AgentGraphRunRequest(
             initial_state=state.global_state,
             max_nodes=request.max_nodes,
@@ -304,10 +387,13 @@ def run_engagement_agent_graph_dry_run(
             approved_interrupt_ids=request.approved_interrupt_ids,
             resume_from_checkpoint_id=request.resume_from_checkpoint_id,
             fork_from_checkpoint_id=request.fork_from_checkpoint_id,
+            source_thread_id=request.source_thread_id,
+            source_checkpoint_namespace=request.source_checkpoint_namespace,
+            resume_payload=request.resume_payload,
+            materialize_fork_only=request.materialize_fork_only,
             dry_run=True,
             reason=request.reason,
         ),
-        node_handlers=build_service_node_handlers(_engagement_graph_service_caller(state)),
     )
     event = append_engagement_agent_graph_run_event(
         store,
@@ -316,6 +402,12 @@ def run_engagement_agent_graph_dry_run(
         state=state,
         actor=request.actor_id,
         reason=request.reason,
+    )
+    append_graph_interrupt_action_requests(
+        store,
+        engagement_id,
+        graph_run=graph_run,
+        actor="agent_runtime",
     )
     return EngagementAgentGraphRunResponse(
         engagement_id=engagement_id,
@@ -329,12 +421,19 @@ def run_engagement_agent_graph(
     store: ControlPlaneStore,
     engagement_id: str,
     request: EngagementAgentGraphRunRequest,
+    *,
+    checkpoint_uri: str = "",
 ) -> EngagementAgentGraphRunResponse:
     state = build_engagement_agent_framework_state_from_store(
         store,
         engagement_id,
         explicit_goal=request.explicit_goal,
         branch_id=request.branch_id,
+        mission_id=request.mission_id,
+        conversation_id=request.conversation_id,
+        graph_run_id=request.graph_run_id,
+        graph_thread_id=request.graph_thread_id,
+        parent_mission_id=request.parent_mission_id,
     )
     if request.handler_mode == "production_plan":
         caller = _engagement_graph_production_service_caller(
@@ -348,7 +447,39 @@ def run_engagement_agent_graph(
     else:
         caller = _engagement_graph_service_caller(state)
         handler_dry_run = True
-    graph_run = run_netsec_v2_graph(
+    graph_runtime = NetSecGraphExecutionRuntime(
+        config=AgentGraphRuntimeConfig(
+            runtime_id=f"engagement:{engagement_id}:global",
+            mode=(
+                "production_runtime"
+                if request.handler_mode == "production_plan" and request.post_graph_dispatch.enabled
+                else "production_plan"
+                if request.handler_mode == "production_plan"
+                else "dry_run"
+            ),
+            require_langgraph=True,
+            thread_id=(
+                request.source_thread_id
+                if request.resume_from_checkpoint_id and request.source_thread_id
+                else request.graph_thread_id or state.global_state.graph_thread_id
+            ),
+            branch_id=request.branch_id or state.global_state.branch_id,
+            checkpoint_uri=checkpoint_uri,
+            require_durable_checkpoint=True,
+            event_sink="control_plane.agent_framework.graph_run",
+            metadata={
+                "engagement_id": engagement_id,
+                "actor": request.actor_id,
+                "handler_mode": request.handler_mode,
+                "post_graph_dispatch_enabled": request.post_graph_dispatch.enabled,
+            },
+        ),
+        node_handlers=build_service_node_handlers(
+            caller,
+            dry_run=handler_dry_run,
+        ),
+    )
+    graph_run = graph_runtime.run(
         AgentGraphRunRequest(
             initial_state=state.global_state,
             max_nodes=request.max_nodes,
@@ -356,12 +487,12 @@ def run_engagement_agent_graph(
             approved_interrupt_ids=request.approved_interrupt_ids,
             resume_from_checkpoint_id=request.resume_from_checkpoint_id,
             fork_from_checkpoint_id=request.fork_from_checkpoint_id,
+            source_thread_id=request.source_thread_id,
+            source_checkpoint_namespace=request.source_checkpoint_namespace,
+            resume_payload=request.resume_payload,
+            materialize_fork_only=request.materialize_fork_only,
             dry_run=False,
             reason=request.reason or "operator requested engagement-backed Agent graph production run",
-        ),
-        node_handlers=build_service_node_handlers(
-            caller,
-            dry_run=handler_dry_run,
         ),
     )
     event = append_engagement_agent_graph_run_event(
@@ -373,6 +504,12 @@ def run_engagement_agent_graph(
         reason=request.reason,
         event_type="agent_framework.graph_run",
         handler_mode=request.handler_mode,
+    )
+    append_graph_interrupt_action_requests(
+        store,
+        engagement_id,
+        graph_run=graph_run,
+        actor="agent_runtime",
     )
     return EngagementAgentGraphRunResponse(
         engagement_id=engagement_id,
@@ -609,6 +746,9 @@ def _engagement_graph_production_service_caller(
             event_type="agent_framework.service_handler_executed",
             actor=actor,
             run_id=_single_host_run_id(global_state.host_run_ids),
+            mission_id=global_state.mission_id or None,
+            conversation_id=global_state.conversation_id or None,
+            graph_run_id=global_state.graph_run_id or None,
             payload={
                 "schema_version": "netsec.agent_framework_service_handler/1",
                 "handler_mode": "production_plan",
@@ -962,6 +1102,9 @@ def _ensure_graph_runtime_task(
         event_type="agent_runtime.task_created",
         actor=actor,
         run_id=spec.host_run_id,
+        mission_id=task.mission_id or None,
+        conversation_id=task.conversation_id or task.session_id or None,
+        graph_run_id=task.graph_run_id or None,
         payload={
             "schema_version": "netsec.agent_runtime_task_created/1",
             "task": task.model_dump(mode="json"),
@@ -971,6 +1114,7 @@ def _ensure_graph_runtime_task(
             "worker_kind": spec.worker_kind,
             "dedupe_key": dedupe_key,
             "reason": reason,
+            "session_id": task.session_id,
         },
     )
     return task, event, True
@@ -1088,6 +1232,142 @@ def _single_host_run_id(host_run_ids: tuple[str, ...]) -> str | None:
     return host_run_ids[0] if len(host_run_ids) == 1 else None
 
 
+def _graph_run_runtime_trace(graph_run: AgentGraphRunResponse) -> dict[str, Any]:
+    trace = graph_run.final_state.metadata.get("graph_runtime_trace")
+    if isinstance(trace, dict):
+        return dict(trace)
+    return {
+        "runtime_id": str(graph_run.final_state.metadata.get("graph_runtime_id") or ""),
+        "mode": str(graph_run.final_state.metadata.get("graph_runtime_mode") or ""),
+        "checkpoint_backend": str(graph_run.final_state.metadata.get("graph_runtime_checkpoint_backend") or ""),
+        "checkpointer_active": bool(graph_run.final_state.metadata.get("graph_runtime_checkpointer_active", False)),
+        "checkpointer_type": str(graph_run.final_state.metadata.get("graph_runtime_checkpointer_type") or ""),
+        "effective_thread_id": graph_run.final_state.graph_thread_id,
+        "effective_branch_id": graph_run.final_state.branch_id,
+        "parent_branch_id": graph_run.final_state.parent_branch_id,
+        "requested_resume_from_checkpoint_id": str(
+            graph_run.final_state.metadata.get("graph_runtime_requested_resume_from_checkpoint_id")
+            or graph_run.final_state.metadata.get("requested_resume_from_checkpoint_id")
+            or ""
+        ),
+        "requested_fork_from_checkpoint_id": str(
+            graph_run.final_state.metadata.get("graph_runtime_requested_fork_from_checkpoint_id")
+            or graph_run.final_state.metadata.get("requested_fork_from_checkpoint_id")
+            or ""
+        ),
+        "checkpoint_count": len(graph_run.checkpoints),
+        "checkpoint_ids": [checkpoint.checkpoint_id for checkpoint in graph_run.checkpoints],
+        "last_checkpoint_id": graph_run.checkpoints[-1].checkpoint_id if graph_run.checkpoints else "",
+        "pending_interrupt_ids": [interrupt.interrupt_id for interrupt in graph_run.pending_interrupts],
+    }
+
+
+def append_graph_interrupt_action_requests(
+    store: ControlPlaneStore,
+    engagement_id: str,
+    *,
+    graph_run: AgentGraphRunResponse,
+    actor: str,
+) -> tuple[AgentEvent, ...]:
+    """Persist LangGraph interrupt() values as the single Human Gate model."""
+
+    if not graph_run.pending_interrupts:
+        return ()
+    state = graph_run.final_state
+    if not (state.mission_id and state.conversation_id and state.graph_run_id):
+        return ()
+    checkpoint_id = graph_run.checkpoints[-1].checkpoint_id if graph_run.checkpoints else ""
+    existing_ids = {
+        str((event.payload.get("action_request") or {}).get("action_request_id") or "")
+        for event in store.list_events(engagement_id)
+        if event.event_type == "action_request.created"
+        and isinstance(event.payload.get("action_request"), dict)
+    }
+    host_run_id = state.host_run_ids[0] if len(state.host_run_ids) == 1 else None
+    created: list[AgentEvent] = []
+    for pending in graph_run.pending_interrupts:
+        action_request_id = stable_product_id(
+            "action_request",
+            state.graph_run_id,
+            checkpoint_id,
+            pending.interrupt_id,
+        )
+        if action_request_id in existing_ids:
+            continue
+        resume_payload: dict[str, Any] = {
+            "interrupt_id": pending.interrupt_id,
+            "node_id": pending.node_id,
+            "decision_options": list(pending.decision_options),
+            "state_refs": list(pending.state_refs),
+            "checkpoint_id": checkpoint_id,
+            "source_thread_id": state.graph_thread_id,
+            "source_checkpoint_namespace": "",
+        }
+        # Persist the exact fact set presented by interrupt().  Decisions are
+        # then applied to these immutable IDs before the checkpoint resumes;
+        # the Control Plane never guesses from a newer Engagement snapshot.
+        if pending.interrupt_id == "approve_assets":
+            resume_payload.update(
+                {
+                    "candidate_asset_ids": list(state.candidate_asset_ids),
+                    "approved_asset_ids": list(state.approved_asset_ids),
+                }
+            )
+        elif pending.interrupt_id == "select_stage2_targets":
+            ready_ids = state.metadata.get("stage2_ready_asset_ids", ())
+            resume_payload.update(
+                {
+                    "eligible_asset_ids": [str(item) for item in ready_ids if str(item)],
+                    "approved_asset_ids": list(state.approved_asset_ids),
+                    "web_assessment_id": state.web_assessment_id,
+                }
+            )
+        request = ActionRequest(
+            action_request_id=action_request_id,
+            engagement_id=engagement_id,
+            mission_id=state.mission_id,
+            conversation_id=state.conversation_id,
+            graph_run_id=state.graph_run_id,
+            host_run_id=host_run_id,
+            gate_type=pending.gate_type,
+            risk="high" if pending.gate_type == "high_risk_action" else "operator_gate",
+            title=_interrupt_title(pending.gate_type),
+            proposed_action=pending.reason,
+            status=ActionRequestStatus.WAITING_USER,
+            resume_payload=resume_payload,
+        )
+        created.append(
+            store.append_event(
+                engagement_id,
+                event_type="action_request.created",
+                actor=actor,
+                run_id=host_run_id,
+                mission_id=state.mission_id,
+                conversation_id=state.conversation_id,
+                graph_run_id=state.graph_run_id,
+                payload={
+                    "schema_version": "netsec.action_request_event/1",
+                    "action_request": request.model_dump(mode="json"),
+                    "checkpoint_id": checkpoint_id,
+                    "graph_thread_id": state.graph_thread_id,
+                },
+            )
+        )
+    return tuple(created)
+
+
+def _interrupt_title(gate_type: str) -> str:
+    return {
+        "scope_confirmation": "Confirm scope",
+        "asset_approval": "Approve discovered assets",
+        "target_selection": "Confirm Host targets",
+        "high_risk_action": "Review high-risk action",
+        "evidence_claim_review": "Review evidence claim",
+        "skill_publication": "Review Skill publication",
+        "resume_or_fork": "Resume or fork checkpoint",
+    }.get(gate_type, "Review Agent action")
+
+
 def append_engagement_agent_graph_run_event(
     store: ControlPlaneStore,
     engagement_id: str,
@@ -1099,10 +1379,14 @@ def append_engagement_agent_graph_run_event(
     event_type: str = "agent_framework.graph_dry_run",
     handler_mode: Literal["binding", "production_plan"] | None = None,
 ) -> AgentEvent:
+    runtime_trace = _graph_run_runtime_trace(graph_run)
     return store.append_event(
         engagement_id,
         event_type=event_type,
         actor=actor,
+        mission_id=graph_run.final_state.mission_id or None,
+        conversation_id=graph_run.final_state.conversation_id or None,
+        graph_run_id=graph_run.final_state.graph_run_id or None,
         payload={
             "schema_version": "netsec.agent_framework_graph_run_event/1",
             "handler_mode": handler_mode or ("production_plan" if not graph_run.dry_run else "binding"),
@@ -1111,6 +1395,20 @@ def append_engagement_agent_graph_run_event(
             "backend": graph_run.backend,
             "status": graph_run.status,
             "dry_run": graph_run.dry_run,
+            "graph_runtime_id": str(graph_run.final_state.metadata.get("graph_runtime_id") or ""),
+            "graph_runtime_mode": str(graph_run.final_state.metadata.get("graph_runtime_mode") or ""),
+            "graph_runtime_thread_id": str(graph_run.final_state.metadata.get("graph_runtime_thread_id") or ""),
+            "graph_runtime_branch_id": str(graph_run.final_state.metadata.get("graph_runtime_branch_id") or ""),
+            "graph_runtime_effective_thread_id": str(graph_run.final_state.metadata.get("graph_runtime_effective_thread_id") or graph_run.final_state.graph_thread_id),
+            "graph_runtime_effective_branch_id": str(graph_run.final_state.metadata.get("graph_runtime_effective_branch_id") or graph_run.final_state.branch_id),
+            "graph_runtime_parent_branch_id": graph_run.final_state.parent_branch_id,
+            "graph_runtime_event_sink": str(graph_run.final_state.metadata.get("graph_runtime_event_sink") or ""),
+            "graph_runtime_checkpoint_backend": str(graph_run.final_state.metadata.get("graph_runtime_checkpoint_backend") or ""),
+            "graph_runtime_checkpointer_active": bool(graph_run.final_state.metadata.get("graph_runtime_checkpointer_active", False)),
+            "graph_runtime_checkpointer_type": str(graph_run.final_state.metadata.get("graph_runtime_checkpointer_type") or ""),
+            "graph_runtime_requested_resume_from_checkpoint_id": str(graph_run.final_state.metadata.get("graph_runtime_requested_resume_from_checkpoint_id") or ""),
+            "graph_runtime_requested_fork_from_checkpoint_id": str(graph_run.final_state.metadata.get("graph_runtime_requested_fork_from_checkpoint_id") or ""),
+            "graph_runtime_trace": runtime_trace,
             "initial_state_sha256": graph_run.initial_state_sha256,
             "final_state_sha256": graph_run.final_state_sha256,
             "source_sha256": state.source_sha256,
@@ -1138,6 +1436,11 @@ def append_engagement_agent_graph_run_event(
                 "knowledge_ref_count": len(graph_run.final_state.knowledge_refs),
                 "skill_ref_count": len(graph_run.final_state.skill_refs),
                 "context_cache_key": graph_run.final_state.context_cache_key,
+                "graph_runtime_mode": str(graph_run.final_state.metadata.get("graph_runtime_mode") or ""),
+                "graph_runtime_effective_thread_id": runtime_trace.get("effective_thread_id", ""),
+                "graph_runtime_effective_branch_id": runtime_trace.get("effective_branch_id", ""),
+                "graph_runtime_last_checkpoint_id": runtime_trace.get("last_checkpoint_id", ""),
+                "graph_runtime_checkpoint_count": runtime_trace.get("checkpoint_count", 0),
             },
             "final_state": graph_run.final_state.model_dump(mode="json"),
             "checkpoints": [checkpoint.model_dump(mode="json") for checkpoint in graph_run.checkpoints],
@@ -1232,6 +1535,8 @@ def _history_record_from_event(event: AgentEvent) -> EngagementAgentGraphRunHist
         backend=str(payload.get("backend") or ""),
         status=str(payload.get("status") or ""),
         dry_run=bool(payload.get("dry_run", True)),
+        graph_runtime_mode=str(payload.get("graph_runtime_mode") or _dict(payload.get("state_summary")).get("graph_runtime_mode") or ""),
+        graph_runtime_trace=payload.get("graph_runtime_trace") if isinstance(payload.get("graph_runtime_trace"), dict) else {},
         source_sha256=str(payload.get("source_sha256") or ""),
         initial_state_sha256=str(payload.get("initial_state_sha256") or ""),
         final_state_sha256=str(payload.get("final_state_sha256") or ""),
@@ -1277,17 +1582,17 @@ def _extract_skill_refs(events: tuple[AgentEvent, ...], host_runs: tuple[HostRun
     refs: list[str] = []
     for run in host_runs:
         refs.extend(run.handoff.skill_refs)
+    latest_selection = next(
+        (event for event in reversed(events) if event.event_type == "agent_context.skills_selected"),
+        None,
+    )
+    if latest_selection is not None:
+        payload = latest_selection.payload if isinstance(latest_selection.payload, dict) else {}
+        refs.extend(_strings(payload.get("skill_refs")))
+        return _dedupe_tuple(ref for ref in refs if ref)
     for event in events:
         payload = event.payload if isinstance(event.payload, dict) else {}
-        refs.extend(_strings(payload.get("skill_refs")))
-        refs.extend(_strings(payload.get("skill_names")))
-        for key in ("skill_name", "name"):
-            value = payload.get(key)
-            if isinstance(value, str) and value.strip():
-                refs.append(value.strip())
-        skill = payload.get("skill")
-        if isinstance(skill, dict) and isinstance(skill.get("name"), str):
-            refs.append(str(skill["name"]).strip())
+        refs.extend(_strings(payload.get("loaded_skill_refs")))
     return _dedupe_tuple(ref for ref in refs if ref)
 
 
@@ -1399,14 +1704,16 @@ def _derive_blockers(
     blockers: list[str] = []
     approved_lookup = {asset.asset_id: asset for asset in assets}
     approved_assets = tuple(approved_lookup[asset_id] for asset_id in approved_asset_ids if asset_id in approved_lookup)
-    ready_assets = stage2_ready_assets(approved_assets, assessment)
     selected_assets = tuple(approved_lookup[asset_id] for asset_id in selected_target_ids if asset_id in approved_lookup)
     missing_assessment = (
         stage2_web_coverage_missing_assets(selected_assets, assessment)
         if selected_assets
         else stage2_web_coverage_missing_assets(approved_assets, assessment)
     )
-    if missing_assessment and (selected_assets or not ready_assets):
+    # Missing Web coverage is work for the Web Agent, not an Engagement
+    # blocker.  It becomes a blocker only after the operator has explicitly
+    # selected those Web/domain assets for Stage 2 handoff.
+    if missing_assessment and selected_assets:
         blockers.append("approved_assets_missing_web_assessment_coverage")
     if selected_target_ids and not host_runs:
         blockers.append("host_runs_not_prepared_for_selected_targets")
@@ -1575,9 +1882,9 @@ def _event_digest(event: AgentEvent) -> dict[str, Any]:
 
 
 def _autonomy_mode_for_risk(risk_mode: str) -> str:
-    if risk_mode in {"full_lab", "rce_confirm"}:
+    if risk_mode in {"open_mode", "manual_review"}:
         return "lab_expansive"
-    if risk_mode in {"standard_verify", "crash_confirm"}:
+    if risk_mode in {"manual_review", "manual_review"}:
         return "balanced_verification"
     return "bounded_exploration"
 

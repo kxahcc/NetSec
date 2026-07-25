@@ -65,8 +65,8 @@ applies_to:
   asset_types:
     - subdomain
   risk_modes:
-    - safe_recon
-risk: safe_recon
+    - safe_mode
+risk: safe_mode
 evidence_requirements:
   - Keep source evidence.
 review:
@@ -92,8 +92,8 @@ applies_to:
   asset_types:
     - subdomain
   risk_modes:
-    - safe_recon
-risk: safe_recon
+    - safe_mode
+risk: safe_mode
 evidence_requirements:
   - Keep source evidence.
 review:
@@ -146,7 +146,7 @@ def test_skill_registry_recommends_approved_skills_by_context() -> None:
                 services=("HTTPS",),
                 vulnerability_families=("exposure",),
                 asset_type=AssetType.SUBDOMAIN,
-                risk_mode=RiskMode.SAFE_RECON,
+                risk_mode=RiskMode.SAFE_MODE,
             )
         )
 
@@ -158,7 +158,7 @@ def test_skill_registry_recommends_approved_skills_by_context() -> None:
             "service:https",
             "vulnerability_family:exposure",
             "asset_type:subdomain",
-            "risk_mode:safe_recon",
+            "risk_mode:safe_mode",
         }
 
 
@@ -215,7 +215,7 @@ Use approved scope, ScopeGuard, target-bound evidence, and Human Gate review bef
                         services=("https",),
                         vulnerability_families=("exposure",),
                         asset_type=AssetType.SUBDOMAIN,
-                        risk_mode=RiskMode.SAFE_RECON,
+                        risk_mode=RiskMode.SAFE_MODE,
                         evidence_refs=("evidence-1",),
                     ),
                 ),

@@ -146,7 +146,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--max-steps", type=int, default=None, help="Maximum LLM planning/execution loop steps; defaults to config max_llm_turns")
     run.add_argument(
         "--mode",
-        choices=["safe_recon", "standard_verify", "rce_confirm", "crash_confirm", "full_lab"],
+        choices=["safe_mode", "manual_review", "open_mode"],
         help="Override configured risk mode for this run",
     )
     run.add_argument("--ask-model", action="store_true", help="Legacy heuristic fallback option; normal run is already model-driven")
@@ -231,7 +231,7 @@ def build_parser() -> argparse.ArgumentParser:
     runs_resume.add_argument("--max-steps", type=int, default=None, help="Maximum LLM planning/execution loop steps; defaults to config max_llm_turns")
     runs_resume.add_argument(
         "--mode",
-        choices=["safe_recon", "standard_verify", "rce_confirm", "crash_confirm", "full_lab"],
+        choices=["safe_mode", "manual_review", "open_mode"],
         help="Override configured risk mode while resuming",
     )
     runs_resume.add_argument("--planner", default="deepseek", choices=["deepseek", "heuristic"], help="Planner to use after resume")
@@ -641,7 +641,7 @@ def cmd_start(args: argparse.Namespace) -> int:
 
 def cmd_present(args: argparse.Namespace) -> int:
     app_config = load_app_config(args.config)
-    present_config = replace(app_config, run=replace(app_config.run, mode="full_lab"))
+    present_config = replace(app_config, run=replace(app_config.run, mode="open_mode"))
     options = run_start_wizard(present_config)
     payload = options_to_run_kwargs(options)
     payload["presentation_profile"] = PRESENTATION_PROFILE_DEMO_DUAL_VULN
@@ -1262,25 +1262,17 @@ def cmd_profiles(args: argparse.Namespace) -> int:
         print(
             json.dumps(
                 {
-                    "safe_recon": {
-                        "purpose": describe_mode("safe_recon"),
+                    "safe_mode": {
+                        "purpose": describe_mode("safe_mode"),
                         "high_risk": "blocked; confirmation cannot override mode floor",
                         "default": True,
                     },
-                    "standard_verify": {
-                        "purpose": describe_mode("standard_verify"),
-                        "high_risk": "human gate before high-risk validation; critical RCE/crash still requires dedicated mode",
+                    "manual_review": {
+                        "purpose": describe_mode("manual_review"),
+                        "high_risk": "risky tool execution is available to the Agent but pauses for operator approval",
                     },
-                    "rce_confirm": {
-                        "purpose": describe_mode("rce_confirm"),
-                        "high_risk": "non-critical tests proceed; critical/RCE actions require human gate",
-                    },
-                    "crash_confirm": {
-                        "purpose": describe_mode("crash_confirm"),
-                        "high_risk": "non-critical tests proceed; crash/DoS/critical actions require human gate",
-                    },
-                    "full_lab": {
-                        "purpose": describe_mode("full_lab"),
+                    "open_mode": {
+                        "purpose": describe_mode("open_mode"),
                         "high_risk": "no extra risk gate inside authorized scope",
                     },
                 },

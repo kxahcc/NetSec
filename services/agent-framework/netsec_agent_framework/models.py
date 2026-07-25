@@ -10,6 +10,8 @@ AgentFrameworkComponentName = Literal[
     "langchain_core",
     "langchain_community",
     "langgraph",
+    "langgraph_checkpoint_sqlite",
+    "langgraph_checkpoint_postgres",
 ]
 
 AgentGraphNodeKind = Literal[

@@ -7,10 +7,10 @@ from agent.storage.session import SessionStore
 
 def test_session_store_writes_transcript_snapshots_and_checkpoints(tmp_path: Path) -> None:
     store = SessionStore(tmp_path / "run-1", "run-1")
-    intent = RunIntent(mode="safe_recon", target_input_type="direct_target", target="192.168.78.130")
+    intent = RunIntent(mode="safe_mode", target_input_type="direct_target", target="192.168.78.130")
 
     store.record_start(
-        config={"mode": "safe_recon"},
+        config={"mode": "safe_mode"},
         intent=intent,
         scope=Scope(("192.168.78.130",)),
         tools=[],
@@ -59,7 +59,7 @@ def test_session_store_writes_transcript_snapshots_and_checkpoints(tmp_path: Pat
 
 def test_session_store_identifies_non_latest_checkpoint(tmp_path: Path) -> None:
     store = SessionStore(tmp_path / "run-checkpoints", "run-checkpoints")
-    intent = RunIntent(mode="safe_recon", target_input_type="direct_target", target="192.168.78.130")
+    intent = RunIntent(mode="safe_mode", target_input_type="direct_target", target="192.168.78.130")
     first = store.write_checkpoint(
         {
             "event": "attack_surface_selection_branch",
@@ -87,7 +87,7 @@ def test_session_store_identifies_non_latest_checkpoint(tmp_path: Path) -> None:
 
 def test_session_store_operator_branch_checkpoints_are_append_only(tmp_path: Path) -> None:
     store = SessionStore(tmp_path / "run-branch", "run-branch")
-    intent = RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130")
+    intent = RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130")
     first = store.write_checkpoint(
         {
             "event": "attack_surface_selection_branch",
@@ -117,7 +117,7 @@ def test_session_store_records_llm_metadata_and_hashes(tmp_path: Path) -> None:
     store = SessionStore(tmp_path / "run-2", "run-2")
     config = AppConfig(
         lab=LabConfig(name="test-runtime", manifest=None),
-        run=RunConfig(mode="safe_recon", output_dir=Path(tmp_path / "runs"), require_human_gate_for=("rce",)),
+        run=RunConfig(mode="safe_mode", output_dir=Path(tmp_path / "runs"), require_human_gate_for=("rce",)),
         scope=Scope(("192.168.78.130",)),
         llm=LLMConfig(
             provider="deepseek_official",
@@ -127,7 +127,7 @@ def test_session_store_records_llm_metadata_and_hashes(tmp_path: Path) -> None:
             auth_env="DEEPSEEK_API_KEY",
         ),
     )
-    intent = RunIntent(mode="safe_recon", target_input_type="direct_target", target="192.168.78.130")
+    intent = RunIntent(mode="safe_mode", target_input_type="direct_target", target="192.168.78.130")
 
     store.record_start(
         config=config,
@@ -150,7 +150,7 @@ def test_session_store_records_llm_metadata_and_hashes(tmp_path: Path) -> None:
 
 def test_session_store_tracks_llm_usage_snapshot_and_routes(tmp_path: Path) -> None:
     store = SessionStore(tmp_path / "run-usage", "run-usage")
-    intent = RunIntent(mode="safe_recon", target_input_type="direct_target", target="192.168.78.130")
+    intent = RunIntent(mode="safe_mode", target_input_type="direct_target", target="192.168.78.130")
     store.record_start(
         config={"llm": {"provider": "deepseek_official", "model": "deepseek-v4-pro", "base_url": "https://api.deepseek.com", "api_path": "/chat/completions", "auth_env": "DEEPSEEK_API_KEY"}},
         intent=intent,
@@ -197,7 +197,7 @@ def test_session_store_persists_runtime_recap(tmp_path: Path) -> None:
     path = store.write_recap(
         {
             "kind": "structured_session_recap_v1",
-            "headline": "safe_recon | service_enumeration | target=192.168.78.130",
+            "headline": "safe_mode | service_enumeration | target=192.168.78.130",
             "session": {"turn_count": 2, "checkpoint_count": 3, "resume_ready": True},
         },
         phase="service_enumeration",
@@ -212,7 +212,7 @@ def test_session_store_persists_runtime_recap(tmp_path: Path) -> None:
     assert path.name == "recap.json"
     assert loaded is not None
     assert loaded["phase"] == "service_enumeration"
-    assert loaded["recap"]["headline"].startswith("safe_recon")
+    assert loaded["recap"]["headline"].startswith("safe_mode")
     assert index["recap_path"] == str(path)
     assert index["latest_recap_step_index"] == 4
     assert any(entry["event_type"] == "session_recap" for entry in transcript)
@@ -221,7 +221,7 @@ def test_session_store_persists_runtime_recap(tmp_path: Path) -> None:
 
 def test_session_store_build_replay_summary_includes_flow_and_context_budget(tmp_path: Path) -> None:
     store = SessionStore(tmp_path / "run-3", "run-3")
-    intent = RunIntent(mode="safe_recon", target_input_type="direct_target", target="192.168.78.130")
+    intent = RunIntent(mode="safe_mode", target_input_type="direct_target", target="192.168.78.130")
     store.record_start(
         config={"llm": {"provider": "deepseek_official", "model": "deepseek-v4-pro", "base_url": "https://api.deepseek.com", "api_path": "/chat/completions", "auth_env": "DEEPSEEK_API_KEY"}},
         intent=intent,

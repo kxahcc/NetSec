@@ -45,7 +45,7 @@ def test_tool_registry_loads_and_exports_deepseek_schema() -> None:
 
     assert tool.binary == "nmap"
     assert fscan.binary == "fscan"
-    assert fscan.direct_execution_from_mode == "standard_verify"
+    assert fscan.direct_execution_from_mode == "manual_review"
     assert any(item["function"]["name"] == "nmap_service_scan" for item in schemas)
     assert any(item["function"]["name"] == "fscan_intranet_enum" for item in schemas)
 
@@ -257,7 +257,7 @@ def test_fscan_credential_arguments_are_gated_not_disabled() -> None:
     tool = registry.get("fscan_intranet_enum")
     call = ToolCall(tool_id=tool.id, arguments={"target": "192.168.78.130", "extra_args": ["-user", "admin", "-pwd", "secret"]})
 
-    decision = PolicyEngine(Scope(allowed_hosts=("192.168.78.130",)), mode="standard_verify").evaluate(tool, call)
+    decision = PolicyEngine(Scope(allowed_hosts=("192.168.78.130",)), mode="manual_review").evaluate(tool, call)
 
     assert decision.decision == Decision.REQUIRE_CONFIRMATION
     assert any("credential/PoC-capable" in reason for reason in decision.reasons)

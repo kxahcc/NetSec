@@ -109,7 +109,7 @@ def test_handoff_requires_approved_target_and_serial_high_risk_actions() -> None
         target=PentestTarget(asset_id="asset-1", host="www.example.test", port=443),
         approved_asset_ids=("asset-1",),
         scope_snapshot=scope(),
-        risk_mode=RiskMode.RCE_CONFIRM,
+        risk_mode=RiskMode.MANUAL_REVIEW,
         run_isolation=RunIsolation(
             run_namespace="run-asset-1",
             evidence_namespace="evidence-asset-1",

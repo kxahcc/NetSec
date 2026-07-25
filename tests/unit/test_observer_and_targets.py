@@ -107,7 +107,7 @@ def test_observer_updates_state_with_l1_only_until_l2_judgement() -> None:
 
     state = RunState(
         run_id="test",
-        intent=RunIntent(mode="safe_recon", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="safe_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
     )
     output = ToolOutput(
@@ -154,7 +154,7 @@ def test_observer_updates_state_with_l1_only_until_l2_judgement() -> None:
 def test_control_payload_can_write_model_generated_hypotheses() -> None:
     state = RunState(
         run_id="test",
-        intent=RunIntent(mode="safe_recon", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="safe_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
     )
 
@@ -187,7 +187,7 @@ def test_control_payload_can_write_model_generated_hypotheses() -> None:
 def test_control_payload_model_evidence_judgement_sets_command_primitive_and_l4() -> None:
     state = RunState(
         run_id="test",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -235,7 +235,7 @@ def test_control_payload_model_evidence_judgement_sets_command_primitive_and_l4(
 def test_generic_llm_analyst_evidence_judgement_can_set_l4_without_tool_specific_parser() -> None:
     state = RunState(
         run_id="test",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -288,7 +288,7 @@ def test_generic_llm_analyst_evidence_judgement_can_set_l4_without_tool_specific
 def test_model_evidence_judgement_rejects_local_only_pseudo_proof() -> None:
     state = RunState(
         run_id="test",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -362,7 +362,7 @@ PORT      STATE SERVICE       REASON
 def test_open_http_like_port_creates_mandatory_fingerprint_work_orders() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="service_enumeration",
     )
@@ -413,7 +413,7 @@ PORT     STATE SERVICE    REASON
 def test_repeated_http_timeout_parks_http_fingerprint_work_order() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="service_enumeration",
     )
@@ -469,7 +469,7 @@ def test_repeated_http_timeout_parks_http_fingerprint_work_order() -> None:
 def test_bare_empty_http_response_does_not_satisfy_http_fingerprint_work_order() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="service_enumeration",
     )
@@ -512,7 +512,7 @@ def test_bare_empty_http_response_does_not_satisfy_http_fingerprint_work_order()
 def test_repeated_bare_empty_http_response_parks_http_fingerprint_work_order() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="service_enumeration",
     )
@@ -557,7 +557,7 @@ def test_repeated_bare_empty_http_response_parks_http_fingerprint_work_order() -
 def test_http_fingerprint_work_order_allows_equivalent_deep_probe_tools() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="service_enumeration",
     )
@@ -613,7 +613,7 @@ def test_http_fingerprint_work_order_allows_equivalent_deep_probe_tools() -> Non
 def test_java_web_service_hypothesis_order_suggests_log4shell_validation() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="vulnerability_hypothesis",
     )
@@ -646,7 +646,7 @@ def test_java_web_service_hypothesis_order_suggests_log4shell_validation() -> No
 def test_generic_http_proxy_label_does_not_suggest_log4shell_validation() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="vulnerability_hypothesis",
     )
@@ -670,7 +670,7 @@ def test_generic_http_proxy_label_does_not_suggest_log4shell_validation() -> Non
 def test_deep_nmap_http_probe_satisfies_http_fingerprint_work_order() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="service_enumeration",
     )
@@ -727,7 +727,7 @@ def test_deep_nmap_http_probe_satisfies_http_fingerprint_work_order() -> None:
 def test_activemq_openwire_fingerprint_suggests_cve_46604_validation_and_branch_candidate() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="validation",
     )
@@ -769,7 +769,7 @@ def test_activemq_openwire_fingerprint_suggests_cve_46604_validation_and_branch_
 def test_generic_mqtt_amqp_labels_do_not_create_l3_or_hard_hypothesis_orders() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="validation",
     )
@@ -798,7 +798,7 @@ def test_generic_mqtt_amqp_labels_do_not_create_l3_or_hard_hypothesis_orders() -
 def test_log4shell_high_confidence_hypothesis_is_operator_selectable_without_channel_proof() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="validation",
     )
@@ -832,7 +832,7 @@ def test_log4shell_high_confidence_hypothesis_is_operator_selectable_without_cha
 def test_log4shell_candidate_is_not_hidden_by_activemq_console_candidate() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -880,7 +880,7 @@ def test_log4shell_candidate_is_not_hidden_by_activemq_console_candidate() -> No
 def test_generic_nmap_http_proxy_keeps_http_fingerprint_work_order_open() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="service_enumeration",
     )
@@ -939,7 +939,7 @@ def test_generic_nmap_http_proxy_keeps_http_fingerprint_work_order_open() -> Non
 def test_log4shell_scanner_positive_becomes_selectable_l3_candidate() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="validation",
     )
@@ -1026,7 +1026,7 @@ def test_log4shell_scanner_positive_becomes_selectable_l3_candidate() -> None:
 def test_log4shell_hypothesis_validation_order_uses_specific_scanner() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="validation",
     )
@@ -1119,7 +1119,7 @@ def test_parse_curl_http_probe_preserves_short_text_body_preview() -> None:
 def test_httpx_request_argument_alone_does_not_satisfy_missing_8080_http_fingerprint() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -1184,7 +1184,7 @@ def test_httpx_request_argument_alone_does_not_satisfy_missing_8080_http_fingerp
 def test_mandatory_work_order_allows_extra_http_body_probe_when_other_port_pending() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="service_enumeration",
     )
@@ -1238,7 +1238,7 @@ def test_mandatory_work_order_allows_extra_http_body_probe_when_other_port_pendi
 def test_mandatory_work_order_allows_matching_l3_validation_when_other_port_pending() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="vulnerability_hypothesis",
     )
@@ -1334,7 +1334,7 @@ def test_generic_parser_marks_non_structured_output_for_model_extraction() -> No
 def test_observer_records_generic_extraction_candidate_without_success_level_side_effects() -> None:
     state = RunState(
         run_id="test",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
     )
     output = ToolOutput(
@@ -1417,7 +1417,7 @@ Exploit completed, but no session was created.
 def test_observer_does_not_count_check_positive_as_l4_control() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
     )
     state.hypotheses.append(
@@ -1455,7 +1455,7 @@ def test_observer_does_not_count_check_positive_as_l4_control() -> None:
 def test_metasploit_opened_session_counts_as_l4_even_when_tool_times_out() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
     )
 
@@ -1492,7 +1492,7 @@ def test_metasploit_opened_session_counts_as_l4_even_when_tool_times_out() -> No
 def test_metasploit_session_list_detail_marks_command_primitive_and_l4() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
     )
     text = """
@@ -1528,7 +1528,7 @@ Name:
 def test_metasploit_session_action_active_and_command_output_mark_l4_control() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
     )
 
@@ -1578,7 +1578,7 @@ def test_metasploit_session_action_active_and_command_output_mark_l4_control() -
 def test_session_action_validation_result_conflicting_with_focus_is_ignored() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
     )
     state.attack_surface_focus = {
@@ -1621,7 +1621,7 @@ def test_session_action_validation_result_conflicting_with_focus_is_ignored() ->
 def test_windows_access_check_auth_only_is_l3_not_l4_control() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
     )
     findings = parse_tool_output(
@@ -1653,7 +1653,7 @@ def test_windows_access_check_auth_only_is_l3_not_l4_control() -> None:
 def test_target_shell_command_whoami_marks_l4_control() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
     )
     text = "netexec winrm 192.168.78.130 -u admin -p [REDACTED] -x whoami\nWINRM 192.168.78.130 5985 Pwn3d!\nlabhost\\admin\n"
@@ -1683,7 +1683,7 @@ def test_target_shell_command_whoami_marks_l4_control() -> None:
 def test_netexec_winrm_command_output_marks_l4_control() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
     )
     text = """
@@ -1717,7 +1717,7 @@ win-target-01\\administrator
 def test_evil_winrm_adapter_netexec_command_output_marks_l4_control() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
     )
     text = """
@@ -1751,7 +1751,7 @@ win-target-01\\administrator
 def test_netexec_auth_failure_is_not_l3_attack_surface() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
     )
     state.hypotheses.append(
@@ -1791,7 +1791,7 @@ def test_netexec_auth_failure_is_not_l3_attack_surface() -> None:
 def test_kali_bash_protocol_probe_attempt_does_not_mark_l3_validation() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
     )
     state.hypotheses.append(
@@ -1830,7 +1830,7 @@ def test_kali_bash_protocol_probe_attempt_does_not_mark_l3_validation() -> None:
 def test_kali_bash_protocol_probe_extracts_tcp_service_from_target_line() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
     )
     state.hypotheses.append(
@@ -1876,7 +1876,7 @@ def test_kali_bash_protocol_probe_extracts_tcp_service_from_target_line() -> Non
 def test_kali_bash_missing_local_tool_does_not_mark_l3_validation() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
     )
     state.hypotheses.append(
@@ -1916,7 +1916,7 @@ def test_kali_bash_missing_local_tool_does_not_mark_l3_validation() -> None:
 def test_kali_bash_status_selected_job_listener_exit_adds_next_action() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
     )
     text = """
@@ -1959,7 +1959,7 @@ def test_kali_bash_status_selected_job_listener_exit_adds_next_action() -> None:
 def test_kali_bash_command_proof_marks_command_primitive_without_l4_or_l5() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
     )
     text = """
@@ -1994,7 +1994,7 @@ GET /proof from 192.168.78.130
 def test_kali_bash_oob_command_primitive_is_not_l4_control() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -2034,7 +2034,7 @@ def test_kali_bash_oob_command_primitive_is_not_l4_control() -> None:
 def test_activemq_openwire_probe_manual_baseline_marks_command_primitive_not_l4() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -2081,7 +2081,7 @@ NETSEC_ACTIVEMQ_PROBE_JSON {"type":"activemq_openwire_command_probe","target":"1
 def test_activemq_openwire_probe_xml_fetch_only_is_not_command_primitive() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -2122,7 +2122,7 @@ NETSEC_ACTIVEMQ_PROBE_JSON {"type":"activemq_openwire_command_probe","target":"1
 def test_activemq_openwire_probe_before_after_ports_marks_l5_without_l4() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="impact_validation",
     )
@@ -2173,7 +2173,7 @@ NETSEC_ACTIVEMQ_PROBE_JSON {"type":"activemq_openwire_command_probe","target":"1
 def test_kali_bash_command_proof_from_non_target_does_not_mark_l4() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
     )
     text = """
@@ -2207,7 +2207,7 @@ Listening on 0.0.0.0:8000
 def test_kali_bash_payload_fetch_is_not_l4_command_proof() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
     )
     text = """
@@ -2240,7 +2240,7 @@ Serving HTTP on 0.0.0.0 port 9091
 def test_kali_bash_callback_timeout_text_is_not_l4_command_proof() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -2277,7 +2277,7 @@ def test_kali_bash_callback_timeout_text_is_not_l4_command_proof() -> None:
 def test_kali_bash_callback_received_from_target_marks_command_primitive_not_l4() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -2311,7 +2311,7 @@ def test_kali_bash_callback_received_from_target_marks_command_primitive_not_l4(
 def test_kali_bash_python_server_target_proof_marks_command_primitive() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
     )
     text = """
@@ -2345,7 +2345,7 @@ Serving HTTP on 0.0.0.0 port 9999
 def test_curl_target_proof_response_marks_l4_only_for_selected_target() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
     )
     finding = {
@@ -2385,7 +2385,7 @@ def test_curl_target_proof_response_marks_l4_only_for_selected_target() -> None:
 def test_target_readable_proof_file_completes_cross_service_control_attempt() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -2438,7 +2438,7 @@ def test_target_readable_proof_file_completes_cross_service_control_attempt() ->
 def test_curl_non_target_proof_response_does_not_mark_l4() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
     )
     finding = {
@@ -2480,7 +2480,7 @@ def test_curl_non_target_proof_response_does_not_mark_l4() -> None:
 def test_repeated_negative_proof_feedback_blocks_pending_attempt_without_l4() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -2533,7 +2533,7 @@ def test_repeated_negative_proof_feedback_blocks_pending_attempt_without_l4() ->
 def test_curl_target_proof_response_with_impact_marks_l4_and_l5() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
     )
     stdout = "HTTP/1.1 200 OK\r\nContent-Length: 30\r\n\r\nPWNED proof service stopped\n"
@@ -2567,7 +2567,7 @@ def test_curl_target_proof_response_with_impact_marks_l4_and_l5() -> None:
 def test_curl_plain_baseline_page_does_not_mark_l4_control() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -2621,7 +2621,7 @@ def test_curl_authenticated_admin_html_does_not_mark_l4_control() -> None:
 def test_target_shell_before_after_state_change_marks_l5_impact() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="impact_validation",
     )
@@ -2667,7 +2667,7 @@ Message sent
 def test_python_probe_runner_callback_from_target_marks_command_primitive_not_l4() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -2702,7 +2702,7 @@ def test_python_probe_runner_callback_from_target_marks_command_primitive_not_l4
 def test_python_probe_runner_without_callback_does_not_mark_l4_control() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -2735,7 +2735,7 @@ def test_python_probe_runner_without_callback_does_not_mark_l4_control() -> None
 def test_target_shell_command_service_state_regression_marks_l5_impact() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
     )
     state.services.append(
@@ -2781,7 +2781,7 @@ PORT      STATE  SERVICE
 def test_service_state_regression_can_mark_l5_without_l4_session_after_command_primitive() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
     )
     state.services.append(
@@ -2830,7 +2830,7 @@ PORT      STATE  SERVICE
 def test_metasploit_no_session_adds_command_proof_guidance() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -2873,7 +2873,7 @@ def test_metasploit_no_session_adds_command_proof_guidance() -> None:
 def test_metasploit_generic_command_payload_is_proof_pending_not_l4() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -2931,7 +2931,7 @@ def test_metasploit_option_validation_error_is_repair_feedback() -> None:
 def test_metasploit_option_validation_error_does_not_consume_attack_path_retry() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -2988,7 +2988,7 @@ def test_metasploit_option_validation_error_does_not_consume_attack_path_retry()
 def test_metasploit_delivery_without_session_is_l3_proof_pending_not_l4() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -3144,7 +3144,7 @@ def test_python_probe_class_fetch_is_payload_fetch_stage() -> None:
 def test_python_probe_target_callback_sets_command_primitive_not_l4() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -3209,7 +3209,7 @@ def test_metasploit_adduser_exports_same_candidate_credential() -> None:
 def test_target_readable_http_proof_file_counts_as_l4_only_when_host_matches_target() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -3244,7 +3244,7 @@ def test_target_readable_http_proof_file_counts_as_l4_only_when_host_matches_tar
 def test_local_pwned_print_without_target_context_does_not_count_as_l4() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -3273,7 +3273,7 @@ def test_local_pwned_print_without_target_context_does_not_count_as_l4() -> None
 def test_kali_bash_http_proof_response_uses_command_url_context() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -3392,7 +3392,7 @@ def test_web_validation_and_discovery_fixtures_are_structured() -> None:
 def test_observer_marks_hypothesis_validated_from_nuclei_cve() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
     )
     state.hypotheses.append(
@@ -3432,7 +3432,7 @@ def test_observer_marks_hypothesis_validated_from_nuclei_cve() -> None:
 def test_observer_marks_hypothesis_validated_from_metasploit_check() -> None:
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
     )
     state.hypotheses.append(
@@ -3471,7 +3471,7 @@ def test_observer_marks_hypothesis_validated_from_metasploit_check() -> None:
 def test_metasploit_cve_evidence_does_not_pollute_generic_http_hypothesis() -> None:
     state = RunState(
         run_id="test",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="validation",
     )

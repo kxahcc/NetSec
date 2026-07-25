@@ -529,7 +529,7 @@ def select_primary_control_path(state: RunState, *, max_items: int = 5) -> dict[
         "active": bool(candidates),
         "reason": (
             "L3 attack surfaces exist while L4 feedback-capable control is missing; prioritize L3-tested paths for session/remote-output proof. "
-            "If the exploit is blind, prove a command primitive with target-readable proof or OOB callback; in full_lab, that primitive can drive L5 impact even if session control remains missing. Use L2 candidates as alternate paths only after validating them."
+            "If the exploit is blind, prove a command primitive with target-readable proof or OOB callback; in open_mode, that primitive can drive L5 impact even if session control remains missing. Use L2 candidates as alternate paths only after validating them."
             + (f" {recovery_hint}" if recovery_hint else "")
         ),
         "next_phase": "rce_confirmation",
@@ -556,7 +556,7 @@ def _default_control_proof_sequence() -> list[str]:
         "First try a real control channel or Kali-initiated remote command output for L4: session command, non-interactive exec, whoami/hostname/ipconfig/file read, or equivalent target-returned output.",
         "If the exploit appears blind and stdout is unavailable, prove a command primitive with a target-side proof file/marker that Kali can read, or with a target-source OOB callback/listener.",
         "If an exploit path already triggered but no session arrived, treat that as proof pending, not as path success; switch to command-output/proof-file/OOB primitive validation before another similar session payload.",
-        "If a command primitive lands in full_lab, move to impact_validation even when L4 session/control is still false; use the same primitive for before/after impact evidence instead of continuing only session hunting.",
+        "If a command primitive lands in open_mode, move to impact_validation even when L4 session/control is still false; use the same primitive for before/after impact evidence instead of continuing only session hunting.",
         "If L4 proof lands, move to impact_validation and use the same primitive for before/after impact evidence instead of continuing session hunting.",
     ]
 

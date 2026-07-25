@@ -27,7 +27,7 @@ def test_worker_pool_service_wrapper_runs_safe_runner_forever_with_heartbeat() -
     assert "--worker-pool-disable-heartbeat" in wrapper
     assert "host-runs" not in wrapper
     assert "--execute" not in wrapper
-    assert "rce_confirm" not in wrapper
+    assert "manual_review" not in wrapper
 
 
 def test_worker_pool_user_service_installer_does_not_start_without_flag() -> None:

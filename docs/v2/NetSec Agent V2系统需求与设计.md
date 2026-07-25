@@ -57,10 +57,15 @@ AI 负责资产分析、路径规划、工具编排、失败归因和修复；�
 | R-V2-021 | LLM 引导必须动态平衡自治与约束 | Agent Context Pack 提供阶段目标、自治模式、可探索空间、状态跃迁证据、漂移信号、停止条件和恢复动作，避免过度限制或完全放任 |
 | R-V2-022 | 系统必须能自检实现与设计目标的符合度 | Operator Console 和 API 能输出 expected-vs-implemented Conformance 报告，列出能力状态、证据、偏差、下一步和对应需求/计划/验收引用 |
 | R-V2-023 | Web 必须能管理长任务 Agent 会话 | Operator Console 能查看多个 Agent session，单个 session 可暂停、继续、分叉，并能追踪 root task、模型 route、上下文窗口、事件、checkpoint、证据和 Worker Pool 联动状态 |
+| R-V2-024 | 用户任务、会话与执行实例必须严格分层和隔离 | Engagement 只保存授权与 Scope；Stage 1/每个 Host 目标分别形成 Mission；Conversation、Graph Run、Runtime Task、ActionRequest、Evidence 和 Report 均携带稳定归属 ID；多目标 Handoff 创建多个可见 Host 会话，切换/Fork 不串事件或 Gate |
 
 ## 4. 控制面架构
 
 V2 采用一方 NetSec Control Plane。控制面提供 Engagement、Scope、资产、审批、事件、报告、Knowledge、Skill 和 Agent run 管理。实现上优先使用本仓库代码组织和可替换服务边界，参考 PentAGI 的 React UI、GraphQL/实时事件、PostgreSQL/pgvector、知识管理、Docker、在线搜索、Langfuse、OpenTelemetry 等能力。
+
+产品对象采用明确分层：`Engagement` 是不可变 Scope snapshot、授权、配额和资产图的容器；`Mission` 表达一次用户可见测试意图，类型包括 Stage 1 Web/ASM 与 Stage 2 Host；`Conversation` 是 Mission 的人机交互入口，Primary 与 Fork 分支共享授权事实但拥有独立消息游标和 Graph Run；`Graph Run`/`Host Run` 是可 checkpoint、resume、fork 的执行实例；`Runtime Task` 只作为内部 worker 工作单元，不与用户任务并列展示。所有事件、ActionRequest、Evidence、Memory、Knowledge/Skill 选择和 Report projection 必须至少能追溯到 Mission，并在存在会话或执行实例时携带对应 ID。
+
+Stage 1 选择多个目标后，控制面为每个目标建立独立 Host Mission、Primary Conversation、Host subgraph thread 和隔离 Host run。Stage 1 会话保留 Handoff 结果与子任务跳转；Host 会话继承只读 Scope snapshot、目标绑定、Handoff、Knowledge/Skill 与 Evidence refs，但后续状态、人工 Gate、checkpoint、工具观察和报告互不串线。明确 IP/IP:port/service 的自然语言入口可直接创建 Stage 2 Mission，不要求先创建 Stage 1 Mission。
 
 首发控制面建议结构：
 
@@ -122,7 +127,7 @@ Host Agent 的成熟化改良包括配置驱动的 integration 环境。Metasplo
 
 Knowledge 使用 PostgreSQL/pgvector 作为生产知识库，默认本地 `bge-m3` embedding，云端 embedding 可选。首批语料包括 ATT&CK、CVE、CWE、CAPEC、工具文档、Strix Skills、项目 playbook、V1 文档和已发布实验 Skills。
 
-联网检索统一经过 Knowledge Gateway，支持 SearXNG、DuckDuckGo、Google、Tavily、Perplexity、Sploitus 和可选商业资产源。网络内容必须保存 URL、获取时间、hash、TTL、引用和可信度标签。网络内容不能直接生成可执行命令；Agent 输出知识结论时必须携带来源引用。
+联网能力统一经过 Knowledge Gateway。V2 当前默认使用 `direct_http`：用户给出 URL 时直接 HTTP 获取网页；普通查询可走无 API 的 HTML 结果页获取可引用链接；不要求 Bing、Tavily、SearXNG 等搜索 API Key。网络内容必须保存 URL、获取时间、hash、TTL、引用和可信度标签，并作为不可信知识进入 RAG；Agent 输出知识结论时必须携带来源引用。
 
 Web UI 支持知识导入、更新、停用、重建索引、版本比较和回滚。
 

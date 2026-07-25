@@ -53,21 +53,16 @@ class StartOptions:
 
 
 RISK_MODES = {
-    "safe_recon": "低风险侦察与指纹识别；高风险验证会被阻断，人工确认也不能越过模式下限。",
-    "standard_verify": "允许非破坏性验证和较高噪声探测；高风险验证在执行前需要人工确认。",
-    "rce_confirm": "本地授权实验室内，普通测试默认可继续；真正 RCE/critical 行为前需要人工确认。",
-    "crash_confirm": "本地授权实验室内，普通测试默认可继续；Crash/DoS/critical 行为前需要人工确认和快照准备。",
-    "full_lab": "自有实验室全权限模式；仍强制 scope、denylist 和目标选择，但不额外做风险门控。",
+    "safe_mode": "安全模式：只执行已授权范围内的侦察、指纹识别和非破坏性检查。",
+    "manual_review": "人工审核模式：工具能力保持可见，高风险目标侧执行会暂停等待确认。",
+    "open_mode": "开放模式：授权范围内由模型自主决策执行，仍保留 scope、denylist、证据、脱敏、超时和审计边界。",
 }
 
 ASCII_RISK_MODES = {
-    "safe_recon": "Low-risk recon only; high-risk tools are blocked and confirmation cannot override the mode.",
-    "standard_verify": "Allows non-destructive verification; high-risk verification asks for a human gate.",
-    "rce_confirm": "Allows normal testing; true RCE/critical actions ask for a human gate.",
-    "crash_confirm": "Allows normal testing; crash/DoS/critical actions ask for a human gate and snapshot.",
-    "full_lab": "Full-permission owned-lab mode; scope, denylist, and target selection still apply.",
+    "safe_mode": "Safe mode: scoped recon, fingerprinting, and non-destructive checks.",
+    "manual_review": "Manual review: full capabilities stay available, risky execution pauses for approval.",
+    "open_mode": "Open mode: model-decided behavior executes inside authorized scope with audit/evidence controls.",
 }
-
 
 def run_start_wizard(config: AppConfig) -> StartOptions:
     lang = _lang()
@@ -235,16 +230,16 @@ def run_start_wizard(config: AppConfig) -> StartOptions:
 
     confirmed = False
     interactive_gates = False
-    if mode == "safe_recon":
+    if mode == "safe_mode":
         print(_text(
-            "提示：safe_recon 不接受高风险确认；高风险工具会被阻断。需要验证时请改用 standard_verify。",
-            "Note: safe_recon does not accept high-risk confirmation; high-risk tools are blocked. Use standard_verify for validation.",
+            "提示：safe_mode 不接受高风险确认；高风险工具会被阻断。需要验证时请改用 manual_review。",
+            "Note: safe_mode does not accept high-risk confirmation; high-risk tools are blocked. Use manual_review for validation.",
         ))
-    elif mode == "full_lab":
+    elif mode == "open_mode":
         confirmed = True
         print(_text(
-            "提示：full_lab 在授权 scope 内不做额外风险门控，但仍会阻断 denylist 和越界目标。",
-            "Note: full_lab skips risk gates inside authorized scope, while denylist/out-of-scope targets remain blocked.",
+            "提示：open_mode 在授权 scope 内不做额外风险门控，但仍会阻断 denylist 和越界目标。",
+            "Note: open_mode skips risk gates inside authorized scope, while denylist/out-of-scope targets remain blocked.",
         ))
     else:
         interactive_gates = _confirm(
@@ -253,13 +248,13 @@ def run_start_wizard(config: AppConfig) -> StartOptions:
         )
         confirmed = False
 
-    interactive_attack_surface = mode in {"rce_confirm", "crash_confirm", "full_lab"}
+    interactive_attack_surface = mode in {"manual_review", "open_mode"}
     attack_surface_focus = None
-    interactive_control_strategy = mode in {"rce_confirm", "crash_confirm", "full_lab"}
+    interactive_control_strategy = mode in {"manual_review", "open_mode"}
     control_strategy = None
-    interactive_l4_command = mode in {"rce_confirm", "full_lab"}
+    interactive_l4_command = mode in {"manual_review", "open_mode"}
     l4_command = None
-    interactive_impact_goal = mode in {"crash_confirm", "full_lab"}
+    interactive_impact_goal = mode in {"manual_review", "open_mode"}
     impact_goal = None
     if interactive_attack_surface or interactive_control_strategy or interactive_l4_command or interactive_impact_goal:
         print(

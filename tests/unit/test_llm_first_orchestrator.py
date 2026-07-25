@@ -139,7 +139,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -208,7 +208,7 @@ llm:
     monkeypatch.setattr(orchestrator, "_execute_tool_safely", fake_execute_tool_safely)
     state = RunState(
         run_id="run",
-        intent=RunIntent(mode="safe_recon", target_input_type="bounded_discovery", authorized_scope="10.134.87.0/24"),
+        intent=RunIntent(mode="safe_mode", target_input_type="bounded_discovery", authorized_scope="10.134.87.0/24"),
     )
     scope = Scope(
         allowed_hosts=("192.168.78.130", "10.134.87.0/24"),
@@ -294,7 +294,7 @@ def _minimal_v2_host_context() -> dict[str, Any]:
             "status": "running",
             "handoff": {
                 "handoff_id": "handoff-preflight",
-                "risk_mode": "standard_verify",
+                "risk_mode": "manual_review",
                 "target": {
                     "asset_id": "asset-web-1",
                     "ip": "192.168.78.130",
@@ -346,8 +346,9 @@ def _minimal_v2_host_context() -> dict[str, Any]:
             "notes": "Host proof-loop specialist.",
         },
         "safety_policy": {
+            "risk_mode": "open_mode",
             "allowed_tool_groups": ["service_recheck", "safe_validation", "poc_validation"],
-            "blocked_tool_groups": ["off_scope_targeting", "mass_spray", "credential_exfiltration", "persistence"],
+            "blocked_tool_groups": ["off_scope_targeting"],
             "human_gate_points": ["rce_execution", "l4_control", "l5_impact"],
             "evidence_requirements": ["Do not treat attempted execution as successful proof."],
             "usage_policy": "Use V2 context as planning memory.",
@@ -786,7 +787,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: full_lab
+  mode: open_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -865,7 +866,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: full_lab
+  mode: open_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
   context_token_budget: 60000
@@ -893,7 +894,7 @@ llm:
     )
     state = RunState(
         run_id=orchestrator.store.run_id,
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -960,7 +961,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: full_lab
+  mode: open_mode
   output_dir: {tmp_path.as_posix()}/runs
   transcript_compaction_message_threshold: 8
   transcript_compaction_high_watermark_tokens: 120000
@@ -987,7 +988,7 @@ llm:
     )
     state = RunState(
         run_id=orchestrator.store.run_id,
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -1010,7 +1011,7 @@ llm:
     assert not any(entry["event_type"] == "transcript_compaction" for entry in orchestrator.session.load_transcript())
 
 
-def test_full_lab_premature_report_redirects_to_rce_confirmation(tmp_path: Path) -> None:
+def test_open_mode_premature_report_redirects_to_rce_confirmation(tmp_path: Path) -> None:
     config = tmp_path / "lab.yaml"
     config.write_text(
         f"""
@@ -1018,7 +1019,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: full_lab
+  mode: open_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -1044,7 +1045,7 @@ llm:
     )
     state = RunState(
         run_id=orchestrator.store.run_id,
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="validation",
     )
@@ -1071,7 +1072,7 @@ llm:
     assert "L3 attack surfaces" in state.last_control_reason
 
 
-def test_full_lab_same_rce_phase_report_is_deferred_when_surfaces_remain(tmp_path: Path) -> None:
+def test_open_mode_same_rce_phase_report_is_deferred_when_surfaces_remain(tmp_path: Path) -> None:
     config = tmp_path / "lab.yaml"
     config.write_text(
         f"""
@@ -1079,7 +1080,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: full_lab
+  mode: open_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -1105,7 +1106,7 @@ llm:
     )
     state = RunState(
         run_id=orchestrator.store.run_id,
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -1134,7 +1135,7 @@ llm:
     assert any(event["event_type"] == "premature_report_deferred" for event in transcript)
 
 
-def test_full_lab_final_budget_records_active_paths_without_all_exhausted(tmp_path: Path) -> None:
+def test_open_mode_final_budget_records_active_paths_without_all_exhausted(tmp_path: Path) -> None:
     config = tmp_path / "lab.yaml"
     config.write_text(
         f"""
@@ -1142,7 +1143,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: full_lab
+  mode: open_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -1168,7 +1169,7 @@ llm:
     )
     state = RunState(
         run_id=orchestrator.store.run_id,
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -1209,7 +1210,7 @@ llm:
     assert any(event["event_type"] == "budget_exhausted_report_with_active_paths" for event in transcript)
 
 
-def test_full_lab_same_rce_phase_report_is_not_deferred_for_l2_only_candidates(tmp_path: Path) -> None:
+def test_open_mode_same_rce_phase_report_is_not_deferred_for_l2_only_candidates(tmp_path: Path) -> None:
     config = tmp_path / "lab.yaml"
     config.write_text(
         f"""
@@ -1217,7 +1218,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: full_lab
+  mode: open_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -1243,7 +1244,7 @@ llm:
     )
     state = RunState(
         run_id=orchestrator.store.run_id,
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -1269,7 +1270,7 @@ llm:
     assert not any(event["event_type"] == "premature_report_deferred" for event in transcript)
 
 
-def test_full_lab_rce_report_not_deferred_for_stale_l3_without_active_work(tmp_path: Path) -> None:
+def test_open_mode_rce_report_not_deferred_for_stale_l3_without_active_work(tmp_path: Path) -> None:
     config = tmp_path / "lab.yaml"
     config.write_text(
         f"""
@@ -1277,7 +1278,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: full_lab
+  mode: open_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -1303,7 +1304,7 @@ llm:
     )
     state = RunState(
         run_id=orchestrator.store.run_id,
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -1339,7 +1340,7 @@ llm:
     assert not any(event["event_type"] == "premature_report_deferred" for event in transcript)
 
 
-def test_full_lab_l4_report_redirects_to_impact_validation_until_l5(tmp_path: Path) -> None:
+def test_open_mode_l4_report_redirects_to_impact_validation_until_l5(tmp_path: Path) -> None:
     config = tmp_path / "lab.yaml"
     config.write_text(
         f"""
@@ -1347,7 +1348,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: full_lab
+  mode: open_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -1373,7 +1374,7 @@ llm:
     )
     state = RunState(
         run_id=orchestrator.store.run_id,
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -1401,7 +1402,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: full_lab
+  mode: open_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -1443,7 +1444,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: full_lab
+  mode: open_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -1488,7 +1489,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: full_lab
+  mode: open_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -1531,7 +1532,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -1646,7 +1647,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -1743,7 +1744,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -1823,7 +1824,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: full_lab
+  mode: open_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -1907,7 +1908,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: full_lab
+  mode: open_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -1958,7 +1959,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: full_lab
+  mode: open_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -1985,7 +1986,7 @@ llm:
 
     output = orchestrator._execute_tool(
         None,
-        orchestrator._scope_for_intent(RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130")),
+        orchestrator._scope_for_intent(RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130")),
         "tool_call",
         {
             "tool_id": "attack_path_manager",
@@ -2008,7 +2009,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: full_lab
+  mode: open_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -2032,7 +2033,7 @@ llm:
         planner="deepseek",
         provider=FakeProvider(),
     )
-    intent = RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130")
+    intent = RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130")
     scope = orchestrator._scope_for_intent(intent)
 
     class ExplodingToolRuntimeClient:
@@ -2117,7 +2118,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: full_lab
+  mode: open_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -2143,7 +2144,7 @@ llm:
     )
     state = RunState(
         run_id=orchestrator.store.run_id,
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -2181,7 +2182,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: full_lab
+  mode: open_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -2207,7 +2208,7 @@ llm:
     )
     state = RunState(
         run_id=orchestrator.store.run_id,
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -2235,7 +2236,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: full_lab
+  mode: open_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -2261,7 +2262,7 @@ llm:
     )
     state = RunState(
         run_id=orchestrator.store.run_id,
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -2286,7 +2287,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: full_lab
+  mode: open_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -2312,7 +2313,7 @@ llm:
     )
     state = RunState(
         run_id=orchestrator.store.run_id,
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -2339,7 +2340,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: full_lab
+  mode: open_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -2365,7 +2366,7 @@ llm:
     )
     state = RunState(
         run_id=orchestrator.store.run_id,
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -2403,7 +2404,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: full_lab
+  mode: open_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -2429,7 +2430,7 @@ llm:
     )
     state = RunState(
         run_id=orchestrator.store.run_id,
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -2499,7 +2500,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: full_lab
+  mode: open_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -2525,7 +2526,7 @@ llm:
     )
     state = RunState(
         run_id=orchestrator.store.run_id,
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -2569,7 +2570,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: full_lab
+  mode: open_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -2595,7 +2596,7 @@ llm:
     )
     state = RunState(
         run_id=orchestrator.store.run_id,
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -2668,7 +2669,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: full_lab
+  mode: open_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -2694,7 +2695,7 @@ llm:
     )
     state = RunState(
         run_id=orchestrator.store.run_id,
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -2775,7 +2776,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: full_lab
+  mode: open_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -2801,7 +2802,7 @@ llm:
     )
     state = RunState(
         run_id=orchestrator.store.run_id,
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -2857,7 +2858,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: full_lab
+  mode: open_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -2883,7 +2884,7 @@ llm:
     )
     state = RunState(
         run_id=orchestrator.store.run_id,
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -2921,7 +2922,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: full_lab
+  mode: open_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -2947,7 +2948,7 @@ llm:
     )
     state = RunState(
         run_id=orchestrator.store.run_id,
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -2989,7 +2990,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: full_lab
+  mode: open_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -3015,7 +3016,7 @@ llm:
     )
     state = RunState(
         run_id=orchestrator.store.run_id,
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -3042,7 +3043,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: full_lab
+  mode: open_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -3068,7 +3069,7 @@ llm:
     )
     state = RunState(
         run_id=orchestrator.store.run_id,
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -3100,7 +3101,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: full_lab
+  mode: open_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -3126,7 +3127,7 @@ llm:
     )
     state = RunState(
         run_id=orchestrator.store.run_id,
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -3156,7 +3157,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: full_lab
+  mode: open_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -3182,7 +3183,7 @@ llm:
     )
     state = RunState(
         run_id=orchestrator.store.run_id,
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -3208,7 +3209,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: full_lab
+  mode: open_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -3235,7 +3236,7 @@ llm:
 
     output = orchestrator._execute_tool(
         None,
-        orchestrator._scope_for_intent(RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130")),
+        orchestrator._scope_for_intent(RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130")),
         "tool_call",
         {
             "tool_id": "kali_bash_exec",
@@ -3259,7 +3260,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -3306,7 +3307,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -3350,7 +3351,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -3392,7 +3393,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -3433,7 +3434,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -3477,7 +3478,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: full_lab
+  mode: open_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -3519,7 +3520,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: rce_confirm
+  mode: manual_review
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -3571,7 +3572,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -3615,7 +3616,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -3653,7 +3654,7 @@ llm:
             "status": "prepared",
             "handoff": {
                 "handoff_id": "handoff-001",
-                "risk_mode": "standard_verify",
+                "risk_mode": "manual_review",
                 "target": {
                     "asset_id": "asset-web-1",
                     "ip": "192.168.78.130",
@@ -3845,6 +3846,7 @@ llm:
             ],
         },
         "safety_policy": {
+            "risk_mode": "safe_mode",
             "allowed_tool_groups": ["recon", "fingerprint", "safe_validation"],
             "blocked_tool_groups": ["rce", "impact"],
             "human_gate_points": ["rce", "credential", "impact"],
@@ -3933,7 +3935,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -3993,7 +3995,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
   tool_output_analysis_enabled: false
@@ -4073,7 +4075,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
   tool_output_analysis_enabled: false
@@ -4151,7 +4153,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: standard_verify
+  mode: manual_review
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -4188,7 +4190,7 @@ llm:
     )
     state = RunState(
         run_id="run-preflight",
-        intent=RunIntent(mode="standard_verify", target_input_type="direct", target="192.168.78.130"),
+        intent=RunIntent(mode="manual_review", target_input_type="direct", target="192.168.78.130"),
         phase="validation",
         selected_target="192.168.78.130",
     )
@@ -4246,7 +4248,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
   auto_skill_search: true
@@ -4271,7 +4273,7 @@ llm:
         """
 {
   "name": "activemq-safe-recon",
-  "mode": "safe_recon",
+  "mode": "safe_mode",
   "planner": "deepseek",
   "source_run_id": "prior-run",
   "success_levels": {"l1_discovery": true},
@@ -4309,7 +4311,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -4350,7 +4352,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -4412,7 +4414,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -4487,7 +4489,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -4523,17 +4525,17 @@ llm:
         provider=FakeProvider(),
         run_id=first.store.run_id,
         run_config=RunConfig(
-            mode="full_lab",
+            mode="open_mode",
             output_dir=tmp_path / "runs",
             require_human_gate_for=("rce", "crash"),
         ),
     )
     resumed_state = resumed.resume(max_steps=1)
 
-    assert resumed_state.intent.mode == "full_lab"
+    assert resumed_state.intent.mode == "open_mode"
     checkpoint = resumed.session.load_latest_checkpoint()
     assert checkpoint is not None
-    assert checkpoint["run_state"]["intent"]["mode"] == "full_lab"
+    assert checkpoint["run_state"]["intent"]["mode"] == "open_mode"
     transcript = "\n".join(str(item) for item in resumed.session.load_transcript())
     assert "resume_mode_override" in transcript
 
@@ -4546,7 +4548,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -4623,7 +4625,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -4662,7 +4664,7 @@ llm:
 
 
 def test_attack_surface_focus_guidance_does_not_block_control_tool(tmp_path: Path) -> None:
-    config = _write_focus_test_config(tmp_path, mode="full_lab")
+    config = _write_focus_test_config(tmp_path, mode="open_mode")
     orchestrator = RunOrchestrator(
         config_path=str(config),
         tools_path="configs/tools.example.yaml",
@@ -4702,7 +4704,7 @@ def test_attack_surface_focus_guidance_does_not_block_control_tool(tmp_path: Pat
 
 
 def test_attack_surface_focus_allows_log4j_http_metasploit_module(tmp_path: Path) -> None:
-    config = _write_focus_test_config(tmp_path, mode="full_lab")
+    config = _write_focus_test_config(tmp_path, mode="open_mode")
     orchestrator = RunOrchestrator(
         config_path=str(config),
         tools_path="configs/tools.example.yaml",
@@ -4756,7 +4758,7 @@ def test_attack_surface_focus_allows_log4j_http_metasploit_module(tmp_path: Path
 
 
 def test_attack_surface_focus_allows_neutral_schema_lookup(tmp_path: Path) -> None:
-    config = _write_focus_test_config(tmp_path, mode="full_lab")
+    config = _write_focus_test_config(tmp_path, mode="open_mode")
     orchestrator = RunOrchestrator(
         config_path=str(config),
         tools_path="configs/tools.example.yaml",
@@ -4779,7 +4781,7 @@ def test_attack_surface_focus_allows_neutral_schema_lookup(tmp_path: Path) -> No
 
 
 def test_attack_surface_focus_can_be_selected_by_cli_query(tmp_path: Path) -> None:
-    config = _write_focus_test_config(tmp_path, mode="full_lab")
+    config = _write_focus_test_config(tmp_path, mode="open_mode")
     orchestrator = RunOrchestrator(
         config_path=str(config),
         tools_path="configs/tools.example.yaml",
@@ -4804,7 +4806,7 @@ def test_attack_surface_focus_can_be_selected_by_cli_query(tmp_path: Path) -> No
 
 
 def test_attack_surface_runtime_branch_writes_checkpoint_and_llm_event(tmp_path: Path) -> None:
-    config = _write_focus_test_config(tmp_path, mode="full_lab")
+    config = _write_focus_test_config(tmp_path, mode="open_mode")
     seen_events: list[tuple[str, dict[str, Any]]] = []
     orchestrator = RunOrchestrator(
         config_path=str(config),
@@ -4853,7 +4855,7 @@ def test_attack_surface_runtime_branch_writes_checkpoint_and_llm_event(tmp_path:
 
 
 def test_attack_surface_runtime_branch_confirms_single_l3_surface(tmp_path: Path) -> None:
-    config = _write_focus_test_config(tmp_path, mode="full_lab")
+    config = _write_focus_test_config(tmp_path, mode="open_mode")
     seen_choices: list[list[dict[str, Any]]] = []
     orchestrator = RunOrchestrator(
         config_path=str(config),
@@ -4885,7 +4887,7 @@ def test_attack_surface_runtime_branch_confirms_single_l3_surface(tmp_path: Path
 
 
 def test_attack_surface_runtime_branch_rejects_single_character_fuzzy_choice(tmp_path: Path) -> None:
-    config = _write_focus_test_config(tmp_path, mode="full_lab")
+    config = _write_focus_test_config(tmp_path, mode="open_mode")
     orchestrator = RunOrchestrator(
         config_path=str(config),
         tools_path="configs/tools.example.yaml",
@@ -4916,7 +4918,7 @@ def test_attack_surface_runtime_branch_rejects_single_character_fuzzy_choice(tmp
 
 def test_attack_surface_runtime_branch_allows_meaningful_fuzzy_choice(tmp_path: Path) -> None:
     for choice in ("activemq", "61616", "CVE-2023-46604", "please choose activemq cve-2023-46604"):
-        config = _write_focus_test_config(tmp_path, mode="full_lab")
+        config = _write_focus_test_config(tmp_path, mode="open_mode")
         orchestrator = RunOrchestrator(
             config_path=str(config),
             tools_path="configs/tools.example.yaml",
@@ -4946,7 +4948,7 @@ def test_attack_surface_runtime_branch_allows_meaningful_fuzzy_choice(tmp_path: 
 
 def test_attack_surface_runtime_branch_rejects_decline_words(tmp_path: Path) -> None:
     for choice in ("no", "skip", "q"):
-        config = _write_focus_test_config(tmp_path, mode="full_lab")
+        config = _write_focus_test_config(tmp_path, mode="open_mode")
         orchestrator = RunOrchestrator(
             config_path=str(config),
             tools_path="configs/tools.example.yaml",
@@ -4975,7 +4977,7 @@ def test_attack_surface_runtime_branch_rejects_decline_words(tmp_path: Path) -> 
 
 
 def test_attack_surface_branch_defers_until_broad_discovery(tmp_path: Path) -> None:
-    config = _write_focus_test_config(tmp_path, mode="full_lab")
+    config = _write_focus_test_config(tmp_path, mode="open_mode")
     seen_events: list[tuple[str, dict[str, Any]]] = []
     orchestrator = RunOrchestrator(
         config_path=str(config),
@@ -5008,7 +5010,7 @@ def test_attack_surface_branch_defers_until_broad_discovery(tmp_path: Path) -> N
 
 
 def test_attack_surface_branch_menu_only_lists_strong_l3_surfaces(tmp_path: Path) -> None:
-    config = _write_focus_test_config(tmp_path, mode="full_lab")
+    config = _write_focus_test_config(tmp_path, mode="open_mode")
     orchestrator = RunOrchestrator(
         config_path=str(config),
         tools_path="configs/tools.example.yaml",
@@ -5019,7 +5021,7 @@ def test_attack_surface_branch_menu_only_lists_strong_l3_surfaces(tmp_path: Path
     )
     state = RunState(
         run_id=orchestrator.store.run_id,
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="validation",
     )
@@ -5085,7 +5087,7 @@ def test_attack_surface_branch_menu_only_lists_strong_l3_surfaces(tmp_path: Path
 
 
 def test_attack_surface_branch_requires_structured_open_services_for_broad_discovery(tmp_path: Path) -> None:
-    config = _write_focus_test_config(tmp_path, mode="full_lab")
+    config = _write_focus_test_config(tmp_path, mode="open_mode")
     orchestrator = RunOrchestrator(
         config_path=str(config),
         tools_path="configs/tools.example.yaml",
@@ -5111,7 +5113,7 @@ def test_attack_surface_branch_requires_structured_open_services_for_broad_disco
 
 
 def test_attack_surface_branch_defers_after_fast_scan_targeted_followup_only(tmp_path: Path) -> None:
-    config = _write_focus_test_config(tmp_path, mode="full_lab")
+    config = _write_focus_test_config(tmp_path, mode="open_mode")
     orchestrator = RunOrchestrator(
         config_path=str(config),
         tools_path="configs/tools.example.yaml",
@@ -5156,7 +5158,7 @@ def test_attack_surface_branch_defers_after_fast_scan_targeted_followup_only(tmp
 
 
 def test_attack_surface_branch_requires_per_http_port_fingerprint(tmp_path: Path) -> None:
-    config = _write_focus_test_config(tmp_path, mode="full_lab")
+    config = _write_focus_test_config(tmp_path, mode="open_mode")
     orchestrator = RunOrchestrator(
         config_path=str(config),
         tools_path="configs/tools.example.yaml",
@@ -5194,7 +5196,7 @@ def test_attack_surface_branch_requires_per_http_port_fingerprint(tmp_path: Path
 
 
 def test_control_strategy_runtime_branch_writes_checkpoint_and_llm_event(tmp_path: Path) -> None:
-    config = _write_focus_test_config(tmp_path, mode="full_lab")
+    config = _write_focus_test_config(tmp_path, mode="open_mode")
     orchestrator = RunOrchestrator(
         config_path=str(config),
         tools_path="configs/tools.example.yaml",
@@ -5238,7 +5240,7 @@ def test_control_strategy_runtime_branch_writes_checkpoint_and_llm_event(tmp_pat
 
 
 def test_impact_goal_runtime_branch_writes_checkpoint_and_llm_event(tmp_path: Path) -> None:
-    config = _write_focus_test_config(tmp_path, mode="full_lab")
+    config = _write_focus_test_config(tmp_path, mode="open_mode")
     orchestrator = RunOrchestrator(
         config_path=str(config),
         tools_path="configs/tools.example.yaml",
@@ -5287,7 +5289,7 @@ def test_impact_goal_runtime_branch_writes_checkpoint_and_llm_event(tmp_path: Pa
 
 
 def test_l4_command_branch_after_feedback_strategy_and_l4_control(tmp_path: Path) -> None:
-    config = _write_focus_test_config(tmp_path, mode="full_lab")
+    config = _write_focus_test_config(tmp_path, mode="open_mode")
     orchestrator = RunOrchestrator(
         config_path=str(config),
         tools_path="configs/tools.example.yaml",
@@ -5340,7 +5342,7 @@ def test_l4_command_branch_after_feedback_strategy_and_l4_control(tmp_path: Path
 
 
 def test_l4_command_branch_waits_for_l4_control_even_after_feedback_strategy(tmp_path: Path) -> None:
-    config = _write_focus_test_config(tmp_path, mode="full_lab")
+    config = _write_focus_test_config(tmp_path, mode="open_mode")
     orchestrator = RunOrchestrator(
         config_path=str(config),
         tools_path="configs/tools.example.yaml",
@@ -5379,7 +5381,7 @@ def test_l4_command_branch_waits_for_l4_control_even_after_feedback_strategy(tmp
 
 
 def test_direct_l5_direction_skips_l4_command_and_asks_impact_goal(tmp_path: Path) -> None:
-    config = _write_focus_test_config(tmp_path, mode="full_lab")
+    config = _write_focus_test_config(tmp_path, mode="open_mode")
     orchestrator = RunOrchestrator(
         config_path=str(config),
         tools_path="configs/tools.example.yaml",
@@ -5423,7 +5425,7 @@ def test_direct_l5_direction_skips_l4_command_and_asks_impact_goal(tmp_path: Pat
 
 
 def test_impact_goal_waits_for_post_primitive_direction_after_blind_primitive(tmp_path: Path) -> None:
-    config = _write_focus_test_config(tmp_path, mode="full_lab")
+    config = _write_focus_test_config(tmp_path, mode="open_mode")
     orchestrator = RunOrchestrator(
         config_path=str(config),
         tools_path="configs/tools.example.yaml",
@@ -5458,7 +5460,7 @@ def test_impact_goal_waits_for_post_primitive_direction_after_blind_primitive(tm
 
 
 def test_feedback_first_strategy_defers_l5_impact_goal_after_blind_primitive(tmp_path: Path) -> None:
-    config = _write_focus_test_config(tmp_path, mode="full_lab")
+    config = _write_focus_test_config(tmp_path, mode="open_mode")
     orchestrator = RunOrchestrator(
         config_path=str(config),
         tools_path="configs/tools.example.yaml",
@@ -5495,7 +5497,7 @@ def test_feedback_first_strategy_defers_l5_impact_goal_after_blind_primitive(tmp
 
 
 def test_custom_impact_goal_can_be_recorded_after_command_primitive(tmp_path: Path) -> None:
-    config = _write_focus_test_config(tmp_path, mode="full_lab")
+    config = _write_focus_test_config(tmp_path, mode="open_mode")
     orchestrator = RunOrchestrator(
         config_path=str(config),
         tools_path="configs/tools.example.yaml",
@@ -5542,7 +5544,7 @@ def test_custom_impact_goal_can_be_recorded_after_command_primitive(tmp_path: Pa
 
 
 def test_custom_impact_goal_waits_for_command_primitive_or_l4(tmp_path: Path) -> None:
-    config = _write_focus_test_config(tmp_path, mode="full_lab")
+    config = _write_focus_test_config(tmp_path, mode="open_mode")
     orchestrator = RunOrchestrator(
         config_path=str(config),
         tools_path="configs/tools.example.yaml",
@@ -5574,7 +5576,7 @@ def test_custom_impact_goal_waits_for_command_primitive_or_l4(tmp_path: Path) ->
 
 
 def test_llm_findings_report_overwrites_fallback_at_final_report_stage(tmp_path: Path) -> None:
-    config = _write_focus_test_config(tmp_path, mode="full_lab")
+    config = _write_focus_test_config(tmp_path, mode="open_mode")
     provider = FindingsReportProvider()
     orchestrator = RunOrchestrator(
         config_path=str(config),
@@ -5603,7 +5605,7 @@ def test_llm_findings_report_overwrites_fallback_at_final_report_stage(tmp_path:
 
 
 def test_llm_findings_report_preserves_fallback_on_bad_output(tmp_path: Path) -> None:
-    config = _write_focus_test_config(tmp_path, mode="full_lab")
+    config = _write_focus_test_config(tmp_path, mode="open_mode")
     provider = FindingsReportProvider(content="ok")
     orchestrator = RunOrchestrator(
         config_path=str(config),
@@ -5629,7 +5631,7 @@ def test_llm_findings_report_preserves_fallback_on_bad_output(tmp_path: Path) ->
 
 
 def test_llm_findings_report_preserves_fallback_on_provider_error(tmp_path: Path) -> None:
-    config = _write_focus_test_config(tmp_path, mode="full_lab")
+    config = _write_focus_test_config(tmp_path, mode="open_mode")
     provider = FindingsReportProvider(fail=True)
     orchestrator = RunOrchestrator(
         config_path=str(config),
@@ -5711,7 +5713,7 @@ def _mark_full_tcp_discovery(state: RunState) -> None:
 def _focus_test_state(run_id: str) -> RunState:
     state = RunState(
         run_id=run_id,
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="validation",
     )

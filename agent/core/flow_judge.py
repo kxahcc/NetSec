@@ -281,12 +281,12 @@ def _transition_conditions(state: RunState | None) -> dict[str, Any]:
             "If no L4 channel is available after the bounded L4-first attempt, a FlowJudge advance judgement toward impact_validation can release the branch to L5."
         ),
         "post_primitive_branch_required": bool(
-            state.intent.mode == "full_lab"
+            state.intent.mode == "open_mode"
             and state.summary.command_primitive
             and not state.operator_control_strategy_confirmed
         ),
         "impact_goal_required": bool(
-            state.intent.mode == "full_lab"
+            state.intent.mode == "open_mode"
             and state.summary.command_primitive
             and state.operator_control_strategy_confirmed
             and not state.operator_impact_goal_confirmed

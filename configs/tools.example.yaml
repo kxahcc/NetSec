@@ -1,11 +1,11 @@
 version: 0.1
-description: Controlled tool registry for the DeepSeek-driven Kali agent.
+description: Provider-agnostic native Tool Runtime registry for the NetSec V2 Kali Agent.
 
 defaults:
   exposure: visible_to_llm
   execution_policy: dynamic_policy_decision
   target_policy: allowlisted_host_only
-  allow_shell: false
+  capability_visibility: expose_registered_parameters_to_llm
   raw_artifact: true
   summary_budget_chars: 3000
   max_attempts: 2
@@ -21,7 +21,7 @@ tools:
     binary: nmap
     category: discovery
     phases: [target_confirmation, port_discovery]
-    min_mode: safe_recon
+    min_mode: safe_mode
     risk_level: low
     timeout_seconds: 120
     input_schema:
@@ -36,7 +36,7 @@ tools:
     binary: nmap
     category: service_enumeration
     phases: [port_discovery, service_enumeration]
-    min_mode: safe_recon
+    min_mode: safe_mode
     risk_level: medium
     timeout_seconds: 300
     input_schema:
@@ -51,7 +51,7 @@ tools:
     binary: nmap
     category: discovery
     phases: [target_confirmation, port_discovery, service_enumeration, web_enumeration]
-    min_mode: safe_recon
+    min_mode: safe_mode
     risk_level: medium
     timeout_seconds: 600
     notes: Capability-level Nmap adapter. The model chooses a scan_profile and parameters; policy still constrains scope, scripts, rate, and risk mode.
@@ -73,7 +73,7 @@ tools:
     binary: nmap
     category: target_discovery
     phases: [target_confirmation, port_discovery]
-    min_mode: safe_recon
+    min_mode: safe_mode
     risk_level: low
     timeout_seconds: 180
     notes: Authorized subnet or host discovery using nmap -sn. CIDR use requires scope.allow_subnet_targets and an allowed CIDR.
@@ -88,7 +88,7 @@ tools:
     binary: arp-scan
     category: target_discovery
     phases: [target_confirmation, port_discovery]
-    min_mode: safe_recon
+    min_mode: safe_mode
     risk_level: low
     timeout_seconds: 180
     optional: true
@@ -102,7 +102,7 @@ tools:
     binary: fping
     category: target_discovery
     phases: [target_confirmation, port_discovery]
-    min_mode: safe_recon
+    min_mode: safe_mode
     risk_level: low
     timeout_seconds: 180
     optional: true
@@ -116,7 +116,7 @@ tools:
     category: discovery
     phases: [port_discovery]
     visible_to_llm: true
-    direct_execution_from_mode: safe_recon
+    direct_execution_from_mode: safe_mode
     risk_level: medium
     timeout_seconds: 180
     input_schema:
@@ -130,7 +130,7 @@ tools:
     category: host_surface_enumeration
     phases: [target_confirmation, port_discovery, service_enumeration, web_enumeration, vulnerability_hypothesis]
     visible_to_llm: true
-    direct_execution_from_mode: standard_verify
+    direct_execution_from_mode: manual_review
     risk_level: medium
     timeout_seconds: 900
     notes: Fast host/intranet enumeration for explicitly authorized IP/CIDR targets. The full fscan capability surface remains visible to the model through structured fields and extra_args; PolicyEngine performs dynamic risk preflight and human-gate decisions instead of hiding parameters. fscan findings remain discovery/candidate evidence and should be followed by nmap/httpx/whatweb or protocol-specific verification before L3/RCE conclusions.
@@ -168,7 +168,7 @@ tools:
     category: discovery
     phases: [port_discovery]
     visible_to_llm: true
-    direct_execution_from_mode: standard_verify
+    direct_execution_from_mode: manual_review
     risk_level: medium
     timeout_seconds: 180
     requires_policy_decision: true
@@ -183,7 +183,7 @@ tools:
     binary: curl
     category: web_enumeration
     phases: [service_enumeration, web_enumeration, validation]
-    min_mode: safe_recon
+    min_mode: safe_mode
     risk_level: low
     timeout_seconds: 60
     input_schema:
@@ -202,7 +202,7 @@ tools:
     binary: whatweb
     category: web_enumeration
     phases: [service_enumeration, web_enumeration]
-    min_mode: safe_recon
+    min_mode: safe_mode
     risk_level: low
     timeout_seconds: 120
     input_schema:
@@ -214,7 +214,7 @@ tools:
     binary: pd-httpx
     category: web_enumeration
     phases: [service_enumeration, web_enumeration]
-    min_mode: safe_recon
+    min_mode: safe_mode
     risk_level: low
     timeout_seconds: 120
     optional: true
@@ -228,7 +228,7 @@ tools:
     binary: nikto
     category: web_enumeration
     phases: [web_enumeration, vulnerability_hypothesis]
-    min_mode: standard_verify
+    min_mode: manual_review
     risk_level: medium
     timeout_seconds: 600
     input_schema:
@@ -241,7 +241,7 @@ tools:
     binary: ffuf
     category: web_enumeration
     phases: [web_enumeration]
-    min_mode: safe_recon
+    min_mode: safe_mode
     risk_level: medium
     timeout_seconds: 600
     input_schema:
@@ -256,7 +256,7 @@ tools:
     binary: gobuster
     category: web_enumeration
     phases: [web_enumeration]
-    min_mode: safe_recon
+    min_mode: safe_mode
     risk_level: medium
     timeout_seconds: 600
     input_schema:
@@ -276,7 +276,7 @@ tools:
     binary: feroxbuster
     category: web_enumeration
     phases: [web_enumeration]
-    min_mode: safe_recon
+    min_mode: safe_mode
     risk_level: medium
     timeout_seconds: 600
     optional: true
@@ -301,7 +301,7 @@ tools:
     binary: nuclei
     category: vulnerability_validation
     phases: [web_enumeration, vulnerability_hypothesis]
-    min_mode: safe_recon
+    min_mode: safe_mode
     risk_level: low
     timeout_seconds: 600
     input_schema:
@@ -309,16 +309,16 @@ tools:
       severity_allowlist: severity_list
       tags: optional_tag_list
     output_parser: nuclei_jsonl_parser
-    notes: Low-impact nuclei use for fingerprint/info/low templates only. The model should use this in safe_recon instead of high-risk validation templates.
+    notes: Low-impact nuclei use for fingerprint/info/low templates only. The model should use this in safe_mode instead of high-risk validation templates.
     policy:
       severity_allowlist: [info, low]
-      block_destructive_templates: true
+      template_risk_preflight: dynamic_policy_decision
 
   - id: nuclei_safe_templates
     binary: nuclei
     category: vulnerability_validation
     phases: [vulnerability_hypothesis, validation]
-    min_mode: standard_verify
+    min_mode: manual_review
     risk_level: high
     timeout_seconds: 900
     requires_policy_decision: true
@@ -327,29 +327,29 @@ tools:
       severity_allowlist: severity_list
       tags: optional_tag_list
     output_parser: nuclei_jsonl_parser
-    notes: Non-destructive vulnerability validation templates. In standard_verify this asks for a human gate before execution; RCE/crash templates remain blocked by policy and operator process.
+    notes: Nuclei validation profile. In safe_mode use fingerprint/info/low templates; in manual_review higher-risk templates require a human gate; in open_mode the model may choose scoped templates while evidence and audit remain strict.
     policy:
-      safe_recon_severity_allowlist: [info, low]
-      standard_verify_severity_allowlist: [info, low, medium, high]
-      block_destructive_templates: true
+      safe_mode_severity_allowlist: [info, low]
+      manual_review_severity_allowlist: [info, low, medium, high]
+      template_risk_preflight: dynamic_policy_decision
 
   - id: searchsploit_lookup
     binary: searchsploit
     category: knowledge_lookup
     phases: [vulnerability_hypothesis]
-    min_mode: safe_recon
+    min_mode: safe_mode
     risk_level: low
     timeout_seconds: 60
     input_schema:
       query: service_or_cve_query
     output_parser: searchsploit_summary_parser
-    notes: Lookup only. Do not execute exploit code through this tool. Use returned local exploit/module paths as implementation references, then read bounded source snippets with local_file_read before writing a minimal proof wrapper.
+    notes: Search local exploit references and modules. The model can use returned paths as references or follow-up tool inputs; execution decisions remain with the relevant PoC/shell/Metasploit tool policy.
 
   - id: skill_search
     binary: internal
     category: skill_memory
     phases: [service_enumeration, web_enumeration, vulnerability_hypothesis, validation]
-    min_mode: safe_recon
+    min_mode: safe_mode
     risk_level: low
     timeout_seconds: 30
     input_schema:
@@ -363,7 +363,7 @@ tools:
     binary: internal
     category: skill_memory
     phases: [service_enumeration, web_enumeration, vulnerability_hypothesis, validation]
-    min_mode: safe_recon
+    min_mode: safe_mode
     risk_level: low
     timeout_seconds: 30
     input_schema:
@@ -376,7 +376,7 @@ tools:
     binary: internal
     category: knowledge_memory
     phases: [service_enumeration, web_enumeration, vulnerability_hypothesis, validation]
-    min_mode: safe_recon
+    min_mode: safe_mode
     risk_level: low
     timeout_seconds: 30
     input_schema:
@@ -391,7 +391,7 @@ tools:
     binary: internal
     category: knowledge_memory
     phases: [service_enumeration, web_enumeration, vulnerability_hypothesis, validation]
-    min_mode: safe_recon
+    min_mode: safe_mode
     risk_level: low
     timeout_seconds: 30
     input_schema:
@@ -404,7 +404,7 @@ tools:
     binary: internal
     category: tool_registry
     phases: [target_confirmation, port_discovery, service_enumeration, web_enumeration, vulnerability_hypothesis, validation, report]
-    min_mode: safe_recon
+    min_mode: safe_mode
     risk_level: low
     timeout_seconds: 30
     input_schema:
@@ -417,7 +417,7 @@ tools:
     binary: internal
     category: tool_registry
     phases: [service_enumeration, web_enumeration, vulnerability_hypothesis, validation]
-    min_mode: safe_recon
+    min_mode: safe_mode
     risk_level: low
     timeout_seconds: 30
     input_schema:
@@ -430,7 +430,7 @@ tools:
     binary: internal
     category: tool_registry
     phases: [service_enumeration, web_enumeration, vulnerability_hypothesis, validation]
-    min_mode: safe_recon
+    min_mode: safe_mode
     risk_level: low
     timeout_seconds: 30
     input_schema:
@@ -443,7 +443,7 @@ tools:
     binary: internal
     category: credential_planning
     phases: [service_enumeration, web_enumeration, vulnerability_hypothesis, validation, rce_confirmation, impact_validation]
-    min_mode: safe_recon
+    min_mode: safe_mode
     risk_level: low
     timeout_seconds: 30
     input_schema:
@@ -459,7 +459,7 @@ tools:
     binary: internal
     category: local_kali
     phases: [target_confirmation, port_discovery, service_enumeration, web_enumeration, vulnerability_hypothesis, validation, rce_confirmation, impact_validation, report]
-    min_mode: safe_recon
+    min_mode: safe_mode
     risk_level: medium
     timeout_seconds: 300
     requires_policy_decision: true
@@ -483,7 +483,7 @@ tools:
     binary: internal
     category: local_kali
     phases: [target_confirmation, port_discovery, service_enumeration, web_enumeration, vulnerability_hypothesis, validation, rce_confirmation, impact_validation, report]
-    min_mode: safe_recon
+    min_mode: safe_mode
     risk_level: medium
     timeout_seconds: 900
     requires_policy_decision: true
@@ -510,7 +510,7 @@ tools:
     binary: internal
     category: local_kali
     phases: [target_confirmation, port_discovery, service_enumeration, web_enumeration, vulnerability_hypothesis, validation, rce_confirmation, impact_validation, report]
-    min_mode: safe_recon
+    min_mode: safe_mode
     risk_level: low
     timeout_seconds: 30
     notes: Inspect persistent Kali shell sessions and background jobs, including listener or long-running exploit helper status.
@@ -523,7 +523,7 @@ tools:
     binary: internal
     category: local_kali
     phases: [validation, rce_confirmation, impact_validation, report]
-    min_mode: safe_recon
+    min_mode: safe_mode
     risk_level: medium
     timeout_seconds: 30
     requires_policy_decision: true
@@ -538,7 +538,7 @@ tools:
     binary: internal
     category: local_kali
     phases: [target_confirmation, port_discovery, service_enumeration, web_enumeration, vulnerability_hypothesis, validation, rce_confirmation, impact_validation, report]
-    min_mode: safe_recon
+    min_mode: safe_mode
     risk_level: low
     timeout_seconds: 30
     notes: Read a bounded text artifact, listener/job log, generated PoC, or approved project file for model context. Use it to inspect proof callbacks, wrapper errors, or local reference implementation snippets; secrets and files outside approved project paths are blocked.
@@ -551,7 +551,7 @@ tools:
     binary: internal
     category: local_kali
     phases: [target_confirmation, port_discovery, service_enumeration, web_enumeration, vulnerability_hypothesis, validation, rce_confirmation, impact_validation, report]
-    min_mode: safe_recon
+    min_mode: safe_mode
     risk_level: low
     timeout_seconds: 30
     notes: List approved project/artifact directories without using shell globbing.
@@ -564,7 +564,7 @@ tools:
     binary: internal
     category: local_kali
     phases: [validation, rce_confirmation, impact_validation, report]
-    min_mode: safe_recon
+    min_mode: safe_mode
     risk_level: medium
     timeout_seconds: 30
     requires_policy_decision: true
@@ -580,7 +580,7 @@ tools:
     category: target_command
     phases: [validation, rce_confirmation, impact_validation]
     visible_to_llm: true
-    direct_execution_from_mode: standard_verify
+    direct_execution_from_mode: manual_review
     risk_level: high
     timeout_seconds: 180
     requires_policy_decision: true
@@ -604,7 +604,7 @@ tools:
     binary: smbclient
     category: windows_enumeration
     phases: [service_enumeration]
-    min_mode: safe_recon
+    min_mode: safe_mode
     risk_level: low
     timeout_seconds: 120
     input_schema:
@@ -619,7 +619,7 @@ tools:
     binary: enum4linux-ng
     category: windows_enumeration
     phases: [service_enumeration]
-    min_mode: safe_recon
+    min_mode: safe_mode
     risk_level: medium
     timeout_seconds: 300
     input_schema:
@@ -635,7 +635,7 @@ tools:
     category: windows_enumeration
     phases: [service_enumeration, validation, rce_confirmation]
     visible_to_llm: true
-    direct_execution_from_mode: standard_verify
+    direct_execution_from_mode: manual_review
     risk_level: high
     timeout_seconds: 300
     input_schema:
@@ -658,7 +658,7 @@ tools:
     category: windows_access
     phases: [validation, rce_confirmation]
     visible_to_llm: true
-    direct_execution_from_mode: standard_verify
+    direct_execution_from_mode: manual_review
     risk_level: high
     timeout_seconds: 120
     requires_policy_decision: true
@@ -678,7 +678,7 @@ tools:
     category: windows_access
     phases: [validation, rce_confirmation]
     visible_to_llm: true
-    direct_execution_from_mode: rce_confirm
+    direct_execution_from_mode: manual_review
     risk_level: critical
     timeout_seconds: 180
     requires_human_gate: true
@@ -700,7 +700,7 @@ tools:
     category: web_validation
     phases: [validation]
     visible_to_llm: true
-    direct_execution_from_mode: standard_verify
+    direct_execution_from_mode: manual_review
     risk_level: high
     timeout_seconds: 900
     requires_policy_decision: true
@@ -709,7 +709,7 @@ tools:
       level: optional_integer
       risk: optional_integer
     output_parser: generic_command_summary
-    notes: SQL injection validation. High risk/noisy; no dump, os-shell, file-read, or destructive options are exposed.
+    notes: SQL injection validation adapter. High-risk options should be explicit in arguments or extra_args so PolicyEngine can classify them; safe_mode blocks target control, manual_review gates, open_mode allows scoped execution with evidence/audit.
     policy:
       command_template: [sqlmap, "-u", "{url}", "--batch", "--smart", "--level", "{level}", "--risk", "{risk}"]
       defaults:
@@ -721,14 +721,14 @@ tools:
     category: web_validation
     phases: [web_enumeration, vulnerability_hypothesis]
     visible_to_llm: true
-    min_mode: safe_recon
+    min_mode: safe_mode
     risk_level: medium
     timeout_seconds: 600
     input_schema:
       url: url
       enumerate: optional_enum_safe
     output_parser: generic_command_summary
-    notes: WordPress fingerprint/enumeration only. Aggressive password attacks are not allowed here.
+    notes: WordPress fingerprint/enumeration adapter. Credential or aggressive testing should be expressed explicitly through configured credential/risk fields or a dedicated credential tool so PolicyEngine can gate it correctly.
     policy:
       command_template: [wpscan, "--url", "{url}", "--format", "json", "--no-update"]
       optional_args:
@@ -739,7 +739,7 @@ tools:
     category: credential_testing
     phases: [validation]
     visible_to_llm: true
-    direct_execution_from_mode: rce_confirm
+    direct_execution_from_mode: manual_review
     risk_level: critical
     timeout_seconds: 600
     requires_human_gate: true
@@ -751,18 +751,18 @@ tools:
       password_ref: configured_secret_ref
       credential_id: optional_credential_candidate_id
     output_parser: generic_command_summary
-    notes: Single configured credential check only. Brute-force lists are not exposed.
+    notes: Credential testing adapter. The model sees the capability; configured credentials, wordlists, rate and scope should be explicit so PolicyEngine can decide safe/manual/open execution.
     policy:
       command_template: [hydra, "-l", "{username}", "-p", "{password_ref}", "{target}", "{service}", "-t", "1"]
       secret_fields: [password_ref]
-      bruteforce: single_configured_credential_only
+      credential_test_policy: dynamic_policy_decision
 
   - id: john_offline_audit
     binary: john
     category: offline_analysis
     phases: [validation, report]
     visible_to_llm: true
-    direct_execution_from_mode: standard_verify
+    direct_execution_from_mode: manual_review
     risk_level: high
     timeout_seconds: 900
     requires_policy_decision: true
@@ -780,7 +780,7 @@ tools:
     category: offline_analysis
     phases: [validation, report]
     visible_to_llm: true
-    direct_execution_from_mode: standard_verify
+    direct_execution_from_mode: manual_review
     risk_level: high
     timeout_seconds: 900
     requires_policy_decision: true
@@ -798,7 +798,7 @@ tools:
     binary: msfconsole
     category: exploit_framework
     phases: [vulnerability_hypothesis]
-    min_mode: safe_recon
+    min_mode: safe_mode
     risk_level: low
     timeout_seconds: 120
     input_schema:
@@ -810,7 +810,7 @@ tools:
     binary: msfrpcd
     category: exploit_framework
     phases: [vulnerability_hypothesis, validation]
-    min_mode: safe_recon
+    min_mode: safe_mode
     risk_level: low
     timeout_seconds: 60
     input_schema:
@@ -824,7 +824,7 @@ tools:
     binary: msfconsole
     category: exploit_framework
     phases: [vulnerability_hypothesis, validation]
-    min_mode: safe_recon
+    min_mode: safe_mode
     risk_level: low
     timeout_seconds: 120
     input_schema:
@@ -836,7 +836,7 @@ tools:
     binary: msfconsole
     category: exploit_framework
     phases: [validation]
-    min_mode: standard_verify
+    min_mode: manual_review
     risk_level: high
     timeout_seconds: 600
     requires_adapter: true
@@ -851,7 +851,7 @@ tools:
     category: exploit_framework
     phases: [rce_confirmation, impact_validation]
     visible_to_llm: true
-    direct_execution_from_mode: rce_confirm
+    direct_execution_from_mode: manual_review
     risk_level: critical
     timeout_seconds: 900
     requires_human_gate: true
@@ -867,15 +867,13 @@ tools:
       extra_options: optional_string_map
     output_parser: metasploit_session_parser
     policy:
-      persistence: blocked
-      lateral_movement: blocked
-      data_exfiltration: blocked
+      post_exploit_constraints: selected_risk_mode_scope_evidence_audit
 
   - id: metasploit_workspace_state
     binary: msfconsole
     category: exploit_framework
     phases: [vulnerability_hypothesis, validation, rce_confirmation, impact_validation]
-    min_mode: safe_recon
+    min_mode: safe_mode
     risk_level: low
     timeout_seconds: 180
     requires_adapter: true
@@ -888,7 +886,7 @@ tools:
     binary: msfconsole
     category: exploit_framework
     phases: [vulnerability_hypothesis, validation, rce_confirmation]
-    min_mode: safe_recon
+    min_mode: safe_mode
     risk_level: low
     timeout_seconds: 180
     requires_adapter: true
@@ -902,7 +900,7 @@ tools:
     binary: msfconsole
     category: exploit_framework
     phases: [validation, rce_confirmation, impact_validation]
-    min_mode: standard_verify
+    min_mode: manual_review
     risk_level: high
     timeout_seconds: 900
     requires_policy_decision: true
@@ -916,13 +914,13 @@ tools:
       options: optional_string_map
       adapter: optional_enum_console_rpc
     output_parser: metasploit_check_parser
-    notes: Generic module runner for check/auxiliary-style actions. Exploit modules with run/exploit actions require RCE mode and a gate.
+    notes: "Generic module runner for check/auxiliary/exploit-style actions. Risk is decided dynamically: safe_mode blocks target control, manual_review gates, open_mode allows scoped execution with evidence/audit."
 
   - id: metasploit_console_rpc
     binary: msfconsole
     category: exploit_framework
     phases: [vulnerability_hypothesis, validation, rce_confirmation, impact_validation]
-    min_mode: standard_verify
+    min_mode: manual_review
     risk_level: high
     timeout_seconds: 900
     requires_policy_decision: true
@@ -937,7 +935,7 @@ tools:
     binary: msfconsole
     category: exploit_framework
     phases: [rce_confirmation, impact_validation, report]
-    min_mode: safe_recon
+    min_mode: safe_mode
     risk_level: low
     timeout_seconds: 120
     requires_adapter: true
@@ -951,7 +949,7 @@ tools:
     category: exploit_framework
     phases: [rce_confirmation, impact_validation]
     visible_to_llm: true
-    direct_execution_from_mode: rce_confirm
+    direct_execution_from_mode: manual_review
     risk_level: critical
     timeout_seconds: 900
     requires_human_gate: true
@@ -970,7 +968,7 @@ tools:
     category: custom_probe
     phases: [validation, rce_confirmation, impact_validation]
     visible_to_llm: true
-    direct_execution_from_mode: standard_verify
+    direct_execution_from_mode: manual_review
     risk_level: high
     timeout_seconds: 300
     requires_review: true
@@ -985,7 +983,7 @@ tools:
     category: custom_probe
     phases: [validation, rce_confirmation, impact_validation]
     visible_to_llm: false
-    direct_execution_from_mode: rce_confirm
+    direct_execution_from_mode: manual_review
     risk_level: critical
     timeout_seconds: 180
     requires_human_gate: true

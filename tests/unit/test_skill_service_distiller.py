@@ -54,7 +54,7 @@ def test_skill_distiller_creates_sanitized_ready_draft() -> None:
     result = SkillDistiller().distill(
         SkillDistillationInput(
             engagement_id="eng-skill-1",
-            risk_mode=RiskMode.STANDARD_VERIFY,
+            risk_mode=RiskMode.MANUAL_REVIEW,
             assets=(approved_asset(),),
             web_surface=WebSurface(
                 urls=("https://app.example.test",),
@@ -88,7 +88,7 @@ def test_skill_distiller_blocks_draft_without_evidence_refs() -> None:
     result = SkillDistiller().distill(
         SkillDistillationInput(
             engagement_id="eng-skill-2",
-            risk_mode=RiskMode.SAFE_RECON,
+            risk_mode=RiskMode.SAFE_MODE,
             assets=(approved_asset(),),
             web_surface=WebSurface(urls=("https://app.example.test",), services=("https",)),
             candidate_findings=(),
@@ -107,7 +107,7 @@ def test_skill_draft_store_saves_and_approves_runtime_skill(tmp_path: Path) -> N
     result = SkillDistiller().distill(
         SkillDistillationInput(
             engagement_id="eng-skill-3",
-            risk_mode=RiskMode.STANDARD_VERIFY,
+            risk_mode=RiskMode.MANUAL_REVIEW,
             assets=(approved_asset(),),
             web_surface=WebSurface(technologies=("nginx",), services=("https",)),
             candidate_findings=(),

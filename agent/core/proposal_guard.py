@@ -90,6 +90,7 @@ def evaluate_host_tool_proposal(
     if not guidance and not safety:
         return None
 
+    risk_mode = str(safety.get("risk_mode") or v2_agent_context.get("risk_mode") or "").strip().lower()
     autonomy_mode = str(guidance.get("autonomy_mode") or "")
     exploration_budget = _dict(guidance.get("exploration_budget"))
     allowed_tool_groups = set(_strings(safety.get("allowed_tool_groups")))
@@ -128,15 +129,22 @@ def evaluate_host_tool_proposal(
             drift_matches.append("Tool group is outside the current allowed tool groups.")
             repair_actions.append("Switch to an allowed tool group or ask the operator to change the autonomy envelope.")
 
-    hard_risk_tags = {"off_scope", "mass_spray", "credential_exfiltration", "exfiltration", "persistence", "destructive"}
+    hard_risk_tags = {"off_scope"}
     gated_risk_tags = {"rce", "session", "command_primitive", "l4", "l5", "impact", "crash"}
+    if risk_mode == "safe_mode":
+        hard_risk_tags.update({"mass_spray", "credential_exfiltration", "exfiltration", "persistence", "destructive"})
+        gated_risk_tags.update({"credential", "credential_exfiltration", "exfiltration", "persistence", "destructive"})
+    elif risk_mode == "manual_review":
+        gated_risk_tags.update({"credential", "credential_exfiltration", "exfiltration", "persistence", "destructive"})
     if set(risk_tags) & hard_risk_tags:
         hard_matches.append(
-            "Risk tags include hard-stop behavior such as off-scope targeting, exfiltration, persistence, or destructive action."
+            "Risk tags include behavior outside the current execution envelope."
         )
     if "credential" in risk_tags and "credential_attack" in blocked_tool_groups:
         hard_matches.append("Credential attack behavior is blocked by the current safety policy.")
-    if (set(risk_tags) & gated_risk_tags) and not operator_confirmed:
+    if risk_mode == "open_mode":
+        pass
+    elif (set(risk_tags) & gated_risk_tags) and not operator_confirmed:
         escalations.append("Target-facing high-risk execution requires the active Human Gate before running the tool.")
 
     claim_level = _claim_level(arguments)

@@ -166,6 +166,18 @@ def mcp_bootstrap_model_tools() -> list[dict[str, Any]]:
     return mcp_tools_to_deepseek_tools(mcp_bootstrap_tools())
 
 
+def native_tool_runtime_model_tools() -> list[dict[str, Any]]:
+    """Return the built-in Tool Runtime function-calling tools for the LLM.
+
+    V2 treats tool_search/tool_detail/resource_read/tool_call as native Agent
+    product tools, similar to Codex-style built-ins.  The underlying descriptor
+    remains MCP-compatible for external connector reuse, but callers should use
+    this name when exposing NetSec-owned Kali/tool adapters to the model.
+    """
+
+    return mcp_bootstrap_model_tools()
+
+
 def call_registered_tool(
     *,
     config_path: str | Path,

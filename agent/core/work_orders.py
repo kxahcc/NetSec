@@ -187,7 +187,7 @@ def _shell_arguments_look_like_http_fingerprint_probe(arguments: dict[str, Any])
 
 
 def _broad_port_discovery_order(state: RunState, existing: AttackWorkOrder | None) -> AttackWorkOrder | None:
-    if state.intent.mode not in {"standard_verify", "rce_confirm", "crash_confirm", "full_lab"}:
+    if state.intent.mode not in {"manual_review", "manual_review", "manual_review", "open_mode"}:
         return None
     target = str(state.selected_target or state.intent.target or "").strip()
     if not target:

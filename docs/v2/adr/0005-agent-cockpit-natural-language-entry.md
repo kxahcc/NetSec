@@ -19,7 +19,7 @@ V2 增加一等控制面能力 `Operator Intake / Agent Cockpit`。用户可以�
 
 - 从 Web Asset Intelligence 还是 Host Pentest review 起步；
 - ScopePolicySnapshot 如何生成；
-- 是否需要被动发现、Web surface、Skill 推荐、Knowledge/RAG、联网搜索；
+- 是否需要被动发现、Web surface、Skill 推荐、Knowledge/RAG、`direct_http` 网络上下文；
 - 哪些用户确认点必须先完成；
 - 当前模型/知识库/Skill/search 是否已经准备好。
 
@@ -28,7 +28,7 @@ V2 增加一等控制面能力 `Operator Intake / Agent Cockpit`。用户可以�
 - Intake Planner 默认使用本地结构化解析，可替换为 LLM planner backend；外部契约保持不变。
 - Planner 只规划，不执行目标侧动作。
 - Commit 只创建 Engagement 和 candidate assets，不自动 approve。
-- 联网搜索在本阶段只做配置检测和不可信知识策略声明，真实检索仍归 Knowledge Gateway。
+- 联网在本阶段作为 Knowledge Gateway 的 `direct_http` 内置能力，不要求搜索 API；网络内容始终按不可信引用处理。
 - 上下文缓存、token 策略、Skill/Knowledge 默认开关进入计划结果，供 UI 与后续 Agent runtime 使用。
 
 ## 当前实现
@@ -47,6 +47,6 @@ V2 增加一等控制面能力 `Operator Intake / Agent Cockpit`。用户可以�
 ## 后续
 
 - 将 Planner backend 做成可插拔：rule-first、LLM-assisted、LangGraph/Supervisor backend。
-- 接入真实 Knowledge Gateway online search connector。
+- 接入并校准 Knowledge Gateway `direct_http` 联网质量。
 - 将用户和 Agent 对话历史持久化为 conversation turns，并与 Engagement event stream 关联。
 - 在 Agent runtime 中使用 intake 的 cache key、token policy 和 start phase hint。

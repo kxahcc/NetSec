@@ -47,7 +47,7 @@ class AgentIntakeDecisionEnvelope(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     schema_version: Literal["netsec.agent_intake_decision_envelope/1"] = "netsec.agent_intake_decision_envelope/1"
-    decision_owner: Literal["llm_supervisor", "operator_override", "deterministic_fallback", "invalid_llm_fallback"] = "deterministic_fallback"
+    decision_owner: Literal["llm_supervisor", "operator_override", "deterministic_fallback"] = "deterministic_fallback"
     decision_backend: IntakeRouterBackend = "deterministic_fallback"
     llm_first: bool = False
     fallback_used: bool = True
@@ -261,13 +261,17 @@ def _safety_patch_route(
 
 def _decision_envelope_for_route(route: AgentIntakeRoute) -> AgentIntakeDecisionEnvelope:
     backend = route.router_backend
-    owner: Literal["llm_supervisor", "operator_override", "deterministic_fallback", "invalid_llm_fallback"]
+    owner: Literal["llm_supervisor", "operator_override", "deterministic_fallback"]
     if backend == "llm_structured":
         owner = "llm_supervisor"
     elif backend == "operator_override":
         owner = "operator_override"
     elif backend == "invalid_llm_fallback":
-        owner = "invalid_llm_fallback"
+        # The model attempted the decision but its structured response could
+        # not be accepted, so the deterministic router ultimately owned the
+        # user-visible route. Keep the failed model path in decision_backend
+        # for diagnostics without presenting it as a fourth decision owner.
+        owner = "deterministic_fallback"
     else:
         owner = "deterministic_fallback"
     fallback_used = backend in {"deterministic_fallback", "invalid_llm_fallback"}

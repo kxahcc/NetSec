@@ -10,6 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from netsec_v2_contracts import AgentEvent
 
+from .mission_identity import graph_run_id_for, mission_id_for, runtime_conversation_id, stage1_mission_id
+
 
 _MISSING = object()
 
@@ -86,6 +88,10 @@ class AgentRuntimeSession(BaseModel):
 
     session_id: str
     engagement_id: str
+    mission_id: str = ""
+    conversation_id: str = ""
+    graph_run_id: str = ""
+    parent_mission_id: str = ""
     agent_role: AgentRuntimeRole
     status: Literal["planned", "active", "paused", "completed", "failed"] = "planned"
     root_task_id: str
@@ -139,6 +145,10 @@ class AgentRuntimeTask(BaseModel):
 
     task_id: str
     engagement_id: str
+    mission_id: str = ""
+    conversation_id: str = ""
+    graph_run_id: str = ""
+    parent_mission_id: str = ""
     agent_role: AgentRuntimeRole
     title: str
     objective: str
@@ -170,6 +180,9 @@ class AgentRuntimeContext(BaseModel):
 
     schema_version: Literal["netsec.agent_runtime_context/1"] = "netsec.agent_runtime_context/1"
     engagement_id: str
+    mission_id: str = ""
+    conversation_id: str = ""
+    graph_run_id: str = ""
     agent_role: AgentRuntimeRole
     current_phase: str
     session_id: str
@@ -193,6 +206,7 @@ class AgentRuntimeSnapshot(BaseModel):
     current_phase: str
     current_task_id: str
     sessions: tuple[AgentRuntimeSession, ...] = Field(default_factory=tuple)
+    archived_session_ids: tuple[str, ...] = Field(default_factory=tuple)
     tasks: tuple[AgentRuntimeTask, ...] = Field(default_factory=tuple)
     workers: tuple[AgentRuntimeWorkerDescriptor, ...] = Field(default_factory=tuple)
     context_window: AgentRuntimeContextWindow
@@ -205,6 +219,10 @@ class AgentRuntimeTaskCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     agent_role: AgentRuntimeRole
+    mission_id: str = Field(default="", max_length=160)
+    conversation_id: str = Field(default="", max_length=180)
+    graph_run_id: str = Field(default="", max_length=180)
+    parent_mission_id: str = Field(default="", max_length=160)
     title: str = Field(min_length=1, max_length=180)
     objective: str = Field(min_length=1, max_length=1200)
     phase: str | None = None
@@ -494,6 +512,7 @@ def build_agent_runtime_snapshot(
         role_profiles=role_profiles,
         context_window=context_window,
     )
+    archived_session_ids = _archived_session_ids(events)
     current_task_id = _current_task_id(tasks, current_phase)
     warnings = _runtime_warnings(
         tasks=tasks,
@@ -512,6 +531,7 @@ def build_agent_runtime_snapshot(
         current_phase=current_phase,
         current_task_id=current_task_id,
         sessions=sessions,
+        archived_session_ids=archived_session_ids,
         tasks=tasks,
         workers=workers,
         context_window=context_window,
@@ -519,6 +539,7 @@ def build_agent_runtime_snapshot(
             "task_count": len(tasks),
             "active_task_count": sum(1 for task in tasks if task.status in {"ready", "running", "waiting_user"}),
             "session_count": len(sessions),
+            "archived_session_count": len(archived_session_ids),
             "worker_count": len(workers),
             "host_run_count": len(host_runs),
             "active_lease_count": sum(1 for task in tasks if task.lease is not None and task.lease.status == "active"),
@@ -568,8 +589,12 @@ def build_agent_runtime_context_from_payload(
         target_asset_ids=target_asset_ids,
         host_run_id=host_run_id,
     )
+    mission_id = mission_id_for(engagement_id, host_run_id=host_run_id)
     return AgentRuntimeContext(
         engagement_id=engagement_id,
+        mission_id=mission_id,
+        conversation_id=session_id,
+        graph_run_id=graph_run_id_for(session_id),
         agent_role=agent_role,
         current_phase=current_phase,
         session_id=session_id,
@@ -600,9 +625,15 @@ def task_from_create_request(
     role = _agent_role(request.agent_role)
     worker_kind = request.worker_kind or _worker_kind_for_role(role, current_phase=request.phase or current_phase)
     task_id = _task_id("operator", role, worker_kind, request.title, uuid4().hex[:8])
+    session_id = request.conversation_id or _session_id(engagement_id, role, request.host_run_id)
+    mission_id = request.mission_id or mission_id_for(engagement_id, host_run_id=request.host_run_id)
     return AgentRuntimeTask(
         task_id=task_id,
         engagement_id=engagement_id,
+        mission_id=mission_id,
+        conversation_id=session_id,
+        graph_run_id=request.graph_run_id or graph_run_id_for(session_id),
+        parent_mission_id=request.parent_mission_id or (stage1_mission_id(engagement_id) if request.host_run_id else ""),
         agent_role=role,
         title=request.title,
         objective=request.objective,
@@ -614,7 +645,7 @@ def task_from_create_request(
         target_asset_ids=request.target_asset_ids,
         host_run_id=request.host_run_id,
         context_fingerprint=request.context_fingerprint,
-        session_id=_session_id(engagement_id, role, request.host_run_id),
+        session_id=session_id,
         priority=request.priority,
         next_action="Schedule this task when dependencies, scope, and resource budget are ready.",
         metadata=request.metadata,
@@ -761,6 +792,8 @@ def task_from_retry_request(
             "branch_id": branch_id,
             "source_task_id": source.task_id,
             "session_id": session_id,
+            "conversation_id": session_id,
+            "graph_run_id": graph_run_id_for(session_id, branch_id),
             "lease": None,
             "next_action": request.next_action.strip()
             or f"{title_prefix} branch from {source.task_id}; review prior blockers and continue with fresh context.",
@@ -845,8 +878,15 @@ def claimable_task_from_snapshot(
     if request.include_waiting_user:
         allowed_statuses.add("waiting_user")
     requested_assets = set(request.target_asset_ids)
+    paused_session_ids = {session.session_id for session in snapshot.sessions if session.status == "paused"}
     skipped: list[str] = []
     for task in sorted(snapshot.tasks, key=lambda item: (-item.priority, item.created_at, item.task_id)):
+        if task.session_id in paused_session_ids:
+            skipped.append(task.task_id)
+            continue
+        if _derived_projection_task_is_shadowed(task, snapshot.tasks):
+            skipped.append(task.task_id)
+            continue
         if task.status not in allowed_statuses:
             skipped.append(task.task_id)
             continue
@@ -884,12 +924,19 @@ def claimable_task_for_scheduler_tick(
     allowed_roles = set(request.agent_roles)
     allowed_kinds = set(request.worker_kinds)
     requested_assets = set(request.target_asset_ids)
+    paused_session_ids = {session.session_id for session in snapshot.sessions if session.status == "paused"}
     active_by_role: dict[str, int] = {}
     for task in snapshot.tasks:
         if task.lease is not None and task.lease.status == "active":
             active_by_role[task.agent_role] = active_by_role.get(task.agent_role, 0) + 1
     skipped: list[str] = []
     for task in sorted(snapshot.tasks, key=lambda item: (-item.priority, item.created_at, item.task_id)):
+        if task.session_id in paused_session_ids:
+            skipped.append(task.task_id)
+            continue
+        if _derived_projection_task_is_shadowed(task, snapshot.tasks):
+            skipped.append(task.task_id)
+            continue
         if task.status not in allowed_statuses:
             skipped.append(task.task_id)
             continue
@@ -1481,17 +1528,22 @@ def _derived_tasks(
     context_window: AgentRuntimeContextWindow,
 ) -> tuple[AgentRuntimeTask, ...]:
     root_id = _task_id("derived", "supervisor", "root", engagement_id)
+    root_session_id = _session_id(engagement_id, "supervisor", None)
+    root_mission_id = stage1_mission_id(engagement_id)
     tasks: list[AgentRuntimeTask] = [
         AgentRuntimeTask(
             task_id=root_id,
             engagement_id=engagement_id,
+            mission_id=root_mission_id,
+            conversation_id=root_session_id,
+            graph_run_id=graph_run_id_for(root_session_id),
             agent_role="supervisor",
             title="Supervisor runtime orchestration",
             objective="Track the two-stage engagement, route worker tasks, maintain user decision points, and keep context bounded.",
             status="running",
             phase=current_phase,
             worker_kind="supervisor",
-            session_id=_session_id(engagement_id, "supervisor", None),
+            session_id=root_session_id,
             context_fingerprint=_context_hash(context_window),
             priority=100,
             next_action=str((flow.get("recommended_actions") or ["Continue according to current phase."])[0]),
@@ -1501,10 +1553,16 @@ def _derived_tasks(
         if worker.worker_kind == "supervisor":
             continue
         task_id = worker.worker_id.replace("worker.", "task.")
+        session_id = _session_id(engagement_id, worker.agent_role, worker.host_run_id)
+        mission_id = mission_id_for(engagement_id, host_run_id=worker.host_run_id)
         tasks.append(
             AgentRuntimeTask(
                 task_id=task_id,
                 engagement_id=engagement_id,
+                mission_id=mission_id,
+                conversation_id=session_id,
+                graph_run_id=graph_run_id_for(session_id),
+                parent_mission_id=root_mission_id if worker.host_run_id else "",
                 agent_role=worker.agent_role,
                 title=_title(worker.worker_kind),
                 objective=worker.next_action or worker.output_contract,
@@ -1515,11 +1573,12 @@ def _derived_tasks(
                 target_asset_ids=worker.target_asset_ids,
                 host_run_id=worker.host_run_id,
                 context_fingerprint=_context_hash(context_window),
-                session_id=_session_id(engagement_id, worker.agent_role, worker.host_run_id),
+                session_id=session_id,
                 priority=_worker_priority(worker.worker_kind, status=worker.status),
                 next_action=worker.next_action,
                 blockers=tuple(flow.get("blockers") or ()) if worker.worker_kind == "supervisor" else (),
                 metadata={
+                    "source": "derived_projection",
                     "input_contract": worker.input_contract,
                     "output_contract": worker.output_contract,
                     "owns_attack_tools": worker.owns_attack_tools,
@@ -1530,6 +1589,29 @@ def _derived_tasks(
             )
         )
     return tuple(tasks)
+
+
+def _derived_projection_task_is_shadowed(
+    task: AgentRuntimeTask,
+    tasks: tuple[AgentRuntimeTask, ...],
+) -> bool:
+    """Keep derived tasks observable without letting them duplicate Graph work.
+
+    LangGraph production handlers materialize the authoritative executable
+    tasks. Derived tasks are a read-model fallback for phases that do not yet
+    have an explicit Graph task, so they must never be leased when a matching
+    production task exists (regardless of that task's current status).
+    """
+
+    if str(task.metadata.get("source") or "") != "derived_projection":
+        return False
+    return any(
+        candidate.task_id != task.task_id
+        and candidate.worker_kind == task.worker_kind
+        and candidate.host_run_id == task.host_run_id
+        and str(candidate.metadata.get("source") or "") == "agent_framework_service_handler"
+        for candidate in tasks
+    )
 
 
 def _explicit_tasks_from_events(
@@ -1760,14 +1842,49 @@ def _sessions_from_tasks(
     by_session: dict[str, list[AgentRuntimeTask]] = {}
     for task in tasks:
         by_session.setdefault(task.session_id or _session_id(engagement_id, task.agent_role, task.host_run_id), []).append(task)
-    evidence_refs = _evidence_refs_from_events(events)
-    checkpoint_refs = _checkpoint_refs_from_events(events)
     sessions: list[AgentRuntimeSession] = []
     for session_id, session_tasks in sorted(by_session.items()):
         root_task = sorted(session_tasks, key=lambda task: (task.parent_task_id is not None, -task.priority, task.created_at))[0]
+        conversation_id = root_task.conversation_id or session_id
+        mission_id = root_task.mission_id or mission_id_for(
+            engagement_id,
+            host_run_id=root_task.host_run_id,
+        )
+        graph_run_id = root_task.graph_run_id or graph_run_id_for(
+            root_task.conversation_id or session_id,
+            root_task.branch_id,
+        )
+        session_events = tuple(
+            event
+            for event in events
+            if event.conversation_id == conversation_id
+            or event.graph_run_id == graph_run_id
+            or (
+                event.mission_id == mission_id
+                and event.conversation_id is None
+                and event.graph_run_id is None
+            )
+            or (
+                root_task.host_run_id
+                and event.run_id == root_task.host_run_id
+                and event.conversation_id is None
+                and event.graph_run_id is None
+            )
+            or (
+                not event.conversation_id
+                and not event.mission_id
+                and not event.graph_run_id
+                and str(event.payload.get("session_id") or "") == session_id
+            )
+        )
+        evidence_refs = _evidence_refs_from_events(session_events)
+        checkpoint_refs = _checkpoint_refs_from_events(session_events)
         role_profile = _role_profile(role_profiles, root_task.agent_role)
         statuses = {task.status for task in session_tasks}
-        if "running" in statuses or "ready" in statuses:
+        session_paused = _session_is_explicitly_paused(events, session_id)
+        if session_paused:
+            status: Literal["planned", "active", "paused", "completed", "failed"] = "paused"
+        elif "running" in statuses or "ready" in statuses:
             status: Literal["planned", "active", "paused", "completed", "failed"] = "active"
         elif "waiting_user" in statuses or "deferred" in statuses or "blocked" in statuses:
             status = "paused"
@@ -1781,6 +1898,10 @@ def _sessions_from_tasks(
             AgentRuntimeSession(
                 session_id=session_id,
                 engagement_id=engagement_id,
+                mission_id=mission_id,
+                conversation_id=conversation_id,
+                graph_run_id=graph_run_id,
+                parent_mission_id=root_task.parent_mission_id,
                 agent_role=root_task.agent_role,
                 status=status,
                 root_task_id=root_task.task_id,
@@ -1788,8 +1909,8 @@ def _sessions_from_tasks(
                 model_route=_model_route(role_profile),
                 context_fingerprint=root_task.context_fingerprint or _context_hash(context_window),
                 context_window=context_window,
-                conversation_turn_count=sum(1 for event in events if _is_conversation_event(event)),
-                event_count=len(events),
+                conversation_turn_count=sum(1 for event in session_events if _is_conversation_event(event)),
+                event_count=len(session_events),
                 checkpoint_refs=checkpoint_refs,
                 evidence_refs=evidence_refs,
                 budget=_budget(role_profile),
@@ -1798,6 +1919,39 @@ def _sessions_from_tasks(
             )
         )
     return tuple(sessions)
+
+
+def _session_is_explicitly_paused(events: tuple[AgentEvent, ...], session_id: str) -> bool:
+    """Return the durable operator pause intent for one runtime session.
+
+    A running tool is allowed to finish safely, but the scheduler must not
+    claim another task until a later session_continued event clears the pause.
+    """
+
+    controls = tuple(
+        event
+        for event in events
+        if event.event_type in {"agent_runtime.session_paused", "agent_runtime.session_continued"}
+        and str(event.payload.get("session_id") or "") == session_id
+    )
+    if not controls:
+        return False
+    latest = max(controls, key=lambda event: (event.created_at, event.event_id))
+    return latest.event_type == "agent_runtime.session_paused"
+
+
+def _archived_session_ids(events: tuple[AgentEvent, ...]) -> tuple[str, ...]:
+    archived: dict[str, bool] = {}
+    for event in events:
+        if event.event_type == "agent_runtime.session_archived":
+            session_id = str(event.payload.get("session_id") or "").strip()
+            if session_id:
+                archived[session_id] = True
+        elif event.event_type == "agent_runtime.session_restored":
+            session_id = str(event.payload.get("session_id") or "").strip()
+            if session_id:
+                archived[session_id] = False
+    return tuple(sorted(session_id for session_id, value in archived.items() if value))
 
 
 def _link_child_tasks(tasks: tuple[AgentRuntimeTask, ...]) -> tuple[AgentRuntimeTask, ...]:
@@ -2331,8 +2485,7 @@ def _task_id(*parts: Any) -> str:
 
 
 def _session_id(engagement_id: str, role: str, host_run_id: str | None) -> str:
-    suffix = host_run_id or "main"
-    return _task_id("session", engagement_id, role, suffix)
+    return runtime_conversation_id(engagement_id, role, host_run_id)
 
 
 def _safe_part(value: str) -> str:

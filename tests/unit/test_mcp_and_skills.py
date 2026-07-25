@@ -84,7 +84,7 @@ class _FakeProvider:
         )()
 
 
-def _write_config(tmp_path: Path, *, mode: str = "safe_recon") -> Path:
+def _write_config(tmp_path: Path, *, mode: str = "safe_mode") -> Path:
     config = tmp_path / "lab.yaml"
     config.write_text(
         f"""
@@ -223,7 +223,7 @@ def test_mcp_bootstrap_tool_call_routes_to_registered_tool(tmp_path: Path) -> No
 
 
 def test_mcp_bootstrap_tool_call_blocks_hidden_operator_only_tool(tmp_path: Path) -> None:
-    config = _write_config(tmp_path, mode="full_lab")
+    config = _write_config(tmp_path, mode="open_mode")
 
     result = call_registered_tool(
         config_path=config,
@@ -317,7 +317,7 @@ def test_mcp_call_normalizes_model_argument_variants_before_policy_and_execution
         },
         execute=False,
         confirmed=True,
-        mode="standard_verify",
+        mode="manual_review",
     )
 
     gobuster_output = gobuster["structuredContent"]["output"]
@@ -346,7 +346,7 @@ def test_native_tool_runtime_client_lists_and_calls_tools(tmp_path: Path) -> Non
         store=store,
         session=session,
         scope=Scope(("192.168.78.130",), denied_hosts=("192.168.78.2",)),
-        mode="safe_recon",
+        mode="safe_mode",
         require_human_gate_for=("rce", "crash"),
         execute=False,
         confirmed=False,
@@ -379,7 +379,7 @@ def test_host_tool_runtime_manifest_describes_native_boundary(tmp_path: Path) ->
         registry=registry,
         config_path=config,
         tools_path="configs/tools.example.yaml",
-        config=HostToolRuntimeManifestConfig(phase="service_enumeration", mode="safe_recon"),
+        config=HostToolRuntimeManifestConfig(phase="service_enumeration", mode="safe_mode"),
         client_snapshot={"kind": "native_tool_runtime_client"},
     ).as_dict()
 
@@ -427,7 +427,7 @@ def test_tool_runtime_builder_defaults_to_first_party_native_client(tmp_path: Pa
         store=store,
         session=session,
         scope=Scope(("192.168.78.130",), denied_hosts=("192.168.78.2",)),
-        mode="safe_recon",
+        mode="safe_mode",
         require_human_gate_for=("rce", "crash"),
         execute=False,
         confirmed=False,
@@ -485,7 +485,7 @@ def test_stdio_mcp_client_spawns_detached_subprocess(tmp_path: Path, monkeypatch
         store=store,
         session=session,
         scope=Scope(("192.168.78.130",), denied_hosts=()),
-        mode="full_lab",
+        mode="open_mode",
         require_human_gate_for=(),
         execute=False,
         confirmed=True,
@@ -562,7 +562,7 @@ def test_mcp_prompts_expose_run_skill_and_metasploit_briefs(tmp_path: Path) -> N
     run_dir.mkdir(parents=True)
     state = RunState(
         run_id="run-1",
-        intent=RunIntent(mode="safe_recon", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="safe_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="report",
     )
@@ -603,7 +603,7 @@ def test_mcp_runtime_resources_include_run_index_and_session_snapshot(tmp_path: 
     run_dir.mkdir(parents=True)
     state = RunState(
         run_id="run-1",
-        intent=RunIntent(mode="safe_recon", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="safe_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="report",
     )
@@ -626,7 +626,7 @@ def test_mcp_resource_content_reads_runtime_views(tmp_path: Path) -> None:
     run_dir.mkdir(parents=True)
     state = RunState(
         run_id="run-1",
-        intent=RunIntent(mode="safe_recon", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="safe_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="report",
     )
@@ -653,7 +653,7 @@ def test_mcp_resource_read_structured_output_is_compact(tmp_path: Path) -> None:
     run_dir.mkdir(parents=True)
     state = RunState(
         run_id="run-big",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -747,7 +747,7 @@ def test_export_run_skill_creates_reusable_package(tmp_path: Path) -> None:
     run_dir.mkdir(parents=True)
     state = RunState(
         run_id="run-1",
-        intent=RunIntent(mode="safe_recon", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="safe_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="report",
         services=[
@@ -782,7 +782,7 @@ def test_skill_search_and_load_are_model_visible_internal_tools(tmp_path: Path) 
     run_dir.mkdir(parents=True)
     state = RunState(
         run_id="run-1",
-        intent=RunIntent(mode="safe_recon", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="safe_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="report",
         services=[
@@ -822,7 +822,7 @@ def test_skill_search_and_load_are_model_visible_internal_tools(tmp_path: Path) 
         load_tool,
         PolicyDecision(Decision.ALLOW, ("test",), ToolCall("skill_load", {"name": "pytest-active-skill", "skills_root": str(skills_root)})),
     )
-    target_state = RunState(run_id="run-2", intent=RunIntent(mode="safe_recon", target_input_type="direct_target"))
+    target_state = RunState(run_id="run-2", intent=RunIntent(mode="safe_mode", target_input_type="direct_target"))
     observe_tool_output(target_state, load_output)
 
     assert load_output.status == "success"
@@ -837,7 +837,7 @@ def test_cli_mcp_tools_and_skills_list(tmp_path: Path, capsys) -> None:
     run_dir.mkdir(parents=True)
     state = RunState(
         run_id="run-1",
-        intent=RunIntent(mode="safe_recon", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="safe_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="report",
         services=[
@@ -884,7 +884,7 @@ def test_cli_mcp_runtime_json_command_outputs_resources(tmp_path: Path, capsys) 
     run_dir.mkdir(parents=True)
     state = RunState(
         run_id="run-1",
-        intent=RunIntent(mode="safe_recon", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="safe_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="report",
     )
@@ -905,7 +905,7 @@ def test_cli_mcp_runtime_text_command_outputs_resources(tmp_path: Path, capsys) 
     run_dir.mkdir(parents=True)
     state = RunState(
         run_id="run-1",
-        intent=RunIntent(mode="safe_recon", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="safe_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="report",
     )
@@ -931,7 +931,7 @@ def test_cli_mcp_prompts_and_prompt_command(tmp_path: Path, capsys) -> None:
     run_dir.mkdir(parents=True)
     state = RunState(
         run_id="run-1",
-        intent=RunIntent(mode="safe_recon", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="safe_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="report",
     )
@@ -955,7 +955,7 @@ def test_cli_mcp_resources_and_resource_command(tmp_path: Path, capsys) -> None:
     run_dir.mkdir(parents=True)
     state = RunState(
         run_id="run-1",
-        intent=RunIntent(mode="safe_recon", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="safe_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="report",
     )
@@ -984,8 +984,8 @@ def test_cli_profiles_show_and_modes(tmp_path: Path, capsys) -> None:
 
     assert main(["--config", str(config), "profiles", "modes"]) == 0
     modes = capsys.readouterr().out
-    assert "safe_recon" in modes
-    assert "rce_confirm" in modes
+    assert "safe_mode" in modes
+    assert "manual_review" in modes
 
 
 def test_run_context_and_session_views_use_run_snapshots(tmp_path: Path, capsys) -> None:
@@ -1013,7 +1013,7 @@ def test_run_context_and_session_views_use_run_snapshots(tmp_path: Path, capsys)
 def test_run_dashboard_handles_missing_replay_summary() -> None:
     state = RunState(
         run_id="run-ui",
-        intent=RunIntent(mode="safe_recon", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="safe_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="report",
     )

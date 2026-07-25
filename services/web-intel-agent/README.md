@@ -14,7 +14,7 @@ Domain / CIDR / ASN
   -> AssetAssessmentPackage
 ```
 
-Hard boundary: this agent does not execute RCE, destructive tests, host control, persistence, credential exfiltration, or L4/L5 impact actions. It produces asset intelligence, Web/API attack surface, technology evidence, and safe vulnerability candidates for later Host Pentest handoff. Stage 2 handoff in the control plane requires approved targets to be covered by a Web surface assessment.
+Boundary: this agent owns Stage 1 asset intelligence and Web/API attack-surface work, so it does not execute Host control, RCE, Command Primitive, or L4/L5 actions itself. It produces asset intelligence, Web/API surface, technology evidence, and safe vulnerability candidates for later Host Pentest handoff. Web/domain handoff uses Web assessment coverage; explicit approved IP/service targets may enter direct Host review without forced Web assessment.
 
 Current implementation:
 

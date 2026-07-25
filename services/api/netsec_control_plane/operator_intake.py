@@ -25,7 +25,6 @@ OperatorStartPhase = Literal[
     "web_surface_assessment",
     "host_pentest_direct_review",
 ]
-OperatorOnlineSearchMode = Literal["auto", "enabled", "disabled"]
 OperatorSkillMode = Literal["auto", "manual", "disabled"]
 
 
@@ -53,7 +52,6 @@ class OperatorIntakeRequest(BaseModel):
         "operator_gated",
     ] = "auto"
     knowledge_enabled: bool = True
-    online_search: OperatorOnlineSearchMode = "auto"
     skill_mode: OperatorSkillMode = "auto"
     use_context_cache: bool = True
     max_knowledge_hits: int = Field(default=6, ge=1, le=12)
@@ -97,7 +95,7 @@ class OperatorRuntimeConfigPlan(BaseModel):
     model_roles: tuple[RoleModelProviderStatus, ...] = Field(default_factory=tuple)
     selected_entry_role: ModelAgentRole
     knowledge_default: Literal["enabled", "disabled"]
-    online_search_default: OperatorOnlineSearchMode
+    network_context_default: Literal["builtin_direct_http"]
     skill_loading_default: OperatorSkillMode
     use_context_cache: bool
     response_language: ResponseLanguage = "en-US"
@@ -115,7 +113,7 @@ class OperatorInteractionCard(BaseModel):
         "confirm_scope",
         "configure_model",
         "select_skills",
-        "enable_online_search",
+        "connect_knowledge",
         "run_passive_discovery",
         "approve_assets",
         "run_web_surface_probe",
@@ -160,7 +158,6 @@ def build_operator_intake_plan(
     model_roles: Sequence[RoleModelProviderStatus] = (),
     approved_skill_names: Sequence[str] = (),
     knowledge_source_count: int = 0,
-    online_search_configured: bool = False,
     llm_router: LLMIntakeRouter | None = None,
 ) -> OperatorIntakePlan:
     intake_route = route_operator_intake(
@@ -189,7 +186,10 @@ def build_operator_intake_plan(
         quotas = quotas.model_copy(update={"deep_test_targets": request.deep_test_target_budget})
     root_domains, cidrs, asns = _split_allowed_roots(roots)
     engagement_request = EngagementCreateRequest(
-        engagement_id=request.engagement_id or _engagement_id_for_message(request.message),
+        # Planning a natural-language request creates a fresh user task by
+        # default. The Web client passes this planned ID back to commit as an
+        # idempotency key; identical prompts must not reopen historical tasks.
+        engagement_id=request.engagement_id or _new_engagement_id(),
         root_domains=root_domains,
         cidrs=cidrs,
         asns=asns,
@@ -206,7 +206,6 @@ def build_operator_intake_plan(
         model_roles=model_roles,
         selected_entry_role=selected_entry_role,
         knowledge_source_count=knowledge_source_count,
-        online_search_configured=online_search_configured,
     )
     passive_profile = _passive_profile_for_plan(start_phase, targets)
     web_probe_profile = _web_probe_profile_for_plan(start_phase, targets)
@@ -224,11 +223,8 @@ def build_operator_intake_plan(
         model_roles=model_roles,
         approved_skill_names=approved_skill_names,
         knowledge_source_count=knowledge_source_count,
-        online_search_configured=online_search_configured,
     )
     next_actions = _next_actions_for_start_phase(start_phase)
-    if request.online_search == "enabled" and not online_search_configured:
-        warnings.append(_localized_text(request, "已请求联网搜索，但未检测到已配置搜索 connector；Knowledge 仍保持启用。", "Online search was requested but no configured search connector was detected; Knowledge remains enabled."))
     if request.knowledge_enabled and knowledge_source_count == 0:
         warnings.append(_localized_text(request, "Knowledge 已启用，但控制面当前没有可用的已索引知识源计数。", "Knowledge is enabled, but the runtime catalog currently has no indexed source count from the control plane."))
     if request.skill_mode != "disabled" and not approved_skill_names:
@@ -466,13 +462,13 @@ def _risk_mode_for_request(request: OperatorIntakeRequest, targets: Sequence[Ope
     if request.risk_mode is not None:
         return request.risk_mode
     lowered = request.message.lower()
-    if any(word in lowered for word in ("full_lab", "l5", "impact", "打到shell", "拿到shell", "getshell")):
-        return RiskMode.FULL_LAB
+    if any(word in lowered for word in ("open_mode", "l5", "impact", "打到shell", "拿到shell", "getshell")):
+        return RiskMode.OPEN_MODE
     if any(word in lowered for word in ("rce", "shell", "exploit", "利用", "getshell")):
-        return RiskMode.RCE_CONFIRM
+        return RiskMode.MANUAL_REVIEW
     if any(target.target_type in {"cidr", "asn"} for target in targets):
-        return RiskMode.SAFE_RECON
-    return RiskMode.STANDARD_VERIFY
+        return RiskMode.SAFE_MODE
+    return RiskMode.MANUAL_REVIEW
 
 
 def _start_phase_for_request(request: OperatorIntakeRequest, targets: Sequence[OperatorIntakeTarget]) -> OperatorStartPhase:
@@ -525,17 +521,12 @@ def _runtime_config_plan(
     model_roles: Sequence[RoleModelProviderStatus],
     selected_entry_role: ModelAgentRole,
     knowledge_source_count: int,
-    online_search_configured: bool,
 ) -> OperatorRuntimeConfigPlan:
     return OperatorRuntimeConfigPlan(
         model_roles=tuple(model_roles),
         selected_entry_role=selected_entry_role,
         knowledge_default="enabled" if request.knowledge_enabled else "disabled",
-        online_search_default=(
-            "enabled"
-            if request.online_search == "enabled" or (request.online_search == "auto" and online_search_configured)
-            else request.online_search
-        ),
+        network_context_default="builtin_direct_http",
         skill_loading_default=request.skill_mode,
         use_context_cache=request.use_context_cache,
         response_language=request.response_language,
@@ -607,7 +598,7 @@ def _agent_context_defaults(
         "autonomy_mode_override": autonomy_mode,
         "max_knowledge_hits": request.max_knowledge_hits,
         "max_skill_recommendations": request.max_skill_recommendations,
-        "include_untrusted_knowledge": request.online_search != "disabled",
+        "include_untrusted_knowledge": True,
         "include_expired_knowledge": False,
         "start_phase_hint": start_phase,
         "port_hints": list(extracted_ports),
@@ -629,7 +620,6 @@ def _confirmation_cards(
     model_roles: Sequence[RoleModelProviderStatus],
     approved_skill_names: Sequence[str],
     knowledge_source_count: int,
-    online_search_configured: bool,
 ) -> tuple[OperatorInteractionCard, ...]:
     cards: list[OperatorInteractionCard] = [
         OperatorInteractionCard(
@@ -688,26 +678,9 @@ def _confirmation_cards(
                     f"Knowledge 默认启用；当前 catalog 快照包含 {knowledge_source_count} 个 source。",
                     f"Knowledge is enabled by default; current catalog snapshot reports {knowledge_source_count} source(s).",
                 ),
-                action_type="enable_online_search" if request.online_search != "disabled" else "select_skills",
+                action_type="connect_knowledge",
                 required=False,
-                options=("use_current_catalog", "import_more_knowledge", "reindex"),
-            )
-        )
-    if request.online_search != "disabled":
-        cards.append(
-            OperatorInteractionCard(
-                card_id="online_search",
-                title=_localized_text(request, "联网搜索模式", "Online search mode"),
-                summary=_localized_text(
-                    request,
-                    "联网搜索会作为带引用的不可信上下文使用。"
-                    + ("已检测到 connector 配置。" if online_search_configured else "尚未检测到已配置 connector。"),
-                    "Online search is planned as untrusted cited context. "
-                    + ("A connector appears configured." if online_search_configured else "No configured connector was detected yet."),
-                ),
-                action_type="enable_online_search",
-                required=False,
-                options=("auto", "disable_for_this_run", "configure_connector"),
+                options=("use_current_catalog", "import_more_knowledge", "reindex", "direct_http_ready"),
             )
         )
     if start_phase == "asset_discovery":
@@ -929,11 +902,11 @@ def _has_domain_scope(targets: Sequence[OperatorIntakeTarget]) -> bool:
 
 def _looks_like_lab_request(message: str) -> bool:
     lowered = message.lower()
-    return any(word in lowered for word in ("lab", "靶场", "本地", "内网", "授权实验", "full_lab"))
+    return any(word in lowered for word in ("lab", "靶场", "本地", "内网", "授权实验", "open_mode"))
 
 
-def _engagement_id_for_message(message: str) -> str:
-    return f"eng_{hashlib.sha256(_normalized_goal(message).encode('utf-8')).hexdigest()[:16]}"
+def _new_engagement_id() -> str:
+    return f"eng_{uuid4().hex[:20]}"
 
 
 def _normalized_goal(message: str) -> str:

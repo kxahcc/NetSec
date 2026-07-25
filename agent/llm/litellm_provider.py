@@ -109,6 +109,8 @@ def litellm_model_name(provider: str, model: str) -> str:
     prefix = {
         "anthropic": "anthropic",
         "claude": "anthropic",
+        "azure": "azure",
+        "azure_openai": "azure",
         "deepseek": "deepseek",
         "deepseek_official": "deepseek",
         "gemini": "gemini",
@@ -116,12 +118,31 @@ def litellm_model_name(provider: str, model: str) -> str:
         "google_gemini": "gemini",
         "dashscope": "dashscope",
         "qwen": "dashscope",
+        "qwen_dashscope": "dashscope",
         "alibaba_dashscope": "dashscope",
         "moonshot": "moonshot",
         "kimi": "moonshot",
         "zhipu": "zhipu",
         "glm": "zhipu",
         "siliconflow": "siliconflow",
+        "volcengine": "volcengine",
+        "doubao": "volcengine",
+        "doubao_ark": "volcengine",
+        "ark": "volcengine",
+        "bytedance": "volcengine",
+        "groq": "groq",
+        "mistral": "mistral",
+        "cohere": "cohere",
+        "together": "together_ai",
+        "together_ai": "together_ai",
+        "fireworks": "fireworks_ai",
+        "fireworks_ai": "fireworks_ai",
+        "xai": "xai",
+        "grok": "xai",
+        "bedrock": "bedrock",
+        "aws_bedrock": "bedrock",
+        "replicate": "replicate",
+        "perplexity": "perplexity",
         "openrouter": "openrouter",
         "ollama": "ollama",
         "local_ollama": "ollama",
@@ -138,6 +159,14 @@ def litellm_custom_provider(provider: str) -> str | None:
     normalized = provider_key(provider)
     if normalized in {"openai_compatible", "vllm", "lmstudio"}:
         return "openai"
+    if normalized in {"azure_openai"}:
+        return "azure"
+    if normalized in {"doubao", "doubao_ark", "ark", "bytedance"}:
+        return "volcengine"
+    if normalized in {"grok"}:
+        return "xai"
+    if normalized in {"aws_bedrock"}:
+        return "bedrock"
     return None
 
 

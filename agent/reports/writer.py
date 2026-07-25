@@ -732,9 +732,9 @@ def _outcome_assessment(state: RunState) -> list[str]:
             "L3 is not exploitation success; command primitive/L4/L5 evidence must be assessed separately."
         )
     else:
-        if state.intent.mode == "safe_recon":
-            lines.append("- L3 attack surface not reached: `safe_recon` may stop after low-risk discovery/hypothesis without testing candidate paths.")
-        elif state.intent.mode in {"standard_verify", "rce_confirm", "crash_confirm", "full_lab"}:
+        if state.intent.mode == "safe_mode":
+            lines.append("- L3 attack surface not reached: `safe_mode` may stop after low-risk discovery/hypothesis without testing candidate paths.")
+        elif state.intent.mode in {"manual_review", "manual_review", "manual_review", "open_mode"}:
             lines.append(
                 f"- L3 attack surface not reached: `{state.intent.mode}` permits attack-surface testing, but no validated candidate-path evidence was recorded in RunState. "
                 "Review parser output, tool feedback, and model hypotheses for a possible state-update gap."
@@ -747,16 +747,16 @@ def _outcome_assessment(state: RunState) -> list[str]:
         if _is_validation_boundary(state):
             lines.append(
                 "- L4 control not reached because the current mode is a validation boundary, not because the run failed. "
-                "`standard_verify` is designed to stop after L3 attack-surface evidence unless the operator resumes in `rce_confirm` or `full_lab`."
+                "`manual_review` is designed to stop after L3 attack-surface evidence unless the operator resumes in `manual_review` or `open_mode`."
             )
-        elif state.intent.mode == "full_lab":
+        elif state.intent.mode == "open_mode":
             lines.append(
-                "- L4 control not reached: `full_lab` would allow registered control/session actions inside the authorized scope, "
+                "- L4 control not reached: `open_mode` would allow registered control/session actions inside the authorized scope, "
                 "but no feedback-capable session, remote output, or target-readable proof readback was recorded."
             )
-        elif state.intent.mode == "rce_confirm":
+        elif state.intent.mode == "manual_review":
             lines.append(
-                "- L4 control not reached: `rce_confirm` permits RCE/control attempts through registered gated tools, "
+                "- L4 control not reached: `manual_review` permits RCE/control attempts through registered gated tools, "
                 "but no feedback-capable control/session evidence was recorded."
             )
         else:
@@ -764,22 +764,22 @@ def _outcome_assessment(state: RunState) -> list[str]:
     if state.summary.command_primitive:
         lines.append(
             "- Command primitive reached: target command execution produced hard external evidence, such as a target-source callback or equivalent proof. "
-            "This can support L5 impact attempts in `full_lab` even when L4 session/control remains false."
+            "This can support L5 impact attempts in `open_mode` even when L4 session/control remains false."
         )
     if state.summary.l5_impact:
         lines.append("- L5 impact reached: explicit target-impact evidence is recorded, such as service stop/crash, reboot/shutdown, file/data impact, or before/after target-state change.")
         if state.summary.impact_without_session:
             lines.append("- L5 impact was achieved through a command primitive without a feedback-capable L4 session/control channel.")
     else:
-        if state.intent.mode == "full_lab":
+        if state.intent.mode == "open_mode":
             lines.append(
-                "- L5 impact not reached: `full_lab` can continue toward impact validation inside the authorized lab, "
+                "- L5 impact not reached: `open_mode` can continue toward impact validation inside the authorized lab, "
                 "but no structured impact evidence was recorded."
             )
-        elif state.intent.mode == "crash_confirm":
-            lines.append("- L5 impact not reached: `crash_confirm` requires explicit impact evidence and snapshot-aware execution.")
+        elif state.intent.mode == "manual_review":
+            lines.append("- L5 impact not reached: `manual_review` requires explicit impact evidence and snapshot-aware execution.")
         else:
-            lines.append("- L5 impact not reached: impact actions remain gated and should require snapshot recovery planning.")
+            lines.append("- L5 impact not reached: impact execution follows the selected risk mode and should preserve before/after recovery evidence.")
     if state.last_control_action:
         lines.append(f"- Last model control action: `{state.last_control_action}`.")
     if state.last_control_reason:
@@ -834,26 +834,26 @@ def _resume_guidance(state: RunState) -> list[str]:
         f"- Review status with: `python -m agent runs status {state.run_id}`",
         f"- Export evidence bundle with: `python -m agent runs bundle {state.run_id}`",
     ]
-    if state.summary.l2_hypothesis and not state.summary.l3_validation and state.intent.mode == "safe_recon":
-        lines.append("- To test candidate attack surfaces non-destructively, consider `standard_verify` mode after confirming scope and snapshot state.")
-    if state.summary.l2_hypothesis and not state.summary.l3_validation and state.intent.mode in {"standard_verify", "rce_confirm", "crash_confirm", "full_lab"}:
+    if state.summary.l2_hypothesis and not state.summary.l3_validation and state.intent.mode == "safe_mode":
+        lines.append("- To test candidate attack surfaces non-destructively, consider `manual_review` mode after confirming scope and snapshot state.")
+    if state.summary.l2_hypothesis and not state.summary.l3_validation and state.intent.mode in {"manual_review", "manual_review", "manual_review", "open_mode"}:
         lines.append(
             f"- `{state.intent.mode}` should be able to identify/test candidate attack surfaces. Review `runs trace`, `runs context`, and parser findings before treating this as complete."
         )
-    if state.intent.mode in {"rce_confirm", "full_lab"} and state.summary.l3_validation and not state.summary.l4_control:
+    if state.intent.mode in {"manual_review", "open_mode"} and state.summary.l3_validation and not state.summary.l4_control:
         lines.append(
             f"- To continue toward L4 control across unresolved attack surfaces: `python -m agent runs resume {state.run_id} --mode {state.intent.mode} --execute --live --rich --max-steps 24`"
         )
-    if state.intent.mode in {"crash_confirm", "full_lab"} and state.summary.l4_control and not state.summary.l5_impact:
+    if state.intent.mode in {"manual_review", "open_mode"} and state.summary.l4_control and not state.summary.l5_impact:
         lines.append(
             f"- To continue toward L5 impact validation: `python -m agent runs resume {state.run_id} --mode {state.intent.mode} --execute --live --rich --max-steps 24`"
         )
     if _is_validation_boundary(state):
         lines.extend(
             [
-                "- Current mode boundary: `standard_verify` reached L3 attack-surface evidence and will not perform RCE/control actions.",
-                f"- To continue toward L4 control with interactive confirmation: `python -m agent runs resume {state.run_id} --mode rce_confirm --execute --live --rich --interactive-gates --max-steps 24`",
-                f"- In a fully isolated owned lab, to continue without extra risk gates inside the authorized scope: `python -m agent runs resume {state.run_id} --mode full_lab --execute --live --rich --max-steps 24`",
+                "- Current mode boundary: `manual_review` reached L3 attack-surface evidence and will not perform RCE/control actions.",
+                f"- To continue toward L4 control with interactive confirmation: `python -m agent runs resume {state.run_id} --mode manual_review --execute --live --rich --interactive-gates --max-steps 24`",
+                f"- In a fully isolated owned lab, to continue without extra risk gates inside the authorized scope: `python -m agent runs resume {state.run_id} --mode open_mode --execute --live --rich --max-steps 24`",
             ]
         )
     if state.gates and not any(gate.confirmed for gate in state.gates):
@@ -1007,7 +1007,7 @@ def _load_llm_usage_snapshot(run_dir: Path) -> dict[str, Any]:
 
 def _is_validation_boundary(state: RunState) -> bool:
     return (
-        state.intent.mode == "standard_verify"
+        state.intent.mode == "manual_review"
         and state.summary.l3_validation
         and not state.summary.l4_control
     )

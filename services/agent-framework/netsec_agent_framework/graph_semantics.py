@@ -161,4 +161,4 @@ def _has_target_selection_basis(state: NetSecAgentGlobalState) -> bool:
     ready_ids = metadata.get("stage2_ready_asset_ids")
     if isinstance(ready_ids, (list, tuple, set)) and any(str(item).strip() for item in ready_ids):
         return True
-    return bool(state.approved_asset_ids)
+    return False

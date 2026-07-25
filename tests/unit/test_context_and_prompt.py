@@ -20,7 +20,7 @@ def test_build_decision_context_contains_model_ready_fields(tmp_path: Path) -> N
     registry = ToolRegistry.from_file("configs/tools.example.yaml")
     state = RunState(
         run_id="test",
-        intent=RunIntent(mode="safe_recon", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="safe_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
     )
 
@@ -43,7 +43,7 @@ def test_prompt_context_omits_stable_prefix_and_slims_tool_details(tmp_path: Pat
     registry = ToolRegistry.from_file("configs/tools.example.yaml")
     state = RunState(
         run_id="test",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -79,7 +79,7 @@ def test_prompt_context_omits_stable_prefix_and_slims_tool_details(tmp_path: Pat
 def test_run_overview_separates_total_turns_from_current_budget() -> None:
     state = RunState(
         run_id="test",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         llm_turn_count=42,
         step_budget=32,
@@ -96,7 +96,7 @@ def test_build_decision_context_includes_memory_and_gates() -> None:
     registry = ToolRegistry.from_file("configs/tools.example.yaml")
     state = RunState(
         run_id="test",
-        intent=RunIntent(mode="safe_recon", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="safe_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="validation",
         step_index=3,
@@ -110,7 +110,7 @@ def test_build_decision_context_includes_memory_and_gates() -> None:
                 action="request_human_gate",
                 tool_id="metasploit_exploit",
                 phase="validation",
-                mode="rce_confirm",
+                mode="manual_review",
                 target="192.168.78.130",
                 risk_level="critical",
                 reason="confirm before RCE",
@@ -135,11 +135,11 @@ def test_build_decision_context_includes_memory_and_gates() -> None:
     assert context["session_recap"]["session"]["latest_step_index"] == 3
 
 
-def test_full_lab_context_targets_full_chain_not_validation_stop() -> None:
+def test_open_mode_context_targets_full_chain_not_validation_stop() -> None:
     registry = ToolRegistry.from_file("configs/tools.example.yaml")
     state = RunState(
         run_id="test",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="validation",
     )
@@ -156,7 +156,7 @@ def test_full_lab_context_targets_full_chain_not_validation_stop() -> None:
     context = build_decision_context(state, Scope(("192.168.78.130",)), registry, max_steps=16, remaining_steps=8)
 
     window = context["working_window"]
-    assert "Full-lab objective" in window["response_contract"]["mode_completion_target"]["target"]
+    assert "Open-mode objective" in window["response_contract"]["mode_completion_target"]["target"]
     assert "rce_confirmation" in window["response_contract"]["phase_transition_hint"]
     assert "coverage_gaps" in window["attack_chain"]
     assert any("remote command output" in item and "target-readable proof file" in item for item in window["attack_chain"]["coverage_gaps"])
@@ -168,7 +168,7 @@ def test_positive_l3_context_exposes_primary_control_path_and_budget_guard(tmp_p
     registry = ToolRegistry.from_file("configs/tools.example.yaml")
     state = RunState(
         run_id="test",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="validation",
     )
@@ -212,7 +212,7 @@ def test_positive_l3_context_exposes_primary_control_path_and_budget_guard(tmp_p
 def test_primary_control_path_prefers_operator_attack_surface_focus() -> None:
     state = RunState(
         run_id="test",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -260,7 +260,7 @@ def test_prompt_delta_slims_primary_path_and_proof_attempt_evidence(tmp_path: Pa
     registry = ToolRegistry.from_file("configs/tools.example.yaml")
     state = RunState(
         run_id="test",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -310,7 +310,7 @@ def test_metasploit_delivery_context_keeps_primary_cve_port_and_module(tmp_path:
     registry = ToolRegistry.from_file("configs/tools.example.yaml")
     state = RunState(
         run_id="test",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -369,7 +369,7 @@ def test_rce_confirmation_context_prefers_small_command_proof_first(tmp_path: Pa
     registry = ToolRegistry.from_file("configs/tools.example.yaml")
     state = RunState(
         run_id="test",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -385,11 +385,11 @@ def test_rce_confirmation_context_prefers_small_command_proof_first(tmp_path: Pa
     assert "target-readable proof file" in context["working_window"]["response_contract"]["phase_transition_hint"].lower()
 
 
-def test_full_lab_context_targets_l5_after_l4_control(tmp_path: Path) -> None:
+def test_open_mode_context_targets_l5_after_l4_control(tmp_path: Path) -> None:
     registry = ToolRegistry.from_file("configs/tools.example.yaml")
     state = RunState(
         run_id="test",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -401,8 +401,8 @@ def test_full_lab_context_targets_l5_after_l4_control(tmp_path: Path) -> None:
     context = build_decision_context(state, Scope(("192.168.78.130",)), registry, max_steps=48, remaining_steps=12)
     target = context["working_window"]["response_contract"]["mode_completion_target"]
 
-    assert target["mode"] == "full_lab"
-    assert "Full-lab objective" in target["target"]
+    assert target["mode"] == "open_mode"
+    assert "Open-mode objective" in target["target"]
     assert target["missing"] == ["impact"]
 
 
@@ -410,7 +410,7 @@ def test_context_exposes_kali_shell_workspace_for_parallel_proof_roles(tmp_path:
     registry = ToolRegistry.from_file("configs/tools.example.yaml")
     state = RunState(
         run_id="test",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -473,7 +473,7 @@ def test_l3_attack_surface_queue_exposes_multiple_candidate_paths() -> None:
     registry = ToolRegistry.from_file("configs/tools.example.yaml")
     state = RunState(
         run_id="test",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -527,7 +527,7 @@ def test_fast_port_scan_context_requires_service_version_followup() -> None:
     registry = ToolRegistry.from_file("configs/tools.example.yaml")
     state = RunState(
         run_id="test",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="service_enumeration",
     )
@@ -573,7 +573,7 @@ def test_ttp_playbooks_include_operator_reference_command_skeletons() -> None:
     registry = ToolRegistry.from_file("configs/tools.example.yaml")
     state = RunState(
         run_id="test",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -593,7 +593,7 @@ def test_prompt_delta_surfaces_focused_log4j_channel_playbook() -> None:
     registry = ToolRegistry.from_file("configs/tools.example.yaml")
     state = RunState(
         run_id="test",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -621,7 +621,7 @@ def test_prompt_delta_surfaces_focused_activemq_oob_playbook() -> None:
     registry = ToolRegistry.from_file("configs/tools.example.yaml")
     state = RunState(
         run_id="test",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -649,7 +649,7 @@ def test_fast_targeted_unknown_service_does_not_force_hypothesis_synthesis() -> 
     registry = ToolRegistry.from_file("configs/tools.example.yaml")
     state = RunState(
         run_id="test",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="validation",
     )
@@ -682,7 +682,7 @@ def test_fast_targeted_unknown_service_does_not_force_hypothesis_synthesis() -> 
 def test_has_unresolved_attack_surfaces_requires_l3_attack_surface_when_l4_missing() -> None:
     state = RunState(
         run_id="test",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -704,7 +704,7 @@ def test_phase_aliases_share_validation_memory_and_context() -> None:
     registry = ToolRegistry.from_file("configs/tools.example.yaml")
     state = RunState(
         run_id="test",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="vulnerability_validation",
     )
@@ -720,7 +720,7 @@ def test_attack_path_manager_marks_repeated_no_session_and_context_guides_switch
     registry = ToolRegistry.from_file("configs/tools.example.yaml")
     state = RunState(
         run_id="test",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -830,7 +830,7 @@ def test_attack_path_manager_guides_listener_conflict_and_invalid_payload() -> N
     registry = ToolRegistry.from_file("configs/tools.example.yaml")
     state = RunState(
         run_id="test",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -892,7 +892,7 @@ def test_attack_path_manager_guides_listener_conflict_and_invalid_payload() -> N
 def test_local_script_error_does_not_exhaust_attack_path_retry_budget() -> None:
     state = RunState(
         run_id="test",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -950,7 +950,7 @@ def test_payload_delivery_creates_active_control_proof_attempt_in_context() -> N
     registry = ToolRegistry.from_file("configs/tools.example.yaml")
     state = RunState(
         run_id="test",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -997,7 +997,7 @@ def test_context_tells_model_to_try_bounded_credentials_before_operator_password
     registry = ToolRegistry.from_file("configs/tools.example.yaml")
     state = RunState(
         run_id="test",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -1023,7 +1023,7 @@ def test_context_tells_model_to_try_bounded_credentials_before_operator_password
 def test_observer_marks_validation_progress_from_evidence() -> None:
     state = RunState(
         run_id="test",
-        intent=RunIntent(mode="safe_recon", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="safe_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
     )
     output = ToolOutput(
@@ -1058,7 +1058,7 @@ def test_observer_marks_validation_progress_from_evidence() -> None:
 def test_resource_read_feedback_is_prompt_slimmed() -> None:
     state = RunState(
         run_id="test",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="rce_confirmation",
     )
@@ -1126,7 +1126,7 @@ def test_resource_read_feedback_is_prompt_slimmed() -> None:
 def test_httpx_missing_requested_url_adds_observation_packet_fallback() -> None:
     state = RunState(
         run_id="test",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="web_enumeration",
     )
@@ -1165,7 +1165,7 @@ def test_httpx_missing_requested_url_adds_observation_packet_fallback() -> None:
 def test_tool_result_envelope_is_model_facing_and_marks_refreshable_scan_superseded() -> None:
     state = RunState(
         run_id="test",
-        intent=RunIntent(mode="safe_recon", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="safe_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="web_enumeration",
     )
@@ -1242,7 +1242,7 @@ def test_salient_observation_selection_prefers_phase_relevant_entries() -> None:
     registry = ToolRegistry.from_file("configs/tools.example.yaml")
     state = RunState(
         run_id="test",
-        intent=RunIntent(mode="safe_recon", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="safe_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="validation",
     )

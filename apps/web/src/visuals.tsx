@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 
+import { useI18n } from "./i18n";
 import type { AssetGraphEdge, AssetGraphLayoutNode, AssetGraphNode, AssetGraphResponse, FlowStateResponse } from "./types";
 
 function shortLabel(value: string, maxLength = 30): string {
@@ -20,6 +21,39 @@ function statusTone(status?: string | null): string {
     return "danger";
   }
   return "neutral";
+}
+
+function graphStatusLabel(value: string | null | undefined, L: (zh: string, en: string) => string): string {
+  const normalized = String(value || "").toLowerCase();
+  const labels: Record<string, [string, string]> = {
+    candidate: ["待审批", "Pending review"],
+    prepared: ["已准备", "Prepared"],
+    approved: ["已批准", "Approved"],
+    active: ["执行中", "Active"],
+    ready: ["就绪", "Ready"],
+    running: ["运行中", "Running"],
+    blocked: ["阻塞", "Blocked"],
+    rejected: ["已拒绝", "Rejected"],
+    failed: ["失败", "Failed"],
+    cancelled: ["已取消", "Cancelled"],
+    succeeded: ["完成", "Succeeded"],
+  };
+  const label = labels[normalized];
+  return label ? L(label[0], label[1]) : String(value || "").replace(/_/g, " ");
+}
+
+function graphRelationLabel(value: string | null | undefined, L: (zh: string, en: string) => string): string {
+  const normalized = String(value || "").toLowerCase();
+  const labels: Record<string, [string, string]> = {
+    hosts_service: ["承载 Web 服务", "hosts Web service"],
+    resolves_to: ["解析到", "resolves to"],
+    cname_to: ["CNAME 指向", "CNAME to"],
+    redirects_to: ["跳转到", "redirects to"],
+    belongs_to_asn: ["归属 ASN", "belongs to ASN"],
+    certificate_names: ["证书关联", "certificate names"],
+  };
+  const label = labels[normalized];
+  return label ? L(label[0], label[1]) : String(value || L("关系", "relation")).replace(/_/g, " ");
 }
 
 function nodeKind(node: AssetGraphNode): AssetGraphLayoutNode["kind"] {
@@ -123,7 +157,10 @@ function GraphNodePill({
   selected: boolean;
   onClick?: () => void;
 }) {
-  const title = `${node.label}${node.status ? ` · ${node.status}` : ""}`;
+  const { locale } = useI18n();
+  const L = (zh: string, en: string) => (locale === "zh-CN" ? zh : en);
+  const nodeStatus = graphStatusLabel(node.status, L);
+  const title = `${node.label}${node.status ? ` · ${nodeStatus}` : ""}`;
   const tone = statusTone(node.status);
   const className = ["graph-node", node.kind, selected ? "selected" : "", tone].filter(Boolean).join(" ");
 
@@ -136,7 +173,7 @@ function GraphNodePill({
           {shortLabel(node.label, 28)}
         </text>
         <text className="graph-meta" textAnchor="middle" y={16}>
-          web service
+          {L("Web 服务", "web service")}
         </text>
       </g>
     );
@@ -163,7 +200,7 @@ function GraphNodePill({
       </text>
       {node.status && (
         <text className="graph-meta graph-node-status" textAnchor="middle" y={52}>
-          {node.status}
+          {nodeStatus}
         </text>
       )}
     </g>
@@ -179,21 +216,23 @@ export function AssetGraphViz({
   selectedAssetIds: string[];
   onToggleAsset: (assetId: string) => void;
 }) {
+  const { locale } = useI18n();
+  const L = (zh: string, en: string) => (locale === "zh-CN" ? zh : en);
   const layout = useMemo(() => (graph ? layoutGraph(graph) : null), [graph]);
 
   if (!graph || !layout) {
-    return <p className="empty">Run Web surface probe after asset approval to populate the asset graph.</p>;
+    return <p className="empty">{L("批准资产并运行 Web 探测后会生成资产关系图。", "Run Web surface probe after asset approval to populate the asset graph.")}</p>;
   }
 
   return (
     <div className="graph-shell">
       <div className="graph-legend">
-        <span className="graph-chip asset">asset</span>
-        <span className="graph-chip service">web service</span>
-        <span className="graph-chip external">external ref</span>
-        <span className="graph-chip selected">selected</span>
+        <span className="graph-chip asset">{L("资产", "asset")}</span>
+        <span className="graph-chip service">{L("Web 服务", "web service")}</span>
+        <span className="graph-chip external">{L("外部引用", "external ref")}</span>
+        <span className="graph-chip selected">{L("已选择", "selected")}</span>
       </div>
-      <svg className="graph-canvas" viewBox="0 0 1000 560" role="img" aria-label="Asset relation graph">
+      <svg className="graph-canvas" viewBox="0 0 1000 560" role="img" aria-label={L("资产关系图", "Asset relation graph")}>
         <defs>
           <marker id="graph-arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
             <path d="M 0 0 L 10 5 L 0 10 z" />
@@ -202,7 +241,7 @@ export function AssetGraphViz({
         {layout.edges.map((edge) => (
           <g key={edge.edge_id} className="graph-edge" opacity={edge.opacity}>
             <path d={edge.path} markerEnd="url(#graph-arrow)" />
-            <title>{`${edge.relation_type} · confidence ${edge.confidence.toFixed(2)}`}</title>
+            <title>{`${graphRelationLabel(edge.relation_type, L)} · ${L("置信度", "confidence")} ${edge.confidence.toFixed(2)}`}</title>
           </g>
         ))}
         {layout.nodes.map((node) => (
@@ -215,9 +254,9 @@ export function AssetGraphViz({
         ))}
       </svg>
       <div className="graph-footer">
-        <span>{graph.nodes.length} nodes</span>
-        <span>{graph.edges.length} relations</span>
-        <span>{selectedAssetIds.length} selected asset(s)</span>
+        <span>{graph.nodes.length} {L("节点", "nodes")}</span>
+        <span>{graph.edges.length} {L("关系", "relations")}</span>
+        <span>{L(`已选择 ${selectedAssetIds.length} 个资产`, `${selectedAssetIds.length} selected asset(s)`)}</span>
       </div>
     </div>
   );

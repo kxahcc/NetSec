@@ -21,7 +21,7 @@ from agent.llm.base import LLMProvider, LLMResult, usage_from_result
 from agent.llm.factory import build_provider
 from agent.llm.fallback import FallbackLLMProvider, LLMRoute, llm_route_metadata
 from agent.llm.recorded import RecordedReplayProvider
-from agent.integrations.mcp import BOOTSTRAP_TOOL_IDS, call_registered_tool, mcp_bootstrap_model_tools
+from agent.integrations.mcp import BOOTSTRAP_TOOL_IDS, call_registered_tool, native_tool_runtime_model_tools
 from agent.storage.evidence import EvidenceStore
 from agent.storage.session import SessionStore
 from netsec_v2_contracts import ToolResourceReadResponse
@@ -291,7 +291,7 @@ def _run_claimed_task(
     runtime = _TaskToolRuntime(client=client, config=config, task=task, envelope=envelope)
     provider, provider_meta = _build_task_provider(client, config, task=task, envelope=envelope)
     messages = _initial_messages(envelope=envelope, task=task)
-    tools = mcp_bootstrap_model_tools() if config.dynamic_bootstrap_tools else []
+    tools = native_tool_runtime_model_tools() if config.dynamic_bootstrap_tools else []
     total_tool_calls = 0
     total_envelopes = 0
     final_status = "deferred"
@@ -508,7 +508,7 @@ class _TaskToolRuntime:
         self.store = EvidenceStore(app_config.run.output_dir, run_id=_local_worker_artifact_run_id(task))
         self.session = SessionStore(self.store.run_dir, self.store.run_id)
         self.scope = _scope_from_envelope(envelope, fallback=app_config.scope)
-        self.mode = str(envelope.get("risk_mode") or app_config.run.mode or "safe_recon")
+        self.mode = str(envelope.get("risk_mode") or app_config.run.mode or "safe_mode")
         self.require_human_gate_for = app_config.run.require_human_gate_for
 
     def execute_model_tool_call(self, raw_call: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
@@ -1574,6 +1574,28 @@ def _normalize_final_agent_response(
             repair_actions = list(_dedupe_strings((*repair_actions, repair_action)))
             blocker = blocker or missing_blocker
 
+    if node_id == "host_evidence_judge":
+        judge_feedback = _evidence_judge_feedback(evidence_judgements)
+        if judge_feedback:
+            metadata["evidence_judge_feedback"] = judge_feedback
+            repair_actions = list(_dedupe_strings((*repair_actions, *judge_feedback["repair_actions"])))
+            if judge_feedback["blockers"] and status == "completed":
+                status = "deferred"
+                summary = (
+                    "Host Evidence Judge found evidence gaps or downgraded proof claims; the proof-loop must repair "
+                    "or preserve the downgraded evidence level before continuing."
+                )
+                next_action = (
+                    "Route to Host repair reflection with the Evidence Judge downgrade/needs-evidence feedback and "
+                    "bind exact target-side evidence before retrying promotion."
+                )
+                failure_attribution = {
+                    **failure_attribution,
+                    "category": failure_attribution.get("category") or "evidence_gap",
+                    "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), *judge_feedback["blockers"])),
+                }
+                blocker = blocker or judge_feedback["blockers"][0]
+
     if status in {"blocked", "deferred", "failed"} and not failure_attribution.get("category"):
         failure_attribution["category"] = "no_progress"
     if repair_actions:
@@ -1739,6 +1761,80 @@ def _structured_refs_from_response(
         if level in {"l5", "l5_impact", "impact"} and ref:
             refs["l5_impact_refs"].append(ref)
     return {key: _dedupe_strings(values) for key, values in refs.items() if values}
+
+
+def _evidence_judge_feedback(judgements: tuple[dict[str, Any], ...]) -> dict[str, Any]:
+    """Normalize Evidence Judge downgrades into graph-routing feedback.
+
+    The LLM can use slightly different wording across providers.  This helper
+    keeps the runtime semantics stable: accepted proof can continue; downgrade,
+    rejected or needs-evidence decisions become repair/reflection inputs.
+    """
+
+    blockers: list[str] = []
+    repair_actions: list[str] = []
+    decisions: list[dict[str, str]] = []
+    for judgement in judgements:
+        level = str(judgement.get("level") or judgement.get("evidence_level") or "").lower()
+        status = str(judgement.get("status") or judgement.get("decision") or "").lower()
+        ref = str(judgement.get("evidence_id") or judgement.get("ref") or judgement.get("finding_id") or "").strip()
+        reason = str(judgement.get("reason") or judgement.get("summary") or "").strip()
+        if not status:
+            continue
+        decisions.append(
+            {
+                "level": level,
+                "status": status,
+                "ref": ref,
+                "reason": reason[:500],
+            }
+        )
+        if status in {"accepted", "supported", "valid", "completed", "verified", "proven"}:
+            continue
+        if status in {"needs_evidence", "insufficient", "missing_evidence", "candidate_only"}:
+            blockers.append(_judge_blocker_for_level(level, suffix="needs_evidence"))
+            repair_actions.append(_judge_repair_for_level(level))
+        elif status in {"downgraded", "downgrade", "demoted"}:
+            blockers.append(_judge_blocker_for_level(level, suffix="downgraded"))
+            repair_actions.append(_judge_repair_for_level(level))
+        elif status in {"rejected", "invalid", "unbound", "stale", "superseded"}:
+            blockers.append(_judge_blocker_for_level(level, suffix=status))
+            repair_actions.append("downgrade_or_discard_unbound_evidence_claim")
+    blockers = list(_dedupe_strings(blockers))
+    repair_actions = list(_dedupe_strings(repair_actions))
+    if not blockers and not repair_actions and not decisions:
+        return {}
+    return {
+        "decisions": decisions,
+        "blockers": blockers,
+        "repair_actions": repair_actions,
+    }
+
+
+def _judge_blocker_for_level(level: str, *, suffix: str) -> str:
+    normalized = level or "evidence"
+    if normalized in {"command", "command_primitive"}:
+        normalized = "command_primitive"
+    if normalized in {"l4", "control", "feedback_control"}:
+        normalized = "l4_control"
+    if normalized in {"l5", "impact"}:
+        normalized = "l5_impact"
+    if normalized in {"candidate", "l3", "vulnerability_candidate"}:
+        normalized = "l3_candidate"
+    return f"host_{normalized}_{suffix}"
+
+
+def _judge_repair_for_level(level: str) -> str:
+    normalized = level or "evidence"
+    if normalized in {"command", "command_primitive"}:
+        return "bind_command_primitive_to_callback_readback_or_session_evidence"
+    if normalized in {"l4", "control", "feedback_control"}:
+        return "bind_l4_control_to_feedback_or_before_after_evidence"
+    if normalized in {"l5", "impact"}:
+        return "bind_l5_impact_to_before_after_evidence"
+    if normalized in {"candidate", "l3", "l3_candidate", "vulnerability_candidate"}:
+        return "bind_l3_candidate_to_evidence_ref"
+    return "bind_claim_to_target_bound_evidence_ref"
 
 
 def _accepted_evidence_judgement_refs(
@@ -1916,8 +2012,11 @@ def _key_facts_for_output(output: ToolOutput, *, tool_id: str) -> list[dict[str,
 
 
 def _failure_category_for_output(output: ToolOutput) -> str | None:
-    if str(output.status or "").lower() in {"success", "ok", "dry_run", "not_implemented"}:
+    status = str(output.status or "").lower()
+    if status in {"success", "ok", "dry_run"}:
         return None
+    if status == "not_implemented":
+        return "capability_not_implemented"
     text = f"{output.stderr}\n{output.stdout}\n{output.summary}".lower()
     if "missing" in text or "not found" in text:
         return "dependency_missing"
@@ -1932,11 +2031,11 @@ def _failure_category_for_output(output: ToolOutput) -> str | None:
 
 def _tool_result_is_error(result: Any) -> bool:
     raw = getattr(result, "raw", None)
-    if isinstance(raw, dict):
+    if isinstance(raw, dict) and "isError" in raw:
         return bool(raw.get("isError"))
     output = getattr(result, "output", None)
     status = str(getattr(output, "status", "") or "").lower()
-    return status not in {"success", "ok", "dry_run", "not_implemented"}
+    return status not in {"success", "ok", "dry_run"}
 
 
 def _resource_read_summary(resource: dict[str, Any]) -> str:
@@ -1972,7 +2071,7 @@ def _generic_target_from_context(context: dict[str, Any]) -> str:
 
 def _risk_mode_from_context(context: dict[str, Any]) -> str:
     safety = context.get("safety_policy") if isinstance(context.get("safety_policy"), dict) else {}
-    return str(safety.get("risk_mode") or context.get("risk_mode") or "safe_recon")
+    return str(safety.get("risk_mode") or context.get("risk_mode") or "safe_mode")
 
 
 def _autonomy_mode_from_context(context: dict[str, Any]) -> str:

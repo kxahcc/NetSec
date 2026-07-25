@@ -1,14 +1,15 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
+import "antd/dist/reset.css";
 
-import App from "./app";
-import { LanguageProvider } from "./i18n";
+import App from "./app/App";
+import { AppProviders } from "./app/providers";
 import "./styles.css";
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    <LanguageProvider>
+    <AppProviders>
       <App />
-    </LanguageProvider>
+    </AppProviders>
   </React.StrictMode>,
 );

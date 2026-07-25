@@ -7,10 +7,10 @@ from agent.core.models import Scope
 from agent.core.tool_registry import ToolRegistry
 from agent.integrations.mcp import (
     call_registered_tool,
-    mcp_bootstrap_model_tools,
     mcp_prompt_content,
     mcp_resource_content,
     mcp_tools_to_deepseek_tools,
+    native_tool_runtime_model_tools,
     registry_to_mcp_tools,
 )
 from agent.integrations.mcp_client import (
@@ -92,7 +92,7 @@ class NativeToolRuntimeClient:
                     "tool_runtime_model": "builtin_functions_plus_native_adapters",
                 },
             )
-            return mcp_bootstrap_model_tools()
+            return native_tool_runtime_model_tools()
         return mcp_tools_to_deepseek_tools(self.list_runtime_tools(phase=phase))
 
     def call_tool(

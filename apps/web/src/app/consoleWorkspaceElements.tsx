@@ -1,0 +1,582 @@
+import type { AppWorkspaceRouteElements } from "./routes";
+import type { WorkspaceId } from "../product/workspaces";
+import type { Locale } from "../i18n";
+import { conversationRecordProductTitle } from "../product/mission-presentation";
+import type { RunAction } from "./useRunAction";
+import type { useAgentActionQueueActions } from "./useAgentActionQueueActions";
+import type { useAgentFrameworkActions } from "./useAgentFrameworkActions";
+import type { useAgentSupportActions } from "./useAgentSupportActions";
+import type { useAssetHostActions } from "./useAssetHostActions";
+import type { useConsoleDerivedState } from "./useConsoleDerivedState";
+import type { useConsoleLabels } from "./useConsoleLabels";
+import type { useConsoleLocalState } from "./useConsoleLocalState";
+import type { useConsoleRemoteState } from "./useConsoleRemoteState";
+import type { useEngagementWorkflowActions } from "./useEngagementWorkflowActions";
+import type { useEngagementEventFeed } from "./useEngagementEventFeed";
+import type { useHostRecoveryActions } from "./useHostRecoveryActions";
+import type { useKnowledgeActions } from "./useKnowledgeActions";
+import type { useRuntimeActions } from "./useRuntimeActions";
+import type { useSettingsActions } from "./useSettingsActions";
+import type { useSkillActions } from "./useSkillActions";
+import {
+  AgentCockpitPage,
+  AssetsPage,
+  HostPage,
+  KnowledgePage,
+  ReportsPage,
+  ScopePage,
+  SettingsPage,
+  SkillsPage,
+  TaskCenterPage,
+  ValidationPage,
+} from "./lazyWorkspacePages";
+import {
+  KNOWLEDGE_STATUSES,
+  MCP_SCHEMA_REVIEW_STATUSES,
+  QUOTA_KEYS,
+  QUOTA_LABELS,
+  QUOTA_LABELS_ZH,
+  RISK_MODES,
+  SKILL_STATUSES,
+  SKILL_SUCCESS_LEVELS,
+  TERMINAL_HOST_RUN_STATUSES,
+  hostRunTargetLabel,
+  latestRecapHeadline,
+  llmBudgetTone,
+  llmRouteLabel,
+  memoryNames,
+  objectArrayValue,
+  readinessTone,
+  stringArrayValue,
+  tokenText,
+} from "../app-support";
+
+type Localizer = (zh: string, en: string) => string;
+
+type ConsoleLocalState = ReturnType<typeof useConsoleLocalState>;
+type ConsoleRemoteState = ReturnType<typeof useConsoleRemoteState>;
+type ConsoleDerivedState = ReturnType<typeof useConsoleDerivedState>;
+type ConsoleLabels = ReturnType<typeof useConsoleLabels>;
+type EngagementWorkflowActions = ReturnType<typeof useEngagementWorkflowActions>;
+type HostRecoveryActions = ReturnType<typeof useHostRecoveryActions>;
+type AgentFrameworkActions = ReturnType<typeof useAgentFrameworkActions>;
+type RuntimeActions = ReturnType<typeof useRuntimeActions>;
+type KnowledgeActions = ReturnType<typeof useKnowledgeActions>;
+type SkillActions = ReturnType<typeof useSkillActions>;
+type AgentActionQueueActions = ReturnType<typeof useAgentActionQueueActions>;
+type AssetHostActions = ReturnType<typeof useAssetHostActions>;
+type AgentSupportActions = ReturnType<typeof useAgentSupportActions>;
+type SettingsActions = ReturnType<typeof useSettingsActions>;
+type EngagementEventFeed = ReturnType<typeof useEngagementEventFeed>;
+
+export type ConsoleWorkspaceElementsContext = ConsoleLocalState &
+  ConsoleRemoteState &
+  ConsoleDerivedState &
+  ConsoleLabels &
+  EngagementWorkflowActions &
+  HostRecoveryActions &
+  AgentFrameworkActions &
+  RuntimeActions &
+  KnowledgeActions &
+  SkillActions &
+  AgentActionQueueActions &
+  AssetHostActions &
+  AgentSupportActions &
+  SettingsActions &
+  EngagementEventFeed & {
+  L: Localizer;
+  t: (key: string) => string;
+  locale: Locale;
+  responseLanguage: string;
+  runAction: RunAction;
+  setActiveWorkspace: (workspace: WorkspaceId) => void;
+  refreshGlobal: (options?: { attemptApiFallback?: boolean }) => Promise<void>;
+  refreshMission: (missionId?: string, conversationId?: string) => Promise<void>;
+  refreshEngagement: (engagementId?: string, options?: { silent?: boolean; includeEvents?: boolean }) => Promise<void>;
+};
+
+export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsContext): AppWorkspaceRouteElements {
+  const openWorkspace = (workspace: string) => ctx.setActiveWorkspace(workspace as WorkspaceId);
+  const {
+    L,
+    t,
+    locale,
+    runAction,
+  } = ctx;
+  const activeMission = ctx.missionDetail?.mission || ctx.missions.find((item) => item.mission_id === ctx.selectedMissionId) || null;
+  const activeConversation =
+    ctx.missionDetail?.conversations.find((item) => item.conversation_id === ctx.selectedConversationId) || null;
+  const activeConversationBranchOrdinal = activeConversation?.conversation_type === "branch"
+    ? Math.max(
+        1,
+        (ctx.missionDetail?.conversations || [])
+          .filter((item) => item.conversation_type === "branch")
+          .sort((left, right) => new Date(left.created_at).getTime() - new Date(right.created_at).getTime())
+          .findIndex((item) => item.conversation_id === activeConversation.conversation_id) + 1,
+      )
+    : 1;
+  const activeConversationDisplayTitle = activeMission && activeConversation
+    ? conversationRecordProductTitle(activeConversation, activeMission, L, activeConversationBranchOrdinal)
+    : "";
+  const activeMissionEvidence = activeMission
+    ? ctx.evidenceRefs.filter((item) => activeMission.evidence_refs.includes(item.evidence_id) || item.mission_id === activeMission.mission_id)
+    : ctx.evidenceRefs;
+  const activeConversationEvents = ctx.conversationTimeline?.events || [];
+  const activeMissionHostRuns = activeMission?.mission_type === "host_pentest"
+    ? ctx.hostRuns.filter((run) => activeMission.host_run_ids.includes(run.run_id))
+    : [];
+
+  return {
+    settings: (
+      <SettingsPage
+        L={L}
+        t={t}
+        locale={locale}
+        health={ctx.health}
+        systemStatus={ctx.systemStatus}
+        apiBase={ctx.apiBase}
+        apiBaseDraft={ctx.apiBaseDraft}
+        setApiBaseDraft={ctx.setApiBaseDraft}
+        saveApiBase={ctx.saveApiBase}
+        modelProvider={ctx.modelProvider}
+        modelProviderCapabilities={ctx.modelProviderCapabilities}
+        modelProviderCheck={ctx.modelProviderCheck}
+        modelForm={ctx.modelForm}
+        setModelForm={ctx.setModelForm}
+        roleProfiles={ctx.roleProfiles}
+        selectedModelRole={ctx.selectedModelRole}
+        setSelectedModelRole={ctx.setSelectedModelRole}
+        selectedRoleProfile={ctx.selectedRoleProfile}
+        roleModelForm={ctx.roleModelForm}
+        setRoleModelForm={ctx.setRoleModelForm}
+        riskModes={RISK_MODES}
+        riskModeLabel={ctx.riskModeLabel}
+        engagementForm={ctx.engagementForm}
+        setEngagementForm={ctx.setEngagementForm}
+        intakeForm={ctx.intakeForm}
+        setIntakeForm={ctx.setIntakeForm}
+        mcpConnectorConfig={ctx.mcpConnectorConfig}
+        mcpConnectors={ctx.mcpConnectors}
+        selectedMcpConnectorId={ctx.selectedMcpConnectorId}
+        setSelectedMcpConnectorId={ctx.setSelectedMcpConnectorId}
+        mcpConnectorForm={ctx.mcpConnectorForm}
+        setMcpConnectorForm={ctx.setMcpConnectorForm}
+        mcpProbeResult={ctx.mcpProbeResult}
+        mcpToolSchemaForm={ctx.mcpToolSchemaForm}
+        setMcpToolSchemaForm={ctx.setMcpToolSchemaForm}
+        mcpToolCallForm={ctx.mcpToolCallForm}
+        setMcpToolCallForm={ctx.setMcpToolCallForm}
+        mcpSchemaReviewStatuses={MCP_SCHEMA_REVIEW_STATUSES}
+        knowledgeCatalog={ctx.knowledgeCatalog}
+        knowledgeHits={ctx.knowledgeHits}
+        knowledgeIndexRuns={ctx.knowledgeIndexRuns}
+        passiveTools={ctx.passiveTools}
+        webTools={ctx.webTools}
+        readiness={ctx.readiness}
+        runAction={runAction}
+        refreshGlobal={ctx.refreshGlobal}
+        saveModelProvider={ctx.saveModelProvider}
+        checkModelProvider={ctx.checkModelProvider}
+        saveRoleModelProfile={ctx.saveRoleModelProfile}
+        saveMcpConnector={ctx.saveMcpConnector}
+        probeMcpConnector={ctx.probeMcpConnector}
+        deleteMcpConnector={ctx.deleteMcpConnector}
+        importMcpToolSchema={ctx.importMcpToolSchema}
+        reviewMcpToolSchema={ctx.reviewMcpToolSchema}
+        callExternalMcpTool={ctx.callExternalMcpTool}
+        reindexKnowledge={ctx.reindexKnowledge}
+        onOpenWorkspace={openWorkspace}
+      />
+    ),
+    cockpit: (
+      <AgentCockpitPage
+        promptValue={ctx.intakeForm.message}
+        onPromptChange={(message) => ctx.setIntakeForm({ ...ctx.intakeForm, message })}
+        onPlan={() => runAction(ctx.planOperatorIntake, t("error.planIntake"))}
+        onCommit={() => runAction(ctx.commitOperatorIntake, t("error.commitIntake"))}
+        canCommit={Boolean(ctx.intakeForm.message.trim() && (!ctx.operatorIntakePlan || !ctx.operatorIntakePlan.blockers.length))}
+        busy={ctx.busy}
+        notice={ctx.operatorIntakeNotice}
+        modelLabel={
+          ctx.hostModelProfile
+            ? `${ctx.hostModelProfile.provider}/${ctx.hostModelProfile.model}`
+            : ctx.modelProvider
+              ? `${ctx.modelProvider.provider}/${ctx.modelProvider.model}`
+              : L("未配置", "not configured")
+        }
+        accessLabel={ctx.riskModeLabel(ctx.intakeForm.riskMode)}
+        currentEngagementId={ctx.currentEngagementId}
+        plan={ctx.operatorIntakePlan}
+        history={ctx.operatorIntakeHistory}
+        runtime={ctx.agentRuntime}
+        agentGraphRuns={ctx.agentFrameworkRuns}
+        latestAgentGraphRun={ctx.agentFrameworkRuns[0] || null}
+        selectedRuntimeTask={ctx.selectedRuntimeTask}
+        selectedRuntimeSession={ctx.selectedRuntimeSession}
+        cockpit={ctx.runtimeSessionCockpit}
+        toolLoop={ctx.lastRuntimeTaskToolLoop}
+        actionRequests={ctx.actionRequests}
+        mission={activeMission}
+        conversation={activeConversation}
+        conversationDisplayTitle={activeConversationDisplayTitle}
+        restoringConversation={Boolean(
+          ctx.currentEngagementId &&
+          ctx.selectedConversationId &&
+          (!ctx.missionDetail || !activeConversation),
+        )}
+        events={ctx.conversationTimeline?.events || []}
+        onOpenWorkspace={openWorkspace}
+        onRefresh={() =>
+          ctx.currentEngagementId
+            ? runAction(() => ctx.refreshEngagement(ctx.currentEngagementId), L("刷新任务失败", "Refresh engagement failed"))
+            : ctx.setNotice(t("notice.intake"))
+        }
+        onLoadCockpit={() => runAction(() => ctx.loadSelectedRuntimeSessionCockpit(), L("加载会话失败", "Load session failed"))}
+        onLoadEnvelope={(taskId) =>
+          taskId && runAction(() => ctx.loadRuntimeTaskExecutionEnvelope(taskId), L("加载执行摘要失败", "Load execution summary failed"))
+        }
+        onDecideActionRequest={(request, decision) =>
+          runAction(() => ctx.decideActionRequest(request, decision), L("处理人工确认失败", "Human review failed"))
+        }
+        onPause={() => runAction(() => ctx.controlSelectedRuntimeSession("pause"), L("暂停会话失败", "Pause session failed"))}
+        onContinue={(message) =>
+          runAction(
+            () => ctx.controlSelectedRuntimeSession("continue", "", message || ""),
+            L("继续任务失败", "Continue task failed"),
+          )
+        }
+        onFork={(taskId) => runAction(() => ctx.controlSelectedRuntimeSession("fork", taskId), L("分叉会话失败", "Fork session failed"))}
+        onTick={() => runAction(ctx.tickRuntimeWorkerPool, L("推进后台执行失败", "Background execution tick failed"))}
+        advancedSlot={null}
+        debugSlot={null}
+      />
+    ),
+    scope: (
+      <ScopePage
+        L={L}
+        t={t}
+        currentEngagementId={ctx.currentEngagementId}
+        activeEngagement={ctx.activeEngagement}
+        engagementForm={ctx.engagementForm}
+        setEngagementForm={ctx.setEngagementForm}
+        engagements={ctx.engagements}
+        riskModes={RISK_MODES}
+        riskModeLabel={ctx.riskModeLabel}
+        quotaState={ctx.quotaState}
+        quotaForm={ctx.quotaForm}
+        setQuotaForm={ctx.setQuotaForm}
+        quotaKeys={QUOTA_KEYS}
+        quotaLabels={QUOTA_LABELS}
+        quotaLabelsZh={QUOTA_LABELS_ZH}
+        baselineQuotas={ctx.baselineQuotas}
+        displayedQuotas={ctx.displayedQuotas}
+        notice={ctx.notice}
+        runAction={runAction}
+        onBackToCockpit={() => ctx.setActiveWorkspace("cockpit")}
+        onRefresh={() => ctx.currentEngagementId && runAction(() => ctx.refreshEngagement(ctx.currentEngagementId), L("刷新任务失败", "Refresh engagement failed"))}
+        selectExistingEngagement={ctx.selectExistingEngagement}
+        createEngagement={ctx.createEngagement}
+        adjustEngagementQuotas={ctx.adjustEngagementQuotas}
+      />
+    ),
+    runtime: (
+      <TaskCenterPage
+        L={L}
+        t={t}
+        missions={ctx.missions}
+        missionDetail={ctx.missionDetail}
+        selectedMissionId={ctx.selectedMissionId}
+        selectedConversationId={ctx.selectedConversationId}
+        actionRequests={ctx.actionRequests}
+        agentGraphRuns={ctx.agentFrameworkRuns}
+        latestAgentGraphRun={ctx.agentFrameworkRuns[0] || null}
+        selectedRuntimeSession={ctx.selectedRuntimeSession}
+        onRefresh={() => runAction(ctx.refreshGlobal, L("刷新任务失败", "Refresh missions failed"))}
+        onOpenCockpit={() => ctx.setActiveWorkspace("cockpit")}
+        onSelectMission={ctx.selectMission}
+        onSelectConversation={(conversation) => {
+          const mission = ctx.missions.find((item) => item.mission_id === conversation.mission_id);
+          if (!mission) throw new Error(L("找不到会话所属任务。", "Conversation mission not found."));
+          return ctx.selectMission(mission, conversation.conversation_id);
+        }}
+        onOpenWorkspace={openWorkspace}
+        onOpenReport={async (mission) => {
+          await ctx.selectMission(mission);
+          openWorkspace("reports");
+        }}
+        onPauseSession={() => ctx.controlSelectedRuntimeSession("pause")}
+        onContinueSession={() => ctx.controlSelectedRuntimeSession("continue")}
+        onForkSession={(taskId) => ctx.controlSelectedRuntimeSession("fork", taskId)}
+        runAction={runAction}
+        shortStatusLabel={ctx.shortStatusLabel}
+        sessionCockpitProps={{
+          cockpit: ctx.runtimeSessionCockpit,
+          selectedRuntimeSession: ctx.selectedRuntimeSession,
+          selectedRuntimeSessionId: ctx.selectedRuntimeSessionId,
+          setNotice: ctx.setRuntimeNotice,
+          runAction,
+          loadSelectedRuntimeSessionCockpit: ctx.loadSelectedRuntimeSessionCockpit,
+          setSelectedRuntimeTaskId: ctx.setSelectedRuntimeTaskId,
+          focusRuntimeTask: ctx.focusRuntimeTask,
+          onOpenWorkspace: openWorkspace,
+          loadRuntimeTaskExecutionEnvelope: ctx.loadRuntimeTaskExecutionEnvelope,
+          controlSelectedRuntimeSession: ctx.controlSelectedRuntimeSession,
+          tickRuntimeWorkerPool: ctx.tickRuntimeWorkerPool,
+        }}
+      />
+    ),
+    assets: (
+      <AssetsPage
+        L={L}
+        t={t}
+        assets={ctx.assets}
+        assetGraph={ctx.assetGraph}
+        selectedAssetIds={ctx.selectedAssetIds}
+        webAssessment={ctx.webAssessment}
+        hostRuns={ctx.hostRuns}
+        handoffPreview={ctx.handoffPreview}
+        notice={ctx.notice}
+        assetForm={ctx.assetForm}
+        setAssetForm={ctx.setAssetForm}
+        onRefresh={() => ctx.currentEngagementId && runAction(() => ctx.refreshEngagement(ctx.currentEngagementId), L("刷新资产失败", "Refresh assets failed"))}
+        onOpenHost={() => openWorkspace("runtime")}
+        runAction={runAction}
+        toggleAsset={ctx.toggleAsset}
+        runPassiveDiscovery={ctx.runPassiveDiscovery}
+        approveSelectedAssets={ctx.approveSelectedAssets}
+        rejectSelectedAssets={ctx.rejectSelectedAssets}
+        runWebSurfaceProbe={ctx.runWebSurfaceProbe}
+        previewHandoff={ctx.previewHandoff}
+        prepareHostRuns={ctx.prepareHostRuns}
+        ingestCandidateAsset={ctx.ingestCandidateAsset}
+        shortStatusLabel={ctx.shortStatusLabel}
+      />
+    ),
+    knowledge: (
+      <KnowledgePage
+        L={L}
+        t={t}
+        sourceCount={ctx.knowledgeCatalog.length}
+        hitCount={ctx.knowledgeHits.length}
+        indexRunCount={ctx.knowledgeIndexRuns.length}
+        indexStorageReady={Boolean(ctx.systemStatus?.runtime?.database_configured)}
+        onlineResultCount={ctx.lastOnlineSearch?.search?.results?.length || 0}
+        onOpenWorkspace={openWorkspace}
+        onRefresh={() => runAction(ctx.refreshKnowledgeCatalog, L("刷新知识库失败", "Refresh knowledge failed"))}
+        gatewayProps={{
+          knowledgeForm: ctx.knowledgeForm,
+          setKnowledgeForm: ctx.setKnowledgeForm,
+          knowledgeOnlineForm: ctx.knowledgeOnlineForm,
+          setKnowledgeOnlineForm: ctx.setKnowledgeOnlineForm,
+          runAction,
+          searchKnowledge: ctx.searchKnowledge,
+          runOnlineKnowledgeSearch: ctx.runOnlineKnowledgeSearch,
+          lastOnlineSearch: ctx.lastOnlineSearch,
+          knowledgeNotice: ctx.knowledgeNotice,
+          knowledgeHits: ctx.knowledgeHits,
+          selectedKnowledgeRefs: ctx.selectedKnowledgeRefs,
+          toggleKnowledgeForMission: ctx.toggleKnowledgeForMission,
+          knowledgeIndexRuns: ctx.knowledgeIndexRuns,
+        }}
+        catalogProps={{
+          knowledgeForm: ctx.knowledgeForm,
+          setKnowledgeForm: ctx.setKnowledgeForm,
+          knowledgeStatuses: KNOWLEDGE_STATUSES,
+          runAction,
+          importKnowledgeSource: ctx.importKnowledgeSource,
+          refreshKnowledgeCatalog: ctx.refreshKnowledgeCatalog,
+          reindexKnowledge: ctx.reindexKnowledge,
+          updateKnowledgeStatus: ctx.updateKnowledgeStatus,
+          loadKnowledgeVersions: ctx.loadKnowledgeVersions,
+          diffKnowledgeAgainstCurrent: ctx.diffKnowledgeAgainstCurrent,
+          rollbackKnowledgeSource: ctx.rollbackKnowledgeSource,
+          knowledgeCatalog: ctx.knowledgeCatalog,
+          knowledgeVersionState: ctx.knowledgeVersionState,
+        }}
+      />
+    ),
+    skills: (
+      <SkillsPage
+        L={L}
+        approvedCount={ctx.approvedSkills.length}
+        draftCount={ctx.skillDrafts.length}
+        recommendationCount={ctx.skillRecommendations.length}
+        selectedCount={ctx.selectedSkillRefs.length}
+        onOpenWorkspace={openWorkspace}
+        skillBoardProps={{
+          runAction,
+          recommendSkills: ctx.recommendSkills,
+          refreshSkillDrafts: ctx.refreshSkillDrafts,
+          skillNotice: ctx.skillNotice,
+          skillRecommendations: ctx.skillRecommendations,
+          selectedSkillRefs: ctx.selectedSkillRefs,
+          toggleSkill: ctx.toggleSkill,
+          skillForm: ctx.skillForm,
+          setSkillForm: ctx.setSkillForm,
+          skillSuccessLevels: SKILL_SUCCESS_LEVELS,
+          generateSkillDraft: ctx.generateSkillDraft,
+          canGenerateSkillDraft: ctx.evidenceRefs.length > 0,
+          skillDrafts: ctx.skillDrafts,
+          approveSkillDraft: ctx.approveSkillDraft,
+          approvedSkills: ctx.approvedSkills,
+          setSkillLifecycleForm: ctx.setSkillLifecycleForm,
+          exportSelectedSkill: ctx.exportSelectedSkill,
+          evaluateSelectedSkill: ctx.evaluateSelectedSkill,
+          skillLifecycleForm: ctx.skillLifecycleForm,
+          skillStatuses: SKILL_STATUSES,
+          updateSelectedSkillStatus: ctx.updateSelectedSkillStatus,
+          loadSkillVersions: ctx.loadSkillVersions,
+          refreshSkillEvaluations: ctx.refreshSkillEvaluations,
+          importSkillMarkdown: ctx.importSkillMarkdown,
+          lastSkillExport: ctx.lastSkillExport,
+          skillEvaluations: ctx.skillEvaluations,
+          skillVersionState: ctx.skillVersionState,
+          diffSkillAgainstCurrent: ctx.diffSkillAgainstCurrent,
+          rollbackSelectedSkill: ctx.rollbackSelectedSkill,
+        }}
+      />
+    ),
+    host: (
+      <HostPage
+        L={L}
+        t={t}
+        hostRunCount={activeMissionHostRuns.length}
+        evidenceCount={activeMissionEvidence.length}
+        evidenceSyncCount={ctx.hostEvidenceSyncs.length}
+        hostModelReady={ctx.hostModelReady}
+        canCreateFromAssets={Boolean(
+          ctx.selectedAssetIds.length && !ctx.hostRuns.some((run) => ["prepared", "running"].includes(run.status)),
+        )}
+        onCreateFromAssets={() => runAction(ctx.prepareHostRuns, L("准备 Host run 失败", "Prepare Host runs failed"))}
+        onOpenCockpit={() => openWorkspace("cockpit")}
+        onOpenSettings={() => openWorkspace("settings")}
+        onOpenReports={() => openWorkspace("reports")}
+        onRefresh={() => ctx.currentEngagementId && runAction(() => ctx.refreshEngagement(ctx.currentEngagementId), L("刷新 Host 状态失败", "Refresh Host failed"))}
+        hostEvidenceProps={{
+          hostModelReady: ctx.hostModelReady,
+          selectedSkillRefs: ctx.selectedSkillRefs,
+          selectedHostRun: ctx.selectedHostRun,
+          hostRunTargetLabel,
+          recoveryNotice: ctx.recoveryNotice,
+          hostStageState: ctx.hostStageState,
+          lastHostStageMaterialize: ctx.lastHostStageMaterialize,
+          lastRuntimeTaskExecutionEnvelope: ctx.lastRuntimeTaskExecutionEnvelope,
+          lastHostStageRun: ctx.lastHostStageRun,
+          loadRuntimeTaskExecutionEnvelope: ctx.loadRuntimeTaskExecutionEnvelope,
+          currentEngagementId: ctx.currentEngagementId,
+          loadHostRunRecovery: ctx.loadHostRunRecovery,
+          selectedHostActionGateIds: ctx.selectedHostActionGateIds,
+          handoffPreview: ctx.handoffPreview,
+          hostRuns: activeMissionHostRuns,
+          selectedHostRunId: ctx.selectedHostRunId,
+          setSelectedHostRunId: ctx.setSelectedHostRunId,
+          cancelHostRun: ctx.cancelHostRun,
+          TERMINAL_HOST_RUN_STATUSES,
+          evidenceCounts: ctx.evidenceCounts,
+          evidenceRefs: activeMissionEvidence,
+          targetLabel: ctx.selectedAssets[0]?.value || ctx.currentEngagementId || "-",
+          hostEvidenceSyncs: ctx.hostEvidenceSyncs,
+          selectedHostEvidenceSyncRecord: ctx.selectedHostEvidenceSyncRecord,
+          latestHostEvidenceSync: ctx.latestHostEvidenceSync,
+          selectedHostEvidenceSyncId: ctx.selectedHostEvidenceSyncId,
+          setSelectedHostEvidenceSyncId: ctx.setSelectedHostEvidenceSyncId,
+          selectedHostEvidenceSyncDetail: ctx.selectedHostEvidenceSyncDetail,
+          hostEvidenceArtifactSearch: ctx.hostEvidenceArtifactSearch,
+          setHostEvidenceArtifactSearch: ctx.setHostEvidenceArtifactSearch,
+          hostEvidenceArtifactScope: ctx.hostEvidenceArtifactScope,
+          setHostEvidenceArtifactScope: ctx.setHostEvidenceArtifactScope,
+          selectedHostEvidenceArtifacts: ctx.selectedHostEvidenceArtifacts,
+          selectedHostEvidenceArtifactCounts: ctx.selectedHostEvidenceArtifactCounts,
+          selectedHostEvidenceArtifactRefs: ctx.selectedHostEvidenceArtifactRefs,
+          selectedHostEvidenceRecovery: ctx.selectedHostEvidenceRecovery,
+          hostEvidenceSyncsForSelectedRun: ctx.hostEvidenceSyncsForSelectedRun,
+          selectedHostEvidenceSync: ctx.selectedHostEvidenceSync,
+          runAction,
+          stringArrayValue,
+          objectArrayValue,
+        }}
+        runRecoveryProps={{
+          hostRunRecovery: ctx.hostRunRecovery,
+          hostRunTargetLabel,
+          tokenText,
+          llmBudgetTone,
+          llmRouteLabel,
+          latestRecapHeadline,
+          memoryNames,
+          recoveryCheckpointInput: ctx.recoveryCheckpointInput,
+          setRecoveryCheckpointInput: ctx.setRecoveryCheckpointInput,
+          prepareResumeHostRun: ctx.prepareResumeHostRun,
+          syncHostRunEvidence: ctx.syncHostRunEvidence,
+          selectedHostRun: ctx.selectedHostRun,
+          selectedHostRunId: ctx.selectedHostRunId,
+          cancelHostRun: ctx.cancelHostRun,
+          TERMINAL_HOST_RUN_STATUSES,
+          recoveryNotice: ctx.recoveryNotice,
+          runAction,
+        }}
+      />
+    ),
+    reports: (
+      <ReportsPage
+        L={L}
+        t={t}
+        evidenceCount={(ctx.reportScope === "engagement" ? ctx.evidenceRefs : activeMissionEvidence).length}
+        evidenceRefs={ctx.reportScope === "engagement" ? ctx.evidenceRefs : activeMissionEvidence}
+        eventCount={(ctx.reportScope === "engagement" ? ctx.events : activeConversationEvents).length}
+        reportReady={Boolean(ctx.reportScope === "engagement" ? ctx.engagementReport : ctx.missionReport)}
+        canDistillSkill={activeMissionEvidence.length > 0}
+        liveEventsEnabled={ctx.liveEventsEnabled}
+        missions={ctx.missions}
+        selectedMissionId={ctx.selectedMissionId}
+        reportScope={ctx.reportScope}
+        onReportScopeChange={ctx.setReportScope}
+        onSelectReport={(mission) =>
+          runAction(async () => {
+            ctx.setReportScope("mission");
+            await ctx.refreshMission(mission.mission_id, mission.primary_conversation_id);
+          }, L("切换报告失败", "Switch report failed"))
+        }
+        onOpenWorkspace={openWorkspace}
+        onDistillSkill={() =>
+          runAction(async () => {
+            await ctx.generateSkillDraft();
+            openWorkspace("skills");
+          }, L("生成 Skill 草稿失败", "Generate Skill draft failed"))
+        }
+        onRefresh={() => ctx.currentEngagementId && runAction(() => ctx.refreshEngagement(ctx.currentEngagementId), L("刷新报告失败", "Refresh report failed"))}
+        reportProps={{
+          report: ctx.reportScope === "engagement" ? ctx.engagementReport : ctx.missionReport,
+          responseLanguage: ctx.responseLanguage,
+        }}
+        auditEventsProps={{
+          events: ctx.reportScope === "engagement" ? ctx.events : activeConversationEvents,
+          eventFeedStatus: ctx.eventFeedStatus,
+          liveEventsEnabled: ctx.liveEventsEnabled,
+          setLiveEventsEnabled: ctx.setLiveEventsEnabled,
+          eventFeedTransport: ctx.eventFeedTransport,
+          setEventFeedTransport: ctx.setEventFeedTransport,
+          eventStreamConnected: ctx.eventStreamConnected,
+          eventCursor: ctx.eventCursor,
+          currentEngagementId: ctx.currentEngagementId,
+          runAction,
+          pollEngagementEvents: ctx.pollEngagementEvents,
+        }}
+      />
+    ),
+    validation: (
+      <ValidationPage
+        L={L}
+        t={t}
+        healthStatus={ctx.health?.status || "-"}
+        readiness={ctx.readiness}
+        conformance={ctx.conformance}
+        flowEval={ctx.flowEval}
+        onRefresh={() => ctx.currentEngagementId && runAction(() => ctx.refreshEngagement(ctx.currentEngagementId), L("刷新验证状态失败", "Refresh validation failed"))}
+        runAction={runAction}
+        runOfflineFlowEval={ctx.runOfflineFlowEval}
+        readinessTone={readinessTone}
+        shortStatusLabel={ctx.shortStatusLabel}
+      />
+    ),
+  };
+}

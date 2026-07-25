@@ -125,9 +125,9 @@ class SkillDistiller:
                 services=services,
                 vulnerability_families=finding_categories,
                 asset_types=asset_types or (AssetType.SUBDOMAIN, AssetType.URL),
-                risk_modes=(RiskMode.SAFE_RECON, RiskMode.STANDARD_VERIFY),
+                risk_modes=(RiskMode.SAFE_MODE, RiskMode.MANUAL_REVIEW, RiskMode.OPEN_MODE),
             ),
-            risk=RiskMode.SAFE_RECON if source.risk_mode is RiskMode.SAFE_RECON else RiskMode.STANDARD_VERIFY,
+            risk=source.risk_mode,
             evidence_requirements=(
                 "Use current-run target-bound evidence refs before applying this pattern.",
                 "Do not treat banners, titles, attempted commands, or dry-run output as compromise proof.",
@@ -262,6 +262,10 @@ class SkillDraftStore:
         path = self.approved_root / _safe_path_part(approved.name) / "SKILL.md"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(skill_to_markdown(approved), encoding="utf-8")
+        # Keep the review manifest for audit, but retire the source entry from
+        # the active draft queue once the approved version is persisted.
+        draft_path = self.draft_root / _safe_path_part(approved.name) / "SKILL.md"
+        draft_path.write_text(skill_to_markdown(approved), encoding="utf-8")
         return approved, path
 
     def get_draft(self, skill_name: str) -> NetSecSkill:
@@ -286,7 +290,14 @@ def _load_skills_from_root(root: Path, *, statuses: tuple[SkillStatus, ...]) -> 
         return ()
     loaded: list[NetSecSkill] = []
     for path in sorted(root.glob("**/SKILL.md")):
-        skill = load_skill_file(path)
+        try:
+            skill = load_skill_file(path)
+        except Exception:
+            # Runtime Skill drafts are operator-editable artifacts. A malformed or
+            # legacy draft must not take down readiness, report, or task cockpit
+            # endpoints. Import/review surfaces can still expose validation errors
+            # when an operator selects the concrete draft.
+            continue
         if skill.status in statuses:
             loaded.append(skill)
     return tuple(sorted(loaded, key=lambda item: (item.name, item.version)))

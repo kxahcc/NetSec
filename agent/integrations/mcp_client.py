@@ -14,10 +14,10 @@ from agent.core.models import Scope
 from agent.core.tool_registry import ToolRegistry
 from agent.integrations.mcp import (
     call_registered_tool,
-    mcp_bootstrap_model_tools,
     mcp_prompt_content,
     mcp_resource_content,
     mcp_tools_to_deepseek_tools,
+    native_tool_runtime_model_tools,
     registry_to_mcp_tools,
 )
 from agent.integrations.tool_runtime_result import ToolRuntimeCallResult, result_from_payload
@@ -82,7 +82,7 @@ class InProcessMCPToolClient:
                     "schema_strategy": "native_bootstrap_dynamic",
                 },
             )
-            return mcp_bootstrap_model_tools()
+            return native_tool_runtime_model_tools()
         return mcp_tools_to_deepseek_tools(self.list_mcp_tools(phase=phase))
 
     def call_tool(self, *, tool_id: str, arguments: dict[str, Any], confirmed: bool | None = None) -> MCPToolCallResult:
@@ -215,7 +215,7 @@ class StdioMCPToolClient:
                     "schema_strategy": "mcp_bootstrap_dynamic",
                 },
             )
-            return mcp_tools_to_deepseek_tools([dict(tool) for tool in tools if isinstance(tool, dict)]) or mcp_bootstrap_model_tools()
+            return mcp_tools_to_deepseek_tools([dict(tool) for tool in tools if isinstance(tool, dict)]) or native_tool_runtime_model_tools()
         return mcp_tools_to_deepseek_tools(self.list_mcp_tools(phase=phase))
 
     def call_tool(self, *, tool_id: str, arguments: dict[str, Any], confirmed: bool | None = None) -> MCPToolCallResult:

@@ -30,6 +30,8 @@
 - PostgreSQL/pgvector 是成熟产品方向，但首轮不建议把它作为阻塞项；先用 SQLite 跑通，再迁移到 PostgreSQL/pgvector 做长期运行验证。
 - Web UI 默认走 SSE 事件流；WebSocket 是可选增强，不是首测阻塞项。
 
+Windows 迁移前最新验收：React typecheck/build、Python compileall、Control Plane API 全量 `81 passed`；Playwright 已检查中文/英文、1440/1024/760 响应式、设置沉底、模型表单、Conversation/Fork 恢复、Human Gate 和任务中心 Mission 投影，控制台无 error/warning。以上只证明 Windows 理论产品链路和界面契约，不替代 Kali 真实工具效果验证。
+
 首轮目标不是马上打靶，而是按顺序确认：
 
 ```text
@@ -41,12 +43,28 @@ Python / Web / DB / Knowledge / Tooling 环境就绪
   ↓
 模型、Knowledge、Skill 可配置与检索
   ↓
-Engagement → 资产发现 → 审批 → Web surface → Handoff → Host run 准备
+新建会话 → Engagement 授权项目 → Stage 1 Mission → 资产发现/审批/Web surface
+  → 每个目标独立 Host Mission + Conversation → Host Gate → Host proof-loop
   ↓
 Agent worker dry-run → 真实 LLM 不执行工具 → 真实 LLM + 真实工具
 ```
 
 所有真实扫描、验证和利用只能面向你确认授权的靶场或资产。
+
+产品对象在 Kali 验证时应始终按以下关系理解：
+
+```text
+Engagement（授权、Scope、配额和资产总容器）
+└─ Mission（用户可见测试任务）
+   ├─ Conversation / Fork Conversation
+   ├─ LangGraph Run / Thread / Checkpoint
+   ├─ ActionRequest / Human Gate
+   ├─ Runtime Worker Tasks
+   ├─ Evidence
+   └─ Mission Report
+```
+
+Web 左侧管理 Conversation，任务中心管理 Mission，Scope 页面管理 Engagement。暂停只阻止当前 Conversation 对应 session 领取新任务，不会杀死正在安全收尾的工具进程；继续不会自动批准 Human Gate。Fork 必须生成与原会话并存的独立 Conversation 和 Graph Run。
 
 ---
 
@@ -234,9 +252,17 @@ integrations:
     uri: /api/
     username: msf
     password: netsec-pass
+
+network_context:
+  mode: builtin_direct_http
+  # 这是普通 HTML 结果页；显式 URL 会直接 HTTP 获取。
+  html_search_url: https://duckduckgo.com/html/
+  untrusted_by_default: true
+  import_to_knowledge: true
+  ttl_seconds: 604800
 ```
 
-`configs/runtime.local.yaml` 是本地文件，不要提交 git。它主要用于 Metasploit、本地工具、默认 provider 名称、运行时路径、Knowledge/联网搜索默认项等启动级配置。
+`configs/runtime.local.yaml` 是本地文件，不要提交 git。它主要用于 Metasploit、本地工具、默认 provider 名称、运行时路径、Knowledge/direct_http 联网上下文默认项等启动级配置。联网不需要 Bing/Tavily/SearXNG 等搜索 API；显式 URL 会直接 HTTP 获取，普通查询会通过 `html_search_url` 指向的无 API HTML 页面解析可引用链接。
 
 模型 API key 推荐启动 Web 后在 Model Provider 页面配置，不需要每次打开系统前手工 `export`。Web 配置中的 key 是 write-only，会写入本地 ignored secret，例如：
 
@@ -742,8 +768,8 @@ python -m netsec_control_plane \
 
 用于验证完整 Stage 1 → Stage 2：
 
-1. 创建 Engagement。
-2. 用自然语言或表单输入授权 root domain、CIDR 或 ASN。
+1. 在 Agent 页面新建会话，用自然语言输入授权 root domain、CIDR 或 ASN。
+2. 审核 LLM 入口计划并确认，系统创建 Engagement 授权项目和 Stage 1 Mission。
 3. 检查系统识别出的起点建议。
 4. 运行 Passive Discovery。
 5. 查看候选资产、来源、关系、归属置信度。
@@ -761,7 +787,7 @@ python -m netsec_control_plane \
 - Stage 1 Web Agent 默认只做非破坏性验证。
 - Web surface evidence 绑定到 asset/service/run。
 - Handoff 中包含 approved scope、Web surface、候选漏洞、Skill refs、证据引用。
-- 多选资产会创建相互隔离的 Host runs。
+- 多选资产会为每个目标创建相互隔离的 Host Mission、Conversation、Graph Run 和底层 Host execution run。
 
 ### 13.2 URL / Web/API/后台路径入口
 
@@ -935,10 +961,10 @@ Worker Pool runner 偏调度和 safe worker tick，不应自动启动 Host RCE/L
 重启恢复验证：
 
 1. 使用 SQLite 启动控制面。
-2. 创建 Engagement 并完成至少一次资产审批或 Web assessment。
+2. 从 Agent 会话创建 Engagement 与 Stage 1 Mission，并完成至少一次资产审批或 Web assessment。
 3. 停止控制面。
 4. 用同一个 `--database-url` 重启。
-5. Web UI 中应仍能看到 Engagement、事件、Knowledge/Skill 状态、Host run 记录和报告预览。
+5. Web UI 中应仍能看到 Engagement、Stage 1/Host Missions、Primary/Fork Conversations、待处理 ActionRequest、Knowledge/Skill 状态、Host run 记录和报告预览。
 
 ---
 
@@ -1053,3 +1079,17 @@ python -m netsec_control_plane \
 ```
 
 然后按 Web UI 流程从 dry-run 到真实 LLM、真实工具逐层放开。
+
+## 20. 迁移前 Windows 验证记录与 Kali 首轮重点
+
+Windows 阶段已完成 Web 构建、核心页面导航和离线后端契约验证，但以下项目只能在 Kali 实机给出最终结论：
+
+1. 在 Web 设置中保存真实 provider、模型和 API key，使用“配置检查”确认 `configured`；不要把 key 写入报告、日志或截图。
+2. 在“部署验证”页确认 Python、Node/npm、SQLite/数据库连接、模型状态和 Kali 工具预检结果。
+3. 先用 `knowledge-embedding-provider disabled` 跑完整流程；需要语义检索时再启动 Ollama，拉取 `bge-m3` 并执行 Knowledge reindex。
+4. 先执行 dry-run/recorded provider，确认会话、工具观察、Evidence Judge、pause/continue/fork 和报告/Skill 产出；再单独启用真实 LLM。
+5. 真实工具执行前检查 `httpx`、`tlsx`、`wafw00f`、`cdncheck`、`naabu`、`nmap`、`katana`、`nuclei`、`rustscan`、`fscan`、Metasploit RPC 等版本和 PATH，确保 Web UI 中的工具状态与 shell 预检一致。
+6. 首轮真实任务建议使用明确授权的域名或靶场；验证“自然语言输入 → Agent 规划 → 人工确认 → Stage 1 Web → 资产选择 → Host Handoff → Host run → 报告/Skill”，每一步都记录任务 ID、证据引用和失败原因。
+7. 如果 provider 不可用或某 Kali 工具缺失，系统必须显示真实失败和修复建议；不要把 dry-run、banner 或计划工具动作当作漏洞或 Command Primitive 证据。
+
+Windows 验证中使用的当前临时控制面为内存状态；Kali 首次部署必须使用本指南中的 SQLite 或 PostgreSQL URL，以便重启后恢复 Engagement、事件、Knowledge、Skill、Host run 和报告数据。

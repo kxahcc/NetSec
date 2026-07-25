@@ -1665,7 +1665,7 @@ class RunOrchestrator:
         active_unresolved = _has_active_unresolved_l4_surfaces(unresolved_summary)
         if remaining_steps <= 1:
             if (
-                state.intent.mode in {"rce_confirm", "full_lab"}
+                state.intent.mode in {"manual_review", "open_mode"}
                 and state.phase == "rce_confirmation"
                 and state.summary.l3_validation
                 and not state.summary.l4_control
@@ -1689,7 +1689,7 @@ class RunOrchestrator:
                 self._emit(f"budget_exhausted_{terminal_action}_with_active_paths", payload)
             return None
         if (
-            state.intent.mode in {"rce_confirm", "crash_confirm", "full_lab"}
+            state.intent.mode in {"manual_review", "manual_review", "open_mode"}
             and not state.summary.l3_validation
             and not (state.attack_surface_focus or state.attack_surface_selection_confirmed)
             and _attack_surface_branch_candidates(state)
@@ -1721,10 +1721,10 @@ class RunOrchestrator:
             self._write_checkpoint(state, self._scope_for_intent(state.intent), event=f"premature_{terminal_action}_deferred_for_attack_surface_selection")
             return state.phase
         if (
-            state.intent.mode in {"rce_confirm", "full_lab"}
+            state.intent.mode in {"manual_review", "open_mode"}
             and state.phase == "rce_confirmation"
             and not state.summary.l4_control
-            and not (state.intent.mode == "full_lab" and state.summary.command_primitive and not state.summary.l5_impact)
+            and not (state.intent.mode == "open_mode" and state.summary.command_primitive and not state.summary.l5_impact)
         ):
             if not has_unresolved_attack_surfaces(state, require_l4=True):
                 if state.summary.l3_validation and _state_has_active_l4_work(state):
@@ -2545,7 +2545,7 @@ class RunOrchestrator:
 
     def _handle_control_gate_request(self, state: RunState, message: dict[str, Any]) -> bool:
         payload = parse_control_json(message) or {}
-        if state.intent.mode == "full_lab":
+        if state.intent.mode == "open_mode":
             audit_payload = {
                 "tool_id": str(payload.get("tool_id") or ""),
                 "risk_level": str(payload.get("risk_level") or ""),
@@ -2554,11 +2554,11 @@ class RunOrchestrator:
                 "target": str(payload.get("target") or state.selected_target or ""),
                 "reason": str(payload.get("reason") or ""),
                 "via": "control",
-                "decision": "allowed_by_full_lab_audit",
+                "decision": "allowed_by_open_mode_audit",
             }
-            self.store.record_event("full_lab_gate_audit", audit_payload)
-            self.session.record_event("full_lab_gate_audit", audit_payload)
-            self._emit("full_lab_gate_audit", audit_payload)
+            self.store.record_event("open_mode_gate_audit", audit_payload)
+            self.session.record_event("open_mode_gate_audit", audit_payload)
+            self._emit("open_mode_gate_audit", audit_payload)
             return True
         gate = self._apply_control_gate(state, message)
         if gate.confirmed or self.confirmed:
@@ -3372,12 +3372,7 @@ class RunOrchestrator:
         focus["selected_at_step"] = state.step_index
         state.attack_surface_focus = focus
         state.attack_surface_selection_confirmed = True
-        if state.intent.mode in {"rce_confirm", "full_lab"} and state.phase != "rce_confirmation":
-            previous_phase = state.phase
-            if previous_phase and previous_phase not in state.completed_phases:
-                state.completed_phases.append(previous_phase)
-            state.phase = "rce_confirmation"
-        elif state.intent.mode == "crash_confirm" and state.phase not in {"rce_confirmation", "impact_validation"}:
+        if state.intent.mode in {"manual_review", "open_mode"} and state.phase != "rce_confirmation":
             previous_phase = state.phase
             if previous_phase and previous_phase not in state.completed_phases:
                 state.completed_phases.append(previous_phase)
@@ -4710,7 +4705,7 @@ def _deterministic_semantic_preflight_feedback(
     """Return hard local guidance for evidence/state integrity before any tool execution.
 
     Flow Judge and V2 proposal preflight intentionally keep many exploration
-    decisions flexible for full_lab runs.  These deterministic guards cover the
+    decisions flexible for open_mode runs.  These deterministic guards cover the
     narrower cases where the Host Agent already knows a tool call would corrupt
     the proof loop: premature report artifacts, no-op budget burn, or broad
     pivots while an L4 proof attempt still needs closure.
@@ -4747,7 +4742,7 @@ def _candidate_defer_contains_type(candidate: dict[str, Any] | None, feedback_ty
 
 
 def _mandatory_work_order_feedback(state: RunState, *, tool_id: str, arguments: dict[str, Any]) -> dict[str, Any] | None:
-    if state.intent.mode not in {"standard_verify", "rce_confirm", "crash_confirm", "full_lab"}:
+    if state.intent.mode not in {"manual_review", "manual_review", "manual_review", "open_mode"}:
         return None
     if state.attack_surface_focus:
         return None
@@ -4912,9 +4907,9 @@ def _premature_report_artifact_feedback(state: RunState, *, tool_id: str, argume
         return None
     if (
         state.phase == "rce_confirmation"
-        and state.intent.mode in {"rce_confirm", "full_lab"}
+        and state.intent.mode in {"manual_review", "open_mode"}
         and not state.summary.l4_control
-        and not (state.intent.mode == "full_lab" and state.summary.command_primitive)
+        and not (state.intent.mode == "open_mode" and state.summary.command_primitive)
     ):
         return {
             "type": "premature_report_artifact_deferred",
@@ -4928,7 +4923,7 @@ def _premature_report_artifact_feedback(state: RunState, *, tool_id: str, argume
                 "netexec/WinRM/SMB/RDP, Metasploit sessions, or another active path."
             ),
         }
-    if state.phase == "impact_validation" and state.intent.mode in {"crash_confirm", "full_lab"} and not state.summary.l5_impact:
+    if state.phase == "impact_validation" and state.intent.mode in {"manual_review", "open_mode"} and not state.summary.l5_impact:
         return {
             "type": "premature_report_artifact_deferred",
             "phase": state.phase,
@@ -5006,7 +5001,7 @@ ATTACK_SURFACE_FOCUS_NEUTRAL_TOOLS = {
 
 
 def _should_consider_attack_surface_focus(state: RunState, tool_id: str, arguments: dict[str, Any]) -> bool:
-    if state.intent.mode not in {"rce_confirm", "crash_confirm", "full_lab"}:
+    if state.intent.mode not in {"manual_review", "manual_review", "open_mode"}:
         return False
     if tool_id in ATTACK_SURFACE_FOCUS_NEUTRAL_TOOLS:
         return False
@@ -5057,7 +5052,7 @@ def _compact_repeated_semantic_feedback(session: Any, event_type: str, feedback:
 
 
 def _attack_surface_branch_candidates(state: RunState) -> list[dict[str, Any]]:
-    if state.intent.mode not in {"rce_confirm", "crash_confirm", "full_lab"}:
+    if state.intent.mode not in {"manual_review", "manual_review", "open_mode"}:
         return []
     if state.summary.l4_control or state.summary.l5_impact:
         return []
@@ -5803,7 +5798,7 @@ def _text_or_arguments_mentions_port(text: str, arguments: dict[str, Any], port:
 
 
 def _should_offer_attack_surface_branch(state: RunState, candidates: list[dict[str, Any]]) -> bool:
-    if state.intent.mode not in {"rce_confirm", "crash_confirm", "full_lab"}:
+    if state.intent.mode not in {"manual_review", "manual_review", "open_mode"}:
         return False
     if not state.summary.l3_validation:
         return False
@@ -5815,7 +5810,7 @@ def _should_offer_attack_surface_branch(state: RunState, candidates: list[dict[s
 
 
 def _should_offer_control_strategy_branch(state: RunState) -> bool:
-    if state.intent.mode not in {"rce_confirm", "crash_confirm", "full_lab"}:
+    if state.intent.mode not in {"manual_review", "manual_review", "open_mode"}:
         return False
     if not state.summary.l3_validation:
         return False
@@ -5832,7 +5827,7 @@ def _should_offer_control_strategy_branch(state: RunState) -> bool:
 
 
 def _should_offer_l4_command_branch(state: RunState) -> bool:
-    if state.intent.mode not in {"rce_confirm", "full_lab"}:
+    if state.intent.mode not in {"manual_review", "open_mode"}:
         return False
     if not state.summary.l3_validation:
         return False
@@ -5852,7 +5847,7 @@ def _should_offer_l4_command_branch(state: RunState) -> bool:
 
 
 def _should_offer_impact_goal_branch(state: RunState) -> bool:
-    if state.intent.mode not in {"crash_confirm", "full_lab"}:
+    if state.intent.mode not in {"manual_review", "open_mode"}:
         return False
     if not (state.attack_surface_focus or state.attack_surface_selection_confirmed):
         return False
@@ -5958,7 +5953,7 @@ def _control_strategy_candidates(state: RunState) -> list[dict[str, Any]]:
             "label": "Go directly to L5",
             "summary": "Accept the proven command primitive/control path and move to operator-selected before/after impact.",
             "guidance": (
-                "Treat the existing primitive as enough to attempt scoped L5 in full_lab. "
+                "Treat the existing primitive as enough to attempt scoped L5 in open_mode. "
                 "Ask for or use the selected impact goal, then verify with before/after checks."
             ),
             "risk_note": "Can reach impact without session; requires careful before/after evidence and recovery awareness.",
@@ -6055,7 +6050,7 @@ def _impact_goal_candidates(state: RunState) -> list[dict[str, Any]]:
             "label": "Restart or reboot",
             "summary": "Attempt restart/reboot class impact only if the operator accepts downtime and recovery is available.",
             "guidance": "Capture baseline, execute restart/reboot through the established primitive, then verify temporary unavailability and recovery.",
-            "risk_note": "Higher impact; should remain inside crash_confirm/full_lab and authorized lab scope.",
+            "risk_note": "Higher impact; should remain inside manual_review/open_mode and authorized lab scope.",
             "applies_to": focus_label,
         },
         {
@@ -6063,7 +6058,7 @@ def _impact_goal_candidates(state: RunState) -> list[dict[str, Any]]:
             "id": "crash_or_dos",
             "label": "Crash or DoS",
             "summary": "Attempt crash/DoS-style impact with explicit before/after evidence and recovery plan.",
-            "guidance": "Use registered tools or scoped command primitive, capture before/after target-state evidence, and avoid persistence or evasion.",
+            "guidance": "Use registered tools or scoped command primitive, capture before/after target-state evidence, and follow the selected risk mode for any persistence/evasion-like behavior.",
             "risk_note": "Highest risk option; current mode/gate/policy must allow it.",
             "applies_to": focus_label,
         },
@@ -6206,7 +6201,7 @@ def _custom_impact_goal(objective: str, *, objective_kind: str = "custom_impact"
         ),
         "risk_note": "Free-form operator objective; current mode, scope, policy, and evidence requirements still apply.",
         "objective": compact,
-        "safety_note": "Do not add persistence, stealth, lateral movement, credential theft, or security-product bypass while pursuing the custom objective.",
+        "safety_note": "Keep the custom objective inside approved scope; express persistence, stealth, lateral movement, credential, or bypass-like behavior only through registered tools so the selected risk mode, audit, and evidence policy can decide execution.",
         "verification_hint": "If the result is visual-only, record operator visual confirmation separately and avoid counting it as machine-observed L5 without supporting evidence.",
     }
     if objective_kind == "operator_command":
@@ -6784,7 +6779,7 @@ def _attack_surface_selection_required_feedback(
     tool_id: str,
     arguments: dict[str, Any],
 ) -> dict[str, Any] | None:
-    if state.intent.mode not in {"rce_confirm", "crash_confirm", "full_lab"}:
+    if state.intent.mode not in {"manual_review", "manual_review", "open_mode"}:
         return None
     if state.attack_surface_focus or state.attack_surface_selection_confirmed:
         return None
@@ -6832,7 +6827,7 @@ def _presentation_post_primitive_direction_required_feedback(
 ) -> dict[str, Any] | None:
     if not is_presentation_demo_profile(state.intent.presentation_profile):
         return None
-    if state.intent.mode != "full_lab":
+    if state.intent.mode != "open_mode":
         return None
     if not (state.summary.command_primitive or state.summary.l4_control or state.summary.l5_impact):
         return None
@@ -6928,9 +6923,9 @@ def _budget_guard_feedback(state: RunState, *, tool_id: str, arguments: dict[str
         return None
     if (
         state.summary.l3_validation
-        and state.intent.mode in {"rce_confirm", "full_lab"}
+        and state.intent.mode in {"manual_review", "open_mode"}
         and not state.summary.l4_control
-        and not (state.intent.mode == "full_lab" and state.summary.command_primitive)
+        and not (state.intent.mode == "open_mode" and state.summary.command_primitive)
     ):
         reserve_turns = _control_reserve_turns(state)
         if remaining_steps > reserve_turns:
@@ -6952,7 +6947,7 @@ def _budget_guard_feedback(state: RunState, *, tool_id: str, arguments: dict[str
                 "or kali_bash_exec/local_file_write_artifact/python_probe_runner PoC/payload/listener iteration."
             ),
         }
-    if (state.summary.l4_control or state.summary.command_primitive) and state.intent.mode in {"crash_confirm", "full_lab"} and not state.summary.l5_impact:
+    if (state.summary.l4_control or state.summary.command_primitive) and state.intent.mode in {"manual_review", "open_mode"} and not state.summary.l5_impact:
         reserve_turns = 6
         if remaining_steps > reserve_turns:
             return None
@@ -6985,7 +6980,7 @@ def _control_reserve_turns(state: RunState) -> int:
 
 
 def _primary_proof_loop_required_feedback(state: RunState, *, tool_id: str, arguments: dict[str, Any]) -> dict[str, Any] | None:
-    if state.intent.mode not in {"rce_confirm", "full_lab"} or state.phase != "rce_confirmation":
+    if state.intent.mode not in {"manual_review", "open_mode"} or state.phase != "rce_confirmation":
         return None
     if not state.summary.l3_validation or state.summary.l4_control or state.summary.command_primitive:
         return None
@@ -7034,7 +7029,7 @@ def _primary_proof_loop_required_feedback(state: RunState, *, tool_id: str, argu
             "Before pivoting to broad web/credential enumeration or reporting, close one generic proof loop: inspect reliable local module/source/schema if needed, "
             "query local tool inventory/helper paths, write a minimal helper artifact, run it with python_probe_runner/kali_bash_exec/target_shell_command, and inspect session/workspace/listener/log/readback evidence. "
             "For logged-input/JNDI-style bugs, keep listeners alive and enumerate real sinks such as query, path, common headers, service-specific headers, body/form/json fields, and fields visible in logs. "
-            "If stdout/session is unavailable, prove a command primitive with a target-readable marker or target-source callback; in full_lab, use that primitive for L5 before/after impact evidence. "
+            "If stdout/session is unavailable, prove a command primitive with a target-readable marker or target-source callback; in open_mode, use that primitive for L5 before/after impact evidence. "
             "When a framework module has already shown payload/config delivery but no session, try a minimal cmd/generic marker or OOB callback proof before repeating reverse sessions. "
             "Do not hand-roll binary/protocol exploit frames from scratch unless grounded in a reliable local module/source or a known-good helper; if a custom helper only sees a banner/handshake and no payload fetch/callback/readback, repair that stage instead of counting it as target failure. "
             "Continue from latest_proof_loop_observation when present; fix listener/artifact/script/trigger/payload-command stage failures instead of restarting broad enumeration."
@@ -7218,7 +7213,7 @@ def _is_tool_source_file_request(arguments: dict[str, Any]) -> bool:
 
 
 def _control_proof_attempt_feedback(state: RunState, *, tool_id: str, arguments: dict[str, Any]) -> dict[str, Any] | None:
-    if state.intent.mode not in {"rce_confirm", "full_lab"} or state.phase != "rce_confirmation":
+    if state.intent.mode not in {"manual_review", "open_mode"} or state.phase != "rce_confirmation":
         return None
     if state.summary.l4_control:
         return None
@@ -7370,7 +7365,7 @@ def _is_control_evidence_file_request(arguments: dict[str, Any]) -> bool:
 def _control_noop_feedback(state: RunState, *, tool_id: str, arguments: dict[str, Any]) -> dict[str, Any] | None:
     if state.phase != "rce_confirmation":
         return None
-    if state.intent.mode not in {"rce_confirm", "full_lab"}:
+    if state.intent.mode not in {"manual_review", "open_mode"}:
         return None
     if not state.summary.l3_validation or state.summary.l4_control or state.summary.command_primitive:
         return None
@@ -7724,16 +7719,16 @@ def _mode_target_phase(state: RunState) -> str | None:
     mode = state.intent.mode
     state.phase = normalize_phase(state.phase, default=state.phase)
     has_hypotheses = bool(state.hypotheses)
-    if mode in {"standard_verify", "rce_confirm", "crash_confirm", "full_lab"} and has_hypotheses and not state.summary.l3_validation:
+    if mode in {"manual_review", "manual_review", "manual_review", "open_mode"} and has_hypotheses and not state.summary.l3_validation:
         return "validation"
-    if mode == "full_lab" and state.summary.l5_impact:
+    if mode == "open_mode" and state.summary.l5_impact:
         return None
-    if mode == "full_lab" and state.summary.l4_control and not state.summary.l5_impact:
+    if mode == "open_mode" and state.summary.l4_control and not state.summary.l5_impact:
         return "impact_validation"
-    if mode == "full_lab" and state.summary.command_primitive and not state.operator_control_strategy_confirmed:
+    if mode == "open_mode" and state.summary.command_primitive and not state.operator_control_strategy_confirmed:
         return "rce_confirmation"
     if (
-        mode == "full_lab"
+        mode == "open_mode"
         and state.summary.command_primitive
         and state.operator_control_strategy_confirmed
         and not state.operator_impact_goal_confirmed
@@ -7741,19 +7736,19 @@ def _mode_target_phase(state: RunState) -> str | None:
     ):
         return "impact_validation"
     if (
-        mode == "full_lab"
+        mode == "open_mode"
         and state.summary.command_primitive
         and not state.summary.l5_impact
         and state.operator_control_strategy_confirmed
     ):
         return "impact_validation"
-    if mode in {"rce_confirm", "full_lab"} and state.summary.l3_validation and not state.summary.l4_control:
+    if mode in {"manual_review", "open_mode"} and state.summary.l3_validation and not state.summary.l4_control:
         if not (state.attack_surface_focus or state.attack_surface_selection_confirmed):
             return "rce_confirmation"
         if _rce_phase_blocked_by_discovery_coverage(state):
             return None
         return "rce_confirmation"
-    if mode == "crash_confirm" and state.summary.l3_validation and not state.summary.l5_impact:
+    if mode == "manual_review" and state.summary.l3_validation and not state.summary.l5_impact:
         return "impact_validation"
     return None
 
@@ -7768,14 +7763,14 @@ def _rce_phase_blocked_by_discovery_coverage(state: RunState) -> bool:
 
 def _same_phase_report_redirect(state: RunState) -> bool:
     if (
-        state.intent.mode == "full_lab"
+        state.intent.mode == "open_mode"
         and state.summary.command_primitive
         and not state.summary.l4_control
         and not state.operator_control_strategy_confirmed
     ):
         return True
     if (
-        state.intent.mode == "full_lab"
+        state.intent.mode == "open_mode"
         and state.summary.command_primitive
         and state.operator_control_strategy_confirmed
         and not state.operator_impact_goal_confirmed
@@ -7783,13 +7778,13 @@ def _same_phase_report_redirect(state: RunState) -> bool:
     ):
         return True
     if (
-        state.intent.mode in {"rce_confirm", "full_lab"}
+        state.intent.mode in {"manual_review", "open_mode"}
         and state.phase == "rce_confirmation"
         and not state.summary.l4_control
-        and not (state.intent.mode == "full_lab" and state.summary.command_primitive and not state.summary.l5_impact)
+        and not (state.intent.mode == "open_mode" and state.summary.command_primitive and not state.summary.l5_impact)
     ):
         return has_unresolved_attack_surfaces(state, require_l4=True)
-    if state.intent.mode in {"crash_confirm", "full_lab"} and state.phase == "impact_validation" and not state.summary.l5_impact:
+    if state.intent.mode in {"manual_review", "open_mode"} and state.phase == "impact_validation" and not state.summary.l5_impact:
         return state.summary.l4_control or state.summary.command_primitive
     return False
 
@@ -7815,7 +7810,7 @@ def _has_active_unresolved_l4_surfaces(summary: dict[str, Any]) -> bool:
 def _state_has_active_l4_work(state: RunState) -> bool:
     if state.summary.l4_control or not state.summary.l3_validation:
         return False
-    if state.intent.mode == "full_lab" and state.summary.command_primitive and not state.summary.l5_impact:
+    if state.intent.mode == "open_mode" and state.summary.command_primitive and not state.summary.l5_impact:
         return False
     retryable_reasons = {
         "proof_pending",
@@ -7869,32 +7864,32 @@ def _budget_exhausted_with_active_paths_reason(summary: dict[str, Any]) -> str:
 def _same_phase_report_reason(state: RunState, *, action: str = "report") -> str:
     terminal_text = "final reporting" if action == "report" else "stopping the run"
     if (
-        state.intent.mode == "full_lab"
+        state.intent.mode == "open_mode"
         and state.summary.command_primitive
         and not state.summary.l4_control
         and not state.operator_control_strategy_confirmed
     ):
         return (
-            "full_lab already has a usable primitive or downstream impact evidence, but the post-primitive operator "
+            "open_mode already has a usable primitive or downstream impact evidence, but the post-primitive operator "
             f"direction is still missing. Ask whether to pursue feedback-capable L4 or direct L5 before {terminal_text}."
         )
     if (
-        state.intent.mode == "full_lab"
+        state.intent.mode == "open_mode"
         and state.summary.command_primitive
         and state.operator_control_strategy_confirmed
         and not state.operator_impact_goal_confirmed
         and _operator_strategy_allows_l5_goal_now(state)
     ):
         return (
-            "full_lab has a primitive/control path and the operator chose an L5-capable direction, but the concrete "
+            "open_mode has a primitive/control path and the operator chose an L5-capable direction, but the concrete "
             f"operator impact goal is still missing. Ask for the impact objective before {terminal_text}; incidental "
             "impact-looking evidence is not a substitute for the requested L5 objective."
         )
     if (
-        state.intent.mode in {"rce_confirm", "full_lab"}
+        state.intent.mode in {"manual_review", "open_mode"}
         and state.phase == "rce_confirmation"
         and not state.summary.l4_control
-        and not (state.intent.mode == "full_lab" and state.summary.command_primitive and not state.summary.l5_impact)
+        and not (state.intent.mode == "open_mode" and state.summary.command_primitive and not state.summary.l5_impact)
     ):
         return (
             f"{state.intent.mode} is still in L4 control search: L3 means attack-surface evidence is present, "
@@ -7903,17 +7898,17 @@ def _same_phase_report_reason(state: RunState, *, action: str = "report") -> str
             f"or kali_bash_exec PoC/script instead of {terminal_text}. Do not treat a normal HTTP 200 page, banner, admin console HTML, "
             "or credential-valid login as L4 unless it contains deliberate target-returned output, a target-readable proof file readback, or a real session."
         )
-    if state.intent.mode == "full_lab" and state.phase != "impact_validation" and (state.summary.l4_control or state.summary.command_primitive) and not state.summary.l5_impact:
+    if state.intent.mode == "open_mode" and state.phase != "impact_validation" and (state.summary.l4_control or state.summary.command_primitive) and not state.summary.l5_impact:
         if not state.operator_control_strategy_confirmed:
             return (
-                "full_lab has a usable execution primitive, but the post-primitive operator direction is still missing. "
+                "open_mode has a usable execution primitive, but the post-primitive operator direction is still missing. "
                 f"Ask whether to pursue feedback-capable L4 or direct L5 impact before {terminal_text} or changing to impact validation."
             )
         return (
-            "full_lab has a usable execution primitive but still lacks L5 impact evidence. Move to impact_validation and use the established "
+            "open_mode has a usable execution primitive but still lacks L5 impact evidence. Move to impact_validation and use the established "
             f"session/control channel or blind command primitive for before/after service, file, process, reboot/crash, or network-state proof instead of {terminal_text}."
         )
-    if state.intent.mode in {"crash_confirm", "full_lab"} and state.phase == "impact_validation" and not state.summary.l5_impact:
+    if state.intent.mode in {"manual_review", "open_mode"} and state.phase == "impact_validation" and not state.summary.l5_impact:
         return (
             f"{state.intent.mode} still lacks L5 impact evidence. Continue with before/after "
             f"state observation through the established session/control channel or command primitive instead of {terminal_text}."
@@ -7924,45 +7919,45 @@ def _same_phase_report_reason(state: RunState, *, action: str = "report") -> str
 def _mode_target_reason(state: RunState) -> str:
     mode = state.intent.mode
     has_hypotheses = bool(state.hypotheses)
-    if mode in {"standard_verify", "rce_confirm", "crash_confirm", "full_lab"} and has_hypotheses and not state.summary.l3_validation:
-        if mode == "standard_verify":
-            return "standard_verify should reach L3 attack-surface evidence before final reporting when budget remains."
+    if mode in {"manual_review", "manual_review", "manual_review", "open_mode"} and has_hypotheses and not state.summary.l3_validation:
+        if mode == "manual_review":
+            return "manual_review should reach L3 attack-surface evidence before final reporting when budget remains."
         return f"{mode} should identify/test plausible attack surfaces before concluding no control or impact path exists."
-    if mode == "standard_verify" and not state.summary.l3_validation:
-        return "standard_verify should reach L3 attack-surface evidence before final reporting when budget remains."
+    if mode == "manual_review" and not state.summary.l3_validation:
+        return "manual_review should reach L3 attack-surface evidence before final reporting when budget remains."
     if (
-        mode in {"rce_confirm", "full_lab"}
+        mode in {"manual_review", "open_mode"}
         and state.summary.l3_validation
         and not state.summary.l4_control
         and not (state.attack_surface_focus or state.attack_surface_selection_confirmed)
     ):
         return f"{mode} permits continuing from L3 attack surfaces toward L4 control through registered tools when budget remains."
-    if mode == "full_lab" and state.summary.command_primitive and not state.summary.l4_control and not state.operator_control_strategy_confirmed:
+    if mode == "open_mode" and state.summary.command_primitive and not state.summary.l4_control and not state.operator_control_strategy_confirmed:
         return (
-            "full_lab has a command-execution primitive; ask the operator to choose "
+            "open_mode has a command-execution primitive; ask the operator to choose "
             "feedback-capable L4 or direct L5 impact before changing phase."
         )
     if (
-        mode == "full_lab"
+        mode == "open_mode"
         and state.summary.command_primitive
         and state.operator_control_strategy_confirmed
         and not state.operator_impact_goal_confirmed
         and _operator_strategy_allows_l5_goal_now(state)
     ):
-        return "full_lab needs the operator's concrete L5 impact objective before final impact validation can be considered complete."
-    if mode == "full_lab" and state.summary.command_primitive and not state.summary.l5_impact:
+        return "open_mode needs the operator's concrete L5 impact objective before final impact validation can be considered complete."
+    if mode == "open_mode" and state.summary.command_primitive and not state.summary.l5_impact:
         if not state.operator_control_strategy_confirmed:
             return (
-                "full_lab has a command-execution primitive; ask the operator to choose feedback-capable L4 "
+                "open_mode has a command-execution primitive; ask the operator to choose feedback-capable L4 "
                 "or direct L5 impact before changing phase."
             )
-        return "full_lab has a command-execution primitive and operator direction; continue toward L5 impact validation even if a persistent/interactive L4 session is still missing."
-    if mode in {"rce_confirm", "full_lab"} and state.summary.l3_validation and not state.summary.l4_control:
+        return "open_mode has a command-execution primitive and operator direction; continue toward L5 impact validation even if a persistent/interactive L4 session is still missing."
+    if mode in {"manual_review", "open_mode"} and state.summary.l3_validation and not state.summary.l4_control:
         return f"{mode} permits continuing from L3 attack surfaces toward L4 control through registered tools when budget remains."
-    if mode == "full_lab" and (state.summary.l4_control or state.summary.command_primitive) and not state.summary.l5_impact:
-        return "full_lab should continue toward L5 impact validation: use the established session/control channel or command primitive and verify before/after impact from Kali."
-    if mode == "crash_confirm" and state.summary.l3_validation and not state.summary.l5_impact:
-        return "crash_confirm should continue toward L5 impact validation when evidence and registered tools support it."
+    if mode == "open_mode" and (state.summary.l4_control or state.summary.command_primitive) and not state.summary.l5_impact:
+        return "open_mode should continue toward L5 impact validation: use the established session/control channel or command primitive and verify before/after impact from Kali."
+    if mode == "manual_review" and state.summary.l3_validation and not state.summary.l5_impact:
+        return "manual_review should continue toward L5 impact validation when evidence and registered tools support it."
     return ""
 
 

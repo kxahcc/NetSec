@@ -16,6 +16,7 @@ from netsec_v2_contracts import (
 from .recovery import HostRunRecoveryResponse
 from .store import ControlPlaneStore
 from .agent_runtime import AgentRuntimeTask
+from .mission_identity import graph_run_id_for, host_mission_id
 
 AGENT_ACTION_CANDIDATES_CREATED_EVENT = "agent_action.candidates_created"
 AGENT_ACTION_DECISION_EVENTS = {
@@ -104,6 +105,9 @@ def append_host_run_action_candidates(
         event_type=AGENT_ACTION_CANDIDATES_CREATED_EVENT,
         actor=actor,
         run_id=host_run.run_id,
+        mission_id=host_run.mission_id,
+        conversation_id=host_run.conversation_id,
+        graph_run_id=host_run.graph_run_id,
         payload={
             "schema_version": "netsec.agent_action_candidates/1",
             "source": "host_run_recovery",
@@ -144,6 +148,9 @@ def append_runtime_worker_report_action_candidates(
         event_type=AGENT_ACTION_CANDIDATES_CREATED_EVENT,
         actor=actor,
         run_id=task.host_run_id,
+        mission_id=task.mission_id or None,
+        conversation_id=task.conversation_id or task.session_id or None,
+        graph_run_id=task.graph_run_id or None,
         payload={
             "schema_version": "netsec.agent_action_candidates/1",
             "source": "runtime_worker_report",
@@ -240,6 +247,9 @@ def _runtime_worker_report_action_candidate(
     return AgentActionCandidate(
         action_id=action_id,
         engagement_id=engagement_id,
+        mission_id=task.mission_id or None,
+        conversation_id=task.conversation_id or task.session_id or None,
+        graph_run_id=task.graph_run_id or None,
         agent_role=task.agent_role,
         source_run_id=task.host_run_id or None,
         source_plan_id=f"runtime-task:{task.task_id}",
@@ -586,6 +596,9 @@ def _host_evidence_sync_candidate(
     return AgentActionCandidate(
         action_id=action_id,
         engagement_id=engagement_id,
+        mission_id=host_run.mission_id or host_mission_id(engagement_id, host_run.run_id),
+        conversation_id=host_run.conversation_id,
+        graph_run_id=host_run.graph_run_id or (graph_run_id_for(host_run.conversation_id) if host_run.conversation_id else None),
         agent_role="host_pentest",
         source_run_id=host_run.run_id,
         source_plan_id=f"host-recovery:{host_run.status.value}",
@@ -628,6 +641,9 @@ def _host_resume_candidate(
     return AgentActionCandidate(
         action_id=action_id,
         engagement_id=engagement_id,
+        mission_id=host_run.mission_id or host_mission_id(engagement_id, host_run.run_id),
+        conversation_id=host_run.conversation_id,
+        graph_run_id=host_run.graph_run_id or (graph_run_id_for(host_run.conversation_id) if host_run.conversation_id else None),
         agent_role="host_pentest",
         source_run_id=host_run.run_id,
         source_plan_id=f"host-recovery:{host_run.status.value}",
@@ -679,6 +695,9 @@ def _host_recovery_inspection_candidate(
     return AgentActionCandidate(
         action_id=action_id,
         engagement_id=engagement_id,
+        mission_id=host_run.mission_id or host_mission_id(engagement_id, host_run.run_id),
+        conversation_id=host_run.conversation_id,
+        graph_run_id=host_run.graph_run_id or (graph_run_id_for(host_run.conversation_id) if host_run.conversation_id else None),
         agent_role="host_pentest",
         source_run_id=host_run.run_id,
         source_plan_id=f"host-recovery:{host_run.status.value}",

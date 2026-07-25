@@ -121,7 +121,7 @@ def test_wizard_language_can_force_chinese(monkeypatch: pytest.MonkeyPatch) -> N
 
 def test_start_wizard_resume_checkpoints_keep_branch_points(tmp_path: Path) -> None:
     store = SessionStore(tmp_path / "run-branch", "run-branch")
-    intent = RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130")
+    intent = RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130")
     branch_path = store.write_checkpoint(
         {
             "event": "attack_surface_selection_branch",
@@ -163,7 +163,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -190,7 +190,7 @@ llm:
             "",  # api_path
             "",  # auth_env
             "",  # tool runtime client native
-            "5",  # mode full_lab
+            "3",  # mode open_mode
             "",  # target mode direct
             "",  # target default
             "",  # confirm scope yes
@@ -217,7 +217,7 @@ llm:
     out = capsys.readouterr().out
     prompt_text = "\n".join(prompts)
 
-    assert options.mode == "full_lab"
+    assert options.mode == "open_mode"
     assert options.interactive_attack_surface is True
     assert options.attack_surface_focus is None
     assert options.interactive_control_strategy is True
@@ -245,7 +245,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -271,7 +271,7 @@ llm:
             "",  # api_path
             "",  # auth_env
             "",  # tool runtime client native
-            "5",  # mode full_lab
+            "3",  # mode open_mode
             "3",  # authorized scope target mode
             "10.134.87.0/24",  # authorized CIDR
             "",  # no preselected target
@@ -370,7 +370,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -413,7 +413,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -461,7 +461,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -491,7 +491,7 @@ llm:
             "",  # api_path
             "",  # auth_env
             "",  # tool runtime client native
-            "",  # mode safe_recon
+            "",  # mode safe_mode
             "",  # target mode direct
             "",  # target default
             "",  # confirm scope yes
@@ -527,7 +527,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -554,7 +554,7 @@ llm:
             "",  # api_path
             "",  # auth_env
             "",  # tool runtime client native
-            "2",  # mode standard_verify
+            "2",  # mode manual_review
             "1",  # target mode direct
             "",  # target default
             "y",  # confirm scope
@@ -579,7 +579,7 @@ llm:
     run_states = list((tmp_path / "runs").glob("*/run-state.json"))
     assert len(run_states) == 1
     state = RunState.from_dict(json.loads(run_states[0].read_text(encoding="utf-8")))
-    assert state.intent.mode == "standard_verify"
+    assert state.intent.mode == "manual_review"
 
 
 def test_ask_once_routes_control_tool_call_without_registry_lookup(tmp_path: Path, monkeypatch, capsys) -> None:
@@ -590,7 +590,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -629,7 +629,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: rce_confirm
+  mode: manual_review
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -659,7 +659,7 @@ llm:
     )
     state = RunState(
         run_id=orchestrator.store.run_id,
-        intent=RunIntent(mode="rce_confirm", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="manual_review", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="validation",
     )
@@ -691,7 +691,7 @@ llm:
     assert state.summary.l4_control is False
 
 
-def test_standard_verify_gate_confirmation_continues_tool_execution(tmp_path: Path) -> None:
+def test_manual_review_gate_confirmation_continues_tool_execution(tmp_path: Path) -> None:
     config = tmp_path / "lab.yaml"
     config.write_text(
         f"""
@@ -699,7 +699,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: standard_verify
+  mode: manual_review
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -746,7 +746,7 @@ llm:
 def test_report_includes_outcome_skills_gates_and_resume_guidance(tmp_path: Path) -> None:
     state = RunState(
         run_id="run-report",
-        intent=RunIntent(mode="safe_recon", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="safe_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="validation",
     )
@@ -774,7 +774,7 @@ def test_report_includes_outcome_skills_gates_and_resume_guidance(tmp_path: Path
 def test_findings_report_artifacts_include_cves_and_management_weakness(tmp_path: Path) -> None:
     state = RunState(
         run_id="run-findings",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="report",
     )
@@ -855,10 +855,10 @@ def test_findings_report_artifacts_include_cves_and_management_weakness(tmp_path
     assert "Use the JSON in `findings-report-input.json`" in findings_prompt
 
 
-def test_standard_verify_report_explains_l4_mode_boundary(tmp_path: Path) -> None:
+def test_manual_review_report_explains_l4_mode_boundary(tmp_path: Path) -> None:
     state = RunState(
         run_id="run-standard-boundary",
-        intent=RunIntent(mode="standard_verify", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="manual_review", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="report",
     )
@@ -871,14 +871,14 @@ def test_standard_verify_report_explains_l4_mode_boundary(tmp_path: Path) -> Non
 
     report = (tmp_path / "report.md").read_text(encoding="utf-8")
     assert "current mode is a validation boundary" in report
-    assert "--mode rce_confirm" in report
-    assert "--mode full_lab" in report
+    assert "--mode manual_review" in report
+    assert "--mode open_mode" in report
 
 
-def test_full_lab_report_uses_full_chain_language(tmp_path: Path) -> None:
+def test_open_mode_report_uses_full_chain_language(tmp_path: Path) -> None:
     state = RunState(
-        run_id="run-full-lab",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        run_id="run-open-mode",
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="report",
     )
@@ -890,15 +890,15 @@ def test_full_lab_report_uses_full_chain_language(tmp_path: Path) -> None:
     write_run_reports(tmp_path, state)
 
     report = (tmp_path / "report.md").read_text(encoding="utf-8")
-    assert "`full_lab` would allow registered control/session actions" in report
-    assert "safe_recon may have blocked validation tools" not in report
-    assert "--mode full_lab" in report
+    assert "`open_mode` would allow registered control/session actions" in report
+    assert "safe_mode may have blocked validation tools" not in report
+    assert "--mode open_mode" in report
 
 
 def test_report_marks_service_candidate_l2_when_hypotheses_are_missing(tmp_path: Path) -> None:
     state = RunState(
         run_id="run-candidate-l2",
-        intent=RunIntent(mode="full_lab", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="open_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="report",
     )
@@ -920,7 +920,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -967,7 +967,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -1011,7 +1011,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -1053,7 +1053,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -1103,7 +1103,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -1146,7 +1146,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -1194,7 +1194,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -1235,7 +1235,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -1290,7 +1290,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -1332,7 +1332,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -1370,7 +1370,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -1408,7 +1408,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -1453,7 +1453,7 @@ def test_workbench_module_exposes_target_selection_state() -> None:
     recommendations = _current_skill_recommendations(
         RunState(
             run_id="run-1",
-            intent=RunIntent(mode="safe_recon", target_input_type="direct_target", target="192.168.78.130"),
+            intent=RunIntent(mode="safe_mode", target_input_type="direct_target", target="192.168.78.130"),
             recommended_skills=[
                 {"name": "top-skill", "score": 10, "source_run_id": "run-a"},
                 {"name": "other-skill", "score": 5, "source_run_id": "run-b"},
@@ -1469,7 +1469,7 @@ def test_workbench_keyboard_and_recommendation_helpers() -> None:
 
     state = RunState(
         run_id="run-1",
-        intent=RunIntent(mode="safe_recon", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="safe_mode", target_input_type="direct_target", target="192.168.78.130"),
         recommended_skills=[
             {"name": "alpha", "score": 1, "source_run_id": "run-a"},
             {"name": "beta", "score": 7, "source_run_id": "run-b"},
@@ -1486,7 +1486,7 @@ def test_workbench_recommendation_merge_prefers_highest_score_per_skill() -> Non
 
     state = RunState(
         run_id="run-1",
-        intent=RunIntent(mode="safe_recon", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="safe_mode", target_input_type="direct_target", target="192.168.78.130"),
         recommended_skills=[
             {"name": "shared", "score": 4, "source_run_id": "run-a"},
             {"name": "state-only", "score": 2, "source_run_id": "run-b"},
@@ -1512,14 +1512,14 @@ def test_context_and_recap_use_structured_skill_recommendations() -> None:
 
     state = RunState(
         run_id="run-ctx",
-        intent=RunIntent(mode="safe_recon", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="safe_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         recommended_skills=[
             {
                 "name": "activemq-safe-recon",
                 "score": 9,
                 "source_run_id": "run-a",
-                "mode": "safe_recon",
+                "mode": "safe_mode",
                 "summary": "Reusable ActiveMQ discovery skill",
                 "guidance_preview": "Use low-risk HTTP and service enumeration first.",
                 "recommendation_reasons": ["phase:web_enumeration"],
@@ -1593,7 +1593,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:
@@ -1614,7 +1614,7 @@ llm:
     run_dir.mkdir(parents=True)
     state = RunState(
         run_id="run-1",
-        intent=RunIntent(mode="safe_recon", target_input_type="direct_target", target="192.168.78.130"),
+        intent=RunIntent(mode="safe_mode", target_input_type="direct_target", target="192.168.78.130"),
         selected_target="192.168.78.130",
         phase="report",
     )
@@ -1647,7 +1647,7 @@ lab:
   name: test-lab
   manifest:
 run:
-  mode: safe_recon
+  mode: safe_mode
   output_dir: {tmp_path.as_posix()}/runs
   require_human_gate_for: [rce, crash]
 scope:

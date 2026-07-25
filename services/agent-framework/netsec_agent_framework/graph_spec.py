@@ -20,6 +20,9 @@ def build_netsec_v2_graph_spec() -> AgentGraphSpec:
         terminal_nodes=("report_recovery",),
         state_contract={
             "engagement_id": "Current Engagement identifier.",
+            "mission_id": "Current user-visible Mission identifier.",
+            "conversation_id": "Current conversation branch identifier.",
+            "graph_run_id": "Current durable graph run identifier.",
             "operator_intent": "Natural language request and confirmed execution intent.",
             "scope_snapshot_id": "Immutable ScopePolicySnapshot id.",
             "approved_asset_ids": "Assets approved by the operator for active probing.",
@@ -39,7 +42,7 @@ def build_netsec_v2_graph_spec() -> AgentGraphSpec:
             "Web Asset Intelligence performs discovery, normalization, Web/API surface assessment and safe validation only.",
             "Host Pentest is a Stage 2 node, not a separate legacy product path; explicit approved IP/service targets may start there without forced Web assessment.",
             "LLM/Supervisor decisions own routing, planning, tool choice and repair; deterministic code owns schema, target-lock, evidence, quotas, persistence and audit.",
-            "RCE, L4, L5, credential, persistence and exfiltration actions remain gated by first-party policy and evidence.",
+            "RCE, L4/L5, credential and impact actions follow the selected risk mode: safe_mode blocks, manual_review gates, open_mode allows inside approved scope with audit/evidence handling.",
             "Knowledge, Skill, Tool Runtime, Evidence and Recovery are shared graph services.",
             "Agent nodes exchange versioned state and evidence references, not unbounded raw chat context.",
         ),

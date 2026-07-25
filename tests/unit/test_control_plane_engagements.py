@@ -23,7 +23,7 @@ def test_create_scope_policy_snapshot_normalizes_roots_and_quotas() -> None:
             cidrs=("192.0.2.9/24",),
             asns=("64512",),
             denied_patterns=("*.vendor.test", "*.vendor.test"),
-            risk_mode=RiskMode.STANDARD_VERIFY,
+            risk_mode=RiskMode.MANUAL_REVIEW,
             quotas=LayeredQuotas(http_probe=10, port_scan=2),
         )
     )
@@ -31,7 +31,7 @@ def test_create_scope_policy_snapshot_normalizes_roots_and_quotas() -> None:
     assert snapshot.engagement_id == "eng-1"
     assert snapshot.allowed_roots == ("192.0.2.0/24", "AS64512", "example.test")
     assert snapshot.denied_patterns == ("*.vendor.test",)
-    assert snapshot.risk_mode is RiskMode.STANDARD_VERIFY
+    assert snapshot.risk_mode is RiskMode.MANUAL_REVIEW
     assert snapshot.quotas.http_probe == 10
     assert snapshot.quotas.port_scan == 2
 

@@ -25,13 +25,17 @@ class HostPentestStageState(BaseModel):
 
     schema_version: Literal["netsec.host_pentest_stage_state/1"] = "netsec.host_pentest_stage_state/1"
     engagement_id: str = ""
+    mission_id: str = ""
+    conversation_id: str = ""
+    graph_run_id: str = ""
+    parent_mission_id: str = ""
     host_run_id: str = ""
     handoff_id: str = ""
     target_asset_id: str = ""
     target: str = ""
     phase: str = "host_context_bootstrap"
     status: HostStageStatus = "running"
-    risk_mode: str = "safe_recon"
+    risk_mode: str = "safe_mode"
     autonomy_mode: str = "bounded_exploration"
     service_finding_refs: tuple[str, ...] = Field(default_factory=tuple)
     hypothesis_refs: tuple[str, ...] = Field(default_factory=tuple)
@@ -62,6 +66,10 @@ class HostPentestStageState(BaseModel):
 
 class HostPentestLangGraphState(TypedDict, total=False):
     engagement_id: str
+    mission_id: str
+    conversation_id: str
+    graph_run_id: str
+    parent_mission_id: str
     host_run_id: str
     handoff_id: str
     target_asset_id: str
@@ -277,6 +285,10 @@ def compile_host_pentest_langgraph(
 def host_stage_state_to_langgraph_state(state: HostPentestStageState) -> HostPentestLangGraphState:
     return {
         "engagement_id": state.engagement_id,
+        "mission_id": state.mission_id,
+        "conversation_id": state.conversation_id,
+        "graph_run_id": state.graph_run_id,
+        "parent_mission_id": state.parent_mission_id,
         "host_run_id": state.host_run_id,
         "handoff_id": state.handoff_id,
         "target_asset_id": state.target_asset_id,
@@ -521,14 +533,14 @@ def _route_after_high_risk_gate(state: HostPentestLangGraphState) -> str:
 
 def _route_after_command_primitive(state: HostPentestLangGraphState) -> str:
     risk_mode = str(state.get("risk_mode") or "")
-    if state.get("command_primitive_refs") and risk_mode in {"rce_confirm", "full_lab"}:
+    if state.get("command_primitive_refs") and risk_mode in {"manual_review", "open_mode"}:
         return "l4_control_validation"
     return "host_evidence_judge"
 
 
 def _route_after_l4(state: HostPentestLangGraphState) -> str:
     risk_mode = str(state.get("risk_mode") or "")
-    if state.get("l4_control_refs") and risk_mode == "full_lab":
+    if state.get("l4_control_refs") and risk_mode == "open_mode":
         return "l5_impact_validation"
     return "host_evidence_judge"
 

@@ -18,6 +18,9 @@ class ConversationMemoryQuery(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     agent_role: Literal["auto", "supervisor", "web_asset_intelligence", "host_pentest"] = "auto"
+    mission_id: str = Field(default="", max_length=180)
+    conversation_id: str = Field(default="", max_length=180)
+    graph_run_id: str = Field(default="", max_length=180)
     query: str = Field(default="", max_length=500)
     asset_ids: tuple[str, ...] = Field(default_factory=tuple)
     host_run_id: str | None = Field(default=None, max_length=180)
@@ -34,6 +37,9 @@ class ConversationMemoryAnnotation(BaseModel):
     annotation_id: str
     source_memory_id: str
     source_event_id: str | None = None
+    mission_id: str = Field(default="", max_length=180)
+    conversation_id: str = Field(default="", max_length=180)
+    graph_run_id: str = Field(default="", max_length=180)
     actor_id: str
     label: str
     note: str = ""
@@ -60,6 +66,9 @@ class ConversationMemoryItem(BaseModel):
 
     memory_id: str
     engagement_id: str
+    mission_id: str = ""
+    conversation_id: str = ""
+    graph_run_id: str = ""
     source_event_id: str
     role: MemoryRole
     actor: str
@@ -111,6 +120,9 @@ class ConversationMemorySnapshot(BaseModel):
 
     schema_version: Literal["netsec.conversation_memory/1"] = "netsec.conversation_memory/1"
     engagement_id: str
+    mission_id: str = ""
+    conversation_id: str = ""
+    graph_run_id: str = ""
     generated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     strategy: str = "event_sourced_priority_memory"
     query: ConversationMemoryQuery
@@ -163,6 +175,9 @@ def build_conversation_memory_snapshot(
     warnings = _warnings(request=request, items=filtered_items, retained=retained_items, deferred=deferred_items)
     return ConversationMemorySnapshot(
         engagement_id=engagement_id,
+        mission_id=request.mission_id,
+        conversation_id=request.conversation_id,
+        graph_run_id=request.graph_run_id,
         query=request,
         items=filtered_items,
         retained_items=retained_items,
@@ -190,6 +205,9 @@ def annotation_from_request(
     *,
     engagement_id: str,
     request: ConversationMemoryAnnotateRequest,
+    mission_id: str = "",
+    conversation_id: str = "",
+    graph_run_id: str = "",
 ) -> ConversationMemoryAnnotation:
     source_event_id = request.source_event_id or ""
     source_memory_id = request.source_memory_id or _memory_id(source_event_id)
@@ -210,6 +228,9 @@ def annotation_from_request(
         annotation_id=annotation_id,
         source_memory_id=source_memory_id,
         source_event_id=source_event_id or None,
+        mission_id=mission_id,
+        conversation_id=conversation_id,
+        graph_run_id=graph_run_id,
         actor_id=request.actor_id,
         label=request.label,
         note=request.note,
@@ -243,6 +264,9 @@ def _memory_item_for_event(
     return ConversationMemoryItem(
         memory_id=memory_id,
         engagement_id=engagement_id,
+        mission_id=event.mission_id or "",
+        conversation_id=event.conversation_id or "",
+        graph_run_id=event.graph_run_id or "",
         source_event_id=event.event_id,
         role=_role_for_event(event),
         actor=event.actor,
@@ -294,11 +318,21 @@ def _filter_items(
     tag_filter = {tag.lower() for tag in query.tags}
     asset_filter = set(query.asset_ids)
     for item in items:
+        if query.mission_id and item.mission_id != query.mission_id:
+            continue
+        if query.conversation_id and item.conversation_id != query.conversation_id:
+            continue
+        if query.graph_run_id and item.graph_run_id != query.graph_run_id:
+            continue
         if not query.include_deferred and item.priority == "deferred":
             continue
         if query.host_run_id and item.host_run_id != query.host_run_id:
             continue
-        if asset_filter and not asset_filter.intersection(item.target_asset_ids):
+        # Mission/conversation facts such as the operator intake and risk mode
+        # are intentionally target-neutral.  Keep those shared facts when an
+        # asset-scoped context is assembled; only exclude memory that is
+        # explicitly bound to a different target.
+        if asset_filter and item.target_asset_ids and not asset_filter.intersection(item.target_asset_ids):
             continue
         if tag_filter and not tag_filter.intersection(tag.lower() for tag in item.tags):
             continue
@@ -387,6 +421,9 @@ def _cache_snapshot(
     cache_key = _stable_id(
         "memory.cache",
         engagement_id,
+        query.mission_id,
+        query.conversation_id,
+        query.graph_run_id,
         query.agent_role,
         query.query,
         ",".join(source_event_ids),
@@ -522,7 +559,7 @@ def _event_summary(event: AgentEvent, payload: dict[str, Any]) -> str:
         return f"Agent action updated: {event_type}; action={_payload_str(payload, 'action_id') or _payload_str(payload, 'candidate_id') or 'unknown'}."
     if event_type.startswith("skill."):
         return f"Skill lifecycle: {event_type}; skill={payload.get('skill_name') or payload.get('name') or 'unknown'}."
-    if event_type == "knowledge.online_search_completed":
+    if event_type == "knowledge.network_context_fetch_completed":
         return (
             f"Online Knowledge search completed: provider={payload.get('provider')}; "
             f"results={payload.get('result_count', 0)}; imported={len(_payload_list(payload, 'imported_source_ids'))}; "
@@ -759,7 +796,7 @@ def _channel_title(channel: str) -> str:
         "host_run": "Host run and recovery memory",
         "runtime_task": "Runtime task memory",
         "agent_action": "Agent action queue memory",
-        "knowledge": "Knowledge and online search memory",
+        "knowledge": "Knowledge and network context memory",
         "skill": "Skill lifecycle memory",
         "audit": "Audit memory",
     }.get(channel, channel.replace("_", " ").title())

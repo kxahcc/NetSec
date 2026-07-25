@@ -70,7 +70,7 @@ def _skill_manifest(
         "safety": [
             "Use only inside the authorized local lab.",
             "Do not reuse source target identifiers blindly; re-confirm the target for each run.",
-            "High-risk, RCE, crash, and exploit phases remain gated by the Agent policy.",
+            "High-risk, RCE, crash, and exploit execution follows the selected safe_mode/manual_review/open_mode policy.",
         ],
     }
 

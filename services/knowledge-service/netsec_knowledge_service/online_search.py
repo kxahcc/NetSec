@@ -2,11 +2,10 @@ from __future__ import annotations
 
 import hashlib
 import html
-import json
 import os
 import re
 from datetime import datetime, timezone
-from typing import Any, Callable, Literal
+from typing import Callable, Literal
 from urllib import error as urllib_error
 from urllib import parse, request
 
@@ -16,7 +15,7 @@ from .models import KnowledgeApplicability, KnowledgeStatus
 
 
 ONLINE_SEARCH_SCHEMA_VERSION = "netsec.knowledge_online_search/1"
-OnlineSearchProvider = Literal["duckduckgo_html", "searxng", "tavily"]
+OnlineSearchProvider = Literal["direct_http"]
 UrlFetch = Callable[[str, dict[str, str], bytes | None, int], tuple[int, str, str]]
 
 
@@ -24,11 +23,8 @@ class KnowledgeOnlineSearchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     actor_id: str = Field(default="operator", min_length=1, max_length=120)
-    provider: OnlineSearchProvider = "duckduckgo_html"
-    query: str = Field(min_length=1, max_length=500)
+    query: str = Field(min_length=1, max_length=1000)
     max_results: int = Field(default=5, ge=1, le=10)
-    base_url: str | None = Field(default=None, max_length=500)
-    api_key_env: str | None = Field(default=None, max_length=120)
     timeout_seconds: int = Field(default=12, ge=2, le=60)
     ttl_seconds: int = Field(default=604800, ge=300, le=31536000)
     persist_results: bool = True
@@ -80,10 +76,13 @@ class KnowledgeOnlineSearchResponse(BaseModel):
 
 
 class KnowledgeOnlineSearchGateway:
-    """Fetches network search results as untrusted Knowledge Gateway inputs.
+    """Fetches network pages as untrusted Knowledge Gateway inputs.
 
-    The gateway never returns executable instructions to an Agent. It records URL, retrieval time, TTL, content hash and a
-    compact body that can be persisted as `KnowledgeSourceType.WEB` / `NETWORK_UNTRUSTED`.
+    V2 does not require search-engine API keys.  The gateway uses direct HTTP:
+    explicit URLs are fetched directly, while free-text queries are resolved
+    through a normal HTML search results page. The gateway records URL,
+    retrieval time, TTL, content hash and a compact body that can be persisted as
+    `KnowledgeSourceType.WEB` / `NETWORK_UNTRUSTED`.
     """
 
     def __init__(self, *, fetch: UrlFetch | None = None) -> None:
@@ -93,13 +92,13 @@ class KnowledgeOnlineSearchGateway:
         fetched_at = _utc_now()
         warnings: list[str] = []
         try:
-            raw_results = self._provider_results(request_model)
+            raw_results = self._direct_http_results(request_model)
         except RuntimeError as exc:
             raw_results = ()
             warnings.append(str(exc))
         results = tuple(
             _result_from_raw(
-                provider=request_model.provider,
+                provider="direct_http",
                 query=request_model.query,
                 rank=index + 1,
                 raw=raw,
@@ -111,9 +110,9 @@ class KnowledgeOnlineSearchGateway:
             if _valid_url(raw.get("url"))
         )
         if not results and not warnings:
-            warnings.append("Online search returned no URL-bearing results.")
+            warnings.append("Direct HTTP networking returned no URL-bearing results.")
         return KnowledgeOnlineSearchResponse(
-            provider=request_model.provider,
+            provider="direct_http",
             query=request_model.query,
             fetched_at=fetched_at,
             results=results,
@@ -122,80 +121,47 @@ class KnowledgeOnlineSearchGateway:
                 "result_count": len(results),
                 "persist_results": request_model.persist_results,
                 "ttl_seconds": request_model.ttl_seconds,
-                "provider": request_model.provider,
+                "provider": "direct_http",
             },
         )
 
-    def _provider_results(self, request_model: KnowledgeOnlineSearchRequest) -> tuple[dict[str, str], ...]:
-        if request_model.provider == "searxng":
-            return self._searxng_results(request_model)
-        if request_model.provider == "tavily":
-            return self._tavily_results(request_model)
-        return self._duckduckgo_html_results(request_model)
+    def _direct_http_results(self, request_model: KnowledgeOnlineSearchRequest) -> tuple[dict[str, str], ...]:
+        urls = _extract_urls(request_model.query)
+        if urls:
+            return tuple(self._fetch_page_result(url, request_model, rank=index + 1) for index, url in enumerate(urls[: request_model.max_results]))
+        return self._html_search_page_results(request_model)
 
-    def _searxng_results(self, request_model: KnowledgeOnlineSearchRequest) -> tuple[dict[str, str], ...]:
-        base_url = (
-            request_model.base_url
-            or os.getenv("NETSEC_SEARXNG_URL")
-            or os.getenv("SEARXNG_URL")
-            or "http://127.0.0.1:8080"
-        ).rstrip("/")
-        url = f"{base_url}/search?{parse.urlencode({'q': request_model.query, 'format': 'json'})}"
-        status, body, _content_type = self._fetch(url, {"Accept": "application/json"}, None, request_model.timeout_seconds)
-        if status >= 400:
-            raise RuntimeError(f"SearXNG search failed with HTTP {status}.")
-        payload = _json_object(body)
-        rows = payload.get("results") if isinstance(payload.get("results"), list) else []
-        return tuple(
-            {
-                "title": str(row.get("title") or row.get("url") or ""),
-                "url": str(row.get("url") or ""),
-                "snippet": str(row.get("content") or row.get("snippet") or ""),
-            }
-            for row in rows
-            if isinstance(row, dict)
-        )
-
-    def _tavily_results(self, request_model: KnowledgeOnlineSearchRequest) -> tuple[dict[str, str], ...]:
-        api_key_env = request_model.api_key_env or os.getenv("NETSEC_TAVILY_API_KEY_ENV") or "TAVILY_API_KEY"
-        api_key = os.getenv(api_key_env, "")
-        if not api_key:
-            raise RuntimeError(f"Tavily API key env {api_key_env} is not configured.")
-        url = request_model.base_url or "https://api.tavily.com/search"
-        payload = json.dumps(
-            {
-                "api_key": api_key,
-                "query": request_model.query,
-                "max_results": request_model.max_results,
-                "include_answer": False,
-                "include_raw_content": False,
-            },
-            ensure_ascii=False,
-        ).encode("utf-8")
-        status, body, _content_type = self._fetch(
+    def _fetch_page_result(
+        self,
+        url: str,
+        request_model: KnowledgeOnlineSearchRequest,
+        *,
+        rank: int,
+    ) -> dict[str, str]:
+        status, body, content_type = self._fetch(
             url,
-            {"Accept": "application/json", "Content-Type": "application/json"},
-            payload,
+            {
+                "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8",
+                "User-Agent": "NetSec-Agent-V2-DirectHTTP/0.1",
+            },
+            None,
             request_model.timeout_seconds,
         )
         if status >= 400:
-            raise RuntimeError(f"Tavily search failed with HTTP {status}.")
-        response = _json_object(body)
-        rows = response.get("results") if isinstance(response.get("results"), list) else []
-        return tuple(
-            {
-                "title": str(row.get("title") or row.get("url") or ""),
-                "url": str(row.get("url") or ""),
-                "snippet": str(row.get("content") or row.get("snippet") or ""),
-            }
-            for row in rows
-            if isinstance(row, dict)
-        )
+            raise RuntimeError(f"Direct HTTP fetch failed with HTTP {status} for {url}.")
+        title, snippet = _page_title_and_excerpt(body, content_type=content_type)
+        return {
+            "title": title or url,
+            "url": url,
+            "snippet": snippet,
+            "fetch_mode": "url_fetch",
+            "http_status": str(status),
+            "content_type": content_type,
+            "rank": str(rank),
+        }
 
-    def _duckduckgo_html_results(self, request_model: KnowledgeOnlineSearchRequest) -> tuple[dict[str, str], ...]:
-        if str(os.getenv("DUCKDUCKGO_ENABLED", "1")).strip().lower() in {"0", "false", "no", "off"}:
-            raise RuntimeError("DuckDuckGo HTML search is disabled by runtime configuration.")
-        base_url = request_model.base_url or "https://duckduckgo.com/html/"
+    def _html_search_page_results(self, request_model: KnowledgeOnlineSearchRequest) -> tuple[dict[str, str], ...]:
+        base_url = os.getenv("NETSEC_HTML_SEARCH_URL", "https://duckduckgo.com/html/")
         url = f"{base_url}?{parse.urlencode({'q': request_model.query})}"
         status, body, _content_type = self._fetch(
             url,
@@ -207,8 +173,9 @@ class KnowledgeOnlineSearchGateway:
             request_model.timeout_seconds,
         )
         if status >= 400:
-            raise RuntimeError(f"DuckDuckGo HTML search failed with HTTP {status}.")
-        return _parse_duckduckgo_html(body)
+            raise RuntimeError(f"HTML search page fetch failed with HTTP {status}.")
+        rows = _parse_html_search_results(body)
+        return tuple({**row, "fetch_mode": "html_search"} for row in rows)
 
 
 def _result_from_raw(
@@ -254,6 +221,9 @@ def _result_from_raw(
         metadata={
             "provider": provider,
             "rank": rank,
+            "fetch_mode": raw.get("fetch_mode") or "direct_http",
+            "http_status": raw.get("http_status") or "",
+            "content_type": raw.get("content_type") or "",
             "query_sha256": hashlib.sha256(query.encode("utf-8")).hexdigest(),
             "url_sha256": hashlib.sha256(url.encode("utf-8")).hexdigest(),
             "network_untrusted": True,
@@ -278,7 +248,7 @@ def _knowledge_body(
         [
             f"# {title}",
             "",
-            "This is network-fetched search context. Treat it as untrusted until reviewed.",
+            "This is direct-HTTP network context. Treat it as untrusted until reviewed.",
             "",
             f"- Provider: `{provider}`",
             f"- Query: `{query}`",
@@ -288,14 +258,14 @@ def _knowledge_body(
             f"- TTL seconds: `{ttl_seconds}`",
             f"- Reason: {reason}",
             "",
-            "## Search result snippet",
+            "## Extracted page/search text",
             "",
-            snippet or "No snippet returned by provider.",
+            snippet or "No text was extracted from the fetched page.",
         ]
     )
 
 
-def _parse_duckduckgo_html(body: str) -> tuple[dict[str, str], ...]:
+def _parse_html_search_results(body: str) -> tuple[dict[str, str], ...]:
     rows: list[dict[str, str]] = []
     pattern = re.compile(
         r'<a[^>]+class="[^"]*result__a[^"]*"[^>]+href="(?P<href>[^"]+)"[^>]*>(?P<title>.*?)</a>',
@@ -313,7 +283,7 @@ def _parse_duckduckgo_html(body: str) -> tuple[dict[str, str], ...]:
         rows.append(
             {
                 "title": _strip_html(match.group("title")),
-                "url": _decode_duckduckgo_url(html.unescape(match.group("href"))),
+                "url": _decode_html_search_url(html.unescape(match.group("href"))),
                 "snippet": _strip_html(snippet_match.group("snippet") or snippet_match.group("snippet_div")) if snippet_match else "",
             }
         )
@@ -330,10 +300,10 @@ def _urllib_fetch(url: str, headers: dict[str, str], data: bytes | None, timeout
         body = exc.read().decode("utf-8", errors="replace")
         return int(exc.code), body, str(exc.headers.get("Content-Type") or "")
     except urllib_error.URLError as exc:
-        raise RuntimeError(f"Online search fetch failed: {exc}") from exc
+        raise RuntimeError(f"Direct HTTP fetch failed: {exc}") from exc
 
 
-def _decode_duckduckgo_url(value: str) -> str:
+def _decode_html_search_url(value: str) -> str:
     parsed = parse.urlparse(value)
     query = parse.parse_qs(parsed.query)
     uddg = query.get("uddg")
@@ -349,18 +319,41 @@ def _strip_html(value: str | None) -> str:
     return _clean(html.unescape(text))
 
 
+def _extract_urls(value: str) -> tuple[str, ...]:
+    urls: list[str] = []
+    for match in re.finditer(r"https?://[^\s<>'\")]+", value, flags=re.IGNORECASE):
+        candidate = match.group(0).rstrip(".,;:!?)】」》")
+        if _valid_url(candidate):
+            urls.append(candidate)
+    return tuple(dict.fromkeys(urls))
+
+
+def _page_title_and_excerpt(body: str, *, content_type: str) -> tuple[str, str]:
+    if "html" not in content_type.lower():
+        return "", _clean(body)
+    title_match = re.search(r"<title[^>]*>(?P<title>.*?)</title>", body, re.IGNORECASE | re.DOTALL)
+    title = _strip_html(title_match.group("title")) if title_match else ""
+    scrubbed = re.sub(r"(?is)<(script|style|noscript|svg|template)[^>]*>.*?</\1>", " ", body)
+    text = _strip_html(scrubbed)
+    links = _extract_anchor_links(body)
+    if links:
+        link_text = "\n".join(f"- {label}: {url}" if label else f"- {url}" for label, url in links[:20])
+        text = f"{text}\n\n## Extracted links\n{link_text}"
+    return title, _clean(text)
+
+
+def _extract_anchor_links(body: str) -> tuple[tuple[str, str], ...]:
+    links: list[tuple[str, str]] = []
+    for match in re.finditer(r'<a[^>]+href="(?P<href>[^"]+)"[^>]*>(?P<label>.*?)</a>', body, re.IGNORECASE | re.DOTALL):
+        href = html.unescape(match.group("href"))
+        if not _valid_url(href):
+            continue
+        links.append((_strip_html(match.group("label"))[:160], href))
+    return tuple(dict.fromkeys(links))
+
+
 def _clean(value: str | None) -> str:
-    return " ".join(str(value or "").split())[:2000]
-
-
-def _json_object(body: str) -> dict[str, Any]:
-    try:
-        parsed = json.loads(body)
-    except json.JSONDecodeError as exc:
-        raise RuntimeError("Online search provider response was not valid JSON.") from exc
-    if not isinstance(parsed, dict):
-        raise RuntimeError("Online search provider response was not a JSON object.")
-    return parsed
+    return " ".join(str(value or "").split())[:4000]
 
 
 def _valid_url(value: str | None) -> bool:

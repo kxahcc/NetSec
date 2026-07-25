@@ -6,15 +6,13 @@ from typing import Any
 from urllib.parse import urlparse
 
 from agent.core.models import Decision, PolicyDecision, Scope, ToolCall, ToolSpec
+from netsec_v2_contracts import RiskMode, normalize_risk_mode
 
 
 MODE_ORDER = {
-    "safe_recon": 0,
-    "standard_verify": 1,
-    "rce_confirm": 2,
-    "crash_confirm": 2,
-    "impact_confirm": 2,
-    "full_lab": 3,
+    "safe_mode": 0,
+    "manual_review": 1,
+    "open_mode": 2,
 }
 
 RISK_ORDER = {
@@ -25,29 +23,24 @@ RISK_ORDER = {
 }
 
 HIGH_RISK_TO_MODE = {
-    "low": "safe_recon",
-    "medium": "safe_recon",
-    "high": "standard_verify",
-    "critical": "rce_confirm",
+    "low": "safe_mode",
+    "medium": "safe_mode",
+    "high": "manual_review",
+    "critical": "manual_review",
 }
 
 MODE_DESCRIPTIONS = {
-    "safe_recon": (
-        "Low-risk reconnaissance only. High-risk validation and exploit/crash actions are blocked; "
-        "human confirmation cannot override the mode floor."
+    "safe_mode": (
+        "Safe mode. The Agent can perform scoped reconnaissance, fingerprinting, and non-destructive checks; "
+        "exploit/control/impact style execution is blocked by the selected mode."
     ),
-    "standard_verify": (
-        "Allows normal verification and higher-noise checks. High-risk validation requires a human gate; "
-        "RCE/crash/critical actions still require a dedicated mode."
+    "manual_review": (
+        "Manual review mode. The Agent can propose and prepare the full scoped testing path; risky execution "
+        "requires a human gate instead of being hidden or disabled."
     ),
-    "rce_confirm": (
-        "Allows non-critical testing by default and asks for a human gate only before RCE/critical actions."
-    ),
-    "crash_confirm": (
-        "Allows non-critical testing by default and asks for a human gate only before crash/DoS/critical actions."
-    ),
-    "full_lab": (
-        "Owned-lab full-permission mode. Scope and denied-target guards still apply, but tool risk gates do not block."
+    "open_mode": (
+        "Open mode. Inside the authorized target scope, model-decided tool behavior is allowed without extra "
+        "risk gates; scope, denylist, evidence, secret redaction, timeout, and audit controls still apply."
     ),
 }
 
@@ -79,7 +72,7 @@ class PolicyEngine:
         confirmed: bool = False,
     ) -> None:
         self.scope = scope
-        self.mode = mode
+        self.mode = normalize_risk_mode(mode).value
         self.require_human_gate_for = require_human_gate_for
         self.confirmed = confirmed
 
@@ -98,8 +91,8 @@ class PolicyEngine:
             return PolicyDecision(
                 Decision.BLOCK,
                 (
-                    f"{tool.id} requires mode {min_mode}; current mode {self.mode} cannot run it. "
-                    "Human confirmation does not override the selected risk mode.",
+                    f"{tool.id} requires {describe_mode(min_mode)}; current mode {self.mode} cannot run it. "
+                    "Switch to manual_review for operator-approved risky actions or open_mode for unrestricted scoped execution.",
                 ),
                 tool_call,
             )
@@ -180,14 +173,12 @@ class PolicyEngine:
         return False
 
     def _needs_human_gate(self, tool: ToolSpec) -> bool:
-        if self.mode == "full_lab":
+        if self.mode == RiskMode.OPEN_MODE.value:
             return False
-        if self.mode == "safe_recon":
+        if self.mode == RiskMode.SAFE_MODE.value:
             return False
-        if self.mode == "standard_verify":
-            return tool.risk_level == "high" or tool.requires_policy_decision or tool.requires_review
-        if self.mode in {"rce_confirm", "crash_confirm", "impact_confirm"}:
-            return tool.requires_human_gate or tool.risk_level == "critical"
+        if self.mode == RiskMode.MANUAL_REVIEW.value:
+            return tool.risk_level in {"high", "critical"} or tool.requires_policy_decision or tool.requires_review
         if tool.requires_human_gate or tool.risk_level in {"high", "critical"}:
             return True
         return False
@@ -201,13 +192,13 @@ class PolicyEngine:
         if tool.id == "nmap_scan":
             profile = str(arguments.get("scan_profile") or "").strip().lower()
             if profile in {"targeted_scripts", "udp_light"}:
-                if self.mode == "safe_recon":
+                if self.mode == RiskMode.SAFE_MODE.value:
                     return PolicyDecision(
                         Decision.BLOCK,
-                        (f"nmap_scan profile {profile} requires standard_verify or stronger mode.",),
+                        (f"nmap_scan profile {profile} requires manual_review or open_mode.",),
                         tool_call,
                     )
-                if self.mode != "full_lab" and not self.confirmed:
+                if self.mode != RiskMode.OPEN_MODE.value and not self.confirmed:
                     return PolicyDecision(
                         Decision.REQUIRE_CONFIRMATION,
                         (f"nmap_scan profile {profile} requires human confirmation in {self.mode}.",),
@@ -217,7 +208,7 @@ class PolicyEngine:
             run_action = str(arguments.get("run_action") or "check").strip().lower()
             module = str(arguments.get("module") or "").strip().lower()
             if run_action == "run" and module.startswith("exploit/"):
-                required = "rce_confirm"
+                required = "manual_review"
                 if not mode_satisfies(self.mode, required):
                     return PolicyDecision(
                         Decision.BLOCK,
@@ -227,7 +218,7 @@ class PolicyEngine:
                         ),
                         tool_call,
                     )
-                if self.mode != "full_lab" and not self.confirmed:
+                if self.mode != RiskMode.OPEN_MODE.value and not self.confirmed:
                     return PolicyDecision(
                         Decision.REQUIRE_CONFIRMATION,
                         ("metasploit_module_run exploit execution requires human confirmation.",),
@@ -237,7 +228,7 @@ class PolicyEngine:
             commands = arguments.get("commands")
             command_text = " ".join(commands) if isinstance(commands, list) else str(commands or "")
             if _looks_like_metasploit_impact_command(command_text):
-                required = "rce_confirm"
+                required = "manual_review"
                 if not mode_satisfies(self.mode, required):
                     return PolicyDecision(
                         Decision.BLOCK,
@@ -247,7 +238,7 @@ class PolicyEngine:
                         ),
                         tool_call,
                     )
-                if self.mode != "full_lab" and not self.confirmed:
+                if self.mode != RiskMode.OPEN_MODE.value and not self.confirmed:
                     return PolicyDecision(
                         Decision.REQUIRE_CONFIRMATION,
                         ("metasploit_console_rpc impact command requires human confirmation.",),
@@ -255,7 +246,7 @@ class PolicyEngine:
                     )
         if tool.id == "fscan_intranet_enum":
             inferred = _infer_fscan_requested_risk(arguments)
-            if inferred in {"credential", "poc"} and self.mode != "full_lab" and not self.confirmed:
+            if inferred in {"credential", "poc"} and self.mode != RiskMode.OPEN_MODE.value and not self.confirmed:
                 return PolicyDecision(
                     Decision.REQUIRE_CONFIRMATION,
                     (
@@ -265,7 +256,7 @@ class PolicyEngine:
                     tool_call,
                 )
             if inferred in {"exploit", "command", "write"}:
-                required = "rce_confirm"
+                required = "manual_review"
                 if not mode_satisfies(self.mode, required):
                     return PolicyDecision(
                         Decision.BLOCK,
@@ -275,7 +266,7 @@ class PolicyEngine:
                         ),
                         tool_call,
                     )
-                if self.mode != "full_lab" and not self.confirmed:
+                if self.mode != RiskMode.OPEN_MODE.value and not self.confirmed:
                     return PolicyDecision(
                         Decision.REQUIRE_CONFIRMATION,
                         ("fscan_intranet_enum exploit/write/command-style use requires human confirmation.",),
@@ -286,7 +277,7 @@ class PolicyEngine:
             target_hint = str(arguments.get("target") or "").strip()
             target_facing = tool.id == "target_shell_command" or _looks_like_target_facing_shell_command(command_text, target_hint=target_hint)
             if target_facing and _looks_like_target_impact_command(command_text):
-                required = "crash_confirm"
+                required = "manual_review"
                 if not mode_satisfies(self.mode, required):
                     return PolicyDecision(
                         Decision.BLOCK,
@@ -296,7 +287,7 @@ class PolicyEngine:
                         ),
                         tool_call,
                     )
-                if self.mode != "full_lab" and not self.confirmed:
+                if self.mode != RiskMode.OPEN_MODE.value and not self.confirmed:
                     return PolicyDecision(
                         Decision.REQUIRE_CONFIRMATION,
                         (f"{tool.id} impact behavior requires human confirmation.",),
@@ -304,7 +295,7 @@ class PolicyEngine:
                     )
                 return None
             elif target_facing and _looks_like_target_remote_execution_command(command_text):
-                required = "rce_confirm"
+                required = "manual_review"
                 if not mode_satisfies(self.mode, required):
                     return PolicyDecision(
                         Decision.BLOCK,
@@ -314,7 +305,7 @@ class PolicyEngine:
                         ),
                         tool_call,
                     )
-                if self.mode != "full_lab" and not self.confirmed:
+                if self.mode != RiskMode.OPEN_MODE.value and not self.confirmed:
                     return PolicyDecision(
                         Decision.REQUIRE_CONFIRMATION,
                         (f"{tool.id} remote command execution requires human confirmation.",),
@@ -334,6 +325,8 @@ class PolicyEngine:
         return mode_satisfies(current, required)
 
     def _constrain_masscan(self, arguments: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+        if self.mode == RiskMode.OPEN_MODE.value:
+            return dict(arguments), False
         changed = False
         constrained = dict(arguments)
         rate = constrained.get("rate_limit")
@@ -345,14 +338,14 @@ class PolicyEngine:
                 numeric_rate = int(rate)
             except (TypeError, ValueError):
                 numeric_rate = 100
-            if numeric_rate > 1000 and self.mode != "full_lab":
+            if numeric_rate > 1000 and self.mode != RiskMode.OPEN_MODE.value:
                 constrained["rate_limit"] = 1000
                 changed = True
         return constrained, changed
 
 
 def tool_required_mode(tool: ToolSpec) -> str:
-    return tool.direct_execution_from_mode or tool.min_mode or HIGH_RISK_TO_MODE.get(tool.risk_level, "safe_recon")
+    return tool.direct_execution_from_mode or tool.min_mode or HIGH_RISK_TO_MODE.get(tool.risk_level, "safe_mode")
 
 
 def _scope_target_argument_keys(tool_id: str) -> tuple[str, ...]:
@@ -365,52 +358,53 @@ def _scope_target_argument_keys(tool_id: str) -> tuple[str, ...]:
 
 
 def mode_satisfies(current: str, required: str) -> bool:
-    if current == "full_lab":
+    current_mode = normalize_risk_mode(current).value
+    required_mode = normalize_risk_mode(required).value
+    if current_mode == RiskMode.OPEN_MODE.value:
         return True
-    if required == "rce_confirm":
-        return current in {"rce_confirm", "crash_confirm"}
-    if required in {"crash_confirm", "impact_confirm"}:
-        return current == "crash_confirm"
-    return MODE_ORDER.get(current, -1) >= MODE_ORDER.get(required, 99)
+    if current_mode == RiskMode.MANUAL_REVIEW.value:
+        return required_mode in {RiskMode.SAFE_MODE.value, RiskMode.MANUAL_REVIEW.value}
+    return current_mode == RiskMode.SAFE_MODE.value and required_mode == RiskMode.SAFE_MODE.value
 
 
 def tool_mode_status(tool: ToolSpec, mode: str, *, confirmed: bool = False) -> dict[str, Any]:
     required = tool_required_mode(tool)
-    if not mode_satisfies(mode, required):
+    normalized_mode = normalize_risk_mode(mode).value
+    if not mode_satisfies(normalized_mode, required):
         return {
             "status": "blocked_by_mode",
             "required_mode": required,
             "reason": (
-                f"Current mode {mode} is below required mode {required}; confirmation cannot override this."
+                f"Current mode {normalized_mode} is below required policy {describe_mode(required)}."
             ),
         }
-    gate_needed = _tool_needs_gate_for_mode(tool, mode)
+    gate_needed = _tool_needs_gate_for_mode(tool, normalized_mode)
     if gate_needed and not confirmed:
         return {
             "status": "requires_human_gate",
             "required_mode": required,
-            "reason": f"{tool.id} is allowed in {mode} only after a human gate.",
+            "reason": f"{tool.id} is allowed in {normalized_mode} only after a human gate.",
         }
     return {
         "status": "callable",
         "required_mode": required,
-        "reason": f"{tool.id} is callable in {mode}.",
+        "reason": f"{tool.id} is callable in {normalized_mode}.",
     }
 
 
 def describe_mode(mode: str) -> str:
-    return MODE_DESCRIPTIONS.get(mode, f"Custom mode {mode}.")
+    normalized = normalize_risk_mode(mode).value
+    return MODE_DESCRIPTIONS.get(normalized, MODE_DESCRIPTIONS.get(mode, f"Custom mode {mode}."))
 
 
 def _tool_needs_gate_for_mode(tool: ToolSpec, mode: str) -> bool:
-    if mode in {"full_lab", "safe_recon"}:
+    normalized = normalize_risk_mode(mode).value
+    if normalized in {RiskMode.OPEN_MODE.value, RiskMode.SAFE_MODE.value}:
         return False
     if tool.id in {"local_shell_command", "kali_bash_exec"}:
         return False
-    if mode == "standard_verify":
+    if normalized == RiskMode.MANUAL_REVIEW.value:
         return tool.risk_level == "high" or tool.requires_policy_decision or tool.requires_review
-    if mode in {"rce_confirm", "crash_confirm", "impact_confirm"}:
-        return tool.requires_human_gate or tool.risk_level == "critical"
     return tool.requires_human_gate or tool.risk_level in {"high", "critical"}
 
 

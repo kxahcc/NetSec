@@ -22,7 +22,7 @@ def test_conformance_report_tracks_expected_vs_implemented_flow() -> None:
         json={
             "engagement_id": "eng-conformance",
             "root_domains": ["example.test"],
-            "risk_mode": "standard_verify",
+            "risk_mode": "manual_review",
         },
     )
     ingested = client.post(
@@ -98,7 +98,7 @@ def test_conformance_report_can_skip_offline_eval() -> None:
         json={
             "engagement_id": "eng-conformance-skip",
             "root_domains": ["example.test"],
-            "risk_mode": "standard_verify",
+            "risk_mode": "manual_review",
         },
     )
 

@@ -1,0 +1,794 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from netsec_v2_contracts import (
+    ActionRequest,
+    ActionRequestDecision,
+    ActionRequestStatus,
+    AgentEvent,
+    AgentGraphRunRecord,
+    ConversationRecord,
+    ConversationType,
+    GraphRunStatus,
+    Mission,
+    MissionStatus,
+    MissionType,
+    TargetBinding,
+)
+
+from .agent_runtime import AgentRuntimeSession, AgentRuntimeSnapshot, AgentRuntimeTask
+from .mission_identity import (
+    graph_run_id_for,
+    graph_thread_id_for,
+    host_mission_id,
+    runtime_conversation_id,
+    stage1_mission_id,
+)
+
+
+class MissionListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    missions: tuple[Mission, ...] = Field(default_factory=tuple)
+    generated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class MissionDetailResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mission: Mission
+    conversations: tuple[ConversationRecord, ...] = Field(default_factory=tuple)
+    graph_runs: tuple[AgentGraphRunRecord, ...] = Field(default_factory=tuple)
+    action_requests: tuple[ActionRequest, ...] = Field(default_factory=tuple)
+
+
+class ConversationTimelineResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    mission_id: str
+    conversation_id: str
+    events: tuple[AgentEvent, ...] = Field(default_factory=tuple)
+    action_requests: tuple[ActionRequest, ...] = Field(default_factory=tuple)
+    event_cursor: str = ""
+
+
+class ActionRequestListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action_requests: tuple[ActionRequest, ...] = Field(default_factory=tuple)
+    pending_count: int = Field(default=0, ge=0)
+
+
+class ActionRequestDecisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: ActionRequestDecision
+    actor_id: str = Field(default="operator", min_length=1, max_length=120)
+    reason: str = Field(default="", max_length=1200)
+    resume_payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class MissionControlProjection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    missions: tuple[Mission, ...]
+    conversations: tuple[ConversationRecord, ...]
+    graph_runs: tuple[AgentGraphRunRecord, ...]
+    action_requests: tuple[ActionRequest, ...]
+
+
+def build_mission_control_projection(
+    *,
+    engagement: Any,
+    snapshot: AgentRuntimeSnapshot,
+    host_runs: tuple[Any, ...],
+    events: tuple[AgentEvent, ...],
+) -> MissionControlProjection:
+    tasks_by_id = {task.task_id: task for task in snapshot.tasks}
+    direct_host_entry = _direct_host_entry(events)
+    stage1_sessions = tuple(session for session in snapshot.sessions if session.agent_role == "supervisor")
+    host_sessions = tuple(
+        session for session in snapshot.sessions if session.agent_role == "host_pentest" and session.host_run_id
+    )
+    host_sessions_by_run: dict[str, list[AgentRuntimeSession]] = {}
+    for session in host_sessions:
+        host_sessions_by_run.setdefault(str(session.host_run_id), []).append(session)
+
+    missions: list[Mission] = []
+    conversations: list[ConversationRecord] = []
+    graph_runs: list[AgentGraphRunRecord] = []
+
+    primary_stage1 = _primary_session(stage1_sessions)
+    # A direct IP/service request becomes a Host mission as soon as its Host
+    # run exists. Before that point the supervisor conversation remains the
+    # visible planning surface rather than disappearing from the product.
+    if primary_stage1 is not None and not (direct_host_entry and host_runs):
+        stage1_id = stage1_mission_id(engagement.engagement_id)
+        stage1_title = f"ASM · {_engagement_target_label(engagement, events)}"
+        stage1_conversations = tuple(stage1_sessions)
+        primary_conversation = _primary_session(stage1_conversations) or primary_stage1
+        primary_conversation_id = primary_conversation.conversation_id or primary_conversation.session_id
+        missions.append(
+            Mission(
+                mission_id=stage1_id,
+                engagement_id=engagement.engagement_id,
+                mission_type=MissionType.WEB_ASSET,
+                title=stage1_title,
+                objective=_engagement_goal(engagement, events),
+                status=_mission_status_from_sessions(stage1_conversations),
+                scope_snapshot_id=engagement.scope_snapshot.snapshot_id,
+                primary_conversation_id=primary_conversation_id,
+                active_graph_run_id=primary_conversation.graph_run_id or graph_run_id_for(primary_conversation_id),
+                knowledge_refs=_selection_refs(
+                    events,
+                    event_type="agent_context.knowledge_selected",
+                    key="knowledge_refs",
+                    mission_id=stage1_id,
+                    conversation_id=primary_conversation_id,
+                ),
+                skill_refs=_selection_refs(
+                    events,
+                    event_type="agent_context.skills_selected",
+                    key="skill_refs",
+                    mission_id=stage1_id,
+                    conversation_id=primary_conversation_id,
+                ),
+                evidence_refs=_session_evidence_refs(stage1_conversations),
+                report_id=f"report:{stage1_id}",
+                created_at=getattr(engagement, "created_at", primary_conversation.created_at),
+                updated_at=max(session.updated_at for session in stage1_conversations),
+            )
+        )
+        _append_session_records(
+            engagement_id=engagement.engagement_id,
+            mission_id=stage1_id,
+            sessions=stage1_conversations,
+            tasks_by_id=tasks_by_id,
+            events=events,
+            conversations=conversations,
+            graph_runs=graph_runs,
+            base_conversation_title=stage1_title,
+        )
+
+    for host_run in host_runs:
+        run_id = str(host_run.run_id)
+        mission_id = host_run.mission_id or host_mission_id(engagement.engagement_id, run_id)
+        run_sessions = tuple(host_sessions_by_run.get(run_id, ()))
+        # HostRun is the product authority for Mission/Conversation/Graph
+        # lineage. Runtime sessions are internal execution projections and may
+        # use a role-derived session id (notably for direct IP/service entry),
+        # so they must not replace the user-visible conversation identity.
+        primary_conversation_id = host_run.conversation_id or runtime_conversation_id(
+            engagement.engagement_id,
+            "host_pentest",
+            run_id,
+        )
+        active_graph_run_id = host_run.graph_run_id or graph_run_id_for(primary_conversation_id)
+        product_run_sessions = tuple(
+            session
+            for session in run_sessions
+            if (session.conversation_id or session.session_id) == primary_conversation_id
+            or _runtime_session_is_branch_for_mission(session, mission_id, tasks_by_id)
+        )
+        target = _host_target_binding(host_run)
+        parent_mission_id = None if direct_host_entry else stage1_mission_id(engagement.engagement_id)
+        missions.append(
+            Mission(
+                mission_id=mission_id,
+                engagement_id=engagement.engagement_id,
+                mission_type=MissionType.HOST_PENTEST,
+                title=f"Host · {_host_target_label(host_run)}",
+                objective=f"Validate the authorized Host target {_host_target_label(host_run)} through the evidence-backed L1-L5 proof loop.",
+                status=_host_mission_status(host_run, run_sessions),
+                scope_snapshot_id=engagement.scope_snapshot.snapshot_id,
+                primary_conversation_id=primary_conversation_id,
+                active_graph_run_id=active_graph_run_id,
+                parent_mission_id=parent_mission_id,
+                source_handoff_id=host_run.handoff.handoff_id,
+                target=target,
+                host_run_ids=(run_id,),
+                knowledge_refs=_selection_refs(
+                    events,
+                    event_type="agent_context.knowledge_selected",
+                    key="knowledge_refs",
+                    mission_id=mission_id,
+                    conversation_id=primary_conversation_id,
+                ),
+                skill_refs=tuple(
+                    dict.fromkeys(
+                        (
+                            *host_run.handoff.skill_refs,
+                            *_selection_refs(
+                                events,
+                                event_type="agent_context.skills_selected",
+                                key="skill_refs",
+                                mission_id=mission_id,
+                                conversation_id=primary_conversation_id,
+                            ),
+                        )
+                    )
+                ),
+                evidence_refs=_session_evidence_refs(run_sessions),
+                report_id=f"report:{mission_id}",
+                created_at=host_run.created_at,
+                updated_at=(
+                    max(host_run.updated_at, *(session.updated_at for session in run_sessions))
+                    if run_sessions
+                    else host_run.updated_at
+                ),
+            )
+        )
+        if product_run_sessions:
+            _append_session_records(
+                engagement_id=engagement.engagement_id,
+                mission_id=mission_id,
+                sessions=product_run_sessions,
+                tasks_by_id=tasks_by_id,
+                events=events,
+                conversations=conversations,
+                graph_runs=graph_runs,
+                base_conversation_title=f"Host · {_host_target_label(host_run)}",
+            )
+        else:
+            thread_id = graph_thread_id_for(primary_conversation_id)
+            conversations.append(
+                ConversationRecord(
+                    conversation_id=primary_conversation_id,
+                    engagement_id=engagement.engagement_id,
+                    mission_id=mission_id,
+                    conversation_type=ConversationType.PRIMARY,
+                    title=f"Host · {_host_target_label(host_run)}",
+                    status=MissionStatus.WAITING_USER,
+                    runtime_session_id=primary_conversation_id,
+                    graph_thread_id=thread_id,
+                    active_graph_run_id=active_graph_run_id,
+                    archived=_conversation_archived(events, primary_conversation_id, primary_conversation_id),
+                    created_at=host_run.created_at,
+                    updated_at=host_run.updated_at,
+                )
+            )
+            graph_runs.append(
+                AgentGraphRunRecord(
+                    graph_run_id=active_graph_run_id,
+                    engagement_id=engagement.engagement_id,
+                    mission_id=mission_id,
+                    conversation_id=primary_conversation_id,
+                    thread_id=thread_id,
+                    backend="pending",
+                    checkpoint_durable=False,
+                    status=GraphRunStatus.PLANNED,
+                    entrypoint="host_context_bootstrap",
+                    branch_id="main",
+                    host_run_id=run_id,
+                    current_node="host_context_bootstrap",
+                    created_at=host_run.created_at,
+                    updated_at=host_run.updated_at,
+                )
+            )
+
+    action_requests = project_action_requests(
+        events=events,
+    )
+    waiting_mission_ids = {
+        item.mission_id
+        for item in action_requests
+        if item.status in {ActionRequestStatus.PROPOSED, ActionRequestStatus.WAITING_USER, ActionRequestStatus.FAILED}
+    }
+    waiting_conversation_ids = {
+        item.conversation_id
+        for item in action_requests
+        if item.status in {ActionRequestStatus.PROPOSED, ActionRequestStatus.WAITING_USER, ActionRequestStatus.FAILED}
+    }
+    missions = [
+        item.model_copy(update={"status": MissionStatus.WAITING_USER})
+        if item.mission_id in waiting_mission_ids
+        else item
+        for item in missions
+    ]
+    conversations = [
+        item.model_copy(update={"status": MissionStatus.WAITING_USER})
+        if item.conversation_id in waiting_conversation_ids
+        else item
+        for item in conversations
+    ]
+    pending_by_graph_run = {
+        item.graph_run_id: item
+        for item in action_requests
+        if item.status in {ActionRequestStatus.PROPOSED, ActionRequestStatus.WAITING_USER, ActionRequestStatus.FAILED}
+    }
+    graph_runs = [
+        item.model_copy(
+            update={
+                "status": GraphRunStatus.INTERRUPTED,
+                "interrupt_action_request_id": pending_by_graph_run[item.graph_run_id].action_request_id,
+                "backend": (
+                    "langgraph"
+                    if pending_by_graph_run[item.graph_run_id].resume_payload.get("checkpoint_id")
+                    else item.backend
+                ),
+                "checkpoint_durable": bool(
+                    pending_by_graph_run[item.graph_run_id].resume_payload.get("checkpoint_id")
+                ) or item.checkpoint_durable,
+                "checkpoint_id": str(
+                    pending_by_graph_run[item.graph_run_id].resume_payload.get("checkpoint_id") or ""
+                ) or item.checkpoint_id,
+                "thread_id": str(
+                    pending_by_graph_run[item.graph_run_id].resume_payload.get("source_thread_id") or ""
+                ) or item.thread_id,
+            }
+        )
+        if item.graph_run_id in pending_by_graph_run
+        else item
+        for item in graph_runs
+    ]
+    graph_run_by_id = {item.graph_run_id: item for item in graph_runs}
+    conversations = [
+        item.model_copy(
+            update={
+                "status": _mission_status_from_graph_run(graph_run_by_id[item.active_graph_run_id])
+            }
+        )
+        if item.active_graph_run_id in graph_run_by_id
+        and item.status != MissionStatus.WAITING_USER
+        else item
+        for item in conversations
+    ]
+    graph_runs_by_mission: dict[str, list[AgentGraphRunRecord]] = {}
+    for graph_run in graph_runs:
+        graph_runs_by_mission.setdefault(graph_run.mission_id, []).append(graph_run)
+    missions = [
+        item.model_copy(
+            update={"status": _aggregate_mission_graph_status(tuple(graph_runs_by_mission[item.mission_id]))}
+        )
+        if item.mission_id in graph_runs_by_mission
+        and item.status != MissionStatus.WAITING_USER
+        else item
+        for item in missions
+    ]
+    return MissionControlProjection(
+        missions=tuple(sorted(missions, key=lambda item: (item.updated_at, item.created_at), reverse=True)),
+        conversations=tuple(sorted(conversations, key=lambda item: (item.updated_at, item.created_at), reverse=True)),
+        graph_runs=tuple(sorted(graph_runs, key=lambda item: (item.updated_at, item.created_at), reverse=True)),
+        action_requests=action_requests,
+    )
+
+
+def action_requests_from_events(events: tuple[AgentEvent, ...]) -> tuple[ActionRequest, ...]:
+    requests: dict[str, ActionRequest] = {}
+    for event in events:
+        if event.event_type == "action_request.created":
+            payload = event.payload.get("action_request")
+            if isinstance(payload, dict):
+                try:
+                    request = ActionRequest.model_validate(payload)
+                except Exception:
+                    continue
+                requests[request.action_request_id] = request
+        elif event.event_type == "action_request.decided":
+            action_request_id = str(event.payload.get("action_request_id") or "")
+            current = requests.get(action_request_id)
+            if current is None:
+                continue
+            decision = ActionRequestDecision(str(event.payload.get("decision") or "reject"))
+            status = ActionRequestStatus.APPROVED if decision is ActionRequestDecision.APPROVE else ActionRequestStatus.REJECTED
+            requests[action_request_id] = current.model_copy(
+                update={
+                    "status": status,
+                    "decision": decision,
+                    "decision_reason": str(event.payload.get("reason") or ""),
+                    "decided_by": str(event.payload.get("actor_id") or event.actor),
+                    "decided_at": event.created_at,
+                    # ``resume_payload`` is the immutable interrupt snapshot
+                    # created by LangGraph. Keep the operator's current input
+                    # separate so a failed execution can safely be retried.
+                    "last_requested_resume_payload": dict(
+                        event.payload.get("requested_resume_payload") or {}
+                    ),
+                    "updated_at": event.created_at,
+                }
+            )
+        elif event.event_type == "action_request.execution_started":
+            action_request_id = str(event.payload.get("action_request_id") or "")
+            current = requests.get(action_request_id)
+            if current is not None:
+                requests[action_request_id] = current.model_copy(
+                    update={
+                        "status": ActionRequestStatus.EXECUTING,
+                        "execution_attempts": current.execution_attempts + 1,
+                        "execution_error": None,
+                        "execution_started_at": event.created_at,
+                        "execution_failed_at": None,
+                        "updated_at": event.created_at,
+                    }
+                )
+        elif event.event_type == "action_request.execution_failed":
+            action_request_id = str(event.payload.get("action_request_id") or "")
+            current = requests.get(action_request_id)
+            if current is not None:
+                requests[action_request_id] = current.model_copy(
+                    update={
+                        "status": ActionRequestStatus.FAILED,
+                        "execution_error": str(event.payload.get("error") or "Action execution failed."),
+                        "execution_failed_at": event.created_at,
+                        "updated_at": event.created_at,
+                    }
+                )
+        elif event.event_type == "action_request.completed":
+            action_request_id = str(event.payload.get("action_request_id") or "")
+            current = requests.get(action_request_id)
+            if current is not None:
+                requests[action_request_id] = current.model_copy(
+                    update={
+                        "status": ActionRequestStatus.COMPLETED,
+                        "execution_error": None,
+                        "execution_failed_at": None,
+                        "updated_at": event.created_at,
+                    }
+                )
+    return tuple(sorted(requests.values(), key=lambda item: item.created_at, reverse=True))
+
+
+def project_action_requests(
+    *,
+    events: tuple[AgentEvent, ...],
+) -> tuple[ActionRequest, ...]:
+    requests = {item.action_request_id: item for item in action_requests_from_events(events)}
+    return tuple(sorted(requests.values(), key=lambda item: item.created_at, reverse=True))
+
+
+def conversation_timeline(
+    *,
+    projection: MissionControlProjection,
+    conversation_id: str,
+    events: tuple[AgentEvent, ...],
+) -> ConversationTimelineResponse:
+    conversation = next(item for item in projection.conversations if item.conversation_id == conversation_id)
+    graph_run_ids = {
+        item.graph_run_id for item in projection.graph_runs if item.conversation_id == conversation.conversation_id
+    }
+    scoped_events = tuple(
+        event
+        for event in events
+        if event.conversation_id == conversation_id
+        or (event.graph_run_id and event.graph_run_id in graph_run_ids)
+        or (
+            not event.conversation_id
+            and not event.graph_run_id
+            and str(event.payload.get("session_id") or "") == conversation.runtime_session_id
+        )
+    )
+    requests = tuple(
+        item for item in projection.action_requests if item.conversation_id == conversation.conversation_id
+    )
+    return ConversationTimelineResponse(
+        engagement_id=conversation.engagement_id,
+        mission_id=conversation.mission_id,
+        conversation_id=conversation.conversation_id,
+        events=scoped_events,
+        action_requests=requests,
+        event_cursor=scoped_events[-1].event_id if scoped_events else "",
+    )
+
+
+def _append_session_records(
+    *,
+    engagement_id: str,
+    mission_id: str,
+    sessions: tuple[AgentRuntimeSession, ...],
+    tasks_by_id: dict[str, AgentRuntimeTask],
+    events: tuple[AgentEvent, ...],
+    conversations: list[ConversationRecord],
+    graph_runs: list[AgentGraphRunRecord],
+    base_conversation_title: str,
+) -> None:
+    for session in sessions:
+        root_task = tasks_by_id.get(session.root_task_id)
+        is_branch = bool(root_task and (root_task.branch_id or root_task.source_task_id)) or ":fork:" in session.session_id
+        conversation_id = session.conversation_id or session.session_id
+        graph_run_id = session.graph_run_id or graph_run_id_for(conversation_id, root_task.branch_id if root_task else "")
+        graph_event = _latest_conversation_graph_event(events, conversation_id, graph_run_id)
+        graph_payload = graph_event.payload if graph_event is not None else {}
+        runtime_trace = graph_payload.get("graph_runtime_trace") if isinstance(graph_payload.get("graph_runtime_trace"), dict) else {}
+        checkpoint_ids = tuple(str(item) for item in graph_payload.get("checkpoint_ids") or () if str(item))
+        if not checkpoint_ids and str(graph_payload.get("checkpoint_id") or ""):
+            checkpoint_ids = (str(graph_payload.get("checkpoint_id")),)
+        graph_backend = str(graph_payload.get("backend") or "pending")
+        checkpoint_durable = graph_backend == "langgraph" and bool(
+            graph_payload.get("graph_runtime_checkpointer_active")
+            or graph_payload.get("checkpoint_durable")
+            or checkpoint_ids
+        )
+        effective_thread_id = str(
+            runtime_trace.get("effective_thread_id")
+            or graph_payload.get("graph_runtime_effective_thread_id")
+            or graph_payload.get("graph_thread_id")
+            or graph_thread_id_for(conversation_id)
+        )
+        conversations.append(
+            ConversationRecord(
+                conversation_id=conversation_id,
+                engagement_id=engagement_id,
+                mission_id=mission_id,
+                conversation_type=ConversationType.BRANCH if is_branch else ConversationType.PRIMARY,
+                title=f"{base_conversation_title} · Branch" if is_branch else base_conversation_title,
+                status=_session_mission_status(session),
+                runtime_session_id=session.session_id,
+                graph_thread_id=effective_thread_id,
+                root_task_id=session.root_task_id,
+                active_graph_run_id=graph_run_id,
+                parent_conversation_id=str((root_task.metadata if root_task else {}).get("source_session_id") or "") or None,
+                fork_checkpoint_id=str((root_task.metadata if root_task else {}).get("fork_checkpoint_id") or "") or None,
+                evidence_refs=session.evidence_refs,
+                archived=_conversation_archived(events, conversation_id, session.session_id),
+                created_at=session.created_at,
+                updated_at=session.updated_at,
+            )
+        )
+        graph_runs.append(
+            AgentGraphRunRecord(
+                graph_run_id=graph_run_id,
+                engagement_id=engagement_id,
+                mission_id=mission_id,
+                conversation_id=conversation_id,
+                thread_id=effective_thread_id,
+                backend=graph_backend,
+                checkpoint_durable=checkpoint_durable,
+                status=(
+                    _graph_event_status(str(graph_payload.get("status") or ""))
+                    if graph_event is not None
+                    else _graph_run_status(session.status)
+                ),
+                entrypoint=(root_task.phase if root_task else "operator_intake") or "operator_intake",
+                branch_id=str(runtime_trace.get("effective_branch_id") or (root_task.branch_id if root_task else "") or "main"),
+                checkpoint_namespace=str(runtime_trace.get("checkpoint_namespace") or ""),
+                checkpoint_id=(
+                    checkpoint_ids[-1]
+                    if checkpoint_ids
+                    else session.checkpoint_refs[-1]
+                    if session.checkpoint_refs
+                    else None
+                ),
+                parent_graph_run_id=str((root_task.metadata if root_task else {}).get("source_graph_run_id") or "") or None,
+                parent_checkpoint_id=str((root_task.metadata if root_task else {}).get("fork_checkpoint_id") or "") or None,
+                host_run_id=session.host_run_id,
+                current_node=str(graph_payload.get("current_node") or (root_task.phase if root_task else "")) or None,
+                started_at=session.created_at,
+                completed_at=session.updated_at if session.status in {"completed", "failed"} else None,
+                created_at=session.created_at,
+                updated_at=session.updated_at,
+            )
+        )
+
+
+def _primary_session(sessions: tuple[AgentRuntimeSession, ...]) -> AgentRuntimeSession | None:
+    non_branch = tuple(session for session in sessions if ":fork:" not in session.session_id)
+    candidates = non_branch or sessions
+    return min(candidates, key=lambda item: item.created_at) if candidates else None
+
+
+def _runtime_session_is_branch_for_mission(
+    session: AgentRuntimeSession,
+    mission_id: str,
+    tasks_by_id: dict[str, AgentRuntimeTask],
+) -> bool:
+    root_task = tasks_by_id.get(session.root_task_id)
+    if root_task is None or root_task.mission_id != mission_id:
+        return False
+    return bool(root_task.branch_id or root_task.source_task_id or ":fork:" in session.session_id)
+
+
+def _session_mission_status(session: AgentRuntimeSession) -> MissionStatus:
+    return {
+        "active": MissionStatus.RUNNING,
+        "paused": MissionStatus.PAUSED,
+        "completed": MissionStatus.COMPLETED,
+        "failed": MissionStatus.FAILED,
+    }.get(session.status, MissionStatus.PLANNED)
+
+
+def _mission_status_from_sessions(sessions: tuple[AgentRuntimeSession, ...]) -> MissionStatus:
+    statuses = {_session_mission_status(session) for session in sessions}
+    for status in (
+        MissionStatus.WAITING_USER,
+        MissionStatus.RUNNING,
+        MissionStatus.PAUSED,
+        MissionStatus.FAILED,
+        MissionStatus.COMPLETED,
+    ):
+        if status in statuses:
+            return status
+    return MissionStatus.PLANNED
+
+
+def _host_mission_status(host_run: Any, sessions: tuple[AgentRuntimeSession, ...]) -> MissionStatus:
+    run_status = str(getattr(getattr(host_run, "status", ""), "value", getattr(host_run, "status", "")))
+    if run_status == "running":
+        return MissionStatus.RUNNING
+    if run_status == "succeeded":
+        return MissionStatus.COMPLETED
+    if run_status == "failed":
+        return MissionStatus.FAILED
+    if run_status == "cancelled":
+        return MissionStatus.CANCELLED
+    return _mission_status_from_sessions(sessions)
+
+
+def _graph_run_status(status: str) -> GraphRunStatus:
+    return {
+        "active": GraphRunStatus.RUNNING,
+        "paused": GraphRunStatus.PAUSED,
+        "completed": GraphRunStatus.COMPLETED,
+        "failed": GraphRunStatus.FAILED,
+    }.get(status, GraphRunStatus.PLANNED)
+
+
+def _mission_status_from_graph_run(graph_run: AgentGraphRunRecord) -> MissionStatus:
+    """Project the authoritative LangGraph lifecycle into product status."""
+
+    if graph_run.backend == "dependency_missing":
+        return MissionStatus.PAUSED
+    if graph_run.backend == "failed":
+        return MissionStatus.FAILED
+    return {
+        GraphRunStatus.RUNNING: MissionStatus.RUNNING,
+        GraphRunStatus.INTERRUPTED: MissionStatus.PAUSED,
+        GraphRunStatus.PAUSED: MissionStatus.PAUSED,
+        GraphRunStatus.COMPLETED: MissionStatus.COMPLETED,
+        GraphRunStatus.FAILED: MissionStatus.FAILED,
+    }.get(graph_run.status, MissionStatus.PLANNED)
+
+
+def _aggregate_mission_graph_status(graph_runs: tuple[AgentGraphRunRecord, ...]) -> MissionStatus:
+    """Aggregate primary and forked graph threads without losing live branches."""
+
+    statuses = tuple(_mission_status_from_graph_run(item) for item in graph_runs)
+    if MissionStatus.RUNNING in statuses:
+        return MissionStatus.RUNNING
+    if MissionStatus.PAUSED in statuses:
+        return MissionStatus.PAUSED
+    if statuses and all(item is MissionStatus.COMPLETED for item in statuses):
+        return MissionStatus.COMPLETED
+    if MissionStatus.FAILED in statuses:
+        return MissionStatus.FAILED
+    if MissionStatus.COMPLETED in statuses:
+        return MissionStatus.COMPLETED
+    return MissionStatus.PLANNED
+
+
+def _graph_event_status(status: str) -> GraphRunStatus:
+    return {
+        "completed": GraphRunStatus.COMPLETED,
+        "interrupted": GraphRunStatus.INTERRUPTED,
+        "blocked": GraphRunStatus.PAUSED,
+        "failed": GraphRunStatus.FAILED,
+    }.get(status, GraphRunStatus.PLANNED)
+
+
+def _latest_conversation_graph_event(
+    events: tuple[AgentEvent, ...],
+    conversation_id: str,
+    graph_run_id: str,
+) -> AgentEvent | None:
+    candidates = tuple(
+        event
+        for event in events
+        if event.event_type in {
+            "agent_framework.graph_run",
+            "agent_framework.graph_dry_run",
+            "agent_runtime.host_stage_run_completed",
+            "agent_runtime.host_graph_forked",
+        }
+        and (
+            event.graph_run_id == graph_run_id
+            or event.conversation_id == conversation_id
+            or str((event.payload.get("final_state") or {}).get("conversation_id") or "") == conversation_id
+        )
+    )
+    return max(candidates, key=lambda item: (item.created_at, item.event_id)) if candidates else None
+
+
+def _host_target_binding(host_run: Any) -> TargetBinding:
+    target = host_run.handoff.target
+    return TargetBinding(
+        asset_id=target.asset_id,
+        domain=target.host,
+        ip=target.ip,
+        url=target.url,
+        service=target.service,
+        port=target.port,
+        run_id=host_run.run_id,
+    )
+
+
+def _host_target_label(host_run: Any) -> str:
+    target = host_run.handoff.target
+    base = target.url or target.host or target.ip or target.asset_id
+    return f"{base}:{target.port}" if target.port and f":{target.port}" not in str(base) else str(base)
+
+
+def _engagement_goal(engagement: Any, events: tuple[AgentEvent, ...]) -> str:
+    for event in reversed(events):
+        if event.event_type != "operator_intake.committed":
+            continue
+        plan = event.payload.get("plan") if isinstance(event.payload.get("plan"), dict) else {}
+        goal = str(plan.get("normalized_goal") or event.payload.get("operator_message") or "").strip()
+        if goal:
+            return goal
+    roots = tuple(getattr(engagement.scope_snapshot, "allowed_roots", ()) or ())
+    return f"Assess the authorized scope: {', '.join(roots)}"
+
+
+def _engagement_title(engagement: Any, events: tuple[AgentEvent, ...]) -> str:
+    goal = _engagement_goal(engagement, events)
+    return goal if len(goal) <= 120 else f"{goal[:117]}..."
+
+
+def _engagement_target_label(engagement: Any, events: tuple[AgentEvent, ...]) -> str:
+    for event in reversed(events):
+        if event.event_type != "operator_intake.committed":
+            continue
+        plan = event.payload.get("plan") if isinstance(event.payload.get("plan"), dict) else {}
+        targets = plan.get("targets") if isinstance(plan.get("targets"), list) else []
+        for target in targets:
+            if not isinstance(target, dict):
+                continue
+            value = str(target.get("value") or target.get("host") or target.get("url") or "").strip()
+            if value:
+                port = str(target.get("port") or "").strip()
+                return f"{value}:{port}" if port and f":{port}" not in value else value
+    roots = tuple(getattr(engagement.scope_snapshot, "allowed_roots", ()) or ())
+    return str(roots[0]) if roots else str(getattr(engagement, "engagement_id", "Agent"))
+
+
+def _direct_host_entry(events: tuple[AgentEvent, ...]) -> bool:
+    for event in reversed(events):
+        if event.event_type != "operator_intake.committed":
+            continue
+        plan = event.payload.get("plan") if isinstance(event.payload.get("plan"), dict) else {}
+        phase = str(plan.get("start_phase") or "").lower()
+        return "host" in phase
+    return False
+
+
+def _selection_refs(
+    events: tuple[AgentEvent, ...],
+    *,
+    event_type: str,
+    key: str,
+    mission_id: str,
+    conversation_id: str,
+) -> tuple[str, ...]:
+    """Return the latest complete context selection for one Conversation branch."""
+
+    for event in reversed(events):
+        if event.event_type != event_type:
+            continue
+        if event.mission_id != mission_id or event.conversation_id != conversation_id:
+            continue
+        value = event.payload.get(key)
+        if not isinstance(value, (list, tuple)):
+            return ()
+        return tuple(dict.fromkeys(str(item).strip() for item in value if str(item).strip()))
+    return ()
+
+
+def _conversation_archived(events: tuple[AgentEvent, ...], conversation_id: str, runtime_session_id: str) -> bool:
+    for event in reversed(events):
+        if event.event_type not in {"conversation.archived", "agent_runtime.session_archived"}:
+            continue
+        payload_conversation_id = str(event.payload.get("conversation_id") or event.conversation_id or "")
+        payload_session_id = str(event.payload.get("session_id") or "")
+        if conversation_id and payload_conversation_id == conversation_id:
+            return True
+        if runtime_session_id and payload_session_id == runtime_session_id:
+            return True
+    return False
+
+
+def _session_evidence_refs(sessions: tuple[AgentRuntimeSession, ...]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(ref for session in sessions for ref in session.evidence_refs))

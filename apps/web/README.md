@@ -7,8 +7,8 @@ Current bootstrap:
 | Component | Status |
 | --- | --- |
 | React/Vite app | Primary alpha operator console in `src/app.tsx`; covers Engagement, Flow State, Readiness, Assets, Asset Graph, Web Assessment, Knowledge, Skills, Evidence, Host runs/recovery and Reports |
-| `operator-console.html` | Legacy static first-party console mounted by the FastAPI control plane at `/console/operator-console.html`; kept as a lightweight fallback while React matures |
-| `operator-console.js` | Legacy static console controller; avoid expanding it unless needed for compatibility |
+| `src/` | React/TypeScript 产品界面；这是唯一受支持的 Web UI 实现 |
+| `dist/` | `npm run build` 生成的部署产物，由控制面挂载到 `/app/`（不提交 Git） |
 
 First screen should be the operator console, not a landing page. Planned views:
 

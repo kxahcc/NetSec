@@ -203,11 +203,7 @@ def build_runtime_service_result(
     )
     judge_policy = call.execution_envelope.get("judge_policy")
     judge_policy_enabled = bool(judge_policy.get("enabled")) if isinstance(judge_policy, dict) else False
-    judge_required = bool(
-        evidence_refs
-        or call.worker_kind in {"evidence_judge", "safe_validation", "host_pentest", "host_handoff"}
-        or judge_policy_enabled
-    )
+    judge_required = bool(evidence_refs or _requires_evidence_judge(call) or judge_policy_enabled)
     feedback = AgentNodeObservationFeedback(
         feedback_id=_stable_id("runtime-feedback", call.call_id, normalized_status, summary),
         execution_id=call.execution_id,
@@ -218,7 +214,9 @@ def build_runtime_service_result(
         checkpoint_refs=tuple(_strings((metadata or {}).get("checkpoint_refs"), limit=16)),
         resume_plan_refs=tuple(_strings((metadata or {}).get("resume_plan_refs"), limit=16)),
         failure_attribution_refs=tuple(_strings((metadata or {}).get("failure_attribution_refs"), limit=16)),
+        tool_result_envelope_refs=tuple(_strings((metadata or {}).get("tool_result_envelope_refs"), limit=48)),
         tool_result_resource_refs=tuple(_strings(artifact_refs, limit=48)),
+        stale_or_superseded_refs=tuple(_strings((metadata or {}).get("stale_or_superseded_refs"), limit=48)),
         blockers=normalized_blockers,
         failure_category=failure_category,
         failure_class=str(failure.get("class") or failure.get("failure_class") or ""),
@@ -452,6 +450,60 @@ def _failure_category(
     if status == "deferred":
         return "runtime_dependency"
     return "runtime_failure"
+
+
+def _requires_evidence_judge(call: AgentRuntimeServiceCall) -> bool:
+    """Return whether a runtime result should carry Evidence Judge semantics.
+
+    This is not a restriction layer.  It is the shared feedback contract that
+    helps the LLM, runtime, recovery view and report pipeline distinguish
+    "attempted" from "target-bound evidence accepted" across Web validation and
+    Host proof-loop nodes.
+    """
+
+    worker_kind = str(call.worker_kind or "").lower()
+    graph_node_id = str(call.graph_node_id or "").lower()
+    current_phase = str(call.current_phase or "").lower()
+    netsec_service = str(call.netsec_service or "").lower()
+    evidence_roles = {
+        "evidence_judge",
+        "safe_validation",
+        "web_surface",
+        "web_surface_assessment",
+        "host_pentest",
+        "host_handoff",
+        "host_evidence_judge",
+    }
+    evidence_nodes = {
+        "web_surface_assessment",
+        "safe_validation",
+        "target_selection",
+        "host_pentest",
+        "host_l3_safe_validation",
+        "l3_safe_validation",
+        "poc_strategy_selection",
+        "command_primitive_verification",
+        "l4_control_validation",
+        "l5_impact_validation",
+        "host_evidence_judge",
+        "host_report_recovery",
+        "skill_distiller",
+        "report_recovery",
+    }
+    evidence_services = {
+        "web_surface",
+        "safe_validation",
+        "host_pentest",
+        "evidence_judge",
+        "skill_distiller",
+        "report_recovery",
+    }
+    return bool(
+        worker_kind in evidence_roles
+        or graph_node_id in evidence_nodes
+        or current_phase in {"web_surface", "safe_validation", "host_pentest", "evidence", "report"}
+        or netsec_service in evidence_services
+    )
 
 
 def _repair_actions(

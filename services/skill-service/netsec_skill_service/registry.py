@@ -42,7 +42,7 @@ class SkillRegistry:
             if score > 0:
                 recommendations.append(SkillRecommendation(skill=skill, score=score, reasons=tuple(reasons)))
         return tuple(
-            sorted(recommendations, key=lambda item: (-item.score, item.skill.name, item.skill.version))[
+            sorted(recommendations, key=_recommendation_sort_key)[
                 : context.max_results
             ]
         )
@@ -117,6 +117,21 @@ def _score_skill(skill: NetSecSkill, context: SkillRecommendationContext) -> tup
             score += 1
             reasons.append(f"risk:{context.risk_mode.value}")
     return score, reasons
+
+
+def _recommendation_sort_key(item: SkillRecommendation) -> tuple[int, int, int, str, str]:
+    """Order equally relevant Skills by review quality before slug order.
+
+    A published distilled Skill is eligible for reuse, but a curated built-in
+    Skill should win an equal-score tie.  This keeps first-run recommendations
+    stable while still allowing distilled Skills to rank normally when they
+    provide a better context match.
+    """
+
+    skill = item.skill
+    is_distilled = "distilled" in skill.tags or skill.name.startswith("distilled-")
+    is_curated = bool(skill.review.reviewed_by)
+    return (-item.score, 1 if is_distilled else 0, 0 if is_curated else 1, skill.name, skill.version)
 
 
 def _score_overlap(

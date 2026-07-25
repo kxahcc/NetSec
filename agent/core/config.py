@@ -12,7 +12,7 @@ from agent.core.models import (
     LabConfig,
     LLMConfig,
     MetasploitRuntimeConfig,
-    OnlineSearchRuntimeConfig,
+    NetworkContextRuntimeConfig,
     RunConfig,
     Scope,
 )
@@ -61,11 +61,7 @@ def load_app_config(path: str | Path) -> AppConfig:
     llm_raw = raw.get("llm", {})
     integrations_raw = raw.get("integrations", {})
     metasploit_raw = integrations_raw.get("metasploit", {}) if isinstance(integrations_raw, dict) else {}
-    online_search_raw = raw.get("online_search", {})
-    online_providers_raw = online_search_raw.get("providers", {}) if isinstance(online_search_raw, dict) else {}
-    duckduckgo_raw = online_providers_raw.get("duckduckgo_html", {}) if isinstance(online_providers_raw, dict) else {}
-    searxng_raw = online_providers_raw.get("searxng", {}) if isinstance(online_providers_raw, dict) else {}
-    tavily_raw = online_providers_raw.get("tavily", {}) if isinstance(online_providers_raw, dict) else {}
+    network_context_raw = raw.get("network_context", {})
 
     return AppConfig(
         lab=LabConfig(
@@ -73,7 +69,7 @@ def load_app_config(path: str | Path) -> AppConfig:
             manifest=_optional_path(runtime_profile_raw.get("target_manifest") or runtime_profile_raw.get("manifest")),
         ),
         run=RunConfig(
-            mode=str(run_raw.get("mode", "safe_recon")),
+            mode=str(run_raw.get("mode", "safe_mode")),
             output_dir=Path(run_raw.get("output_dir", "artifacts/runs")),
             require_human_gate_for=tuple(str(v) for v in _tuple(run_raw.get("require_human_gate_for"))),
             max_llm_turns=int(run_raw.get("max_llm_turns", 16)),
@@ -137,18 +133,12 @@ def load_app_config(path: str | Path) -> AppConfig:
                 timeout_seconds=int(metasploit_raw.get("timeout_seconds", 120)),
             )
         ),
-        online_search=OnlineSearchRuntimeConfig(
-            enabled=_bool(online_search_raw.get("enabled"), True) if isinstance(online_search_raw, dict) else True,
-            default_mode=str(online_search_raw.get("default_mode", "auto")) if isinstance(online_search_raw, dict) else "auto",
-            default_provider=str(online_search_raw.get("default_provider", "duckduckgo_html")) if isinstance(online_search_raw, dict) else "duckduckgo_html",
-            untrusted_by_default=_bool(online_search_raw.get("untrusted_by_default"), True) if isinstance(online_search_raw, dict) else True,
-            import_to_knowledge=_bool(online_search_raw.get("import_to_knowledge"), True) if isinstance(online_search_raw, dict) else True,
-            ttl_seconds=int(online_search_raw.get("ttl_seconds", 604800)) if isinstance(online_search_raw, dict) else 604800,
-            duckduckgo_enabled=_bool(duckduckgo_raw.get("enabled"), True) if isinstance(duckduckgo_raw, dict) else True,
-            searxng_enabled=_bool(searxng_raw.get("enabled"), False) if isinstance(searxng_raw, dict) else False,
-            searxng_base_url=str(searxng_raw.get("base_url", "http://127.0.0.1:8080")) if isinstance(searxng_raw, dict) else "http://127.0.0.1:8080",
-            tavily_enabled=_bool(tavily_raw.get("enabled"), False) if isinstance(tavily_raw, dict) else False,
-            tavily_api_key_env=str(tavily_raw.get("api_key_env", "TAVILY_API_KEY")) if isinstance(tavily_raw, dict) else "TAVILY_API_KEY",
+        network_context=NetworkContextRuntimeConfig(
+            mode=str(network_context_raw.get("mode", "builtin_direct_http")) if isinstance(network_context_raw, dict) else "builtin_direct_http",
+            html_search_url=str(network_context_raw.get("html_search_url", "https://duckduckgo.com/html/")) if isinstance(network_context_raw, dict) else "https://duckduckgo.com/html/",
+            untrusted_by_default=_bool(network_context_raw.get("untrusted_by_default"), True) if isinstance(network_context_raw, dict) else True,
+            import_to_knowledge=_bool(network_context_raw.get("import_to_knowledge"), True) if isinstance(network_context_raw, dict) else True,
+            ttl_seconds=int(network_context_raw.get("ttl_seconds", 604800)) if isinstance(network_context_raw, dict) else 604800,
         ),
     )
 
@@ -186,13 +176,13 @@ def apply_runtime_environment(app_config: AppConfig, *, overwrite: bool = True) 
         elif msf.password:
             set_env("MSF_RPC_PASS", msf.password, secret=True)
 
-    applied.update(apply_online_search_environment(app_config, overwrite=overwrite))
+    applied.update(apply_network_context_environment(app_config, overwrite=overwrite))
 
     return applied
 
 
-def apply_online_search_environment(app_config: AppConfig, *, overwrite: bool = True) -> dict[str, str]:
-    """Apply non-secret Knowledge Gateway / online-search runtime defaults."""
+def apply_network_context_environment(app_config: AppConfig, *, overwrite: bool = True) -> dict[str, str]:
+    """Apply non-secret Knowledge Gateway direct-HTTP runtime defaults."""
 
     applied: dict[str, str] = {}
 
@@ -204,17 +194,11 @@ def apply_online_search_environment(app_config: AppConfig, *, overwrite: bool = 
         os.environ[name] = str(value)
         applied[name] = str(value)
 
-    search = app_config.online_search
-    set_env("NETSEC_ONLINE_SEARCH_ENABLED", "1" if search.enabled else "0")
-    set_env("NETSEC_ONLINE_SEARCH_DEFAULT_MODE", search.default_mode)
-    set_env("NETSEC_ONLINE_SEARCH_DEFAULT_PROVIDER", search.default_provider)
-    set_env("NETSEC_ONLINE_SEARCH_IMPORT_TO_KNOWLEDGE", "1" if search.import_to_knowledge else "0")
-    set_env("NETSEC_ONLINE_SEARCH_UNTRUSTED_BY_DEFAULT", "1" if search.untrusted_by_default else "0")
-    set_env("NETSEC_ONLINE_SEARCH_TTL_SECONDS", search.ttl_seconds)
-    set_env("DUCKDUCKGO_ENABLED", "1" if search.enabled and search.duckduckgo_enabled else "0")
-    if search.enabled and search.searxng_enabled:
-        set_env("NETSEC_SEARXNG_URL", search.searxng_base_url)
-    if search.enabled and search.tavily_enabled:
-        set_env("NETSEC_TAVILY_API_KEY_ENV", search.tavily_api_key_env)
+    network_context = app_config.network_context
+    set_env("NETSEC_NETWORK_CONTEXT_MODE", network_context.mode)
+    set_env("NETSEC_HTML_SEARCH_URL", network_context.html_search_url)
+    set_env("NETSEC_NETWORK_CONTEXT_IMPORT_TO_KNOWLEDGE", "1" if network_context.import_to_knowledge else "0")
+    set_env("NETSEC_NETWORK_CONTEXT_UNTRUSTED_BY_DEFAULT", "1" if network_context.untrusted_by_default else "0")
+    set_env("NETSEC_NETWORK_CONTEXT_TTL_SECONDS", network_context.ttl_seconds)
 
     return applied

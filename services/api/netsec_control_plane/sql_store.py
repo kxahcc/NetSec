@@ -534,6 +534,9 @@ class SqlControlPlaneStore:
         actor: str,
         payload: dict[str, Any],
         run_id: str | None = None,
+        mission_id: str | None = None,
+        conversation_id: str | None = None,
+        graph_run_id: str | None = None,
     ) -> AgentEvent:
         with self.engine.begin() as conn:
             self._get_engagement(conn, engagement_id)
@@ -544,6 +547,9 @@ class SqlControlPlaneStore:
                 actor=actor,
                 payload=payload,
                 run_id=run_id,
+                mission_id=mission_id,
+                conversation_id=conversation_id,
+                graph_run_id=graph_run_id,
             )
 
     def create_host_run(self, record: HostRunRecord, *, actor: str = "control_plane") -> HostRunRecord:
@@ -569,6 +575,9 @@ class SqlControlPlaneStore:
                 event_type="host_run.prepared",
                 actor=actor,
                 run_id=record.run_id,
+                mission_id=record.mission_id,
+                conversation_id=record.conversation_id,
+                graph_run_id=record.graph_run_id,
                 payload={
                     "run_id": record.run_id,
                     "handoff_id": record.handoff.handoff_id,
@@ -611,6 +620,9 @@ class SqlControlPlaneStore:
                 event_type=event_type,
                 actor=actor,
                 run_id=record.run_id,
+                mission_id=record.mission_id,
+                conversation_id=record.conversation_id,
+                graph_run_id=record.graph_run_id,
                 payload={
                     "run_id": record.run_id,
                     "handoff_id": record.handoff.handoff_id,
@@ -771,12 +783,18 @@ class SqlControlPlaneStore:
         actor: str,
         payload: dict[str, Any],
         run_id: str | None = None,
+        mission_id: str | None = None,
+        conversation_id: str | None = None,
+        graph_run_id: str | None = None,
     ) -> AgentEvent:
         if not self._engagement_exists(conn, engagement_id):
             raise ContractViolation(f"unknown engagement {engagement_id}")
         event = AgentEvent(
             event_id=f"evt_{uuid4().hex}",
             engagement_id=engagement_id,
+            mission_id=mission_id,
+            conversation_id=conversation_id,
+            graph_run_id=graph_run_id,
             run_id=run_id,
             actor=actor,
             event_type=event_type,

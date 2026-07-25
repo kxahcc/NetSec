@@ -1004,7 +1004,7 @@ def _target_from_context(context_payload: dict[str, Any], *, target_asset_ids: l
 
 def _risk_mode_from_context(context_payload: dict[str, Any]) -> str:
     safety = _dict(context_payload.get("safety_policy"))
-    return str(safety.get("risk_mode") or context_payload.get("risk_mode") or "safe_recon")
+    return str(safety.get("risk_mode") or context_payload.get("risk_mode") or "safe_mode")
 
 
 def _autonomy_mode_from_context(context_payload: dict[str, Any]) -> str:
@@ -1202,7 +1202,7 @@ def _node_objective(node_id: str, state: Any) -> str:
         "host_high_risk_gate": "Present proposed high-risk action, evidence standard and rollback/fork context to the operator.",
         "command_primitive_verification": "Verify Command Primitive with target-side callback/readback/session proof.",
         "l4_control_validation": "Validate feedback-capable control when risk mode and operator approval allow it.",
-        "l5_impact_validation": "Validate operator-selected impact with before/after evidence in full-lab mode.",
+        "l5_impact_validation": "Validate operator-selected impact with before/after evidence in open_mode or after manual_review approval.",
         "host_evidence_judge": "Judge evidence levels, reject attempted-only claims and route repair/reflection.",
         "host_repair_reflection": "Attribute the blocked proof-loop cause and choose a bounded repair, retry, or checkpoint fork plan.",
         "host_checkpoint_resume": "Prepare or review checkpoint-backed Host resume/fork state without starting target-facing execution.",

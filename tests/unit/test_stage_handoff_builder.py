@@ -31,7 +31,7 @@ def scope() -> ScopePolicySnapshot:
         snapshot_id="scope-1",
         engagement_id="eng-1",
         allowed_roots=("example.test",),
-        risk_mode=RiskMode.STANDARD_VERIFY,
+        risk_mode=RiskMode.MANUAL_REVIEW,
     )
 
 

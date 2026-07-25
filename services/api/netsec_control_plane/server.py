@@ -23,6 +23,7 @@ class ServerSettings(BaseModel):
     port: int = Field(default=8765, ge=1, le=65535)
     auth_enabled: bool = False
     database_url: str | None = None
+    langgraph_checkpoint_uri: str | None = None
     runtime_config_path: str = "configs/runtime.example.yaml"
     tools_path: str = "configs/tools.example.yaml"
     model_defaults: ModelProviderDefaults = Field(default_factory=ModelProviderDefaults)

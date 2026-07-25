@@ -17,12 +17,39 @@ class ContractModel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+PRODUCT_RISK_MODE_VALUES = ("safe_mode", "manual_review", "open_mode")
+
+
 class RiskMode(StrEnum):
-    SAFE_RECON = "safe_recon"
-    STANDARD_VERIFY = "standard_verify"
-    RCE_CONFIRM = "rce_confirm"
-    CRASH_CONFIRM = "crash_confirm"
-    FULL_LAB = "full_lab"
+    """Product risk modes used across V2 contracts."""
+
+    SAFE_MODE = "safe_mode"
+    MANUAL_REVIEW = "manual_review"
+    OPEN_MODE = "open_mode"
+
+
+def normalize_risk_mode(value: RiskMode | str | None, *, default: RiskMode = RiskMode.MANUAL_REVIEW) -> RiskMode:
+    if value in (None, ""):
+        return default
+    if isinstance(value, RiskMode):
+        return value
+    return RiskMode(str(value).strip().lower())
+
+
+def risk_mode_value(value: RiskMode | str | None, *, default: RiskMode = RiskMode.MANUAL_REVIEW) -> str:
+    return normalize_risk_mode(value, default=default).value
+
+
+def is_safe_risk_mode(value: RiskMode | str | None) -> bool:
+    return normalize_risk_mode(value) is RiskMode.SAFE_MODE
+
+
+def is_manual_review_risk_mode(value: RiskMode | str | None) -> bool:
+    return normalize_risk_mode(value) is RiskMode.MANUAL_REVIEW
+
+
+def is_open_risk_mode(value: RiskMode | str | None) -> bool:
+    return normalize_risk_mode(value) is RiskMode.OPEN_MODE
 
 
 class AssetType(StrEnum):
@@ -97,6 +124,54 @@ class HostRunStatus(StrEnum):
     SUCCEEDED = "succeeded"
     FAILED = "failed"
     CANCELLED = "cancelled"
+
+
+class MissionType(StrEnum):
+    WEB_ASSET = "web_asset"
+    HOST_PENTEST = "host_pentest"
+
+
+class MissionStatus(StrEnum):
+    PLANNED = "planned"
+    RUNNING = "running"
+    WAITING_USER = "waiting_user"
+    PAUSED = "paused"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+class ConversationType(StrEnum):
+    PRIMARY = "primary"
+    BRANCH = "branch"
+
+
+class GraphRunStatus(StrEnum):
+    PLANNED = "planned"
+    RUNNING = "running"
+    INTERRUPTED = "interrupted"
+    PAUSED = "paused"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+class ActionRequestStatus(StrEnum):
+    PROPOSED = "proposed"
+    WAITING_USER = "waiting_user"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    EXECUTING = "executing"
+    FAILED = "failed"
+    COMPLETED = "completed"
+    EXPIRED = "expired"
+    SUPERSEDED = "superseded"
+
+
+class ActionRequestDecision(StrEnum):
+    APPROVE = "approve"
+    REJECT = "reject"
+    CANCEL = "cancel"
 
 
 class AgentActionCandidateStatus(StrEnum):
@@ -189,7 +264,7 @@ class ScopePolicySnapshot(ContractModel):
     engagement_id: str = Field(min_length=1)
     allowed_roots: tuple[str, ...] = Field(default_factory=tuple)
     denied_patterns: tuple[str, ...] = Field(default_factory=tuple)
-    risk_mode: RiskMode = RiskMode.SAFE_RECON
+    risk_mode: RiskMode = RiskMode.MANUAL_REVIEW
     quotas: LayeredQuotas = Field(default_factory=LayeredQuotas)
     time_window: TimeWindow | None = None
     credential_refs: tuple[CredentialRef, ...] = Field(default_factory=tuple)
@@ -241,6 +316,9 @@ class TargetBinding(ContractModel):
 class EvidenceReference(ContractModel):
     schema_version: Literal["v2.contracts/1"] = SCHEMA_VERSION
     evidence_id: str = Field(min_length=1)
+    mission_id: str | None = None
+    conversation_id: str | None = None
+    graph_run_id: str | None = None
     stage: EvidenceStage
     target_binding: TargetBinding
     artifact_uri: str = Field(min_length=1)
@@ -369,6 +447,9 @@ class ToolResultEnvelope(ContractModel):
     schema_version: Literal["v2.contracts/1"] = SCHEMA_VERSION
     envelope_id: str = Field(min_length=1)
     engagement_id: str | None = None
+    mission_id: str | None = None
+    conversation_id: str | None = None
+    graph_run_id: str | None = None
     run_id: str | None = None
     agent_role: str = Field(default="", max_length=120)
     worker_kind: str = Field(default="", max_length=120)
@@ -531,7 +612,7 @@ class PentestHandoff(ContractModel):
     hypotheses: tuple[CandidateFinding, ...] = Field(default_factory=tuple)
     evidence_refs: tuple[EvidenceReference, ...] = Field(default_factory=tuple)
     skill_refs: tuple[str, ...] = Field(default_factory=tuple)
-    risk_mode: RiskMode = RiskMode.SAFE_RECON
+    risk_mode: RiskMode = RiskMode.MANUAL_REVIEW
     run_isolation: RunIsolation
 
     @model_validator(mode="after")
@@ -545,6 +626,9 @@ class HostRunRecord(ContractModel):
     schema_version: Literal["v2.contracts/1"] = SCHEMA_VERSION
     run_id: str = Field(min_length=1)
     engagement_id: str = Field(min_length=1)
+    mission_id: str | None = None
+    conversation_id: str | None = None
+    graph_run_id: str | None = None
     handoff: PentestHandoff
     invocation_command: tuple[str, ...] = Field(min_length=1)
     status: HostRunStatus = HostRunStatus.PREPARED
@@ -576,6 +660,9 @@ class AgentActionCandidate(ContractModel):
     schema_version: Literal["v2.contracts/1"] = SCHEMA_VERSION
     action_id: str = Field(min_length=1)
     engagement_id: str = Field(min_length=1)
+    mission_id: str | None = None
+    conversation_id: str | None = None
+    graph_run_id: str | None = None
     agent_role: str = Field(min_length=1)
     source_run_id: str | None = None
     source_plan_id: str | None = None
@@ -633,10 +720,133 @@ class ApprovalDecision(ContractModel):
     created_at: datetime = Field(default_factory=utc_now)
 
 
+class Mission(ContractModel):
+    """User-visible testing objective inside one authorized Engagement."""
+
+    schema_version: Literal["v2.contracts/1"] = SCHEMA_VERSION
+    mission_id: str = Field(min_length=1)
+    engagement_id: str = Field(min_length=1)
+    mission_type: MissionType
+    title: str = Field(min_length=1, max_length=240)
+    objective: str = Field(min_length=1, max_length=4000)
+    status: MissionStatus = MissionStatus.PLANNED
+    scope_snapshot_id: str = Field(min_length=1)
+    primary_conversation_id: str = Field(min_length=1)
+    active_graph_run_id: str | None = None
+    parent_mission_id: str | None = None
+    source_handoff_id: str | None = None
+    target: TargetBinding | None = None
+    host_run_ids: tuple[str, ...] = Field(default_factory=tuple)
+    knowledge_refs: tuple[str, ...] = Field(default_factory=tuple)
+    skill_refs: tuple[str, ...] = Field(default_factory=tuple)
+    evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
+    report_id: str | None = None
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+    @model_validator(mode="after")
+    def validate_mission_lineage(self) -> Mission:
+        if self.mission_type is MissionType.HOST_PENTEST and self.target is None:
+            raise ValueError("host_pentest missions require a concrete target binding")
+        return self
+
+
+class ConversationRecord(ContractModel):
+    schema_version: Literal["v2.contracts/1"] = SCHEMA_VERSION
+    conversation_id: str = Field(min_length=1)
+    engagement_id: str = Field(min_length=1)
+    mission_id: str = Field(min_length=1)
+    conversation_type: ConversationType = ConversationType.PRIMARY
+    title: str = Field(min_length=1, max_length=240)
+    status: MissionStatus = MissionStatus.PLANNED
+    runtime_session_id: str = Field(min_length=1)
+    graph_thread_id: str = Field(min_length=1)
+    root_task_id: str | None = None
+    active_graph_run_id: str | None = None
+    parent_conversation_id: str | None = None
+    fork_checkpoint_id: str | None = None
+    message_cursor: str | None = None
+    evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
+    archived: bool = False
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+
+class AgentGraphRunRecord(ContractModel):
+    schema_version: Literal["v2.contracts/1"] = SCHEMA_VERSION
+    graph_run_id: str = Field(min_length=1)
+    engagement_id: str = Field(min_length=1)
+    mission_id: str = Field(min_length=1)
+    conversation_id: str = Field(min_length=1)
+    thread_id: str = Field(min_length=1)
+    backend: str = Field(default="langgraph", min_length=1, max_length=80)
+    checkpoint_durable: bool = False
+    status: GraphRunStatus = GraphRunStatus.PLANNED
+    entrypoint: str = Field(min_length=1)
+    branch_id: str = Field(default="main", max_length=240)
+    checkpoint_namespace: str = Field(default="", max_length=240)
+    checkpoint_id: str | None = None
+    parent_graph_run_id: str | None = None
+    parent_checkpoint_id: str | None = None
+    host_run_id: str | None = None
+    current_node: str | None = None
+    interrupt_action_request_id: str | None = None
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+
+class ActionRequest(ContractModel):
+    """Persistent Human-in-the-Loop request bound to a graph interrupt."""
+
+    schema_version: Literal["v2.contracts/1"] = SCHEMA_VERSION
+    action_request_id: str = Field(min_length=1)
+    engagement_id: str = Field(min_length=1)
+    mission_id: str = Field(min_length=1)
+    conversation_id: str = Field(min_length=1)
+    graph_run_id: str = Field(min_length=1)
+    host_run_id: str | None = None
+    gate_type: str = Field(min_length=1, max_length=120)
+    risk: str = Field(min_length=1, max_length=80)
+    title: str = Field(min_length=1, max_length=240)
+    proposed_action: str = Field(min_length=1, max_length=4000)
+    target: TargetBinding | None = None
+    status: ActionRequestStatus = ActionRequestStatus.WAITING_USER
+    decision: ActionRequestDecision | None = None
+    decision_reason: str | None = None
+    decided_by: str | None = None
+    decided_at: datetime | None = None
+    # Immutable LangGraph interrupt snapshot. This payload binds the request to
+    # the checkpoint/thread and records the exact assets/actions presented to
+    # the operator. Decision attempts must never replace it.
+    resume_payload: dict[str, Any] = Field(default_factory=dict)
+    # The most recent operator-supplied resume values are projected separately
+    # for UI/audit purposes. The complete attempt history remains in events.
+    last_requested_resume_payload: dict[str, Any] = Field(default_factory=dict)
+    execution_attempts: int = Field(default=0, ge=0)
+    execution_error: str | None = Field(default=None, max_length=4000)
+    execution_started_at: datetime | None = None
+    execution_failed_at: datetime | None = None
+    created_at: datetime = Field(default_factory=utc_now)
+    expires_at: datetime | None = None
+    updated_at: datetime = Field(default_factory=utc_now)
+
+    @model_validator(mode="after")
+    def validate_decision_state(self) -> ActionRequest:
+        decided = self.status in {ActionRequestStatus.APPROVED, ActionRequestStatus.REJECTED}
+        if decided and not (self.decision and self.decided_by and self.decided_at):
+            raise ValueError("approved/rejected action requests require a complete decision audit")
+        return self
+
+
 class AgentEvent(ContractModel):
     schema_version: Literal["v2.contracts/1"] = SCHEMA_VERSION
     event_id: str = Field(min_length=1)
     engagement_id: str = Field(min_length=1)
+    mission_id: str | None = None
+    conversation_id: str | None = None
+    graph_run_id: str | None = None
     event_type: str = Field(min_length=1)
     actor: str = Field(min_length=1)
     run_id: str | None = None

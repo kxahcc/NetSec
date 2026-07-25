@@ -2842,31 +2842,6 @@ def _safe_msf_console_command(command: str) -> str:
     command = command.strip()
     if not command:
         raise ToolExecutionError("Empty Metasploit console command")
-    first = command.split(maxsplit=1)[0].lower()
-    allowed = {
-        "workspace",
-        "search",
-        "use",
-        "info",
-        "show",
-        "set",
-        "unset",
-        "check",
-        "run",
-        "exploit",
-        "services",
-        "hosts",
-        "vulns",
-        "creds",
-        "jobs",
-        "sessions",
-        "db_nmap",
-    }
-    blocked = {"route", "load", "loadpath", "irb", "ruby", "resource", "edit", "makerc", "save"}
-    if first in blocked:
-        raise ToolExecutionError(f"Metasploit console command is blocked in metasploit_console_rpc: {first}")
-    if first not in allowed:
-        raise ToolExecutionError(f"Metasploit console command is not allowed: {first}")
     if any(token in command for token in ("\n", "\r", "&&", "||", "`", "$(")):
         raise ToolExecutionError("Unsafe Metasploit console command syntax")
     return command

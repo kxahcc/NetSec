@@ -32,7 +32,7 @@ class LaunchSpec:
     base_url: str = ""
     api_path: str = ""
     auth_env: str = ""
-    mode: str = "safe_recon"
+    mode: str = "safe_mode"
     target_mode: str = "target"
     target: str = ""
     manifest: str = ""

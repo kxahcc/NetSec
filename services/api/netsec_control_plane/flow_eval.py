@@ -62,7 +62,7 @@ class FlowEvalRequest(BaseModel):
     root_domain: str = Field(default="example.test", min_length=1)
     discovered_subdomains: tuple[str, ...] = Field(default_factory=tuple)
     actor_id: str = Field(default="flow_eval", min_length=1)
-    risk_mode: RiskMode = RiskMode.STANDARD_VERIFY
+    risk_mode: RiskMode = RiskMode.MANUAL_REVIEW
     max_steps: int = Field(default=8, ge=1, le=256)
     include_katana: bool = True
     include_nuclei_safe: bool = True

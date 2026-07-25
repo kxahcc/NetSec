@@ -343,6 +343,9 @@ class HostRunScheduler:
                 event_type="host_run.cancelled_process_exited",
                 actor=actor,
                 run_id=run_id,
+                mission_id=current.mission_id,
+                conversation_id=current.conversation_id,
+                graph_run_id=current.graph_run_id,
                 payload={
                     "run_id": run_id,
                     "exit_code": exit_code,
@@ -353,11 +356,16 @@ class HostRunScheduler:
             self._sync_host_evidence_if_available(engagement_id, run_id, actor=actor)
             return
         status = HostRunStatus.SUCCEEDED if exit_code == 0 else HostRunStatus.FAILED
+        error_summary = self._stderr_tail(current.log_artifact_uri) if status is HostRunStatus.FAILED else ""
         updated = current.model_copy(
             update={
                 "status": status,
                 "exit_code": exit_code,
-                "last_message": f"Host Agent process exited with {exit_code}",
+                "last_message": (
+                    f"Host Agent failed: {error_summary}"
+                    if error_summary
+                    else f"Host Agent process exited with {exit_code}"
+                ),
                 "completed_at": now,
                 "updated_at": now,
             }
@@ -366,9 +374,22 @@ class HostRunScheduler:
             updated,
             actor=actor,
             event_type="host_run.completed",
-            payload={"exit_code": exit_code},
+            payload={"exit_code": exit_code, "error_summary": error_summary},
         )
         self._sync_host_evidence_if_available(engagement_id, run_id, actor=actor)
+
+    @staticmethod
+    def _stderr_tail(log_artifact_uri: str | None, *, max_chars: int = 700) -> str:
+        if not log_artifact_uri:
+            return ""
+        stderr_path = Path(log_artifact_uri) / "stderr.log"
+        try:
+            lines = [line.strip() for line in stderr_path.read_text(encoding="utf-8", errors="replace").splitlines() if line.strip()]
+        except OSError:
+            return ""
+        if not lines:
+            return ""
+        return " | ".join(lines[-4:])[-max_chars:]
 
     def _sync_host_evidence_if_available(self, engagement_id: str, run_id: str, *, actor: str) -> None:
         current = self.store.get_host_run(engagement_id, run_id)
@@ -378,6 +399,9 @@ class HostRunScheduler:
                 event_type=HOST_EVIDENCE_SYNC_SKIPPED_EVENT,
                 actor=actor,
                 run_id=run_id,
+                mission_id=current.mission_id,
+                conversation_id=current.conversation_id,
+                graph_run_id=current.graph_run_id,
                 payload={
                     "run_id": run_id,
                     "reason": "host run does not expose a log_artifact_uri",
@@ -410,6 +434,9 @@ class HostRunScheduler:
                 event_type=HOST_EVIDENCE_SYNC_FAILED_EVENT,
                 actor=actor,
                 run_id=run_id,
+                mission_id=current.mission_id,
+                conversation_id=current.conversation_id,
+                graph_run_id=current.graph_run_id,
                 payload={
                     "run_id": run_id,
                     "reason": str(exc),

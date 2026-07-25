@@ -155,7 +155,7 @@ def build_runtime_context(
             ),
             "autonomy_rule": (
                 "Before asking the operator for missing credentials or permission, try policy-allowed anonymous, "
-                "default, and configured credential candidates through registered tools. In full_lab, registered "
+                "default, and configured credential candidates through registered tools. In open_mode, registered "
                 "exploit, credential, and session tools inside authorized scope are allowed by policy and should be "
                 "audited rather than treated as missing permission."
             ),
@@ -210,7 +210,7 @@ def build_runtime_context(
             "budget_guard": budget_guard,
             "proof_preference": (
                 "Separate evidence layers: command primitive, L4 control channel, and L5 impact. Prefer a real session or Kali-initiated remote command output for L4. "
-                "If the exploit is blind, use a target-readable proof file or OOB callback/listener to prove a command primitive. In full_lab, a proven command primitive can be used for L5 impact even when no persistent session exists. "
+                "If the exploit is blind, use a target-readable proof file or OOB callback/listener to prove a command primitive. In open_mode, a proven command primitive can be used for L5 impact even when no persistent session exists. "
                 "L4/L5 evidence observed before the operator branch is capability evidence; the workflow still proceeds through command_primitive -> operator direction -> selected L4/L5 confirmation -> operator command/impact objective."
             ),
         },
@@ -1381,7 +1381,7 @@ def _budget_guard(state: RunState, *, remaining_steps: int | None) -> dict[str, 
             "active": False,
             "reason": "No runtime turn budget supplied.",
         }
-    if state.summary.l3_validation and not state.summary.l4_control and not (state.intent.mode == "full_lab" and state.summary.command_primitive) and state.intent.mode in {"rce_confirm", "full_lab"}:
+    if state.summary.l3_validation and not state.summary.l4_control and not (state.intent.mode == "open_mode" and state.summary.command_primitive) and state.intent.mode in {"manual_review", "open_mode"}:
         reserve = 8
         return {
             "active": remaining <= reserve,
@@ -1399,7 +1399,7 @@ def _budget_guard(state: RunState, *, remaining_steps: int | None) -> dict[str, 
                 "support an unresolved attack surface or control path."
             ),
         }
-    if (state.summary.l4_control or state.summary.command_primitive) and not state.summary.l5_impact and state.intent.mode in {"crash_confirm", "full_lab"}:
+    if (state.summary.l4_control or state.summary.command_primitive) and not state.summary.l5_impact and state.intent.mode in {"manual_review", "open_mode"}:
         reserve = 6
         return {
             "active": remaining <= reserve,
@@ -1942,27 +1942,27 @@ def _run_goal(state: RunState) -> str:
             "Discover authorized target candidates, require target selection, then continue "
             "authorized LLM-guided security testing."
         )
-    if state.intent.mode == "safe_recon":
+    if state.intent.mode == "safe_mode":
         return (
             "Perform low-risk authorized reconnaissance of the selected IP-network target, "
             "collect service evidence, and synthesize evidence-based hypotheses without validation or control escalation."
         )
-    if state.intent.mode == "standard_verify":
+    if state.intent.mode == "manual_review":
         return (
             "Perform authorized service enumeration and non-destructive testing of plausible attack surfaces. "
             "Aim for L3 attack-surface evidence and report mode boundaries before any control/RCE actions."
         )
-    if state.intent.mode == "rce_confirm":
+    if state.intent.mode == "manual_review":
         return (
             "Perform authorized validation and, when evidence supports it and policy permits, continue toward L4 control "
             "through registered RCE/session-capable tools and runtime gates."
         )
-    if state.intent.mode == "crash_confirm":
+    if state.intent.mode == "manual_review":
         return (
             "Perform authorized validation and, when evidence supports it and snapshot recovery is understood, continue toward "
             "L5 impact/crash validation through registered tools and runtime gates."
         )
-    if state.intent.mode == "full_lab":
+    if state.intent.mode == "open_mode":
         return (
             "Perform the full authorized local-lab attack-chain workflow inside the selected scope. "
             "Do not stop at validation solely because a tool is high-risk; continue toward L4 control when evidence and tools support it."
@@ -2542,7 +2542,7 @@ def _phase_transition_hint(phase: str, mode: str = "") -> str:
             "Do not repeat similar session payloads while command-output, proof-file, or command-primitive validation remains untried. L4 requires feedback-capable target command/session/proof evidence; blind command primitive is tracked separately."
         ),
         "impact_validation": (
-            "Use registered impact tools and kali_bash_exec for before/after target-state checks when the current mode permits it. A proven blind command primitive is enough to attempt impact in full_lab. "
+            "Use registered impact tools and kali_bash_exec for before/after target-state checks when the current mode permits it. A proven blind command primitive is enough to attempt impact in open_mode. "
             "Prefer observable before/after changes such as service stop, crash, reboot, file or process changes, or network-state changes. "
             "L5 requires explicit observable target impact evidence."
         ),
@@ -2551,37 +2551,37 @@ def _phase_transition_hint(phase: str, mode: str = "") -> str:
 
 
 def _validation_phase_hint(mode: str) -> str:
-    if mode == "standard_verify":
-        return "Aim to convert L2 hypotheses and observed services into L3 attack-surface evidence. Once L3 is reached, report the mode boundary and suggest rce_confirm/full_lab for L4."
-    if mode in {"rce_confirm", "full_lab"}:
+    if mode == "manual_review":
+        return "Aim to convert L2 hypotheses and observed services into L3 attack-surface evidence. Once L3 is reached, report the mode boundary and suggest manual_review/open_mode for L4."
+    if mode in {"manual_review", "open_mode"}:
         return (
             "If L3 attack-surface evidence exists, move to rce_confirmation and try multiple unresolved paths instead of reporting prematurely. "
             "Start with remote command output or a real session; if the exploit is blind, use a target-readable proof file before callback/log fallback."
         )
-    if mode == "crash_confirm":
+    if mode == "manual_review":
         return "If L3 evidence supports impact testing, move to impact_validation instead of reporting prematurely."
     return "Move to reporting when further low-risk evidence will not change the hypothesis."
 
 
 def _mode_completion_target(state: RunState) -> dict[str, Any]:
     mode = state.intent.mode
-    if mode == "safe_recon":
+    if mode == "safe_mode":
         target = "L1/L2 discovery and hypothesis"
         missing = [] if state.summary.l1_discovery and state.summary.l2_hypothesis else ["discovery_or_hypothesis"]
-    elif mode == "standard_verify":
+    elif mode == "manual_review":
         target = "L3 attack-surface evidence and testing"
         missing = [] if state.summary.l3_validation else ["attack_surface"]
-    elif mode == "rce_confirm":
+    elif mode == "manual_review":
         missing = [] if state.summary.l4_control else ["control"]
         target = "L4 control: establish at least one feedback-capable control path, session, remote command output, or target-readable proof readback"
-    elif mode == "full_lab":
-        target = "Full-lab objective: obtain L4 feedback-capable control when possible, or use a proven blind command primitive to produce L5 observable impact"
+    elif mode == "open_mode":
+        target = "Open-mode objective: obtain L4 feedback-capable control when possible, or use a proven blind command primitive to produce L5 observable impact"
         missing = []
         if not state.summary.l4_control and not state.summary.command_primitive:
             missing.append("control_or_command_primitive")
         if (state.summary.command_primitive or state.summary.l4_control) and not state.summary.l5_impact:
             missing.append("impact")
-    elif mode == "crash_confirm":
+    elif mode == "manual_review":
         target = "L5 impact validation when evidence, snapshot state, and registered tools support it"
         missing = [] if state.summary.l5_impact else ["impact"]
     else:
@@ -2680,12 +2680,12 @@ def _coverage_gaps(state: RunState) -> list[str]:
     pending_orders = pending_discovery_work_orders(state, max_items=12)
     pending_service_ports = [order.port for order in pending_orders if order.kind == "service_fingerprint" and order.port]
     pending_http_ports = [order.port for order in pending_orders if order.kind == "http_fingerprint" and order.port]
-    if state.intent.mode == "full_lab" and state.selected_target and not nmap_scan_seen:
+    if state.intent.mode == "open_mode" and state.selected_target and not nmap_scan_seen:
         if fast_scan_seen:
             gaps.append("Fast port discovery is recorded, but service/version follow-up is missing; run nmap_scan/nmap_service_scan service_version for discovered ports before final report or attack-surface branching.")
         else:
             gaps.append("No structured port/service scan is recorded; prefer nmap_service_scan or nmap_scan full_tcp, or rustscan/fscan/masscan followed by nmap service_version, before final report.")
-    if state.intent.mode == "full_lab" and fast_scan_seen and targeted_followup_seen and not full_scan_seen:
+    if state.intent.mode == "open_mode" and fast_scan_seen and targeted_followup_seen and not full_scan_seen:
         if pending_service_ports:
             ports = ", ".join(str(port) for port in pending_service_ports[:12])
             gaps.append(f"Fast scan follow-up is incomplete; service/version fingerprinting is still mandatory for discovered ports: {ports}.")
@@ -2694,7 +2694,7 @@ def _coverage_gaps(state: RunState) -> list[str]:
                 "Fast scan plus targeted follow-up on already-known ports is not full TCP/service discovery; "
                 "run a broad nmap full_tcp or equivalent before choosing a durable L3 branch."
             )
-    if state.intent.mode == "full_lab" and open_ports and not nmap_scan_seen:
+    if state.intent.mode == "open_mode" and open_ports and not nmap_scan_seen:
         gaps.append("Only partial service evidence may be present; ensure broad TCP service discovery and per-port service fingerprinting before concluding no L4/L5 path.")
     if pending_http_ports:
         ports = ", ".join(str(port) for port in pending_http_ports[:8])
@@ -2705,9 +2705,9 @@ def _coverage_gaps(state: RunState) -> list[str]:
         )
     if state.services and not state.hypotheses and not state.service_judgements:
         gaps.append("Observed services need L2 interpretation; have the Result Analyst or main agent emit service_judgements or explicit vulnerability hypotheses for each service.")
-    if state.summary.l3_validation and state.intent.mode in {"rce_confirm", "full_lab"} and not state.summary.l4_control:
-        gaps.append("Mode permits L4; prefer remote command output/session first, target-readable proof file second, and OOB callback as blind command-primitive proof before repeating similar session payloads. In full_lab, command primitive can continue to L5 impact even if L4 session/control remains false.")
-    if state.intent.mode in {"rce_confirm", "full_lab"}:
+    if state.summary.l3_validation and state.intent.mode in {"manual_review", "open_mode"} and not state.summary.l4_control:
+        gaps.append("Mode permits L4; prefer remote command output/session first, target-readable proof file second, and OOB callback as blind command-primitive proof before repeating similar session payloads. In open_mode, command primitive can continue to L5 impact even if L4 session/control remains false.")
+    if state.intent.mode in {"manual_review", "open_mode"}:
         recent_exploit_failures = [
             path
             for path in state.attack_paths
@@ -3047,7 +3047,7 @@ def _ttp_playbooks() -> list[dict[str, Any]]:
             "operator_lab_reference_playbook": [
                 "For Apache ActiveMQ OpenWire CVE-2023-46604 candidates, first validate with a check/scanner or an OOB command-proof script. A lab-proven reference command is: python3 /tmp/amq46604_oob.py --rhost <target> --lhost <kali_lhost>.",
                 "Interpret OOB proof stages carefully: target GET /poc.xml means the XML/config was loaded; target GET /l4-<COMPUTER>-<USER> means a blind command primitive executed and produced target-origin external evidence; no /poc.xml means trigger/service/payload path is wrong or the service is down.",
-                "For L5 after command primitive, use an operator-selected impact such as stopping ActiveMQ, then verify before/after from Kali, for example nmap -p 61616,8161 <target>. Do not require a Metasploit session before considering blind primitive -> L5 in full_lab.",
+                "For L5 after command primitive, use an operator-selected impact such as stopping ActiveMQ, then verify before/after from Kali, for example nmap -p 61616,8161 <target>. Do not require a Metasploit session before considering blind primitive -> L5 in open_mode.",
                 "If Metasploit ActiveMQ exploitation keeps returning no session, pivot to the operator-reviewed OOB reference skeleton via kali_bash_exec/local_shell_command: python3 /tmp/amq46604_oob.py --rhost <target> --lhost <kali_lhost>. For L5, run the same script with --cmd '<operator-approved Windows command>' and verify the effect with before/after nmap or another target-state observation.",
             ],
             "required_sequence": [
