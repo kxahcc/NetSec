@@ -14,11 +14,11 @@ HostStageStatus = Literal["running", "waiting_user", "repairing", "completed", "
 
 
 class HostPentestStageState(BaseModel):
-    """Canonical Host Pentest subgraph state used while migrating V1 into V2.
+    """Canonical Host Pentest subgraph state for the V2 Host Agent.
 
-    V1 already has rich runtime state. This contract is the framework-facing
-    projection that lets LangGraph route the long-running Host stage without
-    losing V1's evidence/proof-loop semantics.
+    This contract keeps L1/L2/L3, PoC strategy, command primitive, L4/L5,
+    evidence judging, reflection and checkpoint recovery inside the same
+    LangGraph/Tool Runtime execution model used by the Web Asset stage.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -186,8 +186,8 @@ def build_host_pentest_graph_spec() -> AgentGraphSpec:
         checkpoint_policy=build_netsec_v2_graph_spec().checkpoint_policy,
         metadata={
             "orchestration_framework": "LangGraph",
-            "host_runtime_boundary": "V1 runtime state projected through HostPentestStageState during migration",
-            "legacy_boundary": "present legacy only",
+            "host_runtime_boundary": "V2 shared LangGraph Agent Worker, Tool Runtime, Evidence Judge and checkpoint store",
+            "legacy_boundary": "none",
             "state_schema": "netsec.host_pentest_stage_state/1",
         },
     )
@@ -505,7 +505,7 @@ def _default_host_handler(node_id: str) -> HostNodeHandler:
         return {
             "phase": node_id,
             "visited_nodes": visited,
-            "next_action": f"{node_id} completed by Host Pentest LangGraph adapter; attach V1 runtime service handler.",
+            "next_action": f"{node_id} completed by Host Pentest LangGraph node; continue through the shared Agent Worker and Evidence Judge loop.",
         }
 
     return handler
@@ -540,7 +540,7 @@ def _route_after_command_primitive(state: HostPentestLangGraphState) -> str:
 
 def _route_after_l4(state: HostPentestLangGraphState) -> str:
     risk_mode = str(state.get("risk_mode") or "")
-    if state.get("l4_control_refs") and risk_mode == "open_mode":
+    if state.get("l4_control_refs") and risk_mode in {"manual_review", "open_mode"}:
         return "l5_impact_validation"
     return "host_evidence_judge"
 

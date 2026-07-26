@@ -42,24 +42,20 @@ export function SessionCockpitCard({
   controlSelectedRuntimeSession: (action: RuntimeSessionControl, sourceTaskId?: string) => Promise<unknown> | unknown;
   tickRuntimeWorkerPool: () => Promise<unknown> | unknown;
 }) {
-  const { locale } = useI18n();
-  const L = (zh: string, en: string) => (locale === "zh-CN" ? zh : en);
+  const { locale, L } = useI18n();
 
   if (!cockpit) {
     return (
       <div className="callout">
         <p className="muted">
-          {L(
-            "选择一个任务会话后，可以查看当前焦点任务、工具观察、待处理动作和恢复建议。",
-            "Select a task session to inspect its focus task, tool observations, pending actions and recovery hints.",
-          )}
+          {L("generated.selectATaskSessionToInspectItsFocusTaskToolObservationsPending")}
         </p>
         <Button
           icon={<ReloadOutlined />}
           disabled={!selectedRuntimeSession}
-          onClick={() => runAction(() => loadSelectedRuntimeSessionCockpit(), L("加载会话状态失败", "Load session state failed"))}
+          onClick={() => runAction(() => loadSelectedRuntimeSessionCockpit(), L("generated.loadSessionStateFailed"))}
         >
-          {L("加载会话状态", "Load session state")}
+          {L("generated.loadSessionState")}
         </Button>
       </div>
     );
@@ -78,49 +74,49 @@ export function SessionCockpitCard({
   return (
     <div className="callout">
       <div className="worker-report-head">
-        <strong>{L("任务会话状态", "Task session state")}</strong>
+        <strong>{L("generated.taskSessionState")}</strong>
         <div className="summary-strip">
           <Badge tone={runtimeTaskTone(focus.status)}>{statusLabel(focus.status, L)}</Badge>
           <Badge tone={cockpit.focus_task.recommended_view === "review" ? "warn" : "neutral"}>
             {recommendedViewLabel(cockpit.focus_task.recommended_view, L)}
           </Badge>
-          {cockpit.focus_task.has_active_lease ? <Badge tone="ok">{L("正在执行", "active")}</Badge> : null}
-          {cockpit.latest_tool_loop ? <Badge tone="ready">{L(`第 ${cockpit.latest_tool_loop.turn_index} 轮`, `turn ${cockpit.latest_tool_loop.turn_index}`)}</Badge> : null}
-          <span>{L(`${cockpit.child_tasks.length} 个子任务`, `${cockpit.child_tasks.length} child task(s)`)}</span>
-          <span>{L(`${cockpit.evidence_count} 条证据`, `${cockpit.evidence_count} evidence ref(s)`)}</span>
-          <span>{L(`${cockpit.actions.length} 个动作`, `${cockpit.actions.length} action(s)`)}</span>
+          {cockpit.focus_task.has_active_lease ? <Badge tone="ok">{L("generated.active.204968b5")}</Badge> : null}
+          {cockpit.latest_tool_loop ? <Badge tone="ready">{L("generated.turn", { value1: cockpit.latest_tool_loop.turn_index })}</Badge> : null}
+          <span>{L("generated.childTaskS", { value1: cockpit.child_tasks.length })}</span>
+          <span>{L("generated.evidenceRefS.8e93075f", { value1: cockpit.evidence_count })}</span>
+          <span>{L("generated.actionS", { value1: cockpit.actions.length })}</span>
         </div>
       </div>
-      {!sessionMatches ? <p className="muted">{L("正在刷新到新选择的会话。", "Refreshing the selected session.")}</p> : null}
+      {!sessionMatches ? <p className="muted">{L("generated.refreshingTheSelectedSession")}</p> : null}
       <p className="muted">
         <strong>{focus.title}</strong> · {focusWorkerLabel}
       </p>
       <p className="muted">
-        <strong>{L("下一步：", "Next: ")}</strong>
+        <strong>{L("generated.next.a430d4df")}</strong>
         {compact(
           runtimeGuidanceText(
-            cockpit.next_action || focus.next_action || L("加载执行摘要，或推进后台执行。", "Load the execution summary or advance background execution."),
+            cockpit.next_action || focus.next_action || L("generated.loadTheExecutionSummaryContinueNormalExecutionInAgentChatOrUse"),
             L,
           ),
           260,
         )}
       </p>
       <div className="summary-strip">
-        <Badge tone={workerPoolTone}>{L("后台执行", "background")} {executionStateLabel(cockpit.worker_pool.desired_state, L)}</Badge>
-        <span>{cockpit.worker_pool.active_lease_count} {L("执行中", "active")}</span>
-        <span>{cockpit.worker_pool.expired_lease_count || 0} {L("需恢复", "expired")}</span>
-        <span>{cockpit.worker_pool.stale_runner_count || 0} {L("离线执行器", "offline executors")}</span>
+        <Badge tone={workerPoolTone}>{L("generated.maintenance")} {executionStateLabel(cockpit.worker_pool.desired_state, L)}</Badge>
+        <span>{cockpit.worker_pool.active_lease_count} {L("generated.active.241db2fa")}</span>
+        <span>{cockpit.worker_pool.expired_lease_count || 0} {L("generated.expired")}</span>
+        <span>{cockpit.worker_pool.stale_runner_count || 0} {L("generated.offlineExecutors")}</span>
         <span>
-          {onlineRunners}/{cockpit.runners.length} {L("执行器在线", "runner online")}
+          {onlineRunners}/{cockpit.runners.length} {L("generated.runnerOnline")}
         </span>
-        <span>{L("报告", "report")} {compact(cockpit.report_id || L("当前", "current"), 20)}</span>
-        <span>{cockpit.event_count} {L("事件", "events")}</span>
+        <span>{L("generated.report.f5cb81dc")} {compact(cockpit.report_id || L("generated.current.d9a5ede4"), 20)}</span>
+        <span>{cockpit.event_count} {L("generated.events")}</span>
       </div>
       {cockpit.worker_pool.recovery_recommendations?.length ? (
         <ul className="compact-list">
           {cockpit.worker_pool.recovery_recommendations.slice(0, 4).map((item) => (
             <li key={item}>
-              <Badge tone="warn">{L("恢复建议", "Recovery")}</Badge> {compact(item, 180)}
+              <Badge tone="warn">{L("generated.recovery")}</Badge> {compact(item, 180)}
             </li>
           ))}
         </ul>
@@ -128,15 +124,15 @@ export function SessionCockpitCard({
       {cockpit.latest_observation_feedback ? (
         <div className="callout subtle">
           <div className="worker-report-head">
-            <strong>{L("最新工具观察反馈", "Latest tool observation feedback")}</strong>
+            <strong>{L("generated.latestToolObservationFeedback")}</strong>
             <div className="summary-strip">
               <Badge tone={runtimeTaskTone(cockpit.latest_observation_feedback.status)}>
                 {statusLabel(cockpit.latest_observation_feedback.status || "unknown", L)}
               </Badge>
               {cockpit.latest_observation_feedback.reflection_required ? (
-                <Badge tone="warn">{L("需要修正", "reflection")}</Badge>
+                <Badge tone="warn">{L("generated.reflection.f088a8b2")}</Badge>
               ) : null}
-              {cockpit.latest_observation_feedback.judge_required ? <Badge tone="ready">{L("证据判定", "judge")}</Badge> : null}
+              {cockpit.latest_observation_feedback.judge_required ? <Badge tone="ready">{L("generated.judge.94bf3613")}</Badge> : null}
               {cockpit.latest_observation_feedback.failure_category ? (
                 <Badge tone="warn">{failureCategoryLabel(cockpit.latest_observation_feedback.failure_category, L)}</Badge>
               ) : null}
@@ -145,51 +141,51 @@ export function SessionCockpitCard({
           <p className="muted">
             {compact(
               cockpit.latest_observation_feedback.summary ||
-                L("当前会话已有结构化反馈，但摘要为空。", "This session has structured feedback, but the summary is empty."),
+                L("generated.thisSessionHasStructuredFeedbackButTheSummaryIsEmpty"),
               220,
             )}
           </p>
           {cockpit.latest_observation_feedback.next_action ? (
             <p className="muted">
-              <strong>{L("反馈建议：", "Feedback next: ")}</strong>
+              <strong>{L("generated.feedbackNext")}</strong>
               {compact(cockpit.latest_observation_feedback.next_action, 220)}
             </p>
           ) : null}
           <div className="summary-strip">
-            <span>{cockpit.latest_observation_feedback.evidence_refs.length} {L("证据引用", "evidence refs")}</span>
-            <span>{cockpit.latest_observation_feedback.tool_result_resource_refs.length} {L("工具结果", "tool results")}</span>
+            <span>{cockpit.latest_observation_feedback.evidence_refs.length} {L("generated.evidenceRefs")}</span>
+            <span>{cockpit.latest_observation_feedback.tool_result_resource_refs.length} {L("generated.toolResults")}</span>
           </div>
         </div>
       ) : null}
       <div className="callout subtle">
         <div className="worker-report-head">
-          <strong>{L("上下文连接", "Context connectors")}</strong>
+          <strong>{L("generated.contextConnectors")}</strong>
           <div className="summary-strip">
             <Badge tone={cockpit.context_connectors.operator_intake_plan_id ? "ok" : "neutral"}>
-              {L("入口", "intake")} {cockpit.context_connectors.operator_intake_plan_id ? L("已加载", "loaded") : L("无", "none")}
+              {L("generated.intake")} {cockpit.context_connectors.operator_intake_plan_id ? L("generated.loaded") : L("generated.none")}
             </Badge>
             <Badge tone={cockpit.context_connectors.context_overflow_state === "ok" ? "ok" : "warn"}>
-              {L("上下文", "context")} {contextStateLabel(cockpit.context_connectors.context_overflow_state, L)}
+              {L("generated.context")} {contextStateLabel(cockpit.context_connectors.context_overflow_state, L)}
             </Badge>
             <Badge tone={cockpit.context_connectors.context_cache_enabled ? "ok" : "neutral"}>
-              {L("压缩复用", "cache")} {cockpit.context_connectors.context_cache_enabled ? L("开启", "on") : L("关闭", "off")}
+              {L("generated.cache")} {cockpit.context_connectors.context_cache_enabled ? L("generated.on") : L("generated.off")}
             </Badge>
           </div>
         </div>
         <p className="muted">
-          {L("模型路由", "Model route")} {compact(cockpit.context_connectors.model_route || cockpit.session.model_route || "default", 80)} · Knowledge{" "}
-          {contextModeLabel(cockpit.context_connectors.knowledge_default, L)} / {L("网络上下文", "Network context")}{" "}
+          {L("generated.modelRoute.efd5d8e6")} {compact(cockpit.context_connectors.model_route || cockpit.session.model_route || "default", 80)} · Knowledge{" "}
+          {contextModeLabel(cockpit.context_connectors.knowledge_default, L)} / {L("generated.networkContext")}{" "}
           {networkModeLabel(cockpit.context_connectors.network_context_default, L)} / Skills{" "}
           {contextModeLabel(cockpit.context_connectors.skill_loading_default, L)}
         </p>
         {cockpit.context_connectors.operator_goal ? (
-          <p className="muted">{L("目标：", "Goal: ")}{compact(cockpit.context_connectors.operator_goal, 220)}</p>
+          <p className="muted">{L("generated.goal")}{compact(cockpit.context_connectors.operator_goal, 220)}</p>
         ) : null}
         <div className="summary-strip">
           <span>{cockpit.context_connectors.active_knowledge_source_count} Knowledge</span>
           <span>{cockpit.context_connectors.approved_skill_count} Skills</span>
-          <span>{cockpit.context_connectors.retrieved_knowledge_ref_count} {L("检索引用", "retrieved refs")}</span>
-          <span>{cockpit.context_connectors.loaded_skill_ref_count} {L("已加载经验", "loaded skills")}</span>
+          <span>{cockpit.context_connectors.retrieved_knowledge_ref_count} {L("generated.retrievedRefs")}</span>
+          <span>{cockpit.context_connectors.loaded_skill_ref_count} {L("generated.loadedSkills.e5fa60ae")}</span>
         </div>
         {cockpit.navigation_targets.length ? (
           <div className="summary-strip">
@@ -205,7 +201,7 @@ export function SessionCockpitCard({
                     setSelectedRuntimeTaskId(focus.task_id);
                     focusRuntimeTask(focus);
                     onOpenWorkspace(workspaceForNavigationPanel(target.panel));
-                    setNotice(L(`已打开${label}视图。`, `${label}: ${target.endpoint}`));
+                    setNotice(L("generated.text.51dbfb5e", { value1: label, value2: target.endpoint }));
                   }}
                 >
                   {label}
@@ -217,18 +213,18 @@ export function SessionCockpitCard({
       </div>
       {cockpit.latest_tool_loop ? (
         <p className="muted">
-          {L("最新工具观察：", "Latest tool observation: ")}{compact(cockpit.latest_tool_loop.summary || cockpit.latest_tool_loop.chosen_action, 220)}
-          {cockpit.latest_tool_loop.reflection_required ? L(" · 需要反思修正", " · reflection required") : ""}
-          {cockpit.latest_tool_loop.judge_required ? L(" · 需要证据判定", " · evidence judge required") : ""}
+          {L("generated.latestToolObservation")}{compact(cockpit.latest_tool_loop.summary || cockpit.latest_tool_loop.chosen_action, 220)}
+          {cockpit.latest_tool_loop.reflection_required ? L("generated.reflectionRequired") : ""}
+          {cockpit.latest_tool_loop.judge_required ? L("generated.evidenceJudgeRequired.0ec83c64") : ""}
         </p>
       ) : (
-        <p className="muted">{L("还没有工具观察。先加载执行摘要，再推进后台执行产出第一条 Observation。", "No tool observation yet. Load the execution summary, then advance background execution to produce the first Observation.")}</p>
+        <p className="muted">{L("generated.noToolObservationYetNormalTasksProduceObservationsThroughAgentWorkerDiagnostics")}</p>
       )}
       {cockpit.warnings.length ? (
         <ul className="compact-list">
           {cockpit.warnings.slice(0, 4).map((warning) => (
             <li key={warning}>
-              <Badge tone="warn">{L("提示", "Hint")}</Badge> {compact(runtimeGuidanceText(warning, L), 180)}
+              <Badge tone="warn">{L("generated.hint")}</Badge> {compact(runtimeGuidanceText(warning, L), 180)}
             </li>
           ))}
         </ul>
@@ -245,8 +241,8 @@ export function SessionCockpitCard({
         </ul>
       ) : null}
       <Space className="button-row" wrap>
-        <Button type="primary" icon={<ReloadOutlined />} onClick={() => runAction(() => loadSelectedRuntimeSessionCockpit(), L("刷新会话状态失败", "Refresh session state failed"))}>
-          {L("刷新会话状态", "Refresh session state")}
+        <Button type="primary" icon={<ReloadOutlined />} onClick={() => runAction(() => loadSelectedRuntimeSessionCockpit(), L("generated.refreshSessionStateFailed"))}>
+          {L("generated.refreshSessionState")}
         </Button>
         <Button
           icon={<RightOutlined />}
@@ -255,35 +251,35 @@ export function SessionCockpitCard({
             focusRuntimeTask(focus);
           }}
         >
-          {L("选择焦点任务", "Select focus task")}
+          {L("generated.selectFocusTask")}
         </Button>
         <Button
           icon={<EyeOutlined />}
           disabled={!operations.has("load_agent_envelope")}
-          onClick={() => runAction(() => loadRuntimeTaskExecutionEnvelope(focus.task_id), L("加载执行摘要失败", "Load execution summary failed"))}
+          onClick={() => runAction(() => loadRuntimeTaskExecutionEnvelope(focus.task_id), L("generated.loadExecutionSummaryFailed"))}
         >
-          {L("加载执行摘要", "Load execution summary")}
+          {L("generated.loadExecutionSummary")}
         </Button>
-        <Button icon={<PauseOutlined />} disabled={!operations.has("pause_session")} onClick={() => runAction(() => controlSelectedRuntimeSession("pause"), L("暂停会话失败", "Pause session failed"))}>
-          {L("暂停", "Pause")}
+        <Button icon={<PauseOutlined />} disabled={!operations.has("pause_session")} onClick={() => runAction(() => controlSelectedRuntimeSession("pause"), L("generated.pauseSessionFailed"))}>
+          {L("generated.pause")}
         </Button>
         <Button
           type={operations.has("continue_session") ? "primary" : "default"}
           icon={<PlayCircleOutlined />}
           disabled={!operations.has("continue_session")}
-          onClick={() => runAction(() => controlSelectedRuntimeSession("continue"), L("继续会话失败", "Continue session failed"))}
+          onClick={() => runAction(() => controlSelectedRuntimeSession("continue"), L("generated.continueSessionFailed"))}
         >
-          {L("继续", "Continue")}
+          {L("generated.continue.e52f972c")}
         </Button>
         <Button
           icon={<BranchesOutlined />}
           disabled={!operations.has("fork_session")}
-          onClick={() => runAction(() => controlSelectedRuntimeSession("fork", focus.task_id), L("分叉会话失败", "Fork session failed"))}
+          onClick={() => runAction(() => controlSelectedRuntimeSession("fork", focus.task_id), L("generated.forkSessionFailed"))}
         >
-          {L("从这里分叉", "Fork here")}
+          {L("generated.forkHere")}
         </Button>
-        <Button disabled={!operations.has("tick_worker_pool")} onClick={() => runAction(tickRuntimeWorkerPool, L("推进后台执行失败", "Advance background execution failed"))}>
-          {L("让 Agent 继续", "Continue Agent")}
+        <Button disabled={!operations.has("tick_worker_pool")} onClick={() => runAction(tickRuntimeWorkerPool, L("generated.advanceMaintenanceExecutionFailed"))}>
+          {L("generated.maintenanceTick")}
         </Button>
         <Button
           onClick={() => {
@@ -293,8 +289,8 @@ export function SessionCockpitCard({
           }}
         >
           {cockpit.actions.length
-            ? L("打开动作队列", "Open action queue")
-            : L("打开证据与报告", "Open evidence & report")}
+            ? L("generated.openActionQueue")
+            : L("generated.openEvidenceReport")}
         </Button>
       </Space>
     </div>
@@ -312,192 +308,193 @@ function workspaceForNavigationPanel(panel: string): string {
 function navigationTargetLabel(
   targetId: string,
   fallback: string,
-  L: (zh: string, en: string) => string,
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
 ): string {
-  const labels: Record<string, [string, string]> = {
-    focus_task: ["当前任务", "Focus task"],
-    tool_loop: ["工具观察", "Tool observations"],
-    action_queue: ["人工确认", "Human gates"],
-    evidence: ["Evidence", "Evidence"],
-    knowledge: ["Knowledge", "Knowledge"],
-    skills: ["Skills", "Skills"],
-    report: ["报告", "Report"],
-    recovery: ["恢复", "Recovery"],
+  const labels: Record<string, string> = {
+    focus_task: "generated.focusTask",
+    tool_loop: "generated.toolObservations.34e3078d",
+    action_queue: "generated.humanGates",
+    evidence: "generated.evidence.07354d54",
+    knowledge: "generated.knowledge.09bc0958",
+    skills: "generated.skills.93f1aa3e",
+    report: "generated.report",
+    recovery: "generated.recovery.21c2af82",
   };
   const label = labels[targetId];
-  return label ? L(label[0], label[1]) : fallback || targetId.replace(/_/g, " ");
+  return label ? L(label) : fallback || targetId.replace(/_/g, " ");
 }
 
 function navigationTargetReason(
   targetId: string,
   fallback: string,
-  L: (zh: string, en: string) => string,
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
 ): string {
-  const reasons: Record<string, [string, string]> = {
-    focus_task: ["查看当前任务的状态、阻塞点和恢复入口。", "Inspect the current task status, blockers and recovery entry."],
-    tool_loop: ["查看工具调用摘要、观察结果和失败归因。", "Review tool call summaries, observations and failure attribution."],
-    action_queue: ["处理需要用户确认的操作。", "Handle actions that require operator confirmation."],
-    evidence: ["查看当前任务绑定的证据。", "Review evidence bound to this task."],
-    knowledge: ["查看或加载可用于当前任务的 Knowledge。", "Review or load Knowledge for this task."],
-    skills: ["查看或加载可用于当前任务的 Skills。", "Review or load Skills for this task."],
-    report: ["打开当前报告与证据附录。", "Open the current report and evidence appendix."],
-    recovery: ["查看 checkpoint、恢复和分叉入口。", "Open checkpoint, recovery and fork controls."],
+  const reasons: Record<string, string> = {
+    focus_task: "generated.inspectTheCurrentTaskStatusBlockersAndRecoveryEntry",
+    tool_loop: "generated.reviewToolCallSummariesObservationsAndFailureAttribution",
+    action_queue: "generated.handleActionsThatRequireOperatorConfirmation",
+    evidence: "generated.reviewEvidenceBoundToThisTask",
+    knowledge: "generated.reviewOrLoadKnowledgeForThisTask",
+    skills: "generated.reviewOrLoadSkillsForThisTask",
+    report: "generated.openTheCurrentReportAndEvidenceAppendix",
+    recovery: "generated.openCheckpointRecoveryAndForkControls",
   };
   const reason = reasons[targetId];
-  return reason ? L(reason[0], reason[1]) : fallback;
+  return reason ? L(reason) : fallback;
 }
 
-function runtimeGuidanceText(value: string, L: (zh: string, en: string) => string): string {
+function runtimeGuidanceText(value: string, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
   const text = String(value || "").trim();
   if (!text) {
     return "";
   }
   if (text.startsWith("Continue the session when the operator is ready")) {
-    return L("会话已暂停。确认继续当前路径，或从这里 fork 一条新的分支。", text);
+    return L("runtime.guidance.continueSession");
   }
   if (text.startsWith("Review Action Queue item")) {
-    return L(`有人工确认项待处理：${text.replace(/^Review Action Queue item\s*/i, "").replace(/:\s*/, " — ")}`, text);
+    return L("runtime.guidance.reviewAction", { action: text.replace(/^Review Action Queue item\s*/i, "").replace(/:\s*/, " — ") });
   }
   if (text.startsWith("Load the Agent execution envelope")) {
-    return L("可以先加载执行摘要，再让后台 Agent 继续推进当前任务。", text);
+    return L("runtime.guidance.loadEnvelope");
   }
   if (text.startsWith("Monitor runner heartbeat")) {
-    return L("任务正在执行，关注工具观察、执行器心跳和新的 Evidence 反馈。", text);
+    return L("runtime.guidance.monitorRunner");
   }
   if (text.startsWith("Session is paused")) {
-    return L("会话已暂停；继续前后台 Agent 不会领取新的任务。", text);
+    return L("runtime.guidance.paused");
   }
   if (text.startsWith("Focus task has")) {
     const count = /Focus task has\s+(\d+)/i.exec(text)?.[1] || "";
-    return L(`当前任务有${count ? ` ${count} 个` : ""}阻塞点；继续前应查看失败归因和修复建议。`, text);
+    return L("runtime.guidance.blockers", { count: count || "0" });
   }
   if (text.startsWith("Latest tool-loop turn requested reflection")) {
-    return L("最新工具观察需要 reflection 修复；继续前应查看修复动作。", text);
+    return L("runtime.guidance.reflection");
   }
   if (text.startsWith("Latest tool-loop turn requested Evidence Judge")) {
-    return L("最新工具观察需要 Evidence Judge 复核，暂不要直接升级漏洞结论。", text);
+    return L("runtime.guidance.evidenceJudge");
   }
   if (text.startsWith("Worker Pool is running but no online runner")) {
-    return L("后台执行已开启，但还没有在线执行器心跳。", text);
+    return L("runtime.guidance.runnerOffline");
   }
   if (text.startsWith("Action Queue has user decisions pending")) {
-    return L("当前会话有等待用户确认的操作。", text);
+    return L("runtime.guidance.pendingDecision");
   }
   if (text.startsWith("Runtime context window is")) {
     const state = /Runtime context window is\s+([^;]+)/i.exec(text)?.[1] || "";
-    return L(`上下文窗口状态为 ${state || "需关注"}；长日志和原始资源应按需读取。`, text);
+    return L("runtime.guidance.contextWindow", { state: state || L("generated.needsAttention") });
   }
   return text;
 }
 
-function statusLabel(value: string | null | undefined, L: (zh: string, en: string) => string): string {
-  const labels: Record<string, [string, string]> = {
-    planned: ["已规划", "planned"],
-    ready: ["就绪", "ready"],
-    running: ["运行中", "running"],
-    waiting_user: ["等待用户", "waiting user"],
-    blocked: ["阻塞", "blocked"],
-    deferred: ["已延后", "deferred"],
-    completed: ["完成", "completed"],
-    failed: ["失败", "failed"],
-    cancelled: ["已取消", "cancelled"],
-    paused: ["已中断", "interrupted"],
-    unknown: ["未知", "unknown"],
+function statusLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const labels: Record<string, string> = {
+    planned: "generated.planned.ce62d42c",
+    ready: "generated.ready.a30bca2a",
+    running: "generated.running.145ef09c",
+    waiting_user: "generated.waitingUser",
+    blocked: "generated.blocked.7beb71d1",
+    deferred: "generated.deferred.10120c46",
+    completed: "generated.completed.522d802f",
+    failed: "generated.failed.a15f8ba3",
+    cancelled: "generated.cancelled.ae345620",
+    paused: "generated.interrupted.f2acde95",
+    unknown: "generated.unknown",
   };
   const normalized = String(value || "unknown").toLowerCase();
   const label = labels[normalized];
-  return label ? L(label[0], label[1]) : normalized.replace(/_/g, " ");
+  return label ? L(label) : normalized.replace(/_/g, " ");
 }
 
-function recommendedViewLabel(value: string | null | undefined, L: (zh: string, en: string) => string): string {
-  const labels: Record<string, [string, string]> = {
-    execute: ["可继续执行", "ready to execute"],
-    review: ["需要复核", "needs review"],
-    recover: ["需要恢复", "needs recovery"],
-    complete: ["已完成", "complete"],
+function recommendedViewLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const labels: Record<string, string> = {
+    execute: "generated.readyToExecute",
+    review: "generated.needsReview.c6642ee2",
+    recover: "generated.needsRecovery",
+    complete: "generated.complete",
   };
   const normalized = String(value || "").toLowerCase();
   const label = labels[normalized];
-  return label ? L(label[0], label[1]) : normalized.replace(/_/g, " ") || "-";
+  return label ? L(label) : normalized.replace(/_/g, " ") || "-";
 }
 
-function executionStateLabel(value: string | null | undefined, L: (zh: string, en: string) => string): string {
-  const labels: Record<string, [string, string]> = {
-    running: ["运行中", "running"],
-    paused: ["已中断", "paused"],
-    stopped: ["已停止", "stopped"],
-    manual: ["手动", "manual"],
-    idle: ["空闲", "idle"],
+function executionStateLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const labels: Record<string, string> = {
+    running: "generated.running.145ef09c",
+    paused: "generated.paused.f159f702",
+    stopped: "generated.stopped",
+    manual: "generated.manual.5886fb97",
+    idle: "generated.idle.0431e020",
   };
   const normalized = String(value || "manual").toLowerCase();
   const label = labels[normalized];
-  return label ? L(label[0], label[1]) : normalized.replace(/_/g, " ");
+  return label ? L(label) : normalized.replace(/_/g, " ");
 }
 
-function contextStateLabel(value: string | null | undefined, L: (zh: string, en: string) => string): string {
-  const labels: Record<string, [string, string]> = {
-    ok: ["正常", "ok"],
-    within_budget: ["预算内", "within budget"],
-    overflow: ["已压缩", "compressed"],
-    compressed: ["已压缩", "compressed"],
-    unknown: ["未知", "unknown"],
+function contextStateLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const labels: Record<string, string> = {
+    ok: "generated.ok",
+    within_budget: "generated.withinBudget",
+    overflow: "generated.compressed",
+    compressed: "generated.compressed",
+    unknown: "generated.unknown",
   };
   const normalized = String(value || "unknown").toLowerCase();
   const label = labels[normalized];
-  return label ? L(label[0], label[1]) : normalized.replace(/_/g, " ");
+  return label ? L(label) : normalized.replace(/_/g, " ");
 }
 
-function contextModeLabel(value: string | null | undefined, L: (zh: string, en: string) => string): string {
-  const labels: Record<string, [string, string]> = {
-    auto: ["自动", "auto"],
-    default: ["默认", "default"],
-    enabled: ["开启", "enabled"],
-    disabled: ["关闭", "disabled"],
-    recommend: ["推荐", "recommend"],
-    manual: ["手动", "manual"],
+function contextModeLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const labels: Record<string, string> = {
+    auto: "generated.auto",
+    default: "generated.default",
+    enabled: "generated.enabled",
+    disabled: "generated.disabled",
+    recommend: "generated.recommend.b0a4059f",
+    manual: "generated.manual.5886fb97",
   };
   const normalized = String(value || "default").toLowerCase();
   const label = labels[normalized];
-  return label ? L(label[0], label[1]) : normalized.replace(/_/g, " ");
+  return label ? L(label) : normalized.replace(/_/g, " ");
 }
 
-function networkModeLabel(value: string | null | undefined, L: (zh: string, en: string) => string): string {
+function networkModeLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
   const normalized = String(value || "builtin").toLowerCase();
   if (normalized.includes("direct_http") || normalized.includes("builtin")) {
-    return L("内置网页获取", "built-in webpage retrieval");
+    return L("generated.builtInWebpageRetrieval");
   }
   return contextModeLabel(normalized, L);
 }
 
-function failureCategoryLabel(value: string, L: (zh: string, en: string) => string): string {
-  const labels: Record<string, [string, string]> = {
-    dependency_missing: ["依赖缺失", "dependency missing"],
-    target_unreachable: ["目标不可达", "target unreachable"],
-    auth_failed: ["认证失败", "auth failed"],
-    tool_misuse: ["工具使用需修正", "tool misuse"],
-    evidence_insufficient: ["证据不足", "evidence insufficient"],
+function failureCategoryLabel(value: string, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const labels: Record<string, string> = {
+    dependency_missing: "generated.dependencyMissing",
+    target_unreachable: "generated.targetUnreachable",
+    auth_failed: "generated.authFailed",
+    tool_misuse: "generated.toolMisuse",
+    evidence_insufficient: "generated.evidenceInsufficient",
   };
   const normalized = String(value || "").toLowerCase();
   const label = labels[normalized];
-  return label ? L(label[0], label[1]) : normalized.replace(/_/g, " ");
+  return label ? L(label) : normalized.replace(/_/g, " ");
 }
 
-function workerLabel(value: string | null | undefined, L: (zh: string, en: string) => string): string {
-  const labels: Record<string, [string, string]> = {
-    supervisor: ["Supervisor", "Supervisor"],
-    passive_recon: ["被动发现", "Passive recon"],
-    dns_ownership: ["归属判断", "Ownership"],
-    web_surface: ["Web 攻击面", "Web surface"],
-    technology_waf: ["技术栈/WAF", "Technology/WAF"],
-    safe_validation: ["安全验证", "Safe validation"],
-    host_handoff: ["Host 交接", "Host handoff"],
-    host_pentest: ["Host 深测", "Host pentest"],
-    knowledge_retriever: ["Knowledge 检索", "Knowledge retriever"],
-    skill_loader: ["Skill 加载", "Skill loader"],
-    skill_distiller: ["Skill 沉淀", "Skill Distiller"],
-    evidence_judge: ["Evidence Judge", "Evidence Judge"],
+function workerLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const labels: Record<string, string> = {
+    supervisor: "generated.supervisor",
+    passive_recon: "generated.passiveRecon",
+    dns_ownership: "generated.ownership",
+    web_surface: "generated.webSurface",
+    technology_waf: "generated.technologyWaf",
+    safe_validation: "generated.safeValidation",
+    host_handoff: "generated.hostHandoff",
+    host_pentest: "generated.hostPentest",
+    knowledge_retriever: "generated.knowledgeRetriever",
+    skill_loader: "generated.skillLoader",
+    skill_distiller: "generated.skillDistiller.0ee4ed89",
+    skill_reviewer: "generated.skillReviewer",
+    evidence_judge: "generated.evidenceJudge.0c120744",
   };
   const normalized = String(value || "").toLowerCase();
   const label = labels[normalized];
-  return label ? L(label[0], label[1]) : normalized.replace(/_/g, " ") || "-";
+  return label ? L(label) : normalized.replace(/_/g, " ") || "-";
 }

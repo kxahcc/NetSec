@@ -28,6 +28,7 @@ from .mission_identity import (
     runtime_conversation_id,
     stage1_mission_id,
 )
+from .report_lifecycle import project_report_lifecycle
 
 
 class MissionListResponse(BaseModel):
@@ -139,7 +140,12 @@ def build_mission_control_projection(
                     conversation_id=primary_conversation_id,
                 ),
                 evidence_refs=_session_evidence_refs(stage1_conversations),
-                report_id=f"report:{stage1_id}",
+                **_mission_report_projection_fields(
+                    events,
+                    engagement_id=engagement.engagement_id,
+                    mission_id=stage1_id,
+                    conversation_id=primary_conversation_id,
+                ),
                 created_at=getattr(engagement, "created_at", primary_conversation.created_at),
                 updated_at=max(session.updated_at for session in stage1_conversations),
             )
@@ -214,7 +220,12 @@ def build_mission_control_projection(
                     )
                 ),
                 evidence_refs=_session_evidence_refs(run_sessions),
-                report_id=f"report:{mission_id}",
+                **_mission_report_projection_fields(
+                    events,
+                    engagement_id=engagement.engagement_id,
+                    mission_id=mission_id,
+                    conversation_id=primary_conversation_id,
+                ),
                 created_at=host_run.created_at,
                 updated_at=(
                     max(host_run.updated_at, *(session.updated_at for session in run_sessions))
@@ -350,6 +361,55 @@ def build_mission_control_projection(
         else item
         for item in missions
     ]
+    tasks_by_mission: dict[str, list[AgentRuntimeTask]] = {}
+    for task in snapshot.tasks:
+        if task.mission_id:
+            tasks_by_mission.setdefault(task.mission_id, []).append(task)
+    mission_evidence_refs = {
+        mission_id: tuple(
+            dict.fromkeys(
+                ref
+                for task in mission_tasks
+                for ref in task.evidence_refs
+                if ref
+            )
+        )
+        for mission_id, mission_tasks in tasks_by_mission.items()
+    }
+    missions = [
+        item.model_copy(
+            update={
+                "status": (
+                    item.status
+                    if item.status == MissionStatus.WAITING_USER
+                    else _mission_status_from_runtime_tasks(
+                        tuple(tasks_by_mission[item.mission_id]),
+                        fallback=item.status,
+                    )
+                ),
+                "evidence_refs": tuple(
+                    dict.fromkeys(
+                        (
+                            *item.evidence_refs,
+                            *mission_evidence_refs.get(item.mission_id, ()),
+                        )
+                    )
+                ),
+            }
+        )
+        if item.mission_id in tasks_by_mission
+        else item
+        for item in missions
+    ]
+    mission_status_by_id = {item.mission_id: item.status for item in missions}
+    conversations = [
+        item.model_copy(update={"status": mission_status_by_id[item.mission_id]})
+        if item.conversation_type is ConversationType.PRIMARY
+        and item.mission_id in mission_status_by_id
+        and item.status != MissionStatus.WAITING_USER
+        else item
+        for item in conversations
+    ]
     return MissionControlProjection(
         missions=tuple(sorted(missions, key=lambda item: (item.updated_at, item.created_at), reverse=True)),
         conversations=tuple(sorted(conversations, key=lambda item: (item.updated_at, item.created_at), reverse=True)),
@@ -451,19 +511,48 @@ def conversation_timeline(
     graph_run_ids = {
         item.graph_run_id for item in projection.graph_runs if item.conversation_id == conversation.conversation_id
     }
-    scoped_events = tuple(
-        event
-        for event in events
-        if event.conversation_id == conversation_id
-        or (event.graph_run_id and event.graph_run_id in graph_run_ids)
-        or (
+    mission_product_conversation_ids = {
+        item.conversation_id for item in projection.conversations if item.mission_id == conversation.mission_id
+    }
+    aggregate_internal_agent_events = (
+        str(getattr(conversation.conversation_type, "value", conversation.conversation_type)) == "primary"
+    )
+
+    def belongs_to_timeline(event: AgentEvent) -> bool:
+        if event.conversation_id == conversation_id:
+            return True
+        if event.graph_run_id and event.graph_run_id in graph_run_ids:
+            return True
+        if (
             not event.conversation_id
             and not event.graph_run_id
             and str(event.payload.get("session_id") or "") == conversation.runtime_session_id
-        )
+        ):
+            return True
+        if not aggregate_internal_agent_events or event.mission_id != conversation.mission_id:
+            return False
+        # Product branches are isolated conversations. Internal worker
+        # sessions are not listed as product conversations and are folded into
+        # the primary Mission timeline so users can see sub-Agent/tool work.
+        return not event.conversation_id or event.conversation_id not in mission_product_conversation_ids
+
+    scoped_events = tuple(
+        event
+        for event in events
+        if belongs_to_timeline(event)
     )
     requests = tuple(
-        item for item in projection.action_requests if item.conversation_id == conversation.conversation_id
+        item
+        for item in projection.action_requests
+        if item.conversation_id == conversation.conversation_id
+        or (
+            aggregate_internal_agent_events
+            and item.mission_id == conversation.mission_id
+            and (
+                not item.conversation_id
+                or item.conversation_id not in mission_product_conversation_ids
+            )
+        )
     )
     return ConversationTimelineResponse(
         engagement_id=conversation.engagement_id,
@@ -602,6 +691,34 @@ def _mission_status_from_sessions(sessions: tuple[AgentRuntimeSession, ...]) -> 
     ):
         if status in statuses:
             return status
+    return MissionStatus.PLANNED
+
+
+def _mission_status_from_runtime_tasks(
+    tasks: tuple[AgentRuntimeTask, ...],
+    *,
+    fallback: MissionStatus,
+) -> MissionStatus:
+    """Keep product status aligned with production Workers after the graph returns."""
+
+    effective = tuple(
+        task
+        for task in tasks
+        if not (task.worker_kind == "supervisor" and fallback is MissionStatus.COMPLETED)
+    )
+    if not effective:
+        return fallback
+    statuses = {task.status for task in effective}
+    if "waiting_user" in statuses:
+        return MissionStatus.WAITING_USER
+    if statuses.intersection({"planned", "ready", "running"}):
+        return MissionStatus.RUNNING
+    if statuses.intersection({"blocked", "deferred"}):
+        return MissionStatus.PAUSED
+    if "failed" in statuses:
+        return MissionStatus.FAILED
+    if statuses.issubset({"completed", "cancelled"}):
+        return fallback
     return MissionStatus.PLANNED
 
 
@@ -792,3 +909,26 @@ def _conversation_archived(events: tuple[AgentEvent, ...], conversation_id: str,
 
 def _session_evidence_refs(sessions: tuple[AgentRuntimeSession, ...]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(ref for session in sessions for ref in session.evidence_refs))
+
+
+def _mission_report_projection_fields(
+    events: tuple[AgentEvent, ...],
+    *,
+    engagement_id: str,
+    mission_id: str,
+    conversation_id: str,
+) -> dict[str, Any]:
+    lifecycle = project_report_lifecycle(
+        events,
+        engagement_id=engagement_id,
+        mission_id=mission_id,
+        conversation_id=conversation_id,
+    )
+    current = lifecycle.latest
+    if current is None or current.status == "superseded":
+        return {"report_id": None, "report_status": None, "report_revision": 0}
+    return {
+        "report_id": current.report_id,
+        "report_status": current.status,
+        "report_revision": current.revision,
+    }

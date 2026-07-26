@@ -65,7 +65,7 @@ def build_netsec_v2_graph_spec() -> AgentGraphSpec:
         metadata={
             "orchestration_framework": "LangGraph",
             "tool_prompt_retrieval_framework": "LangChain",
-            "legacy_boundary": "present legacy only",
+            "stage_boundary": "unified_v2",
             "global_state_schema": "netsec.agent_global_state/1",
         },
     )
@@ -100,8 +100,8 @@ def build_netsec_v2_migration_plan() -> AgentFrameworkMigrationPlan:
             "Runnable/LCEL chains for context build, retrieval, planning and evidence judging",
         ),
         host_stage_policy=(
-            "Treat V1 Host Agent as the current Host Pentest stage implementation to be migrated, not as an isolated "
-            "product version. Only present legacy output semantics remain frozen."
+            "Treat the existing Host proof-loop as implementation material to migrate into the unified V2 Host stage, "
+            "not as an isolated product version."
         ),
         immediate_work_items=(
             "Add LangGraph/LangChain dependencies and framework status checks.",
@@ -113,7 +113,7 @@ def build_netsec_v2_migration_plan() -> AgentFrameworkMigrationPlan:
         risks=(
             "Directly exposing framework internals to API/UI would make later upgrades brittle.",
             "Moving attack tools into generic LangChain tools without NetSec policy/evidence wrappers would weaken safety and audit.",
-            "Rewriting Host Pentest in one jump would risk losing V1's working proof-loop behavior.",
+            "Migrating Host Pentest in bounded slices preserves working proof-loop behavior while replacing the old isolated runtime shell.",
         ),
     )
 
@@ -177,7 +177,7 @@ def _nodes() -> tuple[AgentGraphNode, ...]:
             state_reads=("host_run_ids", "web_assessment_id", "knowledge_refs", "skill_refs"),
             state_writes=("evidence_refs", "blockers", "next_action"),
             netsec_service="agent.core.orchestrator",
-            notes=("Current implementation is V1-derived and must migrate into LangGraph nodes incrementally.",),
+            notes=("Current implementation is being migrated into first-class LangGraph Host nodes incrementally.",),
         ),
         AgentGraphNode(
             node_id="evidence_judge",

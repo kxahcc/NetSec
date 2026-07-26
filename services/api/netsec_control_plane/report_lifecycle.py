@@ -1,0 +1,169 @@
+from __future__ import annotations
+
+import hashlib
+from datetime import datetime, timezone
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from netsec_v2_contracts import AgentEvent
+
+
+ReportLifecycleStatus = Literal["live_summary", "draft", "in_review", "final", "superseded"]
+PERSISTED_REPORT_STATUSES: tuple[ReportLifecycleStatus, ...] = (
+    "draft",
+    "in_review",
+    "final",
+    "superseded",
+)
+REPORT_LIFECYCLE_EVENT_TYPES = frozenset(
+    {
+        "report.draft_created",
+        "report.review_submitted",
+        "report.finalized",
+        "report.superseded",
+    }
+)
+
+
+class ReportLifecycleRevision(BaseModel):
+    """Append-only product metadata for one persisted report revision."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    document_id: str
+    report_id: str
+    engagement_id: str
+    mission_id: str = ""
+    conversation_id: str = ""
+    revision: int = Field(ge=1)
+    status: ReportLifecycleStatus
+    response_language: Literal["zh-CN", "en-US"] = "en-US"
+    title: str
+    source_report_id: str
+    source_sha256: str
+    markdown_sha256: str
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    created_by: str = "operator"
+    submitted_at: datetime | None = None
+    submitted_by: str = ""
+    reviewed_at: datetime | None = None
+    reviewed_by: str = ""
+    finalized_at: datetime | None = None
+    review_notes: str = ""
+    supersedes_report_id: str = ""
+    superseded_by: str = ""
+
+
+class ReportLifecycleListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str
+    mission_id: str = ""
+    conversation_id: str = ""
+    revisions: tuple[ReportLifecycleRevision, ...] = Field(default_factory=tuple)
+    latest: ReportLifecycleRevision | None = None
+    latest_final: ReportLifecycleRevision | None = None
+
+
+class ReportDraftRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="operator", min_length=1, max_length=120)
+    note: str = Field(default="", max_length=2000)
+    response_language: Literal["zh-CN", "en-US"] = "en-US"
+    conversation_id: str = Field(default="", max_length=180)
+
+
+class ReportReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="operator", min_length=1, max_length=120)
+    note: str = Field(default="", max_length=4000)
+
+
+def report_document_id(
+    engagement_id: str,
+    mission_id: str = "",
+    conversation_id: str = "",
+    response_language: str = "en-US",
+) -> str:
+    scope = f"{engagement_id}\n{mission_id}\n{conversation_id}\n{response_language}".encode("utf-8")
+    return f"reportdoc_{hashlib.sha256(scope).hexdigest()[:20]}"
+
+
+def report_revision_id(document_id: str, revision: int) -> str:
+    return f"{document_id}:r{revision}"
+
+
+def project_report_lifecycle(
+    events: tuple[AgentEvent, ...],
+    *,
+    engagement_id: str,
+    mission_id: str = "",
+    conversation_id: str = "",
+    document_id: str = "",
+) -> ReportLifecycleListResponse:
+    """Project the report lifecycle from durable append-only control-plane events."""
+
+    latest_by_report: dict[str, ReportLifecycleRevision] = {}
+    for event in events:
+        if event.event_type not in REPORT_LIFECYCLE_EVENT_TYPES:
+            continue
+        payload = event.payload.get("lifecycle")
+        if not isinstance(payload, dict):
+            continue
+        try:
+            revision = ReportLifecycleRevision.model_validate(payload)
+        except Exception:
+            continue
+        if revision.engagement_id != engagement_id:
+            continue
+        if revision.mission_id != mission_id:
+            continue
+        if revision.conversation_id != conversation_id:
+            continue
+        if document_id and revision.document_id != document_id:
+            continue
+        latest_by_report[revision.report_id] = revision
+    revisions = tuple(
+        sorted(
+            latest_by_report.values(),
+            key=lambda item: (item.revision, item.created_at, item.report_id),
+            reverse=True,
+        )
+    )
+    active = tuple(item for item in revisions if item.status != "superseded")
+    latest = active[0] if active else (revisions[0] if revisions else None)
+    latest_final = next((item for item in revisions if item.status == "final"), None)
+    return ReportLifecycleListResponse(
+        engagement_id=engagement_id,
+        mission_id=mission_id,
+        conversation_id=conversation_id,
+        revisions=revisions,
+        latest=latest,
+        latest_final=latest_final,
+    )
+
+
+def lifecycle_report_payload(events: tuple[AgentEvent, ...], report_id: str) -> dict[str, Any] | None:
+    """Return the latest immutable report snapshot carried by lifecycle events."""
+
+    for event in reversed(events):
+        if event.event_type not in REPORT_LIFECYCLE_EVENT_TYPES:
+            continue
+        lifecycle = event.payload.get("lifecycle")
+        if not isinstance(lifecycle, dict) or str(lifecycle.get("report_id") or "") != report_id:
+            continue
+        report = event.payload.get("report")
+        return dict(report) if isinstance(report, dict) else None
+    return None
+
+
+def lifecycle_event_type(status: ReportLifecycleStatus) -> str:
+    return {
+        "draft": "report.draft_created",
+        "in_review": "report.review_submitted",
+        "final": "report.finalized",
+        "superseded": "report.superseded",
+    }.get(status, "report.live_summary")

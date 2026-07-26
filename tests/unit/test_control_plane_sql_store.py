@@ -10,7 +10,6 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "host-agent"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "web-intel-agent"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "skill-service"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowledge-service"))
@@ -357,10 +356,11 @@ def test_control_plane_api_persists_prepared_host_runs_with_sql_store() -> None:
 
         assert host_runs.status_code == 200
         assert host_runs.json()["host_runs"][0]["run_id"] == run_id
-        assert [event["event_type"] for event in events_response.json()["events"]][-2:] == [
-            "host_run.prepared",
-            "host_runs.prepared",
-        ]
+        event_types = [event["event_type"] for event in events_response.json()["events"]]
+        assert "host_run.prepared" in event_types
+        assert "agent_runtime.host_stage_materialized" in event_types
+        assert "action_request.created" in event_types
+        assert event_types[-1] == "host_runs.prepared"
         restarted_client.app.state.store.engine.dispose()
         client.app.state.store.engine.dispose()
 
@@ -426,7 +426,9 @@ def test_control_plane_api_persists_started_host_run_state_with_sql_store() -> N
         assert host_runs.status_code == 200
         assert host_runs.json()["host_runs"][0]["status"] == "running"
         assert host_runs.json()["host_runs"][0]["process_id"] == 1357
-        assert events_response.json()["events"][-1]["event_type"] == "host_run.started"
+        event_types = [event["event_type"] for event in events_response.json()["events"]]
+        assert "host_run.started" in event_types
+        assert event_types[-1] in {"host_run.started", "action_request.completed"}
 
 
 def test_control_plane_api_persists_host_evidence_sync_events_with_sql_store() -> None:
@@ -520,7 +522,6 @@ def test_control_plane_api_persists_host_evidence_sync_events_with_sql_store() -
             run_id="sql-host-evidence-1",
             engagement_id="eng-api-host-evidence-sql-1",
             handoff=handoff,
-            invocation_command=("python", "-m", "agent", "run", "--target", "www.example.test"),
         )
         created = store.create_host_run(host_run, actor="operator")
         store.update_host_run(

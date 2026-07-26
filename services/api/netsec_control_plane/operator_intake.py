@@ -74,6 +74,18 @@ class OperatorIntakeCommitRequest(OperatorIntakeRequest):
 
     seed_candidate_assets: bool = True
     run_initial_discovery: bool = False
+    skill_refs: tuple[str, ...] = Field(default_factory=tuple, max_length=32)
+
+    @field_validator("skill_refs", mode="before")
+    @classmethod
+    def normalize_skill_refs(cls, value: object) -> tuple[str, ...]:
+        if value is None:
+            return ()
+        if isinstance(value, str):
+            value = (value,)
+        if not isinstance(value, (list, tuple)):
+            raise TypeError("skill_refs must be a list of Skill names")
+        return tuple(dict.fromkeys(str(item).strip().lower() for item in value if str(item).strip()))
 
 
 class OperatorIntakeTarget(BaseModel):

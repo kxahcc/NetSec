@@ -1,5 +1,11 @@
 # NetSec Agent V2 Upstream Manifest
 
+## 2026-07-26 Skill package import
+
+| Source | Commit | Source paths | Local destinations | Reuse | License | Regression surface |
+| --- | --- | --- | --- | --- | --- | --- |
+| Trail of Bits Skills, https://github.com/trailofbits/skills | `cfe5d7b1619e47fb5b38b7e2561dad7e5f1e89af` | `plugins/burpsuite-project-parser/skills/burpsuite-project-parser`, `plugins/fp-check/skills/fp-check`, `plugins/insecure-defaults/skills/insecure-defaults` | Matching package names under `skills/` | Copied unchanged | CC BY-SA 4.0; see `skills/TRAILOFBITS_NOTICE.md` | Skill registry parsing, resource indexing/reading, UI Markdown rendering, task selection, and LLM catalog/load behavior |
+
 本文件记录 V2 参考和选择性复用的上游项目。当前阶段仅做参考评估，尚未直接复制或改写任何 upstream 文件。
 
 ## 上游项目

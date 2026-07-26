@@ -7,7 +7,6 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "host-agent"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "web-intel-agent"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "skill-service"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowledge-service"))
@@ -42,10 +41,12 @@ def test_flow_eval_domain_to_host_handoff_dry_run_passes() -> None:
     } <= step_ids
 
     handoff_step = next(step for step in result.steps if step.step_id == "stage2_handoff_prepare")
-    command = handoff_step.artifacts["command"]
-    assert "run" in command
-    assert "present" not in command
-    assert "--agent-context-file" in command
+    assert handoff_step.artifacts["execution_backend"] == "langgraph_agent_worker"
+    assert handoff_step.artifacts["graph_entrypoint"] == "host_context_bootstrap"
+    assert handoff_step.artifacts["handoff_id"]
+    assert handoff_step.artifacts["run_id"]
+    assert handoff_step.artifacts["target"]["asset_id"]
+    assert handoff_step.artifacts["service_finding_count"] >= 0
 
 
 def test_flow_eval_api_runs_isolated_without_polluting_control_plane_store() -> None:

@@ -1,0 +1,225 @@
+from __future__ import annotations
+
+import socket
+import threading
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+from .agent_worker_runner import AgentWorkerRunnerConfig, run_agent_worker_runner
+from .worker_pool_runner import UrlLibJsonHttpClient
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+@dataclass
+class AgentWorkerDaemonState:
+    status: str = "created"
+    started_at: str = ""
+    last_poll_at: str = ""
+    last_success_at: str = ""
+    last_error_at: str = ""
+    last_error: str = ""
+    poll_count: int = 0
+    engagement_count: int = 0
+    claimed_count: int = 0
+    completed_count: int = 0
+    failed_count: int = 0
+    active_engagement_id: str = ""
+    stop_reason: str = ""
+
+    def as_dict(self) -> dict[str, Any]:
+        return dict(self.__dict__)
+
+
+@dataclass(frozen=True)
+class AgentWorkerDaemonConfig:
+    control_plane_url: str
+    poll_interval_seconds: float = 2.0
+    max_tasks_per_engagement: int = 4
+    max_turns_per_task: int = 8
+    config_path: str = "configs/runtime.example.yaml"
+    tools_path: str = "configs/tools.example.yaml"
+    model_secret_path: str = "runtime/secrets/model-provider.env"
+    execute_tools: bool = True
+    runner_id: str = field(default_factory=lambda: f"embedded-agent-worker:{socket.gethostname()}")
+
+
+class AgentWorkerDaemon:
+    """Single-node product scheduler for the real LLM Agent worker.
+
+    The daemon deliberately reuses the same HTTP contracts as an external
+    supervised worker.  This keeps embedded Windows/Kali startup and later
+    multi-process deployment behavior aligned instead of creating a private
+    in-process execution path.
+    """
+
+    def __init__(self, config: AgentWorkerDaemonConfig) -> None:
+        self.config = config
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._lock = threading.Lock()
+        self._state = AgentWorkerDaemonState()
+
+    def start(self) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._set_state(status="starting", started_at=_utc_now(), stop_reason="")
+        self._thread = threading.Thread(
+            target=self._run,
+            name="netsec-agent-worker-daemon",
+            daemon=True,
+        )
+        self._thread.start()
+
+    def stop(self, *, timeout: float = 10.0, reason: str = "control_plane_shutdown") -> None:
+        self._stop.set()
+        self._set_state(status="stopping", stop_reason=reason)
+        if self._thread is not None:
+            self._thread.join(timeout=max(0.0, timeout))
+        self._set_state(status="stopped", active_engagement_id="", stop_reason=reason)
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            payload = self._state.as_dict()
+        payload.update(
+            {
+                "mode": "embedded",
+                "online": bool(self._thread is not None and self._thread.is_alive()),
+                "control_plane_url": self.config.control_plane_url,
+                "poll_interval_seconds": self.config.poll_interval_seconds,
+                "max_tasks_per_engagement": self.config.max_tasks_per_engagement,
+                "max_turns_per_task": self.config.max_turns_per_task,
+                "config_path": self.config.config_path,
+                "tools_path": self.config.tools_path,
+                "model_secret_path": self.config.model_secret_path,
+                "model_secret_source": "runtime_secret_file",
+                "model_secret_configured": Path(self.config.model_secret_path).expanduser().exists(),
+                "execute_tools": self.config.execute_tools,
+                "runner_id": self.config.runner_id,
+            }
+        )
+        return payload
+
+    def _run(self) -> None:
+        client = UrlLibJsonHttpClient(self.config.control_plane_url)
+        self._set_state(status="running")
+        while not self._stop.is_set():
+            try:
+                self._poll_once(client)
+            except Exception as exc:  # noqa: BLE001 - daemon reports state and retries.
+                self._set_state(
+                    status="degraded",
+                    last_error_at=_utc_now(),
+                    last_error=f"{type(exc).__name__}: {exc}"[:1200],
+                    active_engagement_id="",
+                )
+            self._stop.wait(self.config.poll_interval_seconds)
+        self._set_state(status="stopped", active_engagement_id="")
+
+    def _poll_once(self, client: UrlLibJsonHttpClient) -> None:
+        status_payload = client.get_json("/system/status")
+        model = status_payload.get("model") if isinstance(status_payload.get("model"), dict) else {}
+        engagements_payload = client.get_json("/engagements")
+        engagements = engagements_payload.get("engagements") if isinstance(engagements_payload, dict) else []
+        rows = [item for item in engagements if isinstance(item, dict)] if isinstance(engagements, list) else []
+        self._set_state(
+            status="running" if model.get("configured") else "waiting_for_model",
+            last_poll_at=_utc_now(),
+            poll_count=self._state_value("poll_count") + 1,
+            engagement_count=len(rows),
+            active_engagement_id="",
+        )
+        if not model.get("configured"):
+            return
+
+        for row in rows:
+            if self._stop.is_set():
+                return
+            engagement_id = str(row.get("engagement_id") or "").strip()
+            if not engagement_id:
+                continue
+            self._set_state(active_engagement_id=engagement_id)
+            summary = run_agent_worker_runner(
+                AgentWorkerRunnerConfig(
+                    control_plane_url=self.config.control_plane_url,
+                    engagement_id=engagement_id,
+                    actor_id="embedded_agent_worker",
+                    runner_id=self.config.runner_id,
+                    config_path=self.config.config_path,
+                    tools_path=self.config.tools_path,
+                    model_secret_path=self.config.model_secret_path,
+                    max_tasks=self.config.max_tasks_per_engagement,
+                    max_turns_per_task=self.config.max_turns_per_task,
+                    interval_seconds=0.0,
+                    execute_tools=self.config.execute_tools,
+                    dry_run_llm=False,
+                    allow_model_dry_run_fallback=False,
+                    include_planned=True,
+                    heartbeat_enabled=True,
+                    persistent_runner=True,
+                    reason="embedded product Agent worker daemon",
+                ),
+                client=client,
+                stop_requested=self._stop.is_set,
+            )
+            self._set_state(
+                claimed_count=self._state_value("claimed_count") + summary.claimed_count,
+                completed_count=self._state_value("completed_count") + summary.completed_count,
+                failed_count=self._state_value("failed_count") + summary.failed_count,
+            )
+            self._continue_authoritative_graphs(client, engagement_id=engagement_id, tasks=summary.tasks)
+        self._set_state(status="running", last_success_at=_utc_now(), last_error="", active_engagement_id="")
+
+    def _continue_authoritative_graphs(self, client: UrlLibJsonHttpClient, *, engagement_id: str, tasks: tuple[Any, ...]) -> None:
+        host_run_ids = {str(task.host_run_id) for task in tasks if str(task.host_run_id)}
+        for run_id in sorted(host_run_ids):
+            client.post_json(
+                f"/engagements/{quote(engagement_id, safe='')}/host-runs/{quote(run_id, safe='')}/agent-framework:run",
+                {
+                    "actor_id": "embedded_agent_worker",
+                    "max_nodes": 8,
+                    "require_langgraph": True,
+                    "start_node": "auto",
+                    "include_completed": False,
+                    "include_terminal_nodes": True,
+                    "approved_gate_ids": [],
+                    "reason": "continue Host LangGraph after production LLM tool-loop result",
+                },
+            )
+
+        global_lineages = {
+            (str(task.mission_id), str(task.conversation_id), str(task.graph_run_id))
+            for task in tasks
+            if not str(task.host_run_id) and str(task.mission_id)
+        }
+        for mission_id, conversation_id, graph_run_id in sorted(global_lineages):
+            client.post_json(
+                f"/engagements/{quote(engagement_id, safe='')}/agent-framework/graph:run",
+                {
+                    "actor_id": "embedded_agent_worker",
+                    "max_nodes": 24,
+                    "require_langgraph": True,
+                    "mission_id": mission_id,
+                    "conversation_id": conversation_id,
+                    "graph_run_id": graph_run_id,
+                    "handler_mode": "production_plan",
+                    "reason": "continue authoritative LangGraph after production LLM tool-loop result",
+                },
+            )
+
+    def _set_state(self, **changes: Any) -> None:
+        with self._lock:
+            for key, value in changes.items():
+                if hasattr(self._state, key):
+                    setattr(self._state, key, value)
+
+    def _state_value(self, key: str) -> int:
+        with self._lock:
+            return int(getattr(self._state, key, 0) or 0)

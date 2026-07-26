@@ -143,6 +143,7 @@ class AgentToolCapabilityCatalog(BaseModel):
     tool_runtime_model: str
     bootstrap_tools: tuple[AgentToolCapability, ...] = Field(default_factory=tuple)
     callable_tools: tuple[AgentToolCapability, ...] = Field(default_factory=tuple)
+    gated_tools: tuple[AgentToolCapability, ...] = Field(default_factory=tuple)
     unavailable_tools: tuple[AgentToolCapability, ...] = Field(default_factory=tuple)
     available_unregistered: tuple[AgentToolCapability, ...] = Field(default_factory=tuple)
     external_mcp_servers: tuple[AgentExternalMCPServerStatus, ...] = Field(default_factory=tuple)
@@ -205,9 +206,18 @@ def build_agent_tool_catalog(
     all_target_tools = (*native_tools, *registered_tools)
     deduped_target_tools = _dedupe_capabilities(all_target_tools)
     callable_tools = tuple(tool for tool in deduped_target_tools if tool.callable)[:max_tools]
+    gated_tools = tuple(
+        tool
+        for tool in deduped_target_tools
+        if tool.availability != "missing"
+        and tool.visible_to_llm
+        and (tool.requires_human_gate or tool.requires_policy_decision or tool.requires_review)
+    )[:max_tools]
     unavailable_tools = tuple(tool for tool in deduped_target_tools if not tool.callable and tool.availability == "missing")[:max_tools]
     available_unregistered = tuple(tool for tool in unregistered if tool.callable or tool.availability == "available")[:max_tools]
-    group_summaries = _group_summaries((*callable_tools, *unavailable_tools, *available_unregistered, *external_mcp_tools))
+    group_summaries = _group_summaries(
+        _dedupe_capabilities((*callable_tools, *gated_tools, *unavailable_tools, *available_unregistered, *external_mcp_tools))
+    )
     return AgentToolCapabilityCatalog(
         agent_role=agent_role,
         current_phase=current_phase,
@@ -223,6 +233,7 @@ def build_agent_tool_catalog(
         tool_runtime_model="builtin_function_tools_plus_native_kali_adapters_with_optional_external_mcp_clients",
         bootstrap_tools=bootstrap_tools,
         callable_tools=callable_tools,
+        gated_tools=gated_tools,
         unavailable_tools=unavailable_tools,
         available_unregistered=available_unregistered,
         external_mcp_servers=external_mcp_servers,
@@ -233,6 +244,7 @@ def build_agent_tool_catalog(
         metrics={
             "bootstrap_tool_count": len(bootstrap_tools),
             "callable_tool_count": len(callable_tools),
+            "gated_tool_count": len(gated_tools),
             "unavailable_tool_count": len(unavailable_tools),
             "available_unregistered_count": len(available_unregistered),
             "external_mcp_server_count": len(external_mcp_servers),

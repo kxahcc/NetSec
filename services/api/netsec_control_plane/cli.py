@@ -15,6 +15,7 @@ from .app import create_app
 from .flow_eval import FlowEvalRequest, run_flow_eval_scenario
 from .model_config import ModelProviderDefaults, model_defaults_from_env
 from .server import ServerSettings, require_safe_bind
+from .system_config import LocalSystemConfigStore
 from .agent_worker_runner import AgentWorkerRunnerConfig, run_agent_worker_runner
 from .worker_pool_runner import WorkerPoolRunnerConfig, run_worker_pool_runner
 from .worker_pool_service_preflight import WorkerPoolServicePreflightConfig, run_worker_pool_service_preflight
@@ -23,12 +24,22 @@ from .worker_pool_service_preflight import WorkerPoolServicePreflightConfig, run
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Run the NetSec Agent V2 control plane")
     parser.add_argument("--host", default="127.0.0.1", help="Bind host. Non-loopback requires --auth-enabled.")
-    parser.add_argument("--port", type=int, default=8765, help="Bind port")
+    parser.add_argument("--port", type=int, default=8000, help="Bind port")
     parser.add_argument("--auth-enabled", action="store_true", help="Declare that external access is protected by auth")
     parser.add_argument(
         "--database-url",
         default=os.getenv("NETSEC_V2_DATABASE_URL"),
-        help="Optional SQLAlchemy database URL. Uses in-memory alpha store when omitted.",
+        help="Explicit SQLAlchemy database URL override. Normally configure storage from the Web settings page.",
+    )
+    parser.add_argument(
+        "--system-config-path",
+        default=os.getenv("NETSEC_V2_SYSTEM_CONFIG", "runtime/config/system.json"),
+        help="Web-managed non-secret runtime configuration document.",
+    )
+    parser.add_argument(
+        "--system-secret-path",
+        default=os.getenv("NETSEC_V2_SYSTEM_SECRETS", "runtime/secrets/system.env"),
+        help="Web-managed local secret environment file.",
     )
     parser.add_argument(
         "--langgraph-checkpoint-uri",
@@ -56,7 +67,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--model-backend",
         default=os.getenv("NETSEC_V2_LLM_BACKEND"),
-        help="Default provider backend, e.g. auto, litellm, legacy_openai_compatible.",
+        help="Default provider backend, e.g. auto, litellm, openai_compatible.",
     )
     parser.add_argument(
         "--model-name",
@@ -79,19 +90,29 @@ def build_parser() -> argparse.ArgumentParser:
         help="Environment variable name that contains the provider API key. The key value is never exposed.",
     )
     parser.add_argument(
+        "--model-config-path",
+        default=os.getenv("NETSEC_V2_MODEL_CONFIG_PATH", "runtime/config/model-provider.json"),
+        help="Local model/provider routing document written by the Web configuration flow.",
+    )
+    parser.add_argument(
+        "--model-secret-path",
+        default=os.getenv("NETSEC_V2_MODEL_SECRET_PATH", "runtime/secrets/model-provider.env"),
+        help="Local write-only model secret file written by the Web configuration flow.",
+    )
+    parser.add_argument(
         "--knowledge-embedding-provider",
         choices=("disabled", "hash", "ollama", "openai_compatible"),
-        default=os.getenv("NETSEC_V2_KNOWLEDGE_EMBEDDING_PROVIDER", "disabled"),
-        help="Embedding provider for Knowledge reindexing. Defaults to disabled.",
+        default=os.getenv("NETSEC_V2_KNOWLEDGE_EMBEDDING_PROVIDER"),
+        help="Explicit embedding provider override. Normally configure this from the Web settings page.",
     )
     parser.add_argument(
         "--knowledge-embedding-model",
-        default=os.getenv("NETSEC_V2_KNOWLEDGE_EMBEDDING_MODEL", "bge-m3"),
+        default=os.getenv("NETSEC_V2_KNOWLEDGE_EMBEDDING_MODEL"),
         help="Embedding model name, e.g. bge-m3 for Ollama.",
     )
     parser.add_argument(
         "--knowledge-embedding-base-url",
-        default=os.getenv("NETSEC_V2_KNOWLEDGE_EMBEDDING_BASE_URL", "http://127.0.0.1:11434"),
+        default=os.getenv("NETSEC_V2_KNOWLEDGE_EMBEDDING_BASE_URL"),
         help="Embedding provider base URL.",
     )
     parser.add_argument(
@@ -107,13 +128,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--knowledge-embedding-dimension",
         type=int,
-        default=int(os.getenv("NETSEC_V2_KNOWLEDGE_EMBEDDING_DIMENSION", "1024")),
+        default=int(os.environ["NETSEC_V2_KNOWLEDGE_EMBEDDING_DIMENSION"])
+        if os.getenv("NETSEC_V2_KNOWLEDGE_EMBEDDING_DIMENSION")
+        else None,
         help="Expected embedding dimension for local/offline providers and pgvector DDL guidance.",
     )
     parser.add_argument(
         "--knowledge-embedding-batch-size",
         type=int,
-        default=int(os.getenv("NETSEC_V2_KNOWLEDGE_EMBEDDING_BATCH_SIZE", "32")),
+        default=int(os.environ["NETSEC_V2_KNOWLEDGE_EMBEDDING_BATCH_SIZE"])
+        if os.getenv("NETSEC_V2_KNOWLEDGE_EMBEDDING_BATCH_SIZE")
+        else None,
         help="Batch size used when embedding Knowledge chunks during reindex.",
     )
     parser.add_argument(
@@ -149,7 +174,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--control-plane-url",
-        default=os.getenv("NETSEC_V2_CONTROL_PLANE_URL", "http://127.0.0.1:8765"),
+        default=os.getenv("NETSEC_V2_CONTROL_PLANE_URL", "http://127.0.0.1:8000"),
         help="Control-plane URL used by --worker-pool-run.",
     )
     parser.add_argument(
@@ -251,7 +276,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--agent-worker-role",
         action="append",
         default=[],
-        choices=("supervisor", "web_asset_intelligence", "host_pentest", "knowledge", "skill_distiller", "evidence_judge"),
+        choices=("supervisor", "web_asset_intelligence", "host_pentest", "knowledge", "skill_distiller", "skill_reviewer", "evidence_judge"),
         help="Restrict the Agent worker to one or more runtime roles. May be passed multiple times.",
     )
     parser.add_argument(
@@ -270,10 +295,20 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Use the configured provider instead of the deterministic dry-run LLM.",
     )
+    agent_worker_execute_tools_default = os.getenv("NETSEC_V2_AGENT_WORKER_EXECUTE_TOOLS", "1").strip().lower() not in {
+        "0",
+        "false",
+        "no",
+        "off",
+    }
     parser.add_argument(
         "--agent-worker-execute-tools",
-        action="store_true",
-        help="Allow native Tool Runtime adapters to execute. Keep off on Windows; enable deliberately on Kali.",
+        action=argparse.BooleanOptionalAction,
+        default=agent_worker_execute_tools_default,
+        help=(
+            "Allow native Tool Runtime adapters to execute. Defaults to enabled for the product runtime; "
+            "use --no-agent-worker-execute-tools or NETSEC_V2_AGENT_WORKER_EXECUTE_TOOLS=0 for dry development."
+        ),
     )
     parser.add_argument(
         "--agent-worker-no-model-dry-run-fallback",
@@ -308,10 +343,28 @@ def build_parser() -> argparse.ArgumentParser:
         default=os.getenv("NETSEC_V2_AGENT_WORKER_REASON", "external Agent worker tool-loop"),
         help="Reason written to Agent worker claim/tool-loop/heartbeat events.",
     )
+    parser.add_argument(
+        "--agent-worker-mode",
+        choices=("embedded", "external", "disabled"),
+        default=os.getenv("NETSEC_V2_AGENT_WORKER_MODE", "embedded"),
+        help="Product Agent worker lifecycle. Embedded is the single-node default; external is for a supervised daemon.",
+    )
+    parser.add_argument(
+        "--agent-worker-poll-interval",
+        type=float,
+        default=float(os.getenv("NETSEC_V2_AGENT_WORKER_POLL_INTERVAL", "2")),
+        help="Seconds between embedded Agent worker scheduling passes.",
+    )
     return parser
 
 
 def settings_from_args(args: argparse.Namespace) -> ServerSettings:
+    system_config_store = LocalSystemConfigStore(
+        config_path=Path(args.system_config_path),
+        secret_path=Path(args.system_secret_path),
+    )
+    saved_system_config = system_config_store.get_document()
+    saved_embedding = saved_system_config.embedding
     env_defaults = model_defaults_from_env()
     model_defaults = ModelProviderDefaults(
         provider=args.model_provider or env_defaults.provider,
@@ -325,20 +378,32 @@ def settings_from_args(args: argparse.Namespace) -> ServerSettings:
         host=args.host,
         port=args.port,
         auth_enabled=args.auth_enabled,
-        database_url=args.database_url,
+        database_url=args.database_url or system_config_store.effective_database_url(saved_system_config),
         langgraph_checkpoint_uri=args.langgraph_checkpoint_uri,
         runtime_config_path=args.runtime_config,
         tools_path=args.tools_path,
         model_defaults=model_defaults,
+        model_config_path=args.model_config_path,
+        model_secret_path=args.model_secret_path,
         knowledge_embedding=KnowledgeEmbeddingConfig(
-            provider=args.knowledge_embedding_provider,
-            model=args.knowledge_embedding_model,
-            base_url=args.knowledge_embedding_base_url,
-            api_path=args.knowledge_embedding_api_path,
-            auth_env=args.knowledge_embedding_auth_env,
-            dimension=args.knowledge_embedding_dimension,
-            batch_size=args.knowledge_embedding_batch_size,
+            provider=args.knowledge_embedding_provider or saved_embedding.provider,
+            model=args.knowledge_embedding_model or saved_embedding.model,
+            base_url=args.knowledge_embedding_base_url or saved_embedding.base_url,
+            api_path=args.knowledge_embedding_api_path or saved_embedding.api_path,
+            auth_env=args.knowledge_embedding_auth_env or saved_embedding.auth_env,
+            dimension=args.knowledge_embedding_dimension or saved_embedding.dimension,
+            batch_size=args.knowledge_embedding_batch_size or saved_embedding.batch_size,
+            timeout_seconds=saved_embedding.timeout_seconds,
+            max_retries=saved_embedding.max_retries,
+            normalize=saved_embedding.normalize,
         ),
+        agent_worker_mode=args.agent_worker_mode,
+        agent_worker_poll_interval_seconds=args.agent_worker_poll_interval,
+        agent_worker_max_tasks_per_engagement=args.agent_worker_max_tasks,
+        agent_worker_max_turns_per_task=args.agent_worker_max_turns,
+        agent_worker_execute_tools=args.agent_worker_execute_tools,
+        system_config_path=args.system_config_path,
+        system_secret_path=args.system_secret_path,
     )
 
 
@@ -447,7 +512,7 @@ def main(argv: list[str] | None = None) -> int:
         print("uvicorn is required to run the V2 control plane. Install requirements.txt first.", file=sys.stderr)
         return 1
 
-    app = create_app(settings=settings)
+    app = create_app(settings=settings, enable_background_services=True)
     print(f"NetSec V2 control plane: http://{settings.host}:{settings.port}/console/operator-console.html")
     if settings.database_url:
         print("Control-plane store: SQL database")

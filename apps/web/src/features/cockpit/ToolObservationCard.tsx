@@ -11,12 +11,12 @@ import type { Localizer } from "./cockpitTypes";
 
 function modeLabel(value: string | null | undefined, L: Localizer) {
   const normalized = value || "auto";
-  const labels: Record<string, [string, string]> = {
-    auto: ["自动", "Auto"],
-    idle: ["空闲", "Idle"],
+  const labels: Record<string, string> = {
+    auto: "generated.auto.156a8d40",
+    idle: "generated.idle",
   };
   const label = labels[normalized];
-  return label ? L(label[0], label[1]) : cleanText(normalized);
+  return label ? L(label) : cleanText(normalized);
 }
 
 function judgementTone(judgement: Record<string, unknown>) {
@@ -46,11 +46,11 @@ export function ToolObservationCard({
     <section className="inspector-card">
       <div className="inspector-head">
         <div>
-          <p className="eyebrow">{L("工具观察", "Tool observations")}</p>
-          <h3>{L("最近执行反馈", "Latest execution feedback")}</h3>
+          <p className="eyebrow">{L("generated.toolObservations.34e3078d")}</p>
+          <h3>{L("generated.latestExecutionFeedback")}</h3>
         </div>
         <Badge tone={latestTurn ? runtimeTaskTone(latestTurn.status) : "neutral"}>
-          {latestTurn ? L(`第 ${latestTurn.turn_index} 轮`, `turn ${latestTurn.turn_index}`) : modeLabel("idle", L)}
+          {latestTurn ? L("generated.turn", { value1: latestTurn.turn_index }) : modeLabel("idle", L)}
         </Badge>
       </div>
       {latestTurn ? (
@@ -61,24 +61,24 @@ export function ToolObservationCard({
               <span>{compact(toolCommand(call) || String(call.status || call.call_id || "pending"), 90)}</span>
             </p>
           ))}
-          {!latestTurn.tool_calls.length ? <Empty>{L("这一轮没有工具调用。", "No tool call in this turn.")}</Empty> : null}
+          {!latestTurn.tool_calls.length ? <Empty>{L("generated.noToolCallInThisTurn")}</Empty> : null}
           {latestTurn.evidence_ref_ids.length ? (
             <p className="muted">
-              {L("证据引用", "Evidence refs")}: {latestTurn.evidence_ref_ids.slice(0, 3).map((ref) => compact(ref, 24)).join(", ")}
+              {L("generated.evidenceRefs.33a4ce15")}: {latestTurn.evidence_ref_ids.slice(0, 3).map((ref) => compact(ref, 24)).join(", ")}
             </p>
           ) : null}
           {latestTurn.tool_result_envelope_refs.length ? (
-            <div className="tool-ref-strip" aria-label={L("工具结果引用", "Tool result refs")}>
+            <div className="tool-ref-strip" aria-label={L("generated.toolResultRefs")}>
               {latestTurn.tool_result_envelope_refs.slice(0, 4).map((ref) => (
                 <code key={ref}>{compact(ref, 28)}</code>
               ))}
             </div>
           ) : null}
           {latestTurn.evidence_judgements.length ? (
-            <div className="tool-judge-strip" aria-label={L("证据裁判结论", "Evidence judgements")}>
+            <div className="tool-judge-strip" aria-label={L("generated.evidenceJudgements")}>
               {latestTurn.evidence_judgements.slice(0, 3).map((judgement, index) => {
-                const level = cleanText(String(judgement.level || judgement.evidence_level || L("证据", "evidence")));
-                const status = cleanText(String(judgement.status || L("待判断", "pending")));
+                const level = cleanText(String(judgement.level || judgement.evidence_level || L("generated.evidence")));
+                const status = cleanText(String(judgement.status || L("generated.pending")));
                 return (
                   <Badge key={`${latestTurn.turn_id}-judgement-${index}`} tone={judgementTone(judgement)}>
                     {compact(`${level} · ${status}`, 42)}
@@ -89,7 +89,7 @@ export function ToolObservationCard({
           ) : null}
           {latestTurn.repair_actions.length ? (
             <div className="tool-repair-list">
-              <strong>{L("修复动作", "Repair actions")}</strong>
+              <strong>{L("generated.repairActions")}</strong>
               {latestTurn.repair_actions.slice(0, 3).map((action) => (
                 <span key={action}>{compact(cleanText(action), 56)}</span>
               ))}
@@ -104,10 +104,7 @@ export function ToolObservationCard({
         </div>
       ) : (
         <Empty>
-          {L(
-            "Agent 执行后，这里会出现工具调用摘要、关键事实和证据引用。",
-            "Tool summaries, key facts and evidence refs appear here after execution.",
-          )}
+          {L("generated.toolSummariesKeyFactsAndEvidenceRefsAppearHereAfterExecution")}
         </Empty>
       )}
       {cockpit?.latest_observation_feedback ? (

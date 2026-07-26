@@ -20,7 +20,7 @@ class ServiceStatusProvider(Protocol):
 @dataclass(frozen=True)
 class WorkerPoolServicePreflightConfig:
     engagement_id: str
-    control_plane_url: str = "http://127.0.0.1:8765"
+    control_plane_url: str = "http://127.0.0.1:8000"
     repo_root: Path = field(default_factory=lambda: Path.cwd())
     home_dir: Path = field(default_factory=Path.home)
     python_bin: Path | None = None
@@ -185,7 +185,7 @@ def run_worker_pool_service_preflight(
                 if health.ok
                 else f"Control plane is not reachable at {config.control_plane_url}: {health.error}"
             ),
-            remediation="Start python -m netsec_control_plane on 127.0.0.1:8765 before starting the worker service.",
+            remediation="Start python -m netsec_control_plane on 127.0.0.1:8000 before starting the worker service.",
             metadata={"response": health.data if health.ok else {}, "error": health.error},
         )
     )

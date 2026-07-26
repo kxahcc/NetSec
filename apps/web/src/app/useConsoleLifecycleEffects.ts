@@ -14,7 +14,7 @@ import type { useConsoleDerivedState } from "./useConsoleDerivedState";
 import type { useConsoleLocalState } from "./useConsoleLocalState";
 import type { useConsoleRemoteState } from "./useConsoleRemoteState";
 
-type Localizer = (zh: string, en: string) => string;
+type Localizer = (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
 type ConsoleLocalState = ReturnType<typeof useConsoleLocalState>;
 type ConsoleRemoteState = ReturnType<typeof useConsoleRemoteState>;
 type ConsoleDerivedState = ReturnType<typeof useConsoleDerivedState>;
@@ -48,6 +48,9 @@ export function useConsoleLifecycleEffects({
 }) {
   const {
     currentEngagementId,
+    setCurrentEngagementId,
+    selectedMissionId,
+    setSelectedMissionId,
     selectedConversationId,
     setSelectedHostRunId,
     selectedHostEvidenceSyncId,
@@ -134,6 +137,27 @@ export function useConsoleLifecycleEffects({
   }, [selectedConversationId]);
 
   useEffect(() => {
+    if (!selectedConversationId) return;
+    const persistedConversation = agentConversations.find(
+      (conversation) => conversation.conversation_id === selectedConversationId,
+    );
+    if (!persistedConversation) return;
+    if (persistedConversation.engagement_id !== currentEngagementId) {
+      setCurrentEngagementId(persistedConversation.engagement_id);
+    }
+    if (persistedConversation.mission_id !== selectedMissionId) {
+      setSelectedMissionId(persistedConversation.mission_id);
+    }
+  }, [
+    agentConversations,
+    currentEngagementId,
+    selectedConversationId,
+    selectedMissionId,
+    setCurrentEngagementId,
+    setSelectedMissionId,
+  ]);
+
+  useEffect(() => {
     setSelectedAssetIds((current) => current.filter((assetId) => assets.some((asset) => asset.asset_id === assetId)));
   }, [assets]);
 
@@ -141,7 +165,7 @@ export function useConsoleLifecycleEffects({
     if (!hostRuns.length) {
       setSelectedHostRunId("");
       setHostRunRecovery(null);
-      setRecoveryNotice(L("准备或选择一个 Host run 后可查看恢复状态。", "Prepare or select a Host run to inspect recovery state."));
+      setRecoveryNotice(L("generated.prepareOrSelectAHostRunToInspectRecoveryState"));
       return;
     }
     const activeSession = agentRuntime?.sessions?.find((session) => session.session_id === selectedRuntimeSessionId);
@@ -232,7 +256,9 @@ export function useConsoleLifecycleEffects({
       setProposalEvaluation(null);
       setAgentContextNotice(t("notice.guidance"));
       setMemoryNotice(t("notice.memory"));
-      void refreshEngagement(currentEngagementId);
+      // Conversation restoration is background hydration. It must not lock
+      // Human Gates or the composer through the shared action busy state.
+      void refreshEngagement(currentEngagementId, { silent: true });
     }
   }, [currentEngagementId]);
 
@@ -242,12 +268,9 @@ export function useConsoleLifecycleEffects({
       return;
     }
     setSelectedRuntimeTaskId((current) => {
-      if (current && agentRuntime.tasks.some((task) => task.task_id === current)) {
-        return current;
-      }
-      return preferredRuntimeTaskId(agentRuntime);
+      return preferredRuntimeTaskId(agentRuntime, current, selectedRuntimeSessionId);
     });
-  }, [agentRuntime]);
+  }, [agentRuntime, selectedRuntimeSessionId]);
 
   useEffect(() => {
     if (!agentRuntime?.sessions?.length) {
@@ -264,12 +287,7 @@ export function useConsoleLifecycleEffects({
       agentRuntime.sessions.some((session) => session.session_id === authoritativeSessionId)
     ) {
       setSelectedRuntimeSessionId(authoritativeSessionId);
-      const preferredSession = agentRuntime.sessions.find(
-        (session) => session.session_id === authoritativeSessionId,
-      );
-      if (preferredSession?.root_task_id) {
-        setSelectedRuntimeTaskId(preferredSession.root_task_id);
-      }
+      setSelectedRuntimeTaskId((current) => preferredRuntimeTaskId(agentRuntime, current, authoritativeSessionId));
       if (preferredConversationSessionId) {
         localState.setPreferredConversationSessionId("");
       }
@@ -314,7 +332,7 @@ export function useConsoleLifecycleEffects({
       .catch((error) => {
         if (!cancelled) {
           const message = error instanceof Error ? error.message : String(error);
-          setRuntimeNotice(L(`任务会话暂时无法载入：${message}`, `Session cockpit unavailable: ${message}`));
+          setRuntimeNotice(L("generated.sessionCockpitUnavailable", { value1: message }));
         }
       });
     return () => {

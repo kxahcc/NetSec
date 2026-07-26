@@ -330,12 +330,20 @@ def _conversation_memory_lane(conversation_memory: Any | None) -> AgentContextRe
 def _tool_preflight(*, agent_role: str, current_phase: str, tool_catalog: Any) -> AgentContextToolPreflight:
     all_tools = list(_get(tool_catalog, "bootstrap_tools", ()) or ())
     callable_tools = list(_get(tool_catalog, "callable_tools", ()) or ())
+    gated_tools = list(_get(tool_catalog, "gated_tools", ()) or ())
     unavailable_tools = list(_get(tool_catalog, "unavailable_tools", ()) or ())
+    external_catalog_tools = list(_get(tool_catalog, "external_mcp_tools", ()) or ())
     external_tools = [
-        tool for tool in [*callable_tools, *unavailable_tools] if str(_get(tool, "source", "")) == "external_mcp"
+        tool
+        for tool in [*external_catalog_tools, *callable_tools, *gated_tools, *unavailable_tools]
+        if str(_get(tool, "source", "")) == "external_mcp"
     ]
     required = _required_tool_ids(agent_role, current_phase)
-    by_id = {str(_get(tool, "tool_id", "")): tool for tool in [*all_tools, *callable_tools, *unavailable_tools] if _get(tool, "tool_id", "")}
+    by_id = {
+        str(_get(tool, "tool_id", "")): tool
+        for tool in [*all_tools, *callable_tools, *gated_tools, *unavailable_tools, *external_catalog_tools]
+        if _get(tool, "tool_id", "")
+    }
     checks: list[AgentContextToolPreflightItem] = []
     missing_required: list[str] = []
     gated: list[str] = []
@@ -358,7 +366,7 @@ def _tool_preflight(*, agent_role: str, current_phase: str, tool_catalog: Any) -
             missing_required.append(tool_id)
         if item.requires_human_gate or item.status == "gated":
             gated.append(tool_id)
-    for tool in callable_tools[:12]:
+    for tool in [*callable_tools, *gated_tools, *external_catalog_tools][:16]:
         tool_id = str(_get(tool, "tool_id", ""))
         if tool_id and tool_id not in {item.tool_id for item in checks}:
             checks.append(_tool_preflight_item(tool))
@@ -371,7 +379,7 @@ def _tool_preflight(*, agent_role: str, current_phase: str, tool_catalog: Any) -
         warnings.append("No callable native tools are visible; Agent should use tool_search/tool_detail and create a repair action before execution.")
     return AgentContextToolPreflight(
         strategy=(
-            "Expose built-in function-call tools first (tool_search, tool_detail, resource_read, prompt_get, tool_call), "
+            "Expose built-in function-call tools first (tool_search, tool_detail, resource_read, prompt_get, online_search, tool_call), "
             "then phase-scoped native Kali adapters. External MCP tools remain optional reviewed client connectors."
         ),
         native_tool_runtime_policy="Use native Tool Runtime for Kali shell, files, web search/Knowledge, scanners, Metasploit, listeners, and helper artifacts.",
@@ -502,7 +510,7 @@ def _recommended_actions(
 
 
 def _required_tool_ids(agent_role: str, current_phase: str) -> tuple[str, ...]:
-    bootstrap = ("tool_search", "tool_detail", "resource_read", "prompt_get", "tool_call")
+    bootstrap = ("tool_search", "tool_detail", "resource_read", "prompt_get", "online_search", "tool_call")
     if agent_role == "web_asset_intelligence":
         if current_phase in {"asset_discovery", "scope_confirmation", "asset_review"}:
             return (*bootstrap, "v2_scope_seed", "v2_subfinder_passive", "v2_amass_passive", "knowledge_search", "skill_search")

@@ -50,7 +50,6 @@ try {
         "services/api/netsec_control_plane/app.py",
         "services/agent-framework/netsec_agent_framework/host_stage_graph.py",
         "services/web-intel-agent/netsec_web_intel_agent/web_surface.py",
-        "services/host-agent/netsec_host_agent_adapter/adapter.py",
         "packages/contracts/netsec_v2_contracts/models.py",
         "knowledge/README.md",
         "skills/README.md"
@@ -101,7 +100,7 @@ try {
         kali_entrypoints = @(
             "bash deploy/scripts/kali/verify-v2-package.sh",
             "bash deploy/scripts/kali/bootstrap-v2-control-plane.sh",
-            "python -m netsec_control_plane --host 127.0.0.1 --port 8765 --runtime-config configs/runtime.local.yaml"
+            "python -m netsec_control_plane --host 127.0.0.1 --port 8000 --runtime-config configs/runtime.local.yaml"
         )
         validation_commands = @(
             "powershell -ExecutionPolicy Bypass -File deploy/scripts/host/prepare-v2-kali-release.ps1",

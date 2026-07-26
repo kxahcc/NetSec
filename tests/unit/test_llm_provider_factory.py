@@ -6,6 +6,7 @@ from agent.llm.factory import build_provider
 from agent.llm.fallback import FallbackLLMProvider, LLMFallbackExhaustedError, LLMRoute, llm_route_metadata
 from agent.llm.litellm_provider import LiteLLMProvider, litellm_api_base, litellm_model_name
 from agent.llm.ollama import OllamaProvider
+from agent.llm.recorded import RecordedReplayProvider
 from agent.llm.base import LLMResult
 
 
@@ -17,7 +18,7 @@ def test_provider_factory_switches_by_name() -> None:
             api_path="/chat/completions",
             model="deepseek-v4-pro",
             auth_env="DEEPSEEK_API_KEY",
-            backend="deepseek_legacy",
+            backend="openai_compatible",
         )
     )
     ollama = build_provider(
@@ -27,7 +28,7 @@ def test_provider_factory_switches_by_name() -> None:
             api_path="/api/chat",
             model="DeepHat-V1-7B",
             auth_env="IGNORED",
-            backend="ollama_legacy",
+            backend="ollama",
         )
     )
 
@@ -76,6 +77,27 @@ def test_provider_factory_routes_modern_providers_through_litellm() -> None:
         )
         assert isinstance(provider, LiteLLMProvider)
         assert litellm_model_name(provider_name, expected_litellm_model.split("/", 1)[1]) == expected_litellm_model
+
+
+def test_provider_factory_honors_recorded_backend_over_provider_name(tmp_path) -> None:
+    fixture = tmp_path / "replay.json"
+    fixture.write_text(
+        '{"schema_version":"netsec.recorded_llm_replay/1","turns":[{"message":{"role":"assistant","content":"ok"}}]}',
+        encoding="utf-8",
+    )
+
+    provider = build_provider(
+        LLMConfig(
+            provider="openai",
+            backend="recorded_replay",
+            base_url=str(fixture),
+            api_path="",
+            model="recorded-fixture",
+            auth_env="",
+        )
+    )
+
+    assert isinstance(provider, RecordedReplayProvider)
 
 
 class _FailingProvider:

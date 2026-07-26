@@ -1,6 +1,8 @@
 import type { Dispatch, SetStateAction } from "react";
+import type { QueryClient } from "@tanstack/react-query";
 
 import { api } from "../api";
+import { netsecQueryKeys } from "../product/query-keys";
 import type { WorkspaceId } from "../product/workspaces";
 import type {
   MCPConnectorConfigResponse,
@@ -42,6 +44,7 @@ import type {
 
 type SettingsActionsDeps = {
   L: L10n;
+  queryClient: QueryClient;
   selectedModelRole: ModelAgentRole;
   modelForm: ModelForm;
   setModelForm: Dispatch<SetStateAction<ModelForm>>;
@@ -78,6 +81,7 @@ type SettingsActionsDeps = {
 
 export function useSettingsActions({
   L,
+  queryClient,
   selectedModelRole,
   modelForm,
   setModelForm,
@@ -108,6 +112,7 @@ export function useSettingsActions({
   async function refreshModelProviderCapabilities() {
     const payload = (await api.modelProviderCapabilities()) as ModelProviderCapabilityCatalog;
     setModelProviderCapabilities(payload);
+    queryClient.setQueryData(netsecQueryKeys.global.modelCapabilities, payload);
   }
 
   async function saveModelProvider() {
@@ -123,9 +128,10 @@ export function useSettingsActions({
     })) as ModelProviderStatusResponse;
     setModelProvider(payload.model_provider);
     setRoleProfiles(payload.role_profiles || []);
+    queryClient.setQueryData(netsecQueryKeys.global.modelProvider, payload);
     setModelForm((current) => ({ ...current, apiKey: "" }));
     await refreshModelProviderCapabilities();
-    setNotice(L("模型供应商和本地运行时密钥已保存。", "Saved model provider metadata and runtime secret."));
+    setNotice(L("generated.savedModelProviderMetadataAndRuntimeSecret"));
   }
 
   async function checkModelProvider(liveProbe = false) {
@@ -138,14 +144,8 @@ export function useSettingsActions({
     setModelProviderCheck(payload);
     setNotice(
       liveProbe
-        ? L(
-            `模型实时探测 ${payload.probe_status}：${payload.capability.provider}/${payload.capability.model}。`,
-            `Model live probe ${payload.probe_status} for ${payload.capability.provider}/${payload.capability.model}.`,
-          )
-        : L(
-            `已检查模型能力：${payload.capability.provider}/${payload.capability.model}。`,
-            `Checked model capability for ${payload.capability.provider}/${payload.capability.model}.`,
-          ),
+        ? L("generated.modelLiveProbeFor", { value1: payload.probe_status, value2: payload.capability.provider, value3: payload.capability.model })
+        : L("generated.checkedModelCapabilityFor", { value1: payload.capability.provider, value2: payload.capability.model }),
     );
     await refreshModelProviderCapabilities();
   }
@@ -174,13 +174,14 @@ export function useSettingsActions({
     const payload = (await api.updateModelRoleProfile(selectedModelRole, request)) as ModelRoleProfileStatusResponse;
     setModelProvider(payload.model_provider);
     setRoleProfiles(payload.role_profiles || []);
+    queryClient.setQueryData(netsecQueryKeys.global.modelProvider, {
+      model_provider: payload.model_provider,
+      role_profiles: payload.role_profiles || [],
+    } satisfies ModelProviderStatusResponse);
     setRoleModelForm((current) => ({ ...current, apiKey: "", clearApiKey: false }));
     await refreshModelProviderCapabilities();
     setNotice(
-      L(
-        `已保存 ${ROLE_LABELS[selectedModelRole]} 的角色模型配置，密钥不会在页面回显。`,
-        `Saved ${ROLE_LABELS[selectedModelRole]} model profile without exposing secrets.`,
-      ),
+      L("generated.savedModelProfileWithoutExposingSecrets", { value1: ROLE_LABELS[selectedModelRole] }),
     );
   }
 
@@ -191,12 +192,10 @@ export function useSettingsActions({
     }
     const payload = (await api.updateMcpConnector(serverId, buildMcpConnectorUpdateRequest(mcpConnectorForm))) as MCPConnectorMutationResponse;
     setMcpConnectorConfig(payload);
+    queryClient.setQueryData(netsecQueryKeys.global.mcpConnectors, payload);
     setSelectedMcpConnectorId(payload.connector?.server_id || serverId);
     setNotice(
-      L(
-        `已保存外部 MCP 连接器 ${serverId}，可用性：${shortStatusLabel(payload.connector?.availability)}。`,
-        `Saved external MCP connector ${serverId}; availability ${payload.connector?.availability || "unknown"}.`,
-      ),
+      L("generated.savedExternalMcpConnectorAvailability", { value1: serverId, value2: shortStatusLabel(payload.connector?.availability), value3: payload.connector?.availability || "unknown" }),
     );
     if (currentEngagementId) {
       await inspectAgentToolCatalog();
@@ -210,8 +209,9 @@ export function useSettingsActions({
     }
     const payload = (await api.deleteMcpConnector(serverId)) as MCPConnectorMutationResponse;
     setMcpConnectorConfig(payload);
+    queryClient.setQueryData(netsecQueryKeys.global.mcpConnectors, payload);
     setSelectedMcpConnectorId(payload.connectors[0]?.server_id || "");
-    setNotice(L(`已删除外部 MCP 连接器 ${serverId}。`, `Deleted external MCP connector ${serverId}.`));
+    setNotice(L("generated.deletedExternalMcpConnector", { value1: serverId }));
     if (currentEngagementId) {
       await inspectAgentToolCatalog();
     }
@@ -236,12 +236,10 @@ export function useSettingsActions({
     setMcpProbeResult(payload);
     if (payload.connector_config) {
       setMcpConnectorConfig(payload.connector_config);
+      queryClient.setQueryData(netsecQueryKeys.global.mcpConnectors, payload.connector_config);
     }
     setNotice(
-      L(
-        `MCP 探测 ${serverId}：${shortStatusLabel(payload.status)}，发现 ${payload.tool_count} 个工具，导入 ${payload.imported_tool_count} 个待审核 schema。`,
-        `MCP probe ${serverId}: ${payload.status}, ${payload.tool_count} discovered, ${payload.imported_tool_count} imported pending.`,
-      ),
+      L("generated.mcpProbeDiscoveredImportedPending", { value1: serverId, value2: shortStatusLabel(payload.status), value3: payload.tool_count, value4: payload.imported_tool_count, value5: payload.status }),
     );
     if (currentEngagementId && payload.imported_tool_count) {
       await inspectAgentToolCatalog();
@@ -260,13 +258,11 @@ export function useSettingsActions({
       buildMcpToolSchemaImportRequest(mcpToolSchemaForm),
     )) as MCPToolSchemaMutationResponse;
     setMcpConnectorConfig(payload);
+    queryClient.setQueryData(netsecQueryKeys.global.mcpConnectors, payload);
     setSelectedMcpConnectorId(serverId);
     setSelectedMcpToolName(payload.tool_schema?.tool_name || toolName);
     setNotice(
-      L(
-        `已导入 MCP 工具 schema ${serverId}/${toolName}，审核状态：${shortStatusLabel(payload.tool_schema?.review_status)}。`,
-        `Imported MCP tool schema ${serverId}/${toolName}; review ${payload.tool_schema?.review_status || "pending"}.`,
-      ),
+      L("generated.importedMcpToolSchemaReview", { value1: serverId, value2: toolName, value3: shortStatusLabel(payload.tool_schema?.review_status), value4: payload.tool_schema?.review_status || "pending" }),
     );
     if (currentEngagementId) {
       await inspectAgentToolCatalog();
@@ -285,13 +281,11 @@ export function useSettingsActions({
       buildMcpToolSchemaReviewRequest(mcpToolSchemaForm),
     )) as MCPToolSchemaMutationResponse;
     setMcpConnectorConfig(payload);
+    queryClient.setQueryData(netsecQueryKeys.global.mcpConnectors, payload);
     setSelectedMcpConnectorId(serverId);
     setSelectedMcpToolName(payload.tool_schema?.tool_name || toolName);
     setNotice(
-      L(
-        `已审核 MCP 工具 schema ${serverId}/${toolName}，可用性：${shortStatusLabel(payload.tool_schema?.availability)}。`,
-        `Reviewed MCP tool schema ${serverId}/${toolName}; availability ${payload.tool_schema?.availability || "unknown"}.`,
-      ),
+      L("generated.reviewedMcpToolSchemaAvailability", { value1: serverId, value2: toolName, value3: shortStatusLabel(payload.tool_schema?.availability), value4: payload.tool_schema?.availability || "unknown" }),
     );
     if (currentEngagementId) {
       await inspectAgentToolCatalog();
@@ -306,8 +300,9 @@ export function useSettingsActions({
     }
     const payload = (await api.deleteMcpToolSchema(serverId, toolName)) as MCPToolSchemaMutationResponse;
     setMcpConnectorConfig(payload);
+    queryClient.setQueryData(netsecQueryKeys.global.mcpConnectors, payload);
     setSelectedMcpToolName(payload.tool_schemas.find((schema) => schema.server_id === serverId)?.tool_name || "");
-    setNotice(L(`已删除 MCP 工具 schema ${serverId}/${toolName}。`, `Deleted MCP tool schema ${serverId}/${toolName}.`));
+    setNotice(L("generated.deletedMcpToolSchema", { value1: serverId, value2: toolName }));
     if (currentEngagementId) {
       await inspectAgentToolCatalog();
     }
@@ -330,6 +325,9 @@ export function useSettingsActions({
       arguments: parseJsonObject(mcpToolCallForm.argumentsJson, "External MCP call arguments"),
       dry_run: mcpToolCallForm.dryRun,
       confirmed: mcpToolCallForm.confirmed,
+      risk_mode: ["safe_mode", "manual_review", "open_mode"].includes(mcpToolCallForm.riskMode)
+        ? mcpToolCallForm.riskMode
+        : "manual_review",
       actor_id: "operator",
       reason: mcpToolCallForm.reason.trim() || "Operator-reviewed external MCP tool call.",
       timeout_seconds: Number.isFinite(timeoutSeconds) ? Math.max(1, Math.min(120, timeoutSeconds)) : 30,
@@ -337,10 +335,7 @@ export function useSettingsActions({
     })) as MCPExternalToolCallResponse;
     setMcpToolCallResult(payload);
     setNotice(
-      L(
-        `外部 MCP ${serverId}/${toolName}：${shortStatusLabel(payload.status)}（${shortStatusLabel(payload.decision)}）。`,
-        `External MCP ${serverId}/${toolName}: ${payload.status} (${payload.decision}).`,
-      ),
+      L("generated.externalMcp.7b150c07", { value1: serverId, value2: toolName, value3: shortStatusLabel(payload.status), value4: shortStatusLabel(payload.decision), value5: payload.status, value6: payload.decision }),
     );
     await refreshEngagement(currentEngagementId);
   }

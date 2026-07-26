@@ -21,11 +21,6 @@ import type {
 export const STORAGE_KEY = "netsec.v2.currentEngagementId";
 export const CONVERSATION_STORAGE_KEY = "netsec.v2.currentConversationId";
 export const RISK_MODES = ["safe_mode", "manual_review", "open_mode"];
-export const RISK_MODE_LABELS: Record<string, Record<"zh-CN" | "en-US", string>> = {
-  safe_mode: { "zh-CN": "安全模式", "en-US": "Safe mode" },
-  manual_review: { "zh-CN": "人工审核模式", "en-US": "Manual review" },
-  open_mode: { "zh-CN": "开放模式", "en-US": "Open mode" },
-};
 export const CLAIM_LEVELS = ["none", "candidate", "attempted", "vulnerability", "rce", "command_primitive", "l4", "l5"];
 export const KNOWLEDGE_STATUSES = ["active", "draft", "disabled", "deprecated", "rejected"];
 export const SKILL_STATUSES = ["approved", "draft", "deprecated", "rejected"];
@@ -38,6 +33,7 @@ export const MODEL_AGENT_ROLES: ModelAgentRole[] = [
   "host_pentest",
   "knowledge",
   "skill_distiller",
+  "skill_reviewer",
   "evidence_judge",
 ];
 
@@ -53,6 +49,7 @@ export const RUNTIME_WORKER_KINDS = [
   "knowledge_retriever",
   "skill_loader",
   "skill_distiller",
+  "skill_reviewer",
   "evidence_judge",
 ];
 
@@ -138,6 +135,7 @@ export const ROLE_LABELS: Record<ModelAgentRole, string> = {
   host_pentest: "Host Pentest Agent",
   knowledge: "Knowledge",
   skill_distiller: "Skill Distiller",
+  skill_reviewer: "Skill Reviewer",
   evidence_judge: "Evidence Judge",
 };
 
@@ -149,20 +147,12 @@ export const QUOTA_KEYS: Array<keyof LayeredQuotas> = [
   "deep_test_targets",
 ];
 
-export const QUOTA_LABELS: Record<keyof LayeredQuotas, string> = {
-  passive_candidates: "Passive candidates",
-  dns_verification: "DNS verification",
-  http_probe: "HTTP probes",
-  port_scan: "Port scans",
-  deep_test_targets: "Deep-test targets",
-};
-
-export const QUOTA_LABELS_ZH: Record<keyof LayeredQuotas, string> = {
-  passive_candidates: "被动候选资产",
-  dns_verification: "DNS 验证",
-  http_probe: "HTTP 探测",
-  port_scan: "端口扫描",
-  deep_test_targets: "深度测试目标",
+export const QUOTA_LABEL_KEYS: Record<keyof LayeredQuotas, string> = {
+  passive_candidates: "scope.quota.passiveCandidates",
+  dns_verification: "scope.quota.dnsVerification",
+  http_probe: "scope.quota.httpProbes",
+  port_scan: "scope.quota.portScans",
+  deep_test_targets: "scope.quota.deepTestTargets",
 };
 
 export const DEFAULT_QUOTAS: LayeredQuotas = {
@@ -571,18 +561,62 @@ export function preferredRuntimeSession(snapshot?: AgentRuntimeSnapshot | null, 
   return sessions.find((session) => ["active", "paused", "planned"].includes(session.status)) || sessions[0] || null;
 }
 
-export function preferredRuntimeTaskId(snapshot?: AgentRuntimeSnapshot | null, selectedTaskId = ""): string {
+const RUNTIME_FOCUS_STATUS_RANK: Record<string, number> = {
+  waiting_user: 0,
+  awaiting_user: 0,
+  blocked: 1,
+  deferred: 1,
+  failed: 1,
+  running: 2,
+  leased: 2,
+  ready: 3,
+  queued: 3,
+  planned: 4,
+  active: 4,
+  completed: 5,
+  succeeded: 5,
+  cancelled: 6,
+  canceled: 6,
+};
+
+export function preferredRuntimeTaskId(
+  snapshot?: AgentRuntimeSnapshot | null,
+  selectedTaskId = "",
+  sessionId = "",
+): string {
   if (!snapshot?.tasks?.length) {
     return "";
   }
-  const session = preferredRuntimeSession(snapshot, selectedTaskId);
-  if (session?.root_task_id && snapshot.tasks.some((task) => task.task_id === session.root_task_id)) {
-    return session.root_task_id;
+  const selected = selectedTaskId
+    ? snapshot.tasks.find((task) => task.task_id === selectedTaskId) || null
+    : null;
+  const session = sessionId
+    ? snapshot.sessions.find((item) => item.session_id === sessionId) || null
+    : preferredRuntimeSession(snapshot, selectedTaskId);
+  const sessionTasks = session
+    ? snapshot.tasks.filter((task) => task.session_id === session.session_id)
+    : snapshot.tasks;
+  if (!sessionTasks.length) {
+    return selected?.task_id || snapshot.current_task_id || snapshot.tasks[0]?.task_id || "";
   }
-  if (snapshot.current_task_id && snapshot.tasks.some((task) => task.task_id === snapshot.current_task_id)) {
-    return snapshot.current_task_id;
+  const selectedRank = selected ? (RUNTIME_FOCUS_STATUS_RANK[selected.status] ?? 4) : Number.POSITIVE_INFINITY;
+  if (selected && selected.session_id === session?.session_id && selectedRank < 5) {
+    const strongerCandidate = sessionTasks.some(
+      (task) => (RUNTIME_FOCUS_STATUS_RANK[task.status] ?? 4) < selectedRank,
+    );
+    if (!strongerCandidate) {
+      return selected.task_id;
+    }
   }
-  return snapshot.tasks[0]?.task_id || "";
+  return [...sessionTasks]
+    .sort((left, right) => {
+      const statusDelta = (RUNTIME_FOCUS_STATUS_RANK[left.status] ?? 4) - (RUNTIME_FOCUS_STATUS_RANK[right.status] ?? 4);
+      if (statusDelta) return statusDelta;
+      const leftNode = String(left.metadata?.host_stage_node || "");
+      const rightNode = String(right.metadata?.host_stage_node || "");
+      if (Boolean(leftNode) !== Boolean(rightNode)) return leftNode ? -1 : 1;
+      return right.priority - left.priority || right.updated_at.localeCompare(left.updated_at);
+    })[0]?.task_id || session?.root_task_id || snapshot.current_task_id || snapshot.tasks[0]?.task_id || "";
 }
 
 export interface HostStageProgressSummary {
@@ -643,15 +677,16 @@ export function json(value: unknown): string {
   return JSON.stringify(value, null, 2);
 }
 
-export function summarizeHandoffPackage(value: unknown, L: (zh: string, en: string) => string): string {
+export function summarizeHandoffPackage(value: unknown, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
   const payload = value as {
     handoffs?: Array<{ target?: { host?: string | null; ip?: string | null; url?: string | null; asset_id?: string | null }; skill_refs?: string[] }>;
     host_runs?: Array<{ run_id?: string; target_host?: string | null; target_ip?: string | null; target_url?: string | null; status?: string }>;
-    invocations?: Array<{ command?: string[] }>;
+    execution_plans?: Array<{ run_id?: string; graph_entrypoint?: string; execution_backend?: string }>;
     model_provider?: { provider?: string; model?: string };
   };
   const handoffs = payload.handoffs || [];
   const hostRuns = payload.host_runs || [];
+  const executionPlans = payload.execution_plans || [];
   const targets = handoffs
     .map((handoff) => handoff.target?.url || handoff.target?.host || handoff.target?.ip || handoff.target?.asset_id || "")
     .filter(Boolean);
@@ -660,14 +695,15 @@ export function summarizeHandoffPackage(value: unknown, L: (zh: string, en: stri
     .filter(Boolean);
   const skillRefs = Array.from(new Set(handoffs.flatMap((handoff) => handoff.skill_refs || [])));
   const lines = [
-    `## ${hostRuns.length ? L("Host run 已创建", "Host run created") : L("Host Handoff 预览", "Host handoff preview")}`,
+    `## ${hostRuns.length ? L("generated.hostRunCreated") : L("generated.hostHandoffPreview")}`,
     "",
-    `- ${L("交接目标", "Targets")}: ${(targets.length ? targets : runTargets).slice(0, 6).join(", ") || "-"}`,
-    `- ${L("Handoff 数量", "Handoffs")}: ${handoffs.length}`,
-    `- ${L("Host run", "Host runs")}: ${hostRuns.length || L("尚未创建", "not created yet")}`,
-    `- ${L("加载 Skill", "Loaded Skills")}: ${skillRefs.length ? skillRefs.join(", ") : "-"}`,
-    `- ${L("模型路线", "Model route")}: ${payload.model_provider?.provider || "-"}/${payload.model_provider?.model || "-"}`,
-    `- ${L("下一步", "Next step")}: ${L("在 Web 中创建 Host run，并进入 Host 深测页继续 Stage 2。", "Create Host runs in the Web UI and continue Stage 2 from the Host workspace.")}`,
+    `- ${L("generated.targets")}: ${(targets.length ? targets : runTargets).slice(0, 6).join(", ") || "-"}`,
+    `- ${L("generated.handoffs")}: ${handoffs.length}`,
+    `- ${L("generated.hostRuns")}: ${hostRuns.length || L("generated.notCreatedYet")}`,
+    `- ${L("generated.executionBackend")}: ${executionPlans[0]?.execution_backend || "langgraph_agent_worker"}`,
+    `- ${L("generated.loadedSkills")}: ${skillRefs.length ? skillRefs.join(", ") : "-"}`,
+    `- ${L("generated.modelRoute")}: ${payload.model_provider?.provider || "-"}/${payload.model_provider?.model || "-"}`,
+    `- ${L("generated.nextStep")}: ${L("generated.createHostRunsInTheWebUiAndContinueStage2From")}`,
   ];
   return lines.join("\n");
 }

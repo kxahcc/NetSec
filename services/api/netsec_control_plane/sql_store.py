@@ -537,6 +537,7 @@ class SqlControlPlaneStore:
         mission_id: str | None = None,
         conversation_id: str | None = None,
         graph_run_id: str | None = None,
+        evidence_refs: tuple[EvidenceReference, ...] = (),
     ) -> AgentEvent:
         with self.engine.begin() as conn:
             self._get_engagement(conn, engagement_id)
@@ -550,6 +551,7 @@ class SqlControlPlaneStore:
                 mission_id=mission_id,
                 conversation_id=conversation_id,
                 graph_run_id=graph_run_id,
+                evidence_refs=evidence_refs,
             )
 
     def create_host_run(self, record: HostRunRecord, *, actor: str = "control_plane") -> HostRunRecord:
@@ -628,7 +630,8 @@ class SqlControlPlaneStore:
                     "handoff_id": record.handoff.handoff_id,
                     "status": record.status.value,
                     "execution_requested": record.execution_requested,
-                    "process_id": record.process_id,
+                    "execution_backend": record.execution_backend,
+                    "resume_checkpoint_id": record.resume_checkpoint_id,
                     "exit_code": record.exit_code,
                     "message": record.last_message,
                     **(payload or {}),
@@ -786,6 +789,7 @@ class SqlControlPlaneStore:
         mission_id: str | None = None,
         conversation_id: str | None = None,
         graph_run_id: str | None = None,
+        evidence_refs: tuple[EvidenceReference, ...] = (),
     ) -> AgentEvent:
         if not self._engagement_exists(conn, engagement_id):
             raise ContractViolation(f"unknown engagement {engagement_id}")
@@ -799,6 +803,7 @@ class SqlControlPlaneStore:
             actor=actor,
             event_type=event_type,
             payload=payload,
+            evidence_refs=evidence_refs,
         )
         conn.execute(
             events.insert().values(

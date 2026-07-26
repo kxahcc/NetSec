@@ -1,46 +1,292 @@
 from __future__ import annotations
 
+import json
+import mimetypes
+import os
+import re
+import threading
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-from .models import NetSecSkill, SkillRecommendation, SkillRecommendationContext, SkillStatus
+from .learning import SkillLearningStore
+from .models import NetSecSkill, SkillKind, SkillRecommendation, SkillRecommendationContext, SkillStatus
+
+
+STANDARD_SKILL_NAME_PATTERN = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$")
+LOADABLE_SKILL_RESOURCE_SUFFIXES = frozenset(
+    {".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".csv", ".xml", ".html", ".py", ".sh", ".ps1", ".js", ".ts"}
+)
+SKILL_RESOURCE_MAX_BYTES = 2 * 1024 * 1024
+SKILL_RESOURCE_MAX_FILES = 256
+SKILL_RESOURCE_IGNORED_PARTS = frozenset({".git", "__pycache__", "node_modules"})
+
+
+class SkillAvailabilityStore:
+    """Small persisted overlay for global Skill visibility.
+
+    Publication state and Agent visibility are different concerns. A local
+    plugin can remain published on disk while the operator hides it from every
+    Agent catalog, and re-enabling it must not rewrite a downloaded SKILL.md.
+    """
+
+    def __init__(self, path: str | Path = "runtime/config/skill-availability.json") -> None:
+        self.path = Path(path)
+        self._lock = threading.RLock()
+
+    def is_enabled(self, skill_name: str) -> bool:
+        return skill_name.strip().lower() not in self.disabled_names()
+
+    def disabled_names(self) -> frozenset[str]:
+        with self._lock:
+            payload = self._read()
+        return frozenset(str(item).strip().lower() for item in payload.get("disabled_skills", ()) if str(item).strip())
+
+    def set_enabled(self, skill_name: str, enabled: bool) -> None:
+        normalized = skill_name.strip().lower()
+        if not normalized:
+            raise ValueError("skill name is required")
+        with self._lock:
+            payload = self._read()
+            disabled = {str(item).strip().lower() for item in payload.get("disabled_skills", ()) if str(item).strip()}
+            if enabled:
+                disabled.discard(normalized)
+            else:
+                disabled.add(normalized)
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            next_payload = {
+                "schema_version": "netsec.skill_availability/1",
+                "disabled_skills": sorted(disabled),
+            }
+            temporary = self.path.with_suffix(f"{self.path.suffix}.tmp")
+            temporary.write_text(json.dumps(next_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            os.replace(temporary, self.path)
+
+    def _read(self) -> dict[str, Any]:
+        if not self.path.exists():
+            return {"schema_version": "netsec.skill_availability/1", "disabled_skills": []}
+        try:
+            payload = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return {"schema_version": "netsec.skill_availability/1", "disabled_skills": []}
+        return payload if isinstance(payload, dict) else {"disabled_skills": []}
 
 
 class SkillRegistry:
-    def __init__(self, root: str | Path | None = None, *, extra_roots: tuple[str | Path, ...] = ()) -> None:
+    def __init__(
+        self,
+        root: str | Path | None = None,
+        *,
+        extra_roots: tuple[str | Path, ...] = (),
+        learning_store: SkillLearningStore | None = None,
+        availability_store: SkillAvailabilityStore | None = None,
+        plugin_root: str | Path | None = None,
+        minimum_learning_samples: int = 3,
+    ) -> None:
         if root is None:
             roots = (default_runtime_approved_skills_root(), default_skills_root(), *tuple(Path(item) for item in extra_roots))
         else:
             roots = (Path(root), *tuple(Path(item) for item in extra_roots))
         self.roots = tuple(dict.fromkeys(roots))
         self.root = self.roots[0]
+        self.learning_store = learning_store
+        self.availability_store = availability_store or SkillAvailabilityStore()
+        self.plugin_root = Path(plugin_root) if plugin_root is not None else (Path(root) if root is not None else default_skills_root())
+        # The checked-in ``skills/`` directory is the operator's plugin
+        # directory. A package copied there must not gain the stronger
+        # "distilled experience" meaning from upstream frontmatter. Experience
+        # is reserved for runs distilled and published by this system.
+        self._enforce_plugin_directory_kind = root is None or plugin_root is not None
+        self.minimum_learning_samples = max(1, minimum_learning_samples)
+
+    def bind_learning_store(self, learning_store: SkillLearningStore) -> None:
+        """Attach the observed-outcome store used for cross-run ranking.
+
+        Binding is explicit so injected registries and the application
+        lifecycle share one append-only signal store instead of silently
+        reading a different runtime directory.
+        """
+
+        self.learning_store = learning_store
 
     def list_skills(
         self,
         *,
         statuses: tuple[SkillStatus, ...] = (SkillStatus.APPROVED,),
+        include_disabled: bool = False,
     ) -> tuple[NetSecSkill, ...]:
         loaded: list[NetSecSkill] = []
-        seen: set[tuple[str, str, str]] = set()
+        seen: set[tuple[str, str]] = set()
         for root in self.roots:
             if not root.exists():
                 continue
             for skill_path in sorted(root.glob("**/SKILL.md")):
-                skill = load_skill_file(skill_path)
-                key = (skill.name, skill.version, skill.status.value)
-                if skill.status in statuses and key not in seen:
+                if any(
+                    part.startswith(".") or part in SKILL_RESOURCE_IGNORED_PARTS
+                    for part in skill_path.relative_to(root).parts
+                ):
+                    continue
+                try:
+                    skill = load_skill_file(skill_path)
+                except (OSError, ValueError, TypeError, yaml.YAMLError):
+                    continue
+                if self._enforce_plugin_directory_kind and _is_within(skill_path, self.plugin_root):
+                    skill = skill.model_copy(update={"kind": SkillKind.PLUGIN})
+                key = (skill.name, skill.version)
+                if (
+                    skill.status in statuses
+                    and key not in seen
+                    and (include_disabled or self.availability_store.is_enabled(skill.name))
+                ):
                     loaded.append(skill)
                     seen.add(key)
         return tuple(sorted(loaded, key=lambda item: (item.name, item.version)))
+
+    def get_skill(self, name: str, *, include_disabled: bool = False) -> NetSecSkill:
+        normalized = name.strip().lower()
+        matches = [
+            skill
+            for skill in self.list_skills(statuses=(SkillStatus.APPROVED,), include_disabled=include_disabled)
+            if skill.name == normalized
+        ]
+        if not matches:
+            raise FileNotFoundError(f"Skill not found: {name}")
+        return matches[-1]
+
+    def is_enabled(self, name: str) -> bool:
+        return self.availability_store.is_enabled(name)
+
+    def set_enabled(self, name: str, enabled: bool) -> NetSecSkill:
+        skill = self.get_skill(name, include_disabled=True)
+        self.availability_store.set_enabled(skill.name, enabled)
+        return skill
+
+    def create_plugin(
+        self,
+        *,
+        name: str,
+        description: str,
+        body: str,
+        replace_existing: bool = False,
+    ) -> tuple[NetSecSkill, Path]:
+        """Create a conventional local Agent Skill under the configured plugin root."""
+
+        normalized_name = name.strip().lower()
+        if not STANDARD_SKILL_NAME_PATTERN.fullmatch(normalized_name):
+            raise ValueError("Skill name must use lowercase letters, digits, and hyphens, with at most 64 characters")
+        payload: dict[str, Any] = {
+            "name": normalized_name,
+            "description": description.strip(),
+        }
+        markdown = f"---\n{yaml.safe_dump(payload, sort_keys=False, allow_unicode=True).strip()}\n---\n{body.strip()}\n"
+        skill = load_skill_markdown(markdown)
+        path = self.plugin_root / skill.name / "SKILL.md"
+        if path.exists() and not replace_existing:
+            raise FileExistsError(f"Skill already exists: {skill.name}")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(".md.tmp")
+        temporary.write_text(markdown, encoding="utf-8")
+        os.replace(temporary, path)
+        return load_skill_file(path), path
+
+    def list_resources(self, name: str) -> tuple[dict[str, Any], ...]:
+        skill = self.get_skill(name, include_disabled=True)
+        root = _skill_package_root(skill)
+        resources: list[dict[str, Any]] = []
+        for path in sorted(root.rglob("*")):
+            if len(resources) >= SKILL_RESOURCE_MAX_FILES:
+                break
+            if not path.is_file() or path.name == "SKILL.md":
+                continue
+            relative = path.relative_to(root)
+            if any(part.startswith(".") or part in SKILL_RESOURCE_IGNORED_PARTS for part in relative.parts):
+                continue
+            try:
+                byte_count = path.stat().st_size
+            except OSError:
+                continue
+            suffix = path.suffix.lower()
+            loadable = suffix in LOADABLE_SKILL_RESOURCE_SUFFIXES and byte_count <= SKILL_RESOURCE_MAX_BYTES
+            resources.append(
+                {
+                    "path": relative.as_posix(),
+                    "kind": _skill_resource_kind(relative),
+                    "mime_type": mimetypes.guess_type(path.name)[0] or "application/octet-stream",
+                    "byte_count": byte_count,
+                    "loadable": loadable,
+                }
+            )
+        return tuple(resources)
+
+    def resolve_resource(self, name: str, resource_path: str = "SKILL.md", *, allow_disabled: bool = False) -> Path:
+        skill = self.get_skill(name, include_disabled=allow_disabled)
+        root = _skill_package_root(skill)
+        normalized = resource_path.strip().replace("\\", "/") or "SKILL.md"
+        relative = Path(normalized)
+        if relative.is_absolute() or any(part in {"", ".", ".."} for part in relative.parts):
+            raise ValueError("Skill resource path must be a package-relative path")
+        resolved = (root / relative).resolve()
+        if not resolved.is_relative_to(root.resolve()) or not resolved.is_file():
+            raise FileNotFoundError(f"Skill resource not found: {name}/{normalized}")
+        if resolved.name != "SKILL.md":
+            try:
+                byte_count = resolved.stat().st_size
+            except OSError as exc:
+                raise FileNotFoundError(f"Skill resource not readable: {name}/{normalized}") from exc
+            if resolved.suffix.lower() not in LOADABLE_SKILL_RESOURCE_SUFFIXES or byte_count > SKILL_RESOURCE_MAX_BYTES:
+                raise ValueError(f"Skill resource is not text-loadable: {name}/{normalized}")
+        return resolved
+
+    def read_resource(
+        self,
+        name: str,
+        resource_path: str,
+        *,
+        max_chars: int = 120000,
+        allow_disabled: bool = False,
+    ) -> tuple[dict[str, Any], str]:
+        path = self.resolve_resource(name, resource_path, allow_disabled=allow_disabled)
+        root = _skill_package_root(self.get_skill(name, include_disabled=allow_disabled))
+        content = path.read_text(encoding="utf-8", errors="replace")
+        clipped = content[: max(1, max_chars)]
+        relative = path.relative_to(root)
+        return (
+            {
+                "path": relative.as_posix(),
+                "kind": "skill" if path.name == "SKILL.md" else _skill_resource_kind(relative),
+                "mime_type": mimetypes.guess_type(path.name)[0] or "text/plain",
+                "byte_count": path.stat().st_size,
+                "loadable": True,
+                "truncated": len(clipped) < len(content),
+            },
+            clipped,
+        )
 
     def recommend(self, context: SkillRecommendationContext) -> tuple[SkillRecommendation, ...]:
         recommendations: list[SkillRecommendation] = []
         for skill in self.list_skills(statuses=(SkillStatus.APPROVED,)):
             score, reasons = _score_skill(skill, context)
             if score > 0:
-                recommendations.append(SkillRecommendation(skill=skill, score=score, reasons=tuple(reasons)))
+                summary = self.learning_store.summarize(skill.name, skill.version) if self.learning_store else None
+                ranking_score, learning_reasons = _learning_adjusted_score(
+                    score,
+                    summary,
+                    minimum_samples=self.minimum_learning_samples,
+                )
+                recommendations.append(
+                    SkillRecommendation(
+                        skill=skill,
+                        score=score,
+                        ranking_score=ranking_score,
+                        reasons=tuple((*reasons, *learning_reasons)),
+                        learning_sample_count=summary.run_count if summary else 0,
+                        learning_success_rate=summary.success_rate if summary else 0.0,
+                        learning_evidence_acceptance_rate=summary.evidence_acceptance_rate if summary else 0.0,
+                        learning_failure_categories=summary.failure_categories if summary else {},
+                    )
+                )
+        recommendations = _select_best_version_per_skill(recommendations)
         return tuple(
             sorted(recommendations, key=_recommendation_sort_key)[
                 : context.max_results
@@ -87,11 +333,71 @@ def _split_frontmatter(text: str) -> tuple[dict[str, Any], str]:
 
 def _normalize_frontmatter(frontmatter: dict[str, Any]) -> dict[str, Any]:
     normalized = dict(frontmatter)
+    common_skill = "schema_version" not in normalized
+    if "description" in normalized and "summary" not in normalized:
+        normalized["summary"] = normalized.pop("description")
+    else:
+        normalized.pop("description", None)
+    if "allowed-tools" in normalized and "allowed_tools" not in normalized:
+        normalized["allowed_tools"] = normalized.pop("allowed-tools")
+    normalized.setdefault("schema_version", "v2.skill/1")
+    normalized.setdefault("version", "1.0.0" if common_skill else "0.1.0")
+    raw_tags = normalized.get("tags", ())
+    normalized_tags = (
+        {raw_tags.strip().lower()}
+        if isinstance(raw_tags, str) and raw_tags.strip()
+        else {str(item).strip().lower() for item in raw_tags if str(item).strip()}
+        if isinstance(raw_tags, (list, tuple, set))
+        else set()
+    )
+    inferred_experience = bool(normalized.get("source_run_id") or normalized.get("source_run")) or "distilled" in normalized_tags
+    normalized.setdefault("kind", SkillKind.EXPERIENCE.value if inferred_experience else SkillKind.PLUGIN.value)
+    normalized.setdefault("status", SkillStatus.APPROVED.value if common_skill else SkillStatus.DRAFT.value)
+    normalized.setdefault("title", normalized.get("name"))
+    normalized.setdefault("summary", normalized.get("title") or normalized.get("name") or "Local Agent Skill")
+    normalized.setdefault("applies_to", {})
+    normalized.setdefault("risk", "safe_mode")
+    normalized.setdefault("evidence_requirements", ())
+    normalized.setdefault("tags", ("local-plugin",) if common_skill else ())
+    normalized.setdefault("upstream_refs", ())
     if "review" not in normalized:
-        normalized["review"] = {"sanitized": bool(normalized.pop("sanitized", False))}
+        normalized["review"] = {
+            "sanitized": bool(normalized.pop("sanitized", common_skill)),
+            "reviewed_by": "local-skill-directory" if common_skill else None,
+        }
     if "source_run" in normalized and "source_run_id" not in normalized:
         normalized["source_run_id"] = normalized.pop("source_run")
+    known = set(NetSecSkill.model_fields)
+    extension_metadata = dict(normalized.get("metadata") or {}) if isinstance(normalized.get("metadata"), dict) else {}
+    for key in tuple(normalized):
+        if key not in known:
+            extension_metadata[key] = normalized.pop(key)
+    normalized["metadata"] = extension_metadata
     return normalized
+
+
+def _skill_package_root(skill: NetSecSkill) -> Path:
+    if not skill.path:
+        raise FileNotFoundError(f"Skill package path is unavailable: {skill.name}")
+    path = Path(skill.path)
+    if path.name != "SKILL.md" or not path.exists():
+        raise FileNotFoundError(f"Skill package is unavailable: {skill.name}")
+    return path.parent.resolve()
+
+
+def _is_within(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+    except ValueError:
+        return False
+    return True
+
+
+def _skill_resource_kind(path: Path) -> str:
+    first = path.parts[0].lower() if path.parts else ""
+    if first in {"scripts", "references", "assets", "agents"}:
+        return "agent_metadata" if first == "agents" else first.rstrip("s")
+    return "reference" if path.suffix.lower() in {".md", ".txt"} else "file"
 
 
 def _score_skill(skill: NetSecSkill, context: SkillRecommendationContext) -> tuple[int, list[str]]:
@@ -119,7 +425,7 @@ def _score_skill(skill: NetSecSkill, context: SkillRecommendationContext) -> tup
     return score, reasons
 
 
-def _recommendation_sort_key(item: SkillRecommendation) -> tuple[int, int, int, str, str]:
+def _recommendation_sort_key(item: SkillRecommendation) -> tuple[float, int, int, int, str, str]:
     """Order equally relevant Skills by review quality before slug order.
 
     A published distilled Skill is eligible for reuse, but a curated built-in
@@ -131,7 +437,66 @@ def _recommendation_sort_key(item: SkillRecommendation) -> tuple[int, int, int, 
     skill = item.skill
     is_distilled = "distilled" in skill.tags or skill.name.startswith("distilled-")
     is_curated = bool(skill.review.reviewed_by)
-    return (-item.score, 1 if is_distilled else 0, 0 if is_curated else 1, skill.name, skill.version)
+    return (
+        -(item.ranking_score or float(item.score)),
+        -item.score,
+        1 if is_distilled else 0,
+        0 if is_curated else 1,
+        skill.name,
+        skill.version,
+    )
+
+
+def _learning_adjusted_score(score: int, summary, *, minimum_samples: int) -> tuple[float, tuple[str, ...]]:
+    if summary is None or summary.run_count == 0:
+        return float(score), ()
+    if summary.run_count < minimum_samples:
+        return float(score), (f"learning:insufficient_samples={summary.run_count}",)
+
+    # Bayesian smoothing prevents a handful of perfect runs from dominating
+    # semantic relevance. The confidence ramp reaches full weight at 20 real
+    # observations; failures, blocked runs and excessive tool use reduce the
+    # learned utility and are retained as auditable recommendation reasons.
+    sample_count = summary.run_count
+    smoothed_success = (summary.success_count + 2.0) / (sample_count + 4.0)
+    smoothed_evidence = (summary.evidence_acceptance_count + 2.0) / (sample_count + 4.0)
+    failure_rate = summary.failure_count / sample_count
+    blocked_rate = summary.blocked_count / sample_count
+    efficiency_penalty = min(summary.average_tool_calls / 100.0, 0.35)
+    confidence = min(sample_count / 20.0, 1.0)
+    utility = (
+        (smoothed_success - 0.5) * 3.0
+        + (smoothed_evidence - 0.5) * 2.0
+        - failure_rate * 1.5
+        - blocked_rate * 0.75
+        - efficiency_penalty
+    )
+    ranking_score = max(0.0, float(score) + utility * confidence)
+    reasons = [
+        f"learning:runs={sample_count}",
+        f"learning:success_rate={summary.success_rate:.3f}",
+        f"learning:evidence_acceptance_rate={summary.evidence_acceptance_rate:.3f}",
+    ]
+    if summary.failure_categories:
+        categories = ",".join(f"{name}:{count}" for name, count in sorted(summary.failure_categories.items()))
+        reasons.append(f"learning:failure_categories={categories}")
+    return ranking_score, tuple(reasons)
+
+
+def _select_best_version_per_skill(recommendations: list[SkillRecommendation]) -> list[SkillRecommendation]:
+    """Avoid returning duplicate versions while still using real A/B signals.
+
+    Version comparisons remain observation-driven: no synthetic experiment
+    samples are generated. When multiple approved versions exist, the variant
+    with the strongest learned/relevance score is exposed to the Agent.
+    """
+
+    selected: dict[str, SkillRecommendation] = {}
+    for item in recommendations:
+        current = selected.get(item.skill.name)
+        if current is None or _recommendation_sort_key(item) < _recommendation_sort_key(current):
+            selected[item.skill.name] = item
+    return list(selected.values())
 
 
 def _score_overlap(

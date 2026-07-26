@@ -268,7 +268,6 @@ def _host_stage_framework_summary(value: Any) -> dict[str, Any]:
                 "node_id": str(_dict(task).get("node_id") or ""),
                 "task_id": str(_dict(task).get("task_id") or ""),
                 "status": str(_dict(task).get("status") or ""),
-                "requires_explicit_host_runtime_start": bool(_dict(task).get("requires_explicit_host_runtime_start")),
                 "requires_human_gate": bool(_dict(task).get("requires_human_gate")),
                 "next_action": _clip(_dict(task).get("next_action"), 220),
             }
@@ -597,9 +596,7 @@ def _runtime_stage_task_labels(value: Any, *, limit: int) -> list[str]:
     for item in _list(value)[:limit]:
         task = _dict(item)
         label = f"{task.get('node_id') or task.get('task_id') or 'node'}:{task.get('status') or 'unknown'}"
-        if task.get("requires_explicit_host_runtime_start"):
-            label += ":start_gate"
-        elif task.get("requires_human_gate"):
+        if task.get("requires_human_gate"):
             label += ":human_gate"
         labels.append(_clip(label, 140))
     return labels

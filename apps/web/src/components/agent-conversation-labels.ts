@@ -1,0 +1,633 @@
+import type { ConversationTurnView } from "./agent-conversation-turns";
+
+export function numberField(payload: Record<string, unknown>, ...keys: string[]): number {
+  for (const key of keys) {
+    const value = payload[key];
+    if (Array.isArray(value)) return value.length;
+    if (typeof value === "number") return value;
+    if (typeof value === "string" && value.trim() && !Number.isNaN(Number(value))) return Number(value);
+  }
+  return 0;
+}
+
+export function arrayField(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map((item) => String(item)).filter(Boolean);
+  if (typeof value === "string" && value.trim()) return [value.trim()];
+  return [];
+}
+
+export function journeyStageIndex(phase: string, taskCreated: boolean, hasPlan: boolean): number {
+  const normalized = phase.toLowerCase();
+  if (normalized.includes("report") || normalized.includes("skill") || normalized.includes("knowledge_distill")) return 4;
+  if (normalized.includes("host") || normalized.includes("proof") || normalized.includes("command_primitive") || normalized.includes("poc")) return 3;
+  if (normalized.includes("approval") || normalized.includes("review") || normalized.includes("gate") || normalized.includes("scope")) return 2;
+  if (
+    normalized.includes("asset") ||
+    normalized.includes("surface") ||
+    normalized.includes("recon") ||
+    normalized.includes("dns") ||
+    normalized.includes("waf") ||
+    normalized.includes("validation")
+  ) {
+    return 1;
+  }
+  if (taskCreated && !hasPlan) return 1;
+  return 0;
+}
+
+export function eventTypeLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const labels: Record<string, string> = {
+    "engagement.created": L("generated.engagementCreated"),
+    "assets.ingested": L("generated.candidateAssetsImported"),
+    "operator_intake.committed": L("generated.intakePlanConfirmed"),
+    "operator_intake.planned": L("generated.intakePlanPrepared"),
+    "agent.runtime.task.created": L("generated.agentTaskCreated.0f745835"),
+    "agent.runtime.session.created": L("generated.agentSessionCreated"),
+    "agent.runtime.task.updated": L("generated.agentTaskUpdated"),
+    "agent.runtime.tool_loop.turn": L("generated.toolObservationRecorded"),
+    "knowledge.search.completed": L("generated.knowledgeSearchCompleted"),
+    "skill.recommendation.completed": L("generated.skillRecommendationCompleted"),
+    "host.run.created": L("generated.hostRunCreated.b9e2c15d"),
+    "report.generated": L("generated.reportGenerated"),
+    "agent_runtime.task_created": L("generated.agentSubtaskCreated"),
+    "agent_runtime.host_stage_materialized": L("generated.hostProofLoopMaterialized"),
+    "web_surface.assessed": L("generated.webSurfaceAssessed"),
+    "targets.selected": L("generated.targetsSelected"),
+    "handoffs.previewed": L("generated.hostHandoffPreviewed"),
+    "host_run.prepared": L("generated.hostRunPrepared"),
+    "host_runs.prepared": L("generated.hostRunsPrepared"),
+    "mission.created": L("generated.missionCreated"),
+    "conversation.created": L("generated.conversationCreated"),
+    "graph_run.created": L("generated.agentGraphCreated"),
+    "action_request.created": L("generated.humanReviewRequested"),
+    "action_request.decided": L("generated.humanReviewDecided"),
+    "action_request.execution_started": L("generated.resumingAgent"),
+    "action_request.execution_failed": L("generated.agentResumeFailed"),
+    "action_request.completed": L("generated.reviewedActionCompleted"),
+    "agent_framework.graph_run": L("generated.agentGraphAdvanced"),
+    "agent_runtime.host_stage_run_completed": L("generated.hostAgentAdvanced"),
+    "agent_runtime.host_graph_forked": L("generated.hostConversationForked"),
+    "agent_runtime.session_paused": L("generated.conversationPaused"),
+    "agent_runtime.session_continued": L("generated.conversationContinued"),
+    "agent_runtime.session_forked": L("generated.conversationForked"),
+    "operator.message": L("generated.operatorMessage"),
+  };
+  return labels[value || ""] || cleanText(value || "");
+}
+
+export function actorLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const labels: Record<string, string> = {
+    operator: L("generated.operator"),
+    control_plane: L("generated.controlPlane"),
+    supervisor: "Supervisor",
+    web_asset_intelligence: L("generated.webAssetAgent"),
+    web_asset_agent: L("generated.webAssetAgent"),
+    host_pentest: L("generated.hostPentestAgent"),
+    evidence_judge: "Evidence Judge",
+    skill_distiller: "Skill Distiller",
+    skill_reviewer: L("generated.skillReviewer"),
+    knowledge: "Knowledge",
+    runtime: L("generated.runtime"),
+    worker_pool: L("generated.maintenanceExecution"),
+  };
+  return labels[value || ""] || cleanText(value || "");
+}
+
+export function conversationSummaryLabel(
+  summary: string | null | undefined,
+  eventType: string | null | undefined,
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+): string {
+  const raw = String(summary || "");
+  const text = cleanText(raw);
+  if (!text) return "";
+
+  if (eventType === "engagement.created") {
+    const roots = (/scope roots:\s*(.+)$/i.exec(raw)?.[1]?.trim() || "").replace(/\.$/, "");
+    return L("conversation.summary.engagementCreated", { roots: roots || L("generated.notRecorded") });
+  }
+
+  if (eventType === "assets.ingested") {
+    const assetCount = /Candidate assets ingested:\s*(\d+)/i.exec(raw)?.[1] || "0";
+    const boundaryCount = /boundary assessments recorded:\s*(\d+)/i.exec(raw)?.[1] || /boundary records=(\d+)/i.exec(raw)?.[1] || "0";
+    return L("conversation.summary.assetsIngested", { assetCount, boundaryCount });
+  }
+
+  if (eventType === "operator_intake.committed") {
+    const goal = /Operator intake committed:\s*(.*?);\s*start=/i.exec(raw)?.[1]?.trim();
+    const start = /start=([^;]+)/i.exec(raw)?.[1]?.trim();
+    const intent = /intent=([^;]+)/i.exec(raw)?.[1]?.trim();
+    const targets = /targets=(\d+)/i.exec(raw)?.[1]?.trim();
+    return L("conversation.summary.intakeCommitted", {
+      goal: goal || L("generated.taskGoalRecorded"),
+      phase: phaseLabel(start, L),
+      intent: intentLabel(intent, L),
+      targets: targets || "0",
+    });
+  }
+
+  return text;
+}
+
+export function cleanText(value?: string | null): string {
+  if (!value) return "";
+  return String(value)
+    .replace(
+      /Keep attempted, candidate, vulnerability, command primitive, L4 and L5 claims distinct\./gi,
+      "区分尝试执行、候选信号、漏洞成立、Command Primitive、L4 和 L5 证据层级。",
+    )
+    .replace(
+      /Review Host context, model budget, Skills, Knowledge and tool manifest; then explicitly start the Host runtime\./gi,
+      "检查 Host 上下文、模型预算、Skills、Knowledge 和工具清单；随后在 Agent 对话中继续 Host run。",
+    )
+    .replace(
+      /Use L1 service facts plus cited Knowledge\/Skills for hypothesis generation\./gi,
+      "结合 L1 服务事实、Knowledge 引用和 Skills 生成漏洞假设。",
+    )
+    .replace(
+      /Review ownership\/risk flags, then approve in-scope assets or reject out-of-scope assets\./gi,
+      "复核资产归属和风险标记，然后批准范围内资产或排除范围外资产。",
+    )
+    .replace(
+      /Start prepared Host runs only after checking target, scope, model provider and risk mode\./gi,
+      "检查目标、Scope、模型供应商和风险模式；确认后在 Agent 对话中继续 Host Mission。",
+    )
+    .replace(
+      /Configure the model provider key before starting real Host Agent runs\./gi,
+      "启动真实 Host Agent 前，请先配置模型供应商 API Key。",
+    )
+    .replace(
+      /Start or resume the Host runtime explicitly after reviewing this Host stage plan\./gi,
+      "复核该 Host 阶段计划；需要人工审核的动作会在执行前单独暂停。",
+    )
+    .replace(
+      /Keep this node planned until prerequisite Host stage facts are available\./gi,
+      "等待前置 Host 阶段事实满足后再推进该节点。",
+    )
+    .replace(
+      /Review runtime context, model budget and tool catalog, then explicitly start Host run/gi,
+      "复核运行上下文、模型预算和工具清单，随后在 Agent 对话中继续 Host Mission",
+    )
+    .replace(
+      /Retrieve cited knowledge and avoid injecting uncited raw web content into executable commands\./gi,
+      "检索带引用的知识，避免把未引用的原始网页内容直接注入可执行命令。",
+    )
+    .replace(
+      /Recommend approved Skills before execution; distill successful evidence-backed paths after runs\./gi,
+      "执行前推荐已审核 Skills；运行后把有证据支撑的成功路径沉淀为 Skill。",
+    )
+    .replace(
+      /Probe approved Web\/domain assets for HTTP\/Web\/API\/admin\/login\/exposure surface when the Supervisor selects the Web path\./gi,
+      "当 Supervisor 选择 Web 路径时，对已批准 Web/域名资产执行 HTTP、Web、API、后台、登录和暴露面探测。",
+    )
+    .replace(/invalid_llm_fallback/g, "本地规划器")
+    .replace(/deterministic_fallback/g, "本地规划器")
+    .replace(/Domain-like target in operator request\./g, "从你的描述中识别到的域名目标。")
+    .replace(/URL was explicitly supplied by the operator\./g, "你明确提供的 URL。")
+    .replace(/IP address was explicitly supplied\./g, "你明确提供的 IP。")
+    .replace(/Port was supplied near a host\/IP target\./g, "你在目标附近提供了端口线索。")
+    .replace(/Port was supplied as part of a URL\./g, "URL 中包含端口线索。")
+    .replace(/CIDR notation was explicitly supplied\./g, "你明确提供的 CIDR 范围。")
+    .replace(/ASN notation was explicitly supplied\./g, "你明确提供的 ASN。")
+    .replace(/llm_supervisor/g, "LLM Supervisor")
+    .replace(/web_surface_assessment/g, "Web/API 攻击面识别")
+    .replace(/asset_discovery/g, "资产发现")
+    .replace(/host_pentest_direct_review/g, "Host 深测起点")
+    .replace(/scope_confirmation/g, "Scope 确认")
+    .replace(/operator_intake:commit/g, "确认并创建任务")
+    .replace(/assets:approve_or_reject/g, "审核候选资产")
+    .replace(/passive-discovery:run/g, "执行资产发现")
+    .replace(/web-surface:probe/g, "执行 Web 安全探测")
+    .replace(/handoffs:preview/g, "预览 Host 交接")
+    .replace(/host-runs:prepare/g, "准备 Host 深测")
+    .trim();
+}
+
+export function phaseLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const labels: Record<string, string> = {
+    auto: L("generated.agentDecides"),
+    intake: L("generated.taskPlanning"),
+    operator_intake: L("generated.taskPlanning"),
+    asset_discovery: L("generated.assetDiscovery"),
+    scope_confirmation: L("generated.scopeConfirmation"),
+    asset_review: L("generated.assetReview"),
+    external_asset_discovery: L("generated.externalAssetDiscovery"),
+    passive_recon: L("generated.passiveRecon"),
+    dns_ownership: L("generated.dnsOwnership"),
+    web_surface: L("generated.webSurface"),
+    technology_waf: L("generated.technologyWafCdn"),
+    safe_validation: L("generated.safeValidation"),
+    web_surface_assessment: L("generated.webApiSurfaceAssessment"),
+    web_surface_coverage: L("generated.webApiSurfaceReview"),
+    target_selection: L("generated.targetSelection"),
+    stage2_handoff: L("generated.hostHandoff"),
+    host_handoff: L("generated.hostHandoff"),
+    host_pentest: L("generated.hostPentest"),
+    host_pentest_direct_review: L("generated.hostPentestStart"),
+    host_run_start: L("generated.hostRunStart"),
+    host_pentest_running: L("generated.hostPentestRunning"),
+    host_run_review: L("generated.hostRunReview"),
+    host_context_bootstrap: L("generated.hostContextBootstrap"),
+    l1_service_recheck: L("generated.l1ServiceRecheck"),
+    l2_hypothesis_generation: L("generated.l2Hypothesis"),
+    l3_safe_validation: L("generated.l3SafeValidation"),
+    poc_strategy_selection: L("generated.pocStrategy"),
+    host_high_risk_gate: L("generated.highRiskGate"),
+    command_primitive_verification: L("generated.commandPrimitiveValidation"),
+    l4_control_validation: L("generated.l4ControlValidation"),
+    l5_impact_validation: L("generated.l5ImpactValidation"),
+    host_evidence_judge: L("generated.evidenceJudge"),
+    host_repair_reflection: L("generated.repairReflection"),
+    host_checkpoint_resume: L("generated.checkpointResume"),
+    host_report_recovery: L("generated.reportAndRecovery"),
+    knowledge_retriever: L("generated.knowledgeRetrieval"),
+    skill_loader: L("generated.skillLoading"),
+    evidence_judge: L("generated.evidenceJudge.74d3e73e"),
+    proof_loop: L("generated.proofLoop"),
+    command_primitive: L("generated.commandPrimitiveValidation"),
+    report: L("generated.reporting"),
+  };
+  return labels[value || ""] || cleanText(value || "-");
+}
+
+export function intentLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const labels: Record<string, string> = {
+    external_asset_discovery: L("generated.externalAssetDiscovery"),
+    web_surface_assessment: L("generated.webApiSurfaceAssessment"),
+    direct_host_pentest_review: L("generated.directHostPentest"),
+    mixed_or_unclear: L("generated.mixedOrUnclear"),
+  };
+  return labels[value || ""] || cleanText(value || "-");
+}
+
+export function targetTypeLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const labels: Record<string, string> = {
+    root_domain: L("generated.rootDomain"),
+    subdomain: L("generated.subdomain"),
+    cidr: "CIDR",
+    asn: "ASN",
+    ip: "IP",
+    url: "URL",
+    service: L("generated.service"),
+  };
+  return labels[value || ""] || cleanText(value || "-");
+}
+
+export function roleLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const labels: Record<string, string> = {
+    supervisor: "Supervisor",
+    web_asset_intelligence: L("generated.webAssetAgent"),
+    host_pentest: L("generated.hostPentestAgent"),
+    knowledge: "Knowledge",
+    skill_distiller: "Skill Distiller",
+    skill_reviewer: L("generated.skillReviewer"),
+    evidence_judge: "Evidence Judge",
+  };
+  return labels[value || ""] || cleanText(value || "-");
+}
+
+export function workerLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const labels: Record<string, string> = {
+    passive_recon: L("generated.passiveRecon"),
+    dns_ownership: L("generated.ownership"),
+    web_surface: L("generated.webSurface"),
+    technology_waf: L("generated.technologyWaf"),
+    safe_validation: L("generated.safeValidation"),
+    host_handoff: L("generated.hostHandoff"),
+    host_pentest: L("generated.hostPentest"),
+    knowledge_retriever: "Knowledge",
+    skill_loader: "Skill loader",
+    skill_distiller: "Skill Distiller",
+    skill_reviewer: L("generated.skillReviewer"),
+    evidence_judge: "Evidence Judge",
+    supervisor: "Supervisor",
+  };
+  return labels[value || ""] || cleanText(value || "-");
+}
+
+export function statusLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const labels: Record<string, string> = {
+    planned: L("generated.planned"),
+    ready: L("generated.ready"),
+    active: L("generated.active"),
+    running: L("generated.running"),
+    waiting_user: L("generated.waitingForOperator"),
+    awaiting_user: L("generated.waitingForOperator"),
+    waiting_operator: L("generated.waitingForOperator"),
+    blocked: L("generated.blocked"),
+    deferred: L("generated.deferred"),
+    completed: L("generated.completed"),
+    succeeded: L("generated.succeeded"),
+    failed: L("generated.failed"),
+    error: L("generated.error"),
+    cancelled: L("generated.cancelled"),
+    canceled: L("generated.cancelled"),
+    paused: L("generated.paused.af6dad97"),
+    idle: L("generated.idle"),
+    skipped: L("generated.skipped"),
+  };
+  return labels[value || ""] || cleanText(value || "-");
+}
+
+export function enabledLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const labels: Record<string, string> = {
+    enabled: L("generated.enabled"),
+    disabled: L("generated.disabled"),
+    auto: L("generated.auto"),
+  };
+  return labels[value || ""] || cleanText(value || "-");
+}
+
+export function skillModeLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const labels: Record<string, string> = {
+    auto: L("generated.auto.5d07f7d4"),
+    manual: L("generated.manual"),
+    disabled: L("generated.disabled"),
+  };
+  return labels[value || ""] || cleanText(value || "-");
+}
+
+export function contextStateLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const labels: Record<string, string> = {
+    within_budget: L("generated.withinBudget"),
+    overflow: L("generated.compressed"),
+    unknown: L("generated.unknown"),
+  };
+  return labels[value || ""] || cleanText(value || "unknown");
+}
+
+export function decisionBackendLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const labels: Record<string, string> = {
+    llm: "LLM",
+    langgraph: "LangGraph",
+    deterministic_fallback: L("generated.localPlanner"),
+    invalid_llm_fallback: L("generated.localPlanner.164b639a"),
+  };
+  return labels[value || ""] || cleanText(value || "-");
+}
+
+export function decisionOwnerLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const labels: Record<string, string> = {
+    llm_supervisor: "LLM Supervisor",
+    deterministic_fallback: L("generated.localPlanner"),
+    platform_guard: L("generated.platformGuard"),
+  };
+  return labels[value || ""] || cleanText(value || "-");
+}
+
+export function decisionSpaceLabel(value: string, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const labels: Record<string, string> = {
+    start_asset_discovery: L("generated.startWithDiscovery"),
+    start_web_surface: L("generated.startWithWebSurface"),
+    start_host_pentest: L("generated.startWithHostPentest"),
+    ask_operator_clarification: L("generated.askOperator"),
+  };
+  return labels[value] || cleanText(value);
+}
+
+export function nextActionLabel(value: string, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const labels: Record<string, string> = {
+    "operator_intake:commit": L("generated.confirmAndCreateTask"),
+    "passive-discovery:run": L("generated.runAssetDiscovery"),
+    "assets:approve_or_reject": L("generated.reviewCandidateAssets"),
+    "web-surface:probe": L("generated.runWebSafeProbe"),
+    "skills:recommend": L("generated.recommendSkills"),
+    "handoffs:preview": L("generated.previewHostHandoff"),
+    "host-runs:prepare": L("generated.prepareHostRun"),
+  };
+  if (labels[value]) return labels[value];
+  const normalized = cleanText(value).toLowerCase();
+  if (normalized.includes("ownership/risk") || normalized.includes("approve in-scope assets")) {
+    return L("generated.reviewOwnershipAndRiskFlagsThenApproveInScopeAssets");
+  }
+  if (normalized.includes("proof-loop") && normalized.includes("task")) {
+    return L("generated.materializeAndAdvanceRecoverableHostProofLoopTasks");
+  }
+  if (normalized.includes("start prepared host runs")) {
+    return L("generated.theHostMissionIsScheduledAndWillBeActivatedAutomaticallyByThe");
+  }
+  if (normalized.includes("keep prepared host missions scheduled")) {
+    return L("generated.theHostMissionIsScheduledAndWillBeActivatedAutomaticallyByThe");
+  }
+  if (normalized.includes("host l2 agent") && normalized.includes("work_order_refs")) {
+    return L("generated.generateVulnerabilityHypotheses");
+  }
+  if (normalized.includes("review the runtime report") && normalized.includes("retry")) {
+    return L("generated.reviewBlockerAndRepair");
+  }
+  if (normalized.includes("monitor host runs")) {
+    return L("generated.monitorHostRunsAuditEventsAndTargetBoundEvidence");
+  }
+  if (normalized.includes("configure the model provider")) {
+    return L("generated.configureTheModelProviderAndApiKeyBeforeRealHostAgentExecution");
+  }
+  if (normalized.includes("operator forked runtime session")) {
+    return L("generated.anIndependentBranchWasCreatedFromTheCurrentCheckpointTheOriginalRemains");
+  }
+  if (normalized.includes("operator paused runtime session")) {
+    return L("generated.theSessionIsPausedAndCanBeContinuedWhenReady");
+  }
+  if (normalized.includes("operator continued runtime session")) {
+    return L("generated.theSessionHasResumedFromItsSavedState");
+  }
+  if (normalized.includes("continue the session") && normalized.includes("operator")) {
+    return L("generated.continueTheCurrentSessionWhenReadyOrForkItToExploreAn");
+  }
+  return cleanText(value);
+}
+
+export function runtimeTaskTitleLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const raw = cleanText(value || "");
+  const normalized = raw.toLowerCase();
+  if (normalized === "supervisor runtime orchestration") return L("generated.testOrchestration");
+  if (/^fork:\s*supervisor runtime orchestration$/i.test(raw)) return L("generated.testBranch");
+  if (normalized.includes("web asset") && normalized.includes("orchestration")) return L("generated.webAssetOrchestration");
+  if (normalized.includes("host") && normalized.includes("proof")) return "Host proof-loop";
+  return raw;
+}
+
+export function operationLabel(value: string, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const labels: Record<string, string> = {
+    continue_session: L("generated.continueSession"),
+    pause_session: L("generated.pauseSession"),
+    fork_session: L("generated.forkSession"),
+    load_cockpit: L("generated.loadSession"),
+    load_envelope: L("generated.viewExecutionSummary"),
+    dispatch_once: L("generated.dispatchOnce"),
+    tick_worker_pool: L("generated.continueAgent"),
+  };
+  return labels[value] || cleanText(value);
+}
+
+export function optionLabel(value: string, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const labels: Record<string, string> = {
+    create_engagement: L("generated.createTask"),
+    edit_scope: L("generated.editScope"),
+    cancel: L("generated.cancel"),
+    open_model_config: L("generated.configureModel"),
+    continue_dry_run_only: L("generated.dryRunOnly"),
+    auto_recommend: L("generated.autoRecommend"),
+    manual_select: L("generated.manualSelect"),
+    skip: L("generated.skip"),
+    use_current_catalog: L("generated.useCurrentCatalog"),
+    import_more_knowledge: L("generated.importKnowledge"),
+    reindex: L("generated.reindex"),
+    direct_http_ready: L("generated.webCitationsReady"),
+    dry_run_plan: L("generated.dryRunPlan"),
+    run_passive_connectors: L("generated.runDiscovery"),
+    skip_to_manual_assets: L("generated.manualAssets"),
+    approve_then_dry_run_probe: L("generated.approveThenDryRun"),
+    approve_then_run_safe_probe: L("generated.approveThenProbe"),
+    edit_assets: L("generated.editAssets"),
+    create_candidate_and_review: L("generated.createCandidate"),
+    optional_web_probe_first: L("generated.optionalWebProbe"),
+    keep_port_hints: L("generated.keepPortHints"),
+    remove_port_hints: L("generated.removePortHints"),
+  };
+  return labels[value] || cleanText(value);
+}
+
+export function confirmationTitle(
+  title: string,
+  actionType: string,
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+): string {
+  const labels: Record<string, string> = {
+    confirm_scope: L("generated.confirmScope"),
+    configure_model: L("generated.configureModelRoute"),
+    select_skills: L("generated.selectSkills"),
+    connect_knowledge: L("generated.connectKnowledge"),
+    run_passive_discovery: L("generated.assetDiscovery"),
+    approve_assets: L("generated.assetApproval"),
+    run_web_surface_probe: L("generated.webSafeProbe"),
+    prepare_host_handoff: L("generated.prepareHostHandoff"),
+    inspect_host_recovery: L("generated.inspectHostAgentRecoveryState"),
+    sync_host_evidence: L("generated.syncOrRepairHostEvidence"),
+  };
+  return labels[actionType] || cleanText(title);
+}
+
+export function confirmationSummary(
+  summary: string,
+  actionType: string,
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+): string {
+  const labels: Record<string, string> = {
+    confirm_scope: L("generated.confirmTheseTargetsAreAuthorizedUnapprovedAssetsWillNotBeActivelyTested"),
+    configure_model: L("generated.checkProviderApiKeyAndRoleModelRoutes"),
+    select_skills: L("generated.useRecommendationsOrManuallySelectSkillsForThisRun"),
+    connect_knowledge: L("generated.knowledgeIsConnectedByDefaultImportSourcesOrRebuildTheIndexIf"),
+    run_passive_discovery: L("generated.runExternalDiscoveryFirstResultsEnterTheCandidateList"),
+    run_web_surface_probe: L("generated.afterAssetApprovalRunNonDestructiveWebApiProbes"),
+    prepare_host_handoff: L("generated.directIpPortCanStartHostPentestWhileStayingLockedToThe"),
+    inspect_host_recovery: L("generated.inspectLogsModelAndToolReadinessCreateANewHostRunFrom"),
+    sync_host_evidence: L("generated.synchronizeLocalHostEvidenceOnlyDoNotInferSuccessWithoutTargetBound"),
+    approve_assets: L("generated.approveCandidateAssetsPortsOrPathsForTheNextStage"),
+  };
+  return labels[actionType] || cleanText(summary);
+}
+
+export function actionRiskLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const labels: Record<string, string> = {
+    low: L("generated.low"),
+    medium: L("generated.medium"),
+    high: L("generated.high"),
+    local_environment: L("generated.localEnvironment"),
+    high_risk_gate: L("generated.highRiskGate.ab2d39ee"),
+  };
+  return labels[value || ""] || cleanText(value || "-");
+}
+
+export function failureCategoryLabel(value: string, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const labels: Record<string, string> = {
+    dependency_missing: L("generated.dependencyMissing"),
+    target_unreachable: L("generated.targetUnreachable"),
+    auth_failed: L("generated.authFailed"),
+    tool_misuse: L("generated.toolMisuse"),
+    evidence_insufficient: L("generated.evidenceInsufficient"),
+  };
+  const normalized = String(value || "").toLowerCase();
+  return labels[normalized] || normalized.replace(/_/g, " ");
+}
+
+export function roleTitle(role: ConversationTurnView["role"], L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  if (role === "operator") return L("generated.you");
+  if (role === "tool") return L("generated.tool");
+  if (role === "gate") return L("generated.operatorGate");
+  if (role === "system") return L("generated.system");
+  return "Agent";
+}
+
+export function avatarLabel(role: ConversationTurnView["role"]): string {
+  if (role === "operator") return "U";
+  if (role === "tool") return "T";
+  if (role === "gate") return "!";
+  if (role === "system") return "S";
+  return "A";
+}
+
+export function toneLabel(tone: string, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  return (
+    {
+      ok: L("generated.ok"),
+      warn: L("generated.warn"),
+      neutral: L("generated.neutral"),
+      danger: L("generated.danger"),
+      ready: L("generated.ready.a30bca2a"),
+    }[tone] || tone
+  );
+}
+
+export function formatTime(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString();
+}
+
+export function toolName(call: Record<string, unknown>): string {
+  return String(call.tool_id || call.name || call.tool_name || call.call_id || "tool");
+}
+
+export function toolStatus(call: Record<string, unknown>): string {
+  return String(call.status || call.result_status || call.state || "planned");
+}
+
+export function toolCommand(call: Record<string, unknown>): string {
+  const command = call.command || call.cmd || call.shell_command;
+  if (typeof command === "string") return command;
+  const args = call.args || call.arguments || call.input;
+  if (Array.isArray(args)) return args.map((item) => String(item)).join(" ");
+  if (args && typeof args === "object") {
+    const record = args as Record<string, unknown>;
+    const nestedCommand = record.command || record.cmd || record.shell_command;
+    if (typeof nestedCommand === "string") return nestedCommand;
+    const argv = record.argv;
+    if (Array.isArray(argv)) return argv.map((item) => String(item)).join(" ");
+  }
+  return "";
+}
+
+export function toolInputSummary(call: Record<string, unknown>): string {
+  const input = call.args || call.arguments || call.input || call.params;
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    return "";
+  }
+  const record = input as Record<string, unknown>;
+  const pairs = Object.entries(record)
+    .filter(([key, value]) => value !== undefined && value !== null && !["api_key", "password", "secret", "token"].some((needle) => key.toLowerCase().includes(needle)))
+    .slice(0, 4)
+    .map(([key, value]) => `${key}: ${typeof value === "object" ? JSON.stringify(value).slice(0, 80) : String(value)}`);
+  return pairs.length ? pairs.join(" · ") : "";
+}
+
+export function toolOutputSummary(call: Record<string, unknown>): string {
+  const summary = call.summary || call.observation_summary || call.output_summary || call.stderr_tail || call.stdout_tail || call.result;
+  if (typeof summary === "string" && summary.trim()) {
+    return summary.trim();
+  }
+  if (summary && typeof summary === "object") {
+    const record = summary as Record<string, unknown>;
+    return String(record.summary || record.message || record.error || "").trim();
+  }
+  return "";
+}

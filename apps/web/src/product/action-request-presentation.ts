@@ -1,6 +1,6 @@
 import type { ActionRequest } from "../types";
 
-export type ProductLocalizer = (zh: string, en: string) => string;
+export type ProductLocalizer = (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
 
 export type ActionRequestPresentation = {
   title: string;
@@ -10,98 +10,233 @@ export type ActionRequestPresentation = {
   approveLabel: string;
   rejectLabel: string;
   cancelLabel: string;
+  details: Array<{ label: string; value: string }>;
 };
 
 type GateCopy = {
-  title: [string, string];
-  description: [string, string];
-  gateLabel: [string, string];
-  approveLabel?: [string, string];
+  title: string;
+  description: string;
+  gateLabel: string;
+  approveLabel?: string;
 };
 
 const GATE_COPY: Record<string, GateCopy> = {
+  tool_execution: {
+    title: "action.gate.tool.title",
+    description: "action.gate.tool.description",
+    gateLabel: "action.gate.tool.label",
+    approveLabel: "action.gate.tool.approve",
+  },
   scope_confirmation: {
-    title: ["确认授权范围", "Confirm authorized scope"],
-    description: ["请确认任务目标和允许范围。Agent 后续操作只会在本次授权边界内推进。", "Confirm the targets and allowed scope. The Agent will remain within this authorized boundary."],
-    gateLabel: ["Scope 确认", "Scope confirmation"],
+    title: "action.gate.scope.title",
+    description: "action.gate.scope.description",
+    gateLabel: "action.gate.scope.label",
   },
   asset_approval: {
-    title: ["审核发现的资产", "Review discovered assets"],
-    description: ["请确认选中的候选资产属于授权范围；批准后 Agent 将继续 Web/API 攻击面探测。", "Confirm that the selected candidates are authorized; the Agent will then continue Web/API surface discovery."],
-    gateLabel: ["资产审核", "Asset approval"],
-    approveLabel: ["批准选中资产", "Approve selected assets"],
+    title: "action.gate.assets.title",
+    description: "action.gate.assets.description",
+    gateLabel: "action.gate.assets.label",
+    approveLabel: "action.gate.assets.approve",
   },
   target_selection: {
-    title: ["选择 Host 深测目标", "Select Host pentest targets"],
-    description: ["请确认要进入第二阶段的目标。每个目标都会创建独立的 Host 任务和会话。", "Confirm the Stage 2 targets. Each target will receive an isolated Host mission and conversation."],
-    gateLabel: ["目标选择", "Target selection"],
-    approveLabel: ["创建 Host 深测任务", "Create Host missions"],
+    title: "action.gate.targets.title",
+    description: "action.gate.targets.description",
+    gateLabel: "action.gate.targets.label",
+    approveLabel: "action.gate.targets.approve",
   },
   host_runtime_start: {
-    title: ["启动 Host Agent", "Start Host Agent"],
-    description: ["目标、模型、Skills、Knowledge 和工具环境已准备好。确认后开始该目标的 Host proof-loop。", "Target, model, Skills, Knowledge and tools are ready. Continue to start the Host proof-loop."],
-    gateLabel: ["Host 启动确认", "Host start review"],
-    approveLabel: ["启动 Host Agent", "Start Host Agent"],
+    title: "action.gate.hostStart.title",
+    description: "action.gate.hostStart.description",
+    gateLabel: "action.gate.hostStart.label",
+    approveLabel: "action.gate.hostStart.approve",
   },
   high_risk_action: {
-    title: ["审核高风险操作", "Review high-risk action"],
-    description: ["Agent 已给出目标、理由和预期证据。请在执行前确认本次高风险操作。", "The Agent supplied the target, rationale and expected evidence. Review this high-risk action before execution."],
-    gateLabel: ["高风险操作", "High-risk action"],
-    approveLabel: ["批准并执行", "Approve and execute"],
+    title: "action.gate.highRisk.title",
+    description: "action.gate.highRisk.description",
+    gateLabel: "action.gate.highRisk.label",
+    approveLabel: "action.gate.highRisk.approve",
   },
   l4_control_validation: {
-    title: ["审核 L4 控制验证", "Review L4 control validation"],
-    description: ["请确认是否继续验证已获得的控制能力；执行结果将绑定目标和证据。", "Confirm whether to validate the acquired control capability; results remain bound to the target and evidence."],
-    gateLabel: ["L4 控制验证", "L4 control validation"],
-    approveLabel: ["继续 L4 验证", "Continue L4 validation"],
+    title: "action.gate.l4.title",
+    description: "action.gate.l4.description",
+    gateLabel: "action.gate.l4.label",
+    approveLabel: "action.gate.l4.approve",
   },
   l5_impact_validation: {
-    title: ["审核 L5 影响验证", "Review L5 impact validation"],
-    description: ["请确认是否继续影响验证。Agent 将保留完整审计记录和证据引用。", "Confirm whether to continue impact validation. The Agent will retain a complete audit and evidence trail."],
-    gateLabel: ["L5 影响验证", "L5 impact validation"],
-    approveLabel: ["继续 L5 验证", "Continue L5 validation"],
+    title: "action.gate.l5.title",
+    description: "action.gate.l5.description",
+    gateLabel: "action.gate.l5.label",
+    approveLabel: "action.gate.l5.approve",
   },
   resume_or_fork: {
-    title: ["选择恢复或分叉", "Choose resume or fork"],
-    description: ["当前执行已停在可恢复检查点。你可以继续原任务，也可以保留原会话并创建独立分支。", "Execution is paused at a durable checkpoint. Resume the original mission or create an isolated branch."],
-    gateLabel: ["Checkpoint 决策", "Checkpoint decision"],
-    approveLabel: ["继续原任务", "Resume mission"],
+    title: "action.gate.resume.title",
+    description: "action.gate.resume.description",
+    gateLabel: "action.gate.resume.label",
+    approveLabel: "action.gate.resume.approve",
+  },
+  host_checkpoint_resume: {
+    title: "action.gate.resume.title",
+    description: "action.gate.resume.description",
+    gateLabel: "action.gate.resume.label",
+    approveLabel: "action.gate.resume.approve",
   },
   evidence_claim_review: {
-    title: ["复核证据结论", "Review evidence claim"],
-    description: ["Evidence Judge 需要你确认当前证据是否足以支持结论，或返回 Agent 补充验证。", "Evidence Judge needs confirmation that the evidence supports the claim, or the Agent should gather more evidence."],
-    gateLabel: ["证据复核", "Evidence review"],
-    approveLabel: ["接受证据结论", "Accept evidence claim"],
+    title: "action.gate.evidence.title",
+    description: "action.gate.evidence.description",
+    gateLabel: "action.gate.evidence.label",
+    approveLabel: "action.gate.evidence.approve",
+  },
+  skill_publication: {
+    title: "action.gate.skillPublication.title",
+    description: "action.gate.skillPublication.description",
+    gateLabel: "action.gate.skillPublication.label",
+    approveLabel: "action.gate.skillPublication.approve",
   },
 };
 
+const GATE_TYPE_ALIASES: Record<string, string> = {
+  host_start: "host_runtime_start",
+  host_agent_start: "host_runtime_start",
+  host_execution_start: "host_runtime_start",
+  checkpoint_resume: "host_checkpoint_resume",
+  host_resume_or_fork: "host_checkpoint_resume",
+  publish_skill: "skill_publication",
+  skill_publish: "skill_publication",
+};
+
 export function actionRequestPresentation(request: ActionRequest, L: ProductLocalizer): ActionRequestPresentation {
-  const copy = GATE_COPY[request.gate_type];
+  const gateType = normalizeGateType(request.gate_type);
+  const copy = GATE_COPY[gateType];
   return {
-    title: copy ? L(...copy.title) : L("需要人工确认", request.title || "Human review required"),
-    description: copy
-      ? L(...copy.description)
-      : L("Agent 正在等待你的决定。展开高级详情可查看原始提议。", request.proposed_action || "The Agent is waiting for your decision."),
-    gateLabel: copy ? L(...copy.gateLabel) : L("人工确认", request.gate_type || "Human review"),
+    title: copy ? L(copy.title) : request.title || L("action.gate.fallback.title"),
+    description: gateDescription(request, gateType, copy, L),
+    gateLabel: copy ? L(copy.gateLabel) : L("action.gate.fallback.label"),
     riskLabel: riskPresentation(request.risk, L),
     approveLabel: request.status === "failed"
-      ? L("重试并继续", "Retry and continue")
+      ? L("generated.retryAndContinue")
       : copy?.approveLabel
-        ? L(...copy.approveLabel)
-        : L("批准并继续", "Approve and continue"),
-    rejectLabel: L("拒绝并重新规划", "Reject and replan"),
-    cancelLabel: L("取消请求", "Cancel request"),
+        ? L(copy.approveLabel)
+        : L("generated.approveAndContinue"),
+    rejectLabel: L("generated.rejectAndReplan"),
+    cancelLabel: L("generated.cancelRequest"),
+    details: gateDetails(request, gateType, L),
   };
 }
 
+function normalizeGateType(gateType: string): string {
+  const normalized = String(gateType || "").trim().toLowerCase();
+  return GATE_TYPE_ALIASES[normalized] || normalized;
+}
+
+function gateDescription(
+  request: ActionRequest,
+  gateType: string,
+  copy: GateCopy | undefined,
+  L: ProductLocalizer,
+): string {
+  const target = actionTargetLabel(request);
+  if (gateType === "host_runtime_start" && target) {
+    return L("action.gate.hostStart.descriptionTarget", { target });
+  }
+  const checkpoint = checkpointLabel(request);
+  if ((gateType === "host_checkpoint_resume" || gateType === "resume_or_fork") && checkpoint) {
+    return L("action.gate.resume.descriptionCheckpoint", { checkpoint });
+  }
+  const skills = skillLabels(request);
+  if (gateType === "skill_publication" && skills.length) {
+    return L("action.gate.skillPublication.descriptionSkills", { skills: skills.join(", ") });
+  }
+  if (copy) return L(copy.description);
+  return request.proposed_action || L("action.gate.fallback.description");
+}
+
+function gateDetails(
+  request: ActionRequest,
+  gateType: string,
+  L: ProductLocalizer,
+): Array<{ label: string; value: string }> {
+  const details: Array<{ label: string; value: string }> = [];
+  const target = actionTargetLabel(request);
+  if (target) details.push({ label: L("action.gate.detail.target"), value: target });
+
+  if (gateType === "host_runtime_start") {
+    if (request.host_run_id) {
+      details.push({ label: L("action.gate.detail.hostRun"), value: request.host_run_id });
+    }
+    details.push({
+      label: L("action.gate.detail.afterApproval"),
+      value: L("action.gate.hostStart.afterApproval"),
+    });
+  }
+
+  if (gateType === "host_checkpoint_resume" || gateType === "resume_or_fork") {
+    const checkpoint = checkpointLabel(request);
+    if (checkpoint) details.push({ label: L("action.gate.detail.checkpoint"), value: checkpoint });
+    details.push({
+      label: L("action.gate.detail.afterApproval"),
+      value: L("action.gate.resume.afterApproval"),
+    });
+  }
+
+  if (gateType === "skill_publication") {
+    const skills = skillLabels(request);
+    if (skills.length) details.push({ label: L("action.gate.detail.skill"), value: skills.join(", ") });
+    details.push({
+      label: L("action.gate.detail.afterApproval"),
+      value: L("action.gate.skillPublication.afterApproval"),
+    });
+  }
+  return details;
+}
+
+function actionTargetLabel(request: ActionRequest): string {
+  const target = request.target;
+  if (!target) return "";
+  if (target.url) return target.url;
+  const host = target.domain || target.ip || "";
+  const port = target.port ? `:${target.port}` : "";
+  const service = target.service ? ` (${target.service})` : "";
+  return host ? `${host}${port}${service}` : target.asset_id || "";
+}
+
+function checkpointLabel(request: ActionRequest): string {
+  const payloads = [request.last_requested_resume_payload, request.resume_payload];
+  const keys = ["checkpoint_id", "resume_from_checkpoint_id", "source_checkpoint_id", "checkpoint"];
+  for (const payload of payloads) {
+    for (const key of keys) {
+      const value = payload?.[key];
+      if (typeof value === "string" && value.trim()) return value.trim();
+    }
+  }
+  return "";
+}
+
+function skillLabels(request: ActionRequest): string[] {
+  const payloads = [request.last_requested_resume_payload, request.resume_payload];
+  const values: string[] = [];
+  for (const payload of payloads) {
+    for (const key of ["skill_name", "draft_name"]) {
+      const value = payload?.[key];
+      if (typeof value === "string" && value.trim()) values.push(value.trim());
+    }
+    const refs = payload?.skill_refs;
+    if (Array.isArray(refs)) {
+      refs.forEach((value) => {
+        if (typeof value === "string" && value.trim()) values.push(value.trim());
+      });
+    }
+  }
+  return [...new Set(values)];
+}
+
 export function riskPresentation(risk: string | null | undefined, L: ProductLocalizer): string {
-  const labels: Record<string, [string, string]> = {
-    low: ["低风险", "Low risk"],
-    medium: ["中风险", "Medium risk"],
-    high: ["高风险", "High risk"],
-    operator_gate: ["需要确认", "Review required"],
-    high_risk_gate: ["高风险确认", "High-risk review"],
+  const labels: Record<string, string> = {
+    low: "generated.lowRisk",
+    medium: "generated.mediumRisk",
+    high: "generated.highRisk",
+    operator_gate: "generated.reviewRequired",
+    high_risk_gate: "generated.highRiskReview",
   };
   const label = labels[risk || ""];
-  return label ? L(...label) : L("需要确认", risk || "Review required");
+  return label ? L(label) : L("generated.reviewRequired");
 }

@@ -10,8 +10,13 @@ export function useConsoleStateGraph({
   locale: Locale;
   t: (key: string, params?: Record<string, string | number | boolean>) => string;
 }) {
-  const localState = useConsoleLocalState({ locale, t });
-  const remoteState = useConsoleRemoteState();
+  const localState = useConsoleLocalState({ t });
+  const remoteState = useConsoleRemoteState({
+    currentEngagementId: localState.currentEngagementId,
+    selectedMissionId: localState.selectedMissionId,
+    selectedConversationId: localState.selectedConversationId,
+    responseLanguage: locale,
+  });
   const derivedState = useConsoleDerivedState({
     assets: remoteState.assets,
     selectedAssetIds: remoteState.selectedAssetIds,

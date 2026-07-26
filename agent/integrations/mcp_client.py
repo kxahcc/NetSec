@@ -13,6 +13,7 @@ from urllib import request as urllib_request
 from agent.core.models import Scope
 from agent.core.tool_registry import ToolRegistry
 from agent.integrations.mcp import (
+    BOOTSTRAP_TOOL_ID_ORDER,
     call_registered_tool,
     mcp_prompt_content,
     mcp_resource_content,
@@ -73,12 +74,13 @@ class InProcessMCPToolClient:
 
     def list_model_tools(self, *, phase: str | None = None, dynamic_bootstrap: bool = False) -> list[dict[str, Any]]:
         if dynamic_bootstrap:
+            bootstrap_tool_ids = list(BOOTSTRAP_TOOL_ID_ORDER)
             self.session.record_event(
                 "tool_runtime_tools_list",
                 {
                     "phase": phase,
-                    "tool_count": 5,
-                    "tool_ids": ["tool_search", "tool_detail", "resource_read", "prompt_get", "tool_call"],
+                    "tool_count": len(bootstrap_tool_ids),
+                    "tool_ids": bootstrap_tool_ids,
                     "schema_strategy": "native_bootstrap_dynamic",
                 },
             )

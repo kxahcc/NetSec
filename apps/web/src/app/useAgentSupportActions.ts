@@ -17,7 +17,7 @@ import type {
   ToolResourceReadResponse,
 } from "../types";
 
-type Localized = (zh: string, en: string) => string;
+type Localized = (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
 
 type ProposalForm = {
   toolGroup: string;
@@ -145,10 +145,7 @@ export function useAgentSupportActions({
     setAgentContext(payload);
     setAgentToolCatalog(payload.tool_catalog);
     setAgentContextNotice(
-      L(
-        `${payload.agent_role} 上下文已加载；Agent 可使用当前 Knowledge、Skills、工具目录和 Evidence 要求。`,
-        `${payload.agent_role} context loaded with Knowledge, Skills, tool catalog and evidence requirements.`,
-      ),
+      L("generated.contextLoadedWithKnowledgeSkillsToolCatalogAndEvidenceRequirements", { value1: payload.agent_role }),
     );
   }
 
@@ -171,10 +168,7 @@ export function useAgentSupportActions({
       })) as ToolResourceReadResponse;
       setResourceReadResult(payload);
       setAgentContextNotice(
-        L(
-          `资源读取 ${payload.status}：${mode} ${compact(uri, 54)} / ${payload.returned_line_start || "-"}-${payload.returned_line_end || "-"} / ${payload.byte_count} bytes。`,
-          `Resource ${payload.status}: ${mode} ${compact(uri, 54)} / ${payload.returned_line_start || "-"}-${payload.returned_line_end || "-"} / ${payload.byte_count} bytes.`,
-        ),
+        L("generated.resourceBytes", { value1: payload.status, value2: mode, value3: compact(uri, 54), value4: payload.returned_line_start || "-", value5: payload.returned_line_end || "-", value6: payload.byte_count }),
       );
     } finally {
       setResourceReadBusyUri("");
@@ -198,11 +192,9 @@ export function useAgentSupportActions({
           current_phase: flowState?.current_phase || "report",
         })) as AgentToolCapabilityCatalog);
     setAgentToolCatalog(payload);
+    const gatedCount = payload.gated_tools?.length || 0;
     setAgentContextNotice(
-      L(
-        `工具目录已刷新：${payload.callable_tools.length} 个可调用，${payload.unavailable_tools.length} 个暂不可用。`,
-        `Tool catalog refreshed: ${payload.callable_tools.length} callable / ${payload.unavailable_tools.length} missing.`,
-      ),
+      L("generated.toolCatalogRefreshedCallableGatedMissing", { value1: payload.callable_tools.length, value2: gatedCount, value3: payload.unavailable_tools.length }),
     );
   }
 
@@ -231,10 +223,7 @@ export function useAgentSupportActions({
     })) as AgentProposalEvaluationResponse;
     setProposalEvaluation(payload);
     setAgentContextNotice(
-      L(
-        `Proposal ${payload.decision}：${payload.action_cue} / ${payload.autonomy_mode} / ${compact(payload.agent_context_fingerprint, 16)}。`,
-        `Proposal ${payload.decision}: ${payload.action_cue} / ${payload.autonomy_mode} / ${compact(payload.agent_context_fingerprint, 16)}.`,
-      ),
+      L("generated.proposal.d7864cdb", { value1: payload.decision, value2: payload.action_cue, value3: payload.autonomy_mode, value4: compact(payload.agent_context_fingerprint, 16) }),
     );
   }
 
@@ -246,10 +235,7 @@ export function useAgentSupportActions({
       label: item.priority === "pinned" ? "pinned_memory" : item.priority === "hot" ? "hot_memory" : current.label,
     }));
     setMemoryNotice(
-      L(
-        `已把 ${compact(item.memory_id, 24)} 载入记忆编辑区。`,
-        `Loaded ${compact(item.memory_id, 24)} into the memory editor.`,
-      ),
+      L("generated.loadedIntoTheMemoryEditor", { value1: compact(item.memory_id, 24) }),
     );
   }
 
@@ -270,12 +256,9 @@ export function useAgentSupportActions({
     )) as ConversationMemorySnapshot;
     setConversationMemory(payload);
     setMemoryNotice(
-      L(
-        `会话记忆检索完成：保留 ${payload.metrics.retained_item_count || 0} 条，延后 ${payload.metrics.deferred_item_count || 0} 条。`,
-        `Memory query returned ${payload.metrics.retained_item_count || 0} retained item(s) / ${payload.metrics.deferred_item_count || 0} deferred.`,
-      ),
+      L("generated.memoryQueryReturnedRetainedItemSDeferred", { value1: payload.metrics.retained_item_count || 0, value2: payload.metrics.deferred_item_count || 0 }),
     );
-    setNotice(L("会话记忆已刷新。", "Conversation memory refreshed."));
+    setNotice(L("generated.conversationMemoryRefreshed"));
   }
 
   async function annotateConversationMemory() {
@@ -295,16 +278,10 @@ export function useAgentSupportActions({
     const payload = (await api.annotateConversationMemory(currentEngagementId, body)) as ConversationMemoryMutationResponse;
     setConversationMemory(payload.snapshot);
     setMemoryNotice(
-      L(
-        `已将 ${compact(payload.annotation.source_memory_id, 24)} 标注为 ${payload.annotation.label}。`,
-        `Annotated ${compact(payload.annotation.source_memory_id, 24)} as ${payload.annotation.label}.`,
-      ),
+      L("generated.annotatedAs", { value1: compact(payload.annotation.source_memory_id, 24), value2: payload.annotation.label }),
     );
     setNotice(
-      L(
-        `会话记忆标注已保存：${selectedMemoryItem.memory_id}。`,
-        `Conversation memory annotated for ${selectedMemoryItem.memory_id}.`,
-      ),
+      L("generated.conversationMemoryAnnotatedFor", { value1: selectedMemoryItem.memory_id }),
     );
     await refreshEngagement(currentEngagementId);
   }
@@ -326,10 +303,7 @@ export function useAgentSupportActions({
     )) as ConversationMemorySnapshot;
     setConversationMemory(payload);
     setMemoryNotice(
-      L(
-        `会话记忆已刷新：当前保留 ${payload.metrics.retained_item_count || 0} 条。`,
-        `Conversation memory refreshed: ${payload.metrics.retained_item_count || 0} retained item(s).`,
-      ),
+      L("generated.conversationMemoryRefreshedRetainedItemS", { value1: payload.metrics.retained_item_count || 0 }),
     );
   }
 
@@ -348,10 +322,7 @@ export function useAgentSupportActions({
     })) as FlowEvalResponse;
     setFlowEval(payload);
     setNotice(
-      L(
-        `离线流程评估 ${payload.status}：${payload.metrics.step_count || 0} 个步骤，${payload.metrics.assertion_count || 0} 条断言。`,
-        `Offline flow eval ${payload.status}: ${payload.metrics.step_count || 0} step(s), ${payload.metrics.assertion_count || 0} assertion(s).`,
-      ),
+      L("generated.offlineFlowEvalStepSAssertionS", { value1: payload.status, value2: payload.metrics.step_count || 0, value3: payload.metrics.assertion_count || 0 }),
     );
   }
 

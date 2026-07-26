@@ -90,7 +90,7 @@ export interface UseRuntimeActionsInput {
   runtimeWorkerPoolForm: RuntimeWorkerPoolEditorForm;
   workerPoolPreflightForm: WorkerPoolPreflightForm;
   runtimeSessionForm: RuntimeSessionForm;
-  L: (zh: string, en: string) => string;
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
   setNotice: (message: string) => void;
   setRuntimeNotice: (message: string) => void;
   setRecoveryNotice: (message: string) => void;
@@ -189,7 +189,7 @@ export function useRuntimeActions({
     setRuntimeTaskDraft((current) => runtimeTaskDraftForFocus(task, current));
     setRuntimeTaskUpdate(runtimeTaskUpdateForFocus(task));
     setRuntimeLeaseForm((current) => runtimeLeaseFormForFocus(task, current));
-    setRuntimeNotice(L(`已选择任务：${compact(task.title || task.objective, 72)}。`, `Selected task: ${compact(task.title || task.objective, 72)}.`));
+    setRuntimeNotice(L("generated.selectedTask", { value1: compact(task.title || task.objective, 72) }));
   }
 
   function resetRuntimeTaskDraft() {
@@ -200,7 +200,7 @@ export function useRuntimeActions({
         selectedHostRunId,
       }),
     );
-    setRuntimeNotice(L("任务草稿已根据当前选择重置。", "Task draft reset from the current selection."));
+    setRuntimeNotice(L("generated.taskDraftResetFromTheCurrentSelection"));
   }
 
   async function materializeAgentRuntimePlan(engagementIdOverride = "") {
@@ -211,15 +211,12 @@ export function useRuntimeActions({
     )) as AgentRuntimePlanResponse;
     setAgentRuntime(payload.snapshot);
     setRuntimeNotice(
-      L(
-        `已从运行计划生成 ${payload.created_task_ids.length} 个任务，跳过 ${payload.skipped_task_ids.length} 个。`,
-        `Materialized ${payload.created_task_ids.length} task(s) from the runtime plan; skipped ${payload.skipped_task_ids.length}.`,
-      ),
+      L("generated.materializedTaskSFromTheRuntimePlanSkipped", { value1: payload.created_task_ids.length, value2: payload.skipped_task_ids.length }),
     );
     if (payload.created_task_ids.length) {
       setSelectedRuntimeTaskId(payload.created_task_ids[0]);
     }
-    setNotice(L("已准备 Agent 运行任务。", "Agent runtime tasks are ready."));
+    setNotice(L("generated.agentRuntimeTasksAreReady"));
     await refreshEngagement(engagementId);
   }
 
@@ -238,12 +235,9 @@ export function useRuntimeActions({
       setSelectedRuntimeTaskId(payload.assignments[0].task_id);
     }
     setRuntimeNotice(
-      L(
-        `调度器分配 ${payload.assignments.length} 个任务，并生成 ${payload.materialized_task_ids.length} 个新任务。`,
-        `Scheduler assigned ${payload.assignments.length} task(s), materialized ${payload.materialized_task_ids.length}.`,
-      ),
+      L("generated.schedulerAssignedTaskSMaterialized", { value1: payload.assignments.length, value2: payload.materialized_task_ids.length }),
     );
-    setNotice(L(`调度器已分配 ${payload.assignments.length} 个任务。`, `Runtime scheduler assigned ${payload.assignments.length} task(s).`));
+    setNotice(L("generated.runtimeSchedulerAssignedTaskS", { value1: payload.assignments.length }));
     await refreshEngagement(engagementId);
   }
 
@@ -262,13 +256,17 @@ export function useRuntimeActions({
     if (payload.task_results.length) {
       setSelectedRuntimeTaskId(payload.task_results[0].task_id);
     }
+    const maintenanceWorkerKindsRequired = payload.decision.stop_reason_hint === "maintenance_worker_kinds_required";
     setRuntimeNotice(
-      L(
-        `后台执行完成 ${payload.executed_task_ids.length}/${payload.claimed_task_ids.length} 个已领取任务。`,
-        `Background execution completed ${payload.executed_task_ids.length}/${payload.claimed_task_ids.length} claimed task(s).`,
-      ),
+      maintenanceWorkerKindsRequired
+        ? L("generated.noMaintenanceWorkerWasSelectedSoDiagnosticsDidNotExecuteNormalTask")
+        : L("generated.maintenanceDispatchCompletedClaimedTaskS", { value1: payload.executed_task_ids.length, value2: payload.claimed_task_ids.length }),
     );
-    setNotice(L(`后台执行已完成 ${payload.executed_task_ids.length} 个任务。`, `Background execution completed ${payload.executed_task_ids.length} task(s).`));
+    setNotice(
+      maintenanceWorkerKindsRequired
+        ? L("generated.noMaintenanceWorkerSelectedDiagnosticsDidNotRun")
+        : L("generated.maintenanceDispatchCompletedTaskS", { value1: payload.executed_task_ids.length }),
+    );
     await refreshEngagement(engagementId);
   }
 
@@ -292,12 +290,9 @@ export function useRuntimeActions({
       setSelectedRuntimeTaskId(firstResult.task_id);
     }
     setRuntimeNotice(
-      L(
-        `自动推进在 ${payload.stop_reason} 停止；共 ${payload.dispatches.length} 轮，执行 ${String(payload.metrics.executed_task_count || 0)} 个任务。`,
-        `Auto loop stopped at ${payload.stop_reason}; rounds ${payload.dispatches.length}, executed ${String(payload.metrics.executed_task_count || 0)} task(s).`,
-      ),
+      L("generated.maintenanceLoopStoppedAtRoundsExecutedTaskS", { value1: payload.stop_reason, value2: payload.dispatches.length, value3: String(payload.metrics.executed_task_count || 0) }),
     );
-    setNotice(L(`自动推进已在 ${payload.stop_reason} 停止。`, `Runtime loop stopped at ${payload.stop_reason}.`));
+    setNotice(L("generated.maintenanceLoopStoppedAt", { value1: payload.stop_reason }));
     await refreshEngagement(engagementId);
   }
 
@@ -317,8 +312,8 @@ export function useRuntimeActions({
     )) as AgentRuntimeWorkerPoolUpdateResponse;
     setRuntimeWorkerPool(payload);
     setAgentRuntime(payload.snapshot);
-    setRuntimeNotice(L(`后台执行策略已保存为 ${payload.desired_state}。`, `Background execution policy saved as ${payload.desired_state}.`));
-    setNotice(L(`后台执行当前为 ${payload.desired_state}。`, `Background execution is ${payload.desired_state}.`));
+    setRuntimeNotice(L("generated.advancedMaintenancePolicySavedAs", { value1: payload.desired_state }));
+    setNotice(L("generated.advancedMaintenanceExecutionIs", { value1: payload.desired_state }));
     await refreshEngagement(engagementId);
   }
 
@@ -328,7 +323,7 @@ export function useRuntimeActions({
       actor_id: "worker_pool",
       force: runtimeWorkerPoolForm.forceTick,
       sweep_expired_leases: runtimeWorkerPoolForm.autoReapExpiredLeases,
-      reason: runtimeWorkerPoolForm.forceTick ? "forced manual background execution tick" : "manual background execution tick",
+      reason: runtimeWorkerPoolForm.forceTick ? "forced manual maintenance dispatch tick" : "manual maintenance dispatch tick",
     })) as AgentRuntimeWorkerPoolTickResponse;
     setLastRuntimeWorkerPoolTick(payload);
     setRuntimeWorkerPool(payload.status);
@@ -338,13 +333,10 @@ export function useRuntimeActions({
     }
     setRuntimeNotice(
       payload.executed
-        ? L(
-            `后台执行已推进，并在 ${payload.loop?.stop_reason || "completed"} 停止；恢复 ${payload.expired_task_ids.length} 个过期任务。`,
-            `Background execution advanced and stopped at ${payload.loop?.stop_reason || "completed"}; reaped ${payload.expired_task_ids.length} expired task(s).`,
-          )
-        : L(`后台执行跳过：${payload.skipped_reason}。`, `Background execution skipped: ${payload.skipped_reason}.`),
+        ? L("generated.advancedMaintenanceExecutionAdvancedAndStoppedAtReapedExpiredTaskS", { value1: payload.loop?.stop_reason || "completed", value2: payload.expired_task_ids.length })
+        : L("generated.advancedMaintenanceExecutionSkipped", { value1: payload.skipped_reason }),
     );
-    setNotice(payload.executed ? L("后台执行已推进。", "Background execution advanced.") : L(`后台执行跳过：${payload.skipped_reason}。`, `Background execution skipped: ${payload.skipped_reason}.`));
+    setNotice(payload.executed ? L("generated.advancedMaintenanceExecutionAdvanced") : L("generated.advancedMaintenanceExecutionSkipped", { value1: payload.skipped_reason }));
     await refreshEngagement(engagementId);
   }
 
@@ -356,12 +348,9 @@ export function useRuntimeActions({
     )) as WorkerPoolServicePreflightSummary;
     setWorkerPoolServicePreflight(payload);
     setRuntimeNotice(
-      L(
-        `后台服务预检：${payload.overall_status}；服务启动 ${String(payload.ready_for_service_start)}，后台执行 ${String(payload.ready_for_background_execution)}。`,
-        `Background service preflight is ${payload.overall_status}; service start=${String(payload.ready_for_service_start)}, background=${String(payload.ready_for_background_execution)}.`,
-      ),
+      L("generated.maintenanceServicePreflightIsServiceStartMaintenance", { value1: payload.overall_status, value2: String(payload.ready_for_service_start), value3: String(payload.ready_for_background_execution) }),
     );
-    setNotice(L(`后台服务预检：${payload.overall_status}。`, `Background service preflight: ${payload.overall_status}.`));
+    setNotice(L("generated.maintenanceServicePreflight", { value1: payload.overall_status }));
   }
 
   async function claimNextAgentRuntimeTask() {
@@ -377,11 +366,11 @@ export function useRuntimeActions({
     setAgentRuntime(payload.snapshot);
     if (payload.claimed && payload.task) {
       setSelectedRuntimeTaskId(payload.task.task_id);
-      setRuntimeNotice(L(`已领取一个后台任务，执行角色：${payload.task.agent_role}。`, `Claimed a background task for ${payload.task.agent_role}.`));
-      setNotice(L("已领取后台任务。", "Background task claimed."));
+      setRuntimeNotice(L("generated.claimedABackgroundTaskFor", { value1: payload.task.agent_role }));
+      setNotice(L("generated.backgroundTaskClaimed"));
     } else {
-      setRuntimeNotice(L(`暂无可领取任务：${payload.reason}；跳过 ${payload.skipped_task_ids.length} 个。`, `No task claimed: ${payload.reason}; skipped ${payload.skipped_task_ids.length}.`));
-      setNotice(L("暂无可领取的后台任务。", "No matching runtime task was ready to claim."));
+      setRuntimeNotice(L("generated.noTaskClaimedSkipped", { value1: payload.reason, value2: payload.skipped_task_ids.length }));
+      setNotice(L("generated.noMatchingRuntimeTaskWasReadyToClaim"));
     }
     await refreshEngagement(engagementId);
   }
@@ -408,8 +397,8 @@ export function useRuntimeActions({
       evidenceRefs: payload.task.evidence_refs.join(", "),
       contextFingerprint: payload.task.context_fingerprint,
     });
-    setRuntimeNotice(L(`已创建 ${payload.task.agent_role} 任务：${compact(payload.task.title || payload.task.objective, 72)}。`, `Created ${payload.task.agent_role} task: ${compact(payload.task.title || payload.task.objective, 72)}.`));
-    setNotice(L("已创建 Agent 任务。", "Agent task created."));
+    setRuntimeNotice(L("generated.createdTask", { value1: payload.task.agent_role, value2: compact(payload.task.title || payload.task.objective, 72) }));
+    setNotice(L("generated.agentTaskCreated"));
     await refreshEngagement(engagementId);
   }
 
@@ -436,8 +425,8 @@ export function useRuntimeActions({
       evidenceRefs: payload.task.evidence_refs.join(", "),
       contextFingerprint: payload.task.context_fingerprint,
     });
-    setRuntimeNotice(L(`任务状态已更新为 ${payload.task.status}。`, `Task status updated to ${payload.task.status}.`));
-    setNotice(L("任务状态已更新。", "Task updated."));
+    setRuntimeNotice(L("generated.taskStatusUpdatedTo", { value1: payload.task.status }));
+    setNotice(L("generated.taskUpdated"));
     await refreshEngagement(engagementId);
   }
 
@@ -458,8 +447,8 @@ export function useRuntimeActions({
     const payload = (await api.leaseAgentRuntimeTask(engagementId, task.task_id, body)) as AgentRuntimeMutationResponse;
     setAgentRuntime(payload.snapshot);
     setSelectedRuntimeTaskId(payload.task.task_id);
-    setRuntimeNotice(L("后台执行权已获取。", "Background execution lease acquired."));
-    setNotice(L("后台执行权已获取。", "Runtime task lease acquired."));
+    setRuntimeNotice(L("generated.runtimeTaskLeaseAcquired"));
+    setNotice(L("generated.runtimeTaskLeaseAcquired"));
     await refreshEngagement(engagementId);
   }
 
@@ -478,8 +467,8 @@ export function useRuntimeActions({
     };
     const payload = (await api.heartbeatAgentRuntimeTask(engagementId, task.task_id, body)) as AgentRuntimeMutationResponse;
     setAgentRuntime(payload.snapshot);
-    setRuntimeNotice(L("后台执行心跳已记录。", "Background execution heartbeat accepted."));
-    setNotice(L("后台执行心跳已记录。", "Runtime task heartbeat recorded."));
+    setRuntimeNotice(L("generated.runtimeTaskHeartbeatAccepted"));
+    setNotice(L("generated.runtimeTaskHeartbeatRecorded"));
     await refreshEngagement(engagementId);
   }
 
@@ -495,8 +484,8 @@ export function useRuntimeActions({
     };
     const payload = (await api.releaseAgentRuntimeTask(engagementId, task.task_id, body)) as AgentRuntimeMutationResponse;
     setAgentRuntime(payload.snapshot);
-    setRuntimeNotice(L(`后台执行已释放，任务状态为 ${payload.task.status}。`, `Background execution released as ${payload.task.status}.`));
-    setNotice(L("后台执行权已释放。", "Runtime task lease released."));
+    setRuntimeNotice(L("generated.runtimeTaskLeaseReleasedAs", { value1: payload.task.status }));
+    setNotice(L("generated.runtimeTaskLeaseReleased"));
     await refreshEngagement(engagementId);
   }
 
@@ -514,8 +503,8 @@ export function useRuntimeActions({
     const payload = (await api.cancelAgentRuntimeTask(engagementId, task.task_id, body)) as AgentRuntimeMutationResponse;
     setAgentRuntime(payload.snapshot);
     setSelectedRuntimeTaskId(payload.task.task_id);
-    setRuntimeNotice(L("任务已取消，并释放正在进行的后台执行。", "Task cancelled and any active background execution released."));
-    setNotice(L("任务已取消。", "Runtime task cancelled."));
+    setRuntimeNotice(L("generated.taskCancelledAndAnyActiveRuntimeLeaseReleased"));
+    setNotice(L("generated.runtimeTaskCancelled"));
     await refreshEngagement(engagementId);
   }
 
@@ -533,8 +522,8 @@ export function useRuntimeActions({
     )) as AgentRuntimeWorkerReportResponse;
     setAgentRuntime(payload.snapshot);
     setSelectedRuntimeTaskId(payload.task.task_id);
-    setRuntimeNotice(L(`执行结果已保存，任务状态为 ${payload.task.status}。`, `Execution result saved; task is ${payload.task.status}.`));
-    setNotice(L("执行结果已保存。", "Runtime worker report saved."));
+    setRuntimeNotice(L("generated.executionResultSavedTaskIs", { value1: payload.task.status }));
+    setNotice(L("generated.runtimeWorkerReportSaved"));
     await refreshEngagement(engagementId);
   }
 
@@ -554,8 +543,8 @@ export function useRuntimeActions({
     setSelectedRuntimeTaskId(payload.task.task_id);
     setSelectedRuntimeSessionId(payload.task.session_id);
     focusRuntimeTask(payload.task);
-    setRuntimeNotice(L(`已创建 ${body.branch_mode} 分支任务。`, `Created ${body.branch_mode} branch task.`));
-    setNotice(L("已创建分支任务。", "Runtime branch task created."));
+    setRuntimeNotice(L("generated.createdBranchTask", { value1: body.branch_mode || "retry" }));
+    setNotice(L("generated.runtimeBranchTaskCreated"));
     await refreshEngagement(engagementId);
   }
 
@@ -588,9 +577,9 @@ export function useRuntimeActions({
     if (payload.worker_pool_status) {
       setRuntimeWorkerPool(payload.worker_pool_status);
     }
-    const actionLabel = action === "pause" ? L("暂停", "paused") : action === "continue" ? L("继续", "continued") : L("分叉", "forked");
-    setRuntimeNotice(L(`会话已${actionLabel}；影响 ${payload.affected_task_ids.length} 个任务。`, `Session ${actionLabel}; affected ${payload.affected_task_ids.length} task(s).`));
-    setNotice(L(`会话已${actionLabel}。`, `Runtime session ${action} completed.`));
+    const actionLabel = action === "pause" ? L("generated.paused") : action === "continue" ? L("generated.continued") : L("generated.forked");
+    setRuntimeNotice(L("generated.sessionAffectedTaskS", { value1: actionLabel, value2: payload.affected_task_ids.length }));
+    setNotice(L("generated.runtimeSessionCompleted", { value1: actionLabel, value2: action }));
     await refreshEngagement(engagementId);
     await refreshGlobal();
     await refreshMission(
@@ -616,12 +605,9 @@ export function useRuntimeActions({
     setSelectedRuntimeTaskId(payload.session.root_task_id);
     if (action === "fork") {
       setRuntimeNotice(
-        L(
-          "已创建新分支；原会话仍保留在左侧会话列表中，当前已切换到新分支。",
-          "Created a new branch. The original remains in the sidebar and the new branch is now selected.",
-        ),
+        L("generated.createdANewBranchTheOriginalRemainsInTheSidebarAndThe"),
       );
-      setNotice(L("新分支已创建并选中。", "New branch created and selected."));
+      setNotice(L("generated.newBranchCreatedAndSelected"));
     }
   }
 
@@ -633,8 +619,8 @@ export function useRuntimeActions({
     };
     const payload = (await api.reapExpiredAgentRuntimeLeases(engagementId, body)) as AgentRuntimeLeaseSweepResponse;
     setAgentRuntime(payload.snapshot);
-    setRuntimeNotice(L(`已清理 ${payload.expired_task_ids.length} 个过期后台执行。`, `Reaped ${payload.expired_task_ids.length} expired background execution lease(s).`));
-    setNotice(L("过期后台执行已清理。", "Expired runtime leases reaped."));
+    setRuntimeNotice(L("generated.reapedExpiredRuntimeLeaseS", { value1: payload.expired_task_ids.length }));
+    setNotice(L("generated.expiredRuntimeLeasesReaped"));
     await refreshEngagement(engagementId);
   }
 
@@ -647,10 +633,7 @@ export function useRuntimeActions({
     setLastRuntimeTaskExecutionEnvelope(payload);
     setLastRuntimeTaskToolLoop(toolLoop);
     setRecoveryNotice(
-      L(
-        `已加载任务执行摘要；当前有 ${toolLoop.turns.length} 条工具观察记录。`,
-        `Loaded task execution summary; ${toolLoop.turns.length} tool observation(s) available.`,
-      ),
+      L("generated.loadedTaskExecutionSummaryToolObservationSAvailable", { value1: toolLoop.turns.length }),
     );
   }
 
@@ -665,10 +648,7 @@ export function useRuntimeActions({
     setSelectedRuntimeSessionId(payload.session.session_id);
     setSelectedRuntimeTaskId(payload.focus_task.task.task_id);
     setRuntimeNotice(
-      L(
-        `已载入任务会话，当前焦点：${payload.focus_task.task.title || "主任务"}。`,
-        `Loaded task session; current focus: ${payload.focus_task.task.title || "main task"}.`,
-      ),
+      L("generated.loadedTaskSessionCurrentFocus", { value1: payload.focus_task.task.title || "主任务", value2: payload.focus_task.task.title || "main task" }),
     );
   }
 

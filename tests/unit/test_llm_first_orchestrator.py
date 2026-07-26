@@ -12,6 +12,7 @@ from agent.core.models import Scope, ToolOutput
 from agent.core.orchestrator import RunOrchestrator, _assistant_message_with_tool_calls, _attack_surface_branch_candidates
 from agent.core.proposal_guard import evaluate_host_tool_proposal
 from agent.core.run_state import AttackPathRecord, ControlProofAttempt, RunIntent, RunState, ServiceFinding, ToolObservation, VulnerabilityHypothesis
+from agent.core.skills import SkillRegistry
 from agent.core.tool_registry import ToolRegistry
 from agent.reports.writer import write_run_reports
 from agent.storage.session import SessionStore
@@ -835,7 +836,7 @@ llm:
     )
     assert max(len(tool["function"]["description"]) for tool in first_call["tools"]) < 120
     tool_names = {tool["function"]["name"] for tool in first_call["tools"]}
-    assert tool_names == {"tool_search", "tool_detail", "resource_read", "prompt_get", "tool_call"}
+    assert tool_names == {"tool_search", "tool_detail", "resource_read", "prompt_get", "online_search", "tool_call"}
     prefix_tool_ids = {item["id"] for item in cache_prefix["tool_index"]}
     assert "metasploit_exploit" in prefix_tool_ids
     assert "target_shell_command" in prefix_tool_ids
@@ -3895,7 +3896,7 @@ llm:
     assert "eng-v2-host-context" in first_system_prompt
     assert "ctx-fingerprint-001" in first_system_prompt
     assert "autonomy_mode=lab_expansive" in first_system_prompt
-    assert "role_model=deepseek_official/deepseek-v4-pro" in first_system_prompt
+    assert "role_model=auto:deepseek_official/deepseek-v4-pro" in first_system_prompt
     assert "context_tokens=32768" in first_system_prompt
     assert "runtime task=runtime.host_pentest.host_pentest.host-run-001" in first_system_prompt
     assert "runtime_workers=host_pentest:ready, evidence_judge:ready" in first_system_prompt
@@ -4292,6 +4293,7 @@ llm:
         execute=False,
         planner="deepseek",
         provider=provider,
+        skill_registry=SkillRegistry(root=tmp_path / "approved-skills"),
     )
 
     state = orchestrator.run(target="192.168.78.130", max_steps=1)

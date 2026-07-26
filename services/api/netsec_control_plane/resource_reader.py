@@ -54,6 +54,7 @@ def read_engagement_resource(
     request: ToolResourceReadRequest,
     *,
     workspace_root: Path | None = None,
+    skill_registry: Any | None = None,
 ) -> ToolResourceReadResponse:
     """Read a narrow slice of an Agent-visible resource or raw artifact.
 
@@ -67,15 +68,20 @@ def read_engagement_resource(
     events = store.list_events(engagement_id)
     index = build_resource_reference_index(store, engagement_id, events=events, workspace_root=workspace_root)
 
-    virtual = _read_virtual_resource(request, index, store=store, engagement_id=engagement_id, events=events)
-    if virtual is not None:
-        return virtual
-
-    path, resolved_uri, warnings = _resolve_resource_path(
-        request.uri,
-        index=index,
-        workspace_root=workspace_root,
-    )
+    skill_resource = _resolve_skill_resource(request, skill_registry)
+    if skill_resource is not None:
+        path, resolved_uri, warnings, error_response = skill_resource
+        if error_response is not None:
+            return error_response
+    else:
+        virtual = _read_virtual_resource(request, index, store=store, engagement_id=engagement_id, events=events)
+        if virtual is not None:
+            return virtual
+        path, resolved_uri, warnings = _resolve_resource_path(
+            request.uri,
+            index=index,
+            workspace_root=workspace_root,
+        )
     if path is None:
         return ToolResourceReadResponse(
             uri=request.uri,
@@ -181,6 +187,45 @@ def read_engagement_resource(
             "warnings": tuple([*warnings, *response.warnings]),
         }
     )
+
+
+def _resolve_skill_resource(
+    request: ToolResourceReadRequest,
+    skill_registry: Any | None,
+) -> tuple[Path | None, str, list[str], ToolResourceReadResponse | None] | None:
+    parsed = urlparse(request.uri)
+    if parsed.scheme != "netsec" or parsed.netloc != "skills":
+        return None
+    path_parts = tuple(unquote(part) for part in parsed.path.strip("/").split("/") if part)
+    if not path_parts or skill_registry is None:
+        response = ToolResourceReadResponse(
+            uri=request.uri,
+            mode=request.mode,
+            status="not_found",
+            warnings=("Skill resource URI requires an enabled Skill name and registered package.",),
+        )
+        return None, request.uri, [], response
+    skill_name = path_parts[0]
+    resource_path = "/".join(path_parts[1:]) or "SKILL.md"
+    try:
+        path = skill_registry.resolve_resource(skill_name, resource_path, allow_disabled=False)
+    except FileNotFoundError as exc:
+        response = ToolResourceReadResponse(
+            uri=request.uri,
+            mode=request.mode,
+            status="not_found",
+            warnings=(str(exc),),
+        )
+        return None, request.uri, [], response
+    except (OSError, ValueError) as exc:
+        response = ToolResourceReadResponse(
+            uri=request.uri,
+            mode=request.mode,
+            status="blocked",
+            warnings=(str(exc),),
+        )
+        return None, request.uri, [], response
+    return path, request.uri, [], None
 
 
 def build_resource_reference_index(

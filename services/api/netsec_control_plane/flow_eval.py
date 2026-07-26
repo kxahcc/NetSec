@@ -6,7 +6,6 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from netsec_host_agent_adapter import build_v1_run_invocation
 from netsec_v2_contracts import (
     Asset,
     AssetStatus,
@@ -353,17 +352,13 @@ def _run_domain_to_host_handoff_dry_run(request: FlowEvalRequest) -> FlowEvalRes
         target_asset_id=target_asset.asset_id,
         risk_mode=request.risk_mode,
     )
-    invocation = build_v1_run_invocation(
-        handoff,
-        max_steps=request.max_steps,
-        agent_context_file=f"runtime/host-runs/{handoff.run_isolation.run_namespace}/v2-agent-context.json",
-    )
     host_run = store.create_host_run(
         HostRunRecord(
             run_id=handoff.run_isolation.run_namespace,
             engagement_id=request.engagement_id,
             handoff=handoff,
-            invocation_command=invocation.command,
+            execution_backend="langgraph_agent_worker",
+            graph_entrypoint="host_context_bootstrap",
             execution_requested=False,
         ),
         actor=request.actor_id,
@@ -381,11 +376,11 @@ def _run_domain_to_host_handoff_dry_run(request: FlowEvalRequest) -> FlowEvalRes
                     message="Host handoff target is one of the approved assets from the assessment package.",
                 ),
                 _assertion(
-                    "host_command_uses_run_not_present",
-                    "run" in invocation.command and "present" not in invocation.command,
-                    expected="python -m agent ... run ...",
-                    observed=" ".join(invocation.command),
-                    message="V2 Host handoff uses the run path and does not invoke legacy present.",
+                    "host_uses_unified_agent_runtime",
+                    host_run.execution_backend == "langgraph_agent_worker",
+                    expected="langgraph_agent_worker",
+                    observed=host_run.execution_backend,
+                    message="V2 Host handoff is owned by the unified LangGraph Agent runtime.",
                 ),
                 _assertion(
                     "host_run_is_prepared_only",
@@ -405,8 +400,9 @@ def _run_domain_to_host_handoff_dry_run(request: FlowEvalRequest) -> FlowEvalRes
             artifacts={
                 "handoff_id": handoff.handoff_id,
                 "run_id": host_run.run_id,
-                "target": invocation.target,
-                "command": list(invocation.command),
+                "target": handoff.target.model_dump(mode="json"),
+                "execution_backend": host_run.execution_backend,
+                "graph_entrypoint": host_run.graph_entrypoint,
                 "service_finding_count": len(handoff.service_findings),
             },
         )

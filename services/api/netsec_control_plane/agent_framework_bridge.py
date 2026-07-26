@@ -64,23 +64,6 @@ class EngagementAgentFrameworkStateResponse(BaseModel):
     derived_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
-class EngagementAgentGraphPostRunDispatchRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    enabled: bool = False
-    dry_run: bool = True
-    include_planned: bool = False
-    max_rounds: int = Field(default=3, ge=1, le=12)
-    max_tasks: int = Field(default=4, ge=1, le=16)
-    worker_kinds: tuple[str, ...] = Field(default_factory=tuple)
-    stop_on_no_claims: bool = True
-    stop_on_blocker: bool = True
-    stop_on_waiting_user: bool = True
-    stop_on_deferred: bool = True
-    ingest_passive_candidates: bool = True
-    reason: str = Field(default="run bounded safe worker loop after production graph", max_length=800)
-
-
 class EngagementAgentGraphRunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -103,9 +86,6 @@ class EngagementAgentGraphRunRequest(BaseModel):
     branch_id: str = Field(default="", max_length=180)
     reason: str = Field(default="operator requested engagement-backed Agent graph dry-run", max_length=800)
     handler_mode: Literal["binding", "production_plan"] = "production_plan"
-    post_graph_dispatch: EngagementAgentGraphPostRunDispatchRequest = Field(
-        default_factory=EngagementAgentGraphPostRunDispatchRequest
-    )
 
 
 class EngagementAgentGraphRunResponse(BaseModel):
@@ -116,7 +96,7 @@ class EngagementAgentGraphRunResponse(BaseModel):
     state: EngagementAgentFrameworkStateResponse
     graph_run: AgentGraphRunResponse
     event: AgentEvent
-    post_graph_dispatch: dict[str, Any] | None = None
+    host_stage_materializations: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
 
 
 class EngagementAgentGraphRunHistoryRecord(BaseModel):
@@ -451,11 +431,7 @@ def run_engagement_agent_graph(
         config=AgentGraphRuntimeConfig(
             runtime_id=f"engagement:{engagement_id}:global",
             mode=(
-                "production_runtime"
-                if request.handler_mode == "production_plan" and request.post_graph_dispatch.enabled
-                else "production_plan"
-                if request.handler_mode == "production_plan"
-                else "dry_run"
+                "production_runtime" if request.handler_mode == "production_plan" else "dry_run"
             ),
             require_langgraph=True,
             thread_id=(
@@ -471,7 +447,7 @@ def run_engagement_agent_graph(
                 "engagement_id": engagement_id,
                 "actor": request.actor_id,
                 "handler_mode": request.handler_mode,
-                "post_graph_dispatch_enabled": request.post_graph_dispatch.enabled,
+                "execution_owner": "agent_worker" if request.handler_mode == "production_plan" else "dry_run",
             },
         ),
         node_handlers=build_service_node_handlers(
@@ -707,7 +683,7 @@ def _engagement_graph_production_service_caller(
     source_warnings = tuple(state.warnings)
 
     def caller(call: AgentGraphServiceCall, global_state: NetSecAgentGlobalState) -> AgentGraphServiceResult:
-        specs = _task_specs_for_graph_node(call, global_state, source_metrics=source_metrics)
+        specs = _task_specs_for_graph_node(call, global_state, store=store, source_metrics=source_metrics)
         created_task_ids: list[str] = []
         reused_task_ids: list[str] = []
         task_records: list[dict[str, Any]] = []
@@ -806,6 +782,7 @@ def _task_specs_for_graph_node(
     call: AgentGraphServiceCall,
     global_state: NetSecAgentGlobalState,
     *,
+    store: ControlPlaneStore,
     source_metrics: dict[str, int | float | str | bool],
 ) -> tuple[_RuntimeTaskSpec, ...]:
     approved_asset_ids = tuple(global_state.approved_asset_ids)
@@ -939,7 +916,7 @@ def _task_specs_for_graph_node(
                     target_asset_ids=selected_target_ids,
                     status="ready",
                     priority=88,
-                    next_action="Prepare Host run records for selected targets, then wait for explicit Host runtime start.",
+                    next_action="Prepare isolated Host Missions; their Host LangGraph nodes start automatically and interrupt only for policy-required review.",
                     metadata={
                         "selected_target_count": len(selected_target_ids),
                         "skill_refs": list(global_state.skill_refs),
@@ -948,6 +925,11 @@ def _task_specs_for_graph_node(
             )
     elif call.node_id == "host_pentest":
         for host_run_id in global_state.host_run_ids:
+            requires_start = _host_run_requires_explicit_runtime_start(
+                store=store,
+                engagement_id=global_state.engagement_id,
+                host_run_id=host_run_id,
+            )
             specs.extend(
                 (
                     _RuntimeTaskSpec(
@@ -988,11 +970,17 @@ def _task_specs_for_graph_node(
                         ),
                         target_asset_ids=selected_target_ids,
                         host_run_id=host_run_id,
-                        status="waiting_user",
+                        status="waiting_user" if requires_start else "completed",
                         priority=92,
-                        next_action="Review Host context and start or resume the Host runtime when the operator is ready.",
+                        next_action=(
+                            "Approve the Host runtime start request, then resume the unified LangGraph Host proof-loop."
+                            if requires_start
+                            else "Dispatch the next ready Host LangGraph node; only risk-dependent actions may interrupt for review."
+                        ),
+                        blockers=("host_runtime_start_required",) if requires_start else (),
                         metadata={
-                            "requires_explicit_host_runtime_start": True,
+                            "coordination_only": True,
+                            "requires_explicit_host_runtime_start": requires_start,
                             "tool_manifest_hashes": list(global_state.tool_manifest_hashes),
                         },
                     ),
@@ -1037,6 +1025,21 @@ def _task_specs_for_graph_node(
                 )
             )
     return tuple(specs)
+
+
+def _host_run_requires_explicit_runtime_start(
+    *,
+    store: ControlPlaneStore,
+    engagement_id: str,
+    host_run_id: str,
+) -> bool:
+    if not host_run_id:
+        return False
+    try:
+        record = store.get_host_run(engagement_id, host_run_id)
+    except Exception:
+        return False
+    return record.status.value == "prepared" and not record.execution_requested
 
 
 def _ensure_graph_runtime_task(
@@ -1320,6 +1323,13 @@ def append_graph_interrupt_action_requests(
                     "eligible_asset_ids": [str(item) for item in ready_ids if str(item)],
                     "approved_asset_ids": list(state.approved_asset_ids),
                     "web_assessment_id": state.web_assessment_id,
+                }
+            )
+        elif pending.interrupt_id == "publish_skill":
+            resume_payload.update(
+                {
+                    "skill_refs": list(state.skill_refs),
+                    "evidence_refs": list(state.evidence_refs),
                 }
             )
         request = ActionRequest(
@@ -1882,9 +1892,9 @@ def _event_digest(event: AgentEvent) -> dict[str, Any]:
 
 
 def _autonomy_mode_for_risk(risk_mode: str) -> str:
-    if risk_mode in {"open_mode", "manual_review"}:
+    if risk_mode == "open_mode":
         return "lab_expansive"
-    if risk_mode in {"manual_review", "manual_review"}:
+    if risk_mode == "manual_review":
         return "balanced_verification"
     return "bounded_exploration"
 

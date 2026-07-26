@@ -1,0 +1,370 @@
+@media (max-width: 1180px) {
+  .mobile-navigation-drawer .sidebar-layout {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+  }
+
+  .mobile-navigation-drawer .framework-menu.workspace-nav {
+    display: block;
+    overflow: visible;
+    padding-bottom: 0;
+  }
+
+  .mobile-navigation-drawer .framework-menu.workspace-nav .ant-menu-item {
+    width: auto;
+    min-width: 0;
+  }
+
+  .mobile-navigation-drawer .sidebar-footer {
+    margin-top: auto;
+  }
+
+  .product-header {
+    position: static;
+    min-height: auto;
+  }
+
+  .framework-body.operator-shell {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .framework-sider.workspace-sidebar {
+    position: static;
+    display: block;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    flex: none !important;
+    height: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .sidebar-layout {
+    display: block;
+    height: auto;
+    padding: 0.9rem 0.78rem;
+  }
+
+  .framework-content.workspace-main {
+    width: 100% !important;
+    min-width: 0;
+    flex: none !important;
+  }
+
+  .framework-menu.workspace-nav {
+    display: flex;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding-bottom: 0.35rem;
+    scrollbar-width: thin;
+  }
+
+  .framework-menu.workspace-nav .ant-menu-item {
+    flex: 0 0 auto;
+    width: auto;
+    min-width: 190px;
+  }
+
+  .sidebar-footer {
+    margin-top: 0.75rem;
+  }
+
+  .span-4,
+  .span-5,
+  .span-6,
+  .span-7,
+  .span-8 {
+    grid-column: 1 / -1;
+  }
+
+  .flow-layout,
+  .two-column-list,
+  .settings-shell,
+  .settings-product-layout,
+  .model-settings-shell,
+  .connection-board,
+  .runtime-settings-grid,
+  .role-settings-layout,
+  .mcp-settings-layout,
+  .runtime-stage-rail,
+  .settings-start-steps,
+  .agent-journey-rail,
+  .operator-decision-panel,
+  .agent-product-console,
+  .cockpit-layout,
+  .intake-grid,
+  .two-col,
+  .three-col,
+  .gate-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .settings-product-sidebar {
+    position: static;
+  }
+
+  .agent-thread,
+  .agent-inspector-pane {
+    max-height: none;
+  }
+
+  .conversation-bubble {
+    max-width: 100%;
+  }
+
+  .decision-actions {
+    justify-content: flex-start;
+  }
+}
+
+.workspace-loading-panel {
+  min-height: 360px;
+  display: grid;
+  place-items: center;
+  background:
+    radial-gradient(circle at 30% 20%, rgba(118, 139, 255, 0.14), transparent 34%),
+    var(--panel-bg, rgba(255, 255, 255, 0.78));
+}
+
+/* Keep the desktop information architecture at compact laptop widths.  The
+   previous tablet breakpoint expanded the complete conversation sidebar above
+   the workspace, which pushed the Agent composer and confirmation rail below
+   the fold.  Cockpit content may stack, but primary navigation remains a
+   stable left rail until the layout is genuinely narrow. */
+@media (min-width: 961px) and (max-width: 1180px) {
+  .product-header {
+    position: sticky;
+    min-height: var(--topbar-height);
+  }
+
+  .framework-body.operator-shell {
+    display: flex;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .framework-sider.workspace-sidebar {
+    position: sticky;
+    top: var(--topbar-height);
+    display: block;
+    width: 236px !important;
+    min-width: 236px !important;
+    max-width: 236px !important;
+    flex: 0 0 236px !important;
+    height: calc(100vh - var(--topbar-height));
+    border-right: 1px solid var(--line);
+    border-bottom: 0;
+  }
+
+  .sidebar-layout {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+  }
+
+  .framework-content.workspace-main {
+    width: auto !important;
+    min-width: 0;
+    flex: 1 1 auto !important;
+  }
+
+  .framework-menu.workspace-nav {
+    display: block;
+    overflow: visible;
+    padding-bottom: 0;
+  }
+
+  .framework-menu.workspace-nav .ant-menu-item {
+    width: auto;
+    min-width: 0;
+  }
+
+  .sidebar-footer {
+    margin-top: auto;
+  }
+
+  .agent-console-panel,
+  .agent-product-console {
+    height: calc(100dvh - var(--topbar-height) - 2rem);
+    overflow: hidden;
+  }
+
+  .agent-product-console {
+    grid-template-columns: minmax(420px, 1fr) minmax(260px, 300px);
+  }
+
+  .agent-chat-pane {
+    height: calc(100dvh - var(--topbar-height) - 2rem);
+    min-height: 620px;
+  }
+
+  .agent-inspector-pane {
+    max-height: 100%;
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
+}
+
+.workspace-loading-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.85rem 1.1rem;
+  border: 1px solid rgba(127, 137, 255, 0.22);
+  border-radius: 999px;
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.72);
+  box-shadow: 0 18px 45px rgba(15, 23, 42, 0.08);
+}
+
+.loading-dot {
+  width: 0.7rem;
+  height: 0.7rem;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #6c7cff, #00bcd4);
+  box-shadow: 0 0 0 0 rgba(108, 124, 255, 0.35);
+  animation: loading-pulse 1.25s ease-in-out infinite;
+}
+
+@keyframes loading-pulse {
+  0%,
+  100% {
+    transform: scale(0.92);
+    box-shadow: 0 0 0 0 rgba(108, 124, 255, 0.28);
+  }
+  50% {
+    transform: scale(1.08);
+    box-shadow: 0 0 0 0.55rem rgba(108, 124, 255, 0);
+  }
+}
+
+@media (max-width: 760px) {
+  .framework-header.app-header {
+    position: static;
+    display: flex;
+    flex-wrap: wrap;
+    height: auto;
+    min-height: var(--topbar-height);
+    gap: 0.65rem;
+    padding: 0.65rem 0.75rem;
+  }
+
+  .product-header-title {
+    flex: 1 1 180px;
+  }
+
+  .product-status-grid {
+    flex: 1 1 100%;
+    width: 100%;
+    max-width: none;
+    overflow-x: auto;
+    padding-bottom: 0.15rem;
+  }
+
+  .dashboard-grid,
+  .workspace-titlebar {
+    display: block;
+  }
+
+  .dashboard-grid {
+    width: 100%;
+    padding: 0.75rem;
+  }
+
+  .workspace-titlebar {
+    padding: 0.85rem 0.85rem 0;
+  }
+
+  .workspace-actions {
+    justify-content: flex-start;
+    margin-top: 0.75rem;
+  }
+
+  .panel {
+    width: 100%;
+    margin: 0 0 0.75rem;
+  }
+
+  .framework-menu.workspace-nav .ant-menu-item {
+    min-width: 168px;
+  }
+
+  .status-grid {
+    justify-content: flex-start;
+    margin-top: 0;
+  }
+
+  .knowledge-network-actions {
+    display: grid;
+    grid-template-columns: 1fr;
+    align-items: stretch;
+  }
+
+  .knowledge-persist-control {
+    width: 100%;
+  }
+
+  .knowledge-network-actions > .ant-btn {
+    width: 100%;
+  }
+
+  .quick-start-prompts .ant-prompts-list {
+    grid-template-columns: 1fr;
+  }
+
+  .agent-chat-toolbar,
+  .agent-composer-footer,
+  .bubble-head {
+    display: grid;
+    justify-content: stretch;
+  }
+
+  .agent-console-tabs {
+    overflow-x: auto;
+    border-radius: 14px;
+  }
+
+  .host-run-hero,
+  .host-gate-ready,
+  .task-focus-card,
+  .task-management-card,
+  .task-next-step-card,
+  .settings-start-head {
+    grid-template-columns: 1fr;
+  }
+
+  .task-next-step-card,
+  .settings-start-head {
+    display: grid;
+    align-items: stretch;
+  }
+
+  .task-focus-actions,
+  .task-management-actions {
+    justify-content: flex-start;
+  }
+
+  .conversation-bubble,
+  .conversation-bubble.operator {
+    grid-template-columns: 34px minmax(0, 1fr);
+  }
+
+  .conversation-bubble.operator .bubble-avatar,
+  .conversation-bubble.operator .bubble-content {
+    grid-column: auto;
+    grid-row: auto;
+  }
+
+  .flow-steps li {
+    grid-template-columns: 1fr;
+  }
+
+  .graph-canvas {
+    height: 420px;
+  }
+}

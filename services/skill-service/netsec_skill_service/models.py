@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from datetime import datetime, timezone
 from enum import StrEnum
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -22,6 +22,11 @@ class SkillStatus(StrEnum):
     APPROVED = "approved"
     DEPRECATED = "deprecated"
     REJECTED = "rejected"
+
+
+class SkillKind(StrEnum):
+    PLUGIN = "plugin"
+    EXPERIENCE = "experience"
 
 
 class SkillApplicability(BaseModel):
@@ -60,6 +65,7 @@ class NetSecSkill(BaseModel):
     schema_version: Literal["v2.skill/1"] = SKILL_SCHEMA_VERSION
     name: str = Field(min_length=2, max_length=128)
     version: str = Field(default="0.1.0", min_length=1)
+    kind: SkillKind = SkillKind.PLUGIN
     status: SkillStatus = SkillStatus.DRAFT
     title: str | None = None
     summary: str = Field(min_length=1)
@@ -67,6 +73,8 @@ class NetSecSkill(BaseModel):
     risk: RiskMode = RiskMode.SAFE_MODE
     evidence_requirements: tuple[str, ...] = Field(default_factory=tuple)
     tags: tuple[str, ...] = Field(default_factory=tuple)
+    allowed_tools: tuple[str, ...] = Field(default_factory=tuple)
+    metadata: dict[str, Any] = Field(default_factory=dict)
     source_run_id: str | None = None
     upstream_refs: tuple[str, ...] = Field(default_factory=tuple)
     review: SkillReview = Field(default_factory=SkillReview)
@@ -83,7 +91,7 @@ class NetSecSkill(BaseModel):
             raise ValueError("skill name must be a lowercase slug using letters, digits, '.', '_' or '-'")
         return normalized
 
-    @field_validator("evidence_requirements", "tags", "upstream_refs", mode="before")
+    @field_validator("evidence_requirements", "tags", "upstream_refs", "allowed_tools", mode="before")
     @classmethod
     def normalize_string_tuple(cls, value: object) -> tuple[str, ...]:
         if value is None:
@@ -122,7 +130,12 @@ class SkillRecommendation(BaseModel):
 
     skill: NetSecSkill
     score: int = Field(ge=0)
+    ranking_score: float = Field(default=0.0, ge=0.0)
     reasons: tuple[str, ...] = Field(default_factory=tuple)
+    learning_sample_count: int = Field(default=0, ge=0)
+    learning_success_rate: float = Field(default=0.0, ge=0.0, le=1.0)
+    learning_evidence_acceptance_rate: float = Field(default=0.0, ge=0.0, le=1.0)
+    learning_failure_categories: dict[str, int] = Field(default_factory=dict)
 
 
 class SkillStatusUpdateRequest(BaseModel):
@@ -232,6 +245,8 @@ class SkillEvaluationRequest(BaseModel):
     scenarios: tuple[SkillEvaluationScenario, ...] = Field(default_factory=tuple)
     notes: str | None = Field(default=None, max_length=1000)
     persist: bool = True
+    include_cross_run_metrics: bool = True
+    compare_version: str | None = Field(default=None, max_length=80)
 
 
 class SkillEvaluationCheck(BaseModel):
@@ -241,6 +256,62 @@ class SkillEvaluationCheck(BaseModel):
     passed: bool
     severity: Literal["info", "warning", "blocker"]
     detail: str
+
+
+class SkillRunOutcome(BaseModel):
+    """One observed application of a concrete Skill version in a real run."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    signal_id: str
+    skill_name: str
+    skill_version: str
+    engagement_id: str
+    mission_id: str = ""
+    run_id: str = ""
+    task_id: str = ""
+    environment_fingerprint: str = ""
+    status: Literal["succeeded", "failed", "blocked", "deferred", "cancelled"]
+    success_level: str = ""
+    evidence_accepted: bool = False
+    evidence_ref_count: int = Field(default=0, ge=0)
+    tool_call_count: int = Field(default=0, ge=0)
+    total_tokens: int = Field(default=0, ge=0)
+    latency_ms: int = Field(default=0, ge=0)
+    failure_category: str = ""
+    repair_actions: tuple[str, ...] = Field(default_factory=tuple)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class SkillPerformanceSummary(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    skill_name: str
+    skill_version: str = ""
+    run_count: int = Field(default=0, ge=0)
+    success_count: int = Field(default=0, ge=0)
+    failure_count: int = Field(default=0, ge=0)
+    blocked_count: int = Field(default=0, ge=0)
+    evidence_acceptance_count: int = Field(default=0, ge=0)
+    success_rate: float = Field(default=0.0, ge=0.0, le=1.0)
+    evidence_acceptance_rate: float = Field(default=0.0, ge=0.0, le=1.0)
+    average_tool_calls: float = Field(default=0.0, ge=0.0)
+    average_total_tokens: float = Field(default=0.0, ge=0.0)
+    average_latency_ms: float = Field(default=0.0, ge=0.0)
+    failure_categories: dict[str, int] = Field(default_factory=dict)
+    environment_counts: dict[str, int] = Field(default_factory=dict)
+    latest_signal_at: datetime | None = None
+
+
+class SkillABComparison(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    skill_name: str
+    left: SkillPerformanceSummary
+    right: SkillPerformanceSummary
+    recommended_version: str = ""
+    confidence: Literal["insufficient", "low", "medium", "high"] = "insufficient"
+    rationale: tuple[str, ...] = Field(default_factory=tuple)
 
 
 class SkillEvaluationRecord(BaseModel):
@@ -256,6 +327,10 @@ class SkillEvaluationRecord(BaseModel):
     actor_id: str
     notes: str | None = None
     record_path: str | None = None
+    evaluation_method: Literal["rules", "hybrid", "llm_reviewer"] = "hybrid"
+    performance: SkillPerformanceSummary | None = None
+    ab_comparison: SkillABComparison | None = None
+    reviewer_verdict: dict[str, object] = Field(default_factory=dict)
     created_at: datetime = Field(default_factory=utc_now)
 
 

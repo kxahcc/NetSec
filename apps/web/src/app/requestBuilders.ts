@@ -414,7 +414,7 @@ export function buildRuntimeDispatchRequest({
     worker_id_prefix: form.workerIdPrefix.trim() || "dispatcher",
     dry_run: form.dryRun,
     ingest_passive_candidates: form.ingestPassiveCandidates,
-    reason: form.reason.trim() || "dispatch safe runtime workers",
+    reason: form.reason.trim() || "run explicit maintenance runtime workers",
   };
 }
 
@@ -433,7 +433,7 @@ export function buildRuntimeDispatchLoopRequest({
     stop_on_blocker: form.loopStopOnBlocker,
     stop_on_waiting_user: form.loopStopOnWaitingUser,
     stop_on_deferred: form.loopStopOnDeferred,
-    reason: form.reason.trim() || "run bounded safe runtime dispatch loop",
+    reason: form.reason.trim() || "run bounded maintenance runtime dispatch loop",
   };
 }
 
@@ -459,7 +459,7 @@ export function buildRuntimeWorkerPoolUpdateRequest({
     stop_on_deferred: dispatchForm.loopStopOnDeferred,
     tick_interval_seconds: optionalInt(form.tickIntervalSeconds) ?? 10,
     notes: form.notes.trim(),
-    reason: form.enabled ? (form.paused ? "pause background execution" : "enable background execution") : "disable background execution",
+    reason: form.enabled ? (form.paused ? "pause maintenance dispatch" : "enable maintenance dispatch") : "disable maintenance dispatch",
   };
 }
 
@@ -468,7 +468,7 @@ export function buildWorkerPoolServicePreflightRequest(form: WorkerPoolPreflight
     repo_root: blankToNull(form.repoRoot),
     home_dir: blankToNull(form.homeDir),
     python_bin: blankToNull(form.pythonBin),
-    control_plane_url: form.controlPlaneUrl.trim() || "http://127.0.0.1:8765",
+    control_plane_url: form.controlPlaneUrl.trim() || "http://127.0.0.1:8000",
     stale_after_seconds: optionalInt(form.staleAfterSeconds) ?? 120,
     require_online_runner: form.requireOnlineRunner,
     check_systemd: form.checkSystemd,

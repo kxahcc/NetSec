@@ -20,7 +20,7 @@ export function ValidationPage({
   readinessTone,
   shortStatusLabel,
 }: {
-  L: (zh: string, en: string) => string;
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
   t: (key: string) => string;
   healthStatus: string;
   readiness: ReadinessResponse | null;
@@ -35,44 +35,41 @@ export function ValidationPage({
   return (
     <>
       <WorkspaceOverview
-        eyebrow={L("部署验证", "Deployment validation")}
-        title={L("Kali 迁移前检查", "Pre-Kali validation")}
-        description={L(
-          "集中检查 API、数据库、模型、Kali 工具、后台执行和离线流程，帮助迁移到 Kali 后快速定位环境问题。",
-          "Check API, database, models, Kali tools, background execution and offline flow before moving to Kali.",
-        )}
+        eyebrow={L("generated.deploymentValidation")}
+        title={L("generated.preKaliValidation")}
+        description={L("generated.checkApiDatabaseModelsKaliToolsAgentWorkerAndOfflineFlowBefore")}
         metrics={[
           { label: "API", value: healthStatus ? shortStatusLabel(healthStatus) : "-" },
-          { label: L("缺失工具", "Missing tools"), value: String(readiness?.metrics?.missing_tool_count || 0) },
-          { label: L("数据库", "Database"), value: readiness?.metrics?.database_configured ? L("已配置", "Ready") : L("待配置", "Pending") },
-          { label: L("模型", "Model"), value: readiness?.metrics?.model_configured ? L("已配置", "Ready") : L("待配置", "Pending") },
+          { label: L("generated.missingTools.4ad92dac"), value: String(readiness?.metrics?.missing_tool_count || 0) },
+          { label: L("generated.database"), value: readiness?.metrics?.database_configured ? L("generated.ready.557e044f") : L("generated.pending.5b347fc7") },
+          { label: L("generated.model"), value: readiness?.metrics?.model_configured ? L("generated.ready.557e044f") : L("generated.pending.5b347fc7") },
         ]}
         actions={
           <Space wrap>
             <Button onClick={onRefresh}>{t("common.refresh")}</Button>
-            <Button type="primary" onClick={() => runAction(runOfflineFlowEval, L("离线验证失败", "Offline validation failed"))}>
-              {L("运行快速验证", "Run quick validation")}
+            <Button type="primary" onClick={() => runAction(runOfflineFlowEval, L("generated.offlineValidationFailed"))}>
+              {L("generated.runQuickValidation")}
             </Button>
           </Space>
         }
       />
 
-      <Panel title={L("部署环境检查", "Deployment environment")} eyebrow="Kali" span="span-4">
+      <Panel title={L("generated.deploymentEnvironment")} eyebrow="Kali" span="span-4">
         {readiness ? (
           <>
             <div className="summary-strip">
               <Badge tone={readinessTone(readiness.overall_status)}>{shortStatusLabel(readiness.overall_status)}</Badge>
               <Badge tone={readiness.ready_for_kali_execution ? "ok" : "warn"}>
-                {readiness.ready_for_kali_execution ? L("Kali 可执行", "Kali ready") : L("需要配置", "Needs setup")}
+                {readiness.ready_for_kali_execution ? L("generated.kaliReady") : L("generated.needsSetup.593ebdd8")}
               </Badge>
               <Badge tone={readiness.ready_for_stage2 ? "ok" : "warn"}>
-                {readiness.ready_for_stage2 ? L("Stage 2 可执行", "Stage 2 ready") : L("Stage 2 待配置", "Stage 2 gated")}
+                {readiness.ready_for_stage2 ? L("generated.stage2Ready") : L("generated.stage2Gated")}
               </Badge>
             </div>
             <div className="metric-grid">
-              <span>{readiness.metrics.missing_tool_count || 0} {L("缺失工具", "missing tools")}</span>
+              <span>{readiness.metrics.missing_tool_count || 0} {L("generated.missingTools")}</span>
               <span>{readiness.metrics.knowledge_source_count || 0} Knowledge</span>
-              <span>{readiness.metrics.skill_draft_count || 0} {L("Skill 草稿", "Skill drafts")}</span>
+              <span>{readiness.metrics.skill_draft_count || 0} {L("generated.skillDrafts")}</span>
             </div>
             <div className="compact-list">
               {readiness.install_hints
@@ -85,44 +82,41 @@ export function ValidationPage({
                   </p>
                 ))}
               {!readiness.install_hints.some((hint) => !hint.present) ? (
-                <Empty>{L("必要工具已在 PATH 中可见。", "Required tools are visible on PATH.")}</Empty>
+                <Empty>{L("generated.requiredToolsAreVisibleOnPath")}</Empty>
               ) : null}
             </div>
           </>
         ) : (
-          <Empty>{L("创建或选择任务后可检查 Kali 环境。", "Create or select an engagement to validate Kali.")}</Empty>
+          <Empty>{L("generated.createOrSelectAnEngagementToValidateKali")}</Empty>
         )}
       </Panel>
 
       <AdvancedSection
-        title={L("高级诊断", "Advanced diagnostics")}
-        description={L(
-          "迁移或排查问题时再展开。日常测试只需要先确认部署环境检查通过。",
-          "Open this when migrating or troubleshooting. Normal testing only needs the deployment checks above.",
-        )}
+        title={L("generated.advancedDiagnostics")}
+        description={L("generated.openThisWhenMigratingOrTroubleshootingNormalTestingOnlyNeedsTheDeployment")}
         className="span-8"
       >
         <div className="diagnostic-card-grid">
           <section className="settings-card compact">
             <div className="settings-section-head">
               <div>
-                <p className="eyebrow">{L("离线验证", "Offline validation")}</p>
-                <h3>{L("流程冒烟", "Flow smoke test")}</h3>
+                <p className="eyebrow">{L("generated.offlineValidation")}</p>
+                <h3>{L("generated.flowSmokeTest")}</h3>
               </div>
-              <Badge tone={flowEval ? readinessTone(flowEval.status) : "neutral"}>{flowEval ? shortStatusLabel(flowEval.status) : L("未运行", "not run")}</Badge>
+              <Badge tone={flowEval ? readinessTone(flowEval.status) : "neutral"}>{flowEval ? shortStatusLabel(flowEval.status) : L("generated.notRun")}</Badge>
             </div>
-            <Button type="primary" onClick={() => runAction(runOfflineFlowEval, L("离线验证失败", "Offline validation failed"))}>
-              {L("运行快速验证", "Run quick validation")}
+            <Button type="primary" onClick={() => runAction(runOfflineFlowEval, L("generated.offlineValidationFailed"))}>
+              {L("generated.runQuickValidation")}
             </Button>
             {flowEval ? (
               <div className="soft-result-card">
                 <span>{flowEval.summary}</span>
                 <small>
-                  {flowEval.steps.length} {L("步骤", "steps")} / {flowEval.metrics.assertion_count || 0} {L("断言", "assertions")}
+                  {flowEval.steps.length} {L("generated.steps")} / {flowEval.metrics.assertion_count || 0} {L("generated.assertions")}
                 </small>
               </div>
             ) : (
-              <Empty>{L("本浏览器会话尚未运行离线验证。", "No offline validation has been run in this browser session.")}</Empty>
+              <Empty>{L("generated.noOfflineValidationHasBeenRunInThisBrowserSession")}</Empty>
             )}
           </section>
 
@@ -130,9 +124,9 @@ export function ValidationPage({
             <div className="settings-section-head">
               <div>
                 <p className="eyebrow">SDD</p>
-                <h3>{L("实现一致性", "Conformance")}</h3>
+                <h3>{L("generated.conformance")}</h3>
               </div>
-              <Badge tone={conformance ? readinessTone(conformance.overall_status) : "neutral"}>{conformance ? `${conformance.alignment_score}%` : L("未生成", "not generated")}</Badge>
+              <Badge tone={conformance ? readinessTone(conformance.overall_status) : "neutral"}>{conformance ? `${conformance.alignment_score}%` : L("generated.notGenerated")}</Badge>
             </div>
             {conformance ? (
               <div className="soft-result-card">
@@ -142,7 +136,7 @@ export function ValidationPage({
                 ))}
               </div>
             ) : (
-              <Empty>{L("选择任务后可查看与 V2 目标设计的一致性。", "Select an engagement to inspect alignment with the V2 design.")}</Empty>
+              <Empty>{L("generated.selectAnEngagementToInspectAlignmentWithTheV2Design")}</Empty>
             )}
           </section>
         </div>
@@ -154,7 +148,7 @@ export function ValidationPage({
 function localizedInstallHint(
   tool: string,
   hint: string,
-  L: (zh: string, en: string) => string,
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
 ): string {
   const normalized = tool.toLowerCase();
   const zh: Record<string, string> = {
@@ -174,5 +168,18 @@ function localizedInstallHint(
     whatweb: "请通过 Kali apt 安装 whatweb，用于辅助 Web 指纹识别。",
     msfconsole: "请通过 Kali apt 安装 metasploit-framework，并完成本地 RPC 配置。",
   };
-  return L(zh[normalized] || `请安装 ${tool}，并确认其可执行文件位于 PATH。`, hint);
+  const known: Record<string, string> = {
+    subfinder: "validation.install.subfinder",
+    amass: "validation.install.amass",
+    nmap: "validation.install.nmap",
+    naabu: "validation.install.naabu",
+    rustscan: "validation.install.rustscan",
+    fscan: "validation.install.fscan",
+    httpx: "validation.install.httpx",
+    katana: "validation.install.katana",
+    nuclei: "validation.install.nuclei",
+    whatweb: "validation.install.whatweb",
+    msfconsole: "validation.install.msfconsole",
+  };
+  return L(known[normalized] || "validation.install.generic", { tool });
 }

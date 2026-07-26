@@ -5,7 +5,7 @@ import { AdvancedSection } from "./product-workspace";
 import { compact, runtimeTaskTone } from "../ui-format";
 import type { EngagementAgentGraphRunHistoryRecord } from "../types";
 
-type LFn = (zh: string, en: string) => string;
+type LFn = (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
 
 export function GraphRuntimeTraceCard({
   L,
@@ -46,30 +46,27 @@ export function GraphRuntimeTraceCard({
       <div className="inspector-head">
         <div>
           <p className="eyebrow">Graph Runtime</p>
-          <h3>{L("Checkpoint、恢复与分叉", "Checkpoint, resume and fork")}</h3>
+          <h3>{L("generated.checkpointResumeAndFork")}</h3>
         </div>
         <Badge tone={latestRun ? runtimeTaskTone(latestRun.status) : "neutral"}>
-          {latestRun ? statusLabel(latestRun.status, L) : L("未运行", "not run")}
+          {latestRun ? statusLabel(latestRun.status, L) : L("generated.notRun")}
         </Badge>
       </div>
 
       {!latestRun ? (
         <Empty>
-          {L(
-            "Agent Graph 运行后，这里会显示 thread、branch、checkpoint 和人工确认点。",
-            "After an Agent Graph run, thread, branch, checkpoints and gates appear here.",
-          )}
+          {L("generated.afterAnAgentGraphRunThreadBranchCheckpointsAndGatesAppearHere")}
         </Empty>
       ) : (
         <>
           <div className="graph-runtime-main">
             <span>
               <strong>{compact(threadId, compactMode ? 18 : 28)}</strong>
-              {L("线程", "thread")}
+              {L("generated.thread")}
             </span>
             <span>
               <strong>{compact(branchId, compactMode ? 18 : 28)}</strong>
-              {parentBranchId ? L(`分支 · 父 ${compact(parentBranchId, 16)}`, `branch · parent ${compact(parentBranchId, 16)}`) : L("分支", "branch")}
+              {parentBranchId ? L("generated.branchParent", { value1: compact(parentBranchId, 16) }) : L("generated.branch")}
             </span>
             <span>
               <strong>{checkpointCount}</strong>
@@ -78,22 +75,22 @@ export function GraphRuntimeTraceCard({
           </div>
 
           <div className="summary-strip inspector-summary graph-runtime-strip">
-            <span>{L("模式", "Mode")}: {compact(runtimeMode, 24)}</span>
-            <span>{L("后端", "Backend")}: {latestRun.backend || "-"}</span>
-            <span>{L("Checkpointer", "Checkpointer")}: {checkpointerActive ? compact(checkpointerType || "active", 24) : L("未启用", "inactive")}</span>
-            {lastCheckpointId ? <span>{L("最新", "Latest")}: {compact(lastCheckpointId, 24)}</span> : null}
+            <span>{L("generated.mode")}: {compact(runtimeMode, 24)}</span>
+            <span>{L("generated.backend")}: {latestRun.backend || "-"}</span>
+            <span>{L("generated.checkpointer")}: {checkpointerActive ? compact(checkpointerType || "active", 24) : L("generated.inactive")}</span>
+            {lastCheckpointId ? <span>{L("generated.latest")}: {compact(lastCheckpointId, 24)}</span> : null}
           </div>
 
           {lastCheckpointId || pendingInterruptIds.length ? (
             <Space className="button-row graph-runtime-actions" wrap>
               {lastCheckpointId ? (
                 <Button size="small" onClick={() => copyCheckpoint(lastCheckpointId, onCopyCheckpoint)}>
-                  {L("复制 checkpoint", "Copy checkpoint")}
+                  {L("generated.copyCheckpoint")}
                 </Button>
               ) : null}
               {pendingInterruptIds.length && onOpenGates ? (
                 <Button size="small" type="primary" onClick={onOpenGates}>
-                  {L("处理确认项", "Review gates")}
+                  {L("generated.reviewGates")}
                 </Button>
               ) : null}
             </Space>
@@ -103,13 +100,13 @@ export function GraphRuntimeTraceCard({
             <div className="graph-runtime-resume">
               {resumeCheckpointId ? (
                 <p>
-                  <Badge tone="ready">{L("恢复", "resume")}</Badge>
+                  <Badge tone="ready">{L("generated.resume")}</Badge>
                   <span>{compact(resumeCheckpointId, 42)}</span>
                 </p>
               ) : null}
               {forkCheckpointId ? (
                 <p>
-                  <Badge tone="warn">{L("分叉", "fork")}</Badge>
+                  <Badge tone="warn">{L("generated.fork")}</Badge>
                   <span>{compact(forkCheckpointId, 42)}</span>
                 </p>
               ) : null}
@@ -118,7 +115,7 @@ export function GraphRuntimeTraceCard({
 
           {pendingInterruptIds.length ? (
             <div className="graph-runtime-gates">
-              <strong>{L("待确认 Gate", "Pending gates")}</strong>
+              <strong>{L("generated.pendingGates")}</strong>
               <div className="summary-strip inspector-summary">
                 {pendingInterruptIds.slice(0, 4).map((interruptId) => (
                   <span key={interruptId}>{gateLabel(interruptId, L)}</span>
@@ -129,7 +126,7 @@ export function GraphRuntimeTraceCard({
 
           {!compactMode && recentRuns.length > 1 ? (
             <AdvancedSection
-              title={L("最近 Graph run", "Recent Graph runs")}
+              title={L("generated.recentGraphRuns")}
               meta={recentRuns.length}
               className="compact-advanced"
               bodyClassName="graph-runtime-run-list"
@@ -178,26 +175,26 @@ function stringList(value: unknown): string[] {
 }
 
 function statusLabel(value: string, L: LFn): string {
-  const labels: Record<string, [string, string]> = {
-    completed: ["已完成", "completed"],
-    interrupted: ["等待确认", "interrupted"],
-    blocked: ["已阻塞", "blocked"],
-    failed: ["失败", "failed"],
+  const labels: Record<string, string> = {
+    completed: "generated.completed.2bd9e31b",
+    interrupted: "generated.interrupted",
+    blocked: "generated.blocked.5cc2193c",
+    failed: "generated.failed.a15f8ba3",
   };
   const label = labels[String(value || "").toLowerCase()];
-  return label ? L(label[0], label[1]) : compact(value || "-", 24);
+  return label ? L(label) : compact(value || "-", 24);
 }
 
 function gateLabel(value: string, L: LFn): string {
-  const labels: Record<string, [string, string]> = {
-    confirm_scope: ["确认 Scope", "Confirm scope"],
-    approve_assets: ["批准资产", "Approve assets"],
-    select_stage2_targets: ["选择深测目标", "Select Stage 2 targets"],
-    approve_high_risk_host_action: ["高风险动作", "High-risk action"],
-    publish_skill: ["发布 Skill", "Publish Skill"],
+  const labels: Record<string, string> = {
+    confirm_scope: "generated.confirmScope.6abfdf99",
+    approve_assets: "generated.approveAssets",
+    select_stage2_targets: "generated.selectStage2Targets",
+    approve_high_risk_host_action: "generated.highRiskAction",
+    publish_skill: "generated.publishSkill",
   };
   const label = labels[value];
-  return label ? L(label[0], label[1]) : compact(value.replace(/_/g, " "), 42);
+  return label ? L(label) : compact(value.replace(/_/g, " "), 42);
 }
 
 function copyCheckpoint(checkpointId: string, onCopyCheckpoint?: (checkpointId: string) => void) {

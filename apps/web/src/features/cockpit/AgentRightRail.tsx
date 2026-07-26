@@ -6,6 +6,7 @@ import { actionRequestPresentation } from "../../product/action-request-presenta
 import type {
   ActionRequest,
   ActionRequestDecision,
+  AgentActionCandidate,
   AgentEvent,
   AgentRuntimeSession,
   AgentRuntimeSessionCockpitResponse,
@@ -17,6 +18,7 @@ import type {
 } from "../../types";
 import { ContextConnectorsCard } from "./ContextConnectorsCard";
 import { CurrentTaskCard } from "./CurrentTaskCard";
+import { AgentRepairPanel } from "./AgentRepairPanel";
 import { HumanGatePanel } from "./HumanGatePanel";
 import { SessionControlCard } from "./SessionControlCard";
 import type { Localizer } from "./cockpitTypes";
@@ -35,6 +37,7 @@ export function AgentRightRail({
   runtime,
   cockpit,
   actionRequests,
+  agentActions,
   currentEngagementId,
   debugSlot,
   onOpenWorkspace,
@@ -45,6 +48,8 @@ export function AgentRightRail({
   onLoadCockpit,
   onLoadEnvelope,
   onDecideActionRequest,
+  onRetryAgentAction,
+  onRejectAgentAction,
   onPause,
   onFork,
   onTick,
@@ -65,6 +70,7 @@ export function AgentRightRail({
   cockpit: AgentRuntimeSessionCockpitResponse | null;
   toolLoop: AgentToolLoopHistoryResponse | null;
   actionRequests: ActionRequest[];
+  agentActions: AgentActionCandidate[];
   events: AgentEvent[];
   agentGraphRuns: EngagementAgentGraphRunHistoryRecord[];
   latestAgentGraphRun: EngagementAgentGraphRunHistoryRecord | null;
@@ -78,6 +84,8 @@ export function AgentRightRail({
   onLoadCockpit: () => void;
   onLoadEnvelope: (taskId?: string) => void;
   onDecideActionRequest: (request: ActionRequest, decision: ActionRequestDecision) => void;
+  onRetryAgentAction: (action: AgentActionCandidate) => void;
+  onRejectAgentAction: (action: AgentActionCandidate) => void;
   onPause: () => void;
   onFork: (taskId?: string) => void;
   onTick: () => void;
@@ -85,8 +93,11 @@ export function AgentRightRail({
   canCommit: boolean;
 }) {
   const pendingActions = actionRequests.filter((action) => ["proposed", "waiting_user", "failed"].includes(action.status));
+  const pendingRepairs = agentActions.filter((action) => action.status === "awaiting_user");
   const focusedTask = focusTask || selectedRuntimeTask;
-  const attentionSummary = pendingActions[0] ? actionRequestPresentation(pendingActions[0], L).description : "";
+  const attentionSummary = pendingActions[0]
+    ? actionRequestPresentation(pendingActions[0], L).description
+    : pendingRepairs[0]?.operator_action || "";
   const activeCockpit =
     cockpit &&
     selectedRuntimeSession &&
@@ -97,17 +108,28 @@ export function AgentRightRail({
   const operations = new Set(
     activeCockpit?.available_operations?.filter((item) => item.enabled).map((item) => item.operation_id) || [],
   );
-  const hasOperatorGate = Boolean(pendingActions.length);
+  const hasOperatorGate = Boolean(pendingActions.length || pendingRepairs.length);
 
   return (
-    <aside className="agent-inspector-pane simplified-inspector" aria-label={L("任务状态", "Task status")}>
+    <aside className="agent-inspector-pane simplified-inspector" aria-label={L("generated.taskStatus")}>
       {hasOperatorGate ? (
-        <HumanGatePanel
-          L={L}
-          actionRequests={pendingActions}
-          busy={busy}
-          onDecide={onDecideActionRequest}
-        />
+        <>
+          {pendingActions.length ? (
+            <HumanGatePanel
+              L={L}
+              actionRequests={pendingActions}
+              busy={busy}
+              onDecide={onDecideActionRequest}
+            />
+          ) : null}
+          <AgentRepairPanel
+            L={L}
+            actions={pendingRepairs}
+            busy={busy}
+            onRetry={onRetryAgentAction}
+            onReject={onRejectAgentAction}
+          />
+        </>
       ) : null}
 
       {!taskCreated ? (
@@ -143,7 +165,7 @@ export function AgentRightRail({
         />
       )}
 
-      {taskCreated ? <ContextConnectorsCard L={L} cockpit={activeCockpit} onOpenWorkspace={onOpenWorkspace} /> : null}
+      {taskCreated ? <ContextConnectorsCard cockpit={activeCockpit} onOpenWorkspace={onOpenWorkspace} /> : null}
 
       {taskCreated ? (
         <SessionControlCard
@@ -161,7 +183,7 @@ export function AgentRightRail({
       ) : null}
 
       {debugSlot ? (
-        <AdvancedSection title={L("开发者诊断", "Developer diagnostics")} className="compact-advanced">
+        <AdvancedSection title={L("generated.developerDiagnostics")} className="compact-advanced">
           {debugSlot}
         </AdvancedSection>
       ) : null}

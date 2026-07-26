@@ -5,7 +5,10 @@ import { Button, Space } from "antd";
 import { HostEvidencePanel, RunRecoveryPanel } from "../../components/host-evidence-board";
 import { WorkspaceOverview } from "../../components/product-workspace";
 
-type HostEvidencePanelProps = ComponentProps<typeof HostEvidencePanel>;
+type HostEvidencePanelProps = Omit<
+  ComponentProps<typeof HostEvidencePanel>,
+  "onOpenCockpit" | "onOpenSettings" | "onOpenReports" | "onRetryFromAssets"
+>;
 type RunRecoveryPanelProps = ComponentProps<typeof RunRecoveryPanel>;
 
 export function HostPage({
@@ -24,7 +27,7 @@ export function HostPage({
   hostEvidenceProps,
   runRecoveryProps,
 }: {
-  L: (zh: string, en: string) => string;
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
   t: (key: string) => string;
   hostRunCount: number;
   evidenceCount: number;
@@ -42,26 +45,23 @@ export function HostPage({
   return (
     <>
       <WorkspaceOverview
-        eyebrow={L("阶段二", "Stage 2")}
-        title={L("Host 深测与 proof-loop", "Host pentest and proof-loop")}
-        description={L(
-          "管理从已批准资产生成的 Host run，查看 LangGraph proof-loop、Evidence Judge、checkpoint、恢复和分叉。",
-          "Manage Host runs created from approved assets, including LangGraph proof-loop, Evidence Judge, checkpoints, resume and forks.",
-        )}
+        eyebrow={L("generated.stage2.59053351")}
+        title={L("generated.hostPentestAndProofLoop")}
+        description={L("generated.manageHostRunsCreatedFromApprovedAssetsIncludingLanggraphProofLoopEvidence")}
         metrics={[
-          { label: L("Host 运行", "Host runs"), value: String(hostRunCount) },
-          { label: L("证据", "Evidence"), value: String(evidenceCount) },
-          { label: L("证据包", "Evidence packages"), value: String(evidenceSyncCount) },
-          { label: L("模型", "Model"), value: hostModelReady ? L("已配置", "Ready") : L("未配置", "Missing") },
+          { label: L("generated.hostRuns.78b20f45"), value: String(hostRunCount) },
+          { label: L("generated.evidence.fe46ceba"), value: String(evidenceCount) },
+          { label: L("generated.evidencePackages"), value: String(evidenceSyncCount) },
+          { label: L("generated.model"), value: hostModelReady ? L("generated.ready.557e044f") : L("generated.missing.6ff3317a") },
         ]}
         actions={
           <Space wrap>
             <Button icon={<PlusOutlined />} disabled={!canCreateFromAssets} onClick={onCreateFromAssets}>
-              {L("从所选资产创建", "Create from selected assets")}
+              {L("generated.createFromSelectedAssets")}
             </Button>
             {evidenceCount > 0 ? (
               <Button type="primary" icon={<FileTextOutlined />} onClick={onOpenReports}>
-                {L("查看报告", "View report")}
+                {L("generated.viewReport")}
               </Button>
             ) : null}
             <Button icon={<ReloadOutlined />} onClick={onRefresh}>{t("common.refresh")}</Button>

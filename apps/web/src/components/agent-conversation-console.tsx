@@ -16,6 +16,7 @@ import { missionProductTitle } from "../product/mission-presentation";
 import type {
   ActionRequest,
   ActionRequestDecision,
+  AgentActionCandidate,
   AgentEvent,
   AgentRuntimeSession,
   AgentRuntimeSessionCockpitResponse,
@@ -50,6 +51,7 @@ export function AgentConversationConsole({
   cockpit,
   toolLoop,
   actionRequests,
+  agentActions,
   mission,
   conversation,
   conversationDisplayTitle,
@@ -62,6 +64,8 @@ export function AgentConversationConsole({
   onLoadCockpit,
   onLoadEnvelope,
   onDecideActionRequest,
+  onRetryAgentAction,
+  onRejectAgentAction,
   onPause,
   onContinue,
   onFork,
@@ -87,6 +91,7 @@ export function AgentConversationConsole({
   cockpit: AgentRuntimeSessionCockpitResponse | null;
   toolLoop: AgentToolLoopHistoryResponse | null;
   actionRequests: ActionRequest[];
+  agentActions: AgentActionCandidate[];
   mission: Mission | null;
   conversation: ConversationRecord | null;
   conversationDisplayTitle?: string;
@@ -99,29 +104,30 @@ export function AgentConversationConsole({
   onLoadCockpit: () => void;
   onLoadEnvelope: (taskId?: string) => void;
   onDecideActionRequest: (request: ActionRequest, decision: ActionRequestDecision) => void;
+  onRetryAgentAction: (action: AgentActionCandidate) => void;
+  onRejectAgentAction: (action: AgentActionCandidate) => void;
   onPause: () => void;
   onContinue: (message?: string) => void;
   onFork: (taskId?: string) => void;
   onTick: () => void;
 }) {
-  const { locale } = useI18n();
-  const L = (zh: string, en: string) => (locale === "zh-CN" ? zh : en);
+  const { locale, L } = useI18n();
   if (restoringConversation) {
     return (
       <section className="panel span-12 agent-console-panel" aria-busy="true">
         <div className="agent-product-console agent-product-console-restoring">
-          <section className="agent-chat-pane" aria-label={L("正在恢复 Agent 会话", "Restoring Agent conversation")}>
+          <section className="agent-chat-pane" aria-label={L("generated.restoringAgentConversation")}>
             <div className="agent-chat-toolbar">
               <div>
-                <p className="eyebrow">{L("Agent 会话", "Agent session")}</p>
-                <h3>{L("正在恢复上次会话", "Restoring your previous session")}</h3>
+                <p className="eyebrow">{L("generated.agentSession")}</p>
+                <h3>{L("generated.restoringYourPreviousSession")}</h3>
               </div>
             </div>
             <div className="agent-thread agent-conversation-restoring" role="status">
               <Skeleton active paragraph={{ rows: 7 }} title={{ width: "38%" }} />
             </div>
           </section>
-          <aside className="agent-inspector-pane" aria-label={L("正在恢复任务状态", "Restoring task status")}>
+          <aside className="agent-inspector-pane" aria-label={L("generated.restoringTaskStatus")}>
             <Skeleton active paragraph={{ rows: 10 }} title={{ width: "56%" }} />
           </aside>
         </div>
@@ -140,6 +146,18 @@ export function AgentConversationConsole({
   const visibleToolLoop = planningNewTask ? null : toolLoop;
   const visibleEvents = planningNewTask ? [] : events;
   const visibleActions = planningNewTask ? [] : operatorActions;
+  const visibleAgentActions = planningNewTask
+    ? []
+    : agentActions.filter((action) => {
+        if (action.status !== "awaiting_user") return false;
+        if (conversation?.conversation_id && action.conversation_id) {
+          return action.conversation_id === conversation.conversation_id;
+        }
+        if (mission?.mission_id && action.mission_id) {
+          return action.mission_id === mission.mission_id;
+        }
+        return action.engagement_id === currentEngagementId;
+      });
   const visibleRuntimeTask = planningNewTask ? null : selectedRuntimeTask;
   const visibleRuntimeSession = planningNewTask ? null : selectedRuntimeSession;
   const focusTask = visibleCockpit?.focus_task?.task || visibleRuntimeTask || null;
@@ -159,7 +177,7 @@ export function AgentConversationConsole({
   );
   const taskCreated = hasCommittedRuntimeWork;
   const planGateCount = !taskCreated && plan ? 1 : 0;
-  const operatorQueueCount = visibleActions.length + planGateCount;
+  const operatorQueueCount = visibleActions.length + visibleAgentActions.length + planGateCount;
   const hasLiveConversation =
     Boolean(plan) ||
     Boolean(visibleHistory?.conversation_tail?.length) ||
@@ -191,8 +209,8 @@ export function AgentConversationConsole({
   const chatTitle = currentSessionTitle
     ? compact(cleanText(currentSessionTitle), 52)
     : taskCreated
-      ? L("任务已创建，等待会话载入", "Engagement created, waiting for session")
-      : L("新的授权测试", "New authorized test");
+      ? L("generated.engagementCreatedWaitingForSession")
+      : L("generated.newAuthorizedTest");
   const focusStatus = focusTask?.status || "";
   const waitingForUser = operatorQueueCount > 0 || ["awaiting_user", "paused"].includes(focusStatus);
   // A supervisor session stays `active` while it is available for another
@@ -207,30 +225,21 @@ export function AgentConversationConsole({
   const quickStarts = [
     {
       key: "domain-entry",
-      label: L("域名外部入口", "Domain entry"),
-      description: L("子域名、Web/API、WAF/CDN 与安全候选", "Subdomains, Web/API, WAF/CDN and candidates"),
-      prompt: L(
-        "请对 example.com 做授权外部入口测试。先识别子域名、Web/API 攻击面和候选风险，再由我确认目标后进入 Host 深测。",
-        "Assess example.com as an authorized external entry. Start with subdomains, Web/API surface and candidates, then let me confirm targets before Host deep testing.",
-      ),
+      label: L("generated.domainEntry"),
+      description: L("generated.subdomainsWebApiWafCdnAndCandidates"),
+      prompt: L("generated.assessExampleComAsAnAuthorizedExternalEntryStartWithSubdomainsWeb"),
     },
     {
       key: "url-entry",
-      label: L("URL / 后台路径", "URL / admin path"),
-      description: L("技术栈、后台入口、API 与弱配置", "Stack, admin entry, API and weak configuration"),
-      prompt: L(
-        "测试 http://example.test:8080/admin。先识别技术栈、后台入口、API 暴露面和安全候选，再等待我确认下一步。",
-        "Test http://example.test:8080/admin. Identify stack, admin entry, API exposure and safe candidates, then wait for my confirmation.",
-      ),
+      label: L("generated.urlAdminPath"),
+      description: L("generated.stackAdminEntryApiAndWeakConfiguration"),
+      prompt: L("generated.testHttpExampleTest8080AdminIdentifyStackAdminEntryApiExposure"),
     },
     {
       key: "direct-host",
-      label: L("直接 Host 深测", "Direct Host pentest"),
-      description: L("从指定 IP/端口进入 Host proof-loop", "Start the Host proof-loop at a specific IP and port"),
-      prompt: L(
-        "对 10.10.10.5:8080 这个已授权目标直接进入 Host 深测起点，锁定在该 IP 和端口范围内推进验证。",
-        "Start Host pentest for the authorized target 10.10.10.5:8080, locked to that IP and port scope.",
-      ),
+      label: L("generated.directHostPentest"),
+      description: L("generated.startTheHostProofLoopAtASpecificIpAndPort"),
+      prompt: L("generated.startHostPentestForTheAuthorizedTarget10101058080"),
     },
   ];
 
@@ -278,6 +287,7 @@ export function AgentConversationConsole({
           cockpit={visibleCockpit}
           toolLoop={visibleToolLoop}
           actionRequests={visibleActions}
+          agentActions={visibleAgentActions}
           events={visibleEvents}
           agentGraphRuns={planningNewTask ? [] : agentGraphRuns}
           latestAgentGraphRun={planningNewTask ? null : latestAgentGraphRun}
@@ -291,6 +301,8 @@ export function AgentConversationConsole({
           onLoadCockpit={onLoadCockpit}
           onLoadEnvelope={onLoadEnvelope}
           onDecideActionRequest={onDecideActionRequest}
+          onRetryAgentAction={onRetryAgentAction}
+          onRejectAgentAction={onRejectAgentAction}
           onPause={onPause}
           onFork={onFork}
           onTick={onTick}

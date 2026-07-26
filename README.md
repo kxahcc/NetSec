@@ -16,15 +16,15 @@ Domain / CIDR / ASN
 
 | Path | Role | Git policy |
 | --- | --- | --- |
-| `agent/` | Existing Host Pentest Agent runtime. V2 may improve brittle V1 internals, but `present` compatibility is protected. | Tracked source |
+| `agent/` | Shared runtime primitives, native tool adapters, policy, context, LLM provider integration, evidence storage, and reporting utilities used by V2 Agent workers. | Tracked source |
 | `apps/web/` | NetSec Operator Console / Web UI. | Tracked source; build output ignored |
 | `services/api/` | Control Plane API for engagements, assets, approvals, readiness, reports, Knowledge, Skills, and Host runs. | Tracked source |
-| `services/agent-framework/` | LangGraph/LangChain adapter layer for V2 global state, multi-agent graph orchestration, Prompt/Tool/Retriever/Runnable glue, HITL, checkpoint/resume/fork and Host-stage migration. | Tracked source |
+| `services/agent-framework/` | LangGraph/LangChain adapter layer for V2 global state, multi-agent graph orchestration, Prompt/Tool/Retriever/Runnable glue, HITL, checkpoint/resume/fork, and Host-stage execution. | Tracked source |
 | `services/web-intel-agent/` | Web Asset Intelligence Agent implementation: passive discovery, normalization, boundary analysis, Web surface, safe validation. | Tracked source |
-| `services/host-agent/` | Adapter that turns approved `PentestHandoff` contracts into isolated Host Agent invocations. | Tracked source |
+| `services/api/netsec_control_plane/agent_worker_runner.py` | Unified Agent Worker loop for Stage 1 and Host Pentest missions: LLM tool loop, native tools, optional external MCP clients, Observation envelopes, and Human Gate resume. | Tracked source |
 | `services/knowledge-service/` | Knowledge Gateway, catalog, retrieval, embedding, and SQL/pgvector storage abstractions. | Tracked source |
 | `services/skill-service/` | Skill registry, recommendation, distillation draft checks, and approval/publishing flow. | Tracked source |
-| `packages/contracts/` | Versioned schemas shared by Web Agent, Control Plane, Host adapter, Knowledge, Skill, Evidence, and UI. | Tracked source |
+| `packages/contracts/` | Versioned schemas shared by Web Agent, Control Plane, Agent Worker, Knowledge, Skill, Evidence, and UI. | Tracked source |
 | `configs/` | Target-agnostic runtime templates: scope defaults, model provider, tool registry, Metasploit RPC, and integration settings. Copy locally for real labs. | Templates tracked; real secrets/scope not tracked |
 | `deploy/` | Deployment material, migrations, compose/local launcher plans, and `deploy/scripts/` for host/Kali bootstrap helpers. | Tracked source only |
 | `knowledge/` | Reviewed built-in seed knowledge that is safe to ship. Runtime imports, embeddings, and web pages live in DB/runtime storage. | Approved seed material tracked |

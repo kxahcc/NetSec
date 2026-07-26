@@ -4,7 +4,6 @@ from .engagements import EngagementCreateRequest, create_scope_policy_snapshot
 from .app import create_app
 from .agent_framework_bridge import (
     EngagementAgentFrameworkStateResponse,
-    EngagementAgentGraphPostRunDispatchRequest,
     EngagementAgentGraphRunRequest,
     EngagementAgentGraphRunHistoryResponse,
     EngagementAgentGraphRunResponse,
@@ -18,7 +17,7 @@ from .agent_framework_bridge import (
 from .conformance import ConformanceCapability, ConformanceReportResponse, build_conformance_report
 from .flow_eval import FlowEvalRequest, FlowEvalResponse, run_flow_eval_scenario
 from .handoff import build_pentest_handoff
-from .host_scheduler import HostRunExecutionPolicy, HostRunExecutor, HostRunScheduler, LocalHostRunExecutor
+from .host_scheduler import GraphHostRunExecutor, HostRunExecutor, HostRunScheduler
 from .model_config import (
     LocalModelConfigStore,
     MODEL_AGENT_ROLES,
@@ -60,7 +59,6 @@ __all__ = [
     "ControlPlaneStore",
     "EngagementCreateRequest",
     "EngagementAgentFrameworkStateResponse",
-    "EngagementAgentGraphPostRunDispatchRequest",
     "EngagementAgentGraphRunRequest",
     "EngagementAgentGraphRunHistoryResponse",
     "EngagementAgentGraphRunResponse",
@@ -70,13 +68,12 @@ __all__ = [
     "ConformanceCapability",
     "ConformanceReportResponse",
     "InMemoryControlPlaneStore",
-    "HostRunExecutionPolicy",
+    "GraphHostRunExecutor",
     "HostRunExecutor",
     "HostRunScheduler",
     "LocalModelConfigStore",
     "TargetSelectionResult",
     "WebAssessmentRecord",
-    "LocalHostRunExecutor",
     "LOOPBACK_HOSTS",
     "MODEL_AGENT_ROLES",
     "ModelAgentRole",

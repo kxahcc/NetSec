@@ -16,12 +16,12 @@ export type RunAction = (
 
 export function useRunAction({
   feedback,
-  locale,
+  t,
   setBusy,
   setNotice,
 }: {
   feedback: ActionFeedback;
-  locale: "zh-CN" | "en-US";
+  t: (key: string, params?: Record<string, string | number | boolean>) => string;
   setBusy: (busy: boolean) => void;
   setNotice: (notice: string) => void;
 }): RunAction {
@@ -30,7 +30,7 @@ export function useRunAction({
       const normalized: RunActionMessages =
         typeof messages === "string"
           ? {
-              loading: locale === "zh-CN" ? "正在处理请求…" : "Processing request…",
+              loading: t("notice.requestProcessing"),
               failure: messages,
               success: successMessage,
             }
@@ -46,11 +46,7 @@ export function useRunAction({
         if (normalized.success) {
           feedback.success(normalized.success);
         } else {
-          feedback.info(
-            locale === "zh-CN"
-              ? "请求已处理，请查看页面中的最新状态。"
-              : "Request processed. Review the latest page state.",
-          );
+          feedback.info(t("notice.requestProcessed"));
         }
       } catch (error) {
         const message = `${normalized.failure}: ${(error as Error).message}`;
@@ -61,6 +57,6 @@ export function useRunAction({
         setBusy(false);
       }
     },
-    [feedback, locale, setBusy, setNotice],
+    [feedback, setBusy, setNotice, t],
   );
 }

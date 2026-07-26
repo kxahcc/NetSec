@@ -1416,7 +1416,20 @@ def _annotate_latest_repairable_path(
         if record.status != "exhausted" or any(reason in LOCAL_REPAIR_FAILURE_REASONS for reason in record.failure_reasons)
     ]
     if not candidates:
-        return
+        family = _path_family(output.tool_id)
+        if not family:
+            return
+        target = _target_for_path(state, output, observation)
+        service = _service_for_path(output, observation)
+        candidates = [
+            _get_or_create_path(
+                state,
+                path_id=_path_id(family, target, service),
+                family=family,
+                target=target,
+                service=service,
+            )
+        ]
     record = sorted(candidates, key=lambda item: item.last_updated_step, reverse=True)[0]
     record.last_tool_id = output.tool_id
     record.last_status = output.status

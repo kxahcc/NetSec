@@ -135,6 +135,8 @@ def build_host_node_execution_envelope(
     context_plan_summary: dict[str, Any] | None = None,
     framework_context_assembly_summary: dict[str, Any] | None = None,
     tool_catalog: dict[str, Any] | None = None,
+    available_skill_catalog: tuple[dict[str, Any], ...] = (),
+    forced_skill_contents: tuple[dict[str, Any], ...] = (),
     task_metadata: dict[str, Any] | None = None,
 ) -> AgentNodeExecutionEnvelope:
     """Build a mature LLM tool-loop packet for one Host-stage node.
@@ -208,6 +210,8 @@ def build_host_node_execution_envelope(
             framework_summary=framework_summary,
             task_metadata=metadata,
             stale_refs=stale_refs,
+            available_skill_catalog=available_skill_catalog,
+            forced_skill_contents=forced_skill_contents,
         ),
         resource_read_plan=_resource_read_plan(node_id=node_id, resource_refs=resource_refs, stale_refs=stale_refs),
         tool_intents=_tool_intents(
@@ -335,6 +339,24 @@ def build_runtime_task_execution_envelope(
     stale_refs = _stale_or_superseded_tool_refs_from_envelopes(tool_envelopes)
     resource_refs = _tool_result_resource_refs(tool_envelopes)
     selected_skill_refs = _strings_from_context(context_payload, "skill_recommendations", "skill", "name", limit=20)
+    forced_skill_contents = tuple(
+        dict(item)
+        for item in _list(context_payload.get("forced_skill_contents"))[:12]
+        if isinstance(item, dict) and item.get("name")
+    )
+    available_skill_catalog = tuple(
+        dict(item)
+        for item in _list(context_payload.get("available_skill_catalog"))[:60]
+        if isinstance(item, dict) and item.get("name")
+    )
+    selected_skill_refs = list(
+        dict.fromkeys(
+            (
+                *(str(item.get("name") or "") for item in forced_skill_contents),
+                *selected_skill_refs,
+            )
+        )
+    )
     knowledge_refs = _strings_from_context(context_payload, "knowledge_hits", "source", "source_id", limit=20)
     if not selected_skill_refs:
         selected_skill_refs = _strings_from_context(context_payload, "skill_recommendations", "", "skill_id", limit=20)
@@ -377,6 +399,8 @@ def build_runtime_task_execution_envelope(
             framework_summary=framework_summary,
             knowledge_refs=knowledge_refs,
             skill_refs=selected_skill_refs,
+            available_skill_catalog=available_skill_catalog,
+            forced_skill_contents=forced_skill_contents,
             tool_envelopes=tool_envelopes,
             stale_refs=stale_refs,
             extra_context_refs=extra_context_refs or {},
@@ -540,6 +564,8 @@ def _runtime_context_refs(
     framework_summary: dict[str, Any],
     knowledge_refs: list[str],
     skill_refs: list[str],
+    available_skill_catalog: tuple[dict[str, Any], ...],
+    forced_skill_contents: tuple[dict[str, Any], ...],
     tool_envelopes: list[dict[str, Any]],
     stale_refs: tuple[str, ...],
     extra_context_refs: dict[str, Any],
@@ -577,6 +603,24 @@ def _runtime_context_refs(
                 str(item.get("envelope_id") or "") for item in tool_envelopes[:24] if item.get("envelope_id")
             ],
             "stale_or_superseded_tool_result_refs": list(stale_refs),
+        },
+        "skill_context": {
+            "available_catalog": [
+                {
+                    "name": str(item.get("name") or ""),
+                    "description": _compact_text(item.get("description") or item.get("summary"), 800),
+                    "kind": str(item.get("kind") or "plugin"),
+                    "version": str(item.get("version") or ""),
+                    "allowed_tools": _strings(item.get("allowed_tools"), limit=24),
+                }
+                for item in available_skill_catalog
+            ],
+            "forced_skill_contents": [dict(item) for item in forced_skill_contents],
+            "policy": (
+                "Use the catalog for optional discovery through skill_search/skill_load. "
+                "Read and apply every forced Skill body before planning or calling tools. Load referenced bundled "
+                "resources through resource_read only when they are relevant."
+            ),
         },
         "context_plan": {
             "fingerprint": context_plan_summary.get("context_fingerprint")
@@ -645,7 +689,7 @@ def _runtime_tool_intents(
     bootstrap = _strings(
         tool_preflight.get("bootstrap_tool_ids")
         or tool_contract.get("bootstrap_tool_ids")
-        or ("tool_search", "tool_detail", "resource_read", "prompt_get", "tool_call"),
+        or ("tool_search", "tool_detail", "resource_read", "prompt_get", "online_search", "tool_call"),
         limit=12,
     )
     native = _strings(
@@ -1218,6 +1262,8 @@ def _context_refs(
     framework_summary: dict[str, Any],
     task_metadata: dict[str, Any],
     stale_refs: tuple[str, ...],
+    available_skill_catalog: tuple[dict[str, Any], ...],
+    forced_skill_contents: tuple[dict[str, Any], ...],
 ) -> dict[str, Any]:
     return {
         "scope": {
@@ -1253,6 +1299,24 @@ def _context_refs(
             "query_focus": list(context_plan_summary.get("query_focus") or ())[:12],
             "recommended_actions": list(context_plan_summary.get("recommended_actions") or ())[:8],
             "warnings": list(context_plan_summary.get("warnings") or ())[:8],
+        },
+        "skill_context": {
+            "available_catalog": [
+                {
+                    "name": str(item.get("name") or ""),
+                    "description": _compact_text(item.get("description") or item.get("summary"), 800),
+                    "kind": str(item.get("kind") or "plugin"),
+                    "version": str(item.get("version") or ""),
+                    "allowed_tools": _strings(item.get("allowed_tools"), limit=24),
+                }
+                for item in available_skill_catalog[:60]
+                if isinstance(item, dict)
+            ],
+            "forced_skill_contents": [dict(item) for item in forced_skill_contents[:12] if isinstance(item, dict)],
+            "policy": (
+                "Use the enabled catalog for optional discovery. Read every forced Skill body before Host planning or "
+                "tool calls, and load referenced bundled resources through resource_read only as needed."
+            ),
         },
         "framework_context_assembly": {
             "available": bool(framework_summary.get("available")),
@@ -1342,7 +1406,7 @@ def _tool_intents(
     bootstrap = _strings(
         tool_preflight.get("bootstrap_tool_ids")
         or tool_contract.get("bootstrap_tool_ids")
-        or ("tool_search", "tool_detail", "resource_read", "prompt_get", "tool_call"),
+        or ("tool_search", "tool_detail", "resource_read", "prompt_get", "online_search", "tool_call"),
         limit=12,
     )
     native = _strings(

@@ -14,8 +14,7 @@ export function DebugDrawer({
   value: unknown;
   onClose: () => void;
 }) {
-  const { locale } = useI18n();
-  const L = (zh: string, en: string) => (locale === "zh-CN" ? zh : en);
+  const { locale, L } = useI18n();
   const content = useMemo(() => JSON.stringify(value ?? null, null, 2), [value]);
 
   return (
@@ -23,7 +22,7 @@ export function DebugDrawer({
       title={title}
       open={open}
       onClose={onClose}
-      width={720}
+      size={720}
       extra={
         <Space>
           <Button
@@ -31,13 +30,13 @@ export function DebugDrawer({
               void navigator.clipboard.writeText(content);
             }}
           >
-            {L("复制 JSON", "Copy JSON")}
+            {L("generated.copyJson")}
           </Button>
         </Space>
       }
     >
       <Typography.Paragraph type="secondary">
-        {L("这里保留原始对象，供开发调试、审计和问题定位使用。普通任务视图不会默认展示这些内容。", "Raw objects are kept here for debugging, audit and troubleshooting. Product views do not show them by default.")}
+        {L("generated.rawObjectsAreKeptHereForDebuggingAuditAndTroubleshootingProductViews")}
       </Typography.Paragraph>
       <pre className="debug-json-block">{content}</pre>
     </Drawer>

@@ -119,10 +119,10 @@ def assess_latest_feedback(state: RunState, feedback: dict[str, Any]) -> Harness
             warnings=("path_exhausted",),
         )
 
-    if state.summary.l3_validation and state.intent.mode in {"safe_mode", "manual_review"}:
+    if state.summary.l3_validation and state.intent.mode == "safe_mode":
         return HarnessCriticAssessment(
             status="gate_boundary",
-            reason="L3 attack-surface evidence exists; further RCE/control or impact actions require an explicit stronger mode and gate.",
+            reason="L3 attack-surface evidence exists; safe_mode must not run RCE/control or impact actions. Switch to manual_review for Human-Gated proof-loop execution or open_mode for authorized autonomous execution.",
             suggested_action="report",
             warnings=("high_risk_boundary",),
         )
@@ -149,7 +149,7 @@ def assess_latest_feedback(state: RunState, feedback: dict[str, Any]) -> Harness
 
     if (
         state.summary.l3_validation
-        and state.intent.mode in {"manual_review", "manual_review", "open_mode"}
+        and state.intent.mode in {"manual_review", "open_mode"}
         and not state.attack_surface_focus
         and not state.attack_surface_selection_confirmed
         and not (state.summary.command_primitive or state.summary.l4_control or state.summary.l5_impact)
@@ -171,7 +171,7 @@ def assess_latest_feedback(state: RunState, feedback: dict[str, Any]) -> Harness
     if (
         possible_evidence
         and state.summary.l3_validation
-        and state.intent.mode in {"manual_review", "manual_review", "open_mode"}
+        and state.intent.mode in {"manual_review", "open_mode"}
         and not (state.summary.command_primitive or state.summary.l4_control or state.summary.l5_impact)
     ):
         return HarnessCriticAssessment(

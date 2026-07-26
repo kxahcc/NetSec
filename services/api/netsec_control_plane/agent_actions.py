@@ -83,8 +83,8 @@ def append_host_run_action_candidates(
     """Append Host Pentest recovery/sync actions as first-class Agent Action candidates.
 
     Host actions are intentionally not marked as platform auto-retryable. They may lead
-    back into V1 Host Agent execution where PoC/RCE gates can appear, so the platform
-    exposes operator-ready next steps while preserving the existing Human Gate boundary.
+    back into the unified V2 Host proof-loop where PoC/RCE gates can appear, so the
+    platform exposes operator-ready next steps while preserving the Human Gate boundary.
     """
 
     existing = {candidate.action_id for candidate in collect_agent_action_candidates(store.list_events(engagement_id))}

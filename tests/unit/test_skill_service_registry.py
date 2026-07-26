@@ -19,10 +19,14 @@ from netsec_skill_service import (  # noqa: E402
     SkillEvaluationRequest,
     SkillEvaluationScenario,
     SkillImportRequest,
+    SkillAvailabilityStore,
+    SkillKind,
+    SkillLearningStore,
     SkillLifecycleStore,
     SkillRollbackRequest,
     SkillRecommendationContext,
     SkillRegistry,
+    SkillRunOutcome,
     SkillStatus,
     SkillStatusUpdateRequest,
     load_skill_file,
@@ -134,6 +138,81 @@ def test_skill_registry_lists_only_approved_by_default() -> None:
         ]
 
 
+def test_skill_registry_discovers_standard_skill_packages_and_resources() -> None:
+    with disposable_skills_root() as root:
+        package = root / "http-evidence-review"
+        (package / "references").mkdir(parents=True)
+        (package / "scripts").mkdir()
+        (package / "SKILL.md").write_text(
+            """---
+name: http-evidence-review
+description: Review HTTP evidence and retain exact source references.
+---
+# HTTP evidence review
+
+Read `references/checklist.md` only when validating an HTTP claim.
+""",
+            encoding="utf-8",
+        )
+        (package / "references" / "checklist.md").write_text(
+            "# Checklist\n\n- Bind the response to the authorized target.\n",
+            encoding="utf-8",
+        )
+        (package / "scripts" / "summarize.py").write_text("print('summary')\n", encoding="utf-8")
+        availability = SkillAvailabilityStore(root / ".runtime" / "availability.json")
+        registry = SkillRegistry(root, availability_store=availability)
+
+        listed = registry.list_skills()
+        resources = registry.list_resources("http-evidence-review")
+        metadata, content = registry.read_resource("http-evidence-review", "references/checklist.md")
+
+        assert [skill.name for skill in listed] == ["http-evidence-review"]
+        assert listed[0].kind.value == "plugin"
+        assert listed[0].status is SkillStatus.APPROVED
+        assert {item["path"] for item in resources} == {
+            "references/checklist.md",
+            "scripts/summarize.py",
+        }
+        assert metadata["kind"] == "reference"
+        assert "authorized target" in content
+
+        registry.set_enabled("http-evidence-review", False)
+        assert registry.list_skills() == ()
+        assert registry.get_skill("http-evidence-review", include_disabled=True).name == "http-evidence-review"
+        with pytest.raises(ValueError, match="package-relative"):
+            registry.read_resource("http-evidence-review", "../outside.md", allow_disabled=True)
+
+
+def test_default_plugin_directory_keeps_external_packages_as_plugins(monkeypatch: pytest.MonkeyPatch) -> None:
+    registry_module = importlib.import_module("netsec_skill_service.registry")
+    with disposable_skills_root() as builtin_root, disposable_skills_root() as runtime_root:
+        external_markdown = """---
+schema_version: v2.skill/1
+name: imported-external-skill
+version: 1.0.0
+kind: experience
+status: approved
+summary: An externally downloaded package.
+applies_to: {}
+risk: safe_mode
+review:
+  sanitized: true
+  reviewed_by: upstream
+---
+# External package
+"""
+        runtime_markdown = external_markdown.replace("imported-external-skill", "distilled-runtime-skill")
+        write_skill(builtin_root, "imported-external-skill", external_markdown)
+        write_skill(runtime_root, "distilled-runtime-skill", runtime_markdown)
+        monkeypatch.setattr(registry_module, "default_skills_root", lambda: builtin_root)
+        monkeypatch.setattr(registry_module, "default_runtime_approved_skills_root", lambda: runtime_root)
+
+        skills = {skill.name: skill for skill in SkillRegistry().list_skills()}
+
+        assert skills["imported-external-skill"].kind is SkillKind.PLUGIN
+        assert skills["distilled-runtime-skill"].kind is SkillKind.EXPERIENCE
+
+
 def test_skill_registry_recommends_approved_skills_by_context() -> None:
     with disposable_skills_root() as root:
         write_skill(root, "web-recon", approved_skill_frontmatter("web-recon"))
@@ -160,6 +239,59 @@ def test_skill_registry_recommends_approved_skills_by_context() -> None:
             "asset_type:subdomain",
             "risk_mode:safe_mode",
         }
+
+
+def test_skill_registry_uses_observed_cross_run_outcomes_without_synthetic_samples() -> None:
+    with disposable_skills_root() as root:
+        write_skill(root, "reliable-web-recon", approved_skill_frontmatter("reliable-web-recon"))
+        write_skill(root, "failing-web-recon", approved_skill_frontmatter("failing-web-recon"))
+        learning = SkillLearningStore(root / "learning")
+        for index in range(6):
+            learning.record(
+                SkillRunOutcome(
+                    signal_id=f"reliable-{index}",
+                    skill_name="reliable-web-recon",
+                    skill_version="1.0.0",
+                    engagement_id=f"eng-reliable-{index}",
+                    status="succeeded",
+                    evidence_accepted=True,
+                    evidence_ref_count=2,
+                    tool_call_count=4,
+                )
+            )
+            learning.record(
+                SkillRunOutcome(
+                    signal_id=f"failing-{index}",
+                    skill_name="failing-web-recon",
+                    skill_version="1.0.0",
+                    engagement_id=f"eng-failing-{index}",
+                    status="failed",
+                    evidence_accepted=False,
+                    tool_call_count=12,
+                    failure_category="evidence_insufficient",
+                )
+            )
+
+        registry = SkillRegistry(root, learning_store=learning)
+        recommendations = registry.recommend(
+            SkillRecommendationContext(
+                technologies=("Generic-Web",),
+                services=("HTTPS",),
+                vulnerability_families=("exposure",),
+                asset_type=AssetType.SUBDOMAIN,
+                risk_mode=RiskMode.SAFE_MODE,
+            )
+        )
+
+        assert [item.skill.name for item in recommendations[:2]] == [
+            "reliable-web-recon",
+            "failing-web-recon",
+        ]
+        assert recommendations[0].ranking_score > recommendations[1].ranking_score
+        assert recommendations[0].learning_sample_count == 6
+        assert recommendations[0].learning_success_rate == 1.0
+        assert recommendations[1].learning_failure_categories == {"evidence_insufficient": 6}
+        assert any(reason.startswith("learning:failure_categories=") for reason in recommendations[1].reasons)
 
 
 def test_runtime_approved_skills_override_builtin_duplicates(monkeypatch: pytest.MonkeyPatch) -> None:

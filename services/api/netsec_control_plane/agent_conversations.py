@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -40,6 +40,9 @@ class AgentConversationSummary(BaseModel):
     source_session_id: str = ""
     source_task_id: str = ""
     report_ready: bool = False
+    report_id: str | None = None
+    report_status: Literal["draft", "in_review", "final"] | None = None
+    report_revision: int = Field(default=0, ge=0)
     pending_action_count: int = Field(default=0, ge=0)
     evidence_count: int = Field(default=0, ge=0)
     archived: bool = False
@@ -213,6 +216,9 @@ def build_agent_conversation_summaries_from_projection(
                 source_session_id=str(conversation.parent_conversation_id or ""),
                 source_task_id="",
                 report_ready=bool(mission.report_id),
+                report_id=mission.report_id,
+                report_status=mission.report_status,
+                report_revision=mission.report_revision,
                 pending_action_count=pending_count,
                 evidence_count=len(conversation.evidence_refs),
                 archived=conversation.archived,

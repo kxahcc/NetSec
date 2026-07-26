@@ -43,72 +43,71 @@ export interface KnowledgeVersionState {
 
 type RunAction = (action: () => Promise<unknown> | unknown, label?: string) => void;
 
-function makeStatusLabel(locale: string) {
-  return (status: string) =>
-    locale === "zh-CN"
-      ? ({
-          active: "启用",
-          disabled: "停用",
-          deprecated: "废弃",
-          draft: "草稿",
-          rejected: "已拒绝",
-          trusted: "可信",
-          untrusted: "不可信",
-          builtin_reviewed: "内置已审核",
-          network_untrusted: "网络来源，未信任",
-          expired: "过期",
-          fresh: "新鲜",
-          stale: "已过期",
-          not_applicable: "不适用",
-          superseded: "已被替代",
-          current: "当前版本",
-        }[status] || status)
-      : status;
+const KNOWLEDGE_STATUS_KEYS: Record<string, string> = {
+  active: "status.active",
+  disabled: "status.disabled",
+  deprecated: "status.deprecated",
+  draft: "status.draft",
+  rejected: "status.rejected",
+  trusted: "status.trusted",
+  untrusted: "status.untrusted",
+  builtin_reviewed: "status.builtin_reviewed",
+  network_untrusted: "status.network_untrusted",
+  expired: "status.expired",
+  fresh: "status.fresh",
+  stale: "status.stale",
+  not_applicable: "status.not_applicable",
+  superseded: "status.superseded",
+  current: "status.current",
+};
+
+function makeStatusLabel(L: (key: string) => string) {
+  return (status: string) => KNOWLEDGE_STATUS_KEYS[status] ? L(KNOWLEDGE_STATUS_KEYS[status]) : status;
 }
 
-function sourceTypeLabel(value: string | null | undefined, L: (zh: string, en: string) => string): string {
+function sourceTypeLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
   const normalized = String(value || "").toLowerCase();
-  const labels: Record<string, [string, string]> = {
-    builtin: ["内置知识", "built-in"],
-    web: ["网页引用", "web citation"],
-    manual: ["手动导入", "manual"],
-    imported_file: ["导入文件", "imported file"],
-    document: ["文档资料", "document"],
-    playbook: ["Playbook", "playbook"],
-    tool_doc: ["工具文档", "tool doc"],
+  const labels: Record<string, string> = {
+    builtin: "generated.builtIn",
+    web: "generated.webCitation",
+    manual: "generated.manual.b2919e56",
+    imported_file: "generated.importedFile",
+    document: "generated.document",
+    playbook: "generated.playbook",
+    tool_doc: "generated.toolDoc",
   };
   const label = labels[normalized];
-  return label ? L(label[0], label[1]) : value || L("知识源", "source");
+  return label ? L(label) : value || L("generated.source");
 }
 
-function knowledgeTagLabel(value: string | null | undefined, L: (zh: string, en: string) => string): string {
+function knowledgeTagLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
   const normalized = String(value || "").toLowerCase();
-  const labels: Record<string, [string, string]> = {
-    evidence: ["证据", "evidence"],
-    reporting: ["报告", "reporting"],
-    scope: ["Scope", "scope"],
-    direct_http: ["网页获取", "web retrieval"],
-    "direct-http": ["网页获取", "web retrieval"],
-    network_context: ["联网引用", "network context"],
-    "network-context": ["联网引用", "network context"],
-    nuclei: ["Nuclei", "Nuclei"],
-    web: ["Web", "Web"],
+  const labels: Record<string, string> = {
+    evidence: "generated.evidence",
+    reporting: "generated.reporting.3b285b1b",
+    scope: "generated.scope",
+    direct_http: "generated.webRetrieval",
+    "direct-http": "generated.webRetrieval",
+    network_context: "generated.networkContext.2d5a06dd",
+    "network-context": "generated.networkContext.2d5a06dd",
+    nuclei: "generated.nuclei",
+    web: "generated.web",
   };
   const label = labels[normalized];
-  return label ? L(label[0], label[1]) : value || "-";
+  return label ? L(label) : value || "-";
 }
 
-function knowledgeBackendLabel(value: string | null | undefined, L: (zh: string, en: string) => string): string {
+function knowledgeBackendLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
   const normalized = String(value || "").toLowerCase();
-  const labels: Record<string, [string, string]> = {
-    postgresql_pgvector: ["PostgreSQL/pgvector", "PostgreSQL/pgvector"],
-    postgres: ["PostgreSQL/pgvector", "PostgreSQL/pgvector"],
-    pgvector: ["PostgreSQL/pgvector", "PostgreSQL/pgvector"],
-    sqlite: ["SQLite 轻量模式", "SQLite fallback"],
-    memory: ["内存模式", "memory"],
+  const labels: Record<string, string> = {
+    postgresql_pgvector: "generated.postgresqlPgvector",
+    postgres: "generated.postgresqlPgvector",
+    pgvector: "generated.postgresqlPgvector",
+    sqlite: "generated.sqliteFallback",
+    memory: "generated.memory",
   };
   const label = labels[normalized];
-  return label ? L(label[0], label[1]) : value || "-";
+  return label ? L(label) : value || "-";
 }
 
 export function KnowledgeGatewayPanel({
@@ -140,69 +139,68 @@ export function KnowledgeGatewayPanel({
   toggleKnowledgeForMission: (sourceId: string) => Promise<unknown> | unknown;
   knowledgeIndexRuns: KnowledgeIndexRunRecord[];
 }) {
-  const { locale } = useI18n();
-  const L = (zh: string, en: string) => (locale === "zh-CN" ? zh : en);
-  const statusLabel = makeStatusLabel(locale);
+  const { L } = useI18n();
+  const statusLabel = makeStatusLabel(L);
   const latestIndex = knowledgeIndexRuns[0] || null;
   const onlineResultCount = lastOnlineSearch?.search?.results?.length || 0;
 
   return (
-    <Panel title={L("Knowledge 检索", "Knowledge Search")} eyebrow={L("RAG 与联网引用", "RAG and online citations")} span="span-6">
+    <Panel title={L("generated.knowledgeSearch")} eyebrow={L("generated.ragAndOnlineCitations")} span="span-6">
       <div className="product-toolbar">
         <div>
-          <h3>{L("给 Agent 的上下文检索", "Context retrieval for Agents")}</h3>
+          <h3>{L("generated.contextRetrievalForAgents")}</h3>
           <p className="muted">{compact(knowledgeNotice, 150)}</p>
         </div>
       </div>
       <div className="product-card-grid three compact-context-grid">
         <section className="product-feature-card">
-          <strong>{L("任务检索", "Task retrieval")}</strong>
-          <p>{knowledgeHits.length ? L(`最近返回 ${knowledgeHits.length} 条上下文`, `${knowledgeHits.length} recent context hits`) : L("等待检索或任务执行", "Waiting for retrieval or task execution")}</p>
+          <strong>{L("generated.taskRetrieval")}</strong>
+          <p>{knowledgeHits.length ? L("generated.recentContextHits", { value1: knowledgeHits.length }) : L("generated.waitingForRetrievalOrTaskExecution")}</p>
         </section>
         <section className="product-feature-card">
-          <strong>{L("向量索引", "Embedding index")}</strong>
+          <strong>{L("generated.embeddingIndex")}</strong>
           <p>
             {latestIndex
-              ? `${knowledgeBackendLabel(latestIndex.backend, L)} · ${latestIndex.chunk_count} ${L("片段", "chunks")} · ${
-                  latestIndex.embedding_provider || L("无向量模型", "no embedding")
+              ? `${knowledgeBackendLabel(latestIndex.backend, L)} · ${latestIndex.chunk_count} ${L("generated.chunks")} · ${
+                  latestIndex.embedding_provider || L("generated.noEmbedding")
                 }`
-              : L("尚未建立索引", "No index yet")}
+              : L("generated.noIndexYet")}
           </p>
         </section>
         <section className="product-feature-card">
-          <strong>{L("联网引用", "Network citations")}</strong>
-          <p>{onlineResultCount ? L(`${onlineResultCount} 条最近结果`, `${onlineResultCount} recent results`) : L("内置网页获取可按需使用", "Built-in webpage retrieval is available on demand")}</p>
+          <strong>{L("generated.networkCitations")}</strong>
+          <p>{onlineResultCount ? L("generated.recentResults", { value1: onlineResultCount }) : L("generated.builtInWebpageRetrievalIsAvailableOnDemand")}</p>
         </section>
       </div>
       <Form layout="vertical" component="div" className="settings-antd-form knowledge-search-form">
-        <Form.Item label={L("检索问题", "Search query")}>
+        <Form.Item label={L("generated.searchQuery")}>
           <Input value={knowledgeForm.query} onChange={(event) => setKnowledgeForm({ ...knowledgeForm, query: event.target.value })} />
         </Form.Item>
       </Form>
       <Space wrap>
-        <Button type="primary" onClick={() => runAction(() => searchKnowledge(false), L("Knowledge 检索失败", "Knowledge search failed"))}>
-          {L("检索知识库", "Search knowledge")}
+        <Button type="primary" onClick={() => runAction(() => searchKnowledge(false), L("generated.knowledgeSearchFailed"))}>
+          {L("generated.searchKnowledge")}
         </Button>
-        <Button onClick={() => runAction(() => searchKnowledge(true), L("上下文检索失败", "Context search failed"))}>
-          {L("结合当前任务", "Use current context")}
+        <Button onClick={() => runAction(() => searchKnowledge(true), L("generated.contextSearchFailed"))}>
+          {L("generated.useCurrentContext")}
         </Button>
       </Space>
 
       <div className="product-card-grid">
         <section className="product-feature-card">
           <div className="worker-report-head">
-            <h3>{L("最近命中", "Recent hits")}</h3>
+            <h3>{L("generated.recentHits")}</h3>
             <Badge tone={knowledgeHits.length ? "ok" : "neutral"}>{knowledgeHits.length}</Badge>
           </div>
           <div className="table-shell compact-table">
             <table>
               <thead>
                 <tr>
-                  <th>{L("来源", "Source")}</th>
-                  <th>{L("内容摘要", "Snippet")}</th>
-                  <th>{L("可信度 / 新鲜度", "Trust / Freshness")}</th>
-                  <th>{L("分数", "Score")}</th>
-                  <th>{L("当前任务", "Mission")}</th>
+                  <th>{L("generated.source.b05b721c")}</th>
+                  <th>{L("generated.snippet")}</th>
+                  <th>{L("generated.trustFreshness")}</th>
+                  <th>{L("generated.score")}</th>
+                  <th>{L("generated.mission")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -210,7 +208,7 @@ export function KnowledgeGatewayPanel({
                   knowledgeHits.slice(0, 6).map((hit) => (
                     <tr key={`${hit.source.source_id}:${hit.chunk.chunk_id}`}>
                       <td>
-                        <strong>{hit.source.title || L("未命名来源", "Untitled source")}</strong>
+                        <strong>{hit.source.title || L("generated.untitledSource")}</strong>
                         <br />
                         <small>{sourceTypeLabel(hit.source.source_type, L)}</small>
                       </td>
@@ -226,20 +224,20 @@ export function KnowledgeGatewayPanel({
                           onClick={() =>
                             runAction(
                               () => toggleKnowledgeForMission(hit.source.source_id),
-                              L("更新任务 Knowledge 失败", "Update Mission Knowledge failed"),
+                              L("generated.updateMissionKnowledgeFailed"),
                             )
                           }
                         >
                           {selectedKnowledgeRefs.includes(hit.source.source_id)
-                            ? L("已加入", "Attached")
-                            : L("加入任务", "Attach")}
+                            ? L("generated.attached")
+                            : L("generated.attach")}
                         </Button>
                       </td>
                     </tr>
                   ))
                 ) : (
                   <tr>
-                    <td colSpan={5}>{L("暂无检索结果。", "No search hit yet.")}</td>
+                    <td colSpan={5}>{L("generated.noSearchHitYet")}</td>
                   </tr>
                 )}
               </tbody>
@@ -249,20 +247,17 @@ export function KnowledgeGatewayPanel({
       </div>
 
       <AdvancedSection
-        title={L("网页获取与网络引用", "Webpage retrieval and network citations")}
-        description={L(
-          "用于手动补充网页引用；Agent 执行时也可以通过内置联网能力按需获取页面并保留来源。",
-          "Manually add webpage citations here. During execution, the Agent can also fetch pages on demand and keep source references.",
-        )}
+        title={L("generated.webpageRetrievalAndNetworkCitations")}
+        description={L("generated.manuallyAddWebpageCitationsHereDuringExecutionTheAgentCanAlsoFetch")}
         className="knowledge-network-section"
       >
         <Form className="knowledge-network-form" layout="vertical" component="div" requiredMark={false}>
           <div className="knowledge-network-fields">
             <div className="callout knowledge-network-capability">
-              <strong>{L("内置联网能力", "Network capability")}</strong>
-              <span>{L("Agent 可按需获取网页内容，并把来源作为可追溯引用。", "The Agent can fetch webpages on demand and keep them as traceable citations.")}</span>
+              <strong>{L("generated.networkCapability")}</strong>
+              <span>{L("generated.theAgentCanFetchWebpagesOnDemandAndKeepThemAsTraceable")}</span>
             </div>
-            <Form.Item label={L("最大结果数", "Max results")}>
+            <Form.Item label={L("generated.maxResults")}>
               <InputNumber
                 min={1}
                 max={20}
@@ -271,7 +266,7 @@ export function KnowledgeGatewayPanel({
                 onChange={(value) => setKnowledgeOnlineForm({ ...knowledgeOnlineForm, maxResults: String(value ?? 1) })}
               />
             </Form.Item>
-            <Form.Item label={L("引用有效期（秒）", "Citation lifetime seconds")}>
+            <Form.Item label={L("generated.citationLifetimeSeconds")}>
               <InputNumber
                 min={60}
                 max={31_536_000}
@@ -280,14 +275,14 @@ export function KnowledgeGatewayPanel({
                 onChange={(value) => setKnowledgeOnlineForm({ ...knowledgeOnlineForm, ttlSeconds: String(value ?? 60) })}
               />
             </Form.Item>
-            <Form.Item label={L("标签", "Tags")}>
+            <Form.Item label={L("generated.tags")}>
               <Input
                 value={knowledgeOnlineForm.tags}
                 onChange={(event) => setKnowledgeOnlineForm({ ...knowledgeOnlineForm, tags: event.target.value })}
               />
             </Form.Item>
           </div>
-          <Form.Item className="knowledge-network-query" label={L("URL 或网页查询", "URL or web query")}>
+          <Form.Item className="knowledge-network-query" label={L("generated.urlOrWebQuery")}>
             <Input
               value={knowledgeOnlineForm.query}
               onChange={(event) => setKnowledgeOnlineForm({ ...knowledgeOnlineForm, query: event.target.value })}
@@ -300,10 +295,10 @@ export function KnowledgeGatewayPanel({
                 checked={knowledgeOnlineForm.persistResults}
                 onChange={(checked) => setKnowledgeOnlineForm({ ...knowledgeOnlineForm, persistResults: checked })}
               />
-              <span>{L("写入运行时 Knowledge", "Persist results into runtime Knowledge")}</span>
+              <span>{L("generated.persistResultsIntoRuntimeKnowledge")}</span>
             </Space>
-            <Button type="primary" onClick={() => runAction(runOnlineKnowledgeSearch, L("网页获取失败", "Webpage retrieval failed"))}>
-              {L("获取并导入", "Fetch and ingest")}
+            <Button type="primary" onClick={() => runAction(runOnlineKnowledgeSearch, L("generated.webpageRetrievalFailed"))}>
+              {L("generated.fetchAndIngest")}
             </Button>
           </div>
         </Form>
@@ -321,16 +316,16 @@ export function KnowledgeGatewayPanel({
         ) : null}
       </AdvancedSection>
 
-      <AdvancedSection title={L("索引运行记录", "Index runs")} className="">
+      <AdvancedSection title={L("generated.indexRuns")} className="">
         <div className="table-shell compact-table">
           <table>
             <thead>
               <tr>
-                <th>{L("创建时间", "Created")}</th>
-                <th>{L("存储", "Backend")}</th>
-                <th>{L("来源", "Sources")}</th>
-                <th>{L("片段", "Chunks")}</th>
-                <th>{L("向量", "Embeddings")}</th>
+                <th>{L("generated.created.42b2dfad")}</th>
+                <th>{L("generated.backend.fca4bd7b")}</th>
+                <th>{L("generated.sources")}</th>
+                <th>{L("generated.chunks.8fdce77e")}</th>
+                <th>{L("generated.embeddings")}</th>
               </tr>
             </thead>
             <tbody>
@@ -342,7 +337,7 @@ export function KnowledgeGatewayPanel({
                       {knowledgeBackendLabel(run.backend, L)}
                       <br />
                       <small>
-                        {run.embedding_provider || L("无向量模型", "no embedding")} {run.embedding_model || ""}
+                        {run.embedding_provider || L("generated.noEmbedding")} {run.embedding_model || ""}
                       </small>
                     </td>
                     <td>{run.source_count}</td>
@@ -352,7 +347,7 @@ export function KnowledgeGatewayPanel({
                 ))
               ) : (
                 <tr>
-                  <td colSpan={5}>{L("暂无索引记录。配置知识库存储后可重建索引。", "No index run yet. Configure Knowledge storage and rebuild the index.")}</td>
+                  <td colSpan={5}>{L("generated.noIndexRunYetConfigureKnowledgeStorageAndRebuildTheIndex")}</td>
                 </tr>
               )}
             </tbody>
@@ -392,25 +387,24 @@ export function KnowledgeCatalogPanel({
   knowledgeCatalog: KnowledgeCatalogEntry[];
   knowledgeVersionState: KnowledgeVersionState;
 }) {
-  const { locale } = useI18n();
-  const L = (zh: string, en: string) => (locale === "zh-CN" ? zh : en);
-  const statusLabel = makeStatusLabel(locale);
+  const { L } = useI18n();
+  const statusLabel = makeStatusLabel(L);
 
   return (
-    <Panel title={L("Knowledge 目录", "Knowledge Catalog")} eyebrow={L("知识维护", "Knowledge maintenance")} span="span-6">
+    <Panel title={L("generated.knowledgeCatalog")} eyebrow={L("generated.knowledgeMaintenance")} span="span-6">
       <div className="product-toolbar">
         <div>
-          <h3>{L("可维护知识源", "Maintainable sources")}</h3>
+          <h3>{L("generated.maintainableSources")}</h3>
           <p className="muted">
-            {L("管理启用、停用、版本和索引重建。", "Manage source status, versions and index rebuilds.")}
+            {L("generated.manageSourceStatusVersionsAndIndexRebuilds")}
           </p>
         </div>
         <Space wrap>
-          <Button onClick={() => runAction(refreshKnowledgeCatalog, L("刷新 Catalog 失败", "Catalog refresh failed"))}>
-            {L("刷新", "Refresh")}
+          <Button onClick={() => runAction(refreshKnowledgeCatalog, L("generated.catalogRefreshFailed"))}>
+            {L("generated.refresh")}
           </Button>
-          <Button type="primary" onClick={() => runAction(reindexKnowledge, L("重建索引失败", "Reindex failed"))}>
-            {L("重建索引", "Rebuild index")}
+          <Button type="primary" onClick={() => runAction(reindexKnowledge, L("generated.reindexFailed"))}>
+            {L("generated.rebuildIndex")}
           </Button>
         </Space>
       </div>
@@ -419,10 +413,10 @@ export function KnowledgeCatalogPanel({
         <table>
           <thead>
             <tr>
-              <th>{L("来源", "Source")}</th>
-              <th>{L("状态", "Status")}</th>
-              <th>{L("片段", "Chunks")}</th>
-              <th>{L("动作", "Actions")}</th>
+              <th>{L("generated.source.b05b721c")}</th>
+              <th>{L("generated.status")}</th>
+              <th>{L("generated.chunks.8fdce77e")}</th>
+              <th>{L("generated.actions")}</th>
             </tr>
           </thead>
           <tbody>
@@ -430,10 +424,10 @@ export function KnowledgeCatalogPanel({
               knowledgeCatalog.map((entry) => (
                 <tr key={entry.source.source_id}>
                   <td>
-                    <strong>{entry.source.title || L("未命名来源", "Untitled source")}</strong>
+                    <strong>{entry.source.title || L("generated.untitledSource")}</strong>
                     <br />
                     <small>
-                      {sourceTypeLabel(entry.source.source_type, L)} · {[...new Set(entry.source.tags?.map((tag) => knowledgeTagLabel(tag, L)) || [])].slice(0, 3).join(", ") || L("无标签", "no tags")}
+                      {sourceTypeLabel(entry.source.source_type, L)} · {[...new Set(entry.source.tags?.map((tag) => knowledgeTagLabel(tag, L)) || [])].slice(0, 3).join(", ") || L("generated.noTags")}
                     </small>
                   </td>
                   <td>
@@ -453,35 +447,35 @@ export function KnowledgeCatalogPanel({
                     ))}
                     <Button
                       size="small"
-                      onClick={() => runAction(() => loadKnowledgeVersions(entry.source.source_id), L("加载知识版本失败", "Load knowledge versions failed"))}
+                      onClick={() => runAction(() => loadKnowledgeVersions(entry.source.source_id), L("generated.loadKnowledgeVersionsFailed"))}
                     >
-                      {L("版本", "Versions")}
+                      {L("generated.versions")}
                     </Button>
                   </td>
                 </tr>
               ))
             ) : (
               <tr>
-                <td colSpan={4}>{L("暂无知识源。", "No catalog entry yet.")}</td>
+                <td colSpan={4}>{L("generated.noCatalogEntryYet")}</td>
               </tr>
             )}
           </tbody>
         </table>
       </div>
 
-      <AdvancedSection title={L("导入或更新知识源", "Import or update a source")} className="">
+      <AdvancedSection title={L("generated.importOrUpdateASource")} className="">
         <Form layout="vertical" component="div" className="settings-antd-form">
           <div className="form-grid two-col antd-form-grid">
-            <Form.Item label={L("来源标识", "Source ID")}>
+            <Form.Item label={L("generated.sourceId")}>
               <Input value={knowledgeForm.sourceId} onChange={(event) => setKnowledgeForm({ ...knowledgeForm, sourceId: event.target.value })} />
             </Form.Item>
-            <Form.Item label={L("标题", "Title")}>
+            <Form.Item label={L("generated.title")}>
               <Input value={knowledgeForm.title} onChange={(event) => setKnowledgeForm({ ...knowledgeForm, title: event.target.value })} />
             </Form.Item>
-            <Form.Item label={L("标签", "Tags")}>
+            <Form.Item label={L("generated.tags")}>
               <Input value={knowledgeForm.tags} onChange={(event) => setKnowledgeForm({ ...knowledgeForm, tags: event.target.value })} />
             </Form.Item>
-            <Form.Item label={L("状态", "Status")}>
+            <Form.Item label={L("generated.status")}>
               <Select
                 value={knowledgeForm.status}
                 onChange={(value) => setKnowledgeForm({ ...knowledgeForm, status: value })}
@@ -489,31 +483,31 @@ export function KnowledgeCatalogPanel({
               />
             </Form.Item>
           </div>
-          <Form.Item label={L("摘要", "Summary")}>
+          <Form.Item label={L("generated.summary")}>
             <Input value={knowledgeForm.summary} onChange={(event) => setKnowledgeForm({ ...knowledgeForm, summary: event.target.value })} />
           </Form.Item>
-          <Form.Item label={L("正文", "Body")}>
+          <Form.Item label={L("generated.body")}>
             <Input.TextArea autoSize={{ minRows: 8, maxRows: 18 }} value={knowledgeForm.body} onChange={(event) => setKnowledgeForm({ ...knowledgeForm, body: event.target.value })} />
           </Form.Item>
-          <Button type="primary" onClick={() => runAction(importKnowledgeSource, L("导入 Knowledge 失败", "Import knowledge failed"))}>
-            {L("导入/更新来源", "Import/update source")}
+          <Button type="primary" onClick={() => runAction(importKnowledgeSource, L("generated.importKnowledgeFailed"))}>
+            {L("generated.importUpdateSource")}
           </Button>
         </Form>
       </AdvancedSection>
 
       {knowledgeVersionState.sourceId ? (
-        <AdvancedSection title={L("版本历史", "Version history")} className="" defaultOpen>
+        <AdvancedSection title={L("generated.versionHistory")} className="" defaultOpen>
           <p className="muted">
-            {L("当前来源", "Current source")} {compact(knowledgeVersionState.sourceId, 48)}
+            {L("generated.currentSource")} {compact(knowledgeVersionState.sourceId, 48)}
           </p>
           <div className="table-shell compact-table">
             <table>
               <thead>
                 <tr>
-                  <th>{L("版本", "Version")}</th>
-                  <th>{L("状态", "Status")}</th>
-                  <th>{L("更新时间", "Updated")}</th>
-                  <th>{L("动作", "Actions")}</th>
+                  <th>{L("generated.version")}</th>
+                  <th>{L("generated.status")}</th>
+                  <th>{L("generated.updated")}</th>
+                  <th>{L("generated.actions")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -524,7 +518,7 @@ export function KnowledgeCatalogPanel({
                         {version.source_version}
                         {version.is_current ? <Badge tone="ok">{statusLabel("current")}</Badge> : null}
                         <br />
-                        <small>{L("内容指纹在高级审计中保留", "Fingerprint kept in audit details")}</small>
+                        <small>{L("generated.fingerprintKeptInAuditDetails")}</small>
                       </td>
                       <td>{statusLabel(version.status)}</td>
                       <td>{compact(version.archived_at || version.updated_at || "-", 24)}</td>
@@ -536,33 +530,33 @@ export function KnowledgeCatalogPanel({
                               onClick={() =>
                                 runAction(
                                   () => diffKnowledgeAgainstCurrent(knowledgeVersionState.sourceId, version.version_id),
-                                  L("Knowledge diff 失败", "Knowledge diff failed"),
+                                  L("generated.knowledgeDiffFailed"),
                                 )
                               }
                             >
-                              {L("对比", "Diff")}
+                              {L("generated.diff")}
                             </Button>
                             <Button
                               size="small"
                               onClick={() =>
                                 runAction(
                                   () => rollbackKnowledgeSource(knowledgeVersionState.sourceId, version.version_id),
-                                  L("Knowledge 回滚失败", "Knowledge rollback failed"),
+                                  L("generated.knowledgeRollbackFailed"),
                                 )
                               }
                             >
-                              {L("回滚", "Rollback")}
+                              {L("generated.rollback")}
                             </Button>
                           </>
                         ) : (
-                          <span className="muted">{L("当前文件", "active file")}</span>
+                          <span className="muted">{L("generated.activeFile")}</span>
                         )}
                       </td>
                     </tr>
                   ))
                 ) : (
                   <tr>
-                    <td colSpan={4}>{L("暂无版本历史。导入或更新运行时来源后会创建历史。", "No version history yet.")}</td>
+                    <td colSpan={4}>{L("generated.noVersionHistoryYet")}</td>
                   </tr>
                 )}
               </tbody>

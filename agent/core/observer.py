@@ -2013,19 +2013,16 @@ def _nuclei_positive_validation(finding: dict[str, Any]) -> bool:
 
 
 def _validation_result_conflicts_with_selected_focus(state: RunState, finding: dict[str, Any]) -> bool:
-    selected = _selected_target(state)
-    if not selected:
-        return False
-    candidates = _finding_target_candidates(finding)
-    return bool(candidates) and not any(_target_matches_selected(selected, candidate) for candidate in candidates)
+    return _finding_conflicts_with_selected_focus(state, finding)
 
 
 def _finding_conflicts_with_selected_focus(state: RunState, finding: dict[str, Any]) -> bool:
     selected = _selected_target(state)
-    if not selected:
-        return False
-    candidates = _finding_target_candidates(finding)
-    return bool(candidates) and not any(_target_matches_selected(selected, candidate) for candidate in candidates)
+    if selected:
+        candidates = _finding_target_candidates(finding)
+        if candidates and not any(_target_matches_selected(selected, candidate) for candidate in candidates):
+            return True
+    return _surface_identity_conflicts_with_focus(state, finding)
 
 
 def _model_evidence_conflicts_with_selected_focus(
@@ -2036,16 +2033,35 @@ def _model_evidence_conflicts_with_selected_focus(
     evidence: list[str],
     summary: str,
 ) -> bool:
-    _ = service
-    _ = cve
     selected = _selected_target(state)
-    if not selected:
-        return False
     text = " ".join(part for part in (summary, " ".join(evidence)) if part).strip()
-    if not text:
+    if selected and text:
+        candidates = _text_target_candidates(text)
+        if candidates and not any(_target_matches_selected(selected, candidate) for candidate in candidates):
+            return True
+    return _surface_identity_conflicts_with_focus(
+        state,
+        {"service": service, "cve": cve, "summary": summary, "evidence": evidence},
+    )
+
+
+def _surface_identity_conflicts_with_focus(state: RunState, item: dict[str, Any]) -> bool:
+    focus = state.attack_surface_focus if isinstance(state.attack_surface_focus, dict) else {}
+    if not focus:
         return False
-    candidates = _text_target_candidates(text)
-    return bool(candidates) and not any(_target_matches_selected(selected, candidate) for candidate in candidates)
+    focus_text = _focus_text_for_conflict(focus)
+    item_text = _focus_text_for_conflict(item)
+    focus_cve = str(focus.get("cve") or "").strip().upper()
+    item_cve = str(item.get("cve") or "").strip().upper()
+    if focus_cve and item_cve and focus_cve != item_cve:
+        return True
+    focus_port = _focus_port_for_conflict(focus_text)
+    item_port = _focus_port_for_conflict(item_text)
+    if focus_port and item_port and focus_port != item_port:
+        return True
+    focus_family = _focus_family_for_conflict(focus_text)
+    item_family = _focus_family_for_conflict(item_text)
+    return bool(focus_family and item_family and focus_family != item_family)
 
 
 def _focus_text_for_conflict(item: dict[str, Any]) -> str:
@@ -2475,18 +2491,13 @@ def _refresh_next_actions(state: RunState) -> None:
         actions.append(
             "Observed services already count as L2 candidate evidence; synthesize at least one explicit vulnerability hypothesis from the latest service evidence before concluding."
         )
-    if state.intent.mode in {"manual_review", "manual_review", "manual_review", "open_mode"} and state.hypotheses and not state.summary.l3_validation:
+    if state.intent.mode in {"manual_review", "open_mode"} and state.hypotheses and not state.summary.l3_validation:
         actions.append(f"{state.intent.mode} should identify and test at least one structured attack surface before final reporting.")
     if state.summary.l3_validation and not state.summary.l4_control:
         credential_command_action = _credential_command_proof_next_action(state)
         if credential_command_action:
             actions.append(credential_command_action)
-        if state.intent.mode == "manual_review":
-            actions.append(
-                "Mode boundary reached: manual_review has identified/tested attack surfaces but will not perform L4 control. "
-                "Report this clearly and suggest resume with manual_review or open_mode if the operator wants to continue."
-            )
-        elif state.intent.mode == "safe_mode":
+        if state.intent.mode == "safe_mode":
             actions.append(
                 "Mode boundary reached: safe_mode cannot perform validation/control escalation. "
                 "Suggest manual_review for non-destructive validation or manual_review/open_mode for L4 control."

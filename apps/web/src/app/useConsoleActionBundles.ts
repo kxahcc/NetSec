@@ -18,7 +18,7 @@ import type { useRunAction } from "./useRunAction";
 import { useSettingsActions } from "./useSettingsActions";
 import { useSkillActions } from "./useSkillActions";
 
-type Localizer = (zh: string, en: string) => string;
+type Localizer = (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
 type ConsoleLocalState = ReturnType<typeof useConsoleLocalState>;
 type ConsoleRemoteState = ReturnType<typeof useConsoleRemoteState>;
 type ConsoleDerivedState = ReturnType<typeof useConsoleDerivedState>;
@@ -83,7 +83,6 @@ export function useConsoleActionBundles({
 
   const engagementWorkflowActions = useEngagementWorkflowActions({
     L,
-    locale,
     responseLanguage,
     t,
     queryClient,
@@ -157,6 +156,7 @@ export function useConsoleActionBundles({
 
   const knowledgeActions = useKnowledgeActions({
     L,
+    queryClient,
     currentEngagementId: localState.currentEngagementId,
     selectedMissionId: localState.selectedMissionId,
     selectedConversationId: localState.selectedConversationId,
@@ -177,21 +177,15 @@ export function useConsoleActionBundles({
 
   const skillActions = useSkillActions({
     L,
+    queryClient,
     currentEngagementId: localState.currentEngagementId,
     selectedAssets: derivedState.selectedAssets,
     assetForm: localState.assetForm,
     engagementForm: localState.engagementForm,
     webAssessment: remoteState.webAssessment,
     skillForm: localState.skillForm,
-    skillLifecycleForm: localState.skillLifecycleForm,
-    setSkillLifecycleForm: localState.setSkillLifecycleForm,
-    approvedSkills: remoteState.approvedSkills,
-    skillDrafts: remoteState.skillDrafts,
     setSkillRecommendations: remoteState.setSkillRecommendations,
     setSkillDrafts: remoteState.setSkillDrafts,
-    setSkillEvaluations: remoteState.setSkillEvaluations,
-    setLastSkillExport: remoteState.setLastSkillExport,
-    setSkillVersionState: remoteState.setSkillVersionState,
     setSkillNotice: localState.setSkillNotice,
     refreshGlobal,
   });
@@ -279,6 +273,7 @@ export function useConsoleActionBundles({
 
   const settingsActions = useSettingsActions({
     L,
+    queryClient,
     selectedModelRole: localState.selectedModelRole,
     modelForm: localState.modelForm,
     setModelForm: localState.setModelForm,

@@ -344,11 +344,11 @@ def _host_agent_capability(
     terminal_host_runs: tuple[HostRunRecord, ...],
     readiness: ReadinessResponse,
 ) -> ConformanceCapability:
-    has_context_file = any("--agent-context-file" in run.invocation_command for run in host_runs)
-    avoids_present = all("present" not in run.invocation_command for run in host_runs)
+    unified_runtime = all(run.execution_backend == "langgraph_agent_worker" for run in host_runs)
+    graph_entrypoints = all(bool(run.graph_entrypoint) for run in host_runs)
     if terminal_host_runs:
         status: ConformanceStatus = "needs_runtime_validation"
-    elif host_runs and has_context_file and avoids_present:
+    elif host_runs and unified_runtime and graph_entrypoints:
         status = "partial"
     elif readiness.ready_for_stage2:
         status = "partial"
@@ -357,23 +357,23 @@ def _host_agent_capability(
     gaps: list[str] = []
     if not host_runs:
         gaps.append("No HostRunRecord exists yet for this engagement.")
-    if host_runs and not has_context_file:
-        gaps.append("Prepared Host invocation does not expose a V2 agent context file to the Host runtime.")
+    if host_runs and not unified_runtime:
+        gaps.append("One or more Host Missions are not owned by the unified LangGraph Agent runtime.")
     if terminal_host_runs and not readiness.metrics.get("host_evidence_sync_count"):
         gaps.append("Host runs reached terminal state but no Host evidence sync package is visible yet.")
     gaps.append("Kali real Host run to Command Primitive remains a beta acceptance item.")
     return ConformanceCapability(
-        capability_id="cap.host_pentest_agent_adapter",
-        title="Host Pentest Agent adapter and V1 modernization",
-        expected="Approved Stage 2 targets should create isolated Host runs that consume V2 context while preserving V1/present compatibility boundaries.",
-        implemented_as="PentestHandoff, V1RunInvocation, HostRunRecord, Host scheduler, V2 agent context file and Host runtime preflight.",
+        capability_id="cap.host_pentest_agent_runtime",
+        title="Host Pentest Agent unified runtime",
+        expected="Approved Stage 2 targets should create isolated Host Missions driven by LangGraph, Agent Worker, Tool Runtime and durable Human Gates.",
+        implemented_as="PentestHandoff, HostExecutionPlan, HostRunRecord, LangGraph Host subgraph, Agent Worker and context envelope.",
         status=status,
         evidence=(
             f"host_runs={len(host_runs)}",
             f"prepared_host_runs={len(prepared_host_runs)}",
             f"terminal_host_runs={len(terminal_host_runs)}",
-            f"agent_context_file={has_context_file}",
-            f"avoids_present={avoids_present}",
+            f"unified_runtime={unified_runtime}",
+            f"graph_entrypoints={graph_entrypoints}",
         ),
         gaps=tuple(_dedupe(gaps)),
         next_actions=("Run a Kali VM Host handoff against an authorized lab and sync evidence after completion.",),
@@ -404,7 +404,7 @@ def _host_proof_loop_migration_capability(
     return ConformanceCapability(
         capability_id="cap.host_proof_loop_migration",
         title="Host proof-loop migration to Agent Runtime",
-        expected="Host L1/L2/L3/PoC/Command Primitive/L4/L5 should keep migrating from legacy hand-written loops into LangGraph nodes, Tool Runtime envelopes, Evidence Judge feedback, repair reflection and checkpoint resume.",
+        expected="Host L1/L2/L3/PoC/Command Primitive/L4/L5 should keep migrating from remaining hand-written proof-loop components into LangGraph nodes, Tool Runtime envelopes, Evidence Judge feedback, repair reflection and checkpoint resume.",
         implemented_as="Host stage LangGraph state, AgentNodeExecutionEnvelope, recorded replay matrix, production runtime handler, failure attribution refs, repair refs and checkpoint-resume refs.",
         status=status,
         evidence=(

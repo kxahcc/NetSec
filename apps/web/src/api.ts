@@ -1,5 +1,10 @@
 const API_BASE_STORAGE_KEY = "netsec.v2.apiBase";
+const API_BASE_MIGRATION_KEY = "netsec.v2.apiBase.default-port-migrated";
 export const API_BASE_CHANGED_EVENT = "netsec:v2-api-base-changed";
+export const CONTROL_PLANE_SERVICE_ID = "netsec-control-plane";
+export const CONTROL_PLANE_CONTRACT_VERSION = "netsec.control_plane/2";
+export const CONTROL_PLANE_DEFAULT_PORT = 8000;
+const REQUIRED_CONTROL_PLANE_CAPABILITIES = ["missions", "conversations", "agent_runtime", "action_requests"];
 
 function configuredApiBase(): string {
   const value = (import.meta.env.VITE_NETSEC_API_BASE || "").trim().replace(/\/+$/, "");
@@ -16,7 +21,7 @@ function defaultApiBase(): string {
   }
   const { protocol, hostname, port } = window.location;
   if (port === "4173" || port === "5173") {
-    return `${protocol}//${hostname || "127.0.0.1"}:8765`;
+    return `${protocol}//${hostname || "127.0.0.1"}:${CONTROL_PLANE_DEFAULT_PORT}`;
   }
   return "";
 }
@@ -25,6 +30,7 @@ export function getApiBase(): string {
   if (typeof window === "undefined") {
     return "";
   }
+  migrateLegacyDefaultApiBase();
   return window.localStorage.getItem(API_BASE_STORAGE_KEY) || defaultApiBase();
 }
 
@@ -48,6 +54,20 @@ export function setApiBase(value: string): string {
     );
   }
   return next;
+}
+
+function migrateLegacyDefaultApiBase(): void {
+  const stored = window.localStorage.getItem(API_BASE_STORAGE_KEY);
+  if (!stored || window.localStorage.getItem(API_BASE_MIGRATION_KEY)) {
+    return;
+  }
+  const normalized = stored.trim().replace(/\/+$/, "");
+  if (/^https?:\/\/(127\.0\.0\.1|localhost):8765$/i.test(normalized)) {
+    const protocol = normalized.startsWith("https://") ? "https:" : "http:";
+    const host = normalized.includes("localhost") ? "localhost" : "127.0.0.1";
+    window.localStorage.setItem(API_BASE_STORAGE_KEY, `${protocol}//${host}:${CONTROL_PLANE_DEFAULT_PORT}`);
+  }
+  window.localStorage.setItem(API_BASE_MIGRATION_KEY, "1");
 }
 
 function apiUrl(path: string): string {
@@ -114,9 +134,48 @@ export async function requestJson<T>(path: string, options: RequestInit = {}): P
   return payload as T;
 }
 
+function validateControlPlaneHealth(payload: unknown): unknown {
+  if (!payload || typeof payload !== "object") {
+    throw new Error("Control Plane health response is not a JSON object");
+  }
+  const health = payload as Record<string, unknown>;
+  if (health.service_id !== CONTROL_PLANE_SERVICE_ID || health.contract_version !== CONTROL_PLANE_CONTRACT_VERSION) {
+    throw new Error(
+      `Incompatible Control Plane: expected ${CONTROL_PLANE_SERVICE_ID} ${CONTROL_PLANE_CONTRACT_VERSION}`,
+    );
+  }
+  const capabilities = Array.isArray(health.capabilities) ? health.capabilities.map(String) : [];
+  const missing = REQUIRED_CONTROL_PLANE_CAPABILITIES.filter((capability) => !capabilities.includes(capability));
+  if (missing.length) {
+    throw new Error(`Control Plane is missing required capabilities: ${missing.join(", ")}`);
+  }
+  return payload;
+}
+
 export const api = {
-  health: () => requestJson("/health"),
+  health: () => requestJson("/health").then(validateControlPlaneHealth),
   systemStatus: () => requestJson("/system/status"),
+  runtimeConfig: () => requestJson("/runtime-config"),
+  updateRuntimeConfig: (body: unknown) =>
+    requestJson("/runtime-config", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  checkRuntimeDatabase: (body: unknown) =>
+    requestJson("/runtime-config/database:check", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  migrateRuntimeDatabase: (body: unknown) =>
+    requestJson("/runtime-config/database:migrate", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  checkRuntimeEmbedding: (body: unknown) =>
+    requestJson("/runtime-config/embedding:check", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   modelProvider: () => requestJson("/model-provider"),
   modelProviderCapabilities: () => requestJson("/model-provider/capabilities"),
   checkModelProvider: (body: unknown) =>
@@ -232,6 +291,11 @@ export const api = {
   },
   conversationActionRequests: (conversationId: string) =>
     requestJson(`/conversations/${encodeURIComponent(conversationId)}/action-requests`),
+  proposeActionRequest: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/action-requests:propose`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   decideActionRequest: (actionRequestId: string, body: unknown) =>
     requestJson(`/action-requests/${encodeURIComponent(actionRequestId)}:decide`, {
       method: "POST",
@@ -565,21 +629,51 @@ export const api = {
     ),
   hostEvidenceSyncDetail: (engagementId: string, syncId: string) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/host-runs/evidence-syncs/${encodeURIComponent(syncId)}`),
-  report: (engagementId: string, options: { language?: string } = {}) => {
+  report: (engagementId: string, options: { language?: string; view?: "live" | "latest" | "final" } = {}) => {
     const params = new URLSearchParams();
     if (options.language) {
       params.set("language", options.language);
     }
+    if (options.view) params.set("view", options.view);
     const suffix = params.toString() ? `?${params.toString()}` : "";
     return requestJson(`/engagements/${encodeURIComponent(engagementId)}/report${suffix}`);
   },
-  missionReport: (missionId: string, options: { language?: string; conversationId?: string } = {}) => {
+  missionReport: (missionId: string, options: { language?: string; conversationId?: string; view?: "live" | "latest" | "final" } = {}) => {
     const params = new URLSearchParams();
     if (options.language) params.set("language", options.language);
     if (options.conversationId) params.set("conversation_id", options.conversationId);
+    if (options.view) params.set("view", options.view);
     const suffix = params.toString() ? `?${params.toString()}` : "";
     return requestJson(`/missions/${encodeURIComponent(missionId)}/report${suffix}`);
   },
+  engagementReports: (engagementId: string, language = "en-US") =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/reports?language=${encodeURIComponent(language)}`),
+  createEngagementReportDraft: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/reports:draft`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  missionReports: (missionId: string, conversationId = "", language = "en-US") => {
+    const params = new URLSearchParams({ language });
+    if (conversationId) params.set("conversation_id", conversationId);
+    return requestJson(`/missions/${encodeURIComponent(missionId)}/reports?${params.toString()}`);
+  },
+  createMissionReportDraft: (missionId: string, body: unknown) =>
+    requestJson(`/missions/${encodeURIComponent(missionId)}/reports:draft`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  persistedReport: (reportId: string) => requestJson(`/reports/${encodeURIComponent(reportId)}`),
+  submitReport: (reportId: string, body: unknown) =>
+    requestJson(`/reports/${encodeURIComponent(reportId)}:submit`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  finalizeReport: (reportId: string, body: unknown) =>
+    requestJson(`/reports/${encodeURIComponent(reportId)}:finalize`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   hostRuns: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/host-runs`),
   hostStageFrameworkState: (engagementId: string, runId: string) =>
     requestJson(
@@ -669,6 +763,24 @@ export const api = {
       body: JSON.stringify(body),
     }),
   skills: () => requestJson("/skills"),
+  createSkill: (body: unknown) =>
+    requestJson("/skills", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  skillDetail: (skillName: string) => requestJson(`/skills/${encodeURIComponent(skillName)}/detail`),
+  skillResource: (skillName: string, resourcePath: string) =>
+    requestJson(
+      `/skills/${encodeURIComponent(skillName)}/resources/${resourcePath
+        .split("/")
+        .map((part) => encodeURIComponent(part))
+        .join("/")}`,
+    ),
+  updateSkillAvailability: (skillName: string, body: unknown) =>
+    requestJson(`/skills/${encodeURIComponent(skillName)}:availability`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
   engagementSkillSelection: (engagementId: string) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/skills:selection`),
   updateEngagementSkillSelection: (engagementId: string, body: unknown) =>
@@ -698,48 +810,24 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(body),
     }),
-  importSkill: (body: unknown) =>
-    requestJson("/skills:import", {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  exportSkill: (skillName: string) => requestJson(`/skills/${encodeURIComponent(skillName)}:export`),
-  skillVersions: (skillName: string) => requestJson(`/skills/${encodeURIComponent(skillName)}/versions`),
-  diffSkillVersions: (skillName: string, body: unknown) =>
-    requestJson(`/skills/${encodeURIComponent(skillName)}/versions:diff`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  rollbackSkill: (skillName: string, body: unknown) =>
-    requestJson(`/skills/${encodeURIComponent(skillName)}:rollback`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  updateSkillStatus: (skillName: string, body: unknown) =>
-    requestJson(`/skills/${encodeURIComponent(skillName)}:status`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  evaluateSkill: (skillName: string, body: unknown) =>
-    requestJson(`/skills/${encodeURIComponent(skillName)}:evaluate`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  skillEvaluations: (skillName?: string) =>
-    requestJson(skillName ? `/skills/evaluations?skill_name=${encodeURIComponent(skillName)}` : "/skills/evaluations"),
   recommendSkills: (body: unknown) =>
     requestJson("/skills:recommend", {
       method: "POST",
       body: JSON.stringify(body),
     }),
   skillDrafts: () => requestJson("/skills/drafts"),
-  distillSkillDraft: (engagementId: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/skills:draft`, {
+  reviewSkillDraft: (skillName: string, body: unknown) =>
+    requestJson(`/skills/drafts/${encodeURIComponent(skillName)}:review`, {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  approveSkillDraft: (engagementId: string, skillName: string, body: unknown) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/skills/drafts/${encodeURIComponent(skillName)}:approve`, {
+  requestSkillPublication: (engagementId: string, skillName: string) =>
+    requestJson(
+      `/engagements/${encodeURIComponent(engagementId)}/skills/drafts/${encodeURIComponent(skillName)}:request-publication`,
+      { method: "POST" },
+    ),
+  distillSkillDraft: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/skills:draft`, {
       method: "POST",
       body: JSON.stringify(body),
     }),

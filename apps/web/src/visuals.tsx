@@ -23,37 +23,37 @@ function statusTone(status?: string | null): string {
   return "neutral";
 }
 
-function graphStatusLabel(value: string | null | undefined, L: (zh: string, en: string) => string): string {
+function graphStatusLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
   const normalized = String(value || "").toLowerCase();
-  const labels: Record<string, [string, string]> = {
-    candidate: ["待审批", "Pending review"],
-    prepared: ["已准备", "Prepared"],
-    approved: ["已批准", "Approved"],
-    active: ["执行中", "Active"],
-    ready: ["就绪", "Ready"],
-    running: ["运行中", "Running"],
-    blocked: ["阻塞", "Blocked"],
-    rejected: ["已拒绝", "Rejected"],
-    failed: ["失败", "Failed"],
-    cancelled: ["已取消", "Cancelled"],
-    succeeded: ["完成", "Succeeded"],
+  const labels: Record<string, string> = {
+    candidate: "generated.pendingReview",
+    prepared: "generated.prepared.a07fc1e8",
+    approved: "generated.approved.21391060",
+    active: "generated.active.93812b94",
+    ready: "generated.ready",
+    running: "generated.running",
+    blocked: "generated.blocked",
+    rejected: "generated.rejected.0065a32a",
+    failed: "generated.failed",
+    cancelled: "generated.cancelled",
+    succeeded: "generated.succeeded",
   };
   const label = labels[normalized];
-  return label ? L(label[0], label[1]) : String(value || "").replace(/_/g, " ");
+  return label ? L(label) : String(value || "").replace(/_/g, " ");
 }
 
-function graphRelationLabel(value: string | null | undefined, L: (zh: string, en: string) => string): string {
+function graphRelationLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
   const normalized = String(value || "").toLowerCase();
-  const labels: Record<string, [string, string]> = {
-    hosts_service: ["承载 Web 服务", "hosts Web service"],
-    resolves_to: ["解析到", "resolves to"],
-    cname_to: ["CNAME 指向", "CNAME to"],
-    redirects_to: ["跳转到", "redirects to"],
-    belongs_to_asn: ["归属 ASN", "belongs to ASN"],
-    certificate_names: ["证书关联", "certificate names"],
+  const labels: Record<string, string> = {
+    hosts_service: "generated.hostsWebService",
+    resolves_to: "generated.resolvesTo",
+    cname_to: "generated.cnameTo",
+    redirects_to: "generated.redirectsTo",
+    belongs_to_asn: "generated.belongsToAsn",
+    certificate_names: "generated.certificateNames",
   };
   const label = labels[normalized];
-  return label ? L(label[0], label[1]) : String(value || L("关系", "relation")).replace(/_/g, " ");
+  return label ? L(label) : String(value || L("generated.relation")).replace(/_/g, " ");
 }
 
 function nodeKind(node: AssetGraphNode): AssetGraphLayoutNode["kind"] {
@@ -157,8 +157,7 @@ function GraphNodePill({
   selected: boolean;
   onClick?: () => void;
 }) {
-  const { locale } = useI18n();
-  const L = (zh: string, en: string) => (locale === "zh-CN" ? zh : en);
+  const { locale, L } = useI18n();
   const nodeStatus = graphStatusLabel(node.status, L);
   const title = `${node.label}${node.status ? ` · ${nodeStatus}` : ""}`;
   const tone = statusTone(node.status);
@@ -173,7 +172,7 @@ function GraphNodePill({
           {shortLabel(node.label, 28)}
         </text>
         <text className="graph-meta" textAnchor="middle" y={16}>
-          {L("Web 服务", "web service")}
+          {L("generated.webService")}
         </text>
       </g>
     );
@@ -216,23 +215,22 @@ export function AssetGraphViz({
   selectedAssetIds: string[];
   onToggleAsset: (assetId: string) => void;
 }) {
-  const { locale } = useI18n();
-  const L = (zh: string, en: string) => (locale === "zh-CN" ? zh : en);
+  const { locale, L } = useI18n();
   const layout = useMemo(() => (graph ? layoutGraph(graph) : null), [graph]);
 
   if (!graph || !layout) {
-    return <p className="empty">{L("批准资产并运行 Web 探测后会生成资产关系图。", "Run Web surface probe after asset approval to populate the asset graph.")}</p>;
+    return <p className="empty">{L("generated.runWebSurfaceProbeAfterAssetApprovalToPopulateTheAssetGraph")}</p>;
   }
 
   return (
     <div className="graph-shell">
       <div className="graph-legend">
-        <span className="graph-chip asset">{L("资产", "asset")}</span>
-        <span className="graph-chip service">{L("Web 服务", "web service")}</span>
-        <span className="graph-chip external">{L("外部引用", "external ref")}</span>
-        <span className="graph-chip selected">{L("已选择", "selected")}</span>
+        <span className="graph-chip asset">{L("generated.asset.d5b7f565")}</span>
+        <span className="graph-chip service">{L("generated.webService")}</span>
+        <span className="graph-chip external">{L("generated.externalRef")}</span>
+        <span className="graph-chip selected">{L("generated.selected.efd4ebc5")}</span>
       </div>
-      <svg className="graph-canvas" viewBox="0 0 1000 560" role="img" aria-label={L("资产关系图", "Asset relation graph")}>
+      <svg className="graph-canvas" viewBox="0 0 1000 560" role="img" aria-label={L("generated.assetRelationGraph")}>
         <defs>
           <marker id="graph-arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
             <path d="M 0 0 L 10 5 L 0 10 z" />
@@ -241,7 +239,7 @@ export function AssetGraphViz({
         {layout.edges.map((edge) => (
           <g key={edge.edge_id} className="graph-edge" opacity={edge.opacity}>
             <path d={edge.path} markerEnd="url(#graph-arrow)" />
-            <title>{`${graphRelationLabel(edge.relation_type, L)} · ${L("置信度", "confidence")} ${edge.confidence.toFixed(2)}`}</title>
+            <title>{`${graphRelationLabel(edge.relation_type, L)} · ${L("generated.confidence")} ${edge.confidence.toFixed(2)}`}</title>
           </g>
         ))}
         {layout.nodes.map((node) => (
@@ -254,9 +252,9 @@ export function AssetGraphViz({
         ))}
       </svg>
       <div className="graph-footer">
-        <span>{graph.nodes.length} {L("节点", "nodes")}</span>
-        <span>{graph.edges.length} {L("关系", "relations")}</span>
-        <span>{L(`已选择 ${selectedAssetIds.length} 个资产`, `${selectedAssetIds.length} selected asset(s)`)}</span>
+        <span>{graph.nodes.length} {L("generated.nodes")}</span>
+        <span>{graph.edges.length} {L("generated.relations")}</span>
+        <span>{L("generated.selectedAssetS", { value1: selectedAssetIds.length })}</span>
       </div>
     </div>
   );

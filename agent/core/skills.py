@@ -26,6 +26,11 @@ def load_skill_memory(
     include_registry_skills: bool = False,
     registry: SkillRegistry | None = None,
 ) -> list[dict[str, Any]]:
+    if include_registry_skills:
+        loaded = _load_registry_skills(state=state, registry=registry)
+        loaded.sort(key=lambda item: item.get("score", 0), reverse=True)
+        return loaded[:max_skills]
+
     root = Path(skills_root)
 
     skill_dirs = []
@@ -46,9 +51,6 @@ def load_skill_memory(
             continue
         summary = _summarize_skill(path, manifest, markdown_path, state)
         loaded.append(summary)
-
-    if include_registry_skills:
-        loaded.extend(_load_registry_skills(state=state, registry=registry))
 
     loaded = _dedupe_loaded_skills(loaded)
     loaded.sort(key=lambda item: item.get("score", 0), reverse=True)
@@ -132,6 +134,23 @@ def load_skill_by_name(
 ) -> dict[str, Any]:
     """Load one skill package in a compact form suitable for LLM context."""
 
+    if include_registry_skills:
+        active_registry = registry or SkillRegistry()
+        skill = active_registry.get_skill(name)
+        summary = _summarize_registry_skill(skill, state)
+        return {
+            **summary,
+            "kind": "agent_loaded_skill_v2",
+            "manifest": skill.model_dump(mode="json"),
+            "guidance": skill.body[:max_chars],
+            "resources": list(active_registry.list_resources(skill.name)),
+            "resource_uri": f"netsec://skills/{skill.name}",
+            "resource_loading": (
+                "SKILL.md is loaded now. Read referenced package files on demand with "
+                "resource_read(netsec://skills/<name>/<relative-path>)."
+            ),
+        }
+
     root = Path(skills_root)
     candidates = _candidate_skill_dirs(root, name)
     for path in candidates:
@@ -153,15 +172,6 @@ def load_skill_by_name(
             "manifest": manifest,
             "guidance": markdown[:max_chars],
         }
-    if include_registry_skills:
-        for skill in _candidate_registry_skills(name, registry=registry):
-            summary = _summarize_registry_skill(skill, state)
-            return {
-                **summary,
-                "kind": "agent_loaded_approved_skill_v1",
-                "manifest": skill.model_dump(mode="json"),
-                "guidance": skill.body[:max_chars],
-            }
     raise FileNotFoundError(f"Skill not found: {name}")
 
 
@@ -281,7 +291,7 @@ def _summarize_registry_skill(skill: NetSecSkill, state: RunState | None) -> dic
     summary = " ".join(part for part in (skill.title or skill.name, skill.summary) if part)
     body_preview = " ".join(skill.body.split())[:1200]
     return {
-        "kind": "agent_skill_memory_v1",
+        "kind": "agent_skill_catalog_entry_v2",
         "name": skill.name,
         "path": skill.path or "",
         "score": score,
@@ -298,11 +308,15 @@ def _summarize_registry_skill(skill: NetSecSkill, state: RunState | None) -> dic
             "reviewed_at": skill.review.reviewed_at.isoformat() if skill.review.reviewed_at else "",
         },
         "summary": summary,
+        "description": skill.summary,
         "guidance_preview": body_preview,
         "applies_to": skill.applies_to.model_dump(mode="json"),
         "risk": skill.risk.value,
         "version": skill.version,
         "status": skill.status.value,
+        "skill_kind": skill.kind.value,
+        "allowed_tools": list(skill.allowed_tools),
+        "enabled": True,
     }
 
 

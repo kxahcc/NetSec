@@ -57,6 +57,7 @@ from .sql_schema import (
     initialize_knowledge_schema,
     knowledge_schema_status,
     knowledge_sql_metadata,
+    migrate_pgvector_schema,
     pgvector_embedding_column_sql,
 )
 
@@ -110,6 +111,7 @@ __all__ = [
     "initialize_knowledge_schema",
     "knowledge_schema_status",
     "knowledge_sql_metadata",
+    "migrate_pgvector_schema",
     "knowledge_to_markdown",
     "load_knowledge_file",
     "KnowledgeSqlCatalogStore",

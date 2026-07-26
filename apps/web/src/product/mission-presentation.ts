@@ -1,25 +1,19 @@
 import type { AgentConversationSummary, ConversationRecord, Mission } from "../types";
 
-type Localizer = (zh: string, en: string) => string;
+type Localizer = (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
 
 export function missionProductTitle(mission: Mission, L: Localizer): string {
   const target = canonicalTarget(mission.title);
   if (mission.mission_type === "host_pentest") return `Host · ${target}`;
-  return L(`${target} 外部攻击面`, `External surface · ${target}`);
+  return L("generated.externalSurface", { value1: target });
 }
 
 export function missionProductObjective(mission: Mission, L: Localizer): string {
   const target = canonicalTarget(mission.title);
   if (mission.mission_type === "host_pentest") {
-    return L(
-      `围绕 ${target} 推进服务复核、漏洞假设、验证、Command Primitive 与证据闭环。`,
-      `Advance service review, hypotheses, validation, Command Primitive and evidence for ${target}.`,
-    );
+    return L("generated.advanceServiceReviewHypothesesValidationCommandPrimitiveAndEvidenceFor", { value1: target });
   }
-  return L(
-    `发现并确认 ${target} 的外部资产、Web/API 攻击面与安全候选。`,
-    `Discover and confirm the external assets, Web/API surface and security candidates for ${target}.`,
-  );
+  return L("generated.discoverAndConfirmTheExternalAssetsWebApiSurfaceAndSecurityCandidates", { value1: target });
 }
 
 export function conversationProductTitle(
@@ -30,12 +24,12 @@ export function conversationProductTitle(
   const target = canonicalTarget(conversation.title);
   if (conversation.mission_type === "host_pentest") {
     return conversation.is_branch
-      ? L(`Host 分支 ${branchOrdinal} · ${target}`, `Host branch ${branchOrdinal} · ${target}`)
+      ? L("generated.hostBranch", { value1: branchOrdinal, value2: target })
       : `Host · ${target}`;
   }
   return conversation.is_branch
-    ? L(`攻击面分支 ${branchOrdinal} · ${target}`, `Surface branch ${branchOrdinal} · ${target}`)
-    : L(`${target} 外部攻击面`, `External surface · ${target}`);
+    ? L("generated.surfaceBranch", { value1: branchOrdinal, value2: target })
+    : L("generated.externalSurface", { value1: target });
 }
 
 export function conversationRecordProductTitle(
@@ -48,12 +42,12 @@ export function conversationRecordProductTitle(
   const isBranch = conversation.conversation_type === "branch";
   if (mission.mission_type === "host_pentest") {
     return isBranch
-      ? L(`Host 分支 ${branchOrdinal} · ${target}`, `Host branch ${branchOrdinal} · ${target}`)
+      ? L("generated.hostBranch", { value1: branchOrdinal, value2: target })
       : `Host · ${target}`;
   }
   return isBranch
-    ? L(`攻击面分支 ${branchOrdinal} · ${target}`, `Surface branch ${branchOrdinal} · ${target}`)
-    : L(`${target} 外部攻击面`, `External surface · ${target}`);
+    ? L("generated.surfaceBranch", { value1: branchOrdinal, value2: target })
+    : L("generated.externalSurface", { value1: target });
 }
 
 export function canonicalTarget(title: string | null | undefined): string {

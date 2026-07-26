@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState, type SetStateAction } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../api";
+import {
+  refreshTargetsForAgentEvent,
+  type EventRefreshTarget,
+} from "../product/engagement-event-refresh";
+import { netsecQueryKeys } from "../product/query-keys";
 import type { AgentEvent, EventListResponse } from "../types";
 import { mergeEvents, numberValue, objectValue, parseStreamJson } from "../app-support";
 
@@ -20,10 +26,11 @@ type UseEngagementEventFeedDeps = {
   enabled: boolean;
   transport: EventFeedTransport;
   eventCursor: string;
+  selectedMissionId: string;
+  selectedConversationId: string;
   setEventCursor: (value: string) => void;
   setEvents: (value: SetStateAction<AgentEvent[]>) => void;
   setEventFeedStatus: (value: SetStateAction<EventFeedStatus>) => void;
-  refreshEngagement: (engagementId?: string, options?: { silent?: boolean; includeEvents?: boolean }) => Promise<unknown>;
 };
 
 export function useEngagementEventFeed({
@@ -31,24 +38,60 @@ export function useEngagementEventFeed({
   enabled,
   transport,
   eventCursor,
+  selectedMissionId,
+  selectedConversationId,
   setEventCursor,
   setEvents,
   setEventFeedStatus,
-  refreshEngagement,
 }: UseEngagementEventFeedDeps) {
+  const queryClient = useQueryClient();
   const eventCursorRef = useRef("");
-  const silentRefreshTimerRef = useRef<number | null>(null);
+  const refreshTimerRef = useRef<number | null>(null);
+  const refreshInFlightRef = useRef(false);
+  const pendingRefreshTargetsRef = useRef(new Map<string, EventRefreshTarget>());
+  const selectionRef = useRef({ missionId: selectedMissionId, conversationId: selectedConversationId });
+  selectionRef.current = { missionId: selectedMissionId, conversationId: selectedConversationId };
   const [eventStreamConnected, setEventStreamConnected] = useState(false);
+  const [eventFeedHydrated, setEventFeedHydrated] = useState(Boolean(eventCursor));
   const [eventStreamReconnectTick, setEventStreamReconnectTick] = useState(0);
+
+  function mergeEventsIntoQueryCache(
+    targetEngagementId: string,
+    events: AgentEvent[],
+    payload: Partial<EventListResponse> = {},
+  ) {
+    if (!targetEngagementId || !events.length) {
+      return;
+    }
+    queryClient.setQueryData<EventListResponse | null>(
+      netsecQueryKeys.engagement.events(targetEngagementId),
+      (current) => {
+        const merged = mergeEvents(current?.events || [], events);
+        return {
+          engagement_id: targetEngagementId,
+          events: merged,
+          event_count: payload.event_count ?? events.length,
+          total_event_count: payload.total_event_count ?? current?.total_event_count ?? merged.length,
+          after_event_id: payload.after_event_id ?? current?.after_event_id ?? null,
+          has_more: payload.has_more ?? current?.has_more ?? false,
+          next_cursor: payload.next_cursor || current?.next_cursor || merged[merged.length - 1]?.event_id || "",
+          cursor_found: payload.cursor_found ?? current?.cursor_found ?? true,
+          truncated: payload.truncated ?? current?.truncated ?? false,
+        };
+      },
+    );
+  }
 
   function resetEventFeedCursor() {
     eventCursorRef.current = "";
     setEventCursor("");
+    setEventFeedHydrated(false);
     setEventStreamConnected(false);
   }
 
   useEffect(() => {
     eventCursorRef.current = eventCursor || "";
+    if (eventCursor) setEventFeedHydrated(true);
   }, [eventCursor]);
 
   async function pollEngagementEvents(targetEngagementId = engagementId, cursor = eventCursor) {
@@ -72,28 +115,61 @@ export function useEngagementEventFeed({
       return;
     }
     setEvents((current) => mergeEvents(current, payload.events));
-    await refreshEngagement(targetEngagementId, { silent: true, includeEvents: false });
+    mergeEventsIntoQueryCache(targetEngagementId, payload.events, payload);
+    if (cursor) scheduleEventRefresh(payload.events);
   }
 
-  function scheduleSilentEngagementRefresh(targetEngagementId = engagementId) {
-    if (!targetEngagementId || typeof window === "undefined") {
-      return;
+  function scheduleEventRefresh(incomingEvents: AgentEvent[]) {
+    if (typeof window === "undefined") return;
+    for (const event of incomingEvents) {
+      for (const target of refreshTargetsForAgentEvent(event, {
+        missionId: selectionRef.current.missionId,
+        conversationId: selectionRef.current.conversationId,
+      })) {
+        const identity = `${target.exact === false ? "prefix" : "exact"}:${JSON.stringify(target.queryKey)}`;
+        pendingRefreshTargetsRef.current.set(identity, target);
+      }
     }
-    if (silentRefreshTimerRef.current !== null) {
-      return;
+    if (!pendingRefreshTargetsRef.current.size || refreshTimerRef.current !== null || refreshInFlightRef.current) return;
+    refreshTimerRef.current = window.setTimeout(() => {
+      refreshTimerRef.current = null;
+      void flushEventRefreshes();
+    }, 500);
+  }
+
+  async function flushEventRefreshes() {
+    if (refreshInFlightRef.current || !pendingRefreshTargetsRef.current.size) return;
+    refreshInFlightRef.current = true;
+    const targets = [...pendingRefreshTargetsRef.current.values()];
+    pendingRefreshTargetsRef.current.clear();
+    try {
+      await Promise.all(
+        targets.map((target) =>
+          queryClient.invalidateQueries({
+            queryKey: target.queryKey,
+            exact: target.exact !== false,
+            refetchType: "active",
+          }),
+        ),
+      );
+    } finally {
+      refreshInFlightRef.current = false;
+      if (pendingRefreshTargetsRef.current.size && refreshTimerRef.current === null) {
+        refreshTimerRef.current = window.setTimeout(() => {
+          refreshTimerRef.current = null;
+          void flushEventRefreshes();
+        }, 500);
+      }
     }
-    silentRefreshTimerRef.current = window.setTimeout(() => {
-      silentRefreshTimerRef.current = null;
-      void refreshEngagement(targetEngagementId, { silent: true, includeEvents: false });
-    }, 350);
   }
 
   useEffect(() => {
     return () => {
-      if (silentRefreshTimerRef.current !== null) {
-        window.clearTimeout(silentRefreshTimerRef.current);
-        silentRefreshTimerRef.current = null;
+      if (refreshTimerRef.current !== null) {
+        window.clearTimeout(refreshTimerRef.current);
+        refreshTimerRef.current = null;
       }
+      pendingRefreshTargetsRef.current.clear();
     };
   }, []);
 
@@ -132,7 +208,7 @@ export function useEngagementEventFeed({
   }, [engagementId, eventCursor, enabled, transport]);
 
   useEffect(() => {
-    if (!engagementId || !enabled || transport !== "websocket") {
+    if (!engagementId || !enabled || !eventFeedHydrated || transport !== "websocket") {
       setEventStreamConnected(false);
       return;
     }
@@ -199,6 +275,13 @@ export function useEngagementEventFeed({
         eventCursorRef.current = cursor || event.event_id;
         setEventCursor(eventCursorRef.current);
         setEvents((current) => mergeEvents(current, [event]));
+        mergeEventsIntoQueryCache(engagementId, [event], {
+          event_count: 1,
+          total_event_count: numberValue(data?.total_event_count, 0),
+          has_more: Boolean(data?.has_more),
+          next_cursor: eventCursorRef.current,
+          cursor_found: true,
+        });
         setEventFeedStatus((current) => ({
           ...current,
           lastPollAt: new Date().toISOString(),
@@ -208,7 +291,7 @@ export function useEngagementEventFeed({
           cursorFound: true,
           error: "",
         }));
-        scheduleSilentEngagementRefresh(engagementId);
+        scheduleEventRefresh([event]);
         return;
       }
       if (type === "cursor_reset") {
@@ -263,10 +346,10 @@ export function useEngagementEventFeed({
       socket.close();
       setEventStreamConnected(false);
     };
-  }, [engagementId, enabled, eventStreamReconnectTick, transport]);
+  }, [engagementId, enabled, eventFeedHydrated, eventStreamReconnectTick, transport]);
 
   useEffect(() => {
-    if (!engagementId || !enabled || transport !== "sse") {
+    if (!engagementId || !enabled || !eventFeedHydrated || transport !== "sse") {
       setEventStreamConnected(false);
       return;
     }
@@ -315,6 +398,13 @@ export function useEngagementEventFeed({
       eventCursorRef.current = cursor || event.event_id;
       setEventCursor(eventCursorRef.current);
       setEvents((current) => mergeEvents(current, [event]));
+      mergeEventsIntoQueryCache(engagementId, [event], {
+        event_count: 1,
+        total_event_count: numberValue(data?.total_event_count, 0),
+        has_more: Boolean(data?.has_more),
+        next_cursor: eventCursorRef.current,
+        cursor_found: true,
+      });
       setEventFeedStatus((current) => ({
         ...current,
         lastPollAt: new Date().toISOString(),
@@ -324,7 +414,7 @@ export function useEngagementEventFeed({
         cursorFound: true,
         error: "",
       }));
-      scheduleSilentEngagementRefresh(engagementId);
+      scheduleEventRefresh([event]);
     });
     source.addEventListener("cursor_reset", (message) => {
       const data = parseStreamJson(message.data);
@@ -379,12 +469,11 @@ export function useEngagementEventFeed({
       source.close();
       setEventStreamConnected(false);
     };
-  }, [engagementId, enabled, transport]);
+  }, [engagementId, enabled, eventFeedHydrated, transport]);
 
   return {
     eventStreamConnected,
     pollEngagementEvents,
     resetEventFeedCursor,
-    scheduleSilentEngagementRefresh,
   };
 }

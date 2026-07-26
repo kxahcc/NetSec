@@ -4,7 +4,7 @@ set -euo pipefail
 usage() {
   cat <<'USAGE'
 Usage:
-  deploy/scripts/kali/install-agent-worker-user-service.sh <ENGAGEMENT_ID> [--repo /path/to/netsec] [--url http://127.0.0.1:8765] [--real-llm] [--execute-tools] [--enable-now]
+  deploy/scripts/kali/install-agent-worker-user-service.sh <ENGAGEMENT_ID> [--repo /path/to/netsec] [--url http://127.0.0.1:8000] [--real-llm] [--execute-tools] [--enable-now]
 
 Installs a user-level systemd service:
   netsec-v2-agent-worker@<ENGAGEMENT_ID>.service
@@ -26,7 +26,7 @@ fi
 ENGAGEMENT_ID="$1"
 shift
 REPO="$HOME/netsec"
-CONTROL_PLANE_URL="http://127.0.0.1:8765"
+CONTROL_PLANE_URL="http://127.0.0.1:8000"
 INTERVAL="2"
 MAX_TASKS="0"
 MAX_TURNS="6"

@@ -52,34 +52,34 @@ export function CurrentTaskCard({
   const evidenceCount = cockpit?.evidence_count || focusTask?.evidence_refs?.length || 0;
   const activeStageIndex = journeyStageIndex(phase, true, true);
   const stages = [
-    { label: L("规划", "Plan"), workspace: "cockpit" },
-    { label: L("资产发现", "Asset discovery"), workspace: "assets" },
-    { label: L("Web 与确认", "Web & approval"), workspace: "assets" },
-    { label: L("Host 深测", "Host pentest"), workspace: "host" },
-    { label: L("报告与沉淀", "Report & reuse"), workspace: "reports" },
+    { label: L("generated.plan"), workspace: "cockpit" },
+    { label: L("generated.assetDiscovery"), workspace: "assets" },
+    { label: L("generated.webApproval"), workspace: "assets" },
+    { label: L("generated.hostPentest"), workspace: "host" },
+    { label: L("generated.reportReuse"), workspace: "reports" },
   ];
 
   return (
     <section className="inspector-card active-session-card">
       <div className="inspector-head">
         <div>
-          <p className="eyebrow">{L("当前任务", "Current test")}</p>
-          <h3>{currentSessionTitle ? compact(cleanText(currentSessionTitle), 46) : L("尚未创建任务", "No test created")}</h3>
+          <p className="eyebrow">{L("generated.currentTest")}</p>
+          <h3>{currentSessionTitle ? compact(cleanText(currentSessionTitle), 46) : L("generated.noTestCreated")}</h3>
         </div>
-        <Badge tone={status ? runtimeTaskTone(status) : "neutral"}>{status ? statusLabel(status, L) : L("新任务", "New")}</Badge>
+        <Badge tone={status ? runtimeTaskTone(status) : "neutral"}>{status ? statusLabel(status, L) : L("generated.new")}</Badge>
       </div>
       {runtime || selectedRuntimeSession || focusTask ? (
         <>
           <div className="inspector-metrics task-state-metrics">
-            <span><strong>{phaseLabel(phase, L)}</strong>{L("阶段", "Stage")}</span>
-            <span><strong>{roleLabel(agentRole, L)}</strong>{L("当前 Agent", "Agent")}</span>
-            <span><strong>{evidenceCount}</strong>{L("证据", "Evidence")}</span>
+            <span><strong>{phaseLabel(phase, L)}</strong>{L("generated.stage")}</span>
+            <span><strong>{roleLabel(agentRole, L)}</strong>{L("generated.agent")}</span>
+            <span><strong>{evidenceCount}</strong>{L("generated.evidence.fe46ceba")}</span>
           </div>
           <div className="current-next-action">
-            <small>{L("下一步", "Next")}</small>
-            <p>{compact(nextAction ? nextActionLabel(nextAction, L) : L("等待 Agent 给出下一步。", "Waiting for the Agent to propose the next step."), 120)}</p>
+            <small>{L("generated.next")}</small>
+            <p>{compact(nextAction ? nextActionLabel(nextAction, L) : L("generated.waitingForTheAgentToProposeTheNextStep"), 120)}</p>
           </div>
-          <ol className="task-stage-track" aria-label={L("任务全局进度", "Global task progress")}>
+          <ol className="task-stage-track" aria-label={L("generated.globalTaskProgress")}>
             {stages.map((stage, index) => (
               <li key={stage.label} className={`${index < activeStageIndex ? "done" : ""} ${index === activeStageIndex ? "active" : ""} ${stage.workspace === "cockpit" && index === 2 && waitingCount ? "waiting" : ""}`}>
                 <Button type="text" onClick={() => onOpenWorkspace(stage.workspace)}>
@@ -92,9 +92,9 @@ export function CurrentTaskCard({
           </ol>
         </>
       ) : (
-        <Empty>{L("任务创建后，这里只显示当前阶段、Agent、状态和下一步。", "After creation, this card shows only stage, agent, status and next action.")}</Empty>
+        <Empty>{L("generated.afterCreationThisCardShowsOnlyStageAgentStatusAndNextAction")}</Empty>
       )}
-      <Button type="link" icon={<ReloadOutlined />} className="inspector-refresh" onClick={onRefresh}>{L("刷新状态", "Refresh status")}</Button>
+      <Button type="link" icon={<ReloadOutlined />} className="inspector-refresh" onClick={onRefresh}>{L("generated.refreshStatus")}</Button>
     </section>
   );
 }

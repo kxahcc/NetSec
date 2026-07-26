@@ -1,35 +1,30 @@
-# NetSec V2 Skills
+# NetSec Agent Skills
 
-This directory is for approved built-in Skills that are safe to track.
+This directory is the live catalog for conventional Agent Skill plugins. Put each package under `skills/<name>/` with a required `SKILL.md`; the control plane scans recursively on every catalog refresh, so no import command or database record is required.
 
-Runtime draft Skills, run-derived raw material, and unreviewed distillation output must stay in runtime storage until approved.
-The V2 registry reads `SKILL.md` files from this directory, validates YAML frontmatter, and returns only `approved`
-skills to production recommendation APIs by default.
+The minimum portable format is:
 
-Skill format:
-
-```yaml
+```markdown
 ---
 name: example-skill
-version: 1.0.0
-status: approved
-applies_to:
-  technologies: []
-  services: []
-  vulnerability_families: []
-risk: safe_mode
-evidence_requirements: []
-source_run: null
-review:
-  sanitized: true
-  reviewed_by: operator
+description: Describe exactly when the Agent should use this Skill.
 ---
+
+# Instructions
+
+Give the Agent concrete workflow guidance here.
 ```
 
-Rules:
+Packages may also contain `references/`, `scripts/`, `assets/`, and `agents/`. The Agent first sees enabled Skill names and descriptions, loads `SKILL.md` when relevant, and reads referenced package resources only when needed. Scripts are not executed merely because a package is discovered or loaded.
 
-- Only `approved` Skills are production-searchable.
-- `draft`, `rejected`, and `deprecated` Skills are not automatically loaded.
-- `approved` Skills must be sanitized before publication.
-- Checkpoint resumes the same run; Skill transfers reviewed experience to new runs.
-- Any Skill adapted from upstream content must be recorded in `THIRD_PARTY_NOTICES.md` and `docs/v2/upstream-manifest.md`.
+NetSec has two product Skill kinds:
+
+- `plugin`: conventional local or downloaded packages in this directory. They are immediately published and can be enabled or disabled without modifying upstream files.
+- `experience`: successful task paths distilled under `runtime/skill-drafts/`, reviewed in the Web Skills page, then published under `runtime/approved-skills/` for cross-task reuse.
+
+Task selection also has two modes:
+
+- Enabled but unselected Skills expose only their name and description; the LLM decides whether to call `skill_search` and `skill_load`.
+- Skills selected before task creation are persisted on the Mission and their complete `SKILL.md` instructions are injected into `forced_skill_contents`. Referenced package files remain progressively loaded.
+
+Downloaded third-party packages must retain attribution and license information in `THIRD_PARTY_NOTICES.md`, `docs/v2/upstream-manifest.md`, or a package-specific notice.

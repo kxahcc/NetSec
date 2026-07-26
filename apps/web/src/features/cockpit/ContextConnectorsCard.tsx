@@ -1,28 +1,75 @@
-import { Button } from "antd";
+import { Button, Card, Col, Row, Statistic, Tag, Tooltip } from "antd";
 
 import { Badge } from "../../components/ui";
+import { useI18n } from "../../i18n";
 import type { AgentRuntimeSessionCockpitResponse } from "../../types";
-import type { Localizer } from "./cockpitTypes";
 
-export function ContextConnectorsCard({ L, cockpit, onOpenWorkspace }: {
-  L: Localizer;
+export function ContextConnectorsCard({ cockpit, onOpenWorkspace }: {
   cockpit: AgentRuntimeSessionCockpitResponse | null;
   onOpenWorkspace: (workspace: string) => void;
 }) {
+  const { t } = useI18n();
   const knowledgeCount = cockpit?.context_connectors?.active_knowledge_source_count || 0;
   const skillCount = cockpit?.context_connectors?.approved_skill_count || 0;
   const referenceCount = cockpit?.context_connectors?.retrieved_knowledge_ref_count || 0;
+  const loadedSkillCount = cockpit?.context_connectors?.loaded_skill_ref_count || 0;
+  const sections = new Set(cockpit?.context_connectors?.context_sections || []);
+  const modelRoute = cockpit?.context_connectors?.model_route || "-";
+  const sectionItems = [
+    { key: "current_task", label: t("cockpit.context.currentTask") },
+    { key: "tool_observations", label: t("cockpit.context.toolObservation") },
+    { key: "human_gate", label: t("cockpit.context.humanGate") },
+    { key: "evidence", label: t("cockpit.context.evidence") },
+    { key: "knowledge", label: t("cockpit.context.knowledge") },
+    { key: "skills", label: t("cockpit.context.skills") },
+    { key: "report", label: t("cockpit.context.report") },
+    { key: "checkpoint", label: t("cockpit.context.checkpoint") },
+  ];
 
   return (
     <section className="inspector-card context-status-card">
       <div className="inspector-head">
-        <div><p className="eyebrow">{L("上下文", "Context")}</p><h3>Knowledge / Skills</h3></div>
-        <Badge tone="ok">{L("自动连接", "Auto-linked")}</Badge>
+        <div>
+          <p className="eyebrow">{t("cockpit.context.eyebrow")}</p>
+          <h3>{t("cockpit.context.title")}</h3>
+        </div>
+        <Badge tone="ok">{t("cockpit.context.autoLinked")}</Badge>
       </div>
-      <div className="summary-strip inspector-summary">
-        <Button size="small" type="text" onClick={() => onOpenWorkspace("knowledge")}>{knowledgeCount} {L("知识源", "Knowledge")}</Button>
-        <Button size="small" type="text" onClick={() => onOpenWorkspace("skills")}>{skillCount} Skills</Button>
-        <span>{referenceCount} {L("引用", "refs")}</span>
+      <div className="context-route-line">
+        <span>{t("cockpit.context.modelRoute")}</span>
+        <strong>{modelRoute}</strong>
+      </div>
+      <Row className="context-metric-grid" gutter={[8, 8]}>
+        <Col span={12}>
+          <Button block type="text" className="context-metric-cell interactive" onClick={() => onOpenWorkspace("knowledge")}>
+            <Statistic value={knowledgeCount} title={t("cockpit.context.knowledge")} />
+          </Button>
+        </Col>
+        <Col span={12}>
+          <Button block type="text" className="context-metric-cell interactive" onClick={() => onOpenWorkspace("skills")}>
+            <Statistic value={skillCount} title={t("cockpit.context.skills")} />
+          </Button>
+        </Col>
+        <Col span={12}>
+          <Card size="small" className="context-metric-cell">
+            <Statistic value={referenceCount} title={t("cockpit.context.references")} />
+          </Card>
+        </Col>
+        <Col span={12}>
+          <Card size="small" className="context-metric-cell">
+            <Statistic value={loadedSkillCount} title={t("cockpit.context.loadedSkills")} />
+          </Card>
+        </Col>
+      </Row>
+      <div className="context-section-tags" aria-label={t("cockpit.context.title")}>
+        {sectionItems.map((item) => {
+          const active = sections.has(item.key);
+          return (
+            <Tooltip key={item.key} title={item.label}>
+              <Tag color={active ? "blue" : "default"}>{item.label}</Tag>
+            </Tooltip>
+          );
+        })}
       </div>
     </section>
   );

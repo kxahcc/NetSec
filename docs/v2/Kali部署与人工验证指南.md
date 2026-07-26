@@ -195,13 +195,13 @@ test -f apps/web/dist/index.html
 控制面启动后优先访问：
 
 ```text
-http://127.0.0.1:8765/app/
+http://127.0.0.1:8000/app/
 ```
 
 如果没有构建 React，系统会回退到旧静态控制台：
 
 ```text
-http://127.0.0.1:8765/console/operator-console.html
+http://127.0.0.1:8000/console/operator-console.html
 ```
 
 后续主要以 `/app/` 为产品级操作入口，CLI 只作为开发、维护和分层验证工具。
@@ -308,7 +308,7 @@ runtime/secrets/model-provider.env
 mkdir -p artifacts/dev
 python -m netsec_control_plane \
   --host 127.0.0.1 \
-  --port 8765 \
+  --port 8000 \
   --runtime-config configs/runtime.local.yaml \
   --database-url sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3 \
   --knowledge-embedding-provider disabled
@@ -395,7 +395,7 @@ sudo -u postgres psql -d netsec_v2 -c 'CREATE EXTENSION IF NOT EXISTS vector;'
 ```bash
 python -m netsec_control_plane \
   --host 127.0.0.1 \
-  --port 8765 \
+  --port 8000 \
   --runtime-config configs/runtime.local.yaml \
   --database-url 'postgresql+psycopg://netsec:<password>@127.0.0.1:5432/netsec_v2' \
   --knowledge-embedding-provider ollama \
@@ -567,7 +567,7 @@ source .venv/bin/activate
 
 python -m netsec_control_plane \
   --host 127.0.0.1 \
-  --port 8765 \
+  --port 8000 \
   --runtime-config configs/runtime.local.yaml \
   --database-url sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3 \
   --knowledge-embedding-provider ollama \
@@ -580,7 +580,7 @@ python -m netsec_control_plane \
 ```bash
 python -m netsec_control_plane \
   --host 127.0.0.1 \
-  --port 8765 \
+  --port 8000 \
   --runtime-config configs/runtime.local.yaml \
   --database-url sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3 \
   --knowledge-embedding-provider disabled
@@ -589,19 +589,19 @@ python -m netsec_control_plane \
 浏览器打开：
 
 ```text
-http://127.0.0.1:8765/app/
+http://127.0.0.1:8000/app/
 ```
 
 如果你从 Windows 宿主机访问 Kali VM，推荐 SSH tunnel：
 
 ```bash
-ssh -L 8765:127.0.0.1:8765 kali@<KALI_IP>
+ssh -L 8000:127.0.0.1:8000 kali@<KALI_IP>
 ```
 
 然后在 Windows 浏览器打开：
 
 ```text
-http://127.0.0.1:8765/app/
+http://127.0.0.1:8000/app/
 ```
 
 不要直接把控制面绑定到 `0.0.0.0`。当前 alpha 对非回环绑定有保护，只有显式 `--auth-enabled` 才允许非 loopback，但正式认证硬化仍要后续实机验证。
@@ -609,9 +609,9 @@ http://127.0.0.1:8765/app/
 健康检查：
 
 ```bash
-curl http://127.0.0.1:8765/health
-curl http://127.0.0.1:8765/model-provider
-curl http://127.0.0.1:8765/model-provider/capabilities
+curl http://127.0.0.1:8000/health
+curl http://127.0.0.1:8000/model-provider
+curl http://127.0.0.1:8000/model-provider/capabilities
 ```
 
 `/health` 中 `sse_supported` 应为 `true`。Web UI 默认使用 SSE 实时事件；`websocket_supported` 取决于当前 Python 依赖是否包含 WebSocket transport，缺失时不会阻断首测。
@@ -656,7 +656,7 @@ Web UI 是推荐配置入口。正常使用时，在这里配置 provider、mode
 只做本地配置检查，不调用真实模型：
 
 ```bash
-curl -X POST http://127.0.0.1:8765/model-provider:check \
+curl -X POST http://127.0.0.1:8000/model-provider:check \
   -H 'Content-Type: application/json' \
   -d '{"role":"host_pentest","live_probe":false,"actor_id":"operator"}'
 ```
@@ -678,7 +678,7 @@ curl -X POST http://127.0.0.1:8765/model-provider:check \
 API 方式：
 
 ```bash
-curl -X POST http://127.0.0.1:8765/knowledge:search \
+curl -X POST http://127.0.0.1:8000/knowledge:search \
   -H 'Content-Type: application/json' \
   -d '{"query":"nmap service fingerprint","max_results":3}'
 ```
@@ -834,7 +834,7 @@ source .venv/bin/activate
 
 python -m netsec_control_plane \
   --agent-worker-run <ENGAGEMENT_ID> \
-  --control-plane-url http://127.0.0.1:8765 \
+  --control-plane-url http://127.0.0.1:8000 \
   --agent-worker-max-tasks 1 \
   --agent-worker-max-turns 2
 ```
@@ -851,7 +851,7 @@ python -m netsec_control_plane \
 ```bash
 python -m netsec_control_plane \
   --agent-worker-run <ENGAGEMENT_ID> \
-  --control-plane-url http://127.0.0.1:8765 \
+  --control-plane-url http://127.0.0.1:8000 \
   --agent-worker-real-llm \
   --agent-worker-max-tasks 1 \
   --agent-worker-max-turns 4
@@ -870,7 +870,7 @@ python -m netsec_control_plane \
 ```bash
 python -m netsec_control_plane \
   --agent-worker-run <ENGAGEMENT_ID> \
-  --control-plane-url http://127.0.0.1:8765 \
+  --control-plane-url http://127.0.0.1:8000 \
   --agent-worker-real-llm \
   --agent-worker-execute-tools \
   --agent-worker-max-tasks 1 \
@@ -896,7 +896,7 @@ python -m netsec_control_plane \
 ```bash
 python -m netsec_control_plane \
   --worker-pool-run <ENGAGEMENT_ID> \
-  --control-plane-url http://127.0.0.1:8765 \
+  --control-plane-url http://127.0.0.1:8000 \
   --worker-pool-runner-id kali-runner-1 \
   --worker-pool-max-ticks 1
 ```
@@ -906,12 +906,12 @@ python -m netsec_control_plane \
 ```bash
 deploy/scripts/kali/install-worker-pool-user-service.sh <ENGAGEMENT_ID> \
   --repo "$PWD" \
-  --url http://127.0.0.1:8765 \
+  --url http://127.0.0.1:8000 \
   --interval 10
 
 deploy/scripts/kali/check-worker-pool-service.sh <ENGAGEMENT_ID> \
   --repo "$PWD" \
-  --url http://127.0.0.1:8765
+  --url http://127.0.0.1:8000
 
 systemctl --user start netsec-v2-worker-pool@<ENGAGEMENT_ID>.service
 systemctl --user status netsec-v2-worker-pool@<ENGAGEMENT_ID>.service
@@ -923,7 +923,7 @@ service 启动后再检查在线 heartbeat：
 ```bash
 deploy/scripts/kali/check-worker-pool-service.sh <ENGAGEMENT_ID> \
   --repo "$PWD" \
-  --url http://127.0.0.1:8765 \
+  --url http://127.0.0.1:8000 \
   --require-online-runner
 ```
 
@@ -1000,7 +1000,7 @@ Worker Pool runner 偏调度和 safe worker tick，不应自动启动 Host RCE/L
 | Kali 版本 | `cat /etc/os-release` |
 | Python | `python --version` |
 | Node/npm | `node --version && npm --version` |
-| 控制面 URL | `http://127.0.0.1:8765/app/` |
+| 控制面 URL | `http://127.0.0.1:8000/app/` |
 | 数据库 | SQLite / PostgreSQL URL，不记录密码 |
 | Knowledge embedding | disabled / ollama bge-m3 / openai-compatible |
 | 模型 provider | provider、backend、model、base URL、auth env，不记录 key |
@@ -1051,7 +1051,7 @@ python -m netsec_control_plane \
 
 python -m netsec_control_plane \
   --host 127.0.0.1 \
-  --port 8765 \
+  --port 8000 \
   --runtime-config configs/runtime.local.yaml \
   --database-url sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3 \
   --knowledge-embedding-provider disabled
@@ -1060,7 +1060,7 @@ python -m netsec_control_plane \
 浏览器打开：
 
 ```text
-http://127.0.0.1:8765/app/
+http://127.0.0.1:8000/app/
 ```
 
 如果启用 Ollama Knowledge embedding，把最后启动命令换成：
@@ -1070,7 +1070,7 @@ ollama pull bge-m3
 
 python -m netsec_control_plane \
   --host 127.0.0.1 \
-  --port 8765 \
+  --port 8000 \
   --runtime-config configs/runtime.local.yaml \
   --database-url sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3 \
   --knowledge-embedding-provider ollama \

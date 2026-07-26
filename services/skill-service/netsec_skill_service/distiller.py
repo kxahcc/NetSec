@@ -7,7 +7,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
@@ -22,7 +22,7 @@ from netsec_v2_contracts import (
     WebSurface,
 )
 
-from .models import NetSecSkill, SkillApplicability, SkillReview, SkillStatus
+from .models import NetSecSkill, SkillApplicability, SkillKind, SkillReview, SkillStatus
 from .registry import load_skill_file
 
 SECRET_PATTERNS = (
@@ -43,6 +43,45 @@ class SkillDistillationRequest(BaseModel):
         "l3_candidate"
     )
     include_host_runs: bool = True
+
+
+class SkillLLMDraftProposal(BaseModel):
+    """Structured output produced by the Skill Distiller Agent role."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: str = Field(min_length=2, max_length=128)
+    title: str = Field(min_length=2, max_length=180)
+    summary: str = Field(min_length=8, max_length=1200)
+    technologies: tuple[str, ...] = Field(default_factory=tuple)
+    services: tuple[str, ...] = Field(default_factory=tuple)
+    vulnerability_families: tuple[str, ...] = Field(default_factory=tuple)
+    reasoning_steps: tuple[str, ...] = Field(default_factory=tuple)
+    tool_sequence: tuple[str, ...] = Field(default_factory=tuple)
+    failure_repairs: tuple[str, ...] = Field(default_factory=tuple)
+    negative_lessons: tuple[str, ...] = Field(default_factory=tuple)
+    evidence_requirements: tuple[str, ...] = Field(default_factory=tuple)
+    scope_constraints: tuple[str, ...] = Field(default_factory=tuple)
+    tags: tuple[str, ...] = Field(default_factory=tuple)
+    source_observation_refs: tuple[str, ...] = Field(default_factory=tuple)
+
+
+class SkillLLMReviewVerdict(BaseModel):
+    """Independent Reviewer output for one LLM-distilled proposal."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    decision: Literal["approve", "revise", "reject"]
+    confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+    generalizable: bool = False
+    evidence_trace_complete: bool = False
+    target_redacted: bool = False
+    secret_free: bool = False
+    scope_safe: bool = False
+    issues: tuple[str, ...] = Field(default_factory=tuple)
+    suggested_changes: tuple[str, ...] = Field(default_factory=tuple)
+    failure_lessons_preserved: bool = False
+    rationale: str = Field(default="", max_length=2400)
 
 
 class SkillDistillationCheck(BaseModel):
@@ -116,6 +155,7 @@ class SkillDistiller:
         )
         skill = NetSecSkill(
             name=skill_name,
+            kind=SkillKind.EXPERIENCE,
             version="0.1.0",
             status=SkillStatus.DRAFT,
             title=title,
@@ -153,6 +193,119 @@ class SkillDistiller:
             duplicate_candidates=duplicates,
             ready_for_review=ready_for_review,
             redacted_targets=tuple(sorted(_redacted_labels(target_values))),
+        )
+
+    def distill_llm_proposal(
+        self,
+        source: SkillDistillationInput,
+        request: SkillDistillationRequest,
+        proposal: SkillLLMDraftProposal | dict[str, Any],
+        reviewer: SkillLLMReviewVerdict | dict[str, Any],
+    ) -> SkillDistillationResult:
+        """Validate an LLM proposal against deterministic product invariants.
+
+        The model owns generalization and strategy extraction. The platform
+        still owns secret/target scrubbing, evidence traceability, duplicate
+        detection and the Human Gate before publication.
+        """
+
+        llm_proposal = proposal if isinstance(proposal, SkillLLMDraftProposal) else SkillLLMDraftProposal.model_validate(proposal)
+        verdict = reviewer if isinstance(reviewer, SkillLLMReviewVerdict) else SkillLLMReviewVerdict.model_validate(reviewer)
+        baseline = self.distill(source, request)
+        targets = _target_values(source.assets)
+        technologies = _safe_terms(llm_proposal.technologies, fallback=baseline.skill.applies_to.technologies)
+        services = _safe_terms(llm_proposal.services, fallback=baseline.skill.applies_to.services)
+        families = _safe_terms(llm_proposal.vulnerability_families, fallback=baseline.skill.applies_to.vulnerability_families)
+        body = _redact_text(_llm_skill_body(llm_proposal, verdict, request=request), targets)
+        summary = _redact_text(llm_proposal.summary, targets)
+        title = _redact_text(llm_proposal.title, targets)
+        skill = baseline.skill.model_copy(
+            update={
+                "kind": SkillKind.EXPERIENCE,
+                "name": _skill_name(llm_proposal.name, technologies=technologies, services=services, findings=families),
+                "title": title,
+                "summary": summary,
+                "applies_to": baseline.skill.applies_to.model_copy(
+                    update={
+                        "technologies": technologies,
+                        "services": services,
+                        "vulnerability_families": families,
+                    }
+                ),
+                "evidence_requirements": tuple(
+                    dict.fromkeys(
+                        (
+                            *llm_proposal.evidence_requirements,
+                            *baseline.skill.evidence_requirements,
+                        )
+                    )
+                ),
+                "tags": tuple(sorted({"llm-distilled", "reviewed-by-agent", *baseline.skill.tags, *llm_proposal.tags})),
+                "upstream_refs": tuple(
+                    dict.fromkeys((*llm_proposal.source_observation_refs, *baseline.skill.upstream_refs))
+                )[:24],
+                "review": SkillReview(
+                    sanitized=verdict.secret_free and verdict.target_redacted,
+                    reviewed_by=None,
+                    reviewed_at=None,
+                    notes=(
+                        f"Independent LLM Reviewer decision={verdict.decision} confidence={verdict.confidence:.2f}. "
+                        "Human publication review remains required."
+                    ),
+                ),
+                "body": body,
+            }
+        )
+        duplicates = _duplicate_candidates(skill, source.existing_skills)
+        deterministic_checks = _distillation_checks(
+            skill=skill,
+            body=body,
+            source=source,
+            target_values=targets,
+            duplicates=duplicates,
+        )
+        llm_checks = (
+            SkillDistillationCheck(
+                check_id="llm_reviewer_verdict",
+                passed=verdict.decision == "approve",
+                severity="blocker" if verdict.decision == "reject" else "warning",
+                detail=f"Independent Reviewer decision={verdict.decision}; confidence={verdict.confidence:.2f}.",
+            ),
+            SkillDistillationCheck(
+                check_id="llm_generalization",
+                passed=verdict.generalizable,
+                severity="warning",
+                detail="Reviewer marked the strategy as cross-run generalizable." if verdict.generalizable else "Reviewer did not confirm cross-run generalization.",
+            ),
+            SkillDistillationCheck(
+                check_id="llm_evidence_trace",
+                passed=verdict.evidence_trace_complete and bool(llm_proposal.source_observation_refs),
+                severity="blocker",
+                detail="Proposal preserves observation/evidence trace refs." if verdict.evidence_trace_complete else "Reviewer found an incomplete evidence trace.",
+            ),
+            SkillDistillationCheck(
+                check_id="negative_path_learning",
+                passed=bool(llm_proposal.negative_lessons) and verdict.failure_lessons_preserved,
+                severity="warning",
+                detail="Failure paths and repair lessons are preserved." if llm_proposal.negative_lessons else "No negative-path lesson was distilled.",
+            ),
+            SkillDistillationCheck(
+                check_id="llm_scope_review",
+                passed=verdict.scope_safe,
+                severity="blocker",
+                detail="Reviewer confirmed scope-safe reuse constraints." if verdict.scope_safe else "Reviewer did not confirm scope-safe reuse.",
+            ),
+        )
+        checks = (*deterministic_checks, *llm_checks)
+        ready_for_review = verdict.decision == "approve" and all(
+            check.passed or check.severity != "blocker" for check in checks
+        )
+        return SkillDistillationResult(
+            skill=skill,
+            checks=checks,
+            duplicate_candidates=duplicates,
+            ready_for_review=ready_for_review,
+            redacted_targets=tuple(sorted(_redacted_labels(targets))),
         )
 
 
@@ -268,6 +421,30 @@ class SkillDraftStore:
         draft_path.write_text(skill_to_markdown(approved), encoding="utf-8")
         return approved, path
 
+    def reject_draft(
+        self,
+        skill_name: str,
+        *,
+        actor_id: str,
+        notes: str | None = None,
+    ) -> tuple[NetSecSkill, Path]:
+        record = self.get_draft_record(skill_name)
+        rejected = record.skill.model_copy(
+            update={
+                "status": SkillStatus.REJECTED,
+                "review": SkillReview(
+                    sanitized=record.skill.review.sanitized,
+                    reviewed_by=actor_id,
+                    reviewed_at=_utc_now(),
+                    notes=notes or "Rejected during Skill publication review.",
+                ),
+                "updated_at": _utc_now(),
+            }
+        )
+        path = self.draft_root / _safe_path_part(rejected.name) / "SKILL.md"
+        path.write_text(skill_to_markdown(rejected), encoding="utf-8")
+        return rejected, path
+
     def get_draft(self, skill_name: str) -> NetSecSkill:
         path = self.draft_root / _safe_path_part(skill_name) / "SKILL.md"
         if not path.exists():
@@ -381,6 +558,57 @@ def _skill_body(
             "- This Skill does not authorize RCE, exploit, credential, crash or impact actions.",
             "- High-risk actions remain under ScopeGuard, PolicyEngine, risk mode and Human Gate.",
             "- Apply this Skill only to new authorized tasks after operator selection.",
+        ]
+    )
+
+
+def _llm_skill_body(
+    proposal: SkillLLMDraftProposal,
+    reviewer: SkillLLMReviewVerdict,
+    *,
+    request: SkillDistillationRequest,
+) -> str:
+    def section(title: str, rows: Sequence[str], empty: str) -> list[str]:
+        return [f"## {title}", "", *(f"{index}. {row}" for index, row in enumerate(rows, start=1))] if rows else [f"## {title}", "", empty]
+
+    return "\n".join(
+        [
+            f"# {proposal.title}",
+            "",
+            proposal.summary,
+            "",
+            "## Distillation basis",
+            "",
+            f"- Source run: `{request.source_run_id or 'engagement-stage'}`",
+            f"- Success level: `{request.success_level}`",
+            f"- Technologies: `{', '.join(proposal.technologies) or 'general'}`",
+            f"- Services: `{', '.join(proposal.services) or 'general'}`",
+            f"- Vulnerability families: `{', '.join(proposal.vulnerability_families) or 'general'}`",
+            f"- Observation refs: `{', '.join(proposal.source_observation_refs) or 'missing'}`",
+            "",
+            *section("Reusable reasoning pattern", proposal.reasoning_steps, "No reusable reasoning step was supplied."),
+            "",
+            *section("Tool sequence", proposal.tool_sequence, "Select tools from the current Tool Runtime catalog."),
+            "",
+            *section("Failure repair", proposal.failure_repairs, "Reflect on the current failure attribution before retrying."),
+            "",
+            *section("Negative-path lessons", proposal.negative_lessons, "No negative-path lesson was supplied."),
+            "",
+            *section("Evidence requirements", proposal.evidence_requirements, "Use current-run target-bound evidence."),
+            "",
+            *section("Scope constraints", proposal.scope_constraints, "Stay within the current authorized ScopePolicySnapshot."),
+            "",
+            "## Independent Reviewer",
+            "",
+            f"- Decision: `{reviewer.decision}`",
+            f"- Confidence: `{reviewer.confidence:.2f}`",
+            f"- Rationale: {reviewer.rationale or 'No rationale supplied.'}",
+            *([f"- Issue: {item}" for item in reviewer.issues] or ["- No reviewer issue recorded."]),
+            *([f"- Suggested change: {item}" for item in reviewer.suggested_changes] or []),
+            "",
+            "## Publication boundary",
+            "",
+            "This Agent-reviewed draft is not published automatically. An operator must inspect and approve it before reuse.",
         ]
     )
 

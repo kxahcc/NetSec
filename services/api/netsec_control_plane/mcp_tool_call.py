@@ -6,6 +6,7 @@ import subprocess
 from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from netsec_v2_contracts import RiskMode
 
 from .mcp_config import MCPConnectorDocument, MCPConnectorValidationCheck, MCPToolSchemaDocument
 from .mcp_probe import (
@@ -44,6 +45,7 @@ class MCPExternalToolCallRequest(BaseModel):
     arguments: dict[str, Any] = Field(default_factory=dict)
     dry_run: bool = True
     confirmed: bool = False
+    risk_mode: RiskMode = RiskMode.MANUAL_REVIEW
     actor_id: str = Field(default="operator", min_length=1, max_length=120)
     reason: str = Field(default="operator requested external MCP tool call", max_length=800)
     timeout_seconds: float = Field(default=30.0, ge=1.0, le=120.0)
@@ -96,6 +98,7 @@ class MCPExternalToolCallResponse(BaseModel):
     callable: bool = False
     dry_run: bool = True
     confirmed: bool = False
+    risk_mode: RiskMode = RiskMode.MANUAL_REVIEW
     agent_role: Literal["supervisor", "web_asset_intelligence", "host_pentest"] = "supervisor"
     current_phase: str = ""
     arguments: dict[str, Any] = Field(default_factory=dict)
@@ -227,6 +230,7 @@ def build_external_mcp_tool_call_response(
         callable=callable_allowed,
         dry_run=request.dry_run,
         confirmed=request.confirmed,
+        risk_mode=request.risk_mode,
         agent_role=request.agent_role,
         current_phase=current_phase,
         arguments=_redact_mapping(request.arguments),

@@ -149,10 +149,10 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["safe_mode", "manual_review", "open_mode"],
         help="Override configured risk mode for this run",
     )
-    run.add_argument("--ask-model", action="store_true", help="Legacy heuristic fallback option; normal run is already model-driven")
+    run.add_argument("--ask-model", action="store_true", help="Diagnostic fallback option; normal V2 runs are model-driven")
     run.add_argument("--planner", default="deepseek", choices=["deepseek", "heuristic"], help="Planner to use; heuristic is fallback/testing only")
     run.add_argument("--provider", help="Override LLM provider name, e.g. deepseek or ollama")
-    run.add_argument("--backend", help="Override LLM provider backend, e.g. auto, litellm, legacy_openai_compatible")
+    run.add_argument("--backend", help="Override LLM provider backend, e.g. auto, litellm, openai_compatible")
     run.add_argument("--model", help="Override model name")
     run.add_argument("--base-url", help="Override provider base URL")
     run.add_argument("--api-path", help="Override provider API path")
@@ -272,7 +272,7 @@ def build_parser() -> argparse.ArgumentParser:
     tool_runtime = subparsers.add_parser("tool-runtime", help="Inspect native Tool Runtime tools, resources, and prompts")
     _add_tool_runtime_inspection_subcommands(tool_runtime, dest="tool_runtime_command", legacy_mcp=False)
 
-    mcp = subparsers.add_parser("mcp", help="Legacy MCP bridge diagnostics; normal V2 Host runs use native Tool Runtime")
+    mcp = subparsers.add_parser("mcp", help="MCP bridge diagnostics; normal V2 Host runs use native Tool Runtime")
     mcp_sub = _add_tool_runtime_inspection_subcommands(mcp, dest="mcp_command", legacy_mcp=True)
     mcp_serve = mcp_sub.add_parser("serve", help="Start the minimal stdio MCP server")
     mcp_serve.add_argument("--execute", action="store_true", help="Execute approved tool calls instead of dry-run")
@@ -385,7 +385,7 @@ def _add_mcp_client_args(parser: argparse.ArgumentParser) -> None:
         choices=["native", "mcp_stdio", "mcp_http"],
         help=(
             "Override run.tool_client_mode. Native is the V2 default for Kali adapters; "
-            "mcp_stdio/mcp_http are legacy bridge diagnostics, not the normal local-tool path."
+            "mcp_stdio/mcp_http are bridge diagnostics, not the normal local-tool path."
         ),
     )
     parser.add_argument(

@@ -25,6 +25,8 @@ class AgentContextAssemblyInput(BaseModel):
     knowledge_filters: dict[str, Any] = Field(default_factory=dict)
     max_knowledge_results: int = Field(default=5, ge=0, le=20)
     selected_skill_refs: tuple[str, ...] = Field(default_factory=tuple)
+    available_skill_catalog: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
+    forced_skill_contents: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     conversation_memory_refs: tuple[str, ...] = Field(default_factory=tuple)
     extra_context: dict[str, Any] = Field(default_factory=dict)
 
@@ -183,6 +185,9 @@ def _render_prompts(
             "You are NetSec Agent role={agent_role}, phase={current_phase}. "
             "Think iteratively like a senior penetration engineer inside the approved engagement. "
             "Use Knowledge and Skills as cited guidance, Tool Runtime for actions, and Evidence refs for claims. "
+            "Treat the enabled Skill catalog as discovery metadata and use skill_search/skill_load for details. "
+            "Read every forced Skill body attached to the current Mission before planning or calling tools. "
+            "When SKILL.md references a bundled file, load only that file through its netsec://skills resource URI. "
             "Do not collapse candidate signals, attempts, RCE, Command Primitive, L4, or L5 into the same success level."
         )
     )
@@ -192,6 +197,7 @@ def _render_prompts(
             "State: node={current_node}; phase={current_phase}; next={next_action}\n"
             "Pinned refs: scope={scope_snapshot_id}; assets={approved_assets}; host_runs={host_runs}\n"
             "Retrieved refs: knowledge={knowledge_refs}; skills={skill_refs}; evidence={evidence_refs}; memory={memory_refs}\n"
+            "Forced Skills: {forced_skill_refs}; complete bodies are attached in context_sections.skill_context.forced_skill_contents.\n"
             "Tool results: envelopes={tool_result_refs}; stale/superseded results require refresh before planning from them.\n"
             "Tool policy: {tool_policy}\n"
             "Compression: pinned/hot context stays in prompt; deferred artifacts must be loaded by resource_read/tool_detail."
@@ -209,6 +215,11 @@ def _render_prompts(
             "host_runs": ", ".join(state.host_run_ids[:8]) or "none",
             "knowledge_refs": ", ".join(context_sections["retrieved_refs"]["knowledge"][:8]) or "none",
             "skill_refs": ", ".join(context_sections["retrieved_refs"]["skills"][:8]) or "none",
+            "forced_skill_refs": ", ".join(
+                str(item.get("name") or "")
+                for item in context_sections["skill_context"]["forced_skill_contents"][:8]
+                if isinstance(item, dict) and item.get("name")
+            ) or "none",
             "evidence_refs": ", ".join(context_sections["pinned_refs"]["evidence"][:8]) or "none",
             "memory_refs": ", ".join(context_sections["hot_refs"]["memory"][:8]) or "none",
             "tool_result_refs": ", ".join(context_sections["hot_refs"].get("tool_result_envelopes", [])[:8]) or "none",
@@ -250,6 +261,24 @@ def _context_sections(model: AgentContextAssemblyInput, *, documents: tuple[dict
             "knowledge": list(_dedupe([*state.knowledge_refs, *[_doc_source_id(doc) for doc in documents]])[:20]),
             "skills": list(model.selected_skill_refs[:20]),
             "citations": [doc["metadata"].get("citation", {}) for doc in documents[:8]],
+        },
+        "skill_context": {
+            "available_catalog": [
+                _compact_mapping(item, limit=8)
+                for item in model.available_skill_catalog[:40]
+                if isinstance(item, dict)
+            ],
+            "recommended_refs": list(model.selected_skill_refs[:20]),
+            "forced_skill_contents": [
+                dict(item)
+                for item in model.forced_skill_contents[:12]
+                if isinstance(item, dict)
+            ],
+            "loading_policy": (
+                "Catalog entries expose name/description only. Use skill_search/skill_load for optional details; "
+                "forced_skill_contents are already loaded and must be read for this Mission. Bundled resources remain "
+                "deferred until SKILL.md or the current task makes one relevant."
+            ),
         },
         "deferred_refs": {
             "context_cache_key": state.context_cache_key,
@@ -299,8 +328,8 @@ def _context_warnings(model: AgentContextAssemblyInput, *, retrieved_documents: 
     warnings = []
     if model.agent_role == "host_pentest" and not model.global_state.host_run_ids:
         warnings.append("Host context assembly has no host_run_ids; run target selection/handoff before Host execution.")
-    if not model.selected_skill_refs:
-        warnings.append("No Skill refs selected or loaded; model should use skill_search before repeating complex tool sequences.")
+    if not model.selected_skill_refs and not model.available_skill_catalog:
+        warnings.append("No enabled Skills are available; continue from Knowledge, tool feedback and current evidence.")
     if model.knowledge_query and not retrieved_documents:
         warnings.append("Knowledge query produced no retrieved documents; rely on tool feedback and retry RAG after facts sharpen.")
     return tuple(warnings)

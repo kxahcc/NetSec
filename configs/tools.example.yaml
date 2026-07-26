@@ -355,7 +355,6 @@ tools:
     input_schema:
       query: service_or_phase_query
       max_results: optional_integer
-      skills_root: optional_path
     output_parser: skill_search_parser
     notes: Internal memory lookup. Returns reusable skill summaries only; it never executes target actions.
 
@@ -368,7 +367,6 @@ tools:
     timeout_seconds: 30
     input_schema:
       name: skill_name
-      skills_root: optional_path
     output_parser: skill_load_parser
     notes: Internal memory load. Loaded skills guide reasoning but do not bypass scope, policy, fresh evidence, or gates.
 

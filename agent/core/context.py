@@ -228,7 +228,7 @@ def build_runtime_context(
             ),
             "tool_surface_design": {
                 "kind": "native_tool_runtime",
-                "protocol": "Built-in function tools and native Kali adapters are the primary Agent tool path. The main loop may expose only bootstrap tools (tool_search/tool_detail/resource_read/prompt_get/tool_call); registered Kali tools remain available through tool_call. External MCP servers are optional client connectors and must be reviewed before their concrete tools are exposed.",
+                "protocol": "Built-in function tools and native Kali adapters are the primary Agent tool path. The main loop may expose only bootstrap tools (tool_search/tool_detail/resource_read/prompt_get/online_search/tool_call); registered Kali tools remain available through tool_call. External MCP servers are optional client connectors and must be reviewed before their concrete tools are exposed.",
             "guidance": [
                 "When only bootstrap tools are visible, search capabilities with tool_search, load exact schema with tool_detail when needed, then execute through tool_call using tool_id and arguments.",
                 "Prefer capability-level adapters such as nmap_scan and metasploit_module_run/options/workspace_state when they fit.",
@@ -1949,18 +1949,9 @@ def _run_goal(state: RunState) -> str:
         )
     if state.intent.mode == "manual_review":
         return (
-            "Perform authorized service enumeration and non-destructive testing of plausible attack surfaces. "
-            "Aim for L3 attack-surface evidence and report mode boundaries before any control/RCE actions."
-        )
-    if state.intent.mode == "manual_review":
-        return (
-            "Perform authorized validation and, when evidence supports it and policy permits, continue toward L4 control "
-            "through registered RCE/session-capable tools and runtime gates."
-        )
-    if state.intent.mode == "manual_review":
-        return (
-            "Perform authorized validation and, when evidence supports it and snapshot recovery is understood, continue toward "
-            "L5 impact/crash validation through registered tools and runtime gates."
+            "Perform authorized service enumeration and validation of plausible attack surfaces. "
+            "When evidence supports risky proof-loop actions, request or consume the registered Human Gate and continue toward "
+            "command primitive, L4 control and operator-selected L5 impact through Tool Runtime evidence."
         )
     if state.intent.mode == "open_mode":
         return (
@@ -2551,16 +2542,16 @@ def _phase_transition_hint(phase: str, mode: str = "") -> str:
 
 
 def _validation_phase_hint(mode: str) -> str:
-    if mode == "manual_review":
-        return "Aim to convert L2 hypotheses and observed services into L3 attack-surface evidence. Once L3 is reached, report the mode boundary and suggest manual_review/open_mode for L4."
     if mode in {"manual_review", "open_mode"}:
         return (
             "If L3 attack-surface evidence exists, move to rce_confirmation and try multiple unresolved paths instead of reporting prematurely. "
+            "In manual_review, risky target-facing actions should create or consume a Human Gate; approval continues the same proof-loop instead of ending the run. "
             "Start with remote command output or a real session; if the exploit is blind, use a target-readable proof file before callback/log fallback."
         )
-    if mode == "manual_review":
-        return "If L3 evidence supports impact testing, move to impact_validation instead of reporting prematurely."
-    return "Move to reporting when further low-risk evidence will not change the hypothesis."
+    return (
+        "Aim to convert L2 hypotheses and observed services into non-destructive L3 attack-surface evidence. "
+        "In safe_mode, report once further low-risk evidence will not change the hypothesis; use manual_review or open_mode for RCE/control/impact execution."
+    )
 
 
 def _mode_completion_target(state: RunState) -> dict[str, Any]:
@@ -2569,11 +2560,17 @@ def _mode_completion_target(state: RunState) -> dict[str, Any]:
         target = "L1/L2 discovery and hypothesis"
         missing = [] if state.summary.l1_discovery and state.summary.l2_hypothesis else ["discovery_or_hypothesis"]
     elif mode == "manual_review":
-        target = "L3 attack-surface evidence and testing"
-        missing = [] if state.summary.l3_validation else ["attack_surface"]
-    elif mode == "manual_review":
-        missing = [] if state.summary.l4_control else ["control"]
-        target = "L4 control: establish at least one feedback-capable control path, session, remote command output, or target-readable proof readback"
+        target = (
+            "Manual-review objective: reach L3 attack-surface evidence, then continue through approved Human Gates "
+            "toward command primitive, L4 control and operator-selected L5 impact when evidence supports it"
+        )
+        missing = []
+        if not state.summary.l3_validation:
+            missing.append("attack_surface")
+        if state.summary.l3_validation and not (state.summary.l4_control or state.summary.command_primitive):
+            missing.append("control_or_command_primitive")
+        if (state.summary.l4_control or state.summary.command_primitive) and not state.summary.l5_impact:
+            missing.append("impact")
     elif mode == "open_mode":
         target = "Open-mode objective: obtain L4 feedback-capable control when possible, or use a proven blind command primitive to produce L5 observable impact"
         missing = []
@@ -2581,9 +2578,6 @@ def _mode_completion_target(state: RunState) -> dict[str, Any]:
             missing.append("control_or_command_primitive")
         if (state.summary.command_primitive or state.summary.l4_control) and not state.summary.l5_impact:
             missing.append("impact")
-    elif mode == "manual_review":
-        target = "L5 impact validation when evidence, snapshot state, and registered tools support it"
-        missing = [] if state.summary.l5_impact else ["impact"]
     else:
         target = "mode-defined completion"
         missing = []

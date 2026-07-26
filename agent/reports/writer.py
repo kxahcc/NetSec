@@ -734,7 +734,7 @@ def _outcome_assessment(state: RunState) -> list[str]:
     else:
         if state.intent.mode == "safe_mode":
             lines.append("- L3 attack surface not reached: `safe_mode` may stop after low-risk discovery/hypothesis without testing candidate paths.")
-        elif state.intent.mode in {"manual_review", "manual_review", "manual_review", "open_mode"}:
+        elif state.intent.mode in {"manual_review", "open_mode"}:
             lines.append(
                 f"- L3 attack surface not reached: `{state.intent.mode}` permits attack-surface testing, but no validated candidate-path evidence was recorded in RunState. "
                 "Review parser output, tool feedback, and model hypotheses for a possible state-update gap."
@@ -746,8 +746,8 @@ def _outcome_assessment(state: RunState) -> list[str]:
     else:
         if _is_validation_boundary(state):
             lines.append(
-                "- L4 control not reached because the current mode is a validation boundary, not because the run failed. "
-                "`manual_review` is designed to stop after L3 attack-surface evidence unless the operator resumes in `manual_review` or `open_mode`."
+                "- L4 control not reached because the current mode blocks RCE/control execution, not because the run failed. "
+                "Switch to `manual_review` for Human-Gated control attempts or `open_mode` for authorized autonomous execution."
             )
         elif state.intent.mode == "open_mode":
             lines.append(
@@ -836,7 +836,7 @@ def _resume_guidance(state: RunState) -> list[str]:
     ]
     if state.summary.l2_hypothesis and not state.summary.l3_validation and state.intent.mode == "safe_mode":
         lines.append("- To test candidate attack surfaces non-destructively, consider `manual_review` mode after confirming scope and snapshot state.")
-    if state.summary.l2_hypothesis and not state.summary.l3_validation and state.intent.mode in {"manual_review", "manual_review", "manual_review", "open_mode"}:
+    if state.summary.l2_hypothesis and not state.summary.l3_validation and state.intent.mode in {"manual_review", "open_mode"}:
         lines.append(
             f"- `{state.intent.mode}` should be able to identify/test candidate attack surfaces. Review `runs trace`, `runs context`, and parser findings before treating this as complete."
         )
@@ -851,7 +851,7 @@ def _resume_guidance(state: RunState) -> list[str]:
     if _is_validation_boundary(state):
         lines.extend(
             [
-                "- Current mode boundary: `manual_review` reached L3 attack-surface evidence and will not perform RCE/control actions.",
+                "- Current mode boundary: `safe_mode` will not perform RCE/control actions.",
                 f"- To continue toward L4 control with interactive confirmation: `python -m agent runs resume {state.run_id} --mode manual_review --execute --live --rich --interactive-gates --max-steps 24`",
                 f"- In a fully isolated owned lab, to continue without extra risk gates inside the authorized scope: `python -m agent runs resume {state.run_id} --mode open_mode --execute --live --rich --max-steps 24`",
             ]
@@ -1007,7 +1007,7 @@ def _load_llm_usage_snapshot(run_dir: Path) -> dict[str, Any]:
 
 def _is_validation_boundary(state: RunState) -> bool:
     return (
-        state.intent.mode == "manual_review"
+        state.intent.mode == "safe_mode"
         and state.summary.l3_validation
         and not state.summary.l4_control
     )

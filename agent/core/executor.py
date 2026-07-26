@@ -65,11 +65,13 @@ class ToolExecutor:
         dry_run: bool = True,
         session_store: SessionStore | None = None,
         registry: Any | None = None,
+        skill_registry: Any | None = None,
     ) -> None:
         self.evidence_store = evidence_store
         self.dry_run = dry_run
         self.session_store = session_store
         self.registry = registry
+        self.skill_registry = skill_registry
         self._builders: dict[str, CommandBuilder] = {
             "nmap_host_discovery": _build_nmap_host_discovery,
             "nmap_service_scan": _build_nmap_service_scan,
@@ -738,9 +740,9 @@ class ToolExecutor:
             if tool.id == "skill_search":
                 results = search_skills(
                     query=str(arguments.get("query") or ""),
-                    skills_root=str(arguments.get("skills_root") or "artifacts/skills"),
                     max_results=int(arguments.get("max_results") or 5),
                     include_registry_skills=True,
+                    registry=self.skill_registry,
                 )
                 payload = {"type": "skill_search_result", "results": results}
             elif tool.id == "skill_load":
@@ -748,8 +750,8 @@ class ToolExecutor:
                     "type": "skill_load_result",
                     "skill": load_skill_by_name(
                         name=_required(arguments, "name"),
-                        skills_root=str(arguments.get("skills_root") or "artifacts/skills"),
                         include_registry_skills=True,
+                        registry=self.skill_registry,
                     ),
                 }
             else:

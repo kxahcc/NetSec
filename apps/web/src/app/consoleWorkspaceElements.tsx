@@ -34,11 +34,8 @@ import {
   KNOWLEDGE_STATUSES,
   MCP_SCHEMA_REVIEW_STATUSES,
   QUOTA_KEYS,
-  QUOTA_LABELS,
-  QUOTA_LABELS_ZH,
+  QUOTA_LABEL_KEYS,
   RISK_MODES,
-  SKILL_STATUSES,
-  SKILL_SUCCESS_LEVELS,
   TERMINAL_HOST_RUN_STATUSES,
   hostRunTargetLabel,
   latestRecapHeadline,
@@ -48,10 +45,11 @@ import {
   objectArrayValue,
   readinessTone,
   stringArrayValue,
+  targetLabel,
   tokenText,
 } from "../app-support";
 
-type Localizer = (zh: string, en: string) => string;
+type Localizer = (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
 
 type ConsoleLocalState = ReturnType<typeof useConsoleLocalState>;
 type ConsoleRemoteState = ReturnType<typeof useConsoleRemoteState>;
@@ -103,7 +101,14 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
     locale,
     runAction,
   } = ctx;
-  const activeMission = ctx.missionDetail?.mission || ctx.missions.find((item) => item.mission_id === ctx.selectedMissionId) || null;
+  const catalogConversation = ctx.agentConversations.find(
+    (item) => item.conversation_id === ctx.selectedConversationId,
+  ) || null;
+  const activeMission =
+    ctx.missionDetail?.mission ||
+    ctx.missions.find((item) => item.mission_id === ctx.selectedMissionId) ||
+    ctx.missions.find((item) => item.mission_id === catalogConversation?.mission_id) ||
+    null;
   const activeConversation =
     ctx.missionDetail?.conversations.find((item) => item.conversation_id === ctx.selectedConversationId) || null;
   const activeConversationBranchOrdinal = activeConversation?.conversation_type === "branch"
@@ -166,6 +171,7 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         setMcpToolSchemaForm={ctx.setMcpToolSchemaForm}
         mcpToolCallForm={ctx.mcpToolCallForm}
         setMcpToolCallForm={ctx.setMcpToolCallForm}
+        mcpToolCallResult={ctx.mcpToolCallResult}
         mcpSchemaReviewStatuses={MCP_SCHEMA_REVIEW_STATUSES}
         knowledgeCatalog={ctx.knowledgeCatalog}
         knowledgeHits={ctx.knowledgeHits}
@@ -202,7 +208,7 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
             ? `${ctx.hostModelProfile.provider}/${ctx.hostModelProfile.model}`
             : ctx.modelProvider
               ? `${ctx.modelProvider.provider}/${ctx.modelProvider.model}`
-              : L("未配置", "not configured")
+              : L("generated.notConfigured")
         }
         accessLabel={ctx.riskModeLabel(ctx.intakeForm.riskMode)}
         currentEngagementId={ctx.currentEngagementId}
@@ -216,6 +222,7 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         cockpit={ctx.runtimeSessionCockpit}
         toolLoop={ctx.lastRuntimeTaskToolLoop}
         actionRequests={ctx.actionRequests}
+        agentActions={ctx.agentActions}
         mission={activeMission}
         conversation={activeConversation}
         conversationDisplayTitle={activeConversationDisplayTitle}
@@ -228,25 +235,31 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         onOpenWorkspace={openWorkspace}
         onRefresh={() =>
           ctx.currentEngagementId
-            ? runAction(() => ctx.refreshEngagement(ctx.currentEngagementId), L("刷新任务失败", "Refresh engagement failed"))
+            ? runAction(() => ctx.refreshEngagement(ctx.currentEngagementId), L("generated.refreshEngagementFailed.a71dd421"))
             : ctx.setNotice(t("notice.intake"))
         }
-        onLoadCockpit={() => runAction(() => ctx.loadSelectedRuntimeSessionCockpit(), L("加载会话失败", "Load session failed"))}
+        onLoadCockpit={() => runAction(() => ctx.loadSelectedRuntimeSessionCockpit(), L("generated.loadSessionFailed"))}
         onLoadEnvelope={(taskId) =>
-          taskId && runAction(() => ctx.loadRuntimeTaskExecutionEnvelope(taskId), L("加载执行摘要失败", "Load execution summary failed"))
+          taskId && runAction(() => ctx.loadRuntimeTaskExecutionEnvelope(taskId), L("generated.loadExecutionSummaryFailed"))
         }
         onDecideActionRequest={(request, decision) =>
-          runAction(() => ctx.decideActionRequest(request, decision), L("处理人工确认失败", "Human review failed"))
+          runAction(() => ctx.decideActionRequest(request, decision), L("generated.humanReviewFailed"))
         }
-        onPause={() => runAction(() => ctx.controlSelectedRuntimeSession("pause"), L("暂停会话失败", "Pause session failed"))}
+        onRetryAgentAction={(action) =>
+          runAction(() => ctx.retryRuntimeTaskFromAction(action), L("error.retryAgentAction"))
+        }
+        onRejectAgentAction={(action) =>
+          runAction(() => ctx.decideAgentAction(action, "reject"), L("error.rejectAgentAction"))
+        }
+        onPause={() => runAction(() => ctx.controlSelectedRuntimeSession("pause"), L("generated.pauseSessionFailed"))}
         onContinue={(message) =>
           runAction(
             () => ctx.controlSelectedRuntimeSession("continue", "", message || ""),
-            L("继续任务失败", "Continue task failed"),
+            L("generated.continueTaskFailed"),
           )
         }
-        onFork={(taskId) => runAction(() => ctx.controlSelectedRuntimeSession("fork", taskId), L("分叉会话失败", "Fork session failed"))}
-        onTick={() => runAction(ctx.tickRuntimeWorkerPool, L("推进后台执行失败", "Background execution tick failed"))}
+        onFork={(taskId) => runAction(() => ctx.controlSelectedRuntimeSession("fork", taskId), L("generated.forkSessionFailed"))}
+        onTick={() => runAction(ctx.tickRuntimeWorkerPool, L("generated.advancedMaintenanceTickFailed"))}
         advancedSlot={null}
         debugSlot={null}
       />
@@ -266,14 +279,13 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         quotaForm={ctx.quotaForm}
         setQuotaForm={ctx.setQuotaForm}
         quotaKeys={QUOTA_KEYS}
-        quotaLabels={QUOTA_LABELS}
-        quotaLabelsZh={QUOTA_LABELS_ZH}
+        quotaLabelKeys={QUOTA_LABEL_KEYS}
         baselineQuotas={ctx.baselineQuotas}
         displayedQuotas={ctx.displayedQuotas}
         notice={ctx.notice}
         runAction={runAction}
         onBackToCockpit={() => ctx.setActiveWorkspace("cockpit")}
-        onRefresh={() => ctx.currentEngagementId && runAction(() => ctx.refreshEngagement(ctx.currentEngagementId), L("刷新任务失败", "Refresh engagement failed"))}
+        onRefresh={() => ctx.currentEngagementId && runAction(() => ctx.refreshEngagement(ctx.currentEngagementId), L("generated.refreshEngagementFailed.a71dd421"))}
         selectExistingEngagement={ctx.selectExistingEngagement}
         createEngagement={ctx.createEngagement}
         adjustEngagementQuotas={ctx.adjustEngagementQuotas}
@@ -291,12 +303,12 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         agentGraphRuns={ctx.agentFrameworkRuns}
         latestAgentGraphRun={ctx.agentFrameworkRuns[0] || null}
         selectedRuntimeSession={ctx.selectedRuntimeSession}
-        onRefresh={() => runAction(ctx.refreshGlobal, L("刷新任务失败", "Refresh missions failed"))}
+        onRefresh={() => runAction(ctx.refreshGlobal, L("generated.refreshMissionsFailed"))}
         onOpenCockpit={() => ctx.setActiveWorkspace("cockpit")}
         onSelectMission={ctx.selectMission}
         onSelectConversation={(conversation) => {
           const mission = ctx.missions.find((item) => item.mission_id === conversation.mission_id);
-          if (!mission) throw new Error(L("找不到会话所属任务。", "Conversation mission not found."));
+          if (!mission) throw new Error(L("generated.conversationMissionNotFound"));
           return ctx.selectMission(mission, conversation.conversation_id);
         }}
         onOpenWorkspace={openWorkspace}
@@ -338,7 +350,7 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         notice={ctx.notice}
         assetForm={ctx.assetForm}
         setAssetForm={ctx.setAssetForm}
-        onRefresh={() => ctx.currentEngagementId && runAction(() => ctx.refreshEngagement(ctx.currentEngagementId), L("刷新资产失败", "Refresh assets failed"))}
+        onRefresh={() => ctx.currentEngagementId && runAction(() => ctx.refreshEngagement(ctx.currentEngagementId), L("generated.refreshAssetsFailed"))}
         onOpenHost={() => openWorkspace("runtime")}
         runAction={runAction}
         toggleAsset={ctx.toggleAsset}
@@ -362,7 +374,7 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         indexStorageReady={Boolean(ctx.systemStatus?.runtime?.database_configured)}
         onlineResultCount={ctx.lastOnlineSearch?.search?.results?.length || 0}
         onOpenWorkspace={openWorkspace}
-        onRefresh={() => runAction(ctx.refreshKnowledgeCatalog, L("刷新知识库失败", "Refresh knowledge failed"))}
+        onRefresh={() => runAction(ctx.refreshKnowledgeCatalog, L("generated.refreshKnowledgeFailed"))}
         gatewayProps={{
           knowledgeForm: ctx.knowledgeForm,
           setKnowledgeForm: ctx.setKnowledgeForm,
@@ -398,41 +410,28 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
     skills: (
       <SkillsPage
         L={L}
-        approvedCount={ctx.approvedSkills.length}
+        pluginCount={ctx.approvedSkills.filter((skill) => skill.kind === "plugin").length}
+        experienceCount={ctx.approvedSkills.filter((skill) => skill.kind === "experience").length}
         draftCount={ctx.skillDrafts.length}
-        recommendationCount={ctx.skillRecommendations.length}
         selectedCount={ctx.selectedSkillRefs.length}
-        onOpenWorkspace={openWorkspace}
         skillBoardProps={{
           runAction,
-          recommendSkills: ctx.recommendSkills,
-          refreshSkillDrafts: ctx.refreshSkillDrafts,
           skillNotice: ctx.skillNotice,
-          skillRecommendations: ctx.skillRecommendations,
+          skills: ctx.approvedSkills,
+          drafts: ctx.skillDrafts,
           selectedSkillRefs: ctx.selectedSkillRefs,
+          selectionMode: ctx.currentEngagementId ? "current_mission" : "new_task",
           toggleSkill: ctx.toggleSkill,
-          skillForm: ctx.skillForm,
-          setSkillForm: ctx.setSkillForm,
-          skillSuccessLevels: SKILL_SUCCESS_LEVELS,
-          generateSkillDraft: ctx.generateSkillDraft,
-          canGenerateSkillDraft: ctx.evidenceRefs.length > 0,
-          skillDrafts: ctx.skillDrafts,
-          approveSkillDraft: ctx.approveSkillDraft,
-          approvedSkills: ctx.approvedSkills,
-          setSkillLifecycleForm: ctx.setSkillLifecycleForm,
-          exportSelectedSkill: ctx.exportSelectedSkill,
-          evaluateSelectedSkill: ctx.evaluateSelectedSkill,
-          skillLifecycleForm: ctx.skillLifecycleForm,
-          skillStatuses: SKILL_STATUSES,
-          updateSelectedSkillStatus: ctx.updateSelectedSkillStatus,
-          loadSkillVersions: ctx.loadSkillVersions,
-          refreshSkillEvaluations: ctx.refreshSkillEvaluations,
-          importSkillMarkdown: ctx.importSkillMarkdown,
-          lastSkillExport: ctx.lastSkillExport,
-          skillEvaluations: ctx.skillEvaluations,
-          skillVersionState: ctx.skillVersionState,
-          diffSkillAgainstCurrent: ctx.diffSkillAgainstCurrent,
-          rollbackSelectedSkill: ctx.rollbackSelectedSkill,
+          createSkillPlugin: ctx.createSkillPlugin,
+          setSkillEnabled: ctx.setSkillEnabled,
+          loadSkillDetail: ctx.loadSkillDetail,
+          loadSkillResource: ctx.loadSkillResource,
+          reviewSkillDraft: ctx.reviewSkillDraft,
+          refresh: async () => {
+            await ctx.refreshGlobal();
+            await ctx.refreshSkillDrafts();
+          },
+          onOpenCockpit: () => openWorkspace("cockpit"),
         }}
       />
     ),
@@ -447,11 +446,11 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         canCreateFromAssets={Boolean(
           ctx.selectedAssetIds.length && !ctx.hostRuns.some((run) => ["prepared", "running"].includes(run.status)),
         )}
-        onCreateFromAssets={() => runAction(ctx.prepareHostRuns, L("准备 Host run 失败", "Prepare Host runs failed"))}
+        onCreateFromAssets={() => runAction(ctx.prepareHostRuns, L("generated.prepareHostRunsFailed"))}
         onOpenCockpit={() => openWorkspace("cockpit")}
         onOpenSettings={() => openWorkspace("settings")}
         onOpenReports={() => openWorkspace("reports")}
-        onRefresh={() => ctx.currentEngagementId && runAction(() => ctx.refreshEngagement(ctx.currentEngagementId), L("刷新 Host 状态失败", "Refresh Host failed"))}
+        onRefresh={() => ctx.currentEngagementId && runAction(() => ctx.refreshEngagement(ctx.currentEngagementId), L("generated.refreshHostFailed"))}
         hostEvidenceProps={{
           hostModelReady: ctx.hostModelReady,
           selectedSkillRefs: ctx.selectedSkillRefs,
@@ -474,7 +473,7 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
           TERMINAL_HOST_RUN_STATUSES,
           evidenceCounts: ctx.evidenceCounts,
           evidenceRefs: activeMissionEvidence,
-          targetLabel: ctx.selectedAssets[0]?.value || ctx.currentEngagementId || "-",
+          targetLabel,
           hostEvidenceSyncs: ctx.hostEvidenceSyncs,
           selectedHostEvidenceSyncRecord: ctx.selectedHostEvidenceSyncRecord,
           latestHostEvidenceSync: ctx.latestHostEvidenceSync,
@@ -528,22 +527,25 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         liveEventsEnabled={ctx.liveEventsEnabled}
         missions={ctx.missions}
         selectedMissionId={ctx.selectedMissionId}
+        currentEngagementId={ctx.currentEngagementId}
+        selectedConversationId={ctx.selectedConversationId}
+        responseLanguage={ctx.responseLanguage}
         reportScope={ctx.reportScope}
         onReportScopeChange={ctx.setReportScope}
         onSelectReport={(mission) =>
           runAction(async () => {
             ctx.setReportScope("mission");
             await ctx.refreshMission(mission.mission_id, mission.primary_conversation_id);
-          }, L("切换报告失败", "Switch report failed"))
+          }, L("generated.switchReportFailed"))
         }
         onOpenWorkspace={openWorkspace}
         onDistillSkill={() =>
           runAction(async () => {
             await ctx.generateSkillDraft();
             openWorkspace("skills");
-          }, L("生成 Skill 草稿失败", "Generate Skill draft failed"))
+          }, L("generated.generateSkillDraftFailed"))
         }
-        onRefresh={() => ctx.currentEngagementId && runAction(() => ctx.refreshEngagement(ctx.currentEngagementId), L("刷新报告失败", "Refresh report failed"))}
+        onRefresh={() => ctx.currentEngagementId && runAction(() => ctx.refreshEngagement(ctx.currentEngagementId), L("generated.refreshReportFailed"))}
         reportProps={{
           report: ctx.reportScope === "engagement" ? ctx.engagementReport : ctx.missionReport,
           responseLanguage: ctx.responseLanguage,
@@ -571,7 +573,7 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         readiness={ctx.readiness}
         conformance={ctx.conformance}
         flowEval={ctx.flowEval}
-        onRefresh={() => ctx.currentEngagementId && runAction(() => ctx.refreshEngagement(ctx.currentEngagementId), L("刷新验证状态失败", "Refresh validation failed"))}
+        onRefresh={() => ctx.currentEngagementId && runAction(() => ctx.refreshEngagement(ctx.currentEngagementId), L("generated.refreshValidationFailed"))}
         runAction={runAction}
         runOfflineFlowEval={ctx.runOfflineFlowEval}
         readinessTone={readinessTone}

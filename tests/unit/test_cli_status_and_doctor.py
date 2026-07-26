@@ -870,9 +870,9 @@ def test_manual_review_report_explains_l4_mode_boundary(tmp_path: Path) -> None:
     write_run_reports(tmp_path, state)
 
     report = (tmp_path / "report.md").read_text(encoding="utf-8")
-    assert "current mode is a validation boundary" in report
+    assert "`manual_review` permits RCE/control attempts through registered gated tools" in report
     assert "--mode manual_review" in report
-    assert "--mode open_mode" in report
+    assert "current mode is a validation boundary" not in report
 
 
 def test_open_mode_report_uses_full_chain_language(tmp_path: Path) -> None:

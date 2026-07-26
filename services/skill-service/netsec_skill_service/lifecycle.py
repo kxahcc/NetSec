@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .distiller import skill_to_markdown
+from .learning import SkillLearningStore
 from .models import (
     NetSecSkill,
     SkillEvaluationCheck,
@@ -48,10 +49,12 @@ class SkillLifecycleStore:
         registry: SkillRegistry | None = None,
         runtime_root: str | Path = "runtime/approved-skills",
         eval_root: str | Path = "runtime/skill-evals",
+        learning_store: SkillLearningStore | None = None,
     ) -> None:
         self.registry = registry or SkillRegistry()
         self.runtime_root = Path(runtime_root)
         self.eval_root = Path(eval_root)
+        self.learning_store = learning_store or SkillLearningStore()
 
     def update_status(self, skill_name: str, request: SkillStatusUpdateRequest) -> tuple[NetSecSkill, Path]:
         skill = self.find_skill(skill_name)
@@ -197,6 +200,16 @@ class SkillLifecycleStore:
             scenario_count=len(request.scenarios),
             actor_id=request.actor_id,
             notes=request.notes,
+            performance=(
+                self.learning_store.summarize(skill.name, skill.version)
+                if request.include_cross_run_metrics
+                else None
+            ),
+            ab_comparison=(
+                self.learning_store.compare(skill.name, request.compare_version, skill.version)
+                if request.include_cross_run_metrics and request.compare_version
+                else None
+            ),
             created_at=created_at,
         )
         if request.persist:

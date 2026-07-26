@@ -1,6 +1,8 @@
 import type { Dispatch, SetStateAction } from "react";
+import type { QueryClient } from "@tanstack/react-query";
 
 import { api } from "../api";
+import { netsecQueryKeys } from "../product/query-keys";
 import {
   buildKnowledgeOnlineAppliesTo,
   buildKnowledgeSearchRequest,
@@ -22,7 +24,7 @@ import type {
   WebAssessmentResponse,
 } from "../types";
 
-type Localized = (zh: string, en: string) => string;
+type Localized = (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
 
 type KnowledgeForm = {
   query: string;
@@ -59,6 +61,7 @@ type KnowledgeVersionState = {
 
 export function useKnowledgeActions({
   L,
+  queryClient,
   currentEngagementId,
   selectedMissionId,
   selectedConversationId,
@@ -77,6 +80,7 @@ export function useKnowledgeActions({
   setKnowledgeNotice,
 }: {
   L: Localized;
+  queryClient: QueryClient;
   currentEngagementId: string;
   selectedMissionId: string;
   selectedConversationId: string;
@@ -106,10 +110,7 @@ export function useKnowledgeActions({
     )) as KnowledgeSearchResponse;
     setKnowledgeHits(payload.hits || []);
     setKnowledgeNotice(
-      L(
-        `知识库检索返回 ${payload.hits?.length || 0} 条命中。`,
-        `Knowledge search returned ${payload.hits?.length || 0} hit(s).`,
-      ),
+      L("generated.knowledgeSearchReturnedHitS", { value1: payload.hits?.length || 0 }),
     );
   }
 
@@ -120,17 +121,16 @@ export function useKnowledgeActions({
     ]);
     setKnowledgeCatalog(payload.entries || []);
     setKnowledgeIndexRuns(indexRuns.index_runs || []);
+    queryClient.setQueryData(netsecQueryKeys.global.knowledgeCatalog, payload);
+    queryClient.setQueryData(netsecQueryKeys.global.knowledgeIndexRuns, indexRuns);
     setKnowledgeNotice(
-      L(
-        `知识目录已刷新：${payload.entries?.length || 0} 个来源，${indexRuns.index_runs?.length || 0} 次索引运行。`,
-        `Knowledge catalog refreshed: ${payload.entries?.length || 0} source(s), ${indexRuns.index_runs?.length || 0} index run(s).`,
-      ),
+      L("generated.knowledgeCatalogRefreshedSourceSIndexRunS", { value1: payload.entries?.length || 0, value2: indexRuns.index_runs?.length || 0 }),
     );
   }
 
   async function toggleKnowledgeForMission(sourceId: string) {
     if (!selectedMissionId) {
-      throw new Error(L("请先创建或选择一个任务。", "Create or select a Mission first."));
+      throw new Error(L("generated.createOrSelectAMissionFirst"));
     }
     const normalized = sourceId.trim().toLowerCase();
     const next = selectedKnowledgeRefs.includes(normalized)
@@ -143,10 +143,12 @@ export function useKnowledgeActions({
       reason: "Operator updated Mission Knowledge context from the Web console.",
     })) as MissionKnowledgeSelectionResponse;
     setSelectedKnowledgeRefs(payload.knowledge_refs || []);
+    queryClient.setQueryData(netsecQueryKeys.mission.knowledgeSelection(selectedMissionId, selectedConversationId), payload);
+    await queryClient.invalidateQueries({ queryKey: netsecQueryKeys.mission.root(selectedMissionId) });
     setKnowledgeNotice(
       payload.knowledge_refs.includes(normalized)
-        ? L(`已将 ${normalized} 加入当前任务上下文。`, `Added ${normalized} to the current Mission context.`)
-        : L(`已从当前任务移除 ${normalized}。`, `Removed ${normalized} from the current Mission context.`),
+        ? L("generated.addedToTheCurrentMissionContext", { value1: normalized })
+        : L("generated.removedFromTheCurrentMissionContext", { value1: normalized }),
     );
   }
 
@@ -175,10 +177,7 @@ export function useKnowledgeActions({
     })) as KnowledgeCatalogMutationResponse;
     await refreshKnowledgeCatalog();
     setKnowledgeNotice(
-      L(
-        `已导入或更新知识来源：${payload.entry.source.source_id}。`,
-        `Imported/updated ${payload.entry.source.source_id}.`,
-      ),
+      L("generated.importedUpdated", { value1: payload.entry.source.source_id }),
     );
   }
 
@@ -203,16 +202,12 @@ export function useKnowledgeActions({
     const indexRuns = indexPayload.index_runs || [];
     setKnowledgeCatalog(catalogPayload.entries || []);
     setKnowledgeIndexRuns(indexRuns);
+    queryClient.setQueryData(netsecQueryKeys.global.knowledgeCatalog, catalogPayload);
+    queryClient.setQueryData(netsecQueryKeys.global.knowledgeIndexRuns, indexPayload);
     setKnowledgeNotice(
       indexRuns.length
-        ? L(
-            `知识索引已重建：${payload.source_count || 0} 个来源，${payload.chunk_count || 0} 个片段。`,
-            `Knowledge index rebuilt: ${payload.source_count || 0} source(s), ${payload.chunk_count || 0} chunk(s).`,
-          )
-        : L(
-            `知识目录快照已刷新：${payload.source_count || 0} 个来源，${payload.chunk_count || 0} 个片段。当前未连接 SQL/向量索引，文件检索仍可使用。`,
-            `Knowledge snapshot refreshed: ${payload.source_count || 0} source(s), ${payload.chunk_count || 0} chunk(s). SQL/vector indexing is not connected; file retrieval remains available.`,
-          ),
+        ? L("generated.knowledgeIndexRebuiltSourceSChunkS", { value1: payload.source_count || 0, value2: payload.chunk_count || 0 })
+        : L("generated.knowledgeSnapshotRefreshedSourceSChunkSSqlVectorIndexingIsNot", { value1: payload.source_count || 0, value2: payload.chunk_count || 0 }),
     );
   }
 
@@ -239,10 +234,7 @@ export function useKnowledgeActions({
     setLastOnlineSearch(payload);
     await refreshKnowledgeCatalog();
     setKnowledgeNotice(
-      L(
-        `网页获取返回 ${payload.search.results.length} 条结果，已导入 ${payload.imported_entries.length} 条。`,
-        `Webpage retrieval returned ${payload.search.results.length} result(s); imported ${payload.imported_entries.length}.`,
-      ),
+      L("generated.webpageRetrievalReturnedResultSImported", { value1: payload.search.results.length, value2: payload.imported_entries.length }),
     );
   }
 
@@ -250,10 +242,7 @@ export function useKnowledgeActions({
     const payload = (await api.knowledgeSourceVersions(sourceId)) as KnowledgeSourceVersionListResponse;
     setKnowledgeVersionState({ sourceId, versions: payload.versions || [], diff: null });
     setKnowledgeNotice(
-      L(
-        `已加载 ${sourceId} 的 ${payload.versions?.length || 0} 个版本。`,
-        `Loaded ${payload.versions?.length || 0} version(s) for ${sourceId}.`,
-      ),
+      L("generated.loadedVersionSFor", { value1: sourceId, value2: payload.versions?.length || 0 }),
     );
   }
 
@@ -270,8 +259,8 @@ export function useKnowledgeActions({
     }));
     setKnowledgeNotice(
       payload.changed
-        ? L(`已加载 ${sourceId} 的版本差异。`, `Diff loaded for ${sourceId}.`)
-        : L("所选版本与当前版本没有差异。", "No diff between selected version and current."),
+        ? L("generated.diffLoadedFor", { value1: sourceId })
+        : L("generated.noDiffBetweenSelectedVersionAndCurrent"),
     );
   }
 
@@ -285,10 +274,7 @@ export function useKnowledgeActions({
     await refreshKnowledgeCatalog();
     await loadKnowledgeVersions(sourceId);
     setKnowledgeNotice(
-      L(
-        `已将 ${payload.entry.source.source_id} 回滚到 ${versionId}。`,
-        `Rolled back ${payload.entry.source.source_id} from ${versionId}.`,
-      ),
+      L("generated.rolledBackFrom", { value1: payload.entry.source.source_id, value2: versionId }),
     );
   }
 

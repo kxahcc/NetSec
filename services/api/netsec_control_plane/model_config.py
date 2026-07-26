@@ -19,6 +19,7 @@ ModelAgentRole = Literal[
     "host_pentest",
     "knowledge",
     "skill_distiller",
+    "skill_reviewer",
     "evidence_judge",
 ]
 MODEL_AGENT_ROLES: tuple[ModelAgentRole, ...] = (
@@ -27,14 +28,15 @@ MODEL_AGENT_ROLES: tuple[ModelAgentRole, ...] = (
     "host_pentest",
     "knowledge",
     "skill_distiller",
+    "skill_reviewer",
     "evidence_judge",
 )
 
 MODEL_PROVIDER_BACKENDS: tuple[str, ...] = (
     "auto",
     "litellm",
-    "legacy_openai_compatible",
-    "ollama_legacy",
+    "openai_compatible",
+    "ollama",
     "recorded_replay",
 )
 
@@ -427,13 +429,25 @@ class LocalModelConfigStore:
     def update(self, update: ModelProviderUpdate) -> ModelProviderStatus:
         current_document = self.get_config_document()
         current = current_document.to_defaults()
-        auth_env = _coerce_optional(update.auth_env, current.auth_env)
+        auth_env = (
+            _empty_to_none(update.auth_env)
+            if "auth_env" in update.model_fields_set
+            else current.auth_env
+        )
         document = ModelProviderConfigDocument(
             provider=update.provider or current.provider,
             backend=update.backend or current.backend,
             model=update.model or current.model,
-            base_url=_coerce_optional(update.base_url, current.base_url),
-            api_path=_coerce_optional(update.api_path, current.api_path),
+            base_url=(
+                _empty_to_none(update.base_url)
+                if "base_url" in update.model_fields_set
+                else current.base_url
+            ),
+            api_path=(
+                _empty_to_none(update.api_path)
+                if "api_path" in update.model_fields_set
+                else current.api_path
+            ),
             auth_env=auth_env,
             role_profiles=current_document.role_profiles,
             updated_by=update.actor_id,
@@ -557,15 +571,25 @@ def resolve_model_provider_status(
     auth_env = _coerce_optional(override.auth_env, defaults.auth_env)
     provider = override.provider or defaults.provider
     backend = override.backend or defaults.backend
+    resolved_backend = resolve_provider_backend(provider=provider, backend=backend)
+    base_url = _coerce_optional(override.base_url, defaults.base_url)
+    api_path = _coerce_optional(override.api_path, defaults.api_path)
     return ModelProviderStatus(
         provider=provider,
         backend=backend,
-        resolved_backend=resolve_provider_backend(provider=provider, backend=backend),
+        resolved_backend=resolved_backend,
         model=override.model or defaults.model,
-        base_url=_coerce_optional(override.base_url, defaults.base_url),
-        api_path=_coerce_optional(override.api_path, defaults.api_path),
+        base_url=base_url,
+        api_path=api_path,
         auth_env=auth_env,
-        configured=_is_configured(provider, auth_env, env),
+        configured=_is_configured(
+            provider=provider,
+            resolved_backend=resolved_backend,
+            base_url=base_url,
+            api_path=api_path,
+            auth_env=auth_env,
+            environ=env,
+        ),
         source="request_override" if _has_override(override) else "control_plane_default",
     )
 
@@ -679,7 +703,7 @@ def provider_presets() -> tuple[ModelProviderPreset, ...]:
             default_api_path="/chat/completions",
             default_auth_env="DEEPSEEK_API_KEY",
             family="domestic_cloud",
-            notes="Default NetSec route; can use LiteLLM or the legacy direct DeepSeek client.",
+            notes="Default NetSec route; prefers LiteLLM and falls back to the built-in OpenAI-compatible client when LiteLLM is unavailable.",
         ),
         ModelProviderPreset(
             provider="dashscope",
@@ -817,22 +841,25 @@ def model_provider_capability(status: ModelProviderStatus) -> ModelProviderCapab
     backend = status.backend or "auto"
     resolved_backend = status.resolved_backend or resolve_provider_backend(provider=provider, backend=backend)
     normalized = provider_key(provider)
-    family = _provider_family(normalized)
+    effective_provider = "recorded_replay" if resolved_backend == "recorded_replay" else normalized
+    family = _provider_family(effective_provider)
     warnings: list[str] = []
     if resolved_backend == "litellm" and not litellm_available():
         warnings.append("LiteLLM backend selected but the Python package is not importable in this environment.")
-    if not status.configured:
+    if not status.configured and resolved_backend == "recorded_replay":
+        warnings.append("Recorded replay fixture is not configured or the selected file does not exist.")
+    elif not status.configured:
         warnings.append("Provider route is not configured; set the referenced auth_env secret or choose a local route.")
-    if normalized in {"openai_compatible", "vllm", "lmstudio"} and not status.base_url:
+    if resolved_backend != "recorded_replay" and normalized in {"openai_compatible", "vllm", "lmstudio"} and not status.base_url:
         warnings.append("OpenAI-compatible backends should define base_url so the worker can route requests.")
-    supports_tool_calling = normalized not in {"recorded", "recorded_replay", "fixture"}
+    supports_tool_calling = effective_provider not in {"recorded", "recorded_replay", "fixture"}
     return ModelProviderCapability(
         provider=provider,
         backend=backend,
         resolved_backend=resolved_backend,
         model=status.model,
         configured=status.configured,
-        requires_api_key=not _local_no_key_provider(normalized),
+        requires_api_key=not _local_no_key_provider(effective_provider),
         auth_env=status.auth_env,
         base_url=status.base_url,
         api_path=status.api_path,
@@ -848,7 +875,7 @@ def model_provider_capability(status: ModelProviderStatus) -> ModelProviderCapab
         context_window_tokens=_context_window_hint(status.model),
         provider_family=family,
         warnings=tuple(warnings),
-        recommended_backend="litellm" if normalized not in {"recorded", "recorded_replay", "fixture"} else "recorded_replay",
+        recommended_backend="litellm" if effective_provider not in {"recorded", "recorded_replay", "fixture"} else "recorded_replay",
     )
 
 
@@ -859,15 +886,17 @@ def resolve_provider_backend(*, provider: str, backend: str | None) -> str:
         return "recorded_replay"
     if normalized_backend in {"litellm", "litellm_chat"}:
         return "litellm"
-    if normalized_backend in {"legacy", "legacy_openai_compatible", "openai_compatible", "deepseek_legacy", "ollama_legacy"}:
-        return normalized_backend
+    if normalized_backend in {"legacy", "legacy_openai_compatible", "openai_compatible", "deepseek_legacy"}:
+        return "openai_compatible"
+    if normalized_backend in {"ollama", "ollama_legacy"}:
+        return "ollama"
     if normalized_backend not in {"", "auto"}:
         return normalized_backend
     if litellm_available():
         return "litellm"
     if normalized_provider.startswith("ollama") or normalized_provider in {"local", "deephat"}:
-        return "ollama_legacy"
-    return "legacy_openai_compatible"
+        return "ollama"
+    return "openai_compatible"
 
 
 def litellm_available() -> bool:
@@ -899,7 +928,7 @@ def default_role_profile(role: ModelAgentRole | str) -> ModelRoleProfileDocument
             "max_output_tokens": 6144,
             "per_run_token_budget": 1500000,
             "max_tool_calls": 256,
-            "notes": "Consumes V2 handoff and drives V1 proof loops, Command Primitive, L4/L5 gates, and recovery.",
+            "notes": "Consumes V2 handoff and drives the unified Host proof-loop, Command Primitive, L4/L5 gates, Evidence Judge feedback, and recovery.",
         },
         "knowledge": {
             "temperature": 0.0,
@@ -916,6 +945,14 @@ def default_role_profile(role: ModelAgentRole | str) -> ModelRoleProfileDocument
             "per_run_token_budget": 350000,
             "max_tool_calls": 48,
             "notes": "Turns evidence-backed successful paths into sanitized reviewable Skill drafts.",
+        },
+        "skill_reviewer": {
+            "temperature": 0.0,
+            "max_context_tokens": 65536,
+            "max_output_tokens": 3072,
+            "per_run_token_budget": 250000,
+            "max_tool_calls": 16,
+            "notes": "Independently reviews distilled Skills for evidence traceability, redaction, generalization and failure-path learning; never self-publishes.",
         },
         "evidence_judge": {
             "temperature": 0.0,
@@ -1022,7 +1059,18 @@ def _has_override(overrides: ModelProviderOverrides) -> bool:
     )
 
 
-def _is_configured(provider: str, auth_env: str | None, environ: Mapping[str, str]) -> bool:
+def _is_configured(
+    *,
+    provider: str,
+    resolved_backend: str,
+    base_url: str | None,
+    api_path: str | None,
+    auth_env: str | None,
+    environ: Mapping[str, str],
+) -> bool:
+    if resolved_backend == "recorded_replay":
+        fixture_path = str(base_url or api_path or "").strip()
+        return bool(fixture_path and Path(fixture_path).expanduser().is_file())
     if not auth_env:
         return True
     if provider.lower() in {"ollama", "local", "local_ollama", "vllm", "lmstudio"} and not environ.get(auth_env):

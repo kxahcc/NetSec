@@ -1,4 +1,4 @@
-import { Button, Form, Input, Segmented, Space } from "antd";
+import { Button, Form, Input, Segmented, Space, Tabs } from "antd";
 
 import { Badge, Panel } from "../../components/ui";
 import { AdvancedSection } from "../../components/product-workspace";
@@ -8,7 +8,7 @@ import type { ModelAgentRole, ModelProviderCapabilityCatalog, ModelProviderCheck
 import {
   MODEL_AGENT_ROLES,
   PRODUCT_PROVIDER_PRESETS,
-  RISK_MODE_DESCRIPTIONS,
+  RISK_MODE_DESCRIPTION_KEYS,
   ROLE_LABELS,
   configSourceLabel,
   providerFamilyLabel,
@@ -54,7 +54,7 @@ export function SettingsSectionTabs({
     <Segmented
       block
       className="settings-section-segmented"
-      aria-label={L("设置分组", "Settings sections")}
+      aria-label={L("generated.settingsSections")}
       value={activeId}
       onChange={(value) => onSelect(String(value))}
       options={items.map((item) => ({
@@ -105,79 +105,103 @@ export function ControlPlaneSettings({
   | "onOpenWorkspace"
 >) {
   return (
-    <Panel id="settings-connection" title={L("控制面连接", "Control Plane connection")} eyebrow={L("运行入口", "Runtime entry")} span="span-12">
+    <Panel id="settings-connection" title={L("generated.controlPlaneConnection")} eyebrow={L("generated.runtimeEntry")} span="span-12">
       <div className="connection-board">
         <section className="settings-card strong">
           <div className="settings-section-head">
             <div>
-              <p className="eyebrow">{L("API 地址", "API Base")}</p>
-              <h3>{health?.status === "ok" ? L("控制面已连接", "Control Plane connected") : L("等待连接控制面", "Waiting for Control Plane")}</h3>
+              <p className="eyebrow">{L("generated.apiBase")}</p>
+              <h3>{health?.status === "ok" ? L("generated.controlPlaneConnected") : L("generated.waitingForControlPlane")}</h3>
             </div>
             <Badge tone={health?.status === "ok" ? "ok" : "warn"}>
-              {health?.status === "ok" ? L("在线", "online") : L("离线", "offline")}
+              {health?.status === "ok" ? L("generated.online") : L("generated.offline")}
             </Badge>
           </div>
           <Form layout="vertical" size="large" className="settings-antd-form">
             <SettingsFormGrid>
-              <Form.Item label={L("控制面地址", "Control Plane URL")}>
-                <Input value={apiBaseDraft} placeholder="http://127.0.0.1:8765" onChange={(event) => setApiBaseDraft(event.target.value)} />
+              <Form.Item label={L("generated.controlPlaneUrl")}>
+                <Input value={apiBaseDraft} placeholder="http://127.0.0.1:8000" onChange={(event) => setApiBaseDraft(event.target.value)} />
               </Form.Item>
-              <Form.Item label={L("当前连接", "Current connection")}>
-                <Input value={apiBase || L("同源模式", "same-origin")} readOnly />
+              <Form.Item label={L("generated.currentConnection")}>
+                <Input value={apiBase || L("generated.sameOrigin")} readOnly />
               </Form.Item>
             </SettingsFormGrid>
           </Form>
           <Space className="settings-form-actions" wrap>
             <Button type="primary" onClick={saveApiBase}>
-              {L("保存并重连", "Save and reconnect")}
+              {L("generated.saveAndReconnect")}
             </Button>
-            <Button onClick={() => runAction(refreshGlobal, L("刷新控制面状态失败", "Refresh Control Plane failed"))}>
-              {L("刷新状态", "Refresh status")}
+            <Button onClick={() => runAction(refreshGlobal, L("generated.refreshControlPlaneFailed"))}>
+              {L("generated.refreshStatus")}
             </Button>
             <Button onClick={() => onOpenWorkspace("cockpit")}>
-              {L("返回 Agent 对话", "Back to Agent cockpit")}
+              {L("generated.backToAgentCockpit")}
             </Button>
           </Space>
           {!health ? (
             <p className="muted">
-              {L(
-                "如果只启动了前端预览，请先启动控制面 API；默认地址是 http://127.0.0.1:8765。修改后刷新状态即可。",
-                "If only the Web preview is running, start the Control Plane API first. The default URL is http://127.0.0.1:8765.",
-              )}
+              {L("generated.ifOnlyTheWebPreviewIsRunningStartTheControlPlaneApi")}
             </p>
           ) : null}
         </section>
         <section className="settings-card">
           <div className="settings-mini-metrics">
-            <span>{storageBackendLabel(systemStatus?.runtime?.database_mode, locale)}</span>
+            <span>{storageBackendLabel(systemStatus?.runtime?.database_mode, L)}</span>
             <span>
               {systemStatus?.knowledge?.embedding_configured
                 ? `${systemStatus.knowledge.embedding_provider}/${systemStatus.knowledge.embedding_model || "-"}`
-                : L("向量模型未启用", "Embedding disabled")}
+                : L("generated.embeddingDisabled")}
             </span>
             <span>
-              {systemStatus?.tools?.missing_count ?? 0} {L("缺失工具", "missing tools")}
+              {systemStatus?.tools?.missing_count ?? 0} {L("generated.missingTools")}
             </span>
           </div>
           <div className="setup-checklist">
             {[
               {
-                label: L("模型供应商", "Model provider"),
+                label: L("generated.modelProvider"),
                 ok: Boolean(systemStatus?.model?.configured || modelProvider?.configured),
-                detail: modelProvider ? `${modelProvider.provider}/${modelProvider.model}` : L("尚未配置", "not configured"),
+                detail: modelProvider ? `${modelProvider.provider}/${modelProvider.model}` : L("generated.notConfigured.a614210e"),
               },
               {
-                label: L("持久化数据库", "Persistent database"),
+                label: "Agent Worker",
+                ok: Boolean(
+                  systemStatus?.runtime?.agent_worker?.online &&
+                    (systemStatus.runtime.agent_worker.model_secret_configured || systemStatus?.model?.configured),
+                ),
+                detail: systemStatus?.runtime?.agent_worker
+                  ? `${shortStatusLabel(systemStatus.runtime.agent_worker.status, L)} · ${
+                      systemStatus.runtime.agent_worker.model_secret_configured
+                        ? L("generated.modelSecretReady")
+                        : systemStatus?.model?.configured
+                          ? L("generated.modelConfiguredByRuntimeEnvironment")
+                          : L("generated.modelSecretMissing")
+                    }`
+                  : L("generated.notStarted.4eff5729"),
+              },
+              {
+                label: L("generated.agentExecutionTrunk"),
+                ok: Boolean(systemStatus?.runtime?.agent_execution?.normal_task_owner === "agent_worker_llm_tool_loop"),
+                detail: systemStatus?.runtime?.agent_execution
+                  ? `${shortStatusLabel(systemStatus.runtime.agent_execution.primary_runtime, L)} · ${shortStatusLabel(systemStatus.runtime.agent_execution.maintenance_dispatcher, L)}`
+                  : L("generated.waitingForControlPlaneStatus"),
+              },
+              {
+                label: L("generated.persistentDatabase"),
                 ok: Boolean(systemStatus?.runtime?.database_configured),
-                detail: storageBackendLabel(systemStatus?.runtime?.database_mode, locale),
+                detail: storageBackendLabel(systemStatus?.runtime?.database_mode, L),
               },
               {
                 label: "Knowledge / RAG",
-                ok: Boolean(systemStatus?.knowledge?.source_count),
-                detail: `${systemStatus?.knowledge?.source_count ?? knowledgeCatalog.length} ${L("个来源", "sources")}`,
+                ok: Boolean(systemStatus?.knowledge),
+                detail: `${
+                  systemStatus?.knowledge?.embedding_configured
+                    ? storageBackendLabel(systemStatus.knowledge.vector_retrieval_backend, L)
+                    : L("generated.lexicalRetrieval")
+                } · ${systemStatus?.knowledge?.source_count ?? knowledgeCatalog.length} ${L("generated.sources.07cc5865")}`,
               },
               {
-                label: L("Kali 工具", "Kali tools"),
+                label: L("generated.kaliTools"),
                 ok: Boolean(systemStatus && systemStatus.tools.missing_count === 0),
                 detail: `${systemStatus?.tools?.web_available ?? webTools.filter((tool) => tool.available).length}/${
                   systemStatus?.tools?.web_total ?? webTools.length
@@ -195,18 +219,18 @@ export function ControlPlaneSettings({
           </div>
           {systemStatus?.recommended_actions?.length ? (
             <div className="soft-result-card">
-              <strong>{L("建议动作", "Recommended actions")}</strong>
+              <strong>{L("generated.recommendedActions")}</strong>
               {systemStatus.recommended_actions.slice(0, 3).map((action) => (
-                <p key={action}>{settingsActionLabel(action, locale)}</p>
+                <p key={action}>{settingsActionLabel(action, L)}</p>
               ))}
             </div>
           ) : null}
           {passiveTools.length || webTools.length ? (
-            <AdvancedSection title={L("工具统计", "Tool summary")} className="compact-advanced">
+            <AdvancedSection title={L("generated.toolSummary")} className="compact-advanced">
               <div className="settings-mini-metrics">
                 <span>{passiveTools.length} OSINT</span>
                 <span>{webTools.length} Web</span>
-                <span>{webTools.filter((tool) => tool.available).length} {L("可用", "available")}</span>
+                <span>{webTools.filter((tool) => tool.available).length} {L("generated.available")}</span>
               </div>
             </AdvancedSection>
           ) : null}
@@ -229,7 +253,7 @@ export function RiskModeSettings({
   setIntakeForm,
 }: Pick<SettingsPageProps, "L" | "locale" | "riskModes" | "riskModeLabel" | "engagementForm" | "setEngagementForm" | "intakeForm" | "setIntakeForm">) {
   return (
-    <Panel id="settings-risk" title={L("风险模式", "Risk mode")} eyebrow={L("执行边界", "Execution boundary")} span="span-12">
+    <Panel id="settings-risk" title={L("generated.riskMode")} eyebrow={L("generated.executionBoundary")} span="span-12">
       <div className="risk-mode-card-grid">
         {riskModes.map((mode) => {
           const selected = engagementForm.riskMode === mode;
@@ -245,18 +269,15 @@ export function RiskModeSettings({
             >
               <div>
                 <strong>{riskModeLabel(mode)}</strong>
-                <span>{RISK_MODE_DESCRIPTIONS[mode as keyof typeof RISK_MODE_DESCRIPTIONS]?.[locale] || mode}</span>
+                <span>{L(RISK_MODE_DESCRIPTION_KEYS[mode] || mode)}</span>
               </div>
-              <Badge tone={selected ? "ok" : "neutral"}>{selected ? L("当前模式", "Current") : L("可选择", "Available")}</Badge>
+              <Badge tone={selected ? "ok" : "neutral"}>{selected ? L("generated.current.b2ea54b4") : L("generated.available.9b29bc8c")}</Badge>
             </Button>
           );
         })}
       </div>
       <p className="muted product-help-inline">
-        {L(
-          "风险模式只决定平台如何处理 Agent 提出的执行动作；授权边界仍由用户给定的 Scope 控制。",
-          "Risk mode controls how the platform handles Agent-proposed execution. The authorized boundary is still defined by operator Scope.",
-        )}
+        {L("generated.riskModeControlsHowThePlatformHandlesAgentProposedExecutionTheAuthorized")}
       </p>
     </Panel>
   );
@@ -264,6 +285,7 @@ export function RiskModeSettings({
 
 export function McpConnectorSettings({
   L,
+  t,
   locale,
   mcpConnectorConfig,
   mcpConnectors,
@@ -276,6 +298,9 @@ export function McpConnectorSettings({
   setMcpToolSchemaForm,
   mcpToolCallForm,
   setMcpToolCallForm,
+  mcpToolCallResult,
+  riskModes,
+  riskModeLabel,
   mcpSchemaReviewStatuses,
   runAction,
   saveMcpConnector,
@@ -287,6 +312,7 @@ export function McpConnectorSettings({
 }: Pick<
   SettingsPageProps,
   | "L"
+  | "t"
   | "locale"
   | "mcpConnectorConfig"
   | "mcpConnectors"
@@ -299,6 +325,9 @@ export function McpConnectorSettings({
   | "setMcpToolSchemaForm"
   | "mcpToolCallForm"
   | "setMcpToolCallForm"
+  | "mcpToolCallResult"
+  | "riskModes"
+  | "riskModeLabel"
   | "mcpSchemaReviewStatuses"
   | "runAction"
   | "saveMcpConnector"
@@ -310,70 +339,82 @@ export function McpConnectorSettings({
 >) {
   const mcpMetrics = mcpConnectorConfig?.metrics || {};
   return (
-    <Panel id="settings-mcp" title={L("外部 MCP 连接器", "External MCP connectors")} eyebrow={L("MCP 客户端", "MCP client")} span="span-12">
-      <div className="settings-section-head">
-        <div>
-          <h3>{L("用户提供的外部能力", "Operator-provided external tools")}</h3>
-          <p className="muted">
-            {L(
-              "Kali 本地安全工具、shell、文件、Knowledge 和网页获取属于内置 Tool Runtime；MCP 只用于接入外部服务。",
-              "Kali local security tools, shell, files, Knowledge and webpage retrieval are native Tool Runtime capabilities; MCP is for external services.",
-            )}
-          </p>
-        </div>
-        <Badge tone={mcpConnectorConfig?.source === "runtime_config" ? "ok" : "neutral"}>{configSourceLabel(mcpConnectorConfig?.source, locale)}</Badge>
-      </div>
+    <Panel id="settings-mcp" title={t("settings.mcp.panelTitle")} eyebrow={t("settings.mcp.panelEyebrow")} span="span-12">
       <div className="settings-mini-metrics">
         <span>
-          {String(mcpMetrics.connector_count || 0)} {L("连接器", "connectors")}
+          {String(mcpMetrics.connector_count || 0)} {t("settings.mcp.connectors")}
         </span>
         <span>
-          {String(mcpMetrics.enabled_count || 0)} {L("已启用", "enabled")}
+          {String(mcpMetrics.enabled_count || 0)} {t("common.enabled")}
         </span>
         <span>
-          {String(mcpMetrics.tool_schema_approved_count || 0)} {L("已审核工具", "approved tools")}
+          {String(mcpMetrics.tool_schema_approved_count || 0)} {t("settings.mcp.approvedTools")}
         </span>
+        <Badge tone={mcpConnectorConfig?.source === "runtime_config" ? "ok" : "neutral"}>{configSourceLabel(mcpConnectorConfig?.source, L)}</Badge>
       </div>
-      <div className="mcp-settings-layout">
-        <McpConnectorList
-          L={L}
-          locale={locale}
-          mcpConnectors={mcpConnectors}
-          selectedMcpConnectorId={selectedMcpConnectorId}
-          setSelectedMcpConnectorId={setSelectedMcpConnectorId}
-          setMcpConnectorForm={setMcpConnectorForm}
-        />
-        <section className="settings-card">
-          <McpConnectorFormPanel
-            L={L}
-            mcpConnectorForm={mcpConnectorForm}
-            setMcpConnectorForm={setMcpConnectorForm}
-            runAction={runAction}
-            saveMcpConnector={saveMcpConnector}
-            probeMcpConnector={probeMcpConnector}
-            deleteMcpConnector={deleteMcpConnector}
-          />
-          <McpSchemaReviewPanel
-            L={L}
-            locale={locale}
-            mcpProbeResult={mcpProbeResult}
-            mcpToolSchemaForm={mcpToolSchemaForm}
-            setMcpToolSchemaForm={setMcpToolSchemaForm}
-            mcpToolCallForm={mcpToolCallForm}
-            setMcpToolCallForm={setMcpToolCallForm}
-            mcpSchemaReviewStatuses={mcpSchemaReviewStatuses}
-            runAction={runAction}
-            importMcpToolSchema={importMcpToolSchema}
-            reviewMcpToolSchema={reviewMcpToolSchema}
-            callExternalMcpTool={callExternalMcpTool}
-          />
-        </section>
-      </div>
+      <Tabs
+        className="settings-product-tabs"
+        items={[
+          {
+            key: "connectors",
+            label: t("settings.mcp.connectors"),
+            children: (
+              <div className="mcp-settings-layout">
+                <McpConnectorList
+                  t={t}
+                  locale={locale}
+                  mcpConnectors={mcpConnectors}
+                  selectedMcpConnectorId={selectedMcpConnectorId}
+                  setSelectedMcpConnectorId={setSelectedMcpConnectorId}
+                  setMcpConnectorForm={setMcpConnectorForm}
+                />
+                <section className="settings-card">
+                  <McpConnectorFormPanel
+                    t={t}
+                    mcpConnectorForm={mcpConnectorForm}
+                    setMcpConnectorForm={setMcpConnectorForm}
+                    runAction={runAction}
+                    saveMcpConnector={saveMcpConnector}
+                    probeMcpConnector={probeMcpConnector}
+                    deleteMcpConnector={deleteMcpConnector}
+                  />
+                </section>
+              </div>
+            ),
+          },
+          {
+            key: "schema",
+            label: t("settings.mcp.schemaTab"),
+            children: (
+              <McpSchemaReviewPanel
+                L={L}
+                locale={locale}
+                riskModes={riskModes}
+                riskModeLabel={riskModeLabel}
+                mcpProbeResult={mcpProbeResult}
+                mcpToolSchemaForm={mcpToolSchemaForm}
+                setMcpToolSchemaForm={setMcpToolSchemaForm}
+                mcpToolCallForm={mcpToolCallForm}
+                setMcpToolCallForm={setMcpToolCallForm}
+                mcpToolCallResult={mcpToolCallResult}
+                mcpSchemaReviewStatuses={mcpSchemaReviewStatuses}
+                runAction={runAction}
+                importMcpToolSchema={importMcpToolSchema}
+                reviewMcpToolSchema={reviewMcpToolSchema}
+                callExternalMcpTool={callExternalMcpTool}
+              />
+            ),
+          },
+        ]}
+      />
     </Panel>
   );
 }
 
-export function KnowledgeRuntimeSettings({
+// Deprecated: Settings now uses RuntimeDataSettings for database, embedding,
+// pgvector migration and reindex. Keep this non-exported legacy view only until
+// the next mechanical dead-code cleanup removes the old JSX safely.
+function DeprecatedKnowledgeRuntimeSettings({
   L,
   locale,
   knowledgeCatalog,
@@ -385,40 +426,37 @@ export function KnowledgeRuntimeSettings({
 }: Pick<SettingsPageProps, "L" | "locale" | "knowledgeCatalog" | "knowledgeHits" | "knowledgeIndexRuns" | "runAction" | "reindexKnowledge" | "onOpenWorkspace">) {
   const latestKnowledgeIndex = knowledgeIndexRuns[0] || null;
   return (
-    <Panel id="settings-knowledge" title={L("Knowledge 与向量索引", "Knowledge & Embedding")} eyebrow="RAG" span="span-12">
+    <Panel id="settings-knowledge" title={L("generated.knowledgeEmbedding")} eyebrow="RAG" span="span-12">
       <div className="settings-card compact">
         <div className="settings-mini-metrics">
           <span>
-            {knowledgeCatalog.length} {L("知识源", "sources")}
+            {knowledgeCatalog.length} {L("generated.sources.5cd74ca0")}
           </span>
           <span>
-            {knowledgeCatalog.filter((entry) => entry.source.status === "active").length} {L("启用", "active")}
+            {knowledgeCatalog.filter((entry) => entry.source.status === "active").length} {L("generated.active.7ba7a22d")}
           </span>
           <span>
-            {knowledgeHits.length} {L("命中", "hits")}
+            {knowledgeHits.length} {L("generated.hits.e5ab87d8")}
           </span>
         </div>
         <div className="soft-result-card">
-          <strong>{L("索引状态", "Index status")}</strong>
+          <strong>{L("generated.indexStatus")}</strong>
           <span>
             {latestKnowledgeIndex
-              ? `${storageBackendLabel(latestKnowledgeIndex.backend, locale)} · ${latestKnowledgeIndex.chunk_count} ${L("片段", "chunks")} · ${
-                  latestKnowledgeIndex.embedding_provider || L("无向量模型", "no embedding")
+              ? `${storageBackendLabel(latestKnowledgeIndex.backend, L)} · ${latestKnowledgeIndex.chunk_count} ${L("generated.chunks")} · ${
+                  latestKnowledgeIndex.embedding_provider || L("generated.noEmbedding")
                 }/${latestKnowledgeIndex.embedding_model || "-"}`
-              : L("尚未运行索引", "No index run yet")}
+              : L("generated.noIndexRunYet")}
           </span>
         </div>
         <p className="muted">
-          {L(
-            "Knowledge 默认参与 Agent 上下文；导入、网页引用、版本和重建索引在知识库页面维护。",
-            "Knowledge is loaded by default into Agent context; sources, webpage citations, versions and reindexing are managed on the Knowledge page.",
-          )}
+          {L("generated.knowledgeIsLoadedByDefaultIntoAgentContextSourcesWebpageCitationsVersions")}
         </p>
         <Space className="settings-form-actions" wrap>
           <Button type="primary" onClick={() => onOpenWorkspace("knowledge")}>
-            {L("打开知识库", "Open Knowledge")}
+            {L("generated.openKnowledge")}
           </Button>
-          <Button onClick={() => runAction(reindexKnowledge, L("重建知识索引失败", "Reindex knowledge failed"))}>{L("重建索引", "Reindex")}</Button>
+          <Button onClick={() => runAction(reindexKnowledge, L("generated.reindexKnowledgeFailed"))}>{L("generated.reindex.bdb9d9ec")}</Button>
         </Space>
       </div>
     </Panel>
@@ -433,26 +471,23 @@ export function KaliToolRuntimeSettings({
   onOpenWorkspace,
 }: Pick<SettingsPageProps, "L" | "passiveTools" | "webTools" | "readiness" | "onOpenWorkspace">) {
   return (
-    <Panel id="settings-tools" title={L("Kali 工具环境", "Kali tools")} eyebrow={L("内置工具运行时", "Native Tool Runtime")} span="span-12">
+    <Panel id="settings-tools" title={L("generated.kaliTools.2f2ddb16")} eyebrow={L("generated.nativeToolRuntime")} span="span-12">
       <div className="settings-card compact">
         <div className="settings-mini-metrics">
           <span>{passiveTools.length} OSINT</span>
           <span>{webTools.length} Web</span>
           <span>
-            {readiness?.metrics?.missing_tool_count || 0} {L("缺失", "missing")}
+            {readiness?.metrics?.missing_tool_count || 0} {L("generated.missing")}
           </span>
         </div>
         <p className="muted">
-          {L(
-            "扫描器、shell、文件读写和网页获取都是内置工具能力，由 Tool Runtime 按 Agent 决策调度。",
-            "Scanners, shell, file IO and webpage retrieval are native Tool Runtime capabilities scheduled by Agent decisions.",
-          )}
+          {L("generated.scannersShellFileIoAndWebpageRetrievalAreNativeToolRuntimeCapabilities")}
         </p>
         <Space className="settings-form-actions" wrap>
           <Button type="primary" onClick={() => onOpenWorkspace("validation")}>
-            {L("检查部署环境", "Check deployment")}
+            {L("generated.checkDeployment")}
           </Button>
-          <Button onClick={() => onOpenWorkspace("assets")}>{L("查看资产工具", "Asset tools")}</Button>
+          <Button onClick={() => onOpenWorkspace("assets")}>{L("generated.assetTools")}</Button>
         </Space>
       </div>
     </Panel>

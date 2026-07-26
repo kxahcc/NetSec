@@ -12,8 +12,10 @@ from agent.core.orchestrator import RunOrchestrator
 from agent.core.observer import observe_tool_output
 from agent.core.run_state import RunIntent, RunState, ServiceFinding
 from agent.core.tool_registry import ToolRegistry
+from agent.core.skills import SkillRegistry
 from agent.integrations.mcp import (
     call_registered_tool,
+    mcp_bootstrap_tools,
     mcp_tools_to_deepseek_tools,
     mcp_prompt_content,
     mcp_prompt_descriptors,
@@ -140,7 +142,10 @@ def test_mcp_dynamic_bootstrap_tools_and_detail() -> None:
     tools = registry_to_mcp_tools(registry, include_bootstrap=True, index_only=True)
     names = {item["name"] for item in tools}
 
-    assert {"tool_search", "tool_detail", "resource_read", "prompt_get", "tool_call"}.issubset(names)
+    assert {"tool_search", "tool_detail", "resource_read", "prompt_get", "online_search", "tool_call"}.issubset(names)
+    online_search = next(item for item in mcp_bootstrap_tools() if item["name"] == "online_search")
+    assert online_search["annotations"]["openWorldHint"] is True
+    assert online_search["annotations"]["readOnlyHint"] is True
     nmap = next(item for item in tools if item["name"] == "nmap_scan")
     assert nmap["inputSchema"]["required"] == ["reason"]
     from agent.integrations.mcp import search_registered_tools, tool_detail
@@ -158,6 +163,58 @@ def test_mcp_dynamic_bootstrap_tools_and_detail() -> None:
     assert hidden_detail is not None
     assert hidden_detail["hidden"] is True
     assert "input_schema" not in hidden_detail
+
+
+def test_mcp_online_search_bootstrap_tool_returns_cited_direct_http_context(tmp_path: Path, monkeypatch) -> None:
+    class _FakeSearchResponse:
+        results = ({"result_id": "online-result-1"},)
+        warnings = ()
+
+        def model_dump(self, mode: str = "json") -> dict[str, object]:
+            return {
+                "schema_version": "netsec.knowledge_online_search/1",
+                "provider": "direct_http",
+                "query": "nuclei safe templates",
+                "results": [
+                    {
+                        "result_id": "online-result-1",
+                        "provider": "direct_http",
+                        "query": "nuclei safe templates",
+                        "rank": 1,
+                        "title": "Nuclei templates",
+                        "url": "https://example.test/nuclei",
+                        "snippet": "safe templates",
+                        "source_id": "web.direct_http.test",
+                    }
+                ],
+                "warnings": [],
+                "metrics": {"result_count": 1, "provider": "direct_http"},
+            }
+
+    class _FakeGateway:
+        def search(self, request):
+            assert request.query == "nuclei safe templates"
+            assert request.persist_results is False
+            return _FakeSearchResponse()
+
+    monkeypatch.setattr("agent.integrations.mcp.KnowledgeOnlineSearchGateway", _FakeGateway)
+    config = _write_config(tmp_path)
+
+    result = call_registered_tool(
+        config_path=config,
+        tools_path="configs/tools.example.yaml",
+        tool_id="online_search",
+        arguments={"query": "nuclei safe templates", "reason": "need current template context"},
+        execute=False,
+    )
+
+    assert result["isError"] is False
+    output = result["structuredContent"]["output"]
+    assert output["tool_id"] == "online_search"
+    assert output["status"] == "success"
+    stdout = json.loads(output["stdout"])
+    assert stdout["type"] == "online_search_result"
+    assert stdout["search"]["results"][0]["source_id"] == "web.direct_http.test"
 
 
 def test_mcp_tool_detail_sees_backfilled_kali_bash_from_old_registry() -> None:
@@ -798,7 +855,21 @@ def test_skill_search_and_load_are_model_visible_internal_tools(tmp_path: Path) 
     )
     write_run_reports(run_dir, state)
     skills_root = tmp_path / "skills"
-    export_run_skill(run_dir=run_dir, run_id="run-1", output_dir=skills_root, name="pytest-active-skill")
+    skill_dir = skills_root / "pytest-active-skill"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text(
+        """---
+name: pytest-active-skill
+description: Reuse an authorized ActiveMQ service assessment workflow.
+allowed-tools:
+  - nmap_service_scan
+---
+# ActiveMQ service assessment
+
+Confirm the current target and fingerprint ActiveMQ before selecting validation tools.
+""",
+        encoding="utf-8",
+    )
 
     registry = ToolRegistry.from_file("configs/tools.example.yaml")
     schemas = {item["function"]["name"]: item["function"]["parameters"] for item in registry.to_deepseek_tools(phase="vulnerability_hypothesis")}
@@ -808,11 +879,11 @@ def test_skill_search_and_load_are_model_visible_internal_tools(tmp_path: Path) 
     assert "name" in schemas["skill_load"]["required"]
 
     store = EvidenceStore(tmp_path / "evidence-run")
-    executor = ToolExecutor(store, dry_run=False)
+    executor = ToolExecutor(store, dry_run=False, skill_registry=SkillRegistry(root=skills_root))
     search_tool = registry.get("skill_search")
     search_output = executor.execute(
         search_tool,
-        PolicyDecision(Decision.ALLOW, ("test",), ToolCall("skill_search", {"query": "ActiveMQ", "max_results": 3, "skills_root": str(skills_root)})),
+        PolicyDecision(Decision.ALLOW, ("test",), ToolCall("skill_search", {"query": "ActiveMQ", "max_results": 3})),
     )
     assert search_output.status == "success"
     assert search_output.parsed_findings[0]["type"] == "skill_search_result"
@@ -820,7 +891,7 @@ def test_skill_search_and_load_are_model_visible_internal_tools(tmp_path: Path) 
     load_tool = registry.get("skill_load")
     load_output = executor.execute(
         load_tool,
-        PolicyDecision(Decision.ALLOW, ("test",), ToolCall("skill_load", {"name": "pytest-active-skill", "skills_root": str(skills_root)})),
+        PolicyDecision(Decision.ALLOW, ("test",), ToolCall("skill_load", {"name": "pytest-active-skill"})),
     )
     target_state = RunState(run_id="run-2", intent=RunIntent(mode="safe_mode", target_input_type="direct_target"))
     observe_tool_output(target_state, load_output)

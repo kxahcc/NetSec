@@ -10,27 +10,27 @@ import type { Localizer } from "./cockpitTypes";
 
 function modeLabel(value: string | null | undefined, L: Localizer) {
   const normalized = value || "auto";
-  const labels: Record<string, [string, string]> = {
-    auto: ["自动", "Auto"],
-    manual: ["手动", "Manual"],
-    disabled: ["关闭", "Off"],
-    enabled: ["开启", "On"],
-    recommend: ["推荐", "Recommend"],
-    running: ["运行中", "Running"],
-    paused: ["已暂停", "Paused"],
-    idle: ["空闲", "Idle"],
-    on: ["开启", "On"],
-    off: ["关闭", "Off"],
-    builtin_direct_http: ["内置网页获取", "Built-in web fetch"],
-    direct_http: ["网页获取", "Web fetch"],
-    direct_http_ready: ["联网引用可用", "Web citations ready"],
-    use_current_catalog: ["当前知识库", "Current catalog"],
-    auto_recommend: ["自动推荐", "Auto recommend"],
-    manual_select: ["手动选择", "Manual select"],
-    skip: ["跳过", "Skip"],
+  const labels: Record<string, string> = {
+    auto: "generated.auto.156a8d40",
+    manual: "generated.manual.86f77b75",
+    disabled: "generated.off.d1562175",
+    enabled: "generated.on.c6399adc",
+    recommend: "generated.recommend.9132ad1d",
+    running: "generated.running",
+    paused: "generated.paused.bf49675d",
+    idle: "generated.idle",
+    on: "generated.on.c6399adc",
+    off: "generated.off.d1562175",
+    builtin_direct_http: "generated.builtInWebFetch",
+    direct_http: "generated.webFetch",
+    direct_http_ready: "generated.webCitationsReady.af75fdf8",
+    use_current_catalog: "generated.currentCatalog",
+    auto_recommend: "generated.autoRecommend.870bb7a2",
+    manual_select: "generated.manualSelect.e7c5489d",
+    skip: "generated.skip.78e01956",
   };
   const label = labels[normalized];
-  return label ? L(label[0], label[1]) : cleanText(normalized);
+  return label ? L(label) : cleanText(normalized);
 }
 
 export function AgentComposer({
@@ -101,25 +101,18 @@ export function AgentComposer({
             }
           }
         }}
-        placeholder={L(
-          waitingForUser
-            ? "请先在右侧处理当前人工确认，再继续和 Agent 对话。"
-            : "描述域名、URL、CIDR、IP、端口或你的测试目标，Agent 会识别起点并生成可审核方案。",
-          waitingForUser
-            ? "Resolve the current Human Gate on the right before continuing the Agent conversation."
-            : "Describe a domain, URL, CIDR, IP, port or test goal. The Agent will infer the start point and produce a reviewable plan.",
-        )}
+        placeholder={L(waitingForUser ? "cockpit.composer.waitingPlaceholder" : "cockpit.composer.placeholder")}
         footer={
           <div className="agent-composer-footer">
             <div className="agent-composer-hints">
               <Badge tone={taskCreated ? "ok" : plan ? "ready" : "neutral"}>
-                {taskCreated ? L("任务会话", "task session") : plan ? L("已规划", "planned") : L("待规划", "draft")}
+                {taskCreated ? L("generated.taskSession") : plan ? L("generated.planned.ce62d42c") : L("generated.draft")}
               </Badge>
               <Button className="composer-chip ant-composer-chip" type="text" onClick={() => onOpenWorkspace("settings")}>
-                {L("模型", "Model")} · {compact(modelLabel, 28)}
+                {L("generated.model")} · {compact(modelLabel, 28)}
               </Button>
               <Button className="composer-chip ant-composer-chip" type="text" onClick={() => onOpenWorkspace("settings")}>
-                {L("执行模式", "Execution mode")} · {compact(accessLabel, 24)}
+                {L("generated.executionMode")} · {compact(accessLabel, 24)}
               </Button>
               <Button className="composer-chip ant-composer-chip" type="text" onClick={() => onOpenWorkspace("knowledge")}>
                 Knowledge · {modeLabel(plan?.runtime_config?.knowledge_default, L)}
@@ -127,7 +120,7 @@ export function AgentComposer({
               <Button className="composer-chip ant-composer-chip" type="text" onClick={() => onOpenWorkspace("skills")}>
                 Skills · {modeLabel(plan?.runtime_config?.skill_loading_default, L)}
               </Button>
-              <span>{compact(cleanText(notice) || L("先规划，再确认创建任务。", "Plan first, then confirm task creation."), 72)}</span>
+              <span>{compact(cleanText(notice) || L("generated.planFirstThenConfirmTaskCreation"), 72)}</span>
             </div>
           </div>
         }

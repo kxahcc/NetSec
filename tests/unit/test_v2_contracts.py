@@ -142,7 +142,7 @@ def test_handoff_requires_approved_target_and_serial_high_risk_actions() -> None
         )
 
 
-def test_host_run_record_binds_to_handoff_and_blocks_present_path() -> None:
+def test_host_run_record_binds_to_handoff_and_uses_v2_graph_backend() -> None:
     handoff = PentestHandoff(
         handoff_id="handoff-1",
         source_package_id="pkg-1",
@@ -159,17 +159,19 @@ def test_host_run_record_binds_to_handoff_and_blocks_present_path() -> None:
         run_id="host-asset-1",
         engagement_id="eng-1",
         handoff=handoff,
-        invocation_command=("python", "-m", "agent", "run", "--target", "www.example.test"),
     )
     resumed = HostRunRecord(
         run_id="host-asset-1",
         engagement_id="eng-1",
         handoff=handoff,
-        invocation_command=("python", "-m", "agent", "runs", "resume", "host-asset-1", "--checkpoint", "checkpoint-0001"),
+        resume_checkpoint_id="checkpoint-0001",
     )
 
     assert record.status is HostRunStatus.PREPARED
+    assert record.execution_backend == "langgraph_agent_worker"
+    assert record.graph_entrypoint == "host_context_bootstrap"
     assert resumed.status is HostRunStatus.PREPARED
+    assert resumed.resume_checkpoint_id == "checkpoint-0001"
 
     with pytest.raises(ValidationError):
         HostRunRecord(

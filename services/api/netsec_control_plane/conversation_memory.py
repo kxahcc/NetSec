@@ -523,7 +523,7 @@ def _event_summary(event: AgentEvent, payload: dict[str, Any]) -> str:
         value = _clip(target.get("url") or target.get("host") or target.get("ip") or target.get("asset_id"), 160)
         return f"{event_type}: run={payload.get('run_id') or event.run_id}; target={value}; execution_requested={payload.get('execution_requested')}."
     if event_type == "host_run.started":
-        return f"Host run started: run={payload.get('run_id') or event.run_id}; status={payload.get('status')}; pid={payload.get('process_id')}."
+        return f"Host Mission activated: run={payload.get('run_id') or event.run_id}; backend={payload.get('execution_backend') or 'langgraph_agent_worker'}."
     if event_type == "host_run.completed":
         return f"Host run completed: run={payload.get('run_id') or event.run_id}; status={payload.get('status')}; exit_code={payload.get('exit_code')}."
     if event_type.startswith("host_run.evidence_sync"):

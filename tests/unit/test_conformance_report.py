@@ -6,7 +6,6 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "host-agent"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "web-intel-agent"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "skill-service"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowledge-service"))
@@ -83,10 +82,11 @@ def test_conformance_report_tracks_expected_vs_implemented_flow() -> None:
     assert capabilities["cap.scope_approval_gate"]["status"] == "met"
     assert capabilities["cap.web_asset_intelligence"]["status"] == "met"
     assert capabilities["cap.offline_eval_replay"]["status"] == "met"
-    assert capabilities["cap.host_pentest_agent_adapter"]["status"] in {"partial", "needs_runtime_validation"}
+    assert capabilities["cap.host_pentest_agent_runtime"]["status"] in {"partial", "needs_runtime_validation"}
     assert capabilities["cap.host_proof_loop_migration"]["status"] in {"partial", "needs_runtime_validation", "missing"}
     assert capabilities["cap.long_task_session_runtime"]["status"] in {"partial", "needs_runtime_validation"}
-    assert "agent_context_file=True" in capabilities["cap.host_pentest_agent_adapter"]["evidence"]
+    assert "unified_runtime=True" in capabilities["cap.host_pentest_agent_runtime"]["evidence"]
+    assert "graph_entrypoints=True" in capabilities["cap.host_pentest_agent_runtime"]["evidence"]
     assert "websocket_endpoint=/engagements/{engagement_id}/events:ws" in capabilities["cap.long_task_session_runtime"]["evidence"]
     assert payload["maintenance_notes"]
 

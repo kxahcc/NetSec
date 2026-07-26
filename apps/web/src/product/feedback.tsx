@@ -1,5 +1,4 @@
 import { App } from "antd";
-import { useCallback } from "react";
 
 import { useI18n } from "../i18n";
 
@@ -11,9 +10,8 @@ export type ActionFeedback = {
 };
 
 export function useActionFeedback(): ActionFeedback {
-  const { locale } = useI18n();
+  const { L } = useI18n();
   const { message, notification } = App.useApp();
-  const L = useCallback((zh: string, en: string) => (locale === "zh-CN" ? zh : en), [locale]);
 
   return {
     loading(text) {
@@ -21,17 +19,17 @@ export function useActionFeedback(): ActionFeedback {
       message.open({
         key,
         type: "loading",
-        content: text || L("正在执行…", "Running…"),
+        content: text || L("generated.running.23d89daa"),
         duration: 0,
       });
       return () => message.destroy(key);
     },
     success(text) {
-      message.success(text || L("操作已完成", "Action completed"));
+      message.success(text || L("generated.actionCompleted"));
     },
     error(text) {
       notification.error({
-        message: L("操作失败", "Action failed"),
+        title: L("generated.actionFailed"),
         description: text,
         placement: "topRight",
       });

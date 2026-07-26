@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import create_engine, delete, insert, select
+from sqlalchemy import create_engine, delete, insert, select, text
 from sqlalchemy.engine import Engine
 
 from .embeddings import KnowledgeEmbeddingProvider, batched_embeddings
@@ -102,6 +102,8 @@ class KnowledgeSqlCatalogStore:
         elif embeddings:
             embedding_status = "precomputed"
 
+        schema = self.schema_status()
+        pgvector_storage = bool(schema.get("vector_column_available"))
         with self.engine.begin() as conn:
             conn.execute(delete(knowledge_embeddings))
             conn.execute(delete(knowledge_chunks))
@@ -160,6 +162,22 @@ class KnowledgeSqlCatalogStore:
                                 created_at=generated_at,
                             )
                         )
+                        if pgvector_storage:
+                            conn.execute(
+                                text(
+                                    "UPDATE netsec_knowledge_embeddings SET embedding_vector = CAST(:vector AS vector) "
+                                    "WHERE source_id = :source_id AND version = :version AND chunk_id = :chunk_id "
+                                    "AND provider = :provider AND model = :model"
+                                ),
+                                {
+                                    "vector": _pgvector_literal(embedding),
+                                    "source_id": source.source_id,
+                                    "version": source.version,
+                                    "chunk_id": chunk.chunk_id,
+                                    "provider": embedding_provider_name or "unknown",
+                                    "model": embedding_model or "unknown",
+                                },
+                            )
                         embedding_count += 1
 
             index_id = f"knowledge-index-{generated_at.strftime('%Y%m%d%H%M%S')}-{uuid4().hex[:12]}"
@@ -187,6 +205,7 @@ class KnowledgeSqlCatalogStore:
                         "embedding_provider": embedding_provider_name,
                         "embedding_model": embedding_model,
                         "embedding_dimension": _embedding_dimension(embeddings),
+                        "vector_storage": "pgvector" if pgvector_storage else "json",
                         **(extra_metadata or {}),
                     },
                     created_at=generated_at,
@@ -241,10 +260,27 @@ class KnowledgeSqlCatalogStore:
         embedding_provider: KnowledgeEmbeddingProvider | None = None,
         retrieval_backend: KnowledgeRetrievalBackend | None = None,
     ) -> KnowledgeSearchResponse:
-        documents = self._search_documents(query, embedding_provider=embedding_provider)
-        query_embedding = _query_embedding_or_none(query, embedding_provider) if any(
-            document.embedding for document in documents
-        ) else None
+        query_embedding = _query_embedding_or_none(query, embedding_provider)
+        candidate_keys: set[tuple[str, str, str]] | None = None
+        schema = self.schema_status()
+        if (
+            query_embedding is not None
+            and embedding_provider is not None
+            and schema.get("retrieval_backend") == "pgvector_ann"
+        ):
+            candidate_keys = self._pgvector_candidate_keys(
+                query_embedding,
+                provider=embedding_provider.provider_name,
+                model=embedding_provider.model,
+                limit=max(query.max_results * 8, 40),
+            )
+        documents = self._search_documents(
+            query,
+            embedding_provider=embedding_provider,
+            candidate_keys=candidate_keys,
+        )
+        if not any(document.embedding for document in documents):
+            query_embedding = None
         backend = retrieval_backend
         if backend is None:
             backend = (
@@ -299,6 +335,7 @@ class KnowledgeSqlCatalogStore:
         query: KnowledgeQuery,
         *,
         embedding_provider: KnowledgeEmbeddingProvider | None,
+        candidate_keys: set[tuple[str, str, str]] | None = None,
     ) -> tuple[KnowledgeSearchDocument, ...]:
         now = _utc_now()
         documents: list[KnowledgeSearchDocument] = []
@@ -335,6 +372,8 @@ class KnowledgeSqlCatalogStore:
                 ).mappings()
                 for chunk_row in chunk_rows:
                     chunk = KnowledgeChunk.model_validate(chunk_row["chunk_json"])
+                    if candidate_keys is not None and (source.source_id, source.version, chunk.chunk_id) not in candidate_keys:
+                        continue
                     documents.append(
                         KnowledgeSearchDocument(
                             source=source,
@@ -344,6 +383,34 @@ class KnowledgeSqlCatalogStore:
                         )
                     )
         return tuple(documents)
+
+    def _pgvector_candidate_keys(
+        self,
+        query_embedding: tuple[float, ...],
+        *,
+        provider: str,
+        model: str,
+        limit: int,
+    ) -> set[tuple[str, str, str]]:
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                text(
+                    "SELECT source_id, version, chunk_id "
+                    "FROM netsec_knowledge_embeddings "
+                    "WHERE provider = :provider AND model = :model AND embedding_vector IS NOT NULL "
+                    "ORDER BY embedding_vector <=> CAST(:query_vector AS vector) LIMIT :limit"
+                ),
+                {
+                    "provider": provider,
+                    "model": model,
+                    "query_vector": _pgvector_literal(query_embedding),
+                    "limit": int(limit),
+                },
+            ).mappings()
+            return {
+                (str(row["source_id"]), str(row["version"]), str(row["chunk_id"]))
+                for row in rows
+            }
 
 
 def _coerce_datetime(value: Any) -> datetime:
@@ -443,6 +510,10 @@ def _coerce_embedding(value: Any) -> tuple[float, ...] | None:
         return tuple(float(item) for item in value)
     except (TypeError, ValueError):
         return None
+
+
+def _pgvector_literal(values: Any) -> str:
+    return "[" + ",".join(format(float(value), ".12g") for value in values) + "]"
 
 
 def _query_embedding_or_none(

@@ -1,0 +1,554 @@
+/** tools API contracts. Generated once by scripts/split-types.mjs; maintain this domain directly. */
+import type { AgentEvent } from "./host-reports";
+export interface ToolAvailability {
+  binary: string;
+  available: boolean;
+  resolved_path?: string | null;
+}
+
+export interface SourceReference {
+  source_id: string;
+  source_type: string;
+  uri?: string | null;
+}
+
+export interface Asset {
+  asset_id: string;
+  asset_type: string;
+  value: string;
+  status: string;
+  ownership_confidence: string;
+  risk_flags: string[];
+  sources?: SourceReference[];
+  scope_snapshot_id?: string | null;
+  approved_at?: string | null;
+}
+
+export interface EvidenceReference {
+  evidence_id: string;
+  mission_id?: string | null;
+  conversation_id?: string | null;
+  graph_run_id?: string | null;
+  stage: string;
+  evidence_type: string;
+  target_binding: Record<string, string | number | null>;
+  artifact_uri: string;
+  artifact_hash?: string | null;
+  observed_at?: string | null;
+  confidence: number;
+}
+
+export interface ToolArtifactReference {
+  artifact_uri: string;
+  artifact_hash?: string | null;
+  artifact_kind: string;
+  mime_type: string;
+  byte_count?: number | null;
+  preview: string;
+  read_modes: string[];
+}
+
+export interface ToolResourceReadHint {
+  uri: string;
+  label: string;
+  reason: string;
+  read_modes: string[];
+  suggested_query: string;
+  max_preview_chars: number;
+}
+
+export type ToolResourceReadMode = "head" | "tail" | "range" | "grep" | "jsonpath" | "full";
+
+export interface ToolResourceReadRequest {
+  actor_id?: string;
+  uri: string;
+  mode?: ToolResourceReadMode;
+  query?: string;
+  start_line?: number | null;
+  line_count?: number;
+  context_lines?: number;
+  max_matches?: number;
+  max_chars?: number;
+  case_sensitive?: boolean;
+  expected_hash?: string | null;
+  reason?: string;
+}
+
+export interface ToolResourceReadMatch {
+  line_number: number;
+  text: string;
+  before: string[];
+  after: string[];
+}
+
+export interface ToolResourceReadResponse {
+  uri: string;
+  resolved_uri: string;
+  mode: ToolResourceReadMode;
+  status: "ok" | "not_found" | "blocked" | "unsupported" | "error";
+  mime_type: string;
+  artifact_hash: string;
+  byte_count: number;
+  line_count: number;
+  returned_line_start?: number | null;
+  returned_line_end?: number | null;
+  text: string;
+  matches: ToolResourceReadMatch[];
+  json_value?: unknown;
+  truncated: boolean;
+  cacheable: boolean;
+  source_envelope_id: string;
+  evidence_refs: string[];
+  warnings: string[];
+}
+
+export interface ToolResultContextPolicy {
+  lane: "pinned" | "hot" | "retrieved" | "deferred";
+  summary_in_prompt: boolean;
+  facts_in_prompt: boolean;
+  raw_body_in_prompt: boolean;
+  cacheable: boolean;
+  token_budget_hint: number;
+  max_prompt_chars: number;
+  refresh_policy: string;
+}
+
+export interface ToolResultEnvelope {
+  envelope_id: string;
+  engagement_id?: string | null;
+  run_id?: string | null;
+  agent_role: string;
+  worker_kind: string;
+  tool_id: string;
+  tool_family: string;
+  tool_version: string;
+  command: string[];
+  request_arguments: Record<string, unknown>;
+  status: string;
+  returncode?: number | null;
+  summary: string;
+  key_facts: Array<Record<string, unknown>>;
+  parsed_findings_preview: Array<Record<string, unknown>>;
+  analyst_findings: Array<Record<string, unknown>>;
+  failure_category: string;
+  failure_class: string;
+  target_binding?: Record<string, string | number | null> | null;
+  evidence_level: string;
+  evidence_refs: EvidenceReference[];
+  artifact_refs: ToolArtifactReference[];
+  resource_hints: ToolResourceReadHint[];
+  observed_at: string;
+  valid_until?: string | null;
+  freshness: "fresh" | "stale" | "superseded" | "expired" | "unknown";
+  supersedes: string[];
+  superseded_by?: string | null;
+  staleness_reason: string;
+  input_hash: string;
+  output_hash: string;
+  context_policy: ToolResultContextPolicy;
+  warnings: string[];
+}
+
+export interface WebServiceObservation {
+  service_id: string;
+  host: string;
+  port?: number | null;
+  service: string;
+  scheme?: string | null;
+  url?: string | null;
+  status_code?: number | null;
+  title?: string | null;
+  technologies: string[];
+  source_tool?: string | null;
+  evidence_refs: EvidenceReference[];
+}
+
+export interface WebSurface {
+  urls: string[];
+  observed_paths: string[];
+  api_endpoints: string[];
+  admin_interfaces: string[];
+  login_interfaces: string[];
+  exposure_signals: string[];
+  technologies: string[];
+  waf?: string | null;
+  cdn?: string | null;
+  services: string[];
+  service_observations: WebServiceObservation[];
+  screenshots: EvidenceReference[];
+}
+
+export interface CandidateFinding {
+  finding_id: string;
+  title: string;
+  category: string;
+  severity_signal: string;
+  stage_cap: string;
+  evidence_refs: EvidenceReference[];
+}
+
+export interface WebAssessmentResponse {
+  engagement_id: string;
+  assessment_present: boolean;
+  asset_ids: string[];
+  web_surface: WebSurface;
+  relations: Record<string, unknown>[];
+  candidate_findings: CandidateFinding[];
+  evidence_refs: EvidenceReference[];
+  updated_at?: string | null;
+}
+
+export interface WebAgentContextSummary {
+  schema_version: string;
+  context_fingerprint: string;
+  engagement_id: string;
+  agent_role: string;
+  current_phase: string;
+  target_asset_ids: string[];
+  target_asset_values: string[];
+  skill_names: string[];
+  knowledge_source_ids: string[];
+  risk_mode: string;
+  allowed_tool_groups: string[];
+  blocked_tool_groups: string[];
+  human_gate_points: string[];
+  evidence_requirements: string[];
+  autonomy_mode: string;
+  hard_boundaries: string[];
+  soft_constraints: string[];
+  drift_signals: string[];
+  stall_recovery_actions: string[];
+  operator_override: string;
+  tool_discovery_strategy: string;
+  callable_tool_ids: string[];
+  missing_tool_ids: string[];
+  tool_group_summaries: string[];
+  tool_prompt_instructions: string[];
+  tool_warnings: string[];
+  recommended_actions: string[];
+  task_prompt: string;
+  warnings: string[];
+}
+
+export interface AgentToolCapability {
+  tool_id: string;
+  title: string;
+  source: string;
+  tool_interface: string;
+  transport: string;
+  execution_owner: string;
+  binary: string;
+  category: string;
+  tool_group: string;
+  phases: string[];
+  risk_level: string;
+  availability: string;
+  callable: boolean;
+  visible_to_llm: boolean;
+  resolved_path?: string | null;
+  missing_reason?: string | null;
+  repair_hint?: string | null;
+  requires_human_gate: boolean;
+  requires_policy_decision: boolean;
+  requires_adapter: boolean;
+  requires_review: boolean;
+  input_keys: string[];
+  output_parser?: string | null;
+  retry_strategies: string[];
+  notes: string;
+  usage_hint: string;
+  mcp_name?: string | null;
+  external_mcp_server_id?: string | null;
+}
+
+export interface AgentToolGroupSummary {
+  tool_group: string;
+  total: number;
+  callable: number;
+  available: number;
+  missing: number;
+  risk_levels: string[];
+  examples: string[];
+}
+
+export interface AgentExternalMCPServerStatus {
+  server_id: string;
+  enabled: boolean;
+  transport: string;
+  command: string[];
+  url?: string | null;
+  allowed_agent_roles: string[];
+  phases: string[];
+  risk_level: string;
+  availability: string;
+  prompt_hint: string;
+  notes: string;
+}
+
+export interface MCPConnectorValidationCheck {
+  check_id: string;
+  status: "ok" | "warn" | "blocked";
+  summary: string;
+  remediation: string;
+}
+
+export interface MCPConnectorStatus extends AgentExternalMCPServerStatus {
+  expose_to_llm: boolean;
+  require_schema_review: boolean;
+  schema_review_status: "not_started" | "pending" | "approved" | "rejected";
+  approved_tool_names: string[];
+  updated_at: string;
+  updated_by: string;
+  source: "runtime_config" | "example_default" | "generated_default";
+  checks: MCPConnectorValidationCheck[];
+}
+
+export interface MCPToolSchemaStatus {
+  server_id: string;
+  tool_name: string;
+  title: string;
+  description: string;
+  input_schema: Record<string, unknown>;
+  output_schema: Record<string, unknown>;
+  allowed_agent_roles: string[];
+  phases: string[];
+  risk_level: "low" | "medium" | "high";
+  review_status: "not_started" | "pending" | "approved" | "rejected";
+  expose_to_llm: boolean;
+  requires_human_gate: boolean;
+  requires_policy_decision: boolean;
+  notes: string;
+  imported_at: string;
+  imported_by: string;
+  reviewed_at?: string | null;
+  reviewed_by: string;
+  schema_hash: string;
+  source: "runtime_config" | "example_default" | "generated_default";
+  availability: "pending_review" | "approved" | "rejected" | "blocked";
+  checks: MCPConnectorValidationCheck[];
+}
+
+export interface MCPConnectorConfigResponse {
+  schema_version: string;
+  config_path: string;
+  defaults_path: string;
+  catalog_path: string;
+  source: "runtime_config" | "example_default" | "generated_default";
+  connectors: MCPConnectorStatus[];
+  tool_schemas: MCPToolSchemaStatus[];
+  metrics: Record<string, string | number | boolean>;
+  warnings: string[];
+}
+
+export interface MCPConnectorUpdateRequest {
+  enabled: boolean;
+  transport: "stdio" | "http";
+  command: string[];
+  url?: string | null;
+  allowed_agent_roles: string[];
+  phases: string[];
+  risk_level: "low" | "medium" | "high";
+  prompt_hint: string;
+  notes: string;
+  expose_to_llm: boolean;
+  require_schema_review: boolean;
+  schema_review_status: "not_started" | "pending" | "approved" | "rejected";
+  approved_tool_names: string[];
+  actor_id?: string;
+  reason?: string;
+}
+
+export interface MCPConnectorMutationResponse extends MCPConnectorConfigResponse {
+  connector?: MCPConnectorStatus | null;
+  reason: string;
+}
+
+export interface MCPToolSchemaImportRequest {
+  title: string;
+  description: string;
+  input_schema: Record<string, unknown>;
+  output_schema?: Record<string, unknown>;
+  allowed_agent_roles: string[];
+  phases: string[];
+  risk_level: "low" | "medium" | "high";
+  review_status?: "not_started" | "pending" | "approved" | "rejected";
+  expose_to_llm: boolean;
+  requires_human_gate: boolean;
+  requires_policy_decision: boolean;
+  notes: string;
+  actor_id?: string;
+  reason?: string;
+}
+
+export interface MCPToolSchemaReviewRequest {
+  review_status: "not_started" | "pending" | "approved" | "rejected";
+  expose_to_llm: boolean;
+  risk_level?: "low" | "medium" | "high" | null;
+  allowed_agent_roles?: string[] | null;
+  phases?: string[] | null;
+  requires_human_gate?: boolean | null;
+  requires_policy_decision?: boolean | null;
+  notes?: string | null;
+  actor_id?: string;
+  reason?: string;
+}
+
+export interface MCPToolSchemaMutationResponse extends MCPConnectorConfigResponse {
+  tool_schema?: MCPToolSchemaStatus | null;
+  reason: string;
+}
+
+export interface MCPConnectorProbeRequest {
+  actor_id?: string;
+  timeout_seconds?: number;
+  discover_tools?: boolean;
+  import_discovered_schemas?: boolean;
+  protocol_version?: string;
+  reason?: string;
+}
+
+export interface MCPDiscoveredToolSchema {
+  server_id: string;
+  tool_name: string;
+  title: string;
+  description: string;
+  input_schema: Record<string, unknown>;
+  output_schema: Record<string, unknown>;
+  schema_hash: string;
+  import_status:
+    | "new"
+    | "existing_same_hash"
+    | "existing_changed"
+    | "invalid"
+    | "imported_pending_review"
+    | "skipped_existing";
+  checks: MCPConnectorValidationCheck[];
+}
+
+export interface MCPConnectorProbeResponse {
+  schema_version: "netsec.mcp_connector_probe/1";
+  server_id: string;
+  transport: "stdio" | "http";
+  status: "ok" | "blocked" | "failed";
+  initialized: boolean;
+  discover_tools: boolean;
+  tool_count: number;
+  imported_tool_count: number;
+  protocol_version_sent: string;
+  protocol_version_accepted: string;
+  server_info: Record<string, unknown>;
+  discovered_tools: MCPDiscoveredToolSchema[];
+  checks: MCPConnectorValidationCheck[];
+  duration_ms: number;
+  error: string;
+  metrics: Record<string, string | number | boolean>;
+  connector_config?: MCPConnectorConfigResponse | null;
+}
+
+export interface MCPExternalToolCallRequest {
+  agent_role?: "supervisor" | "web_asset_intelligence" | "host_pentest";
+  current_phase?: string | null;
+  target_asset_ids?: string[];
+  host_run_id?: string | null;
+  arguments?: Record<string, unknown>;
+  dry_run?: boolean;
+  confirmed?: boolean;
+  risk_mode?: "safe_mode" | "manual_review" | "open_mode";
+  actor_id?: string;
+  reason?: string;
+  timeout_seconds?: number;
+  protocol_version?: string;
+  evidence_refs?: string[];
+  redact_response?: boolean;
+  max_response_chars?: number;
+}
+
+export interface MCPExternalToolCallResponse {
+  schema_version: "netsec.external_mcp_tool_call/1";
+  engagement_id: string;
+  server_id: string;
+  tool_name: string;
+  tool_id: string;
+  status: "dry_run" | "called" | "blocked" | "failed";
+  decision: "allow" | "needs_user_gate" | "block" | "dry_run";
+  callable: boolean;
+  dry_run: boolean;
+  confirmed: boolean;
+  risk_mode: "safe_mode" | "manual_review" | "open_mode";
+  agent_role: "supervisor" | "web_asset_intelligence" | "host_pentest";
+  current_phase: string;
+  arguments: Record<string, unknown>;
+  checks: MCPConnectorValidationCheck[];
+  resolved_tool?: AgentToolCapability | null;
+  result: Record<string, unknown>;
+  response_preview: string;
+  event?: AgentEvent | null;
+  error: string;
+  metrics: Record<string, string | number | boolean>;
+}
+
+export interface AgentToolCapabilityCatalog {
+  schema_version: string;
+  agent_role: string;
+  current_phase: string;
+  tools_path: string;
+  mcp_servers_path: string;
+  phase_filters: string[];
+  discovery_strategy: string;
+  tool_runtime_model: string;
+  bootstrap_tools: AgentToolCapability[];
+  callable_tools: AgentToolCapability[];
+  gated_tools?: AgentToolCapability[];
+  unavailable_tools: AgentToolCapability[];
+  available_unregistered: AgentToolCapability[];
+  external_mcp_servers: AgentExternalMCPServerStatus[];
+  external_mcp_tools: AgentToolCapability[];
+  group_summaries: AgentToolGroupSummary[];
+  prompt_instructions: string[];
+  warnings: string[];
+  metrics: Record<string, string | number | boolean>;
+}
+
+export interface AgentToolCatalogRequest {
+  agent_role?: "auto" | "supervisor" | "web_asset_intelligence" | "host_pentest";
+  current_phase?: string | null;
+  asset_ids?: string[];
+  host_run_id?: string | null;
+  autonomy_mode_override?: "bounded_exploration" | "balanced_verification" | "lab_expansive" | "operator_gated" | null;
+  tools_path?: string | null;
+  mcp_servers_path?: string | null;
+  allowed_tool_groups?: string[];
+  blocked_tool_groups?: string[];
+  max_tools?: number;
+  include_hidden?: boolean;
+  include_unregistered?: boolean;
+}
+
+export interface WorkerPoolServicePreflightCheck {
+  check_id: string;
+  status: "ok" | "warn" | "blocked";
+  summary: string;
+  remediation: string;
+  metadata: Record<string, unknown>;
+}
+
+export interface WorkerPoolServicePreflightSummary {
+  schema_version: string;
+  engagement_id: string;
+  control_plane_url: string;
+  overall_status: "ok" | "warn" | "blocked";
+  ready_for_service_start: boolean;
+  ready_for_background_execution: boolean;
+  checks: WorkerPoolServicePreflightCheck[];
+  metrics: Record<string, string | number | boolean>;
+}
+
+export interface WorkerPoolServicePreflightRequest {
+  repo_root?: string | null;
+  home_dir?: string | null;
+  python_bin?: string | null;
+  control_plane_url?: string;
+  require_online_runner?: boolean;
+  check_systemd?: boolean;
+  stale_after_seconds?: number;
+}

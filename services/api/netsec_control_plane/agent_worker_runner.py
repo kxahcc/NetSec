@@ -12,7 +12,7 @@ from typing import Any, Protocol
 from urllib.parse import quote, urlparse
 
 from agent.core.config import apply_runtime_environment, load_app_config
-from agent.core.models import LLMConfig, Scope, ToolOutput
+from agent.core.models import Decision, LLMConfig, Scope, ToolOutput
 from agent.core.redaction import redact_secrets
 from agent.core.run_state import ToolObservation
 from agent.core.tool_call import tool_call_arguments, tool_call_function_name
@@ -65,6 +65,7 @@ class AgentWorkerRunnerConfig:
     include_waiting_user: bool = False
     auto_reap_expired_leases: bool = True
     heartbeat_enabled: bool = True
+    persistent_runner: bool = False
     reason: str = "external agent worker run"
 
 
@@ -87,6 +88,9 @@ class AgentWorkerTaskSummary:
     llm_model: str = ""
     dry_run_llm: bool = True
     execute_tools: bool = False
+    mission_id: str = ""
+    conversation_id: str = ""
+    graph_run_id: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -107,6 +111,9 @@ class AgentWorkerTaskSummary:
             "llm_model": self.llm_model,
             "dry_run_llm": self.dry_run_llm,
             "execute_tools": self.execute_tools,
+            "mission_id": self.mission_id,
+            "conversation_id": self.conversation_id,
+            "graph_run_id": self.graph_run_id,
         }
 
 
@@ -249,7 +256,12 @@ def run_agent_worker_runner(
         )
 
     if config.heartbeat_enabled:
-        _post_runner_heartbeat(http, config, runner_id=runner_id, status="stopped", message=stop_reason)
+        final_status = (
+            "idle"
+            if config.persistent_runner and stop_reason in {"no_claimable_task", "max_tasks_reached"}
+            else "stopped"
+        )
+        _post_runner_heartbeat(http, config, runner_id=runner_id, status=final_status, message=stop_reason)
         heartbeat_count += 1
 
     return AgentWorkerRunnerSummary(
@@ -299,9 +311,53 @@ def _run_claimed_task(
     final_next_action = ""
     final_blocker = ""
     last_turn_index = 0
+    first_llm_turn = 1
 
-    for turn_index in range(1, config.max_turns_per_task + 1):
+    approved_replay = _replay_approved_tool_actions(
+        client,
+        config,
+        task_path=task_path,
+        task=task,
+        runtime=runtime,
+        messages=messages,
+        lease_id=lease_id,
+        worker_id=worker_id,
+        holder_id=holder_id,
+        execution_id=execution_id,
+        provider_meta=provider_meta,
+        runner_id=runner_id,
+    )
+    if approved_replay is not None:
+        total_tool_calls += approved_replay["tool_call_count"]
+        total_envelopes += approved_replay["envelope_count"]
+        first_llm_turn = approved_replay["next_turn_index"]
+        if approved_replay["status"] == "waiting_user":
+            return AgentWorkerTaskSummary(
+                task_id=task_id,
+                agent_role=str(task.get("agent_role") or ""),
+                worker_kind=str(task.get("worker_kind") or ""),
+                host_run_id=str(task.get("host_run_id") or ""),
+                lease_id=lease_id,
+                status="waiting_user",
+                turn_count=max(1, first_llm_turn - 1),
+                tool_call_count=total_tool_calls,
+                envelope_count=total_envelopes,
+                summary="The approved tool capability could not be consumed; Agent remains paused for review.",
+                next_action="Review the renewed tool gate or retry after restoring the durable task state.",
+                blocker=str(approved_replay.get("blocker") or "approved_tool_gate_not_consumed"),
+                execution_id=execution_id,
+                llm_provider=str(provider_meta.get("provider") or ""),
+                llm_model=str(provider_meta.get("model") or ""),
+                dry_run_llm=_effective_dry_run_llm(config),
+                execute_tools=config.execute_tools,
+                mission_id=str(task.get("mission_id") or ""),
+                conversation_id=str(task.get("conversation_id") or ""),
+                graph_run_id=str(task.get("graph_run_id") or ""),
+            )
+
+    for turn_index in range(first_llm_turn, config.max_turns_per_task + 1):
         last_turn_index = turn_index
+        runtime.turn_index = turn_index
         _heartbeat_task(client, config, task_path, lease_id=lease_id, holder_id=holder_id, turn_index=turn_index)
         try:
             result = provider.chat(
@@ -354,6 +410,9 @@ def _run_claimed_task(
                 llm_model=str(provider_meta.get("model") or ""),
                 dry_run_llm=_effective_dry_run_llm(config),
                 execute_tools=config.execute_tools,
+                mission_id=str(task.get("mission_id") or ""),
+                conversation_id=str(task.get("conversation_id") or ""),
+                graph_run_id=str(task.get("graph_run_id") or ""),
             )
 
         tool_calls = tuple(getattr(result, "tool_calls", ()) or ())
@@ -413,6 +472,45 @@ def _run_claimed_task(
             tool_messages.append(tool_message)
         total_tool_calls += len(tool_records)
         total_envelopes += len(envelopes)
+        pending_gate_ids = tuple(
+            str(item.get("action_request_id") or "")
+            for item in tool_records
+            if item.get("status") == "waiting_user" and item.get("action_request_id")
+        )
+        if pending_gate_ids:
+            final_status = "waiting_user"
+            final_summary = "Agent paused at an operator-reviewed tool action."
+            final_next_action = "Approve or reject the pending tool action in the Agent conversation."
+            final_blocker = f"tool_gate:{pending_gate_ids[0]}"
+            _post_tool_loop_turn(
+                client,
+                config,
+                task_path=task_path,
+                task=task,
+                lease_id=lease_id,
+                worker_id=worker_id,
+                holder_id=holder_id,
+                execution_id=execution_id,
+                turn_index=turn_index,
+                llm_message=message,
+                tool_calls=tuple(tool_records),
+                tool_result_envelopes=tuple(envelopes),
+                status="waiting_user",
+                summary=final_summary,
+                next_action=final_next_action,
+                failure_attribution={"category": "operator_gate", "blockers": list(pending_gate_ids)},
+                update_task=True,
+                release_lease=True,
+                metadata={
+                    "provider": provider_meta,
+                    "route": route_meta,
+                    "usage": usage,
+                    "runner_id": runner_id,
+                    "pending_action_request_ids": list(pending_gate_ids),
+                    "continuation_kind": "runtime_task_retry",
+                },
+            )
+            break
         _post_tool_loop_turn(
             client,
             config,
@@ -486,7 +584,156 @@ def _run_claimed_task(
         llm_model=str(provider_meta.get("model") or ""),
         dry_run_llm=_effective_dry_run_llm(config),
         execute_tools=config.execute_tools,
+        mission_id=str(task.get("mission_id") or ""),
+        conversation_id=str(task.get("conversation_id") or ""),
+        graph_run_id=str(task.get("graph_run_id") or ""),
     )
+
+
+def _replay_approved_tool_actions(
+    client: JsonHttpClient,
+    config: AgentWorkerRunnerConfig,
+    *,
+    task_path: str,
+    task: dict[str, Any],
+    runtime: "_TaskToolRuntime",
+    messages: list[dict[str, Any]],
+    lease_id: str,
+    worker_id: str,
+    holder_id: str,
+    execution_id: str,
+    provider_meta: dict[str, Any],
+    runner_id: str,
+) -> dict[str, Any] | None:
+    """Execute exact operator-approved capabilities before resuming the LLM.
+
+    A Human Gate pauses the worker after the model has already proposed a
+    concrete tool and argument set.  Re-asking a fresh model turn to recreate
+    those arguments is lossy and can strand the task.  The durable approval is
+    therefore consumed exactly once, its Observation is persisted, and only
+    then is the model resumed with the compact result.
+    """
+
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    approved = tuple(
+        item
+        for item in metadata.get("approved_tool_gates", ())
+        if isinstance(item, dict)
+        and bool(item.get("single_use", True))
+        and str(item.get("tool_id") or "").strip()
+        and isinstance(item.get("arguments"), dict)
+    )
+    if not approved:
+        return None
+
+    tool_call_count = 0
+    envelope_count = 0
+    next_turn_index = 1
+    for index, capability in enumerate(approved, start=1):
+        runtime.turn_index = index
+        tool_id = str(capability.get("tool_id") or "").strip()
+        arguments = dict(capability.get("arguments") or {})
+        action_request_id = str(capability.get("action_request_id") or "")
+        call_id = f"approved_{action_request_id or _tool_call_fingerprint(tool_id, arguments)[:24]}"
+        raw_call = {
+            "id": call_id,
+            "type": "function",
+            "function": {
+                "name": "tool_call",
+                "arguments": json.dumps(
+                    {
+                        "tool_id": tool_id,
+                        "arguments": arguments,
+                        "reason": str(capability.get("reason") or "Execute the exact operator-approved tool action."),
+                    },
+                    ensure_ascii=False,
+                    default=str,
+                ),
+            },
+        }
+        call_record, envelope_payload, tool_message = runtime.execute_model_tool_call(raw_call)
+        tool_call_count += 1
+        envelope_count += 1 if envelope_payload else 0
+        waiting_user = str(call_record.get("status") or "") == "waiting_user"
+        pending_action_request_id = str(call_record.get("action_request_id") or "")
+        _post_tool_loop_turn(
+            client,
+            config,
+            task_path=task_path,
+            task=task,
+            lease_id=lease_id,
+            worker_id=worker_id,
+            holder_id=holder_id,
+            execution_id=execution_id,
+            turn_index=index,
+            llm_message={
+                "role": "assistant",
+                "content": "Executed the exact tool action approved by the operator." if not waiting_user else "Approved tool action remained gated.",
+            },
+            tool_calls=(call_record,),
+            tool_result_envelopes=(envelope_payload,) if envelope_payload else (),
+            status="waiting_user" if waiting_user else "running",
+            summary=(
+                "The durable single-use approval could not be consumed; a renewed Human Gate was recorded."
+                if waiting_user
+                else f"Executed operator-approved tool {tool_id} and retained its compact Observation envelope."
+            ),
+            next_action=(
+                "Review the renewed tool action in the Agent conversation."
+                if waiting_user
+                else "Resume the LLM with the approved tool Observation."
+            ),
+            failure_attribution={"category": "operator_gate", "blockers": [pending_action_request_id]}
+            if waiting_user
+            else {},
+            update_task=waiting_user,
+            release_lease=waiting_user,
+            metadata={
+                "provider": provider_meta,
+                "runner_id": runner_id,
+                "human_gate_continuation": True,
+                "approved_action_request_id": action_request_id,
+                "approved_tool_id": tool_id,
+                "single_use_capability": True,
+            },
+        )
+        next_turn_index = index + 1
+        if waiting_user:
+            return {
+                "status": "waiting_user",
+                "blocker": f"tool_gate:{pending_action_request_id}" if pending_action_request_id else "approved_tool_gate_not_consumed",
+                "tool_call_count": tool_call_count,
+                "envelope_count": envelope_count,
+                "next_turn_index": next_turn_index,
+            }
+        compact_observation: dict[str, Any]
+        try:
+            compact_observation = json.loads(str(tool_message.get("content") or "{}"))
+        except json.JSONDecodeError:
+            compact_observation = {"summary": str(tool_message.get("content") or "")}
+        messages.append(
+            {
+                "role": "user",
+                "content": json.dumps(
+                    {
+                        "continuation": "operator_approved_tool_executed",
+                        "action_request_id": action_request_id,
+                        "tool_id": tool_id,
+                        "observation": compact_observation,
+                        "instruction": "Continue the current node from this Observation. Do not repeat the approved action unless new evidence requires a distinct proposal.",
+                    },
+                    ensure_ascii=False,
+                    default=str,
+                ),
+            }
+        )
+    return {
+        "status": "running",
+        "blocker": "",
+        "tool_call_count": tool_call_count,
+        "envelope_count": envelope_count,
+        "next_turn_index": next_turn_index,
+    }
 
 
 class _TaskToolRuntime:
@@ -510,6 +757,8 @@ class _TaskToolRuntime:
         self.scope = _scope_from_envelope(envelope, fallback=app_config.scope)
         self.mode = str(envelope.get("risk_mode") or app_config.run.mode or "safe_mode")
         self.require_human_gate_for = app_config.run.require_human_gate_for
+        self.turn_index = 1
+        self._consumed_tool_gate_fingerprints: set[str] = set()
 
     def execute_model_tool_call(self, raw_call: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
         call_id = str(raw_call.get("id") or raw_call.get("call_id") or "")
@@ -560,13 +809,23 @@ class _TaskToolRuntime:
                 "artifact_paths": list(output.artifact_paths),
             },
         )
+        effective_tool_id, effective_arguments = _effective_tool_call(tool_id, arguments)
+        action_request = None
+        if _tool_requires_confirmation(result):
+            action_request = self._request_tool_gate(
+                tool_id=effective_tool_id,
+                arguments=effective_arguments,
+                summary=output.summary,
+                risk=str(getattr(result, "tool", {}).get("risk_level") or "policy_review"),
+            )
         call_record = {
             "call_id": call_id,
             "tool_id": tool_id,
             "arguments": redact_secrets(arguments),
             "reason": str(arguments.get("reason") or ""),
-            "status": "failed" if _tool_result_is_error(result) else "completed",
+            "status": "waiting_user" if action_request is not None else ("failed" if _tool_result_is_error(result) else "completed"),
             "result_envelope_id": envelope.envelope_id,
+            **({"action_request_id": str(action_request.get("action_request_id") or "")} if action_request else {}),
         }
         tool_message = {
             "role": "tool",
@@ -592,6 +851,12 @@ class _TaskToolRuntime:
         return call_record, envelope_payload, tool_message
 
     def _call_tool_runtime(self, tool_id: str, arguments: dict[str, Any]) -> Any:
+        if tool_id in {"tool_search", "tool_detail"}:
+            catalog_result = self._inspect_control_plane_tools(tool_id, arguments)
+            if catalog_result is not None:
+                return catalog_result
+        if tool_id == "online_search":
+            return self._call_online_search(arguments)
         if tool_id == "resource_read":
             resource = self._read_control_plane_resource(arguments)
             if resource is not None:
@@ -604,13 +869,47 @@ class _TaskToolRuntime:
                     command=("tool-runtime", "resource_read", str(arguments.get("uri") or "")),
                     request_arguments=arguments,
                 )
+        if tool_id == "tool_call":
+            nested_tool_id = str(arguments.get("tool_id") or arguments.get("tool") or arguments.get("name") or "").strip()
+            nested_arguments = arguments.get("arguments") if isinstance(arguments.get("arguments"), dict) else {}
+            if not nested_tool_id:
+                return self._synthetic_result(
+                    tool_id="tool_call",
+                    status="invalid_arguments",
+                    summary="tool_call requires a concrete tool_id selected from tool_search/tool_detail.",
+                    stdout={"arguments": redact_secrets(arguments)},
+                    stderr="missing tool_id",
+                    command=("tool-runtime", "tool_call"),
+                    request_arguments=arguments,
+                )
+            confirmed = self._consume_tool_gate(nested_tool_id, nested_arguments)
+            if nested_tool_id.startswith("external_mcp:"):
+                return self._call_external_mcp_tool(
+                    nested_tool_id,
+                    {**nested_arguments, "reason": str(arguments.get("reason") or nested_arguments.get("reason") or "Agent selected external MCP tool")},
+                    confirmed=confirmed,
+                )
+            # ``tool_call`` is the stable bootstrap function exposed to the
+            # model; the selected first-party Kali adapter is the actual Tool
+            # Runtime capability.
+            tool_id = nested_tool_id
+            arguments = {
+                **nested_arguments,
+                **(
+                    {"reason": str(arguments.get("reason") or nested_arguments.get("reason"))}
+                    if arguments.get("reason") or nested_arguments.get("reason")
+                    else {}
+                ),
+            }
+        else:
+            confirmed = self._consume_tool_gate(tool_id, arguments)
         payload = call_registered_tool(
             config_path=self.config.config_path,
             tools_path=self.config.tools_path,
             tool_id=tool_id,
             arguments=arguments,
             execute=self.config.execute_tools,
-            confirmed=False,
+            confirmed=confirmed,
             registry=self.registry,
             store=self.store,
             session_store=self.session,
@@ -629,6 +928,274 @@ class _TaskToolRuntime:
             event_type="agent_worker_tool_runtime_call",
             method_label="agent-worker/native",
         )
+
+    def _inspect_control_plane_tools(self, tool_id: str, arguments: dict[str, Any]) -> Any | None:
+        agent_role = str(self.task.get("agent_role") or "supervisor")
+        if agent_role not in {"supervisor", "web_asset_intelligence", "host_pentest"}:
+            agent_role = "supervisor"
+        try:
+            catalog = self.client.post_json(
+                f"/engagements/{quote(self.config.engagement_id, safe='')}/agent-tools:inspect",
+                {
+                    "agent_role": agent_role,
+                    "current_phase": str(self.envelope.get("node_phase") or self.task.get("phase") or ""),
+                    "asset_ids": list(self.task.get("target_asset_ids") or []),
+                    "host_run_id": self.task.get("host_run_id") or None,
+                    "max_tools": 80,
+                    "include_hidden": False,
+                    "include_unregistered": True,
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 - local registry remains a fallback.
+            self.session.record_event(
+                "agent_worker_control_plane_tool_catalog_failed",
+                {"tool_id": tool_id, "error_type": type(exc).__name__, "error": str(exc)[:500]},
+            )
+            return None
+
+        candidates: list[dict[str, Any]] = []
+        for key in ("bootstrap_tools", "callable_tools", "gated_tools", "unavailable_tools", "available_unregistered", "external_mcp_tools"):
+            rows = catalog.get(key) if isinstance(catalog.get(key), list) else []
+            candidates.extend(item for item in rows if isinstance(item, dict))
+        if tool_id == "tool_detail":
+            requested = str(arguments.get("tool_id") or "").strip().lower()
+            matched = next(
+                (
+                    item
+                    for item in candidates
+                    if requested
+                    in {
+                        str(item.get("tool_id") or "").lower(),
+                        str(item.get("binary") or "").lower(),
+                        str(item.get("mcp_name") or "").lower(),
+                    }
+                ),
+                None,
+            )
+            status = "success" if matched is not None else "invalid_arguments"
+            payload = {"type": "tool_detail_result", "tool": matched, "catalog_warnings": catalog.get("warnings") or []}
+            summary = (
+                f"Loaded Tool Runtime capability {matched.get('tool_id')} from the authoritative control-plane catalog."
+                if matched is not None
+                else f"Tool capability {arguments.get('tool_id')} was not found in the current role/phase catalog."
+            )
+        else:
+            query = str(arguments.get("query") or "").strip().lower()
+            terms = tuple(term for term in query.replace("/", " ").replace("_", " ").split() if term)
+            ranked: list[tuple[int, dict[str, Any]]] = []
+            for item in candidates:
+                haystack = " ".join(
+                    str(item.get(key) or "")
+                    for key in ("tool_id", "title", "binary", "category", "tool_group", "usage_hint", "notes", "description")
+                ).lower()
+                score = sum(3 if term in str(item.get("tool_id") or "").lower() else 1 for term in terms if term in haystack)
+                if score or not terms:
+                    ranked.append((score, item))
+            ranked.sort(key=lambda row: (-row[0], str(row[1].get("tool_id") or "")))
+            limit = max(1, min(30, int(arguments.get("limit") or 8)))
+            results = [item for _, item in ranked[:limit]]
+            status = "success"
+            payload = {
+                "type": "tool_search_result",
+                "query": query,
+                "results": results,
+                "external_mcp_server_count": len(catalog.get("external_mcp_servers") or []),
+                "catalog_warnings": catalog.get("warnings") or [],
+            }
+            summary = f"Authoritative Tool Runtime search returned {len(results)} capability result(s)."
+        return self._synthetic_result(
+            tool_id=tool_id,
+            status=status,
+            summary=summary,
+            stdout=payload,
+            stderr="" if status == "success" else summary,
+            command=("control-plane", "agent-tools:inspect", tool_id),
+            request_arguments=arguments,
+        )
+
+    def _call_online_search(self, arguments: dict[str, Any]) -> Any:
+        query = str(arguments.get("query") or "").strip()
+        if not query:
+            return self._synthetic_result(
+                tool_id="online_search",
+                status="invalid_arguments",
+                summary="online_search requires a free-text query or explicit HTTP(S) URL.",
+                stdout={"error": "query_required"},
+                stderr="query_required",
+                command=("control-plane", "knowledge", "network-context:fetch"),
+                request_arguments=arguments,
+            )
+        try:
+            response = self.client.post_json(
+                f"/engagements/{quote(self.config.engagement_id, safe='')}/knowledge/network-context:fetch",
+                {
+                    "actor_id": self.config.actor_id,
+                    "query": query,
+                    "max_results": max(1, min(10, int(arguments.get("max_results") or 5))),
+                    "timeout_seconds": max(2, min(60, int(arguments.get("timeout_seconds") or 12))),
+                    "ttl_seconds": max(300, min(31_536_000, int(arguments.get("ttl_seconds") or 604800))),
+                    "persist_results": bool(arguments.get("persist_results", False)),
+                    "tags": list(arguments.get("tags") or []),
+                    "reason": str(arguments.get("reason") or "Agent requested cited network context"),
+                },
+            )
+            search = response.get("search") if isinstance(response.get("search"), dict) else {}
+            results = search.get("results") if isinstance(search.get("results"), list) else []
+            summary = f"Direct-HTTP network search returned {len(results)} cited result(s) for the Agent."
+            return self._synthetic_result(
+                tool_id="online_search",
+                status="success" if results else "failed",
+                summary=summary,
+                stdout=response,
+                stderr="" if results else "; ".join(str(item) for item in search.get("warnings") or []),
+                command=("control-plane", "knowledge", "network-context:fetch"),
+                request_arguments=arguments,
+            )
+        except Exception as exc:  # noqa: BLE001 - network failures become repairable observations.
+            return self._synthetic_result(
+                tool_id="online_search",
+                status="failed",
+                summary=f"Direct-HTTP network search failed: {type(exc).__name__}: {exc}",
+                stdout={"query": query, "error_type": type(exc).__name__, "error": str(exc)},
+                stderr=str(exc),
+                command=("control-plane", "knowledge", "network-context:fetch"),
+                request_arguments=arguments,
+            )
+
+    def _call_external_mcp_tool(
+        self,
+        tool_id: str,
+        arguments: dict[str, Any],
+        *,
+        confirmed: bool = False,
+    ) -> Any:
+        parts = tool_id.split(":", 2)
+        if len(parts) != 3 or not parts[1] or not parts[2]:
+            return self._synthetic_result(
+                tool_id=tool_id,
+                status="invalid_arguments",
+                summary="External MCP tool id must use external_mcp:<server_id>:<tool_name>.",
+                stdout={"tool_id": tool_id, "error": "invalid_external_mcp_tool_id"},
+                stderr="invalid_external_mcp_tool_id",
+                command=("control-plane", "external-mcp", "invalid"),
+                request_arguments=arguments,
+            )
+        server_id, tool_name = parts[1], parts[2]
+        agent_role = str(self.task.get("agent_role") or "supervisor")
+        if agent_role not in {"supervisor", "web_asset_intelligence", "host_pentest"}:
+            agent_role = "supervisor"
+        try:
+            response = self.client.post_json(
+                (
+                    f"/engagements/{quote(self.config.engagement_id, safe='')}/mcp-connectors/"
+                    f"{quote(server_id, safe='')}/tools/{quote(tool_name, safe='')}:call"
+                ),
+                {
+                    "agent_role": agent_role,
+                    "current_phase": str(self.envelope.get("node_phase") or self.task.get("phase") or ""),
+                    "target_asset_ids": list(self.task.get("target_asset_ids") or []),
+                    "host_run_id": self.task.get("host_run_id") or None,
+                    "arguments": {key: value for key, value in arguments.items() if key != "reason"},
+                    "dry_run": not self.config.execute_tools,
+                    "confirmed": confirmed,
+                    "risk_mode": self.mode,
+                    "actor_id": self.config.actor_id,
+                    "reason": str(arguments.get("reason") or "Agent selected an approved external MCP tool"),
+                },
+            )
+
+            response_status = str(response.get("status") or "failed")
+            decision = str(response.get("decision") or "block")
+            status = "success" if response_status in {"called", "dry_run"} and decision in {"allow", "dry_run"} else (
+                "needs_user_gate" if decision == "needs_user_gate" else "failed"
+            )
+            return self._synthetic_result(
+                tool_id=tool_id,
+                status=status,
+                summary=str(response.get("response_preview") or response.get("error") or f"External MCP call {response_status}."),
+                stdout=response,
+                stderr=str(response.get("error") or "") if status != "success" else "",
+                command=("control-plane", "external-mcp", server_id, tool_name),
+                request_arguments=arguments,
+            )
+        except Exception as exc:  # noqa: BLE001 - external connector failures are Agent observations.
+            return self._synthetic_result(
+                tool_id=tool_id,
+                status="failed",
+                summary=f"External MCP tool failed: {type(exc).__name__}: {exc}",
+                stdout={"tool_id": tool_id, "error_type": type(exc).__name__, "error": str(exc)},
+                stderr=str(exc),
+                command=("control-plane", "external-mcp", server_id, tool_name),
+                request_arguments=arguments,
+            )
+
+    def _request_tool_gate(
+        self,
+        *,
+        tool_id: str,
+        arguments: dict[str, Any],
+        summary: str,
+        risk: str,
+    ) -> dict[str, Any]:
+        fingerprint = _tool_call_fingerprint(tool_id, arguments)
+        return self.client.post_json(
+            (
+                f"/engagements/{quote(self.config.engagement_id, safe='')}/agent-runtime/tasks/"
+                f"{quote(str(self.task.get('task_id') or ''), safe='')}/tool-gates"
+            ),
+            {
+                "actor_id": self.config.actor_id,
+                "tool_id": tool_id,
+                "tool_call_fingerprint": fingerprint,
+                "arguments_preview": redact_secrets(arguments),
+                "reason": str(arguments.get("reason") or "Agent requested an operator-reviewed tool action"),
+                "risk": risk if risk and risk != "dynamic" else "policy_review",
+                "summary": summary,
+                "turn_index": self.turn_index,
+                "execution_id": str(self.envelope.get("execution_id") or ""),
+            },
+        )
+
+    def _consume_tool_gate(self, tool_id: str, arguments: dict[str, Any]) -> bool:
+        fingerprint = _tool_call_fingerprint(tool_id, arguments)
+        if fingerprint in self._consumed_tool_gate_fingerprints:
+            return False
+        approved = self.task.get("metadata", {}).get("approved_tool_gates", []) if isinstance(self.task.get("metadata"), dict) else []
+        matched = any(
+            isinstance(item, dict)
+            and str(item.get("tool_id") or "") == tool_id
+            and str(item.get("tool_call_fingerprint") or "") == fingerprint
+            for item in approved
+        )
+        if not matched:
+            return False
+        try:
+            response = self.client.post_json(
+                (
+                    f"/engagements/{quote(self.config.engagement_id, safe='')}/agent-runtime/tasks/"
+                    f"{quote(str(self.task.get('task_id') or ''), safe='')}/tool-gates:consume"
+                ),
+                {
+                    "actor_id": self.config.actor_id,
+                    "tool_id": tool_id,
+                    "tool_call_fingerprint": fingerprint,
+                },
+            )
+        except Exception as exc:  # A gate must fail closed if durable consumption cannot be recorded.
+            self.session.record_event(
+                "agent_worker_tool_gate_consumption_failed",
+                {
+                    "tool_id": tool_id,
+                    "tool_call_fingerprint": fingerprint,
+                    "error_type": type(exc).__name__,
+                    "error": str(exc)[:500],
+                },
+            )
+            return False
+        consumed = bool(response.get("consumed"))
+        if consumed:
+            self._consumed_tool_gate_fingerprints.add(fingerprint)
+        return consumed
 
     def _read_control_plane_resource(self, arguments: dict[str, Any]) -> dict[str, Any] | None:
         uri = str(arguments.get("uri") or "").strip()
@@ -744,6 +1311,16 @@ class _DryRunLLMProvider:
             "repair_actions": [],
             "evidence_judgements": [],
         }
+        worker_kind = str(self.task.get("worker_kind") or "")
+        if worker_kind == "passive_recon":
+            content["asset_discoveries"] = []
+        elif worker_kind in {"web_surface", "technology_waf", "safe_validation"}:
+            content["web_assessment"] = {
+                "web_surface": {},
+                "relations": [],
+                "candidate_findings": [],
+                "evidence_refs": [],
+            }
         return LLMResult(
             raw={"dry_run": True, "usage": {"prompt_tokens": _estimate_tokens(messages), "completion_tokens": 180}},
             message={"role": "assistant", "content": json.dumps(content, ensure_ascii=False)},
@@ -790,6 +1367,7 @@ def _claim_next_task(
         {
             "agent_role": config.agent_roles[0] if len(config.agent_roles) == 1 else None,
             "worker_kind": config.worker_kinds[0] if len(config.worker_kinds) == 1 else None,
+            "execution_owner": "agent_worker",
             "worker_id": f"{config.worker_id_prefix}-{runner_id}-{index}",
             "holder_id": f"{config.holder_id_prefix}-{runner_id}-{index}",
             "ttl_seconds": config.ttl_seconds,
@@ -836,6 +1414,8 @@ def _load_task_execution_envelope(
     tool_catalog = context.get("tool_catalog") if isinstance(context.get("tool_catalog"), dict) else {}
     context_plan = context.get("context_plan") if isinstance(context.get("context_plan"), dict) else {}
     callable_tools = tool_catalog.get("callable_tools") if isinstance(tool_catalog.get("callable_tools"), list) else []
+    gated_tools = tool_catalog.get("gated_tools") if isinstance(tool_catalog.get("gated_tools"), list) else []
+    tool_intent_candidates = [*callable_tools, *gated_tools]
     return {
         "schema_version": "netsec.agent_node_execution_envelope/1",
         "execution_id": _stable_execution_id(config.engagement_id, str(task.get("task_id") or ""), str(context.get("context_fingerprint") or "")),
@@ -889,7 +1469,7 @@ def _load_task_execution_envelope(
                 "requires_human_gate": bool(item.get("requires_human_gate")),
                 "argument_hints": {"target": "use only approved scope/assets from Agent Context"},
             }
-            for item in callable_tools[:12]
+            for item in tool_intent_candidates[:16]
             if isinstance(item, dict) and item.get("tool_id")
         ),
         "expected_outputs": (
@@ -943,25 +1523,38 @@ def _build_task_provider(
         "selected_route": selected.get("selected_route") or "primary",
         "fallback_count": selected.get("fallback_count") or 0,
     }
-    if config.recorded_llm_path:
-        replay_path = Path(config.recorded_llm_path).expanduser()
+    selected_backend = str(selected.get("resolved_backend") or selected.get("backend") or "").strip().lower()
+    selected_provider = str(selected.get("provider") or "").strip().lower()
+    recorded_replay_path = config.recorded_llm_path
+    recorded_replay_strict = config.recorded_llm_strict
+    if not recorded_replay_path and (
+        selected_provider == "recorded_replay" or selected_backend == "recorded_replay"
+    ):
+        recorded_replay_path = str(selected.get("base_url") or "").strip()
+        # A Web-configured replay fixture can contain turns for many tasks. The
+        # provider must scan forward to the turn matching this worker/node.
+        recorded_replay_strict = False
+    if recorded_replay_path:
+        replay_path = Path(recorded_replay_path).expanduser()
         provider_meta.update(
             {
                 "provider": "recorded_replay",
+                "backend": "recorded_replay",
+                "resolved_backend": "recorded_replay",
                 "model": replay_path.stem,
                 "configured": replay_path.exists(),
                 "selected_route": "recorded_replay",
                 "fallback_count": 0,
                 "recorded_replay": True,
                 "recorded_replay_path": str(replay_path),
-                "recorded_replay_strict": config.recorded_llm_strict,
+                "recorded_replay_strict": recorded_replay_strict,
             }
         )
         return (
             RecordedReplayProvider.from_file(
                 replay_path,
                 context=_recorded_replay_context(envelope=envelope, task=task, role=role),
-                strict=config.recorded_llm_strict,
+                strict=recorded_replay_strict,
             ),
             provider_meta,
         )
@@ -1033,6 +1626,7 @@ def _provider_from_status(status: dict[str, Any]) -> LLMProvider:
 
 def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> dict[str, Any]:
     node_id = _agent_node_id(envelope, task)
+    worker_kind = str(task.get("worker_kind") or "")
     base = {
         "principle": (
             "Return compact JSON. Observations, hypotheses, candidates, verified evidence and repair actions "
@@ -1047,6 +1641,105 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
             "repair_actions",
         ),
     }
+    if worker_kind == "skill_distiller":
+        return {
+            **base,
+            "node_required_refs": ("skill_draft", "distillation_basis"),
+            "accepted_shapes": {
+                "skill_draft": {
+                    "name": "stable-lowercase-name",
+                    "title": "Reusable strategy title",
+                    "summary": "Target-independent summary",
+                    "technologies": ["..."],
+                    "services": ["..."],
+                    "vulnerability_families": ["..."],
+                    "reasoning_steps": ["..."],
+                    "tool_sequence": ["capability intent, not a target-specific command"],
+                    "failure_repairs": ["..."],
+                    "negative_lessons": ["failed path and why it failed"],
+                    "evidence_requirements": ["..."],
+                    "scope_constraints": ["..."],
+                    "tags": ["..."],
+                    "source_observation_refs": ["evidence/tool-envelope/checkpoint ref"],
+                },
+                "distillation_basis": {
+                    "successful_path_refs": ["..."],
+                    "failed_path_refs": ["..."],
+                    "generalization_rationale": "...",
+                },
+            },
+            "review_boundary": "Do not self-approve. A separate Skill Reviewer Agent and Human Gate decide publication readiness.",
+        }
+    if worker_kind == "skill_reviewer":
+        return {
+            **base,
+            "node_required_refs": ("skill_name", "review_verdict"),
+            "accepted_shapes": {
+                "skill_name": "proposal name",
+                "review_verdict": {
+                    "decision": "approve|revise|reject",
+                    "confidence": 0.0,
+                    "generalizable": False,
+                    "evidence_trace_complete": False,
+                    "target_redacted": False,
+                    "secret_free": False,
+                    "scope_safe": False,
+                    "issues": ["..."],
+                    "suggested_changes": ["..."],
+                    "failure_lessons_preserved": False,
+                    "rationale": "...",
+                },
+            },
+            "review_boundary": "Review independently from the Distiller output. Never publish; return a verdict for Human Gate review.",
+        }
+    if worker_kind == "passive_recon":
+        return {
+            **base,
+            "node_required_refs": ("asset_discoveries",),
+            "accepted_shapes": {
+                "asset_discoveries": [
+                    {
+                        "asset_type": "root_domain|subdomain|url|ip|cidr|asn|service",
+                        "value": "normalized target value",
+                        "source_id": "tool or citation id",
+                        "source_type": "passive_osint|operator_scope|certificate|dns",
+                        "source_uri": "optional cited source URI",
+                        "risk_flags": ["optional boundary flags"],
+                    }
+                ]
+            },
+            "commit_boundary": "The control plane re-validates scope and stores every discovery as a candidate; the model cannot approve assets.",
+        }
+    if worker_kind in {"web_surface", "technology_waf", "safe_validation"}:
+        return {
+            **base,
+            "node_required_refs": ("web_assessment",),
+            "accepted_shapes": {
+                "web_assessment": {
+                    "web_surface": {
+                        "urls": ["https://approved.example/"],
+                        "observed_paths": ["/login"],
+                        "api_endpoints": ["/api/v1"],
+                        "admin_interfaces": ["/admin"],
+                        "login_interfaces": ["/login"],
+                        "exposure_signals": ["header or behavior fact"],
+                        "technologies": ["technology"],
+                        "waf": "optional WAF",
+                        "cdn": "optional CDN",
+                        "services": ["https:443"],
+                        "service_observations": [],
+                        "screenshots": [],
+                    },
+                    "relations": [],
+                    "candidate_findings": [],
+                    "evidence_refs": [],
+                }
+            },
+            "commit_boundary": (
+                "Only approved task target_asset_ids are committed. Candidate findings stay capped below verified Host proof "
+                "unless target-bound EvidenceReference records support promotion."
+            ),
+        }
     if node_id == "l2_hypothesis_generation":
         return {
             **base,
@@ -1143,7 +1836,7 @@ def _initial_messages(*, envelope: dict[str, Any], task: dict[str, Any]) -> list
     if not system:
         system = (
             "You are a NetSec Agent worker. Decide the next action using ReAct-style tool calls when useful. "
-            "Use tool_search/tool_detail/resource_read/tool_call instead of inventing hidden tools. "
+            "Use tool_search/tool_detail/resource_read/prompt_get/online_search/tool_call instead of inventing hidden tools. "
             "Keep claims separated from evidence and stay within the approved target boundary."
         )
     response_contract = envelope.get("response_contract") if isinstance(envelope.get("response_contract"), dict) else {}
@@ -1308,6 +2001,9 @@ def _report_task_failure(
         blocker="agent_worker_runtime_error",
         dry_run_llm=_effective_dry_run_llm(config),
         execute_tools=config.execute_tools,
+        mission_id=str(task.get("mission_id") or ""),
+        conversation_id=str(task.get("conversation_id") or ""),
+        graph_run_id=str(task.get("graph_run_id") or ""),
     )
 
 
@@ -1483,6 +2179,77 @@ def _normalize_final_agent_response(
         "agent_final_response_normalized": True,
         "agent_final_node_id": node_id,
     }
+    worker_kind = str(task.get("worker_kind") or "")
+    skill_refs = _strings(
+        (envelope.get("context_refs") or {}).get("skill_refs")
+        if isinstance(envelope.get("context_refs"), dict)
+        else ()
+    )
+    if skill_refs:
+        metadata["applied_skill_refs"] = list(skill_refs)
+    if worker_kind == "skill_distiller":
+        skill_draft = parsed.get("skill_draft") if isinstance(parsed.get("skill_draft"), dict) else None
+        distillation_basis = parsed.get("distillation_basis") if isinstance(parsed.get("distillation_basis"), dict) else {}
+        if skill_draft:
+            metadata["skill_draft_candidate"] = redact_secrets(skill_draft)
+            metadata["skill_distillation_basis"] = redact_secrets(distillation_basis)
+        elif status == "completed":
+            status = "deferred"
+            summary = "Skill Distiller did not return the required structured skill_draft proposal."
+            next_action = "Retry the Distiller with evidence/tool/checkpoint refs and emit the Skill output contract."
+            blocker = blocker or "skill_draft_contract_missing"
+            failure_attribution = {
+                **failure_attribution,
+                "category": failure_attribution.get("category") or "structured_output_invalid",
+                "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), blocker)),
+            }
+            repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_skill_draft")))
+    elif worker_kind == "skill_reviewer":
+        verdict = parsed.get("review_verdict") if isinstance(parsed.get("review_verdict"), dict) else None
+        if verdict:
+            metadata["skill_review_verdict"] = redact_secrets(verdict)
+            metadata["skill_name"] = str(parsed.get("skill_name") or task.get("metadata", {}).get("skill_name") or "")
+        elif status == "completed":
+            status = "deferred"
+            summary = "Skill Reviewer did not return the required structured review_verdict."
+            next_action = "Retry the independent review with explicit evidence trace, redaction and generalization checks."
+            blocker = blocker or "skill_review_contract_missing"
+            failure_attribution = {
+                **failure_attribution,
+                "category": failure_attribution.get("category") or "structured_output_invalid",
+                "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), blocker)),
+            }
+            repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_skill_review_verdict")))
+    elif worker_kind == "passive_recon":
+        discoveries = parsed.get("asset_discoveries") or parsed.get("discoveries")
+        if isinstance(discoveries, list):
+            metadata["asset_discoveries_candidate"] = redact_secrets(discoveries)
+        elif status == "completed":
+            status = "deferred"
+            summary = "Passive Recon did not return the required asset_discoveries output contract."
+            next_action = "Retry Passive Recon and emit scope-bound discoveries with source citations."
+            blocker = blocker or "asset_discoveries_contract_missing"
+            failure_attribution = {
+                **failure_attribution,
+                "category": failure_attribution.get("category") or "structured_output_invalid",
+                "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), blocker)),
+            }
+            repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_asset_discoveries")))
+    elif worker_kind in {"web_surface", "technology_waf", "safe_validation"}:
+        assessment = parsed.get("web_assessment") if isinstance(parsed.get("web_assessment"), dict) else None
+        if assessment:
+            metadata["web_assessment_candidate"] = redact_secrets(assessment)
+        elif status == "completed":
+            status = "deferred"
+            summary = f"{worker_kind} did not return the required web_assessment output contract."
+            next_action = "Retry the worker and emit target-bound Web surface facts, candidate findings and evidence references."
+            blocker = blocker or "web_assessment_contract_missing"
+            failure_attribution = {
+                **failure_attribution,
+                "category": failure_attribution.get("category") or "structured_output_invalid",
+                "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), blocker)),
+            }
+            repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_web_assessment")))
     for key, values in structured_refs.items():
         if values:
             metadata[key] = list(values)
@@ -2038,6 +2805,53 @@ def _tool_result_is_error(result: Any) -> bool:
     return status not in {"success", "ok", "dry_run"}
 
 
+def _tool_requires_confirmation(result: Any) -> bool:
+    decision = getattr(result, "decision", None)
+    if getattr(decision, "decision", None) is Decision.REQUIRE_CONFIRMATION:
+        return True
+    output = getattr(result, "output", None)
+    if str(getattr(output, "status", "") or "").lower() in {"needs_user_gate", "require_confirmation"}:
+        return True
+    raw = getattr(result, "raw", None)
+    if not isinstance(raw, dict):
+        return False
+    structured = raw.get("structuredContent") if isinstance(raw.get("structuredContent"), dict) else {}
+    nested = structured.get("nested_result") if isinstance(structured.get("nested_result"), dict) else {}
+    nested_structured = nested.get("structuredContent") if isinstance(nested.get("structuredContent"), dict) else {}
+    nested_decision = (
+        nested_structured.get("policy_decision")
+        if isinstance(nested_structured.get("policy_decision"), dict)
+        else {}
+    )
+    return str(nested_decision.get("decision") or "") == Decision.REQUIRE_CONFIRMATION.value
+
+
+def _effective_tool_call(tool_id: str, arguments: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    if tool_id != "tool_call":
+        return tool_id, arguments
+    nested_tool_id = str(
+        arguments.get("tool_id") or arguments.get("tool") or arguments.get("name") or arguments.get("id") or ""
+    ).strip()
+    nested_arguments = arguments.get("arguments") if isinstance(arguments.get("arguments"), dict) else {}
+    return nested_tool_id or tool_id, dict(nested_arguments)
+
+
+def _tool_call_fingerprint(tool_id: str, arguments: dict[str, Any]) -> str:
+    normalized_arguments = {
+        str(key): value
+        for key, value in arguments.items()
+        if str(key).lower() not in {"reason", "comment", "operator_note"}
+    }
+    payload = json.dumps(
+        {"tool_id": tool_id, "arguments": normalized_arguments},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
 def _resource_read_summary(resource: dict[str, Any]) -> str:
     try:
         validated = ToolResourceReadResponse.model_validate(resource)
@@ -2108,6 +2922,12 @@ def _knowledge_refs(context: dict[str, Any]) -> tuple[str, ...]:
 
 def _skill_refs(context: dict[str, Any]) -> tuple[str, ...]:
     rows: list[str] = []
+    for item in context.get("forced_skill_contents") or ():
+        if not isinstance(item, dict):
+            continue
+        value = str(item.get("name") or "").strip()
+        if value:
+            rows.append(value)
     for recommendation in context.get("skill_recommendations") or ():
         if not isinstance(recommendation, dict):
             continue
@@ -2132,6 +2952,8 @@ def _budget_from_context(context: dict[str, Any]) -> dict[str, int | str | bool]
 
 def _recorded_replay_context(*, envelope: dict[str, Any], task: dict[str, Any], role: str) -> dict[str, Any]:
     metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    approved_tool_gates = tuple(item for item in metadata.get("approved_tool_gates", ()) if isinstance(item, dict))
+    consumed_tool_gates = tuple(item for item in metadata.get("consumed_tool_gates", ()) if isinstance(item, dict))
     target = envelope.get("target")
     return {
         "engagement_id": str(envelope.get("engagement_id") or task.get("engagement_id") or ""),
@@ -2146,6 +2968,9 @@ def _recorded_replay_context(*, envelope: dict[str, Any], task: dict[str, Any], 
         "target": json.dumps(target, ensure_ascii=False, default=str) if isinstance(target, (dict, list, tuple)) else str(target or ""),
         "risk_mode": str(envelope.get("risk_mode") or ""),
         "autonomy_mode": str(envelope.get("autonomy_mode") or ""),
+        "pending_tool_gate_id": str(metadata.get("pending_tool_gate_id") or ""),
+        "approved_tool_gate_count": len(approved_tool_gates),
+        "consumed_tool_gate_count": len(consumed_tool_gates),
     }
 
 
@@ -2186,7 +3011,7 @@ def _load_dotenv_into_environment(path: str | Path) -> bool:
         key = key.strip()
         if not key:
             continue
-        os.environ.setdefault(key, _unquote_dotenv(value.strip()))
+        os.environ[key] = _unquote_dotenv(value.strip())
         loaded = True
     return loaded
 

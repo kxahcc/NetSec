@@ -1,7 +1,6 @@
 import { useState } from "react";
 
 import { getApiBase } from "../api";
-import type { Locale } from "../i18n";
 import {
   DEFAULT_QUOTAS,
   quotaFormFrom,
@@ -17,10 +16,8 @@ import type {
 } from "../types";
 
 export function useConsoleLocalState({
-  locale,
   t,
 }: {
-  locale: Locale;
   t: (key: string) => string;
 }) {
   const [apiBase, setApiBaseState] = useState(() => getApiBase());
@@ -34,7 +31,9 @@ export function useConsoleLocalState({
   const [reportScope, setReportScope] = useState<"mission" | "engagement">("mission");
   const [notice, setNotice] = useState(() => t("notice.ready"));
   const [knowledgeNotice, setKnowledgeNotice] = useState(() => t("notice.knowledge"));
-  const [skillNotice, setSkillNotice] = useState(() => t("notice.skill"));
+  // The library is self-describing. Reserve this transient notice for an
+  // operator action instead of showing a stale recommendation at page load.
+  const [skillNotice, setSkillNotice] = useState("");
   const [handoffPreview, setHandoffPreview] = useState<string>(() => t("notice.handoff"));
   const [busy, setBusy] = useState(false);
 
@@ -155,6 +154,7 @@ export function useConsoleLocalState({
     argumentsJson: "{\n  \"query\": \"example\"\n}",
     dryRun: true,
     confirmed: false,
+    riskMode: "manual_review",
     timeoutSeconds: "30",
     reason: "Operator-reviewed external MCP tool call.",
   });
@@ -192,16 +192,7 @@ export function useConsoleLocalState({
     draftTitle: "",
     successLevel: "l3_candidate",
   });
-  const [skillLifecycleForm, setSkillLifecycleForm] = useState({
-    selectedSkill: "",
-    status: "deprecated",
-    importMarkdown:
-      "---\nschema_version: v2.skill/1\nname: imported-web-review\nversion: 0.1.0\nstatus: draft\nsummary: Imported reviewed Skill draft.\nreview:\n  sanitized: true\n---\n# Imported Web Review\n\nUse only target-bound evidence and approved scope.\n",
-    evalTechnologies: "web",
-    evalServices: "http,https",
-    evalFamilies: "exposure,weak-configuration",
-    evalEvidenceRefs: "manual-evidence-ref",
-  });
+  const [pendingSkillRefs, setPendingSkillRefs] = useState<string[]>([]);
   const [proposalForm, setProposalForm] = useState({
     toolGroup: "web_surface_safe_probe",
     toolName: "httpx",
@@ -216,7 +207,7 @@ export function useConsoleLocalState({
   });
 
   const [agentFrameworkNotice, setAgentFrameworkNotice] = useState(
-    "Agent framework state is derived from engagement events, approvals, evidence, Knowledge and Skills.",
+    "Agent 主干由 LangGraph、Agent Worker、Knowledge、Skills、Evidence 与人工确认共同驱动。",
   );
   const [agentFrameworkRunForm, setAgentFrameworkRunForm] = useState({
     explicitGoal: "",
@@ -224,11 +215,6 @@ export function useConsoleLocalState({
     approvedInterruptIds: "",
     branchId: "",
     requireLangGraph: false,
-    runSafeWorkerLoop: false,
-    safeWorkerLoopDryRun: true,
-    safeWorkerLoopIncludePlanned: false,
-    safeWorkerLoopRounds: "3",
-    safeWorkerLoopMaxTasks: "4",
   });
 
   const [resourceReadBusyUri, setResourceReadBusyUri] = useState("");
@@ -348,31 +334,27 @@ export function useConsoleLocalState({
     loopStopOnBlocker: true,
     loopStopOnWaitingUser: true,
     loopStopOnDeferred: true,
-    reason: "dispatch safe runtime workers",
+    reason: "run explicit maintenance runtime workers",
   });
   const [runtimeWorkerPoolForm, setRuntimeWorkerPoolForm] = useState({
     enabled: false,
     paused: true,
     autoReapExpiredLeases: true,
     tickIntervalSeconds: "10",
-    notes: "operator-controlled background execution; background daemon can attach later",
+    notes: "advanced maintenance dispatcher; production execution is handled by the Agent Worker daemon",
     forceTick: false,
   });
   const [workerPoolPreflightForm, setWorkerPoolPreflightForm] = useState({
     repoRoot: "",
     homeDir: "",
     pythonBin: "",
-    controlPlaneUrl: "http://127.0.0.1:8765",
+    controlPlaneUrl: "http://127.0.0.1:8000",
     staleAfterSeconds: "120",
     requireOnlineRunner: false,
     checkSystemd: false,
   });
   const [agentContextNotice, setAgentContextNotice] = useState(() => t("notice.guidance"));
-  const [runtimeNotice, setRuntimeNotice] = useState(() =>
-    locale === "zh-CN"
-      ? "创建或选择一个任务后，可以在这里查看后台执行与会话恢复状态。"
-      : "Create or select a task to inspect background execution and session recovery.",
-  );
+  const [runtimeNotice, setRuntimeNotice] = useState(() => t("notice.runtime"));
   const [selectedRuntimeSessionId, setSelectedRuntimeSessionId] = useState("");
   const [preferredConversationSessionId, setPreferredConversationSessionId] = useState("");
   const [runtimeSessionForm, setRuntimeSessionForm] = useState({
@@ -388,7 +370,7 @@ export function useConsoleLocalState({
   const [hostEvidenceArtifactSearch, setHostEvidenceArtifactSearch] = useState("");
   const [selectedHostRunId, setSelectedHostRunId] = useState("");
   const [recoveryCheckpointInput, setRecoveryCheckpointInput] = useState("latest");
-  const [recoveryNotice, setRecoveryNotice] = useState("Select a Host run to inspect recovery state.");
+  const [recoveryNotice, setRecoveryNotice] = useState(() => t("notice.recovery.selectHost"));
 
   const [eventCursor, setEventCursor] = useState("");
   const [liveEventsEnabled, setLiveEventsEnabled] = useState(true);
@@ -465,8 +447,8 @@ export function useConsoleLocalState({
     setKnowledgeVersionState,
     skillForm,
     setSkillForm,
-    skillLifecycleForm,
-    setSkillLifecycleForm,
+    pendingSkillRefs,
+    setPendingSkillRefs,
     proposalForm,
     setProposalForm,
     agentFrameworkNotice,

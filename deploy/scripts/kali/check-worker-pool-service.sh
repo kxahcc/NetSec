@@ -4,7 +4,7 @@ set -euo pipefail
 usage() {
   cat <<'USAGE'
 Usage:
-  deploy/scripts/kali/check-worker-pool-service.sh <ENGAGEMENT_ID> [--repo /path/to/netsec] [--url http://127.0.0.1:8765] [--require-online-runner]
+  deploy/scripts/kali/check-worker-pool-service.sh <ENGAGEMENT_ID> [--repo /path/to/netsec] [--url http://127.0.0.1:8000] [--require-online-runner]
 
 Runs a read-only Worker Pool service preflight and prints JSON. It does not
 start services, execute workers, scan targets, or mutate engagement state.
@@ -19,7 +19,7 @@ fi
 ENGAGEMENT_ID="$1"
 shift
 REPO="${NETSEC_V2_REPO:-$(pwd)}"
-CONTROL_PLANE_URL="${NETSEC_V2_CONTROL_PLANE_URL:-http://127.0.0.1:8765}"
+CONTROL_PLANE_URL="${NETSEC_V2_CONTROL_PLANE_URL:-http://127.0.0.1:8000}"
 REQUIRE_ONLINE="0"
 
 while [[ $# -gt 0 ]]; do

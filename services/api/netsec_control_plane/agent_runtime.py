@@ -22,6 +22,7 @@ AgentRuntimeRole = Literal[
     "host_pentest",
     "knowledge",
     "skill_distiller",
+    "skill_reviewer",
     "evidence_judge",
 ]
 AgentRuntimeTaskStatus = Literal[
@@ -47,6 +48,7 @@ AgentRuntimeWorkerKind = Literal[
     "knowledge_retriever",
     "skill_loader",
     "skill_distiller",
+    "skill_reviewer",
     "evidence_judge",
 ]
 
@@ -275,6 +277,7 @@ class AgentRuntimeTaskClaimRequest(BaseModel):
 
     agent_role: AgentRuntimeRole | None = None
     worker_kind: AgentRuntimeWorkerKind | None = None
+    execution_owner: Literal["agent_worker", "maintenance_dispatcher"] = "agent_worker"
     worker_id: str = Field(default="", max_length=180)
     holder_id: str = Field(default="operator", min_length=1, max_length=120)
     ttl_seconds: int = Field(default=1800, ge=30, le=86400)
@@ -309,6 +312,7 @@ class AgentRuntimeSchedulerTickRequest(BaseModel):
     include_waiting_user: bool = False
     agent_roles: tuple[AgentRuntimeRole, ...] = Field(default_factory=tuple)
     worker_kinds: tuple[AgentRuntimeWorkerKind, ...] = Field(default_factory=tuple)
+    execution_owner: Literal["agent_worker", "maintenance_dispatcher"] = "agent_worker"
     target_asset_ids: tuple[str, ...] = Field(default_factory=tuple)
     host_run_id: str | None = Field(default=None, max_length=180)
     max_claims: int = Field(default=4, ge=1, le=64)
@@ -648,7 +652,7 @@ def task_from_create_request(
         session_id=session_id,
         priority=request.priority,
         next_action="Schedule this task when dependencies, scope, and resource budget are ready.",
-        metadata=request.metadata,
+        metadata={"execution_owner": "agent_worker", **request.metadata},
     )
 
 
@@ -879,6 +883,7 @@ def claimable_task_from_snapshot(
         allowed_statuses.add("waiting_user")
     requested_assets = set(request.target_asset_ids)
     paused_session_ids = {session.session_id for session in snapshot.sessions if session.status == "paused"}
+    task_by_id = {task.task_id: task for task in snapshot.tasks}
     skipped: list[str] = []
     for task in sorted(snapshot.tasks, key=lambda item: (-item.priority, item.created_at, item.task_id)):
         if task.session_id in paused_session_ids:
@@ -890,7 +895,13 @@ def claimable_task_from_snapshot(
         if task.status not in allowed_statuses:
             skipped.append(task.task_id)
             continue
+        if not _task_dependencies_satisfied(task, task_by_id):
+            skipped.append(task.task_id)
+            continue
         if task.lease is not None and task.lease.status == "active":
+            skipped.append(task.task_id)
+            continue
+        if _task_execution_owner(task) != request.execution_owner:
             skipped.append(task.task_id)
             continue
         if request.agent_role is not None and task.agent_role != request.agent_role:
@@ -925,6 +936,7 @@ def claimable_task_for_scheduler_tick(
     allowed_kinds = set(request.worker_kinds)
     requested_assets = set(request.target_asset_ids)
     paused_session_ids = {session.session_id for session in snapshot.sessions if session.status == "paused"}
+    task_by_id = {task.task_id: task for task in snapshot.tasks}
     active_by_role: dict[str, int] = {}
     for task in snapshot.tasks:
         if task.lease is not None and task.lease.status == "active":
@@ -940,7 +952,13 @@ def claimable_task_for_scheduler_tick(
         if task.status not in allowed_statuses:
             skipped.append(task.task_id)
             continue
+        if not _task_dependencies_satisfied(task, task_by_id):
+            skipped.append(task.task_id)
+            continue
         if task.lease is not None and task.lease.status == "active":
+            skipped.append(task.task_id)
+            continue
+        if _task_execution_owner(task) != request.execution_owner:
             skipped.append(task.task_id)
             continue
         if task.worker_kind == "supervisor" and not request.include_supervisor:
@@ -964,6 +982,31 @@ def claimable_task_for_scheduler_tick(
             continue
         return task, tuple(dict.fromkeys(skipped)), "scheduler selected highest-priority matching runtime task"
     return None, tuple(dict.fromkeys(skipped)), "no claimable runtime task matched scheduler policy"
+
+
+def _task_dependencies_satisfied(
+    task: AgentRuntimeTask,
+    task_by_id: dict[str, AgentRuntimeTask],
+) -> bool:
+    """Only expose a task after every declared prerequisite completed."""
+
+    for dependency_id in task.depends_on_task_ids:
+        dependency = task_by_id.get(dependency_id)
+        if dependency is None or dependency.status != "completed":
+            return False
+    return True
+
+
+def _task_execution_owner(task: AgentRuntimeTask) -> str:
+    """Resolve one authoritative executor for every runtime task.
+
+    Older/manual task payloads without explicit metadata belong to the Agent
+    Worker. Maintenance dispatch can only lease tasks deliberately marked for
+    that owner, preventing it from racing the production LLM tool loop.
+    """
+
+    owner = str(task.metadata.get("execution_owner") or "agent_worker").strip().lower()
+    return owner if owner in {"agent_worker", "maintenance_dispatcher"} else "agent_worker"
 
 
 MappingLike = dict[str, Any]
@@ -1199,6 +1242,7 @@ def build_agent_runtime_context_window(
             "retrieved",
             {
                 "callable_tools": [tool.get("tool_id") for tool in _list(tool_catalog.get("callable_tools"))[:16] if isinstance(tool, dict)],
+                "gated_tools": [tool.get("tool_id") for tool in _list(tool_catalog.get("gated_tools"))[:16] if isinstance(tool, dict)],
                 "unavailable_tools": [tool.get("tool_id") for tool in _list(tool_catalog.get("unavailable_tools"))[:12] if isinstance(tool, dict)],
                 "group_summaries": tool_catalog.get("group_summaries"),
                 "prompt_instructions": tool_catalog.get("prompt_instructions"),
@@ -1474,8 +1518,8 @@ def _default_workers(
                 owns_attack_tools=True,
                 target_asset_ids=tuple(_handoff_asset_ids(run)),
                 host_run_id=str(_field(run, "run_id") or ""),
-                input_contract="PentestHandoff + V2 Agent Context + V1 runtime config",
-                output_contract="Host evidence sync + checkpoint + Command Primitive/L4/L5 proof events",
+                input_contract="PentestHandoff + V2 Agent Context + Tool Runtime profile",
+                output_contract="Host evidence sync + LangGraph checkpoint + Command Primitive/L4/L5 proof events",
                 next_action=_host_worker_next_action(run),
             )
             for run in host_runs
@@ -1547,6 +1591,7 @@ def _derived_tasks(
             context_fingerprint=_context_hash(context_window),
             priority=100,
             next_action=str((flow.get("recommended_actions") or ["Continue according to current phase."])[0]),
+            metadata={"source": "derived_projection", "execution_owner": "agent_worker"},
         )
     ]
     for worker in workers:
@@ -1579,6 +1624,7 @@ def _derived_tasks(
                 blockers=tuple(flow.get("blockers") or ()) if worker.worker_kind == "supervisor" else (),
                 metadata={
                     "source": "derived_projection",
+                    "execution_owner": "agent_worker",
                     "input_contract": worker.input_contract,
                     "output_contract": worker.output_contract,
                     "owns_attack_tools": worker.owns_attack_tools,
@@ -2012,7 +2058,7 @@ def _context_worker_plan(
                 target_asset_ids=target_asset_ids,
                 host_run_id=host_run_id,
                 input_contract="PentestHandoff + V2 context + native Tool Runtime catalog",
-                output_contract="V1 session/checkpoint/evidence sync + proof-layer transitions",
+                    output_contract="Unified Host checkpoint/evidence sync + proof-layer transitions",
                 next_action="Continue evidence-driven proof loop with tool catalog, Skills, Knowledge and budget controls.",
             ),
         )
@@ -2303,7 +2349,7 @@ def _host_worker_next_action(run: Any) -> str:
     status = str(getattr(_field(run, "status"), "value", _field(run, "status", "")) or "")
     run_id = str(_field(run, "run_id") or "")
     if status == "prepared":
-        return f"Review runtime context, model budget and tool catalog, then explicitly start Host run {run_id}."
+        return f"Keep Host Mission {run_id} scheduled while the shared Agent runtime activates or resumes it automatically."
     if status == "running":
         return f"Monitor Host run {run_id}, sync evidence, and keep high-risk gates serial."
     if status == "succeeded":
@@ -2434,7 +2480,7 @@ def _int(value: Any, *, default: int) -> int:
 
 
 def _agent_role(value: str) -> AgentRuntimeRole:
-    if value in {"web_asset_intelligence", "host_pentest", "knowledge", "skill_distiller", "evidence_judge"}:
+    if value in {"web_asset_intelligence", "host_pentest", "knowledge", "skill_distiller", "skill_reviewer", "evidence_judge"}:
         return value  # type: ignore[return-value]
     return "supervisor"
 
@@ -2450,6 +2496,8 @@ def _worker_kind_for_role(role: AgentRuntimeRole, *, current_phase: str) -> Agen
         return "knowledge_retriever"
     if role == "skill_distiller":
         return "skill_distiller"
+    if role == "skill_reviewer":
+        return "skill_reviewer"
     if role == "evidence_judge":
         return "evidence_judge"
     return "supervisor"
@@ -2467,6 +2515,7 @@ def _worker_priority(worker_kind: AgentRuntimeWorkerKind, *, status: AgentRuntim
         "knowledge_retriever": 72,
         "skill_loader": 70,
         "skill_distiller": 68,
+        "skill_reviewer": 67,
         "technology_waf": 66,
     }.get(worker_kind, 50)
     if status in {"ready", "running", "waiting_user"}:

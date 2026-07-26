@@ -6,6 +6,7 @@ import type {
   ActionRequest,
   ActionRequestDecision,
   ActionRequestDecisionResponse,
+  ActionRequestProposalResponse,
   HandoffPreviewResponse,
   HostRunCancelResponse,
   HostRunRecoveryResponse,
@@ -15,7 +16,7 @@ import type {
   WebSurfaceProbeResponse,
 } from "../types";
 
-type Localized = (zh: string, en: string) => string;
+type Localized = (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
 type WorkspaceSetter = (workspace: "cockpit" | "assets" | "host" | "reports" | "knowledge" | "skills" | "settings" | "scope" | "validation" | "runtime") => void;
 
 type AssetForm = {
@@ -114,7 +115,7 @@ export function useAssetHostActions({
         },
       ],
     });
-    await afterMutation(L(`已添加候选资产：${assetForm.value}。`, `Ingested candidate asset ${assetForm.value}.`));
+    await afterMutation(L("generated.ingestedCandidateAsset", { value1: assetForm.value }));
   }
 
   async function approveSelectedAssets() {
@@ -127,14 +128,23 @@ export function useAssetHostActions({
         "Operator approved the selected assets from the Stage 1 workspace.",
         { asset_ids: selectedAssetIds },
       );
-      return;
+      return true;
     }
-    await api.approveAssets(currentEngagementId, {
+    const proposal = (await api.proposeActionRequest(currentEngagementId, {
+      gate_type: "asset_approval",
       asset_ids: selectedAssetIds,
       actor_id: "operator",
-      reason: "Operator approved selected assets from Web UI.",
-    });
-    await afterMutation(L(`已批准 ${selectedAssetIds.length} 个资产。`, `Approved ${selectedAssetIds.length} asset(s).`));
+      reason: "Operator requested candidate asset approval from Web UI.",
+      title: "Approve candidate assets",
+      proposed_action: `Review and approve ${selectedAssetIds.length} selected candidate asset(s).`,
+    })) as ActionRequestProposalResponse;
+    await afterMutation(
+      proposal.existing
+        ? L("generated.openedTheExistingAssetReviewCardUseTheHumanReviewPanelTo")
+        : L("generated.createdAnAssetReviewCardApproveOrRejectItInTheHuman"),
+    );
+    setActiveWorkspace("cockpit");
+    return false;
   }
 
   async function rejectSelectedAssets() {
@@ -149,12 +159,21 @@ export function useAssetHostActions({
       );
       return;
     }
-    await api.rejectAssets(currentEngagementId, {
+    const proposal = (await api.proposeActionRequest(currentEngagementId, {
+      gate_type: "asset_approval",
       asset_ids: selectedAssetIds,
       actor_id: "operator",
-      reason: "Operator rejected selected assets from Web UI.",
-    });
-    await afterMutation(L(`已拒绝 ${selectedAssetIds.length} 个资产。`, `Rejected ${selectedAssetIds.length} asset(s).`));
+      reason: "Operator requested candidate asset review from Web UI.",
+      title: "Review candidate assets",
+      proposed_action: `Review ${selectedAssetIds.length} selected candidate asset(s) and approve or reject them from the Human review panel.`,
+    })) as ActionRequestProposalResponse;
+    await afterMutation(
+      proposal.existing
+        ? L("generated.openedTheExistingAssetReviewCardUseTheHumanReviewPanelTo")
+        : L("generated.createdAnAssetReviewCardApproveOrRejectItInTheHuman"),
+    );
+    setActiveWorkspace("cockpit");
+    return;
   }
 
   async function runPassiveDiscovery() {
@@ -169,12 +188,7 @@ export function useAssetHostActions({
       },
     })) as { run?: { discoveries?: unknown[]; relations?: unknown[] }; ingestion?: { assets?: unknown[] } | null };
     await afterMutation(
-      L(
-        `被动发现完成：${payload.run?.discoveries?.length || 0} 个候选，${payload.run?.relations?.length || 0} 条关系，已导入 ${payload.ingestion?.assets?.length || 0} 个资产。`,
-        `Passive discovery completed: ${payload.run?.discoveries?.length || 0} candidate(s), ${
-          payload.run?.relations?.length || 0
-        } relation(s), ${payload.ingestion?.assets?.length || 0} ingested asset(s).`,
-      ),
+      L("generated.passiveDiscoveryCompletedCandidateSRelationSIngestedAssetS", { value1: payload.run?.discoveries?.length || 0, value2: payload.run?.relations?.length || 0, value3: payload.ingestion?.assets?.length || 0 }),
     );
   }
 
@@ -197,10 +211,7 @@ export function useAssetHostActions({
     })) as WebSurfaceProbeResponse;
     setLastWebProbe(payload);
     await afterMutation(
-      L(
-        "Web 探测完成，资产图和 Web surface 摘要已刷新。",
-        "Web surface probe completed and the surface summary was refreshed.",
-      ),
+      L("generated.webSurfaceProbeCompletedAndTheSurfaceSummaryWasRefreshed"),
     );
   }
 
@@ -215,7 +226,7 @@ export function useAssetHostActions({
     })) as HandoffPreviewResponse;
     setHandoffPreview(summarizeHandoffPackage(payload, L));
     await refreshEngagement(currentEngagementId);
-    notifySuccess(L("Handoff 预览已生成。", "Handoff preview prepared."));
+    notifySuccess(L("generated.handoffPreviewPrepared"));
   }
 
   async function prepareHostRuns() {
@@ -231,23 +242,31 @@ export function useAssetHostActions({
       if (decision.execution_error) {
         throw new Error(decision.execution_error);
       }
-      setActiveWorkspace("cockpit");
+      await refreshEngagement(currentEngagementId);
+      setActiveWorkspace("host");
       return;
     }
-    const payload = (await api.prepareHostRuns(currentEngagementId, {
+    const proposal = (await api.proposeActionRequest(currentEngagementId, {
+      gate_type: "target_selection",
       asset_ids: selectedAssetIds,
       actor_id: "operator",
-      reason: "Operator prepared isolated Host Pentest run from Web UI.",
+      reason: "Operator requested Host handoff from Web UI.",
       skill_refs: selectedSkillRefs,
+      prepare_host_runs: true,
       max_steps: null,
-    })) as { host_runs?: HostRunRecord[] };
-    setHandoffPreview(summarizeHandoffPackage(payload, L));
-    const firstRun = payload.host_runs?.[0];
-    if (firstRun?.run_id) {
-      setSelectedHostRunId(firstRun.run_id);
-    }
-    await afterMutation(L(`已创建 ${payload.host_runs?.length || 0} 个 Host 深测任务。`, `Prepared ${payload.host_runs?.length || 0} Host Agent run(s).`));
-    setActiveWorkspace("host");
+    })) as ActionRequestProposalResponse;
+    setHandoffPreview(
+      proposal.existing
+        ? L("generated.openedTheExistingHostTargetReviewCardApprovalWillCreateIsolatedHost")
+        : L("generated.createdAHostTargetReviewCardApprovalWillCreateIsolatedHostMissions"),
+    );
+    await afterMutation(
+      proposal.existing
+        ? L("generated.useTheCockpitHumanReviewPanelToConfirmHostTargets")
+        : L("generated.createdHostTargetReviewApproveOrRejectItInTheCockpitHuman"),
+    );
+    setActiveWorkspace("cockpit");
+    return;
   }
 
   async function cancelHostRun(runId: string, terminateProcess = true) {
@@ -263,13 +282,10 @@ export function useAssetHostActions({
       setHostStageState(null);
       setLastHostStageRun(null);
       setRecoveryNotice(
-        L(
-          `已取消 Host run ${payload.host_run.run_id}。证据同步完成后可刷新恢复视图。`,
-          `Cancelled Host run ${payload.host_run.run_id}. Refresh recovery once evidence sync settles.`,
-        ),
+        L("generated.cancelledHostRunRefreshRecoveryOnceEvidenceSyncSettles", { value1: payload.host_run.run_id }),
       );
     }
-    await afterMutation(L(`已取消 Host run ${runId}。`, `Cancelled Host run ${runId}.`));
+    await afterMutation(L("generated.cancelledHostRun", { value1: runId }));
   }
 
   return {

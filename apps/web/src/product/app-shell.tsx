@@ -10,10 +10,11 @@ import {
   ThunderboltOutlined,
 } from "@ant-design/icons";
 import { Button, Drawer, Grid, Layout, Menu, Space, Spin, Tooltip, Typography } from "antd";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { LanguageSelector } from "../components/ui";
 import { ConversationSidebar } from "../features/cockpit/ConversationSidebar";
+import { useI18n } from "../i18n";
 import type { AgentConversationSummary, HealthStatus } from "../types";
 import { compact } from "../ui-format";
 import type { WorkspaceId } from "./workspaces";
@@ -78,24 +79,29 @@ export function ProductAppShell({
   onSelectConversation: (conversation: AgentConversationSummary) => void;
   onArchiveConversation: (conversation: AgentConversationSummary) => void;
 }) {
-  const L = (zh: string, en: string) => (locale === "zh-CN" ? zh : en);
+  const { L } = useI18n();
   const screens = useBreakpoint();
   const compactNavigation = screens.lg === false;
   const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false);
   const apiOk = health?.status === "ok";
-  const engagementLabel = currentEngagementId ? L("当前授权项目", "Active engagement") : "";
+  const engagementLabel = currentEngagementId ? L("generated.activeEngagement") : "";
   const workspaceLabel = t(activeWorkspaceItem.labelKey);
-  const menuItems = workspaces
-    .filter((workspace) => workspace.id !== "settings")
-    .map((workspace) => ({
-      key: workspace.id,
-      icon: WORKSPACE_ICON[workspace.icon] || workspace.icon,
-      label: (
-        <Tooltip placement="right" title={t(workspace.descriptionKey)}>
-          <span>{t(workspace.labelKey)}</span>
-        </Tooltip>
-      ),
-    }));
+  const selectedWorkspaceKeys = useMemo(() => [activeWorkspace], [activeWorkspace]);
+  const menuItems = useMemo(
+    () =>
+      workspaces
+        .filter((workspace) => workspace.id !== "settings")
+        .map((workspace) => ({
+          key: workspace.id,
+          icon: WORKSPACE_ICON[workspace.icon] || workspace.icon,
+          label: (
+            <Tooltip placement="right" title={t(workspace.descriptionKey)}>
+              <span>{t(workspace.labelKey)}</span>
+            </Tooltip>
+          ),
+        })),
+    [t, workspaces],
+  );
 
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: "auto" });
@@ -120,7 +126,7 @@ export function ProductAppShell({
       <Menu
         className="workspace-nav framework-menu"
         mode="inline"
-        selectedKeys={[activeWorkspace]}
+        selectedKeys={selectedWorkspaceKeys}
         items={menuItems}
         onClick={(item) => changeWorkspace(item.key as WorkspaceId)}
       />
@@ -164,7 +170,7 @@ export function ProductAppShell({
               className="mobile-navigation-trigger"
               type="text"
               icon={<MenuOutlined />}
-              aria-label={L("打开导航与会话", "Open navigation and conversations")}
+              aria-label={L("generated.openNavigationAndConversations")}
               onClick={() => setMobileNavigationOpen(true)}
             />
           ) : null}
@@ -174,25 +180,25 @@ export function ProductAppShell({
           </div>
         </div>
         <Space className="status-grid product-status-grid" size={8}>
-          {loading ? <Spin size="small" aria-label={L("正在同步", "Synchronizing")} /> : null}
+          {loading ? <Spin size="small" aria-label={L("generated.synchronizing")} /> : null}
           <LanguageSelector />
           <Button
             type="text"
             className="header-status-chip"
             onClick={() => changeWorkspace("settings")}
-            title={health ? `${health.host}:${health.port}` : L("控制面尚未连接", "Control Plane is not connected")}
+            title={health ? `${health.host}:${health.port}` : L("generated.controlPlaneIsNotConnected")}
           >
             <span className={`status-dot ${apiOk ? "ok" : "warn"}`} />
-            {apiOk ? L("控制面已连接", "Control Plane connected") : L("控制面未连接", "Control Plane offline")}
+            {apiOk ? L("generated.controlPlaneConnected") : L("generated.controlPlaneOffline")}
           </Button>
           <Button
             type="text"
             className={`header-status-chip ${modelReady ? "" : "warn"}`}
             onClick={() => changeWorkspace("settings")}
-            title={modelReady ? modelLabel : L("点击配置模型供应商", "Configure model provider")}
+            title={modelReady ? modelLabel : L("generated.configureModelProvider")}
           >
             <span className={`status-dot ${modelReady ? "ok" : "warn"}`} />
-            {modelReady ? compact(modelLabel, 30) : L("配置模型", "Configure model")}
+            {modelReady ? compact(modelLabel, 30) : L("generated.configureModel.728a0390")}
           </Button>
         </Space>
       </Header>
@@ -214,7 +220,7 @@ export function ProductAppShell({
       <Drawer
         rootClassName="mobile-navigation-drawer"
         placement="left"
-        width={280}
+        size={280}
         closable={false}
         open={compactNavigation && mobileNavigationOpen}
         onClose={() => setMobileNavigationOpen(false)}

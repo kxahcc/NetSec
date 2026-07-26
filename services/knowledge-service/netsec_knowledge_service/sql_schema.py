@@ -16,6 +16,7 @@ from sqlalchemy import (
     create_engine,
     inspect,
     select,
+    text,
     update,
 )
 from sqlalchemy.engine import Engine
@@ -124,22 +125,49 @@ def initialize_knowledge_schema(engine_or_url: Engine | str) -> Engine:
 
 def knowledge_schema_status(engine: Engine) -> dict[str, Any]:
     inspector = inspect(engine)
+    dialect = engine.dialect.name.lower()
     table_names = sorted(name for name in inspector.get_table_names() if name.startswith("netsec_knowledge_"))
-    version = ""
+    schema_version = ""
     if "netsec_knowledge_metadata" in table_names:
         with engine.begin() as conn:
-            version = str(
+            schema_version = str(
                 conn.execute(
                     select(knowledge_metadata.c.value).where(knowledge_metadata.c.key == "schema_version")
                 ).scalar_one_or_none()
                 or ""
             )
+    embedding_columns = (
+        {str(column["name"]): str(column["type"]) for column in inspector.get_columns(knowledge_embeddings.name)}
+        if knowledge_embeddings.name in table_names
+        else {}
+    )
+    pgvector_available = False
+    pgvector_version: str | None = None
+    if dialect == "postgresql":
+        with engine.connect() as conn:
+            extension_version = conn.execute(text("SELECT extversion FROM pg_extension WHERE extname = 'vector'" )).scalar_one_or_none()
+            pgvector_available = bool(extension_version)
+            pgvector_version = str(extension_version) if extension_version else None
+    vector_column_available = "embedding_vector" in embedding_columns
+    index_names = (
+        {str(item.get("name") or "") for item in inspector.get_indexes(knowledge_embeddings.name)}
+        if knowledge_embeddings.name in table_names
+        else set()
+    )
+    ann_index_available = "ix_netsec_knowledge_embeddings_vector_hnsw" in index_names
     return {
-        "schema_version": version,
+        "schema_version": schema_version,
         "tables": table_names,
-        "pgvector_required": True,
+        "database_dialect": dialect,
+        "pgvector_required": dialect == "postgresql",
+        "pgvector_available": pgvector_available,
+        "pgvector_version": pgvector_version,
         "pgvector_extension_sql": PGVECTOR_EXTENSION_SQL,
         "embedding_table": knowledge_embeddings.name,
+        "embedding_columns": embedding_columns,
+        "vector_column_available": vector_column_available,
+        "ann_index_available": ann_index_available,
+        "retrieval_backend": "pgvector_ann" if vector_column_available and ann_index_available else "python_json_cosine",
     }
 
 
@@ -156,6 +184,49 @@ def pgvector_embedding_column_sql(*, dimension: int, column_name: str = "embeddi
         f"ALTER TABLE {knowledge_embeddings.name} "
         f"ADD COLUMN IF NOT EXISTS {safe_column} vector({int(dimension)});"
     )
+
+
+def migrate_pgvector_schema(
+    engine: Engine,
+    *,
+    dimension: int,
+    create_extension: bool = True,
+    create_ann_index: bool = True,
+) -> dict[str, Any]:
+    """Create the production pgvector storage path without affecting SQLite.
+
+    The migration is idempotent and deliberately explicit: operators can test
+    credentials first, then invoke this migration from Web settings.  Existing
+    JSON embeddings remain as a portable fallback and audit representation.
+    """
+
+    if engine.dialect.name.lower() != "postgresql":
+        raise ValueError("pgvector migration requires PostgreSQL")
+    initialize_knowledge_schema(engine)
+    statements: list[str] = []
+    with engine.begin() as conn:
+        if create_extension:
+            conn.execute(text(PGVECTOR_EXTENSION_SQL))
+            statements.append("create_extension")
+        extension = conn.execute(
+            text("SELECT extversion FROM pg_extension WHERE extname = 'vector'")
+        ).scalar_one_or_none()
+        if not extension:
+            raise RuntimeError("PostgreSQL vector extension is not installed or cannot be enabled")
+        conn.execute(text(pgvector_embedding_column_sql(dimension=dimension)))
+        statements.append("create_vector_column")
+        if create_ann_index:
+            if dimension > 2000:
+                raise ValueError("pgvector HNSW vector index supports at most 2000 dimensions")
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_netsec_knowledge_embeddings_vector_hnsw "
+                    "ON netsec_knowledge_embeddings USING hnsw (embedding_vector vector_cosine_ops) "
+                    "WHERE embedding_vector IS NOT NULL"
+                )
+            )
+            statements.append("create_hnsw_index")
+    return {**knowledge_schema_status(engine), "migration_steps": statements, "dimension": dimension}
 
 
 def _utc_now() -> datetime:

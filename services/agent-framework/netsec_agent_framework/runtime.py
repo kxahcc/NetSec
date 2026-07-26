@@ -370,7 +370,7 @@ def _run_langgraph_runtime(
     checkpointer: Any | None = None,
     runtime_config: AgentGraphRuntimeConfig | None = None,
 ) -> AgentGraphRunResponse:
-    return _run_langgraph_dry(
+    return _run_langgraph_execution(
         request,
         node_handlers=node_handlers,
         checkpointer=checkpointer,
@@ -378,7 +378,7 @@ def _run_langgraph_runtime(
     )
 
 
-def _run_langgraph_dry(
+def _run_langgraph_execution(
     request: AgentGraphRunRequest,
     *,
     node_handlers: dict[str, Any] | None = None,

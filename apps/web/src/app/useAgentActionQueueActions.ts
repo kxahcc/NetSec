@@ -17,7 +17,7 @@ import type {
   WebSurfaceProbeResponse,
 } from "../types";
 
-type Localized = (zh: string, en: string) => string;
+type Localized = (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
 
 export type AgentActionDecision = "approve" | "reject" | "complete";
 
@@ -76,15 +76,12 @@ export function useAgentActionQueueActions({
     }
     const decisionLabel =
       decision === "approve"
-        ? L("已批准", "approved")
+        ? L("generated.approved")
         : decision === "reject"
-          ? L("已拒绝", "rejected")
-          : L("已标记完成", "marked done");
+          ? L("generated.rejected")
+          : L("generated.markedDone");
     await afterMutation(
-      L(
-        `人工确认已处理：${decisionLabel}「${compact(action.title, 72)}」。`,
-        `Operator decision ${decisionLabel} for "${compact(action.title, 72)}".`,
-      ),
+      L("generated.operatorDecisionFor", { value1: decisionLabel, value2: compact(action.title, 72) }),
     );
   }
 
@@ -97,8 +94,8 @@ export function useAgentActionQueueActions({
     setAgentActionRetryPreview(payload);
     setNotice(
       payload.ready
-        ? L(`重试预览已准备：${compact(action.title, 72)}。`, `Retry preview ready for ${compact(action.title, 72)}.`)
-        : L(`重试预览仍有阻塞：${compact(action.title, 72)}。`, `Retry preview has blockers for ${compact(action.title, 72)}.`),
+        ? L("generated.retryPreviewReadyFor", { value1: compact(action.title, 72) })
+        : L("generated.retryPreviewHasBlockersFor", { value1: compact(action.title, 72) }),
     );
   }
 
@@ -117,10 +114,7 @@ export function useAgentActionQueueActions({
     });
     setAgentActionRetryPreview(null);
     await afterMutation(
-      L(
-        `已执行重试：${compact(action.title, 72)}；记录 ${payload.run.command_failures.length} 个失败项。`,
-        `Safe retry executed for ${compact(action.title, 72)} with ${payload.run.command_failures.length} failure(s).`,
-      ),
+      L("generated.safeRetryExecutedForWithFailureS", { value1: compact(action.title, 72), value2: payload.run.command_failures.length }),
     );
   }
 
@@ -131,10 +125,7 @@ export function useAgentActionQueueActions({
     setSelectedHostRunId(action.source_run_id);
     await loadHostRunRecovery(currentEngagementId, action.source_run_id);
     setNotice(
-      L(
-        `已切换到 Host run ${action.source_run_id}：${compact(action.title, 72)}。`,
-        `Focused Host run ${action.source_run_id} for ${compact(action.title, 72)}.`,
-      ),
+      L("generated.focusedHostRunFor", { value1: action.source_run_id, value2: compact(action.title, 72) }),
     );
   }
 
@@ -158,8 +149,8 @@ export function useAgentActionQueueActions({
     });
     await afterMutation(
       checkpointArg
-        ? L(`已准备从 ${checkpointArg} 恢复 ${payload.host_run.run_id}。`, `Prepared Host resume for ${payload.host_run.run_id} from ${checkpointArg}.`)
-        : L(`已准备从最新 checkpoint 恢复 ${payload.host_run.run_id}。`, `Prepared Host resume for ${payload.host_run.run_id} from latest.`),
+        ? L("generated.preparedHostResumeForFrom", { value1: checkpointArg, value2: payload.host_run.run_id })
+        : L("generated.preparedHostResumeForFromLatest", { value1: payload.host_run.run_id }),
     );
   }
 
@@ -178,7 +169,7 @@ export function useAgentActionQueueActions({
       actor_id: "operator",
       reason: `Synced ${payload.sync.evidence_ref_count} Host evidence reference(s) via Agent Action queue.`,
     });
-    await afterMutation(L(`已同步 ${payload.host_run.run_id} 的 Host 证据。`, `Synced Host evidence for ${payload.host_run.run_id}.`));
+    await afterMutation(L("generated.syncedHostEvidenceFor", { value1: payload.host_run.run_id }));
   }
 
   async function retryRuntimeTaskFromAction(action: AgentActionCandidate) {
@@ -210,7 +201,7 @@ export function useAgentActionQueueActions({
       actor_id: "operator",
       reason: `Created runtime retry task ${payload.task.task_id} from Agent Action queue.`,
     });
-    await afterMutation(L(`已创建运行时重试任务 ${payload.task.task_id}。`, `Created runtime retry task ${payload.task.task_id}.`));
+    await afterMutation(L("generated.createdRuntimeRetryTask", { value1: payload.task.task_id }));
   }
 
   return {

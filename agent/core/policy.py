@@ -404,7 +404,7 @@ def _tool_needs_gate_for_mode(tool: ToolSpec, mode: str) -> bool:
     if tool.id in {"local_shell_command", "kali_bash_exec"}:
         return False
     if normalized == RiskMode.MANUAL_REVIEW.value:
-        return tool.risk_level == "high" or tool.requires_policy_decision or tool.requires_review
+        return tool.risk_level in {"high", "critical"} or tool.requires_policy_decision or tool.requires_review
     return tool.requires_human_gate or tool.risk_level in {"high", "critical"}
 
 

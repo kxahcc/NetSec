@@ -269,7 +269,7 @@ def build_readiness_summary(
                     "Tool Runtime discovery functions",
                     "ok" if agent_tool_catalog_check["bootstrap_tool_count"] else "warn",
                     agent_tool_catalog_check["bootstrap_summary"],
-                    remediation="Expose tool_search/tool_detail/resource_read/prompt_get/tool_call before relying on dynamic native Tool Runtime routing.",
+                    remediation="Expose tool_search/tool_detail/resource_read/prompt_get/online_search/tool_call before relying on dynamic native Tool Runtime routing.",
                     metadata=agent_tool_catalog_check["bootstrap_metadata"],
                 ),
                 _check(
@@ -696,9 +696,9 @@ def _latest_runtime_dispatch_decision(events: tuple[AgentEvent, ...]) -> dict[st
         return _normalize_dispatch_decision(
             {
                 "severity": "idle",
-                "summary": f"Legacy {event.event_type} event has no structured dispatch decision.",
+                "summary": f"Historical {event.event_type} event has no structured dispatch decision.",
                 "next_action": "Run a new Worker Pool tick to generate structured dispatch decision metadata.",
-                "stop_reason_hint": str(payload.get("stop_reason") or "legacy_event_without_decision"),
+                "stop_reason_hint": str(payload.get("stop_reason") or "historical_event_without_decision"),
             },
             event=event,
         )
@@ -1073,6 +1073,6 @@ _TOOL_HINTS: dict[str, tuple[str, str, str]] = {
     "fscan": ("host_stage_discovery", "Install fscan from a reviewed upstream release or local Kali tools directory; keep it on PATH for authorized Host-stage enumeration.", "fscan -h"),
     "masscan": ("host_stage_discovery", "Install masscan through Kali apt if you want high-speed discovery; rates remain policy bounded.", "masscan --version"),
     "whatweb": ("host_stage_fingerprinting", "Install whatweb through Kali apt for auxiliary Web fingerprinting.", "whatweb --version"),
-    "msfconsole": ("host_stage_validation", "Install metasploit-framework through Kali apt for V1 Host Agent Metasploit capability.", "msfconsole --version"),
+    "msfconsole": ("host_stage_validation", "Install metasploit-framework through Kali apt for V2 Host Agent Metasploit capability.", "msfconsole --version"),
     "python": ("runtime", "Use the repository virtualenv on Kali.", _PYTHON_VERIFY),
 }

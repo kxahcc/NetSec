@@ -31,7 +31,7 @@ class LiteLLMProvider:
             import litellm  # type: ignore[import-not-found]
         except ImportError as exc:  # pragma: no cover - exercised through factory/capability tests.
             raise RuntimeError(
-                "LiteLLM backend is not installed. Install requirements.txt or set provider backend to a legacy adapter."
+                "LiteLLM backend is not installed. Install requirements.txt or set provider backend to auto/openai_compatible."
             ) from exc
 
         payload: dict[str, Any] = {

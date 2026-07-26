@@ -3,6 +3,7 @@ export const netsecQueryKeys = {
     root: ["netsec", "global"] as const,
     health: ["netsec", "global", "health"] as const,
     systemStatus: ["netsec", "global", "system-status"] as const,
+    runtimeConfig: ["netsec", "global", "runtime-config"] as const,
     modelProvider: ["netsec", "global", "model-provider"] as const,
     modelCapabilities: ["netsec", "global", "model-capabilities"] as const,
     mcpConnectors: ["netsec", "global", "mcp-connectors"] as const,
@@ -16,7 +17,6 @@ export const netsecQueryKeys = {
     knowledgeIndexRuns: ["netsec", "global", "knowledge", "index-runs"] as const,
     skills: ["netsec", "global", "skills", "approved"] as const,
     skillDrafts: ["netsec", "global", "skills", "drafts"] as const,
-    skillEvaluations: ["netsec", "global", "skills", "evaluations"] as const,
   },
   engagement: {
     root: (engagementId: string) => ["netsec", "engagement", engagementId] as const,
@@ -42,6 +42,8 @@ export const netsecQueryKeys = {
     agentActions: (engagementId: string) => ["netsec", "engagement", engagementId, "agent-actions"] as const,
     report: (engagementId: string, language: string) =>
       ["netsec", "engagement", engagementId, "report", language] as const,
+    reportLifecycle: (engagementId: string, responseLanguage = "en-US") =>
+      ["netsec", "engagement", engagementId, "reports", "lifecycle", responseLanguage] as const,
     operatorIntake: (engagementId: string) => ["netsec", "engagement", engagementId, "operator-intake"] as const,
     skillSelection: (engagementId: string) => ["netsec", "engagement", engagementId, "skill-selection"] as const,
     quotas: (engagementId: string) => ["netsec", "engagement", engagementId, "quotas"] as const,
@@ -51,6 +53,8 @@ export const netsecQueryKeys = {
     detail: (missionId: string) => ["netsec", "mission", missionId, "detail"] as const,
     report: (missionId: string, conversationId: string, language: string) =>
       ["netsec", "mission", missionId, "conversation", conversationId, "report", language] as const,
+    reportLifecycle: (missionId: string, conversationId: string, responseLanguage = "en-US") =>
+      ["netsec", "mission", missionId, "conversation", conversationId, "reports", "lifecycle", responseLanguage] as const,
     skillSelection: (missionId: string, conversationId = "") =>
       ["netsec", "mission", missionId, "conversation", conversationId, "skill-selection"] as const,
     knowledgeSelection: (missionId: string, conversationId = "") =>

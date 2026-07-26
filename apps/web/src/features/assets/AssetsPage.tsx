@@ -39,7 +39,7 @@ export function AssetsPage({
   ingestCandidateAsset,
   shortStatusLabel,
 }: {
-  L: (zh: string, en: string) => string;
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
   t: (key: string) => string;
   assets: Asset[];
   assetGraph: AssetGraphResponse | null;
@@ -55,7 +55,7 @@ export function AssetsPage({
   runAction: RunAction;
   toggleAsset: (assetId: string) => void;
   runPassiveDiscovery: () => Promise<unknown> | unknown;
-  approveSelectedAssets: () => Promise<unknown> | unknown;
+  approveSelectedAssets: () => Promise<boolean>;
   rejectSelectedAssets: () => Promise<unknown> | unknown;
   runWebSurfaceProbe: () => Promise<unknown> | unknown;
   previewHandoff: () => Promise<unknown> | unknown;
@@ -98,10 +98,10 @@ export function AssetsPage({
       ),
   );
   const stageSteps = [
-    { label: L("资产发现", "Asset discovery"), done: assets.length > 0, active: !assets.length },
-    { label: L("Scope 审批", "Scope approval"), done: approvedCount > 0, active: assets.length > 0 && !approvedCount },
-    { label: L("Web 攻击面", "Web surface"), done: hasAnyWebSurface || directHostSelection, active: approvedCount > 0 && !hasAnyWebSurface },
-    { label: L("Host 交接", "Host handoff"), done: selectedHostRuns.length > 0, active: selectedWebSurfaceReady && !selectedHostRuns.length },
+    { label: L("generated.assetDiscovery"), done: assets.length > 0, active: !assets.length },
+    { label: L("generated.scopeApproval"), done: approvedCount > 0, active: assets.length > 0 && !approvedCount },
+    { label: L("generated.webSurface"), done: hasAnyWebSurface || directHostSelection, active: approvedCount > 0 && !hasAnyWebSurface },
+    { label: L("generated.hostHandoff"), done: selectedHostRuns.length > 0, active: selectedWebSurfaceReady && !selectedHostRuns.length },
   ];
   const recommendedStageAction = stageRecommendedAction({
     assets,
@@ -114,24 +114,21 @@ export function AssetsPage({
   return (
     <>
       <WorkspaceOverview
-        eyebrow={L("阶段一 / ASM", "Stage 1 / ASM")}
-        title={L("资产与 Web 攻击面", "Assets & Web attack surface")}
-        description={L(
-          "按任务查看 Stage 1 资产、关系、归属判断、Web/API surface 和候选漏洞；选中资产后可进入 Host 深测。",
-          "Inspect Stage 1 assets, relations, ownership, Web/API surface and findings. Select assets to continue into Host pentest.",
-        )}
+        eyebrow={L("generated.stage1Asm")}
+        title={L("generated.assetsWebAttackSurface")}
+        description={L("generated.inspectStage1AssetsRelationsOwnershipWebApiSurfaceAndFindingsSelect")}
         metrics={[
-          { label: L("资产", "Assets"), value: String(assets.length) },
-          { label: L("候选", "Candidates"), value: String(candidateCount) },
-          { label: L("已批准", "Approved"), value: String(approvedCount) },
-          { label: L("Web 候选", "Web findings"), value: String(findingCount) },
+          { label: L("generated.assets"), value: String(assets.length) },
+          { label: L("generated.candidates"), value: String(candidateCount) },
+          { label: L("generated.approved.21391060"), value: String(approvedCount) },
+          { label: L("generated.webFindings"), value: String(findingCount) },
         ]}
         actions={<Button onClick={onRefresh}>{t("common.refresh")}</Button>}
       />
 
       {notice ? <div className="panel span-12 operation-feedback-banner" role="status">{notice}</div> : null}
 
-      <Panel title={L("Stage 1 流程", "Stage 1 flow")} eyebrow="Web Asset Agent" span="span-12">
+      <Panel title={L("generated.stage1Flow")} eyebrow="Web Asset Agent" span="span-12">
         <div className="stage-step-strip">
           {stageSteps.map((step, index) => (
             <div className={`stage-step ${step.done ? "done" : ""} ${step.active ? "active" : ""}`} key={step.label}>
@@ -142,81 +139,81 @@ export function AssetsPage({
         </div>
       </Panel>
 
-      <Panel title={L("资产图", "Asset graph")} eyebrow={L("关系与归属", "Relations & ownership")} span="span-7">
+      <Panel title={L("generated.assetGraph")} eyebrow={L("generated.relationsOwnership")} span="span-7">
         <AssetGraphViz graph={assetGraph} selectedAssetIds={selectedAssetIds} onToggleAsset={toggleAsset} />
       </Panel>
 
-      <Panel title={L("Stage 1 操作", "Stage 1 operations")} eyebrow="Web Asset Agent" span="span-5">
+      <Panel title={L("generated.stage1Operations")} eyebrow="Web Asset Agent" span="span-5">
         <div className="soft-result-card stage-action-card">
           <strong>{stageActionTitle({ assets, selectedAssetIds, selectedApprovedCount, hasWebSurface: selectedWebSurfaceReady, hostRuns: selectedHostRuns }, L)}</strong>
           <span>
-            {L("已选", "Selected")}: {selectedAssetIds.length} / {L("已批准", "approved")}: {selectedApprovedCount}
+            {L("generated.selected")}: {selectedAssetIds.length} / {L("generated.approved")}: {selectedApprovedCount}
           </span>
           <span>{stageActionHint({ assets, selectedAssetIds, selectedApprovedCount, hasWebSurface: selectedWebSurfaceReady, findingCount, hostRuns: selectedHostRuns }, L)}</span>
         </div>
         <div className="stage-primary-action">
           {recommendedStageAction === "passive" ? (
-            <Button type="primary" block onClick={() => runAction(runPassiveDiscovery, L("被动发现失败", "Passive discovery failed"))}>{L("开始被动发现", "Start passive discovery")}</Button>
+            <Button type="primary" block onClick={() => runAction(runPassiveDiscovery, L("generated.passiveDiscoveryFailed"))}>{L("generated.startPassiveDiscovery")}</Button>
           ) : recommendedStageAction === "select" ? (
-            <span className="muted">{L("请先在资产图或资产列表中选择目标。", "Select targets in the graph or asset list first.")}</span>
+            <span className="muted">{L("generated.selectTargetsInTheGraphOrAssetListFirst")}</span>
           ) : recommendedStageAction === "approve" ? (
             <Button
               type="primary"
               block
               onClick={() =>
                 runAction(async () => {
-                  await approveSelectedAssets();
-                  if (!directHostSelection) await runWebSurfaceProbe();
-                }, L("批准并继续失败", "Approve and continue failed"))
+                  const approved = await approveSelectedAssets();
+                  if (approved && !directHostSelection) await runWebSurfaceProbe();
+                }, L("generated.approveAndContinueFailed"))
               }
             >
-              {directHostSelection ? L("批准目标", "Approve targets") : L("批准并继续 Web 探测", "Approve and continue Web probe")}
+              {directHostSelection ? L("generated.approveTargets") : L("generated.approveAndContinueWebProbe")}
             </Button>
           ) : recommendedStageAction === "probe" ? (
-            <Button type="primary" block onClick={() => runAction(runWebSurfaceProbe, L("Web 探测失败", "Web surface probe failed"))}>{L("探测 Web 攻击面", "Probe Web surface")}</Button>
+            <Button type="primary" block onClick={() => runAction(runWebSurfaceProbe, L("generated.webSurfaceProbeFailed"))}>{L("generated.probeWebSurface")}</Button>
           ) : recommendedStageAction === "prepare" ? (
-            <Button type="primary" block onClick={() => runAction(prepareHostRuns, L("创建 Host 深测失败", "Create Host pentest failed"))}>{L("创建 Host 深测", "Create Host pentest")}</Button>
+            <Button type="primary" block onClick={() => runAction(prepareHostRuns, L("generated.createHostPentestFailed"))}>{L("generated.createHostPentest")}</Button>
           ) : (
-            <Button type="primary" block onClick={onOpenHost}>{L("进入 Host 深测", "Open Host pentest")}</Button>
+            <Button type="primary" block onClick={onOpenHost}>{L("generated.openHostPentest")}</Button>
           )}
         </div>
-        <AdvancedSection title={L("其它 Stage 1 操作", "Other Stage 1 actions")} className="compact-advanced">
+        <AdvancedSection title={L("generated.otherStage1Actions")} className="compact-advanced">
           <Space wrap>
-            <Button onClick={() => runAction(runPassiveDiscovery, L("被动发现失败", "Passive discovery failed"))}>{L("重新运行资产发现", "Run discovery again")}</Button>
-            <Button disabled={!selectedAssetIds.length} onClick={() => runAction(rejectSelectedAssets, L("拒绝资产失败", "Reject assets failed"))}>{L("拒绝选中资产", "Reject selected")}</Button>
-            <Button disabled={!selectedAllApproved} onClick={() => runAction(runWebSurfaceProbe, L("Web 探测失败", "Web surface probe failed"))}>{L("重新运行 Web 探测", "Run Web probe again")}</Button>
+            <Button onClick={() => runAction(runPassiveDiscovery, L("generated.passiveDiscoveryFailed"))}>{L("generated.runDiscoveryAgain")}</Button>
+            <Button disabled={!selectedAssetIds.length} onClick={() => runAction(rejectSelectedAssets, L("generated.rejectAssetsFailed"))}>{L("generated.rejectSelected")}</Button>
+            <Button disabled={!selectedAllApproved} onClick={() => runAction(runWebSurfaceProbe, L("generated.webSurfaceProbeFailed"))}>{L("generated.runWebProbeAgain")}</Button>
           </Space>
         </AdvancedSection>
-        <AdvancedSection title={L("手动添加候选资产", "Add candidate manually")} className="">
+        <AdvancedSection title={L("generated.addCandidateManually")} className="">
           <Form layout="vertical" component="div" className="settings-antd-form">
             <div className="form-grid two-col antd-form-grid">
-              <Form.Item label={L("类型", "Type")}>
+              <Form.Item label={L("generated.type.169e5ba6")}>
                 <Input value={assetForm.assetType} onChange={(event) => setAssetForm({ ...assetForm, assetType: event.target.value })} />
               </Form.Item>
-              <Form.Item label={L("值", "Value")}>
+              <Form.Item label={L("generated.value")}>
                 <Input value={assetForm.value} onChange={(event) => setAssetForm({ ...assetForm, value: event.target.value })} />
               </Form.Item>
-              <Form.Item className="span-field" label={L("风险标记", "Risk flag")}>
+              <Form.Item className="span-field" label={L("generated.riskFlag")}>
                 <Input value={assetForm.riskFlag} onChange={(event) => setAssetForm({ ...assetForm, riskFlag: event.target.value })} />
               </Form.Item>
             </div>
-            <Button type="primary" onClick={() => runAction(ingestCandidateAsset, L("添加资产失败", "Ingest asset failed"))}>{L("添加候选", "Add candidate")}</Button>
+            <Button type="primary" onClick={() => runAction(ingestCandidateAsset, L("generated.ingestAssetFailed"))}>{L("generated.addCandidate")}</Button>
           </Form>
         </AdvancedSection>
       </Panel>
 
-      <Panel title={L("资产列表", "Assets")} eyebrow="Inventory" span="span-12">
+      <Panel title={L("generated.assets.476cac07")} eyebrow="Inventory" span="span-12">
         <div className="table-shell product-table-shell">
           <table>
             <thead>
               <tr>
-                <th>{L("选择", "Select")}</th>
-                <th>{L("资产", "Asset")}</th>
-                <th>{L("类型", "Type")}</th>
-                <th>{L("状态", "Status")}</th>
-                <th>{L("来源", "Sources")}</th>
-                <th>{L("归属", "Ownership")}</th>
-                <th>{L("风险", "Risk")}</th>
+                <th>{L("generated.select")}</th>
+                <th>{L("generated.asset")}</th>
+                <th>{L("generated.type.169e5ba6")}</th>
+                <th>{L("generated.status")}</th>
+                <th>{L("generated.sources")}</th>
+                <th>{L("generated.ownership.4a6ed0c0")}</th>
+                <th>{L("generated.risk")}</th>
               </tr>
             </thead>
             <tbody>
@@ -224,7 +221,7 @@ export function AssetsPage({
                 <tr key={asset.asset_id}>
                   <td>
                     <Checkbox
-                      aria-label={L(`选择 ${asset.value}`, `Select ${asset.value}`)}
+                      aria-label={L("generated.select.8f3afc01", { value1: asset.value })}
                       checked={selectedAssetIds.includes(asset.asset_id)}
                       onChange={() => toggleAsset(asset.asset_id)}
                     />
@@ -243,7 +240,7 @@ export function AssetsPage({
               ))}
               {!assets.length ? (
                 <tr>
-                  <td colSpan={7}>{L("暂无资产。先从对话入口创建任务或运行被动发现。", "No assets yet. Start from the cockpit or run passive discovery.")}</td>
+                  <td colSpan={7}>{L("generated.noAssetsYetStartFromTheCockpitOrRunPassiveDiscovery")}</td>
                 </tr>
               ) : null}
             </tbody>
@@ -251,10 +248,10 @@ export function AssetsPage({
         </div>
       </Panel>
 
-      <Panel title={L("Web 评估结果", "Web assessment results")} eyebrow="Surface" span="span-12">
+      <Panel title={L("generated.webAssessmentResults")} eyebrow="Surface" span="span-12">
         <div className="product-card-grid three">
           <section className="product-feature-card">
-            <strong>{L("技术栈", "Technologies")}</strong>
+            <strong>{L("generated.technologies")}</strong>
             <p>{webAssessment?.web_surface?.technologies?.join(" / ") || "-"}</p>
           </section>
           <section className="product-feature-card">
@@ -262,7 +259,7 @@ export function AssetsPage({
             <p>{wafCdnSummary}</p>
           </section>
           <section className="product-feature-card">
-            <strong>{L("候选漏洞", "Candidate findings")}</strong>
+            <strong>{L("generated.candidateFindings")}</strong>
             <p>{findingCount}</p>
           </section>
         </div>
@@ -273,13 +270,13 @@ export function AssetsPage({
                 <strong>{finding.title}</strong>
                 <p>{compact(`${findingCategoryLabel(finding.category, L)} · ${riskFlagLabel(finding.severity_signal, L)} · ${finding.stage_cap}`, 160)}</p>
                 <small>
-                  {L("证据引用", "Evidence refs")} {finding.evidence_refs?.length || 0}
+                  {L("generated.evidenceRefs.33a4ce15")} {finding.evidence_refs?.length || 0}
                 </small>
               </div>
             ))}
           </div>
         ) : (
-          <Empty>{L("暂无 Web 候选结果。", "No Web assessment candidates yet.")}</Empty>
+          <Empty>{L("generated.noWebAssessmentCandidatesYet")}</Empty>
         )}
       </Panel>
     </>
@@ -294,14 +291,14 @@ function stageActionTitle(
     hasWebSurface: boolean;
     hostRuns: HostRunRecord[];
   },
-  L: (zh: string, en: string) => string,
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
 ): string {
-  if (!state.assets.length) return L("先发现或添加候选资产", "Discover or add candidate assets first");
-  if (!state.selectedAssetIds.length) return L("选择要处理的资产", "Select assets to work on");
-  if (state.selectedApprovedCount < state.selectedAssetIds.length) return L("审批选中资产", "Approve selected assets");
-  if (!state.hasWebSurface) return L("继续 Web/API 攻击面探测", "Continue Web/API surface probing");
-  if (!state.hostRuns.length) return L("准备交接给 Host Agent", "Prepare Host Agent handoff");
-  return L("已进入 Host 深测阶段", "Host stage is ready");
+  if (!state.assets.length) return L("generated.discoverOrAddCandidateAssetsFirst");
+  if (!state.selectedAssetIds.length) return L("generated.selectAssetsToWorkOn");
+  if (state.selectedApprovedCount < state.selectedAssetIds.length) return L("generated.approveSelectedAssets");
+  if (!state.hasWebSurface) return L("generated.continueWebApiSurfaceProbing");
+  if (!state.hostRuns.length) return L("generated.prepareHostAgentHandoff");
+  return L("generated.hostStageIsReady");
 }
 
 type StageRecommendedAction = "passive" | "select" | "approve" | "probe" | "prepare" | "host";
@@ -330,125 +327,125 @@ function stageActionHint(
     findingCount: number;
     hostRuns: HostRunRecord[];
   },
-  L: (zh: string, en: string) => string,
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
 ): string {
   if (!state.assets.length) {
-    return L("运行被动发现，或手动添加一个候选域名、URL、IP、CIDR、ASN。", "Run passive discovery or manually add a candidate domain, URL, IP, CIDR or ASN.");
+    return L("generated.runPassiveDiscoveryOrManuallyAddACandidateDomainUrlIpCidr");
   }
   if (!state.selectedAssetIds.length) {
-    return L("从资产图或资产表中选择一个或多个候选，再进行审批或 Web 探测。", "Select one or more candidates from the graph/table, then approve or probe them.");
+    return L("generated.selectOneOrMoreCandidatesFromTheGraphTableThenApproveOr");
   }
   if (state.selectedApprovedCount < state.selectedAssetIds.length) {
-    return L("未批准资产不会进入主动探测和 Host 深测；请先批准或拒绝选中资产。", "Unapproved assets will not enter active probing or Host testing; approve or reject selected assets first.");
+    return L("generated.unapprovedAssetsWillNotEnterActiveProbingOrHostTestingApproveOr");
   }
   if (!state.hasWebSurface) {
-    return L("已批准资产后，可以执行非破坏性 Web 探测，产出技术栈、入口、API 线索和候选漏洞。", "After approval, run non-destructive Web probing to collect tech stack, entry points, API hints and candidate findings.");
+    return L("generated.afterApprovalRunNonDestructiveWebProbingToCollectTechStackEntry");
   }
   if (!state.findingCount) {
-    return L("当前已有 Web surface，可以选择目标并创建 Host 深测。", "Web surface is ready; select targets and create Host pentest runs.");
+    return L("generated.webSurfaceIsReadySelectTargetsAndCreateHostPentestRuns");
   }
   if (!state.hostRuns.length) {
-    return L("创建 Host 深测后，系统会自动生成并校验 Handoff，然后进入独立 Host run。", "Create Host pentest runs; the system validates the handoff automatically.");
+    return L("generated.createHostPentestRunsTheSystemValidatesTheHandoffAutomatically");
   }
-  return L("Host run 已创建，可以从 Host 深测页继续 Stage 2。", "Host run is created; continue Stage 2 from the Host page.");
+  return L("generated.hostRunIsCreatedContinueStage2FromTheHostPage");
 }
 
-function assetSourceSummary(asset: Asset, L: (zh: string, en: string) => string): string {
+function assetSourceSummary(asset: Asset, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
   const sources = asset.sources || [];
   if (!sources.length) return "-";
   const named = sources.slice(0, 2).map((source) => sourceTypeLabel(source.source_type || source.source_id, L)).filter(Boolean);
-  const suffix = sources.length > named.length ? L(` 等 ${sources.length} 个来源`, ` + ${sources.length - named.length} more`) : "";
+  const suffix = sources.length > named.length ? L("generated.more", { value1: sources.length, value2: sources.length - named.length }) : "";
   return `${named.join(" / ")}${suffix}`;
 }
 
-function assetTypeLabel(value: string, L: (zh: string, en: string) => string): string {
+function assetTypeLabel(value: string, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
   const normalized = value.toLowerCase();
-  const labels: Record<string, [string, string]> = {
-    domain: ["域名", "domain"],
-    root_domain: ["根域名", "root domain"],
-    subdomain: ["子域名", "subdomain"],
-    host: ["主机", "host"],
-    ip: ["IP", "IP"],
-    cidr: ["CIDR", "CIDR"],
-    asn: ["ASN", "ASN"],
-    url: ["URL", "URL"],
-    service: ["服务", "service"],
+  const labels: Record<string, string> = {
+    domain: "generated.domain",
+    root_domain: "generated.rootDomain.0b88c8e8",
+    subdomain: "generated.subdomain.d4e1878d",
+    host: "generated.host.3197f2de",
+    ip: "generated.ip",
+    cidr: "generated.cidr",
+    asn: "generated.asn",
+    url: "generated.url",
+    service: "generated.service.09ce509d",
   };
   const label = labels[normalized];
-  return label ? L(label[0], label[1]) : value.replace(/_/g, " ");
+  return label ? L(label) : value.replace(/_/g, " ");
 }
 
-function sourceTypeLabel(value: string | undefined, L: (zh: string, en: string) => string): string {
+function sourceTypeLabel(value: string | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
   const normalized = String(value || "").toLowerCase();
-  const labels: Record<string, [string, string]> = {
-    operator_natural_language: ["自然语言输入", "operator input"],
-    passive: ["被动发现", "passive"],
-    certificate_transparency: ["证书透明度", "certificate transparency"],
-    dns: ["DNS", "DNS"],
-    whois: ["WHOIS", "WHOIS"],
-    manual: ["手动添加", "manual"],
-    web_probe: ["Web 探测", "Web probe"],
-    nuclei: ["Nuclei 安全模板", "Nuclei safe template"],
+  const labels: Record<string, string> = {
+    operator_natural_language: "generated.operatorInput",
+    passive: "generated.passive",
+    certificate_transparency: "generated.certificateTransparency",
+    dns: "generated.dns",
+    whois: "generated.whois",
+    manual: "generated.manual.f3581aa6",
+    web_probe: "generated.webProbe",
+    nuclei: "generated.nucleiSafeTemplate",
   };
   const label = labels[normalized];
-  return label ? L(label[0], label[1]) : value || "-";
+  return label ? L(label) : value || "-";
 }
 
-function assetStatusLabel(value: string | null | undefined, L: (zh: string, en: string) => string): string {
+function assetStatusLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
   const normalized = String(value || "").toLowerCase();
-  const labels: Record<string, [string, string]> = {
-    candidate: ["待审批", "Pending review"],
-    approved: ["已批准", "Approved"],
-    rejected: ["已拒绝", "Rejected"],
-    active: ["可测试", "Ready"],
-    stage2_ready: ["可交接 Host", "Host-ready"],
+  const labels: Record<string, string> = {
+    candidate: "generated.pendingReview",
+    approved: "generated.approved.21391060",
+    rejected: "generated.rejected.0065a32a",
+    active: "generated.ready.08a93c45",
+    stage2_ready: "generated.hostReady",
   };
   const label = labels[normalized];
-  return label ? L(label[0], label[1]) : String(value || "-").replace(/_/g, " ");
+  return label ? L(label) : String(value || "-").replace(/_/g, " ");
 }
 
-function ownershipLabel(value: string | null | undefined, L: (zh: string, en: string) => string): string {
+function ownershipLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
   const normalized = String(value || "").toLowerCase();
-  const labels: Record<string, [string, string]> = {
-    confirmed: ["已确认", "confirmed"],
-    likely_owned: ["大概率归属", "likely owned"],
-    candidate: ["待判断", "candidate"],
-    shared: ["共享资产", "shared"],
-    third_party: ["第三方", "third party"],
-    unknown: ["未知", "unknown"],
+  const labels: Record<string, string> = {
+    confirmed: "generated.confirmed.9317f733",
+    likely_owned: "generated.likelyOwned.b350b985",
+    candidate: "generated.candidate.e46ebad9",
+    shared: "generated.shared.5de3cf59",
+    third_party: "generated.thirdParty.26ff7896",
+    unknown: "generated.unknown",
   };
   const label = labels[normalized];
-  return label ? L(label[0], label[1]) : value || "-";
+  return label ? L(label) : value || "-";
 }
 
-function riskFlagLabel(value: string | null | undefined, L: (zh: string, en: string) => string): string {
+function riskFlagLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
   const normalized = String(value || "").toLowerCase();
-  const labels: Record<string, [string, string]> = {
-    low: ["低", "low"],
-    medium: ["中", "medium"],
-    high: ["高", "high"],
-    critical: ["严重", "critical"],
-    exposed_admin: ["管理入口", "exposed admin"],
-    exposed_api: ["API 暴露", "exposed API"],
-    waf: ["WAF", "WAF"],
-    cdn: ["CDN", "CDN"],
-    shared_ip: ["共享 IP", "shared IP"],
-    third_party: ["第三方", "third party"],
+  const labels: Record<string, string> = {
+    low: "generated.low.207281c3",
+    medium: "generated.medium.fc985d4f",
+    high: "generated.high.528cba09",
+    critical: "generated.critical.8efe89e8",
+    exposed_admin: "generated.exposedAdmin",
+    exposed_api: "generated.exposedApi",
+    waf: "generated.waf",
+    cdn: "generated.cdn",
+    shared_ip: "generated.sharedIp",
+    third_party: "generated.thirdParty.26ff7896",
   };
   const label = labels[normalized];
-  return label ? L(label[0], label[1]) : value || "-";
+  return label ? L(label) : value || "-";
 }
 
-function findingCategoryLabel(value: string | null | undefined, L: (zh: string, en: string) => string): string {
+function findingCategoryLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
   const normalized = String(value || "").toLowerCase();
-  const labels: Record<string, [string, string]> = {
-    exposure: ["暴露面", "exposure"],
-    misconfiguration: ["弱配置", "misconfiguration"],
-    auth: ["认证与登录", "authentication"],
-    api: ["API 风险", "API risk"],
-    cve_signal: ["CVE 信号", "CVE signal"],
-    sensitive_file: ["敏感文件", "sensitive file"],
+  const labels: Record<string, string> = {
+    exposure: "generated.exposure",
+    misconfiguration: "generated.misconfiguration",
+    auth: "generated.authentication",
+    api: "generated.apiRisk",
+    cve_signal: "generated.cveSignal",
+    sensitive_file: "generated.sensitiveFile",
   };
   const label = labels[normalized];
-  return label ? L(label[0], label[1]) : value || "-";
+  return label ? L(label) : value || "-";
 }

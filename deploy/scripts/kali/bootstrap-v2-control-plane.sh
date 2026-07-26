@@ -3,7 +3,7 @@ set -euo pipefail
 
 REPO_DIR="${1:-$(pwd)}"
 HOST="${NETSEC_V2_HOST:-127.0.0.1}"
-PORT="${NETSEC_V2_PORT:-8765}"
+PORT="${NETSEC_V2_PORT:-8000}"
 
 cd "$REPO_DIR"
 

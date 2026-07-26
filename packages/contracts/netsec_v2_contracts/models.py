@@ -630,10 +630,12 @@ class HostRunRecord(ContractModel):
     conversation_id: str | None = None
     graph_run_id: str | None = None
     handoff: PentestHandoff
-    invocation_command: tuple[str, ...] = Field(min_length=1)
+    execution_backend: Literal["langgraph_agent_worker"] = "langgraph_agent_worker"
+    graph_entrypoint: str = Field(default="host_context_bootstrap", min_length=1, max_length=120)
+    resume_checkpoint_id: str | None = None
     status: HostRunStatus = HostRunStatus.PREPARED
     execution_requested: bool = False
-    process_id: int | None = Field(default=None, ge=1)
+    process_id: int | None = None
     log_artifact_uri: str | None = None
     last_message: str | None = None
     exit_code: int | None = None
@@ -643,12 +645,7 @@ class HostRunRecord(ContractModel):
     completed_at: datetime | None = None
 
     @model_validator(mode="after")
-    def validate_host_run_invocation(self) -> HostRunRecord:
-        command = tuple(part.strip() for part in self.invocation_command if part.strip())
-        if "present" in command:
-            raise ValueError("HostRunRecord must not use the legacy present path")
-        if "run" not in command and not ("runs" in command and "resume" in command):
-            raise ValueError("HostRunRecord invocation must target the V1 run or resume entrypoint")
+    def validate_host_run_identity(self) -> HostRunRecord:
         if self.engagement_id != self.handoff.scope_snapshot.engagement_id:
             raise ValueError("HostRunRecord engagement_id must match handoff scope snapshot")
         if self.run_id != self.handoff.run_isolation.run_namespace:
@@ -741,6 +738,8 @@ class Mission(ContractModel):
     skill_refs: tuple[str, ...] = Field(default_factory=tuple)
     evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
     report_id: str | None = None
+    report_status: Literal["draft", "in_review", "final"] | None = None
+    report_revision: int = Field(default=0, ge=0)
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
 

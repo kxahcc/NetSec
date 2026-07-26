@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import hashlib
 from dataclasses import asdict, is_dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -65,7 +66,7 @@ class EvidenceStore:
         """
 
         self._artifact_counter += 1
-        safe_tool = _safe_name(tool_id)
+        safe_tool = _safe_artifact_segment(tool_id, max_length=24)
         safe_stream = _safe_name(stream)
         safe_suffix = _safe_name(suffix.lstrip(".") or "txt")
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
@@ -132,6 +133,15 @@ class EvidenceStore:
 def _safe_name(name: str) -> str:
     cleaned = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in name)
     return cleaned[:180] or "artifact.txt"
+
+
+def _safe_artifact_segment(name: str, *, max_length: int) -> str:
+    cleaned = _safe_name(name)
+    if len(cleaned) <= max_length:
+        return cleaned
+    digest = hashlib.sha256(str(name).encode("utf-8", errors="replace")).hexdigest()[:12]
+    prefix_length = max(8, max_length - len(digest) - 1)
+    return f"{cleaned[:prefix_length].rstrip('._-')}_{digest}"
 
 
 def _jsonable(value: Any) -> Any:

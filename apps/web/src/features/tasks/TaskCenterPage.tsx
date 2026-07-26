@@ -1,5 +1,5 @@
 import { BranchesOutlined, FileTextOutlined, MessageOutlined, PauseOutlined, PlayCircleOutlined } from "@ant-design/icons";
-import { Button, Card, Flex, List, Space, Typography } from "antd";
+import { Button, Card, Flex, Space, Typography } from "antd";
 import type { ComponentProps } from "react";
 
 import { GraphRuntimeTraceCard } from "../../components/graph-runtime-trace-card";
@@ -29,7 +29,7 @@ const { Text, Title } = Typography;
 type SessionCockpitCardProps = ComponentProps<typeof SessionCockpitCard>;
 
 interface TaskCenterPageProps {
-  L: (zh: string, en: string) => string;
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
   t: (key: string) => string;
   missions: Mission[];
   missionDetail: MissionDetailResponse | null;
@@ -97,35 +97,29 @@ export function TaskCenterPage({
   return (
     <>
       <WorkspaceOverview
-        eyebrow={L("任务中心", "Task center")}
-        title={L("Agent 测试任务", "Agent missions")}
-        description={L(
-          "每个条目都是一个可独立暂停、恢复、分叉和生成报告的 Agent 任务。Stage 1 与每个 Host 目标分别管理。",
-          "Each item is an independent Agent mission with pause, resume, fork and report lifecycle. Stage 1 and every Host target are managed separately.",
-        )}
+        eyebrow={L("generated.taskCenter.7e683e3d")}
+        title={L("generated.agentMissions")}
+        description={L("generated.eachItemIsAnIndependentAgentMissionWithPauseResumeForkAnd")}
         metrics={[
-          { label: L("任务", "Missions"), value: String(missions.length) },
-          { label: L("运行中", "Running"), value: String(runningCount) },
-          { label: L("待确认", "Needs review"), value: String(waitingCount) },
-          { label: L("当前任务确认", "Current gates"), value: String(selectedMissionPendingRequests.length) },
+          { label: L("generated.missions"), value: String(missions.length) },
+          { label: L("generated.running"), value: String(runningCount) },
+          { label: L("generated.needsReview.a45e4822"), value: String(waitingCount) },
+          { label: L("generated.currentGates"), value: String(selectedMissionPendingRequests.length) },
         ]}
         actions={
           <Space>
             <Button onClick={onRefresh}>{t("common.refresh")}</Button>
             <Button type="primary" icon={<MessageOutlined />} onClick={onOpenCockpit}>
-              {selectedMission ? L("打开当前会话", "Open conversation") : L("新建 Agent 会话", "New Agent conversation")}
+              {selectedMission ? L("generated.openConversation.a62df364") : L("generated.newAgentConversation")}
             </Button>
           </Space>
         }
       />
 
-      <Panel title={L("任务列表", "Missions")} eyebrow={L("面向用户的执行目标", "User-facing objectives")} span="span-12">
+      <Panel title={L("generated.missions.66e29b68")} eyebrow={L("generated.userFacingObjectives")} span="span-12">
         {missions.length ? (
-          <List
-            className="mission-list"
-            dataSource={missions}
-            rowKey="mission_id"
-            renderItem={(mission) => {
+          <div className="mission-list" role="list">
+            {missions.map((mission) => {
               const selected = mission.mission_id === selectedMissionId;
               const missionPending = selected
                 ? selectedMissionPendingRequests.length
@@ -134,27 +128,27 @@ export function TaskCenterPage({
                   : 0;
               const resultWorkspace: WorkspaceTarget = mission.mission_type === "host_pentest" ? "host" : "assets";
               return (
-                <List.Item className="mission-list-item">
+                <div className="mission-list-item" role="listitem" key={mission.mission_id}>
                   <Card className={`mission-card ${selected ? "selected" : ""}`} size="small">
                     <Flex className="mission-card-layout" justify="space-between" align="center" gap={20}>
                       <Button
                         type="text"
                         className="mission-card-main"
-                        onClick={() => runAction(() => onSelectMission(mission), L("切换任务失败", "Switch mission failed"))}
+                        onClick={() => runAction(() => onSelectMission(mission), L("generated.switchMissionFailed"))}
                       >
                         <Flex align="center" gap={10} wrap>
                           <Title level={5}>{compact(missionProductTitle(mission, L), 96)}</Title>
                           <Badge tone={runtimeTaskTone(mission.status)}>{shortStatusLabel(mission.status)}</Badge>
                           <Badge tone={mission.mission_type === "host_pentest" ? "ready" : "neutral"}>
-                            {mission.mission_type === "host_pentest" ? L("Host 深测", "Host pentest") : L("资产与 Web", "Assets & Web")}
+                            {mission.mission_type === "host_pentest" ? L("generated.hostPentest") : L("generated.assetsWeb")}
                           </Badge>
                         </Flex>
                         <Text type="secondary">{compact(missionProductObjective(mission, L), 180)}</Text>
                         <Space size={14} wrap className="mission-card-meta">
                           <Text type="secondary">{formatTime(mission.updated_at)}</Text>
-                          <Text type="secondary">{L(`${mission.evidence_refs.length} 条证据`, `${mission.evidence_refs.length} evidence`)}</Text>
-                          <Text type="secondary">{L(`${mission.skill_refs.length} 个 Skills`, `${mission.skill_refs.length} skills`)}</Text>
-                          {missionPending ? <Text type="warning">{L(`${missionPending} 项等待确认`, `${missionPending} awaiting review`)}</Text> : null}
+                          <Text type="secondary">{L("generated.evidence.04705257", { value1: mission.evidence_refs.length })}</Text>
+                          <Text type="secondary">{L("generated.skills.2d0474f0", { value1: mission.skill_refs.length })}</Text>
+                          {missionPending ? <Text type="warning">{L("generated.awaitingReview", { value1: missionPending })}</Text> : null}
                         </Space>
                       </Button>
                       <Space className="mission-card-actions" wrap>
@@ -164,35 +158,35 @@ export function TaskCenterPage({
                           onClick={() => runAction(async () => {
                             await onSelectMission(mission);
                             onOpenCockpit();
-                          }, L("打开任务失败", "Open mission failed"))}
+                          }, L("generated.openMissionFailed"))}
                         >
-                          {L("会话", "Conversation")}
+                          {L("generated.conversation")}
                         </Button>
                         <Button icon={mission.mission_type === "host_pentest" ? <PlayCircleOutlined /> : undefined} onClick={() => {
                           void runAction(async () => {
                             await onSelectMission(mission);
                             onOpenWorkspace(resultWorkspace);
-                          }, L("打开阶段结果失败", "Open stage result failed"));
+                          }, L("generated.openStageResultFailed"));
                         }}>
-                          {L("结果", "Results")}
+                          {L("generated.results")}
                         </Button>
-                        <Button icon={<FileTextOutlined />} disabled={!mission.report_id} onClick={() => runAction(() => onOpenReport(mission), L("打开报告失败", "Open report failed"))}>
-                          {L("报告", "Report")}
+                        <Button icon={<FileTextOutlined />} disabled={!mission.report_id} onClick={() => runAction(() => onOpenReport(mission), L("generated.openReportViewFailed"))}>
+                          {L("generated.reportView")}
                         </Button>
                       </Space>
                     </Flex>
                   </Card>
-                </List.Item>
+                </div>
               );
-            }}
-          />
+            })}
+          </div>
         ) : (
-          <Empty>{L("还没有任务。请在 Agent 对话中输入授权域名、URL、CIDR、IP 或端口。", "No missions yet. Enter an authorized domain, URL, CIDR, IP or port in Agent Chat.")}</Empty>
+          <Empty>{L("generated.noMissionsYetEnterAnAuthorizedDomainUrlCidrIpOrPort")}</Empty>
         )}
       </Panel>
 
       {selectedMission && missionDetail ? (
-        <Panel title={L("当前任务", "Current mission")} eyebrow={phaseLabel(selectedMission.mission_type, L)} span="span-12">
+        <Panel title={L("generated.currentMission")} eyebrow={phaseLabel(selectedMission.mission_type, L)} span="span-12">
           <Flex className="mission-focus" vertical gap={16}>
             <Flex justify="space-between" align="center" gap={16} wrap>
               <div>
@@ -202,27 +196,27 @@ export function TaskCenterPage({
               <Space wrap>
                 {selectedMissionPendingRequests.length ? (
                   <Button type="primary" icon={<MessageOutlined />} onClick={onOpenCockpit}>
-                    {L("处理人工确认", "Review Human Gate")}
+                    {L("generated.reviewHumanGate")}
                   </Button>
                 ) : controls.canContinue ? (
-                  <Button type="primary" icon={<PlayCircleOutlined />} onClick={() => runAction(onContinueSession, L("继续任务失败", "Continue mission failed"))}>{L("继续", "Continue")}</Button>
+                  <Button type="primary" icon={<PlayCircleOutlined />} onClick={() => runAction(onContinueSession, L("generated.continueMissionFailed"))}>{L("generated.continue.e52f972c")}</Button>
                 ) : (
-                  <Button icon={<PauseOutlined />} disabled={!controls.canPause} onClick={() => runAction(onPauseSession, L("暂停任务失败", "Pause mission failed"))}>{L("暂停", "Pause")}</Button>
+                  <Button icon={<PauseOutlined />} disabled={!controls.canPause} onClick={() => runAction(onPauseSession, L("generated.pauseMissionFailed"))}>{L("generated.pause")}</Button>
                 )}
-                <Button icon={<BranchesOutlined />} disabled={!controls.canFork} onClick={() => runAction(() => onForkSession(selectedRuntimeSession?.root_task_id), L("分叉任务失败", "Fork mission failed"))}>{L("从检查点分叉", "Fork checkpoint")}</Button>
+                <Button icon={<BranchesOutlined />} disabled={!controls.canFork} onClick={() => runAction(() => onForkSession(selectedRuntimeSession?.root_task_id), L("generated.forkMissionFailed"))}>{L("generated.forkCheckpoint")}</Button>
               </Space>
             </Flex>
 
             {missionDetail.conversations.length > 1 ? (
               <div className="mission-conversation-branches">
-                <Text strong>{L("会话分支", "Conversation branches")}</Text>
+                <Text strong>{L("generated.conversationBranches")}</Text>
                 <Space wrap>
                   {missionDetail.conversations.map((conversation) => (
                     <Button
                       key={conversation.conversation_id}
                       type={conversation.conversation_id === selectedConversationId ? "primary" : "default"}
                       icon={conversation.conversation_type === "branch" ? <BranchesOutlined /> : <MessageOutlined />}
-                      onClick={() => runAction(() => onSelectConversation(conversation), L("切换会话分支失败", "Switch branch failed"))}
+                      onClick={() => runAction(() => onSelectConversation(conversation), L("generated.switchBranchFailed"))}
                     >
                       {compact(
                         conversationRecordProductTitle(
@@ -242,7 +236,7 @@ export function TaskCenterPage({
         </Panel>
       ) : null}
 
-      <AdvancedSection title={L("开发者诊断", "Developer diagnostics")} description={L("查看 LangGraph checkpoint、Runtime 调度和会话恢复原始状态。", "Inspect raw LangGraph checkpoints, Runtime scheduling and session recovery state.")} className="span-12 runtime-advanced-section">
+      <AdvancedSection title={L("generated.developerDiagnostics")} description={L("generated.inspectRawLanggraphCheckpointsRuntimeSchedulingAndSessionRecoveryState")} className="span-12 runtime-advanced-section">
         <GraphRuntimeTraceCard L={L} latestRun={latestAgentGraphRun} runs={agentGraphRuns} onOpenGates={onOpenCockpit} />
         <SessionCockpitCard {...sessionCockpitProps} />
       </AdvancedSection>

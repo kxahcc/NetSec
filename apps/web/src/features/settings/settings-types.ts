@@ -19,7 +19,7 @@ import type {
   ToolAvailability,
 } from "../../types";
 
-export type L10n = (zh: string, en: string) => string;
+export type L10n = (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
 export type Translator = (key: string) => string;
 export type RunAction = (action: () => Promise<unknown> | unknown, label?: string) => void;
 
@@ -91,6 +91,7 @@ export type McpToolCallForm = {
   argumentsJson: string;
   dryRun: boolean;
   confirmed: boolean;
+  riskMode: string;
   timeoutSeconds: string;
   reason: string;
 };
@@ -150,6 +151,7 @@ export type SettingsPageProps = {
   setMcpToolSchemaForm: Dispatch<SetStateAction<McpToolSchemaForm>>;
   mcpToolCallForm: McpToolCallForm;
   setMcpToolCallForm: Dispatch<SetStateAction<McpToolCallForm>>;
+  mcpToolCallResult: MCPExternalToolCallResponse | null;
   mcpSchemaReviewStatuses: string[];
   knowledgeCatalog: KnowledgeCatalogEntry[];
   knowledgeHits: KnowledgeSearchHit[];

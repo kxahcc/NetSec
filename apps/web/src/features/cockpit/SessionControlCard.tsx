@@ -43,26 +43,26 @@ export function SessionControlCard({
     <section className="inspector-card session-control-card">
       <div className="inspector-head">
         <div>
-          <p className="eyebrow">{L("任务控制", "Task controls")}</p>
+          <p className="eyebrow">{L("generated.taskControls")}</p>
           <h3>
             {waitingForUser
-              ? L("处理确认或创建分支", "Review decision or fork")
-              : L("暂停、继续或分叉", "Pause, continue or fork")}
+              ? L("generated.reviewDecisionOrFork")
+              : L("generated.pauseContinueOrFork")}
           </h3>
         </div>
         <Badge tone={sessionStatus ? runtimeTaskTone(sessionStatus) : "neutral"}>
-          {sessionStatus ? statusLabel(sessionStatus, L) : L("未启动", "Not started")}
+          {sessionStatus ? statusLabel(sessionStatus, L) : L("generated.notStarted.0537d507")}
         </Badge>
       </div>
       <div className="inspector-actions">
         {waitingForUser ? (
-          <Button disabled>{L("请先处理上方确认", "Review the decision above")}</Button>
+          <Button disabled>{L("generated.reviewTheDecisionAbove")}</Button>
         ) : canContinue ? (
-          <Button type="primary" icon={<PlayCircleOutlined />} onClick={onContinue}>{L("继续任务", "Continue")}</Button>
+          <Button type="primary" icon={<PlayCircleOutlined />} onClick={onContinue}>{L("generated.continue.3dc93754")}</Button>
         ) : (
-          <Button disabled={!canPause} icon={<PauseCircleOutlined />} onClick={onPause}>{L("暂停任务", "Pause")}</Button>
+          <Button disabled={!canPause} icon={<PauseCircleOutlined />} onClick={onPause}>{L("generated.pause.90123d84")}</Button>
         )}
-        <Button disabled={!canFork} icon={<BranchesOutlined />} onClick={() => onFork(focusTask?.task_id)}>{L("创建分支", "Fork")}</Button>
+        <Button disabled={!canFork} icon={<BranchesOutlined />} onClick={() => onFork(focusTask?.task_id)}>{L("generated.fork.8b3b6d10")}</Button>
       </div>
     </section>
   );

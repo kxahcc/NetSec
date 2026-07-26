@@ -37,3 +37,25 @@ def test_redact_text_handles_python_bytes_token_repr() -> None:
 
     assert "TEMPQq" not in redacted
     assert "b'token': b'[REDACTED]'" in redacted
+
+
+def test_redaction_preserves_integrity_hashes_but_not_credential_hashes() -> None:
+    redacted = redact_secrets(
+        {
+            "snapshot_hashes": {"config.json": "a" * 64},
+            "artifact_hash": "sha256:" + "b" * 64,
+            "tool_manifest_hashes": ["c" * 64],
+            "tool_runtime_manifest_hash": "e" * 64,
+            "content_sha256": "d" * 64,
+            "password_hash": "credential-digest",
+            "ntlm_hash": "sensitive-credential-material",
+        }
+    )
+
+    assert redacted["snapshot_hashes"]["config.json"] == "a" * 64
+    assert redacted["artifact_hash"].startswith("sha256:")
+    assert redacted["tool_manifest_hashes"] == ["c" * 64]
+    assert redacted["tool_runtime_manifest_hash"] == "e" * 64
+    assert redacted["content_sha256"] == "d" * 64
+    assert redacted["password_hash"] == "[REDACTED]"
+    assert redacted["ntlm_hash"] == "[REDACTED]"

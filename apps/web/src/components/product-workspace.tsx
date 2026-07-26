@@ -61,7 +61,7 @@ export function WorkspaceOverview({
 
 export function InfoHint({ text }: { text: string }) {
   return (
-    <Tooltip title={text} placement="topRight" overlayClassName="product-info-tooltip">
+    <Tooltip title={text} placement="topRight" classNames={{ root: "product-info-tooltip" }}>
       <InfoCircleOutlined
         className="info-hint"
         role="img"

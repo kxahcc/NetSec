@@ -6,7 +6,6 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "host-agent"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "web-intel-agent"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "skill-service"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowledge-service"))
@@ -28,9 +27,10 @@ def test_control_plane_cli_defaults_to_loopback() -> None:
     settings = settings_from_args(parser.parse_args([]))
 
     assert settings.host == "127.0.0.1"
-    assert settings.port == 8765
+    assert settings.port == 8000
     require_safe_bind(settings)
-    assert settings.database_url is None
+    assert settings.database_url is not None
+    assert settings.database_url.startswith("sqlite:///")
 
 
 def test_control_plane_cli_blocks_external_bind_without_auth() -> None:
@@ -237,11 +237,11 @@ def _write_worker_pool_service_home(root: Path, engagement_id: str) -> None:
         encoding="utf-8",
     )
     (root / ".config" / "netsec-agent" / "v2-worker-pool" / f"{engagement_id}.env").write_text(
-        "NETSEC_V2_CONTROL_PLANE_URL=http://127.0.0.1:8765\n",
+        "NETSEC_V2_CONTROL_PLANE_URL=http://127.0.0.1:8000\n",
         encoding="utf-8",
     )
     (root / ".config" / "netsec-agent" / "v2-agent-worker" / f"{engagement_id}.env").write_text(
-        "NETSEC_V2_CONTROL_PLANE_URL=http://127.0.0.1:8765\n",
+        "NETSEC_V2_CONTROL_PLANE_URL=http://127.0.0.1:8000\n",
         encoding="utf-8",
     )
 
@@ -266,7 +266,7 @@ def test_worker_pool_runner_ticks_until_skip() -> None:
 
     summary = run_worker_pool_runner(
         WorkerPoolRunnerConfig(
-            control_plane_url="http://127.0.0.1:8765/",
+            control_plane_url="http://127.0.0.1:8000/",
             engagement_id="eng runner 1",
             runner_id="unit-runner-1",
             interval_seconds=0,
@@ -309,7 +309,7 @@ def test_worker_pool_runner_records_operator_interrupt_before_exit() -> None:
 
     summary = run_worker_pool_runner(
         WorkerPoolRunnerConfig(
-            control_plane_url="http://127.0.0.1:8765",
+            control_plane_url="http://127.0.0.1:8000",
             engagement_id="eng runner interrupt",
             runner_id="interrupt-runner-1",
             interval_seconds=1,
@@ -351,7 +351,7 @@ def test_control_plane_cli_accepts_worker_pool_runner_mode(monkeypatch: pytest.M
             "--worker-pool-run",
             "eng-cli-worker-pool-1",
             "--control-plane-url",
-            "http://127.0.0.1:8765",
+            "http://127.0.0.1:8000",
             "--worker-pool-max-ticks",
             "2",
             "--worker-pool-interval",
@@ -516,7 +516,7 @@ def test_control_plane_cli_accepts_worker_pool_service_preflight(
             "--worker-pool-preflight",
             "eng-cli-preflight-1",
             "--control-plane-url",
-            "http://127.0.0.1:8765",
+            "http://127.0.0.1:8000",
             "--worker-pool-preflight-repo",
             str(tmp_path / "repo"),
             "--worker-pool-preflight-home",

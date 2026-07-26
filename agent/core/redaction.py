@@ -48,6 +48,28 @@ SECRET_KEY_SUFFIXES = (
     "_ntlm_hash",
 )
 
+# Integrity and traceability digests are public metadata, not credentials.
+# Keep this allowlist explicit so generic credential fields such as
+# password_hash/token_hash remain redacted while evidence and checkpoint
+# references stay usable by recovery, report and resource-read flows.
+NON_SECRET_INTEGRITY_KEYS = {
+    "artifact_hash",
+    "artifact_hashes",
+    "body_hash",
+    "content_hash",
+    "context_hash",
+    "file_hash",
+    "input_hash",
+    "manifest_hash",
+    "message_hash",
+    "metadata_hash",
+    "output_hash",
+    "snapshot_hashes",
+    "source_hash",
+    "tool_runtime_manifest_hash",
+    "tool_manifest_hashes",
+}
+
 ANSI_CSI_RE = re.compile(r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]")
 ANSI_OSC_RE = re.compile(r"\x1b\][^\x07]*(?:\x07|\x1b\\)")
 ANSI_ESCAPED_CSI_RE = re.compile(r"(?:\\x1b|\\u001b|\\033)\[[0-?]*[ -/]*[@-~]", re.IGNORECASE)
@@ -80,6 +102,8 @@ def redact_secrets(value: Any) -> Any:
 
 def _looks_secret_key(key: str) -> bool:
     normalized = key.lower().replace("-", "_")
+    if normalized in NON_SECRET_INTEGRITY_KEYS or normalized.endswith("_sha256"):
+        return False
     return normalized in SECRET_EXACT_KEYS or normalized.endswith(SECRET_KEY_SUFFIXES)
 
 

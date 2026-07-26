@@ -12,7 +12,6 @@ from fastapi.testclient import TestClient
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
-sys.path.insert(0, str(ROOT / "services" / "host-agent"))
 sys.path.insert(0, str(ROOT / "services" / "web-intel-agent"))
 sys.path.insert(0, str(ROOT / "services" / "skill-service"))
 sys.path.insert(0, str(ROOT / "services" / "knowledge-service"))
@@ -52,13 +51,17 @@ from netsec_agent_framework.langchain_adapters import (  # noqa: E402
     build_tool_runtime_langchain_tools,
 )
 from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore, ServerSettings, create_app  # noqa: E402
+from netsec_control_plane.mcp_config import LocalMCPConnectorConfigStore  # noqa: E402
+from netsec_control_plane.mcp_tool_call import MCPExternalToolTransportResult  # noqa: E402
 from netsec_control_plane.host_scheduler import HostRunLaunch, HostRunLaunchResult  # noqa: E402
 from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     AgentWorkerRunnerConfig,
+    _build_task_provider,
     _failure_category_for_output,
     _tool_result_is_error,
     run_agent_worker_runner,
 )
+from agent.llm.recorded import RecordedReplayProvider  # noqa: E402
 from agent.core.models import ToolOutput  # noqa: E402
 from agent.storage.session import SessionStore  # noqa: E402
 from netsec_v2_contracts import (  # noqa: E402
@@ -97,6 +100,18 @@ class _TestClientJsonHttp:
         response = self.client.get(path)
         assert response.status_code < 400, response.text
         return response.json()
+
+
+class _StaticModelStatusJsonHttp:
+    def __init__(self, payload: dict) -> None:
+        self.payload = payload
+
+    def post_json(self, path: str, payload: dict) -> dict:
+        raise AssertionError(f"unexpected POST {path}")
+
+    def get_json(self, path: str) -> dict:
+        assert path == "/model-provider"
+        return self.payload
 
 
 class _FakeHostRunExecutor:
@@ -369,7 +384,7 @@ def test_framework_stack_status_and_graph_spec_are_explicit() -> None:
     assert graph.checkpoint_policy["persistence_backend"] == "langgraph_checkpointer_plus_netsec_session_store"
     assert {item["lane_id"] for item in graph.state_lanes} >= {"scope_and_policy", "tool_runtime", "evidence_and_artifacts"}
     assert {item["gate_type"] for item in graph.human_interrupts} >= {"scope_confirmation", "target_selection", "high_risk_action"}
-    assert "V1 Host Agent" in plan.host_stage_policy
+    assert "unified V2 Host" in plan.host_stage_policy
     assert any("Host Pentest L1/L2/L3" in item for item in plan.migrate_to_langgraph)
     assert any("Tool Runtime bootstrap tools" in item for item in plan.migrate_to_langchain)
 
@@ -519,7 +534,7 @@ def test_host_stage_routes_command_l4_l5_repair_actions() -> None:
         {"risk_mode": "safe_mode", "command_primitive_refs": ["command_primitive:verified"]}
     ) == "host_evidence_judge"
     assert _route_after_l4({"risk_mode": "open_mode", "l4_control_refs": ["l4_control:verified"]}) == "l5_impact_validation"
-    assert _route_after_l4({"risk_mode": "manual_review", "l4_control_refs": ["l4_control:verified"]}) == "host_evidence_judge"
+    assert _route_after_l4({"risk_mode": "manual_review", "l4_control_refs": ["l4_control:verified"]}) == "l5_impact_validation"
     assert _route_after_host_evidence({"repair_actions": ["repair_command_primitive"]}) == "command_primitive_verification"
     assert _route_after_host_evidence({"repair_actions": ["repair_l4_control"]}) == "l4_control_validation"
     assert _route_after_host_evidence({"repair_actions": ["repair_l5_impact"]}) == "l5_impact_validation"
@@ -554,7 +569,7 @@ def test_host_node_execution_envelope_models_react_tool_loop_and_deferred_resour
         objective="verify command primitive from current PoC strategy",
         context_plan_summary={
             "tool_preflight": {
-                "bootstrap_tool_ids": ["tool_search", "tool_detail", "resource_read", "prompt_get", "tool_call"],
+                "bootstrap_tool_ids": ["tool_search", "tool_detail", "resource_read", "prompt_get", "online_search", "tool_call"],
                 "native_callable_tool_ids": ["metasploit_run_module", "kali_bash_exec"],
                 "gated_tool_ids": ["metasploit_run_module"],
             },
@@ -614,7 +629,7 @@ def test_runtime_task_execution_envelope_covers_web_and_shared_workers() -> None
             "planner_strategy": "pinned_hot_retrieved_deferred",
             "query_focus": ["django", "admin", "api"],
             "tool_preflight": {
-                "bootstrap_tool_ids": ["tool_search", "tool_detail", "resource_read", "prompt_get", "tool_call"],
+                "bootstrap_tool_ids": ["tool_search", "tool_detail", "resource_read", "prompt_get", "online_search", "tool_call"],
                 "native_callable_tool_ids": ["katana_crawl", "httpx_probe"],
             },
             "llm_contract": {"max_tool_calls": 5, "context_budget_tokens": 64000},
@@ -624,7 +639,7 @@ def test_runtime_task_execution_envelope_covers_web_and_shared_workers() -> None
             "system_prompt_preview": "system",
             "task_prompt_preview": "task",
             "tool_contract": {
-                "bootstrap_tool_ids": ["tool_search", "tool_detail", "resource_read", "prompt_get", "tool_call"],
+                "bootstrap_tool_ids": ["tool_search", "tool_detail", "resource_read", "prompt_get", "online_search", "tool_call"],
                 "native_callable_tool_ids": ["httpx_probe", "katana_crawl"],
             },
             "compression_policy": {"strategy": "pinned_hot_retrieved_deferred"},
@@ -906,7 +921,7 @@ def test_langchain_context_assembly_chain_builds_cited_prompt_envelope() -> None
                 "objective": "host_pentest nginx validation",
                 "query_focus": ["nginx", "management exposure"],
                 "tool_preflight": {
-                    "bootstrap_tool_ids": ["tool_search", "tool_detail", "resource_read", "prompt_get", "tool_call"],
+                    "bootstrap_tool_ids": ["tool_search", "tool_detail", "resource_read", "prompt_get", "online_search", "tool_call"],
                     "native_callable_tool_ids": ["kali_bash_exec", "nmap_scan"],
                     "missing_required_tool_ids": [],
                     "gated_tool_ids": ["metasploit_run_module"],
@@ -1092,7 +1107,6 @@ def test_engagement_backed_graph_state_reaches_host_stage_with_refs(tmp_path: Pa
             run_id="host-framework-1",
             engagement_id=engagement.engagement_id,
             handoff=handoff,
-            invocation_command=("python", "-m", "agent", "run", "--target", "www.example.test"),
         )
     )
     store.append_event(
@@ -1258,7 +1272,7 @@ def test_engagement_graph_binding_handler_mode_does_not_materialize_runtime_task
     )
 
 
-def test_engagement_graph_post_dispatch_runs_bounded_safe_worker_loop() -> None:
+def test_engagement_graph_materializes_work_without_deterministic_post_dispatch() -> None:
     store = InMemoryControlPlaneStore()
     client = TestClient(
         create_app(
@@ -1288,14 +1302,7 @@ def test_engagement_graph_post_dispatch_runs_bounded_safe_worker_loop() -> None:
         json={
             "max_nodes": 4,
             "actor_id": "operator",
-            "reason": "unit test production graph with post-dispatch",
-            "post_graph_dispatch": {
-                "enabled": True,
-                "dry_run": True,
-                "max_rounds": 2,
-                "max_tasks": 8,
-                "reason": "unit test bounded safe loop",
-            },
+            "reason": "unit test authoritative production graph",
         },
     )
     events = client.get("/engagements/eng-framework-post-dispatch-1/events").json()["events"]
@@ -1304,30 +1311,19 @@ def test_engagement_graph_post_dispatch_runs_bounded_safe_worker_loop() -> None:
     payload = response.json()
     graph_run = payload["graph_run"]
     assert graph_run["dry_run"] is False
-    post_dispatch = payload["post_graph_dispatch"]
-    assert post_dispatch["schema_version"] == "netsec.engagement_agent_graph_post_dispatch/1"
+    assert "post_graph_dispatch" not in payload
     if not detect_agent_framework_stack().ready:
         assert graph_run["status"] == "blocked"
-        assert post_dispatch["skipped"] is True
-        assert post_dispatch["skipped_reason"] == "graph_run_not_completed"
-        assert any(event["event_type"] == "agent_framework.graph_post_dispatch_skipped" for event in events)
         return
 
-    assert post_dispatch["skipped"] is False
-    assert post_dispatch["state_after_dispatch"]["global_state"]["engagement_id"] == "eng-framework-post-dispatch-1"
-    loop = post_dispatch["loop"]
-    assert loop["metrics"]["round_count"] >= 1
-    assert loop["metrics"]["executed_task_count"] >= 1
-    result_worker_kinds = {
-        result["worker_kind"] for dispatch in loop["dispatches"] for result in dispatch["task_results"]
-    }
-    assert "host_pentest" not in result_worker_kinds
-    assert {"web_surface", "technology_waf"} & result_worker_kinds
-    assert any(event["event_type"] == "agent_runtime.dispatch_loop_completed" for event in events)
-    assert any(event["event_type"] == "agent_framework.graph_post_dispatch_completed" for event in events)
+    task_events = [event for event in events if event["event_type"] == "agent_runtime.task_created"]
+    assert task_events
+    assert any(event["payload"].get("source") == "agent_framework_service_handler" for event in task_events)
+    assert not any(event["event_type"].startswith("agent_runtime.dispatch") for event in events)
+    assert not any(event["event_type"] == "agent_runtime.worker_reported" for event in events)
 
 
-def test_engagement_graph_post_dispatch_prepares_host_handoff_without_starting_runtime() -> None:
+def test_engagement_graph_leaves_host_handoff_for_production_agent_worker() -> None:
     store = InMemoryControlPlaneStore()
     client = TestClient(
         create_app(
@@ -1393,16 +1389,9 @@ def test_engagement_graph_post_dispatch_prepares_host_handoff_without_starting_r
     response = client.post(
         "/engagements/eng-framework-post-handoff-1/agent-framework/graph:run",
         json={
-            "max_nodes": 3,
+            "max_nodes": 12,
             "actor_id": "operator",
-            "reason": "unit test production graph with host handoff post-dispatch",
-            "post_graph_dispatch": {
-                "enabled": True,
-                "dry_run": True,
-                "max_rounds": 2,
-                "max_tasks": 4,
-                "reason": "unit test host handoff safe loop",
-            },
+            "reason": "unit test production graph with Agent Worker-owned host handoff",
         },
     )
     events = client.get("/engagements/eng-framework-post-handoff-1/events").json()["events"]
@@ -1410,34 +1399,19 @@ def test_engagement_graph_post_dispatch_prepares_host_handoff_without_starting_r
     assert response.status_code == 200
     payload = response.json()
     graph_run = payload["graph_run"]
-    post_dispatch = payload["post_graph_dispatch"]
+    assert "post_graph_dispatch" not in payload
     if not detect_agent_framework_stack().ready:
         assert graph_run["status"] == "blocked"
-        assert post_dispatch["skipped"] is True
         return
 
-    loop = post_dispatch["loop"]
-    assert post_dispatch["state_after_dispatch"]["global_state"]["host_run_ids"]
-    result_worker_kinds = {
-        result["worker_kind"] for dispatch in loop["dispatches"] for result in dispatch["task_results"]
-    }
-    assert "host_handoff" in result_worker_kinds
-    assert "host_pentest" not in result_worker_kinds
+    runtime = client.get("/engagements/eng-framework-post-handoff-1/agent-runtime").json()
+    handoff_tasks = [task for task in runtime["tasks"] if task["worker_kind"] == "host_handoff"]
+    assert handoff_tasks
+    assert all(task["status"] in {"planned", "ready"} for task in handoff_tasks)
     host_runs = client.get("/engagements/eng-framework-post-handoff-1/host-runs").json()["host_runs"]
-    assert len(host_runs) == 1
-    assert host_runs[0]["status"] == "prepared"
-    assert host_runs[0]["execution_requested"] is False
-    assert any(event["event_type"] == "agent_runtime.host_handoff_prepared" for event in events)
-    assert any(event["event_type"] == "agent_runtime.host_stage_materialized" for event in events)
-    assert any(event["event_type"] == "host_runs.prepared" for event in events)
-    stage_tasks = [
-        task
-        for task in post_dispatch["loop"]["snapshot"]["tasks"]
-        if task["host_run_id"] == host_runs[0]["run_id"]
-        and task["metadata"].get("source") == "host_stage_langgraph_materializer"
-    ]
-    assert stage_tasks
-    assert any(task["metadata"].get("host_stage_node") == "host_context_bootstrap" for task in stage_tasks)
+    assert host_runs == []
+    assert not any(event["event_type"].startswith("agent_runtime.dispatch") for event in events)
+    assert not any(event["event_type"] == "host_runs.prepared" for event in events)
 
 
 def test_host_stage_framework_state_materializes_langgraph_child_tasks() -> None:
@@ -1648,10 +1622,11 @@ def test_host_stage_framework_run_executes_coordinator_and_reports_node_results(
     assert payload["node_executions"][1]["tool_intent_count"] >= 1
     assert payload["node_executions"][1]["reflection_required"] is False
     assert not payload["node_executions"][1]["blockers"]
-    assert payload["state"]["state"]["phase"] == "host_high_risk_gate"
-    assert payload["state"]["state"]["status"] == "waiting_user"
-    assert payload["state"]["state"]["metadata"]["pending_action_request_gate_type"] == "high_risk_action"
-    assert payload["state"]["state"]["metadata"]["latest_host_stage_node"] == "poc_strategy_selection"
+    assert payload["state"]["state"]["phase"] == "l2_hypothesis_generation"
+    assert payload["state"]["state"]["status"] == "repairing"
+    assert "host_l2_work_order_refs_missing" in payload["state"]["state"]["blockers"]
+    assert payload["state"]["state"]["metadata"]["latest_host_stage_node"] == "l2_hypothesis_generation"
+    assert payload["state"]["state"]["metadata"]["latest_host_stage_node_status"] == "deferred"
     assert payload["state"]["state"]["metrics"]["tool_loop_turn_count"] >= 2
     assert payload["state"]["state"]["metrics"]["projected_tool_loop_turn_count"] >= 2
     assert payload["state"]["state"]["metadata"]["latest_tool_loop_projection"] is True
@@ -1701,7 +1676,7 @@ def test_host_stage_framework_run_executes_coordinator_and_reports_node_results(
     assert refreshed_state["state"]["metrics"]["real_tool_loop_turn_count"] == 0
 
 
-def test_explicit_host_pentest_dispatch_executes_host_stage_task_without_starting_runtime() -> None:
+def test_maintenance_dispatch_cannot_execute_agent_worker_owned_host_stage_task() -> None:
     store = InMemoryControlPlaneStore()
     client = TestClient(
         create_app(
@@ -1734,14 +1709,21 @@ def test_explicit_host_pentest_dispatch_executes_host_stage_task_without_startin
     )
     assert response.status_code == 200
     payload = response.json()
-    assert payload["claimed_task_ids"]
-    assert payload["executed_task_ids"] == payload["claimed_task_ids"]
-    assert payload["task_results"][0]["worker_kind"] == "host_pentest"
-    assert payload["task_results"][0]["metadata"]["host_stage_dispatch_worker"] is True
-    assert payload["task_results"][0]["metadata"]["agent_execution_envelope_id"]
-    assert payload["task_results"][0]["metadata"]["observation_feedback_id"]
-    assert payload["task_results"][0]["status"] == "waiting_user"
-    assert "host_runtime_start_required" in payload["task_results"][0]["blockers"]
+    assert payload["claimed_task_ids"] == []
+    assert payload["executed_task_ids"] == []
+    assert payload["task_results"] == []
+    assert payload["metrics"]["executed_task_count"] == 0
+    assert payload["metrics"]["filtered_worker_kind_count"] == 0
+    assert payload["decision"]["stop_reason_hint"] == "no_claimable_safe_worker"
+    runtime = client.get("/engagements/eng-host-stage-dispatch-1/agent-runtime").json()
+    stage_tasks = [
+        task
+        for task in runtime["tasks"]
+        if task["host_run_id"] == run_id and task["metadata"].get("source") == "host_stage_langgraph_materializer"
+    ]
+    assert stage_tasks
+    assert all(task["metadata"]["execution_owner"] == "agent_worker" for task in stage_tasks)
+    assert all(task["lease"] is None for task in stage_tasks)
     host_runs = client.get("/engagements/eng-host-stage-dispatch-1/host-runs").json()["host_runs"]
     assert host_runs[0]["run_id"] == run_id
     assert host_runs[0]["status"] == "prepared"
@@ -2580,10 +2562,10 @@ def test_host_stage_checkpoint_resume_node_prepares_local_resume_when_approved(t
     assert payload["node_executions"][0]["status"] == "completed"
     resumed = store.get_host_run(engagement_id, run_id)
     assert resumed.status == HostRunStatus.PREPARED
-    assert "runs" in resumed.invocation_command
-    assert "resume" in resumed.invocation_command
-    assert latest_checkpoint["checkpoint_id"] in resumed.invocation_command
-    assert "--target" not in resumed.invocation_command
+    assert resumed.execution_backend == "langgraph_agent_worker"
+    assert resumed.graph_entrypoint == "host_context_bootstrap"
+    assert resumed.resume_checkpoint_id == latest_checkpoint["checkpoint_id"]
+    assert resumed.execution_requested is False
 
 
 def test_host_l3_candidate_without_evidence_ref_is_deferred() -> None:
@@ -3103,6 +3085,20 @@ def test_agent_worker_runner_dry_run_executes_control_plane_tool_loop() -> None:
         )
     )
     store.create_engagement(EngagementCreateRequest(engagement_id="eng-agent-worker-runner-1", root_domains=("example.test",)))
+    ingestion = store.ingest_discovered_assets(
+        "eng-agent-worker-runner-1",
+        (
+            DiscoveredAsset(
+                asset_type=AssetType.ROOT_DOMAIN,
+                value="example.test",
+                source_id="operator-scope",
+                source_type="operator_scope",
+            ),
+        ),
+        actor="operator",
+    )
+    asset_id = ingestion.assets[0].asset_id
+    store.approve_assets("eng-agent-worker-runner-1", (asset_id,), actor_id="operator")
     created = client.post(
         "/engagements/eng-agent-worker-runner-1/agent-runtime/tasks",
         json={
@@ -3111,6 +3107,7 @@ def test_agent_worker_runner_dry_run_executes_control_plane_tool_loop() -> None:
             "title": "Build Web surface from approved context",
             "objective": "Dry-run the production Agent worker loop and record compact tool observations.",
             "priority": 90,
+            "target_asset_ids": [asset_id],
             "actor_id": "operator",
         },
     )
@@ -3185,6 +3182,60 @@ def test_agent_worker_runner_dry_run_executes_control_plane_tool_loop() -> None:
     final_task = next(task for task in runtime["tasks"] if task["task_id"] == task_id)
     assert final_task["status"] == "completed"
     assert final_task["lease"]["status"] == "released"
+    assessment = client.get("/engagements/eng-agent-worker-runner-1/web-assessment").json()
+    assert assessment["assessment_present"] is True
+    assert assessment["asset_ids"] == [asset_id]
+
+
+def test_agent_worker_uses_web_configured_recorded_replay_provider(tmp_path: Path) -> None:
+    replay_path = tmp_path / "web-configured-replay.json"
+    replay_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "netsec.recorded_llm_replay/1",
+                "turns": [
+                    {
+                        "match": {"worker_kind": "host_pentest", "node_id": "l2_hypothesis_generation"},
+                        "content": {"status": "completed", "summary": "replayed"},
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    client = _StaticModelStatusJsonHttp(
+        {
+            "model_provider": {
+                "provider": "recorded_replay",
+                "backend": "recorded_replay",
+                "resolved_backend": "recorded_replay",
+                "model": "recorded-agent-flow",
+                "base_url": str(replay_path),
+                "configured": True,
+            },
+            "role_profiles": [],
+        }
+    )
+
+    provider, metadata = _build_task_provider(
+        client,
+        AgentWorkerRunnerConfig(
+            control_plane_url="http://testserver",
+            engagement_id="eng-web-recorded-replay",
+            dry_run_llm=False,
+            allow_model_dry_run_fallback=False,
+        ),
+        task={"agent_role": "host_pentest", "worker_kind": "host_pentest"},
+        envelope={"node_id": "l2_hypothesis_generation", "phase": "stage2_host_pentest"},
+    )
+
+    assert isinstance(provider, RecordedReplayProvider)
+    assert provider.config.path == replay_path
+    assert provider.config.strict is False
+    assert metadata["provider"] == "recorded_replay"
+    assert metadata["resolved_backend"] == "recorded_replay"
+    assert metadata["recorded_replay_path"] == str(replay_path)
+    assert metadata["recorded_replay_strict"] is False
 
 
 def test_agent_worker_runner_recorded_replay_executes_multi_turn_tool_loop(tmp_path: Path) -> None:
@@ -3196,6 +3247,20 @@ def test_agent_worker_runner_recorded_replay_executes_multi_turn_tool_loop(tmp_p
         )
     )
     store.create_engagement(EngagementCreateRequest(engagement_id="eng-agent-worker-replay-1", root_domains=("example.test",)))
+    ingestion = store.ingest_discovered_assets(
+        "eng-agent-worker-replay-1",
+        (
+            DiscoveredAsset(
+                asset_type=AssetType.ROOT_DOMAIN,
+                value="example.test",
+                source_id="operator-scope",
+                source_type="operator_scope",
+            ),
+        ),
+        actor="operator",
+    )
+    asset_id = ingestion.assets[0].asset_id
+    store.approve_assets("eng-agent-worker-replay-1", (asset_id,), actor_id="operator")
     created = client.post(
         "/engagements/eng-agent-worker-replay-1/agent-runtime/tasks",
         json={
@@ -3204,6 +3269,7 @@ def test_agent_worker_runner_recorded_replay_executes_multi_turn_tool_loop(tmp_p
             "title": "Replay Web surface worker",
             "objective": "Replay a production-shaped multi-turn Agent worker loop.",
             "priority": 90,
+            "target_asset_ids": [asset_id],
             "actor_id": "operator",
         },
     )
@@ -3259,6 +3325,17 @@ def test_agent_worker_runner_recorded_replay_executes_multi_turn_tool_loop(tmp_p
                             "evidence_judgements": [],
                             "failure_attribution": {},
                             "repair_actions": [],
+                            "web_assessment": {
+                                "web_surface": {
+                                    "urls": ["https://example.test/"],
+                                    "observed_paths": ["/login"],
+                                    "technologies": ["nginx"],
+                                    "services": ["https:443"],
+                                },
+                                "relations": [],
+                                "candidate_findings": [],
+                                "evidence_refs": [],
+                            },
                         },
                         "usage": {"prompt_tokens": 530, "completion_tokens": 140},
                     },
@@ -3331,6 +3408,438 @@ def test_agent_worker_runner_recorded_replay_executes_multi_turn_tool_loop(tmp_p
     final_task = next(task for task in runtime["tasks"] if task["task_id"] == task_id)
     assert final_task["status"] == "completed"
     assert final_task["lease"]["status"] == "released"
+    assessment = client.get("/engagements/eng-agent-worker-replay-1/web-assessment").json()
+    assert assessment["assessment_present"] is True
+    assert assessment["asset_ids"] == [asset_id]
+    assert assessment["web_surface"]["urls"] == ["https://example.test/"]
+    assert assessment["web_surface"]["technologies"] == ["nginx"]
+    events = client.get("/engagements/eng-agent-worker-replay-1/events").json()["events"]
+    assert any(event["event_type"] == "agent_runtime.web_assessment_committed" for event in events)
+
+
+def test_web_worker_report_without_structured_contract_is_deferred() -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store, settings=ServerSettings(host="127.0.0.1", port=8000)))
+    engagement_id = "eng-web-worker-contract-missing-1"
+    store.create_engagement(EngagementCreateRequest(engagement_id=engagement_id, root_domains=("example.test",)))
+    created = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "worker_kind": "web_surface",
+            "title": "Web surface contract validation",
+            "objective": "Reject completed reports that omit the structured domain output.",
+            "actor_id": "operator",
+        },
+    )
+    task_id = created.json()["task"]["task_id"]
+
+    reported = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:worker-report",
+        json={
+            "status": "completed",
+            "summary": "Worker claimed completion without a Web assessment contract.",
+            "actor_id": "agent_worker_test",
+        },
+    )
+
+    assert reported.status_code == 200
+    assert reported.json()["task"]["status"] == "deferred"
+    assert "web_output_contract_rejected" in reported.json()["task"]["blockers"]
+    rejection = next(
+        event
+        for event in reported.json()["events"]
+        if event["event_type"] == "agent_runtime.web_output_rejected"
+    )
+    assert rejection["payload"]["reason"] == "web_assessment_contract_missing"
+
+
+def test_web_worker_report_binds_committed_evidence_to_mission_lineage() -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store, settings=ServerSettings(host="127.0.0.1", port=8000)))
+    engagement_id = "eng-web-worker-evidence-lineage-1"
+    mission_id = "mission-web-worker-evidence-lineage-1"
+    conversation_id = "conversation-web-worker-evidence-lineage-1"
+    graph_run_id = "graph-web-worker-evidence-lineage-1"
+    store.create_engagement(EngagementCreateRequest(engagement_id=engagement_id, root_domains=("example.test",)))
+    ingestion = store.ingest_discovered_assets(
+        engagement_id,
+        (
+            DiscoveredAsset(
+                asset_type=AssetType.ROOT_DOMAIN,
+                value="example.test",
+                source_id="operator-scope",
+                source_type="operator_scope",
+            ),
+        ),
+        actor="operator",
+    )
+    asset_id = ingestion.assets[0].asset_id
+    store.approve_assets(engagement_id, (asset_id,), actor_id="operator")
+    created = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "worker_kind": "web_surface",
+            "mission_id": mission_id,
+            "conversation_id": conversation_id,
+            "graph_run_id": graph_run_id,
+            "title": "Web evidence lineage",
+            "objective": "Commit target-bound evidence with authoritative Mission lineage.",
+            "target_asset_ids": [asset_id],
+            "actor_id": "operator",
+        },
+    )
+    task_id = created.json()["task"]["task_id"]
+    evidence_id = "ev-web-worker-evidence-lineage-1"
+
+    reported = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:worker-report",
+        json={
+            "status": "completed",
+            "summary": "Web worker returned one target-bound evidence reference.",
+            "actor_id": "agent_worker_test",
+            "metadata": {
+                "web_assessment_candidate": {
+                    "web_surface": {"urls": ["https://example.test/"]},
+                    "relations": [],
+                    "candidate_findings": [],
+                    "evidence_refs": [
+                        {
+                            "evidence_id": evidence_id,
+                            "stage": "web_asset",
+                            "target_binding": {"domain": "example.test", "url": "https://example.test/"},
+                            "artifact_uri": "recorded://tests/example.test/web.json",
+                            "artifact_hash": "sha256:test-web-worker-evidence-lineage",
+                            "evidence_type": "raw_output",
+                            "confidence": 0.97,
+                        }
+                    ],
+                }
+            },
+        },
+    )
+
+    assert reported.status_code == 200
+    assert reported.json()["task"]["evidence_refs"] == [evidence_id]
+    assessment = client.get(f"/engagements/{engagement_id}/web-assessment").json()
+    evidence = assessment["evidence_refs"][0]
+    assert evidence["evidence_id"] == evidence_id
+    assert evidence["mission_id"] == mission_id
+    assert evidence["conversation_id"] == conversation_id
+    assert evidence["graph_run_id"] == graph_run_id
+
+
+def test_passive_recon_worker_output_remains_candidate_until_operator_approval() -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store, settings=ServerSettings(host="127.0.0.1", port=8000)))
+    engagement_id = "eng-passive-recon-candidate-1"
+    store.create_engagement(EngagementCreateRequest(engagement_id=engagement_id, root_domains=("example.test",)))
+    created = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "worker_kind": "passive_recon",
+            "title": "Passive discovery contract validation",
+            "objective": "Commit cited discoveries as candidates only.",
+            "actor_id": "operator",
+        },
+    )
+    task_id = created.json()["task"]["task_id"]
+
+    reported = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:worker-report",
+        json={
+            "status": "completed",
+            "summary": "Passive recon returned one cited subdomain candidate.",
+            "actor_id": "agent_worker_test",
+            "metadata": {
+                "asset_discoveries_candidate": [
+                    {
+                        "asset_type": "subdomain",
+                        "value": "portal.example.test",
+                        "source_id": "certificate-transparency-1",
+                        "source_type": "certificate",
+                        "source_uri": "https://crt.example.test/result/1",
+                    }
+                ]
+            },
+        },
+    )
+
+    assert reported.status_code == 200
+    assert reported.json()["task"]["status"] == "completed"
+    assets = client.get(f"/engagements/{engagement_id}/assets").json()["assets"]
+    assert len(assets) == 1
+    assert assets[0]["value"] == "portal.example.test"
+    assert assets[0]["status"] == "candidate"
+    committed = next(
+        event
+        for event in reported.json()["events"]
+        if event["event_type"] == "agent_runtime.asset_discoveries_committed"
+    )
+    assert committed["payload"]["candidate_only"] is True
+
+
+def test_agent_worker_runner_routes_external_mcp_tool_call_through_human_gate(tmp_path: Path) -> None:
+    class FakeExternalMCPToolCaller:
+        def __init__(self) -> None:
+            self.calls: list[dict[str, object]] = []
+
+        def call(self, connector, tool_schema, request):
+            self.calls.append(
+                {
+                    "server_id": connector.server_id,
+                    "tool_name": tool_schema.tool_name,
+                    "risk_mode": request.risk_mode.value if hasattr(request.risk_mode, "value") else str(request.risk_mode),
+                    "confirmed": request.confirmed,
+                    "arguments": dict(request.arguments),
+                }
+            )
+            return MCPExternalToolTransportResult(
+                status="called",
+                result={"content": [{"type": "text", "text": "ticket created from approved Agent action"}]},
+                duration_ms=7,
+            )
+
+    store = InMemoryControlPlaneStore()
+    mcp_store = LocalMCPConnectorConfigStore(
+        config_path=tmp_path / "runtime" / "mcp-connectors.yaml",
+        defaults_path=tmp_path / "configs" / "mcp_servers.example.yaml",
+    )
+    caller = FakeExternalMCPToolCaller()
+    client = TestClient(
+        create_app(
+            store=store,
+            mcp_connector_store=mcp_store,
+            mcp_external_tool_caller=caller,
+            settings=ServerSettings(host="127.0.0.1", port=8000),
+        )
+    )
+    engagement_id = "eng-agent-worker-external-mcp-1"
+    client.post(
+        "/engagements",
+        json={
+            "engagement_id": engagement_id,
+            "root_domains": ["example.test"],
+            "risk_mode": "manual_review",
+        },
+    )
+    client.put(
+        "/mcp-connectors/ext-ticketing",
+        json={
+            "enabled": True,
+            "transport": "http",
+            "url": "http://127.0.0.1:9900/mcp",
+            "allowed_agent_roles": ["supervisor"],
+            "phases": ["report"],
+            "risk_level": "high",
+            "prompt_hint": "Use after report handoff review.",
+            "notes": "Agent worker external MCP route fixture",
+            "expose_to_llm": True,
+            "require_schema_review": True,
+            "schema_review_status": "approved",
+            "approved_tool_names": ["ticket.create"],
+            "actor_id": "operator",
+        },
+    )
+    client.put(
+        "/mcp-connectors/ext-ticketing/tools/ticket.create",
+        json={
+            "title": "Create external ticket",
+            "description": "Create a ticket in an external system after operator review.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "body": {"type": "string"},
+                },
+                "required": ["title"],
+            },
+            "allowed_agent_roles": ["supervisor"],
+            "phases": ["report"],
+            "risk_level": "high",
+            "review_status": "approved",
+            "expose_to_llm": True,
+            "requires_human_gate": True,
+            "requires_policy_decision": True,
+            "actor_id": "operator",
+        },
+    )
+    created = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks",
+        json={
+            "agent_role": "supervisor",
+            "worker_kind": "supervisor",
+            "phase": "report",
+            "title": "External report handoff",
+            "objective": "Use the approved external MCP connector only through the Agent tool loop and Human Gate.",
+            "priority": 95,
+            "actor_id": "operator",
+        },
+    )
+    assert created.status_code == 200
+    task_id = created.json()["task"]["task_id"]
+
+    replay_path = tmp_path / "external_mcp_tool_gate_replay.json"
+    replay_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "netsec.recorded_llm_replay/1",
+                "name": "external_mcp_tool_gate_replay",
+                "turns": [
+                    {
+                        "match": {
+                            "agent_role": "supervisor",
+                            "worker_kind": "supervisor",
+                            "phase": "report",
+                            "approved_tool_gate_count": 0,
+                        },
+                        "content": "Replay turn 1: create a reviewed external ticket through the tool runtime.",
+                        "tool_calls": [
+                            {
+                                "id": "replay-call-external-mcp-ticket",
+                                "tool_id": "tool_call",
+                                "arguments": {
+                                    "tool_id": "external_mcp:ext-ticketing:ticket.create",
+                                    "arguments": {
+                                        "title": "Agent-generated report handoff",
+                                        "body": "Compact report summary with evidence references.",
+                                    },
+                                    "reason": "The operator configured this MCP connector for reviewed report handoff.",
+                                },
+                            }
+                        ],
+                        "usage": {"prompt_tokens": 380, "completion_tokens": 96},
+                    },
+                    {
+                        "match": {
+                            "agent_role": "supervisor",
+                            "worker_kind": "supervisor",
+                            "phase": "report",
+                            "approved_tool_gate_count": 1,
+                        },
+                        "content": {
+                            "status": "completed",
+                            "summary": "External MCP report handoff completed after consuming the operator-approved single-use tool gate.",
+                            "next_action": "Continue report finalization and Skill distillation with the ticket reference in evidence.",
+                            "evidence_judgements": [],
+                            "failure_attribution": {},
+                            "repair_actions": [],
+                        },
+                        "usage": {"prompt_tokens": 460, "completion_tokens": 130},
+                    },
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    config_path = _write_agent_worker_test_config(tmp_path, name="external-mcp-worker")
+    http = _TestClientJsonHttp(client)
+
+    first = run_agent_worker_runner(
+        AgentWorkerRunnerConfig(
+            control_plane_url="http://testserver",
+            engagement_id=engagement_id,
+            actor_id="agent_worker_external_mcp_test",
+            runner_id="unit-external-mcp-runner",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tools.example.yaml"),
+            max_tasks=1,
+            max_turns_per_task=2,
+            execute_tools=True,
+            dry_run_llm=False,
+            recorded_llm_path=str(replay_path),
+            recorded_llm_strict=False,
+            agent_roles=("supervisor",),
+            worker_kinds=("supervisor",),
+            interval_seconds=0,
+            heartbeat_enabled=True,
+            reason="unit Agent worker external MCP manual gate",
+        ),
+        client=http,
+    )
+
+    assert first.claimed_count == 1
+    assert first.completed_count == 1, first.as_dict()
+    assert first.failed_count == 0, first.as_dict()
+    assert first.tasks[0].status == "waiting_user"
+    assert first.tasks[0].tool_call_count == 1
+    assert caller.calls == []
+    action_requests = client.get(
+        f"/conversations/{created.json()['task']['conversation_id']}/action-requests"
+    ).json()["action_requests"]
+    pending_tool_gate = next(
+        item
+        for item in action_requests
+        if item["gate_type"] == "tool_execution" and item["status"] == "waiting_user"
+    )
+    assert pending_tool_gate["resume_payload"]["graph_kind"] == "agent_tool"
+    assert pending_tool_gate["resume_payload"]["tool_id"] == "external_mcp:ext-ticketing:ticket.create"
+
+    approved = client.post(
+        f"/action-requests/{pending_tool_gate['action_request_id']}:decide",
+        json={
+            "decision": "approve",
+            "actor_id": "operator",
+            "reason": "Unit test approves the exact external MCP tool action.",
+        },
+    )
+    assert approved.status_code == 200
+    runtime_after_approval = client.get(f"/engagements/{engagement_id}/agent-runtime").json()
+    approved_task = next(task for task in runtime_after_approval["tasks"] if task["task_id"] == task_id)
+    assert approved_task["status"] == "ready"
+    assert approved_task["metadata"]["approved_tool_gates"][0]["tool_id"] == "external_mcp:ext-ticketing:ticket.create"
+
+    second = run_agent_worker_runner(
+        AgentWorkerRunnerConfig(
+            control_plane_url="http://testserver",
+            engagement_id=engagement_id,
+            actor_id="agent_worker_external_mcp_test",
+            runner_id="unit-external-mcp-runner-continue",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tools.example.yaml"),
+            max_tasks=1,
+            max_turns_per_task=2,
+            execute_tools=True,
+            dry_run_llm=False,
+            recorded_llm_path=str(replay_path),
+            recorded_llm_strict=False,
+            agent_roles=("supervisor",),
+            worker_kinds=("supervisor",),
+            interval_seconds=0,
+            heartbeat_enabled=True,
+            reason="unit Agent worker consumes external MCP approval",
+        ),
+        client=http,
+    )
+
+    assert second.claimed_count == 1
+    assert second.failed_count == 0
+    assert second.tasks[0].status == "completed"
+    assert second.tasks[0].tool_call_count == 1
+    assert caller.calls == [
+        {
+            "server_id": "ext-ticketing",
+            "tool_name": "ticket.create",
+            "risk_mode": "manual_review",
+            "confirmed": True,
+            "arguments": {
+                "title": "Agent-generated report handoff",
+                "body": "Compact report summary with evidence references.",
+            },
+        }
+    ]
+    history = client.get(f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/tool-loop").json()
+    assert history["metrics"]["tool_call_count"] == 2
+    assert history["turns"][0]["tool_calls"][0]["status"] == "waiting_user"
+    assert history["turns"][1]["metadata"]["human_gate_continuation"] is True
+    assert history["turns"][2]["status"] == "completed"
+    runtime_after_consumption = client.get(f"/engagements/{engagement_id}/agent-runtime").json()
+    consumed_task = next(task for task in runtime_after_consumption["tasks"] if task["task_id"] == task_id)
+    assert consumed_task["metadata"]["approved_tool_gates"] == []
+    assert consumed_task["metadata"]["consumed_tool_gates"][0]["tool_id"] == "external_mcp:ext-ticketing:ticket.create"
 
 
 def test_engagement_graph_production_handlers_materialize_host_evidence_skill_tasks() -> None:
@@ -3413,7 +3922,6 @@ def test_engagement_graph_production_handlers_materialize_host_evidence_skill_ta
             run_id="host-framework-prod-1",
             engagement_id=engagement.engagement_id,
             handoff=handoff,
-            invocation_command=("python", "-m", "agent", "run", "--target", "admin.example.test"),
         )
     )
 

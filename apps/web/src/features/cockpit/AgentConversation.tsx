@@ -80,20 +80,20 @@ export function AgentConversation({
   }, [conversationKey, hasLiveConversation, latestTurnId, turns.length]);
 
   return (
-    <section className="agent-chat-pane" aria-label={L("Agent 对话", "Agent conversation")}>
+    <section className="agent-chat-pane" aria-label={L("generated.agentConversation")}>
       <div className="agent-chat-toolbar">
         <div>
-          <p className="eyebrow">{L("Agent 会话", "Agent session")}</p>
+          <p className="eyebrow">{L("generated.agentSession")}</p>
           <h3>{chatTitle}</h3>
         </div>
-        {selectedRuntimeSession ? <Badge tone="ready">{L("长任务会话", "Long-running session")}</Badge> : null}
+        {selectedRuntimeSession ? <Badge tone="ready">{L("generated.longRunningSession")}</Badge> : null}
       </div>
 
       <div
         ref={threadRef}
         className="agent-thread"
         aria-live="polite"
-        aria-label={L("Agent 执行时间线", "Agent execution timeline")}
+        aria-label={L("generated.agentExecutionTimeline")}
         tabIndex={0}
         onScroll={(event) => {
           const thread = event.currentTarget;
@@ -101,14 +101,14 @@ export function AgentConversation({
         }}
       >
         {restoringConversation ? (
-          <div className="agent-conversation-restoring" role="status" aria-label={L("正在恢复会话", "Restoring conversation")}>
+          <div className="agent-conversation-restoring" role="status" aria-label={L("generated.restoringConversation")}>
             <Skeleton active paragraph={{ rows: 5 }} title={{ width: "38%" }} />
           </div>
         ) : !hasLiveConversation ? (
           <div className="agent-empty-state">
-            <Badge tone="neutral">{L("暂无会话", "No session yet")}</Badge>
-            <h3>{L("告诉 Agent 这次要测试什么", "Tell the Agent what to test")}</h3>
-            <p>{L("选择一个起点，或直接在底部输入授权目标。", "Choose a start point, or type an authorized target below.")}</p>
+            <Badge tone="neutral">{L("generated.noSessionYet")}</Badge>
+            <h3>{L("generated.tellTheAgentWhatToTest")}</h3>
+            <p>{L("generated.chooseAStartPointOrTypeAnAuthorizedTargetBelow")}</p>
             <Prompts
               className="quick-start-prompts"
               wrap

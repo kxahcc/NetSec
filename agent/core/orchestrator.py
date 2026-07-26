@@ -45,7 +45,7 @@ from agent.core.run_state import (
     is_presentation_demo_profile,
 )
 from agent.core.knowledge import recommend_knowledge_for_state
-from agent.core.skills import search_skills
+from agent.core.skills import SkillRegistry, search_skills
 from agent.core.tool_call import normalize_control_tool_call, normalize_dynamic_tool_call_arguments
 from agent.core.targets import (
     candidate_dicts,
@@ -190,6 +190,7 @@ class RunOrchestrator:
         presentation_profile: str | None = None,
         tool_output_analyst: ToolOutputAnalyst | None = None,
         agent_context_file: str | None = None,
+        skill_registry: SkillRegistry | None = None,
     ) -> None:
         self.config_path = str(config_path)
         self.tools_path = str(tools_path)
@@ -205,6 +206,7 @@ class RunOrchestrator:
         self.confirmed = confirmed
         self.planner = planner
         self.event_sink = event_sink
+        self.skill_registry = skill_registry
         self.agent_context_file = str(agent_context_file or os.environ.get("NETSEC_AGENT_CONTEXT_FILE") or "").strip()
         self.v2_agent_context_raw = load_v2_agent_context_file(self.agent_context_file) if self.agent_context_file else None
         self.v2_agent_context = summarize_v2_agent_context(self.v2_agent_context_raw)
@@ -1689,7 +1691,7 @@ class RunOrchestrator:
                 self._emit(f"budget_exhausted_{terminal_action}_with_active_paths", payload)
             return None
         if (
-            state.intent.mode in {"manual_review", "manual_review", "open_mode"}
+                state.intent.mode in {"manual_review", "open_mode"}
             and not state.summary.l3_validation
             and not (state.attack_surface_focus or state.attack_surface_selection_confirmed)
             and _attack_surface_branch_candidates(state)
@@ -3868,6 +3870,7 @@ class RunOrchestrator:
                 state=state,
                 max_results=max_results,
                 include_registry_skills=True,
+                registry=self.skill_registry,
             )
             if recommendations:
                 state.recommended_skills = recommendations
@@ -4742,7 +4745,7 @@ def _candidate_defer_contains_type(candidate: dict[str, Any] | None, feedback_ty
 
 
 def _mandatory_work_order_feedback(state: RunState, *, tool_id: str, arguments: dict[str, Any]) -> dict[str, Any] | None:
-    if state.intent.mode not in {"manual_review", "manual_review", "manual_review", "open_mode"}:
+    if state.intent.mode not in {"manual_review", "open_mode"}:
         return None
     if state.attack_surface_focus:
         return None
@@ -5001,7 +5004,7 @@ ATTACK_SURFACE_FOCUS_NEUTRAL_TOOLS = {
 
 
 def _should_consider_attack_surface_focus(state: RunState, tool_id: str, arguments: dict[str, Any]) -> bool:
-    if state.intent.mode not in {"manual_review", "manual_review", "open_mode"}:
+    if state.intent.mode not in {"manual_review", "open_mode"}:
         return False
     if tool_id in ATTACK_SURFACE_FOCUS_NEUTRAL_TOOLS:
         return False
@@ -5052,7 +5055,7 @@ def _compact_repeated_semantic_feedback(session: Any, event_type: str, feedback:
 
 
 def _attack_surface_branch_candidates(state: RunState) -> list[dict[str, Any]]:
-    if state.intent.mode not in {"manual_review", "manual_review", "open_mode"}:
+    if state.intent.mode not in {"manual_review", "open_mode"}:
         return []
     if state.summary.l4_control or state.summary.l5_impact:
         return []
@@ -5798,7 +5801,7 @@ def _text_or_arguments_mentions_port(text: str, arguments: dict[str, Any], port:
 
 
 def _should_offer_attack_surface_branch(state: RunState, candidates: list[dict[str, Any]]) -> bool:
-    if state.intent.mode not in {"manual_review", "manual_review", "open_mode"}:
+    if state.intent.mode not in {"manual_review", "open_mode"}:
         return False
     if not state.summary.l3_validation:
         return False
@@ -5810,11 +5813,9 @@ def _should_offer_attack_surface_branch(state: RunState, candidates: list[dict[s
 
 
 def _should_offer_control_strategy_branch(state: RunState) -> bool:
-    if state.intent.mode not in {"manual_review", "manual_review", "open_mode"}:
+    if state.intent.mode not in {"manual_review", "open_mode"}:
         return False
     if not state.summary.l3_validation:
-        return False
-    if not (state.attack_surface_focus or state.attack_surface_selection_confirmed):
         return False
     if state.operator_impact_goal and state.summary.command_primitive:
         return False
@@ -6779,7 +6780,7 @@ def _attack_surface_selection_required_feedback(
     tool_id: str,
     arguments: dict[str, Any],
 ) -> dict[str, Any] | None:
-    if state.intent.mode not in {"manual_review", "manual_review", "open_mode"}:
+    if state.intent.mode not in {"manual_review", "open_mode"}:
         return None
     if state.attack_surface_focus or state.attack_surface_selection_confirmed:
         return None
@@ -7719,7 +7720,7 @@ def _mode_target_phase(state: RunState) -> str | None:
     mode = state.intent.mode
     state.phase = normalize_phase(state.phase, default=state.phase)
     has_hypotheses = bool(state.hypotheses)
-    if mode in {"manual_review", "manual_review", "manual_review", "open_mode"} and has_hypotheses and not state.summary.l3_validation:
+    if mode in {"manual_review", "open_mode"} and has_hypotheses and not state.summary.l3_validation:
         return "validation"
     if mode == "open_mode" and state.summary.l5_impact:
         return None
@@ -7919,7 +7920,7 @@ def _same_phase_report_reason(state: RunState, *, action: str = "report") -> str
 def _mode_target_reason(state: RunState) -> str:
     mode = state.intent.mode
     has_hypotheses = bool(state.hypotheses)
-    if mode in {"manual_review", "manual_review", "manual_review", "open_mode"} and has_hypotheses and not state.summary.l3_validation:
+    if mode in {"manual_review", "open_mode"} and has_hypotheses and not state.summary.l3_validation:
         if mode == "manual_review":
             return "manual_review should reach L3 attack-surface evidence before final reporting when budget remains."
         return f"{mode} should identify/test plausible attack surfaces before concluding no control or impact path exists."

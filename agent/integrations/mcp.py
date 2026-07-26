@@ -24,10 +24,12 @@ from agent.storage.evidence import EvidenceStore
 from agent.storage.session import SessionStore
 from agent.core.skills import load_skill_memory
 from agent.core.knowledge import knowledge_registry_for_roots, search_knowledge
+from netsec_knowledge_service import KnowledgeOnlineSearchGateway, KnowledgeOnlineSearchRequest
 
 
 MCP_PROTOCOL_VERSION = "2025-06-18"
-BOOTSTRAP_TOOL_IDS = {"tool_search", "tool_detail", "resource_read", "prompt_get", "tool_call"}
+BOOTSTRAP_TOOL_ID_ORDER = ("tool_search", "tool_detail", "resource_read", "prompt_get", "online_search", "tool_call")
+BOOTSTRAP_TOOL_IDS = set(BOOTSTRAP_TOOL_ID_ORDER)
 MAX_STRUCTURED_OUTPUT_TEXT_CHARS = 1200
 
 
@@ -40,7 +42,7 @@ def registry_to_mcp_tools(
 ) -> list[dict[str, Any]]:
     """Return Tool Runtime descriptors from the internal registry.
 
-    The wire shape remains MCP-compatible so the legacy bridge and external
+    The wire shape remains MCP-compatible so bridge diagnostics and external
     clients can reuse it, but V2 treats these as native Tool Runtime
     capabilities by default.
     """
@@ -138,6 +140,24 @@ def mcp_bootstrap_tools() -> list[dict[str, Any]]:
                 "additionalProperties": True,
             },
             "annotations": _bootstrap_annotations("prompt_get"),
+        },
+        {
+            "name": "online_search",
+            "title": "Search or Fetch Web Context",
+            "description": "Search or fetch public Web pages by direct HTTP; returns cited untrusted context and can save it to Knowledge.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Free-text query or one or more explicit HTTP(S) URLs."},
+                    "max_results": {"type": "integer", "description": "Maximum results, from 1 to 10."},
+                    "persist_results": {"type": "boolean", "description": "Persist cited results as untrusted Knowledge sources."},
+                    "ttl_seconds": {"type": "integer", "description": "Freshness lifetime for persisted results."},
+                    "reason": {"type": "string", "description": "Why current Agent reasoning needs this network context."},
+                },
+                "required": ["query", "reason"],
+                "additionalProperties": True,
+            },
+            "annotations": _bootstrap_annotations("online_search"),
         },
         {
             "name": "tool_call",
@@ -501,6 +521,33 @@ def call_bootstrap_tool(
             if content is None:
                 raise ValueError(f"Unknown prompt name: {name}")
             payload = {"type": "prompt_get_result", "prompt": content}
+        elif tool_id == "online_search":
+            query = str(arguments.get("query") or "").strip()
+            if not query:
+                raise ValueError("online_search requires query with free text or one or more explicit HTTP(S) URLs.")
+            search_request = KnowledgeOnlineSearchRequest(
+                actor_id="agent",
+                query=query,
+                max_results=_bounded_int(arguments.get("max_results"), default=5, minimum=1, maximum=10),
+                timeout_seconds=_bounded_int(arguments.get("timeout_seconds"), default=12, minimum=2, maximum=60),
+                ttl_seconds=_bounded_int(arguments.get("ttl_seconds"), default=604800, minimum=300, maximum=31_536_000),
+                persist_results=bool(arguments.get("persist_results", False)),
+                tags=tuple(str(item) for item in arguments.get("tags") or ()),
+                reason=str(arguments.get("reason") or "Agent requested cited network context"),
+            )
+            search_response = KnowledgeOnlineSearchGateway().search(search_request)
+            payload = {
+                "type": "online_search_result",
+                "search": search_response.model_dump(mode="json"),
+                "local_runtime_note": (
+                    "This local Tool Runtime path returns cited direct-HTTP results. "
+                    "When executed inside the V2 control plane Agent Worker, the same tool routes through "
+                    "Knowledge network-context:fetch and can persist results into the active Knowledge catalog."
+                ),
+            }
+            if not search_response.results:
+                status = "failed"
+                stderr = "; ".join(search_response.warnings) or "direct_http_returned_no_results"
         elif tool_id == "tool_call":
             nested_tool_id, nested_arguments, reason = normalize_dynamic_tool_call_arguments(arguments)
             if not nested_tool_id:
@@ -1465,7 +1512,7 @@ def _bootstrap_annotations(tool_id: str) -> dict[str, Any]:
         "title": _title_from_tool_id(tool_id),
         "readOnlyHint": tool_id != "tool_call",
         "destructiveHint": False,
-        "openWorldHint": False,
+        "openWorldHint": tool_id == "online_search",
         "category": "tool_runtime_bootstrap",
         "riskLevel": "low",
         "requiresHumanGate": False,
@@ -1534,7 +1581,7 @@ def _unknown_tool_payload(tool_id: str, registry: ToolRegistry) -> dict[str, Any
             "Use tool_search/tool_detail/resource_read, then execute a registered tool through tool_call."
         ),
         "conceptual_context_id": conceptual,
-        "suggested_bootstrap_tools": ["tool_search", "tool_detail", "resource_read", "prompt_get", "tool_call"],
+        "suggested_bootstrap_tools": ["tool_search", "tool_detail", "resource_read", "prompt_get", "online_search", "tool_call"],
         "suggested_registered_tools": suggestions,
         "retry_guidance": (
             "Do not retry the same unknown tool_id. If you need state, call resource_read with "
@@ -1570,6 +1617,8 @@ def _bootstrap_command(tool_id: str, arguments: dict[str, Any]) -> list[str]:
         return ["tool-runtime", "prompt_get", str(arguments.get("name") or "")]
     if tool_id == "tool_detail":
         return ["tool-runtime", "tool_detail", str(arguments.get("tool_id") or "")]
+    if tool_id == "online_search":
+        return ["tool-runtime", "online_search", str(arguments.get("query") or "")]
     return ["tool-runtime", "tool_search", str(arguments.get("query") or "")]
 
 
@@ -1595,6 +1644,9 @@ def _bootstrap_summary(tool_id: str, payload: dict[str, Any], *, status: str) ->
     if tool_id == "prompt_get":
         prompt = payload.get("prompt") if isinstance(payload.get("prompt"), dict) else {}
         return f"Loaded Tool Runtime prompt {prompt.get('name', '')}."
+    if tool_id == "online_search":
+        search = payload.get("search") if isinstance(payload.get("search"), dict) else {}
+        return f"Direct-HTTP online search returned {len(search.get('results') or [])} cited result(s)."
     if tool_id == "tool_call":
         return f"Executed nested registered tool {payload.get('tool_id', '')} through Tool Runtime tool_call."
     return f"{tool_id} completed."

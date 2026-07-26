@@ -5,11 +5,15 @@ import {
   PlusOutlined,
 } from "@ant-design/icons";
 import { Conversations } from "@ant-design/x";
-import { App as AntdApp } from "antd";
+import { App as AntdApp, Button } from "antd";
+import { useMemo } from "react";
 
+import { useI18n } from "../../i18n";
 import type { AgentConversationSummary } from "../../types";
 import { compact } from "../../ui-format";
 import { conversationProductTitle } from "../../product/mission-presentation";
+
+const DEFAULT_EXPANDED_CONVERSATION_GROUPS = ["recent", "host", "branches"];
 
 export function ConversationSidebar({
   locale,
@@ -27,89 +31,99 @@ export function ConversationSidebar({
   onArchive: (conversation: AgentConversationSummary) => void;
 }) {
   const { modal } = AntdApp.useApp();
-  const L = (zh: string, en: string) => (locale === "zh-CN" ? zh : en);
-  const byId = new Map(conversations.map((conversation) => [conversation.conversation_id, conversation]));
-  const branchOrdinalById = buildBranchOrdinals(conversations);
-  const items = conversations.map((conversation) => ({
-    key: conversation.conversation_id,
-    group: conversation.mission_type === "host_pentest" ? "host" : conversation.is_branch ? "branches" : "recent",
-    icon: conversation.is_branch ? <BranchesOutlined /> : <MessageOutlined />,
-    label: (
-      <span className="conversation-sidebar-label">
-        <span className="conversation-sidebar-title">
-          <span>{compact(conversationProductTitle(conversation, L, branchOrdinalById.get(conversation.conversation_id) || 1), 42)}</span>
-          {conversation.pending_action_count > 0 ? (
-            <i className="conversation-attention-dot" aria-label={L("等待确认", "Needs review")} />
-          ) : null}
-        </span>
-        <small>
-          {conversationPhaseLabel(conversation.current_phase, L)}
-          {conversation.pending_action_count ? ` · ${L("等待确认", "Needs review")}` : ""}
-        </small>
-      </span>
-    ),
-  }));
+  const { L } = useI18n();
+  const byId = useMemo(
+    () => new Map(conversations.map((conversation) => [conversation.conversation_id, conversation])),
+    [conversations],
+  );
+  const branchOrdinalById = useMemo(() => buildBranchOrdinals(conversations), [conversations]);
+  const items = useMemo(
+    () =>
+      conversations.map((conversation) => ({
+        key: conversation.conversation_id,
+        group: conversation.mission_type === "host_pentest" ? "host" : conversation.is_branch ? "branches" : "recent",
+        icon: conversation.is_branch ? <BranchesOutlined /> : <MessageOutlined />,
+        label: (
+          <span className="conversation-sidebar-label">
+            <span className="conversation-sidebar-title">
+              <span>{compact(conversationProductTitle(conversation, L, branchOrdinalById.get(conversation.conversation_id) || 1), 42)}</span>
+              {conversation.pending_action_count > 0 ? (
+                <i className="conversation-attention-dot" aria-label={L("generated.needsReview")} />
+              ) : null}
+            </span>
+            <small>
+              {conversationPhaseLabel(conversation, L)}
+              {conversation.pending_action_count ? ` · ${L("generated.needsReview")}` : ""}
+            </small>
+          </span>
+        ),
+      })),
+    [L, branchOrdinalById, conversations],
+  );
 
   return (
-    <section className="sidebar-conversations" aria-label={L("Agent 会话", "Agent conversations")}>
+    <section className="sidebar-conversations" aria-label={L("generated.agentConversations")}>
       <div className="sidebar-section-heading">
-        <span>{L("会话", "Conversations")}</span>
+        <span>{L("generated.conversations")}</span>
         <small>{conversations.length}</small>
       </div>
-      <Conversations
-        className="product-conversations"
-        items={items}
-        activeKey={activeConversationId || undefined}
-        creation={{
-          icon: <PlusOutlined />,
-          label: L("新建会话", "New conversation"),
-          onClick: onCreate,
-        }}
-        groupable={{
-          collapsible: true,
-          defaultExpandedKeys: ["recent", "host", "branches"],
-          label: (group) =>
-            group === "host"
-              ? L("Host 任务", "Host missions")
-              : group === "branches"
-                ? L("分支会话", "Branches")
-                : L("Stage 1", "Stage 1"),
-        }}
-        onActiveChange={(key) => {
-          const conversation = byId.get(String(key));
-          if (conversation) onSelect(conversation);
-        }}
-        menu={(item) => ({
-          items: [
-            {
-              key: "archive",
-              icon: <DeleteOutlined />,
-              danger: true,
-              label: L("归档会话", "Archive conversation"),
+      {conversations.length ? (
+        <Conversations
+          className="product-conversations"
+          items={items}
+          activeKey={activeConversationId || undefined}
+          creation={{
+            icon: <PlusOutlined />,
+            label: L("generated.newConversation"),
+            onClick: onCreate,
+          }}
+          groupable={{
+            collapsible: true,
+            defaultExpandedKeys: DEFAULT_EXPANDED_CONVERSATION_GROUPS,
+            label: (group) =>
+              group === "host"
+                ? L("generated.hostMissions")
+                : group === "branches"
+                  ? L("generated.branches")
+                  : L("generated.stage1"),
+          }}
+          onActiveChange={(key) => {
+            const conversation = byId.get(String(key));
+            if (conversation) onSelect(conversation);
+          }}
+          menu={(item) => ({
+            items: [
+              {
+                key: "archive",
+                icon: <DeleteOutlined />,
+                danger: true,
+                label: L("generated.archiveConversation"),
+              },
+            ],
+            onClick: ({ key, domEvent }) => {
+              domEvent.stopPropagation();
+              if (key !== "archive") return;
+              const conversation = byId.get(String(item.key));
+              if (!conversation) return;
+              modal.confirm({
+                title: L("generated.archiveThisConversation"),
+                content: L("generated.theConversationWillBeHiddenFromTheSidebarItsTestEvidenceAnd"),
+                okText: L("generated.archive"),
+                cancelText: L("generated.cancel.68f563da"),
+                okButtonProps: { danger: true },
+                onOk: () => onArchive(conversation),
+              });
             },
-          ],
-          onClick: ({ key, domEvent }) => {
-            domEvent.stopPropagation();
-            if (key !== "archive") return;
-            const conversation = byId.get(String(item.key));
-            if (!conversation) return;
-            modal.confirm({
-              title: L("归档这个会话？", "Archive this conversation?"),
-              content: L(
-                "会话将从左侧列表隐藏，但授权项目、任务、证据和审计记录不会删除。",
-                "The conversation will be hidden from the sidebar; its test, evidence and audit history will remain.",
-              ),
-              okText: L("归档", "Archive"),
-              cancelText: L("取消", "Cancel"),
-              okButtonProps: { danger: true },
-              onOk: () => onArchive(conversation),
-            });
-          },
-        })}
-      />
-      {!conversations.length ? (
-        <p className="sidebar-conversation-empty">{L("新建会话后输入授权目标即可开始。", "Create a conversation and enter an authorized target to begin.")}</p>
-      ) : null}
+          })}
+        />
+      ) : (
+        <div className="sidebar-conversation-empty">
+          <p>{L("generated.createAConversationAndEnterAnAuthorizedTargetToBegin")}</p>
+          <Button type="text" icon={<PlusOutlined />} onClick={onCreate} block>
+            {L("generated.newConversation")}
+          </Button>
+        </div>
+      )}
     </section>
   );
 }
@@ -133,13 +147,22 @@ function buildBranchOrdinals(conversations: AgentConversationSummary[]): Map<str
   return ordinals;
 }
 
-function conversationPhaseLabel(phase: string, L: (zh: string, en: string) => string): string {
-  const normalized = String(phase || "").toLowerCase();
-  if (normalized.includes("host")) return L("Host 深测", "Host");
-  if (normalized.includes("handoff")) return L("目标交接", "Handoff");
+function conversationPhaseLabel(
+  conversation: AgentConversationSummary,
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+): string {
+  const normalized = String(conversation.current_phase || "").toLowerCase();
+  if (normalized.includes("host")) return L("generated.host");
+  if (normalized.includes("handoff")) return L("generated.handoff");
   if (normalized.includes("web") || normalized.includes("asset") || normalized.includes("scope")) {
-    return L("资产与 Web", "Assets & Web");
+    return L("generated.assetsWeb");
   }
-  if (normalized.includes("report")) return L("报告", "Report");
-  return L("规划执行", "Planning");
+  if (normalized.includes("report")) {
+    if (conversation.report_ready) return L("generated.report");
+    if (conversation.status === "waiting_user") return L("generated.needsReview");
+    if (conversation.status === "paused") return L("generated.paused.55c26b97");
+    if (conversation.status === "failed") return L("generated.failed");
+    return L("generated.running");
+  }
+  return L("generated.planning.69c112f8");
 }

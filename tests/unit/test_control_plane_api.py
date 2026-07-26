@@ -15,7 +15,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "host-agent"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "web-intel-agent"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "skill-service"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowledge-service"))
@@ -36,11 +35,11 @@ from netsec_control_plane.mcp_config import LocalMCPConnectorConfigStore  # noqa
 from netsec_control_plane.mcp_probe import MCPConnectorProbeResponse, MCPConnectorProbeRequest, MCPDiscoveredToolSchema  # noqa: E402
 from netsec_control_plane.mcp_tool_call import MCPExternalToolTransportResult  # noqa: E402
 from netsec_control_plane.mission_identity import graph_run_id_for, runtime_conversation_id, stage1_mission_id  # noqa: E402
+from netsec_control_plane.system_config import LocalSystemConfigStore  # noqa: E402
 from netsec_control_plane.host_scheduler import (  # noqa: E402
-    HostRunExecutionPolicy,
+    GraphHostRunExecutor,
     HostRunLaunch,
     HostRunLaunchResult,
-    LocalHostRunExecutor,
 )
 from netsec_control_plane.recovery import build_host_run_recovery_response  # noqa: E402
 from netsec_control_plane.conversation_memory import ConversationMemoryQuery, build_conversation_memory_snapshot  # noqa: E402
@@ -54,7 +53,7 @@ from netsec_knowledge_service import (  # noqa: E402
     KnowledgeRegistry,
     KnowledgeSqlCatalogStore,
 )
-from netsec_skill_service import SkillDraftStore, SkillLifecycleStore, SkillRegistry  # noqa: E402
+from netsec_skill_service import SkillAvailabilityStore, SkillDraftStore, SkillLearningStore, SkillLifecycleStore, SkillRegistry  # noqa: E402
 from netsec_web_intel_agent import DiscoveredAsset  # noqa: E402
 from netsec_v2_contracts import (  # noqa: E402
     AgentActionCandidate,
@@ -178,6 +177,160 @@ network_context:
     assert env["DEEPSEEK_API_KEY"] == "model-secret"
 
 
+def test_control_plane_health_requires_v2_contract_capabilities() -> None:
+    client = TestClient(create_app())
+
+    health = client.get("/health")
+    missions = client.get("/missions")
+
+    assert health.status_code == 200
+    payload = health.json()
+    assert payload["schema_version"] == "netsec.control_plane_health/2"
+    assert payload["service_id"] == "netsec-control-plane"
+    assert payload["contract_version"] == "netsec.control_plane/2"
+    assert {"missions", "conversations", "agent_runtime", "action_requests"}.issubset(set(payload["capabilities"]))
+    assert payload["port"] == 8000
+    assert missions.status_code == 200
+
+
+def test_control_plane_system_status_distinguishes_sqlite_and_disabled_embedding(tmp_path: Path) -> None:
+    database_url = f"sqlite:///{(tmp_path / 'control-plane.sqlite3').as_posix()}"
+    system_store = LocalSystemConfigStore(
+        config_path=tmp_path / "runtime" / "config" / "system.json",
+        secret_path=tmp_path / "runtime" / "secrets" / "system.env",
+        environ={},
+    )
+    client = TestClient(
+        create_app(
+            settings=ServerSettings(
+                database_url=database_url,
+                system_config_path=str(system_store.config_path),
+                system_secret_path=str(system_store.secret_path),
+                agent_worker_mode="disabled",
+            ),
+            system_config_store=system_store,
+        )
+    )
+
+    status = client.get("/system/status")
+    runtime_config = client.get("/runtime-config")
+
+    assert status.status_code == 200
+    runtime = status.json()["runtime"]
+    assert runtime["database_mode"] == "sqlite"
+    assert runtime["database_connected"] is True
+    assert runtime["database_persistent"] is True
+    assert runtime["pgvector_available"] is False
+    assert runtime["vector_retrieval_backend"] == "disabled"
+    assert status.json()["knowledge"]["embedding_configured"] is False
+    assert status.json()["knowledge"]["vector_retrieval_backend"] == "disabled"
+    assert runtime_config.status_code == 200
+    assert runtime_config.json()["active"]["database"]["mode"] == "sqlite"
+    assert runtime_config.json()["active"]["embedding"]["enabled"] is False
+
+
+def test_control_plane_runtime_config_persists_database_embedding_and_restart_flags(tmp_path: Path) -> None:
+    system_store = LocalSystemConfigStore(
+        config_path=tmp_path / "runtime" / "config" / "system.json",
+        secret_path=tmp_path / "runtime" / "secrets" / "system.env",
+        environ={},
+    )
+    client = TestClient(
+        create_app(
+            settings=ServerSettings(
+                system_config_path=str(system_store.config_path),
+                system_secret_path=str(system_store.secret_path),
+                agent_worker_mode="disabled",
+            ),
+            system_config_store=system_store,
+        )
+    )
+
+    saved = client.put(
+        "/runtime-config",
+        json={
+            "database": {
+                "backend": "sqlite",
+                "sqlite_path": str(tmp_path / "runtime" / "state" / "netsec.sqlite3"),
+                "host": "127.0.0.1",
+                "port": 5432,
+                "database": "netsec",
+                "username": "netsec",
+                "password_env": "NETSEC_DATABASE_PASSWORD",
+                "sslmode": "prefer",
+            },
+            "embedding": {
+                "provider": "ollama",
+                "model": "bge-m3",
+                "base_url": "http://127.0.0.1:11434",
+                "api_path": None,
+                "auth_env": None,
+                "dimension": 1024,
+                "batch_size": 32,
+                "timeout_seconds": 30,
+                "max_retries": 2,
+                "normalize": True,
+            },
+            "actor_id": "operator",
+        },
+    )
+
+    assert saved.status_code == 200
+    payload = saved.json()
+    assert payload["restart_required"] is True
+    assert payload["reindex_required"] is True
+    assert payload["migration_required"] is False
+    assert "database" in payload["changed_sections"]
+    assert "embedding" in payload["changed_sections"]
+    runtime_config = client.get("/runtime-config").json()
+    assert runtime_config["saved"]["database"]["backend"] == "sqlite"
+    assert runtime_config["saved"]["embedding"]["provider"] == "ollama"
+    assert runtime_config["pending_restart"] is True
+    assert set(runtime_config["pending_sections"]) == {"database", "embedding"}
+    assert runtime_config["reindex_required"] is True
+
+
+def test_control_plane_system_status_reports_agent_worker_model_secret_store(tmp_path: Path) -> None:
+    model_store = LocalModelConfigStore(
+        ModelProviderDefaults(),
+        config_path=tmp_path / "runtime" / "config" / "model-provider.json",
+        secret_path=tmp_path / "runtime" / "secrets" / "model-provider.env",
+        environ={},
+    )
+    model_store.update(
+        ModelProviderUpdate(
+            provider="openai_compatible",
+            backend="auto",
+            model="agent-worker-model",
+            base_url="https://models.example.test/v1",
+            api_path="/chat/completions",
+            auth_env="MODEL_API_KEY",
+            api_key="secret-from-web",
+            actor_id="operator",
+        )
+    )
+    client = TestClient(
+        create_app(
+            settings=ServerSettings(agent_worker_mode="disabled"),
+            model_config_store=model_store,
+        )
+    )
+
+    status = client.get("/system/status")
+
+    assert status.status_code == 200
+    worker = status.json()["runtime"]["agent_worker"]
+    execution = status.json()["runtime"]["agent_execution"]
+    assert worker["model_secret_path"] == str(model_store.secret_path)
+    assert worker["model_secret_source"] == "runtime_secret_file"
+    assert worker["model_secret_configured"] is True
+    assert execution["normal_task_owner"] == "agent_worker_llm_tool_loop"
+    assert execution["maintenance_dispatcher"] == "explicit_worker_kinds_only"
+    assert execution["production_fallbacks"] == []
+    assert status.json()["model"]["configured"] is True
+    assert "secret-from-web" not in status.text
+
+
 def test_control_plane_api_runs_engagement_asset_approval_and_selection_flow() -> None:
     client = TestClient(create_app())
     health = client.get("/health")
@@ -259,8 +412,8 @@ def test_control_plane_api_runs_engagement_asset_approval_and_selection_flow() -
     assert probed.status_code == 200
     assert handoff.status_code == 200
     assert handoff.json()["handoffs"][0]["target"]["host"] == "www.example.test"
-    assert "present" not in handoff.json()["invocations"][0]["command"]
-    assert "run" in handoff.json()["invocations"][0]["command"]
+    assert handoff.json()["execution_plans"][0]["execution_backend"] == "langgraph_agent_worker"
+    assert handoff.json()["execution_plans"][0]["graph_entrypoint"] == "host_context_bootstrap"
 
     events = client.get("/engagements/eng-1/events")
     assert [event["event_type"] for event in events.json()["events"]] == [
@@ -405,7 +558,7 @@ def test_control_plane_api_confirms_direct_ip_intake_as_exact_stage2_targets() -
     assert payload["ingestion"]["assets"]
     assert {asset["status"] for asset in payload["ingestion"]["assets"]} == {"candidate"}
     assert {asset["asset_type"] for asset in payload["ingestion"]["assets"]} >= {"ip", "service"}
-    assert payload["flow_state"]["current_phase"] == "stage2_handoff"
+    assert payload["flow_state"]["current_phase"] == "host_run_start"
 
     service_asset_id = next(asset["asset_id"] for asset in payload["ingestion"]["assets"] if asset["asset_type"] == "service")
     assert service_asset_id in payload["confirmed_seed_asset_ids"]
@@ -418,7 +571,7 @@ def test_control_plane_api_confirms_direct_ip_intake_as_exact_stage2_targets() -
 
     direct_flow = client.get("/engagements/eng-intake-ip/flow-state")
     assert direct_flow.status_code == 200
-    assert direct_flow.json()["current_phase"] == "stage2_handoff"
+    assert direct_flow.json()["current_phase"] == "host_run_start"
     assert direct_flow.json()["ready_for_handoff"] is True
     assert not any("Web surface assessment" in blocker for blocker in direct_flow.json()["blockers"])
     assert direct_handoff.status_code == 200
@@ -467,8 +620,10 @@ def test_control_plane_api_confirmed_direct_host_product_flow_creates_one_host_m
         return
     assert payload["graph_start_error"] == ""
     assert graph_execution["graph_run"]["status"] in {"completed", "interrupted"}
-    assert payload["worker_pool"]["desired_state"] == "running"
-    assert payload["worker_pool"]["policy"]["dispatch"]["include_planned"] is False
+    assert payload["agent_worker"]["mode"] == "embedded"
+    assert payload["agent_worker"]["status"] == "not_started"
+    events = client.get(f"/engagements/{engagement_id}/events").json()["events"]
+    assert not any(event["event_type"] == "agent_runtime.worker_pool_configured" for event in events)
 
     selected_event = next(
         event
@@ -495,13 +650,12 @@ def test_control_plane_api_confirmed_direct_host_product_flow_creates_one_host_m
         f"/conversations/{conversations[0]['conversation_id']}/action-requests"
     ).json()["action_requests"]
     assert [item["gate_type"] for item in action_requests] == ["host_runtime_start"]
-    dispatched_worker_kinds = {
-        result["worker_kind"]
-        for dispatch in graph_execution["post_graph_dispatch"]["loop"]["dispatches"]
-        for result in dispatch["task_results"]
-    }
-    assert "host_handoff" in dispatched_worker_kinds
-    assert "web_surface" not in dispatched_worker_kinds
+    event_types = [
+        event["event_type"]
+        for event in client.get(f"/engagements/{engagement_id}/events").json()["events"]
+    ]
+    assert "host_runs.prepared" in event_types
+    assert "web_surface.assessed" not in event_types
 
 
 def test_control_plane_api_action_request_rejects_scope_expansion_then_retries(
@@ -587,6 +741,104 @@ def test_control_plane_api_action_request_rejects_scope_expansion_then_retries(
         for asset in approved_assets
         if asset["asset_id"] in set(candidate_asset_ids)
     } == {"approved"}
+
+
+def test_control_plane_action_request_proposal_drives_asset_and_host_handoff_flow() -> None:
+    client = TestClient(create_app())
+    engagement_id = "eng-action-proposal-1"
+    created = client.post(
+        "/engagements",
+        json={"engagement_id": engagement_id, "root_domains": ["10.10.10.5"]},
+    )
+    assert created.status_code == 200
+    ingested = client.post(
+        f"/engagements/{engagement_id}/assets:ingest",
+        json={
+            "discoveries": [
+                {
+                    "asset_type": "service",
+                    "value": "10.10.10.5:22/ssh",
+                    "source_id": "operator-console-manual",
+                    "source_type": "operator_manual",
+                    "risk_flags": [],
+                }
+            ]
+        },
+    )
+    assert ingested.status_code == 200
+    asset_id = ingested.json()["assets"][0]["asset_id"]
+
+    asset_review = client.post(
+        f"/engagements/{engagement_id}/action-requests:propose",
+        json={
+            "gate_type": "asset_approval",
+            "asset_ids": [asset_id],
+            "actor_id": "operator",
+            "reason": "review candidate asset",
+        },
+    )
+    assert asset_review.status_code == 200
+    asset_request = asset_review.json()["action_request"]
+    assert asset_request["gate_type"] == "asset_approval"
+    assert asset_request["resume_payload"]["graph_kind"] == "control_plane_proposal"
+    assert asset_request["resume_payload"]["candidate_asset_ids"] == [asset_id]
+
+    approved = client.post(
+        f"/action-requests/{asset_request['action_request_id']}:decide",
+        json={
+            "decision": "approve",
+            "actor_id": "operator",
+            "reason": "approve candidate",
+            "resume_payload": {"asset_ids": [asset_id]},
+        },
+    )
+    assert approved.status_code == 200
+    assert approved.json()["execution_error"] == ""
+    assert approved.json()["graph_resumed"] is True
+    assert client.get(f"/engagements/{engagement_id}/assets").json()["assets"][0]["status"] == "approved"
+
+    target_review = client.post(
+        f"/engagements/{engagement_id}/action-requests:propose",
+        json={
+            "gate_type": "target_selection",
+            "asset_ids": [asset_id],
+            "actor_id": "operator",
+            "reason": "prepare Host mission",
+            "prepare_host_runs": True,
+        },
+    )
+    assert target_review.status_code == 200
+    target_request = target_review.json()["action_request"]
+    assert target_request["gate_type"] == "target_selection"
+    assert target_request["resume_payload"]["prepare_host_runs"] is True
+
+    target_decision = client.post(
+        f"/action-requests/{target_request['action_request_id']}:decide",
+        json={
+            "decision": "approve",
+            "actor_id": "operator",
+            "reason": "confirm Host target",
+            "resume_payload": {"asset_ids": [asset_id]},
+        },
+    )
+    assert target_decision.status_code == 200
+    assert target_decision.json()["execution_error"] == ""
+    assert target_decision.json()["graph_resumed"] is True
+    events = client.get(f"/engagements/{engagement_id}/events").json()["events"]
+    assert "host_runs.prepared" in [event["event_type"] for event in events]
+    host_runs = client.get(f"/engagements/{engagement_id}/host-runs").json()["host_runs"]
+    assert len(host_runs) == 1
+    assert host_runs[0]["execution_backend"] == "langgraph_agent_worker"
+    conversations = [
+        item
+        for item in client.get("/agent-conversations").json()["conversations"]
+        if item["engagement_id"] == engagement_id and item["mission_type"] == "host_pentest"
+    ]
+    assert len(conversations) == 1
+    host_actions = client.get(
+        f"/conversations/{conversations[0]['conversation_id']}/action-requests"
+    ).json()["action_requests"]
+    assert any(item["gate_type"] == "host_runtime_start" for item in host_actions)
 
 
 def test_control_plane_api_adjusts_active_runtime_quotas_and_applies_gates() -> None:
@@ -1138,6 +1390,60 @@ def test_control_plane_api_persists_engagement_skill_selection_for_agent_context
     assert rejected.status_code == 400
 
 
+def test_control_plane_api_local_skill_availability_and_forced_context(tmp_path: Path) -> None:
+    skill_root = tmp_path / "skills"
+    registry = SkillRegistry(
+        skill_root,
+        plugin_root=skill_root,
+        availability_store=SkillAvailabilityStore(tmp_path / "config" / "skill-availability.json"),
+    )
+    client = TestClient(create_app(skill_registry=registry))
+    created = client.post(
+        "/skills",
+        json={
+            "name": "http-proof-review",
+            "description": "Review HTTP proof before promoting a candidate finding.",
+            "body": "# HTTP proof review\n\nRead the exact response artifact and keep candidate and verified evidence separate.",
+        },
+    )
+    assert created.status_code == 200
+    assert created.json()["skill"]["kind"] == "plugin"
+    assert created.json()["skill"]["enabled"] is True
+
+    engagement_id = "eng-local-skill-context-1"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    selected = client.put(
+        f"/engagements/{engagement_id}/skills:selection",
+        json={"skill_refs": ["http-proof-review"], "actor_id": "operator"},
+    )
+    assert selected.status_code == 200
+    context = client.post(
+        f"/engagements/{engagement_id}/agent-context",
+        json={"agent_role": "supervisor", "explicit_goal": "Review the current HTTP evidence."},
+    )
+    assert context.status_code == 200
+    context_payload = context.json()
+    assert context_payload["available_skill_catalog"][0]["name"] == "http-proof-review"
+    assert context_payload["forced_skill_contents"][0]["name"] == "http-proof-review"
+    assert "Read the exact response artifact" in context_payload["forced_skill_contents"][0]["body"]
+    execution_skill_context = context_payload["framework_context_assembly"]["context_sections"]["skill_context"]
+    assert execution_skill_context["forced_skill_contents"][0]["name"] == "http-proof-review"
+
+    disabled = client.put(
+        "/skills/http-proof-review:availability",
+        json={"enabled": False, "actor_id": "operator"},
+    )
+    assert disabled.status_code == 200
+    assert disabled.json()["skill"]["enabled"] is False
+    assert client.get(f"/engagements/{engagement_id}/skills:selection").json()["skill_refs"] == []
+    disabled_context = client.post(
+        f"/engagements/{engagement_id}/agent-context",
+        json={"agent_role": "supervisor", "explicit_goal": "Review the current HTTP evidence."},
+    ).json()
+    assert disabled_context["available_skill_catalog"] == []
+    assert disabled_context["forced_skill_contents"] == []
+
+
 def test_control_plane_api_skill_lifecycle_import_export_evaluate_and_status(tmp_path: Path) -> None:
     runtime_root = tmp_path / "runtime-skills"
     registry = SkillRegistry(runtime_root)
@@ -1635,7 +1941,8 @@ def test_control_plane_api_controls_runtime_session_and_rejects_internal_worker_
 
 
 def test_control_plane_api_forks_product_conversation_with_isolated_graph_and_context_selection() -> None:
-    client = TestClient(create_app())
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store))
     engagement_id = "eng-product-conversation-fork-1"
     client.post(
         "/engagements",
@@ -1727,10 +2034,29 @@ def test_control_plane_api_forks_product_conversation_with_isolated_graph_and_co
         },
     )
     assert continued.status_code == 200
+    internal_turn_id = "internal-web-agent-turn-1"
+    store.append_event(
+        engagement_id,
+        event_type="agent_runtime.tool_loop_turn_recorded",
+        actor="web_asset_agent",
+        mission_id=mission_id,
+        conversation_id=f"session.{engagement_id}.web_asset_intelligence.main",
+        graph_run_id="internal-web-agent-graph-run",
+        payload={
+            "turn_id": internal_turn_id,
+            "task_id": "internal-web-surface-task",
+            "status": "completed",
+            "summary": "Internal Web Asset Agent completed a scoped tool turn.",
+            "tool_calls": [],
+            "evidence_ref_ids": [],
+        },
+    )
     source_timeline = client.get(f"/conversations/{source_conversation_id}/timeline").json()["events"]
     fork_timeline = client.get(f"/conversations/{fork_conversation_id}/timeline").json()["events"]
     assert all(event["payload"].get("message") != "Use the alternate branch strategy only." for event in source_timeline)
     assert any(event["payload"].get("message") == "Use the alternate branch strategy only." for event in fork_timeline)
+    assert any(event["payload"].get("turn_id") == internal_turn_id for event in source_timeline)
+    assert all(event["payload"].get("turn_id") != internal_turn_id for event in fork_timeline)
 
     source_report = client.get(
         f"/missions/{mission_id}/report",
@@ -1884,7 +2210,7 @@ def test_control_plane_api_returns_agent_runtime_session_cockpit() -> None:
     assert payload["worker_pool"]["desired_state"] == "running"
     assert payload["runners"][0]["runner_id"] == "runner-cockpit-1"
     assert payload["actions"]
-    assert payload["report_id"].startswith("rpt_")
+    assert payload["report_id"] == ""
     operation_ids = {operation["operation_id"]: operation for operation in payload["available_operations"]}
     assert operation_ids["load_agent_envelope"]["enabled"] is True
     assert operation_ids["load_tool_loop"]["enabled"] is True
@@ -2073,6 +2399,156 @@ def test_control_plane_api_scheduler_tick_materializes_and_claims_with_limits() 
     assert any(event["event_type"] == "agent_runtime.scheduler_tick" for event in events)
 
 
+def test_control_plane_runtime_claim_waits_for_declared_dependencies() -> None:
+    client = TestClient(create_app())
+    engagement_id = "eng-agent-runtime-dependencies-1"
+    host_run_id = "host-runtime-dependencies-1"
+    client.post(
+        "/engagements",
+        json={"engagement_id": engagement_id, "root_domains": ["example.test"]},
+    )
+
+    upstream = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks",
+        json={
+            "agent_role": "host_pentest",
+            "worker_kind": "host_pentest",
+            "title": "Host prerequisite",
+            "objective": "Complete the prerequisite before the dependent task.",
+            "host_run_id": host_run_id,
+            "priority": 20,
+        },
+    ).json()["task"]
+    downstream = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks",
+        json={
+            "agent_role": "host_pentest",
+            "worker_kind": "host_pentest",
+            "title": "Host dependent",
+            "objective": "Run only after the prerequisite completes.",
+            "host_run_id": host_run_id,
+            "priority": 100,
+            "depends_on_task_ids": [upstream["task_id"]],
+        },
+    ).json()["task"]
+
+    first_claim = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks:claim-next",
+        json={"host_run_id": host_run_id, "include_planned": True},
+    )
+    assert first_claim.status_code == 200
+    assert first_claim.json()["task"]["task_id"] == upstream["task_id"]
+    assert downstream["task_id"] in first_claim.json()["skipped_task_ids"]
+
+    completed = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{upstream['task_id']}:update",
+        json={"status": "completed", "summary": "prerequisite complete"},
+    )
+    assert completed.status_code == 200
+
+    second_claim = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks:claim-next",
+        json={"host_run_id": host_run_id, "include_planned": True},
+    )
+    assert second_claim.status_code == 200
+    assert second_claim.json()["task"]["task_id"] == downstream["task_id"]
+
+
+def test_control_plane_scheduler_waits_for_declared_dependencies() -> None:
+    client = TestClient(create_app())
+    engagement_id = "eng-agent-runtime-scheduler-dependencies-1"
+    host_run_id = "host-runtime-scheduler-dependencies-1"
+    client.post(
+        "/engagements",
+        json={"engagement_id": engagement_id, "root_domains": ["example.test"]},
+    )
+    upstream = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks",
+        json={
+            "agent_role": "host_pentest",
+            "worker_kind": "host_pentest",
+            "title": "Scheduler prerequisite",
+            "objective": "Complete before the scheduler exposes the dependent task.",
+            "host_run_id": host_run_id,
+            "priority": 20,
+        },
+    ).json()["task"]
+    downstream = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks",
+        json={
+            "agent_role": "host_pentest",
+            "worker_kind": "host_pentest",
+            "title": "Scheduler dependent",
+            "objective": "Remain hidden from scheduler selection until its dependency completes.",
+            "host_run_id": host_run_id,
+            "priority": 100,
+            "depends_on_task_ids": [upstream["task_id"]],
+        },
+    ).json()["task"]
+
+    tick = client.post(
+        f"/engagements/{engagement_id}/agent-runtime:scheduler-tick",
+        json={
+            "ensure_plan_materialized": False,
+            "include_planned": True,
+            "agent_roles": ["host_pentest"],
+            "worker_kinds": ["host_pentest"],
+            "host_run_id": host_run_id,
+            "max_claims": 1,
+            "max_active_leases": 1,
+        },
+    )
+    assert tick.status_code == 200
+    assert tick.json()["claimed_task_ids"] == [upstream["task_id"]]
+    assert downstream["task_id"] in tick.json()["skipped_task_ids"]
+
+
+@pytest.mark.parametrize("dependency_status", ["deferred", "failed", "cancelled", "waiting_user"])
+def test_control_plane_runtime_claim_blocks_noncompleted_dependency(dependency_status: str) -> None:
+    client = TestClient(create_app())
+    engagement_id = f"eng-agent-runtime-dependency-{dependency_status}"
+    host_run_id = f"host-runtime-dependency-{dependency_status}"
+    client.post(
+        "/engagements",
+        json={"engagement_id": engagement_id, "root_domains": ["example.test"]},
+    )
+    upstream = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks",
+        json={
+            "agent_role": "host_pentest",
+            "worker_kind": "host_pentest",
+            "title": "Blocked prerequisite",
+            "objective": "Represent a prerequisite that has not completed.",
+            "host_run_id": host_run_id,
+            "priority": 20,
+        },
+    ).json()["task"]
+    client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{upstream['task_id']}:update",
+        json={"status": dependency_status, "summary": "dependency did not complete"},
+    )
+    downstream = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks",
+        json={
+            "agent_role": "host_pentest",
+            "worker_kind": "host_pentest",
+            "title": "Blocked dependent",
+            "objective": "Remain unclaimable while the prerequisite is incomplete.",
+            "host_run_id": host_run_id,
+            "priority": 100,
+            "depends_on_task_ids": [upstream["task_id"]],
+        },
+    ).json()["task"]
+
+    claim = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks:claim-next",
+        json={"host_run_id": host_run_id, "include_planned": True},
+    )
+    assert claim.status_code == 200
+    assert claim.json()["claimed"] is False
+    assert downstream["task_id"] in claim.json()["skipped_task_ids"]
+
+
 def test_control_plane_api_accepts_runtime_worker_report_and_releases_lease() -> None:
     client = TestClient(create_app())
     client.post(
@@ -2128,7 +2604,160 @@ def test_control_plane_api_accepts_runtime_worker_report_and_releases_lease() ->
     assert replayed_task["lease"]["status"] == "released"
 
 
-def test_control_plane_api_dispatches_safe_web_surface_runtime_worker() -> None:
+def test_control_plane_api_runs_independent_llm_skill_distiller_and_reviewer() -> None:
+    with workspace_temp_dir("api-llm-skill-review") as temp_dir:
+        store = InMemoryControlPlaneStore()
+        draft_store = SkillDraftStore(
+            draft_root=temp_dir / "drafts",
+            approved_root=temp_dir / "approved",
+        )
+        client = TestClient(
+            create_app(
+                store=store,
+                skill_registry=SkillRegistry(temp_dir / "approved"),
+                skill_draft_store=draft_store,
+                skill_learning_store=SkillLearningStore(temp_dir / "learning"),
+            )
+        )
+        engagement = store.create_engagement(
+            EngagementCreateRequest(engagement_id="eng-llm-skill-review-1", root_domains=("example.test",))
+        )
+        ingestion = store.ingest_discovered_assets(
+            engagement.engagement_id,
+            (
+                DiscoveredAsset(
+                    asset_type=AssetType.SUBDOMAIN,
+                    value="app.example.test",
+                    source_id="manual-skill-review",
+                    source_type="operator_manual",
+                ),
+            ),
+        )
+        asset_id = ingestion.assets[0].asset_id
+        store.approve_assets(engagement.engagement_id, (asset_id,), actor_id="operator")
+        evidence = EvidenceReference(
+            evidence_id="ev-skill-review-1",
+            stage=EvidenceStage.WEB_ASSET,
+            target_binding=TargetBinding(asset_id=asset_id, domain="app.example.test"),
+            artifact_uri="runtime://evidence/ev-skill-review-1.json",
+            evidence_type=EvidenceType.RAW_OUTPUT,
+        )
+        store.record_web_assessment(
+            engagement.engagement_id,
+            asset_ids=(asset_id,),
+            web_surface=WebSurface(
+                urls=("https://app.example.test",),
+                technologies=("nginx",),
+                services=("https",),
+            ),
+            candidate_findings=(
+                CandidateFinding(
+                    finding_id="finding-skill-review-1",
+                    title="Reusable header validation path",
+                    category="security_headers",
+                    evidence_refs=(evidence,),
+                ),
+            ),
+            evidence_refs=(evidence,),
+        )
+
+        created = client.post(
+            f"/engagements/{engagement.engagement_id}/agent-runtime/tasks",
+            json={
+                "agent_role": "skill_distiller",
+                "worker_kind": "skill_distiller",
+                "title": "Distill accepted Web validation path",
+                "objective": "Generalize the accepted path and preserve failed-path repair lessons.",
+                "phase": "skill_distillation",
+                "target_asset_ids": [asset_id],
+                "metadata": {"success_level": "l3_candidate"},
+                "actor_id": "skill_intelligence",
+            },
+        )
+        assert created.status_code == 200
+        distiller_task_id = created.json()["task"]["task_id"]
+        client.post(
+            f"/engagements/{engagement.engagement_id}/agent-runtime/tasks/{distiller_task_id}:update",
+            json={"evidence_refs": [evidence.evidence_id], "status": "ready", "actor_id": "skill_intelligence"},
+        )
+        leased = client.post(
+            f"/engagements/{engagement.engagement_id}/agent-runtime/tasks/{distiller_task_id}:lease",
+            json={"worker_id": "distiller-worker", "holder_id": "distiller-holder"},
+        ).json()["task"]
+        proposal = {
+            "name": "web-header-validation",
+            "title": "Reusable Web header validation",
+            "summary": "Validate observable response headers and preserve target-bound evidence before making a claim.",
+            "technologies": ["nginx"],
+            "services": ["https"],
+            "vulnerability_families": ["security_headers"],
+            "reasoning_steps": ["Establish the service", "Capture response evidence", "Judge the claim level"],
+            "tool_sequence": ["Probe the approved Web service", "Read the stored response artifact"],
+            "failure_repairs": ["Retry with a bounded alternate HTTP method when the first probe is inconclusive"],
+            "negative_lessons": ["A response banner alone does not prove the security finding"],
+            "evidence_requirements": ["Target-bound response artifact"],
+            "scope_constraints": ["Only probe the approved asset and service"],
+            "tags": ["web", "evidence"],
+            "source_observation_refs": [evidence.evidence_id],
+        }
+        distilled = client.post(
+            f"/engagements/{engagement.engagement_id}/agent-runtime/tasks/{distiller_task_id}:worker-report",
+            json={
+                "lease_id": leased["lease"]["lease_id"],
+                "worker_id": leased["lease"]["worker_id"],
+                "holder_id": leased["lease"]["holder_id"],
+                "status": "completed",
+                "summary": "LLM Distiller returned a structured proposal.",
+                "evidence_refs": [evidence.evidence_id],
+                "actor_id": "distiller-worker",
+                "metadata": {"skill_draft_candidate": proposal, "skill_distillation_basis": {"successful_path_refs": [evidence.evidence_id]}},
+            },
+        )
+        assert distilled.status_code == 200
+        runtime = client.get(f"/engagements/{engagement.engagement_id}/agent-runtime").json()
+        reviewer_task = next(task for task in runtime["tasks"] if task["worker_kind"] == "skill_reviewer")
+        assert reviewer_task["agent_role"] == "skill_reviewer"
+        assert reviewer_task["parent_task_id"] == distiller_task_id
+
+        reviewer_leased = client.post(
+            f"/engagements/{engagement.engagement_id}/agent-runtime/tasks/{reviewer_task['task_id']}:lease",
+            json={"worker_id": "reviewer-worker", "holder_id": "reviewer-holder"},
+        ).json()["task"]
+        reviewed = client.post(
+            f"/engagements/{engagement.engagement_id}/agent-runtime/tasks/{reviewer_task['task_id']}:worker-report",
+            json={
+                "lease_id": reviewer_leased["lease"]["lease_id"],
+                "worker_id": reviewer_leased["lease"]["worker_id"],
+                "holder_id": reviewer_leased["lease"]["holder_id"],
+                "status": "completed",
+                "summary": "Independent LLM Reviewer approved the generalized proposal for human review.",
+                "actor_id": "reviewer-worker",
+                "metadata": {
+                    "skill_review_verdict": {
+                        "decision": "approve",
+                        "confidence": 0.94,
+                        "generalizable": True,
+                        "evidence_trace_complete": True,
+                        "target_redacted": True,
+                        "secret_free": True,
+                        "scope_safe": True,
+                        "issues": [],
+                        "suggested_changes": [],
+                        "failure_lessons_preserved": True,
+                        "rationale": "The strategy is target-independent, evidence-backed and preserves negative-path learning.",
+                    }
+                },
+            },
+        )
+        assert reviewed.status_code == 200
+        events = client.get(f"/engagements/{engagement.engagement_id}/events").json()["events"]
+        assert any(event["event_type"] == "skill.llm_distillation_proposed" for event in events)
+        assert any(event["event_type"] == "skill.llm_review_completed" for event in events)
+        drafts = client.get("/skills/drafts").json()["drafts"]
+        assert any(draft["name"] == "web-header-validation" for draft in drafts)
+
+
+def test_control_plane_api_maintenance_dispatch_does_not_execute_web_surface_agent_task() -> None:
     client = TestClient(create_app())
     client.post(
         "/engagements",
@@ -2168,63 +2797,66 @@ def test_control_plane_api_dispatches_safe_web_surface_runtime_worker() -> None:
 
     assert dispatched.status_code == 200
     payload = dispatched.json()
-    assert payload["metrics"]["executed_task_count"] == 1
-    assert payload["task_results"][0]["worker_kind"] == "web_surface"
-    assert payload["task_results"][0]["status"] == "completed"
-    assert payload["task_results"][0]["context_fingerprint"]
-    assert payload["task_results"][0]["context_plan_summary"]["schema_version"] == "netsec.agent_context_plan/1"
-    assert payload["task_results"][0]["context_plan_summary"]["tool_preflight"]["bootstrap_tool_count"] >= 1
-    assert payload["task_results"][0]["framework_context_assembly_summary"]["schema_version"] == "netsec.agent_context_assembly_summary/1"
-    if payload["task_results"][0]["framework_context_assembly_summary"]["available"]:
-        assert payload["task_results"][0]["framework_context_assembly_summary"]["assembly_fingerprint"]
-        assert payload["task_results"][0]["framework_context_assembly_summary"]["tool_contract"]["bootstrap_tool_ids"]
+    assert payload["metrics"]["executed_task_count"] == 0
+    assert payload["task_results"] == []
     assert payload["decision"]["schema_version"] == "netsec.agent_runtime_dispatch_decision/1"
-    assert payload["decision"]["severity"] in {"ok", "review"}
-    assert payload["decision"]["stop_reason_hint"] in {"continue", "deferred"}
-    assert payload["decision"]["context_fingerprints"] == [payload["task_results"][0]["context_fingerprint"]]
-    if payload["decision"]["missing_required_tool_ids"]:
-        assert payload["decision"]["severity"] == "review"
-        assert payload["decision"]["problem_count"] >= len(payload["decision"]["missing_required_tool_ids"])
-    assert payload["task_results"][0]["metrics"]["dry_run"] is True
-    assert "missing_required_tool_count" in payload["task_results"][0]["metrics"]
-    assert payload["task_results"][0]["metrics"]["production_runtime_service_handler"] is True
-    assert payload["task_results"][0]["metrics"]["production_service_handler_event_count"] == 2
-    assert payload["task_results"][0]["metrics"]["planned_command_count"] >= 1
-    service_handler = payload["task_results"][0]["metadata"]["production_service_handler"]
-    assert service_handler["schema_version"] == "netsec.agent_runtime_service_result/1"
-    assert service_handler["worker_kind"] == "web_surface"
-    assert service_handler["status"] == "completed"
-    assert service_handler["observation_feedback"]["schema_version"] == "netsec.agent_node_observation_feedback/1"
-    assert isinstance(service_handler["observation_feedback"]["judge_required"], bool)
-    assert payload["task_results"][0]["metadata"]["agent_execution_envelope"]["schema_version"] == "netsec.agent_node_execution_envelope/1"
-    assert assessment.json()["assessment_present"] is True
-    assert assessment.json()["asset_ids"] == [asset_id]
-    runtime_task = next(task for task in runtime.json()["tasks"] if task["task_id"] == payload["task_results"][0]["task_id"])
-    assert runtime_task["status"] == "completed"
-    assert runtime_task["lease"]["status"] == "released"
-    assert any(event["event_type"] == "agent_runtime.worker_context_planned" for event in events)
-    assert any(event["event_type"] == "agent_runtime.production_service_handler_started" for event in events)
-    assert any(event["event_type"] == "agent_runtime.production_service_handler_completed" for event in events)
-    assert any(event["event_type"] == "web_surface.assessed" for event in events)
-    assert any(event["event_type"] == "agent_runtime.worker_reported" for event in events)
+    assert payload["decision"]["severity"] == "idle"
+    assert assessment.json()["assessment_present"] is False
+    runtime_task = next(task for task in runtime.json()["tasks"] if task["worker_kind"] == "web_surface")
+    assert runtime_task["metadata"]["execution_owner"] == "agent_worker"
+    assert runtime_task["lease"] is None
+    assert not any(event["event_type"] == "agent_runtime.production_service_handler_started" for event in events)
     assert any(event["event_type"] == "agent_runtime.dispatch_completed" for event in events)
-    context_event = next(event for event in events if event["event_type"] == "agent_runtime.worker_context_planned")
-    assert context_event["payload"]["framework_context_assembly"]["schema_version"] == "netsec.agent_context_assembly_summary/1"
-    assert context_event["payload"]["framework_context_assembly"]["agent_context_fingerprint"] == payload["task_results"][0]["context_fingerprint"]
-    worker_report = next(event for event in events if event["event_type"] == "agent_runtime.worker_reported")
-    assert worker_report["payload"]["metadata"]["agent_context_fingerprint"] == payload["task_results"][0]["context_fingerprint"]
-    assert worker_report["payload"]["metadata"]["production_service_handler"]["call_id"] == service_handler["call_id"]
-    assert worker_report["payload"]["metadata"]["observation_feedback"]["feedback_id"] == service_handler["observation_feedback"]["feedback_id"]
-    assert (
-        worker_report["payload"]["metadata"]["framework_context_assembly_summary"]["schema_version"]
-        == "netsec.agent_context_assembly_summary/1"
+
+
+def test_control_plane_api_runtime_dispatch_without_worker_kinds_is_maintenance_skip() -> None:
+    client = TestClient(create_app())
+    client.post(
+        "/engagements",
+        json={"engagement_id": "eng-agent-runtime-dispatch-no-workers-1", "root_domains": ["example.test"]},
     )
-    assert worker_report["payload"]["metadata"]["retrieval_lane_statuses"]["knowledge"] in {
-        "ready",
-        "empty",
-        "degraded",
-        "review",
-    }
+    ingested = client.post(
+        "/engagements/eng-agent-runtime-dispatch-no-workers-1/assets:ingest",
+        json={
+            "discoveries": [
+                {
+                    "asset_type": "subdomain",
+                    "value": "www.example.test",
+                    "source_id": "manual-1",
+                    "source_type": "operator_manual",
+                }
+            ]
+        },
+    )
+    asset_id = ingested.json()["assets"][0]["asset_id"]
+    client.post(
+        "/engagements/eng-agent-runtime-dispatch-no-workers-1/assets:approve",
+        json={"asset_ids": [asset_id], "actor_id": "operator"},
+    )
+
+    dispatched = client.post(
+        "/engagements/eng-agent-runtime-dispatch-no-workers-1/agent-runtime:dispatch",
+        json={"max_tasks": 1, "dry_run": True, "reason": "unit dispatch without explicit maintenance worker"},
+    )
+    assessment = client.get("/engagements/eng-agent-runtime-dispatch-no-workers-1/web-assessment")
+    runtime = client.get("/engagements/eng-agent-runtime-dispatch-no-workers-1/agent-runtime")
+    events = client.get("/engagements/eng-agent-runtime-dispatch-no-workers-1/events").json()["events"]
+
+    assert dispatched.status_code == 200
+    payload = dispatched.json()
+    assert payload["claimed_task_ids"] == []
+    assert payload["executed_task_ids"] == []
+    assert payload["task_results"] == []
+    assert payload["metrics"]["executed_task_count"] == 0
+    assert payload["metrics"]["maintenance_worker_kinds_required"] is True
+    assert payload["decision"]["severity"] == "idle"
+    assert payload["decision"]["stop_reason_hint"] == "maintenance_worker_kinds_required"
+    assert "Agent Worker" in payload["decision"]["summary"]
+    assert assessment.json()["assessment_present"] is False
+    assert all(task.get("lease") is None for task in runtime.json()["tasks"])
+    skipped = next(event for event in events if event["event_type"] == "agent_runtime.dispatch_skipped")
+    assert skipped["payload"]["production_owner"] == "agent_worker_llm_tool_loop"
+    assert any(event["event_type"] == "agent_runtime.dispatch_completed" for event in events)
 
 
 def test_control_plane_api_runtime_dispatch_skips_unsafe_worker_filter() -> None:
@@ -2261,7 +2893,7 @@ def test_control_plane_api_runtime_dispatch_skips_unsafe_worker_filter() -> None
     assert any(event["event_type"] == "agent_runtime.dispatch_completed" for event in events)
 
 
-def test_control_plane_api_context_planned_knowledge_worker_defers_when_rag_empty() -> None:
+def test_control_plane_api_empty_knowledge_task_remains_owned_by_agent_worker() -> None:
     with workspace_temp_dir("runtime-knowledge-empty-worker") as temp_dir:
         registry = KnowledgeRegistry(root=temp_dir / "empty-knowledge")
         client = TestClient(create_app(knowledge_registry=registry))
@@ -2297,34 +2929,18 @@ def test_control_plane_api_context_planned_knowledge_worker_defers_when_rag_empt
 
         assert dispatched.status_code == 200
         payload = dispatched.json()
-        assert payload["metrics"]["executed_task_count"] == 1
-        assert payload["task_results"][0]["worker_kind"] == "knowledge_retriever"
-        assert payload["task_results"][0]["status"] == "deferred"
-        assert payload["task_results"][0]["context_fingerprint"]
-        assert payload["task_results"][0]["context_plan_summary"]["retrieval_lanes"][0]["lane"] == "knowledge"
-        assert payload["task_results"][0]["metrics"]["knowledge_lane_empty"] is True
-        assert payload["decision"]["severity"] == "review"
-        assert payload["decision"]["blocker_categories"] == ["knowledge_skill"]
-        assert payload["decision"]["recommended_action_types"] == ["repair_knowledge_or_skill_context"]
-        assert payload["decision"]["deferred_lanes"][0].startswith("knowledge:")
-        assert any(event["event_type"] == "agent_runtime.worker_context_planned" for event in events)
-        assert any(event["event_type"] == "agent_runtime.knowledge_retrieved" for event in events)
-        worker_report = next(event for event in events if event["event_type"] == "agent_runtime.worker_reported")
-        assert worker_report["payload"]["metadata"]["failure_category"] == "knowledge_skill"
-        assert worker_report["payload"]["metadata"]["tool_names"] == ["knowledge_search"]
-        assert payload["task_results"][0]["context_fingerprint"] in worker_report["payload"]["metadata"]["dedupe_key"]
+        assert payload["metrics"]["executed_task_count"] == 0
+        assert payload["task_results"] == []
+        assert payload["decision"]["severity"] == "idle"
+        runtime = client.get("/engagements/eng-agent-runtime-empty-knowledge-1/agent-runtime").json()
+        task = next(item for item in runtime["tasks"] if item["worker_kind"] == "knowledge_retriever")
+        assert task["metadata"]["execution_owner"] == "agent_worker"
+        assert not any(event["event_type"] == "agent_runtime.knowledge_retrieved" for event in events)
         assert actions.status_code == 200
-        candidate = actions.json()["candidates"][0]
-        assert candidate["action_type"] == "repair_knowledge_or_skill_context"
-        assert candidate["status"] == "awaiting_user"
-        assert candidate["suggested_readiness_checks"][:3] == [
-            "knowledge_catalog",
-            "embedding_index",
-            "skill_registry",
-        ]
+        assert actions.json()["candidates"] == []
 
 
-def test_control_plane_api_runs_bounded_safe_runtime_dispatch_loop() -> None:
+def test_control_plane_api_maintenance_dispatch_loop_does_not_claim_agent_worker_tasks() -> None:
     client = TestClient(create_app())
     client.post(
         "/engagements",
@@ -2363,16 +2979,27 @@ def test_control_plane_api_runs_bounded_safe_runtime_dispatch_loop() -> None:
     )
     events = client.get("/engagements/eng-agent-runtime-dispatch-loop-1/events").json()["events"]
     jobs = client.get("/engagements/eng-agent-runtime-dispatch-loop-1/agent-runtime/dispatch-jobs").json()
+    agent_worker_claim = client.post(
+        "/engagements/eng-agent-runtime-dispatch-loop-1/agent-runtime/tasks:claim-next",
+        json={
+            "worker_kind": "web_surface",
+            "execution_owner": "agent_worker",
+            "holder_id": "unit-agent-worker",
+            "worker_id": "unit-agent-worker",
+        },
+    ).json()
 
     assert looped.status_code == 200
     payload = looped.json()
     assert payload["stop_reason"] in {"no_claimable_safe_worker", "max_rounds_reached"}
     assert 1 <= payload["metrics"]["round_count"] <= 3
-    assert payload["metrics"]["executed_task_count"] >= 1
-    assert payload["dispatches"][0]["task_results"][0]["worker_kind"] == "web_surface"
+    assert payload["metrics"]["executed_task_count"] == 0
+    assert agent_worker_claim["claimed"] is True
+    assert agent_worker_claim["task"]["metadata"]["execution_owner"] == "agent_worker"
+    assert payload["dispatches"][0]["task_results"] == []
     assert payload["decision"]["schema_version"] == "netsec.agent_runtime_dispatch_decision/1"
     assert payload["decision"]["severity"] in {"ok", "idle", "review"}
-    assert payload["dispatches"][0]["decision"]["severity"] in {"ok", "review"}
+    assert payload["dispatches"][0]["decision"]["severity"] == "idle"
     assert any(event["event_type"] == "agent_runtime.dispatch_loop_completed" for event in events)
     assert jobs["metrics"]["dispatch_loop"] == 1
     assert jobs["metrics"]["dispatch"] >= 1
@@ -2423,17 +3050,17 @@ def _write_worker_pool_service_preflight_fixture(root: Path, engagement_id: str)
         encoding="utf-8",
     )
     (home_dir / ".config" / "netsec-agent" / "v2-worker-pool" / f"{engagement_id}.env").write_text(
-        "NETSEC_V2_CONTROL_PLANE_URL=http://127.0.0.1:8765\n",
+        "NETSEC_V2_CONTROL_PLANE_URL=http://127.0.0.1:8000\n",
         encoding="utf-8",
     )
     (home_dir / ".config" / "netsec-agent" / "v2-agent-worker" / f"{engagement_id}.env").write_text(
-        "NETSEC_V2_CONTROL_PLANE_URL=http://127.0.0.1:8765\n",
+        "NETSEC_V2_CONTROL_PLANE_URL=http://127.0.0.1:8000\n",
         encoding="utf-8",
     )
     return repo_root, home_dir, python_bin
 
 
-def test_control_plane_api_controls_runtime_worker_pool_policy_and_tick() -> None:
+def test_control_plane_api_worker_pool_is_maintenance_only_and_cannot_compete_with_agent_worker() -> None:
     client = TestClient(create_app())
     client.post(
         "/engagements",
@@ -2483,6 +3110,15 @@ def test_control_plane_api_controls_runtime_worker_pool_policy_and_tick() -> Non
         "/engagements/eng-agent-runtime-worker-pool-1/agent-runtime/worker-pool:tick",
         json={"reason": "run worker pool once"},
     ).json()
+    agent_worker_claim = client.post(
+        "/engagements/eng-agent-runtime-worker-pool-1/agent-runtime/tasks:claim-next",
+        json={
+            "worker_kind": "web_surface",
+            "execution_owner": "agent_worker",
+            "holder_id": "unit-agent-worker",
+            "worker_id": "unit-agent-worker",
+        },
+    ).json()
     readiness_after_tick = client.get("/engagements/eng-agent-runtime-worker-pool-1/readiness")
     report_after_tick = client.get("/engagements/eng-agent-runtime-worker-pool-1/report")
     paused = client.put(
@@ -2509,7 +3145,8 @@ def test_control_plane_api_controls_runtime_worker_pool_policy_and_tick() -> Non
     assert configured["desired_state"] == "running"
     assert configured["policy"]["tick_interval_seconds"] == 5
     assert ticked["executed"] is True
-    assert ticked["loop"]["metrics"]["executed_task_count"] == 1
+    assert ticked["loop"]["metrics"]["executed_task_count"] == 0
+    assert agent_worker_claim["claimed"] is True
     assert ticked["loop"]["decision"]["severity"] in {"ok", "idle", "review"}
     assert ticked["status"]["latest_job"]["job_type"] == "dispatch_loop"
     assert ticked["status"]["latest_decision"]["schema_version"] == "netsec.agent_runtime_dispatch_decision/1"
@@ -3187,6 +3824,7 @@ def test_control_plane_api_exposes_agent_tool_capability_catalog() -> None:
     assert payload["agent_role"] == "web_asset_intelligence"
     assert payload["tool_runtime_model"] == "builtin_function_tools_plus_native_kali_adapters_with_optional_external_mcp_clients"
     assert any(tool["tool_id"] == "tool_call" for tool in payload["bootstrap_tools"])
+    assert any(tool["tool_id"] == "online_search" for tool in payload["bootstrap_tools"])
     assert all(tool["tool_interface"] == "builtin_function" for tool in payload["bootstrap_tools"])
     assert any(tool["tool_id"] == "v2_httpx_probe" for tool in payload["callable_tools"] + payload["unavailable_tools"])
     assert any(tool["tool_interface"] == "native_adapter" for tool in payload["callable_tools"] + payload["unavailable_tools"])
@@ -3666,7 +4304,6 @@ def test_control_plane_api_syncs_host_evidence_into_evidence_and_report() -> Non
             run_id="host-evidence-1",
             engagement_id=engagement.engagement_id,
             handoff=handoff,
-            invocation_command=("python", "-m", "agent", "run", "--target", "www.example.test"),
         )
         created = store.create_host_run(host_run, actor="operator")
         store.update_host_run(
@@ -4304,8 +4941,8 @@ def test_control_plane_api_distills_approves_and_lists_runtime_skill() -> None:
         )
         drafts = client.get("/skills/drafts")
         approved = client.post(
-            "/engagements/eng-skill-distill-api-1/skills/drafts/distilled-web-admin-panel:approve",
-            json={"actor_id": "operator", "notes": "pytest approval"},
+            "/skills/drafts/distilled-web-admin-panel:review",
+            json={"actor_id": "operator", "decision": "approve", "notes": "pytest approval"},
         )
         skills = client.get("/skills")
 
@@ -4317,8 +4954,13 @@ def test_control_plane_api_distills_approves_and_lists_runtime_skill() -> None:
         assert drafts.json()["drafts"][0]["ready_for_review"] is True
         assert drafts.json()["drafts"][0]["checks"][2]["check_id"] == "evidence_refs"
         assert approved.status_code == 200
-        assert approved.json()["skill"]["status"] == "approved"
-        assert any(skill["name"] == "distilled-web-admin-panel" for skill in skills.json()["skills"])
+        assert approved.json()["action_request"]["status"] == "completed"
+        assert any(
+            skill["name"] == "distilled-web-admin-panel"
+            and skill["kind"] == "experience"
+            and skill["enabled"] is True
+            for skill in skills.json()["skills"]
+        )
 
 
 def test_control_plane_api_blocks_skill_distillation_without_assessed_approved_assets() -> None:
@@ -4584,14 +5226,17 @@ def test_control_plane_api_returns_unified_report_preview_without_secret_leakage
             )
         )
         client = TestClient(create_app(model_config_store=model_store))
-        client.post(
-            "/engagements",
+        committed = client.post(
+            "/operator-intake:commit",
             json={
+                "message": "Perform an authorized external Web asset assessment for example.test.",
                 "engagement_id": "eng-report-api-1",
-                "root_domains": ["example.test"],
                 "risk_mode": "manual_review",
+                "seed_candidate_assets": False,
+                "run_initial_discovery": False,
             },
         )
+        assert committed.status_code == 200
         ingested = client.post(
             "/engagements/eng-report-api-1/assets:ingest",
             json={
@@ -4632,9 +5277,11 @@ def test_control_plane_api_returns_unified_report_preview_without_secret_leakage
         report_conversation = next(
             item
             for item in conversations.json()["conversations"]
-            if item["engagement_id"] == "eng-report-api-1" and not item["is_branch"]
+            if item["engagement_id"] == "eng-report-api-1"
+            and item["mission_type"] == "web_asset"
+            and not item["is_branch"]
         )
-        assert report_conversation["report_ready"] is True
+        assert report_conversation["report_ready"] is False
 
         response = client.get("/engagements/eng-report-api-1/report")
 
@@ -4642,6 +5289,8 @@ def test_control_plane_api_returns_unified_report_preview_without_secret_leakage
         assert response.json()["title"] == "NetSec Agent V2 Engagement Report: eng-report-api-1"
         assert response.json()["schema_version"] == "netsec.report/1"
         assert response.json()["report_id"].startswith("rpt_")
+        assert response.json()["lifecycle_status"] == "live_summary"
+        assert response.json()["revision"] == 0
         assert len(response.json()["source_sha256"]) == 64
         assert response.json()["markdown_sha256"] == hashlib.sha256(response.json()["markdown"].encode("utf-8")).hexdigest()
         assert "## Executive summary" in response.json()["markdown"]
@@ -4656,12 +5305,53 @@ def test_control_plane_api_returns_unified_report_preview_without_secret_leakage
         assert "secret-from-web" not in response.text
         assert "report-model" in response.json()["markdown"]
 
-        markdown = client.get("/engagements/eng-report-api-1/report.md")
+        blocked_markdown = client.get("/engagements/eng-report-api-1/report.md")
+        assert blocked_markdown.status_code == 400
+        live_markdown = client.get("/engagements/eng-report-api-1/report.md?allow_unfinalized=true")
+        assert live_markdown.status_code == 200
+        assert live_markdown.headers["x-netsec-report-lifecycle"] == "live_summary"
 
+        draft_one = client.post(
+            "/engagements/eng-report-api-1/reports:draft",
+            json={"actor_id": "operator", "response_language": "en-US", "note": "first review draft"},
+        )
+        assert draft_one.status_code == 200
+        assert draft_one.json()["lifecycle_status"] == "draft"
+        assert draft_one.json()["revision"] == 1
+        report_one_id = draft_one.json()["report_id"]
+        submitted_one = client.post(
+            f"/reports/{report_one_id}:submit",
+            json={"actor_id": "reviewer", "note": "ready for final review"},
+        )
+        assert submitted_one.json()["lifecycle_status"] == "in_review"
+        finalized_one = client.post(
+            f"/reports/{report_one_id}:finalize",
+            json={"actor_id": "reviewer", "note": "approved revision one"},
+        )
+        assert finalized_one.json()["lifecycle_status"] == "final"
+
+        draft_two = client.post(
+            "/engagements/eng-report-api-1/reports:draft",
+            json={"actor_id": "operator", "response_language": "en-US", "note": "second review draft"},
+        )
+        assert draft_two.json()["revision"] == 2
+        report_two_id = draft_two.json()["report_id"]
+        client.post(f"/reports/{report_two_id}:submit", json={"actor_id": "reviewer"})
+        finalized_two = client.post(f"/reports/{report_two_id}:finalize", json={"actor_id": "reviewer"})
+        assert finalized_two.json()["lifecycle_status"] == "final"
+        lifecycle = client.get("/engagements/eng-report-api-1/reports?language=en-US")
+        assert lifecycle.status_code == 200
+        revisions = {item["report_id"]: item for item in lifecycle.json()["revisions"]}
+        assert revisions[report_one_id]["status"] == "superseded"
+        assert revisions[report_one_id]["superseded_by"] == report_two_id
+        assert revisions[report_two_id]["status"] == "final"
+
+        markdown = client.get("/engagements/eng-report-api-1/report.md")
         assert markdown.status_code == 200
         assert markdown.headers["content-type"].startswith("text/markdown")
-        assert markdown.headers["x-netsec-report-id"] == response.json()["report_id"]
-        assert markdown.headers["x-netsec-report-source-sha256"] == response.json()["source_sha256"]
+        assert markdown.headers["x-netsec-report-id"] == report_two_id
+        assert markdown.headers["x-netsec-report-lifecycle"] == "final"
+        assert markdown.headers["x-netsec-report-revision"] == "2"
         assert "attachment; filename=\"netsec-v2-eng-report-api-1-" in markdown.headers["content-disposition"]
         assert "secret-from-web" not in markdown.text
 
@@ -4676,10 +5366,45 @@ def test_control_plane_api_returns_unified_report_preview_without_secret_leakage
         assert "Start prepared Host runs" not in zh_response.json()["markdown"]
         assert "secret-from-web" not in zh_response.text
 
-        zh_markdown = client.get("/engagements/eng-report-api-1/report.md?language=zh-CN")
+        assert zh_response.json()["document_id"] != response.json()["document_id"]
+        zh_markdown_blocked = client.get("/engagements/eng-report-api-1/report.md?language=zh-CN")
+        assert zh_markdown_blocked.status_code == 400
+        zh_markdown = client.get("/engagements/eng-report-api-1/report.md?language=zh-CN&allow_unfinalized=true")
         assert zh_markdown.status_code == 200
+        assert zh_markdown.headers["x-netsec-report-lifecycle"] == "live_summary"
         assert "## 执行摘要" in zh_markdown.text
         assert "secret-from-web" not in zh_markdown.text
+
+        stage1_mission = next(
+            item
+            for item in client.get("/missions").json()["missions"]
+            if item["engagement_id"] == "eng-report-api-1" and item["mission_type"] == "web_asset"
+        )
+        mission_draft_response = client.post(
+            f"/missions/{stage1_mission['mission_id']}/reports:draft",
+            json={
+                "actor_id": "operator",
+                "response_language": "en-US",
+                "conversation_id": report_conversation["conversation_id"],
+                "note": "mission-scoped review draft",
+            },
+        )
+        assert mission_draft_response.status_code == 200, mission_draft_response.text
+        mission_draft = mission_draft_response.json()
+        client.post(f"/reports/{mission_draft['report_id']}:submit", json={"actor_id": "reviewer"})
+        mission_final = client.post(
+            f"/reports/{mission_draft['report_id']}:finalize",
+            json={"actor_id": "reviewer"},
+        ).json()
+        assert mission_final["lifecycle_status"] == "final"
+        refreshed_conversation = next(
+            item
+            for item in client.get("/agent-conversations").json()["conversations"]
+            if item["conversation_id"] == report_conversation["conversation_id"]
+        )
+        assert refreshed_conversation["report_ready"] is True
+        assert refreshed_conversation["report_status"] == "final"
+        assert refreshed_conversation["report_id"] == mission_final["report_id"]
 
 
 def test_control_plane_api_runs_web_surface_probe_for_approved_assets_and_enriches_handoff() -> None:
@@ -4815,9 +5540,7 @@ def test_control_plane_api_blocks_handoff_for_assets_missing_web_assessment_cove
 
 def test_control_plane_api_prepares_host_runs_from_approved_assets() -> None:
     with workspace_temp_dir("api-hostrun-context") as temp_dir:
-        executor = LocalHostRunExecutor(
-            policy=HostRunExecutionPolicy(runtime_root=temp_dir / "runtime" / "host-runs")
-        )
+        executor = GraphHostRunExecutor(runtime_root=temp_dir / "runtime" / "host-runs")
         client = TestClient(create_app(host_run_executor=executor))
         client.post(
             "/engagements",
@@ -4886,17 +5609,17 @@ def test_control_plane_api_prepares_host_runs_from_approved_assets() -> None:
         assert prepared.json()["host_runs"][0]["status"] == "prepared"
         assert prepared.json()["host_runs"][0]["execution_requested"] is False
         assert prepared.json()["host_runs"][0]["handoff"]["skill_refs"] == ["web-safe-recon"]
-        assert "present" not in prepared.json()["host_runs"][0]["invocation_command"]
-        invocation = prepared.json()["invocations"][0]
-        assert "--agent-context-file" in invocation["command"]
-        context_file = Path(invocation["agent_context_file"])
+        assert prepared.json()["host_runs"][0]["execution_backend"] == "langgraph_agent_worker"
+        assert prepared.json()["host_runs"][0]["graph_entrypoint"] == "host_context_bootstrap"
+        assert prepared.json()["execution_plans"][0]["execution_backend"] == "langgraph_agent_worker"
+        context_file = Path(prepared.json()["event"]["payload"]["agent_context_files"][0])
         assert context_file.exists()
         assert temp_dir in context_file.parents
         context_payload = json.loads(context_file.read_text(encoding="utf-8"))
         assert context_payload["schema_version"] == "netsec.agent_context/1"
         assert context_payload["agent_role"] == "host_pentest"
         assert context_payload["host_run"]["run_id"] == prepared.json()["host_runs"][0]["run_id"]
-        assert context_payload["context_fingerprint"] == invocation["agent_context_fingerprint"]
+        assert context_payload["context_fingerprint"] == prepared.json()["event"]["payload"]["agent_context_fingerprints"][0]
         assert prepared.json()["event"]["payload"]["agent_context_files"] == [str(context_file)]
         assert prepared.json()["event"]["payload"]["agent_context_fingerprints"] == [
             context_payload["context_fingerprint"]
@@ -4996,14 +5719,12 @@ def test_control_plane_api_prepares_isolated_host_runs_for_multiple_assets() -> 
             for item in mission_detail["graph_runs"]
             if item["graph_run_id"] == conversation["graph_run_id"]
         )
-        if graph_run["backend"] == "langgraph" and graph_run["checkpoint_durable"]:
-            assert len(start_requests) == 1
-            assert start_requests[0]["mission_id"] == conversation["mission_id"]
-            assert start_requests[0]["graph_run_id"] == conversation["graph_run_id"]
-            assert start_requests[0]["resume_payload"]["checkpoint_id"]
-        else:
-            assert start_requests == []
-            assert graph_run["backend"] in {"dependency_missing", "failed"}
+        assert len(start_requests) == 1
+        assert graph_run["host_run_id"] == start_requests[0]["host_run_id"]
+        assert start_requests[0]["mission_id"] == conversation["mission_id"]
+        assert start_requests[0]["graph_run_id"] == conversation["graph_run_id"]
+        assert start_requests[0]["resume_payload"]["graph_kind"] == "host_start"
+        assert start_requests[0]["resume_payload"]["host_run_id"]
 
 
 def test_control_plane_api_starts_prepared_host_run_with_explicit_operator_action() -> None:
@@ -5069,8 +5790,12 @@ def test_control_plane_api_starts_prepared_host_run_with_explicit_operator_actio
     assert started.json()["host_run"]["execution_requested"] is True
     assert started.json()["host_run"]["process_id"] == 2468
     assert executor.started[0].run_id == run_id
-    assert duplicate.status_code == 400
-    assert events.json()["events"][-1]["event_type"] == "host_run.started"
+    assert duplicate.status_code == 200
+    assert len(executor.started) == 1
+    assert duplicate.json()["host_run"]["status"] == "running"
+    event_types = [event["event_type"] for event in events.json()["events"]]
+    assert "host_run.started" in event_types
+    assert event_types[-1] == "action_request.completed"
 
 
 def test_control_plane_api_cancels_prepared_host_run_with_audit_event() -> None:
@@ -5299,14 +6024,12 @@ def test_control_plane_api_exposes_host_run_recovery_state() -> None:
             f"/engagements/{engagement_id}/host-runs/{run_id}:prepare-resume",
             json={"actor_id": "operator", "checkpoint": latest_checkpoint["checkpoint_id"]},
         )
-        resumed_command = resume.json()["host_run"]["invocation_command"]
 
         assert resume.status_code == 200
         assert resume.json()["host_run"]["status"] == "prepared"
-        assert "runs" in resumed_command
-        assert "resume" in resumed_command
-        assert latest_checkpoint["checkpoint_id"] in resumed_command
-        assert "--target" not in resumed_command
+        assert resume.json()["host_run"]["resume_checkpoint_id"] == latest_checkpoint["checkpoint_id"]
+        assert resume.json()["host_run"]["execution_backend"] == "langgraph_agent_worker"
+        assert resume.json()["host_run"]["graph_entrypoint"] == "host_context_bootstrap"
         assert resume.json()["recovery"]["session_available"] is True
 
         started = client.post(
@@ -5316,7 +6039,8 @@ def test_control_plane_api_exposes_host_run_recovery_state() -> None:
 
         assert started.status_code == 200
         assert started.json()["host_run"]["status"] == "running"
-        assert executor.started[-1].invocation_command == tuple(resumed_command)
+        assert executor.started[-1].run_id == run_id
+        assert executor.started[-1].resume_checkpoint_id == latest_checkpoint["checkpoint_id"]
 
 
 def test_control_plane_api_updates_model_provider_without_returning_secret() -> None:
@@ -5355,8 +6079,47 @@ def test_control_plane_api_updates_model_provider_without_returning_secret() -> 
             "host_pentest",
             "knowledge",
             "skill_distiller",
+            "skill_reviewer",
             "evidence_judge",
         }
+
+
+def test_control_plane_api_replaces_cloud_route_with_recorded_fixture(tmp_path: Path) -> None:
+    fixture = tmp_path / "recorded.json"
+    fixture.write_text(
+        '{"schema_version":"netsec.recorded_llm_replay/1","turns":[{"content":{"status":"completed","summary":"ok"}}]}',
+        encoding="utf-8",
+    )
+    model_store = LocalModelConfigStore(
+        ModelProviderDefaults(),
+        config_path=tmp_path / "config" / "model-provider.json",
+        secret_path=tmp_path / "secrets" / "model-provider.env",
+        environ={},
+    )
+    client = TestClient(create_app(model_config_store=model_store))
+
+    updated = client.put(
+        "/model-provider",
+        json={
+            "provider": "recorded_replay",
+            "backend": "recorded_replay",
+            "model": "recorded-fixture",
+            "base_url": str(fixture),
+            "api_path": None,
+            "auth_env": None,
+            "actor_id": "operator",
+        },
+    )
+
+    assert updated.status_code == 200
+    status = updated.json()["model_provider"]
+    assert status["configured"] is True
+    assert status["resolved_backend"] == "recorded_replay"
+    assert status["api_path"] is None
+    assert status["auth_env"] is None
+    capability = client.get("/model-provider/capabilities").json()["active_provider"]
+    assert capability["requires_api_key"] is False
+    assert capability["supports_tool_calling"] is False
 
 
 def test_control_plane_api_exposes_model_provider_capability_check_without_live_call() -> None:
@@ -5791,6 +6554,144 @@ def test_control_plane_api_calls_approved_external_mcp_tool_with_audit_and_redac
         assert "result-secret" not in called.text
 
 
+def test_control_plane_external_mcp_tool_respects_three_risk_modes() -> None:
+    class FakeExternalMCPToolCaller:
+        def __init__(self) -> None:
+            self.calls: list[dict[str, object]] = []
+
+        def call(self, connector, tool_schema, request):
+            self.calls.append(
+                {
+                    "risk_mode": request.risk_mode.value if hasattr(request.risk_mode, "value") else str(request.risk_mode),
+                    "confirmed": request.confirmed,
+                    "arguments": dict(request.arguments),
+                }
+            )
+            return MCPExternalToolTransportResult(
+                status="called",
+                result={"content": [{"type": "text", "text": "tool executed"}]},
+                duration_ms=3,
+            )
+
+    with workspace_temp_dir("api-external-mcp-risk-mode") as temp_dir:
+        mcp_store = LocalMCPConnectorConfigStore(
+            config_path=temp_dir / "runtime" / "mcp-connectors.yaml",
+            defaults_path=temp_dir / "configs" / "mcp_servers.example.yaml",
+        )
+        caller = FakeExternalMCPToolCaller()
+        client = TestClient(create_app(mcp_connector_store=mcp_store, mcp_external_tool_caller=caller))
+        client.post("/engagements", json={"engagement_id": "eng-external-mcp-risk", "root_domains": ["example.test"]})
+        client.put(
+            "/mcp-connectors/ext-ticketing",
+            json={
+                "enabled": True,
+                "transport": "http",
+                "url": "http://127.0.0.1:9900/mcp",
+                "allowed_agent_roles": ["supervisor"],
+                "phases": ["report"],
+                "risk_level": "high",
+                "prompt_hint": "Use only after review.",
+                "notes": "risk mode fixture",
+                "expose_to_llm": True,
+                "require_schema_review": True,
+                "schema_review_status": "approved",
+                "approved_tool_names": ["ticket.create"],
+                "actor_id": "operator",
+            },
+        )
+        client.put(
+            "/mcp-connectors/ext-ticketing/tools/ticket.create",
+            json={
+                "title": "Create external ticket",
+                "description": "Create a reviewed high-risk external ticket.",
+                "input_schema": {"type": "object", "properties": {"title": {"type": "string"}}, "required": ["title"]},
+                "allowed_agent_roles": ["supervisor"],
+                "phases": ["report"],
+                "risk_level": "high",
+                "review_status": "approved",
+                "expose_to_llm": True,
+                "requires_human_gate": True,
+                "requires_policy_decision": True,
+                "actor_id": "operator",
+            },
+        )
+
+        endpoint = "/engagements/eng-external-mcp-risk/mcp-connectors/ext-ticketing/tools/ticket.create:call"
+        safe = client.post(
+            endpoint,
+            json={
+                "agent_role": "supervisor",
+                "current_phase": "report",
+                "arguments": {"title": "safe"},
+                "dry_run": False,
+                "risk_mode": "safe_mode",
+                "actor_id": "operator",
+            },
+        )
+        manual_gate = client.post(
+            endpoint,
+            json={
+                "agent_role": "supervisor",
+                "current_phase": "report",
+                "arguments": {"title": "manual"},
+                "dry_run": False,
+                "risk_mode": "manual_review",
+                "confirmed": False,
+                "actor_id": "operator",
+            },
+        )
+        manual_confirmed = client.post(
+            endpoint,
+            json={
+                "agent_role": "supervisor",
+                "current_phase": "report",
+                "arguments": {"title": "manual confirmed"},
+                "dry_run": False,
+                "risk_mode": "manual_review",
+                "confirmed": True,
+                "actor_id": "operator",
+            },
+        )
+        open_mode = client.post(
+            endpoint,
+            json={
+                "agent_role": "supervisor",
+                "current_phase": "report",
+                "arguments": {"title": "open"},
+                "dry_run": False,
+                "risk_mode": "open_mode",
+                "confirmed": False,
+                "actor_id": "operator",
+            },
+        )
+
+        assert safe.status_code == 200
+        assert safe.json()["status"] == "blocked"
+        assert safe.json()["decision"] == "block"
+        assert safe.json()["risk_mode"] == "safe_mode"
+        assert manual_gate.status_code == 200
+        assert manual_gate.json()["status"] == "blocked"
+        assert manual_gate.json()["decision"] == "needs_user_gate"
+        assert manual_gate.json()["risk_mode"] == "manual_review"
+        assert manual_confirmed.status_code == 200
+        assert manual_confirmed.json()["status"] == "called"
+        assert manual_confirmed.json()["decision"] == "allow"
+        assert open_mode.status_code == 200
+        assert open_mode.json()["status"] == "called"
+        assert open_mode.json()["decision"] == "allow"
+        assert caller.calls == [
+            {"risk_mode": "manual_review", "confirmed": True, "arguments": {"title": "manual confirmed"}},
+            {"risk_mode": "open_mode", "confirmed": False, "arguments": {"title": "open"}},
+        ]
+        events = client.get("/engagements/eng-external-mcp-risk/events").json()["events"]
+        risk_modes = [
+            event["payload"].get("risk_mode")
+            for event in events
+            if event["event_type"].startswith("external_mcp.tool_call_")
+        ]
+        assert risk_modes == ["safe_mode", "manual_review", "manual_review", "open_mode"]
+
+
 def test_control_plane_api_updates_role_model_profiles_without_returning_secret() -> None:
     with workspace_temp_dir("api-role-model-provider") as temp_dir:
         model_store = LocalModelConfigStore(
@@ -6033,20 +6934,16 @@ def test_control_plane_api_passes_configured_model_provider_to_host_invocation()
             "/engagements/eng-hostrun-model-api-1/host-runs:prepare",
             json={"asset_ids": [asset_id], "actor_id": "operator", "max_steps": 3},
         )
-        command = prepared.json()["host_runs"][0]["invocation_command"]
 
         assert prepared.status_code == 200
-        assert "--provider" in command
-        assert "openai_compatible" in command
-        assert "--model" in command
-        assert "compatible-model" in command
-        assert "--base-url" in command
-        assert "https://models.example.test" in command
-        assert "--api-path" in command
-        assert "/v1/chat/completions" in command
-        assert "--auth-env" in command
-        assert "MODEL_API_KEY" in command
-        assert "secret-from-web" not in command
+        assert prepared.json()["model_provider"]["provider"] == "openai_compatible"
+        assert prepared.json()["model_provider"]["model"] == "compatible-model"
+        assert prepared.json()["model_provider"]["base_url"] == "https://models.example.test"
+        assert prepared.json()["model_provider"]["api_path"] == "/v1/chat/completions"
+        assert prepared.json()["model_provider"]["auth_env"] == "MODEL_API_KEY"
+        assert prepared.json()["execution_plans"][0]["model_provider"] == "openai_compatible"
+        assert prepared.json()["execution_plans"][0]["model"] == "compatible-model"
+        assert "secret-from-web" not in prepared.text
 
 
 def test_control_plane_api_uses_host_role_model_profile_for_handoff_and_context() -> None:
@@ -6124,11 +7021,11 @@ def test_control_plane_api_uses_host_role_model_profile_for_handoff_and_context(
             json={"agent_role": "host_pentest", "asset_ids": [asset_id]},
         )
 
-        command = prepared.json()["host_runs"][0]["invocation_command"]
         assert prepared.status_code == 200
-        assert "host-specialist" in command
-        assert "https://host-models.example.test" in command
-        assert "HOST_MODEL_KEY" in command
+        assert prepared.json()["model_provider"]["model"] == "host-specialist"
+        assert prepared.json()["model_provider"]["base_url"] == "https://host-models.example.test"
+        assert prepared.json()["model_provider"]["auth_env"] == "HOST_MODEL_KEY"
+        assert prepared.json()["execution_plans"][0]["model"] == "host-specialist"
         assert "host-secret" not in prepared.text
         assert context.status_code == 200
         assert context.json()["model_provider"]["role"] == "host_pentest"

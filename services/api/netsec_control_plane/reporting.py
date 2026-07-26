@@ -3,12 +3,10 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from agent.storage.session import SessionStore
 from netsec_v2_contracts import AgentEvent, Asset, EvidenceReference, HostRunRecord, ScopePolicySnapshot
 
 from .conformance import ConformanceReportResponse
@@ -21,6 +19,13 @@ from .host_evidence import (
 from .agent_actions import collect_agent_action_candidates
 from .readiness import ReadinessResponse
 from .localization import ResponseLanguage
+from .recovery import build_host_run_recovery_response
+from .report_lifecycle import (
+    ReportLifecycleRevision,
+    ReportLifecycleStatus,
+    report_document_id,
+    report_revision_id,
+)
 from .store import EngagementRecord, WebAssessmentRecord
 
 MAX_REPORT_ITEMS = 100
@@ -44,6 +49,20 @@ class EngagementReportResponse(BaseModel):
     mission_id: str = ""
     conversation_id: str = ""
     report_id: str
+    document_id: str
+    revision: int = Field(default=0, ge=0)
+    lifecycle_status: ReportLifecycleStatus = "live_summary"
+    source_report_id: str = ""
+    created_by: str = "system"
+    submitted_at: datetime | None = None
+    submitted_by: str = ""
+    reviewed_at: datetime | None = None
+    reviewed_by: str = ""
+    finalized_at: datetime | None = None
+    review_notes: str = ""
+    supersedes_report_id: str = ""
+    superseded_by: str = ""
+    is_source_current: bool = True
     generated_at: datetime
     response_language: ResponseLanguage = "en-US"
     title: str
@@ -87,8 +106,8 @@ def build_engagement_report(
         _web_surface_section(assessment),
         _finding_section(candidate_findings),
         _evidence_section(all_evidence_refs),
-        _host_run_section(host_runs, host_syncs_by_run=host_syncs_by_run),
-        _host_tool_runtime_section(host_runs),
+        _host_run_section(host_runs, events=events, host_syncs_by_run=host_syncs_by_run),
+        _host_tool_runtime_section(host_runs, events=events),
         _host_evidence_section(host_evidence_syncs),
         _agent_action_section(agent_actions),
         _runtime_dispatch_decision_section(dispatch_decisions),
@@ -113,7 +132,9 @@ def build_engagement_report(
             1 for action in agent_actions if (action.source_plan_id or "").startswith("runtime-task:")
         ),
         "runtime_dispatch_decision_count": len(dispatch_decisions),
-        "host_tool_runtime_manifest_count": sum(1 for run in host_runs if _host_tool_runtime_manifest_summary(run).get("available")),
+        "host_tool_runtime_manifest_count": sum(
+            1 for run in host_runs if _host_tool_runtime_manifest_summary(run, events=events).get("available")
+        ),
         "latest_runtime_dispatch_decision_severity": dispatch_decisions[0]["severity"] if dispatch_decisions else "unavailable",
         "latest_runtime_dispatch_problem_count": int(dispatch_decisions[0]["problem_count"]) if dispatch_decisions else 0,
         "latest_runtime_dispatch_missing_tool_count": len(dispatch_decisions[0]["missing_required_tool_ids"]) if dispatch_decisions else 0,
@@ -159,6 +180,12 @@ def build_engagement_report(
         mission_id=mission_id,
         conversation_id=conversation_id,
         report_id=f"rpt_{source_sha256[:16]}",
+        document_id=report_document_id(
+            engagement.engagement_id,
+            mission_id,
+            conversation_id,
+            response_language,
+        ),
         generated_at=generated_at,
         response_language=response_language,
         title=title,
@@ -176,6 +203,96 @@ def build_engagement_report(
             "markdown": markdown,
             "markdown_sha256": hashlib.sha256(markdown.encode("utf-8")).hexdigest(),
         }
+    )
+
+
+def create_report_draft(
+    report: EngagementReportResponse,
+    *,
+    revision: int,
+    actor_id: str,
+    note: str = "",
+    supersedes_report_id: str = "",
+) -> tuple[EngagementReportResponse, ReportLifecycleRevision]:
+    """Freeze a live summary as an auditable draft revision."""
+
+    created_at = datetime.now(timezone.utc)
+    source_report_id = report.report_id
+    report_id = report_revision_id(report.document_id, revision)
+    watermark = (
+        f"> **草稿 · 第 {revision} 版** — 本文档尚未完成审核，不应视为最终结论。"
+        if report.response_language == "zh-CN"
+        else f"> **Draft · revision {revision}** — This document has not completed review and is not a final conclusion."
+    )
+    markdown = f"{watermark}\n\n{report.markdown}".strip()
+    draft = report.model_copy(
+        update={
+            "report_id": report_id,
+            "revision": revision,
+            "lifecycle_status": "draft",
+            "source_report_id": source_report_id,
+            "created_by": actor_id,
+            "review_notes": note,
+            "supersedes_report_id": supersedes_report_id,
+            "generated_at": created_at,
+            "markdown": markdown,
+            "markdown_sha256": hashlib.sha256(markdown.encode("utf-8")).hexdigest(),
+        }
+    )
+    return draft, report_lifecycle_revision(draft)
+
+
+def transition_report(
+    report: EngagementReportResponse,
+    *,
+    status: ReportLifecycleStatus,
+    actor_id: str,
+    note: str = "",
+    superseded_by: str = "",
+) -> tuple[EngagementReportResponse, ReportLifecycleRevision]:
+    """Apply a review transition without mutating the frozen report content."""
+
+    now = datetime.now(timezone.utc)
+    update: dict[str, Any] = {
+        "lifecycle_status": status,
+        "review_notes": note or report.review_notes,
+    }
+    if status == "in_review":
+        update.update({"submitted_at": now, "submitted_by": actor_id})
+    elif status == "final":
+        update.update({"reviewed_at": now, "reviewed_by": actor_id, "finalized_at": now})
+    elif status == "superseded":
+        update.update({"superseded_by": superseded_by})
+    transitioned = report.model_copy(update=update)
+    return transitioned, report_lifecycle_revision(transitioned)
+
+
+def report_lifecycle_revision(report: EngagementReportResponse) -> ReportLifecycleRevision:
+    if report.revision < 1 or report.lifecycle_status == "live_summary":
+        raise ValueError("only persisted report revisions have lifecycle metadata")
+    return ReportLifecycleRevision(
+        document_id=report.document_id,
+        report_id=report.report_id,
+        engagement_id=report.engagement_id,
+        mission_id=report.mission_id,
+        conversation_id=report.conversation_id,
+        revision=report.revision,
+        status=report.lifecycle_status,
+        response_language=report.response_language,
+        title=report.title,
+        source_report_id=report.source_report_id,
+        source_sha256=report.source_sha256,
+        markdown_sha256=report.markdown_sha256,
+        created_at=report.generated_at,
+        created_by=report.created_by,
+        submitted_at=report.submitted_at,
+        submitted_by=report.submitted_by,
+        reviewed_at=report.reviewed_at,
+        reviewed_by=report.reviewed_by,
+        finalized_at=report.finalized_at,
+        review_notes=report.review_notes,
+        supersedes_report_id=report.supersedes_report_id,
+        superseded_by=report.superseded_by,
     )
 
 
@@ -240,6 +357,7 @@ def _zh_flow_phase(value: str) -> str:
 def _safety_boundary(response_language: ResponseLanguage) -> tuple[str, ...]:
     if response_language == "zh-CN":
         return (
+            "核对目标、Scope、模型供应商和风险模式后，系统才会把 Web/ASM 结果交接到隔离的 Host Agent run。",
             "Stage 1 Web Asset Intelligence 默认只执行非破坏性分析与验证，发现结果进入候选证据。",
             "Stage 2 handoff 需要已批准且适合深测的资产；Web/域名资产需要 Web surface 覆盖，用户明确给出的 IP/service 可直接进入 Host review。",
             "Host Agent 的 RCE、L4 和 L5 动作仍由 ScopeGuard、PolicyEngine 与 Human Gate 控制。",
@@ -249,7 +367,7 @@ def _safety_boundary(response_language: ResponseLanguage) -> tuple[str, ...]:
     return (
         "Stage 1 Web Asset Intelligence remains non-destructive and records candidate findings only.",
         "Stage 2 handoff requires approved Stage2-ready assets: Web/domain assets need Web surface coverage, while explicit IP/service targets may enter direct Host review.",
-        "Host Agent RCE, L4 and L5 actions remain under the V1 ScopeGuard, PolicyEngine and Human Gate.",
+        "Host Agent RCE, L4 and L5 actions remain under the V2 native Tool Runtime, ScopeGuard, PolicyEngine and Human Gate.",
         "Synced Host evidence stays target-bound and references run artifacts rather than embedding raw content.",
         "The report references target-bound evidence artifacts and does not embed raw tool output or secrets.",
     )
@@ -426,6 +544,7 @@ def _evidence_section(evidence_refs: tuple[EvidenceReference, ...]) -> ReportSec
 def _host_run_section(
     host_runs: tuple[HostRunRecord, ...],
     *,
+    events: tuple[AgentEvent, ...],
     host_syncs_by_run: dict[str, tuple[HostRunEvidenceSyncRecord, ...]] | None = None,
 ) -> ReportSection:
     return ReportSection(
@@ -435,13 +554,15 @@ def _host_run_section(
         items=_bounded_items(
             [
                 {
-                    **_host_run_llm_summary(run),
+                    **_host_run_llm_summary(run, events=events),
                     "run_id": run.run_id,
                     "status": run.status.value,
                     "target": _host_run_target(run),
                     "execution_requested": run.execution_requested,
                     "skill_refs": list(run.handoff.skill_refs),
-                    "process_id": run.process_id,
+                    "execution_backend": run.execution_backend,
+                    "graph_entrypoint": run.graph_entrypoint,
+                    "resume_checkpoint_id": run.resume_checkpoint_id,
                     "log_artifact_uri": run.log_artifact_uri,
                     "evidence_sync_count": len(host_syncs_by_run.get(run.run_id, ())) if host_syncs_by_run else 0,
                     "latest_evidence_sync_at": _latest_sync_time(host_syncs_by_run.get(run.run_id, ())) if host_syncs_by_run else "",
@@ -452,23 +573,11 @@ def _host_run_section(
     )
 
 
-def _host_run_llm_summary(run: HostRunRecord) -> dict[str, Any]:
-    run_dir = _host_run_dir(run)
-    if run_dir is None:
-        return {
-            "llm_total_tokens": 0,
-            "llm_budget_status": "unavailable",
-            "llm_budget_remaining_tokens": None,
-            "llm_last_route": "",
-        }
-    try:
-        session = SessionStore.open_existing(run_dir, run.run_id)
-        snapshot = session.load_llm_usage_snapshot() or {}
-    except (OSError, json.JSONDecodeError):
-        snapshot = {}
-    totals = snapshot.get("totals") if isinstance(snapshot.get("totals"), dict) else {}
-    budget = snapshot.get("budget") if isinstance(snapshot.get("budget"), dict) else {}
-    route = snapshot.get("last_route") if isinstance(snapshot.get("last_route"), dict) else {}
+def _host_run_llm_summary(run: HostRunRecord, *, events: tuple[AgentEvent, ...]) -> dict[str, Any]:
+    recovery = build_host_run_recovery_response(run.engagement_id, run, events=events)
+    totals = recovery.llm_usage.totals
+    budget = recovery.llm_usage.budget
+    route = recovery.llm_usage.last_route
     return {
         "llm_total_tokens": _int_value(totals.get("total_tokens")),
         "llm_budget_status": str(budget.get("status") or "unavailable"),
@@ -477,8 +586,12 @@ def _host_run_llm_summary(run: HostRunRecord) -> dict[str, Any]:
     }
 
 
-def _host_tool_runtime_section(host_runs: tuple[HostRunRecord, ...]) -> ReportSection:
-    summaries = [_host_tool_runtime_manifest_summary(run) for run in host_runs]
+def _host_tool_runtime_section(
+    host_runs: tuple[HostRunRecord, ...],
+    *,
+    events: tuple[AgentEvent, ...],
+) -> ReportSection:
+    summaries = [_host_tool_runtime_manifest_summary(run, events=events) for run in host_runs]
     available = [item for item in summaries if item.get("available")]
     if not available:
         return ReportSection(
@@ -497,59 +610,20 @@ def _host_tool_runtime_section(host_runs: tuple[HostRunRecord, ...]) -> ReportSe
     )
 
 
-def _host_tool_runtime_manifest_summary(run: HostRunRecord) -> dict[str, Any]:
-    run_dir = _host_run_dir(run)
-    if run_dir is None:
+def _host_tool_runtime_manifest_summary(
+    run: HostRunRecord,
+    *,
+    events: tuple[AgentEvent, ...],
+) -> dict[str, Any]:
+    recovery = build_host_run_recovery_response(run.engagement_id, run, events=events)
+    manifest = recovery.tool_runtime_manifest
+    if not manifest.available:
         return {"run_id": run.run_id, "available": False}
-    try:
-        session = SessionStore.open_existing(run_dir, run.run_id)
-        manifest = session.load_tool_runtime_manifest() or {}
-    except (OSError, json.JSONDecodeError):
-        manifest = {}
-    if not manifest:
-        return {"run_id": run.run_id, "available": False}
-    metrics = manifest.get("metrics") if isinstance(manifest.get("metrics"), dict) else {}
-    native_tools = manifest.get("registered_native_tools") if isinstance(manifest.get("registered_native_tools"), list) else []
-    missing_native_tools = [
-        str(item.get("tool_id") or "")
-        for item in native_tools
-        if isinstance(item, dict)
-        and item.get("availability") == "missing"
-        and str(item.get("tool_id") or "")
-    ][:8]
-    top_native_tools = [
-        str(item.get("tool_id") or "")
-        for item in native_tools[:8]
-        if isinstance(item, dict) and str(item.get("tool_id") or "")
-    ]
     return {
         "run_id": run.run_id,
         "available": True,
-        "manifest_hash": str(manifest.get("manifest_hash") or ""),
-        "runtime_model": str(manifest.get("runtime_model") or ""),
-        "phase": str(manifest.get("phase") or ""),
-        "mode": str(manifest.get("mode") or ""),
-        "bootstrap_tool_count": _int_value(metrics.get("bootstrap_tool_count")),
-        "registered_native_tool_count": _int_value(metrics.get("registered_native_tool_count")),
-        "missing_native_tool_count": _int_value(metrics.get("missing_native_tool_count")),
-        "gated_native_tool_count": _int_value(metrics.get("gated_native_tool_count")),
-        "external_mcp_tool_count": _int_value(metrics.get("external_mcp_tool_count")),
-        "top_native_tools": top_native_tools,
-        "missing_native_tools": missing_native_tools,
-        "warnings": [str(item) for item in (manifest.get("warnings") or [])[:5] if str(item).strip()],
+        **manifest.model_dump(mode="json"),
     }
-
-
-def _host_run_dir(run: HostRunRecord) -> Path | None:
-    uri = str(run.log_artifact_uri or "").strip()
-    if not uri:
-        return None
-    path = Path(uri)
-    if path.is_file():
-        path = path.parent
-    while path.name in {"session", "checkpoints", "snapshots"}:
-        path = path.parent
-    return path
 
 
 def _int_value(value: Any) -> int:
@@ -666,9 +740,9 @@ def _runtime_dispatch_decisions(events: tuple[AgentEvent, ...], *, limit: int = 
             decision = _normalize_runtime_dispatch_decision(
                 {
                     "severity": "idle",
-                    "summary": f"Legacy {event.event_type} event has no structured dispatch decision.",
+                    "summary": f"Historical {event.event_type} event has no structured dispatch decision.",
                     "next_action": "Run a new Worker Pool dispatch to produce structured decision metadata.",
-                    "stop_reason_hint": str(payload.get("stop_reason") or "legacy_event_without_decision"),
+                    "stop_reason_hint": str(payload.get("stop_reason") or "historical_event_without_decision"),
                 },
                 event=event,
                 payload=payload,
@@ -922,7 +996,9 @@ def _localized_workflow_action(value: str, response_language: ResponseLanguage) 
         return value
     normalized = value.strip().lower()
     if "start prepared host runs" in normalized:
-        return "核对目标、Scope、模型供应商和风险模式后，启动已准备的 Host run。"
+        return "Host Mission 已进入调度队列，Agent Runtime 将自动激活并推进。"
+    if "keep prepared host missions scheduled" in normalized:
+        return "Host Mission 已进入调度队列，Agent Runtime 将自动激活并推进。"
     if "monitor host runs" in normalized:
         return "监控 Host run、审计事件和目标绑定证据。"
     if "configure the model provider" in normalized:

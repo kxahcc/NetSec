@@ -3,6 +3,7 @@
 from .models import (
     NetSecSkill,
     SkillApplicability,
+    SkillKind,
     SkillRecommendation,
     SkillRecommendationContext,
     SkillReview,
@@ -21,8 +22,12 @@ from .models import (
     SkillEvaluationRecord,
     SkillEvaluationResponse,
     SkillEvaluationListResponse,
+    SkillRunOutcome,
+    SkillPerformanceSummary,
+    SkillABComparison,
 )
-from .registry import SkillRegistry, default_skills_root, load_skill_file, load_skill_markdown
+from .learning import SkillLearningStore
+from .registry import SkillAvailabilityStore, SkillRegistry, default_skills_root, load_skill_file, load_skill_markdown
 from .lifecycle import SkillLifecycleStore
 from .distiller import (
     SkillDistillationCheck,
@@ -30,6 +35,8 @@ from .distiller import (
     SkillDistillationRequest,
     SkillDistillationResult,
     SkillDistiller,
+    SkillLLMDraftProposal,
+    SkillLLMReviewVerdict,
     SkillDraftRecord,
     SkillDraftStore,
     skill_to_markdown,
@@ -38,16 +45,20 @@ from .distiller import (
 __all__ = [
     "NetSecSkill",
     "SkillApplicability",
+    "SkillKind",
     "SkillDistillationCheck",
     "SkillDistillationInput",
     "SkillDistillationRequest",
     "SkillDistillationResult",
     "SkillDistiller",
+    "SkillLLMDraftProposal",
+    "SkillLLMReviewVerdict",
     "SkillDraftRecord",
     "SkillDraftStore",
     "SkillRecommendation",
     "SkillRecommendationContext",
     "SkillRegistry",
+    "SkillAvailabilityStore",
     "SkillReview",
     "SkillStatus",
     "SkillStatusUpdateRequest",
@@ -64,6 +75,10 @@ __all__ = [
     "SkillEvaluationRecord",
     "SkillEvaluationResponse",
     "SkillEvaluationListResponse",
+    "SkillRunOutcome",
+    "SkillPerformanceSummary",
+    "SkillABComparison",
+    "SkillLearningStore",
     "SkillLifecycleStore",
     "default_skills_root",
     "load_skill_file",

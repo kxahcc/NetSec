@@ -1,0 +1,261 @@
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { CloseCircleOutlined, EyeOutlined, FileTextOutlined, ReloadOutlined, SettingOutlined } from "@ant-design/icons";
+import { Button, Input, Select, Space } from "antd";
+
+import { Badge, Empty, Panel } from "./ui";
+import { AdvancedSection } from "./product-workspace";
+import { useI18n } from "../i18n";
+import { compact, runtimeTaskTone } from "../ui-format";
+import type { HostRecoveryPanelProps } from "./host-evidence-types";
+import {
+  budgetStatusLabel,
+  controlActionLabel,
+  hostEventLabel,
+  hostPhaseLabel,
+  routeSourceLabel,
+} from "./host-evidence-presentation";
+
+export function RunRecoveryPanel(props: HostRecoveryPanelProps) {
+  const { locale, L } = useI18n();
+  const {
+    hostRunRecovery,
+    hostRunTargetLabel,
+    tokenText,
+    llmBudgetTone,
+    llmRouteLabel,
+    latestRecapHeadline,
+    memoryNames,
+    recoveryCheckpointInput,
+    setRecoveryCheckpointInput,
+    prepareResumeHostRun,
+    syncHostRunEvidence,
+    selectedHostRun,
+    selectedHostRunId,
+    cancelHostRun,
+    TERMINAL_HOST_RUN_STATUSES,
+    recoveryNotice,
+    runAction,
+  } = props;
+
+  return (
+        <AdvancedSection
+          title={
+            <span className="host-recovery-title">
+              <small>{L("generated.checkpointAndFork")}</small>
+              <strong>{L("generated.runRecoveryAndAdvancedDetails")}</strong>
+            </span>
+          }
+          meta={
+            <Badge tone={hostRunRecovery?.session_index?.resume_ready ? "ok" : "neutral"}>
+              {hostRunRecovery?.session_index?.resume_ready ? L("generated.resumeReady.0083b596") : L("generated.openWhenNeeded")}
+            </Badge>
+          }
+          className="panel span-12 host-recovery-section"
+        >
+          {hostRunRecovery ? (
+            <>
+              <div className="summary-strip">
+                <span>{hostPhaseLabel(hostRunRecovery.session_index.latest_phase || hostRunRecovery.flow.latest_phase || "idle", L)}</span>
+                <span>{L("generated.step")} {hostRunRecovery.session_index.latest_step_index || hostRunRecovery.flow.latest_step_index || 0}</span>
+                <span>{hostRunRecovery.session_index.checkpoint_count || hostRunRecovery.flow.checkpoint_count || 0} Checkpoint</span>
+                <span>{hostRunRecovery.flow.resume_count || 0} {L("generated.resumeS")}</span>
+                <span>{hostRunRecovery.session_index.resume_ready ? L("generated.resumeReady") : L("generated.notReady.d7b5cfe8")}</span>
+                <span>{hostRunRecovery.session_index.source_run_id ? `fork ${compact(hostRunRecovery.session_index.source_run_id, 18)}` : L("generated.noFork")}</span>
+              </div>
+              <div className="callout">
+                <p>
+                  <strong>{L("generated.currentHostRun")}</strong> · {hostRunTargetLabel(hostRunRecovery.host_run)}
+                </p>
+                <p>
+                  {L("generated.model")} {hostRunRecovery.session_index.llm_provider || "-"} / {hostRunRecovery.session_index.llm_model || "-"} ·{" "}
+                  {controlActionLabel(hostRunRecovery.session_index.last_control_action, L)}{" "}
+                  {hostRunRecovery.session_index.last_control_reason ? ` · ${hostRunRecovery.session_index.last_control_reason}` : ""}
+                </p>
+                <p>
+                  {L("generated.llmUsage")} {tokenText(hostRunRecovery.llm_usage?.totals?.total_tokens)} tokens ·{" "}
+                  <Badge tone={llmBudgetTone(String(hostRunRecovery.llm_usage?.budget?.status || ""))}>
+                    {budgetStatusLabel(String(hostRunRecovery.llm_usage?.budget?.status || "untracked"), L)}
+                  </Badge>{" "}
+                  {L("generated.remaining")} {tokenText(hostRunRecovery.llm_usage?.budget?.remaining_tokens)} / {L("generated.limit")}{" "}
+                  {tokenText(hostRunRecovery.llm_usage?.budget?.limit_tokens)}
+                </p>
+                <p>
+                  {L("generated.modelRoute")}{" "}
+                  {hostRunRecovery.llm_usage?.last_route && llmRouteLabel(hostRunRecovery.llm_usage.last_route) !== "-"
+                    ? llmRouteLabel(hostRunRecovery.llm_usage.last_route)
+                    : L("generated.notConfigured")}
+                  {hostRunRecovery.llm_usage?.last_route?.fallback_used ? ` · ${L("generated.fallbackUsed")}` : ""}
+                  {hostRunRecovery.llm_usage?.last_route?.failure_count
+                    ? ` · ${hostRunRecovery.llm_usage.last_route.failure_count} ${L("generated.failedRouteS")}`
+                    : ""}
+                </p>
+                <p>
+                  Tool Runtime{" "}
+                  {hostRunRecovery.tool_runtime_manifest?.available ? (
+                    <>
+                      {compact(hostRunRecovery.tool_runtime_manifest.runtime_model || "native", 36)}
+                      {" · "}{L("generated.native")} {hostRunRecovery.tool_runtime_manifest.registered_native_tool_count}
+                      {" / "}{L("generated.missing")}{" "}
+                      {hostRunRecovery.tool_runtime_manifest.missing_native_tool_count}
+                      {" / "}{L("generated.externalMcp")}{" "}
+                      {hostRunRecovery.tool_runtime_manifest.external_mcp_tool_count}
+                    </>
+                  ) : (
+                    L("generated.toolManifestPending")
+                  )}
+                </p>
+                {hostRunRecovery.tool_runtime_manifest?.top_native_tools?.length ? (
+                  <p>
+                    {L("generated.nativeTools")}{" "}
+                    {hostRunRecovery.tool_runtime_manifest.top_native_tools.slice(0, 5).map((tool: any) => (
+                      <span className="badge" key={tool}>
+                        {compact(tool, 24)}
+                      </span>
+                    ))}
+                  </p>
+                ) : null}
+                {hostRunRecovery.tool_runtime_manifest?.warnings?.length ? (
+                  <p className="muted">
+                    {L("generated.toolWarnings")}{hostRunRecovery.tool_runtime_manifest.warnings.slice(0, 2).join(" / ")}
+                  </p>
+                ) : null}
+                <p>
+                  {L("generated.snapshot.3fc4ad97")} {hostRunRecovery.snapshot_check?.ok ? L("generated.ok") : L("generated.pending.8ba67f3e")}
+                  {hostRunRecovery.snapshot_check?.reason ? ` · ${hostRunRecovery.snapshot_check.reason}` : ""}
+                  {hostRunRecovery.latest_recap ? ` · ${L("generated.recap")} ${compact(latestRecapHeadline(hostRunRecovery), 48) || L("generated.available")}` : ""}
+                </p>
+                <p>
+                  Skills {hostRunRecovery.session_index.recommended_skills.length} {L("generated.recommended")} /{" "}
+                  {hostRunRecovery.session_index.loaded_skills.length} {L("generated.loaded")}
+                  {hostRunRecovery.session_index.loaded_skills.length
+                    ? ` · ${memoryNames(hostRunRecovery.session_index.loaded_skills.slice(0, 2))}`
+                    : ""}
+                </p>
+                <p>
+                  Knowledge {hostRunRecovery.session_index.recommended_knowledge.length} {L("generated.recommended")} /{" "}
+                  {hostRunRecovery.session_index.loaded_knowledge.length} {L("generated.loaded")}
+                  {hostRunRecovery.session_index.loaded_knowledge.length
+                    ? ` · ${memoryNames(hostRunRecovery.session_index.loaded_knowledge.slice(0, 2))}`
+                    : ""}
+                </p>
+                <Space className="host-recovery-actions" wrap>
+                  <Input
+                    value={recoveryCheckpointInput}
+                    onChange={(event) => setRecoveryCheckpointInput(event.target.value)}
+                    placeholder={L("generated.latestOrCheckpoint0001")}
+                    aria-label="Checkpoint"
+                  />
+                  <Button type="primary" onClick={() => runAction(prepareResumeHostRun, L("generated.resumeMissionFailed"))}>
+                    {L("generated.resumeFromCheckpoint")}
+                  </Button>
+                  <Button
+                    onClick={() => runAction(syncHostRunEvidence, L("generated.syncHostEvidenceFailed"))}
+                    disabled={!selectedHostRun?.log_artifact_uri}
+                  >
+                    {L("generated.syncEvidence")}
+                  </Button>
+                  <Button
+                    danger
+                    onClick={() =>
+                      selectedHostRunId && runAction(() => cancelHostRun(selectedHostRunId), L("generated.cancelHostRunFailed"))
+                    }
+                    disabled={!selectedHostRun || TERMINAL_HOST_RUN_STATUSES.has(selectedHostRun.status)}
+                  >
+                    {L("generated.cancelRun")}
+                  </Button>
+                </Space>
+                <p className="muted">{L("generated.useLatestToResumeFromTheMostRecentCheckpointOrPickOne")}</p>
+              </div>
+
+              <h3>{L("generated.llmBudgetAndRoutes")}</h3>
+              <div className="compact-list">
+                {hostRunRecovery.llm_usage?.routes?.length ? (
+                  hostRunRecovery.llm_usage.routes.slice(-3).reverse().map((route: any, index: number) => (
+                    <p key={`${String(route.timestamp || index)}-${String(route.label || "route")}`}>
+                      <strong>{llmRouteLabel(route)}</strong>
+                      <span>
+                        {routeSourceLabel(String(route.source || "runtime"), L)} · {L("generated.step")} {String(route.step_index ?? "?")} ·{" "}
+                        {route.fallback_used ? L("generated.fallback") : L("generated.primary")}
+                      </span>
+                    </p>
+                  ))
+                ) : (
+                  <Empty>{L("generated.noLlmRouteTelemetryYet")}</Empty>
+                )}
+                {hostRunRecovery.llm_usage?.budget_events?.length ? (
+                  <p className="muted">
+                    {L("generated.latestBudgetEvent")}
+                    {compact(
+                      String(
+                        hostRunRecovery.llm_usage.budget_events[hostRunRecovery.llm_usage.budget_events.length - 1]?.reason ||
+                          hostRunRecovery.llm_usage.budget_events[hostRunRecovery.llm_usage.budget_events.length - 1]?.type ||
+                          "",
+                      ),
+                      160,
+                    )}
+                  </p>
+                ) : null}
+              </div>
+
+              <h3>{L("generated.checkpointTrail")}</h3>
+              <div className="table-shell compact-table">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>{L("generated.checkpoint")}</th>
+                      <th>{L("generated.phaseStep")}</th>
+                      <th>{L("generated.pending.7f25ba54")}</th>
+                      <th>{L("generated.created.42b2dfad")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {hostRunRecovery.checkpoint_summaries.length ? (
+                      hostRunRecovery.checkpoint_summaries.slice(-6).map((checkpoint: any) => (
+                        <tr key={checkpoint.checkpoint_id} className={checkpoint.is_latest ? "row-selected" : ""}>
+                          <td>
+                            <strong>{checkpoint.checkpoint_id}</strong>
+                            {checkpoint.is_latest && <Badge tone="ready">{L("generated.latest.73438282")}</Badge>}
+                            <div>
+                              <Button size="small" onClick={() => setRecoveryCheckpointInput(checkpoint.checkpoint_id)}>
+                                {L("generated.use")}
+                              </Button>
+                            </div>
+                          </td>
+                          <td>
+                            {hostPhaseLabel(checkpoint.phase, L)} / {L("generated.step")} {checkpoint.step_index}
+                            <div className="muted">{hostEventLabel(checkpoint.event || "checkpoint", L)}</div>
+                          </td>
+                          <td>{checkpoint.pending_actions.map((action: string) => controlActionLabel(action, L)).join(", ") || "-"}</td>
+                          <td>{compact(checkpoint.created_at, 18)}</td>
+                        </tr>
+                      ))
+                    ) : (
+                      <tr>
+                        <td colSpan={4}>{L("generated.noCheckpointsCapturedYet")}</td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              <h3>{L("generated.transcriptTail")}</h3>
+              <div className="compact-list">
+                {hostRunRecovery.transcript_tail.length ? (
+                  hostRunRecovery.transcript_tail.slice(-6).reverse().map((entry: any) => (
+                    <p key={`${entry.timestamp}-${entry.event_type}`}>
+                      <strong>{hostEventLabel(entry.event_type, L)}</strong> {hostPhaseLabel(entry.phase, L)} / {L("generated.step")} {entry.step_index ?? "?"}
+                      <span>{compact(entry.summary, 132)}</span>
+                    </p>
+                  ))
+                ) : (
+                  <Empty>{L("generated.noTranscriptTailYet")}</Empty>
+                )}
+              </div>
+            </>
+          ) : (
+            <Empty>{recoveryNotice}</Empty>
+          )}
+        </AdvancedSection>
+  );
+}

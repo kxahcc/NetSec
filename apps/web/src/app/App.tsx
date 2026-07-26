@@ -17,12 +17,12 @@ import { createConsoleWorkspaceElements } from "./consoleWorkspaceElements";
 import { WORKSPACE_ITEMS } from "../app-support";
 
 export default function App() {
-  const { locale, responseLanguage, t } = useI18n();
+  const { locale, responseLanguage, t, L } = useI18n();
   const feedback = useActionFeedback();
   const queryClient = useQueryClient();
-  const fetchingCount = useIsFetching();
+  const initialFetchingCount = useIsFetching({ predicate: (query) => query.state.data === undefined });
   const { activeWorkspace, activeWorkspaceItem, setActiveWorkspace } = useWorkspaceNavigation();
-  const labels = useConsoleLabels(locale);
+  const labels = useConsoleLabels(t);
   const { localState, remoteState, derivedState } = useConsoleStateGraph({ locale, t });
   const {
     currentEngagementId,
@@ -38,7 +38,6 @@ export default function App() {
   const { agentRuntime, health, modelProvider, operatorIntakeHistory, operatorIntakePlan, setEvents } = remoteState;
   const { hostModelProfile, hostModelReady } = derivedState;
 
-  const L = (zh: string, en: string) => (locale === "zh-CN" ? zh : en);
   const { refreshGlobal, refreshMission, refreshEngagement } = useConsoleDataRefresh({
     currentEngagementId,
     eventFeedTransport,
@@ -50,7 +49,7 @@ export default function App() {
   });
   const runAction = useRunAction({
     feedback,
-    locale,
+    t,
     setBusy,
     setNotice,
   });
@@ -99,10 +98,11 @@ export default function App() {
     enabled: liveEventsEnabled,
     transport: eventFeedTransport,
     eventCursor,
+    selectedMissionId: localState.selectedMissionId,
+    selectedConversationId: localState.selectedConversationId,
     setEventCursor,
     setEvents,
     setEventFeedStatus,
-    refreshEngagement,
   });
   useConsoleLifecycleEffects({
     locale,
@@ -126,6 +126,7 @@ export default function App() {
     ...labels,
     ...workspaceActions,
     ...engagementEventFeed,
+    selectedSkillRefs: currentEngagementId ? remoteState.selectedSkillRefs : localState.pendingSkillRefs,
     L,
     t,
     locale,
@@ -171,7 +172,7 @@ export default function App() {
       modelLabel={shellModelLabel}
       modelReady={hostModelReady}
       currentEngagementId={shellEngagementLabel}
-      loading={busy || fetchingCount > 0}
+      loading={busy || initialFetchingCount > 0}
       activeWorkspace={activeWorkspace}
       activeWorkspaceItem={activeWorkspaceItem}
       workspaces={WORKSPACE_ITEMS}
@@ -180,15 +181,15 @@ export default function App() {
       activeConversationId={localState.selectedConversationId}
       onCreateConversation={startNewConversation}
       onSelectConversation={(conversation) =>
-        void runAction(() => selectConversation(conversation), L("切换会话失败", "Switch conversation failed"))
+        void runAction(() => selectConversation(conversation), L("generated.switchConversationFailed"))
       }
       onArchiveConversation={(conversation) =>
-        void runAction(() => archiveConversation(conversation), L("归档会话失败", "Archive conversation failed"))
+        void runAction(() => archiveConversation(conversation), L("generated.archiveConversationFailed"))
       }
       onRefresh={() =>
         currentEngagementId
-          ? void runAction(() => refreshEngagement(currentEngagementId), L("刷新当前任务失败", "Refresh engagement failed"))
-          : void runAction(refreshGlobal, L("刷新系统状态失败", "Refresh system status failed"))
+          ? void runAction(() => refreshEngagement(currentEngagementId), L("generated.refreshEngagementFailed"))
+          : void runAction(refreshGlobal, L("generated.refreshSystemStatusFailed"))
       }
     >
       <Suspense
@@ -196,7 +197,7 @@ export default function App() {
           <section className="panel span-12 workspace-loading-panel">
             <div className="workspace-loading-card">
               <span className="loading-dot" />
-              <p>{L("正在载入工作区…", "Loading workspace…")}</p>
+              <p>{L("generated.loadingWorkspace")}</p>
             </div>
           </section>
         }

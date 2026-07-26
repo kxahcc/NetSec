@@ -1,56 +1,24 @@
 import { useCallback, useRef } from "react";
 import { useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 
-import { api, getApiBase, setApiBase as persistApiBase } from "../api";
-import { compact } from "../ui-format";
-import { netsecQueryKeys } from "../product/query-keys";
+import { getApiBase, setApiBase as persistApiBase } from "../api";
 import { quotaFormFrom } from "../app-support";
-import type { useConsoleLocalState } from "./useConsoleLocalState";
-import type { useConsoleRemoteState } from "./useConsoleRemoteState";
+import { netsecQueryKeys } from "../product/query-keys";
+import { compact } from "../ui-format";
 import type {
-  AgentActionCandidateListResponse,
   AgentConversationListResponse,
-  AgentFrameworkOverviewResponse,
-  AgentRuntimeDispatchJobListResponse,
-  AgentRuntimeSnapshot,
-  AgentRuntimeWorkerPoolRunnerListResponse,
-  AgentRuntimeWorkerPoolStatusResponse,
-  Asset,
-  AssetGraphResponse,
-  ConformanceReportResponse,
-  ConversationMemorySnapshot,
-  EngagementAgentFrameworkStateResponse,
-  EngagementAgentGraphRunHistoryResponse,
-  EngagementKnowledgeOnlineSearchResponse,
-  EngagementSkillSelectionResponse,
   EngagementSummary,
   EventListResponse,
-  EvidenceReference,
-  FlowStateResponse,
   HealthStatus,
-  HostRunEvidenceSyncListResponse,
-  HostRunRecord,
-  KnowledgeCatalogEntry,
-  KnowledgeIndexRunListResponse,
   MCPConnectorConfigResponse,
   MissionDetailResponse,
-  MissionKnowledgeSelectionResponse,
   MissionListResponse,
-  ConversationTimelineResponse,
-  ActionRequestListResponse,
-  ModelProviderCapabilityCatalog,
   ModelProviderStatusResponse,
   OperatorIntakeHistoryResponse,
   QuotaStateResponse,
-  ReadinessResponse,
-  ReportResponse,
-  SkillDraftSummary,
-  SkillEvaluationListResponse,
-  SkillSummary,
-  SystemStatus,
-  ToolAvailability,
-  WebAssessmentResponse,
 } from "../types";
+import type { useConsoleLocalState } from "./useConsoleLocalState";
+import type { useConsoleRemoteState } from "./useConsoleRemoteState";
 
 type LocalConsoleState = ReturnType<typeof useConsoleLocalState>;
 type RemoteConsoleState = ReturnType<typeof useConsoleRemoteState>;
@@ -64,29 +32,18 @@ export type ConsoleDataRefresh = {
   ) => Promise<void>;
 };
 
-async function fetchConsoleQuery<T>(
-  queryClient: QueryClient,
-  queryKey: QueryKey,
-  queryFn: () => Promise<T>,
-): Promise<T | null> {
-  try {
-    return await queryClient.fetchQuery({
-      queryKey,
-      queryFn,
-      staleTime: 0,
-    });
-  } catch {
-    queryClient.setQueryData(queryKey, null);
-    return null;
-  }
-}
-
+/**
+ * Imperative refresh coordinator for user actions and live events.
+ *
+ * Query functions live exclusively in useConsoleQueryState. This coordinator
+ * only refetches domain roots and reads the resulting cache for navigation
+ * decisions, so it cannot create a second API contract or remote-state copy.
+ */
 export function useConsoleDataRefresh({
   currentEngagementId,
   eventFeedTransport,
   localState,
   remoteState,
-  responseLanguage,
   t,
   L,
 }: {
@@ -96,7 +53,7 @@ export function useConsoleDataRefresh({
   remoteState: RemoteConsoleState;
   responseLanguage: string;
   t: (key: string, values?: Record<string, string | number>) => string;
-  L: (zh: string, en: string) => string;
+  L: (key: string, values?: Record<string, string | number | boolean>) => string;
 }): ConsoleDataRefresh {
   const queryClient = useQueryClient();
   const selectionRef = useRef({
@@ -114,41 +71,10 @@ export function useConsoleDataRefresh({
   const refreshGlobal = useCallback(
     async (options: { attemptApiFallback?: boolean } = {}) => {
       const globalKeys = netsecQueryKeys.global;
-      const [
-        healthPayload,
-        systemStatusPayload,
-        modelPayload,
-        modelCapabilityPayload,
-        mcpConnectorPayload,
-        frameworkPayload,
-        engagementPayload,
-        missionPayload,
-        conversationPayload,
-        passiveToolPayload,
-        webToolPayload,
-        catalogPayload,
-        indexRunPayload,
-        skillPayload,
-        draftPayload,
-        skillEvalPayload,
-      ] = await Promise.all([
-        fetchConsoleQuery(queryClient, globalKeys.health, () => api.health() as Promise<HealthStatus>),
-        fetchConsoleQuery(queryClient, globalKeys.systemStatus, () => api.systemStatus() as Promise<SystemStatus>),
-        fetchConsoleQuery(queryClient, globalKeys.modelProvider, () => api.modelProvider() as Promise<ModelProviderStatusResponse>),
-        fetchConsoleQuery(queryClient, globalKeys.modelCapabilities, () => api.modelProviderCapabilities() as Promise<ModelProviderCapabilityCatalog>),
-        fetchConsoleQuery(queryClient, globalKeys.mcpConnectors, () => api.mcpConnectors() as Promise<MCPConnectorConfigResponse>),
-        fetchConsoleQuery(queryClient, globalKeys.agentFramework, () => api.agentFramework() as Promise<AgentFrameworkOverviewResponse>),
-        fetchConsoleQuery(queryClient, globalKeys.engagements, () => api.listEngagements() as Promise<{ engagements: EngagementSummary[] }>),
-        fetchConsoleQuery(queryClient, globalKeys.missions, () => api.missions() as Promise<MissionListResponse>),
-        fetchConsoleQuery(queryClient, globalKeys.conversations, () => api.agentConversations() as Promise<AgentConversationListResponse>),
-        fetchConsoleQuery(queryClient, globalKeys.passiveTools, () => api.passiveDiscoveryTools() as Promise<{ tools: ToolAvailability[] }>),
-        fetchConsoleQuery(queryClient, globalKeys.webTools, () => api.webSurfaceTools() as Promise<{ tools: ToolAvailability[] }>),
-        fetchConsoleQuery(queryClient, globalKeys.knowledgeCatalog, () => api.knowledgeCatalog() as Promise<{ entries: KnowledgeCatalogEntry[] }>),
-        fetchConsoleQuery(queryClient, globalKeys.knowledgeIndexRuns, () => api.knowledgeIndexRuns() as Promise<KnowledgeIndexRunListResponse>),
-        fetchConsoleQuery(queryClient, globalKeys.skills, () => api.skills() as Promise<{ skills: SkillSummary[] }>),
-        fetchConsoleQuery(queryClient, globalKeys.skillDrafts, () => api.skillDrafts() as Promise<{ drafts: SkillDraftSummary[] }>),
-        fetchConsoleQuery(queryClient, globalKeys.skillEvaluations, () => api.skillEvaluations() as Promise<SkillEvaluationListResponse>),
-      ]);
+      await refetchDomain(queryClient, globalKeys.root);
+      const healthPayload = cached<HealthStatus>(queryClient, globalKeys.health);
+      const modelPayload = cached<ModelProviderStatusResponse>(queryClient, globalKeys.modelProvider);
+      const mcpConnectorPayload = cached<MCPConnectorConfigResponse>(queryClient, globalKeys.mcpConnectors);
 
       if (!healthPayload && options.attemptApiFallback) {
         const previousBase = getApiBase();
@@ -156,44 +82,21 @@ export function useConsoleDataRefresh({
         if (fallbackBase && fallbackBase !== previousBase) {
           localState.setApiBaseState(fallbackBase);
           localState.setApiBaseDraft(fallbackBase);
-          localState.setNotice(
-            L(`控制面连接失败，已自动回退到 ${fallbackBase}`, `Control Plane connection failed; falling back to ${fallbackBase}`),
-          );
+          localState.setNotice(L("generated.controlPlaneFallback", { fallbackBase }));
+          queryClient.removeQueries({ queryKey: ["netsec"] });
           await refreshGlobal({ attemptApiFallback: false });
           return;
         }
       }
 
-      if (healthPayload) {
-        remoteState.setHealth(healthPayload);
-        if (eventFeedTransport === "websocket" && healthPayload.websocket_supported === false) {
-          localState.setEventFeedTransport("sse");
-          localState.setEventFeedStatus((current) => ({
-            ...current,
-            error: "",
-          }));
-        }
-      } else {
-        remoteState.setHealth(null);
+      if (healthPayload && eventFeedTransport === "websocket" && healthPayload.websocket_supported === false) {
+        localState.setEventFeedTransport("sse");
+        localState.setEventFeedStatus((current) => ({ ...current, error: "" }));
       }
-      remoteState.setSystemStatus(systemStatusPayload || null);
-      if (modelPayload) {
-        remoteState.setModelProvider(modelPayload.model_provider);
-        remoteState.setRoleProfiles(modelPayload.role_profiles || []);
+      if (!healthPayload && currentEngagementId) {
+        queryClient.removeQueries({ queryKey: netsecQueryKeys.engagement.root(currentEngagementId) });
       }
-      if (modelCapabilityPayload) remoteState.setModelProviderCapabilities(modelCapabilityPayload);
-      if (mcpConnectorPayload) remoteState.setMcpConnectorConfig(mcpConnectorPayload);
-      if (frameworkPayload) remoteState.setAgentFramework(frameworkPayload);
-      if (engagementPayload) remoteState.setEngagements(engagementPayload.engagements || []);
-      if (missionPayload) remoteState.setMissions(missionPayload.missions || []);
-      if (conversationPayload) remoteState.setAgentConversations(conversationPayload.conversations || []);
-      if (passiveToolPayload) remoteState.setPassiveTools(passiveToolPayload.tools || []);
-      if (webToolPayload) remoteState.setWebTools(webToolPayload.tools || []);
-      if (catalogPayload) remoteState.setKnowledgeCatalog(catalogPayload.entries || []);
-      if (indexRunPayload) remoteState.setKnowledgeIndexRuns(indexRunPayload.index_runs || []);
-      if (skillPayload) remoteState.setApprovedSkills(skillPayload.skills || []);
-      if (draftPayload) remoteState.setSkillDrafts(draftPayload.drafts || []);
-      if (skillEvalPayload) remoteState.setSkillEvaluations(skillEvalPayload.evaluations || []);
+      if (!modelPayload || !mcpConnectorPayload) remoteState.resetEphemeralWorkspace();
     },
     [L, eventFeedTransport, localState, queryClient, remoteState],
   );
@@ -202,74 +105,42 @@ export function useConsoleDataRefresh({
     async (missionId = localState.selectedMissionId, conversationId = localState.selectedConversationId) => {
       const refreshSequence = ++missionRefreshSequence.current;
       if (!missionId) {
-        remoteState.setMissionDetail(null);
-        remoteState.setConversationTimeline(null);
-        remoteState.setActionRequests([]);
+        const previous = selectionRef.current;
+        if (previous.missionId) queryClient.removeQueries({ queryKey: netsecQueryKeys.mission.root(previous.missionId) });
+        if (previous.conversationId) {
+          queryClient.removeQueries({ queryKey: netsecQueryKeys.conversation.root(previous.conversationId) });
+        }
+        localState.setSelectedMissionId("");
+        localState.setSelectedConversationId("");
+        localState.setSelectedRuntimeSessionId("");
+        localState.setSelectedRuntimeTaskId("");
         return;
       }
+
       const missionKeys = netsecQueryKeys.mission;
-      const detail = await fetchConsoleQuery(
-        queryClient,
-        missionKeys.detail(missionId),
-        () => api.missionDetail(missionId) as Promise<MissionDetailResponse>,
-      );
+      await refetchDomain(queryClient, missionKeys.root(missionId));
+      const detail = cached<MissionDetailResponse>(queryClient, missionKeys.detail(missionId));
       if (!detail || refreshSequence !== missionRefreshSequence.current) return;
+
       const selectedConversation =
         detail.conversations.find((item) => item.conversation_id === conversationId) ||
         detail.conversations.find((item) => item.conversation_id === detail.mission.primary_conversation_id) ||
         detail.conversations[0] ||
         null;
-      remoteState.setMissionDetail(detail);
       localState.setSelectedMissionId(detail.mission.mission_id);
       localState.setCurrentEngagementId(detail.mission.engagement_id);
       localState.setSelectedHostRunId(detail.mission.host_run_ids[0] || "");
       if (!selectedConversation) {
         localState.setSelectedConversationId("");
-        remoteState.setConversationTimeline(null);
-        remoteState.setActionRequests(detail.action_requests || []);
         return;
       }
+
       localState.setSelectedConversationId(selectedConversation.conversation_id);
       localState.setSelectedRuntimeSessionId(selectedConversation.runtime_session_id);
       localState.setSelectedRuntimeTaskId(selectedConversation.root_task_id || "");
-      const [timeline, actionList, missionReport, skillSelection, knowledgeSelection] = await Promise.all([
-        fetchConsoleQuery(
-          queryClient,
-          netsecQueryKeys.conversation.timeline(selectedConversation.conversation_id),
-          () => api.conversationTimeline(selectedConversation.conversation_id) as Promise<ConversationTimelineResponse>,
-        ),
-        fetchConsoleQuery(
-          queryClient,
-          netsecQueryKeys.conversation.actionRequests(selectedConversation.conversation_id),
-          () => api.conversationActionRequests(selectedConversation.conversation_id) as Promise<ActionRequestListResponse>,
-        ),
-        fetchConsoleQuery(
-          queryClient,
-          missionKeys.report(missionId, selectedConversation.conversation_id, responseLanguage),
-          () => api.missionReport(missionId, {
-            language: responseLanguage,
-            conversationId: selectedConversation.conversation_id,
-          }) as Promise<ReportResponse>,
-        ),
-        fetchConsoleQuery(
-          queryClient,
-          missionKeys.skillSelection(missionId, selectedConversation.conversation_id),
-          () => api.missionSkillSelection(missionId, { conversationId: selectedConversation.conversation_id }) as Promise<EngagementSkillSelectionResponse>,
-        ),
-        fetchConsoleQuery(
-          queryClient,
-          missionKeys.knowledgeSelection(missionId, selectedConversation.conversation_id),
-          () => api.missionKnowledgeSelection(missionId, { conversationId: selectedConversation.conversation_id }) as Promise<MissionKnowledgeSelectionResponse>,
-        ),
-      ]);
-      if (refreshSequence !== missionRefreshSequence.current) return;
-      remoteState.setConversationTimeline(timeline || null);
-      remoteState.setActionRequests(actionList?.action_requests || timeline?.action_requests || detail.action_requests || []);
-      if (missionReport) remoteState.setMissionReport(missionReport);
-      if (skillSelection) remoteState.setSelectedSkillRefs(skillSelection.skill_refs || []);
-      if (knowledgeSelection) remoteState.setSelectedKnowledgeRefs(knowledgeSelection.knowledge_refs || []);
+      await refetchDomain(queryClient, netsecQueryKeys.conversation.root(selectedConversation.conversation_id));
     },
-    [localState, queryClient, remoteState, responseLanguage],
+    [localState, queryClient, remoteState],
   );
 
   const refreshEngagement = useCallback(
@@ -277,208 +148,104 @@ export function useConsoleDataRefresh({
       engagementId = currentEngagementId,
       options: { silent?: boolean; includeEvents?: boolean } = {},
     ) => {
-      if (!engagementId) {
-        return;
-      }
-      const includeEvents = options.includeEvents !== false;
-      if (!options.silent) {
-        localState.setBusy(true);
-      }
-      const engagementCatalog = await fetchConsoleQuery(
-        queryClient,
-        netsecQueryKeys.global.engagements,
-        () => api.listEngagements() as Promise<{ engagements: EngagementSummary[] }>,
-      );
-      if (
-        engagementCatalog &&
-        !engagementCatalog.engagements.some((engagement) => engagement.engagement_id === engagementId)
-      ) {
-        remoteState.resetEngagementWorkspace();
-        localState.setCurrentEngagementId("");
-        localState.setSelectedMissionId("");
-        localState.setSelectedConversationId("");
-        localState.setSelectedRuntimeSessionId("");
-        localState.setSelectedRuntimeTaskId("");
-        localState.setSelectedHostRunId("");
-        localState.setNotice(
-          L(
-            "原任务在当前控制面中不存在，已安全切换到新会话。",
-            "The previous mission is not present on this Control Plane; switched safely to a new conversation.",
-          ),
+      if (!engagementId) return;
+      if (!options.silent) localState.setBusy(true);
+      try {
+        await queryClient.refetchQueries({ queryKey: netsecQueryKeys.global.engagements, type: "active" });
+        const engagementCatalog = cached<{ engagements: EngagementSummary[] }>(
+          queryClient,
+          netsecQueryKeys.global.engagements,
         );
-        if (!options.silent) {
-          localState.setBusy(false);
+        if (engagementCatalog && !engagementCatalog.engagements.some((item) => item.engagement_id === engagementId)) {
+          remoteState.resetEngagementWorkspace();
+          localState.setCurrentEngagementId("");
+          localState.setSelectedMissionId("");
+          localState.setSelectedConversationId("");
+          localState.setSelectedRuntimeSessionId("");
+          localState.setSelectedRuntimeTaskId("");
+          localState.setSelectedHostRunId("");
+          localState.setNotice(L("generated.previousMissionMissing"));
+          return;
         }
-        return;
-      }
-      const engagementKeys = netsecQueryKeys.engagement;
-      const [
-        assetsPayload,
-        flowPayload,
-        assessmentPayload,
-        graphPayload,
-        evidencePayload,
-        frameworkStatePayload,
-        frameworkRunsPayload,
-        readinessPayload,
-        runtimePayload,
-        runtimeDispatchJobPayload,
-        runtimeWorkerPoolPayload,
-        runtimeWorkerPoolRunnerPayload,
-        memoryPayload,
-        conformancePayload,
-        hostEvidenceSyncPayload,
-        hostRunPayload,
-        eventPayload,
-        agentActionPayload,
-        reportPayload,
-        operatorIntakePayload,
-        skillSelectionPayload,
-        quotaPayload,
-        conversationPayload,
-        missionPayload,
-      ] = await Promise.all([
-        fetchConsoleQuery(queryClient, engagementKeys.assets(engagementId), () => api.listAssets(engagementId) as Promise<{ assets: Asset[] }>),
-        fetchConsoleQuery(queryClient, engagementKeys.flow(engagementId), () => api.flowState(engagementId) as Promise<FlowStateResponse>),
-        fetchConsoleQuery(queryClient, engagementKeys.webAssessment(engagementId), () => api.webAssessment(engagementId) as Promise<WebAssessmentResponse>),
-        fetchConsoleQuery(queryClient, engagementKeys.assetGraph(engagementId), () => api.assetGraph(engagementId) as Promise<AssetGraphResponse>),
-        fetchConsoleQuery(queryClient, engagementKeys.evidence(engagementId), () => api.evidence(engagementId) as Promise<{ evidence_refs: EvidenceReference[] }>),
-        fetchConsoleQuery(queryClient, engagementKeys.frameworkState(engagementId), () =>
-          api.engagementAgentFrameworkState(engagementId) as Promise<EngagementAgentFrameworkStateResponse>
-        ),
-        fetchConsoleQuery(queryClient, engagementKeys.frameworkRuns(engagementId), () =>
-          api.engagementAgentFrameworkRuns(engagementId) as Promise<EngagementAgentGraphRunHistoryResponse>
-        ),
-        fetchConsoleQuery(queryClient, engagementKeys.readiness(engagementId), () => api.readiness(engagementId) as Promise<ReadinessResponse>),
-        fetchConsoleQuery(queryClient, engagementKeys.runtime(engagementId), () => api.agentRuntime(engagementId) as Promise<AgentRuntimeSnapshot>),
-        fetchConsoleQuery(queryClient, engagementKeys.runtimeDispatchJobs(engagementId), () =>
-          api.agentRuntimeDispatchJobs(engagementId) as Promise<AgentRuntimeDispatchJobListResponse>
-        ),
-        fetchConsoleQuery(queryClient, engagementKeys.runtimeWorkerPool(engagementId), () =>
-          api.agentRuntimeWorkerPool(engagementId) as Promise<AgentRuntimeWorkerPoolStatusResponse>
-        ),
-        fetchConsoleQuery(queryClient, engagementKeys.runtimeWorkerPoolRunners(engagementId), () =>
-          api.agentRuntimeWorkerPoolRunners(engagementId) as Promise<AgentRuntimeWorkerPoolRunnerListResponse>
-        ),
-        fetchConsoleQuery(queryClient, engagementKeys.conversationMemory(engagementId), () =>
-          api.conversationMemory(engagementId) as Promise<ConversationMemorySnapshot>
-        ),
-        fetchConsoleQuery(queryClient, engagementKeys.conformance(engagementId), () => api.conformance(engagementId) as Promise<ConformanceReportResponse>),
-        fetchConsoleQuery(queryClient, engagementKeys.hostEvidenceSyncs(engagementId), () =>
-          api.hostEvidenceSyncs(engagementId) as Promise<HostRunEvidenceSyncListResponse>
-        ),
-        fetchConsoleQuery(queryClient, engagementKeys.hostRuns(engagementId), () => api.hostRuns(engagementId) as Promise<{ host_runs: HostRunRecord[] }>),
-        includeEvents
-          ? fetchConsoleQuery(queryClient, engagementKeys.events(engagementId), () => api.events(engagementId) as Promise<EventListResponse>)
-          : Promise.resolve(null),
-        fetchConsoleQuery(queryClient, engagementKeys.agentActions(engagementId), () =>
-          api.agentActions(engagementId) as Promise<AgentActionCandidateListResponse>
-        ),
-        fetchConsoleQuery(queryClient, engagementKeys.report(engagementId, responseLanguage), () =>
-          api.report(engagementId, { language: responseLanguage }) as Promise<ReportResponse>
-        ),
-        fetchConsoleQuery(queryClient, engagementKeys.operatorIntake(engagementId), () =>
-          api.operatorIntakeHistory(engagementId) as Promise<OperatorIntakeHistoryResponse>
-        ),
-        fetchConsoleQuery(queryClient, engagementKeys.skillSelection(engagementId), () =>
-          api.engagementSkillSelection(engagementId) as Promise<EngagementSkillSelectionResponse>
-        ),
-        fetchConsoleQuery(queryClient, engagementKeys.quotas(engagementId), () => api.quotas(engagementId) as Promise<QuotaStateResponse>),
-        fetchConsoleQuery(queryClient, engagementKeys.conversations(engagementId), () =>
-          api.engagementAgentConversations(engagementId) as Promise<AgentConversationListResponse>
-        ),
-        fetchConsoleQuery(queryClient, engagementKeys.missions(engagementId), () =>
-          api.engagementMissions(engagementId) as Promise<MissionListResponse>
-        ),
-      ]);
 
-      if (assetsPayload) remoteState.setAssets(assetsPayload.assets || []);
-      if (flowPayload) remoteState.setFlowState(flowPayload);
-      if (assessmentPayload) remoteState.setWebAssessment(assessmentPayload);
-      if (graphPayload) remoteState.setAssetGraph(graphPayload);
-      if (evidencePayload) remoteState.setEvidenceRefs(evidencePayload.evidence_refs || []);
-      if (frameworkStatePayload) remoteState.setAgentFrameworkState(frameworkStatePayload);
-      if (frameworkRunsPayload) remoteState.setAgentFrameworkRuns(frameworkRunsPayload.runs || []);
-      if (readinessPayload) remoteState.setReadiness(readinessPayload);
-      if (runtimePayload) remoteState.setAgentRuntime(runtimePayload);
-      if (runtimeDispatchJobPayload) remoteState.setRuntimeDispatchJobs(runtimeDispatchJobPayload.jobs || []);
-      if (runtimeWorkerPoolPayload) remoteState.setRuntimeWorkerPool(runtimeWorkerPoolPayload);
-      if (runtimeWorkerPoolRunnerPayload) remoteState.setRuntimeWorkerPoolRunners(runtimeWorkerPoolRunnerPayload.runners || []);
-      if (memoryPayload) remoteState.setConversationMemory(memoryPayload);
-      if (conformancePayload) remoteState.setConformance(conformancePayload);
-      if (hostEvidenceSyncPayload) remoteState.setHostEvidenceSyncs(hostEvidenceSyncPayload.syncs || []);
-      if (hostRunPayload) remoteState.setHostRuns(hostRunPayload.host_runs || []);
-      if (eventPayload) {
-        remoteState.setEvents(eventPayload.events || []);
-        const nextCursor = eventPayload.next_cursor || eventPayload.events[eventPayload.events.length - 1]?.event_id || "";
-        localState.setEventCursor(nextCursor);
-        localState.setEventFeedStatus((current) => ({
-          ...current,
-          lastPollAt: new Date().toISOString(),
-          lastNewEventCount: eventPayload.event_count,
-          totalEventCount: eventPayload.total_event_count,
-          hasMore: eventPayload.has_more,
-          cursorFound: eventPayload.cursor_found,
-          error: "",
-        }));
-      }
-      if (agentActionPayload) {
-        remoteState.setAgentActions(agentActionPayload.candidates || []);
-        remoteState.setAgentActionMetrics(agentActionPayload.metrics || {});
-      }
-      if (reportPayload) remoteState.setEngagementReport(reportPayload);
-      if (operatorIntakePayload) {
-        remoteState.setOperatorIntakeHistory(operatorIntakePayload);
-        if (operatorIntakePayload.latest_plan) {
-          remoteState.setOperatorIntakePlan(operatorIntakePayload.latest_plan);
+        await refetchEngagementDomain(queryClient, engagementId, options.includeEvents !== false);
+        const engagementKeys = netsecQueryKeys.engagement;
+        const eventPayload = options.includeEvents === false
+          ? null
+          : cached<EventListResponse>(queryClient, engagementKeys.events(engagementId));
+        const operatorIntakePayload = cached<OperatorIntakeHistoryResponse>(
+          queryClient,
+          engagementKeys.operatorIntake(engagementId),
+        );
+        const quotaPayload = cached<QuotaStateResponse>(queryClient, engagementKeys.quotas(engagementId));
+        const conversationPayload = cached<AgentConversationListResponse>(
+          queryClient,
+          engagementKeys.conversations(engagementId),
+        );
+        const missionPayload = cached<MissionListResponse>(queryClient, engagementKeys.missions(engagementId));
+
+        if (eventPayload) {
+          const nextCursor = eventPayload.next_cursor || eventPayload.events[eventPayload.events.length - 1]?.event_id || "";
+          localState.setEventCursor(nextCursor);
+          localState.setEventFeedStatus((current) => ({
+            ...current,
+            lastPollAt: new Date().toISOString(),
+            lastNewEventCount: eventPayload.event_count,
+            totalEventCount: eventPayload.total_event_count,
+            hasMore: eventPayload.has_more,
+            cursorFound: eventPayload.cursor_found,
+            error: "",
+          }));
+        }
+        if (operatorIntakePayload?.latest_plan) {
           localState.setOperatorIntakeNotice(
             t("cockpit.restored", { planId: compact(operatorIntakePayload.latest_plan.plan_id, 18) }),
           );
         }
-      }
-      if (skillSelectionPayload) {
-        remoteState.setSelectedSkillRefs(skillSelectionPayload.skill_refs || []);
-      }
-      if (quotaPayload) {
-        remoteState.setQuotaState(quotaPayload);
-        localState.setQuotaForm((current) => ({ ...current, quotas: quotaFormFrom(quotaPayload.active_quotas) }));
-      }
-      if (conversationPayload) {
-        remoteState.setAgentConversations((current) => [
-          ...(conversationPayload.conversations || []),
-          ...current.filter((conversation) => conversation.engagement_id !== engagementId),
-        ].sort((left, right) => new Date(right.updated_at).getTime() - new Date(left.updated_at).getTime()));
-      }
-      if (missionPayload) {
-        const engagementMissions = missionPayload.missions || [];
-        remoteState.setMissions((current) => [
-          ...engagementMissions,
-          ...current.filter((mission) => mission.engagement_id !== engagementId),
-        ].sort((left, right) => new Date(right.updated_at).getTime() - new Date(left.updated_at).getTime()));
-        const currentSelection = selectionRef.current;
-        const selectedConversationMissionId = conversationPayload?.conversations?.find(
-          (conversation) => conversation.conversation_id === currentSelection.conversationId,
-        )?.mission_id;
-        const preferredMission =
-          engagementMissions.find((mission) => mission.mission_id === selectedConversationMissionId) ||
-          engagementMissions.find((mission) => mission.primary_conversation_id === currentSelection.conversationId) ||
-          engagementMissions.find((mission) => mission.mission_id === currentSelection.missionId) ||
-          engagementMissions.find((mission) => mission.primary_conversation_id === currentSelection.runtimeSessionId) ||
-          engagementMissions[0];
-        if (preferredMission) {
-          await refreshMission(preferredMission.mission_id, currentSelection.conversationId);
+        if (quotaPayload) {
+          localState.setQuotaForm((current) => ({ ...current, quotas: quotaFormFrom(quotaPayload.active_quotas) }));
         }
-      }
-      if (!options.silent) {
-        localState.setBusy(false);
+        if (missionPayload) {
+          const engagementMissions = missionPayload.missions || [];
+          const currentSelection = selectionRef.current;
+          const selectedConversationMissionId = conversationPayload?.conversations?.find(
+            (conversation) => conversation.conversation_id === currentSelection.conversationId,
+          )?.mission_id;
+          const preferredMission =
+            engagementMissions.find((mission) => mission.mission_id === selectedConversationMissionId) ||
+            engagementMissions.find((mission) => mission.primary_conversation_id === currentSelection.conversationId) ||
+            engagementMissions.find((mission) => mission.mission_id === currentSelection.missionId) ||
+            engagementMissions.find((mission) => mission.primary_conversation_id === currentSelection.runtimeSessionId) ||
+            engagementMissions[0];
+          if (preferredMission) await refreshMission(preferredMission.mission_id, currentSelection.conversationId);
+        }
+      } finally {
+        if (!options.silent) localState.setBusy(false);
       }
     },
-    [L, currentEngagementId, localState, queryClient, refreshMission, remoteState, responseLanguage, t],
+    [L, currentEngagementId, localState, queryClient, refreshMission, remoteState, t],
   );
 
-  return {
-    refreshGlobal,
-    refreshMission,
-    refreshEngagement,
-  };
+  return { refreshGlobal, refreshMission, refreshEngagement };
+}
+
+async function refetchDomain(queryClient: QueryClient, queryKey: QueryKey): Promise<void> {
+  await queryClient.refetchQueries({ queryKey, type: "active" });
+}
+
+async function refetchEngagementDomain(
+  queryClient: QueryClient,
+  engagementId: string,
+  includeEvents: boolean,
+): Promise<void> {
+  const eventKey = JSON.stringify(netsecQueryKeys.engagement.events(engagementId));
+  await queryClient.refetchQueries({
+    queryKey: netsecQueryKeys.engagement.root(engagementId),
+    type: "active",
+    predicate: (query) => includeEvents || JSON.stringify(query.queryKey) !== eventKey,
+  });
+}
+
+function cached<T>(queryClient: QueryClient, queryKey: QueryKey): T | null {
+  return queryClient.getQueryData<T | null>(queryKey) ?? null;
 }

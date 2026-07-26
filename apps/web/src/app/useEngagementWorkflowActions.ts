@@ -1,7 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 
 import { api, setApiBase as persistApiBase } from "../api";
-import { defaultIntakeMessage, type Locale } from "../i18n";
 import { netsecQueryKeys } from "../product/query-keys";
 import {
   DEFAULT_QUOTA_REASON_EN,
@@ -16,6 +15,7 @@ import type { useConsoleRemoteState } from "./useConsoleRemoteState";
 import type { useRunAction } from "./useRunAction";
 import type {
   AgentConversationSummary,
+  AgentConversationListResponse,
   ActionRequest,
   ActionRequestDecision,
   ActionRequestDecisionResponse,
@@ -27,11 +27,10 @@ import type {
   QuotaAdjustmentResponse,
 } from "../types";
 
-type Localized = (zh: string, en: string) => string;
+type Localized = (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
 
 export function useEngagementWorkflowActions({
   L,
-  locale,
   responseLanguage,
   t,
   queryClient,
@@ -46,7 +45,6 @@ export function useEngagementWorkflowActions({
   setActiveWorkspace,
 }: {
   L: Localized;
-  locale: Locale;
   responseLanguage: string;
   t: (key: string, params?: Record<string, string | number | boolean>) => string;
   queryClient: QueryClient;
@@ -86,6 +84,8 @@ export function useEngagementWorkflowActions({
     setPreferredConversationSessionId,
     setSelectedMissionId,
     setSelectedConversationId,
+    pendingSkillRefs,
+    setPendingSkillRefs,
   } = localState;
   const {
     engagements,
@@ -111,6 +111,7 @@ export function useEngagementWorkflowActions({
     setSelectedRuntimeTaskId("");
     setSelectedHostRunId("");
     setSelectedHostEvidenceSyncId("");
+    setPendingSkillRefs([]);
     setEventCursor("");
     setEventFeedStatus({
       lastPollAt: "",
@@ -122,13 +123,14 @@ export function useEngagementWorkflowActions({
     });
     setIntakeForm((current) => ({ ...current, message: "" }));
     setOperatorIntakeNotice(
-      L("新会话已就绪，请描述授权目标和期望结果。", "New conversation ready. Describe the authorized target and desired outcome."),
+      L("generated.newConversationReadyDescribeTheAuthorizedTargetAndDesiredOutcome"),
     );
-    setNotice(L("已新建空白 Agent 会话。", "Created a new blank Agent conversation."));
+    setNotice(L("generated.createdANewBlankAgentConversation"));
     setActiveWorkspace("cockpit");
   }
 
   async function selectConversation(conversation: AgentConversationSummary) {
+    setPendingSkillRefs([]);
     setSelectedMissionId(conversation.mission_id);
     setSelectedConversationId(conversation.conversation_id);
     setPreferredConversationSessionId(conversation.session_id);
@@ -140,19 +142,20 @@ export function useEngagementWorkflowActions({
     setActiveWorkspace("cockpit");
     setNotice(
       conversation.is_branch
-        ? L(`已切换到分支会话「${conversation.title}」。`, `Switched to branch conversation "${conversation.title}".`)
-        : L(`已切换到会话「${conversation.title}」。`, `Switched to conversation "${conversation.title}".`),
+        ? L("generated.switchedToBranchConversation", { value1: conversation.title })
+        : L("generated.switchedToConversation", { value1: conversation.title }),
     );
   }
 
   async function selectMission(mission: Mission, conversationId = mission.primary_conversation_id) {
+    setPendingSkillRefs([]);
     setSelectedMissionId(mission.mission_id);
     setSelectedConversationId(conversationId);
     setPreferredConversationSessionId(conversationId);
     await selectExistingEngagement(mission.engagement_id);
     await refreshMission(mission.mission_id, conversationId);
     setActiveWorkspace("cockpit");
-    setNotice(L(`已打开任务「${mission.title}」。`, `Opened mission "${mission.title}".`));
+    setNotice(L("generated.openedMission", { value1: mission.title }));
   }
 
   async function decideActionRequest(
@@ -171,17 +174,37 @@ export function useEngagementWorkflowActions({
     await queryClient.invalidateQueries({ queryKey: netsecQueryKeys.conversation.root(actionRequest.conversation_id) });
     await refreshEngagement(actionRequest.engagement_id, { includeEvents: true });
     await refreshMission(actionRequest.mission_id, actionRequest.conversation_id);
+    if (decision === "approve" && !payload.execution_error && actionRequest.gate_type === "target_selection") {
+      const conversations = (await api.engagementAgentConversations(
+        actionRequest.engagement_id,
+      )) as AgentConversationListResponse;
+      const hostConversation = conversations.conversations
+        .filter(
+          (item) =>
+            item.mission_type === "host_pentest" &&
+            item.parent_mission_id === actionRequest.mission_id &&
+            !item.archived,
+        )
+        .sort((left, right) => right.created_at.localeCompare(left.created_at))[0];
+      if (hostConversation) {
+        setSelectedMissionId(hostConversation.mission_id);
+        setSelectedConversationId(hostConversation.conversation_id);
+        setPreferredConversationSessionId(hostConversation.session_id);
+        setSelectedRuntimeSessionId(hostConversation.session_id);
+        setSelectedRuntimeTaskId(hostConversation.root_task_id);
+        setSelectedHostRunId(hostConversation.host_run_id || "");
+        await refreshMission(hostConversation.mission_id, hostConversation.conversation_id);
+        setActiveWorkspace("cockpit");
+      }
+    }
     setNotice(
       payload.execution_error
-        ? L(
-            `决定已记录，但 Agent 恢复失败：${payload.execution_error}。你可以在人工确认卡中重试。`,
-            `The decision was recorded, but Agent resume failed: ${payload.execution_error}. Retry from the Human review card.`,
-          )
+        ? L("generated.theDecisionWasRecordedButAgentResumeFailedRetryFromTheHuman", { value1: payload.execution_error })
         : decision === "approve"
-        ? L("已批准操作，Agent 已从对应检查点继续。", "Action approved; the Agent resumed from its checkpoint.")
+        ? L("generated.actionApprovedTheAgentResumedFromItsCheckpoint")
         : decision === "reject"
-          ? L("已拒绝操作，Agent 将保留当前证据并重新规划。", "Action rejected; the Agent will retain evidence and replan.")
-          : L("已取消本次操作请求。", "Action request cancelled."),
+          ? L("generated.actionRejectedTheAgentWillRetainEvidenceAndReplan")
+          : L("generated.actionRequestCancelled"),
     );
     return payload;
   }
@@ -197,7 +220,7 @@ export function useEngagementWorkflowActions({
     if (payload.conversation_id === localState.selectedConversationId) {
       startNewConversation();
     }
-    setNotice(L("会话已归档；授权项目、任务与审计记录仍保留。", "Conversation archived; the engagement, missions and audit history remain available."));
+    setNotice(L("generated.conversationArchivedTheEngagementMissionsAndAuditHistoryRemainAvailable"));
   }
 
   function saveApiBase() {
@@ -205,10 +228,10 @@ export function useEngagementWorkflowActions({
     setApiBaseState(nextBase);
     setNotice(
       nextBase
-        ? L(`控制面 API 已切换到 ${nextBase}`, `Control Plane API set to ${nextBase}`)
-        : L("控制面 API 已切回同源模式", "Control Plane API reset to same-origin mode"),
+        ? L("generated.controlPlaneApiSetTo", { value1: nextBase })
+        : L("generated.controlPlaneApiResetToSameOriginMode"),
     );
-    void runAction(refreshGlobal, L("刷新控制面状态失败", "Refresh control-plane status failed"));
+    void runAction(refreshGlobal, L("generated.refreshControlPlaneStatusFailed"));
   }
 
   async function afterMutation(message: string) {
@@ -269,16 +292,9 @@ export function useEngagementWorkflowActions({
   async function commitOperatorIntake() {
     const switchToExistingEngagement = async (engagementId: string) => {
       setCurrentEngagementId(engagementId);
-      setOperatorIntakeNotice(
-        locale === "zh-CN"
-          ? `该任务已存在，已切换到 ${engagementId}。`
-          : `The engagement already exists. Switched to ${engagementId}.`,
-      );
-      setNotice(
-        locale === "zh-CN"
-          ? `已切换到已有任务 ${engagementId}。`
-          : `Switched to existing engagement ${engagementId}.`,
-      );
+      const switchedNotice = t("cockpit.existingTaskSwitched", { engagementId });
+      setOperatorIntakeNotice(switchedNotice);
+      setNotice(switchedNotice);
       await refreshGlobal();
       await refreshEngagement(engagementId);
     };
@@ -299,9 +315,10 @@ export function useEngagementWorkflowActions({
         engagement_id: plannedEngagementId || null,
         seed_candidate_assets: intakeForm.seedCandidateAssets,
         // A confirmed product task starts the authoritative LangGraph flow.
-        // The backend also persists the Mission/Conversation root and worker
-        // policy, so the Web client does not hand-assemble an execution plan.
+        // The backend persists the Mission/Conversation root and starts the
+        // authoritative graph; the embedded/external Agent Worker owns execution.
         run_initial_discovery: true,
+        skill_refs: pendingSkillRefs,
       })) as OperatorIntakeCommitResponse;
     } catch (error) {
       const message = (error as Error).message || "";
@@ -314,6 +331,11 @@ export function useEngagementWorkflowActions({
     }
     setOperatorIntakePlan(payload.plan);
     setCurrentEngagementId(payload.engagement.engagement_id);
+    setSelectedMissionId(payload.mission_id);
+    setSelectedConversationId(payload.conversation_id);
+    setPreferredConversationSessionId(payload.conversation_id);
+    setSelectedRuntimeSessionId(payload.conversation_id);
+    setPendingSkillRefs([]);
     setIntakeForm((current) => ({ ...current, message: "" }));
     setSelectedAssetIds(payload.ingestion?.assets?.map((asset) => asset.asset_id) || []);
     setOperatorIntakeHistory({
@@ -353,24 +375,20 @@ export function useEngagementWorkflowActions({
     applyIntakePlanToManualForm(payload.plan);
     setOperatorIntakeNotice(
       payload.graph_start_error
-        ? locale === "zh-CN"
-          ? `任务已创建，但 Agent 启动失败：${payload.graph_start_error}`
-          : `Task created, but the Agent could not start: ${payload.graph_start_error}`
-        : locale === "zh-CN"
-          ? `已创建 ${payload.engagement.engagement_id}，Agent 已从 ${intakeStartPhaseLabel(payload.plan.start_phase)} 开始执行。`
-          : `Created ${payload.engagement.engagement_id}; the Agent started at ${intakeStartPhaseLabel(payload.plan.start_phase)}.`,
+        ? t("cockpit.taskCreatedStartFailed", { error: payload.graph_start_error })
+        : t("cockpit.taskCreatedStarted", {
+            engagementId: payload.engagement.engagement_id,
+            phase: intakeStartPhaseLabel(payload.plan.start_phase),
+          }),
     );
     setNotice(
       payload.graph_start_error
-        ? locale === "zh-CN"
-          ? `任务 ${payload.engagement.engagement_id} 已保存，请在会话中查看启动错误并重试。`
-          : `Task ${payload.engagement.engagement_id} was saved. Review the start error in the conversation and retry.`
-        : locale === "zh-CN"
-          ? `任务 ${payload.engagement.engagement_id} 已创建并交给 Agent。`
-          : `Task ${payload.engagement.engagement_id} was created and handed to the Agent.`,
+        ? t("cockpit.taskSavedStartError", { engagementId: payload.engagement.engagement_id })
+        : t("cockpit.taskCreatedHandedOff", { engagementId: payload.engagement.engagement_id }),
     );
     await refreshGlobal();
     await refreshEngagement(payload.engagement.engagement_id);
+    await refreshMission(payload.mission_id, payload.conversation_id);
     return payload;
   }
 
@@ -383,7 +401,7 @@ export function useEngagementWorkflowActions({
       risk_mode: engagementForm.riskMode,
     })) as EngagementResponse;
     setCurrentEngagementId(payload.engagement_id);
-    setNotice(L(`已创建授权项目 ${payload.engagement_id}。`, `Created engagement ${payload.engagement_id}.`));
+    setNotice(L("generated.createdEngagement", { value1: payload.engagement_id }));
     await refreshGlobal();
     await refreshEngagement(payload.engagement_id);
   }
@@ -409,7 +427,7 @@ export function useEngagementWorkflowActions({
     setHandoffPreview(t("notice.handoff"));
     setSelectedHostRunId("");
     setHostRunRecovery(null);
-    setRecoveryNotice(L("正在加载 Host run 恢复状态……", "Loading Host run recovery state..."));
+    setRecoveryNotice(L("generated.loadingHostRunRecoveryState"));
     await refreshEngagement(engagementId);
   }
 
@@ -424,7 +442,7 @@ export function useEngagementWorkflowActions({
     })) as QuotaAdjustmentResponse;
     setQuotaState(payload);
     setQuotaForm((current) => ({ ...current, quotas: quotaFormFrom(payload.active_quotas) }));
-    setNotice(L(`已调整 ${currentEngagementId} 的运行配额。`, `Adjusted active quotas for ${currentEngagementId}.`));
+    setNotice(L("generated.adjustedActiveQuotasFor", { value1: currentEngagementId }));
     await refreshEngagement(currentEngagementId);
   }
 
@@ -436,7 +454,16 @@ export function useEngagementWorkflowActions({
 
   async function toggleSkill(skillName: string) {
     if (!currentEngagementId) {
-      throw new Error(L("请先创建或选择一个授权项目。", "Create or select an engagement first."));
+      const nextSelection = pendingSkillRefs.includes(skillName)
+        ? pendingSkillRefs.filter((item) => item !== skillName)
+        : [...pendingSkillRefs, skillName];
+      setPendingSkillRefs(nextSelection);
+      setNotice(
+        nextSelection.includes(skillName)
+          ? L("skills.notice.staged", { name: skillName })
+          : L("skills.notice.unstaged", { name: skillName }),
+      );
+      return;
     }
     const nextSelection = selectedSkillRefs.includes(skillName)
       ? selectedSkillRefs.filter((item) => item !== skillName)
@@ -455,18 +482,29 @@ export function useEngagementWorkflowActions({
       reason: "Operator updated the current task Skill selection from Web UI.",
         }))) as { skill_refs?: string[] };
     setSelectedSkillRefs(payload.skill_refs || nextSelection);
+    const resolvedSkillRefs = payload.skill_refs || nextSelection;
+    if (missionId) {
+      queryClient.setQueryData(netsecQueryKeys.mission.skillSelection(missionId, localState.selectedConversationId), {
+        skill_refs: resolvedSkillRefs,
+      });
+      await queryClient.invalidateQueries({ queryKey: netsecQueryKeys.mission.root(missionId) });
+    } else {
+      queryClient.setQueryData(netsecQueryKeys.engagement.skillSelection(currentEngagementId), {
+        skill_refs: resolvedSkillRefs,
+      });
+    }
     await queryClient.invalidateQueries({ queryKey: netsecQueryKeys.engagement.root(currentEngagementId) });
     setNotice(
       nextSelection.includes(skillName)
-        ? L(`已将 Skill「${skillName}」加载到当前任务。`, `Loaded Skill "${skillName}" into the current test.`)
-        : L(`已从当前任务移除 Skill「${skillName}」。`, `Removed Skill "${skillName}" from the current test.`),
+        ? L("generated.loadedSkillIntoTheCurrentTest", { value1: skillName })
+        : L("generated.removedSkillFromTheCurrentTest", { value1: skillName }),
     );
   }
 
   function refreshLocalizedDefaults() {
     setNotice(t("notice.ready"));
     localState.setKnowledgeNotice(t("notice.knowledge"));
-    localState.setSkillNotice(t("notice.skill"));
+    localState.setSkillNotice("");
     setHandoffPreview(t("notice.handoff"));
     localState.setAgentContextNotice(t("notice.guidance"));
     localState.setMemoryNotice(t("notice.memory"));
@@ -476,10 +514,6 @@ export function useEngagementWorkflowActions({
         ? t("quota.reason")
         : current.reason,
     }));
-    setIntakeForm((current) => {
-      const knownDefaults = [defaultIntakeMessage("zh-CN"), defaultIntakeMessage("en-US")];
-      return knownDefaults.includes(current.message) ? { ...current, message: "" } : current;
-    });
     if (!operatorIntakePlan) {
       setOperatorIntakeNotice(t("notice.intake"));
     }
