@@ -1,0 +1,945 @@
+version: 0.1
+description: Controlled tool registry for the DeepSeek-driven Kali agent.
+
+defaults:
+  exposure: visible_to_llm
+  execution_policy: dynamic_policy_decision
+  target_policy: allowlisted_host_only
+  allow_shell: false
+  raw_artifact: true
+  summary_budget_chars: 3000
+  max_attempts: 2
+
+risk_levels:
+  low: passive or low-impact discovery
+  medium: active enumeration or moderate-volume probing
+  high: vulnerability validation or authenticated/high-noise activity
+  critical: RCE, crash, impact, or exploit execution
+
+tools:
+  - id: nmap_host_discovery
+    binary: nmap
+    category: discovery
+    phases: [target_confirmation, port_discovery]
+    min_mode: safe_recon
+    risk_level: low
+    timeout_seconds: 120
+    input_schema:
+      target: ip
+      timing: optional_enum_T0_T1_T2_T3_T4
+      max_retries: optional_integer
+      host_timeout: optional_duration
+    output_parser: nmap_text_summary
+    retry_strategies: [basic_ping_disabled_probe, reduce_timing]
+
+  - id: nmap_service_scan
+    binary: nmap
+    category: service_enumeration
+    phases: [port_discovery, service_enumeration]
+    min_mode: safe_recon
+    risk_level: medium
+    timeout_seconds: 300
+    input_schema:
+      target: ip
+      ports: optional_port_list
+      service_detection: boolean
+      default_scripts: boolean
+    output_parser: nmap_service_parser
+    retry_strategies: [restrict_ports, lower_timing, fallback_basic_scan]
+
+  - id: nmap_scan
+    binary: nmap
+    category: discovery
+    phases: [target_confirmation, port_discovery, service_enumeration, web_enumeration]
+    min_mode: safe_recon
+    risk_level: medium
+    timeout_seconds: 600
+    notes: Capability-level Nmap adapter. The model chooses a scan_profile and parameters; policy still constrains scope, scripts, rate, and risk mode.
+    input_schema:
+      scan_profile: enum_host_discovery_top_ports_full_tcp_udp_light_service_version_safe_scripts_targeted_scripts
+      target: ip_or_cidr
+      ports: optional_port_list
+      timing: optional_enum_T0_T1_T2_T3_T4
+      max_retries: optional_integer
+      host_timeout: optional_duration
+      top_ports: optional_integer
+      scripts: optional_string_list
+      extra_args: optional_string_list
+      extra_safe_args: optional_string_list_deprecated_alias
+    output_parser: nmap_service_parser
+    retry_strategies: [change_profile, restrict_ports, lower_timing, remove_scripts]
+
+  - id: nmap_ping_sweep
+    binary: nmap
+    category: target_discovery
+    phases: [target_confirmation, port_discovery]
+    min_mode: safe_recon
+    risk_level: low
+    timeout_seconds: 180
+    notes: Authorized subnet or host discovery using nmap -sn. CIDR use requires scope.allow_subnet_targets and an allowed CIDR.
+    input_schema:
+      target: ip_or_cidr
+      timing: optional_enum_T0_T1_T2_T3_T4
+      max_retries: optional_integer
+      host_timeout: optional_duration
+    output_parser: nmap_text_summary
+
+  - id: arp_scan_discovery
+    binary: arp-scan
+    category: target_discovery
+    phases: [target_confirmation, port_discovery]
+    min_mode: safe_recon
+    risk_level: low
+    timeout_seconds: 180
+    optional: true
+    notes: Local L2 discovery helper for host-only/NAT lab networks. It may require sudo or CAP_NET_RAW on Kali.
+    input_schema:
+      target: optional_cidr_or_localnet
+      interface: optional_interface
+    output_parser: host_discovery_parser
+
+  - id: fping_sweep
+    binary: fping
+    category: target_discovery
+    phases: [target_confirmation, port_discovery]
+    min_mode: safe_recon
+    risk_level: low
+    timeout_seconds: 180
+    optional: true
+    notes: ICMP sweep helper for authorized ranges. CIDR use requires scope.allow_subnet_targets and an allowed CIDR.
+    input_schema:
+      target: ip_or_cidr
+    output_parser: host_discovery_parser
+
+  - id: rustscan_fast_ports
+    binary: rustscan
+    category: discovery
+    phases: [port_discovery]
+    visible_to_llm: true
+    direct_execution_from_mode: safe_recon
+    risk_level: medium
+    timeout_seconds: 180
+    input_schema:
+      target: ip
+      rate_limit: integer
+    output_parser: port_list_parser
+    retry_strategies: [lower_rate, fallback_nmap]
+
+  - id: masscan_fast_ports
+    binary: masscan
+    category: discovery
+    phases: [port_discovery]
+    visible_to_llm: true
+    direct_execution_from_mode: standard_verify
+    risk_level: medium
+    timeout_seconds: 180
+    requires_policy_decision: true
+    notes: Model may propose this tool. Executor must constrain target, ports, and rate; CIDR or high-rate use requires stronger mode or confirmation.
+    input_schema:
+      target: ip_or_cidr
+      ports: required_port_list
+      rate_limit: integer
+    output_parser: port_list_parser
+
+  - id: curl_http_probe
+    binary: curl
+    category: web_enumeration
+    phases: [service_enumeration, web_enumeration, validation]
+    min_mode: safe_recon
+    risk_level: low
+    timeout_seconds: 60
+    input_schema:
+      url: url
+      method: enum_get_head_options
+      headers: optional_string_map
+      service: optional_enum_http_https_web
+      auth_mode: optional_anonymous_or_configured_credential
+      username: optional_configured_username
+      password_ref: optional_configured_secret_ref
+      credential_id: optional_credential_candidate_id
+    output_parser: http_response_summary
+    retry_strategies: [try_http_https, follow_redirects, reduce_timeout]
+
+  - id: whatweb_fingerprint
+    binary: whatweb
+    category: web_enumeration
+    phases: [service_enumeration, web_enumeration]
+    min_mode: safe_recon
+    risk_level: low
+    timeout_seconds: 120
+    input_schema:
+      url: url
+      aggression: low_only_by_default
+    output_parser: web_fingerprint_parser
+
+  - id: httpx_probe
+    binary: pd-httpx
+    category: web_enumeration
+    phases: [service_enumeration, web_enumeration]
+    min_mode: safe_recon
+    risk_level: low
+    timeout_seconds: 120
+    optional: true
+    notes: Uses ProjectDiscovery httpx installed as pd-httpx to avoid conflict with Python HTTPX CLI at /usr/bin/httpx.
+    input_schema:
+      urls_or_hosts: allowlisted_targets_only
+      probes: optional_probe_flags
+    output_parser: httpx_jsonl_parser
+
+  - id: nikto_web_scan
+    binary: nikto
+    category: web_enumeration
+    phases: [web_enumeration, vulnerability_hypothesis]
+    min_mode: standard_verify
+    risk_level: medium
+    timeout_seconds: 600
+    input_schema:
+      url: url
+      tuning: optional_safe_tuning
+    output_parser: nikto_summary_parser
+    retry_strategies: [restrict_plugins, reduce_timeout]
+
+  - id: ffuf_content_discovery
+    binary: ffuf
+    category: web_enumeration
+    phases: [web_enumeration]
+    min_mode: safe_recon
+    risk_level: medium
+    timeout_seconds: 600
+    input_schema:
+      url_template: url_with_fuzz_marker
+      wordlist: approved_wordlist
+      rate_limit: integer
+      filters: optional_filters
+    output_parser: ffuf_json_parser
+    retry_strategies: [add_status_filter, reduce_wordlist, reduce_rate]
+
+  - id: gobuster_content_discovery
+    binary: gobuster
+    category: web_enumeration
+    phases: [web_enumeration]
+    min_mode: safe_recon
+    risk_level: medium
+    timeout_seconds: 600
+    input_schema:
+      url: url
+      wordlist: approved_wordlist
+      mode: enum_dir_dns_vhost
+      threads: integer
+    output_parser: gobuster_summary_parser
+    policy:
+      defaults:
+        wordlist: /usr/share/wordlists/dirb/common.txt
+        mode: dir
+        threads: 10
+    retry_strategies: [reduce_threads, reduce_wordlist, change_extensions]
+
+  - id: feroxbuster_content_discovery
+    binary: feroxbuster
+    category: web_enumeration
+    phases: [web_enumeration]
+    min_mode: safe_recon
+    risk_level: medium
+    timeout_seconds: 600
+    optional: true
+    input_schema:
+      url: url
+      wordlist: approved_wordlist
+      rate_limit: optional_integer
+      depth: optional_integer
+    output_parser: generic_command_summary
+    notes: Content discovery using feroxbuster. Policy constrains target URL and approved wordlist path.
+    policy:
+      defaults:
+        wordlist: /usr/share/wordlists/dirb/common.txt
+      command_template: [feroxbuster, "-u", "{url}", "-w", "{wordlist}", "--silent", "--json"]
+      optional_args:
+        rate_limit: ["--rate-limit", "{rate_limit}"]
+        depth: ["--depth", "{depth}"]
+      path_allowlist_fields: [wordlist]
+    retry_strategies: [reduce_rate, reduce_depth, change_wordlist]
+
+  - id: nuclei_fingerprint
+    binary: nuclei
+    category: vulnerability_validation
+    phases: [web_enumeration, vulnerability_hypothesis]
+    min_mode: safe_recon
+    risk_level: low
+    timeout_seconds: 600
+    input_schema:
+      target: url_or_host
+      severity_allowlist: severity_list
+      tags: optional_tag_list
+    output_parser: nuclei_jsonl_parser
+    notes: Low-impact nuclei use for fingerprint/info/low templates only. The model should use this in safe_recon instead of high-risk validation templates.
+    policy:
+      severity_allowlist: [info, low]
+      block_destructive_templates: true
+
+  - id: nuclei_safe_templates
+    binary: nuclei
+    category: vulnerability_validation
+    phases: [vulnerability_hypothesis, validation]
+    min_mode: standard_verify
+    risk_level: high
+    timeout_seconds: 900
+    requires_policy_decision: true
+    input_schema:
+      target: url_or_host
+      severity_allowlist: severity_list
+      tags: optional_tag_list
+    output_parser: nuclei_jsonl_parser
+    notes: Non-destructive vulnerability validation templates. In standard_verify this asks for a human gate before execution; RCE/crash templates remain blocked by policy and operator process.
+    policy:
+      safe_recon_severity_allowlist: [info, low]
+      standard_verify_severity_allowlist: [info, low, medium, high]
+      block_destructive_templates: true
+
+  - id: searchsploit_lookup
+    binary: searchsploit
+    category: knowledge_lookup
+    phases: [vulnerability_hypothesis]
+    min_mode: safe_recon
+    risk_level: low
+    timeout_seconds: 60
+    input_schema:
+      query: service_or_cve_query
+    output_parser: searchsploit_summary_parser
+    notes: Lookup only. Do not execute exploit code through this tool. Use returned local exploit/module paths as implementation references, then read bounded source snippets with local_file_read before writing a minimal proof wrapper.
+
+  - id: skill_search
+    binary: internal
+    category: skill_memory
+    phases: [service_enumeration, web_enumeration, vulnerability_hypothesis, validation]
+    min_mode: safe_recon
+    risk_level: low
+    timeout_seconds: 30
+    input_schema:
+      query: service_or_phase_query
+      max_results: optional_integer
+      skills_root: optional_path
+    output_parser: skill_search_parser
+    notes: Internal memory lookup. Returns reusable skill summaries only; it never executes target actions.
+
+  - id: skill_load
+    binary: internal
+    category: skill_memory
+    phases: [service_enumeration, web_enumeration, vulnerability_hypothesis, validation]
+    min_mode: safe_recon
+    risk_level: low
+    timeout_seconds: 30
+    input_schema:
+      name: skill_name
+      skills_root: optional_path
+    output_parser: skill_load_parser
+    notes: Internal memory load. Loaded skills guide reasoning but do not bypass scope, policy, fresh evidence, or gates.
+
+  - id: tool_inventory_query
+    binary: internal
+    category: tool_registry
+    phases: [target_confirmation, port_discovery, service_enumeration, web_enumeration, vulnerability_hypothesis, validation, report]
+    min_mode: safe_recon
+    risk_level: low
+    timeout_seconds: 30
+    input_schema:
+      scope: optional_enum_available_registered_all
+      include_templates: optional_boolean
+    output_parser: tool_registry_parser
+    notes: Internal inventory view. Shows installed/registered/templated Kali capabilities; it never executes target actions.
+
+  - id: tool_registration_propose
+    binary: internal
+    category: tool_registry
+    phases: [service_enumeration, web_enumeration, vulnerability_hypothesis, validation]
+    min_mode: safe_recon
+    risk_level: low
+    timeout_seconds: 30
+    input_schema:
+      binary: binary_name
+      desired_capability: optional_text
+    output_parser: tool_registry_parser
+    notes: Propose a registry adapter for a Kali binary. Known templates can be enabled; unknown binaries require developer review.
+
+  - id: tool_registration_enable
+    binary: internal
+    category: tool_registry
+    phases: [service_enumeration, web_enumeration, vulnerability_hypothesis, validation]
+    min_mode: safe_recon
+    risk_level: low
+    timeout_seconds: 30
+    input_schema:
+      binary: optional_binary_name
+      tool_id: optional_tool_id
+    output_parser: tool_registry_parser
+    notes: Enable a known reviewed registration template at runtime. This does not bypass scope, mode, gate, executor, or parser policy.
+
+  - id: credential_candidate_query
+    binary: internal
+    category: credential_planning
+    phases: [service_enumeration, web_enumeration, vulnerability_hypothesis, validation, rce_confirmation, impact_validation]
+    min_mode: safe_recon
+    risk_level: low
+    timeout_seconds: 30
+    input_schema:
+      target: optional_ip
+      service: optional_enum_smb_winrm_rdp_http_https_web
+      include_defaults: optional_boolean
+      include_configured: optional_boolean
+      max_candidates: optional_integer
+    output_parser: credential_candidate_parser
+    notes: Internal planning tool. Returns bounded anonymous/default/configured credential references and budgets; it never exposes secret values or executes target authentication.
+
+  - id: local_shell_command
+    binary: internal
+    category: local_kali
+    phases: [target_confirmation, port_discovery, service_enumeration, web_enumeration, vulnerability_hypothesis, validation, rce_confirmation, impact_validation, report]
+    min_mode: safe_recon
+    risk_level: medium
+    timeout_seconds: 300
+    requires_policy_decision: true
+    notes: Controlled Kali-local shell capability for environment checks, package installation, helper scripts, pipelines, and target-facing commands launched from Kali. Remote execution and impact semantics are still dynamically gated by mode/policy; evidence is logged and redacted.
+    input_schema:
+      command: local_command_string
+      cwd: optional_repo_relative_path
+      stdin: optional_text
+      timeout_seconds: optional_integer
+    output_parser: generic_command_summary
+    policy:
+      allow_any_binary: true
+      allow_shell_command: true
+      allowed_binaries: []
+      blocked_tokens: []
+      hard_block_dangerous_verbs: false
+      secret_next_flags: ["-p", "--password", "--pass", "MSF_RPC_PASS"]
+      max_output_chars: 12000
+
+  - id: kali_bash_exec
+    binary: internal
+    category: local_kali
+    phases: [target_confirmation, port_discovery, service_enumeration, web_enumeration, vulnerability_hypothesis, validation, rce_confirmation, impact_validation, report]
+    min_mode: safe_recon
+    risk_level: medium
+    timeout_seconds: 900
+    requires_policy_decision: true
+    notes: Persistent Kali operator shell modeled after mature Agent bash tools. It preserves session cwd/env, supports stdin and background jobs, can write/run helper scripts or payload wrappers under artifacts, and is intended for LLM-driven setup, listeners, dependency installs, PoC iteration, and target-facing proof commands. Scope, mode, gates, audit, timeout, and redaction still apply.
+    input_schema:
+      command: local_command_string
+      session_id: optional_string
+      cwd: optional_repo_relative_path
+      env: optional_string_map
+      stdin: optional_text
+      timeout_seconds: optional_integer
+      background: optional_boolean
+      target: optional_ip
+      evidence_goal: optional_text
+    output_parser: kali_bash_parser
+    policy:
+      allow_any_binary: true
+      allow_shell_command: true
+      hard_block_dangerous_verbs: false
+      secret_next_flags: ["-p", "--password", "--pass", "MSF_RPC_PASS", "DEEPSEEK_API_KEY"]
+      max_output_chars: 12000
+
+  - id: kali_bash_status
+    binary: internal
+    category: local_kali
+    phases: [target_confirmation, port_discovery, service_enumeration, web_enumeration, vulnerability_hypothesis, validation, rce_confirmation, impact_validation, report]
+    min_mode: safe_recon
+    risk_level: low
+    timeout_seconds: 30
+    notes: Inspect persistent Kali shell sessions and background jobs, including listener or long-running exploit helper status.
+    input_schema:
+      session_id: optional_string
+      job_id: optional_string
+    output_parser: kali_bash_parser
+
+  - id: kali_bash_kill
+    binary: internal
+    category: local_kali
+    phases: [validation, rce_confirmation, impact_validation, report]
+    min_mode: safe_recon
+    risk_level: medium
+    timeout_seconds: 30
+    requires_policy_decision: true
+    notes: Terminate a persisted Kali shell background job such as a listener, helper server, or long-running probe.
+    input_schema:
+      job_id: string
+      pid: optional_integer
+      session_id: optional_string
+    output_parser: kali_bash_parser
+
+  - id: local_file_read
+    binary: internal
+    category: local_kali
+    phases: [target_confirmation, port_discovery, service_enumeration, web_enumeration, vulnerability_hypothesis, validation, rce_confirmation, impact_validation, report]
+    min_mode: safe_recon
+    risk_level: low
+    timeout_seconds: 30
+    notes: Read a bounded text artifact, listener/job log, generated PoC, or approved project file for model context. Use it to inspect proof callbacks, wrapper errors, or local reference implementation snippets; secrets and files outside approved project paths are blocked.
+    input_schema:
+      path: local_project_path
+      max_chars: optional_integer
+    output_parser: local_file_parser
+
+  - id: local_file_list
+    binary: internal
+    category: local_kali
+    phases: [target_confirmation, port_discovery, service_enumeration, web_enumeration, vulnerability_hypothesis, validation, rce_confirmation, impact_validation, report]
+    min_mode: safe_recon
+    risk_level: low
+    timeout_seconds: 30
+    notes: List approved project/artifact directories without using shell globbing.
+    input_schema:
+      path: local_project_path
+      max_entries: optional_integer
+    output_parser: local_file_parser
+
+  - id: local_file_write_artifact
+    binary: internal
+    category: local_kali
+    phases: [validation, rce_confirmation, impact_validation, report]
+    min_mode: safe_recon
+    risk_level: medium
+    timeout_seconds: 30
+    requires_policy_decision: true
+    notes: Write model-generated notes or helper artifacts under the current run artifacts directory. Paths like artifacts/name.ext are normalized into the active run artifact sandbox.
+    input_schema:
+      path: artifact_relative_path
+      content: text
+      overwrite: optional_boolean
+    output_parser: local_file_parser
+
+  - id: target_shell_command
+    binary: internal
+    category: target_command
+    phases: [validation, rce_confirmation, impact_validation]
+    visible_to_llm: true
+    direct_execution_from_mode: standard_verify
+    risk_level: high
+    timeout_seconds: 180
+    requires_policy_decision: true
+    notes: General Kali-origin command runner for in-scope target evidence checks. The model may use installed tools, Python helpers, or shell-style command strings when a dedicated adapter is too narrow. Scope, mode, human gates, auditing, timeout, and redaction still apply; confirmation governs high-risk execution instead of hiding capabilities from the model.
+    input_schema:
+      target: ip
+      command: target_command_string
+      evidence_goal: optional_text
+      timeout_seconds: optional_integer
+    output_parser: target_command_parser
+    policy:
+      allow_any_binary: true
+      allow_shell_command: true
+      allowed_binaries: []
+      blocked_tokens: []
+      hard_block_dangerous_verbs: false
+      secret_next_flags: ["-p", "--password", "--pass"]
+      max_output_chars: 12000
+
+  - id: smbclient_enum
+    binary: smbclient
+    category: windows_enumeration
+    phases: [service_enumeration]
+    min_mode: safe_recon
+    risk_level: low
+    timeout_seconds: 120
+    input_schema:
+      target: ip
+      auth_mode: anonymous_or_configured_credential
+      username: optional_configured_username
+      password_ref: optional_configured_secret_ref
+      credential_id: optional_credential_candidate_id
+    output_parser: smbclient_summary_parser
+
+  - id: enum4linux_ng
+    binary: enum4linux-ng
+    category: windows_enumeration
+    phases: [service_enumeration]
+    min_mode: safe_recon
+    risk_level: medium
+    timeout_seconds: 300
+    input_schema:
+      target: ip
+      auth_mode: anonymous_or_configured_credential
+      username: optional_configured_username
+      password_ref: optional_configured_secret_ref
+      credential_id: optional_credential_candidate_id
+    output_parser: enum4linux_summary_parser
+
+  - id: netexec_protocol_enum
+    binary: netexec
+    category: windows_enumeration
+    phases: [service_enumeration, validation, rce_confirmation]
+    visible_to_llm: true
+    direct_execution_from_mode: standard_verify
+    risk_level: high
+    timeout_seconds: 300
+    input_schema:
+      protocol: enum_smb_winrm_rdp
+      target: ip
+      auth_mode: anonymous_or_configured_credential
+      username: optional_configured_username
+      password_ref: optional_configured_secret_ref
+      credential_id: optional_credential_candidate_id
+      enumerate: optional_enum_shares_users_sessions
+      command: optional_target_command
+    output_parser: netexec_summary_parser
+    policy:
+      credential_spraying: dynamic_policy_decision
+      brute_force: dynamic_policy_decision
+      require_explicit_scope_and_mode: true
+
+  - id: xfreerdp_connect_check
+    binary: xfreerdp3
+    category: windows_access
+    phases: [validation, rce_confirmation]
+    visible_to_llm: true
+    direct_execution_from_mode: standard_verify
+    risk_level: high
+    timeout_seconds: 120
+    requires_policy_decision: true
+    input_schema:
+      target: ip
+      username: configured_username
+      password_ref: configured_secret_ref
+      credential_id: optional_credential_candidate_id
+    output_parser: generic_command_summary
+    notes: RDP auth/connectivity check only. Credential handling must use configured references, not leaked literals.
+    policy:
+      command_template: [xfreerdp3, "/v:{target}", "/u:{username}", "/p:{password_ref}", "/cert:ignore", "+auth-only"]
+      secret_fields: [password_ref]
+
+  - id: evil_winrm_connect_check
+    binary: evil-winrm
+    category: windows_access
+    phases: [validation, rce_confirmation]
+    visible_to_llm: true
+    direct_execution_from_mode: rce_confirm
+    risk_level: critical
+    timeout_seconds: 180
+    requires_human_gate: true
+    requires_policy_decision: true
+    input_schema:
+      target: ip
+      username: configured_username
+      password_ref: configured_secret_ref
+      credential_id: optional_credential_candidate_id
+      command: optional_target_command
+    output_parser: generic_command_summary
+    notes: WinRM session capability. When command is supplied, the adapter uses a non-interactive netexec WinRM command to collect hard L4 evidence instead of opening an interactive shell. Treat as target session/RCE-class and gate strongly.
+    policy:
+      command_template: [evil-winrm, "-i", "{target}", "-u", "{username}", "-p", "{password_ref}"]
+      secret_fields: [password_ref]
+
+  - id: sqlmap_safe_probe
+    binary: sqlmap
+    category: web_validation
+    phases: [validation]
+    visible_to_llm: true
+    direct_execution_from_mode: standard_verify
+    risk_level: high
+    timeout_seconds: 900
+    requires_policy_decision: true
+    input_schema:
+      url: url
+      level: optional_integer
+      risk: optional_integer
+    output_parser: generic_command_summary
+    notes: SQL injection validation. High risk/noisy; no dump, os-shell, file-read, or destructive options are exposed.
+    policy:
+      command_template: [sqlmap, "-u", "{url}", "--batch", "--smart", "--level", "{level}", "--risk", "{risk}"]
+      defaults:
+        level: "1"
+        risk: "1"
+
+  - id: wpscan_fingerprint
+    binary: wpscan
+    category: web_validation
+    phases: [web_enumeration, vulnerability_hypothesis]
+    visible_to_llm: true
+    min_mode: safe_recon
+    risk_level: medium
+    timeout_seconds: 600
+    input_schema:
+      url: url
+      enumerate: optional_enum_safe
+    output_parser: generic_command_summary
+    notes: WordPress fingerprint/enumeration only. Aggressive password attacks are not allowed here.
+    policy:
+      command_template: [wpscan, "--url", "{url}", "--format", "json", "--no-update"]
+      optional_args:
+        enumerate: ["--enumerate", "{enumerate}"]
+
+  - id: hydra_configured_credential_check
+    binary: hydra
+    category: credential_testing
+    phases: [validation]
+    visible_to_llm: true
+    direct_execution_from_mode: rce_confirm
+    risk_level: critical
+    timeout_seconds: 600
+    requires_human_gate: true
+    requires_policy_decision: true
+    input_schema:
+      target: ip
+      service: enum_ssh_smb_rdp_winrm_http
+      username: configured_username
+      password_ref: configured_secret_ref
+      credential_id: optional_credential_candidate_id
+    output_parser: generic_command_summary
+    notes: Single configured credential check only. Brute-force lists are not exposed.
+    policy:
+      command_template: [hydra, "-l", "{username}", "-p", "{password_ref}", "{target}", "{service}", "-t", "1"]
+      secret_fields: [password_ref]
+      bruteforce: single_configured_credential_only
+
+  - id: john_offline_audit
+    binary: john
+    category: offline_analysis
+    phases: [validation, report]
+    visible_to_llm: true
+    direct_execution_from_mode: standard_verify
+    risk_level: high
+    timeout_seconds: 900
+    requires_policy_decision: true
+    input_schema:
+      hash_file: artifact_relative_path
+      wordlist: approved_wordlist
+    output_parser: generic_command_summary
+    notes: Offline lab artifact audit only. No target extraction is performed by this tool.
+    policy:
+      command_template: [john, "--wordlist={wordlist}", "{hash_file}"]
+      path_allowlist_fields: [hash_file, wordlist]
+
+  - id: hashcat_offline_audit
+    binary: hashcat
+    category: offline_analysis
+    phases: [validation, report]
+    visible_to_llm: true
+    direct_execution_from_mode: standard_verify
+    risk_level: high
+    timeout_seconds: 900
+    requires_policy_decision: true
+    input_schema:
+      hash_mode: integer
+      hash_file: artifact_relative_path
+      wordlist: approved_wordlist
+    output_parser: generic_command_summary
+    notes: Offline lab artifact audit only. No target extraction is performed by this tool.
+    policy:
+      command_template: [hashcat, "-m", "{hash_mode}", "{hash_file}", "{wordlist}", "--status", "--status-json"]
+      path_allowlist_fields: [hash_file, wordlist]
+
+  - id: metasploit_module_search
+    binary: msfconsole
+    category: exploit_framework
+    phases: [vulnerability_hypothesis]
+    min_mode: safe_recon
+    risk_level: low
+    timeout_seconds: 120
+    input_schema:
+      query: service_or_cve_query
+    output_parser: metasploit_search_parser
+    notes: Prefer RPC adapter once implemented.
+
+  - id: msfrpcd_status_check
+    binary: msfrpcd
+    category: exploit_framework
+    phases: [vulnerability_hypothesis, validation]
+    min_mode: safe_recon
+    risk_level: low
+    timeout_seconds: 60
+    input_schema:
+      action: enum_status_only
+    output_parser: generic_command_summary
+    notes: Local msfrpcd help/status check. Starting the daemon is still an operator action.
+    policy:
+      command_template: [msfrpcd, "-h"]
+
+  - id: metasploit_module_info
+    binary: msfconsole
+    category: exploit_framework
+    phases: [vulnerability_hypothesis, validation]
+    min_mode: safe_recon
+    risk_level: low
+    timeout_seconds: 120
+    input_schema:
+      module: metasploit_module_name
+    output_parser: metasploit_info_parser
+    notes: Read-only module metadata lookup.
+
+  - id: metasploit_check
+    binary: msfconsole
+    category: exploit_framework
+    phases: [validation]
+    min_mode: standard_verify
+    risk_level: high
+    timeout_seconds: 600
+    requires_adapter: true
+    input_schema:
+      module: metasploit_module_name
+      target: ip
+      rport: optional_port
+    output_parser: metasploit_check_parser
+
+  - id: metasploit_exploit
+    binary: msfconsole
+    category: exploit_framework
+    phases: [rce_confirmation, impact_validation]
+    visible_to_llm: true
+    direct_execution_from_mode: rce_confirm
+    risk_level: critical
+    timeout_seconds: 900
+    requires_human_gate: true
+    requires_adapter: true
+    input_schema:
+      module: metasploit_module_name
+      target: ip
+      rport: optional_port
+      payload: optional_metasploit_payload
+      lhost: optional_ip
+      lport: optional_port
+      action: enum_exploit_only
+      extra_options: optional_string_map
+    output_parser: metasploit_session_parser
+    policy:
+      persistence: blocked
+      lateral_movement: blocked
+      data_exfiltration: blocked
+
+  - id: metasploit_workspace_state
+    binary: msfconsole
+    category: exploit_framework
+    phases: [vulnerability_hypothesis, validation, rce_confirmation, impact_validation]
+    min_mode: safe_recon
+    risk_level: low
+    timeout_seconds: 180
+    requires_adapter: true
+    input_schema:
+      adapter: optional_enum_console_rpc
+    output_parser: metasploit_workspace_parser
+    notes: Read-only view of Metasploit workspace, hosts, services, vulns, jobs, and sessions.
+
+  - id: metasploit_module_options
+    binary: msfconsole
+    category: exploit_framework
+    phases: [vulnerability_hypothesis, validation, rce_confirmation]
+    min_mode: safe_recon
+    risk_level: low
+    timeout_seconds: 180
+    requires_adapter: true
+    input_schema:
+      module: metasploit_module_name
+      adapter: optional_enum_console_rpc
+    output_parser: metasploit_info_parser
+    notes: Read-only module metadata/options/targets/payloads lookup.
+
+  - id: metasploit_module_run
+    binary: msfconsole
+    category: exploit_framework
+    phases: [validation, rce_confirmation, impact_validation]
+    min_mode: standard_verify
+    risk_level: high
+    timeout_seconds: 900
+    requires_policy_decision: true
+    requires_adapter: true
+    input_schema:
+      module: metasploit_module_name
+      target: optional_ip
+      rhosts: optional_ip_or_cidr
+      rport: optional_port
+      run_action: enum_check_run
+      options: optional_string_map
+      adapter: optional_enum_console_rpc
+    output_parser: metasploit_check_parser
+    notes: Generic module runner for check/auxiliary-style actions. Exploit modules with run/exploit actions require RCE mode and a gate.
+
+  - id: metasploit_console_rpc
+    binary: msfconsole
+    category: exploit_framework
+    phases: [vulnerability_hypothesis, validation, rce_confirmation, impact_validation]
+    min_mode: standard_verify
+    risk_level: high
+    timeout_seconds: 900
+    requires_policy_decision: true
+    requires_adapter: true
+    input_schema:
+      commands: metasploit_console_command_list
+      adapter: optional_enum_console_rpc
+    output_parser: generic_command_summary
+    notes: Advanced Metasploit console adapter constrained by command policy. It is not an unrestricted shell.
+
+  - id: metasploit_session_list
+    binary: msfconsole
+    category: exploit_framework
+    phases: [rce_confirmation, impact_validation, report]
+    min_mode: safe_recon
+    risk_level: low
+    timeout_seconds: 120
+    requires_adapter: true
+    input_schema:
+      adapter: optional_enum_console_rpc
+    output_parser: metasploit_session_parser
+    notes: Read-only session listing through Metasploit console/RPC.
+
+  - id: metasploit_session_action
+    binary: msfconsole
+    category: exploit_framework
+    phases: [rce_confirmation, impact_validation]
+    visible_to_llm: true
+    direct_execution_from_mode: rce_confirm
+    risk_level: critical
+    timeout_seconds: 900
+    requires_human_gate: true
+    requires_policy_decision: true
+    requires_adapter: true
+    input_schema:
+      session_id: metasploit_session_id
+      action: enum_info_interact_command
+      command: optional_target_command
+      adapter: optional_enum_console_rpc
+    output_parser: metasploit_session_parser
+    notes: High-risk post-exploitation/session adapter. Target commands require dedicated mode and human gate.
+
+  - id: python_probe_runner
+    binary: python3
+    category: custom_probe
+    phases: [validation, rce_confirmation, impact_validation]
+    visible_to_llm: true
+    direct_execution_from_mode: standard_verify
+    risk_level: high
+    timeout_seconds: 300
+    requires_review: true
+    input_schema:
+      script_ref: checked_in_or_generated_artifact
+      argv: optional_string_list
+      cwd: optional_repo_relative_path
+    output_parser: generic_command_summary
+
+  - id: activemq_openwire_command_probe
+    binary: internal
+    category: custom_probe
+    phases: [validation, rce_confirmation, impact_validation]
+    visible_to_llm: false
+    direct_execution_from_mode: rce_confirm
+    risk_level: critical
+    timeout_seconds: 180
+    requires_human_gate: true
+    requires_policy_decision: true
+    notes: Operator-reviewed helper for manual ActiveMQ OpenWire baselines. Hidden from the model-visible default tool list so the planner must still synthesize generic listener/script/proof workflows unless an operator invokes it directly.
+    input_schema:
+      rhost: required_ip
+      lhost: required_ip
+      rport: optional_port
+      http_port: optional_port
+      script_path: optional_absolute_path
+      cmd: optional_windows_command_string
+      wait_seconds: optional_integer
+      impact_check_ports: optional_port_list
+      impact_mode: optional_enum_none_stop_service_custom
+    output_parser: activemq_openwire_command_probe_parser
+    policy:
+      defaults:
+        rport: 61616
+        http_port: 8000
+        script_path: /tmp/amq46604_oob.py
+        wait_seconds: 35
+        impact_mode: none

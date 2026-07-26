@@ -1,0 +1,2805 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+import json
+import os
+import re
+import shlex
+import shutil
+import socket
+import subprocess
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable
+
+from agent.integrations.metasploit import (
+    MetasploitRPCClient,
+    MetasploitRPCConfig,
+    MetasploitRPCError,
+    clean_metasploit_output,
+    extract_msfconsole_script,
+    redact_metasploit_script,
+    should_use_rpc,
+)
+from agent.integrations.kali_shell import bash_manager, check_pid_alive, terminate_pid
+from agent.core.credentials import (
+    CredentialResolutionError,
+    apply_credential_candidate,
+    credential_candidates,
+    resolve_secret_ref,
+)
+from agent.core.redaction import redact_secrets, redact_text
+from agent.core.models import PolicyDecision, ToolCall, ToolOutput, ToolSpec
+from agent.core.parsers import attach_request_context, parse_tool_output
+from agent.core.skills import load_skill_by_name, search_skills
+from agent.core.tool_arguments import normalize_tool_arguments
+from agent.core.tool_discovery import (
+    discover_known_tools,
+    registration_templates_for_available_tools,
+    template_for_binary,
+)
+from agent.storage.evidence import EvidenceStore
+from agent.storage.session import SessionStore
+
+
+@dataclass(frozen=True)
+class CommandPlan:
+    argv: list[str]
+    cwd: str | None = None
+    stdin: str | None = None
+    display_argv: list[str] | None = None
+
+
+CommandBuilder = Callable[[ToolSpec, dict[str, Any]], list[str] | CommandPlan]
+
+
+class ToolExecutionError(Exception):
+    pass
+
+
+class ToolExecutor:
+    def __init__(
+        self,
+        evidence_store: EvidenceStore,
+        dry_run: bool = True,
+        session_store: SessionStore | None = None,
+        registry: Any | None = None,
+    ) -> None:
+        self.evidence_store = evidence_store
+        self.dry_run = dry_run
+        self.session_store = session_store
+        self.registry = registry
+        self._builders: dict[str, CommandBuilder] = {
+            "nmap_host_discovery": _build_nmap_host_discovery,
+            "nmap_service_scan": _build_nmap_service_scan,
+            "nmap_scan": _build_nmap_scan,
+            "nmap_ping_sweep": _build_nmap_ping_sweep,
+            "arp_scan_discovery": _build_arp_scan_discovery,
+            "fping_sweep": _build_fping_sweep,
+            "rustscan_fast_ports": _build_rustscan_fast_ports,
+            "curl_http_probe": _build_curl_http_probe,
+            "whatweb_fingerprint": _build_whatweb_fingerprint,
+            "httpx_probe": _build_httpx_probe,
+            "nikto_web_scan": _build_nikto_web_scan,
+            "nuclei_fingerprint": _build_nuclei_safe_templates,
+            "nuclei_safe_templates": _build_nuclei_safe_templates,
+            "searchsploit_lookup": _build_searchsploit_lookup,
+            "skill_search": _build_skill_search,
+            "skill_load": _build_skill_load,
+            "tool_inventory_query": _build_tool_inventory_query,
+            "tool_registration_propose": _build_tool_registration_propose,
+            "tool_registration_enable": _build_tool_registration_enable,
+            "credential_candidate_query": _build_credential_candidate_query,
+            "local_shell_command": _build_local_shell_command,
+            "kali_bash_exec": _build_kali_bash_exec,
+            "kali_bash_status": _build_kali_bash_status,
+            "kali_bash_kill": _build_kali_bash_kill,
+            "local_file_read": _build_local_file_read,
+            "local_file_list": _build_local_file_list,
+            "local_file_write_artifact": _build_local_file_write_artifact,
+            "target_shell_command": _build_target_shell_command,
+            "smbclient_enum": _build_smbclient_enum,
+            "enum4linux_ng": _build_enum4linux_ng,
+            "netexec_protocol_enum": _build_netexec_protocol_enum,
+            "masscan_fast_ports": _build_masscan_fast_ports,
+            "ffuf_content_discovery": _build_ffuf_content_discovery,
+            "gobuster_content_discovery": _build_gobuster_content_discovery,
+            "metasploit_module_search": _build_metasploit_module_search,
+            "metasploit_module_info": _build_metasploit_module_info,
+            "metasploit_check": _build_metasploit_check,
+            "metasploit_exploit": _build_metasploit_exploit,
+            "metasploit_workspace_state": _build_metasploit_workspace_state,
+            "metasploit_module_options": _build_metasploit_module_options,
+            "metasploit_module_run": _build_metasploit_module_run,
+            "metasploit_console_rpc": _build_metasploit_console_rpc,
+            "metasploit_session_list": _build_metasploit_session_list,
+            "metasploit_session_action": _build_metasploit_session_action,
+            "python_probe_runner": _build_python_probe_runner,
+            "activemq_openwire_command_probe": _build_activemq_openwire_command_probe,
+        }
+
+    def execute(self, tool: ToolSpec, decision: PolicyDecision) -> ToolOutput:
+        if not decision.approved:
+            output = _blocked_output(tool, decision.tool_call, "; ".join(decision.reasons))
+            self.evidence_store.record_tool_output(output)
+            return output
+
+        arguments = normalize_tool_arguments(tool, decision.modified_arguments or decision.tool_call.arguments)
+        if tool.id in {"python_probe_runner", "local_file_write_artifact"}:
+            arguments = {**arguments, "_run_dir": str(self.evidence_store.run_dir)}
+        if tool.id in {"local_shell_command", "kali_bash_exec", "target_shell_command"}:
+            arguments = _materialize_multiline_interpreter_command(
+                arguments,
+                run_dir=self.evidence_store.run_dir,
+                tool_id=tool.id,
+            )
+        builder = self._builders.get(tool.id)
+        if builder is None and tool.policy.get("command_template"):
+            builder = _build_command_template
+        if builder is None:
+            output = _not_implemented_output(tool, decision.tool_call)
+            self.evidence_store.record_tool_output(output)
+            return output
+
+        started_at = _now()
+        try:
+            plan = builder(tool, arguments)
+            if isinstance(plan, list):
+                plan = CommandPlan(argv=plan)
+        except ToolExecutionError as exc:
+            findings = _findings_with_failure_feedback(
+                tool,
+                "",
+                str(exc),
+                arguments,
+                status="invalid_arguments",
+                returncode=None,
+                command=[],
+                artifact_paths=[],
+                cwd=None,
+            )
+            output = ToolOutput(
+                tool_id=tool.id,
+                command=(),
+                status="invalid_arguments",
+                returncode=None,
+                stdout="",
+                stderr=str(exc),
+                started_at=started_at,
+                ended_at=_now(),
+                parsed_findings=tuple(findings),
+                summary=f"Invalid tool arguments: {exc}",
+                request_arguments=_redacted_arguments(arguments, tool=tool),
+            )
+            self.evidence_store.record_tool_output(output)
+            return output
+
+        command = _display_command(plan)
+
+        if tool.id in {"skill_search", "skill_load"}:
+            return self._execute_skill_memory(tool, plan, arguments, command, started_at)
+
+        if tool.id in {
+            "tool_inventory_query",
+            "tool_registration_propose",
+            "tool_registration_enable",
+            "credential_candidate_query",
+        }:
+            return self._execute_tool_registry_internal(tool, plan, arguments, command, started_at)
+
+        if self.dry_run:
+            output = ToolOutput(
+                tool_id=tool.id,
+                command=tuple(command),
+                status="dry_run",
+                returncode=None,
+                stdout="",
+                stderr="",
+                started_at=started_at,
+                ended_at=_now(),
+                summary="Dry-run only. Command was not executed.",
+                request_arguments=_redacted_arguments(arguments, tool=tool),
+            )
+            self.evidence_store.record_tool_output(output)
+            return output
+
+        if tool.id == "activemq_openwire_command_probe":
+            return self._execute_activemq_openwire_command_probe(tool, plan, arguments, command, started_at)
+
+        if tool.id in {
+            "local_shell_command",
+            "kali_bash_exec",
+            "kali_bash_status",
+            "kali_bash_kill",
+            "local_file_read",
+            "local_file_list",
+            "local_file_write_artifact",
+            "target_shell_command",
+        }:
+            return self._execute_local_internal(tool, plan, arguments, command, started_at)
+
+        if tool.id.startswith("metasploit_") and should_use_rpc(arguments):
+            return self._execute_metasploit_rpc(tool, plan.argv, arguments, started_at)
+
+        resolved_binary = shutil.which(plan.argv[0])
+        if resolved_binary is None:
+            findings = _findings_with_failure_feedback(
+                tool,
+                "",
+                f"Binary not found: {plan.argv[0]}",
+                arguments,
+                status="missing_binary",
+                returncode=None,
+                command=command,
+                artifact_paths=[],
+                cwd=plan.cwd,
+            )
+            output = ToolOutput(
+                tool_id=tool.id,
+                command=tuple(command),
+                status="missing_binary",
+                returncode=None,
+                stdout="",
+                stderr=f"Binary not found: {plan.argv[0]}",
+                started_at=started_at,
+                ended_at=_now(),
+                parsed_findings=tuple(findings),
+                summary=f"Cannot execute {tool.id}; binary {plan.argv[0]} was not found.",
+                request_arguments=_redacted_arguments(arguments, tool=tool),
+            )
+            self.evidence_store.record_tool_output(output)
+            return output
+        argv = [resolved_binary, *plan.argv[1:]]
+
+        try:
+            completed = subprocess.run(
+                argv,
+                check=False,
+                capture_output=True,
+                text=True,
+                cwd=plan.cwd,
+                start_new_session=True,
+                timeout=tool.timeout_seconds,
+                encoding="utf-8",
+                errors="replace",
+                **_subprocess_stdin_kwargs(plan.stdin),
+            )
+            status = "success" if completed.returncode == 0 else "failed"
+            stdout = redact_text(completed.stdout)
+            stderr = redact_text(completed.stderr)
+            if tool.id.startswith("metasploit_"):
+                stdout = clean_metasploit_output(stdout)
+                stderr = clean_metasploit_output(stderr)
+            if status == "success" and _stderr_indicates_execution_failure(stderr):
+                status = "failed"
+            returncode = completed.returncode
+        except subprocess.TimeoutExpired as exc:
+            status = "timeout"
+            stdout = redact_text(_timeout_stream_to_text(exc.stdout))
+            stderr = redact_text(_timeout_stream_to_text(exc.stderr) or f"Timed out after {tool.timeout_seconds}s")
+            returncode = None
+        except (OSError, UnicodeError, ValueError, subprocess.SubprocessError) as exc:
+            status = "failed"
+            stdout = ""
+            stderr = redact_text(f"{type(exc).__name__}: {exc}")
+            returncode = 1
+
+        artifact_paths = []
+        stdout_path = self.evidence_store.write_tool_artifact(tool.id, "stdout", stdout)
+        stderr_path = self.evidence_store.write_tool_artifact(tool.id, "stderr", stderr)
+        artifact_paths.extend([str(stdout_path), str(stderr_path)])
+
+        findings = _findings_with_failure_feedback(
+            tool,
+            stdout,
+            stderr,
+            arguments,
+            status=status,
+            returncode=returncode,
+            command=command,
+            artifact_paths=artifact_paths,
+            cwd=plan.cwd,
+        )
+        output = ToolOutput(
+            tool_id=tool.id,
+            command=tuple(command),
+            status=status,
+            returncode=returncode,
+            stdout=stdout,
+            stderr=stderr,
+            started_at=started_at,
+            ended_at=_now(),
+            artifact_paths=tuple(artifact_paths),
+            parsed_findings=tuple(findings),
+            summary=_summary_with_failure_class(tool.id, status, stdout, stderr),
+            request_arguments=_redacted_arguments(arguments, tool=tool),
+        )
+        self.evidence_store.record_tool_output(output)
+        return output
+
+    def _execute_activemq_openwire_command_probe(
+        self,
+        tool: ToolSpec,
+        plan: CommandPlan,
+        arguments: dict[str, Any],
+        command: list[str],
+        started_at: str,
+    ) -> ToolOutput:
+        rhost = _required(arguments, "rhost")
+        rport = _bounded_int(arguments.get("rport"), default=61616, minimum=1, maximum=65535)
+        impact_ports = _port_list(arguments.get("impact_check_ports"))
+        stdout_sections: list[str] = []
+        stderr_sections: list[str] = []
+        before_states: list[dict[str, Any]] = []
+        after_states: list[dict[str, Any]] = []
+
+        if impact_ports:
+            before_states = _probe_tcp_port_states(rhost, impact_ports, timeout_seconds=2.0)
+            stdout_sections.append(_format_activemq_port_states("BEFORE", before_states))
+
+        try:
+            script_ref = str(arguments.get("script_path") or "/tmp/amq46604_oob.py").strip()
+            script_path = Path(script_ref).expanduser()
+            if not script_path.exists():
+                raise ToolExecutionError(
+                    f"ActiveMQ OpenWire command probe script not found: {script_ref}. "
+                    "Place the operator-reviewed amq46604_oob.py at this path or pass script_path."
+                )
+            completed = subprocess.run(
+                plan.argv,
+                check=False,
+                capture_output=True,
+                text=True,
+                cwd=plan.cwd,
+                start_new_session=True,
+                timeout=tool.timeout_seconds,
+                encoding="utf-8",
+                errors="replace",
+                stdin=subprocess.DEVNULL,
+            )
+            status = "success" if completed.returncode == 0 else "failed"
+            returncode = completed.returncode
+            stdout_sections.append(completed.stdout)
+            stderr_sections.append(completed.stderr)
+        except subprocess.TimeoutExpired as exc:
+            status = "timeout"
+            returncode = None
+            stdout_sections.append(_timeout_stream_to_text(exc.stdout))
+            stderr_sections.append(_timeout_stream_to_text(exc.stderr) or f"Timed out after {tool.timeout_seconds}s")
+        except (OSError, UnicodeError, ValueError, subprocess.SubprocessError, ToolExecutionError) as exc:
+            status = "failed"
+            returncode = 1
+            stderr_sections.append(f"{type(exc).__name__}: {exc}")
+
+        if impact_ports:
+            after_states = _probe_tcp_port_states(rhost, impact_ports, timeout_seconds=2.0)
+            stdout_sections.append(_format_activemq_port_states("AFTER", after_states))
+
+        payload = {
+            "type": "activemq_openwire_command_probe",
+            "target": rhost,
+            "rport": rport,
+            "script_path": str(arguments.get("script_path") or ""),
+            "impact_check_ports": impact_ports,
+            "before": before_states,
+            "after": after_states,
+            "status": status,
+        }
+        stdout_sections.append("NETSEC_ACTIVEMQ_PROBE_JSON " + json_dumps(payload))
+
+        stdout = redact_text("\n".join(part for part in stdout_sections if str(part).strip()))
+        stderr = redact_text("\n".join(part for part in stderr_sections if str(part).strip()))
+        artifact_paths = []
+        stdout_path = self.evidence_store.write_tool_artifact(tool.id, "stdout", stdout)
+        stderr_path = self.evidence_store.write_tool_artifact(tool.id, "stderr", stderr)
+        artifact_paths.extend([str(stdout_path), str(stderr_path)])
+        findings = _findings_with_failure_feedback(
+            tool,
+            stdout,
+            stderr,
+            arguments,
+            status=status,
+            returncode=returncode,
+            command=command,
+            artifact_paths=artifact_paths,
+            cwd=plan.cwd,
+        )
+        output = ToolOutput(
+            tool_id=tool.id,
+            command=tuple(command),
+            status=status,
+            returncode=returncode,
+            stdout=stdout,
+            stderr=stderr,
+            started_at=started_at,
+            ended_at=_now(),
+            artifact_paths=tuple(artifact_paths),
+            parsed_findings=tuple(findings),
+            summary=_summary_with_failure_class(tool.id, status, stdout, stderr),
+            request_arguments=_redacted_arguments(arguments, tool=tool),
+        )
+        self.evidence_store.record_tool_output(output)
+        return output
+
+    def _execute_tool_registry_internal(
+        self,
+        tool: ToolSpec,
+        plan: CommandPlan,
+        arguments: dict[str, Any],
+        command: list[str],
+        started_at: str,
+    ) -> ToolOutput:
+        try:
+            if tool.id == "tool_inventory_query":
+                include_templates = _truthy(arguments.get("include_templates", True))
+                payload: dict[str, Any] = {
+                    "type": "tool_inventory_result",
+                    "inventory": discover_known_tools(self.registry),
+                }
+                if include_templates:
+                    payload["registration_templates"] = registration_templates_for_available_tools(self.registry)
+            elif tool.id == "tool_registration_propose":
+                binary = _required(arguments, "binary")
+                template = template_for_binary(binary)
+                payload = {
+                    "type": "tool_registration_proposal",
+                    "binary": Path(binary).name,
+                    "reason": str(arguments.get("reason") or ""),
+                    "available_path": shutil.which(Path(binary).name) or "",
+                    "status": "known_template" if template else "requires_developer_review",
+                    "template": template or {},
+                    "can_enable_now": bool(template),
+                    "review_required": not bool(template),
+                }
+            elif tool.id == "tool_registration_enable":
+                binary = str(arguments.get("binary") or "").strip()
+                tool_id = str(arguments.get("tool_id") or "").strip()
+                template = _registration_template_for_request(binary=binary, tool_id=tool_id)
+                if not template:
+                    raise ToolExecutionError("No known registration template matches binary/tool_id; create a reviewed adapter first.")
+                already_registered = bool(self.registry and self.registry.has(str(template["id"])))
+                payload = {
+                    "type": "tool_registration_result",
+                    "binary": str(template.get("binary") or binary),
+                    "tool_id": str(template["id"]),
+                    "enabled": not already_registered,
+                    "status": "already_registered" if already_registered else "enabled",
+                    "tool_spec": template,
+                    "reason": str(arguments.get("reason") or ""),
+                }
+            elif tool.id == "credential_candidate_query":
+                service = str(arguments.get("service") or "")
+                payload = credential_candidates(
+                    service=service,
+                    target=str(arguments.get("target") or ""),
+                    include_defaults=_truthy(arguments.get("include_defaults", True)),
+                    include_env=_truthy(arguments.get("include_configured", True)),
+                    max_candidates=_bounded_int(arguments.get("max_candidates"), default=8, minimum=1, maximum=16),
+                )
+            else:
+                raise ToolExecutionError(f"Unsupported tool registry internal tool: {tool.id}")
+            status = "success"
+            returncode = 0
+            stdout = json_dumps(payload)
+            stderr = ""
+        except (ToolExecutionError, ValueError) as exc:
+            status = "failed"
+            returncode = 1
+            stdout = ""
+            stderr = str(exc)
+
+        stdout_path = self.evidence_store.write_tool_artifact(tool.id, "stdout", stdout, suffix="json")
+        stderr_path = self.evidence_store.write_tool_artifact(tool.id, "stderr", stderr)
+        output = ToolOutput(
+            tool_id=tool.id,
+            command=tuple(command),
+            status=status,
+            returncode=returncode,
+            stdout=stdout,
+            stderr=stderr,
+            started_at=started_at,
+            ended_at=_now(),
+            artifact_paths=(str(stdout_path), str(stderr_path)),
+            parsed_findings=tuple(_parse_tool_findings(tool, stdout, stderr, arguments)),
+            summary=_summarize(stdout, stderr),
+            request_arguments=_redacted_arguments(arguments, tool=tool),
+        )
+        self.evidence_store.record_tool_output(output)
+        return output
+
+    def _execute_local_internal(
+        self,
+        tool: ToolSpec,
+        plan: CommandPlan,
+        arguments: dict[str, Any],
+        command: list[str],
+        started_at: str,
+    ) -> ToolOutput:
+        try:
+            if tool.id in {"local_shell_command", "target_shell_command"}:
+                timeout = _bounded_timeout(arguments.get("timeout_seconds"), default=tool.timeout_seconds, maximum=tool.timeout_seconds)
+                completed = subprocess.run(
+                    plan.argv,
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    cwd=plan.cwd,
+                    start_new_session=True,
+                    timeout=timeout,
+                    encoding="utf-8",
+                    errors="replace",
+                    **_subprocess_stdin_kwargs(plan.stdin),
+                )
+                status = "success" if completed.returncode == 0 else "failed"
+                stdout = completed.stdout
+                stderr = completed.stderr
+                returncode = completed.returncode
+            elif tool.id == "kali_bash_exec":
+                timeout = _bounded_timeout(arguments.get("timeout_seconds"), default=tool.timeout_seconds, maximum=max(tool.timeout_seconds, 1))
+                session_id = _safe_session_id(str(arguments.get("session_id") or "default"))
+                cwd = str(_resolve_local_cwd(arguments.get("cwd"))) if arguments.get("cwd") else None
+                env = arguments.get("env") if isinstance(arguments.get("env"), dict) else None
+                result = bash_manager().exec(
+                    session_id=session_id,
+                    command=_required(arguments, "command"),
+                    cwd=cwd,
+                    env={str(key): str(value) for key, value in (env or {}).items()},
+                    stdin=str(arguments.get("stdin") or "") if arguments.get("stdin") is not None else None,
+                    timeout_seconds=timeout,
+                    background=_truthy(arguments.get("background")),
+                    log_dir=self.evidence_store.run_dir / "shell-jobs",
+                    max_output_chars=_bounded_int(tool.policy.get("max_output_chars"), default=12000, minimum=1000, maximum=200000),
+                )
+                payload = result.to_dict()
+                stdout = json_dumps(payload)
+                stderr = result.stderr
+                returncode = result.returncode
+                status = result.status
+                if self.session_store is not None:
+                    self.session_store.write_kali_shell_state(
+                        {
+                            "kind": "exec",
+                            "session_id": session_id,
+                            "job_id": str((result.job or {}).get("job_id") or ""),
+                            "session": result.session,
+                            "job": result.job or {},
+                            "summary": f"kali_bash_exec {status}",
+                        }
+                    )
+            elif tool.id == "kali_bash_status":
+                shell_state = self.session_store.load_kali_shell_state() if self.session_store is not None else None
+                manager_state = bash_manager().snapshot()
+                session_id = str(arguments.get("session_id") or "").strip()
+                job_id = str(arguments.get("job_id") or "").strip()
+                jobs = (shell_state or {}).get("jobs") if isinstance((shell_state or {}).get("jobs"), dict) else {}
+                selected_job = jobs.get(job_id) if job_id else None
+                if selected_job is None and session_id:
+                    selected_job = _latest_job_for_session(jobs, session_id)
+                job_log_excerpt = ""
+                if isinstance(selected_job, dict):
+                    pid = int(selected_job.get("pid") or 0)
+                    selected_job = {**selected_job, "alive": check_pid_alive(pid)}
+                    log_path = str(selected_job.get("log_path") or "")
+                    if log_path:
+                        job_log_excerpt = _read_text_tail(Path(log_path), max_chars=4000)
+                        selected_job["log_tail"] = job_log_excerpt
+                stdout = json_dumps(
+                    {
+                        "type": "kali_bash_status",
+                        "session_id": session_id,
+                        "job_id": job_id,
+                        "selected_job": selected_job or {},
+                        "job_log_excerpt": job_log_excerpt,
+                        "manager": manager_state,
+                        "persisted": shell_state or {},
+                    }
+                )
+                stderr = ""
+                returncode = 0
+                status = "success"
+            elif tool.id == "kali_bash_kill":
+                job_id = _required(arguments, "job_id")
+                shell_state = self.session_store.load_kali_shell_state() if self.session_store is not None else None
+                jobs = (shell_state or {}).get("jobs") if isinstance((shell_state or {}).get("jobs"), dict) else {}
+                job = jobs.get(job_id) if isinstance(jobs.get(job_id), dict) else {}
+                pid = int(job.get("pid") or arguments.get("pid") or 0)
+                killed = terminate_pid(pid)
+                stdout = json_dumps({"type": "kali_bash_kill", "job_id": job_id, "pid": pid, "terminated": killed})
+                stderr = "" if killed else f"No live process found for job_id={job_id} pid={pid}"
+                returncode = 0 if killed else 1
+                status = "success" if killed else "failed"
+                if self.session_store is not None:
+                    self.session_store.write_kali_shell_state(
+                        {
+                            "kind": "kill",
+                            "session_id": str(job.get("session_id") or arguments.get("session_id") or ""),
+                            "job_id": job_id,
+                            "job": {**job, "pid": pid, "alive": check_pid_alive(pid), "terminated": killed},
+                            "summary": f"kali_bash_kill terminated={killed}",
+                        }
+                    )
+            elif tool.id == "local_file_read":
+                path = _resolve_local_path(_required(arguments, "path"), allow_artifact_write=False)
+                max_chars = _bounded_int(arguments.get("max_chars"), default=12000, minimum=1, maximum=200000)
+                stdout = path.read_text(encoding="utf-8", errors="replace")[:max_chars]
+                stderr = ""
+                returncode = 0
+                status = "success"
+            elif tool.id == "local_file_list":
+                path = _resolve_local_path(_required(arguments, "path"), allow_artifact_write=False)
+                max_entries = _bounded_int(arguments.get("max_entries"), default=80, minimum=1, maximum=500)
+                if not path.is_dir():
+                    raise ToolExecutionError(f"Path is not a directory: {path}")
+                rows = []
+                for item in sorted(path.iterdir(), key=lambda value: value.name)[:max_entries]:
+                    rows.append(
+                        {
+                            "name": item.name,
+                            "path": str(item),
+                            "kind": "directory" if item.is_dir() else "file",
+                            "size": item.stat().st_size if item.is_file() else None,
+                        }
+                    )
+                stdout = json_dumps({"type": "local_file_list", "path": str(path), "entries": rows})
+                stderr = ""
+                returncode = 0
+                status = "success"
+            elif tool.id == "local_file_write_artifact":
+                path = _resolve_artifact_write_path(
+                    self.evidence_store.run_dir,
+                    _required(arguments, "path"),
+                )
+                if path.exists() and not _truthy(arguments.get("overwrite")):
+                    raise ToolExecutionError(f"Refusing to overwrite existing artifact without overwrite=true: {path}")
+                path.parent.mkdir(parents=True, exist_ok=True)
+                content = str(arguments.get("content") or "")
+                path.write_text(content, encoding="utf-8", errors="replace")
+                artifact_rel = _safe_relative_path(path, (self.evidence_store.run_dir / "artifacts").resolve())
+                run_rel = _safe_relative_path(path, self.evidence_store.run_dir.resolve())
+                stdout = json_dumps(
+                    {
+                        "type": "local_file_write",
+                        "path": str(path),
+                        "artifact_relative_path": artifact_rel,
+                        "run_relative_path": run_rel,
+                        "script_ref": artifact_rel,
+                        "serve_hints": _artifact_serve_hints(artifact_rel, run_rel),
+                        "bytes": len(content.encode("utf-8")),
+                    }
+                )
+                stderr = ""
+                returncode = 0
+                status = "success"
+            else:
+                raise ToolExecutionError(f"Unsupported local internal tool: {tool.id}")
+        except subprocess.TimeoutExpired as exc:
+            status = "timeout"
+            stdout = _timeout_stream_to_text(exc.stdout)
+            stderr = _timeout_stream_to_text(exc.stderr) or f"Timed out after {tool.timeout_seconds}s"
+            returncode = None
+        except (OSError, UnicodeError, ValueError, RuntimeError, subprocess.SubprocessError, ToolExecutionError) as exc:
+            status = "failed"
+            stdout = ""
+            stderr = f"{type(exc).__name__}: {exc}"
+            returncode = 1
+
+        stdout = redact_text(str(stdout))
+        stderr = redact_text(str(stderr))
+        if status == "success" and _stderr_indicates_execution_failure(stderr):
+            status = "failed"
+        artifact_paths = []
+        stdout_path = self.evidence_store.write_tool_artifact(tool.id, "stdout", stdout)
+        stderr_path = self.evidence_store.write_tool_artifact(tool.id, "stderr", stderr)
+        artifact_paths.extend([str(stdout_path), str(stderr_path)])
+        findings = _findings_with_failure_feedback(
+            tool,
+            stdout,
+            stderr,
+            arguments,
+            status=status,
+            returncode=returncode,
+            command=command,
+            artifact_paths=artifact_paths,
+            cwd=plan.cwd,
+        )
+        output = ToolOutput(
+            tool_id=tool.id,
+            command=tuple(command),
+            status=status,
+            returncode=returncode,
+            stdout=stdout,
+            stderr=stderr,
+            started_at=started_at,
+            ended_at=_now(),
+            artifact_paths=tuple(artifact_paths),
+            parsed_findings=tuple(findings),
+            summary=_summary_with_failure_class(tool.id, status, stdout, stderr),
+            request_arguments=_redacted_arguments(arguments, tool=tool),
+        )
+        self.evidence_store.record_tool_output(output)
+        return output
+
+    def _execute_skill_memory(
+        self,
+        tool: ToolSpec,
+        plan: CommandPlan,
+        arguments: dict[str, Any],
+        command: list[str],
+        started_at: str,
+    ) -> ToolOutput:
+        try:
+            if tool.id == "skill_search":
+                results = search_skills(
+                    query=str(arguments.get("query") or ""),
+                    skills_root=str(arguments.get("skills_root") or "artifacts/skills"),
+                    max_results=int(arguments.get("max_results") or 5),
+                )
+                payload = {"type": "skill_search_result", "results": results}
+            elif tool.id == "skill_load":
+                payload = {
+                    "type": "skill_load_result",
+                    "skill": load_skill_by_name(
+                        name=_required(arguments, "name"),
+                        skills_root=str(arguments.get("skills_root") or "artifacts/skills"),
+                    ),
+                }
+            else:
+                raise ToolExecutionError(f"Unsupported skill memory tool: {tool.id}")
+            status = "success"
+            returncode = 0
+            stdout = json_dumps(payload)
+            stderr = ""
+        except (FileNotFoundError, ToolExecutionError, ValueError) as exc:
+            status = "failed"
+            returncode = 1
+            stdout = ""
+            stderr = str(exc)
+
+        stdout_path = self.evidence_store.write_tool_artifact(tool.id, "stdout", stdout, suffix="json")
+        stderr_path = self.evidence_store.write_tool_artifact(tool.id, "stderr", stderr)
+        findings = _findings_with_failure_feedback(
+            tool,
+            stdout,
+            stderr,
+            arguments,
+            status=status,
+            returncode=returncode,
+            command=command,
+            artifact_paths=[str(stdout_path), str(stderr_path)],
+            cwd=plan.cwd,
+        )
+        output = ToolOutput(
+            tool_id=tool.id,
+            command=tuple(command),
+            status=status,
+            returncode=returncode,
+            stdout=stdout,
+            stderr=stderr,
+            started_at=started_at,
+            ended_at=_now(),
+            artifact_paths=(str(stdout_path), str(stderr_path)),
+            parsed_findings=tuple(findings),
+            summary=_summary_with_failure_class(tool.id, status, stdout, stderr),
+            request_arguments=_redacted_arguments(arguments, tool=tool),
+        )
+        self.evidence_store.record_tool_output(output)
+        return output
+
+    def _execute_metasploit_rpc(
+        self,
+        tool: ToolSpec,
+        fallback_command: list[str],
+        arguments: dict[str, Any],
+        started_at: str,
+    ) -> ToolOutput:
+        rpc_config = MetasploitRPCConfig.from_env(timeout_seconds=tool.timeout_seconds)
+        if tool.id == "metasploit_workspace_state":
+            script = "rpc.workspace_state"
+            redacted_script = script
+            command = ("metasploit-rpc", rpc_config.url, "workspace_state")
+        elif tool.id == "metasploit_module_search":
+            script = f"rpc.module.search {arguments.get('query') or ''}"
+            redacted_script = script
+            command = ("metasploit-rpc", rpc_config.url, "module.search", str(arguments.get("query") or ""))
+        elif tool.id in {"metasploit_module_info", "metasploit_module_options"}:
+            script = f"rpc.module.info {arguments.get('module') or ''}"
+            redacted_script = script
+            command = ("metasploit-rpc", rpc_config.url, "module.info", str(arguments.get("module") or ""))
+        else:
+            script = extract_msfconsole_script(fallback_command)
+            redacted_script = redact_metasploit_script(script)
+            command = ("metasploit-rpc", rpc_config.url, "console.write", redacted_script)
+
+        rpc_state: dict[str, Any] = {
+            "kind": "rpc_attempt",
+            "tool_id": tool.id,
+            "module": str(arguments.get("module") or ""),
+            "target": str(arguments.get("target") or arguments.get("rhosts") or ""),
+            "rport": str(arguments.get("rport") or ""),
+            "workspace": rpc_config.workspace,
+            "rpc": rpc_config.sanitized(),
+            "fallback_command": fallback_command,
+            "script": redacted_script,
+        }
+        try:
+            client = MetasploitRPCClient(rpc_config)
+            if tool.id == "metasploit_workspace_state":
+                result = client.read_workspace_state()
+            elif tool.id == "metasploit_module_search":
+                result = client.search_modules(str(arguments.get("query") or ""), max_results=int(arguments.get("max_results") or 20))
+            elif tool.id in {"metasploit_module_info", "metasploit_module_options"}:
+                result = client.module_info(str(arguments.get("module") or ""))
+            else:
+                result = client.run_console_script(script, timeout_seconds=tool.timeout_seconds)
+            raw_stdout = redact_text(result.stdout)
+            stdout = clean_metasploit_output(raw_stdout)
+            stderr = redact_text(result.stderr)
+            status = result.status
+            returncode = result.returncode
+            rpc_state.update(
+                {
+                    "kind": "rpc_result" if status == "success" else "rpc_error",
+                    "status": status,
+                    "returncode": returncode,
+                    "script": redact_metasploit_script(result.command_script),
+                    "state": result.rpc_state,
+                }
+            )
+        except MetasploitRPCError as exc:
+            stdout = ""
+            stderr = redact_text(str(exc))
+            status = "failed"
+            returncode = 1
+            rpc_state.update({"kind": "rpc_error", "status": status, "error": stderr})
+
+        artifact_paths = []
+        stdout_path = self.evidence_store.write_tool_artifact(tool.id, "rpc.stdout", stdout)
+        stderr_path = self.evidence_store.write_tool_artifact(tool.id, "rpc.stderr", stderr)
+        artifact_paths.extend([str(stdout_path), str(stderr_path)])
+        if status == "success" and "raw_stdout" in locals() and raw_stdout != stdout:
+            raw_stdout_path = self.evidence_store.write_tool_artifact(tool.id, "rpc.raw.stdout", raw_stdout)
+            artifact_paths.append(str(raw_stdout_path))
+
+        parsed_findings = tuple(
+            _findings_with_failure_feedback(
+                tool,
+                stdout,
+                stderr,
+                arguments,
+                status=status,
+                returncode=returncode,
+                command=list(command),
+                artifact_paths=artifact_paths,
+                cwd=None,
+            )
+        )
+        rpc_state["parsed_findings"] = list(parsed_findings)
+        if tool.id == "metasploit_check":
+            rpc_state["check_result"] = next(
+                (dict(item) for item in parsed_findings if item.get("type") == "metasploit_check_result"),
+                None,
+            )
+        if tool.id == "metasploit_exploit":
+            rpc_state["session_result"] = next(
+                (dict(item) for item in parsed_findings if item.get("type") == "metasploit_session"),
+                None,
+            )
+        if self.session_store is not None:
+            self.session_store.write_metasploit_state(rpc_state)
+
+        output = ToolOutput(
+            tool_id=tool.id,
+            command=command,
+            status=status,
+            returncode=returncode,
+            stdout=stdout,
+            stderr=stderr,
+            started_at=started_at,
+            ended_at=_now(),
+            artifact_paths=tuple(artifact_paths),
+            parsed_findings=parsed_findings,
+            summary=_summarize(stdout, stderr),
+            request_arguments=_redacted_arguments(arguments, tool=tool),
+        )
+        self.evidence_store.record_tool_output(output)
+        return output
+
+
+def _blocked_output(tool: ToolSpec, call: ToolCall, reason: str) -> ToolOutput:
+    now = _now()
+    return ToolOutput(
+        tool_id=tool.id,
+        command=(),
+        status="blocked",
+        returncode=None,
+        stdout="",
+        stderr=reason,
+        started_at=now,
+        ended_at=now,
+        summary=f"Blocked: {reason}",
+        request_arguments=_redacted_arguments(call.arguments, tool=tool),
+    )
+
+
+def _display_command(plan: CommandPlan) -> list[str]:
+    command = list(plan.display_argv or plan.argv)
+    if plan.stdin:
+        lines = [line for line in plan.stdin.splitlines() if line.strip()]
+        command.extend(["<stdin>", f"{len(lines)} line(s)"])
+    return command
+
+
+def _parse_tool_findings(tool: ToolSpec, stdout: str, stderr: str, arguments: dict[str, Any]) -> list[dict[str, Any]]:
+    findings = parse_tool_output(tool.id, stdout, stderr, tool.output_parser)
+    return attach_request_context(findings, tool_id=tool.id, arguments=arguments)
+
+
+def _findings_with_failure_feedback(
+    tool: ToolSpec,
+    stdout: str,
+    stderr: str,
+    arguments: dict[str, Any],
+    *,
+    status: str,
+    returncode: int | None,
+    command: list[str],
+    artifact_paths: list[str],
+    cwd: str | None,
+) -> list[dict[str, Any]]:
+    findings = _parse_tool_findings(tool, stdout, stderr, arguments)
+    feedback = _tool_exec_failure_feedback(
+        tool,
+        stdout,
+        stderr,
+        arguments,
+        status=status,
+        returncode=returncode,
+        command=command,
+        artifact_paths=artifact_paths,
+        cwd=cwd,
+    )
+    if feedback:
+        findings.append(feedback)
+    return findings
+
+
+def _tool_exec_failure_feedback(
+    tool: ToolSpec,
+    stdout: str,
+    stderr: str,
+    arguments: dict[str, Any],
+    *,
+    status: str,
+    returncode: int | None,
+    command: list[str],
+    artifact_paths: list[str],
+    cwd: str | None,
+) -> dict[str, Any] | None:
+    if status in {"success", "dry_run"}:
+        return None
+    failure_class = _tool_failure_class(tool.id, status, stdout, stderr)
+    stdout_preview = _head_lines(stdout, max_lines=12, max_chars=2000)
+    stderr_preview = _head_lines(stderr, max_lines=12, max_chars=2000)
+    payload = {
+        "type": "tool_exec_failure_feedback",
+        "tool_id": tool.id,
+        "status": status,
+        "returncode": returncode,
+        "failure_class": failure_class,
+        "cwd": str(cwd or Path.cwd().resolve()),
+        "command_preview": " ".join(str(part) for part in command)[:1000],
+        "stdout_preview": stdout_preview,
+        "stderr_preview": stderr_preview,
+        "artifact_paths": list(artifact_paths)[:6],
+        "retry_policy": (
+            "This is tool/script/channel failure feedback. Repair the command, artifact path, dependency, quoting, "
+            "timeout, or listener setup and retry in the same focus/proof loop when appropriate; do not count this "
+            "as target attack-path exhaustion by itself."
+        ),
+        "repair_guidance": _failure_repair_guidance(failure_class, tool.id, arguments),
+    }
+    return payload
+
+
+def _tool_failure_class(tool_id: str, status: str, stdout: str, stderr: str) -> str:
+    text = f"{stderr}\n{stdout}".lower()
+    if status == "missing_binary" or any(
+        token in text
+        for token in (
+            "command not found",
+            "failed to run command",
+            "not recognized as an internal or external command",
+            "externally-managed-environment",
+        )
+    ):
+        return "dependency_missing"
+    if (
+        "can't open file" in text
+        or "no such file or directory" in text
+        or "path is not a directory" in text
+        or "does not exist" in text
+        or "not found:" in text
+    ):
+        return "file_not_found"
+    if "traceback (most recent call last)" in text:
+        return "script_traceback"
+    if "syntaxerror" in text:
+        return "script_traceback" if tool_id == "python_probe_runner" or "python" in text else "shell_syntax_error"
+    if any(token in text for token in ("syntax error", "unterminated quoted string", "unexpected eof", "unexpected token")):
+        return "shell_syntax_error"
+    if status == "timeout":
+        if any(token in text for token in ("password", "username", "github", "terminal prompt", "press", "enter", "continue", "waiting")):
+            return "timeout_interactive"
+        return "timeout_interactive" if tool_id in {"kali_bash_exec", "local_shell_command", "python_probe_runner"} else "timeout"
+    if any(token in text for token in ("different run directory", "outside approved", "artifact write path", "local path is outside")):
+        return "path_mismatch"
+    return status or "tool_failure"
+
+
+def _failure_repair_guidance(failure_class: str, tool_id: str, arguments: dict[str, Any]) -> list[str]:
+    base = [
+        "Inspect the stdout/stderr previews and artifact_paths before switching attack surfaces.",
+    ]
+    if failure_class == "dependency_missing":
+        return base + [
+            "Use tool_inventory_query or kali_bash_exec 'which <binary> || <package-manager install/check>' to confirm the dependency.",
+            "If install is needed, use the project virtualenv for Python packages and noninteractive package commands.",
+            "Do not treat missing local dependency as L3 validation or target resistance.",
+        ]
+    if failure_class in {"file_not_found", "path_mismatch"}:
+        return base + [
+            "Use local_file_list/local_file_read to confirm the artifact path and current run directory.",
+            "Prefer local_file_write_artifact and then pass the returned script_ref/artifact_relative_path to python_probe_runner or kali_bash_exec.",
+            "Keep helper files inside artifacts/runs/<run_id>/artifacts; avoid parent artifacts/ paths from older runs.",
+        ]
+    if failure_class in {"script_traceback", "shell_syntax_error"}:
+        return base + [
+            "Patch the generated helper artifact instead of changing target paths.",
+            "For unescaped quotes/newlines, write the script with local_file_write_artifact and execute the file rather than embedding code in JSON.",
+            "If a shell command contains nested double quotes, JSON-escape them or move the logic into a script file.",
+        ]
+    if failure_class == "timeout_interactive":
+        return base + [
+            "Assume the command may be waiting for input or a foreground server; rerun with background=true, timeout_seconds, stdin, or noninteractive env.",
+            "For long listeners, use kali_bash_exec background jobs and inspect them with kali_bash_status.",
+            "Set GIT_TERMINAL_PROMPT=0, PIP_NO_INPUT=1, and other noninteractive flags when installing or cloning.",
+        ]
+    return base + [
+        f"Repair or replace the {tool_id} invocation with materially changed arguments if retrying.",
+    ]
+
+
+def _head_lines(text: str, *, max_lines: int, max_chars: int) -> str:
+    lines = str(text or "").splitlines()
+    preview = "\n".join(lines[:max_lines])
+    if len(lines) > max_lines:
+        preview += f"\n...[{len(lines) - max_lines} more line(s)]"
+    if len(preview) > max_chars:
+        return preview[:max_chars] + "\n...[truncated]"
+    return preview
+
+
+def _summary_with_failure_class(tool_id: str, status: str, stdout: str, stderr: str) -> str:
+    summary = _summarize(stdout, stderr)
+    if status in {"success", "dry_run"}:
+        return summary
+    failure_class = _tool_failure_class(tool_id, status, stdout, stderr)
+    prefix = f"{tool_id} failed ({failure_class})"
+    return f"{prefix}: {summary}" if summary else prefix
+
+
+def _subprocess_stdin_kwargs(stdin: str | None) -> dict[str, Any]:
+    if stdin is None:
+        return {"stdin": subprocess.DEVNULL}
+    return {"input": stdin}
+
+
+def _port_list(value: Any) -> list[int]:
+    if value in (None, ""):
+        return []
+    values = value if isinstance(value, (list, tuple, set)) else str(value).split(",")
+    ports: list[int] = []
+    for item in values:
+        try:
+            port = int(str(item).strip())
+        except (TypeError, ValueError):
+            continue
+        if 1 <= port <= 65535 and port not in ports:
+            ports.append(port)
+    return ports[:20]
+
+
+def _probe_tcp_port_states(host: str, ports: list[int], *, timeout_seconds: float) -> list[dict[str, Any]]:
+    states: list[dict[str, Any]] = []
+    for port in ports:
+        state = "closed"
+        error = ""
+        try:
+            with socket.create_connection((host, port), timeout=timeout_seconds):
+                state = "open"
+        except TimeoutError as exc:
+            state = "filtered"
+            error = str(exc)
+        except OSError as exc:
+            state = "closed"
+            error = str(exc)
+        states.append(
+            {
+                "host": host,
+                "port": int(port),
+                "protocol": "tcp",
+                "state": state,
+                "service": "unknown",
+                "error": error[:240],
+            }
+        )
+    return states
+
+
+def _format_activemq_port_states(label: str, states: list[dict[str, Any]]) -> str:
+    lines = [f"NETSEC_PORT_CHECK_{label}"]
+    for item in states:
+        lines.append(
+            f"{item.get('host')} {item.get('port')}/{item.get('protocol', 'tcp')} "
+            f"{item.get('state')} {item.get('service', 'unknown')}"
+        )
+    return "\n".join(lines)
+
+
+def _redacted_arguments(arguments: dict[str, Any], *, tool: ToolSpec | None = None) -> dict[str, Any]:
+    redacted = redact_secrets(dict(arguments))
+    if not isinstance(redacted, dict):
+        return {}
+    if tool is not None and tool.id in {"target_shell_command", "local_shell_command", "kali_bash_exec"} and isinstance(arguments.get("command"), str):
+        redacted["command"] = _redact_shell_command(str(arguments["command"]), tool.policy)
+    return redacted
+
+
+def _not_implemented_output(tool: ToolSpec, call: ToolCall) -> ToolOutput:
+    now = _now()
+    return ToolOutput(
+        tool_id=tool.id,
+        command=(),
+        status="not_implemented",
+        returncode=None,
+        stdout="",
+        stderr=f"No executor adapter implemented yet for {tool.id}.",
+        started_at=now,
+        ended_at=now,
+        summary=f"{tool.id} is visible to the model but needs an adapter before execution.",
+        request_arguments=_redacted_arguments(call.arguments, tool=tool),
+    )
+
+
+def _build_nmap_host_discovery(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
+    timing = _safe_nmap_timing(args.get("timing"), default="T4")
+    return _nmap_host_discovery_command(
+        _required(args, "target"),
+        timing=timing,
+        max_retries=_bounded_int(args.get("max_retries"), default=1, minimum=1, maximum=5),
+        host_timeout=_safe_nmap_duration(args.get("host_timeout"), default="15s"),
+    )
+
+
+def _build_nmap_service_scan(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
+    command = ["nmap"]
+    ports = args.get("ports")
+    if ports:
+        command.extend(["-p", _csv(ports)])
+    else:
+        command.extend(["-p", "-", "--open"])
+    if args.get("service_detection", True):
+        command.append("-sV")
+    if args.get("default_scripts", False):
+        command.append("-sC")
+    command.extend(["-oX", "-"])
+    command.append(_required(args, "target"))
+    return command
+
+
+def _build_nmap_scan(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
+    profile = _normalize_nmap_profile(args.get("scan_profile"))
+    target = _required(args, "target")
+    command = ["nmap"]
+    timing = str(args.get("timing") or "").strip().upper()
+    if timing:
+        if timing not in {"T0", "T1", "T2", "T3", "T4"}:
+            raise ToolExecutionError("timing must be one of T0, T1, T2, T3, T4")
+        command.append(f"-{timing}")
+
+    if profile == "host_discovery":
+        return _nmap_host_discovery_command(
+            target,
+            timing=timing or "T4",
+            max_retries=_bounded_int(args.get("max_retries"), default=1, minimum=1, maximum=5),
+            host_timeout=_safe_nmap_duration(args.get("host_timeout"), default="15s"),
+        )
+    if profile == "top_ports":
+        top_ports = _bounded_int(args.get("top_ports"), default=100, minimum=1, maximum=1000)
+        command.extend(["--top-ports", str(top_ports), "-sV", "--open"])
+    elif profile == "full_tcp":
+        command.extend(["-p", "-", "--open", "-sV"])
+    elif profile == "udp_light":
+        top_ports = _bounded_int(args.get("top_ports"), default=25, minimum=1, maximum=100)
+        command.extend(["-sU", "--top-ports", str(top_ports)])
+    elif profile == "service_version":
+        ports = args.get("ports")
+        if ports:
+            command.extend(["-p", _csv(ports)])
+        command.extend(["-sV", "--version-light"])
+    elif profile == "safe_scripts":
+        ports = args.get("ports")
+        if ports:
+            command.extend(["-p", _csv(ports)])
+        command.extend(["-sV", "--script", "default,safe"])
+    elif profile == "targeted_scripts":
+        ports = args.get("ports")
+        scripts = args.get("scripts")
+        if not ports:
+            raise ToolExecutionError("targeted_scripts requires ports")
+        if not scripts:
+            raise ToolExecutionError("targeted_scripts requires scripts")
+        command.extend(["-p", _csv(ports), "-sV", "--script", _safe_nmap_scripts(scripts)])
+    else:
+        raise ToolExecutionError(
+            "scan_profile must be one of host_discovery, top_ports, full_tcp, udp_light, "
+            "service_version, safe_scripts, targeted_scripts"
+        )
+
+    extra_safe_args = args.get("extra_args") or args.get("extra_safe_args") or []
+    if extra_safe_args:
+        command.extend(_safe_nmap_extra_args(extra_safe_args))
+    command.extend(["-oX", "-", target])
+    return command
+
+
+def _build_nmap_ping_sweep(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
+    timing = _safe_nmap_timing(args.get("timing"), default="T4")
+    return _nmap_host_discovery_command(
+        _required(args, "target"),
+        timing=timing,
+        max_retries=_bounded_int(args.get("max_retries"), default=1, minimum=1, maximum=5),
+        host_timeout=_safe_nmap_duration(args.get("host_timeout"), default="15s"),
+    )
+
+
+def _nmap_host_discovery_command(
+    target: str,
+    *,
+    timing: str = "T4",
+    max_retries: int = 1,
+    host_timeout: str = "15s",
+) -> list[str]:
+    return [
+        "nmap",
+        "-n",
+        "-sn",
+        f"-{timing}",
+        "--max-retries",
+        str(max_retries),
+        "--host-timeout",
+        host_timeout,
+        target,
+    ]
+
+
+def _build_arp_scan_discovery(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
+    command = ["arp-scan", "--plain", "--ignoredups"]
+    if args.get("interface"):
+        command.extend(["--interface", str(args["interface"])])
+    target = str(args.get("target") or "localnet")
+    command.append(target)
+    return command
+
+
+def _build_fping_sweep(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
+    return ["fping", "-a", "-g", _required(args, "target")]
+
+
+def _build_rustscan_fast_ports(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
+    command = ["rustscan", "-a", _required(args, "target"), "--ulimit", "5000"]
+    if args.get("rate_limit"):
+        command.extend(["-b", str(args["rate_limit"])])
+    return command
+
+
+def _build_curl_http_probe(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    args = apply_credential_candidate(args, service=str(args.get("service") or "http"))
+    method = str(args.get("method", "GET")).upper()
+    connect_timeout = _bounded_timeout_arg(args.get("connect_timeout_seconds") or args.get("connect_timeout"), default=5, minimum=1, maximum=20)
+    max_time = _bounded_timeout_arg(args.get("http_timeout_seconds") or args.get("max_time"), default=15, minimum=3, maximum=45)
+    command = ["curl", "-i", "-sS", "-L", "--connect-timeout", str(connect_timeout), "--max-time", str(max_time), "-X", method]
+    display_command = list(command)
+    headers = args.get("headers") or {}
+    if isinstance(headers, dict):
+        for key, value in headers.items():
+            command.extend(["-H", f"{key}: {value}"])
+            display_command.extend(["-H", f"{key}: {value}"])
+    auth_mode = str(args.get("auth_mode") or "").strip().lower()
+    if auth_mode and auth_mode not in {"none", "anonymous"}:
+        username = str(args.get("username") or "").strip()
+        password_ref = str(args.get("password_ref") or "").strip()
+        if not username:
+            raise ToolExecutionError("curl_http_probe credential mode requires username")
+        try:
+            password = resolve_secret_ref(password_ref)
+        except CredentialResolutionError as exc:
+            raise ToolExecutionError(str(exc)) from exc
+        command.extend(["--user", f"{username}:{password}"])
+        display_command.extend(["--user", f"{username}:<redacted>"])
+    url = _required(args, "url")
+    command.append(url)
+    display_command.append(url)
+    return CommandPlan(argv=command, display_argv=display_command)
+
+
+def _bounded_timeout_arg(value: Any, *, default: int, minimum: int, maximum: int) -> int:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        parsed = default
+    return max(minimum, min(maximum, parsed))
+
+
+def _build_whatweb_fingerprint(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
+    command = ["whatweb", "--color=never"]
+    aggression = args.get("aggression")
+    if aggression and str(aggression).isdigit():
+        command.extend(["-a", str(aggression)])
+    command.append(_required(args, "url"))
+    return command
+
+
+def _build_httpx_probe(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    command = [_binary(tool), "-silent", "-json", "-no-color"]
+    probes = args.get("probes")
+    if probes:
+        command.extend(str(probes).split())
+    values = args.get("urls_or_hosts")
+    if not values:
+        raise ToolExecutionError("Missing required argument: urls_or_hosts")
+    if not isinstance(values, (list, tuple)):
+        values = [values]
+    stdin = "\n".join(str(value).strip() for value in values if str(value).strip()) + "\n"
+    return CommandPlan(argv=command, stdin=stdin)
+
+
+def _build_nikto_web_scan(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
+    command = ["nikto", "-nointeractive", "-host", _required(args, "url")]
+    if args.get("tuning"):
+        command.extend(["-Tuning", str(args["tuning"])])
+    return command
+
+
+def _build_nuclei_safe_templates(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
+    command = ["nuclei", "-target", _required(args, "target"), "-jsonl", "-silent"]
+    severity = args.get("severity_allowlist")
+    if severity:
+        command.extend(["-severity", _csv(severity)])
+    tags = args.get("tags")
+    if tags:
+        command.extend(["-tags", _csv(tags)])
+    return command
+
+
+def _build_searchsploit_lookup(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
+    query = _required(args, "query")
+    command = ["searchsploit", "-s", query]
+    if args.get("exact"):
+        command = ["searchsploit", "-w", query]
+    return command
+
+
+def _build_skill_search(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    command = ["internal-skill-search", _required(args, "query")]
+    if args.get("max_results"):
+        command.extend(["--max-results", str(args["max_results"])])
+    return CommandPlan(argv=command)
+
+
+def _build_skill_load(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    return CommandPlan(argv=["internal-skill-load", _required(args, "name")])
+
+
+def _build_tool_inventory_query(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    _ = tool
+    scope = str(args.get("scope") or "available").strip()
+    return CommandPlan(argv=["internal-tool-inventory-query", scope])
+
+
+def _build_tool_registration_propose(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    _ = tool
+    return CommandPlan(argv=["internal-tool-registration-propose", _required(args, "binary")])
+
+
+def _build_tool_registration_enable(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    _ = tool
+    binary_or_id = str(args.get("binary") or args.get("tool_id") or "").strip()
+    if not binary_or_id:
+        raise ToolExecutionError("Missing required argument: binary or tool_id")
+    return CommandPlan(argv=["internal-tool-registration-enable", binary_or_id])
+
+
+def _build_credential_candidate_query(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    _ = tool
+    service = str(args.get("service") or "all").strip() or "all"
+    return CommandPlan(argv=["internal-credential-candidate-query", service])
+
+
+def _build_local_shell_command(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    raw_command = _required(args, "command")
+    stdin = str(args.get("stdin")) if args.get("stdin") is not None else None
+    if _truthy(tool.policy.get("allow_shell_command", True)):
+        _validate_local_shell_command_text(raw_command)
+        return CommandPlan(
+            argv=["sh", "-lc", raw_command],
+            cwd=str(_resolve_local_cwd(args.get("cwd"))),
+            stdin=stdin,
+            display_argv=["sh", "-lc", _redact_shell_command(raw_command, tool.policy)],
+        )
+    argv = _safe_local_argv(raw_command, tool.policy)
+    cwd = _resolve_local_cwd(args.get("cwd"))
+    return CommandPlan(argv=argv, cwd=str(cwd), stdin=stdin)
+
+
+def _build_kali_bash_exec(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    raw_command = _required(args, "command")
+    _validate_local_shell_command_text(raw_command)
+    session_id = _safe_session_id(str(args.get("session_id") or "default"))
+    display_command = [
+        "kali-bash",
+        "exec",
+        "--session",
+        session_id,
+        "--cwd",
+        str(_resolve_local_cwd(args.get("cwd")) if args.get("cwd") else Path.cwd().resolve()),
+    ]
+    if _truthy(args.get("background")):
+        display_command.append("--background")
+    display_command.extend(["--", _redact_shell_command(raw_command, tool.policy)])
+    return CommandPlan(argv=["kali-bash", "exec", session_id], display_argv=display_command)
+
+
+def _materialize_multiline_interpreter_command(arguments: dict[str, Any], *, run_dir: Path, tool_id: str) -> dict[str, Any]:
+    _ = tool_id
+    command = str(arguments.get("command") or "")
+    rewritten = _rewrite_multiline_python_dash_c(command, run_dir=run_dir)
+    if rewritten is None:
+        return arguments
+    args = dict(arguments)
+    args["command"] = rewritten
+    args.setdefault("evidence_goal", "materialized multiline interpreter command for reliable execution")
+    return args
+
+
+def _rewrite_multiline_python_dash_c(command: str, *, run_dir: Path) -> str | None:
+    parsed = _extract_python_dash_c_script(command)
+    if parsed is None:
+        return None
+    prefix, python_bin, script, suffix = parsed
+    script_dir = (run_dir / "artifacts" / "generated-scripts").resolve()
+    script_dir.mkdir(parents=True, exist_ok=True)
+    import hashlib
+
+    digest = hashlib.sha1(command.encode("utf-8", errors="replace")).hexdigest()[:12]
+    script_path = script_dir / f"inline-python-{digest}.py"
+    script_path.write_text(script, encoding="utf-8", errors="replace")
+    pieces = []
+    if prefix.strip():
+        pieces.append(prefix.strip())
+    pieces.append(f"{shlex.quote(python_bin)} {shlex.quote(str(script_path))}")
+    if suffix.strip():
+        pieces.append(suffix.strip())
+    return " ".join(pieces)
+
+
+def _extract_python_dash_c_script(command: str) -> tuple[str, str, str, str] | None:
+    text = str(command or "")
+    match = re.search(r"(?P<prefix>^|.*?(?:&&|;)\s*)(?P<python>(?:[\w./-]*python3?|\.venv/bin/python))\s+-c\s+(?P<quote>['\"])", text, re.DOTALL)
+    if not match:
+        return None
+    quote = match.group("quote")
+    start = match.end()
+    end = _find_multiline_python_script_end(text, start, quote)
+    if end < 0:
+        return None
+    script = text[start:end]
+    if "\n" not in script and len(script) < 300:
+        return None
+    suffix = text[end + 1 :]
+    return match.group("prefix") or "", match.group("python"), script, suffix
+
+
+def _find_multiline_python_script_end(text: str, start: int, quote: str) -> int:
+    strict_end = _find_matching_shell_quote(text, start, quote)
+    if strict_end >= 0:
+        script = text[start:strict_end]
+        suffix = text[strict_end + 1 :]
+        # Normal shell quoting: prefer the strict match when it encloses a
+        # multiline script and the tail looks like shell separators/options.
+        if "\n" in script and _looks_like_shell_suffix(suffix):
+            return strict_end
+    # LLMs often put single quotes inside a single-quoted python -c body. In
+    # that case the shell would split the command and large PoCs fail before
+    # they ever reach Python. Treat the last quote as the wrapper and materialize
+    # the whole body into a file.
+    last = text.rfind(quote)
+    if last > start and "\n" in text[start:last]:
+        return last
+    return strict_end
+
+
+def _looks_like_shell_suffix(suffix: str) -> bool:
+    stripped = str(suffix or "").strip()
+    if not stripped:
+        return True
+    if "\n" in stripped:
+        return False
+    return stripped.startswith(("&&", ";", "|")) or re.fullmatch(r"(?:[A-Za-z0-9_./:-]+|\s)+", stripped) is not None
+
+
+def _find_matching_shell_quote(text: str, start: int, quote: str) -> int:
+    escaped = False
+    for index in range(start, len(text)):
+        char = text[index]
+        if quote == '"' and char == "\\" and not escaped:
+            escaped = True
+            continue
+        if char == quote and not escaped:
+            return index
+        escaped = False
+    return -1
+
+
+def _build_kali_bash_status(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    _ = tool
+    session_id = _safe_session_id(str(args.get("session_id") or "default"))
+    command = ["kali-bash", "status", "--session", session_id]
+    if args.get("job_id"):
+        command.extend(["--job", _safe_session_id(str(args["job_id"]))])
+    return CommandPlan(argv=command)
+
+
+def _build_kali_bash_kill(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    _ = tool
+    return CommandPlan(argv=["kali-bash", "kill", "--job", _safe_session_id(_required(args, "job_id"))])
+
+
+def _read_text_tail(path: Path, *, max_chars: int) -> str:
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    if len(text) <= max_chars:
+        return text
+    return text[-max_chars:]
+
+
+def _latest_job_for_session(jobs: dict[str, Any], session_id: str) -> dict[str, Any] | None:
+    candidates: list[dict[str, Any]] = []
+    for job in jobs.values():
+        if not isinstance(job, dict):
+            continue
+        if session_id and str(job.get("session_id") or "").strip() != session_id:
+            continue
+        candidates.append(job)
+    if not candidates:
+        return None
+
+    def sort_key(job: dict[str, Any]) -> tuple[str, str]:
+        return (str(job.get("updated_at") or job.get("created_at") or ""), str(job.get("job_id") or ""))
+
+    return sorted(candidates, key=sort_key, reverse=True)[0]
+
+
+def _build_local_file_read(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    path = _resolve_local_path(_required(args, "path"), allow_artifact_write=False)
+    return CommandPlan(argv=["internal-local-file-read", str(path)])
+
+
+def _build_local_file_list(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    path = _resolve_local_path(_required(args, "path"), allow_artifact_write=False)
+    return CommandPlan(argv=["internal-local-file-list", str(path)])
+
+
+def _build_local_file_write_artifact(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    path = str(args.get("path") or "")
+    if not path:
+        raise ToolExecutionError("Missing required argument: path")
+    return CommandPlan(argv=["internal-local-file-write-artifact", path])
+
+
+def _build_target_shell_command(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    raw_command = _required(args, "command")
+    target = _required(args, "target")
+    if _truthy(tool.policy.get("allow_shell_command", True)):
+        _validate_target_shell_command_text(raw_command, target=target)
+        return CommandPlan(
+            argv=["sh", "-lc", raw_command],
+            cwd=str(Path.cwd()),
+            display_argv=["sh", "-lc", _redact_shell_command(raw_command, tool.policy)],
+        )
+    argv = _safe_target_shell_argv(raw_command, target=target, policy=tool.policy)
+    return CommandPlan(argv=argv, cwd=str(Path.cwd()), display_argv=_redact_command_args(argv, tool.policy))
+
+
+def _artifact_serve_hints(artifact_rel: str, run_rel: str) -> dict[str, Any]:
+    artifact_rel = artifact_rel.replace("\\", "/").lstrip("/")
+    run_rel = run_rel.replace("\\", "/").lstrip("/")
+    filename = artifact_rel.rsplit("/", 1)[-1] if artifact_rel else ""
+    hints: dict[str, Any] = {
+        "artifact_relative_path": artifact_rel,
+        "run_relative_path": run_rel,
+        "preferred_server_cwd": "artifacts",
+        "preferred_url_path": f"/{artifact_rel}" if artifact_rel else "",
+    }
+    if filename:
+        hints["filename"] = filename
+        hints["if_serving_run_root_url_path"] = f"/{run_rel}"
+        hints["if_serving_artifacts_dir_url_path"] = f"/{artifact_rel}"
+        if "/" not in artifact_rel:
+            hints["filename_url_path"] = f"/{filename}"
+    return hints
+
+
+def _build_smbclient_enum(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    target = _required(args, "target")
+    args = apply_credential_candidate(args, service="smb")
+    auth_mode = str(args.get("auth_mode") or "anonymous").strip().lower()
+    if auth_mode in {"anonymous", "null", "none"}:
+        return CommandPlan(argv=["smbclient", "-L", f"//{target}/", "-N"])
+    username = str(args.get("username") or "").strip()
+    password_ref = str(args.get("password_ref") or "").strip()
+    if not username:
+        raise ToolExecutionError("smbclient configured/default credential mode requires username")
+    try:
+        password = resolve_secret_ref(password_ref)
+    except CredentialResolutionError as exc:
+        raise ToolExecutionError(str(exc)) from exc
+    argv = ["smbclient", "-L", f"//{target}/", "-U", f"{username}%{password}"]
+    display_argv = ["smbclient", "-L", f"//{target}/", "-U", f"{username}%<redacted>"]
+    return CommandPlan(argv=argv, display_argv=display_argv)
+
+
+def _build_enum4linux_ng(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    target = _required(args, "target")
+    args = apply_credential_candidate(args, service="smb")
+    command = ["enum4linux-ng", "-A", target]
+    display_command = list(command)
+    auth_mode = str(args.get("auth_mode", "anonymous")).strip().lower()
+    if auth_mode in {"anonymous", "null", "none"}:
+        command.append("-u")
+        command.append("")
+        display_command.extend(["-u", ""])
+    else:
+        username = str(args.get("username") or "").strip()
+        password_ref = str(args.get("password_ref") or "").strip()
+        if not username:
+            raise ToolExecutionError("enum4linux-ng configured/default credential mode requires username")
+        try:
+            password = resolve_secret_ref(password_ref)
+        except CredentialResolutionError as exc:
+            raise ToolExecutionError(str(exc)) from exc
+        command.extend(["-u", username, "-p", password])
+        display_command.extend(["-u", username, "-p", "<redacted>"])
+    return CommandPlan(argv=command, display_argv=display_command)
+
+
+def _build_netexec_protocol_enum(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    protocol = str(args.get("protocol", "smb")).strip().lower()
+    if protocol not in {"smb", "winrm", "rdp", "ssh", "ftp"}:
+        raise ToolExecutionError(f"Unsupported netexec protocol: {protocol}")
+    target = _required(args, "target")
+    args = apply_credential_candidate(args, service=protocol)
+    command = ["netexec", protocol, target]
+    display_command = list(command)
+    auth_mode = str(args.get("auth_mode") or "anonymous").strip().lower()
+    if auth_mode in {"anonymous", "null", "none"}:
+        if protocol != "smb":
+            raise ToolExecutionError(f"Anonymous netexec mode is only supported for smb, not {protocol}")
+        command.append("--shares")
+        display_command.append("--shares")
+    else:
+        username = str(args.get("username") or "").strip()
+        password_ref = str(args.get("password_ref") or "").strip()
+        if not username:
+            raise ToolExecutionError("netexec credential mode requires username")
+        try:
+            password = resolve_secret_ref(password_ref)
+        except CredentialResolutionError as exc:
+            raise ToolExecutionError(str(exc)) from exc
+        command.extend(["-u", username, "-p", password])
+        display_command.extend(["-u", username, "-p", "<redacted>"])
+        if args.get("enumerate"):
+            command.append(str(args["enumerate"]))
+            display_command.append(str(args["enumerate"]))
+        command_text = str(args.get("command") or "").strip()
+        if command_text:
+            command.extend(["-x", command_text])
+            display_command.extend(["-x", _redact_shell_command(command_text, tool.policy)])
+    return CommandPlan(argv=command, display_argv=display_command)
+
+
+def _build_masscan_fast_ports(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
+    return [
+        "masscan",
+        _required(args, "target"),
+        "-p",
+        _csv(_required(args, "ports")),
+        "--rate",
+        str(args.get("rate_limit", 100)),
+    ]
+
+
+def _build_metasploit_module_search(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
+    query = str(args.get("query") or args.get("service") or args.get("cve") or "").strip()
+    if not query:
+        raise ToolExecutionError("Missing required argument: query")
+    return ["msfconsole", "-q", "-x", f"search {query}; exit"]
+
+
+def _build_metasploit_module_info(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
+    module = _required(args, "module")
+    return ["msfconsole", "-q", "-x", f"use {module}; info; exit"]
+
+
+def _build_metasploit_check(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
+    module = _required(args, "module")
+    target = _required(args, "target")
+    rport = args.get("rport")
+    commands = [_msf_use(module), _msf_set("RHOSTS", target)]
+    if rport:
+        commands.append(_msf_set("RPORT", rport))
+    commands.extend(["check", "exit"])
+    return ["msfconsole", "-q", "-x", _msf_script(commands)]
+
+
+def _build_metasploit_exploit(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
+    module = _required(args, "module")
+    target = _required(args, "target")
+    action = str(args.get("action", "exploit_only")).strip()
+    if action not in {"exploit_only", "exploit"}:
+        raise ToolExecutionError("Unsupported Metasploit action")
+
+    commands = [_msf_use(module), _msf_set("RHOSTS", target)]
+    rport = args.get("rport")
+    if rport:
+        commands.append(_msf_set("RPORT", rport))
+    payload = args.get("payload")
+    if payload:
+        commands.append(_msf_set("PAYLOAD", payload))
+    lhost = args.get("lhost")
+    payload_text = str(payload or "").lower()
+    bind_payload = "/bind_" in payload_text
+    if lhost and not _metasploit_payload_is_generic(payload) and not bind_payload:
+        commands.append(_msf_set("LHOST", lhost))
+    lport = args.get("lport")
+    if lport and not _metasploit_payload_is_generic(payload):
+        commands.append(_msf_set("LPORT", lport))
+    extra_options = args.get("extra_options") or {}
+    if extra_options and not isinstance(extra_options, dict):
+        raise ToolExecutionError("extra_options must be a mapping")
+    for key, value in extra_options.items():
+        option = _safe_msf_option_name(str(key))
+        if option.upper() in {"RHOST", "RHOSTS"}:
+            normalized_value = str(value or "").strip()
+            if not normalized_value or normalized_value in {"0.0.0.0", "::", "127.0.0.1", "localhost"} or normalized_value != str(target):
+                continue
+        if bind_payload and option.upper() in {"LHOST", "LHOSTS"}:
+            continue
+        if _metasploit_payload_is_generic(payload) and option.upper() in {"LHOST", "LHOSTS", "LPORT"}:
+            continue
+        commands.append(_msf_set(option, value))
+    commands.extend(["exploit", "exit"])
+    return ["msfconsole", "-q", "-x", _msf_script(commands)]
+
+
+def _build_metasploit_workspace_state(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
+    commands = ["workspace", "hosts", "services", "vulns", "sessions -l", "jobs -l", "exit"]
+    return ["msfconsole", "-q", "-x", _msf_script(commands)]
+
+
+def _build_metasploit_module_options(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
+    module = _required(args, "module")
+    commands = [_msf_use(module), "info", "show options", "show targets", "show payloads", "exit"]
+    return ["msfconsole", "-q", "-x", _msf_script(commands)]
+
+
+def _build_metasploit_module_run(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
+    module = _required(args, "module")
+    run_action = str(args.get("run_action") or "check").strip().lower()
+    if run_action not in {"check", "run"}:
+        raise ToolExecutionError("run_action must be check or run")
+    commands = [_msf_use(module)]
+    target = args.get("target") or args.get("rhosts")
+    if target:
+        commands.append(_msf_set("RHOSTS", target))
+    rport = args.get("rport")
+    if rport:
+        commands.append(_msf_set("RPORT", rport))
+    options = args.get("options") or {}
+    if options and not isinstance(options, dict):
+        raise ToolExecutionError("options must be a mapping")
+    for key, value in options.items():
+        option = _safe_msf_option_name(str(key))
+        if option.upper() in {"RHOST", "RHOSTS"} and target:
+            normalized_value = str(value or "").strip()
+            if not normalized_value or normalized_value in {"0.0.0.0", "::", "127.0.0.1", "localhost"} or normalized_value != str(target):
+                continue
+        commands.append(_msf_set(option, value))
+    commands.extend([run_action, "exit"])
+    return ["msfconsole", "-q", "-x", _msf_script(commands)]
+
+
+def _build_metasploit_console_rpc(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
+    commands = args.get("commands")
+    if isinstance(commands, str):
+        commands = [commands]
+    if not isinstance(commands, (list, tuple)) or not commands:
+        raise ToolExecutionError("commands must be a non-empty list")
+    script = "; ".join(_safe_msf_console_command(str(command)) for command in commands)
+    return ["msfconsole", "-q", "-x", f"{script}; exit"]
+
+
+def _build_metasploit_session_list(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
+    return ["msfconsole", "-q", "-x", "sessions -l -v; exit"]
+
+
+def _build_metasploit_session_action(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
+    session_id = _required(args, "session_id")
+    action = str(args.get("action") or "info").strip().lower()
+    if action == "info":
+        script = f"sessions -i {session_id} -v"
+    elif action == "interact":
+        script = f"sessions -i {session_id}"
+    elif action == "command":
+        command = _required(args, "command")
+        script = f"sessions -i {session_id} -c {_quote_msf_session_command(command)}"
+    else:
+        raise ToolExecutionError("action must be info, interact, or command")
+    return ["msfconsole", "-q", "-x", f"{script}; exit"]
+
+
+def _build_python_probe_runner(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    script_ref = _required(args, "script_ref")
+    cwd = args.get("cwd")
+    run_dir = Path(str(args.get("_run_dir"))).resolve() if args.get("_run_dir") else None
+    script_path = _resolve_probe_script_path(script_ref, cwd=cwd, run_dir=run_dir)
+    if not script_path.exists():
+        raise ToolExecutionError(f"Probe script does not exist: {script_ref}")
+
+    argv = args.get("argv") or []
+    if not isinstance(argv, (list, tuple)):
+        raise ToolExecutionError("argv must be a list of strings")
+    if cwd:
+        cwd_path = Path(str(cwd)).expanduser()
+        if not cwd_path.exists():
+            raise ToolExecutionError(f"cwd does not exist: {cwd}")
+        cwd = str(cwd_path)
+    return CommandPlan(argv=["python3", str(script_path), *[str(item) for item in argv]], cwd=str(cwd) if cwd else None)
+
+
+def _build_activemq_openwire_command_probe(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    _ = tool
+    script_ref = str(args.get("script_path") or "/tmp/amq46604_oob.py").strip()
+    script_path = Path(script_ref).expanduser()
+    if not script_path.is_absolute() and not script_ref.startswith("/"):
+        raise ToolExecutionError("script_path must be absolute for audited ActiveMQ command probe")
+    rhost = _required(args, "rhost")
+    lhost = _required(args, "lhost")
+    wait_seconds = _bounded_int(args.get("wait_seconds"), default=35, minimum=5, maximum=180)
+    impact_mode = str(args.get("impact_mode") or "none").strip().lower()
+    command_text = str(args.get("cmd") or "").strip()
+    if not command_text and impact_mode == "stop_service":
+        command_text = (
+            r'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe '
+            r'-NoProfile -ExecutionPolicy Bypass -Command "Stop-Service ActiveMQ -Force"'
+        )
+    argv = [
+        "python3",
+        script_ref,
+        "--rhost",
+        rhost,
+        "--lhost",
+        lhost,
+    ]
+    if command_text:
+        argv.extend(["--cmd", command_text])
+    timeout_hint = max(wait_seconds + 20, 60)
+    display_argv = list(argv)
+    display_argv.extend(["# timeout", str(timeout_hint)])
+    return CommandPlan(argv=argv, display_argv=display_argv)
+
+
+def _build_command_template(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    args = _apply_tool_defaults(tool, args)
+    if tool.id in {"xfreerdp_connect_check", "evil_winrm_connect_check", "hydra_configured_credential_check"}:
+        args = apply_credential_candidate(args, service=_credential_service_for_tool(tool.id, args))
+    if tool.id == "evil_winrm_connect_check" and str(args.get("command") or "").strip():
+        return _build_evil_winrm_noninteractive_command(tool, args)
+    template = tool.policy.get("command_template")
+    if not isinstance(template, list) or not template:
+        raise ToolExecutionError(f"{tool.id} does not define a valid command_template")
+    binary = Path(str(template[0])).name
+    if binary != tool.binary:
+        raise ToolExecutionError(f"Template binary {binary} does not match registered binary {tool.binary}")
+
+    values = _template_values(tool, args, parts=template)
+    argv = [_render_template_arg(part, values, secret_fields=set()) for part in template]
+    display_values = dict(values)
+    secret_fields = {str(field) for field in tool.policy.get("secret_fields") or []}
+    for field in secret_fields:
+        if field in display_values:
+            display_values[field] = "<redacted>"
+    display_argv = [_render_template_arg(part, display_values, secret_fields=secret_fields) for part in template]
+
+    optional_args = tool.policy.get("optional_args") or {}
+    if optional_args and not isinstance(optional_args, dict):
+        raise ToolExecutionError("policy.optional_args must be a mapping")
+    for key, parts in optional_args.items():
+        if key not in args or args.get(key) in (None, ""):
+            continue
+        if not isinstance(parts, list):
+            raise ToolExecutionError(f"policy.optional_args.{key} must be a list")
+        optional_values = dict(values)
+        optional_values.update(_template_values(tool, args, parts=parts))
+        optional_display_values = dict(display_values)
+        optional_display_values.update(
+            {
+                key: "<redacted>" if key in secret_fields else value
+                for key, value in optional_values.items()
+            }
+        )
+        argv.extend(_render_template_arg(part, optional_values, secret_fields=set()) for part in parts)
+        display_argv.extend(_render_template_arg(part, optional_display_values, secret_fields=secret_fields) for part in parts)
+
+    return CommandPlan(argv=argv, display_argv=display_argv)
+
+
+def _build_evil_winrm_noninteractive_command(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    target = _required(args, "target")
+    username = _required(args, "username")
+    password_ref = _required(args, "password_ref")
+    command_text = _required(args, "command")
+    try:
+        password = resolve_secret_ref(password_ref)
+    except CredentialResolutionError as exc:
+        raise ToolExecutionError(str(exc)) from exc
+    argv = ["netexec", "winrm", target, "-u", username, "-p", password, "-x", command_text]
+    display_argv = ["netexec", "winrm", target, "-u", username, "-p", "<redacted>", "-x", _redact_shell_command(command_text, tool.policy)]
+    return CommandPlan(argv=argv, display_argv=display_argv)
+
+
+def _build_ffuf_content_discovery(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
+    args = _apply_tool_defaults(tool, args)
+    command = [
+        "ffuf",
+        "-u",
+        _required(args, "url_template"),
+        "-w",
+        _required(args, "wordlist"),
+        "-of",
+        "json",
+    ]
+    if args.get("rate_limit"):
+        command.extend(["-rate", str(args["rate_limit"])])
+    return command
+
+
+def _build_gobuster_content_discovery(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
+    args = _apply_tool_defaults(tool, args)
+    mode = str(args.get("mode", "dir"))
+    if not args.get("url"):
+        args["url"] = args.get("target") or args.get("base_url")
+    command = [
+        "gobuster",
+        mode,
+        "-u",
+        _required(args, "url"),
+        "-w",
+        _required(args, "wordlist"),
+    ]
+    if args.get("threads"):
+        command.extend(["-t", str(args["threads"])])
+    return command
+
+
+def _credential_service_for_tool(tool_id: str, args: dict[str, Any]) -> str:
+    if tool_id == "xfreerdp_connect_check":
+        return "rdp"
+    if tool_id == "evil_winrm_connect_check":
+        return "winrm"
+    return str(args.get("service") or args.get("protocol") or "")
+
+
+def _required(args: dict[str, Any], key: str) -> str:
+    value = args.get(key)
+    if value in (None, ""):
+        raise ToolExecutionError(f"Missing required argument: {key}")
+    return str(value)
+
+
+def _apply_tool_defaults(tool: ToolSpec, args: dict[str, Any]) -> dict[str, Any]:
+    defaults = tool.policy.get("defaults") or {}
+    if defaults and not isinstance(defaults, dict):
+        raise ToolExecutionError("policy.defaults must be a mapping")
+    merged = {str(key): value for key, value in defaults.items()}
+    merged.update(dict(args))
+    if tool.id == "ffuf_content_discovery" and not merged.get("url_template"):
+        url = str(merged.get("url") or merged.get("target") or "").rstrip("/")
+        if url:
+            merged["url_template"] = f"{url}/FUZZ"
+    return merged
+
+
+def _registration_template_for_request(*, binary: str, tool_id: str) -> dict[str, Any] | None:
+    if binary:
+        template = template_for_binary(binary)
+        return dict(template) if template else None
+    if tool_id:
+        for item in registration_templates_for_available_tools(
+            None,
+            include_registered=True,
+            require_available=False,
+        ):
+            template = item.get("template")
+            if isinstance(template, dict) and template.get("id") == tool_id:
+                return dict(template)
+    return None
+
+
+def _template_values(tool: ToolSpec, args: dict[str, Any], *, parts: list[Any]) -> dict[str, str]:
+    defaults = tool.policy.get("defaults") or {}
+    if defaults and not isinstance(defaults, dict):
+        raise ToolExecutionError("policy.defaults must be a mapping")
+    merged = {str(key): value for key, value in defaults.items()}
+    merged.update({str(key): value for key, value in args.items() if key != "reason"})
+
+    placeholders = _template_placeholders(parts)
+
+    path_fields = {str(field) for field in tool.policy.get("path_allowlist_fields") or []}
+    secret_fields = {str(field) for field in tool.policy.get("secret_fields") or []}
+
+    values: dict[str, str] = {}
+    for key in sorted(placeholders):
+        if key not in merged or merged[key] in (None, ""):
+            raise ToolExecutionError(f"Missing required template argument: {key}")
+        raw_value = merged[key]
+        if key in secret_fields:
+            value = _resolve_secret_value(str(raw_value))
+        elif key in path_fields:
+            value = _resolve_template_path(key, str(raw_value))
+        else:
+            value = str(raw_value)
+        values[key] = _safe_template_value(key, value)
+    return values
+
+
+def _template_placeholders(parts: list[Any]) -> set[str]:
+    import re
+
+    found: set[str] = set()
+    for part in parts:
+        found.update(re.findall(r"{([A-Za-z_][A-Za-z0-9_]*)}", str(part)))
+    return found
+
+
+def _render_template_arg(part: Any, values: dict[str, str], *, secret_fields: set[str]) -> str:
+    text = str(part)
+    for key, value in values.items():
+        replacement = "<redacted>" if key in secret_fields else value
+        text = text.replace("{" + key + "}", replacement)
+    return text
+
+
+def _resolve_secret_value(value: str) -> str:
+    try:
+        return resolve_secret_ref(value)
+    except CredentialResolutionError as exc:
+        raise ToolExecutionError(str(exc)) from exc
+
+
+def _resolve_template_path(field: str, value: str) -> str:
+    raw = value.strip()
+    if not raw:
+        raise ToolExecutionError(f"Empty path for {field}")
+    if _looks_like_windows_absolute_path(raw):
+        raise ToolExecutionError(f"Template path field {field} is outside approved roots: {raw}")
+    if field == "wordlist" and _looks_like_approved_kali_wordlist(raw):
+        return raw
+    if Path(raw).is_absolute():
+        path = Path(raw).expanduser().resolve()
+    else:
+        path = (Path.cwd() / raw).resolve()
+    roots = _allowed_local_roots() + ((Path.cwd() / "artifacts").resolve(),)
+    if field == "wordlist":
+        # Relative project wordlists are useful for fixtures and custom lab dictionaries.
+        roots = roots + ((Path.cwd() / "wordlists").resolve(),)
+    if not _is_relative_to_any(path, roots):
+        raise ToolExecutionError(f"Template path field {field} is outside approved roots: {path}")
+    return str(path)
+
+
+def _looks_like_windows_absolute_path(value: str) -> bool:
+    normalized = value.replace("/", "\\")
+    if normalized.startswith("\\\\"):
+        return True
+    return len(normalized) >= 3 and normalized[1:3] == ":\\" and normalized[0].isalpha()
+
+
+def _looks_like_approved_kali_wordlist(value: str) -> bool:
+    normalized = value.replace("\\", "/")
+    approved_prefixes = (
+        "/usr/share/wordlists/",
+        "/usr/share/seclists/",
+        "/usr/share/dirb/wordlists/",
+        "/usr/share/dirbuster/wordlists/",
+        "/usr/share/wfuzz/wordlist/",
+    )
+    return any(normalized.startswith(prefix) for prefix in approved_prefixes)
+
+
+def _safe_template_value(key: str, value: str) -> str:
+    if any(token in value for token in ("\x00", "\n", "\r", ";", "&", "|", "`", "$(", ">", "<")):
+        raise ToolExecutionError(f"Unsafe template value for {key}")
+    if key in {"level", "risk", "depth", "rate_limit", "hash_mode"}:
+        try:
+            int(value)
+        except ValueError as exc:
+            raise ToolExecutionError(f"Expected integer value for {key}: {value}") from exc
+        _bounded_int(value, default=0, minimum=0, maximum=1000000)
+    if key == "service":
+        allowed = {"ssh", "smb", "rdp", "winrm", "http", "https", "ftp"}
+        if value not in allowed:
+            raise ToolExecutionError(f"Unsupported service value: {value}")
+    if key == "enumerate" and not all(ch.isalnum() or ch in {"_", ",", "-"} for ch in value):
+        raise ToolExecutionError(f"Unsafe enumerate value: {value}")
+    return value
+
+
+def _csv(value: Any) -> str:
+    if isinstance(value, (list, tuple)):
+        return ",".join(str(v) for v in value)
+    return str(value)
+
+
+def _bounded_int(value: Any, *, default: int, minimum: int, maximum: int) -> int:
+    if value in (None, ""):
+        return default
+    try:
+        number = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ToolExecutionError(f"Expected integer value, got {value!r}") from exc
+    if number < minimum:
+        return minimum
+    if number > maximum:
+        return maximum
+    return number
+
+
+def _bounded_timeout(value: Any, *, default: int, maximum: int) -> int:
+    return _bounded_int(value, default=default, minimum=1, maximum=maximum)
+
+
+def _safe_session_id(value: str) -> str:
+    text = str(value or "default").strip()
+    text = re.sub(r"[^A-Za-z0-9_.-]", "_", text)
+    return text[:80] or "default"
+
+
+def _truthy(value: Any) -> bool:
+    return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _safe_nmap_timing(value: Any, *, default: str) -> str:
+    text = str(value or default).strip().upper()
+    if text not in {"T0", "T1", "T2", "T3", "T4"}:
+        raise ToolExecutionError("timing must be one of T0, T1, T2, T3, T4")
+    return text
+
+
+def _safe_nmap_duration(value: Any, *, default: str) -> str:
+    text = str(value or default).strip().lower()
+    match = re.fullmatch(r"(?P<number>\d+)(?P<unit>ms|s|m)?", text)
+    if not match:
+        raise ToolExecutionError("nmap duration must look like 500ms, 15s, 45s, or 2m")
+    number = int(match.group("number"))
+    unit = match.group("unit") or "s"
+    if unit == "ms":
+        _bounded_int(number, default=1000, minimum=1, maximum=600000)
+    elif unit == "s":
+        _bounded_int(number, default=15, minimum=1, maximum=3600)
+    else:
+        _bounded_int(number, default=1, minimum=1, maximum=60)
+    return f"{number}{unit}"
+
+
+def _timeout_stream_to_text(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return str(value)
+
+
+def _safe_nmap_scripts(value: Any) -> str:
+    if not isinstance(value, (list, tuple)):
+        value = [value]
+    scripts = []
+    for item in value:
+        script = str(item).strip()
+        if not script:
+            continue
+        if script.lower() in {"smb-vuln*", "smb-vuln-all", "smb_vuln_all"}:
+            scripts.extend(
+                [
+                    "smb-vuln-ms17-010",
+                    "smb-vuln-cve2009-3103",
+                    "smb-vuln-cve-2017-7494",
+                ]
+            )
+            continue
+        if not all(ch.isalnum() or ch in {"-", "_", ".", ","} for ch in script):
+            raise ToolExecutionError(f"Unsafe nmap script name: {script}")
+        scripts.append(script)
+    if not scripts:
+        raise ToolExecutionError("No valid nmap scripts supplied")
+    return ",".join(scripts)
+
+
+def _safe_nmap_extra_args(value: Any) -> list[str]:
+    if not isinstance(value, (list, tuple)):
+        value = [value]
+    safe_args = []
+    for item in value:
+        text = str(item).strip()
+        if not text:
+            continue
+        try:
+            parts = shlex.split(text)
+        except ValueError as exc:
+            raise ToolExecutionError(f"Cannot parse nmap extra arg: {exc}") from exc
+        safe_args.extend(parts)
+    return safe_args
+
+
+def _safe_local_argv(command: str, policy: dict[str, Any]) -> list[str]:
+    _validate_local_shell_command_text(command)
+    if any(token in command for token in (";", "&", "|", "`", "$(", ">", "<", "\n", "\r")):
+        raise ToolExecutionError("local_shell_command does not allow shell metacharacters, pipelines, redirects, or command chaining")
+    try:
+        argv = shlex.split(command, posix=os.name != "nt")
+    except ValueError as exc:
+        raise ToolExecutionError(f"Cannot parse local command: {exc}") from exc
+    if not argv:
+        raise ToolExecutionError("local_shell_command command is empty")
+    binary = Path(argv[0]).name
+    allowed = set(policy.get("allowed_binaries") or [])
+    blocked = set(policy.get("blocked_tokens") or [])
+    if binary in blocked:
+        raise ToolExecutionError(f"Blocked local command binary: {binary}")
+    if allowed and binary not in allowed:
+        raise ToolExecutionError(f"Local command binary {binary} is not in the allowed set")
+    if any(Path(str(part)).is_absolute() and binary not in {"python", "python3"} for part in argv[1:]):
+        raise ToolExecutionError("Absolute paths in local_shell_command arguments are restricted; use local_file_* tools for files")
+    return argv
+
+
+def _validate_local_shell_command_text(command: str) -> None:
+    if "\x00" in command:
+        raise ToolExecutionError("local_shell_command does not allow NUL bytes")
+    if not str(command or "").strip():
+        raise ToolExecutionError("local_shell_command command is empty")
+
+
+def _safe_target_shell_argv(command: str, *, target: str, policy: dict[str, Any]) -> list[str]:
+    if "\x00" in command:
+        raise ToolExecutionError("target_shell_command does not allow NUL bytes")
+    try:
+        argv = shlex.split(command, posix=os.name != "nt")
+    except ValueError as exc:
+        raise ToolExecutionError(f"Cannot parse target command: {exc}") from exc
+    if not argv:
+        raise ToolExecutionError("target_shell_command command is empty")
+    binary = Path(argv[0]).name
+    allow_any_binary = _truthy(policy.get("allow_any_binary"))
+    allowed = set(policy.get("allowed_binaries") or [])
+    blocked = set(policy.get("blocked_tokens") or [])
+    if binary in blocked:
+        raise ToolExecutionError(f"Blocked target command binary: {binary}")
+    if allowed and not allow_any_binary and binary not in allowed:
+        raise ToolExecutionError(f"Target command binary {binary} is not in the allowed set")
+    _reject_target_shell_dangerous_verbs(argv, policy)
+    return argv
+
+
+def _validate_target_shell_command_text(command: str, *, target: str) -> None:
+    _ = target
+    if "\x00" in command:
+        raise ToolExecutionError("target_shell_command does not allow NUL bytes")
+    if not str(command or "").strip():
+        raise ToolExecutionError("target_shell_command command is empty")
+
+
+def _reject_target_shell_dangerous_verbs(argv: list[str], policy: dict[str, Any]) -> None:
+    if not _truthy(policy.get("hard_block_dangerous_verbs", False)):
+        return
+    text = " ".join(str(part).lower() for part in argv)
+    blocked_substrings = tuple(str(item).lower() for item in policy.get("blocked_substrings") or ())
+    for token in blocked_substrings:
+        if token and token in text:
+            raise ToolExecutionError(f"Blocked target command token: {token}")
+    if any(token in text for token in ("shutdown", "restart-computer", "stop-computer", "format ", "del /", "rm -", "reg delete", "reboot")):
+        raise ToolExecutionError("Target impact command is blocked by hard_block_dangerous_verbs policy")
+
+
+def _redact_shell_command(command: str, policy: dict[str, Any]) -> str:
+    text = redact_text(command)
+    for flag in sorted((str(item) for item in policy.get("secret_next_flags") or []), key=len, reverse=True):
+        escaped = re.escape(flag)
+        text = re.sub(
+            rf"(?P<flag>(?<!\S){escaped})(?P<sep>\s+)(?P<value>'[^']*'|\"[^\"]*\"|[^\s;&|]+)",
+            r"\g<flag>\g<sep><redacted>",
+            text,
+        )
+        text = re.sub(
+            rf"(?P<flag>(?<!\S){escaped})=(?P<value>'[^']*'|\"[^\"]*\"|[^\s;&|]+)",
+            r"\g<flag>=<redacted>",
+            text,
+        )
+    text = re.sub(r"(/p:)([^\s;&|]+)", r"\1<redacted>", text, flags=re.IGNORECASE)
+    return text
+
+
+def _redact_command_args(argv: list[str], policy: dict[str, Any]) -> list[str]:
+    secret_flags = set(str(item) for item in policy.get("secret_next_flags") or [])
+    redacted: list[str] = []
+    redact_next = False
+    for part in argv:
+        text = str(part)
+        if redact_next:
+            redacted.append("<redacted>")
+            redact_next = False
+            continue
+        if text in secret_flags:
+            redacted.append(text)
+            redact_next = True
+            continue
+        if text.startswith("/p:"):
+            redacted.append("/p:<redacted>")
+            continue
+        if "%" in text and not text.startswith("http"):
+            redacted.append(text.split("%", 1)[0] + "%<redacted>")
+            continue
+        redacted.append(text)
+    return redacted
+
+
+def _resolve_local_cwd(value: Any) -> Path:
+    if value in (None, ""):
+        return Path.cwd()
+    path = Path(str(value)).expanduser()
+    if not path.is_absolute():
+        path = Path.cwd() / path
+    path = path.resolve()
+    if not path.is_dir():
+        raise ToolExecutionError(f"cwd is not a directory: {path}")
+    return path
+
+
+def _resolve_local_path(value: str, *, allow_artifact_write: bool) -> Path:
+    path = Path(value).expanduser()
+    if not path.is_absolute():
+        path = Path.cwd() / path
+    path = path.resolve()
+    roots = _allowed_local_roots(include_tool_roots=not allow_artifact_write)
+    if allow_artifact_write:
+        roots = roots + (Path.cwd().resolve() / "artifacts",)
+    if not _is_relative_to_any(path, roots):
+        raise ToolExecutionError(f"Local path is outside approved project/artifact roots: {path}")
+    return path
+
+
+def _resolve_artifact_write_path(run_dir: Path, value: str) -> Path:
+    artifact_root = (run_dir / "artifacts").resolve()
+    project_artifacts = (Path.cwd() / "artifacts").resolve()
+    text = str(value or "").strip()
+    path = Path(text).expanduser()
+    rel_from_current_run = _relative_from_current_run_artifacts(path, run_dir=run_dir)
+    if rel_from_current_run is not None:
+        candidate = (artifact_root / rel_from_current_run).resolve()
+        if not _is_relative_to_any(candidate, (artifact_root,)):
+            raise ToolExecutionError(f"Artifact write path is outside approved artifact roots: {candidate}")
+        return candidate
+    if path.is_absolute():
+        candidate = path.resolve()
+        if _is_relative_to_any(candidate, (artifact_root,)):
+            return candidate
+        if _is_relative_to_any(candidate, (run_dir.resolve(),)) and "artifacts" in candidate.parts:
+            rel = _relative_after_artifacts(candidate)
+            candidate = (artifact_root / rel).resolve()
+        elif _is_relative_to_any(candidate, (project_artifacts,)):
+            try:
+                rel = candidate.relative_to(project_artifacts)
+            except ValueError:
+                rel = Path(candidate.name)
+            if len(rel.parts) >= 2 and rel.parts[0] == "runs" and rel.parts[1] != run_dir.name:
+                raise ToolExecutionError(
+                    f"Refusing to write artifact into a different run directory: {candidate}"
+                )
+            rel_parts = _strip_nested_run_prefix(tuple(str(part) for part in rel.parts), run_id=run_dir.name)
+            candidate = (artifact_root / Path(*rel_parts)).resolve() if rel_parts else artifact_root
+    else:
+        parts = path.parts
+        if parts and parts[0] == "artifacts":
+            run_id = run_dir.name
+            run_marker = ("artifacts", "runs", run_id, "artifacts")
+            normalized_parts = tuple(str(part) for part in parts)
+            marker_index = _find_part_sequence(normalized_parts, run_marker)
+            if marker_index >= 0:
+                rel_parts = normalized_parts[marker_index + len(run_marker) :]
+                candidate = (artifact_root / Path(*rel_parts)).resolve() if rel_parts else artifact_root
+            elif len(normalized_parts) >= 3 and normalized_parts[1] == "runs" and normalized_parts[2] != run_id:
+                raise ToolExecutionError(
+                    f"Refusing to write artifact into a different run directory: {text}"
+                )
+            else:
+                rel_parts = _strip_nested_run_prefix(tuple(str(part) for part in parts[1:]), run_id=run_id)
+                candidate = (artifact_root / Path(*rel_parts)).resolve() if rel_parts else artifact_root
+        elif _find_part_sequence(tuple(str(part) for part in parts), ("artifacts", "runs", run_dir.name, "artifacts")) >= 0:
+            normalized_parts = tuple(str(part) for part in parts)
+            index = _find_part_sequence(normalized_parts, ("artifacts", "runs", run_dir.name, "artifacts"))
+            rel_parts = normalized_parts[index + 4 :]
+            candidate = (artifact_root / Path(*rel_parts)).resolve() if rel_parts else artifact_root
+        else:
+            candidate = (artifact_root / path).resolve()
+    if not _is_relative_to_any(candidate, (artifact_root,)):
+        raise ToolExecutionError(f"Artifact write path is outside approved artifact roots: {candidate}")
+    return candidate
+
+
+def _resolve_probe_script_path(value: str, *, cwd: Any = None, run_dir: Path | None = None) -> Path:
+    script_path = Path(str(value)).expanduser()
+    run_dir = run_dir or _infer_run_dir_from_path(script_path) or _latest_run_dir()
+    if run_dir is not None:
+        run_dir = run_dir.resolve()
+        rel = _relative_from_current_run_artifacts(script_path, run_dir=run_dir)
+        if rel is not None:
+            candidates = [
+                (run_dir / "artifacts" / rel).resolve(),
+                (run_dir / rel).resolve(),
+            ]
+            for candidate in candidates:
+                if candidate.exists():
+                    return candidate
+            return candidates[0]
+        if not script_path.is_absolute():
+            for candidate in _probe_script_candidates_for_run(script_path, run_dir=run_dir):
+                if candidate.exists():
+                    return candidate
+    if not script_path.is_absolute():
+        base_dir = Path(str(cwd)).expanduser() if cwd else Path.cwd()
+        candidate = (base_dir / script_path).resolve()
+        if run_dir is not None and _is_relative_to_any(candidate, ((Path.cwd() / "artifacts").resolve(),)):
+            try:
+                rel = candidate.relative_to((Path.cwd() / "artifacts").resolve())
+            except ValueError:
+                rel = script_path
+            run_candidate = (run_dir / "artifacts" / Path(*_strip_nested_run_prefix(tuple(str(part) for part in rel.parts), run_id=run_dir.name))).resolve()
+            if run_candidate.exists():
+                return run_candidate
+        if candidate.exists():
+            return candidate
+        artifacts_candidate = (Path.cwd() / "artifacts" / script_path).resolve()
+        if artifacts_candidate.exists():
+            return artifacts_candidate
+        return candidate
+    return script_path.resolve()
+
+
+def _probe_script_candidates_for_run(path: Path, *, run_dir: Path) -> list[Path]:
+    parts = tuple(str(part) for part in path.parts)
+    candidates: list[Path] = []
+    short_marker = ("artifacts", "runs", run_dir.name)
+    index = _find_part_sequence(parts, short_marker)
+    if index >= 0:
+        rel_parts = parts[index + len(short_marker) :]
+        if rel_parts:
+            candidates.append((run_dir / Path(*rel_parts)).resolve())
+            if rel_parts[0] == "artifacts" and len(rel_parts) > 1:
+                candidates.append((run_dir / "artifacts" / Path(*rel_parts[1:])).resolve())
+    candidates.append((run_dir / path).resolve())
+    candidates.append((run_dir / "artifacts" / path).resolve())
+    # Preserve order while removing duplicates.
+    return list(dict.fromkeys(candidates))
+
+
+def _relative_from_current_run_artifacts(path: Path, *, run_dir: Path) -> Path | None:
+    parts = tuple(str(part) for part in path.parts)
+    artifact_root = (run_dir / "artifacts").resolve()
+    try:
+        rel_to_root = path.resolve().relative_to(artifact_root)
+        rel_parts = _strip_nested_run_prefix(tuple(str(part) for part in rel_to_root.parts), run_id=run_dir.name)
+        return Path(*rel_parts) if rel_parts else Path()
+    except (OSError, ValueError):
+        pass
+    marker = ("artifacts", "runs", run_dir.name, "artifacts")
+    index = _find_part_sequence(parts, marker)
+    if index >= 0:
+        rel_parts = _strip_nested_run_prefix(parts[index + len(marker) :], run_id=run_dir.name)
+        if rel_parts:
+            return Path(*rel_parts)
+        return Path()
+    if len(parts) >= 2 and parts[0] == "artifacts" and parts[1] == "runs":
+        short_marker = ("artifacts", "runs", run_dir.name)
+        index = _find_part_sequence(parts, short_marker)
+        if index >= 0:
+            rel_parts = parts[index + len(short_marker) :]
+            if rel_parts and rel_parts[0] == "artifacts":
+                rel_parts = rel_parts[1:]
+            rel_parts = _strip_nested_run_prefix(rel_parts, run_id=run_dir.name)
+            if rel_parts:
+                return Path(*rel_parts)
+    return None
+
+
+def _strip_nested_run_prefix(parts: tuple[str, ...], *, run_id: str) -> tuple[str, ...]:
+    if len(parts) >= 4 and parts[0] == "artifacts" and parts[1] == "runs" and parts[2] == run_id and parts[3] == "artifacts":
+        return parts[4:]
+    if len(parts) >= 3 and parts[0] == "artifacts" and parts[1] == "runs" and parts[2] == run_id:
+        return parts[3:]
+    if len(parts) >= 3 and parts[0] == "runs" and parts[1] == run_id and parts[2] == "artifacts":
+        return parts[3:]
+    if len(parts) >= 2 and parts[0] == "runs" and parts[1] == run_id:
+        return parts[2:]
+    return parts
+
+
+def _infer_run_dir_from_path(path: Path) -> Path | None:
+    parts = tuple(str(part) for part in path.parts)
+    index = _find_part_sequence(parts, ("artifacts", "runs"))
+    if index >= 0 and index + 2 < len(parts):
+        return Path(*parts[: index + 3]).resolve()
+    return None
+
+
+def _latest_run_dir() -> Path | None:
+    runs_root = (Path.cwd() / "artifacts" / "runs").resolve()
+    if not runs_root.is_dir():
+        return None
+    candidates = [path for path in runs_root.iterdir() if path.is_dir()]
+    if not candidates:
+        return None
+    return sorted(candidates, key=lambda item: item.stat().st_mtime, reverse=True)[0]
+
+
+def _safe_relative_path(path: Path, root: Path) -> str:
+    try:
+        return str(path.resolve().relative_to(root.resolve()))
+    except ValueError:
+        return path.name
+
+
+def _find_part_sequence(parts: tuple[str, ...], sequence: tuple[str, ...]) -> int:
+    if not sequence:
+        return -1
+    lowered = tuple(part.lower() for part in parts)
+    needle = tuple(part.lower() for part in sequence)
+    for index in range(0, len(lowered) - len(needle) + 1):
+        if lowered[index : index + len(needle)] == needle:
+            return index
+    return -1
+
+
+def _relative_after_artifacts(path: Path) -> Path:
+    parts = tuple(str(part) for part in path.parts)
+    for marker in (("artifacts",),):
+        index = _find_part_sequence(parts, marker)
+        if index >= 0 and index + len(marker) < len(parts):
+            return Path(*parts[index + len(marker) :])
+    return Path(path.name)
+
+
+def _allowed_local_roots(*, include_tool_roots: bool = False) -> tuple[Path, ...]:
+    cwd = Path.cwd().resolve()
+    roots = (
+        cwd,
+        cwd / "artifacts",
+        cwd / "docs",
+        cwd / "configs",
+        cwd / "lab",
+        cwd / "scripts",
+        cwd / "tests",
+    )
+    if include_tool_roots:
+        roots = roots + _allowed_local_tool_read_roots()
+    return tuple(dict.fromkeys(path.resolve() for path in roots))
+
+
+def _allowed_local_tool_read_roots() -> tuple[Path, ...]:
+    roots: list[Path] = []
+    env_value = os.environ.get("NETSEC_LOCAL_READ_ROOTS", "")
+    for item in env_value.split(os.pathsep):
+        text = item.strip()
+        if text:
+            roots.append(Path(text).expanduser())
+    roots.extend(
+        [
+            Path("/usr/share/metasploit-framework"),
+            Path("/usr/share/exploitdb"),
+            Path("/usr/share/nuclei-templates"),
+        ]
+    )
+    existing: list[Path] = []
+    for root in roots:
+        try:
+            resolved = root.resolve()
+        except OSError:
+            continue
+        if resolved.exists():
+            existing.append(resolved)
+    return tuple(existing)
+
+
+def _is_relative_to_any(path: Path, roots: tuple[Path, ...]) -> bool:
+    for root in roots:
+        try:
+            path.relative_to(root.resolve())
+            return True
+        except ValueError:
+            continue
+    return False
+
+
+def _safe_msf_option_name(value: str) -> str:
+    if not value or not all(ch.isalnum() or ch == "_" for ch in value):
+        raise ToolExecutionError(f"Unsafe Metasploit option name: {value}")
+    return value
+
+
+def _safe_msf_console_command(command: str) -> str:
+    command = command.strip()
+    if not command:
+        raise ToolExecutionError("Empty Metasploit console command")
+    first = command.split(maxsplit=1)[0].lower()
+    allowed = {
+        "workspace",
+        "search",
+        "use",
+        "info",
+        "show",
+        "set",
+        "unset",
+        "check",
+        "run",
+        "exploit",
+        "services",
+        "hosts",
+        "vulns",
+        "creds",
+        "jobs",
+        "sessions",
+        "db_nmap",
+    }
+    blocked = {"route", "load", "loadpath", "irb", "ruby", "resource", "edit", "makerc", "save"}
+    if first in blocked:
+        raise ToolExecutionError(f"Metasploit console command is blocked in metasploit_console_rpc: {first}")
+    if first not in allowed:
+        raise ToolExecutionError(f"Metasploit console command is not allowed: {first}")
+    if any(token in command for token in ("\n", "\r", "&&", "||", "`", "$(")):
+        raise ToolExecutionError("Unsafe Metasploit console command syntax")
+    return command
+
+
+def _normalize_nmap_profile(value: Any) -> str:
+    profile = str(value or "").strip().lower().replace("-", "_")
+    aliases = {
+        "full": "full_tcp",
+        "full_ports": "full_tcp",
+        "all_ports": "full_tcp",
+        "full_tcp_ports": "full_tcp",
+        "version": "service_version",
+        "service_detection": "service_version",
+        "safe_script": "safe_scripts",
+        "safe_nse": "safe_scripts",
+        "script_safe": "safe_scripts",
+        "targeted": "targeted_scripts",
+        "targeted_script": "targeted_scripts",
+        "vuln_scripts": "targeted_scripts",
+        "vuln": "targeted_scripts",
+        "ping": "host_discovery",
+        "ping_sweep": "host_discovery",
+    }
+    return aliases.get(profile, profile)
+
+
+def _quote_msf_session_command(command: str) -> str:
+    if any(token in command for token in ("\n", "\r", "`", "$(")):
+        raise ToolExecutionError("Unsafe target session command syntax")
+    return shlex.quote(command)
+
+
+def _msf_script(commands: list[str]) -> str:
+    return "\n".join(commands) + "\n"
+
+
+def _msf_use(module: Any) -> str:
+    text = str(module or "").strip()
+    if not text or any(token in text for token in ("\n", "\r", ";", "`", "$(")):
+        raise ToolExecutionError(f"Unsafe Metasploit module name: {text}")
+    return f"use {text}"
+
+
+def _msf_set(option: str, value: Any) -> str:
+    name = _safe_msf_option_name(str(option))
+    return f"set {name} {_msf_option_value(value)}"
+
+
+def _msf_option_value(value: Any) -> str:
+    if isinstance(value, bool):
+        text = "true" if value else "false"
+    elif isinstance(value, (int, float)):
+        text = str(value)
+    elif isinstance(value, (list, tuple, set)):
+        text = ",".join(str(item) for item in value)
+    else:
+        text = str(value)
+    if "\x00" in text or "\n" in text or "\r" in text:
+        raise ToolExecutionError("Metasploit option values cannot contain NUL or newlines")
+    if text == "":
+        return '""'
+    if _msf_value_needs_quoting(text):
+        escaped = text.replace("\\", "\\\\").replace('"', '\\"')
+        return f'"{escaped}"'
+    return text
+
+
+def _msf_value_needs_quoting(text: str) -> bool:
+    return any(ch.isspace() for ch in text) or any(ch in text for ch in ('\\', '"', ">", "<", "|", "&", ";", "(", ")"))
+
+
+def _metasploit_payload_is_generic(payload: Any) -> bool:
+    return str(payload or "").strip().lower() in {"cmd/windows/generic", "cmd/unix/generic"}
+
+
+def _binary(tool: ToolSpec) -> str:
+    return tool.binary or tool.id
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _stderr_indicates_execution_failure(stderr: str) -> bool:
+    text = str(stderr or "")
+    if not text.strip():
+        return False
+    failure_markers = (
+        "Traceback (most recent call last)",
+        "OSError:",
+        "Address already in use",
+        "PermissionError:",
+        "FileNotFoundError:",
+        "ModuleNotFoundError:",
+        "SyntaxError:",
+        "ConnectionRefusedError:",
+    )
+    return any(marker in text for marker in failure_markers)
+
+
+def _summarize(stdout: str, stderr: str, limit: int = 3000) -> str:
+    stdout_text = stdout.strip()
+    stderr_text = stderr.strip()
+    if _stderr_indicates_execution_failure(stderr_text):
+        text = f"STDERR:\n{stderr_text}"
+        if stdout_text:
+            text += f"\n\nSTDOUT:\n{stdout_text}"
+    else:
+        text = stdout_text or stderr_text
+    if len(text) <= limit:
+        return text
+    return text[:limit] + "\n...[truncated]"
+
+
+def json_dumps(payload: Any) -> str:
+    return json.dumps(payload, ensure_ascii=False, indent=2, default=str)

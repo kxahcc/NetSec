@@ -1,0 +1,32 @@
+from __future__ import annotations
+
+from typing import Any
+
+from agent.core.models import LLMConfig
+from agent.llm.base import LLMResult, extract_message_and_tool_calls, post_json
+
+
+class OllamaProvider:
+    def __init__(self, config: LLMConfig) -> None:
+        self.config = config
+
+    def chat(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        temperature: float = 0.2,
+        tool_choice: str = "auto",
+    ) -> LLMResult:
+        payload: dict[str, Any] = {
+            "model": self.config.model,
+            "messages": messages,
+            "temperature": temperature,
+        }
+        if tools:
+            payload["tools"] = tools
+            payload["tool_choice"] = tool_choice
+
+        url = self.config.base_url.rstrip("/") + "/" + self.config.api_path.lstrip("/")
+        raw = post_json(url, payload, headers={"Content-Type": "application/json", "Accept": "application/json"})
+        message, tool_calls = extract_message_and_tool_calls(raw)
+        return LLMResult(raw=raw, message=message, tool_calls=tool_calls)

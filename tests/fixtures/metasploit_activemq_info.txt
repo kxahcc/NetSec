@@ -1,0 +1,15 @@
+[*] No payload configured, defaulting to cmd/windows/http/x64/meterpreter/reverse_tcp
+
+       Name: Apache ActiveMQ Unauthenticated Remote Code Execution
+     Module: exploit/multi/misc/apache_activemq_rce_cve_2023_46604
+   Platform: Unix, Windows
+       Rank: Excellent
+ Check supported: Yes
+ Disclosure Date: 2023-10-27
+
+Description:
+  This module checks for and exploits an unauthenticated remote code execution issue in Apache ActiveMQ.
+
+References:
+  CVE: CVE-2023-46604
+  URL: https://activemq.apache.org/

@@ -1,0 +1,16 @@
+Starting Nmap 7.98 ( https://nmap.org ) at 2026-06-25 08:14 -0400
+Nmap scan report for 192.168.78.130
+Host is up (0.00062s latency).
+
+PORT      STATE SERVICE       VERSION
+80/tcp    open  http          Microsoft IIS httpd 10.0
+445/tcp   open  microsoft-ds?
+3389/tcp  open  ms-wbt-server Microsoft Terminal Services
+5985/tcp   open  http          Microsoft HTTPAPI httpd 2.0 (SSDP/UPnP)
+8161/tcp   open  http          Jetty
+61616/tcp open  apachemq      ActiveMQ OpenWire transport 5.18.2
+MAC Address: 00:0C:29:A8:8C:BD (VMware)
+Service Info: OS: Windows; CPE: cpe:/o:microsoft:windows
+
+Service detection performed. Please report any incorrect results at https://nmap.org/submit/ .
+Nmap done: 1 IP address (1 host up) scanned in 11.95 seconds

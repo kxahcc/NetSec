@@ -1,0 +1,11 @@
+* text=auto eol=lf
+
+*.pdf binary
+*.mhtml binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.zip binary
+*.7z binary
+*.jar binary

@@ -1,0 +1,2 @@
+/admin               (Status: 401) [Size: 366]
+/api                 (Status: 404) [Size: 0]

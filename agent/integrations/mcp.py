@@ -1,0 +1,1390 @@
+from __future__ import annotations
+
+import json
+from dataclasses import asdict
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from agent.core.config import load_app_config
+from agent.core.executor import ToolExecutor
+from agent.core.models import Decision, PolicyDecision, Scope, ToolCall, ToolOutput
+from agent.core.policy import PolicyEngine
+from agent.core.prompt_slimming import compact_findings_for_prompt
+from agent.core.tool_arguments import normalize_tool_arguments
+from agent.core.tool_discovery import discover_known_tools, registration_templates_for_available_tools
+from agent.core.tool_call import tool_call_from_json
+from agent.core.tool_call import normalize_dynamic_tool_call_arguments
+from agent.core.tool_registry import ToolRegistry
+from agent.storage.evidence import EvidenceStore
+from agent.storage.session import SessionStore
+from agent.core.skills import load_skill_memory
+
+
+MCP_PROTOCOL_VERSION = "2025-06-18"
+BOOTSTRAP_TOOL_IDS = {"tool_search", "tool_detail", "resource_read", "prompt_get", "tool_call"}
+MAX_STRUCTURED_OUTPUT_TEXT_CHARS = 1200
+
+
+def registry_to_mcp_tools(
+    registry: ToolRegistry,
+    *,
+    phase: str | None = None,
+    include_bootstrap: bool = False,
+    index_only: bool = False,
+) -> list[dict[str, Any]]:
+    """Return MCP-compatible tool descriptors from the internal registry."""
+
+    tools: list[dict[str, Any]] = list(mcp_bootstrap_tools()) if include_bootstrap else []
+    registry_tools = _registry_index_tools(registry, phase=phase) if index_only else registry.to_deepseek_tools(phase=phase)
+    for item in registry_tools:
+        function = item.get("function") if isinstance(item.get("function"), dict) else {}
+        name = str(function.get("name") or "")
+        if not name:
+            continue
+        tools.append(
+            {
+                "name": name,
+                "title": _title_from_tool_id(name),
+                "description": str(function.get("description") or ""),
+                "inputSchema": function.get("parameters") or {"type": "object", "properties": {}},
+                "annotations": _tool_annotations(registry, name),
+            }
+        )
+    return tools
+
+
+def mcp_bootstrap_tools() -> list[dict[str, Any]]:
+    return [
+        {
+            "name": "tool_search",
+            "title": "Search Kali Tool Capabilities",
+            "description": "Search registered Kali tool capabilities. Does not execute target actions.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Capability, binary, service, phase, or task to search for."},
+                    "phase": {"type": "string", "description": "Optional current phase filter."},
+                    "category": {"type": "string", "description": "Optional tool category filter."},
+                    "risk_level": {"type": "string", "description": "Optional risk level filter."},
+                    "limit": {"type": "integer", "description": "Maximum results to return."},
+                    "reason": {"type": "string", "description": "Why this search helps the current plan."},
+                },
+                "required": ["query", "reason"],
+                "additionalProperties": True,
+            },
+            "annotations": _bootstrap_annotations("tool_search"),
+        },
+        {
+            "name": "tool_detail",
+            "title": "Load Kali Tool Detail",
+            "description": "Load detailed schema, notes, policy, parser, and retry guidance for one tool.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "tool_id": {"type": "string", "description": "Registered tool id to inspect."},
+                    "reason": {"type": "string", "description": "Why this detail is needed now."},
+                },
+                "required": ["tool_id", "reason"],
+                "additionalProperties": True,
+            },
+            "annotations": _bootstrap_annotations("tool_detail"),
+        },
+        {
+            "name": "resource_read",
+            "title": "Read MCP Resource",
+            "description": "Read a NetSec MCP resource such as inventory, context, session, runs, or skills.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "uri": {"type": "string", "description": "Resource URI, for example netsec://tool-inventory."},
+                    "reason": {"type": "string", "description": "Why this resource is needed now."},
+                },
+                "required": ["uri", "reason"],
+                "additionalProperties": True,
+            },
+            "annotations": _bootstrap_annotations("resource_read"),
+        },
+        {
+            "name": "prompt_get",
+            "title": "Load MCP Prompt",
+            "description": "Load a NetSec MCP prompt such as tool, run, trace, or skill brief.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Prompt name, for example netsec-tool-service-brief."},
+                    "reason": {"type": "string", "description": "Why this prompt is needed now."},
+                },
+                "required": ["name", "reason"],
+                "additionalProperties": True,
+            },
+            "annotations": _bootstrap_annotations("prompt_get"),
+        },
+        {
+            "name": "tool_call",
+            "title": "Call Registered Kali Tool",
+            "description": "Call a registered Kali tool by tool_id through MCP. Policy and evidence still apply.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "tool_id": {"type": "string", "description": "Registered tool id to execute."},
+                    "arguments": {"type": "object", "description": "Arguments for the selected tool."},
+                    "reason": {"type": "string", "description": "Why this registered tool call is useful now."},
+                },
+                "required": ["tool_id", "arguments", "reason"],
+                "additionalProperties": True,
+            },
+            "annotations": {
+                **_bootstrap_annotations("tool_call"),
+                "destructiveHint": True,
+                "riskLevel": "dynamic",
+            },
+        },
+    ]
+
+
+def mcp_bootstrap_model_tools() -> list[dict[str, Any]]:
+    return mcp_tools_to_deepseek_tools(mcp_bootstrap_tools())
+
+
+def call_registered_tool(
+    *,
+    config_path: str | Path,
+    tools_path: str | Path,
+    tool_id: str,
+    arguments: dict[str, Any],
+    execute: bool = False,
+    confirmed: bool = False,
+    registry: ToolRegistry | None = None,
+    store: EvidenceStore | None = None,
+    session_store: SessionStore | None = None,
+    scope: Scope | None = None,
+    mode: str | None = None,
+    require_human_gate_for: tuple[str, ...] | None = None,
+) -> dict[str, Any]:
+    """Execute a registry tool through the MCP tool service path."""
+
+    config = load_app_config(config_path)
+    registry = registry or ToolRegistry.from_file(tools_path)
+    if tool_id in BOOTSTRAP_TOOL_IDS:
+        return call_bootstrap_tool(
+            config_path=config_path,
+            tools_path=tools_path,
+            tool_id=tool_id,
+            arguments=arguments,
+            execute=execute,
+            confirmed=confirmed,
+            registry=registry,
+            store=store,
+            session_store=session_store,
+            scope=scope,
+            mode=mode,
+            require_human_gate_for=require_human_gate_for,
+        )
+    store = store or EvidenceStore(config.run.output_dir)
+    if not registry.has(tool_id):
+        return _unknown_tool_result(
+            tool_id=tool_id,
+            arguments=arguments,
+            store=store,
+            session_store=session_store,
+            registry=registry,
+        )
+    tool = registry.get(tool_id)
+    if not tool.visible_to_llm:
+        return _hidden_tool_result(
+            tool_id=tool_id,
+            arguments=arguments,
+            store=store,
+            session_store=session_store,
+        )
+    normalized_arguments = normalize_tool_arguments(tool, arguments)
+    policy = PolicyEngine(
+        scope=scope or config.scope,
+        mode=mode or config.run.mode,
+        require_human_gate_for=require_human_gate_for or config.run.require_human_gate_for,
+        confirmed=confirmed,
+    )
+    tool_call = tool_call_from_json(tool_id, normalized_arguments)
+    decision = policy.evaluate(tool, tool_call)
+    store.record_policy_decision(decision)
+    output = ToolExecutor(store, dry_run=not execute, session_store=session_store, registry=registry).execute(tool, decision)
+    for finding in output.parsed_findings:
+        if not isinstance(finding, dict) or finding.get("type") != "tool_registration_result":
+            continue
+        spec = finding.get("tool_spec")
+        if isinstance(spec, dict) and finding.get("enabled") and not registry.has(str(spec.get("id") or "")):
+            registered = registry.register_from_mapping(spec)
+            if session_store is not None:
+                session_store.write_snapshot("tools.json", registry.list(include_hidden=True))
+                session_store.record_event(
+                    "mcp_tool_registration_enabled",
+                    {
+                        "tool_id": registered.id,
+                        "binary": registered.binary,
+                        "category": registered.category,
+                        "risk_level": registered.risk_level,
+                    },
+                )
+            store.record_event(
+                "mcp_tool_registration_enabled",
+                {
+                    "tool_id": registered.id,
+                    "binary": registered.binary,
+                    "category": registered.category,
+                    "risk_level": registered.risk_level,
+                },
+            )
+    return {
+        "mcp": {
+            "protocolVersion": MCP_PROTOCOL_VERSION,
+            "method": "tools/call",
+            "server": "netsec-agent",
+        },
+        "content": [
+            {
+                "type": "text",
+                "text": output.summary or output.stderr or output.stdout or output.status,
+            }
+        ],
+        "structuredContent": {
+            "tool": {
+                "id": tool.id,
+                "category": tool.category,
+                "risk_level": tool.risk_level,
+                "requires_human_gate": tool.requires_human_gate,
+            },
+            "policy_decision": {
+                "decision": decision.decision.value,
+                "reasons": list(decision.reasons),
+                "arguments": decision.modified_arguments or decision.tool_call.arguments,
+            },
+            "output": asdict(output),
+            "run_dir": str(store.run_dir),
+        },
+        "isError": output.status
+        not in {
+            "success",
+            "dry_run",
+            "not_implemented",
+        }
+        or decision.decision == Decision.BLOCK,
+    }
+
+
+def _unknown_tool_result(
+    *,
+    tool_id: str,
+    arguments: dict[str, Any],
+    store: EvidenceStore,
+    session_store: SessionStore | None,
+    registry: ToolRegistry,
+) -> dict[str, Any]:
+    started_at = _now()
+    payload = _unknown_tool_payload(tool_id, registry)
+    stdout = json.dumps(payload, ensure_ascii=False, indent=2)
+    artifact_path = store.write_tool_artifact(f"unknown_tool_{_safe_artifact_name(tool_id)}", "stdout", stdout, suffix="json")
+    output = ToolOutput(
+        tool_id=tool_id,
+        command=("mcp", "tools/call", tool_id),
+        status="invalid_arguments",
+        returncode=1,
+        stdout=stdout,
+        stderr=str(payload["error"]),
+        started_at=started_at,
+        ended_at=_now(),
+        artifact_paths=(str(artifact_path),),
+        parsed_findings=(payload,),
+        summary=str(payload["summary"]),
+        request_arguments=_redacted_mapping(arguments),
+    )
+    decision = PolicyDecision(
+        Decision.BLOCK,
+        (str(payload["error"]),),
+        ToolCall(tool_id, dict(arguments), reason=str(arguments.get("reason") or "model selected unknown tool")),
+    )
+    store.record_policy_decision(decision)
+    store.record_tool_output(output)
+    if session_store is not None:
+        session_store.record_event(
+            "mcp_unknown_tool_call",
+            {
+                "tool_id": tool_id,
+                "status": output.status,
+                "suggested_bootstrap_tools": payload["suggested_bootstrap_tools"],
+                "conceptual_context_id": bool(payload.get("conceptual_context_id")),
+            },
+        )
+    return {
+        "mcp": {
+            "protocolVersion": MCP_PROTOCOL_VERSION,
+            "method": "tools/call",
+            "server": "netsec-agent",
+        },
+        "content": [{"type": "text", "text": output.summary}],
+        "structuredContent": {
+            "tool": {
+                "id": tool_id,
+                "category": "unknown",
+                "risk_level": "unknown",
+                "requires_human_gate": False,
+            },
+            "policy_decision": {
+                "decision": decision.decision.value,
+                "reasons": list(decision.reasons),
+                "arguments": dict(arguments),
+            },
+            "output": _structured_output_payload(output),
+            "run_dir": str(store.run_dir),
+        },
+        "isError": True,
+    }
+
+
+def _hidden_tool_result(
+    *,
+    tool_id: str,
+    arguments: dict[str, Any],
+    store: EvidenceStore,
+    session_store: SessionStore | None,
+) -> dict[str, Any]:
+    started_at = _now()
+    payload = {
+        "type": "hidden_tool_call",
+        "tool_id": tool_id,
+        "status": "blocked",
+        "error": "This tool is hidden from model-facing MCP calls and reserved for operator-reviewed baseline use.",
+        "guidance": (
+            "Use visible generic capabilities instead: tool_search/tool_detail, local_file_write_artifact, "
+            "python_probe_runner, kali_bash_exec/status/kill, target_shell_command, curl_http_probe, "
+            "or framework-specific visible tools. Write or run a reviewed PoC through those generic paths."
+        ),
+        "argument_keys": sorted(str(key) for key in (arguments or {}).keys()),
+    }
+    stdout = json.dumps(payload, ensure_ascii=False, indent=2)
+    artifact_path = store.write_tool_artifact(f"hidden_tool_{_safe_artifact_name(tool_id)}", "stdout", stdout, suffix="json")
+    output = ToolOutput(
+        tool_id=tool_id,
+        command=("mcp", "tools/call", tool_id),
+        status="blocked",
+        returncode=None,
+        stdout=stdout,
+        stderr=str(payload["error"]),
+        started_at=started_at,
+        ended_at=_now(),
+        artifact_paths=(str(artifact_path),),
+        parsed_findings=(payload,),
+        summary=str(payload["error"]),
+        request_arguments=_redacted_mapping(arguments),
+    )
+    store.record_tool_output(output)
+    if session_store is not None:
+        session_store.record_event("hidden_tool_call_blocked", payload)
+    return {
+        "mcp": {
+            "protocolVersion": MCP_PROTOCOL_VERSION,
+            "method": "tools/call",
+            "server": "netsec-agent",
+        },
+        "content": [{"type": "text", "text": output.summary}],
+        "structuredContent": {
+            "tool": {
+                "id": tool_id,
+                "hidden": True,
+                "visible_to_llm": False,
+            },
+            "policy_decision": {
+                "decision": Decision.BLOCK.value,
+                "reasons": ("hidden_operator_only_tool",),
+                "arguments": _redacted_mapping(arguments),
+            },
+            "output": _structured_output_payload(output),
+            "run_dir": str(store.run_dir),
+        },
+        "isError": True,
+    }
+
+
+def call_bootstrap_tool(
+    *,
+    config_path: str | Path,
+    tools_path: str | Path,
+    tool_id: str,
+    arguments: dict[str, Any],
+    execute: bool = False,
+    confirmed: bool = False,
+    registry: ToolRegistry | None = None,
+    store: EvidenceStore | None = None,
+    session_store: SessionStore | None = None,
+    scope: Scope | None = None,
+    mode: str | None = None,
+    require_human_gate_for: tuple[str, ...] | None = None,
+) -> dict[str, Any]:
+    config = load_app_config(config_path)
+    registry = registry or ToolRegistry.from_file(tools_path)
+    store = store or EvidenceStore(config.run.output_dir)
+    started_at = _now()
+    status = "success"
+    stderr = ""
+    nested_result: dict[str, Any] | None = None
+    payload: dict[str, Any]
+    try:
+        if tool_id == "tool_search":
+            payload = {
+                "type": "tool_search_result",
+                "query": str(arguments.get("query") or ""),
+                "results": search_registered_tools(
+                    registry,
+                    query=str(arguments.get("query") or ""),
+                    phase=str(arguments.get("phase") or ""),
+                    category=str(arguments.get("category") or ""),
+                    risk_level=str(arguments.get("risk_level") or ""),
+                    limit=_bounded_int(arguments.get("limit"), default=8, minimum=1, maximum=30),
+                ),
+            }
+        elif tool_id == "tool_detail":
+            detail = tool_detail(registry, str(arguments.get("tool_id") or ""))
+            if detail is None:
+                raise ValueError(f"Unknown registered tool_id: {arguments.get('tool_id')}")
+            payload = {"type": "tool_detail_result", "tool": detail}
+        elif tool_id == "resource_read":
+            uri = str(arguments.get("uri") or "")
+            content = mcp_resource_content(uri, config_path=config_path, tools_path=tools_path, registry=registry)
+            if content is None:
+                raise ValueError(f"Unknown resource uri: {uri}")
+            payload = {"type": "resource_read_result", "resource": content}
+        elif tool_id == "prompt_get":
+            name = str(arguments.get("name") or "")
+            content = mcp_prompt_content(name, config_path=config_path, tools_path=tools_path, registry=registry)
+            if content is None:
+                raise ValueError(f"Unknown prompt name: {name}")
+            payload = {"type": "prompt_get_result", "prompt": content}
+        elif tool_id == "tool_call":
+            nested_tool_id, nested_arguments, reason = normalize_dynamic_tool_call_arguments(arguments)
+            if not nested_tool_id:
+                raise ValueError("tool_call requires nested tool_id/tool/name/id and arguments object or JSON string.")
+            if nested_tool_id in BOOTSTRAP_TOOL_IDS:
+                raise ValueError("tool_call cannot call bootstrap tools recursively.")
+            nested_result = call_registered_tool(
+                config_path=config_path,
+                tools_path=tools_path,
+                tool_id=nested_tool_id,
+                arguments={**nested_arguments, "reason": reason or "dynamic MCP tool_call"},
+                execute=execute,
+                confirmed=confirmed,
+                registry=registry,
+                store=store,
+                session_store=session_store,
+                scope=scope,
+                mode=mode,
+                require_human_gate_for=require_human_gate_for,
+            )
+            nested_structured = nested_result.get("structuredContent", {})
+            payload = {
+                "type": "tool_call_result",
+                "tool_id": nested_tool_id,
+                "result": _compact_nested_tool_result(nested_structured),
+            }
+            status = "failed" if nested_result.get("isError") else "success"
+        else:
+            raise ValueError(f"Unsupported bootstrap tool: {tool_id}")
+    except Exception as exc:  # noqa: BLE001 - bootstrap tools return structured errors.
+        status = "failed"
+        stderr = str(exc)
+        payload = {"type": f"{tool_id}_error", "error": stderr}
+    stdout = json.dumps(payload, ensure_ascii=False, indent=2)
+    artifact_path = store.write_tool_artifact(tool_id, "stdout", stdout, suffix="json")
+    output = ToolOutput(
+        tool_id=tool_id,
+        command=tuple(_bootstrap_command(tool_id, arguments)),
+        status=status,
+        returncode=0 if status == "success" else 1,
+        stdout=stdout,
+        stderr=stderr,
+        started_at=started_at,
+        ended_at=_now(),
+        artifact_paths=(str(artifact_path),),
+        parsed_findings=(payload,),
+        summary=_bootstrap_summary(tool_id, payload, status=status),
+        request_arguments=_redacted_mapping(arguments),
+    )
+    store.record_tool_output(output)
+    decision = _bootstrap_decision(tool_id, arguments)
+    if session_store is not None:
+        session_store.record_event(
+            "mcp_bootstrap_tool_call",
+            {
+                "tool_id": tool_id,
+                "status": status,
+                "nested_tool_id": str(arguments.get("tool_id") or "") if tool_id == "tool_call" else "",
+                "artifact_paths": list(output.artifact_paths),
+            },
+        )
+    return {
+        "mcp": {
+            "protocolVersion": MCP_PROTOCOL_VERSION,
+            "method": "tools/call",
+            "server": "netsec-agent",
+            "bootstrap": True,
+        },
+        "content": [{"type": "text", "text": output.summary}],
+        "structuredContent": {
+            "tool": {
+                "id": tool_id,
+                "category": "mcp_bootstrap",
+                "risk_level": "dynamic" if tool_id == "tool_call" else "low",
+                "requires_human_gate": False,
+            },
+            "policy_decision": {
+                "decision": decision.decision.value,
+                "reasons": list(decision.reasons),
+                "arguments": dict(arguments),
+            },
+            "output": _structured_output_payload(output),
+            "run_dir": str(store.run_dir),
+            "nested_result": nested_result or {},
+        },
+        "isError": status != "success",
+    }
+
+
+def mcp_tools_to_deepseek_tools(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Convert MCP tool descriptors to DeepSeek/OpenAI-style function tools."""
+
+    converted: list[dict[str, Any]] = []
+    for tool in tools:
+        name = str(tool.get("name") or "")
+        if not name:
+            continue
+        converted.append(
+            {
+                "type": "function",
+                "function": {
+                    "name": name,
+                    "description": str(tool.get("description") or ""),
+                    "parameters": tool.get("inputSchema") or {"type": "object", "properties": {}},
+                },
+            }
+        )
+    return converted
+
+
+def search_registered_tools(
+    registry: ToolRegistry,
+    *,
+    query: str,
+    phase: str = "",
+    category: str = "",
+    risk_level: str = "",
+    limit: int = 8,
+) -> list[dict[str, Any]]:
+    terms = [term for term in _tokenize(query) if term]
+    scored: list[tuple[int, dict[str, Any]]] = []
+    for tool in registry.list(include_hidden=False):
+        if phase and phase not in tool.phases:
+            continue
+        if category and category != tool.category:
+            continue
+        if risk_level and risk_level != tool.risk_level:
+            continue
+        haystack = " ".join(
+            [
+                tool.id,
+                tool.binary,
+                tool.category,
+                tool.risk_level,
+                " ".join(tool.phases),
+                str(tool.notes or ""),
+                " ".join(tool.input_schema.keys()),
+                " ".join(str(value) for value in tool.input_schema.values()),
+                " ".join(tool.retry_strategies),
+            ]
+        ).lower()
+        score = 1 if not terms else sum(3 if term in tool.id.lower() else 1 for term in terms if term in haystack)
+        if score <= 0:
+            continue
+        scored.append(
+            (
+                score,
+                {
+                    "id": tool.id,
+                    "binary": tool.binary,
+                    "category": tool.category,
+                    "risk_level": tool.risk_level,
+                    "phases": list(tool.phases),
+                    "min_mode": tool.min_mode,
+                    "requires_human_gate": tool.requires_human_gate,
+                    "summary": _compact_text(tool.notes or _title_from_tool_id(tool.id), limit=220),
+                    "score": score,
+                },
+            )
+        )
+    scored.sort(key=lambda item: (-item[0], str(item[1]["id"])))
+    return [item for _, item in scored[:limit]]
+
+
+def tool_detail(registry: ToolRegistry, tool_id: str) -> dict[str, Any] | None:
+    if not registry.has(tool_id):
+        return None
+    tool = registry.get(tool_id)
+    if not tool.visible_to_llm:
+        return {
+            "id": tool.id,
+            "visible_to_llm": False,
+            "hidden": True,
+            "category": tool.category,
+            "risk_level": tool.risk_level,
+            "summary": "Hidden operator-only baseline helper; not available through model-facing tool_detail.",
+            "guidance": (
+                "Search for generic visible tools and build the proof path through local_file_write_artifact, "
+                "python_probe_runner, kali_bash_exec/status/kill, target_shell_command, or framework tools."
+            ),
+        }
+    descriptor = registry_to_mcp_tools(registry, phase=None, include_bootstrap=False, index_only=False)
+    mcp_descriptor = next((item for item in descriptor if item.get("name") == tool_id), {})
+    return {
+        "id": tool.id,
+        "binary": tool.binary,
+        "category": tool.category,
+        "phases": list(tool.phases),
+        "risk_level": tool.risk_level,
+        "timeout_seconds": tool.timeout_seconds,
+        "input_schema": dict(tool.input_schema),
+        "output_parser": tool.output_parser,
+        "min_mode": tool.min_mode,
+        "direct_execution_from_mode": tool.direct_execution_from_mode,
+        "requires_human_gate": tool.requires_human_gate,
+        "requires_policy_decision": tool.requires_policy_decision,
+        "requires_adapter": tool.requires_adapter,
+        "requires_review": tool.requires_review,
+        "policy": dict(tool.policy),
+        "notes": tool.notes,
+        "retry_strategies": list(tool.retry_strategies),
+        "mcp_descriptor": mcp_descriptor,
+    }
+
+
+def mcp_server_capabilities() -> dict[str, Any]:
+    return {
+        "protocolVersion": MCP_PROTOCOL_VERSION,
+        "serverInfo": {"name": "netsec-agent", "version": "0.1.0"},
+        "capabilities": {
+            "tools": {"listChanged": False},
+            "resources": {"listChanged": False},
+            "prompts": {"listChanged": False},
+            "logging": {},
+        },
+    }
+
+
+def mcp_static_resources() -> list[dict[str, Any]]:
+    return [
+        {
+            "uri": "netsec://tool-inventory",
+            "name": "Kali tool inventory",
+            "description": "Known Kali tools, availability, and registry adapter coverage.",
+            "mimeType": "application/json",
+        },
+        {
+            "uri": "netsec://tool-registration-templates",
+            "name": "Reviewed tool registration templates",
+            "description": "Known safe adapter templates that can be enabled through the runtime tool registry.",
+            "mimeType": "application/json",
+        },
+        {
+            "uri": "netsec://skills",
+            "name": "NetSec Agent skills",
+            "description": "Runtime-loadable skill memories exported from prior runs.",
+            "mimeType": "application/json",
+        },
+        {
+            "uri": "netsec://run-index",
+            "name": "Latest run index",
+            "description": "Summaries of recent run directories, checkpoint readiness, and session metadata.",
+            "mimeType": "application/json",
+        },
+        {
+            "uri": "netsec://current-session",
+            "name": "Current session snapshot",
+            "description": "Loaded session index, transcript tail, checkpoints, and replay summary for the most recent run.",
+            "mimeType": "application/json",
+        },
+        {
+            "uri": "netsec://current-context",
+            "name": "Current decision context",
+            "description": "Latest compact decision context snapshot for the most recent run.",
+            "mimeType": "application/json",
+        },
+    ]
+
+
+def mcp_runtime_resources(*, config_path: str | Path, tools_path: str | Path) -> dict[str, Any]:
+    config = load_app_config(config_path)
+    registry = ToolRegistry.from_file(tools_path)
+    output_root = Path(config.run.output_dir)
+    runs = _summarize_runs(output_root)
+    latest = runs[0] if runs else None
+    latest_run_id = str(latest["run_id"]) if latest else ""
+    latest_session = _load_session_for_run(output_root, latest_run_id) if latest_run_id else None
+
+    resources = mcp_resource_descriptors(config_path=config_path, tools_path=tools_path)
+    contents = []
+    for resource in resources:
+        content = mcp_resource_content(
+            str(resource.get("uri") or ""),
+            config_path=config_path,
+            tools_path=tools_path,
+            registry=registry,
+        )
+        if content is not None:
+            contents.append(content)
+
+    return {
+        "resources": resources,
+        "contents": contents,
+        "tool_inventory": discover_known_tools(registry),
+        "run_index": {
+            "output_root": str(output_root),
+            "run_count": len(runs),
+            "latest_run_id": latest_run_id,
+            "runs": runs,
+        },
+        "latest_session": _session_runtime_summary(latest_session, latest_run_id),
+    }
+
+
+def mcp_resource_descriptors(*, config_path: str | Path, tools_path: str | Path) -> list[dict[str, Any]]:
+    _ = tools_path
+    _ = config_path
+    return list(mcp_static_resources())
+
+
+def mcp_resource_content(
+    uri: str,
+    *,
+    config_path: str | Path,
+    tools_path: str | Path,
+    registry: ToolRegistry | None = None,
+) -> dict[str, Any] | None:
+    config = load_app_config(config_path)
+    registry = registry or ToolRegistry.from_file(tools_path)
+    output_root = Path(config.run.output_dir)
+
+    if uri == "netsec://tool-inventory":
+        return {
+            "uri": uri,
+            "mimeType": "application/json",
+            "text": json.dumps(discover_known_tools(registry), ensure_ascii=False, indent=2),
+        }
+    if uri == "netsec://tool-registration-templates":
+        return {
+            "uri": uri,
+            "mimeType": "application/json",
+            "text": json.dumps(
+                {
+                    "templates": registration_templates_for_available_tools(
+                        registry,
+                        include_registered=True,
+                        require_available=False,
+                    ),
+                    "policy": (
+                        "Known templates may be enabled at runtime through tool_registration_enable. "
+                        "Unknown binaries require developer review and must not be executed through raw shell."
+                    ),
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+        }
+    if uri == "netsec://skills":
+        config = load_app_config(config_path)
+        output_root = Path(config.run.output_dir)
+        skills_root = _skills_root(output_root)
+        return {
+            "uri": uri,
+            "mimeType": "application/json",
+            "text": json.dumps({"skills": load_skill_memory(skills_root=skills_root, max_skills=20)}, ensure_ascii=False, indent=2),
+        }
+    if uri == "netsec://run-index":
+        config = load_app_config(config_path)
+        output_root = Path(config.run.output_dir)
+        return {
+            "uri": uri,
+            "mimeType": "application/json",
+            "text": json.dumps(
+                {
+                    "output_root": str(output_root),
+                    "run_count": len(_summarize_runs(output_root)),
+                    "runs": _summarize_runs(output_root),
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+        }
+    if uri == "netsec://current-session":
+        latest = _latest_session(output_root)
+        if latest is None:
+            return {
+                "uri": uri,
+                "mimeType": "application/json",
+                "text": json.dumps({"current_session": None}, ensure_ascii=False, indent=2),
+            }
+        run_id, session = latest
+        return {
+            "uri": uri,
+            "mimeType": "application/json",
+            "text": json.dumps(
+                {
+                    "run_id": run_id,
+                    "session_index": session.load_session_index(),
+                    "session_recap": session.load_recap(),
+                    "checkpoints": session.list_checkpoint_summaries(),
+                    "transcript_tail": session.load_transcript()[-40:],
+                    "replay_summary": session.build_replay_summary(limit=20),
+                    "runtime_snapshots": session.load_runtime_snapshots(),
+                    "metasploit_state": session.load_metasploit_state(),
+                    "kali_shell_state": session.load_kali_shell_state(),
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+        }
+    if uri == "netsec://current-context":
+        latest = _latest_session(output_root)
+        if latest is None:
+            return {
+                "uri": uri,
+                "mimeType": "application/json",
+                "text": json.dumps({"current_context": None}, ensure_ascii=False, indent=2),
+            }
+        run_id, session = latest
+        context_snapshot = session.load_context_snapshot()
+        return {
+            "uri": uri,
+            "mimeType": "application/json",
+            "text": json.dumps(
+                {
+                    "run_id": run_id,
+                    "context_snapshot": context_snapshot,
+                    "context_budget": context_snapshot.get("context_budget", {}) if isinstance(context_snapshot, dict) else {},
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+        }
+    return None
+
+
+def mcp_prompt_descriptors(*, config_path: str | Path, tools_path: str | Path) -> list[dict[str, Any]]:
+    _ = config_path
+    _ = tools_path
+    return [
+        {
+            "name": "netsec-run-brief",
+            "title": "NetSec run brief",
+            "description": "Summarize the current run scope, phase, and latest context for operator handoff.",
+            "arguments": [],
+        },
+        {
+            "name": "netsec-skill-brief",
+            "title": "NetSec skill brief",
+            "description": "Summarize reusable skill guidance for the current run and selected target.",
+            "arguments": [],
+        },
+        {
+            "name": "netsec-metasploit-brief",
+            "title": "NetSec Metasploit brief",
+            "description": "Summarize the latest persisted Metasploit RPC/session state.",
+            "arguments": [],
+        },
+        {
+            "name": "netsec-trace-brief",
+            "title": "NetSec trace brief",
+            "description": "Summarize recent model turns, tool calls, failures, gates, checkpoints, and skill recommendations.",
+            "arguments": [],
+        },
+        {
+            "name": "netsec-tool-service-brief",
+            "title": "NetSec tool service brief",
+            "description": "Explain the capability-level Kali tool service, registration templates, and policy boundaries.",
+            "arguments": [],
+        },
+    ]
+
+
+def mcp_prompt_content(
+    name: str,
+    *,
+    config_path: str | Path,
+    tools_path: str | Path,
+    registry: ToolRegistry | None = None,
+) -> dict[str, Any] | None:
+    config = load_app_config(config_path)
+    output_root = Path(config.run.output_dir)
+    if name == "netsec-tool-service-brief":
+        registry = registry or ToolRegistry.from_file(tools_path)
+        return {
+            "name": name,
+            "messages": [
+                {
+                    "role": "assistant",
+                    "content": json.dumps(
+                        {
+                            "tool_service": {
+                                "kind": "capability_level_kali_tool_service",
+                                "call_path": "LLM -> MCP tools/list schema -> MCP tools/call -> registry -> policy -> executor -> parser -> evidence/session",
+                                "cache_pattern": (
+                                    "The main Agent prompt keeps a stable prefix and append-only deltas. "
+                                    "Use tool_search/tool_detail/resource_read instead of expecting all schemas, state, or raw evidence in every turn."
+                                ),
+                                "not_allowed": [
+                                    "raw /usr/bin exposure",
+                                    "bypassing registered adapters or registered shell tools",
+                                    "bypassing scope/mode/gate policy",
+                                ],
+                                "shell_tools": {
+                                    "kali_bash_exec": (
+                                        "Persistent Kali operator shell for setup, dependency installation, helper scripts, "
+                                        "payload wrappers, listeners, PoC iteration, and before/after target proof. "
+                                        "Use kali_bash_status/kali_bash_kill for background jobs."
+                                    ),
+                                    "local_shell_command": (
+                                        "One-shot Kali-side execution surface for simple setup or inspection commands; "
+                                        "prefer kali_bash_exec when state, cwd/env, stdin, background jobs, or iterative scripts matter."
+                                    ),
+                                    "target_shell_command": (
+                                        "Target-evidence execution surface when explicit target metadata helps "
+                                        "produce L4/L5 proof; still executed through MCP tools/call."
+                                    ),
+                                },
+                            },
+                            "inventory": discover_known_tools(registry),
+                            "registration_templates": registration_templates_for_available_tools(
+                                registry,
+                                include_registered=True,
+                                require_available=False,
+                            ),
+                        },
+                        ensure_ascii=False,
+                        indent=2,
+                    ),
+                }
+            ],
+        }
+    latest = _latest_session(output_root)
+    if latest is None:
+        return {
+            "name": name,
+            "messages": [
+                {
+                    "role": "assistant",
+                    "content": "No run is available yet. Start a run first, then request the prompt again.",
+                }
+            ],
+        }
+    run_id, session = latest
+    state_index = session.load_session_index()
+    if name == "netsec-run-brief":
+        return {
+            "name": name,
+            "messages": [
+                {
+                    "role": "assistant",
+                    "content": json.dumps(
+                        {
+                            "run_id": run_id,
+                            "session_index": state_index,
+                            "latest_context": session.load_context_snapshot(),
+                            "latest_recap": session.load_recap(),
+                            "latest_checkpoint": session.load_latest_checkpoint(),
+                        },
+                        ensure_ascii=False,
+                        indent=2,
+                    ),
+                }
+            ],
+        }
+    if name == "netsec-skill-brief":
+        skills_root = _skills_root(output_root)
+        return {
+            "name": name,
+            "messages": [
+                {
+                    "role": "assistant",
+                    "content": json.dumps(
+                        {
+                            "run_id": run_id,
+                            "skills": load_skill_memory(skills_root=skills_root, max_skills=8),
+                        },
+                        ensure_ascii=False,
+                        indent=2,
+                    ),
+                }
+            ],
+        }
+    if name == "netsec-metasploit-brief":
+        return {
+            "name": name,
+            "messages": [
+                {
+                    "role": "assistant",
+                    "content": json.dumps(
+                        {
+                            "run_id": run_id,
+                            "metasploit_state": session.load_metasploit_state(),
+                        },
+                        ensure_ascii=False,
+                        indent=2,
+                    ),
+                }
+            ],
+        }
+    if name == "netsec-trace-brief":
+        return {
+            "name": name,
+            "messages": [
+                {
+                    "role": "assistant",
+                    "content": json.dumps(
+                        {
+                            "run_id": run_id,
+                            "replay_summary": session.build_replay_summary(limit=12),
+                        },
+                        ensure_ascii=False,
+                        indent=2,
+                    ),
+                }
+            ],
+        }
+    return None
+
+
+def _tool_annotations(registry: ToolRegistry, tool_id: str) -> dict[str, Any]:
+    tool = registry.get(tool_id)
+    read_only = tool.risk_level in {"low"} and not tool.requires_human_gate
+    destructive = tool.risk_level in {"critical"} or tool.requires_human_gate
+    return {
+        "title": _title_from_tool_id(tool.id),
+        "readOnlyHint": read_only,
+        "destructiveHint": destructive,
+        "openWorldHint": False,
+        "category": tool.category,
+        "riskLevel": tool.risk_level,
+        "phases": list(tool.phases),
+        "requiresHumanGate": tool.requires_human_gate,
+        "requiresPolicyDecision": tool.requires_policy_decision,
+    }
+
+
+def _bootstrap_annotations(tool_id: str) -> dict[str, Any]:
+    return {
+        "title": _title_from_tool_id(tool_id),
+        "readOnlyHint": tool_id != "tool_call",
+        "destructiveHint": False,
+        "openWorldHint": False,
+        "category": "mcp_bootstrap",
+        "riskLevel": "low",
+        "requiresHumanGate": False,
+        "requiresPolicyDecision": False,
+    }
+
+
+def _registry_index_tools(registry: ToolRegistry, *, phase: str | None = None) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    for tool in registry.list(phase=phase, include_hidden=False):
+        items.append(
+            {
+                "function": {
+                    "name": tool.id,
+                    "description": f"{tool.category}; risk={tool.risk_level}; detail via tool_detail.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "reason": {
+                                "type": "string",
+                                "description": "Why this capability is relevant. Use tool_detail for full schema before direct execution.",
+                            }
+                        },
+                        "required": ["reason"],
+                        "additionalProperties": True,
+                    },
+                }
+            }
+        )
+    return items
+
+
+def _tokenize(text: str) -> list[str]:
+    return [part.lower() for part in str(text).replace("_", " ").replace("-", " ").split() if part.strip()]
+
+
+CONTEXT_CONCEPT_IDS = {
+    "attack_path_manager",
+    "primary_control_path",
+    "attack_surface_queue",
+    "risk_mode_policy",
+    "control_proof_sequence",
+    "kali_shell_workspace",
+    "working_window",
+    "runtime_delta",
+}
+
+
+def _unknown_tool_payload(tool_id: str, registry: ToolRegistry) -> dict[str, Any]:
+    terms = _tokenize(tool_id)
+    suggestions = search_registered_tools(registry, query=" ".join(terms), limit=6) if terms else []
+    conceptual = tool_id in CONTEXT_CONCEPT_IDS
+    if conceptual:
+        error = (
+            f"{tool_id} is runtime context, not a callable tool. "
+            "Read it from netsec://current-context or use its guidance to choose a real registered tool."
+        )
+    else:
+        error = f"Unknown tool_id: {tool_id}. It is not registered and is not an MCP bootstrap tool."
+    return {
+        "type": "unknown_tool_call",
+        "tool_id": tool_id,
+        "error": error,
+        "summary": (
+            f"Invalid tool selection: {tool_id} is not callable. "
+            "Use tool_search/tool_detail/resource_read, then execute a registered tool through tool_call."
+        ),
+        "conceptual_context_id": conceptual,
+        "suggested_bootstrap_tools": ["tool_search", "tool_detail", "resource_read", "prompt_get", "tool_call"],
+        "suggested_registered_tools": suggestions,
+        "retry_guidance": (
+            "Do not retry the same unknown tool_id. If you need state, call resource_read with "
+            "netsec://current-context or netsec://current-session. If you need an action, call tool_search "
+            "or tool_detail and then tool_call with a registered tool_id."
+        ),
+    }
+
+
+def _safe_artifact_name(value: str) -> str:
+    safe = "".join(ch if ch.isalnum() or ch in {"-", "_"} else "_" for ch in str(value).strip())
+    return safe[:80] or "unknown"
+
+
+def _bounded_int(value: Any, *, default: int, minimum: int, maximum: int) -> int:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        parsed = default
+    return max(minimum, min(maximum, parsed))
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def _bootstrap_command(tool_id: str, arguments: dict[str, Any]) -> list[str]:
+    if tool_id == "tool_call":
+        return ["mcp", "tools/call", str(arguments.get("tool_id") or "")]
+    if tool_id == "resource_read":
+        return ["mcp", "resources/read", str(arguments.get("uri") or "")]
+    if tool_id == "prompt_get":
+        return ["mcp", "prompts/get", str(arguments.get("name") or "")]
+    if tool_id == "tool_detail":
+        return ["mcp", "tool/detail", str(arguments.get("tool_id") or "")]
+    return ["mcp", "tool/search", str(arguments.get("query") or "")]
+
+
+def _bootstrap_decision(tool_id: str, arguments: dict[str, Any]) -> PolicyDecision:
+    return PolicyDecision(
+        Decision.ALLOW,
+        ("Allowed by MCP bootstrap service; nested tool_call still evaluates registered tool policy.",),
+        ToolCall(tool_id, dict(arguments), reason=str(arguments.get("reason") or "mcp bootstrap")),
+    )
+
+
+def _bootstrap_summary(tool_id: str, payload: dict[str, Any], *, status: str) -> str:
+    if status != "success":
+        return str(payload.get("error") or f"{tool_id} failed")
+    if tool_id == "tool_search":
+        return f"Tool search returned {len(payload.get('results') or [])} result(s)."
+    if tool_id == "tool_detail":
+        tool = payload.get("tool") if isinstance(payload.get("tool"), dict) else {}
+        return f"Loaded tool detail for {tool.get('id', '')}."
+    if tool_id == "resource_read":
+        resource = payload.get("resource") if isinstance(payload.get("resource"), dict) else {}
+        return f"Read MCP resource {resource.get('uri', '')}."
+    if tool_id == "prompt_get":
+        prompt = payload.get("prompt") if isinstance(payload.get("prompt"), dict) else {}
+        return f"Loaded MCP prompt {prompt.get('name', '')}."
+    if tool_id == "tool_call":
+        return f"Executed nested registered tool {payload.get('tool_id', '')} through MCP tool_call."
+    return f"{tool_id} completed."
+
+
+def _compact_nested_tool_result(structured: Any) -> dict[str, Any]:
+    if not isinstance(structured, dict):
+        return {}
+    output = structured.get("output") if isinstance(structured.get("output"), dict) else {}
+    decision = structured.get("policy_decision") if isinstance(structured.get("policy_decision"), dict) else {}
+    tool = structured.get("tool") if isinstance(structured.get("tool"), dict) else {}
+    parsed = output.get("parsed_findings") if isinstance(output.get("parsed_findings"), list) else []
+    return {
+        "tool": {
+            "id": tool.get("id") or output.get("tool_id"),
+            "category": tool.get("category"),
+            "risk_level": tool.get("risk_level"),
+            "requires_human_gate": tool.get("requires_human_gate"),
+            "hidden": tool.get("hidden"),
+        },
+        "policy_decision": {
+            "decision": decision.get("decision"),
+            "reasons": list(decision.get("reasons") or [])[:4],
+        },
+        "output": {
+            "tool_id": output.get("tool_id"),
+            "status": output.get("status"),
+            "returncode": output.get("returncode"),
+            "summary": _compact_text(output.get("summary") or output.get("stderr") or "", limit=500),
+            "stderr_preview": _compact_text(output.get("stderr") or "", limit=300),
+            "artifact_paths": list(output.get("artifact_paths") or [])[:4],
+            "parsed_findings": compact_findings_for_prompt(parsed, limit=6),
+        },
+        "run_dir": structured.get("run_dir"),
+    }
+
+
+def _structured_output_payload(output: ToolOutput) -> dict[str, Any]:
+    return {
+        "tool_id": output.tool_id,
+        "command": list(output.command[:8]),
+        "status": output.status,
+        "returncode": output.returncode,
+        "stdout": _compact_text(output.stdout, limit=MAX_STRUCTURED_OUTPUT_TEXT_CHARS),
+        "stdout_chars": len(output.stdout or ""),
+        "stderr": _compact_text(output.stderr, limit=MAX_STRUCTURED_OUTPUT_TEXT_CHARS),
+        "stderr_chars": len(output.stderr or ""),
+        "started_at": output.started_at,
+        "ended_at": output.ended_at,
+        "artifact_paths": list(output.artifact_paths[:6]),
+        "parsed_findings": compact_findings_for_prompt(output.parsed_findings, limit=6),
+        "summary": _compact_text(output.summary, limit=800),
+        "request_arguments": _compact_mapping(output.request_arguments),
+        "detail_rule": "Full stdout/stderr and uncompressed findings are stored in evidence artifacts/session, not repeated through MCP structuredContent.",
+    }
+
+
+def _redacted_mapping(arguments: dict[str, Any]) -> dict[str, Any]:
+    redacted: dict[str, Any] = {}
+    for key, value in arguments.items():
+        if any(secret in str(key).lower() for secret in ("pass", "password", "token", "secret", "key")):
+            redacted[key] = "***REDACTED***"
+        elif isinstance(value, dict):
+            redacted[key] = _redacted_mapping(value)
+        else:
+            redacted[key] = value
+    return redacted
+
+
+def _compact_mapping(arguments: dict[str, Any]) -> dict[str, Any]:
+    compact: dict[str, Any] = {}
+    for index, (key, value) in enumerate((arguments or {}).items()):
+        if index >= 12:
+            compact["..."] = f"{len(arguments) - 12} more key(s)"
+            break
+        if isinstance(value, dict):
+            compact[str(key)] = _compact_mapping(value)
+        elif isinstance(value, (list, tuple, set)):
+            compact[str(key)] = [_compact_text(item, limit=160) for item in list(value)[:8]]
+            if len(value) > 8:
+                compact[str(key)].append(f"...[{len(value) - 8} more item(s)]")
+        else:
+            compact[str(key)] = _compact_text(value, limit=220)
+    return compact
+
+
+def _compact_text(value: Any, *, limit: int) -> str:
+    text = " ".join(str(value or "").split())
+    if len(text) <= limit:
+        return text
+    return text[: limit - 15].rstrip() + " ...[truncated]"
+
+
+def _title_from_tool_id(tool_id: str) -> str:
+    return " ".join(part.capitalize() for part in tool_id.split("_"))
+
+
+def _skills_root(output_root: Path) -> Path:
+    sibling = output_root.parent / "skills"
+    return sibling if sibling.exists() else output_root / "skills"
+
+
+def _summarize_runs(output_root: Path) -> list[dict[str, Any]]:
+    if not output_root.exists():
+        return []
+    records: list[dict[str, Any]] = []
+    for run_dir in sorted((path for path in output_root.iterdir() if path.is_dir()), key=lambda path: path.stat().st_mtime_ns, reverse=True):
+        run_id = run_dir.name
+        state_path = run_dir / "run-state.json"
+        session = _load_session_for_run(output_root, run_id)
+        state: dict[str, Any] = {}
+        if state_path.exists():
+            try:
+                state = json.loads(state_path.read_text(encoding="utf-8"))
+            except json.JSONDecodeError:
+                state = {}
+        intent = state.get("intent") if isinstance(state.get("intent"), dict) else {}
+        summary = state.get("summary") if isinstance(state.get("summary"), dict) else {}
+        index = session.load_session_index() if session is not None and session.has_session_data() else {}
+        records.append(
+            {
+                "run_id": run_id,
+                "path": str(run_dir),
+                "updated_at": index.get("updated_at") or state.get("updated_at") or "",
+                "mode": str(intent.get("mode") or index.get("mode") or ""),
+                "planner": str(intent.get("planner") or index.get("planner") or ""),
+                "phase": str(state.get("phase") or index.get("latest_phase") or ""),
+                "target": str(state.get("selected_target") or index.get("selected_target") or ""),
+                "turn_count": int(index.get("turn_count", 0) or 0),
+                "checkpoint_count": int(index.get("checkpoint_count", 0) or 0),
+                "resume_ready": bool(index.get("resume_ready", False)),
+                "latest_checkpoint": str(index.get("latest_checkpoint") or ""),
+                "latest_step_index": int(index.get("latest_step_index", 0) or 0),
+                "l1_discovery": bool(summary.get("l1_discovery", False)),
+                "l2_hypothesis": bool(summary.get("l2_hypothesis", False)),
+                "l3_validation": bool(summary.get("l3_validation", False)),
+                "report_path": str(run_dir / "report.md") if (run_dir / "report.md").exists() else "",
+                "session_path": str(run_dir / "session" / "session.json") if (run_dir / "session" / "session.json").exists() else "",
+                "has_state": state_path.exists(),
+                "has_session": bool(session and session.has_session_data()),
+            }
+        )
+    records.sort(key=lambda item: (str(item.get("updated_at") or ""), str(item.get("run_id") or "")), reverse=True)
+    return records
+
+
+def _latest_session(output_root: Path) -> tuple[str, SessionStore] | None:
+    runs = _summarize_runs(output_root)
+    if not runs:
+        return None
+    run_id = str(runs[0].get("run_id") or "")
+    if not run_id:
+        return None
+    session = _load_session_for_run(output_root, run_id)
+    if session is None:
+        return None
+    return run_id, session
+
+
+def _load_session_for_run(output_root: Path, run_id: str) -> SessionStore | None:
+    run_dir = output_root / run_id
+    if not run_dir.exists():
+        return None
+    session = SessionStore.open_existing(run_dir, run_id)
+    return session if session.has_session_data() else None
+
+
+def _session_runtime_summary(session: SessionStore | None, run_id: str) -> dict[str, Any]:
+    if session is None:
+        return {"run_id": run_id, "has_session": False}
+    return {
+        "run_id": run_id,
+        "has_session": True,
+        "session_index": session.load_session_index(),
+        "resume_ready": bool(session.load_session_index().get("resume_ready", False)),
+        "checkpoint_count": len(session.list_checkpoint_summaries()),
+    }

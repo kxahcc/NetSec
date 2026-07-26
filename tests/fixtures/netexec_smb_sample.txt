@@ -1,0 +1,1 @@
+SMB         192.168.78.130 445    WIN-TARGET-01  [*] Windows Server 2022 Standard Evaluation (name:WIN-TARGET-01) (signing:True) (SMBv1:False)
