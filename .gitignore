@@ -11,5 +11,4 @@ artifacts/runs/
 
 .env
 *.local
-.claude/
 /lab/
