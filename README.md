@@ -39,11 +39,7 @@ React Web
 
 ## 快速开始
 
-完整产品验证环境是 Kali。Windows 主要用于开发、静态验证和 SQLite fallback 测试。
-
-### Kali
-
-把当前项目目录复制到 Kali，排除 `.venv`、`runtime`、`artifacts`、`output`、`apps/web/node_modules` 和其他本机生成物。不要删除本地 `ref/`；Kali 不需要时只省略传输。
+项目按 Kali 单机环境部署。完整 bootstrap 会准备 Python 环境、构建 Web、启动 Knowledge 数据栈并生成本地运行配置。
 
 ```bash
 cd ~/netsec
@@ -59,21 +55,6 @@ ssh -L 8000:127.0.0.1:8000 kali@<KALI_IP>
 ```
 
 数据库、Ollama、MCP、原生安全工具、Knowledge 导入和端到端验收步骤见 [Kali 部署与人工验证指南](docs/Kali部署与人工验证指南.md)。
-
-### Windows 开发验证
-
-```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -U pip
-python -m pip install -r requirements.txt
-python -m pip install -e .
-npm.cmd --prefix apps/web install
-npm.cmd --prefix apps/web run build
-python -m netsec_control_plane --host 127.0.0.1 --port 8000
-```
-
-Windows 上未准备 PostgreSQL、OpenSearch、Neo4j、Ollama 或 Kali 二进制时，相关状态会显示未启用或不可用。这不等同于 Kali 完整环境验证通过。
 
 ## 首次 Web 配置
 
@@ -118,23 +99,27 @@ tests/                 单元、契约和部署验证
 
 ## 验证
 
-常用静态和工程验证：
+常用工程验证：
 
-```powershell
+```bash
+source .venv/bin/activate
 python -m compileall -q agent services packages tests
 python -m pytest -q
-npm.cmd --prefix apps/web run check:i18n
-npm.cmd --prefix apps/web run typecheck
-npm.cmd --prefix apps/web run build
+npm --prefix apps/web run check:i18n
+npm --prefix apps/web run typecheck
+npm --prefix apps/web run build
 ```
 
-Kali 发布前聚焦验证：
+检查 Kali 工具和部署脚本：
 
-```powershell
-powershell -ExecutionPolicy Bypass -File deploy/scripts/host/prepare-v2-kali-release.ps1 -SkipPackage -AllowDirty
+```bash
+bash deploy/scripts/kali/check-tooling.sh --json
+for script in deploy/scripts/kali/*.sh; do
+  bash -n "$script"
+done
 ```
 
-Windows 验证证明工程和理论流程可进入 Kali，不代表真实 Provider、数据栈、MCP、Kali 工具和授权目标已经完成实机验收。
+静态检查通过后，仍需在 Web 中验证真实 Provider、Knowledge 数据栈、MCP、原生工具和授权目标上的完整任务流程。
 
 ## 文档
 
