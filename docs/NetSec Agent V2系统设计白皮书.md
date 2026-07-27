@@ -12,7 +12,18 @@ NetSec Agent V2 是面向授权安全测试的长任务 Agent 平台。系统的
 - Knowledge、Skills、工具观察和报告共享统一引用体系，避免上下文中出现无法追溯的结论。
 - Web UI 是正式产品入口；CLI 只承担安装、维护、诊断和离线回放。
 
-V2 不兼容 V1 的旧风险模式、旧任务状态和旧配置语义。仓库中的 V1 文档仅作为本地历史资料保留，不参与产品运行。
+系统的增量不依赖某一个扫描器或某一种模型，而在于把原本分散的测试环节组织成可持续推进的决策系统：
+
+| 设计问题 | 选择 | 直接作用 |
+| --- | --- | --- |
+| 安全测试路径会随观察结果变化 | 使用状态图和条件边，而不是固定命令序列 | 允许修复、回退、分支和跨阶段路由 |
+| 模型擅长决策但不适合作为安全边界 | LLM 负责计划，确定性服务负责 Scope、Policy 和 Evidence | 保留 Agent 自主性，同时让关键约束可验证 |
+| 工具输出庞大且生命周期不同 | 使用 ToolResultEnvelope、artifact 和 freshness | 防止旧结果、长输出和无来源结论污染上下文 |
+| 背景事实、操作方法和执行能力性质不同 | 分离 Knowledge、Skills、原生 Tool 与 MCP | 让上下文可按需组合，而不是一次性全部注入 |
+| 长任务会中断并产生替代路径 | 持久化 Mission、Conversation、Checkpoint 和 Fork | 支持恢复和对比不同验证策略 |
+| 漏洞结论需要逐级证明 | 使用 proof-loop 和 Evidence Judge | 把工具命中、候选、验证和影响证明分开 |
+
+设计重点不是让模型执行更多动作，而是让每个动作都能说明依据、目标、预期证据和失败后的处理方式。
 
 ## 2. 总体架构
 
@@ -78,6 +89,10 @@ Browser
 
 ## 4. 两阶段测试模型
 
+两阶段划分来自安全测试中两个性质不同的问题。资产阶段首先回答“哪些对象属于授权范围、它们之间是什么关系、哪些入口值得继续”；Host 阶段再回答“某个明确目标上的假设能否被现场证据证明”。如果把两者放在一个连续扫描循环中，候选域名、共享基础设施和第三方服务容易被误当成可主动验证目标，多个 Host 的证据也容易混在一起。
+
+Stage 1 与 Stage 2 因此不是简单的前后页面，而是两个证据和风险边界。二者通过版本化 PentestHandoff 交换已批准目标、服务观察、候选假设、Knowledge citation、Skill refs 和 Evidence refs。
+
 ### 4.1 Stage 1：资产与 Web 攻击面
 
 Stage 1 接受域名、URL、CIDR、ASN、IP 或 Web/API 入口。它负责：
@@ -128,6 +143,8 @@ Evidence Judge 在每轮关键决策后校准证据。证据不足且可修复�
 
 ## 5. LangGraph 执行主干
 
+安全测试编排不能只表达“节点 A 完成后运行节点 B”。它还需要表达等待用户、证据不足、工具失败、旧观察失效、直接进入 Host、返回修复、从 Checkpoint 分叉等条件。LangGraph 在这里承担的是持久状态机，而不是替代 Agent 决策。
+
 全局图包含九个产品节点：
 
 | 节点 | 角色 | 主要输出 |
@@ -145,6 +162,8 @@ Evidence Judge 在每轮关键决策后校准证据。证据不足且可修复�
 `NetSecGraphExecutionRuntime` 统一管理 compiled graph、Graph Run、thread/branch、Checkpoint、Resume、Fork 和 Mission/Conversation 映射。单机产品默认使用内嵌 `AgentWorkerDaemon` 领取 Runtime Task；外部 worker 仅用于进程隔离或长期守护，不能与内嵌 worker 同时竞争同一队列。
 
 维护 worker 只负责索引、刷新和投影等后台任务，不替代 Agent 的 LLM tool-loop，也不伪造 Stage 1 或 Host 结果。
+
+图节点定义阶段职责和状态契约，模型决定节点内部的计划、工具选择和修复方向。这样既避免把测试路径写成僵硬 playbook，也避免让一段自由对话承担任务状态机的职责。
 
 ## 6. LLM 与上下文装配
 
@@ -175,7 +194,24 @@ LiteLLM 是统一模型后端依赖，不是可选插件。Web 配置默认模�
 
 长输出不会完整塞入模型上下文。系统保留摘要、关键事实、结构化字段、Evidence 引用和 `artifact_uri`；模型需要细节时再通过资源读取工具执行 head、tail、range、grep 或 JSONPath。
 
+### 6.3 决策上下文的四种来源
+
+Context Assembly 刻意保留四种不同来源，而不是将它们合并成一段“增强 Prompt”：
+
+| 来源 | 提供什么 | 生命周期 | 使用约束 |
+| --- | --- | --- | --- |
+| Knowledge | 可引用的技术事实、标准和关系 | 跨任务长期维护 | 只能辅助推理，不能证明当前目标状态 |
+| Skills | 测试方法、步骤、判断条件和失败边界 | 插件长期存在，经验经审核发布 | 按需或由用户强制加载，不携带旧 Evidence |
+| Tool/MCP Catalog | 当前可调用能力及其 schema | 随环境和审核状态变化 | 受角色、阶段、Scope 和风险策略限制 |
+| Observation/Evidence | 当前任务的现场结果和判定依据 | 绑定 Mission、Conversation 和 Host Run | 才能支持目标结论，旧结果可失效或被替代 |
+
+一次典型决策会先从 Observation 识别信息缺口，再检索 Knowledge 形成候选解释，搜索 Skill 获取验证方法，最后选择原生 Tool 或已审核 MCP Tool 执行。新结果回到 Evidence Judge；成功方法可以脱敏后沉淀为 Experience Skill，但不会反向把旧结论写成新任务事实。
+
+这种分层解决了三个常见问题：把公开资料当成漏洞证据、把整个技能库塞入上下文、以及把外部工具接入等同于无限制执行。
+
 ## 7. 工具体系
+
+工具层的设计目标是让模型看到真实能力，同时把执行边界放在结构化契约中。完全隐藏高风险能力会限制规划；直接开放裸命令又无法稳定校验目标、参数和证据。因此系统公开能力语义，在执行前动态判断风险。
 
 ### 7.1 四层能力
 
@@ -240,6 +276,8 @@ LiteLLM 是统一模型后端依赖，不是可选插件。Web 配置默认模�
 
 ## 9. Knowledge、RAG 与知识图谱
 
+Knowledge 的作用不是给模型增加一段背景文本，而是提供可维护、可引用、可失效的长期事实层。模型参数中的知识无法确认版本，聊天中的资料无法跨任务治理，简单向量库也难以表达文档生命周期和实体关系，因此系统把原始对象、权威版本、检索投影和图谱投影分开管理。
+
 ### 9.1 数据职责
 
 | 组件 | 权威职责 |
@@ -286,7 +324,11 @@ Agent 根据当前节点生成受约束查询，可执行 Query Rewrite、术语
 
 Knowledge、联网资料和 MCP 公共情报统一标记为 `source=knowledge`、`evidence_eligible=false`。只有绑定批准目标且来自实际工具执行的现场结果才可标记为 `source=observation`。Evidence Judge 和报告生成器必须保留此区分。
 
+这条边界使 RAG 可以积极参与假设生成和工具选择，却不会因为检索到一篇 CVE 文档就把当前目标判定为存在漏洞。
+
 ## 10. Skills 设计
+
+Skill 保存的是“如何做”，Knowledge 保存的是“已知什么”。测试方法通常包含操作顺序、前置条件、验证标准和失败分支，用文档 chunk 检索很难保持完整步骤；反过来，把标准、CVE 和产品资料都写成 Skill，又会使方法目录膨胀并失去版本管理。因此二者使用不同生命周期和加载方式。
 
 系统只维护两类 Skill：
 
@@ -307,7 +349,11 @@ Skill 工具语义：
 
 用户在任务开始前选择的 Skill 属于 forced context，不会被自动卸载。Experience Skill 不默认进入 Agent 自动搜索目录，避免把特定目标经验误用为通用事实。旧任务 Evidence 不会随 Skill 迁移到新任务。
 
+技能插件提供跨目标的通用方法；Experience Skill 保存从成功 proof-loop 中提炼的局部经验。后者需要用户审核，是因为自动沉淀必须去除目标、凭据和偶然环境条件，并明确哪些步骤可以复用、哪些结论必须重新验证。
+
 ## 11. MCP 设计
+
+MCP 是外部能力边界，不是另一套 Knowledge 或 Skill 格式。它适合接入独立部署、由其他团队维护或运行时动态变化的服务；原生 Tool Runtime 则适合产品直接维护、需要稳定 parser 和执行策略的 Kali 能力。
 
 MCP 用于连接系统外部的工具服务，不替代原生 Tool Runtime。连接器配置包括 transport、启动命令、允许角色、允许阶段、密钥白名单、风险和 schema review 状态。
 
@@ -324,7 +370,11 @@ connector configured
 
 Kali 默认准备 GitHub Security、CVE 和 OSINT 三个 stdio connector，但具体 Tool 必须 probe 后审核。子进程只接收该 connector 允许的环境变量，模型 API Key 不会透传。MCP 公共情报按 Knowledge 处理，不能自动升级为目标观察证据。
 
+MCP Tool 一旦获准暴露，也会进入统一 ToolResultEnvelope 和 Evidence 流程。这样外部扩展不会形成绕开 Scope、Human Gate 和审计的第二执行通道。
+
 ## 12. Evidence Judge 与报告
+
+Evidence Judge 是测试编排的反馈部件，不只是报告阶段的质量检查。它在执行过程中判断当前观察是否支持假设、是否需要降级、刷新或补充验证，并把结果反馈给下一轮规划。
 
 证据判定遵循以下顺序：
 
@@ -344,7 +394,11 @@ live_summary -> draft -> in_review -> final
 
 实时摘要用于任务过程，不等于正式报告。草稿可编辑和补充，提交审核后进入 `in_review`，最终确认后成为 `final`；后续最终版本发布时旧版本标记为 `superseded`，审计链仍保留。
 
+报告因此是 Evidence 状态的可读投影，而不是对聊天记录进行一次新的自由总结。结论、资产路径、工具产物和修复建议都能回到对应引用。
+
 ## 13. Checkpoint、Resume 与 Fork
+
+恢复设计服务于长时间、分支多且工具成本高的测试过程。它避免因页面刷新、模型失败或控制面重启而重复已经完成的扫描，也允许用户从同一证据基础比较不同验证策略。
 
 LangGraph Checkpoint 保存图状态和已完成节点引用。Pause 停止领取新节点；Continue 恢复同一分支；Resume 从指定 Checkpoint 恢复同一 Mission；Fork 从持久 Checkpoint 创建并存 Conversation 分支。
 
@@ -412,6 +466,8 @@ OpenSearch 和 Neo4j 是可重建投影，但生产使用仍应配置快照和�
 - Web/API 默认只监听回环地址，首次 Kali 部署通过 SSH tunnel 访问。
 
 ## 18. 工程验证策略
+
+工程验证与产品中的证据原则保持一致：测试不能只证明接口返回成功，还要证明状态推进、工具执行、人工中断、引用和恢复语义一致。Recorded provider 与 fake tools 用于复现模型 tool-loop，Kali 实机则验证外部依赖和真实工具行为，两者承担不同层次的证据。
 
 验证分为四层：
 

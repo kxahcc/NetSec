@@ -4,6 +4,8 @@
 
 NetSec Agent V2 是一个面向授权安全测试的 Web Agent 平台。它把资产发现、Web 攻击面分析、主机验证、证据判定、报告和经验沉淀放在同一个任务体系内，由大模型负责路径决策，LangGraph 负责状态推进，工具运行时负责实际执行，Web 控制台负责配置、交互和审计。
 
+系统处理的核心问题是：安全测试很少是一条固定命令链。一次发现会改变后续假设，工具失败可能意味着环境问题、参数错误或假设本身不成立，高风险动作还需要在具体上下文中交给用户决定。因此 V2 将测试建模为持续更新的“目标、观察、假设、动作、证据”循环，而不是预先写死的扫描流水线。
+
 系统的主要入口是 Web UI。CLI 和部署脚本只用于环境安装、维护、回放和故障诊断。
 
 适用场景包括：
@@ -16,7 +18,48 @@ NetSec Agent V2 是一个面向授权安全测试的 Web Agent 平台。它把�
 
 系统不用于无授权目标，也不把模型输出、公开漏洞资料或工具 banner 直接当作漏洞成立证明。
 
-## 2. 产品形态
+## 2. 主要设计变化
+
+V2 相对于普通扫描控制台或一次性对话式工具，主要增加了以下结构：
+
+| 关注点 | 常见简单实现 | V2 的处理方式 |
+| --- | --- | --- |
+| 测试推进 | 按固定顺序执行命令 | 根据当前状态、观察和证据条件选择下一节点 |
+| 长任务 | 请求结束后状态分散在日志中 | Mission、Conversation、Graph Run 和 Checkpoint 持久化 |
+| 工具结果 | 把 stdout 直接交给模型 | 生成 ToolResultEnvelope、artifact 和 Evidence 引用 |
+| 漏洞结论 | 版本匹配或工具命中即报告 | 区分 attempted、candidate、validated、Command Primitive、L4 和 L5 |
+| 人工介入 | 全局开关或临时弹窗 | Gate 绑定具体目标、动作、风险和后续节点 |
+| 上下文 | 把聊天、文档和工具输出混在一起 | 区分会话状态、Knowledge、Skill、Observation 和 Evidence |
+| 复用 | 复制旧命令或整段会话 | 方法沉淀为 Skill，事实进入 Knowledge，执行状态由 Checkpoint 恢复 |
+
+这套结构的作用不是增加流程层级，而是让 Agent 在每一步都能回答三个问题：当前已经知道什么、下一步为什么这样做、结论由什么证据支持。
+
+### 2.1 Knowledge、Skills、MCP 和工具的分工
+
+四者同时存在，是因为它们解决的是不同问题：
+
+| 能力 | 回答的问题 | 典型内容 | 是否直接产生目标证据 |
+| --- | --- | --- | --- |
+| Knowledge | “关于这个技术或现象，已有事实是什么？” | 文档、标准、CVE 背景、历史研究、实体关系 | 否 |
+| Skills | “遇到这类问题，应该怎样检查和验证？” | 测试步骤、判断条件、失败边界、成功经验 | 否 |
+| MCP | “当前系统之外，还有哪些可调用能力？” | 外部搜索、情报、专用服务或组织内部工具 | 取决于工具，但公共资料默认否 |
+| Tool Runtime | “现在对批准目标实际执行什么？” | Kali 工具、内部适配器、脚本和目标侧操作 | 可以，需绑定目标和观察结果 |
+
+它们在一次 Agent 决策中的协作关系通常是：
+
+```text
+当前任务状态与现场 Observation
+  -> 检索 Knowledge 补充背景和候选解释
+  -> 搜索或加载 Skill 获得验证方法
+  -> 从原生 Tool 或已审核 MCP Tool 中选择执行能力
+  -> 产生新的 Observation 和 artifact
+  -> Evidence Judge 校准结论
+  -> 成功路径可沉淀为 Experience Skill
+```
+
+Knowledge 不代替现场验证，Skill 不携带旧任务证据，MCP 不绕过 Tool Policy。三者共同扩展 Agent 的认知、方法和能力，但最终结论仍由当前任务的 Observation 与 Evidence 决定。
+
+## 3. 产品形态
 
 V2 的用户界面由八个主要工作区组成：
 
@@ -33,7 +76,7 @@ V2 的用户界面由八个主要工作区组成：
 
 左侧会话列表管理 Conversation，任务中心管理 Mission。两者不是同一个对象：一个任务可以有主会话和多个 Fork 会话，一个 Engagement 可以包含多个 Stage 1 或 Host 任务。
 
-## 3. 核心工作流
+## 4. 核心工作流
 
 ```text
 授权目标
@@ -50,9 +93,11 @@ V2 的用户界面由八个主要工作区组成：
 
 明确 IP、IP:port 或服务可以直接创建 Host 任务，不强制先经过域名资产发现。系统仍会建立 ScopePolicySnapshot，限制工具只能作用于用户批准的目标。
 
-## 4. 两阶段任务模型
+这条流程不是只能向前运行的固定管线。Evidence 不足时可以回到验证节点，工具失败时可以进入 Reflection，用户可以暂停、恢复或从 Checkpoint 创建 Fork；报告和 Skill 则从同一组持久状态和引用中产生。
 
-### 4.1 Stage 1：资产与 Web 攻击面
+## 5. 两阶段任务模型
+
+### 5.1 Stage 1：资产与 Web 攻击面
 
 Stage 1 处理域名、URL、CIDR、ASN 和 Web/API 入口，主要包括：
 
@@ -65,7 +110,9 @@ Stage 1 处理域名、URL、CIDR、ASN 和 Web/API 入口，主要包括：
 
 发现的资产默认是 candidate。只有用户批准后，系统才允许主动探测或创建 Host Handoff。
 
-### 4.2 Stage 2：Host 验证
+单独设置 Stage 1，是为了先解决“目标是谁、是否属于 Scope、哪些服务值得继续”的问题。域名发现经常会触及 CDN、共享 IP 和第三方服务，如果直接进入主机验证，容易把候选资产和授权目标混为一谈。
+
+### 5.2 Stage 2：Host 验证
 
 Host 阶段围绕一个批准目标运行独立 proof-loop：
 
@@ -81,7 +128,9 @@ Host 阶段围绕一个批准目标运行独立 proof-loop：
 
 每个层级都需要相应 Evidence。模型可以决定工具和验证路径，但不能绕过 Scope、风险模式、Human Gate 和 Evidence Judge。
 
-## 5. Agent 角色
+Host Mission 按单个批准目标隔离，使服务观察、漏洞假设、工具产物和高风险 Gate 都能绑定到同一证据命名空间。Stage 1 与 Stage 2 通过版本化 Handoff 传递上下文，而不是共享一段无法核验的聊天摘要。
+
+## 6. Agent 角色
 
 | 角色 | 主要职责 |
 | --- | --- |
@@ -95,7 +144,9 @@ Host 阶段围绕一个批准目标运行独立 proof-loop：
 
 所有角色可以继承默认模型，也可以在 Web 中配置独立 provider、模型和高级参数。模型调用统一经过 LiteLLM 路由。
 
-## 6. 系统对象
+角色拆分不是为了模拟组织结构，而是为了给不同决策配置不同上下文、工具和输出契约。资产边界判断、Host 验证和证据校准需要的输入不同；把它们放在一个无限上下文的通用 Agent 中，容易出现工具越权、阶段混淆和结论升级过快。
+
+## 7. 系统对象
 
 | 对象 | 说明 |
 | --- | --- |
@@ -111,7 +162,7 @@ Host 阶段围绕一个批准目标运行独立 proof-loop：
 
 用户通常只需要理解 Engagement、Mission、Conversation、资产、Gate、报告和 Skill。Graph Run、Runtime Task 和底层事件放在时间线或高级详情中。
 
-## 7. 风险模式
+## 8. 风险模式
 
 系统只保留三种产品模式：
 
@@ -123,7 +174,7 @@ Host 阶段围绕一个批准目标运行独立 proof-loop：
 
 模式不会删除模型可见的工具能力。工具是否执行由目标范围、动态风险、当前模式和一次性 Gate 共同决定。
 
-## 8. 工具体系
+## 9. 工具体系
 
 系统把工具分为四层：
 
@@ -136,7 +187,9 @@ Host 阶段围绕一个批准目标运行独立 proof-loop：
 
 工具结果统一进入 ToolResultEnvelope。长输出保存为 artifact，模型上下文只保留摘要、关键事实、Evidence 引用和可按需读取的资源 URI。
 
-## 9. Knowledge 与知识图谱
+这样设计使模型选择的是“能力和语义参数”，而不是拼接任意 Shell 字符串；同时又保留完整工具能力，由 Scope、动态风险和 Gate 决定是否执行，而不是通过隐藏参数限制模型判断。
+
+## 10. Knowledge 与知识图谱
 
 推荐的 Kali 数据栈为：
 
@@ -150,7 +203,9 @@ Host 阶段围绕一个批准目标运行独立 proof-loop：
 
 Knowledge 支持文件上传、URL 抓取、自动刷新、停用、回滚、重新索引和引用验证。检索组合 BM25、pgvector、元数据和图谱通道，并使用 RRF 融合。Knowledge 被标记为 `source=knowledge`，只能辅助推理；工具现场结果标记为 `source=observation`，才能作为目标证据。
 
-## 10. Skills
+Knowledge 解决的是跨任务长期事实不能只依赖模型参数和聊天上下文的问题。文档版本、chunk、citation 和图谱关系都可以更新和失效，使 Agent 能引用具体来源，也能在资料变化后重建检索结果。
+
+## 11. Skills
 
 系统维护两类 Skill：
 
@@ -161,7 +216,9 @@ Knowledge 支持文件上传、URL 抓取、自动刷新、停用、回滚、重
 
 普通插件放在 `skills/<name>/SKILL.md`，无需人工维护总索引。大型集合可以提供 `.netsec-skill-index.json`，先搜索轻量元数据，再懒加载单个正文。当前仓库包含 152 个 CyberStrike 索引 Skill 和 3 个普通精选 Skill。
 
-## 11. MCP
+Skill 解决的是“方法如何复用”，而不是“事实如何存储”。它保留测试步骤、前置条件、判断标准和失败边界，允许 Agent 按需加载；Experience Skill 则把已经验证过的工作方法从具体目标和旧证据中脱敏出来，供后续任务显式复用。
+
+## 12. MCP
 
 MCP 用于接入系统外部的工具服务。默认 Kali 配置准备 GitHub Security、CVE 和 OSINT 三个 stdio 连接器。
 
@@ -169,7 +226,9 @@ MCP 用于接入系统外部的工具服务。默认 Kali 配置准备 GitHub Se
 
 每个 MCP 子进程只接收该连接器允许的密钥，模型 API Key 不会被透传。
 
-## 12. 证据与报告
+MCP 解决的是外部能力变化速度快、部署边界不同的问题。它允许系统在不修改原生 Tool Registry 的情况下接入外部服务，但通过 schema review、角色/阶段限制和统一结果封装，仍保持与内置工具相同的审计边界。
+
+## 13. 证据与报告
 
 系统区分以下状态：
 
@@ -188,7 +247,9 @@ live_summary -> draft -> in_review -> final
 
 最终报告包含 Scope、资产路径、Web Surface、Host 攻击链、Evidence、工具产物、修复建议和审计记录。
 
-## 13. 恢复和分支
+报告不是在任务结束后重新总结聊天记录，而是对持久 Evidence、资产关系、Handoff 和判定状态的阅读投影。这减少了“模型在报告阶段重新解释事实”造成的结论漂移。
+
+## 14. 恢复和分支
 
 - Pause 停止任务继续领取新节点。
 - Continue 从当前 Graph 状态继续。
@@ -199,15 +260,15 @@ live_summary -> draft -> in_review -> final
 
 Checkpoint 用于恢复同一个任务，Skill 用于在新任务中复用经验，两者语义不同。
 
-## 14. 配置与部署
+## 15. 配置与部署
 
 产品默认值位于 `configs/runtime.defaults.yaml`，工具契约位于 `configs/tool-registry.yaml`。Web 保存的非秘密配置进入 `runtime/config`，密钥进入 `runtime/secrets`。正常启动不需要预先 export 大量变量。
 
 Windows 用于开发和静态验证，Kali 用于真实模型、数据库、MCP 和安全工具验证。完整安装步骤见 [Kali部署与人工验证指南](./Kali部署与人工验证指南.md)。
 
-## 15. 当前状态
+## 16. 当前状态
 
-当前版本已经完成 Windows 理论产品级主干收口，可以进入 Kali 实机验证。已通过前端 i18n、TypeScript typecheck、production build、Python compileall 和 371 项 Kali bootstrap 关键测试。
+当前版本已经完成 Windows 理论产品级主干收口，可以进入 Kali 实机验证。前端 i18n、TypeScript typecheck、production build、Python compileall 和核心契约测试已通过。
 
 以下内容仍必须在 Kali 验证后才能确认：
 
@@ -218,7 +279,7 @@ Windows 用于开发和静态验证，Kali 用于真实模型、数据库、MCP 
 - 授权目标上的 Stage 1、Host、报告和 Skill 完整闭环。
 - 跨进程重启、长任务和高风险 Gate 的实机表现。
 
-## 16. 相关文档
+## 17. 相关文档
 
 - [系统设计白皮书](./NetSec%20Agent%20V2系统设计白皮书.md)
 - [用户使用手册](./NetSec%20Agent%20V2用户使用手册.md)
