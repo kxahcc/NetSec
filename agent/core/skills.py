@@ -66,12 +66,37 @@ def search_skills(
 ) -> list[dict[str, Any]]:
     """Return ranked skill summaries for model-visible skill_search calls."""
 
+    active_registry = registry or SkillRegistry()
+    state_query = " ".join(
+        item
+        for item in (
+            str(state.phase) if state is not None else "",
+            str(state.intent.mode) if state is not None else "",
+            " ".join(str(item) for item in state.next_actions[-5:]) if state is not None else "",
+        )
+        if item
+    )
+    effective_query = " ".join(item for item in (query.strip(), state_query) if item)
+    registry_ranked: list[dict[str, Any]] = []
+    if include_registry_skills:
+        for skill, catalog_score, reasons in active_registry.search(
+            effective_query,
+            max_results=max(max_results * 4, 20),
+        ):
+            summary = _summarize_registry_skill(skill, state)
+            registry_ranked.append(
+                {
+                    **summary,
+                    "score": int(summary.get("score", 0) or 0) + catalog_score,
+                    "recommendation_reasons": list(reasons),
+                }
+            )
+
     skills = load_skill_memory(
         skills_root=skills_root,
         state=state,
-        max_skills=100,
-        include_registry_skills=include_registry_skills,
-        registry=registry,
+        max_skills=1000,
+        include_registry_skills=False,
     )
     query_terms = {term for term in query.lower().replace("/", " ").replace("-", " ").split() if term}
     phase_terms = set()
@@ -82,7 +107,7 @@ def search_skills(
             str(state.intent.target_input_type).lower(),
         }
         phase_terms.update(str(item).lower() for item in state.next_actions[-5:])
-    ranked: list[dict[str, Any]] = []
+    ranked: list[dict[str, Any]] = list(registry_ranked)
     for skill in skills:
         text = json.dumps(skill, ensure_ascii=False).lower()
         score = int(skill.get("score", 0) or 0)
@@ -118,7 +143,51 @@ def search_skills(
             }
         )
     ranked.sort(key=lambda item: item.get("score", 0), reverse=True)
-    return ranked[: max(1, max_results)]
+    return _dedupe_loaded_skills(ranked)[: max(1, max_results)]
+
+
+def suggest_skills(
+    *,
+    query: str = "",
+    findings: list[str] | None = None,
+    state: RunState | None = None,
+    max_results: int = 5,
+    registry: SkillRegistry | None = None,
+) -> list[dict[str, Any]]:
+    """Recommend Skills from current findings without loading their bodies."""
+
+    effective_query = " ".join(item.strip() for item in (query, *(findings or ())) if item and item.strip())
+    return search_skills(
+        query=effective_query,
+        state=state,
+        max_results=max_results,
+        include_registry_skills=True,
+        registry=registry,
+    )
+
+
+def chain_skills(
+    *,
+    names: list[str] | None = None,
+    query: str = "",
+    max_results: int = 8,
+    registry: SkillRegistry | None = None,
+) -> list[dict[str, Any]]:
+    """Return metadata-related Skills that may form a useful testing chain."""
+
+    active_registry = registry or SkillRegistry()
+    return [
+        {
+            **_summarize_registry_skill(skill, None),
+            "score": score,
+            "recommendation_reasons": list(reasons),
+        }
+        for skill, score, reasons in active_registry.related(
+            tuple(names or ()),
+            query=query,
+            max_results=max_results,
+        )
+    ]
 
 
 def load_skill_by_name(
@@ -287,7 +356,6 @@ def _summarize_registry_skill(skill: NetSecSkill, state: RunState | None) -> dic
     if skill.review.sanitized:
         score += 3
     summary = " ".join(part for part in (skill.title or skill.name, skill.summary) if part)
-    body_preview = " ".join(skill.body.split())[:1200]
     return {
         "kind": "agent_skill_catalog_entry_v2",
         "name": skill.name,
@@ -307,7 +375,7 @@ def _summarize_registry_skill(skill: NetSecSkill, state: RunState | None) -> dic
         },
         "summary": summary,
         "description": skill.summary,
-        "guidance_preview": body_preview,
+        "guidance_preview": "",
         "applies_to": skill.applies_to.model_dump(mode="json"),
         "risk": skill.risk.value,
         "version": skill.version,
@@ -322,7 +390,7 @@ def _score_registry_skill(skill: NetSecSkill, state: RunState) -> int:
     score = 0
     phase = str(state.phase).lower()
     mode = str(state.intent.mode).lower()
-    text = " ".join(part for part in (skill.name, skill.title or "", skill.summary, skill.body) if part).lower()
+    text = " ".join(part for part in (skill.name, skill.title or "", skill.summary, *skill.tags) if part).lower()
     if phase and phase in text:
         score += 2
     if mode and mode in text:

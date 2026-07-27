@@ -1,0 +1,2897 @@
+# CyberStrike nist-sp800-171-r3 Knowledge bundle
+
+Upstream package: @cyberstrike-io/cyberstrike@1.1.15
+License: AGPL-3.0-only
+Source: https://github.com/CyberStrikeus/CyberStrike
+
+Each entry retains its upstream path, content hash and structured metadata. Treat this material as cited Knowledge, not target observation evidence.
+
+## SP_800_171_03.10.03_031003
+
+Upstream path: `NIST/SP800-171_rev3/03.10_physical-protection/SP_800_171_03.10.03_031003/SKILL.md`
+Upstream SHA256: `00709bfdd6d60f0a8467f7132df5bf2f27995b445746a217f1674cdf77226564`
+Metadata: `{"category":"configuration","version":"3.0","tags":["nist","sp800-171","rev3","sp_800_171_03-10-03","family-03.10","cui-protection","cmmc"],"cwe_ids":[],"chains_with":[],"prerequisites":[]}`
+
+03.10.03
+
+# SP_800_171_03.10.03 03.10.03
+
+## High-Level Description
+
+**Family:** Physical Protection
+**Framework:** NIST SP 800-171 Rev 3
+**Applicability:** Systems processing, storing, or transmitting CUI
+
+03.10.03
+
+## What to Check
+
+- [ ] Verify SP_800_171_03.10.03 03.10.03 is implemented for CUI systems
+- [ ] Review SSP documentation for SP_800_171_03.10.03
+- [ ] Validate CMMC Level 2 assessment objective for SP_800_171_03.10.03
+- [ ] Confirm POA&M addresses any gaps for SP_800_171_03.10.03
+
+## How to Test
+
+### Step 1: Review System Security Plan
+
+Examine the SSP for SP_800_171_03.10.03 implementation description and responsible parties.
+
+### Step 2: Assess Implementation
+
+```
+# Verify security controls protecting CUI
+# Check access controls, encryption, monitoring as applicable
+
+# For Linux systems:
+ls -la /etc/security/ 2>/dev/null
+grep -r "CUI\|controlled" /etc/security/ 2>/dev/null
+
+# For cloud:
+# Use cloud-audit-mcp tools to assess posture
+```
+
+### Step 3: CMMC Assessment Validation
+
+Verify this requirement passes CMMC Level 2 assessment methodology per SP 800-171A Rev 3.
+
+## Tools
+
+| Tool            | Purpose                      | Usage                  |
+| --------------- | ---------------------------- | ---------------------- |
+| cloud-audit-mcp | Assess cloud CUI environment | `cloud_audit_*` tools  |
+| Manual Review   | SSP and POA&M review         | Documentation analysis |
+
+## Remediation Guide
+
+### Requirement Statement
+
+Implement 03.10.03 per NIST SP 800-171 Rev 3.
+
+### Supplemental Guidance
+
+Refer to SP 800-171A Rev 3 for detailed assessment procedures.
+
+## Risk Assessment
+
+| Finding                                           | Severity | Impact                               |
+| ------------------------------------------------- | -------- | ------------------------------------ |
+| SP_800_171_03.10.03 03.10.03 not implemented      | Medium   | CUI Protection - Physical Protection |
+| SP_800_171_03.10.03 partially implemented (POA&M) | Low      | CMMC certification risk              |
+
+## CWE Categories
+
+| CWE ID | Title                 |
+| ------ | --------------------- |
+| N/A    | No direct CWE mapping |
+
+## References
+
+- [NIST SP 800-171 Rev 3](https://csrc.nist.gov/pubs/sp/800/171/r3/final)
+- [NIST SP 800-171A Rev 3 (Assessment)](https://csrc.nist.gov/pubs/sp/800/171/a/r3/final)
+- [CMMC Model Overview](https://www.acq.osd.mil/cmmc/)
+- [NIST OSCAL Content](https://github.com/usnistgov/oscal-content)
+
+## Checklist
+
+- [ ] SSP documents SP_800_171_03.10.03 implementation
+- [ ] Evidence of operating effectiveness collected
+- [ ] POA&M addresses any gaps
+- [ ] CMMC assessment objective met
+- [ ] Continuous monitoring active
+
+## SP_800_171_03.10.04_031004
+
+Upstream path: `NIST/SP800-171_rev3/03.10_physical-protection/SP_800_171_03.10.04_031004/SKILL.md`
+Upstream SHA256: `1ab5981ab79b76564f9371b91ce835716c1fc7af801896b979f864d18c0361a1`
+Metadata: `{"category":"configuration","version":"3.0","tags":["nist","sp800-171","rev3","sp_800_171_03-10-04","family-03.10","cui-protection","cmmc"],"cwe_ids":[],"chains_with":[],"prerequisites":[]}`
+
+03.10.04
+
+# SP_800_171_03.10.04 03.10.04
+
+## High-Level Description
+
+**Family:** Physical Protection
+**Framework:** NIST SP 800-171 Rev 3
+**Applicability:** Systems processing, storing, or transmitting CUI
+
+03.10.04
+
+## What to Check
+
+- [ ] Verify SP_800_171_03.10.04 03.10.04 is implemented for CUI systems
+- [ ] Review SSP documentation for SP_800_171_03.10.04
+- [ ] Validate CMMC Level 2 assessment objective for SP_800_171_03.10.04
+- [ ] Confirm POA&M addresses any gaps for SP_800_171_03.10.04
+
+## How to Test
+
+### Step 1: Review System Security Plan
+
+Examine the SSP for SP_800_171_03.10.04 implementation description and responsible parties.
+
+### Step 2: Assess Implementation
+
+```
+# Verify security controls protecting CUI
+# Check access controls, encryption, monitoring as applicable
+
+# For Linux systems:
+ls -la /etc/security/ 2>/dev/null
+grep -r "CUI\|controlled" /etc/security/ 2>/dev/null
+
+# For cloud:
+# Use cloud-audit-mcp tools to assess posture
+```
+
+### Step 3: CMMC Assessment Validation
+
+Verify this requirement passes CMMC Level 2 assessment methodology per SP 800-171A Rev 3.
+
+## Tools
+
+| Tool            | Purpose                      | Usage                  |
+| --------------- | ---------------------------- | ---------------------- |
+| cloud-audit-mcp | Assess cloud CUI environment | `cloud_audit_*` tools  |
+| Manual Review   | SSP and POA&M review         | Documentation analysis |
+
+## Remediation Guide
+
+### Requirement Statement
+
+Implement 03.10.04 per NIST SP 800-171 Rev 3.
+
+### Supplemental Guidance
+
+Refer to SP 800-171A Rev 3 for detailed assessment procedures.
+
+## Risk Assessment
+
+| Finding                                           | Severity | Impact                               |
+| ------------------------------------------------- | -------- | ------------------------------------ |
+| SP_800_171_03.10.04 03.10.04 not implemented      | Medium   | CUI Protection - Physical Protection |
+| SP_800_171_03.10.04 partially implemented (POA&M) | Low      | CMMC certification risk              |
+
+## CWE Categories
+
+| CWE ID | Title                 |
+| ------ | --------------------- |
+| N/A    | No direct CWE mapping |
+
+## References
+
+- [NIST SP 800-171 Rev 3](https://csrc.nist.gov/pubs/sp/800/171/r3/final)
+- [NIST SP 800-171A Rev 3 (Assessment)](https://csrc.nist.gov/pubs/sp/800/171/a/r3/final)
+- [CMMC Model Overview](https://www.acq.osd.mil/cmmc/)
+- [NIST OSCAL Content](https://github.com/usnistgov/oscal-content)
+
+## Checklist
+
+- [ ] SSP documents SP_800_171_03.10.04 implementation
+- [ ] Evidence of operating effectiveness collected
+- [ ] POA&M addresses any gaps
+- [ ] CMMC assessment objective met
+- [ ] Continuous monitoring active
+
+## SP_800_171_03.10.05_031005
+
+Upstream path: `NIST/SP800-171_rev3/03.10_physical-protection/SP_800_171_03.10.05_031005/SKILL.md`
+Upstream SHA256: `21704d431cd811c70d7d53a5435f4888dc76d70de148f7e1aa8b7659fe153b94`
+Metadata: `{"category":"configuration","version":"3.0","tags":["nist","sp800-171","rev3","sp_800_171_03-10-05","family-03.10","cui-protection","cmmc"],"cwe_ids":[],"chains_with":[],"prerequisites":[]}`
+
+03.10.05
+
+# SP_800_171_03.10.05 03.10.05
+
+## High-Level Description
+
+**Family:** Physical Protection
+**Framework:** NIST SP 800-171 Rev 3
+**Applicability:** Systems processing, storing, or transmitting CUI
+
+03.10.05
+
+## What to Check
+
+- [ ] Verify SP_800_171_03.10.05 03.10.05 is implemented for CUI systems
+- [ ] Review SSP documentation for SP_800_171_03.10.05
+- [ ] Validate CMMC Level 2 assessment objective for SP_800_171_03.10.05
+- [ ] Confirm POA&M addresses any gaps for SP_800_171_03.10.05
+
+## How to Test
+
+### Step 1: Review System Security Plan
+
+Examine the SSP for SP_800_171_03.10.05 implementation description and responsible parties.
+
+### Step 2: Assess Implementation
+
+```
+# Verify security controls protecting CUI
+# Check access controls, encryption, monitoring as applicable
+
+# For Linux systems:
+ls -la /etc/security/ 2>/dev/null
+grep -r "CUI\|controlled" /etc/security/ 2>/dev/null
+
+# For cloud:
+# Use cloud-audit-mcp tools to assess posture
+```
+
+### Step 3: CMMC Assessment Validation
+
+Verify this requirement passes CMMC Level 2 assessment methodology per SP 800-171A Rev 3.
+
+## Tools
+
+| Tool            | Purpose                      | Usage                  |
+| --------------- | ---------------------------- | ---------------------- |
+| cloud-audit-mcp | Assess cloud CUI environment | `cloud_audit_*` tools  |
+| Manual Review   | SSP and POA&M review         | Documentation analysis |
+
+## Remediation Guide
+
+### Requirement Statement
+
+Implement 03.10.05 per NIST SP 800-171 Rev 3.
+
+### Supplemental Guidance
+
+Refer to SP 800-171A Rev 3 for detailed assessment procedures.
+
+## Risk Assessment
+
+| Finding                                           | Severity | Impact                               |
+| ------------------------------------------------- | -------- | ------------------------------------ |
+| SP_800_171_03.10.05 03.10.05 not implemented      | Medium   | CUI Protection - Physical Protection |
+| SP_800_171_03.10.05 partially implemented (POA&M) | Low      | CMMC certification risk              |
+
+## CWE Categories
+
+| CWE ID | Title                 |
+| ------ | --------------------- |
+| N/A    | No direct CWE mapping |
+
+## References
+
+- [NIST SP 800-171 Rev 3](https://csrc.nist.gov/pubs/sp/800/171/r3/final)
+- [NIST SP 800-171A Rev 3 (Assessment)](https://csrc.nist.gov/pubs/sp/800/171/a/r3/final)
+- [CMMC Model Overview](https://www.acq.osd.mil/cmmc/)
+- [NIST OSCAL Content](https://github.com/usnistgov/oscal-content)
+
+## Checklist
+
+- [ ] SSP documents SP_800_171_03.10.05 implementation
+- [ ] Evidence of operating effectiveness collected
+- [ ] POA&M addresses any gaps
+- [ ] CMMC assessment objective met
+- [ ] Continuous monitoring active
+
+## SP_800_171_03.11.03_031103
+
+Upstream path: `NIST/SP800-171_rev3/03.11_risk-assessment/SP_800_171_03.11.03_031103/SKILL.md`
+Upstream SHA256: `943aab2a8eeb0de6c1b79df34864ba475208978607c83df3866d2c9582bce913`
+Metadata: `{"category":"information-gathering","version":"3.0","tags":["nist","sp800-171","rev3","sp_800_171_03-11-03","family-03.11","cui-protection","cmmc"],"cwe_ids":[],"chains_with":[],"prerequisites":[]}`
+
+03.11.03
+
+# SP_800_171_03.11.03 03.11.03
+
+## High-Level Description
+
+**Family:** Risk Assessment
+**Framework:** NIST SP 800-171 Rev 3
+**Applicability:** Systems processing, storing, or transmitting CUI
+
+03.11.03
+
+## What to Check
+
+- [ ] Verify SP_800_171_03.11.03 03.11.03 is implemented for CUI systems
+- [ ] Review SSP documentation for SP_800_171_03.11.03
+- [ ] Validate CMMC Level 2 assessment objective for SP_800_171_03.11.03
+- [ ] Confirm POA&M addresses any gaps for SP_800_171_03.11.03
+
+## How to Test
+
+### Step 1: Review System Security Plan
+
+Examine the SSP for SP_800_171_03.11.03 implementation description and responsible parties.
+
+### Step 2: Assess Implementation
+
+```
+# Verify security controls protecting CUI
+# Check access controls, encryption, monitoring as applicable
+
+# For Linux systems:
+ls -la /etc/security/ 2>/dev/null
+grep -r "CUI\|controlled" /etc/security/ 2>/dev/null
+
+# For cloud:
+# Use cloud-audit-mcp tools to assess posture
+```
+
+### Step 3: CMMC Assessment Validation
+
+Verify this requirement passes CMMC Level 2 assessment methodology per SP 800-171A Rev 3.
+
+## Tools
+
+| Tool            | Purpose                      | Usage                  |
+| --------------- | ---------------------------- | ---------------------- |
+| cloud-audit-mcp | Assess cloud CUI environment | `cloud_audit_*` tools  |
+| Manual Review   | SSP and POA&M review         | Documentation analysis |
+
+## Remediation Guide
+
+### Requirement Statement
+
+Implement 03.11.03 per NIST SP 800-171 Rev 3.
+
+### Supplemental Guidance
+
+Refer to SP 800-171A Rev 3 for detailed assessment procedures.
+
+## Risk Assessment
+
+| Finding                                           | Severity | Impact                           |
+| ------------------------------------------------- | -------- | -------------------------------- |
+| SP_800_171_03.11.03 03.11.03 not implemented      | Medium   | CUI Protection - Risk Assessment |
+| SP_800_171_03.11.03 partially implemented (POA&M) | Low      | CMMC certification risk          |
+
+## CWE Categories
+
+| CWE ID | Title                 |
+| ------ | --------------------- |
+| N/A    | No direct CWE mapping |
+
+## References
+
+- [NIST SP 800-171 Rev 3](https://csrc.nist.gov/pubs/sp/800/171/r3/final)
+- [NIST SP 800-171A Rev 3 (Assessment)](https://csrc.nist.gov/pubs/sp/800/171/a/r3/final)
+- [CMMC Model Overview](https://www.acq.osd.mil/cmmc/)
+- [NIST OSCAL Content](https://github.com/usnistgov/oscal-content)
+
+## Checklist
+
+- [ ] SSP documents SP_800_171_03.11.03 implementation
+- [ ] Evidence of operating effectiveness collected
+- [ ] POA&M addresses any gaps
+- [ ] CMMC assessment objective met
+- [ ] Continuous monitoring active
+
+## SP_800_171_03.12.04_031204
+
+Upstream path: `NIST/SP800-171_rev3/03.12_security-assessment-and-monitoring/SP_800_171_03.12.04_031204/SKILL.md`
+Upstream SHA256: `d816003ddc3858b26e058c60ef2793aadcf4f2b238c99c82b695421fa6e56454`
+Metadata: `{"category":"configuration","version":"3.0","tags":["nist","sp800-171","rev3","sp_800_171_03-12-04","family-03.12","cui-protection","cmmc"],"cwe_ids":[],"chains_with":[],"prerequisites":[]}`
+
+03.12.04
+
+# SP_800_171_03.12.04 03.12.04
+
+## High-Level Description
+
+**Family:** Security Assessment and Monitoring
+**Framework:** NIST SP 800-171 Rev 3
+**Applicability:** Systems processing, storing, or transmitting CUI
+
+03.12.04
+
+## What to Check
+
+- [ ] Verify SP_800_171_03.12.04 03.12.04 is implemented for CUI systems
+- [ ] Review SSP documentation for SP_800_171_03.12.04
+- [ ] Validate CMMC Level 2 assessment objective for SP_800_171_03.12.04
+- [ ] Confirm POA&M addresses any gaps for SP_800_171_03.12.04
+
+## How to Test
+
+### Step 1: Review System Security Plan
+
+Examine the SSP for SP_800_171_03.12.04 implementation description and responsible parties.
+
+### Step 2: Assess Implementation
+
+```
+# Verify security controls protecting CUI
+# Check access controls, encryption, monitoring as applicable
+
+# For Linux systems:
+ls -la /etc/security/ 2>/dev/null
+grep -r "CUI\|controlled" /etc/security/ 2>/dev/null
+
+# For cloud:
+# Use cloud-audit-mcp tools to assess posture
+```
+
+### Step 3: CMMC Assessment Validation
+
+Verify this requirement passes CMMC Level 2 assessment methodology per SP 800-171A Rev 3.
+
+## Tools
+
+| Tool            | Purpose                      | Usage                  |
+| --------------- | ---------------------------- | ---------------------- |
+| cloud-audit-mcp | Assess cloud CUI environment | `cloud_audit_*` tools  |
+| Manual Review   | SSP and POA&M review         | Documentation analysis |
+
+## Remediation Guide
+
+### Requirement Statement
+
+Implement 03.12.04 per NIST SP 800-171 Rev 3.
+
+### Supplemental Guidance
+
+Refer to SP 800-171A Rev 3 for detailed assessment procedures.
+
+## Risk Assessment
+
+| Finding                                           | Severity | Impact                                              |
+| ------------------------------------------------- | -------- | --------------------------------------------------- |
+| SP_800_171_03.12.04 03.12.04 not implemented      | Medium   | CUI Protection - Security Assessment and Monitoring |
+| SP_800_171_03.12.04 partially implemented (POA&M) | Low      | CMMC certification risk                             |
+
+## CWE Categories
+
+| CWE ID | Title                 |
+| ------ | --------------------- |
+| N/A    | No direct CWE mapping |
+
+## References
+
+- [NIST SP 800-171 Rev 3](https://csrc.nist.gov/pubs/sp/800/171/r3/final)
+- [NIST SP 800-171A Rev 3 (Assessment)](https://csrc.nist.gov/pubs/sp/800/171/a/r3/final)
+- [CMMC Model Overview](https://www.acq.osd.mil/cmmc/)
+- [NIST OSCAL Content](https://github.com/usnistgov/oscal-content)
+
+## Checklist
+
+- [ ] SSP documents SP_800_171_03.12.04 implementation
+- [ ] Evidence of operating effectiveness collected
+- [ ] POA&M addresses any gaps
+- [ ] CMMC assessment objective met
+- [ ] Continuous monitoring active
+
+## SP_800_171_03.13.02_031302
+
+Upstream path: `NIST/SP800-171_rev3/03.13_system-and-communications-protection/SP_800_171_03.13.02_031302/SKILL.md`
+Upstream SHA256: `6bd802c3897af504722b46f9cb824152349c8933e47028b4ea643f278ff1c1f3`
+Metadata: `{"category":"configuration","version":"3.0","tags":["nist","sp800-171","rev3","sp_800_171_03-13-02","family-03.13","cui-protection","cmmc"],"cwe_ids":["CWE-311"],"chains_with":[],"prerequisites":[]}`
+
+03.13.02
+
+# SP_800_171_03.13.02 03.13.02
+
+## High-Level Description
+
+**Family:** System and Communications Protection
+**Framework:** NIST SP 800-171 Rev 3
+**Applicability:** Systems processing, storing, or transmitting CUI
+
+03.13.02
+
+## What to Check
+
+- [ ] Verify SP_800_171_03.13.02 03.13.02 is implemented for CUI systems
+- [ ] Review SSP documentation for SP_800_171_03.13.02
+- [ ] Validate CMMC Level 2 assessment objective for SP_800_171_03.13.02
+- [ ] Confirm POA&M addresses any gaps for SP_800_171_03.13.02
+
+## How to Test
+
+### Step 1: Review System Security Plan
+
+Examine the SSP for SP_800_171_03.13.02 implementation description and responsible parties.
+
+### Step 2: Assess Implementation
+
+```
+# Verify security controls protecting CUI
+# Check access controls, encryption, monitoring as applicable
+
+# For Linux systems:
+ls -la /etc/security/ 2>/dev/null
+grep -r "CUI\|controlled" /etc/security/ 2>/dev/null
+
+# For cloud:
+# Use cloud-audit-mcp tools to assess posture
+```
+
+### Step 3: CMMC Assessment Validation
+
+Verify this requirement passes CMMC Level 2 assessment methodology per SP 800-171A Rev 3.
+
+## Tools
+
+| Tool            | Purpose                      | Usage                  |
+| --------------- | ---------------------------- | ---------------------- |
+| cloud-audit-mcp | Assess cloud CUI environment | `cloud_audit_*` tools  |
+| Manual Review   | SSP and POA&M review         | Documentation analysis |
+
+## Remediation Guide
+
+### Requirement Statement
+
+Implement 03.13.02 per NIST SP 800-171 Rev 3.
+
+### Supplemental Guidance
+
+Refer to SP 800-171A Rev 3 for detailed assessment procedures.
+
+## Risk Assessment
+
+| Finding                                           | Severity | Impact                                                |
+| ------------------------------------------------- | -------- | ----------------------------------------------------- |
+| SP_800_171_03.13.02 03.13.02 not implemented      | High     | CUI Protection - System and Communications Protection |
+| SP_800_171_03.13.02 partially implemented (POA&M) | Medium   | CMMC certification risk                               |
+
+## CWE Categories
+
+| CWE ID  | Title                                |
+| ------- | ------------------------------------ |
+| CWE-311 | Missing Encryption of Sensitive Data |
+
+## References
+
+- [NIST SP 800-171 Rev 3](https://csrc.nist.gov/pubs/sp/800/171/r3/final)
+- [NIST SP 800-171A Rev 3 (Assessment)](https://csrc.nist.gov/pubs/sp/800/171/a/r3/final)
+- [CMMC Model Overview](https://www.acq.osd.mil/cmmc/)
+- [NIST OSCAL Content](https://github.com/usnistgov/oscal-content)
+
+## Checklist
+
+- [ ] SSP documents SP_800_171_03.13.02 implementation
+- [ ] Evidence of operating effectiveness collected
+- [ ] POA&M addresses any gaps
+- [ ] CMMC assessment objective met
+- [ ] Continuous monitoring active
+
+## SP_800_171_03.13.03_031303
+
+Upstream path: `NIST/SP800-171_rev3/03.13_system-and-communications-protection/SP_800_171_03.13.03_031303/SKILL.md`
+Upstream SHA256: `baf4735d7c395917678f2b7ddffb5636741b30eae259ad0c4c92294f4307b309`
+Metadata: `{"category":"configuration","version":"3.0","tags":["nist","sp800-171","rev3","sp_800_171_03-13-03","family-03.13","cui-protection","cmmc"],"cwe_ids":["CWE-311"],"chains_with":[],"prerequisites":[]}`
+
+03.13.03
+
+# SP_800_171_03.13.03 03.13.03
+
+## High-Level Description
+
+**Family:** System and Communications Protection
+**Framework:** NIST SP 800-171 Rev 3
+**Applicability:** Systems processing, storing, or transmitting CUI
+
+03.13.03
+
+## What to Check
+
+- [ ] Verify SP_800_171_03.13.03 03.13.03 is implemented for CUI systems
+- [ ] Review SSP documentation for SP_800_171_03.13.03
+- [ ] Validate CMMC Level 2 assessment objective for SP_800_171_03.13.03
+- [ ] Confirm POA&M addresses any gaps for SP_800_171_03.13.03
+
+## How to Test
+
+### Step 1: Review System Security Plan
+
+Examine the SSP for SP_800_171_03.13.03 implementation description and responsible parties.
+
+### Step 2: Assess Implementation
+
+```
+# Verify security controls protecting CUI
+# Check access controls, encryption, monitoring as applicable
+
+# For Linux systems:
+ls -la /etc/security/ 2>/dev/null
+grep -r "CUI\|controlled" /etc/security/ 2>/dev/null
+
+# For cloud:
+# Use cloud-audit-mcp tools to assess posture
+```
+
+### Step 3: CMMC Assessment Validation
+
+Verify this requirement passes CMMC Level 2 assessment methodology per SP 800-171A Rev 3.
+
+## Tools
+
+| Tool            | Purpose                      | Usage                  |
+| --------------- | ---------------------------- | ---------------------- |
+| cloud-audit-mcp | Assess cloud CUI environment | `cloud_audit_*` tools  |
+| Manual Review   | SSP and POA&M review         | Documentation analysis |
+
+## Remediation Guide
+
+### Requirement Statement
+
+Implement 03.13.03 per NIST SP 800-171 Rev 3.
+
+### Supplemental Guidance
+
+Refer to SP 800-171A Rev 3 for detailed assessment procedures.
+
+## Risk Assessment
+
+| Finding                                           | Severity | Impact                                                |
+| ------------------------------------------------- | -------- | ----------------------------------------------------- |
+| SP_800_171_03.13.03 03.13.03 not implemented      | High     | CUI Protection - System and Communications Protection |
+| SP_800_171_03.13.03 partially implemented (POA&M) | Medium   | CMMC certification risk                               |
+
+## CWE Categories
+
+| CWE ID  | Title                                |
+| ------- | ------------------------------------ |
+| CWE-311 | Missing Encryption of Sensitive Data |
+
+## References
+
+- [NIST SP 800-171 Rev 3](https://csrc.nist.gov/pubs/sp/800/171/r3/final)
+- [NIST SP 800-171A Rev 3 (Assessment)](https://csrc.nist.gov/pubs/sp/800/171/a/r3/final)
+- [CMMC Model Overview](https://www.acq.osd.mil/cmmc/)
+- [NIST OSCAL Content](https://github.com/usnistgov/oscal-content)
+
+## Checklist
+
+- [ ] SSP documents SP_800_171_03.13.03 implementation
+- [ ] Evidence of operating effectiveness collected
+- [ ] POA&M addresses any gaps
+- [ ] CMMC assessment objective met
+- [ ] Continuous monitoring active
+
+## SP_800_171_03.13.05_031305
+
+Upstream path: `NIST/SP800-171_rev3/03.13_system-and-communications-protection/SP_800_171_03.13.05_031305/SKILL.md`
+Upstream SHA256: `99358f594b88e63c118b112b0a0a82f080e452dfefa4e062451e6d3c612a6daa`
+Metadata: `{"category":"configuration","version":"3.0","tags":["nist","sp800-171","rev3","sp_800_171_03-13-05","family-03.13","cui-protection","cmmc"],"cwe_ids":["CWE-311"],"chains_with":[],"prerequisites":[]}`
+
+03.13.05
+
+# SP_800_171_03.13.05 03.13.05
+
+## High-Level Description
+
+**Family:** System and Communications Protection
+**Framework:** NIST SP 800-171 Rev 3
+**Applicability:** Systems processing, storing, or transmitting CUI
+
+03.13.05
+
+## What to Check
+
+- [ ] Verify SP_800_171_03.13.05 03.13.05 is implemented for CUI systems
+- [ ] Review SSP documentation for SP_800_171_03.13.05
+- [ ] Validate CMMC Level 2 assessment objective for SP_800_171_03.13.05
+- [ ] Confirm POA&M addresses any gaps for SP_800_171_03.13.05
+
+## How to Test
+
+### Step 1: Review System Security Plan
+
+Examine the SSP for SP_800_171_03.13.05 implementation description and responsible parties.
+
+### Step 2: Assess Implementation
+
+```
+# Verify security controls protecting CUI
+# Check access controls, encryption, monitoring as applicable
+
+# For Linux systems:
+ls -la /etc/security/ 2>/dev/null
+grep -r "CUI\|controlled" /etc/security/ 2>/dev/null
+
+# For cloud:
+# Use cloud-audit-mcp tools to assess posture
+```
+
+### Step 3: CMMC Assessment Validation
+
+Verify this requirement passes CMMC Level 2 assessment methodology per SP 800-171A Rev 3.
+
+## Tools
+
+| Tool            | Purpose                      | Usage                  |
+| --------------- | ---------------------------- | ---------------------- |
+| cloud-audit-mcp | Assess cloud CUI environment | `cloud_audit_*` tools  |
+| Manual Review   | SSP and POA&M review         | Documentation analysis |
+
+## Remediation Guide
+
+### Requirement Statement
+
+Implement 03.13.05 per NIST SP 800-171 Rev 3.
+
+### Supplemental Guidance
+
+Refer to SP 800-171A Rev 3 for detailed assessment procedures.
+
+## Risk Assessment
+
+| Finding                                           | Severity | Impact                                                |
+| ------------------------------------------------- | -------- | ----------------------------------------------------- |
+| SP_800_171_03.13.05 03.13.05 not implemented      | High     | CUI Protection - System and Communications Protection |
+| SP_800_171_03.13.05 partially implemented (POA&M) | Medium   | CMMC certification risk                               |
+
+## CWE Categories
+
+| CWE ID  | Title                                |
+| ------- | ------------------------------------ |
+| CWE-311 | Missing Encryption of Sensitive Data |
+
+## References
+
+- [NIST SP 800-171 Rev 3](https://csrc.nist.gov/pubs/sp/800/171/r3/final)
+- [NIST SP 800-171A Rev 3 (Assessment)](https://csrc.nist.gov/pubs/sp/800/171/a/r3/final)
+- [CMMC Model Overview](https://www.acq.osd.mil/cmmc/)
+- [NIST OSCAL Content](https://github.com/usnistgov/oscal-content)
+
+## Checklist
+
+- [ ] SSP documents SP_800_171_03.13.05 implementation
+- [ ] Evidence of operating effectiveness collected
+- [ ] POA&M addresses any gaps
+- [ ] CMMC assessment objective met
+- [ ] Continuous monitoring active
+
+## SP_800_171_03.13.07_031307
+
+Upstream path: `NIST/SP800-171_rev3/03.13_system-and-communications-protection/SP_800_171_03.13.07_031307/SKILL.md`
+Upstream SHA256: `2a0860a5ab5a6ebbc84f50094941a18ec784053ed3dfcb7fca0416e923e3a3d6`
+Metadata: `{"category":"configuration","version":"3.0","tags":["nist","sp800-171","rev3","sp_800_171_03-13-07","family-03.13","cui-protection","cmmc"],"cwe_ids":["CWE-311"],"chains_with":[],"prerequisites":[]}`
+
+03.13.07
+
+# SP_800_171_03.13.07 03.13.07
+
+## High-Level Description
+
+**Family:** System and Communications Protection
+**Framework:** NIST SP 800-171 Rev 3
+**Applicability:** Systems processing, storing, or transmitting CUI
+
+03.13.07
+
+## What to Check
+
+- [ ] Verify SP_800_171_03.13.07 03.13.07 is implemented for CUI systems
+- [ ] Review SSP documentation for SP_800_171_03.13.07
+- [ ] Validate CMMC Level 2 assessment objective for SP_800_171_03.13.07
+- [ ] Confirm POA&M addresses any gaps for SP_800_171_03.13.07
+
+## How to Test
+
+### Step 1: Review System Security Plan
+
+Examine the SSP for SP_800_171_03.13.07 implementation description and responsible parties.
+
+### Step 2: Assess Implementation
+
+```
+# Verify security controls protecting CUI
+# Check access controls, encryption, monitoring as applicable
+
+# For Linux systems:
+ls -la /etc/security/ 2>/dev/null
+grep -r "CUI\|controlled" /etc/security/ 2>/dev/null
+
+# For cloud:
+# Use cloud-audit-mcp tools to assess posture
+```
+
+### Step 3: CMMC Assessment Validation
+
+Verify this requirement passes CMMC Level 2 assessment methodology per SP 800-171A Rev 3.
+
+## Tools
+
+| Tool            | Purpose                      | Usage                  |
+| --------------- | ---------------------------- | ---------------------- |
+| cloud-audit-mcp | Assess cloud CUI environment | `cloud_audit_*` tools  |
+| Manual Review   | SSP and POA&M review         | Documentation analysis |
+
+## Remediation Guide
+
+### Requirement Statement
+
+Implement 03.13.07 per NIST SP 800-171 Rev 3.
+
+### Supplemental Guidance
+
+Refer to SP 800-171A Rev 3 for detailed assessment procedures.
+
+## Risk Assessment
+
+| Finding                                           | Severity | Impact                                                |
+| ------------------------------------------------- | -------- | ----------------------------------------------------- |
+| SP_800_171_03.13.07 03.13.07 not implemented      | High     | CUI Protection - System and Communications Protection |
+| SP_800_171_03.13.07 partially implemented (POA&M) | Medium   | CMMC certification risk                               |
+
+## CWE Categories
+
+| CWE ID  | Title                                |
+| ------- | ------------------------------------ |
+| CWE-311 | Missing Encryption of Sensitive Data |
+
+## References
+
+- [NIST SP 800-171 Rev 3](https://csrc.nist.gov/pubs/sp/800/171/r3/final)
+- [NIST SP 800-171A Rev 3 (Assessment)](https://csrc.nist.gov/pubs/sp/800/171/a/r3/final)
+- [CMMC Model Overview](https://www.acq.osd.mil/cmmc/)
+- [NIST OSCAL Content](https://github.com/usnistgov/oscal-content)
+
+## Checklist
+
+- [ ] SSP documents SP_800_171_03.13.07 implementation
+- [ ] Evidence of operating effectiveness collected
+- [ ] POA&M addresses any gaps
+- [ ] CMMC assessment objective met
+- [ ] Continuous monitoring active
+
+## SP_800_171_03.13.14_031314
+
+Upstream path: `NIST/SP800-171_rev3/03.13_system-and-communications-protection/SP_800_171_03.13.14_031314/SKILL.md`
+Upstream SHA256: `575500fb6041ebddd89f4cf56b7fd05383772afa56ef72bd367b609470652982`
+Metadata: `{"category":"configuration","version":"3.0","tags":["nist","sp800-171","rev3","sp_800_171_03-13-14","family-03.13","cui-protection","cmmc"],"cwe_ids":["CWE-311"],"chains_with":[],"prerequisites":[]}`
+
+03.13.14
+
+# SP_800_171_03.13.14 03.13.14
+
+## High-Level Description
+
+**Family:** System and Communications Protection
+**Framework:** NIST SP 800-171 Rev 3
+**Applicability:** Systems processing, storing, or transmitting CUI
+
+03.13.14
+
+## What to Check
+
+- [ ] Verify SP_800_171_03.13.14 03.13.14 is implemented for CUI systems
+- [ ] Review SSP documentation for SP_800_171_03.13.14
+- [ ] Validate CMMC Level 2 assessment objective for SP_800_171_03.13.14
+- [ ] Confirm POA&M addresses any gaps for SP_800_171_03.13.14
+
+## How to Test
+
+### Step 1: Review System Security Plan
+
+Examine the SSP for SP_800_171_03.13.14 implementation description and responsible parties.
+
+### Step 2: Assess Implementation
+
+```
+# Verify security controls protecting CUI
+# Check access controls, encryption, monitoring as applicable
+
+# For Linux systems:
+ls -la /etc/security/ 2>/dev/null
+grep -r "CUI\|controlled" /etc/security/ 2>/dev/null
+
+# For cloud:
+# Use cloud-audit-mcp tools to assess posture
+```
+
+### Step 3: CMMC Assessment Validation
+
+Verify this requirement passes CMMC Level 2 assessment methodology per SP 800-171A Rev 3.
+
+## Tools
+
+| Tool            | Purpose                      | Usage                  |
+| --------------- | ---------------------------- | ---------------------- |
+| cloud-audit-mcp | Assess cloud CUI environment | `cloud_audit_*` tools  |
+| Manual Review   | SSP and POA&M review         | Documentation analysis |
+
+## Remediation Guide
+
+### Requirement Statement
+
+Implement 03.13.14 per NIST SP 800-171 Rev 3.
+
+### Supplemental Guidance
+
+Refer to SP 800-171A Rev 3 for detailed assessment procedures.
+
+## Risk Assessment
+
+| Finding                                           | Severity | Impact                                                |
+| ------------------------------------------------- | -------- | ----------------------------------------------------- |
+| SP_800_171_03.13.14 03.13.14 not implemented      | High     | CUI Protection - System and Communications Protection |
+| SP_800_171_03.13.14 partially implemented (POA&M) | Medium   | CMMC certification risk                               |
+
+## CWE Categories
+
+| CWE ID  | Title                                |
+| ------- | ------------------------------------ |
+| CWE-311 | Missing Encryption of Sensitive Data |
+
+## References
+
+- [NIST SP 800-171 Rev 3](https://csrc.nist.gov/pubs/sp/800/171/r3/final)
+- [NIST SP 800-171A Rev 3 (Assessment)](https://csrc.nist.gov/pubs/sp/800/171/a/r3/final)
+- [CMMC Model Overview](https://www.acq.osd.mil/cmmc/)
+- [NIST OSCAL Content](https://github.com/usnistgov/oscal-content)
+
+## Checklist
+
+- [ ] SSP documents SP_800_171_03.13.14 implementation
+- [ ] Evidence of operating effectiveness collected
+- [ ] POA&M addresses any gaps
+- [ ] CMMC assessment objective met
+- [ ] Continuous monitoring active
+
+## SP_800_171_03.13.16_031316
+
+Upstream path: `NIST/SP800-171_rev3/03.13_system-and-communications-protection/SP_800_171_03.13.16_031316/SKILL.md`
+Upstream SHA256: `386022b0bacf53be1c56ac25050a3cb2d13ce9e33d59ea12a904f0d226520391`
+Metadata: `{"category":"configuration","version":"3.0","tags":["nist","sp800-171","rev3","sp_800_171_03-13-16","family-03.13","cui-protection","cmmc"],"cwe_ids":["CWE-311"],"chains_with":[],"prerequisites":[]}`
+
+03.13.16
+
+# SP_800_171_03.13.16 03.13.16
+
+## High-Level Description
+
+**Family:** System and Communications Protection
+**Framework:** NIST SP 800-171 Rev 3
+**Applicability:** Systems processing, storing, or transmitting CUI
+
+03.13.16
+
+## What to Check
+
+- [ ] Verify SP_800_171_03.13.16 03.13.16 is implemented for CUI systems
+- [ ] Review SSP documentation for SP_800_171_03.13.16
+- [ ] Validate CMMC Level 2 assessment objective for SP_800_171_03.13.16
+- [ ] Confirm POA&M addresses any gaps for SP_800_171_03.13.16
+
+## How to Test
+
+### Step 1: Review System Security Plan
+
+Examine the SSP for SP_800_171_03.13.16 implementation description and responsible parties.
+
+### Step 2: Assess Implementation
+
+```
+# Verify security controls protecting CUI
+# Check access controls, encryption, monitoring as applicable
+
+# For Linux systems:
+ls -la /etc/security/ 2>/dev/null
+grep -r "CUI\|controlled" /etc/security/ 2>/dev/null
+
+# For cloud:
+# Use cloud-audit-mcp tools to assess posture
+```
+
+### Step 3: CMMC Assessment Validation
+
+Verify this requirement passes CMMC Level 2 assessment methodology per SP 800-171A Rev 3.
+
+## Tools
+
+| Tool            | Purpose                      | Usage                  |
+| --------------- | ---------------------------- | ---------------------- |
+| cloud-audit-mcp | Assess cloud CUI environment | `cloud_audit_*` tools  |
+| Manual Review   | SSP and POA&M review         | Documentation analysis |
+
+## Remediation Guide
+
+### Requirement Statement
+
+Implement 03.13.16 per NIST SP 800-171 Rev 3.
+
+### Supplemental Guidance
+
+Refer to SP 800-171A Rev 3 for detailed assessment procedures.
+
+## Risk Assessment
+
+| Finding                                           | Severity | Impact                                                |
+| ------------------------------------------------- | -------- | ----------------------------------------------------- |
+| SP_800_171_03.13.16 03.13.16 not implemented      | High     | CUI Protection - System and Communications Protection |
+| SP_800_171_03.13.16 partially implemented (POA&M) | Medium   | CMMC certification risk                               |
+
+## CWE Categories
+
+| CWE ID  | Title                                |
+| ------- | ------------------------------------ |
+| CWE-311 | Missing Encryption of Sensitive Data |
+
+## References
+
+- [NIST SP 800-171 Rev 3](https://csrc.nist.gov/pubs/sp/800/171/r3/final)
+- [NIST SP 800-171A Rev 3 (Assessment)](https://csrc.nist.gov/pubs/sp/800/171/a/r3/final)
+- [CMMC Model Overview](https://www.acq.osd.mil/cmmc/)
+- [NIST OSCAL Content](https://github.com/usnistgov/oscal-content)
+
+## Checklist
+
+- [ ] SSP documents SP_800_171_03.13.16 implementation
+- [ ] Evidence of operating effectiveness collected
+- [ ] POA&M addresses any gaps
+- [ ] CMMC assessment objective met
+- [ ] Continuous monitoring active
+
+## SP_800_171_03.14.04_031404
+
+Upstream path: `NIST/SP800-171_rev3/03.14_system-and-information-integrity/SP_800_171_03.14.04_031404/SKILL.md`
+Upstream SHA256: `5ed9c0a8ec487b8d124c26d6eb43f36e841243f44ffb7abd96f0c7f01f821f56`
+Metadata: `{"category":"input-validation","version":"3.0","tags":["nist","sp800-171","rev3","sp_800_171_03-14-04","family-03.14","cui-protection","cmmc"],"cwe_ids":["CWE-20"],"chains_with":[],"prerequisites":[]}`
+
+03.14.04
+
+# SP_800_171_03.14.04 03.14.04
+
+## High-Level Description
+
+**Family:** System and Information Integrity
+**Framework:** NIST SP 800-171 Rev 3
+**Applicability:** Systems processing, storing, or transmitting CUI
+
+03.14.04
+
+## What to Check
+
+- [ ] Verify SP_800_171_03.14.04 03.14.04 is implemented for CUI systems
+- [ ] Review SSP documentation for SP_800_171_03.14.04
+- [ ] Validate CMMC Level 2 assessment objective for SP_800_171_03.14.04
+- [ ] Confirm POA&M addresses any gaps for SP_800_171_03.14.04
+
+## How to Test
+
+### Step 1: Review System Security Plan
+
+Examine the SSP for SP_800_171_03.14.04 implementation description and responsible parties.
+
+### Step 2: Assess Implementation
+
+```
+# Verify security controls protecting CUI
+# Check access controls, encryption, monitoring as applicable
+
+# For Linux systems:
+ls -la /etc/security/ 2>/dev/null
+grep -r "CUI\|controlled" /etc/security/ 2>/dev/null
+
+# For cloud:
+# Use cloud-audit-mcp tools to assess posture
+```
+
+### Step 3: CMMC Assessment Validation
+
+Verify this requirement passes CMMC Level 2 assessment methodology per SP 800-171A Rev 3.
+
+## Tools
+
+| Tool            | Purpose                      | Usage                  |
+| --------------- | ---------------------------- | ---------------------- |
+| cloud-audit-mcp | Assess cloud CUI environment | `cloud_audit_*` tools  |
+| Manual Review   | SSP and POA&M review         | Documentation analysis |
+
+## Remediation Guide
+
+### Requirement Statement
+
+Implement 03.14.04 per NIST SP 800-171 Rev 3.
+
+### Supplemental Guidance
+
+Refer to SP 800-171A Rev 3 for detailed assessment procedures.
+
+## Risk Assessment
+
+| Finding                                           | Severity | Impact                                            |
+| ------------------------------------------------- | -------- | ------------------------------------------------- |
+| SP_800_171_03.14.04 03.14.04 not implemented      | High     | CUI Protection - System and Information Integrity |
+| SP_800_171_03.14.04 partially implemented (POA&M) | Medium   | CMMC certification risk                           |
+
+## CWE Categories
+
+| CWE ID | Title                     |
+| ------ | ------------------------- |
+| CWE-20 | Improper Input Validation |
+
+## References
+
+- [NIST SP 800-171 Rev 3](https://csrc.nist.gov/pubs/sp/800/171/r3/final)
+- [NIST SP 800-171A Rev 3 (Assessment)](https://csrc.nist.gov/pubs/sp/800/171/a/r3/final)
+- [CMMC Model Overview](https://www.acq.osd.mil/cmmc/)
+- [NIST OSCAL Content](https://github.com/usnistgov/oscal-content)
+
+## Checklist
+
+- [ ] SSP documents SP_800_171_03.14.04 implementation
+- [ ] Evidence of operating effectiveness collected
+- [ ] POA&M addresses any gaps
+- [ ] CMMC assessment objective met
+- [ ] Continuous monitoring active
+
+## SP_800_171_03.14.05_031405
+
+Upstream path: `NIST/SP800-171_rev3/03.14_system-and-information-integrity/SP_800_171_03.14.05_031405/SKILL.md`
+Upstream SHA256: `268c23a3d950a23a0255431c577986b3c18f576b06c26859e4e6fbe67e180125`
+Metadata: `{"category":"input-validation","version":"3.0","tags":["nist","sp800-171","rev3","sp_800_171_03-14-05","family-03.14","cui-protection","cmmc"],"cwe_ids":["CWE-20"],"chains_with":[],"prerequisites":[]}`
+
+03.14.05
+
+# SP_800_171_03.14.05 03.14.05
+
+## High-Level Description
+
+**Family:** System and Information Integrity
+**Framework:** NIST SP 800-171 Rev 3
+**Applicability:** Systems processing, storing, or transmitting CUI
+
+03.14.05
+
+## What to Check
+
+- [ ] Verify SP_800_171_03.14.05 03.14.05 is implemented for CUI systems
+- [ ] Review SSP documentation for SP_800_171_03.14.05
+- [ ] Validate CMMC Level 2 assessment objective for SP_800_171_03.14.05
+- [ ] Confirm POA&M addresses any gaps for SP_800_171_03.14.05
+
+## How to Test
+
+### Step 1: Review System Security Plan
+
+Examine the SSP for SP_800_171_03.14.05 implementation description and responsible parties.
+
+### Step 2: Assess Implementation
+
+```
+# Verify security controls protecting CUI
+# Check access controls, encryption, monitoring as applicable
+
+# For Linux systems:
+ls -la /etc/security/ 2>/dev/null
+grep -r "CUI\|controlled" /etc/security/ 2>/dev/null
+
+# For cloud:
+# Use cloud-audit-mcp tools to assess posture
+```
+
+### Step 3: CMMC Assessment Validation
+
+Verify this requirement passes CMMC Level 2 assessment methodology per SP 800-171A Rev 3.
+
+## Tools
+
+| Tool            | Purpose                      | Usage                  |
+| --------------- | ---------------------------- | ---------------------- |
+| cloud-audit-mcp | Assess cloud CUI environment | `cloud_audit_*` tools  |
+| Manual Review   | SSP and POA&M review         | Documentation analysis |
+
+## Remediation Guide
+
+### Requirement Statement
+
+Implement 03.14.05 per NIST SP 800-171 Rev 3.
+
+### Supplemental Guidance
+
+Refer to SP 800-171A Rev 3 for detailed assessment procedures.
+
+## Risk Assessment
+
+| Finding                                           | Severity | Impact                                            |
+| ------------------------------------------------- | -------- | ------------------------------------------------- |
+| SP_800_171_03.14.05 03.14.05 not implemented      | High     | CUI Protection - System and Information Integrity |
+| SP_800_171_03.14.05 partially implemented (POA&M) | Medium   | CMMC certification risk                           |
+
+## CWE Categories
+
+| CWE ID | Title                     |
+| ------ | ------------------------- |
+| CWE-20 | Improper Input Validation |
+
+## References
+
+- [NIST SP 800-171 Rev 3](https://csrc.nist.gov/pubs/sp/800/171/r3/final)
+- [NIST SP 800-171A Rev 3 (Assessment)](https://csrc.nist.gov/pubs/sp/800/171/a/r3/final)
+- [CMMC Model Overview](https://www.acq.osd.mil/cmmc/)
+- [NIST OSCAL Content](https://github.com/usnistgov/oscal-content)
+
+## Checklist
+
+- [ ] SSP documents SP_800_171_03.14.05 implementation
+- [ ] Evidence of operating effectiveness collected
+- [ ] POA&M addresses any gaps
+- [ ] CMMC assessment objective met
+- [ ] Continuous monitoring active
+
+## SP_800_171_03.14.07_031407
+
+Upstream path: `NIST/SP800-171_rev3/03.14_system-and-information-integrity/SP_800_171_03.14.07_031407/SKILL.md`
+Upstream SHA256: `4bb1713dbe13ea7159044ebfd35e35529e3949304151d55fedad85e6565e5491`
+Metadata: `{"category":"input-validation","version":"3.0","tags":["nist","sp800-171","rev3","sp_800_171_03-14-07","family-03.14","cui-protection","cmmc"],"cwe_ids":["CWE-20"],"chains_with":[],"prerequisites":[]}`
+
+03.14.07
+
+# SP_800_171_03.14.07 03.14.07
+
+## High-Level Description
+
+**Family:** System and Information Integrity
+**Framework:** NIST SP 800-171 Rev 3
+**Applicability:** Systems processing, storing, or transmitting CUI
+
+03.14.07
+
+## What to Check
+
+- [ ] Verify SP_800_171_03.14.07 03.14.07 is implemented for CUI systems
+- [ ] Review SSP documentation for SP_800_171_03.14.07
+- [ ] Validate CMMC Level 2 assessment objective for SP_800_171_03.14.07
+- [ ] Confirm POA&M addresses any gaps for SP_800_171_03.14.07
+
+## How to Test
+
+### Step 1: Review System Security Plan
+
+Examine the SSP for SP_800_171_03.14.07 implementation description and responsible parties.
+
+### Step 2: Assess Implementation
+
+```
+# Verify security controls protecting CUI
+# Check access controls, encryption, monitoring as applicable
+
+# For Linux systems:
+ls -la /etc/security/ 2>/dev/null
+grep -r "CUI\|controlled" /etc/security/ 2>/dev/null
+
+# For cloud:
+# Use cloud-audit-mcp tools to assess posture
+```
+
+### Step 3: CMMC Assessment Validation
+
+Verify this requirement passes CMMC Level 2 assessment methodology per SP 800-171A Rev 3.
+
+## Tools
+
+| Tool            | Purpose                      | Usage                  |
+| --------------- | ---------------------------- | ---------------------- |
+| cloud-audit-mcp | Assess cloud CUI environment | `cloud_audit_*` tools  |
+| Manual Review   | SSP and POA&M review         | Documentation analysis |
+
+## Remediation Guide
+
+### Requirement Statement
+
+Implement 03.14.07 per NIST SP 800-171 Rev 3.
+
+### Supplemental Guidance
+
+Refer to SP 800-171A Rev 3 for detailed assessment procedures.
+
+## Risk Assessment
+
+| Finding                                           | Severity | Impact                                            |
+| ------------------------------------------------- | -------- | ------------------------------------------------- |
+| SP_800_171_03.14.07 03.14.07 not implemented      | High     | CUI Protection - System and Information Integrity |
+| SP_800_171_03.14.07 partially implemented (POA&M) | Medium   | CMMC certification risk                           |
+
+## CWE Categories
+
+| CWE ID | Title                     |
+| ------ | ------------------------- |
+| CWE-20 | Improper Input Validation |
+
+## References
+
+- [NIST SP 800-171 Rev 3](https://csrc.nist.gov/pubs/sp/800/171/r3/final)
+- [NIST SP 800-171A Rev 3 (Assessment)](https://csrc.nist.gov/pubs/sp/800/171/a/r3/final)
+- [CMMC Model Overview](https://www.acq.osd.mil/cmmc/)
+- [NIST OSCAL Content](https://github.com/usnistgov/oscal-content)
+
+## Checklist
+
+- [ ] SSP documents SP_800_171_03.14.07 implementation
+- [ ] Evidence of operating effectiveness collected
+- [ ] POA&M addresses any gaps
+- [ ] CMMC assessment objective met
+- [ ] Continuous monitoring active
+
+## Supply Chain Requirements and Processes (03.17.03)_supply-chain-requirements-and-processes
+
+Upstream path: `NIST/SP800-171_rev3/03.17_supply-chain-risk-management/Supply Chain Requirements and Processes (03.17.03)_supply-chain-requirements-and-processes/SKILL.md`
+Upstream SHA256: `1be33cdbae67fe1a76db744bc8b4dd62771061635a90ffce51e582ef49761e68`
+Metadata: `{"category":"configuration","version":"3.0","tags":["nist","sp800-171","rev3","supply chain requirements and processes (03-17-03)","family-03.17","cui-protection","cmmc"],"cwe_ids":[],"chains_with":[],"prerequisites":[]}`
+
+Establish a process for identifying and addressing weaknesses or deficiencies in the supply chain elements and processes.
+
+# Supply Chain Requirements and Processes (03.17.03) Supply Chain Requirements and Processes
+
+## High-Level Description
+
+**Family:** Supply Chain Risk Management
+**Framework:** NIST SP 800-171 Rev 3
+**Applicability:** Systems processing, storing, or transmitting CUI
+
+Establish a process for identifying and addressing weaknesses or deficiencies in the supply chain elements and processes.
+Enforce the following security requirements to protect against supply chain risks to the system, system components, or system services and to limit the harm or consequences from supply chain-related events: [organization-defined].
+
+## What to Check
+
+- [ ] Verify Supply Chain Requirements and Processes (03.17.03) Supply Chain Requirements and Processes is implemented for CUI systems
+- [ ] Review SSP documentation for Supply Chain Requirements and Processes (03.17.03)
+- [ ] Validate CMMC Level 2 assessment objective for Supply Chain Requirements and Processes (03.17.03)
+- [ ] Confirm POA&M addresses any gaps for Supply Chain Requirements and Processes (03.17.03)
+
+## How to Test
+
+### Step 1: Review System Security Plan
+
+Examine the SSP for Supply Chain Requirements and Processes (03.17.03) implementation description and responsible parties.
+
+### Step 2: Assess Implementation
+
+```
+# Verify security controls protecting CUI
+# Check access controls, encryption, monitoring as applicable
+
+# For Linux systems:
+ls -la /etc/security/ 2>/dev/null
+grep -r "CUI\|controlled" /etc/security/ 2>/dev/null
+
+# For cloud:
+# Use cloud-audit-mcp tools to assess posture
+```
+
+### Step 3: CMMC Assessment Validation
+
+Verify this requirement passes CMMC Level 2 assessment methodology per SP 800-171A Rev 3.
+
+## Tools
+
+| Tool            | Purpose                      | Usage                  |
+| --------------- | ---------------------------- | ---------------------- |
+| cloud-audit-mcp | Assess cloud CUI environment | `cloud_audit_*` tools  |
+| Manual Review   | SSP and POA&M review         | Documentation analysis |
+
+## Remediation Guide
+
+### Requirement Statement
+
+Establish a process for identifying and addressing weaknesses or deficiencies in the supply chain elements and processes.
+Enforce the following security requirements to protect against supply chain risks to the system, system components, or system services and to limit the harm or consequences from supply chain-related events: [organization-defined].
+
+### Supplemental Guidance
+
+Supply chain elements include organizations, entities, or tools that are employed for the research, development, design, manufacturing, acquisition, delivery, integration, operations, maintenance, and disposal of systems and system components. Supply chain processes include hardware, software, firmware, and systems development processes; shipping and handling procedures; physical security programs; personnel security programs; configuration management tools, techniques, and measures to maintain provenance; or other programs, processes, or procedures associated with the development, acquisition, maintenance, and disposal of systems and system components. Supply chain elements and processes are provided by organizations, system integrators, or external service providers. Weaknesses or deficiencies in supply chain elements or processes represent potential vulnerabilities that can be exploited by adversaries to harm the organization and affect its ability to carry out its core missions or business functions.
+
+## Risk Assessment
+
+| Finding                                                                                                    | Severity | Impact                                        |
+| ---------------------------------------------------------------------------------------------------------- | -------- | --------------------------------------------- |
+| Supply Chain Requirements and Processes (03.17.03) Supply Chain Requirements and Processes not implemented | Medium   | CUI Protection - Supply Chain Risk Management |
+| Supply Chain Requirements and Processes (03.17.03) partially implemented (POA&M)                           | Low      | CMMC certification risk                       |
+
+## CWE Categories
+
+| CWE ID | Title                 |
+| ------ | --------------------- |
+| N/A    | No direct CWE mapping |
+
+## References
+
+- [NIST SP 800-171 Rev 3](https://csrc.nist.gov/pubs/sp/800/171/r3/final)
+- [NIST SP 800-171A Rev 3 (Assessment)](https://csrc.nist.gov/pubs/sp/800/171/a/r3/final)
+- [CMMC Model Overview](https://www.acq.osd.mil/cmmc/)
+- [NIST OSCAL Content](https://github.com/usnistgov/oscal-content)
+
+## Checklist
+
+- [ ] SSP documents Supply Chain Requirements and Processes (03.17.03) implementation
+- [ ] Evidence of operating effectiveness collected
+- [ ] POA&M addresses any gaps
+- [ ] CMMC assessment objective met
+- [ ] Continuous monitoring active
+
+## Supply Chain Risk Management Plan (03.17.01)_supply-chain-risk-management-plan
+
+Upstream path: `NIST/SP800-171_rev3/03.17_supply-chain-risk-management/Supply Chain Risk Management Plan (03.17.01)_supply-chain-risk-management-plan/SKILL.md`
+Upstream SHA256: `1e4912f1a45347ac02810ee7dfed8219b0c4c66ef0fdac5cb5e3abf1dd3f5326`
+Metadata: `{"category":"configuration","version":"3.0","tags":["nist","sp800-171","rev3","supply chain risk management plan (03-17-01)","family-03.17","cui-protection","cmmc"],"cwe_ids":[],"chains_with":[],"prerequisites":[]}`
+
+Develop a plan for managing supply chain risks associated with the research and development, design, manufacturing, acquisition, delivery, integrat...
+
+# Supply Chain Risk Management Plan (03.17.01) Supply Chain Risk Management Plan
+
+## High-Level Description
+
+**Family:** Supply Chain Risk Management
+**Framework:** NIST SP 800-171 Rev 3
+**Applicability:** Systems processing, storing, or transmitting CUI
+
+Develop a plan for managing supply chain risks associated with the research and development, design, manufacturing, acquisition, delivery, integration, operations, maintenance, and disposal of the system, system components, or system services.
+Review and update the supply chain risk management plan [organization-defined].
+Protect the supply chain risk management plan from unauthorized disclosure.
+
+## What to Check
+
+- [ ] Verify Supply Chain Risk Management Plan (03.17.01) Supply Chain Risk Management Plan is implemented for CUI systems
+- [ ] Review SSP documentation for Supply Chain Risk Management Plan (03.17.01)
+- [ ] Validate CMMC Level 2 assessment objective for Supply Chain Risk Management Plan (03.17.01)
+- [ ] Confirm POA&M addresses any gaps for Supply Chain Risk Management Plan (03.17.01)
+
+## How to Test
+
+### Step 1: Review System Security Plan
+
+Examine the SSP for Supply Chain Risk Management Plan (03.17.01) implementation description and responsible parties.
+
+### Step 2: Assess Implementation
+
+```
+# Verify security controls protecting CUI
+# Check access controls, encryption, monitoring as applicable
+
+# For Linux systems:
+ls -la /etc/security/ 2>/dev/null
+grep -r "CUI\|controlled" /etc/security/ 2>/dev/null
+
+# For cloud:
+# Use cloud-audit-mcp tools to assess posture
+```
+
+### Step 3: CMMC Assessment Validation
+
+Verify this requirement passes CMMC Level 2 assessment methodology per SP 800-171A Rev 3.
+
+## Tools
+
+| Tool            | Purpose                      | Usage                  |
+| --------------- | ---------------------------- | ---------------------- |
+| cloud-audit-mcp | Assess cloud CUI environment | `cloud_audit_*` tools  |
+| Manual Review   | SSP and POA&M review         | Documentation analysis |
+
+## Remediation Guide
+
+### Requirement Statement
+
+Develop a plan for managing supply chain risks associated with the research and development, design, manufacturing, acquisition, delivery, integration, operations, maintenance, and disposal of the system, system components, or system services.
+Review and update the supply chain risk management plan [organization-defined].
+Protect the supply chain risk management plan from unauthorized disclosure.
+
+### Supplemental Guidance
+
+Dependence on the products, systems, and services of external providers and the nature of the relationships with those providers present an increasing level of risk to an organization. Threat actions that may increase security risks include unauthorized production, the insertion or use of counterfeits, tampering, poor manufacturing and development practices in the supply chain, theft, and the insertion of malicious software, firmware, and hardware. Supply chain risks can be endemic or systemic within a system, component, or service. Managing supply chain risks is a complex, multifaceted undertaking that requires a coordinated effort across an organization to build trust relationships and communicate with internal and external stakeholders. Supply chain risk management (SCRM) activities include identifying and assessing risks, determining appropriate risk response actions, developing SCRM plans to document response actions, and monitoring performance against the plans. The system-level SCRM plan is implementation-specific and provides constraints, policy implementation, requirements, and implications. It can either be stand-alone or incorporated into system security plans. The SCRM plan addresses the management, implementation, and monitoring of SCRM requirements and the development or sustainment of systems across the system development life cycle to support mission and business functions. Because supply chains can differ significantly across and within organizations, SCRM plans are tailored to individual program, organizational, and operational contexts.
+
+## Risk Assessment
+
+| Finding                                                                                        | Severity | Impact                                        |
+| ---------------------------------------------------------------------------------------------- | -------- | --------------------------------------------- |
+| Supply Chain Risk Management Plan (03.17.01) Supply Chain Risk Management Plan not implemented | Medium   | CUI Protection - Supply Chain Risk Management |
+| Supply Chain Risk Management Plan (03.17.01) partially implemented (POA&M)                     | Low      | CMMC certification risk                       |
+
+## CWE Categories
+
+| CWE ID | Title                 |
+| ------ | --------------------- |
+| N/A    | No direct CWE mapping |
+
+## References
+
+- [NIST SP 800-171 Rev 3](https://csrc.nist.gov/pubs/sp/800/171/r3/final)
+- [NIST SP 800-171A Rev 3 (Assessment)](https://csrc.nist.gov/pubs/sp/800/171/a/r3/final)
+- [CMMC Model Overview](https://www.acq.osd.mil/cmmc/)
+- [NIST OSCAL Content](https://github.com/usnistgov/oscal-content)
+
+## Checklist
+
+- [ ] SSP documents Supply Chain Risk Management Plan (03.17.01) implementation
+- [ ] Evidence of operating effectiveness collected
+- [ ] POA&M addresses any gaps
+- [ ] CMMC assessment objective met
+- [ ] Continuous monitoring active
+
+## System and Component Configuration for High-Risk Areas (03.04.12)_system-and-component-configuration-for-high-risk-areas
+
+Upstream path: `NIST/SP800-171_rev3/03.04_configuration-management/System and Component Configuration for High-Risk Areas (03.04.12)_system-and-component-configuration-for-high-risk-areas/SKILL.md`
+Upstream SHA256: `37ca748ce539c8c1290f3d90302a67361ad5848d952cd44ffb829bdb50a35eeb`
+Metadata: `{"category":"configuration","version":"3.0","tags":["nist","sp800-171","rev3","system and component configuration for high-risk areas (03-04-12)","family-03.04","cui-protection","cmmc"],"cwe_ids":["CWE-16"],"chains_with":[],"prerequisites":[]}`
+
+Issue systems or system components with the following configurations to individuals traveling to high-risk locations: [organization-defined].
+
+# System and Component Configuration for High-Risk Areas (03.04.12) System and Component Configuration for High-Risk Areas
+
+## High-Level Description
+
+**Family:** Configuration Management
+**Framework:** NIST SP 800-171 Rev 3
+**Applicability:** Systems processing, storing, or transmitting CUI
+
+Issue systems or system components with the following configurations to individuals traveling to high-risk locations: [organization-defined].
+Apply the following security requirements to the systems or components when the individuals return from travel: [organization-defined].
+
+## What to Check
+
+- [ ] Verify System and Component Configuration for High-Risk Areas (03.04.12) System and Component Configuration for High-Risk Areas is implemented for CUI systems
+- [ ] Review SSP documentation for System and Component Configuration for High-Risk Areas (03.04.12)
+- [ ] Validate CMMC Level 2 assessment objective for System and Component Configuration for High-Risk Areas (03.04.12)
+- [ ] Confirm POA&M addresses any gaps for System and Component Configuration for High-Risk Areas (03.04.12)
+
+## How to Test
+
+### Step 1: Review System Security Plan
+
+Examine the SSP for System and Component Configuration for High-Risk Areas (03.04.12) implementation description and responsible parties.
+
+### Step 2: Assess Implementation
+
+```
+# Verify security controls protecting CUI
+# Check access controls, encryption, monitoring as applicable
+
+# For Linux systems:
+ls -la /etc/security/ 2>/dev/null
+grep -r "CUI\|controlled" /etc/security/ 2>/dev/null
+
+# For cloud:
+# Use cloud-audit-mcp tools to assess posture
+```
+
+### Step 3: CMMC Assessment Validation
+
+Verify this requirement passes CMMC Level 2 assessment methodology per SP 800-171A Rev 3.
+
+## Tools
+
+| Tool            | Purpose                      | Usage                  |
+| --------------- | ---------------------------- | ---------------------- |
+| cloud-audit-mcp | Assess cloud CUI environment | `cloud_audit_*` tools  |
+| Manual Review   | SSP and POA&M review         | Documentation analysis |
+
+## Remediation Guide
+
+### Requirement Statement
+
+Issue systems or system components with the following configurations to individuals traveling to high-risk locations: [organization-defined].
+Apply the following security requirements to the systems or components when the individuals return from travel: [organization-defined].
+
+### Supplemental Guidance
+
+When it is known that a system or a system component will be in a high-risk area, additional security requirements may be needed to counter the increased threat. Organizations can implement protective measures on the systems or system components used by individuals departing on and returning from travel. Actions include determining whether the locations are of concern, defining the required configurations for the components, ensuring that the components are configured as intended before travel is initiated, and taking additional actions after travel is completed. For example, systems going into high-risk areas can be configured with sanitized hard drives, limited applications, and more stringent configuration settings. Actions applied to mobile devices upon return from travel include examining the device for signs of physical tampering and purging and reimaging the device storage.
+
+## Risk Assessment
+
+| Finding                                                                                                                                  | Severity | Impact                                    |
+| ---------------------------------------------------------------------------------------------------------------------------------------- | -------- | ----------------------------------------- |
+| System and Component Configuration for High-Risk Areas (03.04.12) System and Component Configuration for High-Risk Areas not implemented | Medium   | CUI Protection - Configuration Management |
+| System and Component Configuration for High-Risk Areas (03.04.12) partially implemented (POA&M)                                          | Low      | CMMC certification risk                   |
+
+## CWE Categories
+
+| CWE ID | Title         |
+| ------ | ------------- |
+| CWE-16 | Configuration |
+
+## References
+
+- [NIST SP 800-171 Rev 3](https://csrc.nist.gov/pubs/sp/800/171/r3/final)
+- [NIST SP 800-171A Rev 3 (Assessment)](https://csrc.nist.gov/pubs/sp/800/171/a/r3/final)
+- [CMMC Model Overview](https://www.acq.osd.mil/cmmc/)
+- [NIST OSCAL Content](https://github.com/usnistgov/oscal-content)
+
+## Checklist
+
+- [ ] SSP documents System and Component Configuration for High-Risk Areas (03.04.12) implementation
+- [ ] Evidence of operating effectiveness collected
+- [ ] POA&M addresses any gaps
+- [ ] CMMC assessment objective met
+- [ ] Continuous monitoring active
+
+## System Backup – Cryptographic Protection (03.08.09)_system-backup-cryptographic-protection
+
+Upstream path: `NIST/SP800-171_rev3/03.08_media-protection/System Backup – Cryptographic Protection (03.08.09)_system-backup-cryptographic-protection/SKILL.md`
+Upstream SHA256: `7821e9285046cd16625291c2c3bfadc2ae564269bf21d285f8c881dcd9b346a4`
+Metadata: `{"category":"configuration","version":"3.0","tags":["nist","sp800-171","rev3","system backup – cryptographic protection (03-08-09)","family-03.08","cui-protection","cmmc"],"cwe_ids":[],"chains_with":[],"prerequisites":[]}`
+
+Protect the confidentiality of backup information.
+
+# System Backup – Cryptographic Protection (03.08.09) System Backup – Cryptographic Protection
+
+## High-Level Description
+
+**Family:** Media Protection
+**Framework:** NIST SP 800-171 Rev 3
+**Applicability:** Systems processing, storing, or transmitting CUI
+
+Protect the confidentiality of backup information.
+Implement cryptographic mechanisms to prevent the unauthorized disclosure of CUI at backup storage locations.
+
+## What to Check
+
+- [ ] Verify System Backup – Cryptographic Protection (03.08.09) System Backup – Cryptographic Protection is implemented for CUI systems
+- [ ] Review SSP documentation for System Backup – Cryptographic Protection (03.08.09)
+- [ ] Validate CMMC Level 2 assessment objective for System Backup – Cryptographic Protection (03.08.09)
+- [ ] Confirm POA&M addresses any gaps for System Backup – Cryptographic Protection (03.08.09)
+
+## How to Test
+
+### Step 1: Review System Security Plan
+
+Examine the SSP for System Backup – Cryptographic Protection (03.08.09) implementation description and responsible parties.
+
+### Step 2: Assess Implementation
+
+```
+# Verify security controls protecting CUI
+# Check access controls, encryption, monitoring as applicable
+
+# For Linux systems:
+ls -la /etc/security/ 2>/dev/null
+grep -r "CUI\|controlled" /etc/security/ 2>/dev/null
+
+# For cloud:
+# Use cloud-audit-mcp tools to assess posture
+```
+
+### Step 3: CMMC Assessment Validation
+
+Verify this requirement passes CMMC Level 2 assessment methodology per SP 800-171A Rev 3.
+
+## Tools
+
+| Tool            | Purpose                      | Usage                  |
+| --------------- | ---------------------------- | ---------------------- |
+| cloud-audit-mcp | Assess cloud CUI environment | `cloud_audit_*` tools  |
+| Manual Review   | SSP and POA&M review         | Documentation analysis |
+
+## Remediation Guide
+
+### Requirement Statement
+
+Protect the confidentiality of backup information.
+Implement cryptographic mechanisms to prevent the unauthorized disclosure of CUI at backup storage locations.
+
+### Supplemental Guidance
+
+The selection of cryptographic mechanisms is based on the need to protect the confidentiality of backup information. Hardware security module (HSM) devices safeguard and manage cryptographic keys and provide cryptographic processing. Cryptographic operations (e.g., encryption, decryption, and signature generation and verification) are typically hosted on the HSM device, and many implementations provide hardware-accelerated mechanisms for cryptographic operations. This requirement is related to [](#/cprt/framework/version/SP_800_171_3_0_0/home?element=03.13.11) 03.13.11.
+
+## Risk Assessment
+
+| Finding                                                                                                      | Severity | Impact                            |
+| ------------------------------------------------------------------------------------------------------------ | -------- | --------------------------------- |
+| System Backup – Cryptographic Protection (03.08.09) System Backup – Cryptographic Protection not implemented | Medium   | CUI Protection - Media Protection |
+| System Backup – Cryptographic Protection (03.08.09) partially implemented (POA&M)                            | Low      | CMMC certification risk           |
+
+## CWE Categories
+
+| CWE ID | Title                 |
+| ------ | --------------------- |
+| N/A    | No direct CWE mapping |
+
+## References
+
+- [NIST SP 800-171 Rev 3](https://csrc.nist.gov/pubs/sp/800/171/r3/final)
+- [NIST SP 800-171A Rev 3 (Assessment)](https://csrc.nist.gov/pubs/sp/800/171/a/r3/final)
+- [CMMC Model Overview](https://www.acq.osd.mil/cmmc/)
+- [NIST OSCAL Content](https://github.com/usnistgov/oscal-content)
+
+## Checklist
+
+- [ ] SSP documents System Backup – Cryptographic Protection (03.08.09) implementation
+- [ ] Evidence of operating effectiveness collected
+- [ ] POA&M addresses any gaps
+- [ ] CMMC assessment objective met
+- [ ] Continuous monitoring active
+
+## System Component Inventory (03.04.10)_system-component-inventory
+
+Upstream path: `NIST/SP800-171_rev3/03.04_configuration-management/System Component Inventory (03.04.10)_system-component-inventory/SKILL.md`
+Upstream SHA256: `8b2c3bb52bc460f90effc630e2f9f4bd1fc87cf9fd2bd8550413cfc08ef3aa0b`
+Metadata: `{"category":"configuration","version":"3.0","tags":["nist","sp800-171","rev3","system component inventory (03-04-10)","family-03.04","cui-protection","cmmc"],"cwe_ids":["CWE-16"],"chains_with":[],"prerequisites":[]}`
+
+Develop and document an inventory of system components.
+
+# System Component Inventory (03.04.10) System Component Inventory
+
+## High-Level Description
+
+**Family:** Configuration Management
+**Framework:** NIST SP 800-171 Rev 3
+**Applicability:** Systems processing, storing, or transmitting CUI
+
+Develop and document an inventory of system components.
+Review and update the system component inventory [organization-defined].
+Update the system component inventory as part of installations, removals, and system updates.
+
+## What to Check
+
+- [ ] Verify System Component Inventory (03.04.10) System Component Inventory is implemented for CUI systems
+- [ ] Review SSP documentation for System Component Inventory (03.04.10)
+- [ ] Validate CMMC Level 2 assessment objective for System Component Inventory (03.04.10)
+- [ ] Confirm POA&M addresses any gaps for System Component Inventory (03.04.10)
+
+## How to Test
+
+### Step 1: Review System Security Plan
+
+Examine the SSP for System Component Inventory (03.04.10) implementation description and responsible parties.
+
+### Step 2: Assess Implementation
+
+```
+# Verify security controls protecting CUI
+# Check access controls, encryption, monitoring as applicable
+
+# For Linux systems:
+ls -la /etc/security/ 2>/dev/null
+grep -r "CUI\|controlled" /etc/security/ 2>/dev/null
+
+# For cloud:
+# Use cloud-audit-mcp tools to assess posture
+```
+
+### Step 3: CMMC Assessment Validation
+
+Verify this requirement passes CMMC Level 2 assessment methodology per SP 800-171A Rev 3.
+
+## Tools
+
+| Tool            | Purpose                      | Usage                  |
+| --------------- | ---------------------------- | ---------------------- |
+| cloud-audit-mcp | Assess cloud CUI environment | `cloud_audit_*` tools  |
+| Manual Review   | SSP and POA&M review         | Documentation analysis |
+
+## Remediation Guide
+
+### Requirement Statement
+
+Develop and document an inventory of system components.
+Review and update the system component inventory [organization-defined].
+Update the system component inventory as part of installations, removals, and system updates.
+
+### Supplemental Guidance
+
+System components are discrete, identifiable assets (i.e., hardware, software, and firmware elements) that compose a system. Organizations may implement centralized system component inventories that include components from all systems. In such situations, organizations ensure that the inventories include the system-specific information required for component accountability. The information necessary for effective accountability of system components includes the system name, software owners, software version numbers, software license information, hardware inventory specifications, and — for networked components — the machine names and network addresses for all implemented protocols (e.g., IPv4, IPv6). Inventory specifications include component type, physical location, date of receipt, manufacturer, cost, model, serial number, and supplier information.
+
+## Risk Assessment
+
+| Finding                                                                          | Severity | Impact                                    |
+| -------------------------------------------------------------------------------- | -------- | ----------------------------------------- |
+| System Component Inventory (03.04.10) System Component Inventory not implemented | Medium   | CUI Protection - Configuration Management |
+| System Component Inventory (03.04.10) partially implemented (POA&M)              | Low      | CMMC certification risk                   |
+
+## CWE Categories
+
+| CWE ID | Title         |
+| ------ | ------------- |
+| CWE-16 | Configuration |
+
+## References
+
+- [NIST SP 800-171 Rev 3](https://csrc.nist.gov/pubs/sp/800/171/r3/final)
+- [NIST SP 800-171A Rev 3 (Assessment)](https://csrc.nist.gov/pubs/sp/800/171/a/r3/final)
+- [CMMC Model Overview](https://www.acq.osd.mil/cmmc/)
+- [NIST OSCAL Content](https://github.com/usnistgov/oscal-content)
+
+## Checklist
+
+- [ ] SSP documents System Component Inventory (03.04.10) implementation
+- [ ] Evidence of operating effectiveness collected
+- [ ] POA&M addresses any gaps
+- [ ] CMMC assessment objective met
+- [ ] Continuous monitoring active
+
+## System Monitoring (03.14.06)_system-monitoring
+
+Upstream path: `NIST/SP800-171_rev3/03.14_system-and-information-integrity/System Monitoring (03.14.06)_system-monitoring/SKILL.md`
+Upstream SHA256: `e0da4632b6aa5a37d965ba4dd6dc9e7bab9f26f67157eea090f0b1e80f94e50f`
+Metadata: `{"category":"input-validation","version":"3.0","tags":["nist","sp800-171","rev3","system monitoring (03-14-06)","family-03.14","cui-protection","cmmc"],"cwe_ids":["CWE-20"],"chains_with":[],"prerequisites":[]}`
+
+Monitor the system to detect: Attacks and indicators of potential attacks and Unauthorized connections. Identify unauthorized use of the system. Monit
+
+# System Monitoring (03.14.06) System Monitoring
+
+## High-Level Description
+
+**Family:** System and Information Integrity
+**Framework:** NIST SP 800-171 Rev 3
+**Applicability:** Systems processing, storing, or transmitting CUI
+
+Monitor the system to detect:
+Attacks and indicators of potential attacks and
+Unauthorized connections.
+Identify unauthorized use of the system.
+Monitor inbound and outbound communications traffic to detect unusual or unauthorized activities or conditions.
+
+## What to Check
+
+- [ ] Verify System Monitoring (03.14.06) System Monitoring is implemented for CUI systems
+- [ ] Review SSP documentation for System Monitoring (03.14.06)
+- [ ] Validate CMMC Level 2 assessment objective for System Monitoring (03.14.06)
+- [ ] Confirm POA&M addresses any gaps for System Monitoring (03.14.06)
+
+## How to Test
+
+### Step 1: Review System Security Plan
+
+Examine the SSP for System Monitoring (03.14.06) implementation description and responsible parties.
+
+### Step 2: Assess Implementation
+
+```
+# Verify security controls protecting CUI
+# Check access controls, encryption, monitoring as applicable
+
+# For Linux systems:
+ls -la /etc/security/ 2>/dev/null
+grep -r "CUI\|controlled" /etc/security/ 2>/dev/null
+
+# For cloud:
+# Use cloud-audit-mcp tools to assess posture
+```
+
+### Step 3: CMMC Assessment Validation
+
+Verify this requirement passes CMMC Level 2 assessment methodology per SP 800-171A Rev 3.
+
+## Tools
+
+| Tool            | Purpose                      | Usage                  |
+| --------------- | ---------------------------- | ---------------------- |
+| cloud-audit-mcp | Assess cloud CUI environment | `cloud_audit_*` tools  |
+| Manual Review   | SSP and POA&M review         | Documentation analysis |
+
+## Remediation Guide
+
+### Requirement Statement
+
+Monitor the system to detect:
+Attacks and indicators of potential attacks and
+Unauthorized connections.
+Identify unauthorized use of the system.
+Monitor inbound and outbound communications traffic to detect unusual or unauthorized activities or conditions.
+
+### Supplemental Guidance
+
+System monitoring involves external and internal monitoring. Internal monitoring includes the observation of events that occur within the system. External monitoring includes the observation of events that occur at the system boundary. Organizations can monitor the system by observing audit record activities in real time or by observing other system aspects, such as access patterns, characteristics of access, and other actions. The monitoring objectives may guide determination of the events. A system monitoring capability is achieved through a variety of tools and techniques (e.g., audit record monitoring software, intrusion detection systems, intrusion prevention systems, malicious code protection software, scanning tools, network monitoring software). Strategic locations for monitoring devices include selected perimeter locations and near server farms that support critical applications with such devices being employed at managed system interfaces. The granularity of monitoring the information collected is based on organizational monitoring objectives and the capability of the system to support such objectives. Systems connections can be network, remote, or local. A network connection is any connection with a device that communicates through a network (e.g., local area network, the internet). A remote connection is any connection with a device that communicates through an external network (e.g., the internet). Network, remote, and local connections can be either wired or wireless. Unusual or unauthorized activities or conditions related to inbound and outbound communications traffic include internal traffic that indicates the presence of malicious code in the system or propagating among system components, the unauthorized export of information, or signaling to external systems. Evidence of malicious code is used to identify a potentially compromised system. System monitoring requirements, including the need for types of system monitoring, may be referenced in other requirements.
+
+## Risk Assessment
+
+| Finding                                                        | Severity | Impact                                            |
+| -------------------------------------------------------------- | -------- | ------------------------------------------------- |
+| System Monitoring (03.14.06) System Monitoring not implemented | High     | CUI Protection - System and Information Integrity |
+| System Monitoring (03.14.06) partially implemented (POA&M)     | Medium   | CMMC certification risk                           |
+
+## CWE Categories
+
+| CWE ID | Title                     |
+| ------ | ------------------------- |
+| CWE-20 | Improper Input Validation |
+
+## References
+
+- [NIST SP 800-171 Rev 3](https://csrc.nist.gov/pubs/sp/800/171/r3/final)
+- [NIST SP 800-171A Rev 3 (Assessment)](https://csrc.nist.gov/pubs/sp/800/171/a/r3/final)
+- [CMMC Model Overview](https://www.acq.osd.mil/cmmc/)
+- [NIST OSCAL Content](https://github.com/usnistgov/oscal-content)
+
+## Checklist
+
+- [ ] SSP documents System Monitoring (03.14.06) implementation
+- [ ] Evidence of operating effectiveness collected
+- [ ] POA&M addresses any gaps
+- [ ] CMMC assessment objective met
+- [ ] Continuous monitoring active
+
+## System Security Plan (03.15.02)_system-security-plan
+
+Upstream path: `NIST/SP800-171_rev3/03.15_planning/System Security Plan (03.15.02)_system-security-plan/SKILL.md`
+Upstream SHA256: `dbb621990121306220b22695d20a982d462c1c9f4085c0c79fe78eb92f9525cd`
+Metadata: `{"category":"configuration","version":"3.0","tags":["nist","sp800-171","rev3","system security plan (03-15-02)","family-03.15","cui-protection","cmmc"],"cwe_ids":[],"chains_with":[],"prerequisites":[]}`
+
+Develop a system security plan that: Defines the constituent system components; Identifies the information types processed, stored, and transmitted by
+
+# System Security Plan (03.15.02) System Security Plan
+
+## High-Level Description
+
+**Family:** Planning
+**Framework:** NIST SP 800-171 Rev 3
+**Applicability:** Systems processing, storing, or transmitting CUI
+
+Develop a system security plan that:
+Defines the constituent system components;
+Identifies the information types processed, stored, and transmitted by the system;
+Describes specific threats to the system that are of concern to the organization;
+Describes the operational environment for the system and any dependencies on or connections to other systems or system components;
+Provides an overview of the security requirements for the system;
+Describes the safeguards in place or planned for meeting the security requirements;
+Identifies individuals that fulfill system roles and responsibilities; and
+Includes other relevant information necessary for the protection of CUI.
+Review and update the system security plan [organization-defined].
+Protect the system security plan from unauthorized disclosure.
+
+## What to Check
+
+- [ ] Verify System Security Plan (03.15.02) System Security Plan is implemented for CUI systems
+- [ ] Review SSP documentation for System Security Plan (03.15.02)
+- [ ] Validate CMMC Level 2 assessment objective for System Security Plan (03.15.02)
+- [ ] Confirm POA&M addresses any gaps for System Security Plan (03.15.02)
+
+## How to Test
+
+### Step 1: Review System Security Plan
+
+Examine the SSP for System Security Plan (03.15.02) implementation description and responsible parties.
+
+### Step 2: Assess Implementation
+
+```
+# Verify security controls protecting CUI
+# Check access controls, encryption, monitoring as applicable
+
+# For Linux systems:
+ls -la /etc/security/ 2>/dev/null
+grep -r "CUI\|controlled" /etc/security/ 2>/dev/null
+
+# For cloud:
+# Use cloud-audit-mcp tools to assess posture
+```
+
+### Step 3: CMMC Assessment Validation
+
+Verify this requirement passes CMMC Level 2 assessment methodology per SP 800-171A Rev 3.
+
+## Tools
+
+| Tool            | Purpose                      | Usage                  |
+| --------------- | ---------------------------- | ---------------------- |
+| cloud-audit-mcp | Assess cloud CUI environment | `cloud_audit_*` tools  |
+| Manual Review   | SSP and POA&M review         | Documentation analysis |
+
+## Remediation Guide
+
+### Requirement Statement
+
+Develop a system security plan that:
+Defines the constituent system components;
+Identifies the information types processed, stored, and transmitted by the system;
+Describes specific threats to the system that are of concern to the organization;
+Describes the operational environment for the system and any dependencies on or connections to other systems or system components;
+Provides an overview of the security requirements for the system;
+Describes the safeguards in place or planned for meeting the security requirements;
+Identifies individuals that fulfill system roles and responsibilities; and
+Includes other relevant information necessary for the protection of CUI.
+Review and update the system security plan [organization-defined].
+Protect the system security plan from unauthorized disclosure.
+
+### Supplemental Guidance
+
+System security plans provide key characteristics of the system that is processing, storing, and transmitting CUI and how the system and information are protected. System security plans contain sufficient information to enable a design and implementation that are unambiguously compliant with the intent of the plans and the subsequent determinations of risk if the plan is implemented as intended. System security plans can be a collection of documents, including documents that already exist. Effective system security plans reference policies, procedures, and documents (e.g., design specifications) that provide additional detailed information. This reduces the documentation requirements associated with security programs and maintains security information in other established management or operational areas related to enterprise architecture, the system development life cycle, systems engineering, and acquisition.
+
+## Risk Assessment
+
+| Finding                                                              | Severity | Impact                    |
+| -------------------------------------------------------------------- | -------- | ------------------------- |
+| System Security Plan (03.15.02) System Security Plan not implemented | Medium   | CUI Protection - Planning |
+| System Security Plan (03.15.02) partially implemented (POA&M)        | Low      | CMMC certification risk   |
+
+## CWE Categories
+
+| CWE ID | Title                 |
+| ------ | --------------------- |
+| N/A    | No direct CWE mapping |
+
+## References
+
+- [NIST SP 800-171 Rev 3](https://csrc.nist.gov/pubs/sp/800/171/r3/final)
+- [NIST SP 800-171A Rev 3 (Assessment)](https://csrc.nist.gov/pubs/sp/800/171/a/r3/final)
+- [CMMC Model Overview](https://www.acq.osd.mil/cmmc/)
+- [NIST OSCAL Content](https://github.com/usnistgov/oscal-content)
+
+## Checklist
+
+- [ ] SSP documents System Security Plan (03.15.02) implementation
+- [ ] Evidence of operating effectiveness collected
+- [ ] POA&M addresses any gaps
+- [ ] CMMC assessment objective met
+- [ ] Continuous monitoring active
+
+## System Use Notification (03.01.09)_system-use-notification
+
+Upstream path: `NIST/SP800-171_rev3/03.01_access-control/System Use Notification (03.01.09)_system-use-notification/SKILL.md`
+Upstream SHA256: `049bd1428408087886b2067ccd6576546b056daed4994dc11e4eaa408a16c11c`
+Metadata: `{"category":"authorization","version":"3.0","tags":["nist","sp800-171","rev3","system use notification (03-01-09)","family-03.01","cui-protection","cmmc"],"cwe_ids":["CWE-284"],"chains_with":[],"prerequisites":[]}`
+
+System Use Notification
+
+# System Use Notification (03.01.09) System Use Notification
+
+## High-Level Description
+
+**Family:** Access Control
+**Framework:** NIST SP 800-171 Rev 3
+**Applicability:** Systems processing, storing, or transmitting CUI
+
+System Use Notification
+
+## What to Check
+
+- [ ] Verify System Use Notification (03.01.09) System Use Notification is implemented for CUI systems
+- [ ] Review SSP documentation for System Use Notification (03.01.09)
+- [ ] Validate CMMC Level 2 assessment objective for System Use Notification (03.01.09)
+- [ ] Confirm POA&M addresses any gaps for System Use Notification (03.01.09)
+
+## How to Test
+
+### Step 1: Review System Security Plan
+
+Examine the SSP for System Use Notification (03.01.09) implementation description and responsible parties.
+
+### Step 2: Assess Implementation
+
+```
+# Verify security controls protecting CUI
+# Check access controls, encryption, monitoring as applicable
+
+# For Linux systems:
+ls -la /etc/security/ 2>/dev/null
+grep -r "CUI\|controlled" /etc/security/ 2>/dev/null
+
+# For cloud:
+# Use cloud-audit-mcp tools to assess posture
+```
+
+### Step 3: CMMC Assessment Validation
+
+Verify this requirement passes CMMC Level 2 assessment methodology per SP 800-171A Rev 3.
+
+## Tools
+
+| Tool            | Purpose                      | Usage                  |
+| --------------- | ---------------------------- | ---------------------- |
+| cloud-audit-mcp | Assess cloud CUI environment | `cloud_audit_*` tools  |
+| Manual Review   | SSP and POA&M review         | Documentation analysis |
+
+## Remediation Guide
+
+### Requirement Statement
+
+Implement System Use Notification per NIST SP 800-171 Rev 3.
+
+### Supplemental Guidance
+
+System use notifications can be implemented using messages or warning banners. The messages or warning banners are displayed before individuals log in to a system that processes, stores, or transmits CUI. System use notifications are used for access via logon interfaces with human users and are not required when human interfaces do not exist. Organizations consider whether a secondary use notification is needed to access applications or other system resources after the initial network logon. Posters or other printed materials may be used in lieu of an automated system message. This requirement is related to [](#/cprt/framework/version/SP_800_171_3_0_0/home?element=03.15.03) 03.15.03.
+
+## Risk Assessment
+
+| Finding                                                                    | Severity | Impact                          |
+| -------------------------------------------------------------------------- | -------- | ------------------------------- |
+| System Use Notification (03.01.09) System Use Notification not implemented | High     | CUI Protection - Access Control |
+| System Use Notification (03.01.09) partially implemented (POA&M)           | Medium   | CMMC certification risk         |
+
+## CWE Categories
+
+| CWE ID  | Title                   |
+| ------- | ----------------------- |
+| CWE-284 | Improper Access Control |
+
+## References
+
+- [NIST SP 800-171 Rev 3](https://csrc.nist.gov/pubs/sp/800/171/r3/final)
+- [NIST SP 800-171A Rev 3 (Assessment)](https://csrc.nist.gov/pubs/sp/800/171/a/r3/final)
+- [CMMC Model Overview](https://www.acq.osd.mil/cmmc/)
+- [NIST OSCAL Content](https://github.com/usnistgov/oscal-content)
+
+## Checklist
+
+- [ ] SSP documents System Use Notification (03.01.09) implementation
+- [ ] Evidence of operating effectiveness collected
+- [ ] POA&M addresses any gaps
+- [ ] CMMC assessment objective met
+- [ ] Continuous monitoring active
+
+## Time Stamps (03.03.07)_time-stamps
+
+Upstream path: `NIST/SP800-171_rev3/03.03_audit-and-accountability/Time Stamps (03.03.07)_time-stamps/SKILL.md`
+Upstream SHA256: `0777e71b6d643b157a9fcade8f131ec15f4905f7d2e7f6bff8d247aa31cc2980`
+Metadata: `{"category":"information-gathering","version":"3.0","tags":["nist","sp800-171","rev3","time stamps (03-03-07)","family-03.03","cui-protection","cmmc"],"cwe_ids":["CWE-778"],"chains_with":[],"prerequisites":[]}`
+
+Use internal system clocks to generate time stamps for audit records.
+
+# Time Stamps (03.03.07) Time Stamps
+
+## High-Level Description
+
+**Family:** Audit and Accountability
+**Framework:** NIST SP 800-171 Rev 3
+**Applicability:** Systems processing, storing, or transmitting CUI
+
+Use internal system clocks to generate time stamps for audit records.
+Record time stamps for audit records that meet [organization-defined] and that use Coordinated Universal Time (UTC), have a fixed local time offset from UTC, or include the local time offset as part of the time stamp.
+
+## What to Check
+
+- [ ] Verify Time Stamps (03.03.07) Time Stamps is implemented for CUI systems
+- [ ] Review SSP documentation for Time Stamps (03.03.07)
+- [ ] Validate CMMC Level 2 assessment objective for Time Stamps (03.03.07)
+- [ ] Confirm POA&M addresses any gaps for Time Stamps (03.03.07)
+
+## How to Test
+
+### Step 1: Review System Security Plan
+
+Examine the SSP for Time Stamps (03.03.07) implementation description and responsible parties.
+
+### Step 2: Assess Implementation
+
+```
+# Verify security controls protecting CUI
+# Check access controls, encryption, monitoring as applicable
+
+# For Linux systems:
+ls -la /etc/security/ 2>/dev/null
+grep -r "CUI\|controlled" /etc/security/ 2>/dev/null
+
+# For cloud:
+# Use cloud-audit-mcp tools to assess posture
+```
+
+### Step 3: CMMC Assessment Validation
+
+Verify this requirement passes CMMC Level 2 assessment methodology per SP 800-171A Rev 3.
+
+## Tools
+
+| Tool            | Purpose                      | Usage                  |
+| --------------- | ---------------------------- | ---------------------- |
+| cloud-audit-mcp | Assess cloud CUI environment | `cloud_audit_*` tools  |
+| Manual Review   | SSP and POA&M review         | Documentation analysis |
+
+## Remediation Guide
+
+### Requirement Statement
+
+Use internal system clocks to generate time stamps for audit records.
+Record time stamps for audit records that meet [organization-defined] and that use Coordinated Universal Time (UTC), have a fixed local time offset from UTC, or include the local time offset as part of the time stamp.
+
+### Supplemental Guidance
+
+Time stamps generated by the system include the date and time. Time is often expressed in Coordinated Universal Time (UTC) — a modern continuation of Greenwich Mean Time (GMT) — or local time with an offset from UTC. The granularity of time measurements refers to the degree of synchronization between system clocks and reference clocks (e.g., clocks synchronizing within hundreds or tens of milliseconds). Organizations may define different time granularities for system components. Time service can be critical to other security capabilities (e.g., access control and identification and authentication), depending on the nature of the mechanisms used to support those capabilities.
+
+## Risk Assessment
+
+| Finding                                              | Severity | Impact                                    |
+| ---------------------------------------------------- | -------- | ----------------------------------------- |
+| Time Stamps (03.03.07) Time Stamps not implemented   | Medium   | CUI Protection - Audit and Accountability |
+| Time Stamps (03.03.07) partially implemented (POA&M) | Low      | CMMC certification risk                   |
+
+## CWE Categories
+
+| CWE ID  | Title                |
+| ------- | -------------------- |
+| CWE-778 | Insufficient Logging |
+
+## References
+
+- [NIST SP 800-171 Rev 3](https://csrc.nist.gov/pubs/sp/800/171/r3/final)
+- [NIST SP 800-171A Rev 3 (Assessment)](https://csrc.nist.gov/pubs/sp/800/171/a/r3/final)
+- [CMMC Model Overview](https://www.acq.osd.mil/cmmc/)
+- [NIST OSCAL Content](https://github.com/usnistgov/oscal-content)
+
+## Checklist
+
+- [ ] SSP documents Time Stamps (03.03.07) implementation
+- [ ] Evidence of operating effectiveness collected
+- [ ] POA&M addresses any gaps
+- [ ] CMMC assessment objective met
+- [ ] Continuous monitoring active
+
+## Transmission and Storage Confidentiality (03.13.08)_transmission-and-storage-confidentiality
+
+Upstream path: `NIST/SP800-171_rev3/03.13_system-and-communications-protection/Transmission and Storage Confidentiality (03.13.08)_transmission-and-storage-confidentiality/SKILL.md`
+Upstream SHA256: `4cd7ffff567a4ab8de9b0bdc55a9c810ae0ed162b7cb79019a82ac66697dbd70`
+Metadata: `{"category":"configuration","version":"3.0","tags":["nist","sp800-171","rev3","transmission and storage confidentiality (03-13-08)","family-03.13","cui-protection","cmmc"],"cwe_ids":["CWE-311"],"chains_with":[],"prerequisites":[]}`
+
+Transmission and Storage Confidentiality
+
+# Transmission and Storage Confidentiality (03.13.08) Transmission and Storage Confidentiality
+
+## High-Level Description
+
+**Family:** System and Communications Protection
+**Framework:** NIST SP 800-171 Rev 3
+**Applicability:** Systems processing, storing, or transmitting CUI
+
+Transmission and Storage Confidentiality
+
+## What to Check
+
+- [ ] Verify Transmission and Storage Confidentiality (03.13.08) Transmission and Storage Confidentiality is implemented for CUI systems
+- [ ] Review SSP documentation for Transmission and Storage Confidentiality (03.13.08)
+- [ ] Validate CMMC Level 2 assessment objective for Transmission and Storage Confidentiality (03.13.08)
+- [ ] Confirm POA&M addresses any gaps for Transmission and Storage Confidentiality (03.13.08)
+
+## How to Test
+
+### Step 1: Review System Security Plan
+
+Examine the SSP for Transmission and Storage Confidentiality (03.13.08) implementation description and responsible parties.
+
+### Step 2: Assess Implementation
+
+```
+# Verify security controls protecting CUI
+# Check access controls, encryption, monitoring as applicable
+
+# For Linux systems:
+ls -la /etc/security/ 2>/dev/null
+grep -r "CUI\|controlled" /etc/security/ 2>/dev/null
+
+# For cloud:
+# Use cloud-audit-mcp tools to assess posture
+```
+
+### Step 3: CMMC Assessment Validation
+
+Verify this requirement passes CMMC Level 2 assessment methodology per SP 800-171A Rev 3.
+
+## Tools
+
+| Tool            | Purpose                      | Usage                  |
+| --------------- | ---------------------------- | ---------------------- |
+| cloud-audit-mcp | Assess cloud CUI environment | `cloud_audit_*` tools  |
+| Manual Review   | SSP and POA&M review         | Documentation analysis |
+
+## Remediation Guide
+
+### Requirement Statement
+
+Implement Transmission and Storage Confidentiality per NIST SP 800-171 Rev 3.
+
+### Supplemental Guidance
+
+This requirement applies to internal and external networks and any system components that can transmit CUI, including servers, notebook computers, desktop computers, mobile devices, printers, copiers, scanners, facsimile machines, and radios. Unprotected communication paths are susceptible to interception and modification. Encryption protects CUI from unauthorized disclosure during transmission and while in storage. Cryptographic mechanisms that protect the confidentiality of CUI during transmission include TLS and IPsec. Information in storage (i.e., information at rest) refers to the state of CUI when it is not in process or in transit and resides on internal or external storage devices, storage area network devices, and databases. Protecting CUI in storage does not focus on the type of storage device or the frequency of access to that device but rather on the state of the information. This requirement relates to [](#/cprt/framework/version/SP_800_171_3_0_0/home?element=03.13.11) 03.13.11.
+
+## Risk Assessment
+
+| Finding                                                                                                      | Severity | Impact                                                |
+| ------------------------------------------------------------------------------------------------------------ | -------- | ----------------------------------------------------- |
+| Transmission and Storage Confidentiality (03.13.08) Transmission and Storage Confidentiality not implemented | High     | CUI Protection - System and Communications Protection |
+| Transmission and Storage Confidentiality (03.13.08) partially implemented (POA&M)                            | Medium   | CMMC certification risk                               |
+
+## CWE Categories
+
+| CWE ID  | Title                                |
+| ------- | ------------------------------------ |
+| CWE-311 | Missing Encryption of Sensitive Data |
+
+## References
+
+- [NIST SP 800-171 Rev 3](https://csrc.nist.gov/pubs/sp/800/171/r3/final)
+- [NIST SP 800-171A Rev 3 (Assessment)](https://csrc.nist.gov/pubs/sp/800/171/a/r3/final)
+- [CMMC Model Overview](https://www.acq.osd.mil/cmmc/)
+- [NIST OSCAL Content](https://github.com/usnistgov/oscal-content)
+
+## Checklist
+
+- [ ] SSP documents Transmission and Storage Confidentiality (03.13.08) implementation
+- [ ] Evidence of operating effectiveness collected
+- [ ] POA&M addresses any gaps
+- [ ] CMMC assessment objective met
+- [ ] Continuous monitoring active
+
+## Unsuccessful Logon Attempts (03.01.08)_unsuccessful-logon-attempts
+
+Upstream path: `NIST/SP800-171_rev3/03.01_access-control/Unsuccessful Logon Attempts (03.01.08)_unsuccessful-logon-attempts/SKILL.md`
+Upstream SHA256: `3a7b541791625391b4fa76f1287f239ecbd06b4d6c98210015d3912a5ccb969a`
+Metadata: `{"category":"authorization","version":"3.0","tags":["nist","sp800-171","rev3","unsuccessful logon attempts (03-01-08)","family-03.01","cui-protection","cmmc"],"cwe_ids":["CWE-284"],"chains_with":[],"prerequisites":[]}`
+
+Enforce a limit of [organization-defined] consecutive invalid logon attempts by a user during a [organization-defined].
+
+# Unsuccessful Logon Attempts (03.01.08) Unsuccessful Logon Attempts
+
+## High-Level Description
+
+**Family:** Access Control
+**Framework:** NIST SP 800-171 Rev 3
+**Applicability:** Systems processing, storing, or transmitting CUI
+
+Enforce a limit of [organization-defined] consecutive invalid logon attempts by a user during a [organization-defined].
+Automatically [organization-defined] when the maximum number of unsuccessful attempts is exceeded.
+
+## What to Check
+
+- [ ] Verify Unsuccessful Logon Attempts (03.01.08) Unsuccessful Logon Attempts is implemented for CUI systems
+- [ ] Review SSP documentation for Unsuccessful Logon Attempts (03.01.08)
+- [ ] Validate CMMC Level 2 assessment objective for Unsuccessful Logon Attempts (03.01.08)
+- [ ] Confirm POA&M addresses any gaps for Unsuccessful Logon Attempts (03.01.08)
+
+## How to Test
+
+### Step 1: Review System Security Plan
+
+Examine the SSP for Unsuccessful Logon Attempts (03.01.08) implementation description and responsible parties.
+
+### Step 2: Assess Implementation
+
+```
+# Verify security controls protecting CUI
+# Check access controls, encryption, monitoring as applicable
+
+# For Linux systems:
+ls -la /etc/security/ 2>/dev/null
+grep -r "CUI\|controlled" /etc/security/ 2>/dev/null
+
+# For cloud:
+# Use cloud-audit-mcp tools to assess posture
+```
+
+### Step 3: CMMC Assessment Validation
+
+Verify this requirement passes CMMC Level 2 assessment methodology per SP 800-171A Rev 3.
+
+## Tools
+
+| Tool            | Purpose                      | Usage                  |
+| --------------- | ---------------------------- | ---------------------- |
+| cloud-audit-mcp | Assess cloud CUI environment | `cloud_audit_*` tools  |
+| Manual Review   | SSP and POA&M review         | Documentation analysis |
+
+## Remediation Guide
+
+### Requirement Statement
+
+Enforce a limit of [organization-defined] consecutive invalid logon attempts by a user during a [organization-defined].
+Automatically [organization-defined] when the maximum number of unsuccessful attempts is exceeded.
+
+### Supplemental Guidance
+
+Due to the potential for denial of service, automatic system lockouts are in most cases, temporary and automatically release after a predetermined time period established by the organization (i.e., using a delay algorithm). Organizations may employ different delay algorithms for different system components based on the capabilities of the respective components. Responses to unsuccessful system logon attempts may be implemented at the system and application levels. Organization-defined actions that may be taken include prompting the user to answer a secret question in addition to the username and password, invoking a lockdown mode with limited user capabilities (instead of a full lockout), allowing users to only logon from specified Internet Protocol (IP) addresses, requiring a CAPTCHA to prevent automated attacks, or applying user profiles, such as location, time of day, IP address, device, or Media Access Control (MAC) address.
+
+## Risk Assessment
+
+| Finding                                                                            | Severity | Impact                          |
+| ---------------------------------------------------------------------------------- | -------- | ------------------------------- |
+| Unsuccessful Logon Attempts (03.01.08) Unsuccessful Logon Attempts not implemented | High     | CUI Protection - Access Control |
+| Unsuccessful Logon Attempts (03.01.08) partially implemented (POA&M)               | Medium   | CMMC certification risk         |
+
+## CWE Categories
+
+| CWE ID  | Title                   |
+| ------- | ----------------------- |
+| CWE-284 | Improper Access Control |
+
+## References
+
+- [NIST SP 800-171 Rev 3](https://csrc.nist.gov/pubs/sp/800/171/r3/final)
+- [NIST SP 800-171A Rev 3 (Assessment)](https://csrc.nist.gov/pubs/sp/800/171/a/r3/final)
+- [CMMC Model Overview](https://www.acq.osd.mil/cmmc/)
+- [NIST OSCAL Content](https://github.com/usnistgov/oscal-content)
+
+## Checklist
+
+- [ ] SSP documents Unsuccessful Logon Attempts (03.01.08) implementation
+- [ ] Evidence of operating effectiveness collected
+- [ ] POA&M addresses any gaps
+- [ ] CMMC assessment objective met
+- [ ] Continuous monitoring active
+
+## Unsupported System Components (03.16.02)_unsupported-system-components
+
+Upstream path: `NIST/SP800-171_rev3/03.16_system-and-services-acquisition/Unsupported System Components (03.16.02)_unsupported-system-components/SKILL.md`
+Upstream SHA256: `8bf580d37efa3342b6eca99e0e6c21b7b4cfde7a01639514d7bb480f024d1276`
+Metadata: `{"category":"configuration","version":"3.0","tags":["nist","sp800-171","rev3","unsupported system components (03-16-02)","family-03.16","cui-protection","cmmc"],"cwe_ids":[],"chains_with":[],"prerequisites":[]}`
+
+Replace system components when support for the components is no longer available from the developer, vendor, or manufacturer.
+
+# Unsupported System Components (03.16.02) Unsupported System Components
+
+## High-Level Description
+
+**Family:** System and Services Acquisition
+**Framework:** NIST SP 800-171 Rev 3
+**Applicability:** Systems processing, storing, or transmitting CUI
+
+Replace system components when support for the components is no longer available from the developer, vendor, or manufacturer.
+Provide options for risk mitigation or alternative sources for continued support for unsupported components that cannot be replaced.
+
+## What to Check
+
+- [ ] Verify Unsupported System Components (03.16.02) Unsupported System Components is implemented for CUI systems
+- [ ] Review SSP documentation for Unsupported System Components (03.16.02)
+- [ ] Validate CMMC Level 2 assessment objective for Unsupported System Components (03.16.02)
+- [ ] Confirm POA&M addresses any gaps for Unsupported System Components (03.16.02)
+
+## How to Test
+
+### Step 1: Review System Security Plan
+
+Examine the SSP for Unsupported System Components (03.16.02) implementation description and responsible parties.
+
+### Step 2: Assess Implementation
+
+```
+# Verify security controls protecting CUI
+# Check access controls, encryption, monitoring as applicable
+
+# For Linux systems:
+ls -la /etc/security/ 2>/dev/null
+grep -r "CUI\|controlled" /etc/security/ 2>/dev/null
+
+# For cloud:
+# Use cloud-audit-mcp tools to assess posture
+```
+
+### Step 3: CMMC Assessment Validation
+
+Verify this requirement passes CMMC Level 2 assessment methodology per SP 800-171A Rev 3.
+
+## Tools
+
+| Tool            | Purpose                      | Usage                  |
+| --------------- | ---------------------------- | ---------------------- |
+| cloud-audit-mcp | Assess cloud CUI environment | `cloud_audit_*` tools  |
+| Manual Review   | SSP and POA&M review         | Documentation analysis |
+
+## Remediation Guide
+
+### Requirement Statement
+
+Replace system components when support for the components is no longer available from the developer, vendor, or manufacturer.
+Provide options for risk mitigation or alternative sources for continued support for unsupported components that cannot be replaced.
+
+### Supplemental Guidance
+
+Support for system components includes software patches, firmware updates, replacement parts, and maintenance contracts. An example of unsupported components includes when vendors no longer provide critical software patches or product updates, which can result in opportunities for adversaries to exploit weaknesses or deficiencies in the installed components. Exceptions to replacing unsupported system components include systems that provide critical mission or business capabilities when newer technologies are unavailable or when the systems are so isolated that installing replacement components is not an option. Alternative sources of support address the need to provide continued support for system components that are no longer supported by the original manufacturers, developers, or vendors when such components remain essential to organizational missions and business functions. If necessary, organizations can establish in-house support by developing customized patches for critical software components or obtain the services of external service providers who provide ongoing support for unsupported components through contractual relationships. Such contractual relationships can include open-source software value-added vendors. The increased risk of using unsupported system components can be mitigated by prohibiting the connection of such components to public or uncontrolled networks or implementing other forms of isolation.
+
+## Risk Assessment
+
+| Finding                                                                                | Severity | Impact                                           |
+| -------------------------------------------------------------------------------------- | -------- | ------------------------------------------------ |
+| Unsupported System Components (03.16.02) Unsupported System Components not implemented | Medium   | CUI Protection - System and Services Acquisition |
+| Unsupported System Components (03.16.02) partially implemented (POA&M)                 | Low      | CMMC certification risk                          |
+
+## CWE Categories
+
+| CWE ID | Title                 |
+| ------ | --------------------- |
+| N/A    | No direct CWE mapping |
+
+## References
+
+- [NIST SP 800-171 Rev 3](https://csrc.nist.gov/pubs/sp/800/171/r3/final)
+- [NIST SP 800-171A Rev 3 (Assessment)](https://csrc.nist.gov/pubs/sp/800/171/a/r3/final)
+- [CMMC Model Overview](https://www.acq.osd.mil/cmmc/)
+- [NIST OSCAL Content](https://github.com/usnistgov/oscal-content)
+
+## Checklist
+
+- [ ] SSP documents Unsupported System Components (03.16.02) implementation
+- [ ] Evidence of operating effectiveness collected
+- [ ] POA&M addresses any gaps
+- [ ] CMMC assessment objective met
+- [ ] Continuous monitoring active
+
+## Use of External Systems (03.01.20)_use-of-external-systems
+
+Upstream path: `NIST/SP800-171_rev3/03.01_access-control/Use of External Systems (03.01.20)_use-of-external-systems/SKILL.md`
+Upstream SHA256: `9308c2d380cd419bb3ea2d36ad015ef2d66e97f3f1d320dc466955855384ef99`
+Metadata: `{"category":"authorization","version":"3.0","tags":["nist","sp800-171","rev3","use of external systems (03-01-20)","family-03.01","cui-protection","cmmc"],"cwe_ids":["CWE-284"],"chains_with":[],"prerequisites":[]}`
+
+Prohibit the use of external systems unless the systems are specifically authorized.
+
+# Use of External Systems (03.01.20) Use of External Systems
+
+## High-Level Description
+
+**Family:** Access Control
+**Framework:** NIST SP 800-171 Rev 3
+**Applicability:** Systems processing, storing, or transmitting CUI
+
+Prohibit the use of external systems unless the systems are specifically authorized.
+Establish the following security requirements to be satisfied on external systems prior to allowing use of or access to those systems by authorized individuals: [organization-defined].
+Permit authorized individuals to use external systems to access the organizational system or to process, store, or transmit CUI only after:
+Verifying that the security requirements on the external systems as specified in the organization's system security plans have been satisfied and
+Retaining approved system connection or processing agreements with the organizational entities hosting the external systems.
+Restrict the use of organization-controlled portable storage devices by authorized individuals on external systems.
+
+## What to Check
+
+- [ ] Verify Use of External Systems (03.01.20) Use of External Systems is implemented for CUI systems
+- [ ] Review SSP documentation for Use of External Systems (03.01.20)
+- [ ] Validate CMMC Level 2 assessment objective for Use of External Systems (03.01.20)
+- [ ] Confirm POA&M addresses any gaps for Use of External Systems (03.01.20)
+
+## How to Test
+
+### Step 1: Review System Security Plan
+
+Examine the SSP for Use of External Systems (03.01.20) implementation description and responsible parties.
+
+### Step 2: Assess Implementation
+
+```
+# Verify security controls protecting CUI
+# Check access controls, encryption, monitoring as applicable
+
+# For Linux systems:
+ls -la /etc/security/ 2>/dev/null
+grep -r "CUI\|controlled" /etc/security/ 2>/dev/null
+
+# For cloud:
+# Use cloud-audit-mcp tools to assess posture
+```
+
+### Step 3: CMMC Assessment Validation
+
+Verify this requirement passes CMMC Level 2 assessment methodology per SP 800-171A Rev 3.
+
+## Tools
+
+| Tool            | Purpose                      | Usage                  |
+| --------------- | ---------------------------- | ---------------------- |
+| cloud-audit-mcp | Assess cloud CUI environment | `cloud_audit_*` tools  |
+| Manual Review   | SSP and POA&M review         | Documentation analysis |
+
+## Remediation Guide
+
+### Requirement Statement
+
+Prohibit the use of external systems unless the systems are specifically authorized.
+Establish the following security requirements to be satisfied on external systems prior to allowing use of or access to those systems by authorized individuals: [organization-defined].
+Permit authorized individuals to use external systems to access the organizational system or to process, store, or transmit CUI only after:
+Verifying that the security requirements on the external systems as specified in the organization's system security plans have been satisfied and
+Retaining approved system connection or processing agreements with the organizational entities hosting the external systems.
+Restrict the use of organization-controlled portable storage devices by authorized individuals on external systems.
+
+### Supplemental Guidance
+
+External systems are systems that are used by but are not part of the organization. These systems include personally owned systems, system components, or devices; privately owned computing and communication devices in commercial or public facilities; systems owned or controlled by nonfederal organizations; and systems managed by contractors. Organizations have the option to prohibit the use of any type of external system or specified types of external systems (e.g., prohibit the use of external systems that are not organizationally owned). Terms and conditions are consistent with the trust relationships established with the entities that own, operate, or maintain external systems and include descriptions of shared responsibilities. Authorized individuals include organizational personnel, contractors, or other individuals with authorized access to the organizational system and over whom organizations have the authority to impose specific rules of behavior regarding system access. Restrictions that organizations impose on authorized individuals may vary depending on the trust relationships between organizations. Organizations need assurance that external systems satisfy the necessary security requirements so as not to compromise, damage, or harm the system. This requirement is related to [](#/cprt/framework/version/SP_800_171_3_0_0/home?element=03.16.03) 03.16.03.
+
+## Risk Assessment
+
+| Finding                                                                    | Severity | Impact                          |
+| -------------------------------------------------------------------------- | -------- | ------------------------------- |
+| Use of External Systems (03.01.20) Use of External Systems not implemented | High     | CUI Protection - Access Control |
+| Use of External Systems (03.01.20) partially implemented (POA&M)           | Medium   | CMMC certification risk         |
+
+## CWE Categories
+
+| CWE ID  | Title                   |
+| ------- | ----------------------- |
+| CWE-284 | Improper Access Control |
+
+## References
+
+- [NIST SP 800-171 Rev 3](https://csrc.nist.gov/pubs/sp/800/171/r3/final)
+- [NIST SP 800-171A Rev 3 (Assessment)](https://csrc.nist.gov/pubs/sp/800/171/a/r3/final)
+- [CMMC Model Overview](https://www.acq.osd.mil/cmmc/)
+- [NIST OSCAL Content](https://github.com/usnistgov/oscal-content)
+
+## Checklist
+
+- [ ] SSP documents Use of External Systems (03.01.20) implementation
+- [ ] Evidence of operating effectiveness collected
+- [ ] POA&M addresses any gaps
+- [ ] CMMC assessment objective met
+- [ ] Continuous monitoring active
+
+## User Identification and Authentication (03.05.01)_user-identification-and-authentication
+
+Upstream path: `NIST/SP800-171_rev3/03.05_identification-and-authentication/User Identification and Authentication (03.05.01)_user-identification-and-authentication/SKILL.md`
+Upstream SHA256: `690b79bcb59a4d99dd8541f7e896b25a0889b789ef40211cd9cf02db29fbea9b`
+Metadata: `{"category":"authentication","version":"3.0","tags":["nist","sp800-171","rev3","user identification and authentication (03-05-01)","family-03.05","cui-protection","cmmc"],"cwe_ids":["CWE-287"],"chains_with":[],"prerequisites":[]}`
+
+Uniquely identify and authenticate system users, and associate that unique identification with processes acting on behalf of those users.
+
+# User Identification and Authentication (03.05.01) User Identification and Authentication
+
+## High-Level Description
+
+**Family:** Identification and Authentication
+**Framework:** NIST SP 800-171 Rev 3
+**Applicability:** Systems processing, storing, or transmitting CUI
+
+Uniquely identify and authenticate system users, and associate that unique identification with processes acting on behalf of those users.
+Re-authenticate users when [organization-defined] .
+
+## What to Check
+
+- [ ] Verify User Identification and Authentication (03.05.01) User Identification and Authentication is implemented for CUI systems
+- [ ] Review SSP documentation for User Identification and Authentication (03.05.01)
+- [ ] Validate CMMC Level 2 assessment objective for User Identification and Authentication (03.05.01)
+- [ ] Confirm POA&M addresses any gaps for User Identification and Authentication (03.05.01)
+
+## How to Test
+
+### Step 1: Review System Security Plan
+
+Examine the SSP for User Identification and Authentication (03.05.01) implementation description and responsible parties.
+
+### Step 2: Assess Implementation
+
+```
+# Verify security controls protecting CUI
+# Check access controls, encryption, monitoring as applicable
+
+# For Linux systems:
+ls -la /etc/security/ 2>/dev/null
+grep -r "CUI\|controlled" /etc/security/ 2>/dev/null
+
+# For cloud:
+# Use cloud-audit-mcp tools to assess posture
+```
+
+### Step 3: CMMC Assessment Validation
+
+Verify this requirement passes CMMC Level 2 assessment methodology per SP 800-171A Rev 3.
+
+## Tools
+
+| Tool            | Purpose                      | Usage                  |
+| --------------- | ---------------------------- | ---------------------- |
+| cloud-audit-mcp | Assess cloud CUI environment | `cloud_audit_*` tools  |
+| Manual Review   | SSP and POA&M review         | Documentation analysis |
+
+## Remediation Guide
+
+### Requirement Statement
+
+Uniquely identify and authenticate system users, and associate that unique identification with processes acting on behalf of those users.
+Re-authenticate users when [organization-defined] .
+
+### Supplemental Guidance
+
+System users include individuals (or system processes acting on behalf of individuals) who are authorized to access a system. Typically, individual identifiers are the usernames associated with the system accounts assigned to those individuals. Since system processes execute on behalf of groups and roles, organizations may require the unique identification of individuals in group accounts or the accountability of individual activity. The unique identification and authentication of users apply to all system accesses. Organizations use passwords, physical authenticators, biometrics, or some combination thereof to authenticate user identities. Organizations may re-authenticate individuals in certain situations, including when roles, authenticators, or credentials change; when the execution of privileged functions occurs; after a fixed time period; or periodically.
+
+## Risk Assessment
+
+| Finding                                                                                                  | Severity | Impact                                             |
+| -------------------------------------------------------------------------------------------------------- | -------- | -------------------------------------------------- |
+| User Identification and Authentication (03.05.01) User Identification and Authentication not implemented | High     | CUI Protection - Identification and Authentication |
+| User Identification and Authentication (03.05.01) partially implemented (POA&M)                          | Medium   | CMMC certification risk                            |
+
+## CWE Categories
+
+| CWE ID  | Title                   |
+| ------- | ----------------------- |
+| CWE-287 | Improper Authentication |
+
+## References
+
+- [NIST SP 800-171 Rev 3](https://csrc.nist.gov/pubs/sp/800/171/r3/final)
+- [NIST SP 800-171A Rev 3 (Assessment)](https://csrc.nist.gov/pubs/sp/800/171/a/r3/final)
+- [CMMC Model Overview](https://www.acq.osd.mil/cmmc/)
+- [NIST OSCAL Content](https://github.com/usnistgov/oscal-content)
+
+## Checklist
+
+- [ ] SSP documents User Identification and Authentication (03.05.01) implementation
+- [ ] Evidence of operating effectiveness collected
+- [ ] POA&M addresses any gaps
+- [ ] CMMC assessment objective met
+- [ ] Continuous monitoring active
+
+## Vulnerability Monitoring and Scanning (03.11.02)_vulnerability-monitoring-and-scanning
+
+Upstream path: `NIST/SP800-171_rev3/03.11_risk-assessment/Vulnerability Monitoring and Scanning (03.11.02)_vulnerability-monitoring-and-scanning/SKILL.md`
+Upstream SHA256: `4fafcf439318c213b672c5c17244d7adcec75fec7b6dfe58dadcc8e81d215160`
+Metadata: `{"category":"information-gathering","version":"3.0","tags":["nist","sp800-171","rev3","vulnerability monitoring and scanning (03-11-02)","family-03.11","cui-protection","cmmc"],"cwe_ids":[],"chains_with":[],"prerequisites":[]}`
+
+Monitor and scan the system for vulnerabilities [organization-defined] and when new vulnerabilities affecting the system are identified.
+
+# Vulnerability Monitoring and Scanning (03.11.02) Vulnerability Monitoring and Scanning
+
+## High-Level Description
+
+**Family:** Risk Assessment
+**Framework:** NIST SP 800-171 Rev 3
+**Applicability:** Systems processing, storing, or transmitting CUI
+
+Monitor and scan the system for vulnerabilities [organization-defined] and when new vulnerabilities affecting the system are identified.
+Remediate system vulnerabilities within [organization-defined].
+Update system vulnerabilities to be scanned [organization-defined] and when new vulnerabilities are identified and reported.
+
+## What to Check
+
+- [ ] Verify Vulnerability Monitoring and Scanning (03.11.02) Vulnerability Monitoring and Scanning is implemented for CUI systems
+- [ ] Review SSP documentation for Vulnerability Monitoring and Scanning (03.11.02)
+- [ ] Validate CMMC Level 2 assessment objective for Vulnerability Monitoring and Scanning (03.11.02)
+- [ ] Confirm POA&M addresses any gaps for Vulnerability Monitoring and Scanning (03.11.02)
+
+## How to Test
+
+### Step 1: Review System Security Plan
+
+Examine the SSP for Vulnerability Monitoring and Scanning (03.11.02) implementation description and responsible parties.
+
+### Step 2: Assess Implementation
+
+```
+# Verify security controls protecting CUI
+# Check access controls, encryption, monitoring as applicable
+
+# For Linux systems:
+ls -la /etc/security/ 2>/dev/null
+grep -r "CUI\|controlled" /etc/security/ 2>/dev/null
+
+# For cloud:
+# Use cloud-audit-mcp tools to assess posture
+```
+
+### Step 3: CMMC Assessment Validation
+
+Verify this requirement passes CMMC Level 2 assessment methodology per SP 800-171A Rev 3.
+
+## Tools
+
+| Tool            | Purpose                      | Usage                  |
+| --------------- | ---------------------------- | ---------------------- |
+| cloud-audit-mcp | Assess cloud CUI environment | `cloud_audit_*` tools  |
+| Manual Review   | SSP and POA&M review         | Documentation analysis |
+
+## Remediation Guide
+
+### Requirement Statement
+
+Monitor and scan the system for vulnerabilities [organization-defined] and when new vulnerabilities affecting the system are identified.
+Remediate system vulnerabilities within [organization-defined].
+Update system vulnerabilities to be scanned [organization-defined] and when new vulnerabilities are identified and reported.
+
+### Supplemental Guidance
+
+Organizations determine the required vulnerability scanning for system components and ensure that potential sources of vulnerabilities (e.g., networked printers, scanners, and copiers) are not overlooked. Vulnerability analyses for custom software may require additional approaches, such as static analysis, dynamic analysis, or binary analysis. Organizations can use these approaches in source code reviews and tools (e.g., static analysis tools, web-based application scanners, binary analyzers). Vulnerability scanning includes scanning for patch levels; scanning for functions, ports, protocols, and services that should not be accessible to users or devices; and scanning for improperly configured or incorrectly operating flow control mechanisms. To facilitate interoperability, organizations consider using scanning tools that express vulnerabilities in the Common Vulnerabilities and Exposures (CVE) naming convention. Sources for vulnerability information also include the Common Weakness Enumeration (CWE) listing, the National Vulnerability Database (NVD), and the Common Vulnerability Scoring System (CVSS).
+
+## Risk Assessment
+
+| Finding                                                                                                | Severity | Impact                           |
+| ------------------------------------------------------------------------------------------------------ | -------- | -------------------------------- |
+| Vulnerability Monitoring and Scanning (03.11.02) Vulnerability Monitoring and Scanning not implemented | Medium   | CUI Protection - Risk Assessment |
+| Vulnerability Monitoring and Scanning (03.11.02) partially implemented (POA&M)                         | Low      | CMMC certification risk          |
+
+## CWE Categories
+
+| CWE ID | Title                 |
+| ------ | --------------------- |
+| N/A    | No direct CWE mapping |
+
+## References
+
+- [NIST SP 800-171 Rev 3](https://csrc.nist.gov/pubs/sp/800/171/r3/final)
+- [NIST SP 800-171A Rev 3 (Assessment)](https://csrc.nist.gov/pubs/sp/800/171/a/r3/final)
+- [CMMC Model Overview](https://www.acq.osd.mil/cmmc/)
+- [NIST OSCAL Content](https://github.com/usnistgov/oscal-content)
+
+## Checklist
+
+- [ ] SSP documents Vulnerability Monitoring and Scanning (03.11.02) implementation
+- [ ] Evidence of operating effectiveness collected
+- [ ] POA&M addresses any gaps
+- [ ] CMMC assessment objective met
+- [ ] Continuous monitoring active
+
+## Wireless Access (03.01.16)_wireless-access
+
+Upstream path: `NIST/SP800-171_rev3/03.01_access-control/Wireless Access (03.01.16)_wireless-access/SKILL.md`
+Upstream SHA256: `61c21b3a9fa5a581eee1b86b9042ea31d449cb65cc095680153274ad0707259f`
+Metadata: `{"category":"authorization","version":"3.0","tags":["nist","sp800-171","rev3","wireless access (03-01-16)","family-03.01","cui-protection","cmmc"],"cwe_ids":["CWE-284"],"chains_with":[],"prerequisites":[]}`
+
+Establish usage restrictions, configuration requirements, and connection requirements for each type of wireless access to the system.
+
+# Wireless Access (03.01.16) Wireless Access
+
+## High-Level Description
+
+**Family:** Access Control
+**Framework:** NIST SP 800-171 Rev 3
+**Applicability:** Systems processing, storing, or transmitting CUI
+
+Establish usage restrictions, configuration requirements, and connection requirements for each type of wireless access to the system.
+Authorize each type of wireless access to the system prior to establishing such connections.
+Disable, when not intended for use, wireless networking capabilities prior to issuance and deployment.
+Protect wireless access to the system using authentication and encryption.
+
+## What to Check
+
+- [ ] Verify Wireless Access (03.01.16) Wireless Access is implemented for CUI systems
+- [ ] Review SSP documentation for Wireless Access (03.01.16)
+- [ ] Validate CMMC Level 2 assessment objective for Wireless Access (03.01.16)
+- [ ] Confirm POA&M addresses any gaps for Wireless Access (03.01.16)
+
+## How to Test
+
+### Step 1: Review System Security Plan
+
+Examine the SSP for Wireless Access (03.01.16) implementation description and responsible parties.
+
+### Step 2: Assess Implementation
+
+```
+# Verify security controls protecting CUI
+# Check access controls, encryption, monitoring as applicable
+
+# For Linux systems:
+ls -la /etc/security/ 2>/dev/null
+grep -r "CUI\|controlled" /etc/security/ 2>/dev/null
+
+# For cloud:
+# Use cloud-audit-mcp tools to assess posture
+```
+
+### Step 3: CMMC Assessment Validation
+
+Verify this requirement passes CMMC Level 2 assessment methodology per SP 800-171A Rev 3.
+
+## Tools
+
+| Tool            | Purpose                      | Usage                  |
+| --------------- | ---------------------------- | ---------------------- |
+| cloud-audit-mcp | Assess cloud CUI environment | `cloud_audit_*` tools  |
+| Manual Review   | SSP and POA&M review         | Documentation analysis |
+
+## Remediation Guide
+
+### Requirement Statement
+
+Establish usage restrictions, configuration requirements, and connection requirements for each type of wireless access to the system.
+Authorize each type of wireless access to the system prior to establishing such connections.
+Disable, when not intended for use, wireless networking capabilities prior to issuance and deployment.
+Protect wireless access to the system using authentication and encryption.
+
+### Supplemental Guidance
+
+Wireless networking capabilities represent a significant potential vulnerability that can be exploited by adversaries. Establishing usage restrictions, configuration requirements, and connection requirements for wireless access to the system provides criteria to support access authorization decisions. These restrictions and requirements reduce susceptibility to unauthorized system access through wireless technologies. Wireless networks use authentication protocols that provide credential protection and mutual authentication. Organizations authenticate individuals and devices to protect wireless access to the system. Special attention is given to the variety of devices with potential wireless access to the system, including small form factor mobile devices (e.g., smart phones, tablets, smart watches). Wireless networking capabilities that are embedded within system components represent a potential vulnerability that can be exploited by adversaries. Strong authentication of users and devices, strong encryption, and disabling wireless capabilities that are not needed for essential mission or business functions can reduce susceptibility to threats by adversaries involving wireless technologies.
+
+## Risk Assessment
+
+| Finding                                                    | Severity | Impact                          |
+| ---------------------------------------------------------- | -------- | ------------------------------- |
+| Wireless Access (03.01.16) Wireless Access not implemented | High     | CUI Protection - Access Control |
+| Wireless Access (03.01.16) partially implemented (POA&M)   | Medium   | CMMC certification risk         |
+
+## CWE Categories
+
+| CWE ID  | Title                   |
+| ------- | ----------------------- |
+| CWE-284 | Improper Access Control |
+
+## References
+
+- [NIST SP 800-171 Rev 3](https://csrc.nist.gov/pubs/sp/800/171/r3/final)
+- [NIST SP 800-171A Rev 3 (Assessment)](https://csrc.nist.gov/pubs/sp/800/171/a/r3/final)
+- [CMMC Model Overview](https://www.acq.osd.mil/cmmc/)
+- [NIST OSCAL Content](https://github.com/usnistgov/oscal-content)
+
+## Checklist
+
+- [ ] SSP documents Wireless Access (03.01.16) implementation
+- [ ] Evidence of operating effectiveness collected
+- [ ] POA&M addresses any gaps
+- [ ] CMMC assessment objective met
+- [ ] Continuous monitoring active

@@ -514,6 +514,7 @@ def _recommended_actions(
 
 def _required_tool_ids(agent_role: str, current_phase: str) -> tuple[str, ...]:
     bootstrap = ("tool_search", "tool_detail", "resource_read", "prompt_get", "online_search", "tool_call")
+    skill_tools = ("skill_search", "skill_load", "skill_unload", "skill_suggest", "skill_chain")
     knowledge_tools = (
         "knowledge_search",
         "knowledge_get_chunk",
@@ -524,7 +525,7 @@ def _required_tool_ids(agent_role: str, current_phase: str) -> tuple[str, ...]:
     )
     if agent_role == "web_asset_intelligence":
         if current_phase in {"asset_discovery", "scope_confirmation", "asset_review"}:
-            return (*bootstrap, *knowledge_tools, "v2_scope_seed", "v2_subfinder_passive", "v2_amass_passive", "skill_search")
+            return (*bootstrap, *knowledge_tools, *skill_tools, "v2_scope_seed", "v2_subfinder_passive", "v2_amass_passive")
         return (
             *bootstrap,
             "v2_httpx_probe",
@@ -534,7 +535,7 @@ def _required_tool_ids(agent_role: str, current_phase: str) -> tuple[str, ...]:
             "v2_katana_crawl",
             "v2_nuclei_safe_templates",
             *knowledge_tools,
-            "skill_search",
+            *skill_tools,
         )
     if agent_role == "host_pentest":
         return (
@@ -543,14 +544,14 @@ def _required_tool_ids(agent_role: str, current_phase: str) -> tuple[str, ...]:
             "local_file_read",
             "local_file_write_artifact",
             *knowledge_tools,
-            "skill_search",
+            *skill_tools,
             "nmap_scan",
             "metasploit_module_search",
             "msfrpcd_status_check",
         )
     if current_phase in {"asset_discovery", "scope_confirmation"}:
-        return (*bootstrap, *knowledge_tools, "v2_scope_seed", "v2_subfinder_passive", "skill_search")
-    return (*bootstrap, *knowledge_tools, "skill_search")
+        return (*bootstrap, *knowledge_tools, *skill_tools, "v2_scope_seed", "v2_subfinder_passive")
+    return (*bootstrap, *knowledge_tools, *skill_tools)
 
 
 def _context_priority_order(agent_role: str) -> tuple[str, ...]:

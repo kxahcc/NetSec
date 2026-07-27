@@ -519,7 +519,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     app = create_app(settings=settings, enable_background_services=True)
-    print(f"NetSec V2 control plane: http://{settings.host}:{settings.port}/console/operator-console.html")
+    print(f"NetSec V2 Web: http://{settings.host}:{settings.port}/app/")
     if settings.database_url:
         print("Control-plane store: SQL database")
     else:

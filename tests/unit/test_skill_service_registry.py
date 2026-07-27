@@ -4,6 +4,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
+import json
 import shutil
 import sys
 import importlib
@@ -107,12 +108,83 @@ review:
 
 
 def test_skill_file_loads_markdown_frontmatter_and_body() -> None:
-    skill = load_skill_file(Path(__file__).resolve().parents[2] / "skills" / "web-safe-recon" / "SKILL.md")
+    skill = load_skill_file(
+        Path(__file__).resolve().parents[2] / "skills" / "cyberstrike" / "recon-methodology" / "SKILL.md"
+    )
 
-    assert skill.name == "web-safe-recon"
+    assert skill.name == "recon-methodology"
     assert skill.status is SkillStatus.APPROVED
     assert skill.review.sanitized is True
-    assert "Stage 1 Web Asset" in skill.body
+    assert "Passive Reconnaissance" in skill.body
+
+
+def test_skill_registry_catalog_is_lazy_and_body_load_is_explicit() -> None:
+    with disposable_skills_root() as root:
+        write_skill(root, "web-recon", approved_skill_frontmatter("web-recon"), body="Unique detailed workflow.\n")
+        registry = SkillRegistry(root)
+
+        catalog_skill = registry.list_skills()[0]
+        loaded_skill = registry.get_skill("web-recon")
+
+        assert catalog_skill.body == ""
+        assert "Unique detailed workflow" in loaded_skill.body
+
+
+def test_skill_registry_metadata_cache_invalidates_on_file_change(monkeypatch: pytest.MonkeyPatch) -> None:
+    registry_module = importlib.import_module("netsec_skill_service.registry")
+    with disposable_skills_root() as root:
+        path = write_skill(root, "web-recon", approved_skill_frontmatter("web-recon"))
+        calls = 0
+        original = registry_module.load_skill_metadata
+
+        def counted(skill_path: Path):
+            nonlocal calls
+            calls += 1
+            return original(skill_path)
+
+        monkeypatch.setattr(registry_module, "load_skill_metadata", counted)
+        registry = SkillRegistry(root)
+        assert registry.list_skills()[0].summary == "Safe reusable Web discovery pattern."
+        assert registry.list_skills()[0].summary == "Safe reusable Web discovery pattern."
+        assert calls == 1
+
+        path.write_text(
+            path.read_text(encoding="utf-8").replace(
+                "Safe reusable Web discovery pattern.",
+                "Updated reusable Web discovery pattern.",
+            ),
+            encoding="utf-8",
+        )
+        assert registry.list_skills()[0].summary == "Updated reusable Web discovery pattern."
+        assert calls == 2
+
+
+def test_root_plugins_and_indexed_vendor_plugins_share_one_lazy_catalog() -> None:
+    with disposable_skills_root() as root:
+        direct_path = write_skill(root, "direct-plugin", approved_skill_frontmatter("direct-plugin"))
+        vendor_root = root / "vendor"
+        vendor_path = write_skill(vendor_root, "vendor-plugin", approved_skill_frontmatter("vendor-plugin"))
+        vendor_metadata = load_skill_file(vendor_path).model_dump(
+            mode="json",
+            exclude={"body", "path", "created_at", "updated_at"},
+        )
+        (vendor_root / ".netsec-skill-index.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": "netsec.skill_index/1",
+                    "skill_count": 1,
+                    "skills": [{"path": "vendor-plugin/SKILL.md", "metadata": vendor_metadata}],
+                }
+            ),
+            encoding="utf-8",
+        )
+        registry = SkillRegistry(root)
+
+        assert {skill.name for skill in registry.list_skills()} == {"direct-plugin", "vendor-plugin"}
+        assert all(skill.body == "" for skill in registry.list_skills())
+
+        direct_path.unlink()
+        assert {skill.name for skill in registry.list_skills()} == {"vendor-plugin"}
 
 
 def test_approved_skill_requires_sanitized_review() -> None:
@@ -202,8 +274,10 @@ review:
 # External package
 """
         runtime_markdown = external_markdown.replace("imported-external-skill", "distilled-runtime-skill")
-        write_skill(builtin_root, "imported-external-skill", external_markdown)
-        write_skill(runtime_root, "distilled-runtime-skill", runtime_markdown)
+        (builtin_root / "imported-external-skill").mkdir(parents=True)
+        (runtime_root / "distilled-runtime-skill").mkdir(parents=True)
+        (builtin_root / "imported-external-skill" / "SKILL.md").write_text(external_markdown, encoding="utf-8")
+        (runtime_root / "distilled-runtime-skill" / "SKILL.md").write_text(runtime_markdown, encoding="utf-8")
         monkeypatch.setattr(registry_module, "default_skills_root", lambda: builtin_root)
         monkeypatch.setattr(registry_module, "default_runtime_approved_skills_root", lambda: runtime_root)
 
@@ -239,6 +313,23 @@ def test_skill_registry_recommends_approved_skills_by_context() -> None:
             "asset_type:subdomain",
             "risk_mode:safe_mode",
         }
+
+
+def test_experience_skills_require_explicit_task_selection() -> None:
+    with disposable_skills_root() as root:
+        write_skill(root, "plugin-web-recon", approved_skill_frontmatter("plugin-web-recon"))
+        experience_frontmatter = approved_skill_frontmatter("experience-web-recon") + "\nkind: experience\nsource_run_id: run-1\n"
+        write_skill(root, "experience-web-recon", experience_frontmatter)
+        registry = SkillRegistry(root)
+
+        visible_names = {skill.name for skill in registry.list_skills()}
+        automatic_names = {item[0].name for item in registry.search("web recon", max_results=10)}
+        explicit_names = {item[0].name for item in registry.search("web recon", max_results=10, include_experience=True)}
+
+        assert visible_names == {"plugin-web-recon", "experience-web-recon"}
+        assert automatic_names == {"plugin-web-recon"}
+        assert explicit_names == visible_names
+        assert registry.get_skill("experience-web-recon").source_run_id == "run-1"
 
 
 def test_skill_registry_uses_observed_cross_run_outcomes_without_synthetic_samples() -> None:

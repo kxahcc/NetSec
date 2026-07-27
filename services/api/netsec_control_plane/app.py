@@ -9043,6 +9043,7 @@ def create_app(
         title: str | None = Form(None),
         summary: str = Form(""),
         tags: str = Form(""),
+        source_type: str = Form(KnowledgeSourceType.IMPORTED_FILE.value),
         trust_level: str = Form(KnowledgeTrustLevel.OPERATOR_REVIEWED.value),
     ) -> KnowledgeDocumentMutationResponse:
         service = _require_knowledge_document_service(active_knowledge_document_service)
@@ -9061,6 +9062,7 @@ def create_app(
                     title=title,
                     summary=summary,
                     tags=tuple(item.strip().lower() for item in tags.split(",") if item.strip()),
+                    source_type=KnowledgeSourceType(source_type),
                     trust_level=KnowledgeTrustLevel(trust_level),
                     metadata={"upload_channel": "web"},
                 )
@@ -19035,7 +19037,7 @@ def _build_agent_context_response(
         max_results=effective_request.max_skill_recommendations,
     )
     skill_recommendations = skill_registry.recommend(skill_context)
-    available_skill_catalog = tuple(
+    available_skill_catalog_entries = [
         AgentSkillCatalogEntry(
             name=skill.name,
             description=skill.summary,
@@ -19043,8 +19045,9 @@ def _build_agent_context_response(
             version=skill.version,
             allowed_tools=skill.allowed_tools,
         )
-        for skill in skill_registry.list_skills(statuses=(SkillStatus.APPROVED,))
-    )
+        for skill in (item.skill for item in skill_recommendations[:12])
+    ]
+    available_skill_keys = {(item.name, item.version) for item in available_skill_catalog_entries}
     selected_skill_refs, _skill_selection_event = _engagement_skill_selection(
         events,
         mission_id=mission_id,
@@ -19056,6 +19059,18 @@ def _build_agent_context_response(
             selected_skill = skill_registry.get_skill(_skill_name_from_ref(ref))
         except FileNotFoundError:
             continue
+        selected_skill_key = (selected_skill.name, selected_skill.version)
+        if selected_skill_key not in available_skill_keys:
+            available_skill_catalog_entries.append(
+                AgentSkillCatalogEntry(
+                    name=selected_skill.name,
+                    description=selected_skill.summary,
+                    kind=selected_skill.kind.value,
+                    version=selected_skill.version,
+                    allowed_tools=selected_skill.allowed_tools,
+                )
+            )
+            available_skill_keys.add(selected_skill_key)
         forced_skill_contents.append(
             AgentForcedSkillContent(
                 name=selected_skill.name,
@@ -19068,6 +19083,7 @@ def _build_agent_context_response(
                 resources=_skill_resource_summaries(skill_registry, selected_skill.name),
             )
         )
+    available_skill_catalog = tuple(available_skill_catalog_entries)
     forced_skills = tuple(forced_skill_contents)
     knowledge_query = _build_agent_knowledge_query(
         effective_request,
@@ -20551,7 +20567,8 @@ def _build_agent_prompt_brief(
         f"while the platform supplies schemas, target-lock, audit, persistence, budgets and evidence transitions. "
         f"Hard boundaries: {'; '.join(guidance_policy.hard_boundaries[:3])}. "
         f"Stall recovery: {'; '.join(guidance_policy.stall_recovery_actions[:3])}. "
-        "Enabled Skills are exposed as a lightweight name/description catalog. Use skill_search and skill_load when a catalog entry is useful. "
+        "Enabled plugin Skills are exposed through a lightweight metadata index. Use skill_search/skill_suggest for discovery, "
+        "skill_chain for related validation paths, skill_load for one selected body, and skill_unload when optional guidance is no longer needed. "
         "Skills explicitly attached to the current Mission are mandatory context: read their complete forced_skill_contents before planning or calling tools, "
         "and state why a forced Skill is inapplicable if you intentionally do not follow it. Read bundled Skill resources only when SKILL.md references them "
         "and the current decision needs them. "

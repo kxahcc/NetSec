@@ -1,6 +1,6 @@
 [Unit]
 Description=NetSec Agent V2 LLM tool-loop Agent worker for engagement %i
-Documentation=file:%h/netsec/docs/v2/Kali部署与人工验证指南.md
+Documentation=file:%h/netsec/docs/Kali部署与人工验证指南.md
 After=network-online.target
 Wants=network-online.target
 

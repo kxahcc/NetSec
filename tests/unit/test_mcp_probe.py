@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
-from netsec_control_plane.mcp_config import MCPConnectorDocument  # noqa: E402
+from netsec_control_plane.mcp_config import LocalMCPConnectorConfigStore, MCPConnectorDocument  # noqa: E402
 from netsec_control_plane.mcp_probe import DefaultMCPConnectorProber, MCPConnectorProbeRequest  # noqa: E402
 
 
@@ -79,3 +79,22 @@ for line in sys.stdin:
         "notifications/initialized",
         "tools/list",
     ]
+
+
+def test_runtime_defaults_register_review_gated_cyberstrike_compatible_connectors(tmp_path: Path) -> None:
+    defaults_path = Path(__file__).resolve().parents[2] / "configs" / "runtime.defaults.yaml"
+    store = LocalMCPConnectorConfigStore(
+        config_path=tmp_path / "missing-runtime-mcp.yaml",
+        defaults_path=defaults_path,
+    )
+
+    response = store.response()
+    connectors = {item.server_id: item for item in response.connectors}
+
+    assert set(connectors) >= {"github-security", "cve", "osint"}
+    assert connectors["github-security"].command == ("npx", "-y", "github-security-mcp@0.1.0")
+    assert connectors["cve"].command == ("npx", "-y", "cve-mcp@0.2.0")
+    assert connectors["osint"].command == ("npx", "-y", "osint-mcp-server@0.2.0")
+    assert all(not item.enabled for item in connectors.values())
+    assert all(not item.expose_to_llm for item in connectors.values())
+    assert all(item.require_schema_review for item in connectors.values())

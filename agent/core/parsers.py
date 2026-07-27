@@ -72,6 +72,10 @@ def parse_tool_output(tool_id: str, stdout: str, stderr: str = "", parser_name: 
         return parse_skill_search(stdout)
     if tool_id == "skill_load":
         return parse_skill_load(stdout)
+    if tool_id == "skill_unload":
+        return parse_skill_unload(stdout)
+    if tool_id in {"skill_suggest", "skill_chain"}:
+        return parse_skill_recommendations(stdout, source=tool_id)
     if tool_id == "knowledge_search":
         return parse_knowledge_search(stdout)
     if tool_id in {"tool_inventory_query", "tool_registration_propose", "tool_registration_enable"}:
@@ -969,6 +973,42 @@ def parse_skill_load(text: str) -> list[dict[str, Any]]:
             "skill": skill,
             "name": str(skill.get("name") or ""),
             "source_run_id": str(skill.get("source_run_id") or ""),
+        }
+    ]
+
+
+def parse_skill_unload(text: str) -> list[dict[str, Any]]:
+    if not text.strip():
+        return []
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError:
+        return [{"type": "skill_unload_result", "raw": text.strip(), "unloaded": False}]
+    return [
+        {
+            "type": "skill_unload_result",
+            "unloaded": bool(payload.get("unloaded")) if isinstance(payload, dict) else False,
+            "name": str(payload.get("name") or "") if isinstance(payload, dict) else "",
+        }
+    ]
+
+
+def parse_skill_recommendations(text: str, *, source: str) -> list[dict[str, Any]]:
+    if not text.strip():
+        return []
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError:
+        return [{"type": f"{source}_result", "raw": text.strip(), "results": []}]
+    results = payload.get("results") if isinstance(payload, dict) else []
+    if not isinstance(results, list):
+        results = []
+    return [
+        {
+            "type": f"{source}_result",
+            "results": results[:20],
+            "count": len(results),
+            "top_skill": results[0].get("name") if results and isinstance(results[0], dict) else "",
         }
     ]
 

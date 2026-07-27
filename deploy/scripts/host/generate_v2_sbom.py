@@ -46,7 +46,7 @@ def build_sbom(*, repo_root: Path, branch: str = "", commit: str = "") -> dict[s
                     {"name": "netsec:source", "value": "tracked source package"},
                     {
                         "name": "netsec:upstream_reuse_status",
-                        "value": "No upstream source files are currently copied or modified; see THIRD_PARTY_NOTICES.md.",
+                        "value": "Selected CyberStrike and Trail of Bits Skill packages are vendored with source and license files under skills/.",
                     },
                 ],
             },
@@ -56,11 +56,11 @@ def build_sbom(*, repo_root: Path, branch: str = "", commit: str = "") -> dict[s
             {"type": "website", "url": "https://github.com/vxcontrol/pentagi", "comment": "Reference only; no copied files in current package."},
             {"type": "website", "url": "https://github.com/usestrix/strix", "comment": "Reference only; no copied files in current package."},
             {"type": "website", "url": "https://github.com/GH05TCREW/pentestagent", "comment": "Reference only; no copied files in current package."},
+            {"type": "website", "url": "https://github.com/CyberStrikeus/CyberStrike", "comment": "Selected Skill packages are vendored under skills/cyberstrike."},
+            {"type": "website", "url": "https://github.com/trailofbits/skills", "comment": "Three Skill packages are vendored under skills/."},
         ],
         "properties": [
             {"name": "netsec:schema_version", "value": "netsec.v2.sbom/1"},
-            {"name": "netsec:notice_file", "value": "THIRD_PARTY_NOTICES.md"},
-            {"name": "netsec:upstream_manifest", "value": "docs/v2/upstream-manifest.md"},
         ],
     }
 

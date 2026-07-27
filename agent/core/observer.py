@@ -141,11 +141,14 @@ def _apply_finding(state: RunState, finding: dict[str, Any], source_tool: str) -
     if finding_type == "validation_result":
         _apply_validation_result(state, finding)
         return
-    if finding_type == "skill_search_result":
+    if finding_type in {"skill_search_result", "skill_suggest_result", "skill_chain_result"}:
         _apply_skill_search_hint(state, finding, source_tool)
         return
     if finding_type == "skill_load_result":
         _apply_skill_load_hint(state, finding)
+        return
+    if finding_type == "skill_unload_result":
+        _apply_skill_unload_hint(state, finding)
         return
     if finding_type == "knowledge_search_result":
         _apply_knowledge_search_hint(state, finding, source_tool)
@@ -505,6 +508,16 @@ def _apply_skill_load_hint(state: RunState, finding: dict[str, Any]) -> None:
         state.loaded_skills.append(record)
     state.recommended_skills = [item for item in state.recommended_skills if item.get("name") != name]
     state.summary.notes.append(f"Loaded skill memory: {name}")
+
+
+def _apply_skill_unload_hint(state: RunState, finding: dict[str, Any]) -> None:
+    if not finding.get("unloaded"):
+        return
+    name = str(finding.get("name") or "").strip()
+    if not name:
+        return
+    state.loaded_skills = [item for item in state.loaded_skills if item.get("name") != name]
+    state.summary.notes.append(f"Unloaded skill memory: {name}")
 
 
 def _apply_knowledge_search_hint(state: RunState, finding: dict[str, Any], source_tool: str) -> None:

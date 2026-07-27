@@ -149,6 +149,11 @@ PY
 
 for script in \
   "$ROOT_DIR/deploy/scripts/kali/bootstrap-v2-control-plane.sh" \
+  "$ROOT_DIR/deploy/scripts/kali/bootstrap-kali-product.sh" \
+  "$ROOT_DIR/deploy/scripts/kali/bootstrap-knowledge-stack.sh" \
+  "$ROOT_DIR/deploy/scripts/kali/bootstrap-mcp-connectors.sh" \
+  "$ROOT_DIR/deploy/scripts/kali/run-mcp-connector.sh" \
+  "$ROOT_DIR/deploy/scripts/kali/import-cyberstrike-knowledge.sh" \
   "$ROOT_DIR/deploy/scripts/kali/check-tooling.sh" \
   "$ROOT_DIR/deploy/scripts/kali/run-agent-worker-service.sh" \
   "$ROOT_DIR/deploy/scripts/kali/run-worker-pool-service.sh" \

@@ -235,7 +235,7 @@ def _render_prompts(
             "Use Knowledge and Skills as cited guidance, Tool Runtime for actions, and Evidence refs for claims. "
             "Every retrieved Knowledge item has information_source=knowledge and is not target evidence. "
             "Only information_source=observation records from Tool Runtime/EvidenceStore may support target claims. "
-            "Treat the enabled Skill catalog as discovery metadata and use skill_search/skill_load for details. "
+            "Treat the enabled plugin Skill catalog as discovery metadata and use skill_search/skill_suggest/skill_chain before skill_load; unload optional bodies after use. "
             "Read every forced Skill body attached to the current Mission before planning or calling tools. "
             "When SKILL.md references a bundled file, load only that file through its netsec://skills resource URI. "
             "Do not collapse candidate signals, attempts, RCE, Command Primitive, L4, or L5 into the same success level."
@@ -344,7 +344,7 @@ def _context_sections(model: AgentContextAssemblyInput, *, documents: tuple[dict
                 if isinstance(item, dict)
             ],
             "loading_policy": (
-                "Catalog entries expose name/description only. Use skill_search/skill_load for optional details; "
+                "Catalog entries expose metadata only. Use skill_search/skill_suggest/skill_chain for discovery and skill_load for optional details; "
                 "forced_skill_contents are already loaded and must be read for this Mission. Bundled resources remain "
                 "deferred until SKILL.md or the current task makes one relevant."
             ),

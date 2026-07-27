@@ -393,6 +393,46 @@ tools:
     output_parser: skill_load_parser
     notes: Internal memory load. Loaded skills guide reasoning but do not bypass scope, policy, fresh evidence, or gates.
 
+  - id: skill_unload
+    binary: internal
+    category: skill_memory
+    phases: [service_enumeration, web_enumeration, vulnerability_hypothesis, validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    input_schema:
+      name: skill_name
+    output_parser: skill_unload_parser
+    notes: Remove one optional Skill body from the active run context after it is no longer useful. Mission-forced Skills remain governed by the Mission selection.
+
+  - id: skill_suggest
+    binary: internal
+    category: skill_memory
+    phases: [service_enumeration, web_enumeration, vulnerability_hypothesis, validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    input_schema:
+      query: optional_string
+      findings: optional_string_list
+      max_results: optional_integer
+    output_parser: skill_suggest_parser
+    notes: Search the lightweight plugin index using current findings and state. Returns metadata only and does not load Skill bodies.
+
+  - id: skill_chain
+    binary: internal
+    category: skill_memory
+    phases: [service_enumeration, web_enumeration, vulnerability_hypothesis, validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    input_schema:
+      names: optional_string_list
+      query: optional_string
+      max_results: optional_integer
+    output_parser: skill_chain_parser
+    notes: Find related plugin Skills by category, tags, technology and CWE metadata so the model can assemble a testing chain before loading individual bodies.
+
   - id: knowledge_search
     binary: internal
     category: knowledge_memory

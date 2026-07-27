@@ -143,7 +143,7 @@ try {
                 "tests/unit/test_skill_service_registry.py",
                 "tests/unit/test_web_intel_web_surface.py"
             )
-            & python -m pytest --basetemp runtime\pytest-tmp-v2-release -q @pytestTargets
+            & python -m pytest --basetemp .tmp\pytest-v2-release -q @pytestTargets
             Assert-LastExitCode "pytest release-focused tests"
             return @{ targets = $pytestTargets }
         }))
@@ -225,9 +225,9 @@ try {
             "unzip <package>.zip -d netsec-agent-v2",
             "cd netsec-agent-v2",
             "bash deploy/scripts/kali/verify-v2-package.sh --strict-clean",
-            "bash deploy/scripts/kali/bootstrap-v2-control-plane.sh",
+            "bash deploy/scripts/kali/bootstrap-kali-product.sh",
             "bash deploy/scripts/kali/check-tooling.sh --json",
-            "python -m netsec_control_plane --host 127.0.0.1 --port 8000 --runtime-config configs/runtime.local.yaml"
+            "python -m netsec_control_plane --host 127.0.0.1 --port 8000"
         )
         operator_notes = @(
             "Use -AllowDirty only for local development preflight; final migration packages should be clean HEAD packages.",
@@ -256,14 +256,14 @@ try {
         "unzip <package>.zip -d netsec-agent-v2",
         "cd netsec-agent-v2",
         "bash deploy/scripts/kali/verify-v2-package.sh --strict-clean",
-        "bash deploy/scripts/kali/bootstrap-v2-control-plane.sh",
+        "bash deploy/scripts/kali/bootstrap-kali-product.sh",
         "bash deploy/scripts/kali/check-tooling.sh --json",
-        "python -m netsec_control_plane --host 127.0.0.1 --port 8000 --runtime-config configs/runtime.local.yaml",
+        "python -m netsec_control_plane --host 127.0.0.1 --port 8000",
         "```",
         "",
         "## Notes",
         "",
-        "- Configure provider keys through local ignored config or the Web Model Provider panel before real LLM runs.",
+        "- Configure provider keys, MCP connectors and Knowledge services through Web Settings before real LLM runs.",
         "- Start with dry-run / recorded replay workers, then enable real LLM, then enable real Tool Runtime execution.",
         "- Keep scope locked to user-approved targets during Kali validation."
     )

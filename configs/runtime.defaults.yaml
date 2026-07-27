@@ -168,7 +168,46 @@ connectors:
     config_store: runtime/config/mcp-connectors.yaml
     expose_to_llm_by_default: false
     require_schema_review: true
-    servers: []
+    servers:
+      - id: github-security
+        enabled: false
+        transport: stdio
+        command: [npx, -y, github-security-mcp@0.1.0]
+        allowed_agent_roles: [supervisor, web_asset_intelligence, host_pentest]
+        phases: [asset_discovery, web_surface_assessment, vulnerability_hypothesis, validation, report]
+        risk_level: low
+        prompt_hint: Search public GitHub security context only after the operator reviews imported tool schemas.
+        notes: Optional CyberStrike-compatible connector. Probe, import and review concrete schemas in Web Settings before enabling or exposing it to an Agent.
+        expose_to_llm: false
+        require_schema_review: true
+        schema_review_status: not_started
+        approved_tool_names: []
+      - id: cve
+        enabled: false
+        transport: stdio
+        command: [npx, -y, cve-mcp@0.2.0]
+        allowed_agent_roles: [supervisor, web_asset_intelligence, host_pentest]
+        phases: [web_surface_assessment, vulnerability_hypothesis, validation, report]
+        risk_level: low
+        prompt_hint: Retrieve public CVE context as Knowledge, never as target observation evidence.
+        notes: Optional CyberStrike-compatible connector. Probe, import and review concrete schemas in Web Settings before enabling or exposing it to an Agent.
+        expose_to_llm: false
+        require_schema_review: true
+        schema_review_status: not_started
+        approved_tool_names: []
+      - id: osint
+        enabled: false
+        transport: stdio
+        command: [npx, -y, osint-mcp-server@0.2.0]
+        allowed_agent_roles: [supervisor, web_asset_intelligence]
+        phases: [asset_discovery, scope_confirmation, web_surface_assessment]
+        risk_level: low
+        prompt_hint: Use public OSINT only inside approved scope and retain source citations.
+        notes: Optional CyberStrike-compatible connector. Probe, import and review concrete schemas in Web Settings before enabling or exposing it to an Agent.
+        expose_to_llm: false
+        require_schema_review: true
+        schema_review_status: not_started
+        approved_tool_names: []
     tools: []
 
 integrations:

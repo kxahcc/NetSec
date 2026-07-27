@@ -32,7 +32,7 @@ from agent.core.redaction import redact_secrets, redact_text
 from agent.core.models import PolicyDecision, ToolCall, ToolOutput, ToolSpec
 from agent.core.knowledge import search_knowledge
 from agent.core.parsers import attach_request_context, parse_tool_output
-from agent.core.skills import load_skill_by_name, search_skills
+from agent.core.skills import chain_skills, load_skill_by_name, search_skills, suggest_skills
 from agent.core.tool_arguments import normalize_tool_arguments
 from agent.core.tool_discovery import (
     discover_known_tools,
@@ -90,6 +90,9 @@ class ToolExecutor:
             "searchsploit_lookup": _build_searchsploit_lookup,
             "skill_search": _build_skill_search,
             "skill_load": _build_skill_load,
+            "skill_unload": _build_skill_unload,
+            "skill_suggest": _build_skill_suggest,
+            "skill_chain": _build_skill_chain,
             "knowledge_search": _build_knowledge_search,
             "tool_inventory_query": _build_tool_inventory_query,
             "tool_registration_propose": _build_tool_registration_propose,
@@ -181,7 +184,7 @@ class ToolExecutor:
 
         command = _display_command(plan)
 
-        if tool.id in {"skill_search", "skill_load"}:
+        if tool.id in {"skill_search", "skill_load", "skill_unload", "skill_suggest", "skill_chain"}:
             return self._execute_skill_memory(tool, plan, arguments, command, started_at)
 
         if tool.id == "knowledge_search":
@@ -750,6 +753,32 @@ class ToolExecutor:
                     "skill": load_skill_by_name(
                         name=_required(arguments, "name"),
                         include_registry_skills=True,
+                        registry=self.skill_registry,
+                    ),
+                }
+            elif tool.id == "skill_unload":
+                payload = {
+                    "type": "skill_unload_result",
+                    "name": _required(arguments, "name"),
+                    "unloaded": True,
+                }
+            elif tool.id == "skill_suggest":
+                payload = {
+                    "type": "skill_suggest_result",
+                    "results": suggest_skills(
+                        query=str(arguments.get("query") or ""),
+                        findings=[str(item) for item in arguments.get("findings", ())],
+                        max_results=int(arguments.get("max_results") or 5),
+                        registry=self.skill_registry,
+                    ),
+                }
+            elif tool.id == "skill_chain":
+                payload = {
+                    "type": "skill_chain_result",
+                    "results": chain_skills(
+                        names=[str(item) for item in arguments.get("names", ())],
+                        query=str(arguments.get("query") or ""),
+                        max_results=int(arguments.get("max_results") or 8),
                         registry=self.skill_registry,
                     ),
                 }
@@ -1526,6 +1555,27 @@ def _build_skill_search(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
 
 def _build_skill_load(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
     return CommandPlan(argv=["internal-skill-load", _required(args, "name")])
+
+
+def _build_skill_unload(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    return CommandPlan(argv=["internal-skill-unload", _required(args, "name")])
+
+
+def _build_skill_suggest(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    command = ["internal-skill-suggest", str(args.get("query") or "current-state")]
+    if args.get("max_results"):
+        command.extend(["--max-results", str(args["max_results"])])
+    return CommandPlan(argv=command)
+
+
+def _build_skill_chain(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    names = [str(item) for item in args.get("names", ()) if str(item).strip()]
+    command = ["internal-skill-chain", *names]
+    if args.get("query"):
+        command.extend(["--query", str(args["query"])])
+    if args.get("max_results"):
+        command.extend(["--max-results", str(args["max_results"])])
+    return CommandPlan(argv=command)
 
 
 def _build_knowledge_search(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:

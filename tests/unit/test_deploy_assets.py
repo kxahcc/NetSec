@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 import sys
@@ -73,7 +74,15 @@ def test_windows_kali_package_script_embeds_manifest_and_sidecars() -> None:
     assert "Only committed tracked files from HEAD are packaged" in script
     assert "prepare-v2-kali-release.ps1" in script
     assert "deploy/scripts/kali/verify-v2-package.sh" in script
-    assert "docs/v2/Kali部署与人工验证指南.md" in script
+    assert "docs/Kali部署与人工验证指南.md" in script
+    assert "docs/NetSec Agent V2系统设计白皮书.md" in script
+    assert "docs/NetSec Agent V2用户使用手册.md" in script
+    assert "bootstrap-knowledge-stack.sh" in script
+    assert "bootstrap-mcp-connectors.sh" in script
+    assert "run-mcp-connector.sh" in script
+    assert "import-cyberstrike-knowledge.sh" in script
+    assert "knowledge/import-sources/cyberstrike/manifest.json" in script
+    assert "skills/TRAILOFBITS_LICENSE" in script
     assert "artifacts/" in script
     assert "runtime/" in script
     assert "ref/" in script
@@ -110,6 +119,10 @@ def test_kali_package_verifier_is_read_only_and_checks_manifest() -> None:
     assert "required_paths" in verifier
     assert "bash -n" in verifier
     assert "bootstrap-v2-control-plane.sh" in verifier
+    assert "bootstrap-knowledge-stack.sh" in verifier
+    assert "bootstrap-mcp-connectors.sh" in verifier
+    assert "run-mcp-connector.sh" in verifier
+    assert "import-cyberstrike-knowledge.sh" in verifier
     assert "check-tooling.sh" in verifier
     assert "run-agent-worker-service.sh" in verifier
     assert "run-worker-pool-service.sh" in verifier
@@ -129,6 +142,74 @@ def test_kali_bootstrap_runs_package_verifier_when_manifest_exists() -> None:
     assert '[[ -f "NETSEC_PACKAGE_MANIFEST.json" ]]' in bootstrap
     assert "bash deploy/scripts/kali/verify-v2-package.sh" in bootstrap
     assert "Package manifest not found; continuing as a source checkout/bootstrap run." in bootstrap
+
+
+def test_kali_knowledge_bootstrap_configures_the_production_rag_shape() -> None:
+    script = (REPO_ROOT / "deploy" / "scripts" / "kali" / "bootstrap-knowledge-stack.sh").read_text(
+        encoding="utf-8"
+    )
+
+    assert "compose up -d --wait" in script
+    assert "ollama pull bge-m3" in script
+    assert 'provider="ollama"' in script
+    assert 'model="bge-m3"' in script
+    assert 'backend="postgresql"' in script
+    assert 'provider="opensearch"' in script
+    assert 'provider="neo4j"' in script
+    assert "runtime/config/system.json" in script
+    assert "runtime/secrets/system.env" in script
+    assert '"$0" migrate "$REPO_DIR"' in script
+    assert "migrate_pgvector_schema" in script
+    assert "vm.max_map_count" in script
+
+
+def test_kali_mcp_bootstrap_enables_pinned_connectors_but_keeps_schema_review() -> None:
+    script = (REPO_ROOT / "deploy" / "scripts" / "kali" / "bootstrap-mcp-connectors.sh").read_text(
+        encoding="utf-8"
+    )
+
+    assert "github-security-mcp@0.1.0" in script
+    assert "cve-mcp@0.2.0" in script
+    assert "osint-mcp-server@0.2.0" in script
+    assert "enabled=True" in script
+    assert "expose_to_llm=False" in script
+    assert 'schema_review_status="not_started"' in script
+    assert '\"import_discovered_schemas\":true' in script
+    assert "runtime/config/mcp-connectors.yaml" in script
+    assert "npm install --prefix" in script
+    assert "runtime/secrets/mcp-connectors.env" in script
+    assert "run-mcp-connector.sh" in script
+    assert "Managed MCP package entrypoint is missing" in script
+
+    wrapper = (REPO_ROOT / "deploy" / "scripts" / "kali" / "run-mcp-connector.sh").read_text(encoding="utf-8")
+    assert "exec env -i" in wrapper
+    assert "ALLOWED_SECRET_NAMES" in wrapper
+    assert "GITHUB_TOKEN" in wrapper
+    assert "CENSYS_API_SECRET" in wrapper
+
+
+def test_cyberstrike_knowledge_import_uses_stable_versions_and_upstream_trust() -> None:
+    script = (REPO_ROOT / "deploy" / "scripts" / "kali" / "import-cyberstrike-knowledge.sh").read_text(
+        encoding="utf-8"
+    )
+    manifest = json.loads(
+        (REPO_ROOT / "knowledge" / "import-sources" / "cyberstrike" / "manifest.json").read_text(encoding="utf-8")
+    )
+
+    assert manifest["entry_count"] == 2504
+    bundles = [bundle for dataset in manifest["datasets"] for bundle in dataset["bundles"]]
+    assert len(bundles) == 28
+    assert all(
+        hashlib.sha256((REPO_ROOT / "knowledge" / "import-sources" / "cyberstrike" / bundle["path"]).read_bytes()).hexdigest()
+        == bundle["sha256"]
+        for bundle in bundles
+    )
+    assert "recommended_source_id" in script
+    assert "source_type=upstream" in script
+    assert "trust_level=upstream_reviewed" in script
+    assert "/knowledge/documents:upload" in script
+    assert "hashlib.sha256" in script
+    assert "Knowledge bundle hash mismatch" in script
 
 
 def test_kali_tooling_checker_is_read_only_json_and_stage_aware() -> None:

@@ -631,7 +631,7 @@ def _runtime_context_refs(
             ],
             "forced_skill_contents": [dict(item) for item in forced_skill_contents],
             "policy": (
-                "Use the catalog for optional discovery through skill_search/skill_load. "
+                "Use the plugin catalog for optional discovery through skill_search/skill_suggest/skill_chain, then skill_load only selected bodies and unload them after use. "
                 "Read and apply every forced Skill body before planning or calling tools. Load referenced bundled "
                 "resources through resource_read only when they are relevant."
             ),

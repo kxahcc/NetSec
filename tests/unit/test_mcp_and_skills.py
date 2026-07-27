@@ -877,6 +877,9 @@ Confirm the current target and fingerprint ActiveMQ before selecting validation 
     schemas = {item["function"]["name"]: item["function"]["parameters"] for item in registry.to_deepseek_tools(phase="vulnerability_hypothesis")}
     assert "skill_search" in schemas
     assert "skill_load" in schemas
+    assert "skill_unload" in schemas
+    assert "skill_suggest" in schemas
+    assert "skill_chain" in schemas
     assert "query" in schemas["skill_search"]["required"]
     assert "name" in schemas["skill_load"]["required"]
 
@@ -901,6 +904,34 @@ Confirm the current target and fingerprint ActiveMQ before selecting validation 
     assert load_output.status == "success"
     assert target_state.loaded_skills
     assert target_state.loaded_skills[0]["name"]
+
+    suggest_output = executor.execute(
+        registry.get("skill_suggest"),
+        PolicyDecision(
+            Decision.ALLOW,
+            ("test",),
+            ToolCall("skill_suggest", {"query": "ActiveMQ", "findings": ["Jetty HTTP"], "max_results": 3}),
+        ),
+    )
+    chain_output = executor.execute(
+        registry.get("skill_chain"),
+        PolicyDecision(
+            Decision.ALLOW,
+            ("test",),
+            ToolCall("skill_chain", {"names": ["pytest-active-skill"], "query": "http", "max_results": 3}),
+        ),
+    )
+    unload_output = executor.execute(
+        registry.get("skill_unload"),
+        PolicyDecision(Decision.ALLOW, ("test",), ToolCall("skill_unload", {"name": "pytest-active-skill"})),
+    )
+    observe_tool_output(target_state, unload_output)
+
+    assert suggest_output.status == "success"
+    assert suggest_output.parsed_findings[0]["type"] == "skill_suggest_result"
+    assert chain_output.status == "success"
+    assert chain_output.parsed_findings[0]["type"] == "skill_chain_result"
+    assert target_state.loaded_skills == []
 
 
 def test_cli_mcp_tools_and_skills_list(tmp_path: Path, capsys) -> None:

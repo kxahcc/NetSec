@@ -5,6 +5,7 @@ import mimetypes
 import os
 import re
 import threading
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,22 @@ LOADABLE_SKILL_RESOURCE_SUFFIXES = frozenset(
 SKILL_RESOURCE_MAX_BYTES = 2 * 1024 * 1024
 SKILL_RESOURCE_MAX_FILES = 256
 SKILL_RESOURCE_IGNORED_PARTS = frozenset({".git", "__pycache__", "node_modules"})
+SKILL_INDEX_FILENAME = ".netsec-skill-index.json"
+SKILL_INDEX_SCHEMA_VERSION = "netsec.skill_index/1"
+
+
+@dataclass(frozen=True)
+class _CachedSkillMetadata:
+    mtime_ns: int
+    size: int
+    skill: NetSecSkill
+
+
+@dataclass(frozen=True)
+class _CachedSkillIndex:
+    mtime_ns: int
+    size: int
+    skills: tuple[NetSecSkill, ...]
 
 
 class SkillAvailabilityStore:
@@ -99,6 +116,9 @@ class SkillRegistry:
         # is reserved for runs distilled and published by this system.
         self._enforce_plugin_directory_kind = root is None or plugin_root is not None
         self.minimum_learning_samples = max(1, minimum_learning_samples)
+        self._catalog_lock = threading.RLock()
+        self._metadata_cache: dict[str, _CachedSkillMetadata] = {}
+        self._index_cache: dict[str, _CachedSkillIndex] = {}
 
     def bind_learning_store(self, learning_store: SkillLearningStore) -> None:
         """Attach the observed-outcome store used for cross-run ranking.
@@ -121,17 +141,8 @@ class SkillRegistry:
         for root in self.roots:
             if not root.exists():
                 continue
-            for skill_path in sorted(root.glob("**/SKILL.md")):
-                if any(
-                    part.startswith(".") or part in SKILL_RESOURCE_IGNORED_PARTS
-                    for part in skill_path.relative_to(root).parts
-                ):
-                    continue
-                try:
-                    skill = load_skill_file(skill_path)
-                except (OSError, ValueError, TypeError, yaml.YAMLError):
-                    continue
-                if self._enforce_plugin_directory_kind and _is_within(skill_path, self.plugin_root):
+            for skill in self._catalog_skills(root):
+                if self._enforce_plugin_directory_kind and skill.path and _is_within(Path(skill.path), self.plugin_root):
                     skill = skill.model_copy(update={"kind": SkillKind.PLUGIN})
                 key = (skill.name, skill.version)
                 if (
@@ -152,7 +163,159 @@ class SkillRegistry:
         ]
         if not matches:
             raise FileNotFoundError(f"Skill not found: {name}")
-        return matches[-1]
+        return _load_skill_body(matches[-1])
+
+    def search(
+        self,
+        query: str,
+        *,
+        max_results: int = 10,
+        include_disabled: bool = False,
+        include_experience: bool = False,
+    ) -> tuple[tuple[NetSecSkill, int, tuple[str, ...]], ...]:
+        """Search lightweight catalog metadata without reading Skill bodies."""
+
+        normalized_query = " ".join(query.strip().lower().split())
+        query_terms = tuple(dict.fromkeys(_search_terms(normalized_query)))
+        ranked: list[tuple[NetSecSkill, int, tuple[str, ...]]] = []
+        for skill in self.list_skills(include_disabled=include_disabled):
+            if skill.kind is SkillKind.EXPERIENCE and not include_experience:
+                continue
+            document = _skill_search_document(skill)
+            score = 0
+            reasons: list[str] = []
+            if normalized_query and normalized_query in document:
+                score += 20
+                reasons.append("phrase")
+            normalized_name = skill.name.replace("-", " ").replace("_", " ")
+            for term in query_terms:
+                if term in normalized_name:
+                    score += 10
+                    reasons.append(f"name:{term}")
+                elif term in document:
+                    score += 4
+                    reasons.append(f"metadata:{term}")
+            if skill.review.sanitized:
+                score += 1
+            if not normalized_query or score > 1:
+                ranked.append((skill, score, tuple(dict.fromkeys(reasons))))
+        ranked.sort(key=lambda item: (-item[1], item[0].name, item[0].version))
+        return tuple(ranked[: max(1, min(max_results, 100))])
+
+    def related(
+        self,
+        names: tuple[str, ...],
+        *,
+        query: str = "",
+        max_results: int = 8,
+    ) -> tuple[tuple[NetSecSkill, int, tuple[str, ...]], ...]:
+        """Find metadata-related Skills for a candidate attack or validation chain."""
+
+        seeds: list[NetSecSkill] = []
+        for name in names:
+            try:
+                seeds.append(self.get_skill(name))
+            except FileNotFoundError:
+                continue
+        seed_terms: list[str] = list(_search_terms(query))
+        seed_names = {skill.name for skill in seeds}
+        for skill in seeds:
+            seed_terms.extend(_search_terms(_skill_search_document(skill)))
+        weighted_terms = tuple(dict.fromkeys(term for term in seed_terms if len(term) >= 3))[:80]
+        ranked: list[tuple[NetSecSkill, int, tuple[str, ...]]] = []
+        for skill in self.list_skills():
+            if skill.kind is SkillKind.EXPERIENCE:
+                continue
+            if skill.name in seed_names:
+                continue
+            document = _skill_search_document(skill)
+            overlaps = tuple(term for term in weighted_terms if term in document)
+            if not overlaps:
+                continue
+            score = min(len(overlaps), 20) * 2
+            same_category = _metadata_values(skill, "category") & set().union(
+                *(_metadata_values(seed, "category") for seed in seeds)
+            ) if seeds else set()
+            same_cwe = _metadata_values(skill, "cwe_ids") & set().union(
+                *(_metadata_values(seed, "cwe_ids") for seed in seeds)
+            ) if seeds else set()
+            reasons = [f"term:{term}" for term in overlaps[:6]]
+            if same_category:
+                score += 8
+                reasons.append(f"category:{sorted(same_category)[0]}")
+            if same_cwe:
+                score += 10
+                reasons.append(f"cwe:{sorted(same_cwe)[0]}")
+            ranked.append((skill, score, tuple(reasons)))
+        ranked.sort(key=lambda item: (-item[1], item[0].name, item[0].version))
+        return tuple(ranked[: max(1, min(max_results, 50))])
+
+    def _catalog_skills(self, root: Path) -> tuple[NetSecSkill, ...]:
+        loaded: list[NetSecSkill] = []
+        for current_dir, dir_names, file_names in os.walk(root):
+            current = Path(current_dir)
+            dir_names[:] = sorted(
+                name
+                for name in dir_names
+                if not name.startswith(".") and name not in SKILL_RESOURCE_IGNORED_PARTS
+            )
+            if SKILL_INDEX_FILENAME in file_names:
+                loaded.extend(self._load_skill_index(current / SKILL_INDEX_FILENAME))
+                dir_names[:] = []
+                continue
+            if "SKILL.md" not in file_names:
+                continue
+            skill_path = current / "SKILL.md"
+            try:
+                loaded.append(self._load_skill_metadata(skill_path))
+            except (OSError, ValueError, TypeError, yaml.YAMLError):
+                continue
+        return tuple(loaded)
+
+    def _load_skill_metadata(self, skill_path: Path) -> NetSecSkill:
+        stat = skill_path.stat()
+        cache_key = str(skill_path.resolve())
+        with self._catalog_lock:
+            cached = self._metadata_cache.get(cache_key)
+            if cached and cached.mtime_ns == stat.st_mtime_ns and cached.size == stat.st_size:
+                return cached.skill
+        skill = load_skill_metadata(skill_path)
+        with self._catalog_lock:
+            self._metadata_cache[cache_key] = _CachedSkillMetadata(stat.st_mtime_ns, stat.st_size, skill)
+        return skill
+
+    def _load_skill_index(self, index_path: Path) -> tuple[NetSecSkill, ...]:
+        stat = index_path.stat()
+        cache_key = str(index_path.resolve())
+        with self._catalog_lock:
+            cached = self._index_cache.get(cache_key)
+            if cached and cached.mtime_ns == stat.st_mtime_ns and cached.size == stat.st_size:
+                return cached.skills
+        payload = json.loads(index_path.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict) or payload.get("schema_version") != SKILL_INDEX_SCHEMA_VERSION:
+            raise ValueError(f"Unsupported Skill index: {index_path}")
+        indexed: list[NetSecSkill] = []
+        index_root = index_path.parent.resolve()
+        for item in payload.get("skills", ()):
+            if not isinstance(item, dict):
+                continue
+            relative_path = Path(str(item.get("path") or ""))
+            if relative_path.is_absolute() or any(part in {"", ".", ".."} for part in relative_path.parts):
+                continue
+            skill_path = (index_root / relative_path).resolve()
+            if not skill_path.is_relative_to(index_root) or skill_path.name != "SKILL.md" or not skill_path.is_file():
+                continue
+            metadata = item.get("metadata")
+            if not isinstance(metadata, dict):
+                continue
+            try:
+                indexed.append(NetSecSkill.model_validate({**metadata, "path": str(skill_path), "body": ""}))
+            except (ValueError, TypeError):
+                continue
+        result = tuple(indexed)
+        with self._catalog_lock:
+            self._index_cache[cache_key] = _CachedSkillIndex(stat.st_mtime_ns, stat.st_size, result)
+        return result
 
     def is_enabled(self, name: str) -> bool:
         return self.availability_store.is_enabled(name)
@@ -266,6 +429,8 @@ class SkillRegistry:
     def recommend(self, context: SkillRecommendationContext) -> tuple[SkillRecommendation, ...]:
         recommendations: list[SkillRecommendation] = []
         for skill in self.list_skills(statuses=(SkillStatus.APPROVED,)):
+            if skill.kind is SkillKind.EXPERIENCE:
+                continue
             score, reasons = _score_skill(skill, context)
             if score > 0:
                 summary = self.learning_store.summarize(skill.name, skill.version) if self.learning_store else None
@@ -308,6 +473,29 @@ def load_skill_file(path: str | Path) -> NetSecSkill:
     return load_skill_markdown(text, path=str(skill_path))
 
 
+def load_skill_metadata(path: str | Path) -> NetSecSkill:
+    """Load frontmatter only so catalog discovery never retains Skill bodies."""
+
+    skill_path = Path(path)
+    frontmatter_lines: list[str] = []
+    with skill_path.open("r", encoding="utf-8-sig", errors="strict") as handle:
+        if handle.readline().rstrip("\r\n") != "---":
+            raise ValueError("Skill file must start with YAML frontmatter")
+        for line in handle:
+            if line.rstrip("\r\n") == "---":
+                break
+            frontmatter_lines.append(line)
+        else:
+            raise ValueError("Skill file frontmatter must end with ---")
+    parsed = yaml.safe_load("".join(frontmatter_lines)) or {}
+    if not isinstance(parsed, dict):
+        raise ValueError("Skill frontmatter must be a YAML mapping")
+    metadata = _normalize_frontmatter(parsed)
+    metadata["body"] = ""
+    metadata["path"] = str(skill_path)
+    return NetSecSkill.model_validate(metadata)
+
+
 def load_skill_markdown(text: str, *, path: str | None = None) -> NetSecSkill:
     frontmatter, body = _split_frontmatter(text)
     metadata = _normalize_frontmatter(frontmatter)
@@ -315,6 +503,15 @@ def load_skill_markdown(text: str, *, path: str | None = None) -> NetSecSkill:
     if path is not None:
         metadata["path"] = path
     return NetSecSkill.model_validate(metadata)
+
+
+def _load_skill_body(skill: NetSecSkill) -> NetSecSkill:
+    if not skill.path:
+        return skill
+    skill_path = Path(skill.path)
+    text = skill_path.read_text(encoding="utf-8")
+    _, body = _split_frontmatter(text)
+    return skill.model_copy(update={"body": body.strip()})
 
 
 def _split_frontmatter(text: str) -> tuple[dict[str, Any], str]:
@@ -398,6 +595,58 @@ def _skill_resource_kind(path: Path) -> str:
     if first in {"scripts", "references", "assets", "agents"}:
         return "agent_metadata" if first == "agents" else first.rstrip("s")
     return "reference" if path.suffix.lower() in {".md", ".txt"} else "file"
+
+
+def _search_terms(value: str) -> tuple[str, ...]:
+    return tuple(
+        term
+        for term in re.findall(r"[a-z0-9][a-z0-9_.:+/-]*", value.lower())
+        if len(term) >= 2
+    )
+
+
+def _metadata_values(skill: NetSecSkill, key: str) -> set[str]:
+    value = skill.metadata.get(key)
+    if value is None:
+        return set()
+    if isinstance(value, str):
+        return {value.strip().lower()} if value.strip() else set()
+    if isinstance(value, (list, tuple, set)):
+        return {str(item).strip().lower() for item in value if str(item).strip()}
+    return {str(value).strip().lower()} if str(value).strip() else set()
+
+
+def _skill_search_document(skill: NetSecSkill) -> str:
+    applies_to = skill.applies_to
+    metadata_values: list[str] = []
+    for key in (
+        "category",
+        "owasp_id",
+        "cis_id",
+        "tech_stack",
+        "cwe_ids",
+        "chains_with",
+        "prerequisites",
+        "original_name",
+        "upstream_path",
+    ):
+        metadata_values.extend(sorted(_metadata_values(skill, key)))
+    return " ".join(
+        str(item).lower()
+        for item in (
+            skill.name,
+            skill.title or "",
+            skill.summary,
+            *skill.tags,
+            *skill.allowed_tools,
+            *applies_to.technologies,
+            *applies_to.services,
+            *applies_to.vulnerability_families,
+            *(value.value for value in applies_to.asset_types),
+            *metadata_values,
+        )
+        if str(item).strip()
+    )
 
 
 def _score_skill(skill: NetSecSkill, context: SkillRecommendationContext) -> tuple[int, list[str]]:

@@ -1,0 +1,423 @@
+# NetSec Agent V2 系统设计白皮书
+
+## 1. 设计目标
+
+NetSec Agent V2 是面向授权安全测试的长任务 Agent 平台。系统的核心目标不是把一组扫描命令包装成聊天界面，而是建立一条可规划、可执行、可审核、可恢复、可追溯的测试链路：
+
+- 用户通过 Web 描述目标和测试意图，不需要先组织 CLI 参数。
+- 大模型负责理解目标、提出计划、选择工具、分析观察结果和修正路径。
+- LangGraph 负责持久状态、条件路由、人工中断、Checkpoint、Resume 和 Fork。
+- 原生工具运行时和 MCP Connector 负责把实际能力以结构化 Tool 暴露给模型。
+- Scope、Policy、Human Gate 和 Evidence Judge 保留确定性约束，不交给模型自由解释。
+- Knowledge、Skills、工具观察和报告共享统一引用体系，避免上下文中出现无法追溯的结论。
+- Web UI 是正式产品入口；CLI 只承担安装、维护、诊断和离线回放。
+
+V2 不兼容 V1 的旧风险模式、旧任务状态和旧配置语义。仓库中的 V1 文档仅作为本地历史资料保留，不参与产品运行。
+
+## 2. 总体架构
+
+```text
+Browser
+  -> React Web Console
+     -> FastAPI Control Plane
+        -> Engagement / Mission / Conversation / Gate / Report API
+        -> NetSec GraphExecutionRuntime
+           -> LangGraph global graph
+           -> Host L1-L5 subgraph
+           -> embedded AgentWorkerDaemon
+              -> LiteLLM / LangChain model adapter
+              -> Context Assembly
+              -> native Tool Runtime
+              -> approved MCP tools
+              -> Evidence Judge / Reflection
+        -> PostgreSQL or SQLite
+        -> Knowledge Service
+           -> object source
+           -> PostgreSQL + pgvector
+           -> OpenSearch BM25
+           -> Neo4j projection
+        -> Skill Service
+           -> plugin catalog
+           -> experience skill lifecycle
+```
+
+工程实现采用成熟框架承载通用能力：
+
+| 层 | 主要技术 | 职责 |
+| --- | --- | --- |
+| Web | React 19、Ant Design 6、Ant Design X、TanStack Query、React Router、React Markdown | 产品界面、数据查询、变更操作、Markdown 和图谱展示 |
+| API | FastAPI、Pydantic | 控制面接口、契约校验、配置、事件和 Web 静态资源 |
+| Agent | LangGraph、LangChain、LiteLLM | 图执行、Checkpoint、模型路由、Tool calling 和上下文装配 |
+| 持久化 | SQLAlchemy、PostgreSQL/SQLite | 产品对象、运行状态、事件和引用的权威存储 |
+| Knowledge | pgvector、OpenSearch、Neo4j、MarkItDown、pdfplumber、pypdf、Tree-sitter | 文档解析、混合检索、图谱和引用 |
+| 运行环境 | Kali、Docker Compose、Ollama | 安全工具、数据服务和本地 Embedding |
+
+框架不拥有 NetSec 的安全语义。Scope、工具风险、证据等级、报告状态和 Skill 发布规则属于第一方产品契约，升级框架时不能改变这些边界。
+
+## 3. 产品对象模型
+
+系统把用户操作对象和内部执行对象分开，避免把 worker task、graph node 和用户任务混在同一个列表中。
+
+| 对象 | 作用 | 用户是否直接管理 |
+| --- | --- | --- |
+| Engagement | 一次授权项目，保存 Scope、配额、资产、任务和产出 | 是 |
+| Mission | 用户可识别的 Stage 1 或 Host 任务 | 是 |
+| Conversation | 一个 Mission 的交互分支，可存在主会话和 Fork | 是 |
+| ScopePolicySnapshot | 经用户确认的不可变目标边界 | 审核时查看 |
+| Graph Run | LangGraph 的持久执行实例 | 高级详情 |
+| Runtime Task | Agent Worker 领取的节点工作项 | 高级详情 |
+| Asset / Service | Stage 1 发现并经过来源追踪的候选对象 | 是 |
+| PentestHandoff | 从批准资产创建 Host Mission 的版本化交接包 | 是 |
+| Host Run | 单个 Host Mission 的隔离 proof-loop | 是 |
+| Action Request | Scope、Host 启动、高风险操作、恢复或发布 Gate | 是 |
+| Evidence Reference | 指向目标观察、工具产物和判定依据的引用 | 是 |
+| Report Revision | 实时摘要、草稿、审核中、最终或被替代版本 | 是 |
+| Skill Package | 技能插件或已发布测试经验 | 是 |
+
+一个 Engagement 可以包含多个 Mission。一个 Mission 可以包含主 Conversation 和多个 Fork Conversation。每个 Host Handoff 创建独立 Host Mission 和 Host Run，不能把多个目标混入同一个证据命名空间。
+
+## 4. 两阶段测试模型
+
+### 4.1 Stage 1：资产与 Web 攻击面
+
+Stage 1 接受域名、URL、CIDR、ASN、IP 或 Web/API 入口。它负责：
+
+1. 解析用户意图并规范化目标。
+2. 建立 Scope 候选和配额约束。
+3. 执行被动发现、DNS、证书、ASN 和公开信息收集。
+4. 判断 CDN、WAF、共享基础设施、第三方 SaaS 和归属边界。
+5. 对用户批准的资产执行 Web 服务、技术栈、目录、API 和登录面发现。
+6. 形成候选发现、资产关系、来源和置信度。
+7. 为用户选择 Host 目标准备 Handoff。
+
+发现结果默认是 candidate，不会因为被发现就自动进入主动扫描范围。主动动作必须绑定已确认的 `ScopePolicySnapshot`。
+
+### 4.2 Stage 2：Host proof-loop
+
+Host 阶段围绕一个已批准目标运行独立子图：
+
+```text
+host_context_bootstrap
+  -> l1_service_recheck
+  -> l2_hypothesis_generation
+  -> l3_safe_validation
+  -> poc_strategy_selection
+  -> host_high_risk_gate
+  -> command_primitive_verification
+  -> l4_control_validation
+  -> l5_impact_validation
+  -> host_evidence_judge
+  -> host_repair_reflection
+  -> host_checkpoint_resume
+  -> host_report_recovery
+```
+
+| 层级 | 设计含义 |
+| --- | --- |
+| L1 | 复核目标可达性、端口、协议和真实服务，不沿用过期扫描结果 |
+| L2 | 基于服务观察、Knowledge 和 Skill 建立可证伪的漏洞假设 |
+| L3 | 使用低影响方式验证漏洞条件，保留失败和反证 |
+| PoC Strategy | 在成熟工具、Metasploit、脚本和自定义探针之间选择策略 |
+| Command Primitive | 证明目标侧命令、会话、回读或回调能力 |
+| L4 | 证明稳定控制和目标侧反馈，不以一次输出替代控制证据 |
+| L5 | 在授权范围内验证有界影响，并记录前后状态 |
+
+Evidence Judge 在每轮关键决策后校准证据。证据不足且可修复时，Reflection 生成有界 repair action；不可修复时进入阻塞、报告或恢复路径，不允许无限重试。
+
+明确 IP、IP:port 或服务可以经过 Scope 确认后直接进入 Host 路径，不强制执行完整域名发现。
+
+## 5. LangGraph 执行主干
+
+全局图包含九个产品节点：
+
+| 节点 | 角色 | 主要输出 |
+| --- | --- | --- |
+| `operator_intake` | Supervisor | 规范化意图、初始计划、下一步 |
+| `scope_confirmation` | Human Gate | Scope、风险模式、配额和批准资产 |
+| `web_asset_discovery` | Web Asset Intelligence | 候选资产、来源、Knowledge/Evidence 引用 |
+| `web_surface_assessment` | Web Asset Intelligence | Web/API 攻击面、候选发现和阻塞项 |
+| `target_selection` | Human Gate | Stage 2 目标和 Handoff |
+| `host_pentest` | Host Pentest | Host 子图、观察和证据 |
+| `evidence_judge` | Evidence Judge | 等级校准、降级、修复或接受 |
+| `skill_distiller` | Skill Distiller | 测试经验草稿 |
+| `report_recovery` | Supervisor/Report | 报告生命周期、恢复信息和终态 |
+
+`NetSecGraphExecutionRuntime` 统一管理 compiled graph、Graph Run、thread/branch、Checkpoint、Resume、Fork 和 Mission/Conversation 映射。单机产品默认使用内嵌 `AgentWorkerDaemon` 领取 Runtime Task；外部 worker 仅用于进程隔离或长期守护，不能与内嵌 worker 同时竞争同一队列。
+
+维护 worker 只负责索引、刷新和投影等后台任务，不替代 Agent 的 LLM tool-loop，也不伪造 Stage 1 或 Host 结果。
+
+## 6. LLM 与上下文装配
+
+### 6.1 模型路由
+
+LiteLLM 是统一模型后端依赖，不是可选插件。Web 配置默认模型、Provider 凭据和角色模型路由；Supervisor、Web Asset、Host、Knowledge、Evidence Judge、Skill Distiller 和 Skill Reviewer 可以继承默认模型，也可以覆盖模型和高级参数。
+
+模型配置分为：
+
+- Provider：官方 API、OpenAI-compatible 服务或本地 Ollama 等连接信息。
+- Model：Provider 实际支持的模型 ID，不依赖硬编码列表保证完整性。
+- Routing：默认模型和角色覆盖。
+- Advanced：温度、最大输出、上下文、超时、重试和 Provider 特有参数。
+- Secret：API Key 只写入本地 secret store，不回显完整值。
+
+### 6.2 Context Assembly
+
+每个 Agent 节点在调用模型前经过同一条上下文装配链：
+
+1. 当前 Engagement、Mission、Conversation、Scope 和 Graph 状态。
+2. 当前阶段目标、证据要求、剩余配额和待处理 Gate。
+3. 最近消息和压缩后的会话摘要。
+4. 当前角色和阶段可见的工具目录。
+5. 用户强制加载的 Skills 与 Agent 按需加载的 Skill。
+6. 带 citation 的 Knowledge 检索结果。
+7. 最近 ToolResultEnvelope 和可延迟读取的 artifact URI。
+8. token budget、检索轮次和工具超时约束。
+
+长输出不会完整塞入模型上下文。系统保留摘要、关键事实、结构化字段、Evidence 引用和 `artifact_uri`；模型需要细节时再通过资源读取工具执行 head、tail、range、grep 或 JSONPath。
+
+## 7. 工具体系
+
+### 7.1 四层能力
+
+| 层 | 描述 | 注册方式 |
+| --- | --- | --- |
+| 内置 Agent 工具 | Knowledge、Skill、资源读取、联网访问和工具发现 | 产品代码提供 |
+| 原生适配器 | 对 Kali 二进制或内部执行器的结构化包装 | `configs/tool-registry.yaml` |
+| Kali 能力环境 | nmap、nuclei、rustscan、fscan、Metasploit 等程序 | Kali 安装和预检 |
+| 外部 MCP | 独立进程或服务提供的动态 Tool | Connector probe、schema review、批准后暴露 |
+
+`tool-registry.yaml` 不是 Kali 命令清单，也不保存 Skills 或 MCP。它声明经过审核的 adapter contract：语义参数、目标类型、阶段、风险、超时、parser、重试和动态策略。Kali 安装了某个二进制，不代表模型可以绕过 adapter 任意执行。
+
+### 7.2 当前工具矩阵
+
+当前注册表包含 65 个工具契约：低风险 34 个、中风险 15 个、高风险 11 个、关键风险 5 个。
+
+| 能力组 | 工具契约 |
+| --- | --- |
+| 目标发现 | `nmap_host_discovery`、`nmap_ping_sweep`、`arp_scan_discovery`、`fping_sweep` |
+| 端口与服务 | `nmap_scan`、`nmap_service_scan`、`rustscan_fast_ports`、`masscan_fast_ports`、`fscan_intranet_enum` |
+| Web 枚举 | `curl_http_probe`、`whatweb_fingerprint`、`httpx_probe`、`nikto_web_scan`、`ffuf_content_discovery`、`gobuster_content_discovery`、`feroxbuster_content_discovery` |
+| 漏洞与 CMS 验证 | `nuclei_fingerprint`、`nuclei_safe_templates`、`sqlmap_safe_probe`、`wpscan_fingerprint` |
+| Windows/内网协议 | `smbclient_enum`、`enum4linux_ng`、`netexec_protocol_enum`、`xfreerdp_connect_check`、`evil_winrm_connect_check` |
+| 凭据与离线分析 | `credential_candidate_query`、`hydra_configured_credential_check`、`john_offline_audit`、`hashcat_offline_audit` |
+| Exploit Knowledge | `searchsploit_lookup` |
+| Metasploit | `metasploit_module_search`、`metasploit_module_info`、`metasploit_module_options`、`metasploit_check`、`metasploit_module_run`、`metasploit_exploit`、`metasploit_console_rpc`、`metasploit_workspace_state`、`metasploit_session_list`、`metasploit_session_action`、`msfrpcd_status_check` |
+| 自定义验证 | `python_probe_runner`、`activemq_openwire_command_probe`、`target_shell_command` |
+| Kali 本地执行与文件 | `local_shell_command`、`kali_bash_exec`、`kali_bash_status`、`kali_bash_kill`、`local_file_read`、`local_file_list`、`local_file_write_artifact` |
+| 工具发现与注册 | `tool_inventory_query`、`tool_registration_propose`、`tool_registration_enable` |
+| Knowledge | `knowledge_search`、`knowledge_get_chunk`、`knowledge_get_section`、`knowledge_graph_expand`、`knowledge_verify_citation`、`knowledge_get_document_metadata` |
+| Skills | `skill_search`、`skill_load`、`skill_unload`、`skill_suggest`、`skill_chain` |
+
+高风险参数不会从模型目录中永久删除。模型可以提出完整能力，由动态 Policy 根据 Scope、目标数量、速率、凭据、脚本、PoC、命令和影响参数计算风险，并按照当前模式阻止、放行或创建一次性 Gate。
+
+### 7.3 ToolResultEnvelope
+
+每次工具执行统一产生 ToolResultEnvelope，至少包括：
+
+- 调用工具、结构化参数和目标绑定。
+- 开始时间、结束时间、退出状态和超时状态。
+- parser 摘要、关键事实和错误分类。
+- 原始 artifact URI、hash 和资源读取提示。
+- `source=observation` 或 `source=knowledge`。
+- freshness、superseded_by 和是否可作为 Evidence。
+- retry/repair 所需诊断信息。
+
+旧的可刷新扫描结果在新结果出现后标为 `superseded`，不能静默驱动后续决策。
+
+## 8. 风险、Scope 与人工审核
+
+系统只保留三种风险模式：
+
+| 模式 | 行为 |
+| --- | --- |
+| `safe_mode` | 只执行低风险、低影响动作；高风险动作被阻止 |
+| `manual_review` | 模型可以规划全部能力，高风险动作生成用户可见 Gate |
+| `open_mode` | Scope 内允许模型自行决定全部行为，仍保留审计和证据判定 |
+
+人工审核不是一个全局弹窗，而是绑定 Mission、Conversation、Graph node 和具体动作的 `Action Request`。Gate 显示目标、工具、参数摘要、风险、预期效果、证据要求以及批准后将进入的节点。批准只消费一次；刷新或重启后未处理 Gate 必须仍可恢复。
+
+常见 Gate 包括 Scope 确认、Host 启动、高风险工具、Checkpoint 恢复/Fork 和 Experience Skill 发布。
+
+## 9. Knowledge、RAG 与知识图谱
+
+### 9.1 数据职责
+
+| 组件 | 权威职责 |
+| --- | --- |
+| 对象存储 | 保存原始 PDF、Word、Markdown、HTML、文本及其 hash；原始文件是内容源 |
+| PostgreSQL | 文档、版本、chunk、引用、生命周期、摄取任务和投影状态的权威记录 |
+| pgvector | 同一权威 chunk 的 `bge-m3` 1024 维稠密向量与 ANN 检索 |
+| OpenSearch | 同一权威 chunk 的 BM25 文本投影，不重复保存向量 |
+| Neo4j | 审核通过的实体关系投影，不是文档权威存储 |
+
+SQLite 用于 Windows 初验和轻量 fallback。成熟 Kali 部署使用 PostgreSQL/pgvector、OpenSearch 和 Neo4j；OpenSearch 与 Neo4j 都可从 PostgreSQL 权威状态重建。
+
+### 9.2 摄取与更新
+
+```text
+upload / URL / prepared source
+  -> object version + content hash
+  -> parser and text cleanup
+  -> document-aware chunking
+  -> PostgreSQL version/chunk transaction
+  -> pgvector embedding projection
+  -> OpenSearch BM25 projection
+  -> entity/relation candidate extraction
+  -> human review
+  -> Neo4j projection
+```
+
+解析层优先使用 MarkItDown，并按格式使用 pypdf、pdfplumber、python-docx、HTML 清洗和编码修复。切分不是单一固定窗口：普通文档采用标题/段落语义边界和父子 chunk，代码使用 Tree-sitter 按函数/类切分，超长段落才退回带 overlap 的 token 窗口。
+
+更新、停用、回滚和 reindex 通过文档版本和投影状态协调。先提交 PostgreSQL 权威版本，再由幂等投影任务更新 pgvector、OpenSearch 和 Neo4j。旧版本在所有检索通道中统一失效；失败投影进入可重试状态，不能出现一边 active、一边 stale 而无记录。
+
+### 9.3 检索
+
+Agent 根据当前节点生成受约束查询，可执行 Query Rewrite、术语扩展和元数据过滤。检索通道包括：
+
+- OpenSearch BM25。
+- pgvector HNSW 语义检索。
+- PostgreSQL 元数据和精确引用查找。
+- Neo4j 1 至 2 hop 有界扩展。
+
+结果使用 RRF 融合，可选 reranker，并支持相邻 chunk 和父 section 补全。每个结果必须带 source version、chunk hash、citation 和 ranking trace。单次会话设置总检索轮次、token 预算、超时和熔断，防止 Agent 无限检索。
+
+### 9.4 Knowledge 不是 Evidence
+
+Knowledge、联网资料和 MCP 公共情报统一标记为 `source=knowledge`、`evidence_eligible=false`。只有绑定批准目标且来自实际工具执行的现场结果才可标记为 `source=observation`。Evidence Judge 和报告生成器必须保留此区分。
+
+## 10. Skills 设计
+
+系统只维护两类 Skill：
+
+| 类型 | 来源 | 使用方式 |
+| --- | --- | --- |
+| 技能插件 | 用户创建、外部下载或精选包 | Agent 先读 name/description，再搜索并懒加载正文 |
+| 测试经验 | 成功 Mission 自动沉淀 | 用户在 Skills 页审核发布，新任务开始前显式加载 |
+
+普通插件放在 `skills/<package>/SKILL.md`。目录刷新时自动发现，无需用户维护总索引。大型集合可以提供 `.netsec-skill-index.json`；当前 CyberStrike 子集包含 27 个操作型 Skill 和 125 个 OWASP WSTG Skill，系统只常驻轻量元数据，`skill_load` 时才读取单个正文和引用资源。
+
+Skill 工具语义：
+
+- `skill_search`：按名称、description、tag、CWE 或分类搜索元数据。
+- `skill_load`：读取一个 Skill 正文并注入当前运行上下文。
+- `skill_unload`：释放非强制 Skill 内容。
+- `skill_suggest`：根据当前发现推荐下一步 Skill。
+- `skill_chain`：为可能的验证链检索多个候选，但仍逐个加载。
+
+用户在任务开始前选择的 Skill 属于 forced context，不会被自动卸载。Experience Skill 不默认进入 Agent 自动搜索目录，避免把特定目标经验误用为通用事实。旧任务 Evidence 不会随 Skill 迁移到新任务。
+
+## 11. MCP 设计
+
+MCP 用于连接系统外部的工具服务，不替代原生 Tool Runtime。连接器配置包括 transport、启动命令、允许角色、允许阶段、密钥白名单、风险和 schema review 状态。
+
+```text
+connector configured
+  -> process probe
+  -> tools/list
+  -> import concrete schema
+  -> operator review
+  -> approve tool names / role / phase / risk
+  -> expose to LLM catalog
+  -> unified ToolResultEnvelope
+```
+
+Kali 默认准备 GitHub Security、CVE 和 OSINT 三个 stdio connector，但具体 Tool 必须 probe 后审核。子进程只接收该 connector 允许的环境变量，模型 API Key 不会透传。MCP 公共情报按 Knowledge 处理，不能自动升级为目标观察证据。
+
+## 12. Evidence Judge 与报告
+
+证据判定遵循以下顺序：
+
+```text
+planned -> attempted -> observed -> candidate -> validated
+                                      -> command primitive -> L4 -> L5
+```
+
+banner、版本匹配、公开 CVE、Knowledge citation、工具退出码为零和模型自述都不能独立证明漏洞成立。高等级结论必须能回到目标现场 observation、artifact 和判定依据。
+
+报告生命周期为：
+
+```text
+live_summary -> draft -> in_review -> final
+                            final(old) -> superseded
+```
+
+实时摘要用于任务过程，不等于正式报告。草稿可编辑和补充，提交审核后进入 `in_review`，最终确认后成为 `final`；后续最终版本发布时旧版本标记为 `superseded`，审计链仍保留。
+
+## 13. Checkpoint、Resume 与 Fork
+
+LangGraph Checkpoint 保存图状态和已完成节点引用。Pause 停止领取新节点；Continue 恢复同一分支；Resume 从指定 Checkpoint 恢复同一 Mission；Fork 从持久 Checkpoint 创建并存 Conversation 分支。
+
+Fork 必须满足：
+
+- 原会话和新会话同时保留。
+- 新分支记录 parent conversation、source checkpoint 和 branch id。
+- 新分支的消息、工具调用、报告和后续 Checkpoint 不覆盖原分支。
+- 已消费的一次性 Gate 和已经完成的工具调用不会因为恢复被伪造为未执行。
+
+Checkpoint 用于恢复同一任务，Skill 用于在新任务中复用方法，两者不能互换。
+
+## 14. Web 产品结构
+
+| 页面 | 用户任务 |
+| --- | --- |
+| Agent Cockpit | 新建会话、发送任务、查看消息/工具/Observation/Gate 和当前状态 |
+| 任务中心 | 管理全部 Mission，执行暂停、继续、Fork 和切换 |
+| 资产 | 审核候选、查看来源关系和 Web Surface、创建 Handoff |
+| Host | 查看 L1-L5、Evidence Judge、Reflection 和 Checkpoint |
+| 报告 | 阅读、审核和管理报告版本 |
+| Knowledge | 上传/抓取、版本、检索、reindex 和图谱候选审核 |
+| Skills | 管理技能插件和测试经验，为新任务选择 forced Skill |
+| 设置 | 模型、角色路由、风险、数据库、Embedding、搜索、图谱、MCP 和工具环境 |
+
+Agent Cockpit 的中间时间线只展示与当前 Conversation 相关的用户消息、Agent 计划、Tool call、Observation、Evidence Judge、Reflection 和 Gate。右侧状态栏只表达当前 Mission 的阶段、Agent、正在运行的工具、待确认项、Evidence 数量、Knowledge/Skill 状态和下一步。内部 worker 字段默认进入高级详情。
+
+Web 采用 key-based i18n；切换中文时产品文案应为中文，切换英文时应为英文，专业名词和协议名可以保留原名。
+
+## 15. 配置与秘密管理
+
+| 路径 | 职责 |
+| --- | --- |
+| `configs/runtime.defaults.yaml` | 只读产品默认值和 Kali bootstrap 基线 |
+| `configs/tool-registry.yaml` | 只读原生工具契约 |
+| `runtime/config/` | Web 保存的系统、模型和 MCP 当前配置 |
+| `runtime/secrets/` | 数据库、模型、MCP 和集成密钥 |
+| `runtime/state/` | SQLite fallback、运行状态和动态注册信息 |
+
+Web 不改写仓库内默认配置。数据库、Embedding、搜索、图谱和对象存储属于重启生效配置；保存后由 UI 明确提示受控重启和必要的 reindex。正常部署不要求用户在每次启动前手工 export 大量环境变量。
+
+## 16. 持久化与恢复
+
+PostgreSQL 是 Kali 产品部署的推荐控制面和 Knowledge 权威数据库。SQLite 保留给 Windows 初验、单元测试和轻量 fallback。控制面通过 append-only 事件和投影恢复 Mission、Conversation、Gate、报告和运行状态；LangGraph checkpointer 恢复 thread/branch。
+
+需要备份的权威数据包括：
+
+- PostgreSQL 数据。
+- Knowledge 原始对象。
+- 运行 Evidence 和最终 artifact。
+- 已发布 Experience Skills。
+- `runtime/config` 和 `runtime/secrets`。
+
+OpenSearch 和 Neo4j 是可重建投影，但生产使用仍应配置快照和恢复流程。
+
+## 17. 安全边界
+
+- 目标必须来自用户明确输入或经用户批准的候选资产。
+- Scope 约束在工具执行前再次校验，不能只依赖 Prompt。
+- 密钥不写入 Git、不进入模型上下文、不透传给无关 MCP。
+- 原始工具输出和 Evidence 按目标、Mission、Host Run 隔离。
+- Human Gate 是一次性、可审计且可恢复的决定。
+- Knowledge 与 observation 严格区分。
+- Skill 不携带客户目标、凭据、原始 Evidence 或会话转录。
+- Web/API 默认只监听回环地址，首次 Kali 部署通过 SSH tunnel 访问。
+
+## 18. 工程验证策略
+
+验证分为四层：
+
+1. 静态验证：Python compileall、TypeScript typecheck、i18n key 检查和 production build。
+2. 单元/契约验证：Scope、Policy、工具 parser、Graph、Knowledge、Skills、MCP、报告和恢复。
+3. 录制回放：recorded provider 配合 fake tools 验证真实 tool-loop，不用规则 planner 冒充模型。
+4. Kali 实机：真实 LiteLLM、数据栈、Ollama、MCP、原生工具和授权目标端到端验证。
+
+Windows 验证可以证明工程结构和理论流程收口，但不能替代 Kali 工具版本、外部服务、真实模型和真实授权目标验证。完整步骤见 [Kali 部署与人工验证指南](./Kali部署与人工验证指南.md)。

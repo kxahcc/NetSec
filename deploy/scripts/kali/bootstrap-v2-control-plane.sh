@@ -18,21 +18,46 @@ else
   echo "Package manifest not found; continuing as a source checkout/bootstrap run."
 fi
 
+python3 - <<'PY'
+import sys
+if sys.version_info < (3, 13):
+    raise SystemExit(f"Python 3.13+ is required, found {sys.version.split()[0]}")
+PY
+
+for command in node npm; do
+  if ! command -v "$command" >/dev/null 2>&1; then
+    echo "Node.js/npm is required to build the Web product. Install the current Node.js LTS package, then rerun." >&2
+    exit 2
+  fi
+done
+
+mkdir -p runtime/config runtime/secrets runtime/state artifacts knowledge/objects .tmp
+chmod 700 runtime/secrets
+
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 python -m pip install -e .
 
-python -m pytest --basetemp artifacts/pytest-tmp \
+npm --prefix apps/web ci
+npm --prefix apps/web run typecheck
+npm --prefix apps/web run build
+
+python -m pytest --basetemp .tmp/pytest-kali-bootstrap \
   tests/unit/test_v2_contracts.py \
-  tests/unit/test_host_agent_adapter.py \
+  tests/unit/test_agent_framework.py \
+  tests/unit/test_agent_knowledge_runtime.py \
+  tests/unit/test_agent_worker_daemon.py \
   tests/unit/test_web_intel_normalization.py \
   tests/unit/test_web_intel_boundary.py \
   tests/unit/test_web_intel_passive_discovery.py \
   tests/unit/test_web_intel_passive_runner.py \
   tests/unit/test_web_intel_web_surface.py \
+  tests/unit/test_knowledge_service_registry.py \
   tests/unit/test_skill_service_registry.py \
+  tests/unit/test_mcp_and_skills.py \
+  tests/unit/test_mcp_probe.py \
   tests/unit/test_model_config.py \
   tests/unit/test_host_run_scheduler.py \
   tests/unit/test_control_plane_engagements.py \
@@ -40,7 +65,8 @@ python -m pytest --basetemp artifacts/pytest-tmp \
   tests/unit/test_control_plane_api.py \
   tests/unit/test_control_plane_cli.py \
   tests/unit/test_control_plane_sql_store.py \
-  tests/unit/test_stage_handoff_builder.py
+  tests/unit/test_stage_handoff_builder.py \
+  tests/unit/test_deploy_assets.py
 
 echo
 echo "Kali native Tool Runtime availability quick check:"
@@ -56,26 +82,24 @@ NetSec Agent V2 control plane is ready.
 
 Start it with:
   source .venv/bin/activate
-  cp configs/runtime.defaults.yaml configs/runtime.local.yaml
-  python -m netsec_control_plane --host ${HOST} --port ${PORT} --runtime-config configs/runtime.local.yaml
+  python -m netsec_control_plane --host ${HOST} --port ${PORT}
 
 For restart-recovery validation:
-  mkdir -p artifacts/dev
-  python -m netsec_control_plane --host ${HOST} --port ${PORT} \
-    --runtime-config configs/runtime.local.yaml \
-    --database-url sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3
+  The default Web-managed SQLite store is runtime/state/netsec-control-plane.sqlite3.
+  Stop and restart the same command, then resume the task from /app/.
 
-For local Knowledge embedding indexing with Ollama/bge-m3:
-  ollama pull bge-m3
-  python -m netsec_control_plane --host ${HOST} --port ${PORT} \
-    --runtime-config configs/runtime.local.yaml \
-    --database-url sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3 \
-    --knowledge-embedding-provider ollama \
-    --knowledge-embedding-model bge-m3 \
-    --knowledge-embedding-base-url http://127.0.0.1:11434
+For the production-shaped Knowledge stack:
+  bash deploy/scripts/kali/bootstrap-knowledge-stack.sh bootstrap
+  bash deploy/scripts/kali/bootstrap-mcp-connectors.sh bootstrap
+  Then use Web Settings to test PostgreSQL/pgvector, OpenSearch, Neo4j and Ollama,
+  restart the control plane when prompted, and rebuild the Knowledge index.
+
+After the control plane is running:
+  bash deploy/scripts/kali/bootstrap-mcp-connectors.sh probe
+  bash deploy/scripts/kali/import-cyberstrike-knowledge.sh
 
 Open on the Kali VM:
-  http://${HOST}:${PORT}/console/operator-console.html
+  http://${HOST}:${PORT}/app/
 
 After creating an engagement, inspect read-only deployment readiness with:
   curl http://${HOST}:${PORT}/engagements/<engagement_id>/readiness

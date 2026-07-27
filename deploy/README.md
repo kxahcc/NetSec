@@ -1,45 +1,44 @@
-# NetSec V2 Deploy
+# NetSec V2 deployment assets
 
-This directory will hold local deployment assets:
-
-| Area | Planned content |
-| --- | --- |
-| Compose | Control plane, PostgreSQL/pgvector, Web Asset Agent, Host Agent adapter, optional observability |
-| Migrations | Versioned database migrations for assets, events, evidence refs, knowledge, skills, approvals, and runs |
-| Launcher | Local launcher that binds to `127.0.0.1` by default and injects secrets from system Keyring |
-| Security | Authentication defaults, non-loopback guard, secret redaction, SBOM and dependency scanning hooks |
-
-Generated database volumes, model caches, runtime evidence, logs, and secrets are ignored by git.
-
-Current alpha deployment path:
+The product starts from immutable defaults in `configs/runtime.defaults.yaml`. Web-managed operator settings are persisted under `runtime/config`, and write-only secrets under `runtime/secrets`; neither directory is committed.
 
 | File | Purpose |
 | --- | --- |
-| `deploy/scripts/host/package-v2-for-kali.ps1` | Create a tracked-source zip for transfer to Kali VM, embedding `NETSEC_PACKAGE_MANIFEST.json` / `NETSEC_SBOM.cdx.json` and emitting `.manifest.json` / `.sbom.cdx.json` / `.sha256` sidecars |
-| `deploy/scripts/host/prepare-v2-kali-release.ps1` | Windows-side release gate: compile, focused regression, Web typecheck/build, package dry-run, embedded manifest/SBOM check, and a Kali handoff note |
-| `deploy/scripts/host/generate_v2_sbom.py` | Generate a CycloneDX-style SBOM from Python requirements, Web package-lock, NOTICE, and upstream manifest metadata |
-| `deploy/scripts/kali/verify-v2-package.sh` | Read-only package verification after unzip: checks manifest schema, required paths, generated-path hygiene, and shell entrypoint syntax |
-| `deploy/scripts/kali/check-tooling.sh` | Read-only Kali native Tool Runtime preflight with text or JSON output, grouped by Agent stage and tool capability |
-| `deploy/scripts/kali/bootstrap-v2-control-plane.sh` | Create venv, install dependencies, run V2 focused tests, and print startup command |
-| `deploy/systemd/netsec-v2-worker-pool@.service` | User-level systemd template for safe Worker Pool runner processes |
-| `deploy/scripts/kali/install-worker-pool-user-service.sh` | Install the worker-pool user service and per-engagement environment file on Kali |
-| `deploy/scripts/kali/run-worker-pool-service.sh` | Wrapper used by systemd to run the heartbeat-enabled safe runner |
-| `deploy/scripts/kali/check-worker-pool-service.sh` | Read-only preflight for service assets, control-plane reachability, policy, runner heartbeat, and user systemd status |
-| `docs/v2/Kali部署与人工验证指南.md` | Operator-facing deployment and manual validation guide |
+| `scripts/kali/bootstrap-v2-control-plane.sh` | Create the Python environment, install full Agent dependencies, install/build the React Web app, run focused smoke tests and print the `/app/` URL |
+| `scripts/kali/bootstrap-kali-product.sh` | Run the control-plane, Knowledge stack and pinned MCP preparation in the required order |
+| `compose/knowledge-stack.yaml` | Loopback-only PostgreSQL/pgvector, OpenSearch and Neo4j services |
+| `scripts/kali/bootstrap-knowledge-stack.sh` | Generate local service secrets, start/inspect/stop the Knowledge stack, persist its connection settings and apply the idempotent pgvector/HNSW migration |
+| `scripts/kali/bootstrap-mcp-connectors.sh` | Install three pinned stdio MCP packages locally, enable their runtime connectors, and probe/import concrete schemas through the running control plane |
+| `scripts/kali/run-mcp-connector.sh` | Start a managed MCP server with a minimal environment and only that connector's allowlisted local credentials |
+| `scripts/kali/import-cyberstrike-knowledge.sh` | Idempotently queue the prepared CyberStrike MITRE/NIST bundles through the product Knowledge ingestion API |
+| `scripts/kali/check-tooling.sh` | Inspect native Kali tool availability in text or JSON form |
+| `scripts/kali/verify-v2-package.sh` | Verify an optional tracked-source release package before bootstrap |
+| `scripts/kali/install-agent-worker-user-service.sh` | Install an external Agent Worker user service when the embedded single-node worker is not desired |
+| `scripts/kali/install-worker-pool-user-service.sh` | Install the maintenance Worker Pool user service |
+| `scripts/host/prepare-v2-kali-release.ps1` | Windows compile/test/Web build/package preflight |
+| `scripts/host/package-v2-for-kali.ps1` | Optional clean-HEAD archive with manifest, SBOM and SHA256 sidecars |
 
-The alpha control plane can run with the default in-memory store or a SQLAlchemy database URL, for example
-`sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3` for local restart-recovery validation. PostgreSQL/pgvector
-compose wiring remains a later V2 work package.
+For the user's direct-folder transfer workflow, copy the repository while excluding generated state such as `.venv`, `.tmp`, `runtime`, `artifacts`, `output`, `apps/web/node_modules` and `apps/web/dist`. Do not delete `ref/`; simply omit it from the transfer when it is not needed on Kali.
 
-Before transferring to Kali, prefer the aggregate Windows gate:
+The normal full Kali preparation path is:
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\deploy\scripts\host\prepare-v2-kali-release.ps1
+```bash
+bash deploy/scripts/kali/bootstrap-kali-product.sh
+source .venv/bin/activate
+python -m netsec_control_plane --host 127.0.0.1 --port 8000
 ```
 
-This writes `NETSEC_V2_WINDOWS_TO_KALI_PREFLIGHT.json` and `NETSEC_V2_KALI_HANDOFF.md` beside the package in `artifacts/packages/`. Use `-AllowDirty -PackageAllowDirty` only for a local development rehearsal; final migration packages should be clean HEAD archives.
+Open `http://127.0.0.1:8000/app/`. Configure models, secrets, MCP connectors and Knowledge services from Web Settings. A production-shaped Knowledge setup can then be prepared with:
 
-Runtime integration settings are read from `configs/runtime.defaults.yaml` by default, or from a copied local file passed
-with `python -m netsec_control_plane --runtime-config <path>`. Use that config (plus ignored local secret files or
-environment variables) for Metasploit RPC, model, OSINT, and future integration defaults instead of repeated manual
-`export` commands.
+```bash
+bash deploy/scripts/kali/bootstrap-knowledge-stack.sh bootstrap
+bash deploy/scripts/kali/bootstrap-mcp-connectors.sh bootstrap
+```
+
+Start the control plane, then discover and import MCP schemas with:
+
+```bash
+bash deploy/scripts/kali/bootstrap-mcp-connectors.sh probe
+```
+
+The Kali profile enables the connectors, but discovered tools stay hidden from the LLM until their concrete schemas are reviewed in Web Settings. Optional MCP credentials are stored in the ignored `runtime/secrets/mcp-connectors.env` file instead of requiring shell exports. Database/embedding/search/graph changes made later in Web Settings remain restart-bound; the initial PostgreSQL/pgvector migration is already applied by the bootstrap. After restart, test each connection, import the prepared Knowledge bundles and review graph candidates.

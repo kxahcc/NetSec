@@ -27,7 +27,6 @@ try {
 
     $requiredPaths = @(
         "README.md",
-        "THIRD_PARTY_NOTICES.md",
         "pyproject.toml",
         "requirements.txt",
         "configs/runtime.defaults.yaml",
@@ -36,23 +35,36 @@ try {
         "deploy/scripts/host/generate_v2_sbom.py",
         "deploy/scripts/host/prepare-v2-kali-release.ps1",
         "deploy/scripts/kali/bootstrap-v2-control-plane.sh",
+        "deploy/scripts/kali/bootstrap-kali-product.sh",
+        "deploy/scripts/kali/bootstrap-knowledge-stack.sh",
+        "deploy/scripts/kali/bootstrap-mcp-connectors.sh",
+        "deploy/scripts/kali/run-mcp-connector.sh",
+        "deploy/scripts/kali/import-cyberstrike-knowledge.sh",
         "deploy/scripts/kali/check-tooling.sh",
         "deploy/scripts/kali/verify-v2-package.sh",
+        "deploy/compose/knowledge-stack.yaml",
         "deploy/scripts/kali/run-agent-worker-service.sh",
         "deploy/scripts/kali/run-worker-pool-service.sh",
         "deploy/systemd/netsec-v2-agent-worker@.service",
         "deploy/systemd/netsec-v2-worker-pool@.service",
-        "docs/v2/Kali部署与人工验证指南.md",
-        "docs/v2/实施计划.md",
-        "docs/v2/实现状态.md",
-        "docs/v2/验收矩阵.md",
+        "docs/Kali部署与人工验证指南.md",
+        "docs/NetSec Agent V2系统说明.md",
+        "docs/NetSec Agent V2系统设计白皮书.md",
+        "docs/NetSec Agent V2用户使用手册.md",
         "apps/web/package.json",
+        "apps/web/package-lock.json",
         "services/api/netsec_control_plane/app.py",
         "services/agent-framework/netsec_agent_framework/host_stage_graph.py",
         "services/web-intel-agent/netsec_web_intel_agent/web_surface.py",
         "packages/contracts/netsec_v2_contracts/models.py",
-        "knowledge/README.md",
-        "skills/README.md"
+        "knowledge/import-sources/cyberstrike/README.md",
+        "knowledge/import-sources/cyberstrike/manifest.json",
+        "skills/README.md",
+        "skills/TRAILOFBITS_NOTICE.md",
+        "skills/TRAILOFBITS_LICENSE",
+        "skills/cyberstrike/SOURCE.md",
+        "skills/cyberstrike/LICENSE",
+        "skills/cyberstrike/.netsec-skill-index.json"
     )
     $excludedRuntimePaths = @(
         "artifacts/",
@@ -86,26 +98,26 @@ try {
         }
         product = [ordered]@{
             name = "NetSec Agent V2"
-            stage = "Windows-to-Kali alpha migration package"
-            branch_policy = "codex/v2-development integration; v1 present legacy remains frozen"
+            stage = "Windows-to-Kali product validation package"
+            branch_policy = "tracked V2 product source; local docs/v1 and docs/v2 archives are excluded"
         }
         sbom = [ordered]@{
             entry = "NETSEC_SBOM.cdx.json"
             schema = "CycloneDX 1.5"
             generator = "deploy/scripts/host/generate_v2_sbom.py"
-            note = "Generated from requirements.txt, apps/web/package-lock.json, THIRD_PARTY_NOTICES.md and upstream manifest metadata."
+            note = "Generated from requirements.txt, apps/web/package-lock.json and tracked Skill source/license metadata."
         }
         required_paths = $requiredPaths
         excluded_runtime_paths = $excludedRuntimePaths
         kali_entrypoints = @(
             "bash deploy/scripts/kali/verify-v2-package.sh",
-            "bash deploy/scripts/kali/bootstrap-v2-control-plane.sh",
-            "python -m netsec_control_plane --host 127.0.0.1 --port 8000 --runtime-config configs/runtime.local.yaml"
+            "bash deploy/scripts/kali/bootstrap-kali-product.sh",
+            "python -m netsec_control_plane --host 127.0.0.1 --port 8000"
         )
         validation_commands = @(
             "powershell -ExecutionPolicy Bypass -File deploy/scripts/host/prepare-v2-kali-release.ps1",
-            "python -m pytest tests/unit/test_agent_framework.py --basetemp runtime/pytest-tmp",
-            "python -m pytest tests/unit/test_control_plane_api.py --basetemp runtime/pytest-tmp-control",
+            "python -m pytest tests/unit/test_agent_framework.py --basetemp .tmp/pytest-agent-framework",
+            "python -m pytest tests/unit/test_control_plane_api.py --basetemp .tmp/pytest-control-plane",
             "npm --prefix apps/web run typecheck"
         )
         operator_notes = @(

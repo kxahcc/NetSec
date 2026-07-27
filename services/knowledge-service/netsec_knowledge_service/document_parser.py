@@ -219,6 +219,10 @@ def _decode_text(data: bytes) -> str:
 def _clean_extracted_text(value: str) -> tuple[str, tuple[str, ...]]:
     warnings: list[str] = []
     text = value.replace("\x00", "")
+    repaired = _repair_mojibake(text)
+    if repaired != text:
+        warnings.append("text_encoding_repaired")
+        text = repaired
     replacement_count = text.count("\ufffd")
     if replacement_count:
         warnings.append(f"replacement_characters_removed:{replacement_count}")
@@ -230,6 +234,22 @@ def _clean_extracted_text(value: str) -> tuple[str, tuple[str, ...]]:
     if not text:
         raise ValueError("knowledge parser produced no readable text")
     return text, tuple(warnings)
+
+
+def _repair_mojibake(value: str) -> str:
+    try:
+        from ftfy import fix_text
+    except ImportError:
+        # Keep the local smoke-test path dependency-light. Full installations
+        # include ftfy and use its conservative multi-encoding repair model.
+        markers = ("Ã", "Â", "鈥", "鈩", "â€")
+        if not any(marker in value for marker in markers):
+            return value
+        try:
+            return value.encode("latin-1").decode("utf-8")
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            return value
+    return fix_text(value)
 
 
 def _remove_repeated_page_margins(pages: list[str]) -> tuple[list[str], tuple[str, ...]]:

@@ -1,0 +1,1578 @@
+# CyberStrike nist-csf-2.0 Knowledge bundle
+
+Upstream package: @cyberstrike-io/cyberstrike@1.1.15
+License: AGPL-3.0-only
+Source: https://github.com/CyberStrikeus/CyberStrike
+
+Each entry retains its upstream path, content hash and structured metadata. Treat this material as cited Knowledge, not target observation evidence.
+
+## RS.AN-08_rsan-08
+
+Upstream path: `NIST/CSF_v2.0/RS_respond/RS.AN-08_rsan-08/SKILL.md`
+Upstream SHA256: `af2a80a0511f49efbf6a37634f87657b382484d0428ed91e7ccbc1d098c2d697`
+Metadata: `{"category":"configuration","version":"2.0","tags":["nist","csf","v2.0","rs-an-08","rs","subcategory"],"cwe_ids":[],"chains_with":[],"prerequisites":["Incident Analysis (RS.AN)"]}`
+
+An incident's magnitude is estimated and validated
+
+# RS.AN-08 RS.AN-08
+
+> **Subcategory of:** Incident Analysis (RS.AN)
+
+## High-Level Description
+
+**Function:** RESPOND (RS)
+**Framework:** NIST Cybersecurity Framework v2.0
+
+An incident's magnitude is estimated and validated
+
+## What to Check
+
+- [ ] Verify RS.AN-08 RS.AN-08 outcome is achieved
+- [ ] Review documentation and evidence for RS.AN-08
+- [ ] Assess organizational maturity for RESPOND function
+- [ ] Map to SP 800-53 controls that satisfy RS.AN-08
+
+## How to Test
+
+### Step 1: Identify Current Profile
+
+Determine the organization's current and target CSF profile tier for RS.AN-08.
+
+### Step 2: Assess Outcome Achievement
+
+```
+# Review organizational policies and procedures
+# Check for evidence that RS.AN-08 outcome is met
+# Interview stakeholders responsible for RESPOND
+```
+
+### Step 3: Map to Technical Controls
+
+Identify which SP 800-53 controls implement this CSF outcome and verify their operating effectiveness.
+
+## Tools
+
+| Tool            | Purpose                       | Usage                        |
+| --------------- | ----------------------------- | ---------------------------- |
+| cloud-audit-mcp | Assess cloud security posture | `cloud_audit_*` tools        |
+| Manual Review   | Policy and procedure review   | Interviews and documentation |
+
+## Remediation Guide
+
+Achieve the RS.AN-08 RS.AN-08 outcome:
+
+An incident's magnitude is estimated and validated
+
+## Risk Assessment
+
+| Finding                                | Severity | Impact               |
+| -------------------------------------- | -------- | -------------------- |
+| RS.AN-08 RS.AN-08 outcome not achieved | Medium   | RESPOND Function Gap |
+
+## CWE Categories
+
+| CWE ID | Title                 |
+| ------ | --------------------- |
+| N/A    | No direct CWE mapping |
+
+## References
+
+- [NIST CSF v2.0](https://www.nist.gov/cyberframework)
+- [NIST CSF v2.0 Reference Tool](https://csrc.nist.gov/projects/cybersecurity-framework/filters#/csf/filters)
+- [CSF 2.0 Quick Start Guides](https://www.nist.gov/cyberframework/getting-started)
+
+## Checklist
+
+- [ ] Current profile tier assessed
+- [ ] Target profile tier defined
+- [ ] Gap analysis completed
+- [ ] SP 800-53 control mapping verified
+- [ ] Implementation roadmap exists
+
+## RS.CO-01_rsco-01
+
+Upstream path: `NIST/CSF_v2.0/RS_respond/RS.CO-01_rsco-01/SKILL.md`
+Upstream SHA256: `599ba9e4dd105c6988d05f470799fb5541894a7d3369d1f92292f2c14642f50a`
+Metadata: `{"category":"configuration","version":"2.0","tags":["nist","csf","v2.0","rs-co-01","rs","subcategory"],"cwe_ids":[],"chains_with":[],"prerequisites":["Incident Response Reporting and Communication (RS.CO)"]}`
+
+Personnel know their roles and order of operations when a response is needed
+
+# RS.CO-01 RS.CO-01
+
+> **Subcategory of:** Incident Response Reporting and Communication (RS.CO)
+
+## High-Level Description
+
+**Function:** RESPOND (RS)
+**Framework:** NIST Cybersecurity Framework v2.0
+
+Personnel know their roles and order of operations when a response is needed
+
+## What to Check
+
+- [ ] Verify RS.CO-01 RS.CO-01 outcome is achieved
+- [ ] Review documentation and evidence for RS.CO-01
+- [ ] Assess organizational maturity for RESPOND function
+- [ ] Map to SP 800-53 controls that satisfy RS.CO-01
+
+## How to Test
+
+### Step 1: Identify Current Profile
+
+Determine the organization's current and target CSF profile tier for RS.CO-01.
+
+### Step 2: Assess Outcome Achievement
+
+```
+# Review organizational policies and procedures
+# Check for evidence that RS.CO-01 outcome is met
+# Interview stakeholders responsible for RESPOND
+```
+
+### Step 3: Map to Technical Controls
+
+Identify which SP 800-53 controls implement this CSF outcome and verify their operating effectiveness.
+
+## Tools
+
+| Tool            | Purpose                       | Usage                        |
+| --------------- | ----------------------------- | ---------------------------- |
+| cloud-audit-mcp | Assess cloud security posture | `cloud_audit_*` tools        |
+| Manual Review   | Policy and procedure review   | Interviews and documentation |
+
+## Remediation Guide
+
+Achieve the RS.CO-01 RS.CO-01 outcome:
+
+Personnel know their roles and order of operations when a response is needed
+
+## Risk Assessment
+
+| Finding                                | Severity | Impact               |
+| -------------------------------------- | -------- | -------------------- |
+| RS.CO-01 RS.CO-01 outcome not achieved | Medium   | RESPOND Function Gap |
+
+## CWE Categories
+
+| CWE ID | Title                 |
+| ------ | --------------------- |
+| N/A    | No direct CWE mapping |
+
+## References
+
+- [NIST CSF v2.0](https://www.nist.gov/cyberframework)
+- [NIST CSF v2.0 Reference Tool](https://csrc.nist.gov/projects/cybersecurity-framework/filters#/csf/filters)
+- [CSF 2.0 Quick Start Guides](https://www.nist.gov/cyberframework/getting-started)
+
+## Checklist
+
+- [ ] Current profile tier assessed
+- [ ] Target profile tier defined
+- [ ] Gap analysis completed
+- [ ] SP 800-53 control mapping verified
+- [ ] Implementation roadmap exists
+
+## RS.CO-02_rsco-02
+
+Upstream path: `NIST/CSF_v2.0/RS_respond/RS.CO-02_rsco-02/SKILL.md`
+Upstream SHA256: `9d9754f87cb47299dc05caa1eaaebeadc95264307f2d31ca217d6fe1e0e8eb38`
+Metadata: `{"category":"configuration","version":"2.0","tags":["nist","csf","v2.0","rs-co-02","rs","subcategory"],"cwe_ids":[],"chains_with":[],"prerequisites":["Incident Response Reporting and Communication (RS.CO)"]}`
+
+Internal and external stakeholders are notified of incidents
+
+# RS.CO-02 RS.CO-02
+
+> **Subcategory of:** Incident Response Reporting and Communication (RS.CO)
+
+## High-Level Description
+
+**Function:** RESPOND (RS)
+**Framework:** NIST Cybersecurity Framework v2.0
+
+Internal and external stakeholders are notified of incidents
+
+## What to Check
+
+- [ ] Verify RS.CO-02 RS.CO-02 outcome is achieved
+- [ ] Review documentation and evidence for RS.CO-02
+- [ ] Assess organizational maturity for RESPOND function
+- [ ] Map to SP 800-53 controls that satisfy RS.CO-02
+
+## How to Test
+
+### Step 1: Identify Current Profile
+
+Determine the organization's current and target CSF profile tier for RS.CO-02.
+
+### Step 2: Assess Outcome Achievement
+
+```
+# Review organizational policies and procedures
+# Check for evidence that RS.CO-02 outcome is met
+# Interview stakeholders responsible for RESPOND
+```
+
+### Step 3: Map to Technical Controls
+
+Identify which SP 800-53 controls implement this CSF outcome and verify their operating effectiveness.
+
+## Tools
+
+| Tool            | Purpose                       | Usage                        |
+| --------------- | ----------------------------- | ---------------------------- |
+| cloud-audit-mcp | Assess cloud security posture | `cloud_audit_*` tools        |
+| Manual Review   | Policy and procedure review   | Interviews and documentation |
+
+## Remediation Guide
+
+Achieve the RS.CO-02 RS.CO-02 outcome:
+
+Internal and external stakeholders are notified of incidents
+
+## Risk Assessment
+
+| Finding                                | Severity | Impact               |
+| -------------------------------------- | -------- | -------------------- |
+| RS.CO-02 RS.CO-02 outcome not achieved | Medium   | RESPOND Function Gap |
+
+## CWE Categories
+
+| CWE ID | Title                 |
+| ------ | --------------------- |
+| N/A    | No direct CWE mapping |
+
+## References
+
+- [NIST CSF v2.0](https://www.nist.gov/cyberframework)
+- [NIST CSF v2.0 Reference Tool](https://csrc.nist.gov/projects/cybersecurity-framework/filters#/csf/filters)
+- [CSF 2.0 Quick Start Guides](https://www.nist.gov/cyberframework/getting-started)
+
+## Checklist
+
+- [ ] Current profile tier assessed
+- [ ] Target profile tier defined
+- [ ] Gap analysis completed
+- [ ] SP 800-53 control mapping verified
+- [ ] Implementation roadmap exists
+
+## RS.CO-03_rsco-03
+
+Upstream path: `NIST/CSF_v2.0/RS_respond/RS.CO-03_rsco-03/SKILL.md`
+Upstream SHA256: `016ca60b39b40b4375491fe37bbf18812f6e16f2b3fe6debc1fffca90bf3e23b`
+Metadata: `{"category":"configuration","version":"2.0","tags":["nist","csf","v2.0","rs-co-03","rs","subcategory"],"cwe_ids":[],"chains_with":[],"prerequisites":["Incident Response Reporting and Communication (RS.CO)"]}`
+
+Information is shared with designated internal and external stakeholders
+
+# RS.CO-03 RS.CO-03
+
+> **Subcategory of:** Incident Response Reporting and Communication (RS.CO)
+
+## High-Level Description
+
+**Function:** RESPOND (RS)
+**Framework:** NIST Cybersecurity Framework v2.0
+
+Information is shared with designated internal and external stakeholders
+
+## What to Check
+
+- [ ] Verify RS.CO-03 RS.CO-03 outcome is achieved
+- [ ] Review documentation and evidence for RS.CO-03
+- [ ] Assess organizational maturity for RESPOND function
+- [ ] Map to SP 800-53 controls that satisfy RS.CO-03
+
+## How to Test
+
+### Step 1: Identify Current Profile
+
+Determine the organization's current and target CSF profile tier for RS.CO-03.
+
+### Step 2: Assess Outcome Achievement
+
+```
+# Review organizational policies and procedures
+# Check for evidence that RS.CO-03 outcome is met
+# Interview stakeholders responsible for RESPOND
+```
+
+### Step 3: Map to Technical Controls
+
+Identify which SP 800-53 controls implement this CSF outcome and verify their operating effectiveness.
+
+## Tools
+
+| Tool            | Purpose                       | Usage                        |
+| --------------- | ----------------------------- | ---------------------------- |
+| cloud-audit-mcp | Assess cloud security posture | `cloud_audit_*` tools        |
+| Manual Review   | Policy and procedure review   | Interviews and documentation |
+
+## Remediation Guide
+
+Achieve the RS.CO-03 RS.CO-03 outcome:
+
+Information is shared with designated internal and external stakeholders
+
+## Risk Assessment
+
+| Finding                                | Severity | Impact               |
+| -------------------------------------- | -------- | -------------------- |
+| RS.CO-03 RS.CO-03 outcome not achieved | Medium   | RESPOND Function Gap |
+
+## CWE Categories
+
+| CWE ID | Title                 |
+| ------ | --------------------- |
+| N/A    | No direct CWE mapping |
+
+## References
+
+- [NIST CSF v2.0](https://www.nist.gov/cyberframework)
+- [NIST CSF v2.0 Reference Tool](https://csrc.nist.gov/projects/cybersecurity-framework/filters#/csf/filters)
+- [CSF 2.0 Quick Start Guides](https://www.nist.gov/cyberframework/getting-started)
+
+## Checklist
+
+- [ ] Current profile tier assessed
+- [ ] Target profile tier defined
+- [ ] Gap analysis completed
+- [ ] SP 800-53 control mapping verified
+- [ ] Implementation roadmap exists
+
+## RS.CO-04_rsco-04
+
+Upstream path: `NIST/CSF_v2.0/RS_respond/RS.CO-04_rsco-04/SKILL.md`
+Upstream SHA256: `1275d62a1d493de6affa13b19f9c442008598ea2c2c3e35671dc5a0f6fe1c4d9`
+Metadata: `{"category":"configuration","version":"2.0","tags":["nist","csf","v2.0","rs-co-04","rs","subcategory"],"cwe_ids":[],"chains_with":[],"prerequisites":["Incident Response Reporting and Communication (RS.CO)"]}`
+
+Coordination with stakeholders occurs consistent with response plans
+
+# RS.CO-04 RS.CO-04
+
+> **Subcategory of:** Incident Response Reporting and Communication (RS.CO)
+
+## High-Level Description
+
+**Function:** RESPOND (RS)
+**Framework:** NIST Cybersecurity Framework v2.0
+
+Coordination with stakeholders occurs consistent with response plans
+
+## What to Check
+
+- [ ] Verify RS.CO-04 RS.CO-04 outcome is achieved
+- [ ] Review documentation and evidence for RS.CO-04
+- [ ] Assess organizational maturity for RESPOND function
+- [ ] Map to SP 800-53 controls that satisfy RS.CO-04
+
+## How to Test
+
+### Step 1: Identify Current Profile
+
+Determine the organization's current and target CSF profile tier for RS.CO-04.
+
+### Step 2: Assess Outcome Achievement
+
+```
+# Review organizational policies and procedures
+# Check for evidence that RS.CO-04 outcome is met
+# Interview stakeholders responsible for RESPOND
+```
+
+### Step 3: Map to Technical Controls
+
+Identify which SP 800-53 controls implement this CSF outcome and verify their operating effectiveness.
+
+## Tools
+
+| Tool            | Purpose                       | Usage                        |
+| --------------- | ----------------------------- | ---------------------------- |
+| cloud-audit-mcp | Assess cloud security posture | `cloud_audit_*` tools        |
+| Manual Review   | Policy and procedure review   | Interviews and documentation |
+
+## Remediation Guide
+
+Achieve the RS.CO-04 RS.CO-04 outcome:
+
+Coordination with stakeholders occurs consistent with response plans
+
+## Risk Assessment
+
+| Finding                                | Severity | Impact               |
+| -------------------------------------- | -------- | -------------------- |
+| RS.CO-04 RS.CO-04 outcome not achieved | Medium   | RESPOND Function Gap |
+
+## CWE Categories
+
+| CWE ID | Title                 |
+| ------ | --------------------- |
+| N/A    | No direct CWE mapping |
+
+## References
+
+- [NIST CSF v2.0](https://www.nist.gov/cyberframework)
+- [NIST CSF v2.0 Reference Tool](https://csrc.nist.gov/projects/cybersecurity-framework/filters#/csf/filters)
+- [CSF 2.0 Quick Start Guides](https://www.nist.gov/cyberframework/getting-started)
+
+## Checklist
+
+- [ ] Current profile tier assessed
+- [ ] Target profile tier defined
+- [ ] Gap analysis completed
+- [ ] SP 800-53 control mapping verified
+- [ ] Implementation roadmap exists
+
+## RS.CO-05_rsco-05
+
+Upstream path: `NIST/CSF_v2.0/RS_respond/RS.CO-05_rsco-05/SKILL.md`
+Upstream SHA256: `214fd0d7bbbe2eb9e7dfc21dd7947c65a2b9b97b7049f26d4e7f22bfa8ba4a73`
+Metadata: `{"category":"configuration","version":"2.0","tags":["nist","csf","v2.0","rs-co-05","rs","subcategory"],"cwe_ids":[],"chains_with":[],"prerequisites":["Incident Response Reporting and Communication (RS.CO)"]}`
+
+Voluntary information sharing occurs with external stakeholders to achieve broader cybersecurity situational awareness
+
+# RS.CO-05 RS.CO-05
+
+> **Subcategory of:** Incident Response Reporting and Communication (RS.CO)
+
+## High-Level Description
+
+**Function:** RESPOND (RS)
+**Framework:** NIST Cybersecurity Framework v2.0
+
+Voluntary information sharing occurs with external stakeholders to achieve broader cybersecurity situational awareness
+
+## What to Check
+
+- [ ] Verify RS.CO-05 RS.CO-05 outcome is achieved
+- [ ] Review documentation and evidence for RS.CO-05
+- [ ] Assess organizational maturity for RESPOND function
+- [ ] Map to SP 800-53 controls that satisfy RS.CO-05
+
+## How to Test
+
+### Step 1: Identify Current Profile
+
+Determine the organization's current and target CSF profile tier for RS.CO-05.
+
+### Step 2: Assess Outcome Achievement
+
+```
+# Review organizational policies and procedures
+# Check for evidence that RS.CO-05 outcome is met
+# Interview stakeholders responsible for RESPOND
+```
+
+### Step 3: Map to Technical Controls
+
+Identify which SP 800-53 controls implement this CSF outcome and verify their operating effectiveness.
+
+## Tools
+
+| Tool            | Purpose                       | Usage                        |
+| --------------- | ----------------------------- | ---------------------------- |
+| cloud-audit-mcp | Assess cloud security posture | `cloud_audit_*` tools        |
+| Manual Review   | Policy and procedure review   | Interviews and documentation |
+
+## Remediation Guide
+
+Achieve the RS.CO-05 RS.CO-05 outcome:
+
+Voluntary information sharing occurs with external stakeholders to achieve broader cybersecurity situational awareness
+
+## Risk Assessment
+
+| Finding                                | Severity | Impact               |
+| -------------------------------------- | -------- | -------------------- |
+| RS.CO-05 RS.CO-05 outcome not achieved | Medium   | RESPOND Function Gap |
+
+## CWE Categories
+
+| CWE ID | Title                 |
+| ------ | --------------------- |
+| N/A    | No direct CWE mapping |
+
+## References
+
+- [NIST CSF v2.0](https://www.nist.gov/cyberframework)
+- [NIST CSF v2.0 Reference Tool](https://csrc.nist.gov/projects/cybersecurity-framework/filters#/csf/filters)
+- [CSF 2.0 Quick Start Guides](https://www.nist.gov/cyberframework/getting-started)
+
+## Checklist
+
+- [ ] Current profile tier assessed
+- [ ] Target profile tier defined
+- [ ] Gap analysis completed
+- [ ] SP 800-53 control mapping verified
+- [ ] Implementation roadmap exists
+
+## RS.IM-01_rsim-01
+
+Upstream path: `NIST/CSF_v2.0/RS_respond/RS.IM-01_rsim-01/SKILL.md`
+Upstream SHA256: `31d78d69bb44ce83cb027f28c84de7e5d9b8b05a6ed30abf05ae4bb5d5159ff3`
+Metadata: `{"category":"configuration","version":"2.0","tags":["nist","csf","v2.0","rs-im-01","rs","subcategory"],"cwe_ids":[],"chains_with":[],"prerequisites":["Improvements (RS.IM)"]}`
+
+Response plans incorporate lessons learned
+
+# RS.IM-01 RS.IM-01
+
+> **Subcategory of:** Improvements (RS.IM)
+
+## High-Level Description
+
+**Function:** RESPOND (RS)
+**Framework:** NIST Cybersecurity Framework v2.0
+
+Response plans incorporate lessons learned
+
+## What to Check
+
+- [ ] Verify RS.IM-01 RS.IM-01 outcome is achieved
+- [ ] Review documentation and evidence for RS.IM-01
+- [ ] Assess organizational maturity for RESPOND function
+- [ ] Map to SP 800-53 controls that satisfy RS.IM-01
+
+## How to Test
+
+### Step 1: Identify Current Profile
+
+Determine the organization's current and target CSF profile tier for RS.IM-01.
+
+### Step 2: Assess Outcome Achievement
+
+```
+# Review organizational policies and procedures
+# Check for evidence that RS.IM-01 outcome is met
+# Interview stakeholders responsible for RESPOND
+```
+
+### Step 3: Map to Technical Controls
+
+Identify which SP 800-53 controls implement this CSF outcome and verify their operating effectiveness.
+
+## Tools
+
+| Tool            | Purpose                       | Usage                        |
+| --------------- | ----------------------------- | ---------------------------- |
+| cloud-audit-mcp | Assess cloud security posture | `cloud_audit_*` tools        |
+| Manual Review   | Policy and procedure review   | Interviews and documentation |
+
+## Remediation Guide
+
+Achieve the RS.IM-01 RS.IM-01 outcome:
+
+Response plans incorporate lessons learned
+
+## Risk Assessment
+
+| Finding                                | Severity | Impact               |
+| -------------------------------------- | -------- | -------------------- |
+| RS.IM-01 RS.IM-01 outcome not achieved | Medium   | RESPOND Function Gap |
+
+## CWE Categories
+
+| CWE ID | Title                 |
+| ------ | --------------------- |
+| N/A    | No direct CWE mapping |
+
+## References
+
+- [NIST CSF v2.0](https://www.nist.gov/cyberframework)
+- [NIST CSF v2.0 Reference Tool](https://csrc.nist.gov/projects/cybersecurity-framework/filters#/csf/filters)
+- [CSF 2.0 Quick Start Guides](https://www.nist.gov/cyberframework/getting-started)
+
+## Checklist
+
+- [ ] Current profile tier assessed
+- [ ] Target profile tier defined
+- [ ] Gap analysis completed
+- [ ] SP 800-53 control mapping verified
+- [ ] Implementation roadmap exists
+
+## RS.IM-02_rsim-02
+
+Upstream path: `NIST/CSF_v2.0/RS_respond/RS.IM-02_rsim-02/SKILL.md`
+Upstream SHA256: `9551f0f864d2a4d0d3757fdf09d1e02530ae86055334425ea1dfe493cf0b7165`
+Metadata: `{"category":"configuration","version":"2.0","tags":["nist","csf","v2.0","rs-im-02","rs","subcategory"],"cwe_ids":[],"chains_with":[],"prerequisites":["Improvements (RS.IM)"]}`
+
+Response strategies are updated
+
+# RS.IM-02 RS.IM-02
+
+> **Subcategory of:** Improvements (RS.IM)
+
+## High-Level Description
+
+**Function:** RESPOND (RS)
+**Framework:** NIST Cybersecurity Framework v2.0
+
+Response strategies are updated
+
+## What to Check
+
+- [ ] Verify RS.IM-02 RS.IM-02 outcome is achieved
+- [ ] Review documentation and evidence for RS.IM-02
+- [ ] Assess organizational maturity for RESPOND function
+- [ ] Map to SP 800-53 controls that satisfy RS.IM-02
+
+## How to Test
+
+### Step 1: Identify Current Profile
+
+Determine the organization's current and target CSF profile tier for RS.IM-02.
+
+### Step 2: Assess Outcome Achievement
+
+```
+# Review organizational policies and procedures
+# Check for evidence that RS.IM-02 outcome is met
+# Interview stakeholders responsible for RESPOND
+```
+
+### Step 3: Map to Technical Controls
+
+Identify which SP 800-53 controls implement this CSF outcome and verify their operating effectiveness.
+
+## Tools
+
+| Tool            | Purpose                       | Usage                        |
+| --------------- | ----------------------------- | ---------------------------- |
+| cloud-audit-mcp | Assess cloud security posture | `cloud_audit_*` tools        |
+| Manual Review   | Policy and procedure review   | Interviews and documentation |
+
+## Remediation Guide
+
+Achieve the RS.IM-02 RS.IM-02 outcome:
+
+Response strategies are updated
+
+## Risk Assessment
+
+| Finding                                | Severity | Impact               |
+| -------------------------------------- | -------- | -------------------- |
+| RS.IM-02 RS.IM-02 outcome not achieved | Medium   | RESPOND Function Gap |
+
+## CWE Categories
+
+| CWE ID | Title                 |
+| ------ | --------------------- |
+| N/A    | No direct CWE mapping |
+
+## References
+
+- [NIST CSF v2.0](https://www.nist.gov/cyberframework)
+- [NIST CSF v2.0 Reference Tool](https://csrc.nist.gov/projects/cybersecurity-framework/filters#/csf/filters)
+- [CSF 2.0 Quick Start Guides](https://www.nist.gov/cyberframework/getting-started)
+
+## Checklist
+
+- [ ] Current profile tier assessed
+- [ ] Target profile tier defined
+- [ ] Gap analysis completed
+- [ ] SP 800-53 control mapping verified
+- [ ] Implementation roadmap exists
+
+## RS.MA-01_rsma-01
+
+Upstream path: `NIST/CSF_v2.0/RS_respond/RS.MA-01_rsma-01/SKILL.md`
+Upstream SHA256: `01a8564ac91028e02ae8e657cb77a681a28f20d4a1899ad374d37b4e54996f02`
+Metadata: `{"category":"configuration","version":"2.0","tags":["nist","csf","v2.0","rs-ma-01","rs","subcategory"],"cwe_ids":[],"chains_with":[],"prerequisites":["Incident Management (RS.MA)"]}`
+
+The incident response plan is executed in coordination with relevant third parties once an incident is declared
+
+# RS.MA-01 RS.MA-01
+
+> **Subcategory of:** Incident Management (RS.MA)
+
+## High-Level Description
+
+**Function:** RESPOND (RS)
+**Framework:** NIST Cybersecurity Framework v2.0
+
+The incident response plan is executed in coordination with relevant third parties once an incident is declared
+
+## What to Check
+
+- [ ] Verify RS.MA-01 RS.MA-01 outcome is achieved
+- [ ] Review documentation and evidence for RS.MA-01
+- [ ] Assess organizational maturity for RESPOND function
+- [ ] Map to SP 800-53 controls that satisfy RS.MA-01
+
+## How to Test
+
+### Step 1: Identify Current Profile
+
+Determine the organization's current and target CSF profile tier for RS.MA-01.
+
+### Step 2: Assess Outcome Achievement
+
+```
+# Review organizational policies and procedures
+# Check for evidence that RS.MA-01 outcome is met
+# Interview stakeholders responsible for RESPOND
+```
+
+### Step 3: Map to Technical Controls
+
+Identify which SP 800-53 controls implement this CSF outcome and verify their operating effectiveness.
+
+## Tools
+
+| Tool            | Purpose                       | Usage                        |
+| --------------- | ----------------------------- | ---------------------------- |
+| cloud-audit-mcp | Assess cloud security posture | `cloud_audit_*` tools        |
+| Manual Review   | Policy and procedure review   | Interviews and documentation |
+
+## Remediation Guide
+
+Achieve the RS.MA-01 RS.MA-01 outcome:
+
+The incident response plan is executed in coordination with relevant third parties once an incident is declared
+
+## Risk Assessment
+
+| Finding                                | Severity | Impact               |
+| -------------------------------------- | -------- | -------------------- |
+| RS.MA-01 RS.MA-01 outcome not achieved | Medium   | RESPOND Function Gap |
+
+## CWE Categories
+
+| CWE ID | Title                 |
+| ------ | --------------------- |
+| N/A    | No direct CWE mapping |
+
+## References
+
+- [NIST CSF v2.0](https://www.nist.gov/cyberframework)
+- [NIST CSF v2.0 Reference Tool](https://csrc.nist.gov/projects/cybersecurity-framework/filters#/csf/filters)
+- [CSF 2.0 Quick Start Guides](https://www.nist.gov/cyberframework/getting-started)
+
+## Checklist
+
+- [ ] Current profile tier assessed
+- [ ] Target profile tier defined
+- [ ] Gap analysis completed
+- [ ] SP 800-53 control mapping verified
+- [ ] Implementation roadmap exists
+
+## RS.MA-02_rsma-02
+
+Upstream path: `NIST/CSF_v2.0/RS_respond/RS.MA-02_rsma-02/SKILL.md`
+Upstream SHA256: `7059cf8e7d445114089dbaf24bbab0e0725cec82c396d28a5cbbbcb70f6613b2`
+Metadata: `{"category":"configuration","version":"2.0","tags":["nist","csf","v2.0","rs-ma-02","rs","subcategory"],"cwe_ids":[],"chains_with":[],"prerequisites":["Incident Management (RS.MA)"]}`
+
+Incident reports are triaged and validated
+
+# RS.MA-02 RS.MA-02
+
+> **Subcategory of:** Incident Management (RS.MA)
+
+## High-Level Description
+
+**Function:** RESPOND (RS)
+**Framework:** NIST Cybersecurity Framework v2.0
+
+Incident reports are triaged and validated
+
+## What to Check
+
+- [ ] Verify RS.MA-02 RS.MA-02 outcome is achieved
+- [ ] Review documentation and evidence for RS.MA-02
+- [ ] Assess organizational maturity for RESPOND function
+- [ ] Map to SP 800-53 controls that satisfy RS.MA-02
+
+## How to Test
+
+### Step 1: Identify Current Profile
+
+Determine the organization's current and target CSF profile tier for RS.MA-02.
+
+### Step 2: Assess Outcome Achievement
+
+```
+# Review organizational policies and procedures
+# Check for evidence that RS.MA-02 outcome is met
+# Interview stakeholders responsible for RESPOND
+```
+
+### Step 3: Map to Technical Controls
+
+Identify which SP 800-53 controls implement this CSF outcome and verify their operating effectiveness.
+
+## Tools
+
+| Tool            | Purpose                       | Usage                        |
+| --------------- | ----------------------------- | ---------------------------- |
+| cloud-audit-mcp | Assess cloud security posture | `cloud_audit_*` tools        |
+| Manual Review   | Policy and procedure review   | Interviews and documentation |
+
+## Remediation Guide
+
+Achieve the RS.MA-02 RS.MA-02 outcome:
+
+Incident reports are triaged and validated
+
+## Risk Assessment
+
+| Finding                                | Severity | Impact               |
+| -------------------------------------- | -------- | -------------------- |
+| RS.MA-02 RS.MA-02 outcome not achieved | Medium   | RESPOND Function Gap |
+
+## CWE Categories
+
+| CWE ID | Title                 |
+| ------ | --------------------- |
+| N/A    | No direct CWE mapping |
+
+## References
+
+- [NIST CSF v2.0](https://www.nist.gov/cyberframework)
+- [NIST CSF v2.0 Reference Tool](https://csrc.nist.gov/projects/cybersecurity-framework/filters#/csf/filters)
+- [CSF 2.0 Quick Start Guides](https://www.nist.gov/cyberframework/getting-started)
+
+## Checklist
+
+- [ ] Current profile tier assessed
+- [ ] Target profile tier defined
+- [ ] Gap analysis completed
+- [ ] SP 800-53 control mapping verified
+- [ ] Implementation roadmap exists
+
+## RS.MA-03_rsma-03
+
+Upstream path: `NIST/CSF_v2.0/RS_respond/RS.MA-03_rsma-03/SKILL.md`
+Upstream SHA256: `aab63d218ca75b7eaa66a32168c1b5ab0e671d486e795ee8a6abbbaf0cb155bc`
+Metadata: `{"category":"configuration","version":"2.0","tags":["nist","csf","v2.0","rs-ma-03","rs","subcategory"],"cwe_ids":[],"chains_with":[],"prerequisites":["Incident Management (RS.MA)"]}`
+
+Incidents are categorized and prioritized
+
+# RS.MA-03 RS.MA-03
+
+> **Subcategory of:** Incident Management (RS.MA)
+
+## High-Level Description
+
+**Function:** RESPOND (RS)
+**Framework:** NIST Cybersecurity Framework v2.0
+
+Incidents are categorized and prioritized
+
+## What to Check
+
+- [ ] Verify RS.MA-03 RS.MA-03 outcome is achieved
+- [ ] Review documentation and evidence for RS.MA-03
+- [ ] Assess organizational maturity for RESPOND function
+- [ ] Map to SP 800-53 controls that satisfy RS.MA-03
+
+## How to Test
+
+### Step 1: Identify Current Profile
+
+Determine the organization's current and target CSF profile tier for RS.MA-03.
+
+### Step 2: Assess Outcome Achievement
+
+```
+# Review organizational policies and procedures
+# Check for evidence that RS.MA-03 outcome is met
+# Interview stakeholders responsible for RESPOND
+```
+
+### Step 3: Map to Technical Controls
+
+Identify which SP 800-53 controls implement this CSF outcome and verify their operating effectiveness.
+
+## Tools
+
+| Tool            | Purpose                       | Usage                        |
+| --------------- | ----------------------------- | ---------------------------- |
+| cloud-audit-mcp | Assess cloud security posture | `cloud_audit_*` tools        |
+| Manual Review   | Policy and procedure review   | Interviews and documentation |
+
+## Remediation Guide
+
+Achieve the RS.MA-03 RS.MA-03 outcome:
+
+Incidents are categorized and prioritized
+
+## Risk Assessment
+
+| Finding                                | Severity | Impact               |
+| -------------------------------------- | -------- | -------------------- |
+| RS.MA-03 RS.MA-03 outcome not achieved | Medium   | RESPOND Function Gap |
+
+## CWE Categories
+
+| CWE ID | Title                 |
+| ------ | --------------------- |
+| N/A    | No direct CWE mapping |
+
+## References
+
+- [NIST CSF v2.0](https://www.nist.gov/cyberframework)
+- [NIST CSF v2.0 Reference Tool](https://csrc.nist.gov/projects/cybersecurity-framework/filters#/csf/filters)
+- [CSF 2.0 Quick Start Guides](https://www.nist.gov/cyberframework/getting-started)
+
+## Checklist
+
+- [ ] Current profile tier assessed
+- [ ] Target profile tier defined
+- [ ] Gap analysis completed
+- [ ] SP 800-53 control mapping verified
+- [ ] Implementation roadmap exists
+
+## RS.MA-04_rsma-04
+
+Upstream path: `NIST/CSF_v2.0/RS_respond/RS.MA-04_rsma-04/SKILL.md`
+Upstream SHA256: `89d5f16579df0bb4c490f245b901ea519882db53ed2be49010aeb4f36fa96368`
+Metadata: `{"category":"configuration","version":"2.0","tags":["nist","csf","v2.0","rs-ma-04","rs","subcategory"],"cwe_ids":[],"chains_with":[],"prerequisites":["Incident Management (RS.MA)"]}`
+
+Incidents are escalated or elevated as needed
+
+# RS.MA-04 RS.MA-04
+
+> **Subcategory of:** Incident Management (RS.MA)
+
+## High-Level Description
+
+**Function:** RESPOND (RS)
+**Framework:** NIST Cybersecurity Framework v2.0
+
+Incidents are escalated or elevated as needed
+
+## What to Check
+
+- [ ] Verify RS.MA-04 RS.MA-04 outcome is achieved
+- [ ] Review documentation and evidence for RS.MA-04
+- [ ] Assess organizational maturity for RESPOND function
+- [ ] Map to SP 800-53 controls that satisfy RS.MA-04
+
+## How to Test
+
+### Step 1: Identify Current Profile
+
+Determine the organization's current and target CSF profile tier for RS.MA-04.
+
+### Step 2: Assess Outcome Achievement
+
+```
+# Review organizational policies and procedures
+# Check for evidence that RS.MA-04 outcome is met
+# Interview stakeholders responsible for RESPOND
+```
+
+### Step 3: Map to Technical Controls
+
+Identify which SP 800-53 controls implement this CSF outcome and verify their operating effectiveness.
+
+## Tools
+
+| Tool            | Purpose                       | Usage                        |
+| --------------- | ----------------------------- | ---------------------------- |
+| cloud-audit-mcp | Assess cloud security posture | `cloud_audit_*` tools        |
+| Manual Review   | Policy and procedure review   | Interviews and documentation |
+
+## Remediation Guide
+
+Achieve the RS.MA-04 RS.MA-04 outcome:
+
+Incidents are escalated or elevated as needed
+
+## Risk Assessment
+
+| Finding                                | Severity | Impact               |
+| -------------------------------------- | -------- | -------------------- |
+| RS.MA-04 RS.MA-04 outcome not achieved | Medium   | RESPOND Function Gap |
+
+## CWE Categories
+
+| CWE ID | Title                 |
+| ------ | --------------------- |
+| N/A    | No direct CWE mapping |
+
+## References
+
+- [NIST CSF v2.0](https://www.nist.gov/cyberframework)
+- [NIST CSF v2.0 Reference Tool](https://csrc.nist.gov/projects/cybersecurity-framework/filters#/csf/filters)
+- [CSF 2.0 Quick Start Guides](https://www.nist.gov/cyberframework/getting-started)
+
+## Checklist
+
+- [ ] Current profile tier assessed
+- [ ] Target profile tier defined
+- [ ] Gap analysis completed
+- [ ] SP 800-53 control mapping verified
+- [ ] Implementation roadmap exists
+
+## RS.MA-05_rsma-05
+
+Upstream path: `NIST/CSF_v2.0/RS_respond/RS.MA-05_rsma-05/SKILL.md`
+Upstream SHA256: `c695c7f7b5a5d2939e283d0433dfcf26849f42b45d72b218c16bfbb133fc97d7`
+Metadata: `{"category":"configuration","version":"2.0","tags":["nist","csf","v2.0","rs-ma-05","rs","subcategory"],"cwe_ids":[],"chains_with":[],"prerequisites":["Incident Management (RS.MA)"]}`
+
+The criteria for initiating incident recovery are applied
+
+# RS.MA-05 RS.MA-05
+
+> **Subcategory of:** Incident Management (RS.MA)
+
+## High-Level Description
+
+**Function:** RESPOND (RS)
+**Framework:** NIST Cybersecurity Framework v2.0
+
+The criteria for initiating incident recovery are applied
+
+## What to Check
+
+- [ ] Verify RS.MA-05 RS.MA-05 outcome is achieved
+- [ ] Review documentation and evidence for RS.MA-05
+- [ ] Assess organizational maturity for RESPOND function
+- [ ] Map to SP 800-53 controls that satisfy RS.MA-05
+
+## How to Test
+
+### Step 1: Identify Current Profile
+
+Determine the organization's current and target CSF profile tier for RS.MA-05.
+
+### Step 2: Assess Outcome Achievement
+
+```
+# Review organizational policies and procedures
+# Check for evidence that RS.MA-05 outcome is met
+# Interview stakeholders responsible for RESPOND
+```
+
+### Step 3: Map to Technical Controls
+
+Identify which SP 800-53 controls implement this CSF outcome and verify their operating effectiveness.
+
+## Tools
+
+| Tool            | Purpose                       | Usage                        |
+| --------------- | ----------------------------- | ---------------------------- |
+| cloud-audit-mcp | Assess cloud security posture | `cloud_audit_*` tools        |
+| Manual Review   | Policy and procedure review   | Interviews and documentation |
+
+## Remediation Guide
+
+Achieve the RS.MA-05 RS.MA-05 outcome:
+
+The criteria for initiating incident recovery are applied
+
+## Risk Assessment
+
+| Finding                                | Severity | Impact               |
+| -------------------------------------- | -------- | -------------------- |
+| RS.MA-05 RS.MA-05 outcome not achieved | Medium   | RESPOND Function Gap |
+
+## CWE Categories
+
+| CWE ID | Title                 |
+| ------ | --------------------- |
+| N/A    | No direct CWE mapping |
+
+## References
+
+- [NIST CSF v2.0](https://www.nist.gov/cyberframework)
+- [NIST CSF v2.0 Reference Tool](https://csrc.nist.gov/projects/cybersecurity-framework/filters#/csf/filters)
+- [CSF 2.0 Quick Start Guides](https://www.nist.gov/cyberframework/getting-started)
+
+## Checklist
+
+- [ ] Current profile tier assessed
+- [ ] Target profile tier defined
+- [ ] Gap analysis completed
+- [ ] SP 800-53 control mapping verified
+- [ ] Implementation roadmap exists
+
+## RS.MI-01_rsmi-01
+
+Upstream path: `NIST/CSF_v2.0/RS_respond/RS.MI-01_rsmi-01/SKILL.md`
+Upstream SHA256: `13a5d2a46bbe4cb06ab16a097b34b0664c3199a278c489df6c2a196cb6f74e79`
+Metadata: `{"category":"configuration","version":"2.0","tags":["nist","csf","v2.0","rs-mi-01","rs","subcategory"],"cwe_ids":[],"chains_with":[],"prerequisites":["Incident Mitigation (RS.MI)"]}`
+
+Incidents are contained
+
+# RS.MI-01 RS.MI-01
+
+> **Subcategory of:** Incident Mitigation (RS.MI)
+
+## High-Level Description
+
+**Function:** RESPOND (RS)
+**Framework:** NIST Cybersecurity Framework v2.0
+
+Incidents are contained
+
+## What to Check
+
+- [ ] Verify RS.MI-01 RS.MI-01 outcome is achieved
+- [ ] Review documentation and evidence for RS.MI-01
+- [ ] Assess organizational maturity for RESPOND function
+- [ ] Map to SP 800-53 controls that satisfy RS.MI-01
+
+## How to Test
+
+### Step 1: Identify Current Profile
+
+Determine the organization's current and target CSF profile tier for RS.MI-01.
+
+### Step 2: Assess Outcome Achievement
+
+```
+# Review organizational policies and procedures
+# Check for evidence that RS.MI-01 outcome is met
+# Interview stakeholders responsible for RESPOND
+```
+
+### Step 3: Map to Technical Controls
+
+Identify which SP 800-53 controls implement this CSF outcome and verify their operating effectiveness.
+
+## Tools
+
+| Tool            | Purpose                       | Usage                        |
+| --------------- | ----------------------------- | ---------------------------- |
+| cloud-audit-mcp | Assess cloud security posture | `cloud_audit_*` tools        |
+| Manual Review   | Policy and procedure review   | Interviews and documentation |
+
+## Remediation Guide
+
+Achieve the RS.MI-01 RS.MI-01 outcome:
+
+Incidents are contained
+
+## Risk Assessment
+
+| Finding                                | Severity | Impact               |
+| -------------------------------------- | -------- | -------------------- |
+| RS.MI-01 RS.MI-01 outcome not achieved | Medium   | RESPOND Function Gap |
+
+## CWE Categories
+
+| CWE ID | Title                 |
+| ------ | --------------------- |
+| N/A    | No direct CWE mapping |
+
+## References
+
+- [NIST CSF v2.0](https://www.nist.gov/cyberframework)
+- [NIST CSF v2.0 Reference Tool](https://csrc.nist.gov/projects/cybersecurity-framework/filters#/csf/filters)
+- [CSF 2.0 Quick Start Guides](https://www.nist.gov/cyberframework/getting-started)
+
+## Checklist
+
+- [ ] Current profile tier assessed
+- [ ] Target profile tier defined
+- [ ] Gap analysis completed
+- [ ] SP 800-53 control mapping verified
+- [ ] Implementation roadmap exists
+
+## RS.MI-02_rsmi-02
+
+Upstream path: `NIST/CSF_v2.0/RS_respond/RS.MI-02_rsmi-02/SKILL.md`
+Upstream SHA256: `638b947e196c5a3de3446c775c8096a31253a070864436f03c3afc304e90b86b`
+Metadata: `{"category":"configuration","version":"2.0","tags":["nist","csf","v2.0","rs-mi-02","rs","subcategory"],"cwe_ids":[],"chains_with":[],"prerequisites":["Incident Mitigation (RS.MI)"]}`
+
+Incidents are eradicated
+
+# RS.MI-02 RS.MI-02
+
+> **Subcategory of:** Incident Mitigation (RS.MI)
+
+## High-Level Description
+
+**Function:** RESPOND (RS)
+**Framework:** NIST Cybersecurity Framework v2.0
+
+Incidents are eradicated
+
+## What to Check
+
+- [ ] Verify RS.MI-02 RS.MI-02 outcome is achieved
+- [ ] Review documentation and evidence for RS.MI-02
+- [ ] Assess organizational maturity for RESPOND function
+- [ ] Map to SP 800-53 controls that satisfy RS.MI-02
+
+## How to Test
+
+### Step 1: Identify Current Profile
+
+Determine the organization's current and target CSF profile tier for RS.MI-02.
+
+### Step 2: Assess Outcome Achievement
+
+```
+# Review organizational policies and procedures
+# Check for evidence that RS.MI-02 outcome is met
+# Interview stakeholders responsible for RESPOND
+```
+
+### Step 3: Map to Technical Controls
+
+Identify which SP 800-53 controls implement this CSF outcome and verify their operating effectiveness.
+
+## Tools
+
+| Tool            | Purpose                       | Usage                        |
+| --------------- | ----------------------------- | ---------------------------- |
+| cloud-audit-mcp | Assess cloud security posture | `cloud_audit_*` tools        |
+| Manual Review   | Policy and procedure review   | Interviews and documentation |
+
+## Remediation Guide
+
+Achieve the RS.MI-02 RS.MI-02 outcome:
+
+Incidents are eradicated
+
+## Risk Assessment
+
+| Finding                                | Severity | Impact               |
+| -------------------------------------- | -------- | -------------------- |
+| RS.MI-02 RS.MI-02 outcome not achieved | Medium   | RESPOND Function Gap |
+
+## CWE Categories
+
+| CWE ID | Title                 |
+| ------ | --------------------- |
+| N/A    | No direct CWE mapping |
+
+## References
+
+- [NIST CSF v2.0](https://www.nist.gov/cyberframework)
+- [NIST CSF v2.0 Reference Tool](https://csrc.nist.gov/projects/cybersecurity-framework/filters#/csf/filters)
+- [CSF 2.0 Quick Start Guides](https://www.nist.gov/cyberframework/getting-started)
+
+## Checklist
+
+- [ ] Current profile tier assessed
+- [ ] Target profile tier defined
+- [ ] Gap analysis completed
+- [ ] SP 800-53 control mapping verified
+- [ ] Implementation roadmap exists
+
+## RS.MI-03_rsmi-03
+
+Upstream path: `NIST/CSF_v2.0/RS_respond/RS.MI-03_rsmi-03/SKILL.md`
+Upstream SHA256: `41913957b566cd89065f89d5ff0f63e91754937d8713021ec499365268da4fe2`
+Metadata: `{"category":"configuration","version":"2.0","tags":["nist","csf","v2.0","rs-mi-03","rs","subcategory"],"cwe_ids":[],"chains_with":[],"prerequisites":["Incident Mitigation (RS.MI)"]}`
+
+Newly identified vulnerabilities are mitigated or documented as accepted risks
+
+# RS.MI-03 RS.MI-03
+
+> **Subcategory of:** Incident Mitigation (RS.MI)
+
+## High-Level Description
+
+**Function:** RESPOND (RS)
+**Framework:** NIST Cybersecurity Framework v2.0
+
+Newly identified vulnerabilities are mitigated or documented as accepted risks
+
+## What to Check
+
+- [ ] Verify RS.MI-03 RS.MI-03 outcome is achieved
+- [ ] Review documentation and evidence for RS.MI-03
+- [ ] Assess organizational maturity for RESPOND function
+- [ ] Map to SP 800-53 controls that satisfy RS.MI-03
+
+## How to Test
+
+### Step 1: Identify Current Profile
+
+Determine the organization's current and target CSF profile tier for RS.MI-03.
+
+### Step 2: Assess Outcome Achievement
+
+```
+# Review organizational policies and procedures
+# Check for evidence that RS.MI-03 outcome is met
+# Interview stakeholders responsible for RESPOND
+```
+
+### Step 3: Map to Technical Controls
+
+Identify which SP 800-53 controls implement this CSF outcome and verify their operating effectiveness.
+
+## Tools
+
+| Tool            | Purpose                       | Usage                        |
+| --------------- | ----------------------------- | ---------------------------- |
+| cloud-audit-mcp | Assess cloud security posture | `cloud_audit_*` tools        |
+| Manual Review   | Policy and procedure review   | Interviews and documentation |
+
+## Remediation Guide
+
+Achieve the RS.MI-03 RS.MI-03 outcome:
+
+Newly identified vulnerabilities are mitigated or documented as accepted risks
+
+## Risk Assessment
+
+| Finding                                | Severity | Impact               |
+| -------------------------------------- | -------- | -------------------- |
+| RS.MI-03 RS.MI-03 outcome not achieved | Medium   | RESPOND Function Gap |
+
+## CWE Categories
+
+| CWE ID | Title                 |
+| ------ | --------------------- |
+| N/A    | No direct CWE mapping |
+
+## References
+
+- [NIST CSF v2.0](https://www.nist.gov/cyberframework)
+- [NIST CSF v2.0 Reference Tool](https://csrc.nist.gov/projects/cybersecurity-framework/filters#/csf/filters)
+- [CSF 2.0 Quick Start Guides](https://www.nist.gov/cyberframework/getting-started)
+
+## Checklist
+
+- [ ] Current profile tier assessed
+- [ ] Target profile tier defined
+- [ ] Gap analysis completed
+- [ ] SP 800-53 control mapping verified
+- [ ] Implementation roadmap exists
+
+## RS.RP-01_rsrp-01
+
+Upstream path: `NIST/CSF_v2.0/RS_respond/RS.RP-01_rsrp-01/SKILL.md`
+Upstream SHA256: `afff3420e35dcf7f7ff367dd821892e195f52cb80c6f1286b1de2815bde5d558`
+Metadata: `{"category":"configuration","version":"2.0","tags":["nist","csf","v2.0","rs-rp-01","rs","subcategory"],"cwe_ids":[],"chains_with":[],"prerequisites":["Response Planning (RS.RP)"]}`
+
+Response plan is executed during or after an incident
+
+# RS.RP-01 RS.RP-01
+
+> **Subcategory of:** Response Planning (RS.RP)
+
+## High-Level Description
+
+**Function:** RESPOND (RS)
+**Framework:** NIST Cybersecurity Framework v2.0
+
+Response plan is executed during or after an incident
+
+## What to Check
+
+- [ ] Verify RS.RP-01 RS.RP-01 outcome is achieved
+- [ ] Review documentation and evidence for RS.RP-01
+- [ ] Assess organizational maturity for RESPOND function
+- [ ] Map to SP 800-53 controls that satisfy RS.RP-01
+
+## How to Test
+
+### Step 1: Identify Current Profile
+
+Determine the organization's current and target CSF profile tier for RS.RP-01.
+
+### Step 2: Assess Outcome Achievement
+
+```
+# Review organizational policies and procedures
+# Check for evidence that RS.RP-01 outcome is met
+# Interview stakeholders responsible for RESPOND
+```
+
+### Step 3: Map to Technical Controls
+
+Identify which SP 800-53 controls implement this CSF outcome and verify their operating effectiveness.
+
+## Tools
+
+| Tool            | Purpose                       | Usage                        |
+| --------------- | ----------------------------- | ---------------------------- |
+| cloud-audit-mcp | Assess cloud security posture | `cloud_audit_*` tools        |
+| Manual Review   | Policy and procedure review   | Interviews and documentation |
+
+## Remediation Guide
+
+Achieve the RS.RP-01 RS.RP-01 outcome:
+
+Response plan is executed during or after an incident
+
+## Risk Assessment
+
+| Finding                                | Severity | Impact               |
+| -------------------------------------- | -------- | -------------------- |
+| RS.RP-01 RS.RP-01 outcome not achieved | Medium   | RESPOND Function Gap |
+
+## CWE Categories
+
+| CWE ID | Title                 |
+| ------ | --------------------- |
+| N/A    | No direct CWE mapping |
+
+## References
+
+- [NIST CSF v2.0](https://www.nist.gov/cyberframework)
+- [NIST CSF v2.0 Reference Tool](https://csrc.nist.gov/projects/cybersecurity-framework/filters#/csf/filters)
+- [CSF 2.0 Quick Start Guides](https://www.nist.gov/cyberframework/getting-started)
+
+## Checklist
+
+- [ ] Current profile tier assessed
+- [ ] Target profile tier defined
+- [ ] Gap analysis completed
+- [ ] SP 800-53 control mapping verified
+- [ ] Implementation roadmap exists
+
+## Supply Chain Risk Management (ID.SC)_supply-chain-risk-management
+
+Upstream path: `NIST/CSF_v2.0/ID_identify/Supply Chain Risk Management (ID.SC)_supply-chain-risk-management/SKILL.md`
+Upstream SHA256: `421ac93b9d498d6ec5b4bfeb6df0d7f566a76e71634f70d3097ee72027340f07`
+Metadata: `{"category":"information-gathering","version":"2.0","tags":["nist","csf","v2.0","supply chain risk management (id-sc)","id","category"],"cwe_ids":["CWE-200"],"chains_with":[],"prerequisites":[]}`
+
+Supply Chain Risk Management
+
+# Supply Chain Risk Management (ID.SC) Supply Chain Risk Management
+
+## High-Level Description
+
+**Function:** IDENTIFY (ID)
+**Framework:** NIST Cybersecurity Framework v2.0
+
+Supply Chain Risk Management
+
+## What to Check
+
+- [ ] Verify Supply Chain Risk Management (ID.SC) Supply Chain Risk Management outcome is achieved
+- [ ] Review documentation and evidence for Supply Chain Risk Management (ID.SC)
+- [ ] Assess organizational maturity for IDENTIFY function
+
+## How to Test
+
+### Step 1: Identify Current Profile
+
+Determine the organization's current and target CSF profile tier for Supply Chain Risk Management (ID.SC).
+
+### Step 2: Assess Outcome Achievement
+
+```
+# Review organizational policies and procedures
+# Check for evidence that Supply Chain Risk Management (ID.SC) outcome is met
+# Interview stakeholders responsible for IDENTIFY
+```
+
+### Step 3: Map to Technical Controls
+
+Identify which SP 800-53 controls implement this CSF outcome and verify their operating effectiveness.
+
+## Tools
+
+| Tool            | Purpose                       | Usage                        |
+| --------------- | ----------------------------- | ---------------------------- |
+| cloud-audit-mcp | Assess cloud security posture | `cloud_audit_*` tools        |
+| Manual Review   | Policy and procedure review   | Interviews and documentation |
+
+## Remediation Guide
+
+Achieve the Supply Chain Risk Management (ID.SC) Supply Chain Risk Management outcome:
+
+Implement controls that satisfy the Supply Chain Risk Management outcome per NIST CSF v2.0.
+
+## Risk Assessment
+
+| Finding                                                                                | Severity | Impact                |
+| -------------------------------------------------------------------------------------- | -------- | --------------------- |
+| Supply Chain Risk Management (ID.SC) Supply Chain Risk Management outcome not achieved | Medium   | IDENTIFY Function Gap |
+
+## CWE Categories
+
+| CWE ID  | Title                             |
+| ------- | --------------------------------- |
+| CWE-200 | Exposure of Sensitive Information |
+
+## References
+
+- [NIST CSF v2.0](https://www.nist.gov/cyberframework)
+- [NIST CSF v2.0 Reference Tool](https://csrc.nist.gov/projects/cybersecurity-framework/filters#/csf/filters)
+- [CSF 2.0 Quick Start Guides](https://www.nist.gov/cyberframework/getting-started)
+
+## Checklist
+
+- [ ] Current profile tier assessed
+- [ ] Target profile tier defined
+- [ ] Gap analysis completed
+- [ ] SP 800-53 control mapping verified
+- [ ] Implementation roadmap exists
+
+## Technology Infrastructure Resilience (PR.IR)_technology-infrastructure-resilience
+
+Upstream path: `NIST/CSF_v2.0/PR_protect/Technology Infrastructure Resilience (PR.IR)_technology-infrastructure-resilience/SKILL.md`
+Upstream SHA256: `c73eeadc9a858f98c06a068c6ce97b02e0862676cb35bff564ff1cd83c4224a5`
+Metadata: `{"category":"authorization","version":"2.0","tags":["nist","csf","v2.0","technology infrastructure resilience (pr-ir)","pr","category"],"cwe_ids":["CWE-284"],"chains_with":[],"prerequisites":[]}`
+
+Security architectures are managed with the organization's risk strategy to protect asset confidentiality, integrity, and availability, and organizati
+
+# Technology Infrastructure Resilience (PR.IR) Technology Infrastructure Resilience
+
+## High-Level Description
+
+**Function:** PROTECT (PR)
+**Framework:** NIST Cybersecurity Framework v2.0
+
+Security architectures are managed with the organization's risk strategy to protect asset confidentiality, integrity, and availability, and organizational resilience
+
+## What to Check
+
+- [ ] Verify Technology Infrastructure Resilience (PR.IR) Technology Infrastructure Resilience outcome is achieved
+- [ ] Review documentation and evidence for Technology Infrastructure Resilience (PR.IR)
+- [ ] Assess organizational maturity for PROTECT function
+
+## How to Test
+
+### Step 1: Identify Current Profile
+
+Determine the organization's current and target CSF profile tier for Technology Infrastructure Resilience (PR.IR).
+
+### Step 2: Assess Outcome Achievement
+
+```
+# Review organizational policies and procedures
+# Check for evidence that Technology Infrastructure Resilience (PR.IR) outcome is met
+# Interview stakeholders responsible for PROTECT
+```
+
+### Step 3: Map to Technical Controls
+
+Identify which SP 800-53 controls implement this CSF outcome and verify their operating effectiveness.
+
+## Tools
+
+| Tool            | Purpose                       | Usage                        |
+| --------------- | ----------------------------- | ---------------------------- |
+| cloud-audit-mcp | Assess cloud security posture | `cloud_audit_*` tools        |
+| Manual Review   | Policy and procedure review   | Interviews and documentation |
+
+## Remediation Guide
+
+Achieve the Technology Infrastructure Resilience (PR.IR) Technology Infrastructure Resilience outcome:
+
+Security architectures are managed with the organization's risk strategy to protect asset confidentiality, integrity, and availability, and organizational resilience
+
+## Risk Assessment
+
+| Finding                                                                                                | Severity | Impact               |
+| ------------------------------------------------------------------------------------------------------ | -------- | -------------------- |
+| Technology Infrastructure Resilience (PR.IR) Technology Infrastructure Resilience outcome not achieved | High     | PROTECT Function Gap |
+
+## CWE Categories
+
+| CWE ID  | Title                   |
+| ------- | ----------------------- |
+| CWE-284 | Improper Access Control |
+
+## References
+
+- [NIST CSF v2.0](https://www.nist.gov/cyberframework)
+- [NIST CSF v2.0 Reference Tool](https://csrc.nist.gov/projects/cybersecurity-framework/filters#/csf/filters)
+- [CSF 2.0 Quick Start Guides](https://www.nist.gov/cyberframework/getting-started)
+
+## Checklist
+
+- [ ] Current profile tier assessed
+- [ ] Target profile tier defined
+- [ ] Gap analysis completed
+- [ ] SP 800-53 control mapping verified
+- [ ] Implementation roadmap exists

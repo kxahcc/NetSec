@@ -1,30 +1,33 @@
 # NetSec Agent Skills
 
-This directory is the live catalog for conventional Agent Skill plugins. Put each package under `skills/<name>/` with a required `SKILL.md`; the control plane scans recursively on every catalog refresh, so no import command or database record is required.
+This directory is the operator-managed plugin Skill catalog.
 
-The minimum portable format is:
+- Put a conventional package at `skills/<name>/SKILL.md`; the Web catalog discovers additions, edits and removals on refresh.
+- Enabled plugin metadata is automatically visible to Agents through the lightweight catalog.
+- `skill_search`, `skill_suggest` and `skill_chain` search metadata only.
+- `skill_load` reads one selected `SKILL.md`; referenced package resources are read separately on demand.
+- `skill_unload` removes optional loaded guidance from the active run context.
+- Experience Skills distilled from successful runs live under `runtime/approved-skills`; they are visible in Web management but are not automatically searched by Agents. Attach them explicitly to a Mission when reuse is desired.
 
-```markdown
----
-name: example-skill
-description: Describe exactly when the Agent should use this Skill.
----
+Curated ordinary packages currently include:
 
-# Instructions
+- `fp-check`: evidence-backed false-positive and exploitability verification.
+- `insecure-defaults`: fail-open configuration and secret-default review.
+- `variant-analysis`: systematic follow-up after a vulnerability pattern is confirmed.
 
-Give the Agent concrete workflow guidance here.
+Their source and license are recorded in `TRAILOFBITS_NOTICE.md`. These small
+operator packages intentionally use normal directory discovery and do not need
+an index file.
+
+Large vendor collections may include `.netsec-skill-index.json` to avoid repeatedly parsing every Markdown file. Rebuild the CyberStrike index after a vendor update with:
+
+```bash
+python scripts/build_skill_index.py skills/cyberstrike \
+  --source-name CyberStrike \
+  --source-version 1.1.15 \
+  --source-url https://github.com/CyberStrikeus/CyberStrike \
+  --license AGPL-3.0-only \
+  --force-plugin
 ```
 
-Packages may also contain `references/`, `scripts/`, `assets/`, and `agents/`. The Agent first sees enabled Skill names and descriptions, loads `SKILL.md` when relevant, and reads referenced package resources only when needed. Scripts are not executed merely because a package is discovered or loaded.
-
-NetSec has two product Skill kinds:
-
-- `plugin`: conventional local or downloaded packages in this directory. They are immediately published and can be enabled or disabled without modifying upstream files.
-- `experience`: successful task paths distilled under `runtime/skill-drafts/`, reviewed in the Web Skills page, then published under `runtime/approved-skills/` for cross-task reuse.
-
-Task selection also has two modes:
-
-- Enabled but unselected Skills expose only their name and description; the LLM decides whether to call `skill_search` and `skill_load`.
-- Skills selected before task creation are persisted on the Mission and their complete `SKILL.md` instructions are injected into `forced_skill_contents`. Referenced package files remain progressively loaded.
-
-Downloaded third-party packages must retain attribution and license information in `THIRD_PARTY_NOTICES.md`, `docs/v2/upstream-manifest.md`, or a package-specific notice.
+Do not place customer data, credentials, target evidence or runtime transcripts in a Skill package.

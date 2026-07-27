@@ -236,7 +236,7 @@ class SkillLifecycleStore:
         normalized = skill_name.strip().lower()
         for skill in self.registry.list_skills(statuses=tuple(SkillStatus)):
             if skill.name == normalized:
-                return skill
+                return load_skill_file(skill.path) if skill.path else skill
         raise FileNotFoundError(f"unknown skill {skill_name}")
 
     def _write_runtime_skill(self, skill: NetSecSkill) -> Path:

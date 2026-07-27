@@ -15,3 +15,8 @@ netsec-v2-control-plane = "netsec_control_plane.cli:main"
 [tool.setuptools]
 packages = ["agent", "agent.core", "agent.integrations", "agent.llm", "agent.reports", "agent.storage", "agent.ui", "netsec_v2_contracts", "netsec_web_intel_agent", "netsec_control_plane", "netsec_skill_service", "netsec_knowledge_service", "netsec_agent_framework"]
 package-dir = { "netsec_v2_contracts" = "packages/contracts/netsec_v2_contracts", "netsec_web_intel_agent" = "services/web-intel-agent/netsec_web_intel_agent", "netsec_control_plane" = "services/api/netsec_control_plane", "netsec_skill_service" = "services/skill-service/netsec_skill_service", "netsec_knowledge_service" = "services/knowledge-service/netsec_knowledge_service", "netsec_agent_framework" = "services/agent-framework/netsec_agent_framework" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+norecursedirs = ["ref", "runtime", "artifacts", "output", ".tmp", ".git", "node_modules"]
+addopts = "--basetemp=.tmp/pytest"

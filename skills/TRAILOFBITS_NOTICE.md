@@ -1,17 +1,18 @@
-# Trail of Bits Skills Notice
+# Trail of Bits Skill packages
 
-The following directories are copied without modification from the Trail of Bits Skills marketplace:
+The following unmodified Skill package trees are vendored from
+https://github.com/trailofbits/skills at commit
+`cfe5d7b1619e47fb5b38b7e2561dad7e5f1e89af`:
 
-- `burpsuite-project-parser/`
-- `fp-check/`
-- `insecure-defaults/`
+- `plugins/fp-check/skills/fp-check`
+- `plugins/insecure-defaults/skills/insecure-defaults`
+- `plugins/variant-analysis/skills/variant-analysis`
 
-Source: https://github.com/trailofbits/skills
+They are distributed under CC BY-SA 4.0. The full license text is retained in
+`skills/TRAILOFBITS_LICENSE`. Package files are kept unchanged so their
+provenance and upgrade path remain auditable.
 
-Pinned commit: `cfe5d7b1619e47fb5b38b7e2561dad7e5f1e89af`
-
-Copyright and authorship: Trail of Bits and the contributors identified by the upstream repository.
-
-License: Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0), https://creativecommons.org/licenses/by-sa/4.0/
-
-These packages are included to validate the NetSec Agent standard Skill discovery, Markdown rendering, package-resource indexing, progressive loading, and task-selection workflow. NetSec does not claim authorship or endorsement.
+NetSec Agent discovers these as ordinary plugin Skills. Catalog search reads
+only frontmatter metadata; `SKILL.md` and referenced resources are loaded on
+demand. A package being present does not execute its scripts or grant it new
+Tool Runtime permissions.

@@ -1,0 +1,328 @@
+{
+    "schema_version":  "netsec.knowledge_import_bundle/1",
+    "source":  {
+                   "name":  "CyberStrike",
+                   "package":  "@cyberstrike-io/cyberstrike",
+                   "version":  "1.1.15",
+                   "url":  "https://github.com/CyberStrikeus/CyberStrike",
+                   "license":  "AGPL-3.0-only"
+               },
+    "entry_count":  2504,
+    "datasets":  [
+                     {
+                         "dataset":  "mitre-enterprise",
+                         "upstream_path":  "mitre_attack",
+                         "entry_count":  691,
+                         "bundles":  [
+                                         {
+                                             "path":  "mitre-enterprise-001.txt",
+                                             "entry_count":  100,
+                                             "byte_count":  570785,
+                                             "sha256":  "9213c462d5dc1c81be371c1515bfe8ba85412684e88e5e9778095fe52ad3acca",
+                                             "recommended_source_id":  "cyberstrike.mitre-enterprise.001",
+                                             "recommended_title":  "CyberStrike mitre-enterprise 001"
+                                         },
+                                         {
+                                             "path":  "mitre-enterprise-002.txt",
+                                             "entry_count":  100,
+                                             "byte_count":  591221,
+                                             "sha256":  "44b9b1eeaec77e7f4feef6dbd8cc4b299ecdfb7b61b3403e26b3f88071c12686",
+                                             "recommended_source_id":  "cyberstrike.mitre-enterprise.002",
+                                             "recommended_title":  "CyberStrike mitre-enterprise 002"
+                                         },
+                                         {
+                                             "path":  "mitre-enterprise-003.txt",
+                                             "entry_count":  100,
+                                             "byte_count":  594339,
+                                             "sha256":  "30b05a2487ae77c8fda4c5e88934bcfa94f2ca2f6aaa5da5e6022c79941d0cb1",
+                                             "recommended_source_id":  "cyberstrike.mitre-enterprise.003",
+                                             "recommended_title":  "CyberStrike mitre-enterprise 003"
+                                         },
+                                         {
+                                             "path":  "mitre-enterprise-004.txt",
+                                             "entry_count":  100,
+                                             "byte_count":  612148,
+                                             "sha256":  "8db4879576b33435154dde8c83c8eaf1d6f21fb66b85e08bb4dd4afc45f2d828",
+                                             "recommended_source_id":  "cyberstrike.mitre-enterprise.004",
+                                             "recommended_title":  "CyberStrike mitre-enterprise 004"
+                                         },
+                                         {
+                                             "path":  "mitre-enterprise-005.txt",
+                                             "entry_count":  100,
+                                             "byte_count":  621846,
+                                             "sha256":  "d91f4e20e011834caeada3bf4d7186b06452d4d685f45e25caf1aad3c8cac756",
+                                             "recommended_source_id":  "cyberstrike.mitre-enterprise.005",
+                                             "recommended_title":  "CyberStrike mitre-enterprise 005"
+                                         },
+                                         {
+                                             "path":  "mitre-enterprise-006.txt",
+                                             "entry_count":  100,
+                                             "byte_count":  496763,
+                                             "sha256":  "dbb8180b0c7e021768150014bbda7caf91a11484cd6c59bdbb9f41c33f7aaeba",
+                                             "recommended_source_id":  "cyberstrike.mitre-enterprise.006",
+                                             "recommended_title":  "CyberStrike mitre-enterprise 006"
+                                         },
+                                         {
+                                             "path":  "mitre-enterprise-007.txt",
+                                             "entry_count":  91,
+                                             "byte_count":  444487,
+                                             "sha256":  "421e58860a321e28f529e907ac2e23502f57061465e72ab889ac32f131997b04",
+                                             "recommended_source_id":  "cyberstrike.mitre-enterprise.007",
+                                             "recommended_title":  "CyberStrike mitre-enterprise 007"
+                                         }
+                                     ]
+                     },
+                     {
+                         "dataset":  "mitre-ics",
+                         "upstream_path":  "mitre_attack_ics",
+                         "entry_count":  83,
+                         "bundles":  [
+                                         {
+                                             "path":  "mitre-ics-001.txt",
+                                             "entry_count":  83,
+                                             "byte_count":  340014,
+                                             "sha256":  "7cd66ab0678f46dafc7227c837db1d7e8c869fea3919691c3a616ea6959c7a04",
+                                             "recommended_source_id":  "cyberstrike.mitre-ics.001",
+                                             "recommended_title":  "CyberStrike mitre-ics 001"
+                                         }
+                                     ]
+                     },
+                     {
+                         "dataset":  "mitre-mobile",
+                         "upstream_path":  "mitre_attack_mobile",
+                         "entry_count":  124,
+                         "bundles":  [
+                                         {
+                                             "path":  "mitre-mobile-001.txt",
+                                             "entry_count":  100,
+                                             "byte_count":  343452,
+                                             "sha256":  "36fda2040204d1cfbd266a7f01811cb48c58a05bba129bd9a055045bc937f9bf",
+                                             "recommended_source_id":  "cyberstrike.mitre-mobile.001",
+                                             "recommended_title":  "CyberStrike mitre-mobile 001"
+                                         },
+                                         {
+                                             "path":  "mitre-mobile-002.txt",
+                                             "entry_count":  24,
+                                             "byte_count":  81257,
+                                             "sha256":  "374f8ebb58db846e6cc294e40ad43bd89feb2586ca9225dbb0c1c19a7c77c018",
+                                             "recommended_source_id":  "cyberstrike.mitre-mobile.002",
+                                             "recommended_title":  "CyberStrike mitre-mobile 002"
+                                         }
+                                     ]
+                     },
+                     {
+                         "dataset":  "nist-csf-2.0",
+                         "upstream_path":  "NIST/CSF_v2.0",
+                         "entry_count":  219,
+                         "bundles":  [
+                                         {
+                                             "path":  "nist-csf-2.0-001.txt",
+                                             "entry_count":  100,
+                                             "byte_count":  286075,
+                                             "sha256":  "506f41a6575c33e98691332fabf67bdeef6d02b8cd591d12e098798c2461e249",
+                                             "recommended_source_id":  "cyberstrike.nist-csf-2.0.001",
+                                             "recommended_title":  "CyberStrike nist-csf-2.0 001"
+                                         },
+                                         {
+                                             "path":  "nist-csf-2.0-002.txt",
+                                             "entry_count":  100,
+                                             "byte_count":  286420,
+                                             "sha256":  "be98409bc4e9eb409519160674d79fbfe40aa7098e9ede8f979bbffd620f4398",
+                                             "recommended_source_id":  "cyberstrike.nist-csf-2.0.002",
+                                             "recommended_title":  "CyberStrike nist-csf-2.0 002"
+                                         },
+                                         {
+                                             "path":  "nist-csf-2.0-003.txt",
+                                             "entry_count":  19,
+                                             "byte_count":  52535,
+                                             "sha256":  "2f5df60dbbf39ff25cd70e9429e20257e4db24fc5ff06ef43f70366e4382f02a",
+                                             "recommended_source_id":  "cyberstrike.nist-csf-2.0.003",
+                                             "recommended_title":  "CyberStrike nist-csf-2.0 003"
+                                         }
+                                     ]
+                     },
+                     {
+                         "dataset":  "nist-sp800-171-r3",
+                         "upstream_path":  "NIST/SP800-171_rev3",
+                         "entry_count":  130,
+                         "bundles":  [
+                                         {
+                                             "path":  "nist-sp800-171-r3-001.txt",
+                                             "entry_count":  100,
+                                             "byte_count":  455322,
+                                             "sha256":  "eb1c01dafc9eaa0a2f226219b827b4df89dd641d8a9ae5215426fef562393c3f",
+                                             "recommended_source_id":  "cyberstrike.nist-sp800-171-r3.001",
+                                             "recommended_title":  "CyberStrike nist-sp800-171-r3 001"
+                                         },
+                                         {
+                                             "path":  "nist-sp800-171-r3-002.txt",
+                                             "entry_count":  30,
+                                             "byte_count":  129660,
+                                             "sha256":  "1c757f5ec0eb3ebebcaa4ad2074c20e02b07df14b85571c72860a5d4e831e959",
+                                             "recommended_source_id":  "cyberstrike.nist-sp800-171-r3.002",
+                                             "recommended_title":  "CyberStrike nist-sp800-171-r3 002"
+                                         }
+                                     ]
+                     },
+                     {
+                         "dataset":  "nist-sp800-218-ssdf",
+                         "upstream_path":  "NIST/SP800-218_SSDF",
+                         "entry_count":  61,
+                         "bundles":  [
+                                         {
+                                             "path":  "nist-sp800-218-ssdf-001.txt",
+                                             "entry_count":  61,
+                                             "byte_count":  219290,
+                                             "sha256":  "a1bef0ceaf0904077e027e15d101a239a6ede2a670298a62528cb2c6cc974ae6",
+                                             "recommended_source_id":  "cyberstrike.nist-sp800-218-ssdf.001",
+                                             "recommended_title":  "CyberStrike nist-sp800-218-ssdf 001"
+                                         }
+                                     ]
+                     },
+                     {
+                         "dataset":  "nist-sp800-53-r5",
+                         "upstream_path":  "NIST/SP800-53_rev5",
+                         "entry_count":  1196,
+                         "bundles":  [
+                                         {
+                                             "path":  "nist-sp800-53-r5-001.txt",
+                                             "entry_count":  100,
+                                             "byte_count":  461836,
+                                             "sha256":  "cf403f9fc339c6fcd2c6634ab0d3f5c393aa38b0054b08ac3a9e892245d31c52",
+                                             "recommended_source_id":  "cyberstrike.nist-sp800-53-r5.001",
+                                             "recommended_title":  "CyberStrike nist-sp800-53-r5 001"
+                                         },
+                                         {
+                                             "path":  "nist-sp800-53-r5-002.txt",
+                                             "entry_count":  100,
+                                             "byte_count":  435193,
+                                             "sha256":  "653bfa2fb16e30410f2b54638a053501a33f5deb0eed99037a0313e164711736",
+                                             "recommended_source_id":  "cyberstrike.nist-sp800-53-r5.002",
+                                             "recommended_title":  "CyberStrike nist-sp800-53-r5 002"
+                                         },
+                                         {
+                                             "path":  "nist-sp800-53-r5-003.txt",
+                                             "entry_count":  100,
+                                             "byte_count":  458531,
+                                             "sha256":  "0e9f99ac897bb47d2511f8811327936e9dcb9952ef198d702c9971932dcde2a2",
+                                             "recommended_source_id":  "cyberstrike.nist-sp800-53-r5.003",
+                                             "recommended_title":  "CyberStrike nist-sp800-53-r5 003"
+                                         },
+                                         {
+                                             "path":  "nist-sp800-53-r5-004.txt",
+                                             "entry_count":  100,
+                                             "byte_count":  435797,
+                                             "sha256":  "cf244e1de0d0a51d7f61f09c1d6674f76acc7e8cfd5190f91dbdb18d65fff146",
+                                             "recommended_source_id":  "cyberstrike.nist-sp800-53-r5.004",
+                                             "recommended_title":  "CyberStrike nist-sp800-53-r5 004"
+                                         },
+                                         {
+                                             "path":  "nist-sp800-53-r5-005.txt",
+                                             "entry_count":  100,
+                                             "byte_count":  435028,
+                                             "sha256":  "bc715850ac25bf197b81679b83a5c3c850a64f926c1fd83a418807af52625067",
+                                             "recommended_source_id":  "cyberstrike.nist-sp800-53-r5.005",
+                                             "recommended_title":  "CyberStrike nist-sp800-53-r5 005"
+                                         },
+                                         {
+                                             "path":  "nist-sp800-53-r5-006.txt",
+                                             "entry_count":  100,
+                                             "byte_count":  402383,
+                                             "sha256":  "da4d72e08f1a15cb39d142d590e1bf1c4f2db366ac04fb0be3ddec0656679630",
+                                             "recommended_source_id":  "cyberstrike.nist-sp800-53-r5.006",
+                                             "recommended_title":  "CyberStrike nist-sp800-53-r5 006"
+                                         },
+                                         {
+                                             "path":  "nist-sp800-53-r5-007.txt",
+                                             "entry_count":  100,
+                                             "byte_count":  484439,
+                                             "sha256":  "d14b60ff7d14adcca531397985bb482842e34dc85ba0f6d5bc73d5d8fe3cf25e",
+                                             "recommended_source_id":  "cyberstrike.nist-sp800-53-r5.007",
+                                             "recommended_title":  "CyberStrike nist-sp800-53-r5 007"
+                                         },
+                                         {
+                                             "path":  "nist-sp800-53-r5-008.txt",
+                                             "entry_count":  100,
+                                             "byte_count":  461350,
+                                             "sha256":  "0a073c75302759ed1cca2f2288588cf066e9829e6f4e7188156e2d37b3776720",
+                                             "recommended_source_id":  "cyberstrike.nist-sp800-53-r5.008",
+                                             "recommended_title":  "CyberStrike nist-sp800-53-r5 008"
+                                         },
+                                         {
+                                             "path":  "nist-sp800-53-r5-009.txt",
+                                             "entry_count":  100,
+                                             "byte_count":  486995,
+                                             "sha256":  "a1900b4e9eb2c59228629af6af79323a942c6fb082806833e0c6270c7fc16c5c",
+                                             "recommended_source_id":  "cyberstrike.nist-sp800-53-r5.009",
+                                             "recommended_title":  "CyberStrike nist-sp800-53-r5 009"
+                                         },
+                                         {
+                                             "path":  "nist-sp800-53-r5-010.txt",
+                                             "entry_count":  100,
+                                             "byte_count":  436954,
+                                             "sha256":  "aa315a322164301a74fea53f56456aead42849c4686643c8b131767379d32099",
+                                             "recommended_source_id":  "cyberstrike.nist-sp800-53-r5.010",
+                                             "recommended_title":  "CyberStrike nist-sp800-53-r5 010"
+                                         },
+                                         {
+                                             "path":  "nist-sp800-53-r5-011.txt",
+                                             "entry_count":  100,
+                                             "byte_count":  459956,
+                                             "sha256":  "d9bee43cd8f3324ad882c5716a390116781460275de9b98eb21186e5d3a23675",
+                                             "recommended_source_id":  "cyberstrike.nist-sp800-53-r5.011",
+                                             "recommended_title":  "CyberStrike nist-sp800-53-r5 011"
+                                         },
+                                         {
+                                             "path":  "nist-sp800-53-r5-012.txt",
+                                             "entry_count":  96,
+                                             "byte_count":  433911,
+                                             "sha256":  "3ec96f00d94b8261d83ec38417407c749659e80654885ab528a45181603d9e3a",
+                                             "recommended_source_id":  "cyberstrike.nist-sp800-53-r5.012",
+                                             "recommended_title":  "CyberStrike nist-sp800-53-r5 012"
+                                         }
+                                     ]
+                     }
+                 ],
+    "web_import_defaults":  {
+                                "source_type":  "upstream",
+                                "trust_level":  "upstream_reviewed",
+                                "status":  "active",
+                                "tags":  [
+                                             "cyberstrike",
+                                             "security-standard",
+                                             "threat-knowledge"
+                                         ],
+                                "graph_extraction":  "llm_candidates_require_review"
+                            },
+    "graph_mapping_hints":  {
+                                "entity_fields":  [
+                                                      "technique_id",
+                                                      "tactic",
+                                                      "all_tactics",
+                                                      "platforms",
+                                                      "cwe_ids",
+                                                      "nist_function",
+                                                      "nist_category",
+                                                      "control_id"
+                                                  ],
+                                "relation_fields":  [
+                                                        "chains_with",
+                                                        "prerequisites"
+                                                    ],
+                                "provenance_fields":  [
+                                                          "upstream_path",
+                                                          "upstream_sha256",
+                                                          "mitre_url"
+                                                      ]
+                            },
+    "deferred_sources":  [
+                             {
+                                 "path":  "CIS_benchmarks",
+                                 "reason":  "5000 version-specific benchmark checks include obsolete operating-system releases; select current target platforms before import."
+                             },
+                             {
+                                 "path":  "mitre_attack_test",
+                                 "reason":  "Upstream test fixtures are not production Knowledge."
+                             }
+                         ]
+}

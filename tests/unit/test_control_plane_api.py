@@ -109,6 +109,45 @@ def workspace_temp_dir(prefix: str) -> Iterator[Path]:
         shutil.rmtree(root, ignore_errors=True)
 
 
+def write_recommendable_test_skill(root: Path, name: str = "web-safe-recon") -> Path:
+    skill_dir = root / name
+    skill_dir.mkdir(parents=True, exist_ok=True)
+    path = skill_dir / "SKILL.md"
+    path.write_text(
+        f"""---
+schema_version: v2.skill/1
+name: {name}
+version: 1.0.0
+kind: plugin
+status: approved
+summary: Safe reusable Web discovery pattern.
+applies_to:
+  technologies:
+    - generic-web
+  services:
+    - https
+  vulnerability_families:
+    - exposure
+  asset_types:
+    - subdomain
+  risk_modes:
+    - safe_mode
+risk: safe_mode
+evidence_requirements:
+  - Keep source evidence.
+review:
+  sanitized: true
+  reviewed_by: pytest
+---
+# Safe Web reconnaissance
+
+Keep discovery inside the approved scope and preserve source evidence.
+""",
+        encoding="utf-8",
+    )
+    return path
+
+
 def test_control_plane_host_agent_environment_uses_runtime_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     for key in (
         "NETSEC_MSF_ADAPTER",
@@ -1394,8 +1433,18 @@ def test_control_plane_api_reports_passive_discovery_tool_availability() -> None
     assert [tool["binary"] for tool in response.json()["tools"]] == ["subfinder", "amass"]
 
 
-def test_control_plane_api_lists_and_recommends_approved_skills() -> None:
-    client = TestClient(create_app())
+def test_control_plane_api_lists_and_recommends_approved_skills(tmp_path: Path) -> None:
+    skill_root = tmp_path / "skills"
+    write_recommendable_test_skill(skill_root)
+    client = TestClient(
+        create_app(
+            skill_registry=SkillRegistry(
+                skill_root,
+                plugin_root=skill_root,
+                availability_store=SkillAvailabilityStore(tmp_path / "config" / "skill-availability.json"),
+            )
+        )
+    )
 
     listed = client.get("/skills")
     recommended = client.post(
@@ -1418,8 +1467,18 @@ def test_control_plane_api_lists_and_recommends_approved_skills() -> None:
     assert "service:https" in recommended.json()["recommendations"][0]["reasons"]
 
 
-def test_control_plane_api_persists_engagement_skill_selection_for_agent_context() -> None:
-    client = TestClient(create_app())
+def test_control_plane_api_persists_engagement_skill_selection_for_agent_context(tmp_path: Path) -> None:
+    skill_root = tmp_path / "skills"
+    write_recommendable_test_skill(skill_root)
+    client = TestClient(
+        create_app(
+            skill_registry=SkillRegistry(
+                skill_root,
+                plugin_root=skill_root,
+                availability_store=SkillAvailabilityStore(tmp_path / "config" / "skill-availability.json"),
+            )
+        )
+    )
     engagement_id = "eng-skill-selection-1"
     client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
 
@@ -1602,7 +1661,19 @@ def test_control_plane_api_builds_stage1_agent_context_pack() -> None:
         runtime_root = temp_dir / "runtime-knowledge"
         registry = KnowledgeRegistry(root=temp_dir / "builtin-knowledge", extra_roots=(runtime_root,))
         catalog = KnowledgeCatalogStore(runtime_root=runtime_root, registry=registry)
-        client = TestClient(create_app(knowledge_registry=registry, knowledge_catalog_store=catalog))
+        skill_root = temp_dir / "skills"
+        write_recommendable_test_skill(skill_root)
+        client = TestClient(
+            create_app(
+                knowledge_registry=registry,
+                knowledge_catalog_store=catalog,
+                skill_registry=SkillRegistry(
+                    skill_root,
+                    plugin_root=skill_root,
+                    availability_store=SkillAvailabilityStore(temp_dir / "config" / "skill-availability.json"),
+                ),
+            )
+        )
         client.post(
             "/knowledge/sources:upsert",
             json={
@@ -2037,7 +2108,7 @@ def test_control_plane_api_forks_product_conversation_with_isolated_graph_and_co
         f"/missions/{mission_id}/skills:selection",
         json={
             "conversation_id": source_conversation_id,
-            "skill_refs": ["web-safe-recon"],
+            "skill_refs": ["recon-methodology"],
             "actor_id": "operator",
             "reason": "attach source branch Skill",
         },
@@ -2114,7 +2185,7 @@ def test_control_plane_api_forks_product_conversation_with_isolated_graph_and_co
         params={"conversation_id": fork_conversation_id},
     )
     assert inherited.status_code == 200
-    assert inherited.json()["skill_refs"] == ["web-safe-recon"]
+    assert inherited.json()["skill_refs"] == ["recon-methodology"]
     cleared = client.put(
         f"/missions/{mission_id}/skills:selection",
         json={
@@ -2129,7 +2200,7 @@ def test_control_plane_api_forks_product_conversation_with_isolated_graph_and_co
         f"/missions/{mission_id}/skills:selection",
         params={"conversation_id": source_conversation_id},
     )
-    assert original_selection.json()["skill_refs"] == ["web-safe-recon"]
+    assert original_selection.json()["skill_refs"] == ["recon-methodology"]
 
     paused = client.post(
         f"/engagements/{engagement_id}/agent-runtime/sessions/{fork_payload['session']['session_id']}:pause",
@@ -2879,6 +2950,22 @@ def test_control_plane_api_accepts_runtime_worker_report_and_releases_lease() ->
         "/engagements",
         json={"engagement_id": "eng-agent-runtime-report-1", "root_domains": ["example.test"]},
     )
+    created = client.post(
+        "/engagements/eng-agent-runtime-report-1/agent-runtime/tasks",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "worker_kind": "passive_recon",
+            "title": "Production passive recon task",
+            "objective": "Exercise worker reporting with an event-backed Agent task.",
+            "priority": 80,
+            "metadata": {
+                "source": "agent_framework_service_handler",
+                "handler_mode": "production_plan",
+                "execution_owner": "agent_worker",
+            },
+        },
+    )
+    assert created.status_code == 200
     claim = client.post(
         "/engagements/eng-agent-runtime-report-1/agent-runtime:scheduler-tick",
         json={
@@ -3411,6 +3498,23 @@ def test_control_plane_api_worker_pool_is_maintenance_only_and_cannot_compete_wi
         "/engagements/eng-agent-runtime-worker-pool-1/assets:approve",
         json={"asset_ids": [asset_id], "actor_id": "operator"},
     )
+    created = client.post(
+        "/engagements/eng-agent-runtime-worker-pool-1/agent-runtime/tasks",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "worker_kind": "web_surface",
+            "title": "Production Web surface task",
+            "objective": "Confirm maintenance dispatch never leases an Agent-owned production task.",
+            "target_asset_ids": [asset_id],
+            "priority": 80,
+            "metadata": {
+                "source": "agent_framework_service_handler",
+                "handler_mode": "production_plan",
+                "execution_owner": "agent_worker",
+            },
+        },
+    )
+    assert created.status_code == 200
 
     initial = client.get("/engagements/eng-agent-runtime-worker-pool-1/agent-runtime/worker-pool").json()
     skipped = client.post(
@@ -4155,8 +4259,11 @@ def test_control_plane_api_exposes_agent_tool_capability_catalog() -> None:
     assert all(tool["tool_interface"] == "builtin_function" for tool in payload["bootstrap_tools"])
     assert any(tool["tool_id"] == "v2_httpx_probe" for tool in payload["callable_tools"] + payload["unavailable_tools"])
     assert any(tool["tool_interface"] == "native_adapter" for tool in payload["callable_tools"] + payload["unavailable_tools"])
-    assert payload["external_mcp_servers"] == []
-    assert payload["metrics"]["external_mcp_server_count"] == 0
+    external_servers = payload["external_mcp_servers"]
+    assert {server["server_id"] for server in external_servers} == {"github-security", "cve", "osint"}
+    assert all(server["availability"] == "disabled" for server in external_servers)
+    assert all(server["expose_to_llm"] is False for server in external_servers)
+    assert payload["metrics"]["external_mcp_server_count"] == 3
     assert payload["discovery_strategy"]
     assert "optional_external_mcp_clients" in payload["tool_runtime_model"]
     assert payload["prompt_instructions"]
@@ -4179,16 +4286,38 @@ def test_control_plane_api_exposes_layered_platform_tool_inventory() -> None:
 
 
 def test_control_plane_api_exposes_knowledge_sources_and_search() -> None:
-    client = TestClient(create_app())
+    with workspace_temp_dir("api-knowledge-search") as temp_dir:
+        runtime_root = temp_dir / "runtime-knowledge"
+        registry = KnowledgeRegistry(root=temp_dir / "builtin-knowledge", extra_roots=(runtime_root,))
+        client = TestClient(
+            create_app(
+                knowledge_registry=registry,
+                knowledge_catalog_store=KnowledgeCatalogStore(runtime_root=runtime_root, registry=registry),
+            )
+        )
+        created = client.post(
+            "/knowledge/sources:upsert",
+            json={
+                "actor_id": "operator",
+                "source_id": "web-asset-intelligence-operating-principles",
+                "title": "Web Asset Intelligence Operating Principles",
+                "body": "# Web Asset Intelligence\n\nPreserve approved scope and target-bound evidence during asset discovery.",
+                "source_type": "imported_file",
+                "status": "active",
+                "trust_level": "operator_reviewed",
+                "summary": "Reviewed Web asset intelligence evidence guidance.",
+                "tags": ["web", "asset-intelligence", "evidence"],
+            },
+        )
+        sources = client.get("/knowledge/sources")
+        search = client.post("/knowledge:search", json={"query": "web asset intelligence evidence", "max_results": 3})
 
-    sources = client.get("/knowledge/sources")
-    search = client.post("/knowledge:search", json={"query": "web asset intelligence evidence", "max_results": 3})
-
-    assert sources.status_code == 200
-    assert any(source["source_id"] == "web-asset-intelligence-operating-principles" for source in sources.json()["sources"])
-    assert search.status_code == 200
-    assert search.json()["hits"]
-    assert search.json()["hits"][0]["citation"]["usage_policy"]
+        assert created.status_code == 200
+        assert sources.status_code == 200
+        assert any(source["source_id"] == "web-asset-intelligence-operating-principles" for source in sources.json()["sources"])
+        assert search.status_code == 200
+        assert search.json()["hits"]
+        assert search.json()["hits"][0]["citation"]["usage_policy"]
 
 
 def test_control_plane_api_manages_runtime_knowledge_catalog() -> None:
@@ -4306,12 +4435,19 @@ def test_control_plane_api_queues_document_ingestion_and_maintenance_publishes_i
         uploaded = client.post(
             "/knowledge/documents:upload",
             files={"file": ("durable.md", b"# Durable queue\n\nBackground ingestion publishes cited chunks.", "text/markdown")},
-            data={"actor_id": "operator", "document_id": "durable-api-queue"},
+            data={
+                "actor_id": "operator",
+                "document_id": "durable-api-queue",
+                "source_type": "upstream",
+                "trust_level": "upstream_reviewed",
+            },
         )
 
         assert uploaded.status_code == 200
         assert uploaded.json()["version"]["status"] == "uploaded"
         assert uploaded.json()["job"]["status"] == "queued"
+        assert uploaded.json()["document"]["source_type"] == "upstream"
+        assert uploaded.json()["document"]["trust_level"] == "upstream_reviewed"
         detail = client.get("/knowledge/documents/durable-api-queue")
         assert detail.status_code == 200
         assert detail.json()["jobs"][0]["status"] == "queued"
@@ -6093,7 +6229,7 @@ def test_control_plane_api_prepares_host_runs_from_approved_assets() -> None:
                 "asset_ids": [asset_id],
                 "actor_id": "operator",
                 "reason": "operator staged host run",
-                "skill_refs": ["web-safe-recon"],
+                "skill_refs": ["recon-methodology"],
                 "max_steps": 3,
             },
         )
@@ -6117,7 +6253,7 @@ def test_control_plane_api_prepares_host_runs_from_approved_assets() -> None:
                 "asset_ids": [asset_id],
                 "actor_id": "operator",
                 "reason": "operator staged host run",
-                "skill_refs": ["web-safe-recon"],
+                "skill_refs": ["recon-methodology"],
                 "max_steps": 3,
             },
         )
@@ -6127,7 +6263,7 @@ def test_control_plane_api_prepares_host_runs_from_approved_assets() -> None:
         assert prepared.status_code == 200
         assert prepared.json()["host_runs"][0]["status"] == "prepared"
         assert prepared.json()["host_runs"][0]["execution_requested"] is False
-        assert prepared.json()["host_runs"][0]["handoff"]["skill_refs"] == ["web-safe-recon"]
+        assert prepared.json()["host_runs"][0]["handoff"]["skill_refs"] == ["recon-methodology"]
         assert prepared.json()["host_runs"][0]["execution_backend"] == "langgraph_agent_worker"
         assert prepared.json()["host_runs"][0]["graph_entrypoint"] == "host_context_bootstrap"
         assert prepared.json()["execution_plans"][0]["execution_backend"] == "langgraph_agent_worker"
