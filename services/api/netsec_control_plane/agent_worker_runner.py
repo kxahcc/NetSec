@@ -51,8 +51,8 @@ class AgentWorkerRunnerConfig:
     runner_id: str = ""
     worker_id_prefix: str = "agent-worker"
     holder_id_prefix: str = "agent-worker"
-    config_path: str = "configs/runtime.example.yaml"
-    tools_path: str = "configs/tools.example.yaml"
+    config_path: str = "configs/runtime.defaults.yaml"
+    tools_path: str = "configs/tool-registry.yaml"
     model_secret_path: str = "runtime/secrets/model-provider.env"
     max_tasks: int = 1
     max_turns_per_task: int = 4

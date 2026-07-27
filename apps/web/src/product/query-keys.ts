@@ -13,6 +13,7 @@ export const netsecQueryKeys = {
     conversations: ["netsec", "global", "agent-conversations"] as const,
     passiveTools: ["netsec", "global", "tools", "passive"] as const,
     webTools: ["netsec", "global", "tools", "web"] as const,
+    toolInventory: ["netsec", "global", "tools", "inventory"] as const,
     knowledgeCatalog: ["netsec", "global", "knowledge", "catalog"] as const,
     knowledgeIndexRuns: ["netsec", "global", "knowledge", "index-runs"] as const,
     knowledgeDocuments: ["netsec", "global", "knowledge", "documents"] as const,

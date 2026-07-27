@@ -1,0 +1,257 @@
+import { useMemo } from "react";
+import { ReloadOutlined, SafetyCertificateOutlined } from "@ant-design/icons";
+import { Alert, Button, Empty, Space, Table, Tabs, Tag, Tooltip, Typography } from "antd";
+import type { TableColumnsType } from "antd";
+import { useQuery } from "@tanstack/react-query";
+
+import { api } from "../../api";
+import { netsecQueryKeys } from "../../product/query-keys";
+import type { PlatformToolInventoryItem, PlatformToolInventoryResponse } from "../../types";
+import type { SettingsPageProps } from "./settings-types";
+
+const { Text } = Typography;
+
+export function ToolRuntimeSettings({
+  L,
+  locale,
+  onOpenWorkspace,
+}: Pick<SettingsPageProps, "L" | "locale" | "onOpenWorkspace">) {
+  const inventoryQuery = useQuery({
+    queryKey: netsecQueryKeys.global.toolInventory,
+    queryFn: () => api.toolInventory() as Promise<PlatformToolInventoryResponse>,
+    refetchOnWindowFocus: true,
+    staleTime: 10_000,
+  });
+  const inventory = inventoryQuery.data;
+  const items = inventory?.items || [];
+  const metrics = inventory?.metrics || {};
+  const groups = useMemo(
+    () => ({
+      builtins: items.filter((item) => item.layer === "agent_builtin" || item.layer === "platform_service"),
+      adapters: items.filter((item) => item.layer === "native_adapter"),
+      kali: items.filter((item) => item.layer === "kali_binary"),
+      mcp: items.filter((item) => item.layer === "external_mcp"),
+    }),
+    [items],
+  );
+
+  const columns: TableColumnsType<PlatformToolInventoryItem> = [
+    {
+      title: L("settings.tools.columns.capability"),
+      dataIndex: "title",
+      key: "title",
+      width: 250,
+      render: (_, item) => (
+        <Space orientation="vertical" size={0}>
+          <Text strong ellipsis={{ tooltip: toolDisplayTitle(item, locale, L) }}>
+            {toolDisplayTitle(item, locale, L)}
+          </Text>
+          <Text type="secondary" code ellipsis={{ tooltip: item.item_id }}>{item.item_id}</Text>
+        </Space>
+      ),
+    },
+    {
+      title: L("settings.tools.columns.status"),
+      key: "status",
+      width: 150,
+      render: (_, item) => <ToolStatusTag item={item} L={L} />,
+    },
+    {
+      title: L("settings.tools.columns.runtime"),
+      key: "runtime",
+      width: 220,
+      render: (_, item) => (
+        <Space orientation="vertical" size={0}>
+          <Text>{item.binary || L("settings.tools.internal")}</Text>
+          {item.resolved_path ? (
+            <Tooltip title={item.resolved_path}>
+              <Text type="secondary" ellipsis>{item.resolved_path}</Text>
+            </Tooltip>
+          ) : null}
+        </Space>
+      ),
+    },
+    {
+      title: L("settings.tools.columns.scope"),
+      key: "scope",
+      width: 260,
+      render: (_, item) => (
+        <Space wrap size={[4, 4]}>
+          <Tag>{item.category}</Tag>
+          <Tag color={riskColor(item.risk_level)}>{riskLabel(item.risk_level, L)}</Tag>
+          {item.phases.slice(0, 2).map((phase) => <Tag key={phase}>{phase}</Tag>)}
+          {item.phases.length > 2 ? <Tag>+{item.phases.length - 2}</Tag> : null}
+        </Space>
+      ),
+    },
+    {
+      title: L("settings.tools.columns.details"),
+      key: "details",
+      width: 320,
+      render: (_, item) => (
+        <Tooltip title={toolDisplayDetails(item, locale, L)}>
+          <Text type={item.repair_hint ? "warning" : "secondary"} ellipsis>
+            {toolDisplayDetails(item, locale, L)}
+          </Text>
+        </Tooltip>
+      ),
+    },
+  ];
+
+  const table = (rows: PlatformToolInventoryItem[]) => rows.length ? (
+    <Table
+      rowKey="item_id"
+      columns={columns}
+      dataSource={rows}
+      size="middle"
+      tableLayout="fixed"
+      pagination={{ pageSize: 10, showSizeChanger: false, showLessItems: true }}
+      scroll={{ x: 1120 }}
+      className="tool-inventory-table"
+    />
+  ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={L("settings.tools.empty")} />;
+
+  return (
+    <section id="settings-tools" className="settings-domain-section tool-runtime-card">
+      <div className="settings-section-head">
+        <div>
+          <h3>{L("settings.tools.inventoryTitle")}</h3>
+          <p className="muted">{L("settings.tools.description")}</p>
+        </div>
+        <Space wrap>
+          <Button icon={<SafetyCertificateOutlined />} onClick={() => onOpenWorkspace("validation")}>
+            {L("settings.tools.deploymentCheck")}
+          </Button>
+          <Button icon={<ReloadOutlined />} loading={inventoryQuery.isFetching} onClick={() => void inventoryQuery.refetch()}>
+            {L("settings.tools.refresh")}
+          </Button>
+        </Space>
+      </div>
+
+      <div className="settings-mini-metrics">
+        <span>{metric(metrics, "builtin_callable")}/{metric(metrics, "builtin_total")} {L("settings.tools.builtins")}</span>
+        <span>{metric(metrics, "adapter_callable")}/{metric(metrics, "adapter_total")} {L("settings.tools.adapters")}</span>
+        <span>{metric(metrics, "kali_detected")}/{metric(metrics, "kali_known")} {L("settings.tools.kaliDetected")}</span>
+        <span>{metric(metrics, "external_mcp_callable")}/{metric(metrics, "external_mcp_total")} MCP</span>
+      </div>
+
+      {inventoryQuery.isError ? (
+        <Alert
+          type="error"
+          showIcon
+          title={L("settings.tools.loadFailed")}
+          description={toolInventoryError(inventoryQuery.error, L)}
+        />
+      ) : null}
+      {inventory?.warnings.length ? (
+        <Alert type="warning" showIcon title={L("settings.tools.discoveryWarnings")} description={inventory.warnings.join("\n")} />
+      ) : null}
+
+      <Tabs
+        className="tool-inventory-tabs"
+        items={[
+          { key: "builtins", label: `${L("settings.tools.builtins")} (${groups.builtins.length})`, children: table(groups.builtins) },
+          { key: "adapters", label: `${L("settings.tools.adapters")} (${groups.adapters.length})`, children: table(groups.adapters) },
+          { key: "kali", label: `${L("settings.tools.kaliBinaries")} (${groups.kali.length})`, children: table(groups.kali) },
+          { key: "mcp", label: `${L("settings.tools.externalMcp")} (${groups.mcp.length})`, children: table(groups.mcp) },
+        ]}
+      />
+
+      {inventory ? (
+        <Space wrap className="settings-form-actions">
+          <Text type="secondary">{L("settings.tools.registryPath")}: <Text code>{inventory.registry_path}</Text></Text>
+          <Text type="secondary">MCP: <Text code>{inventory.mcp_runtime_store_path}</Text></Text>
+        </Space>
+      ) : null}
+    </section>
+  );
+}
+
+const BUILTIN_TOOL_KEYS: Record<string, string> = {
+  tool_call: "toolCall",
+  tool_detail: "toolDetail",
+  prompt_get: "promptGet",
+  resource_read: "resourceRead",
+  tool_search: "toolSearch",
+  online_search: "onlineSearch",
+  credential_candidate_query: "credentialCandidateQuery",
+  knowledge_get_chunk: "knowledgeGetChunk",
+  knowledge_get_document_metadata: "knowledgeGetDocumentMetadata",
+  knowledge_get_section: "knowledgeGetSection",
+  knowledge_graph_expand: "knowledgeGraphExpand",
+  knowledge_search: "knowledgeSearch",
+  knowledge_verify_citation: "knowledgeVerifyCitation",
+  skill_load: "skillLoad",
+  skill_search: "skillSearch",
+  tool_inventory_query: "toolInventoryQuery",
+  tool_registration_enable: "toolRegistrationEnable",
+  tool_registration_propose: "toolRegistrationPropose",
+};
+
+function toolDisplayTitle(
+  item: PlatformToolInventoryItem,
+  locale: SettingsPageProps["locale"],
+  L: SettingsPageProps["L"],
+): string {
+  if (locale === "en-US") return item.title;
+  const key = BUILTIN_TOOL_KEYS[item.item_id];
+  return key ? L(`settings.tools.items.${key}.title`) : item.title;
+}
+
+function toolDisplayDetails(
+  item: PlatformToolInventoryItem,
+  locale: SettingsPageProps["locale"],
+  L: SettingsPageProps["L"],
+): string {
+  if (locale === "en-US") {
+    return item.repair_hint || item.notes || L("settings.tools.noAdditionalDetails");
+  }
+  if (item.repair_hint) {
+    return item.availability === "missing"
+      ? L("settings.tools.details.missingDependency", { binary: item.binary })
+      : L("settings.tools.details.needsReview");
+  }
+  const key = BUILTIN_TOOL_KEYS[item.item_id];
+  if (key) return L(`settings.tools.items.${key}.description`);
+  if (item.layer === "native_adapter") return L("settings.tools.details.nativeAdapter");
+  if (item.layer === "kali_binary") {
+    return item.registered
+      ? L("settings.tools.details.registeredBinary", { count: item.tool_ids.length })
+      : L("settings.tools.details.unregisteredBinary");
+  }
+  if (item.layer === "external_mcp") return L("settings.tools.details.externalMcp");
+  return L("settings.tools.noAdditionalDetails");
+}
+
+function ToolStatusTag({ item, L }: { item: PlatformToolInventoryItem; L: SettingsPageProps["L"] }) {
+  if (item.availability === "missing") return <Tag color="error">{L("settings.tools.status.missing")}</Tag>;
+  if (item.availability === "invalid") return <Tag color="error">{L("settings.tools.status.invalid")}</Tag>;
+  if (item.availability === "disabled") return <Tag>{L("settings.tools.status.disabled")}</Tag>;
+  if (!item.registered) return <Tag color="warning">{L("settings.tools.status.unregistered")}</Tag>;
+  if (item.callable) return <Tag color="success">{L("settings.tools.status.callable")}</Tag>;
+  if (item.availability === "internal") return <Tag color="processing">{L("settings.tools.status.internal")}</Tag>;
+  return <Tag color="warning">{L("settings.tools.status.detected")}</Tag>;
+}
+
+function metric(metrics: Record<string, string | number | boolean>, name: string): number {
+  const value = Number(metrics[name] || 0);
+  return Number.isFinite(value) ? value : 0;
+}
+
+function riskColor(risk: string): string {
+  if (risk === "critical") return "magenta";
+  if (risk === "high") return "red";
+  if (risk === "medium") return "orange";
+  return "blue";
+}
+
+function riskLabel(risk: string, L: SettingsPageProps["L"]): string {
+  const normalized = ["low", "medium", "high", "critical"].includes(risk) ? risk : "unknown";
+  return L(`settings.tools.risk.${normalized}`);
+}
+
+function toolInventoryError(error: unknown, L: SettingsPageProps["L"]): string {
+  const message = String(error || "");
+  if (/not found|404/i.test(message)) return L("settings.tools.restartControlPlane");
+  return L("settings.tools.loadFailedDetail");
+}

@@ -277,7 +277,7 @@ def build_readiness_summary(
                     "Phase-scoped callable tools",
                     "ok" if agent_tool_catalog_check["callable_tool_count"] else "warn",
                     agent_tool_catalog_check["callable_summary"],
-                    remediation="Refresh configs/tools.example.yaml, install missing Kali tools, or adjust the active Agent phase/safety envelope.",
+                    remediation="Refresh configs/tool-registry.yaml, install missing Kali tools, or adjust the active Agent phase/safety envelope.",
                     metadata=agent_tool_catalog_check["callable_metadata"],
                 ),
                 _check(

@@ -9,8 +9,8 @@ RUNNER_ID="${NETSEC_V2_AGENT_WORKER_RUNNER_ID:-agent-worker-$(hostname)-$ENGAGEM
 INTERVAL="${NETSEC_V2_AGENT_WORKER_INTERVAL:-2}"
 MAX_TASKS="${NETSEC_V2_AGENT_WORKER_MAX_TASKS:-0}"
 MAX_TURNS="${NETSEC_V2_AGENT_WORKER_MAX_TURNS:-6}"
-RUNTIME_CONFIG="${NETSEC_V2_RUNTIME_CONFIG:-configs/runtime.example.yaml}"
-TOOLS_PATH="${NETSEC_V2_TOOLS_PATH:-configs/tools.example.yaml}"
+RUNTIME_CONFIG="${NETSEC_V2_RUNTIME_CONFIG:-configs/runtime.defaults.yaml}"
+TOOLS_PATH="${NETSEC_V2_TOOLS_PATH:-configs/tool-registry.yaml}"
 SECRET_PATH="${NETSEC_V2_MODEL_SECRET_PATH:-runtime/secrets/model-provider.env}"
 REASON="${NETSEC_V2_AGENT_WORKER_REASON:-systemd agent worker tool-loop}"
 

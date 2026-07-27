@@ -61,8 +61,8 @@ from agent.ui.workbench import run_textual_workbench
 from agent.ui.wizard import options_to_run_kwargs, run_start_wizard
 
 
-DEFAULT_CONFIG = "configs/runtime.example.yaml"
-DEFAULT_TOOLS = "configs/tools.example.yaml"
+DEFAULT_CONFIG = "configs/runtime.defaults.yaml"
+DEFAULT_TOOLS = "configs/tool-registry.yaml"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1083,7 +1083,7 @@ def _cmd_tool_runtime_inspection(args: argparse.Namespace, *, legacy_mcp: bool) 
                 print(f"- {item.get('tool_id')}: {item.get('description')}")
         print("")
         print("Native adapters:")
-        for item in manifest.get("registered_native_tools", [])[:12]:
+        for item in manifest.get("registered_native_tools", []):
             if isinstance(item, dict):
                 print(
                     f"- {item.get('tool_id')} "

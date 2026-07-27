@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import json
 from pathlib import Path
@@ -390,7 +390,7 @@ llm:
     provider = _FakeProvider()
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=provider,
@@ -402,7 +402,7 @@ llm:
     assert main(["--config", str(config), "runs", "verify", run_id]) == 0
     assert main(["--config", str(config), "runs", "bundle", run_id]) == 0
     assert (tmp_path / "runs" / f"{run_id}.zip").exists()
-    assert main(["--config", str(config), "--tools", "configs/tools.example.yaml", "doctor", "--json"]) in {0, 2}
+    assert main(["--config", str(config), "--tools", "configs/tool-registry.yaml", "doctor", "--json"]) in {0, 2}
 
 
 def test_doctor_treats_internal_tools_as_built_in(tmp_path: Path, capsys) -> None:
@@ -431,7 +431,7 @@ llm:
         encoding="utf-8",
     )
 
-    assert main(["--config", str(config), "--tools", "configs/tools.example.yaml", "doctor", "--json"]) in {0, 2}
+    assert main(["--config", str(config), "--tools", "configs/tool-registry.yaml", "doctor", "--json"]) in {0, 2}
     payload = json.loads(capsys.readouterr().out)
     rows = {row["id"]: row for row in payload["tools"]}
     for tool_id in {
@@ -650,7 +650,7 @@ llm:
 
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         confirmed=False,
         planner="deepseek",
@@ -724,7 +724,7 @@ llm:
 
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         confirmed=False,
         planner="deepseek",
@@ -940,7 +940,7 @@ llm:
     provider = _FakeProvider()
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=provider,
@@ -987,7 +987,7 @@ llm:
     provider = _FakeProvider()
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=provider,
@@ -1031,7 +1031,7 @@ llm:
     provider = _FakeProvider()
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=provider,
@@ -1073,7 +1073,7 @@ llm:
     provider = _FakeProvider()
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=provider,
@@ -1123,7 +1123,7 @@ llm:
     provider = _FakeProvider()
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=provider,
@@ -1165,7 +1165,7 @@ llm:
     )
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=_FakeProvider(),
@@ -1214,7 +1214,7 @@ llm:
     provider = _FakeProvider()
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=provider,
@@ -1309,7 +1309,7 @@ llm:
     )
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=_FakeProvider(),
@@ -1437,7 +1437,7 @@ llm:
 
     assert main(["--config", str(config), "workbench", "--run-id", "run-1"]) == 0
     assert called["config_path"] == str(config)
-    assert str(called["tools_path"]).endswith("configs/tools.example.yaml")
+    assert str(called["tools_path"]).endswith("configs/tool-registry.yaml")
     assert str(called["output_root"]).endswith("runs")
     assert called["run_id"] == "run-1"
 
@@ -1526,7 +1526,7 @@ def test_context_and_recap_use_structured_skill_recommendations() -> None:
             }
         ],
     )
-    registry = ToolRegistry.from_file("configs/tools.example.yaml")
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
     context = build_runtime_context(state, Scope(("192.168.78.130",)), registry)
     recap = build_session_recap(state)
 

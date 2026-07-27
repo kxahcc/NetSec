@@ -31,8 +31,8 @@ class ServerSettings(BaseModel):
     auth_enabled: bool = False
     database_url: str | None = None
     langgraph_checkpoint_uri: str | None = None
-    runtime_config_path: str = "configs/runtime.example.yaml"
-    tools_path: str = "configs/tools.example.yaml"
+    runtime_config_path: str = "configs/runtime.defaults.yaml"
+    tools_path: str = "configs/tool-registry.yaml"
     model_defaults: ModelProviderDefaults = Field(default_factory=ModelProviderDefaults)
     model_config_path: str = "runtime/config/model-provider.json"
     model_secret_path: str = "runtime/secrets/model-provider.env"

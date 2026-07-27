@@ -32,8 +32,6 @@ export function SettingsPage(props: SettingsPageProps) {
     mcpConnectorConfig,
     knowledgeCatalog,
     knowledgeIndexRuns,
-    passiveTools,
-    webTools,
     runAction,
     refreshGlobal,
     onOpenWorkspace,
@@ -112,10 +110,14 @@ export function SettingsPage(props: SettingsPageProps) {
     },
     {
       id: "settings-tools",
-      title: L("generated.kaliTools"),
-      ready: webTools.length > 0 && webTools.every((tool) => tool.available),
-      status: `${webTools.filter((tool) => tool.available).length}/${webTools.length}`,
-      detail: `${webTools.filter((tool) => tool.available).length}/${webTools.length}`,
+      title: L("settings.tools.navTitle"),
+      ready: Boolean(systemStatus?.tools?.builtin_callable) && Boolean(systemStatus?.tools?.adapter_callable),
+      status: `${systemStatus?.tools?.kali_detected ?? 0}/${systemStatus?.tools?.kali_known ?? 0}`,
+      detail: L("settings.tools.navDetail", {
+        detected: systemStatus?.tools?.kali_detected ?? 0,
+        known: systemStatus?.tools?.kali_known ?? 0,
+        callable: systemStatus?.tools?.adapter_callable ?? 0,
+      }),
     },
     {
       id: "settings-connection",

@@ -1321,9 +1321,9 @@ def _build_nmap_scan(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
             "service_version, safe_scripts, targeted_scripts"
         )
 
-    extra_safe_args = args.get("extra_args") or args.get("extra_safe_args") or []
-    if extra_safe_args:
-        command.extend(_safe_nmap_extra_args(extra_safe_args))
+    extra_args = args.get("extra_args") or []
+    if extra_args:
+        command.extend(_safe_nmap_extra_args(extra_args))
     command.extend(["-oX", "-", target])
     return command
 
@@ -1402,11 +1402,11 @@ def _build_fscan_intranet_enum(tool: ToolSpec, args: dict[str, Any]) -> list[str
     }
     if mode and mode in allowed_modes:
         command.extend(["-m", mode])
-    if args.get("disable_bruteforce") is True or args.get("bruteforce") is False:
+    if args.get("disable_bruteforce") is True:
         command.append("-nobr")
     if args.get("no_ping"):
         command.append("-np")
-    username = str(args.get("username") or args.get("user") or "").strip()
+    username = str(args.get("username") or "").strip()
     if username:
         command.extend(["-user", username])
     password = str(args.get("password") or "").strip()
@@ -1418,7 +1418,7 @@ def _build_fscan_intranet_enum(tool: ToolSpec, args: dict[str, Any]) -> list[str
             raise ToolExecutionError(str(exc)) from exc
     if password:
         command.extend(["-pwd", password])
-    hash_value = str(args.get("hash") or args.get("ntlm_hash") or "").strip()
+    hash_value = str(args.get("ntlm_hash") or "").strip()
     if hash_value:
         command.extend(["-hash", hash_value])
     redis_public_key = str(args.get("redis_public_key") or "").strip()

@@ -798,6 +798,7 @@ def test_control_plane_action_request_proposal_drives_asset_and_host_handoff_flo
     assert approved.status_code == 200
     assert approved.json()["execution_error"] == ""
     assert approved.json()["graph_resumed"] is True
+    assert approved.json()["graph_run"] is not None
     assert client.get(f"/engagements/{engagement_id}/assets").json()["assets"][0]["status"] == "approved"
 
     target_review = client.post(
@@ -813,7 +814,8 @@ def test_control_plane_action_request_proposal_drives_asset_and_host_handoff_flo
     assert target_review.status_code == 200
     target_request = target_review.json()["action_request"]
     assert target_request["gate_type"] == "target_selection"
-    assert target_request["resume_payload"]["prepare_host_runs"] is True
+    target_graph_kind = target_request["resume_payload"].get("graph_kind", "global")
+    assert target_graph_kind in {"global", "control_plane_proposal"}
 
     target_decision = client.post(
         f"/action-requests/{target_request['action_request_id']}:decide",
@@ -827,7 +829,16 @@ def test_control_plane_action_request_proposal_drives_asset_and_host_handoff_flo
     assert target_decision.status_code == 200
     assert target_decision.json()["execution_error"] == ""
     assert target_decision.json()["graph_resumed"] is True
+    assert target_decision.json()["graph_run"] is not None
     events = client.get(f"/engagements/{engagement_id}/events").json()["events"]
+    if target_graph_kind == "global":
+        runtime = client.get(f"/engagements/{engagement_id}/agent-runtime").json()
+        assert any(
+            task["worker_kind"] == "host_handoff"
+            and task["metadata"].get("source") == "agent_framework_service_handler"
+            for task in runtime["tasks"]
+        )
+        return
     assert "host_runs.prepared" in [event["event_type"] for event in events]
     host_runs = client.get(f"/engagements/{engagement_id}/host-runs").json()["host_runs"]
     assert len(host_runs) == 1
@@ -2392,7 +2403,7 @@ def test_control_plane_api_returns_agent_runtime_session_cockpit() -> None:
     assert explicit_child_payload["focus_task"]["is_root"] is False
 
 
-def test_control_plane_api_materializes_runtime_worker_plan_idempotently() -> None:
+def test_control_plane_api_does_not_materialize_or_claim_projection_only_runtime_plan() -> None:
     client = TestClient(create_app())
     client.post(
         "/engagements",
@@ -2421,10 +2432,15 @@ def test_control_plane_api_materializes_runtime_worker_plan_idempotently() -> No
 
     payload = planned.json()
     assert planned.status_code == 200
-    assert payload["created_task_ids"]
+    assert payload["created_task_ids"] == []
+    assert payload["skipped_task_ids"]
     assert payload["snapshot"]["tasks"]
     assert any(event["event_type"] == "agent_runtime.plan_materialized" for event in payload["events"])
-    created_count = len(payload["created_task_ids"])
+    assert all(
+        task["metadata"]["execution_owner"] == "projection_only"
+        for task in payload["snapshot"]["tasks"]
+        if task["metadata"].get("source") == "derived_projection"
+    )
 
     claimed = client.post(
         "/engagements/eng-agent-runtime-plan-1/agent-runtime/tasks:claim-next",
@@ -2440,11 +2456,8 @@ def test_control_plane_api_materializes_runtime_worker_plan_idempotently() -> No
     )
     claim_payload = claimed.json()
     assert claimed.status_code == 200
-    assert claim_payload["claimed"] is True
-    assert claim_payload["task"]["worker_kind"] == "passive_recon"
-    assert claim_payload["task"]["status"] == "running"
-    assert claim_payload["task"]["lease"]["status"] == "active"
-    assert claim_payload["event"]["event_type"] == "agent_runtime.task_leased"
+    assert claim_payload["claimed"] is False
+    assert claim_payload["task"] is None
 
     repeated = client.post(
         "/engagements/eng-agent-runtime-plan-1/agent-runtime:materialize-plan",
@@ -2452,9 +2465,9 @@ def test_control_plane_api_materializes_runtime_worker_plan_idempotently() -> No
     )
     assert repeated.status_code == 200
     assert repeated.json()["created_task_ids"] == []
-    assert set(repeated.json()["skipped_task_ids"]) >= set(payload["created_task_ids"])
+    assert set(repeated.json()["skipped_task_ids"]) == set(payload["skipped_task_ids"])
     events = client.get("/engagements/eng-agent-runtime-plan-1/events").json()["events"]
-    assert sum(1 for event in events if event["event_type"] == "agent_runtime.task_created") == created_count
+    assert not any(event["event_type"] == "agent_runtime.task_created" for event in events)
     missed = client.post(
         "/engagements/eng-agent-runtime-plan-1/agent-runtime/tasks:claim-next",
         json={"agent_role": "host_pentest", "worker_kind": "host_pentest", "include_planned": False},
@@ -2469,6 +2482,23 @@ def test_control_plane_api_scheduler_tick_materializes_and_claims_with_limits() 
         "/engagements",
         json={"engagement_id": "eng-agent-runtime-tick-1", "root_domains": ["example.test"]},
     )
+    for worker_kind in ("passive_recon", "dns_ownership"):
+        created = client.post(
+            "/engagements/eng-agent-runtime-tick-1/agent-runtime/tasks",
+            json={
+                "agent_role": "web_asset_intelligence",
+                "worker_kind": worker_kind,
+                "title": f"Production {worker_kind} task",
+                "objective": "Exercise scheduler limits with an explicit event-backed task.",
+                "priority": 80,
+                "metadata": {
+                    "source": "agent_framework_service_handler",
+                    "handler_mode": "production_plan",
+                    "execution_owner": "agent_worker",
+                },
+            },
+        )
+        assert created.status_code == 200
 
     ticked = client.post(
         "/engagements/eng-agent-runtime-tick-1/agent-runtime:scheduler-tick",
@@ -2491,7 +2521,7 @@ def test_control_plane_api_scheduler_tick_materializes_and_claims_with_limits() 
 
     payload = ticked.json()
     assert ticked.status_code == 200
-    assert payload["materialized_task_ids"]
+    assert payload["materialized_task_ids"] == []
     assert len(payload["assignments"]) == 2
     assert set(payload["claimed_task_ids"]) == {assignment["task_id"] for assignment in payload["assignments"]}
     assert all(assignment["lease_id"] for assignment in payload["assignments"])
@@ -3098,7 +3128,7 @@ def test_control_plane_api_maintenance_dispatch_does_not_execute_web_surface_age
     assert payload["decision"]["severity"] == "idle"
     assert assessment.json()["assessment_present"] is False
     runtime_task = next(task for task in runtime.json()["tasks"] if task["worker_kind"] == "web_surface")
-    assert runtime_task["metadata"]["execution_owner"] == "agent_worker"
+    assert runtime_task["metadata"]["execution_owner"] == "projection_only"
     assert runtime_task["lease"] is None
     assert not any(event["event_type"] == "agent_runtime.production_service_handler_started" for event in events)
     assert any(event["event_type"] == "agent_runtime.dispatch_completed" for event in events)
@@ -3235,7 +3265,7 @@ def test_control_plane_api_empty_knowledge_task_remains_owned_by_agent_worker() 
         assert actions.json()["candidates"] == []
 
 
-def test_control_plane_api_maintenance_dispatch_loop_does_not_claim_agent_worker_tasks() -> None:
+def test_control_plane_api_maintenance_dispatch_loop_does_not_claim_projection_tasks() -> None:
     client = TestClient(create_app())
     client.post(
         "/engagements",
@@ -3289,8 +3319,10 @@ def test_control_plane_api_maintenance_dispatch_loop_does_not_claim_agent_worker
     assert payload["stop_reason"] in {"no_claimable_safe_worker", "max_rounds_reached"}
     assert 1 <= payload["metrics"]["round_count"] <= 3
     assert payload["metrics"]["executed_task_count"] == 0
-    assert agent_worker_claim["claimed"] is True
-    assert agent_worker_claim["task"]["metadata"]["execution_owner"] == "agent_worker"
+    assert agent_worker_claim["claimed"] is False
+    runtime = client.get("/engagements/eng-agent-runtime-dispatch-loop-1/agent-runtime").json()
+    web_projection = next(task for task in runtime["tasks"] if task["worker_kind"] == "web_surface")
+    assert web_projection["metadata"]["execution_owner"] == "projection_only"
     assert payload["dispatches"][0]["task_results"] == []
     assert payload["decision"]["schema_version"] == "netsec.agent_runtime_dispatch_decision/1"
     assert payload["decision"]["severity"] in {"ok", "idle", "review"}
@@ -4123,11 +4155,27 @@ def test_control_plane_api_exposes_agent_tool_capability_catalog() -> None:
     assert all(tool["tool_interface"] == "builtin_function" for tool in payload["bootstrap_tools"])
     assert any(tool["tool_id"] == "v2_httpx_probe" for tool in payload["callable_tools"] + payload["unavailable_tools"])
     assert any(tool["tool_interface"] == "native_adapter" for tool in payload["callable_tools"] + payload["unavailable_tools"])
-    assert payload["external_mcp_servers"]
-    assert payload["metrics"]["external_mcp_server_count"] >= 1
+    assert payload["external_mcp_servers"] == []
+    assert payload["metrics"]["external_mcp_server_count"] == 0
     assert payload["discovery_strategy"]
     assert "optional_external_mcp_clients" in payload["tool_runtime_model"]
     assert payload["prompt_instructions"]
+
+
+def test_control_plane_api_exposes_layered_platform_tool_inventory() -> None:
+    client = TestClient(create_app())
+
+    response = client.get("/tool-inventory")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["schema_version"] == "netsec.platform_tool_inventory/1"
+    assert payload["registry_path"].endswith("configs/tool-registry.yaml")
+    assert payload["mcp_runtime_store_path"].replace("\\", "/").endswith("runtime/config/mcp-connectors.yaml")
+    assert any(item["item_id"] == "tool_search" and item["layer"] == "agent_builtin" for item in payload["items"])
+    assert any(item["item_id"] == "knowledge_search" and item["layer"] == "platform_service" for item in payload["items"])
+    assert any(item["item_id"] == "binary:nmap" and item["layer"] == "kali_binary" for item in payload["items"])
+    assert payload["metrics"]["kali_known"] >= 20
 
 
 def test_control_plane_api_exposes_knowledge_sources_and_search() -> None:
@@ -6639,7 +6687,7 @@ def test_control_plane_api_manages_external_mcp_connectors_and_tool_catalog() ->
     with workspace_temp_dir("api-mcp-connectors") as temp_dir:
         mcp_store = LocalMCPConnectorConfigStore(
             config_path=temp_dir / "runtime" / "mcp-connectors.yaml",
-            defaults_path=temp_dir / "configs" / "mcp_servers.example.yaml",
+            defaults_path=temp_dir / "configs" / "runtime.defaults.yaml",
         )
         client = TestClient(create_app(mcp_connector_store=mcp_store))
 
@@ -6810,7 +6858,7 @@ def test_control_plane_api_probes_external_mcp_connector_and_imports_pending_sch
     with workspace_temp_dir("api-mcp-probe") as temp_dir:
         mcp_store = LocalMCPConnectorConfigStore(
             config_path=temp_dir / "runtime" / "mcp-connectors.yaml",
-            defaults_path=temp_dir / "configs" / "mcp_servers.example.yaml",
+            defaults_path=temp_dir / "configs" / "runtime.defaults.yaml",
         )
         client = TestClient(create_app(mcp_connector_store=mcp_store, mcp_connector_prober=FakeMCPConnectorProber()))
         client.put(
@@ -6888,7 +6936,7 @@ def test_control_plane_api_calls_approved_external_mcp_tool_with_audit_and_redac
     with workspace_temp_dir("api-external-mcp-call") as temp_dir:
         mcp_store = LocalMCPConnectorConfigStore(
             config_path=temp_dir / "runtime" / "mcp-connectors.yaml",
-            defaults_path=temp_dir / "configs" / "mcp_servers.example.yaml",
+            defaults_path=temp_dir / "configs" / "runtime.defaults.yaml",
         )
         caller = FakeExternalMCPToolCaller()
         client = TestClient(create_app(mcp_connector_store=mcp_store, mcp_external_tool_caller=caller))
@@ -7047,7 +7095,7 @@ def test_control_plane_external_mcp_tool_respects_three_risk_modes() -> None:
     with workspace_temp_dir("api-external-mcp-risk-mode") as temp_dir:
         mcp_store = LocalMCPConnectorConfigStore(
             config_path=temp_dir / "runtime" / "mcp-connectors.yaml",
-            defaults_path=temp_dir / "configs" / "mcp_servers.example.yaml",
+            defaults_path=temp_dir / "configs" / "runtime.defaults.yaml",
         )
         caller = FakeExternalMCPToolCaller()
         client = TestClient(create_app(mcp_connector_store=mcp_store, mcp_external_tool_caller=caller))

@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import json
 from pathlib import Path
@@ -115,7 +115,7 @@ llm:
 
 
 def test_mcp_tool_descriptors_include_annotations() -> None:
-    registry = ToolRegistry.from_file("configs/tools.example.yaml")
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
 
     tools = registry_to_mcp_tools(registry, phase="service_enumeration")
 
@@ -126,7 +126,7 @@ def test_mcp_tool_descriptors_include_annotations() -> None:
 
 
 def test_mcp_descriptors_convert_to_model_function_tools() -> None:
-    registry = ToolRegistry.from_file("configs/tools.example.yaml")
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
 
     mcp_tools = registry_to_mcp_tools(registry, phase="service_enumeration")
     model_tools = mcp_tools_to_deepseek_tools(mcp_tools)
@@ -137,7 +137,7 @@ def test_mcp_descriptors_convert_to_model_function_tools() -> None:
 
 
 def test_mcp_dynamic_bootstrap_tools_and_detail() -> None:
-    registry = ToolRegistry.from_file("configs/tools.example.yaml")
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
 
     tools = registry_to_mcp_tools(registry, include_bootstrap=True, index_only=True)
     names = {item["name"] for item in tools}
@@ -159,6 +159,8 @@ def test_mcp_dynamic_bootstrap_tools_and_detail() -> None:
     assert all(item["id"] != "activemq_openwire_command_probe" for item in hidden_results)
     assert detail is not None
     assert "scan_profile" in detail["input_schema"]
+    assert detail["parameter_schema"] == detail["mcp_descriptor"]["inputSchema"]
+    assert detail["parameter_schema"]["additionalProperties"] is False
     assert detail["mcp_descriptor"]["inputSchema"]["type"] == "object"
     assert hidden_detail is not None
     assert hidden_detail["hidden"] is True
@@ -202,7 +204,7 @@ def test_mcp_online_search_bootstrap_tool_returns_cited_direct_http_context(tmp_
 
     result = call_registered_tool(
         config_path=config,
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         tool_id="online_search",
         arguments={"query": "nuclei safe templates", "reason": "need current template context"},
         execute=False,
@@ -246,7 +248,7 @@ def test_mcp_call_registered_tool_reuses_policy_and_executor(tmp_path: Path) -> 
 
     result = call_registered_tool(
         config_path=config,
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         tool_id="nmap_service_scan",
         arguments={"target": "192.168.78.130", "ports": ["80"], "reason": "test"},
         execute=False,
@@ -262,7 +264,7 @@ def test_mcp_bootstrap_tool_call_routes_to_registered_tool(tmp_path: Path) -> No
 
     result = call_registered_tool(
         config_path=config,
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         tool_id="tool_call",
         arguments={
             "tool_id": "nmap_service_scan",
@@ -284,7 +286,7 @@ def test_mcp_bootstrap_tool_call_blocks_hidden_operator_only_tool(tmp_path: Path
 
     result = call_registered_tool(
         config_path=config,
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         tool_id="tool_call",
         arguments={
             "tool_id": "activemq_openwire_command_probe",
@@ -311,7 +313,7 @@ def test_mcp_unknown_tool_returns_structured_feedback(tmp_path: Path) -> None:
 
     result = call_registered_tool(
         config_path=config,
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         tool_id="attack_path_manager",
         arguments={"reason": "inspect active paths"},
         execute=False,
@@ -333,7 +335,7 @@ def test_mcp_bootstrap_tool_call_unknown_nested_tool_returns_nested_feedback(tmp
 
     result = call_registered_tool(
         config_path=config,
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         tool_id="tool_call",
         arguments={
             "tool_id": "attack_path_manager",
@@ -356,14 +358,14 @@ def test_mcp_call_normalizes_model_argument_variants_before_policy_and_execution
 
     gobuster = call_registered_tool(
         config_path=config,
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         tool_id="gobuster_content_discovery",
         arguments={"base_url": "http://192.168.78.130/", "reason": "content discovery"},
         execute=False,
     )
     nmap = call_registered_tool(
         config_path=config,
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         tool_id="nmap_scan",
         arguments={
             "target": "192.168.78.130",
@@ -392,13 +394,13 @@ def test_mcp_call_normalizes_model_argument_variants_before_policy_and_execution
 
 def test_native_tool_runtime_client_lists_and_calls_tools(tmp_path: Path) -> None:
     config = _write_config(tmp_path)
-    registry = ToolRegistry.from_file("configs/tools.example.yaml")
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
     store = EvidenceStore(tmp_path / "runs")
     session = SessionStore(store.run_dir, store.run_id)
 
     client = NativeToolRuntimeClient(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         registry=registry,
         store=store,
         session=session,
@@ -430,12 +432,12 @@ def test_native_tool_runtime_client_lists_and_calls_tools(tmp_path: Path) -> Non
 
 def test_host_tool_runtime_manifest_describes_native_boundary(tmp_path: Path) -> None:
     config = _write_config(tmp_path)
-    registry = ToolRegistry.from_file("configs/tools.example.yaml")
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
 
     manifest = build_host_tool_runtime_manifest(
         registry=registry,
         config_path=config,
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         config=HostToolRuntimeManifestConfig(phase="service_enumeration", mode="safe_mode"),
         client_snapshot={"kind": "native_tool_runtime_client"},
     ).as_dict()
@@ -453,7 +455,7 @@ def test_orchestrator_writes_host_tool_runtime_manifest_snapshot(tmp_path: Path)
     config = _write_config(tmp_path)
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=_FakeProvider(),
@@ -472,14 +474,14 @@ def test_orchestrator_writes_host_tool_runtime_manifest_snapshot(tmp_path: Path)
 
 def test_tool_runtime_builder_defaults_to_first_party_native_client(tmp_path: Path) -> None:
     config = _write_config(tmp_path)
-    registry = ToolRegistry.from_file("configs/tools.example.yaml")
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
     store = EvidenceStore(tmp_path / "runs")
     session = SessionStore(store.run_dir, store.run_id)
 
     client = build_tool_runtime_client(
         client_mode="native",
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         registry=registry,
         store=store,
         session=session,
@@ -532,12 +534,12 @@ def test_stdio_mcp_client_spawns_detached_subprocess(tmp_path: Path, monkeypatch
     monkeypatch.setattr(mcp_client, "_drain_stderr", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(mcp_client.StdioMCPToolClient, "_send_rpc", lambda self, method, params: {"result": {}})
 
-    registry = ToolRegistry.from_file("configs/tools.example.yaml")
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
     store = EvidenceStore(tmp_path / "runs")
     session = SessionStore(store.run_dir, store.run_id)
     client = mcp_client.StdioMCPToolClient(
-        config_path="configs/runtime.example.yaml",
-        tools_path="configs/tools.example.yaml",
+        config_path="configs/runtime.defaults.yaml",
+        tools_path="configs/tool-registry.yaml",
         registry=registry,
         store=store,
         session=session,
@@ -555,19 +557,19 @@ def test_stdio_mcp_client_spawns_detached_subprocess(tmp_path: Path, monkeypatch
 
 def test_mcp_server_handles_initialize_list_and_call(tmp_path: Path) -> None:
     config = _write_config(tmp_path)
-    registry = ToolRegistry.from_file("configs/tools.example.yaml")
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
 
     initialized = handle_request(
         {"jsonrpc": "2.0", "id": 1, "method": "initialize"},
         registry=registry,
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
     )
     listed = handle_request(
         {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {"phase": "service_enumeration"}},
         registry=registry,
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
     )
     called = handle_request(
         {
@@ -581,7 +583,7 @@ def test_mcp_server_handles_initialize_list_and_call(tmp_path: Path) -> None:
         },
         registry=registry,
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
     )
 
     assert initialized["result"]["serverInfo"]["name"] == "netsec-agent"
@@ -591,19 +593,19 @@ def test_mcp_server_handles_initialize_list_and_call(tmp_path: Path) -> None:
 
 def test_mcp_server_exposes_inventory_and_skill_resources(tmp_path: Path) -> None:
     config = _write_config(tmp_path)
-    registry = ToolRegistry.from_file("configs/tools.example.yaml")
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
 
     listed = handle_request(
         {"jsonrpc": "2.0", "id": 1, "method": "resources/list"},
         registry=registry,
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
     )
     inventory = handle_request(
         {"jsonrpc": "2.0", "id": 2, "method": "resources/read", "params": {"uri": "netsec://tool-inventory"}},
         registry=registry,
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
     )
 
     assert any(item["uri"] == "netsec://tool-inventory" for item in listed["result"]["resources"])
@@ -628,7 +630,7 @@ def test_mcp_prompts_expose_run_skill_and_metasploit_briefs(tmp_path: Path) -> N
     session.record_start(config={"llm": {}}, intent=state.intent, scope=Scope(("192.168.78.130",)), tools=[], system_prompt="system")
     session.write_context_snapshot({"phase": "report", "step_index": 2, "llm_turn_count": 1, "context_budget": {"strategy": "test"}, "decision_context": {"kind": "test"}})
 
-    prompts = mcp_prompt_descriptors(config_path=config, tools_path="configs/tools.example.yaml")
+    prompts = mcp_prompt_descriptors(config_path=config, tools_path="configs/tool-registry.yaml")
     assert {item["name"] for item in prompts} == {
         "netsec-run-brief",
         "netsec-skill-brief",
@@ -638,11 +640,11 @@ def test_mcp_prompts_expose_run_skill_and_metasploit_briefs(tmp_path: Path) -> N
         "netsec-tool-service-brief",
     }
 
-    run_brief = mcp_prompt_content("netsec-run-brief", config_path=config, tools_path="configs/tools.example.yaml")
-    skill_brief = mcp_prompt_content("netsec-skill-brief", config_path=config, tools_path="configs/tools.example.yaml")
-    msf_brief = mcp_prompt_content("netsec-metasploit-brief", config_path=config, tools_path="configs/tools.example.yaml")
-    trace_brief = mcp_prompt_content("netsec-trace-brief", config_path=config, tools_path="configs/tools.example.yaml")
-    tool_service_brief = mcp_prompt_content("netsec-tool-service-brief", config_path=config, tools_path="configs/tools.example.yaml")
+    run_brief = mcp_prompt_content("netsec-run-brief", config_path=config, tools_path="configs/tool-registry.yaml")
+    skill_brief = mcp_prompt_content("netsec-skill-brief", config_path=config, tools_path="configs/tool-registry.yaml")
+    msf_brief = mcp_prompt_content("netsec-metasploit-brief", config_path=config, tools_path="configs/tool-registry.yaml")
+    trace_brief = mcp_prompt_content("netsec-trace-brief", config_path=config, tools_path="configs/tool-registry.yaml")
+    tool_service_brief = mcp_prompt_content("netsec-tool-service-brief", config_path=config, tools_path="configs/tool-registry.yaml")
 
     assert run_brief is not None and "latest_context" in run_brief["messages"][0]["content"]
     assert skill_brief is not None and "skills" in skill_brief["messages"][0]["content"]
@@ -669,7 +671,7 @@ def test_mcp_runtime_resources_include_run_index_and_session_snapshot(tmp_path: 
     session.record_start(config={"llm": {}}, intent=state.intent, scope=Scope(("192.168.78.130",)), tools=[], system_prompt="system")
     session.write_checkpoint({"phase": "report", "step_index": 1, "pending_actions": [], "run_state": state.to_dict()})
 
-    runtime = mcp_runtime_resources(config_path=config, tools_path="configs/tools.example.yaml")
+    runtime = mcp_runtime_resources(config_path=config, tools_path="configs/tool-registry.yaml")
 
     assert runtime["run_index"]["run_count"] >= 1
     assert runtime["latest_session"]["has_session"] is True
@@ -692,9 +694,9 @@ def test_mcp_resource_content_reads_runtime_views(tmp_path: Path) -> None:
     session.record_start(config={"llm": {}}, intent=state.intent, scope=Scope(("192.168.78.130",)), tools=[], system_prompt="system")
     session.write_checkpoint({"phase": "report", "step_index": 1, "pending_actions": [], "run_state": state.to_dict()})
 
-    run_index = mcp_resource_content("netsec://run-index", config_path=config, tools_path="configs/tools.example.yaml")
-    current_session = mcp_resource_content("netsec://current-session", config_path=config, tools_path="configs/tools.example.yaml")
-    templates = mcp_resource_content("netsec://tool-registration-templates", config_path=config, tools_path="configs/tools.example.yaml")
+    run_index = mcp_resource_content("netsec://run-index", config_path=config, tools_path="configs/tool-registry.yaml")
+    current_session = mcp_resource_content("netsec://current-session", config_path=config, tools_path="configs/tool-registry.yaml")
+    templates = mcp_resource_content("netsec://tool-registration-templates", config_path=config, tools_path="configs/tool-registry.yaml")
 
     assert run_index is not None
     assert current_session is not None
@@ -734,7 +736,7 @@ def test_mcp_resource_read_structured_output_is_compact(tmp_path: Path) -> None:
 
     result = call_registered_tool(
         config_path=config,
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         tool_id="resource_read",
         arguments={"uri": "netsec://current-context", "reason": "inspect compact current state"},
         execute=False,
@@ -769,14 +771,14 @@ def test_mcp_resource_read_supports_focused_artifact_slices(tmp_path: Path) -> N
     content = mcp_resource_content(
         str(artifact),
         config_path=config,
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         mode="grep",
         query="proof:",
         line_count=10,
     )
     result = call_registered_tool(
         config_path=config,
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         tool_id="resource_read",
         arguments={
             "uri": str(artifact),
@@ -871,7 +873,7 @@ Confirm the current target and fingerprint ActiveMQ before selecting validation 
         encoding="utf-8",
     )
 
-    registry = ToolRegistry.from_file("configs/tools.example.yaml")
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
     schemas = {item["function"]["name"]: item["function"]["parameters"] for item in registry.to_deepseek_tools(phase="vulnerability_hypothesis")}
     assert "skill_search" in schemas
     assert "skill_load" in schemas
@@ -1064,7 +1066,7 @@ def test_run_context_and_session_views_use_run_snapshots(tmp_path: Path, capsys)
     provider = _FakeProvider()
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=provider,
@@ -1074,7 +1076,7 @@ def test_run_context_and_session_views_use_run_snapshots(tmp_path: Path, capsys)
     assert main(["--config", str(config), "runs", "context", state.run_id]) == 0
     context_out = capsys.readouterr().out
     assert "three_layer_runtime_context_v1" in context_out
-    assert "configs/tools.example.yaml" not in context_out
+    assert "configs/tool-registry.yaml" not in context_out
 
     assert main(["--config", str(config), "runs", "session", state.run_id]) == 0
     session_out = capsys.readouterr().out

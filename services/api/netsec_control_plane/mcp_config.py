@@ -276,13 +276,13 @@ class MCPConnectorValidationCheck(BaseModel):
 
 class MCPConnectorStatus(MCPConnectorDocument):
     availability: Literal["configured", "disabled", "invalid"] = "disabled"
-    source: Literal["runtime_config", "example_default", "generated_default"] = "generated_default"
+    source: Literal["runtime_config", "runtime_defaults", "generated_default"] = "generated_default"
     checks: tuple[MCPConnectorValidationCheck, ...] = Field(default_factory=tuple)
 
 
 class MCPToolSchemaStatus(MCPToolSchemaDocument):
     schema_hash: str
-    source: Literal["runtime_config", "example_default", "generated_default"] = "generated_default"
+    source: Literal["runtime_config", "runtime_defaults", "generated_default"] = "generated_default"
     availability: Literal["pending_review", "approved", "rejected", "blocked"] = "pending_review"
     checks: tuple[MCPConnectorValidationCheck, ...] = Field(default_factory=tuple)
 
@@ -314,7 +314,7 @@ class MCPConnectorConfigResponse(BaseModel):
     config_path: str
     defaults_path: str
     catalog_path: str
-    source: Literal["runtime_config", "example_default", "generated_default"]
+    source: Literal["runtime_config", "runtime_defaults", "generated_default"]
     connectors: tuple[MCPConnectorStatus, ...] = Field(default_factory=tuple)
     tool_schemas: tuple[MCPToolSchemaStatus, ...] = Field(default_factory=tuple)
     metrics: dict[str, int | str | bool] = Field(default_factory=dict)
@@ -332,7 +332,12 @@ class MCPToolSchemaMutationResponse(MCPConnectorConfigResponse):
 
 
 class LocalMCPConnectorConfigStore:
-    """Editable external MCP connector config backed by ignored runtime YAML."""
+    """Editable external MCP connectors backed by ignored runtime YAML.
+
+    Product defaults live under ``connectors.mcp`` in runtime.defaults.yaml.
+    Web mutations are written only to runtime/config/mcp-connectors.yaml; the
+    committed defaults document is immutable.
+    """
 
     def __init__(
         self,
@@ -341,8 +346,18 @@ class LocalMCPConnectorConfigStore:
         defaults_path: Path | None = None,
     ) -> None:
         repo_root = Path(__file__).resolve().parents[3]
-        self.config_path = config_path or repo_root / "runtime" / "config" / "mcp-connectors.yaml"
-        self.defaults_path = defaults_path or repo_root / "configs" / "mcp_servers.example.yaml"
+        resolved_defaults_path = defaults_path or repo_root / "configs" / "runtime.defaults.yaml"
+        self.defaults_path = (
+            resolved_defaults_path
+            if resolved_defaults_path.is_absolute()
+            else repo_root / resolved_defaults_path
+        )
+        resolved_config_path = config_path or _runtime_mcp_store_path(self.defaults_path) or Path("runtime/config/mcp-connectors.yaml")
+        self.config_path = (
+            resolved_config_path
+            if resolved_config_path.is_absolute()
+            else repo_root / resolved_config_path
+        )
 
     def catalog_path(self) -> str:
         return str(self.config_path if self.config_path.exists() else self.defaults_path)
@@ -553,19 +568,19 @@ class LocalMCPConnectorConfigStore:
 
     def get_document_with_source(
         self,
-    ) -> tuple[MCPConnectorConfigDocument, Literal["runtime_config", "example_default", "generated_default"], tuple[str, ...]]:
+    ) -> tuple[MCPConnectorConfigDocument, Literal["runtime_config", "runtime_defaults", "generated_default"], tuple[str, ...]]:
         warnings: list[str] = []
         if self.config_path.exists():
             return self._read_document(self.config_path, source="runtime_config", warnings=warnings), "runtime_config", tuple(warnings)
         if self.defaults_path.exists():
-            return self._read_document(self.defaults_path, source="example_default", warnings=warnings), "example_default", tuple(warnings)
+            return self._read_document(self.defaults_path, source="runtime_defaults", warnings=warnings), "runtime_defaults", tuple(warnings)
         return MCPConnectorConfigDocument(), "generated_default", ("No external MCP connector config file exists yet.",)
 
     def _read_document(
         self,
         path: Path,
         *,
-        source: Literal["runtime_config", "example_default"],
+        source: Literal["runtime_config", "runtime_defaults"],
         warnings: list[str],
     ) -> MCPConnectorConfigDocument:
         try:
@@ -576,8 +591,13 @@ class LocalMCPConnectorConfigStore:
         if not isinstance(raw, dict):
             warnings.append(f"MCP connector config {path} is not a YAML object.")
             return MCPConnectorConfigDocument()
-        raw_connectors = raw.get("connectors", raw.get("servers", ()))
-        raw_tool_schemas = raw.get("tool_schemas", raw.get("tools", ()))
+        document_raw = raw
+        if source == "runtime_defaults":
+            connectors_root = raw.get("connectors")
+            if isinstance(connectors_root, dict) and isinstance(connectors_root.get("mcp"), dict):
+                document_raw = connectors_root["mcp"]
+        raw_connectors = document_raw.get("servers", document_raw.get("connectors", ()))
+        raw_tool_schemas = document_raw.get("tools", document_raw.get("tool_schemas", ()))
         connectors: list[MCPConnectorDocument] = []
         tool_schemas: list[MCPToolSchemaDocument] = []
         if not isinstance(raw_connectors, list):
@@ -589,8 +609,8 @@ class LocalMCPConnectorConfigStore:
                 continue
             payload = dict(item)
             payload["server_id"] = payload.pop("server_id", payload.pop("id", ""))
-            if source == "example_default":
-                payload.setdefault("updated_by", "example")
+            if source == "runtime_defaults":
+                payload.setdefault("updated_by", "runtime_defaults")
             try:
                 connectors.append(MCPConnectorDocument.model_validate(payload))
             except ValueError as exc:
@@ -609,12 +629,12 @@ class LocalMCPConnectorConfigStore:
             except ValueError as exc:
                 warnings.append(f"Invalid MCP tool schema row in {path}: {exc}")
         return MCPConnectorConfigDocument(
-            version=float(raw.get("version", 0.1) or 0.1),
-            description=str(raw.get("description") or "Optional external MCP client connectors for NetSec Agent V2."),
-            defaults=dict(raw.get("defaults") or {}),
+            version=float(document_raw.get("version", 0.1) or 0.1),
+            description=str(document_raw.get("description") or "Optional external MCP client connectors for NetSec Agent V2."),
+            defaults=dict(document_raw.get("defaults") or {}),
             connectors=tuple(connectors),
             tool_schemas=tuple(tool_schemas),
-            updated_by=str(raw.get("updated_by") or "system"),
+            updated_by=str(document_raw.get("updated_by") or ("runtime_defaults" if source == "runtime_defaults" else "system")),
         )
 
     def _write_document(self, document: MCPConnectorConfigDocument) -> None:
@@ -682,7 +702,7 @@ class LocalMCPConnectorConfigStore:
         self,
         connector: MCPConnectorDocument,
         *,
-        source: Literal["runtime_config", "example_default", "generated_default"],
+        source: Literal["runtime_config", "runtime_defaults", "generated_default"],
     ) -> MCPConnectorStatus:
         checks = _validate_connector(connector)
         blocked = any(check.status == "blocked" for check in checks)
@@ -705,7 +725,7 @@ class LocalMCPConnectorConfigStore:
         tool_schema: MCPToolSchemaDocument,
         *,
         connectors: tuple[MCPConnectorStatus, ...],
-        source: Literal["runtime_config", "example_default", "generated_default"],
+        source: Literal["runtime_config", "runtime_defaults", "generated_default"],
     ) -> MCPToolSchemaStatus:
         connector = next((item for item in connectors if item.server_id == tool_schema.server_id), None)
         checks = _validate_tool_schema(tool_schema, connector)
@@ -849,6 +869,19 @@ def _schema_hash(tool_schema: MCPToolSchemaDocument) -> str:
     }
     encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
+
+
+def _runtime_mcp_store_path(defaults_path: Path) -> Path | None:
+    if not defaults_path.exists():
+        return None
+    try:
+        raw = yaml.safe_load(defaults_path.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return None
+    connectors = raw.get("connectors") if isinstance(raw, dict) else None
+    mcp = connectors.get("mcp") if isinstance(connectors, dict) else None
+    value = mcp.get("config_store") if isinstance(mcp, dict) else None
+    return Path(str(value)) if value else None
 
 
 def _require_connector(document: MCPConnectorConfigDocument, server_id: str) -> MCPConnectorDocument:

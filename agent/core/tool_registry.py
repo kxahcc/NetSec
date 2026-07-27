@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -7,29 +8,63 @@ from agent.core.config import load_yaml
 from agent.core.models import ToolSpec
 
 
-REQUIRED_FIELD_NAMES = {
-    "binary",
-    "target",
-    "url",
-    "urls_or_hosts",
-    "url_template",
-    "wordlist",
-    "query",
-    "module",
-    "name",
-    "script_ref",
-    "scan_profile",
-    "command",
-    "commands",
-    "path",
-    "content",
-    "session_id",
-    "job_id",
-    "run_action",
-    "tool_id",
-    "service",
-    "rhost",
-    "lhost",
+TOOL_REGISTRY_SCHEMA_VERSION = "netsec.tool_registry/2"
+VALID_RISK_LEVELS = {"low", "medium", "high", "critical"}
+ENUM_ARGUMENT_VALUES: dict[str, tuple[str, ...]] = {
+    "enum_check_run": ("check", "run"),
+    "enum_dir_dns_vhost": ("dir", "dns", "vhost"),
+    "enum_exploit_only": ("exploit",),
+    "enum_get_head_options": ("GET", "HEAD", "OPTIONS"),
+    "enum_host_discovery_top_ports_full_tcp_udp_light_service_version_safe_scripts_targeted_scripts": (
+        "host_discovery",
+        "top_ports",
+        "full_tcp",
+        "udp_light",
+        "service_version",
+        "safe_scripts",
+        "targeted_scripts",
+    ),
+    "enum_info_interact_command": ("info", "interact", "command"),
+    "enum_smb_winrm_rdp": ("smb", "winrm", "rdp"),
+    "enum_ssh_smb_rdp_winrm_http": ("ssh", "smb", "rdp", "winrm", "http"),
+    "enum_status_only": ("status",),
+    "optional_enum_T0_T1_T2_T3_T4": ("T0", "T1", "T2", "T3", "T4"),
+    "optional_enum_all_web_smb_ssh_rdp_winrm_mysql_mssql_postgres_redis_mongodb_ftp": (
+        "all",
+        "web",
+        "smb",
+        "ssh",
+        "rdp",
+        "winrm",
+        "mysql",
+        "mssql",
+        "postgres",
+        "redis",
+        "mongodb",
+        "ftp",
+    ),
+    "optional_enum_auto_always_never": ("auto", "always", "never"),
+    "optional_enum_available_registered_all": ("available", "registered", "all"),
+    "optional_enum_console_rpc": ("console", "rpc"),
+    "optional_enum_http_https_web": ("http", "https", "web"),
+    "optional_enum_none_stop_service_custom": ("none", "stop_service", "custom"),
+    "optional_enum_safe": ("safe",),
+    "optional_enum_shares_users_sessions": ("shares", "users", "sessions"),
+    "optional_enum_smb_winrm_rdp_http_https_web": ("smb", "winrm", "rdp", "http", "https", "web"),
+}
+ARGUMENT_DESCRIPTIONS: dict[str, str] = {
+    "reason": "Why this tool is useful for the current task state and evidence objective.",
+    "target": "Authorized target host, IP, CIDR, URL, or service endpoint required by this adapter.",
+    "targets": "Authorized targets covered by the current Scope snapshot.",
+    "url": "Authorized absolute URL to inspect or validate.",
+    "urls_or_hosts": "Authorized URLs or hosts supplied to the adapter through standard input.",
+    "ports": "Explicit TCP or UDP ports to inspect. Omit only when the adapter defines a scoped default.",
+    "command": "Command or command primitive proposed for the current evidence objective; Policy may escalate or gate it.",
+    "extra_args": "Additional argv tokens supported by the underlying binary. They remain subject to dynamic policy review.",
+    "password_ref": "Reference to a configured secret. Literal secret values should not be placed in tool calls.",
+    "credential_id": "Credential candidate reference produced by the credential planning service.",
+    "evidence_goal": "Concrete observation or state change that this call is expected to prove.",
+    "query": "Search query derived from the current Agent task state.",
 }
 
 
@@ -174,6 +209,7 @@ class ToolRegistry:
     @classmethod
     def from_file(cls, path: str | Path) -> "ToolRegistry":
         raw = load_yaml(path)
+        _validate_registry_document(raw, path=path)
         tools = []
         for item in raw.get("tools", []):
             tools.append(_tool_from_mapping(item))
@@ -213,12 +249,7 @@ class ToolRegistry:
         return tool
 
     def ensure_builtin_tools(self) -> None:
-        """Backfill critical internal tools when an older tools file is used.
-
-        Kali test environments may keep a copied registry YAML across code
-        upgrades. These internal tools are implemented in code and should remain
-        available even if the external registry file predates them.
-        """
+        """Keep code-owned critical runtime adapters available in serialized graph state."""
 
         for item in BUILTIN_TOOL_FALLBACKS:
             tool_id = str(item["id"])
@@ -236,6 +267,7 @@ class ToolRegistry:
                 "risk_level": tool.risk_level,
                 "timeout_seconds": tool.timeout_seconds,
                 "input_schema": dict(tool.input_schema),
+                "parameter_schema": _parameters_schema(tool),
                 "output_parser": tool.output_parser,
                 "min_mode": tool.min_mode,
                 "direct_execution_from_mode": tool.direct_execution_from_mode,
@@ -299,14 +331,18 @@ def _tool_from_mapping(item: dict[str, Any]) -> ToolSpec:
 
 
 def _description(tool: ToolSpec) -> str:
-    mode_bits = []
+    contract_bits = [f"category={tool.category}", f"risk={tool.risk_level}"]
     if tool.min_mode:
-        mode_bits.append(f"min_mode={tool.min_mode}")
+        contract_bits.append(f"minimum_mode={tool.min_mode}")
     if tool.direct_execution_from_mode:
-        mode_bits.append(f"direct_from={tool.direct_execution_from_mode}")
-    mode_text = f"; {'; '.join(mode_bits)}" if mode_bits else ""
-    gate_text = "; human_gate" if tool.requires_human_gate else ""
-    return f"{tool.category}; risk={tool.risk_level}{mode_text}{gate_text}."
+        contract_bits.append(f"direct_execution_from={tool.direct_execution_from_mode}")
+    if tool.requires_human_gate:
+        contract_bits.append("human_gate")
+    if tool.requires_policy_decision:
+        contract_bits.append("policy_preflight")
+    summary = " ".join(str(tool.notes or "").split())
+    contract = "; ".join(contract_bits)
+    return f"{summary} Execution contract: {contract}." if summary else f"Execution contract: {contract}."
 
 
 def _parameters_schema(tool: ToolSpec) -> dict[str, Any]:
@@ -318,27 +354,57 @@ def _parameters_schema(tool: ToolSpec) -> dict[str, Any]:
     }
     required = ["reason"]
     for name, spec in tool.input_schema.items():
-        properties[name] = {
-            "type": _schema_type(name, spec),
-            "description": f"Expected kind: {spec}",
-        }
+        properties[name] = _argument_schema(name, spec)
+        if _is_adapter_repairable_field(tool.id, name):
+            properties[name]["x-context-injectable"] = True
         if _is_required_field(name, spec, tool):
             required.append(name)
     return {
         "type": "object",
         "properties": properties,
         "required": required,
-        "additionalProperties": True,
+        "additionalProperties": False,
     }
 
 
-def _schema_type(name: str, spec: Any) -> str:
-    text = str(spec)
-    if name in {
-        "headers",
-        "options",
-        "extra_options",
-    }:
+def _argument_schema(name: str, spec: Any) -> dict[str, Any]:
+    if isinstance(spec, dict):
+        schema = dict(spec)
+        schema.setdefault("description", ARGUMENT_DESCRIPTIONS.get(name, f"Argument {name} for this adapter."))
+        return schema
+
+    semantic_type = str(spec).strip()
+    normalized = re.sub(r"^(optional|required)_", "", semantic_type)
+    schema: dict[str, Any] = {
+        "type": _semantic_json_type(name, normalized),
+        "description": ARGUMENT_DESCRIPTIONS.get(name, _semantic_description(name, semantic_type)),
+        "x-semantic-type": semantic_type,
+    }
+    enum_values = ENUM_ARGUMENT_VALUES.get(semantic_type) or ENUM_ARGUMENT_VALUES.get(normalized)
+    if enum_values:
+        schema["enum"] = list(enum_values)
+    if schema["type"] == "array":
+        schema["items"] = {"type": "integer" if "port_list" in normalized else "string"}
+        schema["maxItems"] = 4096 if "port" in normalized else 256
+    elif schema["type"] == "object":
+        schema["additionalProperties"] = {"type": "string"}
+    elif schema["type"] == "integer":
+        if name in {"port", "rport", "lport", "http_port"} or normalized == "port":
+            schema.update({"minimum": 1, "maximum": 65535})
+        elif name in {"max_results", "max_entries", "max_candidates", "max_hops", "depth", "level", "risk"}:
+            schema["minimum"] = 1
+    if normalized in {"url", "url_or_host"} and name != "url_template":
+        schema["format"] = "uri"
+    if normalized == "sha256":
+        schema["pattern"] = "^[0-9a-fA-F]{64}$"
+    if any(token in normalized for token in ("secret", "password", "ntlm_hash", "sensitive")):
+        schema["writeOnly"] = True
+        schema["x-sensitive"] = True
+    return schema
+
+
+def _semantic_json_type(name: str, semantic_type: str) -> str:
+    if name in {"headers", "options", "extra_options", "filters", "env"} or "map" in semantic_type or "dict" in semantic_type:
         return "object"
     if name in {
         "ports",
@@ -348,34 +414,34 @@ def _schema_type(name: str, spec: Any) -> str:
         "tags",
         "scripts",
         "extra_args",
-        "extra_safe_args",
         "commands",
         "argv",
+        "entity_ids",
+        "entity_names",
+        "relation_types",
+        "query_variants",
+        "impact_check_ports",
     }:
         return "array"
-    if name in {
-        "wordlist",
-        "hash_file",
-        "script_ref",
-        "url_template",
-        "scan_profile",
-        "tool_id",
-        "binary",
-        "desired_capability",
-    }:
-        return "string"
-    if "integer" in text:
+    if "list" in semantic_type or semantic_type in {"allowlisted_targets_only", "metasploit_console_command_list"}:
+        return "array"
+    if "integer" in semantic_type or semantic_type == "port":
         return "integer"
-    if "boolean" in text:
+    if "boolean" in semantic_type:
         return "boolean"
-    if "map" in text or "dict" in text:
-        return "object"
-    if "list" in text or "ports" in text or "targets" in text or "headers" in text:
-        return "array"
     return "string"
 
 
+def _semantic_description(name: str, semantic_type: str) -> str:
+    normalized = semantic_type.removeprefix("optional_").removeprefix("required_")
+    readable = normalized.replace("_", " ")
+    prefix = "Optional" if semantic_type.startswith("optional_") else "Required or context-injected"
+    return f"{prefix} {readable} value for {name}."
+
+
 def _is_required_field(name: str, spec: Any, tool: ToolSpec) -> bool:
+    if isinstance(spec, dict):
+        return bool(spec.get("required", False))
     text = str(spec).strip().lower()
     if "optional" in text:
         return False
@@ -384,7 +450,38 @@ def _is_required_field(name: str, spec: Any, tool: ToolSpec) -> bool:
         return False
     if _is_adapter_repairable_field(tool.id, name):
         return False
-    return text.startswith("required") or name in REQUIRED_FIELD_NAMES
+    return True
+
+
+def _validate_registry_document(raw: dict[str, Any], *, path: str | Path) -> None:
+    if raw.get("schema_version") != TOOL_REGISTRY_SCHEMA_VERSION:
+        raise ValueError(f"Tool registry {path!s} must declare schema_version: {TOOL_REGISTRY_SCHEMA_VERSION}")
+    tools = raw.get("tools")
+    if not isinstance(tools, list) or not tools:
+        raise ValueError(f"Tool registry {path!s} must contain a non-empty tools list")
+    seen: set[str] = set()
+    for index, item in enumerate(tools):
+        if not isinstance(item, dict):
+            raise ValueError(f"Tool registry entry {index} must be a mapping")
+        tool_id = str(item.get("id") or "").strip()
+        if not tool_id or not re.fullmatch(r"[a-z][a-z0-9_]*", tool_id):
+            raise ValueError(f"Tool registry entry {index} has invalid id {tool_id!r}")
+        if tool_id in seen:
+            raise ValueError(f"Tool registry contains duplicate id {tool_id!r}")
+        seen.add(tool_id)
+        risk = str(item.get("risk_level") or "")
+        if risk not in VALID_RISK_LEVELS:
+            raise ValueError(f"Tool {tool_id!r} has unsupported risk_level {risk!r}")
+        if not str(item.get("binary") or "").strip():
+            raise ValueError(f"Tool {tool_id!r} must declare a binary or internal runtime")
+        phases = item.get("phases")
+        if not isinstance(phases, list) or not all(str(phase).strip() for phase in phases):
+            raise ValueError(f"Tool {tool_id!r} must declare one or more phases")
+        schema = item.get("input_schema")
+        if not isinstance(schema, dict):
+            raise ValueError(f"Tool {tool_id!r} input_schema must be a mapping")
+        if any(str(value).endswith("_deprecated_alias") for value in schema.values()):
+            raise ValueError(f"Tool {tool_id!r} contains a deprecated argument alias")
 
 
 def _is_adapter_repairable_field(tool_id: str, name: str) -> bool:

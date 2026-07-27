@@ -129,11 +129,11 @@ network_context:
     assert applied["NETSEC_HTML_SEARCH_URL"] == "https://duckduckgo.com/html/"
 
 
-def test_example_config_provides_local_metasploit_rpc_default_password(monkeypatch) -> None:
+def test_runtime_defaults_provide_the_loopback_metasploit_rpc_password(monkeypatch) -> None:
     for key in ("MSF_RPC_PASS", "NETSEC_MSF_ADAPTER", "NETSEC_MSF_AUTO_START"):
         monkeypatch.delenv(key, raising=False)
 
-    applied = apply_runtime_environment(load_app_config("configs/runtime.example.yaml"))
+    applied = apply_runtime_environment(load_app_config("configs/runtime.defaults.yaml"))
     rpc = MetasploitRPCConfig.from_env()
 
     assert applied["MSF_RPC_PASS"] == "***"
@@ -143,7 +143,7 @@ def test_example_config_provides_local_metasploit_rpc_default_password(monkeypat
 
 
 def test_metasploit_exploit_quotes_windows_cmd_option_and_uses_line_script() -> None:
-    registry = ToolRegistry.from_file("configs/tools.example.yaml")
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
     tool = registry.get("metasploit_exploit")
 
     command = _build_metasploit_exploit(
@@ -172,7 +172,7 @@ def test_metasploit_exploit_quotes_windows_cmd_option_and_uses_line_script() -> 
 
 
 def test_metasploit_exploit_hardens_bad_target_and_bind_options() -> None:
-    registry = ToolRegistry.from_file("configs/tools.example.yaml")
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
     tool = registry.get("metasploit_exploit")
 
     command = _build_metasploit_exploit(
@@ -243,7 +243,7 @@ def test_executor_rpc_failure_persists_metasploit_state(tmp_path: Path, monkeypa
     monkeypatch.setenv("MSF_WORKSPACE", "netsec-agent")
     monkeypatch.delenv("MSF_RPC_PASS", raising=False)
 
-    registry = ToolRegistry.from_file("configs/tools.example.yaml")
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
     tool = registry.get("metasploit_check")
     store = EvidenceStore(tmp_path / "run")
     session = SessionStore(store.run_dir, store.run_id)
@@ -293,7 +293,7 @@ def test_executor_rpc_success_persists_check_result_and_sessions(tmp_path: Path,
             )
 
     monkeypatch.setattr("agent.core.executor.MetasploitRPCClient", FakeRPCClient)
-    registry = ToolRegistry.from_file("configs/tools.example.yaml")
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
     tool = registry.get("metasploit_check")
     store = EvidenceStore(tmp_path / "run")
     session = SessionStore(store.run_dir, store.run_id)
@@ -344,7 +344,7 @@ def test_workspace_state_rpc_uses_structured_api_without_console(tmp_path: Path,
             )
 
     monkeypatch.setattr("agent.core.executor.MetasploitRPCClient", FakeRPCClient)
-    registry = ToolRegistry.from_file("configs/tools.example.yaml")
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
     tool = registry.get("metasploit_workspace_state")
     store = EvidenceStore(tmp_path / "run")
     session = SessionStore(store.run_dir, store.run_id)
@@ -388,7 +388,7 @@ def test_module_search_rpc_uses_native_module_search_without_console(tmp_path: P
             )
 
     monkeypatch.setattr("agent.core.executor.MetasploitRPCClient", FakeRPCClient)
-    registry = ToolRegistry.from_file("configs/tools.example.yaml")
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
     tool = registry.get("metasploit_module_search")
     store = EvidenceStore(tmp_path / "run")
     session = SessionStore(store.run_dir, store.run_id)
@@ -435,7 +435,7 @@ def test_module_options_rpc_uses_native_info_without_console(tmp_path: Path, mon
             )
 
     monkeypatch.setattr("agent.core.executor.MetasploitRPCClient", FakeRPCClient)
-    registry = ToolRegistry.from_file("configs/tools.example.yaml")
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
     tool = registry.get("metasploit_module_options")
     store = EvidenceStore(tmp_path / "run")
     session = SessionStore(store.run_dir, store.run_id)

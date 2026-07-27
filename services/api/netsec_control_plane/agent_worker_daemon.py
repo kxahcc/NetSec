@@ -48,8 +48,8 @@ class AgentWorkerDaemonConfig:
     # later node look deferred before its real tool-loop result exists.
     max_tasks_per_engagement: int = 1
     max_turns_per_task: int = 8
-    config_path: str = "configs/runtime.example.yaml"
-    tools_path: str = "configs/tools.example.yaml"
+    config_path: str = "configs/runtime.defaults.yaml"
+    tools_path: str = "configs/tool-registry.yaml"
     model_secret_path: str = "runtime/secrets/model-provider.env"
     execute_tools: bool = True
     runner_id: str = field(default_factory=lambda: f"embedded-agent-worker:{socket.gethostname()}")

@@ -22,6 +22,53 @@
   box-shadow: 0 14px 32px rgba(17, 24, 39, 0.055);
 }
 
+.settings-card > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.settings-domain-section {
+  display: grid;
+  align-content: start;
+  gap: 0.78rem;
+  width: 100%;
+  min-width: 0;
+  height: auto;
+}
+
+.settings-domain-section > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.tool-runtime-card {
+  overflow: hidden;
+}
+
+.tool-inventory-tabs,
+.tool-inventory-tabs .ant-tabs-content-holder,
+.tool-inventory-tabs .ant-tabs-content,
+.tool-inventory-tabs .ant-tabs-tabpane,
+.tool-inventory-table,
+.tool-inventory-table .ant-spin-nested-loading,
+.tool-inventory-table .ant-spin-container {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.tool-inventory-table .ant-table-wrapper,
+.tool-inventory-table .ant-table-container {
+  max-width: 100%;
+}
+
+.tool-inventory-table .ant-table-cell {
+  overflow-wrap: anywhere;
+}
+
+.tool-inventory-table .ant-table-content {
+  overscroll-behavior-inline: contain;
+}
+
 .settings-card.strong {
   background:
     radial-gradient(circle at 100% 0%, rgba(15, 118, 110, 0.1), transparent 28%),
@@ -29,7 +76,6 @@
 }
 
 .settings-card.compact {
-  min-height: 100%;
   align-content: start;
 }
 
@@ -205,6 +251,8 @@
 }
 
 .settings-product-main > .panel {
+  align-self: start;
+  height: auto;
   margin: 0;
   box-shadow: none;
 }

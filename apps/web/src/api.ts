@@ -168,6 +168,7 @@ function validateControlPlaneHealth(payload: unknown): unknown {
 export const api = {
   health: () => requestJson("/health").then(validateControlPlaneHealth),
   systemStatus: () => requestJson("/system/status"),
+  toolInventory: () => requestJson("/tool-inventory"),
   runtimeConfig: () => requestJson("/runtime-config"),
   updateRuntimeConfig: (body: unknown) =>
     requestJson("/runtime-config", {

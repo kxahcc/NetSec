@@ -299,7 +299,7 @@ export interface MCPConnectorStatus extends AgentExternalMCPServerStatus {
   approved_tool_names: string[];
   updated_at: string;
   updated_by: string;
-  source: "runtime_config" | "example_default" | "generated_default";
+  source: "runtime_config" | "runtime_defaults" | "generated_default";
   checks: MCPConnectorValidationCheck[];
 }
 
@@ -323,7 +323,7 @@ export interface MCPToolSchemaStatus {
   reviewed_at?: string | null;
   reviewed_by: string;
   schema_hash: string;
-  source: "runtime_config" | "example_default" | "generated_default";
+  source: "runtime_config" | "runtime_defaults" | "generated_default";
   availability: "pending_review" | "approved" | "rejected" | "blocked";
   checks: MCPConnectorValidationCheck[];
 }
@@ -333,7 +333,7 @@ export interface MCPConnectorConfigResponse {
   config_path: string;
   defaults_path: string;
   catalog_path: string;
-  source: "runtime_config" | "example_default" | "generated_default";
+  source: "runtime_config" | "runtime_defaults" | "generated_default";
   connectors: MCPConnectorStatus[];
   tool_schemas: MCPToolSchemaStatus[];
   metrics: Record<string, string | number | boolean>;
@@ -551,4 +551,42 @@ export interface WorkerPoolServicePreflightRequest {
   require_online_runner?: boolean;
   check_systemd?: boolean;
   stale_after_seconds?: number;
+}
+
+export type PlatformToolLayer =
+  | "agent_builtin"
+  | "platform_service"
+  | "native_adapter"
+  | "kali_binary"
+  | "external_mcp";
+
+export interface PlatformToolInventoryItem {
+  item_id: string;
+  title: string;
+  layer: PlatformToolLayer;
+  source: string;
+  category: string;
+  binary: string;
+  availability: "available" | "missing" | "internal" | "disabled" | "invalid" | "unregistered" | "unknown";
+  enabled: boolean;
+  registered: boolean;
+  callable: boolean;
+  visible_to_llm: boolean;
+  resolved_path?: string | null;
+  tool_ids: string[];
+  phases: string[];
+  risk_level: string;
+  notes: string;
+  repair_hint?: string | null;
+}
+
+export interface PlatformToolInventoryResponse {
+  schema_version: "netsec.platform_tool_inventory/1";
+  registry_path: string;
+  mcp_catalog_path: string;
+  mcp_runtime_store_path: string;
+  discovery_strategy: string;
+  items: PlatformToolInventoryItem[];
+  warnings: string[];
+  metrics: Record<string, string | number | boolean>;
 }

@@ -413,7 +413,9 @@ from .tool_capabilities import (
     AgentToolCapability,
     AgentToolCapabilityCatalog,
     AgentToolCatalogRequest,
+    PlatformToolInventoryResponse,
     build_agent_tool_catalog,
+    build_platform_tool_inventory,
 )
 from .worker_pool_service_preflight import WorkerPoolServicePreflightConfig, run_worker_pool_service_preflight
 
@@ -2417,6 +2419,7 @@ def create_app(
     active_system_config_store = system_config_store or LocalSystemConfigStore(
         config_path=Path(active_settings.system_config_path),
         secret_path=Path(active_settings.system_secret_path),
+        defaults_path=Path(active_settings.runtime_config_path),
     )
     active_model_config_store = model_config_store or LocalModelConfigStore(
         active_settings.model_defaults,
@@ -2427,7 +2430,9 @@ def create_app(
         apply_network_context_environment(load_app_config(active_settings.runtime_config_path), overwrite=False)
     except (FileNotFoundError, ValueError):
         pass
-    active_mcp_connector_store = mcp_connector_store or LocalMCPConnectorConfigStore()
+    active_mcp_connector_store = mcp_connector_store or LocalMCPConnectorConfigStore(
+        defaults_path=Path(active_settings.runtime_config_path),
+    )
     active_mcp_connector_prober = mcp_connector_prober or DefaultMCPConnectorProber()
     active_mcp_external_tool_caller = mcp_external_tool_caller or DefaultMCPExternalToolCaller()
     active_knowledge_online_search_gateway = knowledge_online_search_gateway or KnowledgeOnlineSearchGateway()
@@ -3657,9 +3662,33 @@ def create_app(
                         "host_mission_ids": [record.mission_id for record in prepared.host_runs],
                         "host_conversation_ids": [record.conversation_id for record in prepared.host_runs],
                     }
+                graph_record = next(
+                    (
+                        item
+                        for item in (selected_projection.graph_runs if selected_projection is not None else ())
+                        if item.graph_run_id == selected.graph_run_id
+                    ),
+                    None,
+                )
+                graph_response = _execute_engagement_agent_graph(
+                    selected_engagement_id,
+                    EngagementAgentGraphRunRequest(
+                        actor_id=request.actor_id,
+                        max_nodes=24,
+                        mission_id=selected.mission_id,
+                        conversation_id=selected.conversation_id,
+                        graph_run_id=selected.graph_run_id,
+                        graph_thread_id=source_thread_id or graph_thread_id_for(selected.conversation_id),
+                        branch_id=(graph_record.branch_id if graph_record is not None else ""),
+                        reason=request.reason
+                        or f"continue authoritative graph after action request {selected.action_request_id}",
+                        handler_mode="production_plan",
+                    ),
+                )
                 completion_payload = {
                     "action_request_id": selected.action_request_id,
-                    "graph_status": "control_plane_completed",
+                    "graph_status": graph_response.graph_run.status,
+                    "checkpoint_ids": [item.checkpoint_id for item in graph_response.graph_run.checkpoints],
                     "control_effects": control_effects,
                     "host_prepare": host_prepare_payload,
                 }
@@ -6402,6 +6431,11 @@ def create_app(
         passive_tools = LocalPassiveCommandRunner().inspect_tools()
         web_tools = LocalWebSurfaceCommandRunner().inspect_tools()
         mcp_status = active_mcp_connector_store.response()
+        tool_inventory = build_platform_tool_inventory(
+            tools_path=active_settings.tools_path,
+            mcp_servers_path=active_mcp_connector_store.catalog_path(),
+            mcp_runtime_store_path=str(active_mcp_connector_store.config_path),
+        )
         embedding_config = active_settings.knowledge_embedding
         knowledge_schema = (
             active_knowledge_sql_store.schema_status()
@@ -6429,7 +6463,7 @@ def create_app(
             else ("unavailable" if selected_backend_unavailable else "ready")
         )
         role_configured_count = sum(1 for item in role_statuses if item.configured)
-        missing_tool_count = sum(1 for item in (*passive_tools, *web_tools) if not item.available)
+        missing_tool_count = int(tool_inventory.metrics.get("missing_dependency_count") or 0)
         blockers: list[str] = []
         warnings: list[str] = []
         if not model_provider_status.configured:
@@ -6535,16 +6569,33 @@ def create_app(
                 "source": mcp_status.source,
             },
             "tools": {
+                "registry_path": tool_inventory.registry_path,
+                "inventory_schema_version": tool_inventory.schema_version,
+                "builtin_total": int(tool_inventory.metrics.get("builtin_total") or 0),
+                "builtin_callable": int(tool_inventory.metrics.get("builtin_callable") or 0),
+                "adapter_total": int(tool_inventory.metrics.get("adapter_total") or 0),
+                "adapter_callable": int(tool_inventory.metrics.get("adapter_callable") or 0),
+                "kali_known": int(tool_inventory.metrics.get("kali_known") or 0),
+                "kali_detected": int(tool_inventory.metrics.get("kali_detected") or 0),
+                "kali_registered": int(tool_inventory.metrics.get("kali_registered") or 0),
+                "kali_callable": int(tool_inventory.metrics.get("kali_callable") or 0),
+                "external_mcp_total": int(tool_inventory.metrics.get("external_mcp_total") or 0),
+                "external_mcp_callable": int(tool_inventory.metrics.get("external_mcp_callable") or 0),
                 "passive_total": len(passive_tools),
                 "passive_available": sum(1 for item in passive_tools if item.available),
                 "web_total": len(web_tools),
                 "web_available": sum(1 for item in web_tools if item.available),
                 "missing_count": missing_tool_count,
                 "missing": [
-                    {"name": item.binary, "install_hint": _install_hint_for_system_tool(item.binary), "stage": "web_asset"}
-                    for item in (*passive_tools, *web_tools)
-                    if not item.available
-                ][:16],
+                    {
+                        "name": item.item_id,
+                        "binary": item.binary,
+                        "install_hint": item.repair_hint or _install_hint_for_system_tool(item.binary),
+                        "stage": "native_tool_runtime",
+                    }
+                    for item in tool_inventory.items
+                    if item.layer == "native_adapter" and item.availability == "missing"
+                ][:32],
             },
             "blockers": blockers,
             "warnings": warnings,
@@ -9261,6 +9312,14 @@ def create_app(
             max_tools=request.max_tools,
             include_hidden=request.include_hidden,
             include_unregistered=request.include_unregistered,
+        )
+
+    @app.get("/tool-inventory", response_model=PlatformToolInventoryResponse)
+    def platform_tool_inventory() -> PlatformToolInventoryResponse:
+        return build_platform_tool_inventory(
+            tools_path=active_settings.tools_path,
+            mcp_servers_path=active_mcp_connector_store.catalog_path(),
+            mcp_runtime_store_path=str(active_mcp_connector_store.config_path),
         )
 
     @app.post("/engagements/{engagement_id}/agent-tools:inspect", response_model=AgentToolCapabilityCatalog)
@@ -18876,8 +18935,8 @@ def _build_agent_context_response(
     knowledge_sql_store: KnowledgeSqlCatalogStore | None,
     knowledge_embedding_provider: Any | None,
     knowledge_catalog_store: KnowledgeCatalogStore | None = None,
-    tools_path: str = "configs/tools.example.yaml",
-    mcp_servers_path: str = "configs/mcp_servers.example.yaml",
+    tools_path: str = "configs/tool-registry.yaml",
+    mcp_servers_path: str = "configs/runtime.defaults.yaml",
 ) -> AgentContextResponse:
     engagement = store.get_engagement(engagement_id)
     events = store.list_events(engagement_id)
@@ -20118,7 +20177,7 @@ def _evaluate_agent_proposal(
     requested_tool_name = (request.tool_name or "").strip()
     tool_match = _find_agent_tool_capability(agent_context.tool_catalog, requested_tool_name)
     tool_group = request.tool_group.strip() or (
-        tool_match.tool_group if tool_match is not None and tool_match.source != "mcp_bootstrap" else ""
+        tool_match.tool_group if tool_match is not None and tool_match.source != "builtin" else ""
     )
     risk_tags = {tag.strip().lower() for tag in request.risk_tags if tag.strip()}
     claim_level = request.claim_level

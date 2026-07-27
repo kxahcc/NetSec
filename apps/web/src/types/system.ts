@@ -88,12 +88,24 @@ export interface SystemStatus {
     source: string;
   };
   tools: {
+    registry_path?: string;
+    inventory_schema_version?: string;
+    builtin_total?: number;
+    builtin_callable?: number;
+    adapter_total?: number;
+    adapter_callable?: number;
+    kali_known?: number;
+    kali_detected?: number;
+    kali_registered?: number;
+    kali_callable?: number;
+    external_mcp_total?: number;
+    external_mcp_callable?: number;
     passive_total: number;
     passive_available: number;
     web_total: number;
     web_available: number;
     missing_count: number;
-    missing: Array<{ name: string; install_hint: string; stage: string }>;
+    missing: Array<{ name: string; binary?: string; install_hint: string; stage: string }>;
   };
   blockers: string[];
   warnings: string[];

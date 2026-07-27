@@ -56,7 +56,7 @@ NetSec Agent V2 control plane is ready.
 
 Start it with:
   source .venv/bin/activate
-  cp configs/runtime.example.yaml configs/runtime.local.yaml
+  cp configs/runtime.defaults.yaml configs/runtime.local.yaml
   python -m netsec_control_plane --host ${HOST} --port ${PORT} --runtime-config configs/runtime.local.yaml
 
 For restart-recovery validation:

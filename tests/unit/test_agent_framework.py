@@ -334,7 +334,7 @@ def _materialize_isolated_host_stage_task(
 
 
 def _write_agent_worker_test_config(tmp_path: Path, *, name: str) -> Path:
-    config_text = (ROOT / "configs" / "runtime.example.yaml").read_text(encoding="utf-8")
+    config_text = (ROOT / "configs" / "runtime.defaults.yaml").read_text(encoding="utf-8")
     output_root = tmp_path / name
     output_root.mkdir(parents=True, exist_ok=True)
     config_path = output_root / "lab.test.yaml"
@@ -414,7 +414,7 @@ def _run_host_stage_recorded_replay(
             actor_id=f"{node_id}_replay_worker",
             runner_id=f"{node_id}-replay-runner",
             config_path=str(_write_agent_worker_test_config(tmp_path, name=f"{node_id}-worker")),
-            tools_path=str(ROOT / "configs" / "tools.example.yaml"),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
             max_tasks=1,
             max_turns_per_task=max_turns,
             execute_tools=False,
@@ -1387,6 +1387,66 @@ def test_engagement_graph_production_handlers_materialize_web_runtime_tasks() ->
     assert any(event["payload"]["reused_task_ids"] for event in second_handler_events)
 
 
+def test_engagement_graph_does_not_rematerialize_stage1_tasks_when_context_refs_grow() -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            settings=ServerSettings(host="127.0.0.1", port=8000),
+        )
+    )
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-framework-stable-generation-1", root_domains=("example.test",))
+    )
+    ingestion = store.ingest_discovered_assets(
+        engagement.engagement_id,
+        (
+            DiscoveredAsset(
+                asset_type=AssetType.SUBDOMAIN,
+                value="www.example.test",
+                source_id="manual-stable-generation-1",
+                source_type="operator_manual",
+            ),
+        ),
+    )
+    store.approve_assets(engagement.engagement_id, (ingestion.assets[0].asset_id,), actor_id="operator")
+
+    first = client.post(
+        f"/engagements/{engagement.engagement_id}/agent-framework/graph:run",
+        json={"max_nodes": 4, "actor_id": "operator", "reason": "materialize stable Stage 1 generation"},
+    )
+    assert first.status_code == 200
+    if not detect_agent_framework_stack().ready:
+        return
+    initial_tasks = [
+        event
+        for event in store.list_events(engagement.engagement_id)
+        if event.event_type == "agent_runtime.task_created"
+        and event.payload.get("source") == "agent_framework_service_handler"
+    ]
+    initial_ids = {event.payload["task"]["task_id"] for event in initial_tasks}
+    assert initial_ids
+
+    store.append_event(
+        engagement.engagement_id,
+        event_type="knowledge.search.completed",
+        actor="knowledge_agent",
+        payload={"knowledge_refs": ["knowledge-source-after-worker-result"]},
+    )
+    second = client.post(
+        f"/engagements/{engagement.engagement_id}/agent-framework/graph:run",
+        json={"max_nodes": 4, "actor_id": "embedded_agent_worker", "reason": "continue after Knowledge result"},
+    )
+    assert second.status_code == 200
+    final_tasks = [
+        event
+        for event in store.list_events(engagement.engagement_id)
+        if event.event_type == "agent_runtime.task_created"
+        and event.payload.get("source") == "agent_framework_service_handler"
+    ]
+    assert {event.payload["task"]["task_id"] for event in final_tasks} == initial_ids
+
+
 def test_engagement_graph_binding_handler_mode_does_not_materialize_runtime_tasks() -> None:
     store = InMemoryControlPlaneStore()
     client = TestClient(
@@ -2303,7 +2363,7 @@ def test_agent_worker_recorded_replay_advances_host_l2_progress(tmp_path: Path) 
         ),
         encoding="utf-8",
     )
-    config_text = (ROOT / "configs" / "runtime.example.yaml").read_text(encoding="utf-8")
+    config_text = (ROOT / "configs" / "runtime.defaults.yaml").read_text(encoding="utf-8")
     output_root = tmp_path / "host-l2-replay"
     output_root.mkdir(parents=True, exist_ok=True)
     config_path = output_root / "lab.test.yaml"
@@ -2320,7 +2380,7 @@ def test_agent_worker_recorded_replay_advances_host_l2_progress(tmp_path: Path) 
             actor_id="host_l2_replay_worker",
             runner_id="host-l2-replay-runner",
             config_path=str(config_path),
-            tools_path=str(ROOT / "configs" / "tools.example.yaml"),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
             max_tasks=1,
             max_turns_per_task=2,
             execute_tools=False,
@@ -3455,7 +3515,7 @@ def test_agent_worker_runner_dry_run_executes_control_plane_tool_loop() -> None:
     )
     assert created.status_code == 200
     task_id = created.json()["task"]["task_id"]
-    config_text = (ROOT / "configs" / "runtime.example.yaml").read_text(encoding="utf-8")
+    config_text = (ROOT / "configs" / "runtime.defaults.yaml").read_text(encoding="utf-8")
     output_root = ROOT / "runtime" / "pytest" / "agent-worker-runner"
     output_root.mkdir(parents=True, exist_ok=True)
     config_path = output_root / "lab.test.yaml"
@@ -3472,7 +3532,7 @@ def test_agent_worker_runner_dry_run_executes_control_plane_tool_loop() -> None:
             actor_id="agent_worker_test",
             runner_id="unit-runner",
             config_path=str(config_path),
-            tools_path=str(ROOT / "configs" / "tools.example.yaml"),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
             max_tasks=1,
             max_turns_per_task=2,
             execute_tools=False,
@@ -3555,7 +3615,7 @@ def test_agent_worker_knowledge_tools_use_control_plane_gateway_and_persist_budg
             knowledge_catalog_store=catalog,
         )
     )
-    config_text = (ROOT / "configs" / "runtime.example.yaml").read_text(encoding="utf-8")
+    config_text = (ROOT / "configs" / "runtime.defaults.yaml").read_text(encoding="utf-8")
     config_path = tmp_path / "runtime.yaml"
     config_path.write_text(
         config_text.replace("output_dir: artifacts/runs", f"output_dir: {(tmp_path / 'runs').as_posix()}"),
@@ -3582,7 +3642,7 @@ def test_agent_worker_knowledge_tools_use_control_plane_gateway_and_persist_budg
             control_plane_url="http://testserver",
             engagement_id="eng-knowledge-gateway",
             config_path=str(config_path),
-            tools_path=str(ROOT / "configs" / "tools.example.yaml"),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
             execute_tools=False,
         ),
         task=task,
@@ -3648,7 +3708,7 @@ def test_agent_worker_exposes_all_six_knowledge_gateway_tools_with_citations(tmp
     citation = hit["citation"]
     config_path = tmp_path / "runtime.yaml"
     config_path.write_text(
-        (ROOT / "configs" / "runtime.example.yaml")
+        (ROOT / "configs" / "runtime.defaults.yaml")
         .read_text(encoding="utf-8")
         .replace("output_dir: artifacts/runs", f"output_dir: {(tmp_path / 'runs').as_posix()}"),
         encoding="utf-8",
@@ -3674,7 +3734,7 @@ def test_agent_worker_exposes_all_six_knowledge_gateway_tools_with_citations(tmp
             control_plane_url="http://testserver",
             engagement_id="eng-six-knowledge-tools",
             config_path=str(config_path),
-            tools_path=str(ROOT / "configs" / "tools.example.yaml"),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
             execute_tools=False,
         ),
         task=task,
@@ -3920,7 +3980,7 @@ def test_agent_worker_runner_recorded_replay_executes_multi_turn_tool_loop(tmp_p
         ),
         encoding="utf-8",
     )
-    config_text = (ROOT / "configs" / "runtime.example.yaml").read_text(encoding="utf-8")
+    config_text = (ROOT / "configs" / "runtime.defaults.yaml").read_text(encoding="utf-8")
     output_root = tmp_path / "agent-worker-replay"
     output_root.mkdir(parents=True, exist_ok=True)
     config_path = output_root / "lab.test.yaml"
@@ -3937,7 +3997,7 @@ def test_agent_worker_runner_recorded_replay_executes_multi_turn_tool_loop(tmp_p
             actor_id="agent_worker_replay_test",
             runner_id="unit-replay-runner",
             config_path=str(config_path),
-            tools_path=str(ROOT / "configs" / "tools.example.yaml"),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
             max_tasks=1,
             max_turns_per_task=3,
             execute_tools=False,
@@ -4180,7 +4240,7 @@ def test_agent_worker_runner_routes_external_mcp_tool_call_through_human_gate(tm
     store = InMemoryControlPlaneStore()
     mcp_store = LocalMCPConnectorConfigStore(
         config_path=tmp_path / "runtime" / "mcp-connectors.yaml",
-        defaults_path=tmp_path / "configs" / "mcp_servers.example.yaml",
+        defaults_path=tmp_path / "configs" / "runtime.defaults.yaml",
     )
     caller = FakeExternalMCPToolCaller()
     client = TestClient(
@@ -4320,7 +4380,7 @@ def test_agent_worker_runner_routes_external_mcp_tool_call_through_human_gate(tm
             actor_id="agent_worker_external_mcp_test",
             runner_id="unit-external-mcp-runner",
             config_path=str(config_path),
-            tools_path=str(ROOT / "configs" / "tools.example.yaml"),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
             max_tasks=1,
             max_turns_per_task=2,
             execute_tools=True,
@@ -4374,7 +4434,7 @@ def test_agent_worker_runner_routes_external_mcp_tool_call_through_human_gate(tm
             actor_id="agent_worker_external_mcp_test",
             runner_id="unit-external-mcp-runner-continue",
             config_path=str(config_path),
-            tools_path=str(ROOT / "configs" / "tools.example.yaml"),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
             max_tasks=1,
             max_turns_per_task=2,
             execute_tools=True,

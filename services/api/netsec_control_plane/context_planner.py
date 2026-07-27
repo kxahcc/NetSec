@@ -403,7 +403,7 @@ def _tool_preflight_item(tool: Any) -> AgentContextToolPreflightItem:
     availability = str(_get(tool, "availability", ""))
     callable_flag = bool(_get(tool, "callable", False))
     requires_gate = bool(_get(tool, "requires_human_gate", False) or _get(tool, "requires_policy_decision", False))
-    if source == "mcp_bootstrap":
+    if source == "builtin":
         status: ToolPreflightStatus = "bootstrap"
     elif source == "external_mcp":
         status = "external" if callable_flag else "review"

@@ -9,6 +9,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.engine import URL
+import yaml
 
 from netsec_knowledge_service import KnowledgeEmbeddingConfig, KnowledgeRerankerConfig
 
@@ -232,11 +233,13 @@ class LocalSystemConfigStore:
         *,
         config_path: Path | None = None,
         secret_path: Path | None = None,
+        defaults_path: Path | None = None,
         environ: Mapping[str, str] | None = None,
     ) -> None:
         repo_root = Path(__file__).resolve().parents[3]
         resolved_config_path = config_path or repo_root / "runtime" / "config" / "system.json"
         resolved_secret_path = secret_path or repo_root / "runtime" / "secrets" / "system.env"
+        resolved_defaults_path = defaults_path or repo_root / "configs" / "runtime.defaults.yaml"
         self.config_path = (
             resolved_config_path
             if resolved_config_path.is_absolute()
@@ -247,13 +250,25 @@ class LocalSystemConfigStore:
             if resolved_secret_path.is_absolute()
             else repo_root / resolved_secret_path
         )
+        self.defaults_path = (
+            resolved_defaults_path
+            if resolved_defaults_path.is_absolute()
+            else repo_root / resolved_defaults_path
+        )
         self.environ = environ
 
     def get_document(self) -> SystemConfigDocument:
         if not self.config_path.exists():
-            return SystemConfigDocument()
+            return self._default_document()
         payload = json.loads(self.config_path.read_text(encoding="utf-8"))
         return SystemConfigDocument.model_validate(payload)
+
+    def source(self) -> Literal["runtime_config", "runtime_defaults", "generated_defaults"]:
+        if self.config_path.exists():
+            return "runtime_config"
+        if self.defaults_path.exists():
+            return "runtime_defaults"
+        return "generated_defaults"
 
     def update(self, request: SystemConfigUpdate) -> SystemConfigDocument:
         previous = self.get_document()
@@ -396,9 +411,23 @@ class LocalSystemConfigStore:
             },
             "config_path": str(self.config_path),
             "secret_path": str(self.secret_path),
+            "defaults_path": str(self.defaults_path),
+            "source": self.source(),
             "updated_at": config.updated_at.isoformat(),
             "updated_by": config.updated_by,
         }
+
+    def _default_document(self) -> SystemConfigDocument:
+        if not self.defaults_path.exists():
+            return SystemConfigDocument(updated_by="generated_defaults")
+        try:
+            raw = yaml.safe_load(self.defaults_path.read_text(encoding="utf-8")) or {}
+        except (OSError, yaml.YAMLError):
+            return SystemConfigDocument(updated_by="generated_defaults")
+        defaults = raw.get("system_defaults") if isinstance(raw, dict) else None
+        if not isinstance(defaults, dict):
+            return SystemConfigDocument(updated_by="generated_defaults")
+        return SystemConfigDocument.model_validate({**defaults, "updated_by": "runtime_defaults"})
 
     def secret_environment(self) -> dict[str, str]:
         if not self.secret_path.exists():

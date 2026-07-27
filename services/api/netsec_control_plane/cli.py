@@ -51,12 +51,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--runtime-config",
-        default=os.getenv("NETSEC_V2_RUNTIME_CONFIG", "configs/runtime.example.yaml"),
+        default=os.getenv("NETSEC_V2_RUNTIME_CONFIG", "configs/runtime.defaults.yaml"),
         help="Target-agnostic NetSec runtime config passed to Host Agent integration setup.",
     )
     parser.add_argument(
         "--tools-path",
-        default=os.getenv("NETSEC_V2_TOOLS_PATH", "configs/tools.example.yaml"),
+        default=os.getenv("NETSEC_V2_TOOLS_PATH", "configs/tool-registry.yaml"),
         help="Tool Runtime registry path used by control-plane inspections and Agent workers.",
     )
     parser.add_argument(
@@ -362,6 +362,7 @@ def settings_from_args(args: argparse.Namespace) -> ServerSettings:
     system_config_store = LocalSystemConfigStore(
         config_path=Path(args.system_config_path),
         secret_path=Path(args.system_secret_path),
+        defaults_path=Path(args.runtime_config),
     )
     saved_system_config = system_config_store.get_document()
     saved_embedding = saved_system_config.embedding

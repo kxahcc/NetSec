@@ -1,5 +1,16 @@
-version: 0.1
-description: Provider-agnostic native Tool Runtime registry for the NetSec V2 Kali Agent.
+schema_version: netsec.tool_registry/2
+revision: 2
+description: Reviewed, provider-agnostic native Tool Runtime adapter contracts for NetSec Agent V2.
+
+authority:
+  owner: product
+  mutable_from_web: false
+  runtime_registration_store: runtime/state/tool-registrations.json
+  contract:
+    - This file declares callable native adapter contracts, not every executable installed by Kali.
+    - Installed binaries become directly callable only through a reviewed adapter.
+    - Skills and external MCP tools do not belong in this registry.
+    - Capabilities remain visible; Scope, risk mode, Policy, Human Gate and Evidence Judge control execution.
 
 defaults:
   exposure: visible_to_llm
@@ -9,6 +20,8 @@ defaults:
   raw_artifact: true
   summary_budget_chars: 3000
   max_attempts: 2
+  additional_properties: false
+  argument_schema: semantic_types_resolved_to_json_schema
 
 risk_levels:
   low: passive or low-impact discovery
@@ -45,6 +58,10 @@ tools:
       service_detection: boolean
       default_scripts: boolean
     output_parser: nmap_service_parser
+    policy:
+      defaults:
+        service_detection: true
+        default_scripts: false
     retry_strategies: [restrict_ports, lower_timing, fallback_basic_scan]
 
   - id: nmap_scan
@@ -65,7 +82,6 @@ tools:
       top_ports: optional_integer
       scripts: optional_string_list
       extra_args: optional_string_list
-      extra_safe_args: optional_string_list_deprecated_alias
     output_parser: nmap_service_parser
     retry_strategies: [change_profile, restrict_ports, lower_timing, remove_scripts]
 
@@ -123,6 +139,9 @@ tools:
       target: ip
       rate_limit: integer
     output_parser: port_list_parser
+    policy:
+      defaults:
+        rate_limit: 2000
     retry_strategies: [lower_rate, fallback_nmap]
 
   - id: fscan_intranet_enum
@@ -140,19 +159,11 @@ tools:
       mode: optional_enum_all_web_smb_ssh_rdp_winrm_mysql_mssql_postgres_redis_mongodb_ftp
       disable_bruteforce: optional_boolean
       no_ping: optional_boolean
-      risk_profile: optional_enum_recon_credential_poc_exploit_command
       username: optional_string
-      user: optional_string_alias_for_username
       password: optional_sensitive_string
       password_ref: optional_secret_ref
       credential_id: optional_credential_ref
-      hash: optional_ntlm_hash
       ntlm_hash: optional_ntlm_hash
-      bruteforce: optional_boolean
-      poc: optional_boolean
-      exploit: optional_boolean
-      command: optional_target_command
-      redis_write: optional_boolean
       redis_public_key: optional_authorized_key_path_or_value
       extra_args: optional_argv_tokens
     output_parser: fscan_summary_parser
@@ -178,6 +189,9 @@ tools:
       ports: required_port_list
       rate_limit: integer
     output_parser: port_list_parser
+    policy:
+      defaults:
+        rate_limit: 1000
 
   - id: curl_http_probe
     binary: curl
@@ -196,6 +210,9 @@ tools:
       password_ref: optional_configured_secret_ref
       credential_id: optional_credential_candidate_id
     output_parser: http_response_summary
+    policy:
+      defaults:
+        method: GET
     retry_strategies: [try_http_https, follow_redirects, reduce_timeout]
 
   - id: whatweb_fingerprint
@@ -207,8 +224,11 @@ tools:
     timeout_seconds: 120
     input_schema:
       url: url
-      aggression: low_only_by_default
+      aggression: optional_integer
     output_parser: web_fingerprint_parser
+    policy:
+      defaults:
+        aggression: 1
 
   - id: httpx_probe
     binary: pd-httpx
@@ -247,9 +267,12 @@ tools:
     input_schema:
       url_template: url_with_fuzz_marker
       wordlist: approved_wordlist
-      rate_limit: integer
-      filters: optional_filters
+      rate_limit: optional_integer
     output_parser: ffuf_json_parser
+    policy:
+      defaults:
+        wordlist: /usr/share/wordlists/dirb/common.txt
+        rate_limit: 50
     retry_strategies: [add_status_filter, reduce_wordlist, reduce_rate]
 
   - id: gobuster_content_discovery

@@ -1,0 +1,189 @@
+schema_version: netsec.runtime_defaults/2
+revision: 2
+
+runtime_profile:
+  name: netsec-v2-local-kali
+  # Optional target manifest for developer/CLI replay only. Product runs should
+  # receive target/scope from Web Engagements, approved assets, or explicit CLI
+  # arguments; do not store real customer target inventories in this file.
+  target_manifest:
+
+# Immutable bootstrap defaults committed with the product. The Web console never
+# rewrites this file. Operator changes are persisted under runtime/config and
+# secrets under runtime/secrets, both of which are ignored by Git.
+configuration:
+  authority: web_managed_runtime
+  defaults_are_read_only: true
+  stores:
+    system: runtime/config/system.json
+    model_routes: runtime/config/model-provider.json
+    mcp_connectors: runtime/config/mcp-connectors.yaml
+    system_secrets: runtime/secrets/system.env
+    model_secrets: runtime/secrets/model-provider.env
+  restart_bound_sections:
+    - database
+    - embedding
+    - vector_index
+    - search_index
+    - knowledge_graph
+    - object_storage
+
+system_defaults:
+  schema_version: netsec.system_config/1
+  database:
+    backend: sqlite
+    sqlite_path: runtime/state/netsec-control-plane.sqlite3
+    host: 127.0.0.1
+    port: 5432
+    database: netsec
+    username: netsec
+    password_env: NETSEC_DATABASE_PASSWORD
+    sslmode: prefer
+  embedding:
+    provider: disabled
+    model: bge-m3
+    base_url: http://127.0.0.1:11434
+    api_path:
+    auth_env:
+    dimension: 1024
+    batch_size: 32
+    timeout_seconds: 30
+    max_retries: 2
+    normalize: true
+  vector_index:
+    algorithm: hnsw
+    distance: cosine
+    hnsw_m: 16
+    hnsw_ef_construction: 64
+    hnsw_ef_search: 100
+    ivfflat_lists: 100
+    ivfflat_probes: 10
+  reranker:
+    provider: disabled
+    model: bge-reranker-v2-m3
+    base_url: http://127.0.0.1:8081
+    api_path: /rerank
+    auth_env:
+    top_n: 24
+    timeout_seconds: 20
+  search_index:
+    provider: disabled
+    base_url: http://127.0.0.1:9200
+    index_name: netsec-knowledge-v1
+    username:
+    password_env: NETSEC_SEARCH_INDEX_PASSWORD
+    verify_tls: true
+    timeout_seconds: 10
+  knowledge_graph:
+    provider: sql
+    uri: bolt://127.0.0.1:7687
+    database: neo4j
+    username: neo4j
+    password_env: NETSEC_NEO4J_PASSWORD
+    encrypted: false
+    timeout_seconds: 10
+  object_storage:
+    provider: local
+    local_path: knowledge/objects
+    endpoint_url:
+    bucket: netsec
+    prefix: knowledge/objects
+    region_name:
+    access_key_env: NETSEC_OBJECT_STORAGE_ACCESS_KEY
+    secret_key_env: NETSEC_OBJECT_STORAGE_SECRET_KEY
+    secure: true
+
+run:
+  mode: manual_review
+  output_dir: artifacts/runs
+  max_llm_turns: 16
+  context_token_budget: 131072
+  transcript_compaction_message_threshold: 48
+  transcript_compaction_recent_messages: 24
+  transcript_compaction_high_watermark_tokens: 64000
+  tool_schema_mode: native_dynamic
+  tool_client_mode: native
+  interactive_attack_surface_selection: true
+  attack_surface_focus:
+  interactive_control_strategy_selection: true
+  control_strategy:
+  interactive_l4_command_selection: true
+  l4_command:
+  interactive_impact_goal_selection: true
+  impact_goal:
+  tool_output_analysis_enabled: true
+  tool_output_analysis_mode: target_facing
+  tool_output_analysis_max_chars: 6000
+  flow_judge_enabled: true
+  flow_judge_max_chars: 5000
+  auto_skill_search: true
+  max_auto_skills: 3
+  auto_knowledge_search: true
+  max_auto_knowledge: 3
+  require_human_gate_for:
+    - rce
+    - crash
+    - high_risk_script
+
+scope:
+  allowed_hosts: []
+  denied_hosts: []
+  allow_subnet_targets: false
+  max_hosts_per_run: 1
+  notes:
+    - "Keep runtime profiles target-agnostic. Authorize targets through Web scope confirmation or explicit CLI arguments."
+    - "Discovered assets stay candidate until the operator approves the ScopePolicySnapshot."
+    - "Do not commit real target inventories, credentials, runtime evidence, or customer scope data."
+
+llm:
+  provider: deepseek_official
+  backend: auto
+  base_url: https://api.deepseek.com
+  api_path: /chat/completions
+  model: deepseek-v4-pro
+  auth_env: DEEPSEEK_API_KEY
+  local_fallback:
+    provider: ollama
+    model: DeepHat-V1-7B
+    base_url: http://127.0.0.1:11434
+
+network_context:
+  mode: builtin_direct_http
+  # API-free HTML results page used only when the operator enters a free-text query; explicit URLs are fetched directly.
+  html_search_url: https://duckduckgo.com/html/
+  untrusted_by_default: true
+  import_to_knowledge: true
+  ttl_seconds: 604800
+
+tools:
+  registry:
+    path: configs/tool-registry.yaml
+    authority: product_manifest
+    mutable_from_web: false
+    runtime_registration_store: runtime/state/tool-registrations.json
+
+connectors:
+  mcp:
+    enabled: true
+    config_store: runtime/config/mcp-connectors.yaml
+    expose_to_llm_by_default: false
+    require_schema_review: true
+    servers: []
+    tools: []
+
+integrations:
+  metasploit:
+    enabled: true
+    adapter: rpc
+    auto_start_rpc: true
+    host: 127.0.0.1
+    port: 55552
+    ssl: false
+    uri: /api/
+    username: msf
+    password_env: MSF_RPC_PASS
+    # Loopback-only bootstrap credential for the bundled local RPC service.
+    # MSF_RPC_PASS takes precedence and should replace this outside a single-user Kali host.
+    password: netsec-pass
+    workspace: netsec-agent
+    timeout_seconds: 120

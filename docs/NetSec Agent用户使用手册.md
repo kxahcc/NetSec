@@ -1,4 +1,4 @@
-﻿# NetSec Agent 用户使用手册
+# NetSec Agent 用户使用手册
 
 版本：v0.1  
 适用状态：当前仓库总体 Agent 设计已经成型；v0.78 已加入 append-only prompt/cache、MCP dynamic 工具面、持久 Kali operator shell、Command Primitive / L4 / L5 分层、通用 proof-loop 证据状态机、JNDI/本地 helper 轻量库存、输入 sink 枚举反馈、自定义 operator impact objective、L4 command objective、LLM evidence judge，以及非最新 checkpoint resume 自动 fork 新 run。盲命令执行可以直接推进 L5 before/after 影响验证，反馈型 L4 仍要求 session、远程输出或目标可读 proof readback。proof-loop 负责告诉模型证据卡在哪一段；成功层级的正式推进由主 planner 或 Result Analyst 返回 `evidence_judgements`，harness 只做最小证据/目标校验，不写死具体靶机或漏洞路径。  
@@ -173,7 +173,7 @@ netsec-agent --help
 
 ## 5. 配置文件
 
-### 5.1 `configs/runtime.example.yaml`
+### 5.1 `configs/runtime.defaults.yaml`
 
 这是 V2 runtime profile 配置模板，主要包含：
 
@@ -184,7 +184,7 @@ netsec-agent --help
 - `run.max_llm_turns`：默认 LLM loop turn 预算。
 - `run.context_token_budget`：上下文预算。DeepSeek v4 pro 默认可使用较大窗口，当前示例是 `131072`。
 - `run.tool_schema_mode`：模型可见工具 schema 策略。V2 默认 `native_dynamic`，即内置 Tool Runtime 向 LLM 暴露可检索、可审计的 function/native tool 能力。
-- `run.tool_client_mode`：Host Agent 工具执行客户端。V2 默认 `native`；外部 MCP server 通过 `configs/mcp_servers.example.yaml` 或 Web 设置作为 optional connector 管理。
+- `run.tool_client_mode`：Host Agent 工具执行客户端。V2 默认 `native`；外部 MCP server 通过 `configs/runtime.defaults.yaml` 或 Web 设置作为 optional connector 管理。
 - `run.interactive_attack_surface_selection`：当高阶模式形成一个或多个高置信漏洞攻击面时，是否暂停并让操作者确认分支。这些候选可以是已验证 L3，也可以是由明确产品/版本/应用证据支撑的 validation-ready 候选，例如 ActiveMQ OpenWire 5.18.x / CVE-2023-46604 或 Log4Shell lab/JNDI 线索 / CVE-2021-44228。选择前会写入 `attack_surface_selection_branch` checkpoint，便于后续 resume 回来换另一条路径。
 - `run.attack_surface_focus`：非交互预选攻击面字符串，可填服务、端口、CVE、候选 id 或标题片段，例如 `tcp:8080`、`log4j`、`CVE-2021-44228`。这是自动化/回放入口，不要求操作者在测试前已知漏洞；未匹配到候选时不会阻塞运行。
 - `run.interactive_control_strategy_selection`：已有 Command Primitive 或反馈型 L4 后，是否询问 post-primitive direction，例如继续追求 session/远程命令输出，还是直接用已证明 primitive 推进 L5。选择前会写入 `control_strategy_selection_branch` checkpoint。
@@ -209,7 +209,7 @@ netsec-agent --help
 
 如果 Windows 靶机 IP 变化，应更新 `scope.allowed_hosts` 和相关 manifest，而不是在代码里写死。
 
-### 5.2 `configs/tools.example.yaml`
+### 5.2 `configs/tool-registry.yaml`
 
 这是 Kali 工具注册表。每个工具能力都包含：
 

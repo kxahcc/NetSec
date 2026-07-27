@@ -25,7 +25,7 @@ Domain / CIDR / ASN
 | `services/knowledge-service/` | Knowledge Gateway, catalog, retrieval, embedding, and SQL/pgvector storage abstractions. | Tracked source |
 | `services/skill-service/` | Skill registry, recommendation, distillation draft checks, and approval/publishing flow. | Tracked source |
 | `packages/contracts/` | Versioned schemas shared by Web Agent, Control Plane, Agent Worker, Knowledge, Skill, Evidence, and UI. | Tracked source |
-| `configs/` | Target-agnostic runtime templates: scope defaults, model provider, tool registry, Metasploit RPC, and integration settings. Copy locally for real labs. | Templates tracked; real secrets/scope not tracked |
+| `configs/` | Read-only product defaults and the reviewed native Tool Registry. Web-managed runtime settings are stored under ignored `runtime/config/`; secrets are stored under ignored `runtime/secrets/`. | Defaults and registry tracked; runtime values and secrets not tracked |
 | `deploy/` | Deployment material, migrations, compose/local launcher plans, and `deploy/scripts/` for host/Kali bootstrap helpers. | Tracked source only |
 | `knowledge/` | Reviewed built-in seed knowledge that is safe to ship. Runtime imports, embeddings, and web pages live in DB/runtime storage. | Approved seed material tracked |
 | `skills/` | Built-in approved Skills. Runtime drafts and generated Skills stay under ignored runtime storage until reviewed. | Approved Skills tracked |
@@ -37,7 +37,7 @@ Domain / CIDR / ASN
 
 Top-level `lab/` and `scripts/` are intentionally not product roots. Fixed target inventories must be passed through local runtime configuration, Web-approved scope, or Knowledge/Evidence records, and must not be tracked as repository files.
 
-For real Kali deployments or authorized labs, copy `configs/runtime.example.yaml` to an ignored local file such as `configs/runtime.local.yaml` and pass it with `--runtime-config`.
+The product starts from `configs/runtime.defaults.yaml` and `configs/tool-registry.yaml`. Web settings persist actual database, embedding, model, and MCP configuration under ignored `runtime/` paths, so normal Kali deployment does not require copying templates or exporting a large environment file. An ignored `configs/runtime.local.yaml` is only needed for an advanced bootstrap override.
 
 ## Primary docs
 

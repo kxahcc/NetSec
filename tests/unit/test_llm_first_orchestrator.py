@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 from dataclasses import dataclass
 import json
@@ -159,7 +159,7 @@ llm:
     )
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -808,7 +808,7 @@ llm:
     provider = CacheProbeProvider()
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=provider,
@@ -888,7 +888,7 @@ llm:
     )
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -982,7 +982,7 @@ llm:
     )
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -1039,7 +1039,7 @@ llm:
     )
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -1100,7 +1100,7 @@ llm:
     )
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -1163,7 +1163,7 @@ llm:
     )
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -1238,7 +1238,7 @@ llm:
     )
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -1298,7 +1298,7 @@ llm:
     )
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -1368,7 +1368,7 @@ llm:
     )
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -1423,7 +1423,7 @@ llm:
     provider = MultiToolCallProvider()
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=provider,
@@ -1465,7 +1465,7 @@ llm:
     provider = DetachedToolCallsProvider()
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=provider,
@@ -1510,7 +1510,7 @@ llm:
     provider = ControlPlusToolCallProvider()
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=provider,
@@ -1553,7 +1553,7 @@ llm:
     provider = FakeProvider()
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=provider,
@@ -1668,7 +1668,7 @@ llm:
     provider = DynamicToolCallProvider()
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=provider,
@@ -1764,7 +1764,7 @@ llm:
     )
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=VariantDynamicToolCallProvider(),
@@ -1845,7 +1845,7 @@ llm:
     provider = ShellRegexProvider()
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=provider,
@@ -1929,7 +1929,7 @@ llm:
     provider = UnknownConceptProvider()
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=provider,
@@ -1979,7 +1979,7 @@ llm:
     )
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -2029,7 +2029,7 @@ llm:
     )
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -2138,7 +2138,7 @@ llm:
     )
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -2202,7 +2202,7 @@ llm:
     )
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -2256,7 +2256,7 @@ llm:
     )
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -2307,7 +2307,7 @@ llm:
     )
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -2360,7 +2360,7 @@ llm:
     )
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -2424,7 +2424,7 @@ llm:
     )
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -2520,7 +2520,7 @@ llm:
     )
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -2590,7 +2590,7 @@ llm:
     )
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -2689,7 +2689,7 @@ llm:
     )
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -2796,7 +2796,7 @@ llm:
     )
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -2878,7 +2878,7 @@ llm:
     )
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -2942,7 +2942,7 @@ llm:
     )
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -3010,7 +3010,7 @@ llm:
     )
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -3063,7 +3063,7 @@ llm:
     )
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -3121,7 +3121,7 @@ llm:
     )
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -3177,7 +3177,7 @@ llm:
     )
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -3229,7 +3229,7 @@ llm:
     )
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -3281,7 +3281,7 @@ llm:
     provider = ControlToolCallProvider()
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=provider,
@@ -3328,7 +3328,7 @@ llm:
     provider = FlakyConnectionProvider()
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=provider,
@@ -3372,7 +3372,7 @@ llm:
     provider = FlakyHTTP503Provider()
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=provider,
@@ -3414,7 +3414,7 @@ llm:
     provider = FlakyDNSProvider()
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=provider,
@@ -3455,7 +3455,7 @@ llm:
     provider = GateFallbackProvider()
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=provider,
@@ -3499,7 +3499,7 @@ llm:
     provider = ControlActionNameProvider()
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=provider,
@@ -3546,7 +3546,7 @@ llm:
 
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         confirmed=False,
         planner="deepseek",
@@ -3593,7 +3593,7 @@ llm:
     provider = FakeProvider()
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=provider,
@@ -3882,7 +3882,7 @@ llm:
     provider = FakeProvider()
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=provider,
@@ -3960,7 +3960,7 @@ llm:
     provider = FakeProvider()
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=provider,
@@ -4044,7 +4044,7 @@ llm:
     provider = UsageReportingProvider()
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=provider,
@@ -4123,7 +4123,7 @@ llm:
 
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         agent_context_file=str(context_file),
@@ -4178,7 +4178,7 @@ llm:
     )
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -4219,7 +4219,7 @@ llm:
 
 
 def test_host_proposal_guard_allows_lab_tool_substitution_without_defer() -> None:
-    registry = ToolRegistry.from_file("configs/tools.example.yaml")
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
     context = _minimal_v2_host_context_summary()
 
     preflight = evaluate_host_tool_proposal(
@@ -4289,7 +4289,7 @@ llm:
     provider = FakeProvider()
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=provider,
@@ -4333,7 +4333,7 @@ llm:
     provider = FakeProvider()
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="heuristic",
         provider=provider,
@@ -4374,7 +4374,7 @@ llm:
     first_provider = FakeProvider()
     first = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=first_provider,
@@ -4384,7 +4384,7 @@ llm:
     second_provider = FakeProvider()
     resumed = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=second_provider,
@@ -4435,7 +4435,7 @@ llm:
     )
     first = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -4449,7 +4449,7 @@ llm:
 
     resumed = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -4510,7 +4510,7 @@ llm:
     )
     first = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -4521,7 +4521,7 @@ llm:
 
     resumed = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -4568,7 +4568,7 @@ llm:
         encoding="utf-8",
     )
     tools_path = tmp_path / "tools.yaml"
-    tools_payload = yaml.safe_load(Path("configs/tools.example.yaml").read_text(encoding="utf-8"))
+    tools_payload = yaml.safe_load(Path("configs/tool-registry.yaml").read_text(encoding="utf-8"))
     tools_payload["tools"] = [
         item for item in tools_payload["tools"] if item.get("id") != "feroxbuster_content_discovery"
     ]
@@ -4647,7 +4647,7 @@ llm:
     provider = FakeProvider()
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=provider,
@@ -4669,7 +4669,7 @@ def test_attack_surface_focus_guidance_does_not_block_control_tool(tmp_path: Pat
     config = _write_focus_test_config(tmp_path, mode="open_mode")
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -4709,7 +4709,7 @@ def test_attack_surface_focus_allows_log4j_http_metasploit_module(tmp_path: Path
     config = _write_focus_test_config(tmp_path, mode="open_mode")
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -4763,7 +4763,7 @@ def test_attack_surface_focus_allows_neutral_schema_lookup(tmp_path: Path) -> No
     config = _write_focus_test_config(tmp_path, mode="open_mode")
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -4786,7 +4786,7 @@ def test_attack_surface_focus_can_be_selected_by_cli_query(tmp_path: Path) -> No
     config = _write_focus_test_config(tmp_path, mode="open_mode")
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -4812,7 +4812,7 @@ def test_attack_surface_runtime_branch_writes_checkpoint_and_llm_event(tmp_path:
     seen_events: list[tuple[str, dict[str, Any]]] = []
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -4861,7 +4861,7 @@ def test_attack_surface_runtime_branch_confirms_single_l3_surface(tmp_path: Path
     seen_choices: list[list[dict[str, Any]]] = []
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -4892,7 +4892,7 @@ def test_attack_surface_runtime_branch_rejects_single_character_fuzzy_choice(tmp
     config = _write_focus_test_config(tmp_path, mode="open_mode")
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -4923,7 +4923,7 @@ def test_attack_surface_runtime_branch_allows_meaningful_fuzzy_choice(tmp_path: 
         config = _write_focus_test_config(tmp_path, mode="open_mode")
         orchestrator = RunOrchestrator(
             config_path=str(config),
-            tools_path="configs/tools.example.yaml",
+            tools_path="configs/tool-registry.yaml",
             execute=False,
             planner="deepseek",
             provider=FakeProvider(),
@@ -4953,7 +4953,7 @@ def test_attack_surface_runtime_branch_rejects_decline_words(tmp_path: Path) -> 
         config = _write_focus_test_config(tmp_path, mode="open_mode")
         orchestrator = RunOrchestrator(
             config_path=str(config),
-            tools_path="configs/tools.example.yaml",
+            tools_path="configs/tool-registry.yaml",
             execute=False,
             planner="deepseek",
             provider=FakeProvider(),
@@ -4983,7 +4983,7 @@ def test_attack_surface_branch_defers_until_broad_discovery(tmp_path: Path) -> N
     seen_events: list[tuple[str, dict[str, Any]]] = []
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -5015,7 +5015,7 @@ def test_attack_surface_branch_menu_only_lists_strong_l3_surfaces(tmp_path: Path
     config = _write_focus_test_config(tmp_path, mode="open_mode")
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -5092,7 +5092,7 @@ def test_attack_surface_branch_requires_structured_open_services_for_broad_disco
     config = _write_focus_test_config(tmp_path, mode="open_mode")
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -5118,7 +5118,7 @@ def test_attack_surface_branch_defers_after_fast_scan_targeted_followup_only(tmp
     config = _write_focus_test_config(tmp_path, mode="open_mode")
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -5163,7 +5163,7 @@ def test_attack_surface_branch_requires_per_http_port_fingerprint(tmp_path: Path
     config = _write_focus_test_config(tmp_path, mode="open_mode")
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -5201,7 +5201,7 @@ def test_control_strategy_runtime_branch_writes_checkpoint_and_llm_event(tmp_pat
     config = _write_focus_test_config(tmp_path, mode="open_mode")
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -5245,7 +5245,7 @@ def test_impact_goal_runtime_branch_writes_checkpoint_and_llm_event(tmp_path: Pa
     config = _write_focus_test_config(tmp_path, mode="open_mode")
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -5294,7 +5294,7 @@ def test_l4_command_branch_after_feedback_strategy_and_l4_control(tmp_path: Path
     config = _write_focus_test_config(tmp_path, mode="open_mode")
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -5347,7 +5347,7 @@ def test_l4_command_branch_waits_for_l4_control_even_after_feedback_strategy(tmp
     config = _write_focus_test_config(tmp_path, mode="open_mode")
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -5386,7 +5386,7 @@ def test_direct_l5_direction_skips_l4_command_and_asks_impact_goal(tmp_path: Pat
     config = _write_focus_test_config(tmp_path, mode="open_mode")
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -5430,7 +5430,7 @@ def test_impact_goal_waits_for_post_primitive_direction_after_blind_primitive(tm
     config = _write_focus_test_config(tmp_path, mode="open_mode")
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -5465,7 +5465,7 @@ def test_feedback_first_strategy_defers_l5_impact_goal_after_blind_primitive(tmp
     config = _write_focus_test_config(tmp_path, mode="open_mode")
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -5502,7 +5502,7 @@ def test_custom_impact_goal_can_be_recorded_after_command_primitive(tmp_path: Pa
     config = _write_focus_test_config(tmp_path, mode="open_mode")
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -5549,7 +5549,7 @@ def test_custom_impact_goal_waits_for_command_primitive_or_l4(tmp_path: Path) ->
     config = _write_focus_test_config(tmp_path, mode="open_mode")
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=FakeProvider(),
@@ -5582,7 +5582,7 @@ def test_llm_findings_report_overwrites_fallback_at_final_report_stage(tmp_path:
     provider = FindingsReportProvider()
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=provider,
@@ -5611,7 +5611,7 @@ def test_llm_findings_report_preserves_fallback_on_bad_output(tmp_path: Path) ->
     provider = FindingsReportProvider(content="ok")
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=provider,
@@ -5637,7 +5637,7 @@ def test_llm_findings_report_preserves_fallback_on_provider_error(tmp_path: Path
     provider = FindingsReportProvider(fail=True)
     orchestrator = RunOrchestrator(
         config_path=str(config),
-        tools_path="configs/tools.example.yaml",
+        tools_path="configs/tool-registry.yaml",
         execute=False,
         planner="deepseek",
         provider=provider,

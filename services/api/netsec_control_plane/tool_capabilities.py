@@ -30,7 +30,7 @@ class AgentToolCapability(BaseModel):
 
     tool_id: str
     title: str
-    source: Literal["mcp_bootstrap", "v1_registry", "v2_web_runner", "known_kali", "external_mcp"]
+    source: Literal["builtin", "native_registry", "stage1_runner", "known_kali", "external_mcp"]
     tool_interface: ToolRuntimeInterface = "native_adapter"
     transport: ToolRuntimeTransport = "in_process"
     execution_owner: ToolExecutionOwner = "control_plane"
@@ -154,12 +154,47 @@ class AgentToolCapabilityCatalog(BaseModel):
     metrics: dict[str, int | str | bool] = Field(default_factory=dict)
 
 
+class PlatformToolInventoryItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    item_id: str
+    title: str
+    layer: Literal["agent_builtin", "platform_service", "native_adapter", "kali_binary", "external_mcp"]
+    source: str
+    category: str
+    binary: str = "internal"
+    availability: Literal["available", "missing", "internal", "disabled", "invalid", "unregistered", "unknown"]
+    enabled: bool = True
+    registered: bool = True
+    callable: bool = False
+    visible_to_llm: bool = True
+    resolved_path: str | None = None
+    tool_ids: tuple[str, ...] = Field(default_factory=tuple)
+    phases: tuple[str, ...] = Field(default_factory=tuple)
+    risk_level: str = "low"
+    notes: str = ""
+    repair_hint: str | None = None
+
+
+class PlatformToolInventoryResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal["netsec.platform_tool_inventory/1"] = "netsec.platform_tool_inventory/1"
+    registry_path: str
+    mcp_catalog_path: str
+    mcp_runtime_store_path: str
+    discovery_strategy: str
+    items: tuple[PlatformToolInventoryItem, ...] = Field(default_factory=tuple)
+    warnings: tuple[str, ...] = Field(default_factory=tuple)
+    metrics: dict[str, int | str | bool] = Field(default_factory=dict)
+
+
 def build_agent_tool_catalog(
     *,
     agent_role: AgentToolRole,
     current_phase: str,
-    tools_path: str = "configs/tools.example.yaml",
-    mcp_servers_path: str = "configs/mcp_servers.example.yaml",
+    tools_path: str = "configs/tool-registry.yaml",
+    mcp_servers_path: str = "configs/runtime.defaults.yaml",
     allowed_tool_groups: tuple[str, ...] = (),
     blocked_tool_groups: tuple[str, ...] = (),
     max_tools: int = 32,
@@ -259,6 +294,184 @@ def build_agent_tool_catalog(
     )
 
 
+def build_platform_tool_inventory(
+    *,
+    tools_path: str = "configs/tool-registry.yaml",
+    mcp_servers_path: str = "runtime/config/mcp-connectors.yaml",
+    mcp_runtime_store_path: str | None = None,
+) -> PlatformToolInventoryResponse:
+    """Build the operator-facing inventory without role or phase filtering."""
+
+    warnings: list[str] = []
+    registry = _load_registry(tools_path, warnings)
+    known_inventory = discover_known_tools(registry, include_hidden=True)
+    known_by_binary = {
+        str(item.get("binary") or ""): item
+        for item in known_inventory.get("tools", ())
+        if isinstance(item, dict)
+    }
+    items: list[PlatformToolInventoryItem] = []
+    bootstrap_names = {"tool_search", "tool_detail", "resource_read", "prompt_get", "online_search", "tool_call"}
+
+    for descriptor in (*mcp_bootstrap_tools(), *native_knowledge_tools()):
+        name = str(descriptor.get("name") or "")
+        annotations = _dict(descriptor.get("annotations"))
+        items.append(
+            PlatformToolInventoryItem(
+                item_id=name,
+                title=str(descriptor.get("title") or _title(name)),
+                layer="agent_builtin" if name in bootstrap_names else "platform_service",
+                source="builtin",
+                category="agent_runtime" if name in bootstrap_names else "knowledge",
+                availability="internal",
+                callable=True,
+                tool_ids=(name,),
+                phases=("all",),
+                risk_level=str(annotations.get("riskLevel") or "low"),
+                notes=str(descriptor.get("description") or ""),
+            )
+        )
+
+    for tool in registry.list(include_hidden=True):
+        known = known_by_binary.get(tool.binary, {})
+        resolved_path = None if tool.binary == "internal" else str(known.get("path") or shutil.which(tool.binary) or "") or None
+        availability = "internal" if tool.binary == "internal" else ("available" if resolved_path else "missing")
+        platform_service = (
+            tool.id.startswith(("knowledge_", "skill_", "tool_inventory_", "tool_registration_", "credential_"))
+            or tool.category in {"knowledge", "skill", "tool_registry", "credential_context"}
+        )
+        items.append(
+            PlatformToolInventoryItem(
+                item_id=tool.id,
+                title=_title(tool.id),
+                layer="platform_service" if platform_service else "native_adapter",
+                source="native_registry",
+                category=tool.category,
+                binary=tool.binary,
+                availability=availability,  # type: ignore[arg-type]
+                callable=tool.visible_to_llm and availability in {"available", "internal"},
+                visible_to_llm=tool.visible_to_llm,
+                resolved_path=resolved_path,
+                tool_ids=(tool.id,),
+                phases=tool.phases,
+                risk_level=tool.risk_level,
+                notes=tool.notes or "",
+                repair_hint=None if availability != "missing" else _install_hint(tool.binary),
+            )
+        )
+
+    for known in known_inventory.get("tools", ()):
+        if not isinstance(known, dict):
+            continue
+        binary = str(known.get("binary") or "")
+        registered_ids = tuple(str(item) for item in known.get("registered_tool_ids", ()) if str(item))
+        available = bool(known.get("available"))
+        items.append(
+            PlatformToolInventoryItem(
+                item_id=f"binary:{binary}",
+                title=binary,
+                layer="kali_binary",
+                source="path_discovery",
+                category=str(known.get("category") or "unknown"),
+                binary=binary,
+                availability="available" if available else "missing",
+                enabled=bool(registered_ids),
+                registered=bool(registered_ids),
+                callable=available and bool(registered_ids),
+                visible_to_llm=bool(registered_ids),
+                resolved_path=str(known.get("path") or "") or None,
+                tool_ids=registered_ids,
+                phases=tuple(str(item) for item in known.get("phases", ()) if str(item)),
+                risk_level=str(known.get("risk_level") or "unknown"),
+                notes=str(known.get("notes") or ""),
+                repair_hint=None if available and registered_ids else (
+                    "Add a reviewed registry adapter before direct Agent use." if available else _install_hint(binary)
+                ),
+            )
+        )
+
+    mcp_servers = _load_external_mcp_servers(mcp_servers_path, warnings)
+    mcp_tools = _load_external_mcp_tool_schemas(mcp_servers_path, warnings)
+    server_by_id = {server.server_id: server for server in mcp_servers}
+    for server in mcp_servers:
+        items.append(
+            PlatformToolInventoryItem(
+                item_id=f"mcp:{server.server_id}",
+                title=server.server_id,
+                layer="external_mcp",
+                source="external_mcp_connector",
+                category="connector",
+                binary=server.transport,
+                availability=server.availability if server.availability in {"disabled", "invalid"} else "available",
+                enabled=server.enabled,
+                callable=False,
+                visible_to_llm=server.expose_to_llm,
+                phases=server.phases,
+                risk_level=server.risk_level,
+                notes=server.notes or server.prompt_hint,
+            )
+        )
+    for schema in mcp_tools:
+        server = server_by_id.get(schema.server_id)
+        callable_now = bool(
+            server
+            and server.enabled
+            and server.availability == "configured"
+            and schema.review_status == "approved"
+            and schema.expose_to_llm
+        )
+        items.append(
+            PlatformToolInventoryItem(
+                item_id=f"mcp-tool:{schema.server_id}:{schema.tool_name}",
+                title=schema.title or schema.tool_name,
+                layer="external_mcp",
+                source="external_mcp_schema",
+                category=schema.server_id,
+                binary="mcp",
+                availability="available" if callable_now else "disabled",
+                enabled=bool(server and server.enabled),
+                callable=callable_now,
+                visible_to_llm=schema.expose_to_llm,
+                tool_ids=(f"external_mcp:{schema.server_id}:{schema.tool_name}",),
+                phases=schema.phases,
+                risk_level=schema.risk_level,
+                notes=schema.description or schema.notes,
+                repair_hint=None if callable_now else "Enable the connector, review its schema, and expose the approved tool to the Agent.",
+            )
+        )
+
+    deduped = tuple({item.item_id: item for item in items}.values())
+    kali_items = tuple(item for item in deduped if item.layer == "kali_binary")
+    adapter_items = tuple(item for item in deduped if item.layer == "native_adapter")
+    builtin_items = tuple(item for item in deduped if item.layer in {"agent_builtin", "platform_service"})
+    external_items = tuple(item for item in deduped if item.layer == "external_mcp")
+    return PlatformToolInventoryResponse(
+        registry_path=tools_path,
+        mcp_catalog_path=mcp_servers_path,
+        mcp_runtime_store_path=mcp_runtime_store_path or mcp_servers_path,
+        discovery_strategy=(
+            "Built-in Agent functions are code-owned. Native adapters come from the reviewed Tool Registry. "
+            "Kali binaries are detected from PATH and known installation paths. External MCP tools become callable "
+            "only after connector discovery and schema review."
+        ),
+        items=tuple(sorted(deduped, key=lambda item: (item.layer, item.category, item.title.lower()))),
+        warnings=tuple(_dedupe_strings(warnings)),
+        metrics={
+            "builtin_total": len(builtin_items),
+            "builtin_callable": sum(1 for item in builtin_items if item.callable),
+            "adapter_total": len(adapter_items),
+            "adapter_callable": sum(1 for item in adapter_items if item.callable),
+            "kali_known": len(kali_items),
+            "kali_detected": sum(1 for item in kali_items if item.availability == "available"),
+            "kali_registered": sum(1 for item in kali_items if item.registered),
+            "kali_callable": sum(1 for item in kali_items if item.callable),
+            "external_mcp_total": len(external_items),
+            "external_mcp_callable": sum(1 for item in external_items if item.callable),
+            "missing_dependency_count": sum(1 for item in adapter_items if item.availability == "missing"),
+        },
+    )
+
+
 def _load_registry(tools_path: str, warnings: list[str]) -> ToolRegistry:
     try:
         return ToolRegistry.from_file(tools_path)
@@ -278,7 +491,8 @@ def _load_external_mcp_servers(path: str, warnings: list[str]) -> tuple[AgentExt
     except (OSError, yaml.YAMLError) as exc:
         warnings.append(f"External MCP server config {path!r} could not be loaded: {exc}.")
         return ()
-    servers = raw.get("servers") if isinstance(raw, dict) else None
+    document = _external_mcp_document(raw)
+    servers = document.get("servers")
     if not isinstance(servers, list):
         warnings.append(f"External MCP server config {path!r} does not contain a servers list.")
         return ()
@@ -338,7 +552,8 @@ def _load_external_mcp_tool_schemas(path: str, warnings: list[str]) -> tuple[Age
     except (OSError, yaml.YAMLError) as exc:
         warnings.append(f"External MCP tool schema config {path!r} could not be loaded: {exc}.")
         return ()
-    raw_tools = raw.get("tools", raw.get("tool_schemas", ())) if isinstance(raw, dict) else None
+    document = _external_mcp_document(raw)
+    raw_tools = document.get("tools", document.get("tool_schemas", ()))
     if not raw_tools:
         return ()
     if not isinstance(raw_tools, list):
@@ -374,6 +589,15 @@ def _load_external_mcp_tool_schemas(path: str, warnings: list[str]) -> tuple[Age
         except ValueError as exc:
             warnings.append(f"Invalid external MCP tool schema row in {path!r}: {exc}.")
     return tuple(rows)
+
+
+def _external_mcp_document(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        return {}
+    connectors = raw.get("connectors")
+    if isinstance(connectors, dict) and isinstance(connectors.get("mcp"), dict):
+        return dict(connectors["mcp"])
+    return raw
 
 
 def _external_mcp_capabilities(
@@ -530,12 +754,12 @@ def _bootstrap_capability(item: dict[str, Any]) -> AgentToolCapability:
     return AgentToolCapability(
         tool_id=name,
         title=str(item.get("title") or _title(name)),
-        source="mcp_bootstrap",
+        source="builtin",
         tool_interface="builtin_function",
         transport="in_process",
         execution_owner="control_plane",
         binary="internal",
-        category="mcp_bootstrap",
+        category="agent_runtime",
         tool_group="tool_orchestration",
         phases=("all",),
         risk_level=str(_dict(item.get("annotations")).get("riskLevel") or "low"),
@@ -623,7 +847,7 @@ def _native_capability(
     return AgentToolCapability(
         tool_id=str(spec["tool_id"]),
         title=str(spec["title"]),
-        source="v2_web_runner",
+        source="stage1_runner",
         tool_interface="native_adapter",
         transport="local_subprocess" if binary != "internal" else "in_process",
         execution_owner="control_plane",
@@ -670,7 +894,7 @@ def _registry_capabilities(
             AgentToolCapability(
                 tool_id=tool.id,
                 title=_title(tool.id),
-                source="v1_registry",
+                source="native_registry",
                 tool_interface="native_adapter",
                 transport="in_process",
                 execution_owner="host_runtime",
@@ -854,7 +1078,7 @@ def _install_hint(binary: str) -> str | None:
         "subfinder": "Install ProjectDiscovery subfinder in Kali, then run subfinder -version.",
         "amass": "Install OWASP Amass, then run amass -version.",
         "httpx": "Install ProjectDiscovery httpx; if it conflicts with Python httpx, configure pd-httpx in the registry.",
-        "pd-httpx": "Install ProjectDiscovery httpx and expose it as pd-httpx or adjust configs/tools.example.yaml.",
+        "pd-httpx": "Install ProjectDiscovery httpx and expose it as pd-httpx or adjust configs/tool-registry.yaml.",
         "tlsx": "Install ProjectDiscovery tlsx, then run tlsx -version.",
         "wafw00f": "Install wafw00f with apt or pipx, then run wafw00f --version.",
         "cdncheck": "Install ProjectDiscovery cdncheck, then run cdncheck -version.",

@@ -138,12 +138,12 @@ export function useAssetHostActions({
       title: "Approve candidate assets",
       proposed_action: `Review and approve ${selectedAssetIds.length} selected candidate asset(s).`,
     })) as ActionRequestProposalResponse;
+    setActiveWorkspace("cockpit");
     await afterMutation(
       proposal.existing
         ? L("generated.openedTheExistingAssetReviewCardUseTheHumanReviewPanelTo")
         : L("generated.createdAnAssetReviewCardApproveOrRejectItInTheHuman"),
     );
-    setActiveWorkspace("cockpit");
     return false;
   }
 
@@ -167,12 +167,12 @@ export function useAssetHostActions({
       title: "Review candidate assets",
       proposed_action: `Review ${selectedAssetIds.length} selected candidate asset(s) and approve or reject them from the Human review panel.`,
     })) as ActionRequestProposalResponse;
+    setActiveWorkspace("cockpit");
     await afterMutation(
       proposal.existing
         ? L("generated.openedTheExistingAssetReviewCardUseTheHumanReviewPanelTo")
         : L("generated.createdAnAssetReviewCardApproveOrRejectItInTheHuman"),
     );
-    setActiveWorkspace("cockpit");
     return;
   }
 

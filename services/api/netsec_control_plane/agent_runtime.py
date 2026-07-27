@@ -842,6 +842,9 @@ def materializable_tasks_from_snapshot(
     skipped: list[str] = []
     resolved_plan_id = plan_id or _task_id("runtime_plan", snapshot.engagement_id, snapshot.current_phase, uuid4().hex[:8])
     for task in snapshot.tasks:
+        if _task_is_projection_only(task):
+            skipped.append(task.task_id)
+            continue
         if len(selected) >= request.max_tasks:
             skipped.append(task.task_id)
             continue
@@ -889,7 +892,7 @@ def claimable_task_from_snapshot(
         if task.session_id in paused_session_ids:
             skipped.append(task.task_id)
             continue
-        if _derived_projection_task_is_shadowed(task, snapshot.tasks):
+        if _task_is_projection_only(task):
             skipped.append(task.task_id)
             continue
         if task.status not in allowed_statuses:
@@ -949,7 +952,7 @@ def claimable_task_for_scheduler_tick(
         if task.session_id in paused_session_ids:
             skipped.append(task.task_id)
             continue
-        if _derived_projection_task_is_shadowed(task, snapshot.tasks):
+        if _task_is_projection_only(task):
             skipped.append(task.task_id)
             continue
         if task.status not in allowed_statuses:
@@ -1056,11 +1059,18 @@ def _task_execution_owner(task: AgentRuntimeTask) -> str:
 
     Older/manual task payloads without explicit metadata belong to the Agent
     Worker. Maintenance dispatch can only lease tasks deliberately marked for
-    that owner, preventing it from racing the production LLM tool loop.
+    that owner, while projection-only tasks have no executor at all.
     """
 
     owner = str(task.metadata.get("execution_owner") or "agent_worker").strip().lower()
-    return owner if owner in {"agent_worker", "maintenance_dispatcher"} else "agent_worker"
+    return owner if owner in {"agent_worker", "maintenance_dispatcher", "projection_only"} else "agent_worker"
+
+
+def _task_is_projection_only(task: AgentRuntimeTask) -> bool:
+    return (
+        str(task.metadata.get("source") or "").strip().lower() == "derived_projection"
+        or _task_execution_owner(task) == "projection_only"
+    )
 
 
 MappingLike = dict[str, Any]
@@ -1646,7 +1656,7 @@ def _derived_tasks(
             context_fingerprint=_context_hash(context_window),
             priority=100,
             next_action=str((flow.get("recommended_actions") or ["Continue according to current phase."])[0]),
-            metadata={"source": "derived_projection", "execution_owner": "agent_worker"},
+            metadata={"source": "derived_projection", "execution_owner": "projection_only"},
         )
     ]
     for worker in workers:
@@ -1679,7 +1689,7 @@ def _derived_tasks(
                 blockers=tuple(flow.get("blockers") or ()) if worker.worker_kind == "supervisor" else (),
                 metadata={
                     "source": "derived_projection",
-                    "execution_owner": "agent_worker",
+                    "execution_owner": "projection_only",
                     "input_contract": worker.input_contract,
                     "output_contract": worker.output_contract,
                     "owns_attack_tools": worker.owns_attack_tools,
@@ -1690,29 +1700,6 @@ def _derived_tasks(
             )
         )
     return tuple(tasks)
-
-
-def _derived_projection_task_is_shadowed(
-    task: AgentRuntimeTask,
-    tasks: tuple[AgentRuntimeTask, ...],
-) -> bool:
-    """Keep derived tasks observable without letting them duplicate Graph work.
-
-    LangGraph production handlers materialize the authoritative executable
-    tasks. Derived tasks are a read-model fallback for phases that do not yet
-    have an explicit Graph task, so they must never be leased when a matching
-    production task exists (regardless of that task's current status).
-    """
-
-    if str(task.metadata.get("source") or "") != "derived_projection":
-        return False
-    return any(
-        candidate.task_id != task.task_id
-        and candidate.worker_kind == task.worker_kind
-        and candidate.host_run_id == task.host_run_id
-        and str(candidate.metadata.get("source") or "") == "agent_framework_service_handler"
-        for candidate in tasks
-    )
 
 
 def _explicit_tasks_from_events(

@@ -873,6 +873,7 @@ def tool_detail(registry: ToolRegistry, tool_id: str) -> dict[str, Any] | None:
         "risk_level": tool.risk_level,
         "timeout_seconds": tool.timeout_seconds,
         "input_schema": dict(tool.input_schema),
+        "parameter_schema": mcp_descriptor.get("inputSchema") or {},
         "output_parser": tool.output_parser,
         "min_mode": tool.min_mode,
         "direct_execution_from_mode": tool.direct_execution_from_mode,
@@ -1671,7 +1672,7 @@ def _registry_index_tools(registry: ToolRegistry, *, phase: str | None = None) -
                             }
                         },
                         "required": ["reason"],
-                        "additionalProperties": True,
+                        "additionalProperties": False,
                     },
                 }
             }

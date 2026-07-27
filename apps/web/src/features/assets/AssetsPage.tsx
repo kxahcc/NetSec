@@ -1,5 +1,6 @@
 import type { Dispatch, SetStateAction } from "react";
 import { Button, Checkbox, Form, Input, Space } from "antd";
+import { CheckOutlined } from "@ant-design/icons";
 import { AdvancedSection, WorkspaceOverview } from "../../components/product-workspace";
 import { Badge, Empty, Panel } from "../../components/ui";
 import type { Asset, AssetGraphResponse, HostRunRecord, WebAssessmentResponse } from "../../types";
@@ -132,7 +133,7 @@ export function AssetsPage({
         <div className="stage-step-strip">
           {stageSteps.map((step, index) => (
             <div className={`stage-step ${step.done ? "done" : ""} ${step.active ? "active" : ""}`} key={step.label}>
-              <span>{step.done ? "✓" : index + 1}</span>
+              <span>{step.done ? <CheckOutlined aria-label={L("generated.completed")} /> : index + 1}</span>
               <strong>{step.label}</strong>
             </div>
           ))}

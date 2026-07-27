@@ -1060,6 +1060,7 @@ def _ensure_graph_runtime_task(
         **(spec.metadata or {}),
         "source": "agent_framework_service_handler",
         "handler_mode": "production_plan",
+        "execution_owner": "agent_worker",
         "graph_node_id": call.node_id,
         "graph_node_title": call.title,
         "netsec_service": call.netsec_service,
@@ -1152,9 +1153,31 @@ def _graph_runtime_task_dedupe_key(
             "agent_role": spec.agent_role,
             "target_asset_ids": list(spec.target_asset_ids),
             "host_run_id": spec.host_run_id,
-            "facts": _graph_service_fact_fingerprint(global_state),
+            "scope_snapshot_id": global_state.scope_snapshot_id,
+            "generation_inputs": _graph_runtime_task_generation_inputs(global_state, spec),
         }
     )
+
+
+def _graph_runtime_task_generation_inputs(
+    global_state: NetSecAgentGlobalState,
+    spec: _RuntimeTaskSpec,
+) -> dict[str, object]:
+    """Return only facts that legitimately create a new executable generation.
+
+    Knowledge, Skill and Evidence refs grow as sibling workers complete. Using
+    the entire mutable graph state in every task's identity caused the daemon
+    to recreate already materialized Stage 1 work after each worker result.
+    Evidence-consuming terminal nodes remain versioned by their evidence set;
+    discovery and assessment nodes are keyed by their stable scope/targets.
+    """
+
+    inputs: dict[str, object] = {}
+    if spec.worker_kind in {"evidence_judge", "skill_distiller", "report_generation"}:
+        inputs["evidence_refs"] = list(global_state.evidence_refs)
+    if spec.worker_kind == "skill_loader":
+        inputs["skill_refs"] = list(global_state.skill_refs)
+    return inputs
 
 
 def _graph_service_fact_fingerprint(global_state: NetSecAgentGlobalState) -> str:

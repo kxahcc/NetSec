@@ -1,4 +1,4 @@
-﻿# Kali 开发环境准备
+# Kali 开发环境准备
 
 版本：v0.1  
 日期：2026-06-23  
@@ -86,7 +86,7 @@ chmod +x deploy/scripts/kali/bootstrap-kali-dev.sh
 工具注册表起点见：
 
 ```bash
-configs/tools.example.yaml
+configs/tool-registry.yaml
 ```
 
 安装或同步仓库后，在 Kali 中运行只读检测脚本：
@@ -165,7 +165,7 @@ python3 deploy/scripts/kali/test_ollama.py
 3. 创建并激活 `.venv`。
 4. 运行 `deploy/scripts/kali/check-tooling.sh`，确认完整工具面。
 5. Kali 测试 DeepSeek API。
-6. 更新 `configs/runtime.example.yaml` 和 `configs/tools.example.yaml`；真实本地部署复制为 ignored 的 `configs/runtime.local.yaml`。
+6. 更新 `configs/runtime.defaults.yaml` 和 `configs/tool-registry.yaml`；真实本地部署复制为 ignored 的 `configs/runtime.local.yaml`。
 7. 开始 Agent 项目骨架开发。
 8. DeepSeek 主线完成后，再回头测试 Ollama/DeepHat 替换。
 

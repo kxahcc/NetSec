@@ -1,4 +1,4 @@
-﻿# NetSec V2 Deploy
+# NetSec V2 Deploy
 
 This directory will hold local deployment assets:
 
@@ -39,7 +39,7 @@ powershell -ExecutionPolicy Bypass -File .\deploy\scripts\host\prepare-v2-kali-r
 
 This writes `NETSEC_V2_WINDOWS_TO_KALI_PREFLIGHT.json` and `NETSEC_V2_KALI_HANDOFF.md` beside the package in `artifacts/packages/`. Use `-AllowDirty -PackageAllowDirty` only for a local development rehearsal; final migration packages should be clean HEAD archives.
 
-Runtime integration settings are read from `configs/runtime.example.yaml` by default, or from a copied local file passed
+Runtime integration settings are read from `configs/runtime.defaults.yaml` by default, or from a copied local file passed
 with `python -m netsec_control_plane --runtime-config <path>`. Use that config (plus ignored local secret files or
 environment variables) for Metasploit RPC, model, OSINT, and future integration defaults instead of repeated manual
 `export` commands.

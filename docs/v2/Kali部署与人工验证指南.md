@@ -220,7 +220,7 @@ npm --version
 复制本地配置文件：
 
 ```bash
-cp configs/runtime.example.yaml configs/runtime.local.yaml
+cp configs/runtime.defaults.yaml configs/runtime.local.yaml
 mkdir -p artifacts/dev runtime/secrets runtime/evidence logs
 ```
 
@@ -1039,7 +1039,7 @@ npm run typecheck
 npm run build
 cd ../..
 
-cp configs/runtime.example.yaml configs/runtime.local.yaml
+cp configs/runtime.defaults.yaml configs/runtime.local.yaml
 mkdir -p artifacts/dev runtime/secrets runtime/evidence logs
 
 bash deploy/scripts/kali/check-tooling.sh --json

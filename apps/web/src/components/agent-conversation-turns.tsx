@@ -149,10 +149,16 @@ export function buildConversationTurns({
   const operationEvents = compactOperationalEvents(scopedEvents);
   const milestoneEvents = operationEvents.filter((event) => event.event_type !== "agent_runtime.tool_loop_turn_recorded");
   const observedToolEvents = operationEvents.filter(isModelRelevantToolTurn);
+  const concreteToolEvents = observedToolEvents.filter(hasConcreteToolObservation);
+  const summaryToolEvents = observedToolEvents.filter((event) => !hasConcreteToolObservation(event));
   // Keep the task narrative useful: concrete stage transitions and actual
   // observations should not disappear behind routine no-op worker turns.
   // Full scheduler/heartbeat history remains available in diagnostics.
-  const narrativeEvents = [...milestoneEvents.slice(-3), ...observedToolEvents.slice(-4)].sort((left, right) => {
+  const narrativeEvents = dedupeEvents([
+    ...milestoneEvents.slice(-4),
+    ...summaryToolEvents.slice(-5),
+    ...concreteToolEvents.slice(-8),
+  ]).sort((left, right) => {
     const leftTime = new Date(left.created_at).getTime();
     const rightTime = new Date(right.created_at).getTime();
     return (Number.isNaN(leftTime) ? 0 : leftTime) - (Number.isNaN(rightTime) ? 0 : rightTime);
@@ -239,7 +245,7 @@ export function compactOperationalEvents(events: AgentEvent[]): AgentEvent[] {
         ? "agent_runtime.session_forked"
         : event.event_type;
     const key = event.event_type === "agent_runtime.tool_loop_turn_recorded"
-      ? `${event.event_type}:${String(event.payload?.task_id || event.event_id)}`
+      ? `${event.event_type}:${String(event.payload?.turn_id || "")}:${String(event.payload?.task_id || "")}:${String(event.payload?.turn_index || event.event_id)}`
       : singletonTypes.has(event.event_type) || semanticType === "agent_runtime.session_forked"
         ? semanticType
         : event.event_id;
@@ -641,4 +647,20 @@ function isModelRelevantToolTurn(event: AgentEvent): boolean {
       repairs.length ||
       (summary && !isRoutineRunnerMessage),
   );
+}
+
+function hasConcreteToolObservation(event: AgentEvent): boolean {
+  if (event.event_type !== "agent_runtime.tool_loop_turn_recorded") return false;
+  const payload = event.payload || {};
+  return Boolean(
+    (Array.isArray(payload.tool_calls) && payload.tool_calls.length) ||
+      arrayField(payload.tool_result_envelope_refs).length ||
+      arrayField(payload.evidence_ref_ids).length ||
+      (Array.isArray(payload.evidence_judgements) && payload.evidence_judgements.length) ||
+      arrayField(payload.repair_actions).length,
+  );
+}
+
+function dedupeEvents(events: AgentEvent[]): AgentEvent[] {
+  return Array.from(new Map(events.map((event) => [event.event_id, event])).values());
 }

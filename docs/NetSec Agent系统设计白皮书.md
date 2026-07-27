@@ -1,4 +1,4 @@
-﻿# NetSec Agent 系统设计白皮书
+# NetSec Agent 系统设计白皮书
 
 版本：当前架构基线  
 定位：面向开发者、维护者和研究者的完整系统设计说明。  
@@ -212,10 +212,10 @@ CLI / start / Workbench
 
 ### 4.6 配置
 
-- `configs/runtime.example.yaml`
+- `configs/runtime.defaults.yaml`
   - V2 runtime profile、run、scope、LLM、Knowledge/联网搜索、Tool Runtime、integration 和 report 配置。
 
-- `configs/tools.example.yaml`
+- `configs/tool-registry.yaml`
   - 工具能力注册表。
 
 ## 5. Agent Loop 设计
@@ -441,7 +441,7 @@ server 暴露的是同一套 MCP methods：
 
 ### 7.1 ToolSpec
 
-工具能力由 `configs/tools.example.yaml` 声明，加载为 `ToolSpec`。核心字段：
+工具能力由 `configs/tool-registry.yaml` 声明，加载为 `ToolSpec`。核心字段：
 
 - `id`
 - `binary`
@@ -1645,8 +1645,8 @@ LLM tool_call
 - `docs/Agent实现总览与同步说明.md`
 - `docs/Agent工具面与动态编排设计.md`
 - `docs/Agent CLI与用户交互设计.md`
-- `configs/runtime.example.yaml`
-- `configs/tools.example.yaml`
+- `configs/runtime.defaults.yaml`
+- `configs/tool-registry.yaml`
 
 同步目标不是复制实现细节，而是保证核心语义一致：LLM-first、evidence-first、attack-chain ledger、operator branch、policy boundary、prompt/cache discipline。
 
