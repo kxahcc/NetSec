@@ -1,7 +1,9 @@
 import type { Dispatch, SetStateAction } from "react";
+import { useQueryClient, type QueryKey } from "@tanstack/react-query";
 
 import { api } from "../api";
 import { optionalInt, runtimeTaskSummary } from "../app-support";
+import { netsecQueryKeys } from "../product/query-keys";
 import type {
   AgentRuntimeDispatchLoopResponse,
   AgentRuntimeDispatchResponse,
@@ -113,8 +115,6 @@ export interface UseRuntimeActionsInput {
     engagementId?: string,
     options?: { silent?: boolean; includeEvents?: boolean },
   ) => Promise<void>;
-  refreshMission: (missionId?: string, conversationId?: string) => Promise<void>;
-  refreshGlobal: (options?: { attemptApiFallback?: boolean }) => Promise<void>;
 }
 
 export function useRuntimeActions({
@@ -160,9 +160,9 @@ export function useRuntimeActions({
   setLastRuntimeTaskExecutionEnvelope,
   setLastRuntimeTaskToolLoop,
   refreshEngagement,
-  refreshMission,
-  refreshGlobal,
 }: UseRuntimeActionsInput) {
+  const queryClient = useQueryClient();
+
   function requireEngagement() {
     if (!currentEngagementId) {
       throw new Error("Create or select an engagement first.");
@@ -580,20 +580,31 @@ export function useRuntimeActions({
     const actionLabel = action === "pause" ? L("generated.paused") : action === "continue" ? L("generated.continued") : L("generated.forked");
     setRuntimeNotice(L("generated.sessionAffectedTaskS", { value1: actionLabel, value2: payload.affected_task_ids.length }));
     setNotice(L("generated.runtimeSessionCompleted", { value1: actionLabel, value2: action }));
-    await refreshEngagement(engagementId);
-    await refreshGlobal();
-    await refreshMission(
-      payload.session.mission_id,
-      payload.session.conversation_id || payload.session.session_id,
-    );
+    const conversationId = payload.session.conversation_id || payload.session.session_id;
+    const projectionKeys: QueryKey[] = [
+      netsecQueryKeys.global.engagements,
+      netsecQueryKeys.global.missions,
+      netsecQueryKeys.global.conversations,
+      netsecQueryKeys.engagement.missions(engagementId),
+      netsecQueryKeys.engagement.conversations(engagementId),
+      netsecQueryKeys.conversation.root(conversationId),
+    ];
+    if (selectedConversationId && selectedConversationId !== conversationId) {
+      projectionKeys.push(netsecQueryKeys.conversation.root(selectedConversationId));
+    }
+    if (payload.session.mission_id) {
+      projectionKeys.push(netsecQueryKeys.mission.root(payload.session.mission_id));
+    }
     try {
-      const refreshedCockpit = (await api.agentRuntimeSessionCockpit(
-        engagementId,
-        payload.session.session_id,
-        payload.session.root_task_id,
-      )) as AgentRuntimeSessionCockpitResponse;
+      const [refreshedCockpit] = await Promise.all([
+        api.agentRuntimeSessionCockpit(
+          engagementId,
+          payload.session.session_id,
+          payload.session.root_task_id,
+        ) as Promise<AgentRuntimeSessionCockpitResponse>,
+        ...projectionKeys.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+      ]);
       setRuntimeSessionCockpit(refreshedCockpit);
-      setAgentRuntime(refreshedCockpit.snapshot);
     } catch {
       // Session control has already succeeded. Discard the stale cockpit so
       // product controls fall back to the returned session state until the
@@ -644,7 +655,6 @@ export function useRuntimeActions({
     }
     const payload = (await api.agentRuntimeSessionCockpit(engagementId, sessionId, taskId)) as AgentRuntimeSessionCockpitResponse;
     setRuntimeSessionCockpit(payload);
-    setAgentRuntime(payload.snapshot);
     setSelectedRuntimeSessionId(payload.session.session_id);
     setSelectedRuntimeTaskId(payload.focus_task.task.task_id);
     setRuntimeNotice(

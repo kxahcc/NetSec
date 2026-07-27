@@ -9,6 +9,7 @@ import type {
   AgentRuntimeSessionCockpitResponse,
   AgentRuntimeSnapshot,
   AgentRuntimeTask,
+  FlowStateResponse,
 } from "../../types";
 import type { Localizer } from "./cockpitTypes";
 import { getSessionDisplayStatus } from "./session-control-capabilities";
@@ -17,6 +18,7 @@ export function CurrentTaskCard({
   L,
   currentSessionTitle,
   runtime,
+  flowState,
   cockpit,
   selectedRuntimeSession,
   focusTask,
@@ -28,6 +30,7 @@ export function CurrentTaskCard({
   L: Localizer;
   currentSessionTitle: string;
   runtime: AgentRuntimeSnapshot | null;
+  flowState: FlowStateResponse | null;
   cockpit: AgentRuntimeSessionCockpitResponse | null;
   selectedRuntimeSession: AgentRuntimeSession | null;
   focusTask: AgentRuntimeTask | null;
@@ -38,7 +41,7 @@ export function CurrentTaskCard({
   onLoadCockpit: () => void;
   onLoadEnvelope: (taskId?: string) => void;
 }) {
-  const phase = runtime?.current_phase || cockpit?.focus_task?.task?.phase || focusTask?.phase || focusTask?.worker_kind || "";
+  const phase = flowState?.current_phase || runtime?.current_phase || cockpit?.focus_task?.task?.phase || focusTask?.phase || focusTask?.worker_kind || "";
   const status = getSessionDisplayStatus({
     session: selectedRuntimeSession,
     task: focusTask,
@@ -48,7 +51,11 @@ export function CurrentTaskCard({
   const agentRole = phase.includes("host")
     ? "host_pentest"
     : focusTask?.agent_role || selectedRuntimeSession?.agent_role || "supervisor";
-  const nextAction = attentionSummary || (cockpit?.focus_task?.task?.phase === phase ? cockpit?.next_action : "") || focusTask?.next_action || "";
+  const flowNextAction =
+    flowState?.current_phase === "stage2_handoff" && flowState.ready_for_handoff
+      ? "handoffs:preview"
+      : "";
+  const nextAction = attentionSummary || flowNextAction || (cockpit?.focus_task?.task?.phase === phase ? cockpit?.next_action : "") || focusTask?.next_action || flowState?.recommended_actions[0] || "";
   const evidenceCount = cockpit?.evidence_count || focusTask?.evidence_refs?.length || 0;
   const activeStageIndex = journeyStageIndex(phase, true, true);
   const stages = [

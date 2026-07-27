@@ -5,11 +5,12 @@ import os
 import socket
 import time
 import hashlib
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, urlencode, urlparse
 
 from agent.core.config import apply_runtime_environment, load_app_config
 from agent.core.models import Decision, LLMConfig, Scope, ToolOutput
@@ -21,7 +22,12 @@ from agent.llm.base import LLMProvider, LLMResult, usage_from_result
 from agent.llm.factory import build_provider
 from agent.llm.fallback import FallbackLLMProvider, LLMRoute, llm_route_metadata
 from agent.llm.recorded import RecordedReplayProvider
-from agent.integrations.mcp import BOOTSTRAP_TOOL_IDS, call_registered_tool, native_tool_runtime_model_tools
+from agent.integrations.mcp import (
+    BOOTSTRAP_TOOL_IDS,
+    NATIVE_KNOWLEDGE_TOOL_IDS,
+    call_registered_tool,
+    native_tool_runtime_model_tools,
+)
 from agent.storage.evidence import EvidenceStore
 from agent.storage.session import SessionStore
 from netsec_v2_contracts import ToolResourceReadResponse
@@ -256,9 +262,14 @@ def run_agent_worker_runner(
         )
 
     if config.heartbeat_enabled:
+        # A persistent runner is owned by a long-lived supervisor (the
+        # embedded daemon or a service manager).  A bounded inner polling pass
+        # finishing because there is no ready task is therefore *idle*, not
+        # stopped.  Reporting it as stopped made the Web control plane show a
+        # contradictory offline runner while the daemon was still polling.
         final_status = (
             "idle"
-            if config.persistent_runner and stop_reason in {"no_claimable_task", "max_tasks_reached"}
+            if config.persistent_runner and stop_reason not in {"stop_requested", "operator_interrupt"}
             else "stopped"
         )
         _post_runner_heartbeat(http, config, runner_id=runner_id, status=final_status, message=stop_reason)
@@ -303,7 +314,7 @@ def _run_claimed_task(
     runtime = _TaskToolRuntime(client=client, config=config, task=task, envelope=envelope)
     provider, provider_meta = _build_task_provider(client, config, task=task, envelope=envelope)
     messages = _initial_messages(envelope=envelope, task=task)
-    tools = native_tool_runtime_model_tools() if config.dynamic_bootstrap_tools else []
+    tools = native_tool_runtime_model_tools(include_knowledge=True) if config.dynamic_bootstrap_tools else []
     total_tool_calls = 0
     total_envelopes = 0
     final_status = "deferred"
@@ -332,6 +343,11 @@ def _run_claimed_task(
         total_envelopes += approved_replay["envelope_count"]
         first_llm_turn = approved_replay["next_turn_index"]
         if approved_replay["status"] == "waiting_user":
+            replay_summary = _localized(
+                envelope,
+                "已批准的工具能力未能被消费，Agent 仍暂停并等待审核。",
+                "The approved tool capability could not be consumed; Agent remains paused for review.",
+            )
             return AgentWorkerTaskSummary(
                 task_id=task_id,
                 agent_role=str(task.get("agent_role") or ""),
@@ -342,8 +358,12 @@ def _run_claimed_task(
                 turn_count=max(1, first_llm_turn - 1),
                 tool_call_count=total_tool_calls,
                 envelope_count=total_envelopes,
-                summary="The approved tool capability could not be consumed; Agent remains paused for review.",
-                next_action="Review the renewed tool gate or retry after restoring the durable task state.",
+                summary=replay_summary,
+                next_action=_localized(
+                    envelope,
+                    "请审核新生成的工具操作确认项，或在恢复持久化任务状态后重试。",
+                    "Review the renewed tool gate or retry after restoring the durable task state.",
+                ),
                 blocker=str(approved_replay.get("blocker") or "approved_tool_gate_not_consumed"),
                 execution_id=execution_id,
                 llm_provider=str(provider_meta.get("provider") or ""),
@@ -367,6 +387,16 @@ def _run_claimed_task(
                 tool_choice="auto",
             )
         except Exception as exc:  # noqa: BLE001 - converted into a task-visible failure report.
+            provider_failure = _localized(
+                envelope,
+                "LLM provider 在 Agent 完成当前节点前发生故障。",
+                "LLM provider failed before the Agent could complete this node.",
+            )
+            provider_repair = _localized(
+                envelope,
+                "请检查角色模型的 provider 配置、API key、base URL 与 fallback chain，然后重试任务。",
+                "Check role model provider configuration, API key, base URL and fallback chain, then retry the task.",
+            )
             failure = _post_tool_loop_turn(
                 client,
                 config,
@@ -377,10 +407,13 @@ def _run_claimed_task(
                 holder_id=holder_id,
                 execution_id=execution_id,
                 turn_index=turn_index,
-                llm_message={"role": "assistant", "content": f"LLM provider failed: {type(exc).__name__}: {exc}"},
+                llm_message={
+                    "role": "assistant",
+                    "content": f"{provider_failure} {type(exc).__name__}: {exc}",
+                },
                 status="failed",
-                summary="LLM provider failed before the Agent could complete this node.",
-                next_action="Check role model provider configuration, API key, base URL and fallback chain, then retry the task.",
+                summary=provider_failure,
+                next_action=provider_repair,
                 failure_attribution={
                     "category": "llm_provider_error",
                     "error_type": type(exc).__name__,
@@ -402,8 +435,8 @@ def _run_claimed_task(
                 turn_count=turn_index,
                 tool_call_count=total_tool_calls,
                 envelope_count=total_envelopes,
-                summary=str(failure.get("status") or "LLM provider failed"),
-                next_action="Repair model provider configuration and retry.",
+                summary=provider_failure,
+                next_action=provider_repair,
                 blocker="llm_provider_error",
                 execution_id=execution_id,
                 llm_provider=str(provider_meta.get("provider") or ""),
@@ -479,8 +512,16 @@ def _run_claimed_task(
         )
         if pending_gate_ids:
             final_status = "waiting_user"
-            final_summary = "Agent paused at an operator-reviewed tool action."
-            final_next_action = "Approve or reject the pending tool action in the Agent conversation."
+            final_summary = _localized(
+                envelope,
+                "Agent 已在需要人工审核的工具操作处暂停。",
+                "Agent paused at an operator-reviewed tool action.",
+            )
+            final_next_action = _localized(
+                envelope,
+                "请在 Agent 对话中批准或拒绝待处理的工具操作。",
+                "Approve or reject the pending tool action in the Agent conversation.",
+            )
             final_blocker = f"tool_gate:{pending_gate_ids[0]}"
             _post_tool_loop_turn(
                 client,
@@ -511,6 +552,11 @@ def _run_claimed_task(
                 },
             )
             break
+        tool_loop_summary = _localized(
+            envelope,
+            f"Agent 已执行 {len(tool_records)} 次工具调用，并保留了压缩后的 Observation envelope。",
+            f"Agent executed {len(tool_records)} tool call(s) and retained compact observation envelopes.",
+        )
         _post_tool_loop_turn(
             client,
             config,
@@ -525,8 +571,12 @@ def _run_claimed_task(
             tool_calls=tuple(tool_records),
             tool_result_envelopes=tuple(envelopes),
             status="running",
-            summary=f"Agent executed {len(tool_records)} tool call(s) and retained compact observation envelopes.",
-            next_action="Continue the LLM tool loop with compact observations.",
+            summary=tool_loop_summary,
+            next_action=_localized(
+                envelope,
+                "携带压缩后的观测结果继续 LLM 工具循环。",
+                "Continue the LLM tool loop with compact observations.",
+            ),
             update_task=False,
             release_lease=False,
             metadata={
@@ -542,8 +592,16 @@ def _run_claimed_task(
         messages.extend(tool_messages)
     else:
         final_status = "deferred"
-        final_summary = "Agent worker reached the configured max_turns_per_task before the node produced a final response."
-        final_next_action = "Review tool-loop turns, increase max_turns_per_task or create a focused retry branch."
+        final_summary = _localized(
+            envelope,
+            "Agent worker 在当前节点生成最终响应前已达到配置的 max_turns_per_task。",
+            "Agent worker reached the configured max_turns_per_task before the node produced a final response.",
+        )
+        final_next_action = _localized(
+            envelope,
+            "请检查工具循环记录、提高 max_turns_per_task，或创建目标更聚焦的重试分支。",
+            "Review tool-loop turns, increase max_turns_per_task or create a focused retry branch.",
+        )
         final_blocker = "max_turns_reached"
         _post_tool_loop_turn(
             client,
@@ -644,7 +702,14 @@ def _replay_approved_tool_actions(
                     {
                         "tool_id": tool_id,
                         "arguments": arguments,
-                        "reason": str(capability.get("reason") or "Execute the exact operator-approved tool action."),
+                        "reason": str(
+                            capability.get("reason")
+                            or _localized(
+                                runtime.envelope,
+                                "执行操作员明确批准的工具操作。",
+                                "Execute the exact operator-approved tool action.",
+                            )
+                        ),
                     },
                     ensure_ascii=False,
                     default=str,
@@ -668,20 +733,42 @@ def _replay_approved_tool_actions(
             turn_index=index,
             llm_message={
                 "role": "assistant",
-                "content": "Executed the exact tool action approved by the operator." if not waiting_user else "Approved tool action remained gated.",
+                "content": _localized(
+                    runtime.envelope,
+                    "已执行操作员明确批准的工具操作。" if not waiting_user else "已批准的工具操作仍被 Gate 阻止。",
+                    "Executed the exact tool action approved by the operator."
+                    if not waiting_user
+                    else "Approved tool action remained gated.",
+                ),
             },
             tool_calls=(call_record,),
             tool_result_envelopes=(envelope_payload,) if envelope_payload else (),
             status="waiting_user" if waiting_user else "running",
             summary=(
-                "The durable single-use approval could not be consumed; a renewed Human Gate was recorded."
+                _localized(
+                    runtime.envelope,
+                    "持久化的单次批准未能被消费，系统已记录新的 Human Gate。",
+                    "The durable single-use approval could not be consumed; a renewed Human Gate was recorded.",
+                )
                 if waiting_user
-                else f"Executed operator-approved tool {tool_id} and retained its compact Observation envelope."
+                else _localized(
+                    runtime.envelope,
+                    f"已执行操作员批准的工具 {tool_id}，并保留其压缩后的 Observation envelope。",
+                    f"Executed operator-approved tool {tool_id} and retained its compact Observation envelope.",
+                )
             ),
             next_action=(
-                "Review the renewed tool action in the Agent conversation."
+                _localized(
+                    runtime.envelope,
+                    "请在 Agent 对话中审核新生成的工具操作确认项。",
+                    "Review the renewed tool action in the Agent conversation.",
+                )
                 if waiting_user
-                else "Resume the LLM with the approved tool Observation."
+                else _localized(
+                    runtime.envelope,
+                    "携带已批准工具的 Observation 恢复 LLM 执行。",
+                    "Resume the LLM with the approved tool Observation.",
+                )
             ),
             failure_attribution={"category": "operator_gate", "blockers": [pending_action_request_id]}
             if waiting_user
@@ -720,7 +807,11 @@ def _replay_approved_tool_actions(
                         "action_request_id": action_request_id,
                         "tool_id": tool_id,
                         "observation": compact_observation,
-                        "instruction": "Continue the current node from this Observation. Do not repeat the approved action unless new evidence requires a distinct proposal.",
+                        "instruction": _localized(
+                            runtime.envelope,
+                            "从该 Observation 继续当前节点。除非新证据需要新的独立提案，否则不要重复已批准的操作。",
+                            "Continue the current node from this Observation. Do not repeat the approved action unless new evidence requires a distinct proposal.",
+                        ),
                     },
                     ensure_ascii=False,
                     default=str,
@@ -759,6 +850,8 @@ class _TaskToolRuntime:
         self.require_human_gate_for = app_config.run.require_human_gate_for
         self.turn_index = 1
         self._consumed_tool_gate_fingerprints: set[str] = set()
+        self.knowledge_retrieval_guard = self._initial_knowledge_retrieval_guard()
+        self._persist_knowledge_retrieval_guard()
 
     def execute_model_tool_call(self, raw_call: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
         call_id = str(raw_call.get("id") or raw_call.get("call_id") or "")
@@ -771,7 +864,11 @@ class _TaskToolRuntime:
             result = self._synthetic_result(
                 tool_id=tool_id,
                 status="invalid_arguments",
-                summary=f"Tool call arguments could not be decoded: {type(exc).__name__}: {exc}",
+                summary=_localized(
+                    self.envelope,
+                    f"无法解析工具调用参数：{type(exc).__name__}: {exc}",
+                    f"Tool call arguments could not be decoded: {type(exc).__name__}: {exc}",
+                ),
                 stdout={"raw_tool_call": redact_secrets(raw_call), "error": str(exc)},
                 stderr=str(exc),
                 command=("tool-runtime", "invalid_tool_call", tool_id),
@@ -791,6 +888,9 @@ class _TaskToolRuntime:
                 "key_facts": _key_facts_for_output(output, tool_id=tool_id),
                 "worker_kind": self.task.get("worker_kind"),
                 "agent_role": self.task.get("agent_role"),
+                "information_source": (
+                    "knowledge" if output.tool_id in NATIVE_KNOWLEDGE_TOOL_IDS else "observation"
+                ),
             },
             failure_category=_failure_category_for_output(output),
             artifact_paths=list(output.artifact_paths),
@@ -837,6 +937,7 @@ class _TaskToolRuntime:
                     "status": output.status,
                     "summary": output.summary,
                     "envelope_id": envelope.envelope_id,
+                    "information_source": envelope.information_source,
                     "resource_hints": [
                         hint.model_dump(mode="json") if hasattr(hint, "model_dump") else hint
                         for hint in envelope.resource_hints[:4]
@@ -876,7 +977,11 @@ class _TaskToolRuntime:
                 return self._synthetic_result(
                     tool_id="tool_call",
                     status="invalid_arguments",
-                    summary="tool_call requires a concrete tool_id selected from tool_search/tool_detail.",
+                    summary=_localized(
+                        self.envelope,
+                        "tool_call 需要通过 tool_search/tool_detail 选择明确的 tool_id。",
+                        "tool_call requires a concrete tool_id selected from tool_search/tool_detail.",
+                    ),
                     stdout={"arguments": redact_secrets(arguments)},
                     stderr="missing tool_id",
                     command=("tool-runtime", "tool_call"),
@@ -903,6 +1008,9 @@ class _TaskToolRuntime:
             }
         else:
             confirmed = self._consume_tool_gate(tool_id, arguments)
+        tool_id = _canonical_knowledge_tool_id(tool_id)
+        if tool_id in NATIVE_KNOWLEDGE_TOOL_IDS:
+            return self._call_knowledge_gateway(tool_id, arguments)
         payload = call_registered_tool(
             config_path=self.config.config_path,
             tools_path=self.config.tools_path,
@@ -927,6 +1035,263 @@ class _TaskToolRuntime:
             registry=self.registry,
             event_type="agent_worker_tool_runtime_call",
             method_label="agent-worker/native",
+        )
+
+    def _call_knowledge_gateway(self, tool_id: str, arguments: dict[str, Any]) -> Any:
+        blocked = self._knowledge_retrieval_blocker()
+        if blocked:
+            return self._synthetic_result(
+                tool_id=tool_id,
+                status="blocked",
+                summary=blocked,
+                stdout={"information_source": "knowledge", "retrieval_guard": self.knowledge_retrieval_guard},
+                stderr=blocked,
+                command=("knowledge-gateway", tool_id),
+                request_arguments=arguments,
+            )
+        self.knowledge_retrieval_guard["rounds_used"] += 1
+        executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="agent-knowledge-gateway")
+        try:
+            if tool_id == "knowledge_search":
+                payload = {
+                    "query": str(arguments.get("query") or ""),
+                    "query_variants": [
+                        str(item)
+                        for item in (arguments.get("query_variants") or [])
+                        if str(item).strip()
+                    ][:4],
+                    "rewrite_reason": str(arguments.get("rewrite_reason") or "")[:500],
+                    "rewrite_mode": str(arguments.get("rewrite_mode") or "auto"),
+                    "authorized_target_terms": list(self.scope.allowed_hosts)[:50],
+                    "max_results": max(1, min(25, int(arguments.get("max_results") or 5))),
+                    "include_untrusted": bool(arguments.get("include_untrusted", True)),
+                    "include_expired": bool(arguments.get("include_expired", False)),
+                }
+                future = executor.submit(self.client.post_json, "/knowledge:search", payload)
+            elif tool_id == "knowledge_get_chunk":
+                source_id = _required_knowledge_argument(arguments, "source_id", tool_id)
+                version = _required_knowledge_argument(arguments, "version", tool_id)
+                chunk_id = _required_knowledge_argument(arguments, "chunk_id", tool_id)
+                future = executor.submit(
+                    self.client.get_json,
+                    f"/knowledge/chunks/{quote(source_id, safe='')}/{quote(version, safe='')}/{quote(chunk_id, safe='')}",
+                )
+            elif tool_id == "knowledge_get_section":
+                source_id = _required_knowledge_argument(arguments, "source_id", tool_id)
+                version = _required_knowledge_argument(arguments, "version", tool_id)
+                parent_section_id = _required_knowledge_argument(arguments, "parent_section_id", tool_id)
+                query = urlencode({"max_chars": max(1, min(200_000, int(arguments.get("max_chars") or 12000)))})
+                future = executor.submit(
+                    self.client.get_json,
+                    f"/knowledge/sections/{quote(source_id, safe='')}/{quote(version, safe='')}/{quote(parent_section_id, safe='')}?{query}",
+                )
+            elif tool_id == "knowledge_graph_expand":
+                payload = {
+                    "entity_ids": list(_strings(arguments.get("entity_ids")))[:20],
+                    "entity_names": list(_strings(arguments.get("entity_names")))[:20],
+                    "relation_types": list(_strings(arguments.get("relation_types")))[:20],
+                    "source_id": str(arguments.get("source_id") or "").strip() or None,
+                    "max_hops": max(1, min(2, int(arguments.get("max_hops") or 1))),
+                    "max_results": max(1, min(200, int(arguments.get("max_results") or 40))),
+                }
+                future = executor.submit(self.client.post_json, "/knowledge/graph:expand", payload)
+            elif tool_id == "knowledge_verify_citation":
+                payload = {
+                    key: _required_knowledge_argument(arguments, key, tool_id)
+                    for key in ("source_id", "version", "chunk_id", "content_sha256", "text_sha256")
+                }
+                future = executor.submit(self.client.post_json, "/knowledge/citations:verify", payload)
+            elif tool_id == "knowledge_get_document_metadata":
+                source_id = _required_knowledge_argument(arguments, "source_id", tool_id)
+                version = str(arguments.get("version") or "").strip()
+                query = f"?{urlencode({'version': version})}" if version else ""
+                future = executor.submit(
+                    self.client.get_json,
+                    f"/knowledge/sources/{quote(source_id, safe='')}/metadata{query}",
+                )
+            else:  # pragma: no cover - guarded by NATIVE_KNOWLEDGE_TOOL_IDS.
+                raise ValueError(f"unsupported knowledge tool {tool_id}")
+            result = future.result(timeout=float(self.knowledge_retrieval_guard["timeout_seconds"]))
+            result, token_count, truncated = self._fit_knowledge_gateway_result(tool_id, result, arguments)
+            self.knowledge_retrieval_guard.update(
+                {
+                    "tokens_used": int(self.knowledge_retrieval_guard["tokens_used"]) + token_count,
+                    "consecutive_failures": 0,
+                    "last_failure": "",
+                }
+            )
+            self._persist_knowledge_retrieval_guard()
+            summary = _knowledge_gateway_summary(tool_id, result, arguments)
+            if truncated:
+                summary += " Results were truncated to the remaining Agent retrieval token budget."
+            return self._synthetic_result(
+                tool_id=tool_id,
+                status="success",
+                summary=summary,
+                stdout={
+                    "information_source": "knowledge",
+                    "evidence_eligible": False,
+                    "result": result,
+                    "retrieval_guard": self.knowledge_retrieval_guard,
+                },
+                stderr="",
+                command=("knowledge-gateway", tool_id),
+                request_arguments=arguments,
+            )
+        except FutureTimeoutError:
+            future.cancel()
+            return self._knowledge_gateway_failure(tool_id, arguments, "timeout", f"timeout_after_{self.knowledge_retrieval_guard['timeout_seconds']}s")
+        except Exception as exc:  # noqa: BLE001 - failure is returned as a model-visible observation.
+            return self._knowledge_gateway_failure(tool_id, arguments, type(exc).__name__, str(exc))
+        finally:
+            executor.shutdown(wait=False, cancel_futures=True)
+
+    def _initial_knowledge_retrieval_guard(self) -> dict[str, Any]:
+        metadata = self.task.get("metadata") if isinstance(self.task.get("metadata"), dict) else {}
+        framework = metadata.get("framework_context_assembly_summary") if isinstance(metadata.get("framework_context_assembly_summary"), dict) else {}
+        raw = metadata.get("knowledge_retrieval_guard") or framework.get("retrieval_guard") or {}
+        guard = dict(raw) if isinstance(raw, dict) else {}
+        return {
+            "schema_version": "netsec.knowledge_retrieval_guard/1",
+            "session_id": str(guard.get("session_id") or self.task.get("conversation_id") or self.task.get("task_id") or ""),
+            "round_limit": max(1, min(20, int(guard.get("round_limit") or 4))),
+            "rounds_used": max(0, int(guard.get("rounds_used") or 0)),
+            "token_budget": max(256, min(100_000, int(guard.get("token_budget") or 6000))),
+            "tokens_used": max(0, int(guard.get("tokens_used") or 0)),
+            "timeout_seconds": max(0.5, min(120.0, float(guard.get("timeout_seconds") or 8.0))),
+            "failure_threshold": max(1, min(10, int(guard.get("failure_threshold") or 2))),
+            "consecutive_failures": max(0, int(guard.get("consecutive_failures") or 0)),
+            "circuit_open": bool(guard.get("circuit_open", False)),
+            "last_failure": str(guard.get("last_failure") or "")[:500],
+        }
+
+    def _persist_knowledge_retrieval_guard(self) -> None:
+        metadata = self.task.setdefault("metadata", {})
+        if isinstance(metadata, dict):
+            metadata["knowledge_retrieval_guard"] = dict(self.knowledge_retrieval_guard)
+
+    def _knowledge_retrieval_blocker(self) -> str:
+        guard = self.knowledge_retrieval_guard
+        if guard["circuit_open"]:
+            return "Knowledge retrieval circuit is open for this Agent session."
+        if guard["rounds_used"] >= guard["round_limit"]:
+            return f"Knowledge retrieval round limit reached ({guard['round_limit']})."
+        if guard["tokens_used"] >= guard["token_budget"]:
+            return f"Knowledge retrieval token budget exhausted ({guard['token_budget']})."
+        return ""
+
+    def _fit_knowledge_gateway_result(
+        self,
+        tool_id: str,
+        result: dict[str, Any],
+        arguments: dict[str, Any],
+    ) -> tuple[dict[str, Any], int, bool]:
+        remaining = max(0, int(self.knowledge_retrieval_guard["token_budget"]) - int(self.knowledge_retrieval_guard["tokens_used"]))
+        if tool_id == "knowledge_search":
+            selected: list[dict[str, Any]] = []
+            used = 0
+            rows = result.get("hits") if isinstance(result.get("hits"), list) else []
+            for hit in rows:
+                if not isinstance(hit, dict):
+                    continue
+                estimated = max(1, len(json.dumps(hit, ensure_ascii=False, default=str)) // 4)
+                if used + estimated > remaining:
+                    break
+                selected.append(hit)
+                used += estimated
+            return {**result, "hits": selected, "information_source": "knowledge"}, used, len(selected) < len(rows)
+        char_budget = min(
+            max(0, remaining * 4),
+            max(1, int(arguments.get("max_chars") or 6000)),
+        )
+        if tool_id == "knowledge_get_chunk":
+            chunk = result.get("chunk") if isinstance(result.get("chunk"), dict) else {}
+            text_value = str(chunk.get("text") or "")
+            clipped = text_value[:char_budget]
+            return (
+                {**result, "chunk": {**chunk, "text": clipped}, "information_source": "knowledge"},
+                max(0, len(clipped) // 4),
+                len(clipped) < len(text_value),
+            )
+        if tool_id == "knowledge_get_section":
+            text_value = str(result.get("text") or "")
+            clipped = text_value[:char_budget]
+            return (
+                {**result, "text": clipped, "chunks": [], "information_source": "knowledge"},
+                max(0, len(clipped) // 4),
+                len(clipped) < len(text_value) or bool(result.get("truncated")),
+            )
+        if tool_id in {"knowledge_graph_expand", "knowledge_verify_citation", "knowledge_get_document_metadata"}:
+            encoded = json.dumps(result, ensure_ascii=False, default=str)
+            if len(encoded) <= char_budget:
+                return {**result, "information_source": "knowledge"}, max(1, len(encoded) // 4), False
+            compact = {
+                "information_source": "knowledge",
+                "truncated": True,
+                "summary": _knowledge_gateway_summary(tool_id, result, arguments),
+            }
+            if tool_id == "knowledge_graph_expand":
+                compact.update(
+                    {
+                        "seed_entity_ids": result.get("seed_entity_ids") or [],
+                        "nodes": (result.get("nodes") or [])[:8],
+                        "edges": (result.get("edges") or [])[:12],
+                    }
+                )
+            elif tool_id == "knowledge_verify_citation":
+                compact.update({key: result.get(key) for key in ("valid", "status", "reasons", "active_generation")})
+            else:
+                compact.update({key: result.get(key) for key in ("source", "active_generation", "chunk_count", "document", "replication")})
+            compact_encoded = json.dumps(compact, ensure_ascii=False, default=str)
+            return compact, max(1, min(len(compact_encoded), char_budget) // 4), True
+        chunks = result.get("chunks") if isinstance(result.get("chunks"), list) else []
+        selected_chunks: list[dict[str, Any]] = []
+        used_chars = 0
+        for chunk in chunks:
+            if not isinstance(chunk, dict):
+                continue
+            text = str(chunk.get("text") or "")
+            if used_chars >= char_budget:
+                break
+            remaining_chars = char_budget - used_chars
+            clipped = text[:remaining_chars]
+            selected_chunks.append({**chunk, "text": clipped})
+            used_chars += len(clipped)
+            if len(clipped) < len(text):
+                break
+        return (
+            {**result, "chunks": selected_chunks, "information_source": "knowledge"},
+            max(0, used_chars // 4),
+            len(selected_chunks) < len(chunks) or any(
+                str(selected.get("text") or "") != str(original.get("text") or "")
+                for selected, original in zip(selected_chunks, chunks)
+            ),
+        )
+
+    def _knowledge_gateway_failure(
+        self,
+        tool_id: str,
+        arguments: dict[str, Any],
+        error_type: str,
+        message: str,
+    ) -> Any:
+        failures = int(self.knowledge_retrieval_guard["consecutive_failures"]) + 1
+        self.knowledge_retrieval_guard.update(
+            {
+                "consecutive_failures": failures,
+                "circuit_open": failures >= int(self.knowledge_retrieval_guard["failure_threshold"]),
+                "last_failure": f"{error_type}: {message}"[:500],
+            }
+        )
+        self._persist_knowledge_retrieval_guard()
+        return self._synthetic_result(
+            tool_id=tool_id,
+            status="failed",
+            summary=f"Knowledge Gateway failed: {error_type}.",
+            stdout={"information_source": "knowledge", "retrieval_guard": self.knowledge_retrieval_guard},
+            stderr=message,
+            command=("knowledge-gateway", tool_id),
+            request_arguments=arguments,
         )
 
     def _inspect_control_plane_tools(self, tool_id: str, arguments: dict[str, Any]) -> Any | None:
@@ -975,9 +1340,17 @@ class _TaskToolRuntime:
             status = "success" if matched is not None else "invalid_arguments"
             payload = {"type": "tool_detail_result", "tool": matched, "catalog_warnings": catalog.get("warnings") or []}
             summary = (
-                f"Loaded Tool Runtime capability {matched.get('tool_id')} from the authoritative control-plane catalog."
+                _localized(
+                    self.envelope,
+                    f"已从控制面的权威目录加载 Tool Runtime 能力 {matched.get('tool_id')}。",
+                    f"Loaded Tool Runtime capability {matched.get('tool_id')} from the authoritative control-plane catalog.",
+                )
                 if matched is not None
-                else f"Tool capability {arguments.get('tool_id')} was not found in the current role/phase catalog."
+                else _localized(
+                    self.envelope,
+                    f"当前角色/阶段的目录中未找到工具能力 {arguments.get('tool_id')}。",
+                    f"Tool capability {arguments.get('tool_id')} was not found in the current role/phase catalog.",
+                )
             )
         else:
             query = str(arguments.get("query") or "").strip().lower()
@@ -1002,7 +1375,11 @@ class _TaskToolRuntime:
                 "external_mcp_server_count": len(catalog.get("external_mcp_servers") or []),
                 "catalog_warnings": catalog.get("warnings") or [],
             }
-            summary = f"Authoritative Tool Runtime search returned {len(results)} capability result(s)."
+            summary = _localized(
+                self.envelope,
+                f"Tool Runtime 权威目录检索返回 {len(results)} 项能力结果。",
+                f"Authoritative Tool Runtime search returned {len(results)} capability result(s).",
+            )
         return self._synthetic_result(
             tool_id=tool_id,
             status=status,
@@ -1019,7 +1396,11 @@ class _TaskToolRuntime:
             return self._synthetic_result(
                 tool_id="online_search",
                 status="invalid_arguments",
-                summary="online_search requires a free-text query or explicit HTTP(S) URL.",
+                summary=_localized(
+                    self.envelope,
+                    "online_search 需要自由文本查询或明确的 HTTP(S) URL。",
+                    "online_search requires a free-text query or explicit HTTP(S) URL.",
+                ),
                 stdout={"error": "query_required"},
                 stderr="query_required",
                 command=("control-plane", "knowledge", "network-context:fetch"),
@@ -1041,7 +1422,11 @@ class _TaskToolRuntime:
             )
             search = response.get("search") if isinstance(response.get("search"), dict) else {}
             results = search.get("results") if isinstance(search.get("results"), list) else []
-            summary = f"Direct-HTTP network search returned {len(results)} cited result(s) for the Agent."
+            summary = _localized(
+                self.envelope,
+                f"Direct-HTTP 联网检索为 Agent 返回 {len(results)} 条带引用结果。",
+                f"Direct-HTTP network search returned {len(results)} cited result(s) for the Agent.",
+            )
             return self._synthetic_result(
                 tool_id="online_search",
                 status="success" if results else "failed",
@@ -1055,7 +1440,11 @@ class _TaskToolRuntime:
             return self._synthetic_result(
                 tool_id="online_search",
                 status="failed",
-                summary=f"Direct-HTTP network search failed: {type(exc).__name__}: {exc}",
+                summary=_localized(
+                    self.envelope,
+                    f"Direct-HTTP 联网检索失败：{type(exc).__name__}: {exc}",
+                    f"Direct-HTTP network search failed: {type(exc).__name__}: {exc}",
+                ),
                 stdout={"query": query, "error_type": type(exc).__name__, "error": str(exc)},
                 stderr=str(exc),
                 command=("control-plane", "knowledge", "network-context:fetch"),
@@ -1074,7 +1463,11 @@ class _TaskToolRuntime:
             return self._synthetic_result(
                 tool_id=tool_id,
                 status="invalid_arguments",
-                summary="External MCP tool id must use external_mcp:<server_id>:<tool_name>.",
+                summary=_localized(
+                    self.envelope,
+                    "外部 MCP 工具 ID 必须使用 external_mcp:<server_id>:<tool_name> 格式。",
+                    "External MCP tool id must use external_mcp:<server_id>:<tool_name>.",
+                ),
                 stdout={"tool_id": tool_id, "error": "invalid_external_mcp_tool_id"},
                 stderr="invalid_external_mcp_tool_id",
                 command=("control-plane", "external-mcp", "invalid"),
@@ -1429,6 +1822,8 @@ def _load_task_execution_envelope(
         "node_phase": str(task.get("phase") or context.get("current_phase") or ""),
         "risk_mode": _risk_mode_from_context(context),
         "autonomy_mode": _autonomy_mode_from_context(context),
+        "response_language": "zh-CN" if prompt_brief.get("response_language") == "zh-CN" else "en-US",
+        "response_language_instruction": str(prompt_brief.get("response_language_instruction") or ""),
         "reasoning_patterns": ("react", "plan_execute", "context_grounded_tool_use", "reflection_on_failure"),
         "objective": str(task.get("objective") or ""),
         "system_prompt": str(prompt_brief.get("system_prompt") or ""),
@@ -1943,6 +2338,11 @@ def _post_tool_loop_turn(
                 "task_worker_kind": task.get("worker_kind"),
                 "host_run_id": task.get("host_run_id"),
                 "worker_runner": "agent_worker_runner",
+                "knowledge_retrieval_guard": (
+                    dict((task.get("metadata") or {}).get("knowledge_retrieval_guard") or {})
+                    if isinstance(task.get("metadata"), dict)
+                    else {}
+                ),
                 **(metadata or {}),
             },
         },
@@ -2156,6 +2556,12 @@ def _dry_run_tool_call(envelope: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _localized(envelope: dict[str, Any], zh: str, en: str) -> str:
+    """Localize platform-authored feedback without changing technical identifiers."""
+
+    return zh if str(envelope.get("response_language") or "en-US") == "zh-CN" else en
+
+
 def _normalize_final_agent_response(
     parsed: dict[str, Any],
     *,
@@ -2167,8 +2573,12 @@ def _normalize_final_agent_response(
     status = str(parsed.get("status") or "completed")
     if status not in {"running", "waiting_user", "blocked", "deferred", "completed", "failed"}:
         status = "completed"
-    summary = str(parsed.get("summary") or _message_content(message) or "Agent node completed without tool calls.")
-    next_action = str(parsed.get("next_action") or _default_next_action(status))
+    summary = str(
+        parsed.get("summary")
+        or _message_content(message)
+        or _localized(envelope, "Agent 节点未调用工具即已完成。", "Agent node completed without tool calls.")
+    )
+    next_action = str(parsed.get("next_action") or _default_next_action(status, envelope=envelope))
     blocker = str(parsed.get("blocker") or "")
     failure_attribution = _dict(parsed.get("failure_attribution"))
     repair_actions = list(_strings(parsed.get("repair_actions")))
@@ -2195,8 +2605,16 @@ def _normalize_final_agent_response(
             metadata["skill_distillation_basis"] = redact_secrets(distillation_basis)
         elif status == "completed":
             status = "deferred"
-            summary = "Skill Distiller did not return the required structured skill_draft proposal."
-            next_action = "Retry the Distiller with evidence/tool/checkpoint refs and emit the Skill output contract."
+            summary = _localized(
+                envelope,
+                "Skill Distiller 未返回必需的结构化 skill_draft 提案。",
+                "Skill Distiller did not return the required structured skill_draft proposal.",
+            )
+            next_action = _localized(
+                envelope,
+                "请携带 evidence/tool/checkpoint 引用重试 Distiller，并输出 Skill 契约。",
+                "Retry the Distiller with evidence/tool/checkpoint refs and emit the Skill output contract.",
+            )
             blocker = blocker or "skill_draft_contract_missing"
             failure_attribution = {
                 **failure_attribution,
@@ -2211,8 +2629,16 @@ def _normalize_final_agent_response(
             metadata["skill_name"] = str(parsed.get("skill_name") or task.get("metadata", {}).get("skill_name") or "")
         elif status == "completed":
             status = "deferred"
-            summary = "Skill Reviewer did not return the required structured review_verdict."
-            next_action = "Retry the independent review with explicit evidence trace, redaction and generalization checks."
+            summary = _localized(
+                envelope,
+                "Skill Reviewer 未返回必需的结构化 review_verdict。",
+                "Skill Reviewer did not return the required structured review_verdict.",
+            )
+            next_action = _localized(
+                envelope,
+                "请使用明确的证据链、脱敏和泛化检查重试独立审核。",
+                "Retry the independent review with explicit evidence trace, redaction and generalization checks.",
+            )
             blocker = blocker or "skill_review_contract_missing"
             failure_attribution = {
                 **failure_attribution,
@@ -2226,8 +2652,16 @@ def _normalize_final_agent_response(
             metadata["asset_discoveries_candidate"] = redact_secrets(discoveries)
         elif status == "completed":
             status = "deferred"
-            summary = "Passive Recon did not return the required asset_discoveries output contract."
-            next_action = "Retry Passive Recon and emit scope-bound discoveries with source citations."
+            summary = _localized(
+                envelope,
+                "Passive Recon 未返回必需的 asset_discoveries 输出契约。",
+                "Passive Recon did not return the required asset_discoveries output contract.",
+            )
+            next_action = _localized(
+                envelope,
+                "请重试 Passive Recon，并输出带来源引用且受 scope 约束的发现。",
+                "Retry Passive Recon and emit scope-bound discoveries with source citations.",
+            )
             blocker = blocker or "asset_discoveries_contract_missing"
             failure_attribution = {
                 **failure_attribution,
@@ -2241,8 +2675,16 @@ def _normalize_final_agent_response(
             metadata["web_assessment_candidate"] = redact_secrets(assessment)
         elif status == "completed":
             status = "deferred"
-            summary = f"{worker_kind} did not return the required web_assessment output contract."
-            next_action = "Retry the worker and emit target-bound Web surface facts, candidate findings and evidence references."
+            summary = _localized(
+                envelope,
+                f"{worker_kind} 未返回必需的 web_assessment 输出契约。",
+                f"{worker_kind} did not return the required web_assessment output contract.",
+            )
+            next_action = _localized(
+                envelope,
+                "请重试该 worker，并输出绑定目标的 Web surface 事实、候选发现和证据引用。",
+                "Retry the worker and emit target-bound Web surface facts, candidate findings and evidence references.",
+            )
             blocker = blocker or "web_assessment_contract_missing"
             failure_attribution = {
                 **failure_attribution,
@@ -2260,8 +2702,16 @@ def _normalize_final_agent_response(
         structured_refs.get("hypothesis_refs") or structured_refs.get("work_order_refs")
     ):
         status = "deferred"
-        summary = "Host L2 final response did not include hypothesis_refs or work_order_refs."
-        next_action = "Reflect with Knowledge/Skill context and emit bounded Host hypotheses/work orders."
+        summary = _localized(
+            envelope,
+            "Host L2 最终响应未包含 hypothesis_refs 或 work_order_refs。",
+            "Host L2 final response did not include hypothesis_refs or work_order_refs.",
+        )
+        next_action = _localized(
+            envelope,
+            "请结合 Knowledge/Skill 上下文进行反思，并输出边界明确的 Host 假设与工作单。",
+            "Reflect with Knowledge/Skill context and emit bounded Host hypotheses/work orders.",
+        )
         failure_attribution = {
             **failure_attribution,
             "category": failure_attribution.get("category") or "knowledge_skill",
@@ -2272,8 +2722,16 @@ def _normalize_final_agent_response(
 
     if node_id == "l3_safe_validation" and status == "completed" and structured_refs.get("l3_candidate_refs") and not evidence_ref_ids:
         status = "deferred"
-        summary = "Host L3 final response included candidate validation refs without target-bound EvidenceReference ids."
-        next_action = "Bind exact output/callback/readback/template evidence, then ask Evidence Judge to re-evaluate."
+        summary = _localized(
+            envelope,
+            "Host L3 最终响应包含候选验证引用，但缺少绑定目标的 EvidenceReference ID。",
+            "Host L3 final response included candidate validation refs without target-bound EvidenceReference ids.",
+        )
+        next_action = _localized(
+            envelope,
+            "请绑定准确的输出、callback、readback 或模板证据，然后由 Evidence Judge 重新评估。",
+            "Bind exact output/callback/readback/template evidence, then ask Evidence Judge to re-evaluate.",
+        )
         failure_attribution = {
             **failure_attribution,
             "category": failure_attribution.get("category") or "evidence_gap",
@@ -2284,8 +2742,16 @@ def _normalize_final_agent_response(
 
     if node_id == "poc_strategy_selection" and status == "completed" and not structured_refs.get("poc_strategy_refs"):
         status = "deferred"
-        summary = "Host PoC strategy final response did not include poc_strategy_refs."
-        next_action = "Reflect with L3 evidence, Knowledge/Skill context and emit explicit PoC/tool/helper strategy refs."
+        summary = _localized(
+            envelope,
+            "Host PoC strategy 最终响应未包含 poc_strategy_refs。",
+            "Host PoC strategy final response did not include poc_strategy_refs.",
+        )
+        next_action = _localized(
+            envelope,
+            "请结合 L3 证据与 Knowledge/Skill 上下文反思，并输出明确的 PoC/tool/helper 策略引用。",
+            "Reflect with L3 evidence, Knowledge/Skill context and emit explicit PoC/tool/helper strategy refs.",
+        )
         failure_attribution = {
             **failure_attribution,
             "category": failure_attribution.get("category") or "strategy_selection",
@@ -2320,8 +2786,16 @@ def _normalize_final_agent_response(
         evidence_bound = bool(evidence_ref_ids or _accepted_evidence_judgement_refs(evidence_judgements, accepted_levels))
         if not proof_refs:
             status = "deferred"
-            summary = f"Host {node_id} final response did not include {ref_key}."
-            next_action = "Continue the Host proof-loop and emit structured proof refs only after target-bound evidence is available."
+            summary = _localized(
+                envelope,
+                f"Host {node_id} 最终响应未包含 {ref_key}。",
+                f"Host {node_id} final response did not include {ref_key}.",
+            )
+            next_action = _localized(
+                envelope,
+                "请继续 Host proof-loop，只有在获得绑定目标的证据后才输出结构化 proof refs。",
+                "Continue the Host proof-loop and emit structured proof refs only after target-bound evidence is available.",
+            )
             failure_attribution = {
                 **failure_attribution,
                 "category": failure_attribution.get("category") or "evidence_gap",
@@ -2331,8 +2805,16 @@ def _normalize_final_agent_response(
             blocker = blocker or f"{ref_key}_missing"
         elif not evidence_bound:
             status = "deferred"
-            summary = f"Host {node_id} final response included {ref_key} without target-bound evidence refs."
-            next_action = "Bind exact callback/readback/session/before-after evidence, then ask Evidence Judge to re-evaluate."
+            summary = _localized(
+                envelope,
+                f"Host {node_id} 最终响应包含 {ref_key}，但缺少绑定目标的证据引用。",
+                f"Host {node_id} final response included {ref_key} without target-bound evidence refs.",
+            )
+            next_action = _localized(
+                envelope,
+                "请绑定准确的 callback/readback/session/before-after 证据，然后由 Evidence Judge 重新评估。",
+                "Bind exact callback/readback/session/before-after evidence, then ask Evidence Judge to re-evaluate.",
+            )
             failure_attribution = {
                 **failure_attribution,
                 "category": failure_attribution.get("category") or "evidence_gap",
@@ -2348,13 +2830,17 @@ def _normalize_final_agent_response(
             repair_actions = list(_dedupe_strings((*repair_actions, *judge_feedback["repair_actions"])))
             if judge_feedback["blockers"] and status == "completed":
                 status = "deferred"
-                summary = (
+                summary = _localized(
+                    envelope,
+                    "Host Evidence Judge 发现证据缺口或下调了证明等级；proof-loop 必须先修复证据，或保留下调后的等级再继续。",
                     "Host Evidence Judge found evidence gaps or downgraded proof claims; the proof-loop must repair "
-                    "or preserve the downgraded evidence level before continuing."
+                    "or preserve the downgraded evidence level before continuing.",
                 )
-                next_action = (
+                next_action = _localized(
+                    envelope,
+                    "请携带 Evidence Judge 的降级或需补证反馈进入 Host repair reflection，并在再次提升等级前绑定准确的目标侧证据。",
                     "Route to Host repair reflection with the Evidence Judge downgrade/needs-evidence feedback and "
-                    "bind exact target-side evidence before retrying promotion."
+                    "bind exact target-side evidence before retrying promotion.",
                 )
                 failure_attribution = {
                     **failure_attribution,
@@ -2507,6 +2993,9 @@ def _structured_refs_from_response(
             )
         )
     for judgement in _dict_tuple(parsed.get("evidence_judgements") or parsed.get("judgements")):
+        information_source = str(judgement.get("information_source") or "").lower()
+        if information_source != "observation":
+            continue
         level = str(judgement.get("level") or judgement.get("evidence_level") or "").lower()
         status = str(judgement.get("status") or judgement.get("decision") or "").lower()
         ref = str(judgement.get("finding_id") or judgement.get("ref") or judgement.get("evidence_id") or "").strip()
@@ -2544,16 +3033,21 @@ def _evidence_judge_feedback(judgements: tuple[dict[str, Any], ...]) -> dict[str
     for judgement in judgements:
         level = str(judgement.get("level") or judgement.get("evidence_level") or "").lower()
         status = str(judgement.get("status") or judgement.get("decision") or "").lower()
+        information_source = str(judgement.get("information_source") or "").lower()
         ref = str(judgement.get("evidence_id") or judgement.get("ref") or judgement.get("finding_id") or "").strip()
         reason = str(judgement.get("reason") or judgement.get("summary") or "").strip()
         if not status:
             continue
+        if information_source != "observation" and status in {"accepted", "supported", "valid", "completed", "verified", "proven"}:
+            status = "rejected"
+            reason = reason or "Only information_source=observation can be accepted as target evidence."
         decisions.append(
             {
                 "level": level,
                 "status": status,
                 "ref": ref,
                 "reason": reason[:500],
+                "information_source": information_source or "unknown",
             }
         )
         if status in {"accepted", "supported", "valid", "completed", "verified", "proven"}:
@@ -2614,8 +3108,9 @@ def _accepted_evidence_judgement_refs(
     for judgement in judgements:
         level = str(judgement.get("level") or judgement.get("evidence_level") or "").lower()
         status = str(judgement.get("status") or judgement.get("decision") or "").lower()
+        information_source = str(judgement.get("information_source") or "").lower()
         ref = str(judgement.get("evidence_id") or judgement.get("ref") or judgement.get("finding_id") or "").strip()
-        if level in level_set and status in accepted_statuses and ref:
+        if information_source == "observation" and level in level_set and status in accepted_statuses and ref:
             refs.append(ref)
     return _dedupe_strings(refs)
 
@@ -2752,14 +3247,27 @@ def _chosen_action(tool_calls: tuple[dict[str, Any], ...], *, status: str) -> st
     return f"finalize_node:{status}"
 
 
-def _default_next_action(status: str) -> str:
+def _default_next_action(status: str, *, envelope: dict[str, Any] | None = None) -> str:
+    envelope = envelope or {}
     if status == "completed":
-        return "Continue graph routing or judge evidence for the completed node."
+        return _localized(
+            envelope,
+            "继续图路由，或对已完成节点的证据进行判断。",
+            "Continue graph routing or judge evidence for the completed node.",
+        )
     if status == "waiting_user":
-        return "Operator decision is required before the worker continues."
+        return _localized(
+            envelope,
+            "worker 继续前需要操作员决策。",
+            "Operator decision is required before the worker continues.",
+        )
     if status in {"blocked", "failed", "deferred"}:
-        return "Review failure attribution, repair action, and retry/fork if useful."
-    return "Continue the Agent worker loop."
+        return _localized(
+            envelope,
+            "请检查失败归因与修复操作，并在适合时重试或 fork。",
+            "Review failure attribution, repair action, and retry/fork if useful.",
+        )
+    return _localized(envelope, "继续 Agent worker 循环。", "Continue the Agent worker loop.")
 
 
 def _key_facts_for_output(output: ToolOutput, *, tool_id: str) -> list[dict[str, Any]]:
@@ -2862,6 +3370,42 @@ def _resource_read_summary(resource: dict[str, Any]) -> str:
         )
     except Exception:
         return f"resource_read returned {resource.get('status') or 'unknown'} for {resource.get('uri') or ''}"
+
+
+def _canonical_knowledge_tool_id(tool_id: str) -> str:
+    return {
+        "knowledge.search": "knowledge_search",
+        "knowledge.get_chunk": "knowledge_get_chunk",
+        "knowledge.get_section": "knowledge_get_section",
+        "knowledge.graph_expand": "knowledge_graph_expand",
+        "knowledge.verify_citation": "knowledge_verify_citation",
+        "knowledge.get_document_metadata": "knowledge_get_document_metadata",
+    }.get(tool_id, tool_id)
+
+
+def _required_knowledge_argument(arguments: dict[str, Any], name: str, tool_id: str) -> str:
+    value = str(arguments.get(name) or "").strip()
+    if not value:
+        raise ValueError(f"{tool_id} requires {name}")
+    return value
+
+
+def _knowledge_gateway_summary(tool_id: str, result: dict[str, Any], arguments: dict[str, Any]) -> str:
+    if tool_id == "knowledge_search":
+        return f"Knowledge search returned {len(result.get('hits') or [])} cited hit(s)."
+    if tool_id == "knowledge_get_chunk":
+        chunk = result.get("chunk") if isinstance(result.get("chunk"), dict) else {}
+        return f"Knowledge chunk {chunk.get('chunk_id') or arguments.get('chunk_id')} was loaded with its citation."
+    if tool_id == "knowledge_get_section":
+        return f"Knowledge section {result.get('parent_section_id') or arguments.get('parent_section_id')} was reconstructed under budget."
+    if tool_id == "knowledge_graph_expand":
+        return f"Knowledge graph expansion returned {len(result.get('nodes') or [])} node(s) and {len(result.get('edges') or [])} relation(s)."
+    if tool_id == "knowledge_verify_citation":
+        return f"Knowledge citation verification status: {result.get('status') or 'unknown'}."
+    if tool_id == "knowledge_get_document_metadata":
+        source = result.get("source") if isinstance(result.get("source"), dict) else {}
+        return f"Knowledge metadata loaded for {source.get('source_id') or arguments.get('source_id')}."
+    return f"Knowledge Gateway completed {tool_id}."
 
 
 def _generic_target_from_context(context: dict[str, Any]) -> str:

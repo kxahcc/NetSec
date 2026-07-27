@@ -78,9 +78,14 @@ export function TaskCenterPage({
   sessionCockpitProps,
 }: TaskCenterPageProps) {
   const selectedMission = missions.find((item) => item.mission_id === selectedMissionId) || null;
-  const pendingRequests = actionRequests.filter((item) => ["proposed", "waiting_user", "failed"].includes(item.status));
   const selectedMissionPendingRequests = (missionDetail?.action_requests || actionRequests).filter((item) =>
     ["proposed", "waiting_user", "failed"].includes(item.status),
+  );
+  const selectedConversation = missionDetail?.conversations.find(
+    (item) => item.conversation_id === selectedConversationId,
+  ) || null;
+  const selectedConversationPendingRequests = selectedMissionPendingRequests.filter(
+    (item) => item.conversation_id === selectedConversationId,
   );
   const branchOrdinalById = new Map<string, number>();
   missionDetail?.conversations
@@ -192,9 +197,19 @@ export function TaskCenterPage({
               <div>
                 <Title level={4}>{missionProductTitle(selectedMission, L)}</Title>
                 <Text type="secondary">{missionProductObjective(selectedMission, L)}</Text>
+                <Space size={8} wrap className="mission-focus-statuses">
+                  <Badge tone={runtimeTaskTone(selectedMission.status)}>
+                    {L("generated.mission")}: {shortStatusLabel(selectedMission.status)}
+                  </Badge>
+                  {selectedConversation ? (
+                    <Badge tone={runtimeTaskTone(selectedConversation.status)}>
+                      {L("generated.conversation")}: {shortStatusLabel(selectedConversation.status)}
+                    </Badge>
+                  ) : null}
+                </Space>
               </div>
               <Space wrap>
-                {selectedMissionPendingRequests.length ? (
+                {selectedConversationPendingRequests.length ? (
                   <Button type="primary" icon={<MessageOutlined />} onClick={onOpenCockpit}>
                     {L("generated.reviewHumanGate")}
                   </Button>

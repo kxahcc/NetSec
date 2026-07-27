@@ -30,6 +30,14 @@ from netsec_knowledge_service import KnowledgeOnlineSearchGateway, KnowledgeOnli
 MCP_PROTOCOL_VERSION = "2025-06-18"
 BOOTSTRAP_TOOL_ID_ORDER = ("tool_search", "tool_detail", "resource_read", "prompt_get", "online_search", "tool_call")
 BOOTSTRAP_TOOL_IDS = set(BOOTSTRAP_TOOL_ID_ORDER)
+NATIVE_KNOWLEDGE_TOOL_IDS = {
+    "knowledge_search",
+    "knowledge_get_chunk",
+    "knowledge_get_section",
+    "knowledge_graph_expand",
+    "knowledge_verify_citation",
+    "knowledge_get_document_metadata",
+}
 MAX_STRUCTURED_OUTPUT_TEXT_CHARS = 1200
 
 
@@ -186,7 +194,7 @@ def mcp_bootstrap_model_tools() -> list[dict[str, Any]]:
     return mcp_tools_to_deepseek_tools(mcp_bootstrap_tools())
 
 
-def native_tool_runtime_model_tools() -> list[dict[str, Any]]:
+def native_tool_runtime_model_tools(*, include_knowledge: bool = False) -> list[dict[str, Any]]:
     """Return the built-in Tool Runtime function-calling tools for the LLM.
 
     V2 treats tool_search/tool_detail/resource_read/tool_call as native Agent
@@ -195,7 +203,133 @@ def native_tool_runtime_model_tools() -> list[dict[str, Any]]:
     this name when exposing NetSec-owned Kali/tool adapters to the model.
     """
 
-    return mcp_bootstrap_model_tools()
+    tools = [*mcp_bootstrap_tools(), *(native_knowledge_tools() if include_knowledge else ())]
+    return mcp_tools_to_deepseek_tools(tools)
+
+
+def native_knowledge_tools() -> list[dict[str, Any]]:
+    """Provider-safe function names for the six canonical ``knowledge.*`` capabilities."""
+
+    read_annotations = {
+        "readOnlyHint": True,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": False,
+        "riskLevel": "knowledge_read",
+    }
+    return [
+        {
+            "name": "knowledge_search",
+            "title": "Search Knowledge",
+            "description": "Hybrid BM25, pgvector and graph retrieval. Returns cited knowledge context, never target evidence.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Current information need."},
+                    "query_variants": {"type": "array", "items": {"type": "string"}, "maxItems": 4},
+                    "rewrite_mode": {"type": "string", "enum": ["auto", "always", "never"]},
+                    "max_results": {"type": "integer", "minimum": 1, "maximum": 25},
+                    "include_untrusted": {"type": "boolean"},
+                    "include_expired": {"type": "boolean"},
+                    "reason": {"type": "string", "description": "Why retrieval is useful for the current decision."},
+                },
+                "required": ["query", "reason"],
+                "additionalProperties": True,
+            },
+            "annotations": read_annotations,
+        },
+        {
+            "name": "knowledge_get_chunk",
+            "title": "Read Knowledge Chunk",
+            "description": "Read one exact cited chunk after validating its source and active lifecycle.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "source_id": {"type": "string"},
+                    "version": {"type": "string"},
+                    "chunk_id": {"type": "string"},
+                    "max_chars": {"type": "integer", "minimum": 1, "maximum": 200000},
+                    "reason": {"type": "string"},
+                },
+                "required": ["source_id", "version", "chunk_id", "reason"],
+                "additionalProperties": False,
+            },
+            "annotations": read_annotations,
+        },
+        {
+            "name": "knowledge_get_section",
+            "title": "Read Knowledge Section",
+            "description": "Reconstruct one parent section from ordered child chunks under a character/token budget.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "source_id": {"type": "string"},
+                    "version": {"type": "string"},
+                    "parent_section_id": {"type": "string"},
+                    "max_chars": {"type": "integer", "minimum": 1, "maximum": 200000},
+                    "reason": {"type": "string"},
+                },
+                "required": ["source_id", "version", "parent_section_id", "reason"],
+                "additionalProperties": False,
+            },
+            "annotations": read_annotations,
+        },
+        {
+            "name": "knowledge_graph_expand",
+            "title": "Expand Knowledge Graph",
+            "description": "Expand one or two typed relation hops from cited entities with chunk provenance.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "entity_ids": {"type": "array", "items": {"type": "string"}, "maxItems": 20},
+                    "entity_names": {"type": "array", "items": {"type": "string"}, "maxItems": 20},
+                    "relation_types": {"type": "array", "items": {"type": "string"}, "maxItems": 20},
+                    "source_id": {"type": "string"},
+                    "max_hops": {"type": "integer", "minimum": 1, "maximum": 2},
+                    "max_results": {"type": "integer", "minimum": 1, "maximum": 200},
+                    "reason": {"type": "string"},
+                },
+                "required": ["reason"],
+                "additionalProperties": False,
+            },
+            "annotations": read_annotations,
+        },
+        {
+            "name": "knowledge_verify_citation",
+            "title": "Verify Knowledge Citation",
+            "description": "Verify source version, chunk hash, lifecycle and active generation before relying on a citation.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "source_id": {"type": "string"},
+                    "version": {"type": "string"},
+                    "chunk_id": {"type": "string"},
+                    "content_sha256": {"type": "string"},
+                    "text_sha256": {"type": "string"},
+                    "reason": {"type": "string"},
+                },
+                "required": ["source_id", "version", "chunk_id", "content_sha256", "text_sha256", "reason"],
+                "additionalProperties": False,
+            },
+            "annotations": read_annotations,
+        },
+        {
+            "name": "knowledge_get_document_metadata",
+            "title": "Read Knowledge Document Metadata",
+            "description": "Read safe document version, parser, generation, trust, TTL and replica state without secrets.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "source_id": {"type": "string"},
+                    "version": {"type": "string"},
+                    "reason": {"type": "string"},
+                },
+                "required": ["source_id", "reason"],
+                "additionalProperties": False,
+            },
+            "annotations": read_annotations,
+        },
+    ]
 
 
 def call_registered_tool(

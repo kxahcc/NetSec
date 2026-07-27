@@ -1,5 +1,6 @@
 import { CloseOutlined, ReloadOutlined } from "@ant-design/icons";
 import { Button, Collapse, Descriptions, Space, Typography } from "antd";
+import { useCallback, useState } from "react";
 
 import { Badge } from "../../components/ui";
 import { nextActionLabel, roleLabel } from "../../components/agent-conversation-utils";
@@ -12,18 +13,33 @@ const { Text } = Typography;
 export function AgentRepairPanel({
   L,
   actions,
-  busy,
   onRetry,
   onReject,
 }: {
   L: Localizer;
   actions: AgentActionCandidate[];
-  busy: boolean;
-  onRetry: (action: AgentActionCandidate) => void;
-  onReject: (action: AgentActionCandidate) => void;
+  onRetry: (action: AgentActionCandidate) => Promise<void> | void;
+  onReject: (action: AgentActionCandidate) => Promise<void> | void;
 }) {
+  const [pendingActionId, setPendingActionId] = useState<string | null>(null);
   const pending = actions.filter((action) => action.status === "awaiting_user");
   if (!pending.length) return null;
+
+  const submit = useCallback(
+    async (action: AgentActionCandidate, decision: "retry" | "reject") => {
+      setPendingActionId(action.action_id);
+      try {
+        if (decision === "retry") {
+          await onRetry(action);
+        } else {
+          await onReject(action);
+        }
+      } finally {
+        setPendingActionId(null);
+      }
+    },
+    [onReject, onRetry],
+  );
 
   return (
     <section className="inspector-card human-gate-card" id="agent-repair-panel">
@@ -36,6 +52,7 @@ export function AgentRepairPanel({
       </div>
       <div className="gate-list">
         {pending.slice(0, 5).map((action) => {
+          const actionPending = pendingActionId === action.action_id;
           const blocker = String(action.suggested_profile_updates?.["runtime.blocker_category"] || action.risk || "");
           return (
             <div className="gate-card" key={action.action_id}>
@@ -49,18 +66,18 @@ export function AgentRepairPanel({
                   <Button
                     size="small"
                     type="primary"
-                    loading={busy}
+                    loading={actionPending}
                     icon={<ReloadOutlined />}
-                    onClick={() => onRetry(action)}
+                    onClick={() => void submit(action, "retry")}
                   >
                     {L("generated.retryAndContinue")}
                   </Button>
                   <Button
                     size="small"
                     danger
-                    disabled={busy}
+                    disabled={actionPending}
                     icon={<CloseOutlined />}
-                    onClick={() => onReject(action)}
+                    onClick={() => void submit(action, "reject")}
                   >
                     {L("generated.reject")}
                   </Button>

@@ -12,6 +12,7 @@ import type {
   AgentRuntimeSessionCockpitResponse,
   AgentRuntimeSnapshot,
   AgentRuntimeTask,
+  FlowStateResponse,
   AgentToolLoopHistoryResponse,
   EngagementAgentGraphRunHistoryRecord,
   OperatorIntakePlan,
@@ -35,6 +36,7 @@ export function AgentRightRail({
   focusTask,
   currentSessionTitle,
   runtime,
+  flowState,
   cockpit,
   actionRequests,
   agentActions,
@@ -67,6 +69,7 @@ export function AgentRightRail({
   focusTask: AgentRuntimeTask | null;
   currentSessionTitle: string;
   runtime: AgentRuntimeSnapshot | null;
+  flowState: FlowStateResponse | null;
   cockpit: AgentRuntimeSessionCockpitResponse | null;
   toolLoop: AgentToolLoopHistoryResponse | null;
   actionRequests: ActionRequest[];
@@ -83,9 +86,9 @@ export function AgentRightRail({
   onRefresh: () => void;
   onLoadCockpit: () => void;
   onLoadEnvelope: (taskId?: string) => void;
-  onDecideActionRequest: (request: ActionRequest, decision: ActionRequestDecision) => void;
-  onRetryAgentAction: (action: AgentActionCandidate) => void;
-  onRejectAgentAction: (action: AgentActionCandidate) => void;
+  onDecideActionRequest: (request: ActionRequest, decision: ActionRequestDecision) => Promise<void> | void;
+  onRetryAgentAction: (action: AgentActionCandidate) => Promise<void> | void;
+  onRejectAgentAction: (action: AgentActionCandidate) => Promise<void> | void;
   onPause: () => void;
   onFork: (taskId?: string) => void;
   onTick: () => void;
@@ -118,14 +121,12 @@ export function AgentRightRail({
             <HumanGatePanel
               L={L}
               actionRequests={pendingActions}
-              busy={busy}
               onDecide={onDecideActionRequest}
             />
           ) : null}
           <AgentRepairPanel
             L={L}
             actions={pendingRepairs}
-            busy={busy}
             onRetry={onRetryAgentAction}
             onReject={onRejectAgentAction}
           />
@@ -153,6 +154,7 @@ export function AgentRightRail({
           L={L}
           currentSessionTitle={currentSessionTitle}
           runtime={runtime}
+          flowState={flowState}
           cockpit={activeCockpit}
           selectedRuntimeSession={selectedRuntimeSession}
           focusTask={focusedTask}

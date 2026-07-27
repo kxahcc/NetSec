@@ -500,6 +500,75 @@ export interface RuntimeEmbeddingStatus extends RuntimeEmbeddingConfig {
   index_stale: boolean;
 }
 
+export interface RuntimeVectorIndexConfig {
+  algorithm: "hnsw" | "ivfflat" | "exact";
+  distance: "cosine";
+  hnsw_m: number;
+  hnsw_ef_construction: number;
+  hnsw_ef_search: number;
+  ivfflat_lists: number;
+  ivfflat_probes: number;
+  schema?: Record<string, unknown>;
+}
+
+export interface RuntimeRerankerConfig {
+  provider: "disabled" | "http_cross_encoder";
+  model: string;
+  base_url: string;
+  api_path: string;
+  auth_env?: string | null;
+  api_key_configured?: boolean;
+  top_n: number;
+  timeout_seconds: number;
+  enabled?: boolean;
+  provider_available?: boolean;
+}
+
+export interface RuntimeSearchIndexConfig {
+  provider: "disabled" | "opensearch";
+  base_url: string;
+  index_name: string;
+  username?: string | null;
+  password_env: string;
+  password_configured?: boolean;
+  verify_tls: boolean;
+  timeout_seconds: number;
+  enabled?: boolean;
+}
+
+export interface RuntimeKnowledgeGraphConfig {
+  provider: "sql" | "neo4j";
+  uri: string;
+  database: string;
+  username: string;
+  password_env: string;
+  password_configured?: boolean;
+  encrypted: boolean;
+  timeout_seconds: number;
+  enabled?: boolean;
+  sql_graph?: {
+    entity_count: number;
+    mention_count: number;
+    relation_count: number;
+  };
+}
+
+export interface RuntimeObjectStorageConfig {
+  provider: "local" | "s3";
+  local_path: string;
+  endpoint_url?: string | null;
+  bucket: string;
+  prefix: string;
+  region_name?: string | null;
+  access_key_env: string;
+  secret_key_env: string;
+  access_key_configured?: boolean;
+  secret_key_configured?: boolean;
+  secure: boolean;
+  enabled?: boolean;
+  initialized?: boolean;
+}
+
 export interface RuntimeDatabaseStatus {
   mode: "in_memory" | "sqlite" | "postgresql" | "postgresql_pgvector" | "connection_failed" | "unsupported" | string;
   configured: boolean;
@@ -520,6 +589,11 @@ export interface RuntimeConfigurationStatus {
     schema_version: "netsec.system_config/1";
     database: RuntimeDatabaseConfig;
     embedding: RuntimeEmbeddingConfig;
+    vector_index: RuntimeVectorIndexConfig;
+    reranker: RuntimeRerankerConfig;
+    search_index: RuntimeSearchIndexConfig;
+    knowledge_graph: RuntimeKnowledgeGraphConfig;
+    object_storage: RuntimeObjectStorageConfig;
     config_path: string;
     secret_path: string;
     updated_at: string;
@@ -528,6 +602,11 @@ export interface RuntimeConfigurationStatus {
   active: {
     database: RuntimeDatabaseStatus;
     embedding: RuntimeEmbeddingStatus;
+    vector_index: RuntimeVectorIndexConfig;
+    reranker: RuntimeRerankerConfig;
+    search_index: RuntimeSearchIndexConfig;
+    knowledge_graph: RuntimeKnowledgeGraphConfig;
+    object_storage: RuntimeObjectStorageConfig;
     system_config_path: string;
     system_secret_path: string;
   };
@@ -540,10 +619,25 @@ export interface RuntimeConfigurationStatus {
 export interface RuntimeConfigurationUpdateRequest {
   database: RuntimeDatabaseConfig;
   embedding: RuntimeEmbeddingConfig;
+  vector_index?: RuntimeVectorIndexConfig;
+  reranker?: RuntimeRerankerConfig;
+  search_index?: RuntimeSearchIndexConfig;
+  knowledge_graph?: RuntimeKnowledgeGraphConfig;
+  object_storage?: RuntimeObjectStorageConfig;
   database_password?: string | null;
   clear_database_password?: boolean;
   embedding_api_key?: string | null;
   clear_embedding_api_key?: boolean;
+  reranker_api_key?: string | null;
+  clear_reranker_api_key?: boolean;
+  search_index_password?: string | null;
+  clear_search_index_password?: boolean;
+  knowledge_graph_password?: string | null;
+  clear_knowledge_graph_password?: boolean;
+  object_storage_access_key?: string | null;
+  clear_object_storage_access_key?: boolean;
+  object_storage_secret_key?: string | null;
+  clear_object_storage_secret_key?: boolean;
   actor_id?: string;
 }
 
@@ -558,7 +652,7 @@ export interface RuntimeConfigurationMutationResponse {
 
 export interface RuntimeConfigurationCheckResponse {
   schema_version: "netsec.runtime_config_check/1";
-  component: "database" | "embedding";
+  component: "database" | "embedding" | "vector_index" | "reranker" | "search_index" | "knowledge_graph" | "object_storage";
   status: "ok" | "warning" | "failed";
   message: string;
   details: Record<string, unknown>;

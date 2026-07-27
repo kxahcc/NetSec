@@ -85,9 +85,14 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
   const selectedRunPhase = hostStageState?.state?.phase ? hostPhaseLabel(hostStageState.state.phase, L) : L("generated.pendingLoad");
   const selectedRunTarget = selectedHostRun ? hostRunTargetLabel(selectedHostRun) : recoveryNotice;
   const pendingGateIds = hostStageState?.state?.pending_gate_ids || [];
-  const currentNextAction = hostStageState?.state?.next_action || "";
+  const allPendingGateIds = Array.from(new Set([...pendingGateIds, ...selectedHostActionGateIds]));
+  const currentNextAction = hostNextActionSummary(
+    hostStageState?.state?.next_action || "",
+    hostStageState?.state?.phase || "",
+    L,
+  );
   const proofLoopTasks = hostStageState?.node_tasks || [];
-  const hasPendingGate = pendingGateIds.length > 0 || selectedHostActionGateIds.length > 0;
+  const hasPendingGate = allPendingGateIds.length > 0;
   const materializeForSelected = Boolean(selectedHostRun && lastHostStageMaterialize?.run_id === selectedHostRun.run_id);
   const envelopeForSelected = Boolean(selectedHostRun && lastRuntimeTaskExecutionEnvelope?.host_run_id === selectedHostRun.run_id);
   const stageRunForSelected = Boolean(selectedHostRun && lastHostStageRun?.run_id === selectedHostRun.run_id);
@@ -175,7 +180,7 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
                 <div className="host-gate-callout">
                   <div>
                     <strong>{L("generated.hostAgentIsWaitingForYourApproval")}</strong>
-                    <p>{[...pendingGateIds, ...selectedHostActionGateIds].map((gateId: string) => hostGateLabel(gateId, L)).join(" / ")}</p>
+                    <p>{allPendingGateIds.map((gateId: string) => hostGateLabel(gateId, L)).join(" / ")}</p>
                   </div>
                   <Button type="primary" onClick={() => onOpenCockpit?.()}>
                     {L("generated.reviewInAgentChat")}
@@ -208,14 +213,16 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
 
                   <div className="host-proof-step-grid">
                     {proofLoopTasks.length ? (
-                      proofLoopTasks.slice(0, 8).map((task: any) => (
-                        <div className={`host-proof-step-card ${task.requires_human_gate ? "needs-gate" : ""}`} key={task.task_id}>
+                      proofLoopTasks.slice(0, 8).map((task: any) => {
+                        const taskNeedsGate = task.status === "waiting_user";
+                        return (
+                        <div className={`host-proof-step-card ${taskNeedsGate ? "needs-gate" : ""}`} key={task.task_id}>
                           <div className="worker-report-head">
                             <strong>{hostPhaseLabel(task.node_id, L)}</strong>
                             <Badge tone={runtimeTaskTone(task.status)}>{hostStatusLabel(task.status, L)}</Badge>
                           </div>
                           <p>
-                            {task.requires_human_gate
+                            {taskNeedsGate
                                 ? L("generated.needsOperatorApproval")
                                 : ""}
                             {hostNextActionSummary(task.next_action, task.node_id, L)}
@@ -240,7 +247,8 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
                             {L("generated.viewSummary")}
                           </Button>
                         </div>
-                      ))
+                        );
+                      })
                     ) : (
                       <Empty>{L("generated.hostProofLoopTasksAreNotMaterializedYet")}</Empty>
                     )}
@@ -322,7 +330,7 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
                     <div className="worker-report">
                       <div className="worker-report-head">
                         <strong>{L("generated.latestStageRun")}</strong>
-                        <Badge tone={lastHostStageRun.status === "completed" ? "ok" : lastHostStageRun.status === "failed" ? "bad" : "warn"}>
+                        <Badge tone={lastHostStageRun.status === "completed" || lastHostStageRun.status === "waiting_worker" ? "ok" : lastHostStageRun.status === "failed" ? "bad" : "warn"}>
                           {hostStatusLabel(lastHostStageRun.status, L)}
                         </Badge>
                       </div>

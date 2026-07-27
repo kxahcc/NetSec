@@ -593,23 +593,39 @@ export function preferredRuntimeTaskId(
   const session = sessionId
     ? snapshot.sessions.find((item) => item.session_id === sessionId) || null
     : preferredRuntimeSession(snapshot, selectedTaskId);
-  const sessionTasks = session
+  const allSessionTasks = session
     ? snapshot.tasks.filter((task) => task.session_id === session.session_id)
     : snapshot.tasks;
-  if (!sessionTasks.length) {
+  if (!allSessionTasks.length) {
     return selected?.task_id || snapshot.current_task_id || snapshot.tasks[0]?.task_id || "";
   }
-  const selectedRank = selected ? (RUNTIME_FOCUS_STATUS_RANK[selected.status] ?? 4) : Number.POSITIVE_INFINITY;
-  if (selected && selected.session_id === session?.session_id && selectedRank < 5) {
+  const productTasks = allSessionTasks.filter((task) => task.metadata?.source !== "derived_projection");
+  const sessionTasks = productTasks.length ? productTasks : allSessionTasks;
+  const selectedProductTask = selected && sessionTasks.some((task) => task.task_id === selected.task_id) ? selected : null;
+  const selectedSuccessor = selectedProductTask
+    ? [...sessionTasks]
+        .filter((task) => task.source_task_id === selectedProductTask.task_id)
+        .sort((left, right) => right.attempt - left.attempt || right.updated_at.localeCompare(left.updated_at))[0]
+    : null;
+  if (selectedSuccessor) {
+    return selectedSuccessor.task_id;
+  }
+  const supersededTaskIds = new Set(
+    sessionTasks.map((task) => task.source_task_id || "").filter(Boolean),
+  );
+  const selectedRank = selectedProductTask ? (RUNTIME_FOCUS_STATUS_RANK[selectedProductTask.status] ?? 4) : Number.POSITIVE_INFINITY;
+  if (selectedProductTask && selectedProductTask.session_id === session?.session_id && selectedRank < 5 && !supersededTaskIds.has(selectedProductTask.task_id)) {
     const strongerCandidate = sessionTasks.some(
-      (task) => (RUNTIME_FOCUS_STATUS_RANK[task.status] ?? 4) < selectedRank,
+      (task) => !supersededTaskIds.has(task.task_id) && (RUNTIME_FOCUS_STATUS_RANK[task.status] ?? 4) < selectedRank,
     );
     if (!strongerCandidate) {
-      return selected.task_id;
+      return selectedProductTask.task_id;
     }
   }
   return [...sessionTasks]
     .sort((left, right) => {
+      const supersededDelta = Number(supersededTaskIds.has(left.task_id)) - Number(supersededTaskIds.has(right.task_id));
+      if (supersededDelta) return supersededDelta;
       const statusDelta = (RUNTIME_FOCUS_STATUS_RANK[left.status] ?? 4) - (RUNTIME_FOCUS_STATUS_RANK[right.status] ?? 4);
       if (statusDelta) return statusDelta;
       const leftNode = String(left.metadata?.host_stage_node || "");

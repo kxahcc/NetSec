@@ -15,14 +15,8 @@ export function useActionFeedback(): ActionFeedback {
 
   return {
     loading(text) {
-      const key = `action-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-      message.open({
-        key,
-        type: "loading",
-        content: text || L("generated.running.23d89daa"),
-        duration: 0,
-      });
-      return () => message.destroy(key);
+      const close = message.loading(text || L("generated.running.23d89daa"), 0);
+      return () => close();
     },
     success(text) {
       message.success(text || L("generated.actionCompleted"));

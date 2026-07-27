@@ -78,6 +78,9 @@ export function hostStatusLabel(value: string | null | undefined, L: (keyOrZh: s
     planned: "generated.planned.ce62d42c",
     ready: "generated.ready.a30bca2a",
     running: "generated.running.145ef09c",
+    // The graph has released this node to the Agent Worker. It is active work,
+    // not an operator gate or a degraded runtime state.
+    waiting_worker: "generated.running.145ef09c",
     waiting_user: "generated.waitingUser",
     blocked: "generated.blocked.7beb71d1",
     completed: "generated.completed.522d802f",
@@ -170,6 +173,7 @@ export function hostGateLabel(value: string | null | undefined, L: (keyOrZh: str
   const normalized = String(value || "").toLowerCase();
   const labels: Record<string, string> = {
     host_high_risk_action: "generated.highRiskActionApproval",
+    host_high_risk_gate: "generated.highRiskActionApproval",
     host_checkpoint_resume: "generated.resumeFromCheckpoint.ca8bb7a3",
     l4_control_validation: "generated.l4ControlValidation.42335f93",
     l5_impact_validation: "generated.l5ImpactValidation.da143e8b",
@@ -203,6 +207,10 @@ export function hostPhaseLabel(value: string | null | undefined, L: (keyOrZh: st
     command_primitive_verification: "generated.commandPrimitiveVerification",
     l4_control_validation: "generated.l4ControlValidation",
     l5_impact_validation: "generated.l5ImpactValidation",
+    host_evidence_judge: "generated.evidenceJudge.861771d3",
+    host_repair_reflection: "generated.reflection.78a7b36d",
+    host_checkpoint_resume: "generated.resumeFromCheckpoint.ca8bb7a3",
+    host_report_recovery: "generated.hostReportRecovery",
     prepare_context: "generated.prepareHostContext",
     service_review: "generated.serviceReview",
     hypothesis: "generated.hypothesis",
@@ -221,6 +229,25 @@ export function hostPhaseLabel(value: string | null | undefined, L: (keyOrZh: st
 export function hostNextActionSummary(value: string | null | undefined, nodeId: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
   const text = String(value || "");
   const normalized = text.toLowerCase();
+  const normalizedNodeId = String(nodeId || "").toLowerCase();
+  const nodeMessageKeys: Record<string, string> = {
+    host_context_bootstrap: "host.nextAction.host_context_bootstrap",
+    l1_service_recheck: "host.nextAction.l1_service_recheck",
+    l2_hypothesis_generation: "host.nextAction.l2_hypothesis_generation",
+    l3_safe_validation: "host.nextAction.l3_safe_validation",
+    poc_strategy_selection: "host.nextAction.poc_strategy_selection",
+    host_high_risk_gate: "host.nextAction.host_high_risk_gate",
+    command_primitive_verification: "host.nextAction.command_primitive_verification",
+    l4_control_validation: "host.nextAction.l4_control_validation",
+    l5_impact_validation: "host.nextAction.l5_impact_validation",
+    host_evidence_judge: "host.nextAction.host_evidence_judge",
+    host_repair_reflection: "host.nextAction.host_repair_reflection",
+    host_checkpoint_resume: "host.nextAction.host_checkpoint_resume",
+    host_report_recovery: "host.nextAction.host_report_recovery",
+  };
+  if (nodeMessageKeys[normalizedNodeId]) {
+    return L(nodeMessageKeys[normalizedNodeId]);
+  }
   if (normalized.includes("continue host stage node")) {
     return L("generated.continueWithKnowledgeSkillsAndTargetBoundEvidence", { value1: hostPhaseLabel(nodeId, L) });
   }
@@ -232,6 +259,19 @@ export function hostNextActionSummary(value: string | null | undefined, nodeId: 
   }
   if (normalized.includes("ask the operator to approve")) {
     return L("generated.askTheOperatorToReviewTheActionTargetAndRiskBeforeContinuing");
+  }
+  if (
+    normalized.includes("continue evidence-driven proof loop") ||
+    normalized.includes("continue host proof-loop") ||
+    normalized.includes("continue the host proof-loop")
+  ) {
+    return L("generated.continueWithKnowledgeSkillsAndTargetBoundEvidence", { value1: hostPhaseLabel(nodeId, L) });
+  }
+  if (normalized.includes("run evidence judge") || normalized.includes("ask evidence judge")) {
+    return L("generated.reviewEvidenceAndReport");
+  }
+  if (normalized.includes("stop active testing") || normalized.includes("generate report")) {
+    return L("generated.reviewEvidenceAndReport");
   }
   return compact(text, 150);
 }

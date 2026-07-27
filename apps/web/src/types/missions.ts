@@ -221,7 +221,7 @@ export interface AgentRuntimeSessionArchiveResponse {
   session_id: string;
   archived: boolean;
   event: AgentEvent;
-  snapshot: AgentRuntimeSnapshot;
+  snapshot?: AgentRuntimeSnapshot | null;
 }
 
 export interface AgentRuntimeSessionCockpitResponse {

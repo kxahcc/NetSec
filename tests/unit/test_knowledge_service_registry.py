@@ -4,8 +4,10 @@ import importlib
 import shutil
 import sys
 from pathlib import Path
+from datetime import datetime, timedelta, timezone
 from collections.abc import Iterator
 from contextlib import contextmanager
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -14,23 +16,43 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowl
 
 from netsec_knowledge_service import (  # noqa: E402
     HashEmbeddingProvider,
+    EmbeddingKnowledgeRetrievalBackend,
     HybridKnowledgeRetrievalBackend,
     KNOWLEDGE_SQL_SCHEMA_VERSION,
     KnowledgeEmbeddingConfig,
+    KnowledgeDocumentIngestionService,
+    KnowledgeDocumentSqlStore,
+    KnowledgeDocumentUpload,
+    KnowledgeCitationVerificationRequest,
+    KnowledgeGraphExpandRequest,
+    KnowledgeGraphCandidateStatus,
+    GraphCandidateRecord,
+    KnowledgeGraphExtractionProposal,
     KnowledgeQuery,
+    KnowledgeQueryRewriteProposal,
+    KnowledgeRetrievalEvaluationRequest,
     KnowledgeRegistry,
+    KnowledgeSearchDocument,
     KnowledgeSourceDiffRequest,
     KnowledgeSourceRollbackRequest,
     KnowledgeStatus,
     KnowledgeSourceType,
+    KnowledgeConditionalFetchResult,
+    KnowledgeRefreshService,
+    LocalContentAddressedObjectStore,
     LexicalKnowledgeRetrievalBackend,
     batched_embeddings,
     cosine_similarity,
     embedding_provider_from_config,
+    evaluate_knowledge_retrieval,
     initialize_knowledge_schema,
     knowledge_schema_status,
     pgvector_embedding_column_sql,
+    graph_candidate_records_for_chunks,
+    rewrite_knowledge_query,
 )
+from netsec_knowledge_service.chunking import KnowledgeChunkingConfig, chunk_knowledge_markdown  # noqa: E402
+from netsec_knowledge_service.graph import graph_records_from_confirmed_candidates  # noqa: E402
 from netsec_knowledge_service import KnowledgeCatalogStore, KnowledgeSourceStatusUpdateRequest, KnowledgeSourceUpsertRequest, KnowledgeTrustLevel  # noqa: E402
 from netsec_knowledge_service import KnowledgeSqlCatalogStore  # noqa: E402
 from sqlalchemy import create_engine, inspect  # noqa: E402
@@ -312,6 +334,25 @@ def test_knowledge_sql_schema_initializes_vector_ready_tables() -> None:
     assert pgvector_embedding_column_sql(dimension=1024).endswith("vector(1024);")
 
 
+def test_knowledge_sql_schema_upgrades_v4_to_v5_and_adds_evaluation_storage() -> None:
+    engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "CREATE TABLE netsec_knowledge_metadata ("
+            "key VARCHAR(160) NOT NULL PRIMARY KEY, value VARCHAR(500) NOT NULL)"
+        )
+        conn.exec_driver_sql(
+            "INSERT INTO netsec_knowledge_metadata (key, value) VALUES ('schema_version', 'netsec-knowledge/4')"
+        )
+
+    initialize_knowledge_schema(engine)
+    status = knowledge_schema_status(engine)
+    tables = set(inspect(engine).get_table_names())
+
+    assert status["schema_version"] == KNOWLEDGE_SQL_SCHEMA_VERSION
+    assert "netsec_knowledge_retrieval_evaluations" in tables
+
+
 def test_knowledge_sql_catalog_store_syncs_registry_and_index_runs(tmp_path: Path) -> None:
     runtime_root = tmp_path / "runtime-knowledge"
     registry = KnowledgeRegistry(root=tmp_path / "builtin", extra_roots=(runtime_root,))
@@ -459,3 +500,1174 @@ def test_knowledge_sql_catalog_store_search_uses_stored_embeddings(tmp_path: Pat
     assert response.hits
     assert response.hits[0].source.source_id == "web-ownership-playbook"
     assert any(reason.startswith("semantic_embedding:") for reason in response.hits[0].reasons)
+
+
+def test_hybrid_rrf_keeps_lexical_hits_when_ann_recall_only_contains_other_chunks(tmp_path: Path) -> None:
+    write_knowledge_file(
+        tmp_path / "exact.md",
+        source_id="exact-identifier",
+        source_type="builtin",
+        trust_level="builtin_reviewed",
+        title="Exact Identifier",
+        summary="Exact protocol marker guidance.",
+        body="# Exact\n\nThe sentinel-9f2a protocol marker requires a target-bound validation plan.\n",
+    )
+    write_knowledge_file(
+        tmp_path / "dense.md",
+        source_id="dense-ann-candidate",
+        source_type="builtin",
+        trust_level="builtin_reviewed",
+        title="Dense Candidate",
+        summary="A generic dense-only candidate.",
+        body="# Dense\n\nGeneric service guidance without the exact marker.\n",
+    )
+    registry = KnowledgeRegistry(tmp_path)
+    indexed_documents = []
+    for source, chunks in registry.iter_documents():
+        for chunk in chunks:
+            indexed_documents.append(
+                KnowledgeSearchDocument(
+                    source=source,
+                    chunk=chunk,
+                    ttl_state="not_applicable",
+                    embedding=(1.0, 0.0) if source.source_id == "dense-ann-candidate" else (0.0, 1.0),
+                    vector_rank=1 if source.source_id == "dense-ann-candidate" else None,
+                )
+            )
+    backend = EmbeddingKnowledgeRetrievalBackend(
+        query_embedding=(1.0, 0.0),
+        vector_backend="pgvector_ann",
+    )
+    response = backend.retrieve(KnowledgeQuery(query="sentinel-9f2a", max_results=5), tuple(indexed_documents))
+
+    assert {hit.source.source_id for hit in response.hits} == {"exact-identifier", "dense-ann-candidate"}
+    exact = next(hit for hit in response.hits if hit.source.source_id == "exact-identifier")
+    assert "bm25" in (exact.ranking.channel_ranks if exact.ranking else {})
+    assert response.trace.vector_backend == "pgvector_ann"
+
+
+def test_hybrid_rrf_ranking_is_stable_and_exposes_channel_trace(tmp_path: Path) -> None:
+    write_knowledge_file(
+        tmp_path / "first.md",
+        source_id="first-playbook",
+        source_type="builtin",
+        trust_level="builtin_reviewed",
+        title="First Web Playbook",
+        summary="Web ownership and evidence guidance.",
+        body="# First\n\nValidate web ownership evidence before host handoff.\n",
+    )
+    write_knowledge_file(
+        tmp_path / "second.md",
+        source_id="second-playbook",
+        source_type="builtin",
+        trust_level="builtin_reviewed",
+        title="Second Web Playbook",
+        summary="Web evidence and ownership notes.",
+        body="# Second\n\nCollect web ownership evidence and retain citations.\n",
+    )
+    registry = KnowledgeRegistry(tmp_path, retrieval_backend=HybridKnowledgeRetrievalBackend())
+    first = registry.search(KnowledgeQuery(query="web ownership evidence", max_results=5))
+    second = registry.search(KnowledgeQuery(query="web ownership evidence", max_results=5))
+
+    assert [hit.citation.chunk_id for hit in first.hits] == [hit.citation.chunk_id for hit in second.hits]
+    assert first.retrieval.fusion == "reciprocal_rank_fusion"
+    assert "bm25" in first.retrieval.channels
+    assert all(hit.ranking and hit.ranking.rrf_score > 0 for hit in first.hits)
+
+
+def test_sql_knowledge_graph_expands_source_provenanced_candidates(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime-knowledge"
+    registry = KnowledgeRegistry(root=tmp_path / "builtin", extra_roots=(runtime_root,))
+    sql_store = KnowledgeSqlCatalogStore(create_engine("sqlite+pysqlite:///:memory:", future=True))
+    store = KnowledgeCatalogStore(runtime_root=runtime_root, registry=registry, sql_store=sql_store)
+    store.upsert_source(
+        KnowledgeSourceUpsertRequest(
+            actor_id="operator",
+            source_id="nginx-reverse-proxy-evidence",
+            title="Nginx Reverse Proxy Evidence",
+            body="# Nginx\n\nInspect reverse proxy routes and preserve endpoint evidence before validation.\n",
+            source_type="imported_file",
+            status="active",
+            trust_level="operator_reviewed",
+            summary="Reviewed reverse-proxy guidance.",
+            applies_to={"technologies": ["nginx"], "services": ["http"]},
+            knowledge_graph={
+                "entities": [
+                    {"entity_type": "technology", "name": "nginx"},
+                    {"entity_type": "architecture", "name": "reverse_proxy"},
+                ],
+                "relations": [
+                    {"subject": "nginx", "predicate": "commonly_deployed_as", "object": "reverse_proxy"},
+                ],
+            },
+        )
+    )
+
+    response = sql_store.search(KnowledgeQuery(query="reverse_proxy", max_results=5))
+    schema = sql_store.schema_status()
+
+    assert response.hits
+    assert response.hits[0].source.source_id == "nginx-reverse-proxy-evidence"
+    assert response.retrieval.graph_enabled is True
+    assert any(reason.startswith("graph:") for reason in response.hits[0].reasons)
+    assert schema["knowledge_graph"]["entity_count"] >= 3
+    assert schema["knowledge_graph"]["relation_count"] >= 1
+
+
+class _RecordingSearchReplica:
+    def __init__(self, *, fail: bool = False) -> None:
+        self.fail = fail
+        self.calls: list[dict[str, Any]] = []
+
+    def replace_documents(self, *, documents: Any, generation_id: str) -> dict[str, Any]:
+        rows = tuple(documents)
+        self.calls.append({"documents": rows, "generation_id": generation_id})
+        if self.fail:
+            raise RuntimeError("search replica unavailable")
+        return {
+            "chunk_count": len(rows),
+            "generation_id": generation_id,
+            "concrete_index": f"netsec-knowledge-{generation_id}",
+            "alias": "netsec-knowledge",
+        }
+
+    def search_bm25(self, *, query: str, limit: int, filters: dict[str, Any]) -> list[dict[str, Any]]:
+        assert query
+        assert limit >= 1
+        if not self.calls:
+            return []
+        generation_id = self.calls[-1]["generation_id"]
+        return [
+            {
+                "score": 12.0 - index,
+                "source_id": source.source_id,
+                "version": source.version,
+                "chunk_id": chunk.chunk_id,
+                "index_generation": generation_id,
+            }
+            for index, (source, chunk) in enumerate(self.calls[-1]["documents"])
+        ]
+
+
+class _RecordingGraphReplica:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+
+    def replace_graph(self, records: Any, *, generation_id: str) -> dict[str, Any]:
+        self.calls.append({"records": records, "generation_id": generation_id})
+        return {
+            "entity_count": len(records.entities),
+            "relation_count": len(records.relations),
+            "mention_count": len(records.mentions),
+            "generation_id": generation_id,
+        }
+
+
+def test_catalog_replicates_only_active_chunks_with_text_and_graph_provenance(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime-knowledge"
+    registry = KnowledgeRegistry(root=tmp_path / "builtin", extra_roots=(runtime_root,))
+    sql_store = KnowledgeSqlCatalogStore(create_engine("sqlite+pysqlite:///:memory:", future=True))
+    search = _RecordingSearchReplica()
+    graph = _RecordingGraphReplica()
+    store = KnowledgeCatalogStore(
+        runtime_root=runtime_root,
+        registry=registry,
+        sql_store=sql_store,
+        search_index=search,  # type: ignore[arg-type]
+        graph_replica=graph,  # type: ignore[arg-type]
+    )
+    store.upsert_source(
+        KnowledgeSourceUpsertRequest(
+            source_id="active-source",
+            title="Active source",
+            body="# Active\n\nRetain this exact chunk text for BM25 retrieval.",
+            status="active",
+            applies_to={"technologies": ["nginx"]},
+        )
+    )
+    store.upsert_source(
+        KnowledgeSourceUpsertRequest(
+            source_id="disabled-source",
+            title="Disabled source",
+            body="# Disabled\n\nThis content must not remain in derived replicas.",
+            status="disabled",
+        )
+    )
+
+    response = store.reindex()
+    replicated = search.calls[-1]["documents"]
+    graph_records = graph.calls[-1]["records"]
+
+    assert replicated
+    assert {source.source_id for source, _chunk in replicated} == {"active-source"}
+    assert any("exact chunk text" in chunk.text for _source, chunk in replicated)
+    assert graph_records.mentions
+    assert {mention.source_id for mention in graph_records.mentions} == {"active-source"}
+    assert response.replication["search_index"]["generation_id"] == response.index_id
+    assert response.replication["knowledge_graph"]["generation_id"] == response.index_id
+
+
+def test_catalog_records_replica_failure_without_losing_authoritative_sql_index(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime-knowledge"
+    registry = KnowledgeRegistry(root=tmp_path / "builtin", extra_roots=(runtime_root,))
+    sql_store = KnowledgeSqlCatalogStore(create_engine("sqlite+pysqlite:///:memory:", future=True))
+    store = KnowledgeCatalogStore(
+        runtime_root=runtime_root,
+        registry=registry,
+        sql_store=sql_store,
+        search_index=_RecordingSearchReplica(fail=True),  # type: ignore[arg-type]
+    )
+    store.upsert_source(
+        KnowledgeSourceUpsertRequest(
+            source_id="sql-survives-replica-failure",
+            title="SQL survives replica failure",
+            body="# Durable\n\nThe SQL chunk remains available after a replica outage.",
+            status="active",
+        )
+    )
+
+    response = store.reindex()
+    latest = sql_store.list_index_runs()[0]
+    search_response = sql_store.search(KnowledgeQuery(query="replica outage"))
+
+    assert response.index_id
+    assert response.replication["search_index"]["status"] == "failed"
+    assert latest.metadata["replication"]["search_index"]["status"] == "failed"
+    assert search_response.hits
+    assert search_response.hits[0].source.source_id == "sql-survives-replica-failure"
+
+
+def test_catalog_uses_only_generation_matched_opensearch_bm25_candidates(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime-knowledge"
+    registry = KnowledgeRegistry(root=tmp_path / "builtin", extra_roots=(runtime_root,))
+    sql_store = KnowledgeSqlCatalogStore(create_engine("sqlite+pysqlite:///:memory:", future=True))
+    search = _RecordingSearchReplica()
+    store = KnowledgeCatalogStore(
+        runtime_root=runtime_root,
+        registry=registry,
+        sql_store=sql_store,
+        search_index=search,  # type: ignore[arg-type]
+    )
+    store.upsert_source(
+        KnowledgeSourceUpsertRequest(
+            source_id="opensearch-bm25-source",
+            title="OpenSearch BM25 source",
+            body="# Search\n\nExact security terminology remains in the lexical index.",
+            status="active",
+        )
+    )
+
+    response = store.search(KnowledgeQuery(query="security terminology", max_results=5))
+
+    assert response.hits
+    assert "bm25_opensearch" in response.retrieval.channels
+    assert "opensearch_bm25_generation_verified" in response.retrieval.notes
+    assert response.hits[0].information_source == "knowledge"
+
+
+def test_document_ingestion_versions_raw_objects_and_publishes_searchable_chunks(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime-knowledge"
+    registry = KnowledgeRegistry(root=runtime_root)
+    engine = create_engine(f"sqlite+pysqlite:///{(tmp_path / 'knowledge.sqlite3').as_posix()}", future=True)
+    sql_store = KnowledgeSqlCatalogStore(engine)
+    catalog = KnowledgeCatalogStore(runtime_root=runtime_root, registry=registry, sql_store=sql_store)
+    service = KnowledgeDocumentIngestionService(
+        object_store=LocalContentAddressedObjectStore(tmp_path / "objects"),
+        document_store=KnowledgeDocumentSqlStore(engine),
+        catalog_store=catalog,
+    )
+
+    first = service.ingest(
+        KnowledgeDocumentUpload(
+            data=b"# Nginx validation\n\nUse an exact server header only as a hypothesis, then confirm with observation.",
+            filename="nginx-validation.md",
+            content_type="text/markdown",
+            source_id="nginx-validation",
+            title="Nginx validation",
+            tags=("nginx", "validation"),
+        )
+    )
+    second = service.ingest(
+        KnowledgeDocumentUpload(
+            data=b"# Nginx validation\n\nConfirm the target with an independent observation before Evidence Judge.",
+            filename="nginx-validation.md",
+            content_type="text/markdown",
+            document_id="nginx-validation",
+            source_id="nginx-validation",
+            title="Nginx validation",
+            tags=("nginx", "validation"),
+        )
+    )
+
+    detail = service.detail("nginx-validation")
+    search = catalog.search(KnowledgeQuery(query="independent observation", max_results=5))
+
+    assert first.document.active_version == 1
+    assert second.document.active_version == 2
+    assert detail.document.latest_version == 2
+    assert [item.version for item in detail.versions] == [2, 1]
+    assert detail.versions[1].status.value == "superseded"
+    assert detail.versions[0].object_sha256 != detail.versions[1].object_sha256
+    assert search.hits
+    assert search.hits[0].source.version == "2"
+    assert search.hits[0].information_source == "knowledge"
+
+
+def test_document_ingestion_failure_preserves_previous_active_version(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime-knowledge"
+    registry = KnowledgeRegistry(root=runtime_root)
+    engine = create_engine(f"sqlite+pysqlite:///{(tmp_path / 'knowledge.sqlite3').as_posix()}", future=True)
+    sql_store = KnowledgeSqlCatalogStore(engine)
+    catalog = KnowledgeCatalogStore(runtime_root=runtime_root, registry=registry, sql_store=sql_store)
+    service = KnowledgeDocumentIngestionService(
+        object_store=LocalContentAddressedObjectStore(tmp_path / "objects"),
+        document_store=KnowledgeDocumentSqlStore(engine),
+        catalog_store=catalog,
+    )
+    service.ingest(
+        KnowledgeDocumentUpload(
+            data=b"# Stable\n\nThe active version remains searchable.",
+            filename="stable.md",
+            content_type="text/markdown",
+            source_id="stable-document",
+        )
+    )
+
+    failed = service.ingest(
+        KnowledgeDocumentUpload(
+            data=b"\x00\x01\x02",
+            filename="broken.bin",
+            content_type="application/octet-stream",
+            document_id="stable-document",
+            source_id="stable-document",
+        )
+    )
+    detail = service.detail("stable-document")
+    search = catalog.search(KnowledgeQuery(query="remains searchable", max_results=5))
+
+    assert failed.version.status.value == "failed"
+    assert detail.document.active_version == 1
+    assert detail.document.latest_version == 2
+    assert search.hits
+    assert search.hits[0].source.version == "1"
+
+
+class _GraphExtractionRunnable:
+    def invoke(self, input: dict[str, Any]) -> dict[str, Any]:
+        text = str(input["chunk_text"])
+        nginx_start = text.index("nginx")
+        http_start = text.index("http")
+        relation_span = "nginx validates http"
+        relation_start = text.index(relation_span)
+        return {
+            "entities": [
+                {
+                    "key": "nginx",
+                    "entity_type": "product",
+                    "name": "nginx",
+                    "aliases": [],
+                    "span_text": "nginx",
+                    "span_start": nginx_start,
+                    "span_end": nginx_start + len("nginx"),
+                    "confidence": 0.97,
+                },
+                {
+                    "key": "http",
+                    "entity_type": "service",
+                    "name": "http",
+                    "aliases": [],
+                    "span_text": "http",
+                    "span_start": http_start,
+                    "span_end": http_start + len("http"),
+                    "confidence": 0.96,
+                },
+                {
+                    "key": "uncertain",
+                    "entity_type": "concept",
+                    "name": "uncertain path",
+                    "aliases": [],
+                    "span_text": "uncertain",
+                    "confidence": 0.55,
+                },
+            ],
+            "relations": [
+                {
+                    "subject_key": "nginx",
+                    "predicate": "validated_by",
+                    "object_key": "http",
+                    "span_text": relation_span,
+                    "span_start": relation_start,
+                    "span_end": relation_start + len(relation_span),
+                    "confidence": 0.95,
+                }
+            ],
+        }
+
+
+def test_graph_llm_candidates_require_schema_span_ontology_and_confidence(tmp_path: Path) -> None:
+    write_knowledge_file(
+        tmp_path / "graph.md",
+        source_id="graph-candidate-source",
+        source_type="builtin",
+        trust_level="builtin_reviewed",
+        title="Graph candidate source",
+        summary="Structured graph candidate test.",
+        body="# Graph\n\nnginx validates http while an uncertain path remains under review.\n",
+    )
+    source, chunks = KnowledgeRegistry(tmp_path).find_source("graph-candidate-source")
+    candidates = graph_candidate_records_for_chunks(
+        source,
+        chunks,
+        runnable=_GraphExtractionRunnable(),
+        model_name="recorded-graph-model",
+    )
+    published = graph_records_from_confirmed_candidates(candidates)
+
+    assert sum(item.status is KnowledgeGraphCandidateStatus.CONFIRMED for item in candidates) == 3
+    assert sum(item.status is KnowledgeGraphCandidateStatus.CANDIDATE for item in candidates) == 1
+    assert len(published.entities) == 2
+    assert len(published.relations) == 1
+    assert published.relations[0].chunk_id == chunks[0].chunk_id
+    assert published.relations[0].provenance["model"] == "recorded-graph-model"
+
+
+def test_graph_candidate_review_is_audited_and_requires_confirmed_relation_endpoints(tmp_path: Path) -> None:
+    sql_store = KnowledgeSqlCatalogStore(
+        create_engine(f"sqlite+pysqlite:///{(tmp_path / 'knowledge.sqlite3').as_posix()}", future=True)
+    )
+    source_id = "review-source"
+    version = "1"
+    entity_left = GraphCandidateRecord(
+        candidate_id="candidate-left",
+        source_id=source_id,
+        version=version,
+        chunk_id="chunk-1",
+        candidate_kind="entity",
+        status=KnowledgeGraphCandidateStatus.CANDIDATE,
+        confidence=0.65,
+        model="recorded-model",
+        prompt_version="prompt/1",
+        ontology_version="ontology/1",
+        payload={"entity_id": "entity:left", "entity_type": "product", "name": "left"},
+    )
+    entity_right = GraphCandidateRecord(
+        candidate_id="candidate-right",
+        source_id=source_id,
+        version=version,
+        chunk_id="chunk-1",
+        candidate_kind="entity",
+        status=KnowledgeGraphCandidateStatus.CONFIRMED,
+        confidence=0.97,
+        model="recorded-model",
+        prompt_version="prompt/1",
+        ontology_version="ontology/1",
+        payload={"entity_id": "entity:right", "entity_type": "service", "name": "right"},
+    )
+    relation = GraphCandidateRecord(
+        candidate_id="candidate-relation",
+        source_id=source_id,
+        version=version,
+        chunk_id="chunk-1",
+        candidate_kind="relation",
+        status=KnowledgeGraphCandidateStatus.CANDIDATE,
+        confidence=0.94,
+        model="recorded-model",
+        prompt_version="prompt/1",
+        ontology_version="ontology/1",
+        payload={
+            "relation_id": "relation:left-right",
+            "subject_entity_id": "entity:left",
+            "predicate": "uses",
+            "object_entity_id": "entity:right",
+        },
+        validation_errors=("subject_not_confirmed:left",),
+    )
+    sql_store.replace_graph_candidates(source_id, version, (entity_left, entity_right, relation))
+
+    with pytest.raises(ValueError, match="relation endpoints must be confirmed"):
+        sql_store.review_graph_candidate(
+            relation.candidate_id,
+            status=KnowledgeGraphCandidateStatus.CONFIRMED,
+            actor_id="operator",
+            reason="premature relation review",
+        )
+
+    reviewed_entity = sql_store.review_graph_candidate(
+        entity_left.candidate_id,
+        status=KnowledgeGraphCandidateStatus.CONFIRMED,
+        actor_id="operator",
+        reason="span and canonical identity verified",
+    )
+    reviewed_relation = sql_store.review_graph_candidate(
+        relation.candidate_id,
+        status=KnowledgeGraphCandidateStatus.CONFIRMED,
+        actor_id="operator",
+        reason="both endpoints are now confirmed",
+    )
+
+    assert reviewed_entity.status is KnowledgeGraphCandidateStatus.CONFIRMED
+    assert reviewed_entity.review["actor_id"] == "operator"
+    assert reviewed_relation.status is KnowledgeGraphCandidateStatus.CONFIRMED
+    published = graph_records_from_confirmed_candidates(sql_store.list_graph_candidates())
+    assert len(published.entities) == 2
+    assert len(published.relations) == 1
+
+
+def test_neo4j_replica_rebuild_includes_confirmed_llm_candidates(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime-knowledge"
+    registry = KnowledgeRegistry(root=runtime_root)
+    sql_store = KnowledgeSqlCatalogStore(create_engine("sqlite+pysqlite:///:memory:", future=True))
+    graph_replica = _RecordingGraphReplica()
+    catalog = KnowledgeCatalogStore(
+        runtime_root=runtime_root,
+        registry=registry,
+        sql_store=sql_store,
+        graph_replica=graph_replica,  # type: ignore[arg-type]
+    )
+    catalog.upsert_source(
+        KnowledgeSourceUpsertRequest(
+            source_id="llm-candidate-replica",
+            title="LLM candidate replica",
+            body="# Candidate\n\nnginx validates http while an uncertain path remains under review.",
+            status="active",
+        )
+    )
+    source, chunks = registry.find_source("llm-candidate-replica")
+    candidates = graph_candidate_records_for_chunks(
+        source,
+        chunks,
+        runnable=_GraphExtractionRunnable(),
+        model_name="recorded-graph-model",
+    )
+    sql_store.replace_graph_candidates(source.source_id, source.version, candidates)
+
+    catalog.reindex()
+
+    projected = graph_replica.calls[-1]["records"]
+    expanded = sql_store.graph_expand(
+        KnowledgeGraphExpandRequest(entity_names=("nginx",), max_hops=1, max_results=20)
+    )
+    assert any(relation.provenance.get("kind") == "llm_candidate_confirmed" for relation in projected.relations)
+    assert expanded.edges
+    assert expanded.citations
+    assert expanded.citations[0].chunk_id == chunks[0].chunk_id
+
+
+def test_graph_expand_returns_entity_mention_citation_without_relation_edges(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime-knowledge"
+    registry = KnowledgeRegistry(root=runtime_root)
+    sql_store = KnowledgeSqlCatalogStore(create_engine("sqlite+pysqlite:///:memory:", future=True))
+    catalog = KnowledgeCatalogStore(runtime_root=runtime_root, registry=registry, sql_store=sql_store)
+    catalog.upsert_source(
+        KnowledgeSourceUpsertRequest(
+            source_id="entity-only-citation",
+            title="Entity-only citation",
+            body="# Product\n\nA reviewed product mention needs a canonical chunk citation.",
+            status="active",
+        )
+    )
+    source, chunks = registry.find_source("entity-only-citation")
+    candidate = GraphCandidateRecord(
+        candidate_id="entity-only-product",
+        source_id=source.source_id,
+        version=source.version,
+        chunk_id=chunks[0].chunk_id,
+        candidate_kind="entity",
+        status=KnowledgeGraphCandidateStatus.CONFIRMED,
+        confidence=0.9,
+        model="recorded-graph-model",
+        prompt_version="graph-extraction/1",
+        ontology_version="knowledge-ontology/1",
+        payload={
+            "entity_id": "product:entity-only",
+            "entity_type": "product",
+            "name": "Entity Only Product",
+            "span_text": "reviewed product",
+        },
+    )
+    sql_store.replace_graph_candidates(source.source_id, source.version, (candidate,))
+    catalog.reindex()
+
+    expanded = sql_store.graph_expand(
+        KnowledgeGraphExpandRequest(entity_ids=("product:entity-only",), max_hops=1, max_results=20)
+    )
+
+    assert expanded.nodes
+    assert expanded.edges == ()
+    assert expanded.citations
+    assert expanded.citations[0].source_id == source.source_id
+    assert expanded.citations[0].chunk_id == chunks[0].chunk_id
+
+
+def test_document_ingestion_same_content_is_a_version_noop(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime-knowledge"
+    engine = create_engine(f"sqlite+pysqlite:///{(tmp_path / 'knowledge.sqlite3').as_posix()}", future=True)
+    sql_store = KnowledgeSqlCatalogStore(engine)
+    catalog = KnowledgeCatalogStore(
+        runtime_root=runtime_root,
+        registry=KnowledgeRegistry(root=runtime_root),
+        sql_store=sql_store,
+    )
+    service = KnowledgeDocumentIngestionService(
+        object_store=LocalContentAddressedObjectStore(tmp_path / "objects"),
+        document_store=KnowledgeDocumentSqlStore(engine),
+        catalog_store=catalog,
+    )
+    upload = KnowledgeDocumentUpload(
+        data=b"# Stable\n\nIdentical content must not create another version.",
+        filename="stable.md",
+        content_type="text/markdown",
+        document_id="stable-noop",
+        source_id="stable-noop",
+    )
+
+    first = service.ingest(upload)
+    second = service.ingest(upload)
+
+    assert first.document.latest_version == 1
+    assert second.document.latest_version == 1
+    assert service.detail("stable-noop").versions[0].metadata["content_noop"] is True
+
+
+def test_sql_exact_knowledge_tools_verify_citation_and_section(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime-knowledge"
+    engine = create_engine(f"sqlite+pysqlite:///{(tmp_path / 'knowledge.sqlite3').as_posix()}", future=True)
+    sql_store = KnowledgeSqlCatalogStore(engine)
+    catalog = KnowledgeCatalogStore(
+        runtime_root=runtime_root,
+        registry=KnowledgeRegistry(root=runtime_root),
+        sql_store=sql_store,
+    )
+    service = KnowledgeDocumentIngestionService(
+        object_store=LocalContentAddressedObjectStore(tmp_path / "objects"),
+        document_store=KnowledgeDocumentSqlStore(engine),
+        catalog_store=catalog,
+    )
+    service.ingest(
+        KnowledgeDocumentUpload(
+            data=b"# Validation\n\nUse citations.\n\nKeep knowledge separate from observation evidence.",
+            filename="validation.md",
+            content_type="text/markdown",
+            document_id="exact-tools",
+            source_id="exact-tools",
+        )
+    )
+    source, chunks = sql_store.iter_documents()[0]
+    chunk = chunks[0]
+    exact = sql_store.get_chunk(source.source_id, source.version, chunk.chunk_id)
+    section = sql_store.get_section(
+        source.source_id,
+        source.version,
+        str(chunk.metadata["parent_section_id"]),
+    )
+    verified = sql_store.verify_citation(
+        KnowledgeCitationVerificationRequest(
+            source_id=source.source_id,
+            version=source.version,
+            chunk_id=chunk.chunk_id,
+            content_sha256=source.content_sha256,
+            text_sha256=chunk.text_sha256,
+        )
+    )
+    metadata = sql_store.get_document_metadata(source.source_id, source.version)
+
+    assert exact.evidence_eligible is False
+    assert section.text
+    assert section.citations
+    assert verified.valid is True
+    assert metadata.document["document_id"] == "exact-tools"
+    assert metadata.active_generation
+
+
+class _NotModifiedFetcher:
+    def fetch(self, url: str, **_: Any) -> KnowledgeConditionalFetchResult:
+        return KnowledgeConditionalFetchResult(
+            status="not_modified",
+            data=b"",
+            content_type="",
+            final_url=url,
+            etag='"etag-v1"',
+            last_modified="Mon, 27 Jul 2026 00:00:00 GMT",
+        )
+
+
+def test_url_refresh_304_updates_freshness_without_new_version(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime-knowledge"
+    engine = create_engine(f"sqlite+pysqlite:///{(tmp_path / 'knowledge.sqlite3').as_posix()}", future=True)
+    sql_store = KnowledgeSqlCatalogStore(engine)
+    catalog = KnowledgeCatalogStore(
+        runtime_root=runtime_root,
+        registry=KnowledgeRegistry(root=runtime_root),
+        sql_store=sql_store,
+    )
+    service = KnowledgeDocumentIngestionService(
+        object_store=LocalContentAddressedObjectStore(tmp_path / "objects"),
+        document_store=KnowledgeDocumentSqlStore(engine),
+        catalog_store=catalog,
+    )
+    service.ingest(
+        KnowledgeDocumentUpload(
+            data=b"<html><body>Reviewed network context.</body></html>",
+            filename="context.html",
+            content_type="text/html",
+            document_id="url-refresh",
+            source_id="url-refresh",
+            source_type=KnowledgeSourceType.WEB,
+            trust_level=KnowledgeTrustLevel.NETWORK_UNTRUSTED,
+            uri="https://example.test/context",
+            retrieved_at=datetime(2026, 7, 1, tzinfo=timezone.utc),
+            ttl_seconds=300,
+            metadata={"etag": '"etag-v1"'},
+        )
+    )
+    refresh = KnowledgeRefreshService(service, fetcher=_NotModifiedFetcher())  # type: ignore[arg-type]
+
+    outcome = refresh.refresh_url_document(
+        "url-refresh",
+        now=datetime(2026, 7, 27, tzinfo=timezone.utc),
+    )
+    detail = service.detail("url-refresh")
+
+    assert outcome == "not_modified"
+    assert detail.document.latest_version == 1
+    assert detail.document.metadata["refresh_failure_count"] == 0
+    assert detail.document.metadata["etag"] == '"etag-v1"'
+
+
+class _ModifiedFetcher:
+    def fetch(self, url: str, **_: Any) -> KnowledgeConditionalFetchResult:
+        return KnowledgeConditionalFetchResult(
+            status="modified",
+            data=b"# Refreshed\n\nThe refreshed version contains updated mitigation guidance.",
+            content_type="text/markdown",
+            final_url=url,
+            etag='"etag-v2"',
+            last_modified="Mon, 27 Jul 2026 01:00:00 GMT",
+        )
+
+
+class _FailingFetcher:
+    def fetch(self, url: str, **_: Any) -> KnowledgeConditionalFetchResult:
+        raise RuntimeError(f"upstream unavailable for {url}")
+
+
+class _CountingEmbeddingProvider:
+    provider_name = "counting"
+    model = "counting-embedding-v1"
+    dimension = 16
+
+    def __init__(self) -> None:
+        self.text_count = 0
+
+    def embed_texts(self, texts: Any) -> tuple[tuple[float, ...], ...]:
+        rows = tuple(str(item) for item in texts)
+        self.text_count += len(rows)
+        return tuple(
+            tuple(float((index + len(text)) % 7) / 7.0 for index in range(self.dimension))
+            for text in rows
+        )
+
+
+def test_url_refresh_changed_content_creates_and_publishes_a_new_version(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime-knowledge"
+    engine = create_engine(f"sqlite+pysqlite:///{(tmp_path / 'knowledge.sqlite3').as_posix()}", future=True)
+    catalog = KnowledgeCatalogStore(
+        runtime_root=runtime_root,
+        registry=KnowledgeRegistry(root=runtime_root),
+        sql_store=KnowledgeSqlCatalogStore(engine),
+    )
+    service = KnowledgeDocumentIngestionService(
+        object_store=LocalContentAddressedObjectStore(tmp_path / "objects"),
+        document_store=KnowledgeDocumentSqlStore(engine),
+        catalog_store=catalog,
+    )
+    service.ingest(
+        KnowledgeDocumentUpload(
+            data=b"# Original\n\nThe original active version remains available during refresh.",
+            filename="source.md",
+            content_type="text/markdown",
+            document_id="url-refresh-changed",
+            source_id="url-refresh-changed",
+            source_type=KnowledgeSourceType.WEB,
+            trust_level=KnowledgeTrustLevel.NETWORK_UNTRUSTED,
+            uri="https://example.test/source",
+            retrieved_at=datetime(2026, 7, 1, tzinfo=timezone.utc),
+            ttl_seconds=300,
+        )
+    )
+    refresh = KnowledgeRefreshService(service, fetcher=_ModifiedFetcher())  # type: ignore[arg-type]
+
+    outcome = refresh.refresh_url_document("url-refresh-changed", now=datetime.now(timezone.utc))
+    detail = service.detail("url-refresh-changed")
+    search = catalog.search(KnowledgeQuery(query="updated mitigation guidance", max_results=3))
+
+    assert outcome == "updated"
+    assert detail.document.latest_version == 2
+    assert detail.document.active_version == 2
+    assert detail.versions[0].object_sha256 != detail.versions[1].object_sha256
+    assert detail.document.metadata["etag"] == '"etag-v2"'
+    assert detail.document.metadata["refresh_circuit_open"] is False
+    assert search.hits[0].source.version == "2"
+
+
+def test_url_refresh_failure_uses_backoff_and_preserves_the_active_version(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime-knowledge"
+    engine = create_engine(f"sqlite+pysqlite:///{(tmp_path / 'knowledge.sqlite3').as_posix()}", future=True)
+    catalog = KnowledgeCatalogStore(
+        runtime_root=runtime_root,
+        registry=KnowledgeRegistry(root=runtime_root),
+        sql_store=KnowledgeSqlCatalogStore(engine),
+    )
+    service = KnowledgeDocumentIngestionService(
+        object_store=LocalContentAddressedObjectStore(tmp_path / "objects"),
+        document_store=KnowledgeDocumentSqlStore(engine),
+        catalog_store=catalog,
+    )
+    service.ingest(
+        KnowledgeDocumentUpload(
+            data=b"# Stable\n\nThe stable active version must survive refresh failures.",
+            filename="stable.md",
+            content_type="text/markdown",
+            document_id="url-refresh-failure",
+            source_id="url-refresh-failure",
+            source_type=KnowledgeSourceType.WEB,
+            trust_level=KnowledgeTrustLevel.NETWORK_UNTRUSTED,
+            uri="https://example.test/failure",
+            retrieved_at=datetime(2026, 7, 1, tzinfo=timezone.utc),
+            ttl_seconds=300,
+        )
+    )
+    now = datetime(2026, 7, 27, tzinfo=timezone.utc)
+    refresh = KnowledgeRefreshService(service, fetcher=_FailingFetcher())  # type: ignore[arg-type]
+
+    summary = refresh.refresh_due_urls(now=now)
+    detail = service.detail("url-refresh-failure")
+
+    assert summary.failed_count == 1
+    assert detail.document.active_version == 1
+    assert detail.document.latest_version == 1
+    assert detail.document.metadata["refresh_failure_count"] == 1
+    assert detail.document.metadata["refresh_state"] == "stale"
+    assert datetime.fromisoformat(str(detail.document.metadata["next_refresh_at"])) > now
+    assert catalog.search(KnowledgeQuery(query="survive refresh failures", max_results=3, include_expired=True)).hits
+
+
+def test_local_directory_manifest_ingests_changes_and_tombstones_deleted_sources(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime-knowledge"
+    inbox = tmp_path / "knowledge-inbox"
+    manifest = tmp_path / "runtime" / "knowledge-inbox-manifest.json"
+    inbox.mkdir()
+    engine = create_engine(f"sqlite+pysqlite:///{(tmp_path / 'knowledge.sqlite3').as_posix()}", future=True)
+    catalog = KnowledgeCatalogStore(
+        runtime_root=runtime_root,
+        registry=KnowledgeRegistry(root=runtime_root),
+        sql_store=KnowledgeSqlCatalogStore(engine),
+    )
+    service = KnowledgeDocumentIngestionService(
+        object_store=LocalContentAddressedObjectStore(tmp_path / "objects"),
+        document_store=KnowledgeDocumentSqlStore(engine),
+        catalog_store=catalog,
+    )
+    refresh = KnowledgeRefreshService(
+        service,
+        local_root=inbox,
+        manifest_path=manifest,
+        stable_file_age_seconds=0,
+    )
+    source_path = inbox / "operator-guide.md"
+    source_path.write_text("# Operator guide\n\nUse citations and preserve target observations separately.\n", encoding="utf-8")
+
+    scan_time = datetime.now(timezone.utc) + timedelta(seconds=1)
+    added = refresh.scan_local_directory(now=scan_time)
+    document = service.list_documents().documents[0]
+    source_path.unlink()
+    removed = refresh.scan_local_directory(now=scan_time + timedelta(seconds=1))
+    tombstone = service.detail(document.document_id).document
+
+    assert added.directory_ingested_count == 1
+    assert manifest.exists()
+    assert removed.directory_disabled_count == 1
+    assert tombstone.status.value == "disabled"
+    assert service.raw_content(document.document_id)[1].startswith(b"# Operator guide")
+
+
+def test_reindex_reuses_unchanged_chunk_embeddings_across_document_versions(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime-knowledge"
+    sql_store = KnowledgeSqlCatalogStore(create_engine("sqlite+pysqlite:///:memory:", future=True))
+    provider = _CountingEmbeddingProvider()
+    catalog = KnowledgeCatalogStore(
+        runtime_root=runtime_root,
+        registry=KnowledgeRegistry(root=runtime_root),
+        sql_store=sql_store,
+        embedding_provider=provider,  # type: ignore[arg-type]
+        embedding_batch_size=4,
+    )
+    stable_section = " ".join(["Stable citation guidance remains unchanged."] * 180)
+    changed_v1 = " ".join(["Original validation detail."] * 180)
+    changed_v2 = " ".join(["Updated validation and remediation detail."] * 180)
+    catalog.upsert_source(
+        KnowledgeSourceUpsertRequest(
+            source_id="embedding-reuse",
+            title="Embedding reuse",
+            body=f"# Guide\n\n## Stable section\n\n{stable_section}\n\n## Variable section\n\n{changed_v1}",
+            status="active",
+        )
+    )
+    first_count = provider.text_count
+    catalog.upsert_source(
+        KnowledgeSourceUpsertRequest(
+            source_id="embedding-reuse",
+            title="Embedding reuse",
+            body=f"# Guide\n\n## Stable section\n\n{stable_section}\n\n## Variable section\n\n{changed_v2}",
+            status="active",
+        )
+    )
+    second_embedded_count = provider.text_count - first_count
+    latest = sql_store.list_index_runs()[0]
+    vector_state = latest.metadata["vector_index"]
+
+    assert vector_state["reused_chunk_count"] > 0
+    assert vector_state["embedded_chunk_count"] > 0
+    assert second_embedded_count == vector_state["embedded_chunk_count"]
+    assert second_embedded_count < latest.chunk_count
+
+
+def test_structure_aware_chunking_preserves_headings_tables_offsets_and_deterministic_ids(tmp_path: Path) -> None:
+    body = """# Security guide
+
+## Validation matrix
+
+| Signal | Meaning |
+| --- | --- |
+| banner | hypothesis only |
+| callback | target observation |
+
+## Evidence policy
+
+Knowledge is context. Observation evidence must come from the current target.
+"""
+    source = KnowledgeSourceUpsertRequest(
+        source_id="chunk-structure",
+        title="Chunk structure",
+        body=body,
+        status="active",
+    )
+    runtime_root = tmp_path / "runtime-knowledge"
+    catalog_source = KnowledgeCatalogStore(
+        runtime_root=runtime_root,
+        registry=KnowledgeRegistry(root=runtime_root),
+    )
+    # Build the same normalized source object without relying on filesystem ordering.
+    entry = catalog_source.upsert_source(source)
+    parsed_source = entry.source
+    first = chunk_knowledge_markdown(parsed_source, body, filename="guide.md", content_type="text/markdown")
+    second = chunk_knowledge_markdown(parsed_source, body, filename="guide.md", content_type="text/markdown")
+
+    assert [item.chunk_id for item in first] == [item.chunk_id for item in second]
+    assert any("Validation matrix" in item.title for item in first)
+    table_chunk = next(item for item in first if "banner | hypothesis only" in item.text)
+    assert "callback | target observation" in table_chunk.text
+    assert body[int(table_chunk.metadata["char_start"]):int(table_chunk.metadata["char_end"])] == table_chunk.text
+    assert len({item.metadata["parent_section_id"] for item in first}) >= 2
+
+
+def test_code_chunking_keeps_short_function_bodies_intact(tmp_path: Path) -> None:
+    body = """import socket
+
+def validate_banner(host: str) -> str:
+    value = socket.gethostbyname(host)
+    return value
+
+def require_observation(result: str) -> bool:
+    return bool(result and result != "attempted")
+"""
+    runtime_root = tmp_path / "runtime-code-knowledge"
+    catalog = KnowledgeCatalogStore(runtime_root=runtime_root, registry=KnowledgeRegistry(root=runtime_root))
+    source = catalog.upsert_source(
+        KnowledgeSourceUpsertRequest(
+            source_id="code-chunking",
+            title="Code chunking",
+            body=body,
+            status="active",
+        )
+    ).source
+
+    chunks = chunk_knowledge_markdown(
+        source,
+        body,
+        filename="validator.py",
+        content_type="text/x-python",
+        config=KnowledgeChunkingConfig(child_chunk_size=200, child_chunk_overlap=20),
+    )
+
+    assert any("def validate_banner" in item.text and "return value" in item.text for item in chunks)
+    assert any("def require_observation" in item.text and 'result != "attempted"' in item.text for item in chunks)
+    assert all(int(item.metadata["char_end"]) >= int(item.metadata["char_start"]) for item in chunks)
+
+
+def test_golden_query_evaluation_records_ir_citation_token_and_latency_metrics(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime-knowledge"
+    sql_store = KnowledgeSqlCatalogStore(create_engine("sqlite+pysqlite:///:memory:", future=True))
+    catalog = KnowledgeCatalogStore(
+        runtime_root=runtime_root,
+        registry=KnowledgeRegistry(root=runtime_root),
+        sql_store=sql_store,
+    )
+    catalog.upsert_source(
+        KnowledgeSourceUpsertRequest(
+            source_id="golden-query-source",
+            title="Golden query source",
+            body="# Evidence policy\n\nKnowledge context must remain separate from current target observation evidence.",
+            status="active",
+        )
+    )
+    source, chunks = catalog.registry.find_source("golden-query-source")
+    request = KnowledgeRetrievalEvaluationRequest.model_validate(
+        {
+            "dataset_id": "rag-golden-smoke-v1",
+            "k_values": [1, 3],
+            "cases": [
+                {
+                    "query_id": "knowledge-vs-observation",
+                    "query": {"query": "separate knowledge from observation evidence", "max_results": 3},
+                    "relevant_chunks": [
+                        {
+                            "source_id": source.source_id,
+                            "version": source.version,
+                            "chunk_id": chunks[0].chunk_id,
+                        }
+                    ],
+                }
+            ],
+        }
+    )
+
+    record = evaluate_knowledge_retrieval(request, search=catalog.search)
+    sql_store.save_retrieval_evaluation(record)
+    persisted = sql_store.list_retrieval_evaluations()
+
+    assert record.recall_at_k["1"] == pytest.approx(1.0)
+    assert record.ndcg_at_k["1"] == pytest.approx(1.0)
+    assert record.mrr == pytest.approx(1.0)
+    assert record.citation_correctness == pytest.approx(1.0)
+    assert record.average_context_tokens > 0
+    assert record.latency_ms["p95"] >= record.latency_ms["p50"]
+    assert persisted[0].evaluation_id == record.evaluation_id
+
+
+def test_durable_ingestion_recovery_resumes_a_queued_job_after_restart(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime-knowledge"
+    engine = create_engine(f"sqlite+pysqlite:///{(tmp_path / 'knowledge.sqlite3').as_posix()}", future=True)
+    sql_store = KnowledgeSqlCatalogStore(engine)
+    catalog = KnowledgeCatalogStore(
+        runtime_root=runtime_root,
+        registry=KnowledgeRegistry(root=runtime_root),
+        sql_store=sql_store,
+    )
+    object_store = LocalContentAddressedObjectStore(tmp_path / "objects")
+    document_store = KnowledgeDocumentSqlStore(engine)
+    raw = b"# Recovered ingestion\n\nA queued job resumes from durable SQL state after restart."
+    object_ref = object_store.put_bytes(raw, content_type="text/markdown", namespace="raw")
+    version, job = document_store.create_version(
+        document_id="durable-recovery",
+        source_id="durable-recovery",
+        title="Durable recovery",
+        original_filename="recovery.md",
+        content_type="text/markdown",
+        object_ref=object_ref,
+        source_type=KnowledgeSourceType.IMPORTED_FILE,
+        trust_level=KnowledgeTrustLevel.OPERATOR_REVIEWED,
+        tags=("recovery",),
+        actor_id="operator",
+        metadata={"summary": "Durable ingestion recovery test."},
+    )
+    assert job.status.value == "queued"
+    assert version.status.value == "uploaded"
+
+    restarted_service = KnowledgeDocumentIngestionService(
+        object_store=object_store,
+        document_store=KnowledgeDocumentSqlStore(engine),
+        catalog_store=catalog,
+    )
+    recovered = restarted_service.recover_pending_jobs()
+    detail = restarted_service.detail("durable-recovery")
+    search = catalog.search(KnowledgeQuery(query="durable SQL state restart", max_results=3))
+
+    assert len(recovered) == 1
+    assert detail.document.active_version == 1
+    assert detail.versions[0].status.value == "active"
+    assert recovered[0].job.metadata["retry"] is True
+    assert search.hits
+
+
+class _RewriteRunnable:
+    def invoke(self, input: dict[str, Any]) -> KnowledgeQueryRewriteProposal:
+        assert "10.20.30.40" in str(input["authorized_target_terms"])
+        return KnowledgeQueryRewriteProposal(
+            variants=(
+                "nginx request smuggling validation 10.20.30.40",
+                "nginx request smuggling validation drift.example",
+                "HTTP request desynchronization prerequisites and remediation",
+            ),
+            reason="Cover the common alias and validation/remediation terminology.",
+            confidence=0.91,
+        )
+
+
+def test_query_rewrite_preserves_original_and_filters_new_target_identifiers() -> None:
+    original = KnowledgeQuery(
+        query="nginx request smuggling guidance",
+        authorized_target_terms=("10.20.30.40",),
+        rewrite_mode="always",
+    )
+
+    rewritten = rewrite_knowledge_query(
+        original,
+        runnable=_RewriteRunnable(),
+        model_name="recorded-knowledge-role",
+        authorized_target_terms=original.authorized_target_terms,
+    )
+
+    assert rewritten.query == original.query
+    assert rewritten.query_variants == (
+        "nginx request smuggling validation 10.20.30.40",
+        "HTTP request desynchronization prerequisites and remediation",
+    )
+    assert rewritten.rewrite_model == "recorded-knowledge-role"
+    assert rewritten.rewrite_prompt_version
+    assert rewritten.rewrite_confidence == pytest.approx(0.91)
+
+
+def test_catalog_query_rewrite_trace_is_visible_in_hybrid_retrieval(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime-knowledge"
+    registry = KnowledgeRegistry(root=runtime_root)
+    catalog = KnowledgeCatalogStore(
+        runtime_root=runtime_root,
+        registry=registry,
+        sql_store=KnowledgeSqlCatalogStore(create_engine("sqlite+pysqlite:///:memory:", future=True)),
+        query_rewriter=_RewriteRunnable(),  # type: ignore[arg-type]
+        query_rewrite_model="recorded-knowledge-role",
+    )
+    catalog.upsert_source(
+        KnowledgeSourceUpsertRequest(
+            source_id="rewrite-trace",
+            title="Rewrite trace",
+            body="# HTTP request desynchronization\n\nReview prerequisites and remediation before validation.",
+            status="active",
+        )
+    )
+
+    response = catalog.search(
+        KnowledgeQuery(
+            query="nginx request smuggling guidance",
+            authorized_target_terms=("10.20.30.40",),
+            rewrite_mode="always",
+            max_results=3,
+        )
+    )
+
+    assert response.hits
+    assert response.query.query_variants
+    assert response.retrieval.query_rewrite["variant_count"] == 2
+    assert response.retrieval.query_rewrite["model"] == "recorded-knowledge-role"
+    assert "query_rewrite_applied" in response.retrieval.notes

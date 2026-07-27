@@ -99,6 +99,7 @@ def build_tool_result_envelope(
     )
     return ToolResultEnvelope(
         envelope_id=f"toolenv_{output_hash[:20]}",
+        information_source=("knowledge" if output.tool_id.startswith("knowledge_") else "observation"),
         engagement_id=engagement_id,
         run_id=run_id,
         agent_role=agent_role,
@@ -147,6 +148,7 @@ def compact_tool_result_envelope(value: ToolResultEnvelope | dict[str, Any] | No
     return {
         "schema_version": envelope.get("schema_version") or "v2.contracts/1",
         "envelope_id": envelope.get("envelope_id"),
+        "information_source": envelope.get("information_source") or "observation",
         "tool_id": envelope.get("tool_id"),
         "tool_family": envelope.get("tool_family"),
         "status": envelope.get("status"),

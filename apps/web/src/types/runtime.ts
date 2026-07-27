@@ -460,7 +460,7 @@ export interface AgentRuntimeWorkerPoolTickResponse {
 export interface AgentRuntimeWorkerPoolRunnerRecord {
   runner_id: string;
   actor: string;
-  status: "starting" | "running" | "stopping" | "stopped" | "error";
+  status: "starting" | "running" | "idle" | "stopping" | "stopped" | "error";
   online: boolean;
   stale_after_seconds: number;
   last_seen_at: string;

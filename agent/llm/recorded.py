@@ -127,7 +127,23 @@ def _load_fixture(path: Path) -> dict[str, Any]:
 def _turns_from_fixture(fixture: dict[str, Any]) -> list[dict[str, Any]]:
     raw_turns = fixture.get("turns") or fixture.get("responses")
     if isinstance(raw_turns, list):
-        return [dict(item) for item in raw_turns if isinstance(item, dict)]
+        turns: list[dict[str, Any]] = []
+        inherited_match: dict[str, Any] = {}
+        for raw in raw_turns:
+            if not isinstance(raw, dict):
+                continue
+            item = dict(raw)
+            if "match" in item:
+                explicit_match = item.get("match")
+                inherited_match = dict(explicit_match) if isinstance(explicit_match, dict) else {}
+            elif inherited_match:
+                # Multi-turn fixtures normally put the task selector on the
+                # first tool-calling turn only. Preserve that lane for its
+                # follow-up response so another Agent task cannot consume an
+                # unscoped final answer from the preceding lane.
+                item["match"] = dict(inherited_match)
+            turns.append(item)
+        return turns
     if any(key in fixture for key in ("message", "content", "tool_calls")):
         return [fixture]
     return []

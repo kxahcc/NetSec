@@ -295,12 +295,6 @@ def build_mission_control_projection(
         for item in action_requests
         if item.status in {ActionRequestStatus.PROPOSED, ActionRequestStatus.WAITING_USER, ActionRequestStatus.FAILED}
     }
-    missions = [
-        item.model_copy(update={"status": MissionStatus.WAITING_USER})
-        if item.mission_id in waiting_mission_ids
-        else item
-        for item in missions
-    ]
     conversations = [
         item.model_copy(update={"status": MissionStatus.WAITING_USER})
         if item.conversation_id in waiting_conversation_ids
@@ -381,7 +375,7 @@ def build_mission_control_projection(
             update={
                 "status": (
                     item.status
-                    if item.status == MissionStatus.WAITING_USER
+                    if item.status in {MissionStatus.WAITING_USER, MissionStatus.RUNNING, MissionStatus.PAUSED}
                     else _mission_status_from_runtime_tasks(
                         tuple(tasks_by_mission[item.mission_id]),
                         fallback=item.status,
@@ -401,12 +395,27 @@ def build_mission_control_projection(
         else item
         for item in missions
     ]
+    # A Mission is an aggregate objective. A gate on one branch is surfaced
+    # as Mission attention only when no sibling branch is still executing.
+    # Conversation status remains the authoritative per-branch state.
+    missions = [
+        item.model_copy(update={"status": MissionStatus.WAITING_USER})
+        if item.mission_id in waiting_mission_ids and item.status != MissionStatus.RUNNING
+        else item
+        for item in missions
+    ]
     mission_status_by_id = {item.mission_id: item.status for item in missions}
+    conversation_count_by_mission: dict[str, int] = {}
+    for conversation in conversations:
+        conversation_count_by_mission[conversation.mission_id] = (
+            conversation_count_by_mission.get(conversation.mission_id, 0) + 1
+        )
     conversations = [
         item.model_copy(update={"status": mission_status_by_id[item.mission_id]})
         if item.conversation_type is ConversationType.PRIMARY
         and item.mission_id in mission_status_by_id
-        and item.status != MissionStatus.WAITING_USER
+        and conversation_count_by_mission.get(item.mission_id, 0) == 1
+        and item.status not in {MissionStatus.WAITING_USER, MissionStatus.PAUSED}
         else item
         for item in conversations
     ]
@@ -581,6 +590,7 @@ def _append_session_records(
         conversation_id = session.conversation_id or session.session_id
         graph_run_id = session.graph_run_id or graph_run_id_for(conversation_id, root_task.branch_id if root_task else "")
         graph_event = _latest_conversation_graph_event(events, conversation_id, graph_run_id)
+        session_control_event = _latest_session_control_event(events, session.session_id)
         graph_payload = graph_event.payload if graph_event is not None else {}
         runtime_trace = graph_payload.get("graph_runtime_trace") if isinstance(graph_payload.get("graph_runtime_trace"), dict) else {}
         checkpoint_ids = tuple(str(item) for item in graph_payload.get("checkpoint_ids") or () if str(item))
@@ -628,7 +638,10 @@ def _append_session_records(
                 backend=graph_backend,
                 checkpoint_durable=checkpoint_durable,
                 status=(
-                    _graph_event_status(str(graph_payload.get("status") or ""))
+                    _graph_run_status(session.status)
+                    if session_control_event is not None
+                    and (graph_event is None or session_control_event.created_at >= graph_event.created_at)
+                    else _graph_event_status(str(graph_payload.get("status") or ""))
                     if graph_event is not None
                     else _graph_run_status(session.status)
                 ),
@@ -658,6 +671,19 @@ def _primary_session(sessions: tuple[AgentRuntimeSession, ...]) -> AgentRuntimeS
     non_branch = tuple(session for session in sessions if ":fork:" not in session.session_id)
     candidates = non_branch or sessions
     return min(candidates, key=lambda item: item.created_at) if candidates else None
+
+
+def _latest_session_control_event(
+    events: tuple[AgentEvent, ...],
+    session_id: str,
+) -> AgentEvent | None:
+    controls = tuple(
+        event
+        for event in events
+        if event.event_type in {"agent_runtime.session_paused", "agent_runtime.session_continued"}
+        and str(event.payload.get("session_id") or "") == session_id
+    )
+    return max(controls, key=lambda event: (event.created_at, event.event_id)) if controls else None
 
 
 def _runtime_session_is_branch_for_mission(

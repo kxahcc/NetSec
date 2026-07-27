@@ -315,6 +315,7 @@ class TargetBinding(ContractModel):
 
 class EvidenceReference(ContractModel):
     schema_version: Literal["v2.contracts/1"] = SCHEMA_VERSION
+    information_source: Literal["observation"] = "observation"
     evidence_id: str = Field(min_length=1)
     mission_id: str | None = None
     conversation_id: str | None = None
@@ -445,6 +446,7 @@ class ToolResultEnvelope(ContractModel):
     """
 
     schema_version: Literal["v2.contracts/1"] = SCHEMA_VERSION
+    information_source: Literal["observation", "knowledge"] = "observation"
     envelope_id: str = Field(min_length=1)
     engagement_id: str | None = None
     mission_id: str | None = None

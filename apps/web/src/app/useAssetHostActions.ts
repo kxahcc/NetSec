@@ -242,8 +242,12 @@ export function useAssetHostActions({
       if (decision.execution_error) {
         throw new Error(decision.execution_error);
       }
-      await refreshEngagement(currentEngagementId);
-      setActiveWorkspace("host");
+      // Target approval creates an isolated Host Mission/Conversation. The
+      // Cockpit is its product home; the decision action switches there as
+      // soon as the durable response is accepted, while query/event sync
+      // catches up in the background.
+      setActiveWorkspace("cockpit");
+      void refreshEngagement(currentEngagementId, { silent: true });
       return;
     }
     const proposal = (await api.proposeActionRequest(currentEngagementId, {
@@ -260,12 +264,12 @@ export function useAssetHostActions({
         ? L("generated.openedTheExistingHostTargetReviewCardApprovalWillCreateIsolatedHost")
         : L("generated.createdAHostTargetReviewCardApprovalWillCreateIsolatedHostMissions"),
     );
+    setActiveWorkspace("cockpit");
     await afterMutation(
       proposal.existing
         ? L("generated.useTheCockpitHumanReviewPanelToConfirmHostTargets")
         : L("generated.createdHostTargetReviewApproveOrRejectItInTheCockpitHuman"),
     );
-    setActiveWorkspace("cockpit");
     return;
   }
 

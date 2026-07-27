@@ -74,8 +74,6 @@ def parse_tool_output(tool_id: str, stdout: str, stderr: str = "", parser_name: 
         return parse_skill_load(stdout)
     if tool_id == "knowledge_search":
         return parse_knowledge_search(stdout)
-    if tool_id == "knowledge_load":
-        return parse_knowledge_load(stdout)
     if tool_id in {"tool_inventory_query", "tool_registration_propose", "tool_registration_enable"}:
         return parse_tool_registry(stdout, stderr, source=tool_id)
     if tool_id == "credential_candidate_query":
@@ -994,28 +992,6 @@ def parse_knowledge_search(text: str) -> list[dict[str, Any]]:
             "top_source_id": str(top.get("source_id") or ""),
             "top_title": str(top.get("title") or ""),
             "top_trust_level": str(top.get("trust_level") or ""),
-        }
-    ]
-
-
-def parse_knowledge_load(text: str) -> list[dict[str, Any]]:
-    if not text.strip():
-        return []
-    try:
-        payload = json.loads(text)
-    except json.JSONDecodeError:
-        return [{"type": "knowledge_load_result", "raw": text.strip(), "loaded": False}]
-    knowledge = payload.get("knowledge") if isinstance(payload, dict) else {}
-    if not isinstance(knowledge, dict):
-        knowledge = {}
-    return [
-        {
-            "type": "knowledge_load_result",
-            "loaded": bool(knowledge),
-            "knowledge": knowledge,
-            "source_id": str(knowledge.get("source", {}).get("source_id") if isinstance(knowledge.get("source"), dict) else knowledge.get("source_id") or ""),
-            "title": str(knowledge.get("source", {}).get("title") if isinstance(knowledge.get("source"), dict) else knowledge.get("title") or ""),
-            "trust_level": str(knowledge.get("source", {}).get("trust_level") if isinstance(knowledge.get("source"), dict) else knowledge.get("trust_level") or ""),
         }
     ]
 

@@ -19,7 +19,7 @@ export function ReportsPage({
   evidenceCount,
   evidenceRefs,
   eventCount,
-  reportReady,
+  reportStatus,
   canDistillSkill,
   liveEventsEnabled,
   missions,
@@ -41,7 +41,7 @@ export function ReportsPage({
   evidenceCount: number;
   evidenceRefs: EvidenceReference[];
   eventCount: number;
-  reportReady: boolean;
+  reportStatus: ReportResponse["lifecycle_status"] | null;
   canDistillSkill: boolean;
   liveEventsEnabled: boolean;
   missions: Mission[];
@@ -71,7 +71,14 @@ export function ReportsPage({
         metrics={[
           { label: L("generated.evidence.fe46ceba"), value: String(evidenceCount) },
           { label: L("generated.events.7bb07662"), value: String(eventCount) },
-          { label: L("generated.report"), value: reportReady ? L("generated.ready.c4b94661") : L("generated.pending.2a260e0f") },
+          {
+            label: L("generated.report"),
+            value: reportStatus
+              ? reportStatus === "live_summary"
+                ? L("report.lifecycle.live")
+                : L(`report.lifecycle.status.${reportStatus}`)
+              : L("generated.pending.2a260e0f"),
+          },
           { label: L("generated.live"), value: liveEventsEnabled ? L("generated.on.c6399adc") : L("generated.paused.af6dad97") },
         ]}
         actions={
@@ -90,7 +97,7 @@ export function ReportsPage({
       />
       <ReportsNextStepCard
         L={L}
-        reportReady={reportReady}
+        reportStatus={reportStatus}
         canDistillSkill={canDistillSkill}
         evidenceCount={evidenceCount}
         eventCount={eventCount}
@@ -174,7 +181,7 @@ function ReportTaskList({
 
 function ReportsNextStepCard({
   L,
-  reportReady,
+  reportStatus,
   canDistillSkill,
   evidenceCount,
   eventCount,
@@ -183,7 +190,7 @@ function ReportsNextStepCard({
   onRefresh,
 }: {
   L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
-  reportReady: boolean;
+  reportStatus: ReportResponse["lifecycle_status"] | null;
   canDistillSkill: boolean;
   evidenceCount: number;
   eventCount: number;
@@ -191,7 +198,7 @@ function ReportsNextStepCard({
   onDistillSkill: () => void;
   onRefresh: () => void;
 }) {
-  if (reportReady) {
+  if (reportStatus === "final") {
     return (
       <section className="panel span-12 task-next-step-card active">
         <div>
@@ -201,6 +208,42 @@ function ReportsNextStepCard({
         </div>
         <Space wrap>
           <Button type="primary" onClick={onRefresh}>{L("generated.refreshDeliverables")}</Button>
+          <Button disabled={!canDistillSkill} onClick={onDistillSkill}>
+            {canDistillSkill ? L("generated.generateSkillDraft") : L("generated.insufficientEvidence")}
+          </Button>
+        </Space>
+      </section>
+    );
+  }
+
+  if (reportStatus === "draft" || reportStatus === "in_review") {
+    return (
+      <section className="panel span-12 task-next-step-card active">
+        <div>
+          <p className="eyebrow">{L(`report.lifecycle.status.${reportStatus}`)}</p>
+          <h3>{L("report.lifecycle.persistedReadyTitle")}</h3>
+          <p>{L("report.lifecycle.persistedReadyDescription")}</p>
+        </div>
+        <Space wrap>
+          <Button type="primary" onClick={onRefresh}>{L("generated.refreshReport")}</Button>
+          <Button disabled={!canDistillSkill} onClick={onDistillSkill}>
+            {canDistillSkill ? L("generated.generateSkillDraft") : L("generated.insufficientEvidence")}
+          </Button>
+        </Space>
+      </section>
+    );
+  }
+
+  if (reportStatus === "live_summary") {
+    return (
+      <section className="panel span-12 task-next-step-card">
+        <div>
+          <p className="eyebrow">{L("report.lifecycle.live")}</p>
+          <h3>{L("report.lifecycle.liveReadyTitle")}</h3>
+          <p>{L("report.lifecycle.liveReadyDescription")}</p>
+        </div>
+        <Space wrap>
+          <Button type="primary" onClick={onRefresh}>{L("generated.refreshReport")}</Button>
           <Button disabled={!canDistillSkill} onClick={onDistillSkill}>
             {canDistillSkill ? L("generated.generateSkillDraft") : L("generated.insufficientEvidence")}
           </Button>

@@ -326,7 +326,6 @@ export function useConsoleLifecycleEffects({
         }
         const cockpit = payload as AgentRuntimeSessionCockpitResponse;
         setRuntimeSessionCockpit(cockpit);
-        setAgentRuntime(cockpit.snapshot);
         setSelectedRuntimeTaskId(cockpit.focus_task.task.task_id);
       })
       .catch((error) => {

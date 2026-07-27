@@ -19,8 +19,11 @@ import type {
   ActionRequest,
   ActionRequestDecision,
   ActionRequestDecisionResponse,
+  ActionRequestListResponse,
   ConversationArchiveResponse,
+  ConversationTimelineResponse,
   Mission,
+  MissionDetailResponse,
   EngagementResponse,
   OperatorIntakeCommitResponse,
   OperatorIntakePlan,
@@ -170,11 +173,33 @@ export function useEngagementWorkflowActions({
       reason: reason || `Operator selected ${decision} in the Agent Cockpit.`,
       resume_payload: resumePayload,
     })) as ActionRequestDecisionResponse;
-    await queryClient.invalidateQueries({ queryKey: netsecQueryKeys.mission.root(actionRequest.mission_id) });
-    await queryClient.invalidateQueries({ queryKey: netsecQueryKeys.conversation.root(actionRequest.conversation_id) });
-    await refreshEngagement(actionRequest.engagement_id, { includeEvents: true });
-    await refreshMission(actionRequest.mission_id, actionRequest.conversation_id);
+
+    // A decision has already been durably accepted by the control plane at
+    // this point. Do not keep the Human Gate button in a loading state while
+    // an unrelated, broad engagement refresh is waiting on slow telemetry or
+    // context queries. Update the affected product projections immediately,
+    // then let the normal query/event refresh path reconcile the complete run.
+    applyActionRequestDecisionToCache(queryClient, payload.action_request);
+    scheduleActionRequestRevalidation(queryClient, actionRequest);
+
+    setNotice(
+      payload.execution_error
+        ? L("generated.theDecisionWasRecordedButAgentResumeFailedRetryFromTheHuman", { value1: payload.execution_error })
+        : decision === "approve"
+          ? L("generated.actionApprovedTheAgentResumedFromItsCheckpoint")
+          : decision === "reject"
+            ? L("generated.actionRejectedTheAgentWillRetainEvidenceAndReplan")
+            : L("generated.actionRequestCancelled"),
+    );
+
     if (decision === "approve" && !payload.execution_error && actionRequest.gate_type === "target_selection") {
+      void openPreparedHostConversation(actionRequest);
+    }
+    return payload;
+  }
+
+  async function openPreparedHostConversation(actionRequest: ActionRequest) {
+    try {
       const conversations = (await api.engagementAgentConversations(
         actionRequest.engagement_id,
       )) as AgentConversationListResponse;
@@ -186,27 +211,20 @@ export function useEngagementWorkflowActions({
             !item.archived,
         )
         .sort((left, right) => right.created_at.localeCompare(left.created_at))[0];
-      if (hostConversation) {
-        setSelectedMissionId(hostConversation.mission_id);
-        setSelectedConversationId(hostConversation.conversation_id);
-        setPreferredConversationSessionId(hostConversation.session_id);
-        setSelectedRuntimeSessionId(hostConversation.session_id);
-        setSelectedRuntimeTaskId(hostConversation.root_task_id);
-        setSelectedHostRunId(hostConversation.host_run_id || "");
-        await refreshMission(hostConversation.mission_id, hostConversation.conversation_id);
-        setActiveWorkspace("cockpit");
-      }
+      if (!hostConversation) return;
+
+      setSelectedMissionId(hostConversation.mission_id);
+      setSelectedConversationId(hostConversation.conversation_id);
+      setPreferredConversationSessionId(hostConversation.session_id);
+      setSelectedRuntimeSessionId(hostConversation.session_id);
+      setSelectedRuntimeTaskId(hostConversation.root_task_id);
+      setSelectedHostRunId(hostConversation.host_run_id || "");
+      setActiveWorkspace("cockpit");
+      await refreshMission(hostConversation.mission_id, hostConversation.conversation_id);
+    } catch {
+      // The approval is durable. A later event refresh or the Task Center can
+      // still open the Host conversation if its catalog fetch is delayed.
     }
-    setNotice(
-      payload.execution_error
-        ? L("generated.theDecisionWasRecordedButAgentResumeFailedRetryFromTheHuman", { value1: payload.execution_error })
-        : decision === "approve"
-        ? L("generated.actionApprovedTheAgentResumedFromItsCheckpoint")
-        : decision === "reject"
-          ? L("generated.actionRejectedTheAgentWillRetainEvidenceAndReplan")
-          : L("generated.actionRequestCancelled"),
-    );
-    return payload;
   }
 
   async function archiveConversation(conversation: AgentConversationSummary) {
@@ -536,4 +554,39 @@ export function useEngagementWorkflowActions({
     toggleSkill,
     refreshLocalizedDefaults,
   };
+}
+
+function applyActionRequestDecisionToCache(queryClient: QueryClient, updated: ActionRequest) {
+  const replace = (requests: ActionRequest[]) =>
+    requests.map((request) => (request.action_request_id === updated.action_request_id ? updated : request));
+
+  queryClient.setQueryData<ActionRequestListResponse>(
+    netsecQueryKeys.conversation.actionRequests(updated.conversation_id),
+    (current) => (current ? { ...current, action_requests: replace(current.action_requests) } : current),
+  );
+  queryClient.setQueryData<ConversationTimelineResponse>(
+    netsecQueryKeys.conversation.timeline(updated.conversation_id),
+    (current) => (current ? { ...current, action_requests: replace(current.action_requests) } : current),
+  );
+  queryClient.setQueryData<MissionDetailResponse>(
+    netsecQueryKeys.mission.detail(updated.mission_id),
+    (current) => (current ? { ...current, action_requests: replace(current.action_requests) } : current),
+  );
+}
+
+function scheduleActionRequestRevalidation(queryClient: QueryClient, actionRequest: ActionRequest) {
+  const targets = [
+    netsecQueryKeys.conversation.actionRequests(actionRequest.conversation_id),
+    netsecQueryKeys.conversation.timeline(actionRequest.conversation_id),
+    netsecQueryKeys.mission.detail(actionRequest.mission_id),
+    netsecQueryKeys.engagement.runtime(actionRequest.engagement_id),
+    netsecQueryKeys.engagement.frameworkState(actionRequest.engagement_id),
+    netsecQueryKeys.engagement.missions(actionRequest.engagement_id),
+    netsecQueryKeys.engagement.conversations(actionRequest.engagement_id),
+  ];
+  queueMicrotask(() => {
+    for (const queryKey of targets) {
+      void queryClient.invalidateQueries({ queryKey, exact: true, refetchType: "active" });
+    }
+  });
 }

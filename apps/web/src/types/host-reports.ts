@@ -293,7 +293,7 @@ export interface HostStageRunResponse {
   engagement_id: string;
   run_id: string;
   backend: "langgraph" | "dependency_missing" | "failed";
-  status: "completed" | "interrupted" | "blocked" | "failed";
+  status: "completed" | "interrupted" | "waiting_worker" | "blocked" | "failed";
   materialization: HostStageMaterializeResponse;
   node_executions: HostStageNodeExecutionRecord[];
   state: HostStageFrameworkStateResponse;

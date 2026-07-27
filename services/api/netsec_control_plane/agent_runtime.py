@@ -895,6 +895,9 @@ def claimable_task_from_snapshot(
         if task.status not in allowed_statuses:
             skipped.append(task.task_id)
             continue
+        if _task_has_unresolved_langgraph_gate(task):
+            skipped.append(task.task_id)
+            continue
         if not _task_dependencies_satisfied(task, task_by_id):
             skipped.append(task.task_id)
             continue
@@ -952,6 +955,9 @@ def claimable_task_for_scheduler_tick(
         if task.status not in allowed_statuses:
             skipped.append(task.task_id)
             continue
+        if _task_has_unresolved_langgraph_gate(task):
+            skipped.append(task.task_id)
+            continue
         if not _task_dependencies_satisfied(task, task_by_id):
             skipped.append(task.task_id)
             continue
@@ -988,13 +994,61 @@ def _task_dependencies_satisfied(
     task: AgentRuntimeTask,
     task_by_id: dict[str, AgentRuntimeTask],
 ) -> bool:
-    """Only expose a task after every declared prerequisite completed."""
+    """Only expose a task after every prerequisite completed on this lineage.
+
+    A retry keeps its source task deferred for auditability.  Treat a completed
+    retry successor as completion of that same logical prerequisite, while a
+    fork remains an independent lineage and must not unblock the source path.
+    """
 
     for dependency_id in task.depends_on_task_ids:
-        dependency = task_by_id.get(dependency_id)
-        if dependency is None or dependency.status != "completed":
+        if not _task_or_retry_successor_completed(dependency_id, task_by_id, visited=set()):
             return False
     return True
+
+
+def _task_or_retry_successor_completed(
+    task_id: str,
+    task_by_id: dict[str, AgentRuntimeTask],
+    *,
+    visited: set[str],
+) -> bool:
+    if task_id in visited:
+        return False
+    visited.add(task_id)
+    dependency = task_by_id.get(task_id)
+    if dependency is None:
+        return False
+    if dependency.status == "completed":
+        return True
+    retry_successors = (
+        candidate
+        for candidate in task_by_id.values()
+        if candidate.source_task_id == task_id
+        and str(candidate.metadata.get("branch_mode") or "").strip().lower() == "retry"
+    )
+    return any(
+        _task_or_retry_successor_completed(candidate.task_id, task_by_id, visited=visited.copy())
+        for candidate in retry_successors
+    )
+
+
+def _task_has_unresolved_langgraph_gate(task: AgentRuntimeTask) -> bool:
+    node_id = str(task.metadata.get("host_stage_node") or "").strip()
+    gate_owned = bool(task.metadata.get("langgraph_gate_owned")) or bool(
+        task.metadata.get("langgraph_gate_required")
+    ) or node_id in {
+        "host_high_risk_gate",
+        "l4_control_validation",
+        "l5_impact_validation",
+        "host_checkpoint_resume",
+    }
+    if not gate_owned:
+        return False
+    return not bool(
+        task.metadata.get("approved_gate_consumed")
+        or task.metadata.get("langgraph_gate_resolved")
+    )
 
 
 def _task_execution_owner(task: AgentRuntimeTask) -> str:
@@ -1257,7 +1311,7 @@ def build_agent_runtime_context_window(
         _section(
             "deferred_raw_context",
             "Deferred raw artifacts and long state",
-            "resource_read/tool_detail/knowledge_load",
+            "resource_read/tool_detail/knowledge_get_chunk/knowledge_get_section",
             "deferred",
             {
                 "full_events": len(events),
@@ -1271,7 +1325,8 @@ def build_agent_runtime_context_window(
                     "netsec://current-context",
                     "netsec://current-session",
                     "tool_detail",
-                    "knowledge_load",
+                    "knowledge_get_chunk",
+                    "knowledge_get_section",
                 ],
                 limit=8,
             ),
@@ -1926,7 +1981,14 @@ def _sessions_from_tasks(
         evidence_refs = _evidence_refs_from_events(session_events)
         checkpoint_refs = _checkpoint_refs_from_events(session_events)
         role_profile = _role_profile(role_profiles, root_task.agent_role)
-        statuses = {task.status for task in session_tasks}
+        retry_superseded_task_ids = {
+            task.source_task_id
+            for task in session_tasks
+            if task.source_task_id
+            and str(task.metadata.get("branch_mode") or "").strip().lower() == "retry"
+        }
+        effective_tasks = tuple(task for task in session_tasks if task.task_id not in retry_superseded_task_ids)
+        statuses = {task.status for task in (effective_tasks or session_tasks)}
         session_paused = _session_is_explicitly_paused(events, session_id)
         if session_paused:
             status: Literal["planned", "active", "paused", "completed", "failed"] = "paused"
@@ -2110,7 +2172,7 @@ def _runtime_recommended_actions(
         *(task.next_action for task in tasks if task.status in {"ready", "waiting_user", "blocked"} and task.next_action),
     ]
     if context_window.overflow_state in {"watch", "compress", "blocked"}:
-        actions.append("Use resource_read/tool_detail/knowledge_load instead of injecting raw logs or full schemas into the next prompt.")
+        actions.append("Use resource_read/tool_detail/knowledge_get_chunk/knowledge_get_section instead of injecting raw logs or full schemas into the next prompt.")
     if any(worker.worker_kind == "host_pentest" and worker.status == "ready" for worker in workers):
         actions.append("Start selected Host run only after reviewing handoff, tool catalog, model budget, and Human Gate posture.")
     if any(task.lease is not None and task.lease.status == "expired" for task in tasks):

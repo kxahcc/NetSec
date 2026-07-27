@@ -46,11 +46,14 @@ from netsec_control_plane.conversation_memory import ConversationMemoryQuery, bu
 from agent.storage.evidence import EvidenceStore  # noqa: E402
 from agent.storage.session import SessionStore  # noqa: E402
 from netsec_knowledge_service import (  # noqa: E402
+    GraphCandidateRecord,
     HashEmbeddingProvider,
     KnowledgeCatalogStore,
     KnowledgeEmbeddingConfig,
+    KnowledgeGraphCandidateStatus,
     KnowledgeOnlineSearchGateway,
     KnowledgeRegistry,
+    KnowledgeSourceUpsertRequest,
     KnowledgeSqlCatalogStore,
 )
 from netsec_skill_service import SkillAvailabilityStore, SkillDraftStore, SkillLearningStore, SkillLifecycleStore, SkillRegistry  # noqa: E402
@@ -1145,6 +1148,58 @@ def test_control_plane_api_network_context_fetch_imports_untrusted_knowledge_and
     )
 
 
+def test_control_plane_api_network_context_uses_versioned_document_ingestion_when_sql_is_available() -> None:
+    def fake_fetch(url: str, headers: dict[str, str], data: bytes | None, timeout_seconds: int) -> tuple[int, str, str]:
+        _ = (url, headers, data, timeout_seconds)
+        return (
+            200,
+            """
+            <html><body>
+              <a class="result__a" href="/l/?uddg=https%3A%2F%2Fexample.org%2Freviewed-source">Reviewed source</a>
+              <div class="result__snippet">Versioned Agent network context with a traceable citation.</div>
+            </body></html>
+            """,
+            "text/html",
+        )
+
+    with workspace_temp_dir("api-network-knowledge-document") as temp_dir:
+        database_url = f"sqlite+pysqlite:///{(temp_dir / 'control-plane.sqlite3').as_posix()}"
+        runtime_root = temp_dir / "runtime-knowledge"
+        registry = KnowledgeRegistry(root=runtime_root)
+        catalog = KnowledgeCatalogStore(
+            runtime_root=runtime_root,
+            registry=registry,
+            sql_store=KnowledgeSqlCatalogStore(database_url),
+        )
+        client = TestClient(
+            create_app(
+                settings=ServerSettings(
+                    database_url=database_url,
+                    knowledge_object_storage={"provider": "local", "local_path": str(temp_dir / "objects")},
+                ),
+                knowledge_registry=registry,
+                knowledge_catalog_store=catalog,
+                knowledge_online_search_gateway=KnowledgeOnlineSearchGateway(fetch=fake_fetch),
+            )
+        )
+        client.post("/engagements", json={"engagement_id": "eng-network-document", "root_domains": ["example.test"]})
+
+        imported = client.post(
+            "/engagements/eng-network-document/knowledge/network-context:fetch",
+            json={"query": "versioned network context", "max_results": 1, "persist_results": True},
+        )
+        documents = client.get("/knowledge/documents")
+
+        assert imported.status_code == 200
+        source_id = imported.json()["imported_entries"][0]["source"]["source_id"]
+        document = next(item for item in documents.json()["documents"] if item["source_id"] == source_id)
+        assert document["trust_level"] == "network_untrusted"
+        assert document["latest"]["object_uri"].startswith("cas://raw/sha256/")
+        assert document["latest"]["index_status"] == "ready"
+        assert document["metadata"]["agent_network_proposal"] is True
+        assert client.get(f"/knowledge/documents/{document['document_id']}").json()["versions"][0]["version"] == 1
+
+
 def test_control_plane_api_knowledge_versions_diff_and_rollback(tmp_path: Path) -> None:
     runtime_root = tmp_path / "runtime-knowledge"
     registry = KnowledgeRegistry(root=tmp_path / "builtin-knowledge", extra_roots=(runtime_root,))
@@ -2003,6 +2058,46 @@ def test_control_plane_api_forks_product_conversation_with_isolated_graph_and_co
     }
     assert next(item for item in product_conversations if item["conversation_id"] == fork_conversation_id)["is_branch"] is True
 
+    source_only_action = AgentActionCandidate(
+        action_id="agent-action-source-conversation-only",
+        engagement_id=engagement_id,
+        mission_id=mission_id,
+        conversation_id=source_conversation_id,
+        graph_run_id=source["graph_run_id"],
+        agent_role="supervisor",
+        source_run_id="shared-product-run",
+        # Deliberately conflicting internal correlation proves that product
+        # lineage wins over task/run fallback matching.
+        source_plan_id=f"runtime-task:{fork_payload['session']['root_task_id']}",
+        source_action_id="source-gate",
+        action_type="review_source_branch",
+        title="Review the source branch only",
+        status=AgentActionCandidateStatus.AWAITING_USER,
+        risk=AgentActionRisk.STAGE1_SAFE_PROFILE,
+        requires_user_confirmation=True,
+        operator_action="Review only the original Conversation branch.",
+        agent_instruction="Do not expose this action to a forked Conversation.",
+    )
+    store.append_event(
+        engagement_id,
+        event_type="agent_action.candidates_created",
+        actor="agent_action_planner",
+        mission_id=mission_id,
+        conversation_id=source_conversation_id,
+        graph_run_id=source["graph_run_id"],
+        payload={
+            "schema_version": "netsec.agent_action_candidates/1",
+            "source": "conversation-lineage-test",
+            "candidate_ids": [source_only_action.action_id],
+            "candidates": [source_only_action.model_dump(mode="json")],
+        },
+    )
+    fork_cockpit = client.get(
+        f"/engagements/{engagement_id}/agent-runtime/sessions/{fork_payload['session']['session_id']}/cockpit"
+    )
+    assert fork_cockpit.status_code == 200
+    assert source_only_action.action_id not in {item["action_id"] for item in fork_cockpit.json()["actions"]}
+
     inherited = client.get(
         f"/missions/{mission_id}/skills:selection",
         params={"conversation_id": fork_conversation_id},
@@ -2024,6 +2119,19 @@ def test_control_plane_api_forks_product_conversation_with_isolated_graph_and_co
         params={"conversation_id": source_conversation_id},
     )
     assert original_selection.json()["skill_refs"] == ["web-safe-recon"]
+
+    paused = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/sessions/{fork_payload['session']['session_id']}:pause",
+        json={"actor_id": "operator", "reason": "pause only the fork"},
+    )
+    assert paused.status_code == 200
+    assert paused.json()["session"]["status"] == "paused"
+    paused_detail = client.get(f"/missions/{mission_id}")
+    assert paused_detail.status_code == 200
+    paused_fork = next(
+        item for item in paused_detail.json()["conversations"] if item["conversation_id"] == fork_conversation_id
+    )
+    assert paused_fork["status"] == "paused"
 
     continued = client.post(
         f"/engagements/{engagement_id}/agent-runtime/sessions/{fork_payload['session']['session_id']}:continue",
@@ -2236,7 +2344,14 @@ def test_control_plane_api_returns_agent_runtime_session_cockpit() -> None:
     assert payload["event_cursor"]
     assert payload["event_count"] >= 1
     assert payload["metrics"]["action_count"] >= 1
-    assert payload["snapshot"]["tasks"]
+    assert payload["snapshot"] is None
+
+    diagnostic_cockpit = client.get(
+        f"/engagements/{engagement_id}/agent-runtime/sessions/{session_id}/cockpit",
+        params={"task_id": task_id, "include_snapshot": True},
+    )
+    assert diagnostic_cockpit.status_code == 200
+    assert diagnostic_cockpit.json()["snapshot"]["tasks"]
 
     internal_child_task_id = f"{task_id}:evidence-judge"
     internal_child = AgentRuntimeTask(
@@ -2549,6 +2664,185 @@ def test_control_plane_runtime_claim_blocks_noncompleted_dependency(dependency_s
     assert downstream["task_id"] in claim.json()["skipped_task_ids"]
 
 
+def test_control_plane_runtime_claim_accepts_completed_retry_as_dependency_completion() -> None:
+    client = TestClient(create_app())
+    engagement_id = "eng-agent-runtime-retry-dependency-1"
+    host_run_id = "host-runtime-retry-dependency-1"
+    client.post(
+        "/engagements",
+        json={"engagement_id": engagement_id, "root_domains": ["example.test"]},
+    )
+    upstream = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks",
+        json={
+            "agent_role": "host_pentest",
+            "worker_kind": "host_pentest",
+            "title": "Retryable prerequisite",
+            "objective": "Complete through an in-line retry.",
+            "host_run_id": host_run_id,
+            "priority": 20,
+        },
+    ).json()["task"]
+    downstream = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks",
+        json={
+            "agent_role": "host_pentest",
+            "worker_kind": "host_pentest",
+            "title": "Dependent after retry",
+            "objective": "Run after the retry completes the logical prerequisite.",
+            "host_run_id": host_run_id,
+            "priority": 100,
+            "depends_on_task_ids": [upstream["task_id"]],
+        },
+    ).json()["task"]
+    retry = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{upstream['task_id']}:retry",
+        json={
+            "branch_mode": "retry",
+            "status": "ready",
+            "reason": "repair the same logical prerequisite",
+            "actor_id": "operator",
+        },
+    ).json()["task"]
+    client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{retry['task_id']}:update",
+        json={"status": "completed", "summary": "retry completed"},
+    )
+    continued = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/sessions/{retry['session_id']}:continue",
+        json={"actor_id": "operator", "reason": "continue after the in-line retry"},
+    )
+    assert continued.status_code == 200
+
+    claim = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks:claim-next",
+        json={"host_run_id": host_run_id, "include_planned": True},
+    )
+
+    assert claim.status_code == 200
+    assert claim.json()["claimed"] is True, {
+        "reason": claim.json()["reason"],
+        "sessions": [
+            (session["session_id"], session["status"])
+            for session in claim.json()["snapshot"]["sessions"]
+            if session["session_id"] == retry["session_id"]
+        ],
+        "downstream": {
+            key: value
+            for key, value in next(
+                task for task in claim.json()["snapshot"]["tasks"] if task["task_id"] == downstream["task_id"]
+            ).items()
+            if key in {"task_id", "status", "session_id", "host_run_id", "depends_on_task_ids"}
+        },
+    }
+    assert claim.json()["task"]["task_id"] == downstream["task_id"]
+
+
+def test_control_plane_runtime_claim_does_not_accept_completed_fork_as_dependency_completion() -> None:
+    client = TestClient(create_app())
+    engagement_id = "eng-agent-runtime-fork-dependency-1"
+    host_run_id = "host-runtime-fork-dependency-1"
+    client.post(
+        "/engagements",
+        json={"engagement_id": engagement_id, "root_domains": ["example.test"]},
+    )
+    upstream = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks",
+        json={
+            "agent_role": "host_pentest",
+            "worker_kind": "host_pentest",
+            "title": "Forked prerequisite",
+            "objective": "Keep fork completion isolated from the source path.",
+            "host_run_id": host_run_id,
+            "priority": 20,
+        },
+    ).json()["task"]
+    downstream = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks",
+        json={
+            "agent_role": "host_pentest",
+            "worker_kind": "host_pentest",
+            "title": "Source-line dependent",
+            "objective": "Remain blocked when only an alternate fork completed.",
+            "host_run_id": host_run_id,
+            "priority": 100,
+            "depends_on_task_ids": [upstream["task_id"]],
+        },
+    ).json()["task"]
+    fork = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{upstream['task_id']}:retry",
+        json={
+            "branch_mode": "fork",
+            "status": "ready",
+            "reason": "explore an alternate branch",
+            "actor_id": "operator",
+        },
+    ).json()["task"]
+    client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{fork['task_id']}:update",
+        json={"status": "completed", "summary": "fork completed"},
+    )
+
+    claim = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks:claim-next",
+        json={"host_run_id": host_run_id, "include_planned": True},
+    )
+
+    assert claim.status_code == 200
+    assert claim.json()["claimed"] is False
+    assert downstream["task_id"] in claim.json()["skipped_task_ids"]
+
+
+def test_control_plane_runtime_claim_waits_for_langgraph_gate_resolution() -> None:
+    client = TestClient(create_app())
+    engagement_id = "eng-agent-runtime-langgraph-gate-1"
+    host_run_id = "host-runtime-langgraph-gate-1"
+    client.post(
+        "/engagements",
+        json={"engagement_id": engagement_id, "root_domains": ["example.test"]},
+    )
+    task = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks",
+        json={
+            "agent_role": "host_pentest",
+            "worker_kind": "host_pentest",
+            "title": "L4 validation behind LangGraph Gate",
+            "objective": "Wait for the durable Human Gate before target-facing execution.",
+            "host_run_id": host_run_id,
+            "priority": 100,
+            "metadata": {
+                "host_stage_node": "l4_control_validation",
+                "langgraph_gate_owned": True,
+            },
+        },
+    ).json()["task"]
+
+    blocked = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks:claim-next",
+        json={"host_run_id": host_run_id, "include_planned": True},
+    )
+    assert blocked.status_code == 200
+    assert blocked.json()["claimed"] is False
+    assert task["task_id"] in blocked.json()["skipped_task_ids"]
+
+    resolved = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task['task_id']}:update",
+        json={
+            "status": "ready",
+            "summary": "operator approved the LangGraph Gate",
+            "metadata": {"approved_gate_consumed": True},
+        },
+    )
+    assert resolved.status_code == 200
+    claimed = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks:claim-next",
+        json={"host_run_id": host_run_id, "include_planned": True},
+    )
+    assert claimed.status_code == 200
+    assert claimed.json()["claimed"] is True
+    assert claimed.json()["task"]["task_id"] == task["task_id"]
+
+
 def test_control_plane_api_accepts_runtime_worker_report_and_releases_lease() -> None:
     client = TestClient(create_app())
     client.post(
@@ -2583,6 +2877,7 @@ def test_control_plane_api_accepts_runtime_worker_report_and_releases_lease() ->
             "evidence_refs": ["ev.passive.1"],
             "artifact_refs": ["runtime/artifacts/passive.json"],
             "metrics": {"commands": 1, "success": True},
+            "metadata": {"asset_discoveries_candidate": []},
             "release_lease": True,
             "actor_id": "worker-passive",
         },
@@ -3935,6 +4230,182 @@ def test_control_plane_api_exposes_sql_knowledge_index_runs() -> None:
         assert index_runs.json()["index_runs"]
         assert index_runs.json()["index_runs"][0]["source_count"] == 1
         assert index_runs.json()["index_runs"][0]["chunk_count"] >= 1
+
+
+def test_control_plane_api_queues_document_ingestion_and_maintenance_publishes_it() -> None:
+    with workspace_temp_dir("api-knowledge-durable-queue") as temp_dir:
+        database_url = f"sqlite+pysqlite:///{(temp_dir / 'control-plane.sqlite3').as_posix()}"
+        runtime_root = temp_dir / "runtime-knowledge"
+        registry = KnowledgeRegistry(root=runtime_root)
+        catalog = KnowledgeCatalogStore(
+            runtime_root=runtime_root,
+            registry=registry,
+            sql_store=KnowledgeSqlCatalogStore(database_url),
+        )
+        client = TestClient(
+            create_app(
+                settings=ServerSettings(
+                    database_url=database_url,
+                    knowledge_object_storage={"provider": "local", "local_path": str(temp_dir / "objects")},
+                    knowledge_inbox_path=str(temp_dir / "inbox"),
+                    knowledge_inbox_manifest_path=str(temp_dir / "runtime" / "inbox-manifest.json"),
+                ),
+                knowledge_registry=registry,
+                knowledge_catalog_store=catalog,
+            )
+        )
+
+        uploaded = client.post(
+            "/knowledge/documents:upload",
+            files={"file": ("durable.md", b"# Durable queue\n\nBackground ingestion publishes cited chunks.", "text/markdown")},
+            data={"actor_id": "operator", "document_id": "durable-api-queue"},
+        )
+
+        assert uploaded.status_code == 200
+        assert uploaded.json()["version"]["status"] == "uploaded"
+        assert uploaded.json()["job"]["status"] == "queued"
+        detail = client.get("/knowledge/documents/durable-api-queue")
+        assert detail.status_code == 200
+        assert detail.json()["jobs"][0]["status"] == "queued"
+
+        paused = client.post(
+            "/knowledge/documents/durable-api-queue:refresh-control",
+            json={"actor_id": "operator", "paused": True, "reason": "unit pause"},
+        )
+        assert paused.status_code == 200
+        assert paused.json()["metadata"]["refresh_paused"] is True
+
+        maintenance = client.post("/knowledge/maintenance:run")
+        published = client.get("/knowledge/documents/durable-api-queue")
+
+        assert maintenance.status_code == 200
+        assert maintenance.json()["recovered_job_count"] == 1
+        assert published.json()["document"]["status"] == "active"
+        assert published.json()["document"]["active_version"] == 1
+        assert published.json()["jobs"][0]["status"] == "succeeded"
+
+
+def test_control_plane_api_reviews_graph_candidates_and_rebuilds_the_published_generation() -> None:
+    with workspace_temp_dir("api-knowledge-graph-review") as temp_dir:
+        database_url = f"sqlite+pysqlite:///{(temp_dir / 'control-plane.sqlite3').as_posix()}"
+        runtime_root = temp_dir / "runtime-knowledge"
+        registry = KnowledgeRegistry(root=runtime_root)
+        sql_store = KnowledgeSqlCatalogStore(database_url)
+        catalog = KnowledgeCatalogStore(runtime_root=runtime_root, registry=registry, sql_store=sql_store)
+        catalog.upsert_source(
+            KnowledgeSourceUpsertRequest(
+                source_id="graph-review-source",
+                title="Graph review source",
+                body="# Review\n\nA low-confidence product candidate requires operator review.",
+                status="active",
+            )
+        )
+        source, chunks = registry.find_source("graph-review-source")
+        candidate = GraphCandidateRecord(
+            candidate_id="candidate-product-review",
+            source_id=source.source_id,
+            version=source.version,
+            chunk_id=chunks[0].chunk_id,
+            candidate_kind="entity",
+            status=KnowledgeGraphCandidateStatus.CANDIDATE,
+            confidence=0.68,
+            model="recorded-knowledge-role",
+            prompt_version="graph-extraction/1",
+            ontology_version="knowledge-ontology/1",
+            payload={
+                "entity_id": "product:reviewed-product",
+                "entity_type": "product",
+                "name": "reviewed product",
+                "span_text": "product candidate",
+            },
+        )
+        sql_store.replace_graph_candidates(source.source_id, source.version, (candidate,))
+        client = TestClient(
+            create_app(
+                settings=ServerSettings(
+                    database_url=database_url,
+                    knowledge_object_storage={"provider": "local", "local_path": str(temp_dir / "objects")},
+                ),
+                knowledge_registry=registry,
+                knowledge_catalog_store=catalog,
+            )
+        )
+
+        listed = client.get("/knowledge/graph/candidates", params={"status": "candidate"})
+        reviewed = client.post(
+            "/knowledge/graph/candidates/candidate-product-review:review",
+            json={
+                "actor_id": "operator",
+                "status": "confirmed",
+                "reason": "The quoted span and canonical entity identity were manually verified.",
+            },
+        )
+        graph = client.get("/knowledge/graph", params={"source_id": source.source_id})
+
+        assert listed.status_code == 200
+        assert listed.json()["counts"]["candidate"] == 1
+        assert reviewed.status_code == 200
+        assert reviewed.json()["candidate"]["review"]["actor_id"] == "operator"
+        assert reviewed.json()["reindex"]["index_id"]
+        assert any(node["node_id"] == "product:reviewed-product" for node in graph.json()["nodes"])
+
+
+def test_control_plane_api_runs_and_persists_golden_query_evaluations() -> None:
+    with workspace_temp_dir("api-knowledge-evaluation") as temp_dir:
+        database_url = f"sqlite+pysqlite:///{(temp_dir / 'control-plane.sqlite3').as_posix()}"
+        runtime_root = temp_dir / "runtime-knowledge"
+        registry = KnowledgeRegistry(root=runtime_root)
+        catalog = KnowledgeCatalogStore(
+            runtime_root=runtime_root,
+            registry=registry,
+            sql_store=KnowledgeSqlCatalogStore(database_url),
+        )
+        catalog.upsert_source(
+            KnowledgeSourceUpsertRequest(
+                source_id="evaluation-source",
+                title="Evaluation source",
+                body="# Citation\n\nA returned citation must match its source version and chunk hash.",
+                status="active",
+            )
+        )
+        client = TestClient(
+            create_app(
+                settings=ServerSettings(
+                    database_url=database_url,
+                    knowledge_object_storage={"provider": "local", "local_path": str(temp_dir / "objects")},
+                ),
+                knowledge_registry=registry,
+                knowledge_catalog_store=catalog,
+            )
+        )
+        hit = client.post("/knowledge:search", json={"query": "citation source version chunk hash", "max_results": 3}).json()["hits"][0]
+
+        evaluated = client.post(
+            "/knowledge/evaluations:run",
+            json={
+                "dataset_id": "api-golden-v1",
+                "k_values": [1, 3],
+                "cases": [
+                    {
+                        "query_id": "citation-correctness",
+                        "query": {"query": "citation source version chunk hash", "max_results": 3},
+                        "relevant_chunks": [
+                            {
+                                "source_id": hit["source"]["source_id"],
+                                "version": hit["source"]["version"],
+                                "chunk_id": hit["chunk"]["chunk_id"],
+                            }
+                        ],
+                    }
+                ],
+            },
+        )
+        listed = client.get("/knowledge/evaluations")
+
+        assert evaluated.status_code == 200
+        assert evaluated.json()["mrr"] == pytest.approx(1.0)
+        assert evaluated.json()["citation_correctness"] == pytest.approx(1.0)
+        assert listed.json()["evaluations"][0]["evaluation_id"] == evaluated.json()["evaluation_id"]
 
 
 def test_control_plane_api_search_prefers_sql_embedding_index_when_available() -> None:

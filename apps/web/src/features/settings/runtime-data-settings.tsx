@@ -30,6 +30,14 @@ import type {
 } from "../../types";
 import { storageBackendLabel } from "./settings-support";
 import type { SettingsPageProps } from "./settings-types";
+import {
+  RuntimeKnowledgeBackendsSettings,
+  runtimeKnowledgeBackendTabIcons,
+} from "./runtime-knowledge-backends-settings";
+import {
+  RuntimeVectorRerankerSettings,
+  runtimeVectorRerankerIcon,
+} from "./runtime-vector-reranker-settings";
 
 type DatabaseFormValues = RuntimeDatabaseConfig & {
   database_password?: string;
@@ -325,7 +333,7 @@ export function RuntimeDataSettings({
             </Tooltip>
           ) : null}
         </Space>
-        {databaseCheck ? <Alert className="settings-result-alert" showIcon type={checkTone(databaseCheck.status)} message={databaseCheck.status === "ok" ? L("generated.databaseCheckPassed") : databaseCheck.status === "failed" ? L("generated.databaseCheckFailed") : L("generated.databaseWorksWithFollowUpRequired")} description={checkDescription(databaseCheck, L)} /> : null}
+        {databaseCheck ? <Alert className="settings-result-alert" showIcon type={checkTone(databaseCheck.status)} title={databaseCheck.status === "ok" ? L("generated.databaseCheckPassed") : databaseCheck.status === "failed" ? L("generated.databaseCheckFailed") : L("generated.databaseWorksWithFollowUpRequired")} description={checkDescription(databaseCheck, L)} /> : null}
       </Card>
 
       <Card className="settings-card compact" bordered={false}>
@@ -340,7 +348,7 @@ export function RuntimeDataSettings({
         <Alert
           type={databaseBackend === "postgresql" ? "info" : databaseBackend === "sqlite" ? "success" : "warning"}
           showIcon
-          message={databaseBackend === "postgresql" ? L("generated.recommendedForDurableKaliOperationAndVectorRetrieval") : databaseBackend === "sqlite" ? L("generated.suitableForFirstSingleNodeDeployment") : L("generated.persistenceDisabled")}
+          title={databaseBackend === "postgresql" ? L("generated.recommendedForDurableKaliOperationAndVectorRetrieval") : databaseBackend === "sqlite" ? L("generated.suitableForFirstSingleNodeDeployment") : L("generated.persistenceDisabled")}
           description={databaseBackend === "postgresql" ? L("generated.afterTheFirstMigrationVerifyPgvectorStatusSavingNeverHotSwapsA") : L("generated.youCanMigrateToPostgresqlLaterTheDatabaseIsNeverHotSwapped")}
         />
       </Card>
@@ -392,7 +400,7 @@ export function RuntimeDataSettings({
             className="settings-result-alert"
             type="info"
             showIcon
-            message={L("generated.lexicalRetrievalOnly")}
+            title={L("generated.lexicalRetrievalOnly")}
             description={L("generated.knowledgeStillEntersAgentContextButVectorRecallIsDisabledAfterEnabling")}
           />
         ) : null}
@@ -403,7 +411,7 @@ export function RuntimeDataSettings({
             <Button icon={<ReloadOutlined />} disabled={Boolean(runtimeConfig?.pending_restart)} onClick={() => runAction(reindexKnowledge, L("generated.knowledgeReindexFailed"))}>{L("generated.rebuildVectorIndex")}</Button>
           </Tooltip>
         </Space>
-        {embeddingCheck ? <Alert className="settings-result-alert" showIcon type={checkTone(embeddingCheck.status)} message={embeddingCheck.status === "ok" ? L("generated.embeddingCheckPassed") : embeddingCheck.status === "failed" ? L("generated.embeddingCheckFailed") : L("generated.embeddingWorksButConfigurationNeedsAdjustment")} description={checkDescription(embeddingCheck, L)} /> : null}
+        {embeddingCheck ? <Alert className="settings-result-alert" showIcon type={checkTone(embeddingCheck.status)} title={embeddingCheck.status === "ok" ? L("generated.embeddingCheckPassed") : embeddingCheck.status === "failed" ? L("generated.embeddingCheckFailed") : L("generated.embeddingWorksButConfigurationNeedsAdjustment")} description={checkDescription(embeddingCheck, L)} /> : null}
       </Card>
 
       <Card className="settings-card compact" bordered={false}>
@@ -413,7 +421,7 @@ export function RuntimeDataSettings({
             className="settings-result-alert"
             type="warning"
             showIcon
-            message={L("generated.vectorIndexRebuildRequired")}
+            title={L("generated.vectorIndexRebuildRequired")}
             description={L("generated.theActiveEmbeddingModelDoesNotMatchTheLatestIndexOrNo")}
           />
         ) : null}
@@ -437,13 +445,13 @@ export function RuntimeDataSettings({
 
   return (
     <Panel id="settings-data" title={L("generated.dataKnowledge")} eyebrow={L("generated.persistenceRag")} span="span-12">
-      {runtimeConfigQuery.isError ? <Alert type="error" showIcon message={L("generated.unableToLoadRuntimeConfiguration")} description={String(runtimeConfigQuery.error)} /> : null}
+      {runtimeConfigQuery.isError ? <Alert type="error" showIcon title={L("generated.unableToLoadRuntimeConfiguration")} description={String(runtimeConfigQuery.error)} /> : null}
       {runtimeConfig?.pending_restart ? (
         <Alert
           className="settings-runtime-banner"
           type="warning"
           showIcon
-          message={L("generated.savedConfigurationIsPending")}
+          title={L("generated.savedConfigurationIsPending")}
           description={L("generated.restartTheControlPlaneAfterActiveMissionsAreSafelyStoppedPending", { value1: runtimeConfig.pending_sections.map((section) => section === "database" ? "数据库" : section === "embedding" ? "Embedding" : section).join("、"), value2: runtimeConfig.pending_sections.join(", ") })}
         />
       ) : null}
@@ -452,6 +460,26 @@ export function RuntimeDataSettings({
         items={[
           { key: "database", forceRender: true, label: <span><DatabaseOutlined /> {L("generated.database")}</span>, children: databaseTab },
           { key: "embedding", forceRender: true, label: <span><SearchOutlined /> Embedding / RAG</span>, children: embeddingTab },
+          {
+            key: "vector_reranker",
+            label: <span>{runtimeVectorRerankerIcon} {L("settings.knowledgeBackends.vectorReranker")}</span>,
+            children: <RuntimeVectorRerankerSettings L={L} />,
+          },
+          {
+            key: "search_index",
+            label: <span>{runtimeKnowledgeBackendTabIcons.search_index} {L("settings.knowledgeBackends.search")}</span>,
+            children: <RuntimeKnowledgeBackendsSettings section="search_index" L={L} />,
+          },
+          {
+            key: "knowledge_graph",
+            label: <span>{runtimeKnowledgeBackendTabIcons.knowledge_graph} {L("settings.knowledgeBackends.graph")}</span>,
+            children: <RuntimeKnowledgeBackendsSettings section="knowledge_graph" L={L} />,
+          },
+          {
+            key: "object_storage",
+            label: <span>{runtimeKnowledgeBackendTabIcons.object_storage} {L("settings.knowledgeBackends.storage")}</span>,
+            children: <RuntimeKnowledgeBackendsSettings section="object_storage" L={L} />,
+          },
         ]}
       />
     </Panel>

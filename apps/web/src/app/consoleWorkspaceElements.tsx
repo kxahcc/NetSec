@@ -130,6 +130,14 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
   const activeMissionHostRuns = activeMission?.mission_type === "host_pentest"
     ? ctx.hostRuns.filter((run) => activeMission.host_run_ids.includes(run.run_id))
     : [];
+  const pendingHostActionGateIds = ctx.actionRequests
+    .filter(
+      (request) =>
+        ["proposed", "waiting_user", "failed"].includes(request.status) &&
+        Boolean(request.host_run_id) &&
+        request.host_run_id === ctx.selectedHostRunId,
+    )
+    .map((request) => request.gate_type);
 
   return {
     settings: (
@@ -225,6 +233,7 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         agentActions={ctx.agentActions}
         mission={activeMission}
         conversation={activeConversation}
+        flowState={ctx.flowState}
         conversationDisplayTitle={activeConversationDisplayTitle}
         restoringConversation={Boolean(
           ctx.currentEngagementId &&
@@ -371,9 +380,7 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         sourceCount={ctx.knowledgeCatalog.length}
         hitCount={ctx.knowledgeHits.length}
         indexRunCount={ctx.knowledgeIndexRuns.length}
-        indexStorageReady={Boolean(ctx.systemStatus?.runtime?.database_configured)}
         onlineResultCount={ctx.lastOnlineSearch?.search?.results?.length || 0}
-        onOpenWorkspace={openWorkspace}
         onRefresh={() => runAction(ctx.refreshKnowledgeCatalog, L("generated.refreshKnowledgeFailed"))}
         gatewayProps={{
           knowledgeForm: ctx.knowledgeForm,
@@ -450,7 +457,15 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         onOpenCockpit={() => openWorkspace("cockpit")}
         onOpenSettings={() => openWorkspace("settings")}
         onOpenReports={() => openWorkspace("reports")}
-        onRefresh={() => ctx.currentEngagementId && runAction(() => ctx.refreshEngagement(ctx.currentEngagementId), L("generated.refreshHostFailed"))}
+        onRefresh={() =>
+          ctx.currentEngagementId &&
+          runAction(async () => {
+            await ctx.refreshEngagement(ctx.currentEngagementId);
+            if (ctx.selectedHostRunId) {
+              await ctx.loadHostRunRecovery(ctx.currentEngagementId, ctx.selectedHostRunId);
+            }
+          }, L("generated.refreshHostFailed"))
+        }
         hostEvidenceProps={{
           hostModelReady: ctx.hostModelReady,
           selectedSkillRefs: ctx.selectedSkillRefs,
@@ -464,7 +479,9 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
           loadRuntimeTaskExecutionEnvelope: ctx.loadRuntimeTaskExecutionEnvelope,
           currentEngagementId: ctx.currentEngagementId,
           loadHostRunRecovery: ctx.loadHostRunRecovery,
-          selectedHostActionGateIds: ctx.selectedHostActionGateIds,
+          selectedHostActionGateIds: Array.from(
+            new Set([...ctx.selectedHostActionGateIds, ...pendingHostActionGateIds]),
+          ),
           handoffPreview: ctx.handoffPreview,
           hostRuns: activeMissionHostRuns,
           selectedHostRunId: ctx.selectedHostRunId,
@@ -522,7 +539,9 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         evidenceCount={(ctx.reportScope === "engagement" ? ctx.evidenceRefs : activeMissionEvidence).length}
         evidenceRefs={ctx.reportScope === "engagement" ? ctx.evidenceRefs : activeMissionEvidence}
         eventCount={(ctx.reportScope === "engagement" ? ctx.events : activeConversationEvents).length}
-        reportReady={Boolean(ctx.reportScope === "engagement" ? ctx.engagementReport : ctx.missionReport)}
+        reportStatus={
+          (ctx.reportScope === "engagement" ? ctx.engagementReport : ctx.missionReport)?.lifecycle_status || null
+        }
         canDistillSkill={activeMissionEvidence.length > 0}
         liveEventsEnabled={ctx.liveEventsEnabled}
         missions={ctx.missions}

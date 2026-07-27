@@ -15,11 +15,15 @@ export interface KnowledgeSource {
 }
 
 export interface KnowledgeSearchHit {
+  information_source?: "knowledge";
   source: KnowledgeSource;
   chunk: {
     chunk_id: string;
     title: string;
     text: string;
+    text_sha256?: string;
+    ordinal?: number;
+    metadata?: Record<string, unknown>;
   };
   score: number;
   reasons: string[];
@@ -29,17 +33,97 @@ export interface KnowledgeSearchHit {
     title: string;
     uri?: string | null;
     version: string;
+    content_sha256?: string;
+    text_sha256?: string;
     trust_level: string;
     ttl_state: string;
     usage_policy: string;
   };
+  ranking?: {
+    rank: number;
+    rrf_score: number;
+    channel_ranks: Record<string, number>;
+    rerank_score?: number | null;
+  } | null;
+  context_chunks?: Array<{
+    relation: string;
+    chunk: { chunk_id: string; title: string; text: string };
+  }>;
 }
 
 export interface KnowledgeSearchResponse {
   query: {
     query: string;
+    query_variants?: string[];
+    rewrite_reason?: string;
+    rewrite_model?: string;
+    rewrite_prompt_version?: string;
+    rewrite_confidence?: number;
   };
   hits: KnowledgeSearchHit[];
+  retrieval: {
+    strategy: string;
+    fusion: string;
+    reranker: string;
+    channels: string[];
+    candidate_counts: Record<string, number>;
+    graph_enabled: boolean;
+    vector_backend: string;
+    query_rewrite: Record<string, unknown>;
+    context_expansion: Record<string, number>;
+    notes: string[];
+  };
+}
+
+export interface KnowledgeQueryRequest {
+  query: string;
+  rewrite_mode: "auto" | "always" | "never";
+  include_untrusted: boolean;
+  include_expired: boolean;
+  max_results: number;
+  context_token_budget: number;
+}
+
+export interface KnowledgeRelevantChunkRef {
+  source_id: string;
+  chunk_id: string;
+  version?: string | null;
+}
+
+export interface KnowledgeGoldenQueryCase {
+  query_id: string;
+  query: KnowledgeQueryRequest;
+  relevant_chunks: KnowledgeRelevantChunkRef[];
+}
+
+export interface KnowledgeRetrievalCaseResult {
+  query_id: string;
+  retrieved_chunks: KnowledgeRelevantChunkRef[];
+  relevant_retrieved: number;
+  reciprocal_rank: number;
+  citation_correctness: number;
+  context_tokens: number;
+  latency_ms: number;
+}
+
+export interface KnowledgeRetrievalEvaluationRecord {
+  evaluation_id: string;
+  dataset_id: string;
+  query_count: number;
+  k_values: number[];
+  recall_at_k: Record<string, number>;
+  ndcg_at_k: Record<string, number>;
+  mrr: number;
+  citation_correctness: number;
+  average_context_tokens: number;
+  latency_ms: Record<string, number>;
+  cases: KnowledgeRetrievalCaseResult[];
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface KnowledgeRetrievalEvaluationListResponse {
+  evaluations: KnowledgeRetrievalEvaluationRecord[];
 }
 
 export interface KnowledgeCatalogEntry {
@@ -133,6 +217,177 @@ export interface KnowledgeIndexRunRecord {
 
 export interface KnowledgeIndexRunListResponse {
   index_runs: KnowledgeIndexRunRecord[];
+}
+
+export type KnowledgeDocumentStatus =
+  | "uploaded"
+  | "extracting"
+  | "indexing"
+  | "draft"
+  | "active"
+  | "degraded"
+  | "disabled"
+  | "superseded"
+  | "failed";
+
+export interface KnowledgeDocumentVersionRecord {
+  document_id: string;
+  version: number;
+  status: KnowledgeDocumentStatus;
+  index_status: string;
+  original_filename: string;
+  content_type: string;
+  byte_size: number;
+  object_uri: string;
+  object_sha256: string;
+  source_id?: string | null;
+  source_version?: string | null;
+  extracted_markdown_path?: string | null;
+  extracted_markdown_uri?: string | null;
+  extracted_text_sha256?: string | null;
+  parser?: string | null;
+  parser_version?: string | null;
+  page_count: number;
+  chunk_count: number;
+  warnings: string[];
+  replication: Record<string, Record<string, unknown>>;
+  error_message?: string | null;
+  metadata: Record<string, unknown>;
+  published_at?: string | null;
+  superseded_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface KnowledgeDocumentRecord {
+  document_id: string;
+  source_id: string;
+  title: string;
+  status: KnowledgeDocumentStatus;
+  active_version?: number | null;
+  latest_version: number;
+  source_type: string;
+  trust_level: string;
+  tags: string[];
+  metadata: Record<string, unknown>;
+  latest: KnowledgeDocumentVersionRecord;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface KnowledgeDocumentListResponse {
+  documents: KnowledgeDocumentRecord[];
+}
+
+export interface KnowledgeDocumentDetailResponse {
+  document: KnowledgeDocumentRecord;
+  versions: KnowledgeDocumentVersionRecord[];
+  jobs: KnowledgeIngestionJobRecord[];
+}
+
+export interface KnowledgeIngestionJobRecord {
+  job_id: string;
+  document_id: string;
+  version: number;
+  stage: string;
+  status: string;
+  attempts: number;
+  error_type?: string | null;
+  error_message?: string | null;
+  metadata: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+  completed_at?: string | null;
+}
+
+export interface KnowledgeDocumentPreviewResponse {
+  document_id: string;
+  version: number;
+  markdown: string;
+  parser?: string | null;
+  warnings: string[];
+}
+
+export interface KnowledgeDocumentMutationResponse {
+  document: KnowledgeDocumentRecord;
+  version: KnowledgeDocumentVersionRecord;
+  job: {
+    job_id: string;
+    stage: string;
+    status: string;
+    attempts: number;
+    error_type?: string | null;
+    error_message?: string | null;
+  };
+  reindex?: {
+    index_id?: string | null;
+    source_count: number;
+    chunk_count: number;
+    replication: Record<string, Record<string, unknown>>;
+  } | null;
+}
+
+export interface KnowledgeDocumentRefreshResponse {
+  outcome: "updated" | "not_modified";
+  document: KnowledgeDocumentRecord;
+}
+
+export interface KnowledgeGraphViewResponse {
+  nodes: Array<{
+    node_id: string;
+    node_type: string;
+    name: string;
+    aliases: string[];
+    source_count: number;
+    metadata: Record<string, unknown>;
+  }>;
+  edges: Array<{
+    edge_id: string;
+    source_node_id: string;
+    target_node_id: string;
+    predicate: string;
+    confidence: number;
+    source_id: string;
+    version: string;
+    chunk_id?: string | null;
+    provenance: Record<string, unknown>;
+  }>;
+  generation_id?: string | null;
+  truncated: boolean;
+  metadata: Record<string, unknown>;
+}
+
+export type KnowledgeGraphCandidateStatus = "candidate" | "confirmed" | "rejected";
+
+export interface KnowledgeGraphCandidateRecord {
+  candidate_id: string;
+  source_id: string;
+  version: string;
+  chunk_id: string;
+  candidate_kind: "entity" | "relation";
+  status: KnowledgeGraphCandidateStatus;
+  confidence: number;
+  model: string;
+  prompt_version: string;
+  ontology_version: string;
+  payload: Record<string, unknown>;
+  validation_errors: string[];
+  review: Record<string, unknown>;
+}
+
+export interface KnowledgeGraphCandidateListResponse {
+  candidates: KnowledgeGraphCandidateRecord[];
+  counts: Record<string, number>;
+}
+
+export interface KnowledgeGraphCandidateReviewResponse {
+  candidate: KnowledgeGraphCandidateRecord;
+  reindex: {
+    index_id?: string | null;
+    source_count: number;
+    chunk_count: number;
+    replication: Record<string, Record<string, unknown>>;
+  };
 }
 
 export interface SkillSummary {

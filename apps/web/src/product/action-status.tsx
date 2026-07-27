@@ -26,7 +26,7 @@ export function ActionStatusCard({
       className="action-status-card"
       type={alertType}
       showIcon
-      message={
+      title={
         <Space>
           {status === "running" ? <Spin size="small" /> : null}
           <span>{title}</span>

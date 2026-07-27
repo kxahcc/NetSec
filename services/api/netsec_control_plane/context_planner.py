@@ -213,7 +213,7 @@ def _knowledge_lane(
             trust_notes.append(_clip(f"{source_id}: trust={trust or 'unknown'} ttl={ttl or 'unknown'} policy={usage}", 220))
     if knowledge_hits:
         status: PlanStatus = "ready"
-        next_action = "Use cited hits for reasoning; call knowledge_load only when a specific source/chunk is needed."
+        next_action = "Use cited hits for reasoning; call knowledge_get_chunk or knowledge_get_section only for exact cited detail."
     else:
         status = "empty"
         next_action = "Continue with tool/evidence feedback, then retry retrieval after technologies, services, or findings sharpen."
@@ -477,7 +477,10 @@ def _llm_contract(
         must_do=tuple(must_do),
         may_do=tuple(may_do),
         must_not_do=tuple(must_not),
-        citation_policy="Knowledge conclusions must carry source_id/chunk_id/trust/TTL; target claims must carry evidence_refs.",
+        citation_policy=(
+            "Knowledge conclusions must carry source_id/chunk_id/trust/TTL and information_source=knowledge; "
+            "target claims must carry information_source=observation EvidenceReference ids."
+        ),
         tool_call_policy=(
             "Prefer native Tool Runtime function tools for Kali execution. Use external MCP only after connector/tool schema review and explicit call gating."
         ),
@@ -511,9 +514,17 @@ def _recommended_actions(
 
 def _required_tool_ids(agent_role: str, current_phase: str) -> tuple[str, ...]:
     bootstrap = ("tool_search", "tool_detail", "resource_read", "prompt_get", "online_search", "tool_call")
+    knowledge_tools = (
+        "knowledge_search",
+        "knowledge_get_chunk",
+        "knowledge_get_section",
+        "knowledge_graph_expand",
+        "knowledge_verify_citation",
+        "knowledge_get_document_metadata",
+    )
     if agent_role == "web_asset_intelligence":
         if current_phase in {"asset_discovery", "scope_confirmation", "asset_review"}:
-            return (*bootstrap, "v2_scope_seed", "v2_subfinder_passive", "v2_amass_passive", "knowledge_search", "skill_search")
+            return (*bootstrap, *knowledge_tools, "v2_scope_seed", "v2_subfinder_passive", "v2_amass_passive", "skill_search")
         return (
             *bootstrap,
             "v2_httpx_probe",
@@ -522,7 +533,7 @@ def _required_tool_ids(agent_role: str, current_phase: str) -> tuple[str, ...]:
             "v2_cdncheck_probe",
             "v2_katana_crawl",
             "v2_nuclei_safe_templates",
-            "knowledge_search",
+            *knowledge_tools,
             "skill_search",
         )
     if agent_role == "host_pentest":
@@ -531,15 +542,15 @@ def _required_tool_ids(agent_role: str, current_phase: str) -> tuple[str, ...]:
             "kali_bash_exec",
             "local_file_read",
             "local_file_write_artifact",
-            "knowledge_search",
+            *knowledge_tools,
             "skill_search",
             "nmap_scan",
             "metasploit_module_search",
             "msfrpcd_status_check",
         )
     if current_phase in {"asset_discovery", "scope_confirmation"}:
-        return (*bootstrap, "v2_scope_seed", "v2_subfinder_passive", "knowledge_search", "skill_search")
-    return (*bootstrap, "knowledge_search", "skill_search")
+        return (*bootstrap, *knowledge_tools, "v2_scope_seed", "v2_subfinder_passive", "skill_search")
+    return (*bootstrap, *knowledge_tools, "skill_search")
 
 
 def _context_priority_order(agent_role: str) -> tuple[str, ...]:

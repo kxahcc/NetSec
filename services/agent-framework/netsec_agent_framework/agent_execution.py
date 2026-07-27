@@ -80,6 +80,8 @@ class AgentNodeExecutionEnvelope(BaseModel):
     node_phase: str = ""
     risk_mode: str = ""
     autonomy_mode: str = ""
+    response_language: Literal["zh-CN", "en-US"] = "en-US"
+    response_language_instruction: str = ""
     reasoning_patterns: tuple[str, ...] = Field(default_factory=tuple)
     objective: str
     system_prompt: str = ""
@@ -138,6 +140,8 @@ def build_host_node_execution_envelope(
     available_skill_catalog: tuple[dict[str, Any], ...] = (),
     forced_skill_contents: tuple[dict[str, Any], ...] = (),
     task_metadata: dict[str, Any] | None = None,
+    response_language: Literal["zh-CN", "en-US"] = "en-US",
+    response_language_instruction: str = "",
 ) -> AgentNodeExecutionEnvelope:
     """Build a mature LLM tool-loop packet for one Host-stage node.
 
@@ -169,6 +173,8 @@ def build_host_node_execution_envelope(
         ],
         "evidence_rule": (
             "Return evidence_judgements only for target-bound callback/readback/session/before-after proof. "
+            "Every judgement must declare information_source=observation and cite a real EvidenceReference id; "
+            "information_source=knowledge can guide hypotheses but can never promote evidence. "
             "Keep attempted, candidate, L3, Command Primitive, L4 and L5 separate."
         ),
         "tool_result_rule": (
@@ -195,6 +201,8 @@ def build_host_node_execution_envelope(
         node_phase=node_id,
         risk_mode=str(getattr(state, "risk_mode", "") or ""),
         autonomy_mode=str(getattr(state, "autonomy_mode", "") or ""),
+        response_language=response_language,
+        response_language_instruction=response_language_instruction,
         reasoning_patterns=_reasoning_patterns(node_id),
         objective=objective or _node_objective(node_id, state),
         system_prompt=_compact_text(_framework_prompt(framework_summary, "system_prompt_preview"), 5000),
@@ -363,6 +371,8 @@ def build_runtime_task_execution_envelope(
     if not knowledge_refs:
         knowledge_refs = _strings_from_context(context_payload, "knowledge_hits", "", "source_id", limit=20)
     metadata = _dict(task_payload.get("metadata"))
+    prompt_brief = _dict(context_payload.get("prompt_brief"))
+    response_language = "zh-CN" if prompt_brief.get("response_language") == "zh-CN" else "en-US"
     envelope = AgentNodeExecutionEnvelope(
         execution_id=_stable_id(
             "runtime-task-exec",
@@ -382,6 +392,8 @@ def build_runtime_task_execution_envelope(
         node_phase=phase,
         risk_mode=_risk_mode_from_context(context_payload),
         autonomy_mode=_autonomy_mode_from_context(context_payload),
+        response_language=response_language,
+        response_language_instruction=str(prompt_brief.get("response_language_instruction") or ""),
         reasoning_patterns=_runtime_reasoning_patterns(worker_kind, agent_role=agent_role),
         objective=str(objective or task_payload.get("objective") or _runtime_objective(worker_kind, target=target)),
         system_prompt=_compact_text(_framework_prompt(framework_summary, "system_prompt_preview"), 6000),
@@ -461,6 +473,8 @@ def compact_agent_execution_envelope(envelope: AgentNodeExecutionEnvelope | dict
         "node_phase": payload.get("node_phase"),
         "risk_mode": payload.get("risk_mode"),
         "autonomy_mode": payload.get("autonomy_mode"),
+        "response_language": payload.get("response_language"),
+        "response_language_instruction": _compact_text(payload.get("response_language_instruction"), 800),
         "reasoning_patterns": list(payload.get("reasoning_patterns") or ())[:8],
         "objective": _compact_text(payload.get("objective"), 500),
         "context_refs": _compact_mapping(payload.get("context_refs") if isinstance(payload.get("context_refs"), dict) else {}),

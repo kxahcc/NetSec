@@ -150,9 +150,6 @@ def _apply_finding(state: RunState, finding: dict[str, Any], source_tool: str) -
     if finding_type == "knowledge_search_result":
         _apply_knowledge_search_hint(state, finding, source_tool)
         return
-    if finding_type == "knowledge_load_result":
-        _apply_knowledge_load_hint(state, finding)
-        return
     if finding_type == "credential_candidate_result":
         _apply_credential_candidate_hint(state, finding)
         return
@@ -536,33 +533,6 @@ def _apply_knowledge_search_hint(state: RunState, finding: dict[str, Any], sourc
             )
         if recommendations:
             state.recommended_knowledge = recommendations
-
-
-def _apply_knowledge_load_hint(state: RunState, finding: dict[str, Any]) -> None:
-    if not finding.get("loaded"):
-        return
-    knowledge = finding.get("knowledge") if isinstance(finding.get("knowledge"), dict) else {}
-    source = knowledge.get("source") if isinstance(knowledge.get("source"), dict) else {}
-    source_id = str(source.get("source_id") or finding.get("source_id") or "").strip()
-    if not source_id:
-        return
-    record = {
-        "source_id": source_id,
-        "title": str(source.get("title") or finding.get("title") or ""),
-        "source_kind": str(source.get("source_type") or finding.get("trust_level") or ""),
-        "trust_level": str(source.get("trust_level") or finding.get("trust_level") or ""),
-        "version": str(source.get("version") or ""),
-        "path": str(source.get("path") or ""),
-        "loaded_by": "knowledge_load",
-    }
-    for existing in state.loaded_knowledge:
-        if existing.get("source_id") == source_id:
-            existing.update(record)
-            break
-    else:
-        state.loaded_knowledge.append(record)
-    state.recommended_knowledge = [item for item in state.recommended_knowledge if item.get("source_id") != source_id]
-    state.summary.notes.append(f"Loaded knowledge memory: {source_id}")
 
 
 def _apply_credential_candidate_hint(state: RunState, finding: dict[str, Any]) -> None:

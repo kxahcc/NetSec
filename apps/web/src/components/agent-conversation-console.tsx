@@ -28,6 +28,7 @@ import type {
   OperatorIntakePlan,
   Mission,
   ConversationRecord,
+  FlowStateResponse,
 } from "../types";
 
 export function AgentConversationConsole({
@@ -54,6 +55,7 @@ export function AgentConversationConsole({
   agentActions,
   mission,
   conversation,
+  flowState,
   conversationDisplayTitle,
   restoringConversation = false,
   events,
@@ -94,6 +96,7 @@ export function AgentConversationConsole({
   agentActions: AgentActionCandidate[];
   mission: Mission | null;
   conversation: ConversationRecord | null;
+  flowState: FlowStateResponse | null;
   conversationDisplayTitle?: string;
   restoringConversation?: boolean;
   events: AgentEvent[];
@@ -284,6 +287,7 @@ export function AgentConversationConsole({
           focusTask={focusTask}
           currentSessionTitle={currentSessionTitle}
           runtime={visibleRuntime}
+          flowState={flowState}
           cockpit={visibleCockpit}
           toolLoop={visibleToolLoop}
           actionRequests={visibleActions}

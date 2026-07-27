@@ -184,6 +184,8 @@ def build_knowledge_search_runnable(search: KnowledgeSearchCaller) -> Any:
                         "trust_level": str(citation.get("trust_level") or source.get("trust_level") or ""),
                         "ttl_state": str(citation.get("ttl_state") or ""),
                         "usage_policy": str(citation.get("usage_policy") or ""),
+                        "information_source": "knowledge",
+                        "evidence_eligible": False,
                     },
                 )
             )

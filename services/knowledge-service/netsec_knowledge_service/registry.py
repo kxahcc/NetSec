@@ -19,17 +19,23 @@ from .models import (
     KnowledgeStatus,
     KnowledgeTrustLevel,
 )
-from .retrieval import HybridKnowledgeRetrievalBackend, KnowledgeRetrievalBackend, KnowledgeSearchDocument
+from .chunking import chunk_knowledge_markdown
+from .retrieval import (
+    HybridKnowledgeRetrievalBackend,
+    KnowledgeRetrievalBackend,
+    KnowledgeSearchDocument,
+    retrieve_with_diagnostics,
+)
 
-MAX_CHUNK_CHARS = 2400
 TOKEN_PATTERN = re.compile(r"[a-z0-9][a-z0-9_.:/-]{1,80}", re.IGNORECASE)
 
 
 class KnowledgeRegistry:
-    """File-backed Knowledge Gateway alpha.
+    """File projection for built-in and currently published Markdown sources.
 
-    The registry intentionally exposes citations, trust level and TTL state with every hit. Runtime pgvector can later
-    replace the scoring backend without changing the Agent/UI contract.
+    Uploaded document lifecycle is SQL-authoritative. This registry remains a
+    portable authoring/read projection and a local fallback for minimal smoke
+    tests where the SQL Knowledge Gateway is unavailable.
     """
 
     def __init__(
@@ -78,10 +84,8 @@ class KnowledgeRegistry:
                 continue
             for chunk in chunks:
                 documents.append(KnowledgeSearchDocument(source=source, chunk=chunk, ttl_state=ttl_state))
-        return KnowledgeSearchResponse(
-            query=query,
-            hits=self.retrieval_backend.search(query, tuple(documents)),
-        )
+        result = retrieve_with_diagnostics(self.retrieval_backend, query, tuple(documents))
+        return KnowledgeSearchResponse(query=query, hits=result.hits, retrieval=result.trace)
 
     def find_source(
         self,
@@ -186,58 +190,7 @@ def _parse_datetime(value: str) -> datetime:
 
 
 def _chunks_for_source(source: KnowledgeSource, body: str) -> tuple[KnowledgeChunk, ...]:
-    sections = _markdown_sections(body)
-    chunks: list[KnowledgeChunk] = []
-    for title, text in sections:
-        for fragment in _split_large_text(text):
-            digest = hashlib.sha256(fragment.encode("utf-8")).hexdigest()
-            chunks.append(
-                KnowledgeChunk(
-                    chunk_id=f"{source.source_id}:chunk:{len(chunks):04d}",
-                    source_id=source.source_id,
-                    ordinal=len(chunks),
-                    title=title or source.title,
-                    text=fragment,
-                    text_sha256=digest,
-                    tags=source.tags,
-                )
-            )
-    return tuple(chunks)
-
-
-def _markdown_sections(body: str) -> tuple[tuple[str, str], ...]:
-    sections: list[tuple[str, list[str]]] = []
-    current_title = ""
-    current_lines: list[str] = []
-    for line in body.splitlines():
-        if line.startswith("#"):
-            if current_lines:
-                sections.append((current_title, current_lines))
-                current_lines = []
-            current_title = line.lstrip("#").strip()
-        current_lines.append(line)
-    if current_lines:
-        sections.append((current_title, current_lines))
-    return tuple((title, "\n".join(lines).strip()) for title, lines in sections if "\n".join(lines).strip())
-
-
-def _split_large_text(text: str) -> tuple[str, ...]:
-    if len(text) <= MAX_CHUNK_CHARS:
-        return (text,)
-    paragraphs = [paragraph.strip() for paragraph in text.split("\n\n") if paragraph.strip()]
-    fragments: list[str] = []
-    current = ""
-    for paragraph in paragraphs:
-        candidate = f"{current}\n\n{paragraph}".strip()
-        if len(candidate) <= MAX_CHUNK_CHARS:
-            current = candidate
-            continue
-        if current:
-            fragments.append(current)
-        current = paragraph[:MAX_CHUNK_CHARS]
-    if current:
-        fragments.append(current)
-    return tuple(fragments)
+    return chunk_knowledge_markdown(source, body)
 
 
 def _score_source(source: KnowledgeSource, query: KnowledgeQuery) -> tuple[int, list[str]]:

@@ -283,6 +283,10 @@ export function settingsActionLabel(value: string, L: Localizer) {
   if (/embedding provider/i.test(value) || /bge-m3/i.test(value)) return L("settings.action.embedding");
   if (/litellm_dependency_unavailable_using_compatible_backend/i.test(value)) return L("settings.action.litellmFallback");
   if (/litellm_dependency_unavailable/i.test(value)) return L("settings.action.litellmMissing");
+  if (/Provider route is not configured/i.test(value)) return L("settings.action.providerRouteMissing");
+  if (/Recorded replay fixture is not configured|selected file does not exist/i.test(value)) {
+    return L("settings.action.recordedFixtureMissing");
+  }
   if (/Install .*Kali tools/i.test(value) || /missing .*tools/i.test(value) || /native Kali tools/i.test(value)) {
     return L("settings.action.installKaliTools");
   }

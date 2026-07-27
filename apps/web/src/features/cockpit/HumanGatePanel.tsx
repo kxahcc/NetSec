@@ -1,5 +1,6 @@
 import { CheckOutlined, CloseOutlined, StopOutlined } from "@ant-design/icons";
 import { Button, Collapse, Descriptions, Space, Typography } from "antd";
+import { useCallback, useState } from "react";
 
 import { Badge } from "../../components/ui";
 import { actionRequestPresentation } from "../../product/action-request-presentation";
@@ -12,15 +13,25 @@ const { Text } = Typography;
 export function HumanGatePanel({
   L,
   actionRequests,
-  busy,
   onDecide,
 }: {
   L: Localizer;
   actionRequests: ActionRequest[];
-  busy: boolean;
-  onDecide: (request: ActionRequest, decision: ActionRequestDecision) => void;
+  onDecide: (request: ActionRequest, decision: ActionRequestDecision) => Promise<void> | void;
 }) {
+  const [pendingActionId, setPendingActionId] = useState<string | null>(null);
   const pending = actionRequests.filter((item) => ["proposed", "waiting_user", "failed"].includes(item.status));
+  const submitDecision = useCallback(
+    async (request: ActionRequest, decision: ActionRequestDecision) => {
+      setPendingActionId(request.action_request_id);
+      try {
+        await onDecide(request, decision);
+      } finally {
+        setPendingActionId(null);
+      }
+    },
+    [onDecide],
+  );
 
   return (
     <section className="inspector-card human-gate-card" id="operator-gate-panel">
@@ -38,6 +49,7 @@ export function HumanGatePanel({
           </Typography.Text>
         ) : null}
         {pending.slice(0, 5).map((request) => {
+          const actionPending = pendingActionId === request.action_request_id;
           const presentation = actionRequestPresentation(request, L);
           const toolId = String(request.resume_payload?.tool_id || "");
           const argumentsPreview = request.resume_payload?.arguments_preview;
@@ -75,9 +87,9 @@ export function HumanGatePanel({
                     className="gate-action-approve"
                     size="small"
                     type="primary"
-                    loading={busy}
+                    loading={actionPending}
                     icon={<CheckOutlined />}
-                    onClick={() => onDecide(request, "approve")}
+                    onClick={() => void submitDecision(request, "approve")}
                   >
                     {presentation.approveLabel}
                   </Button>
@@ -85,17 +97,17 @@ export function HumanGatePanel({
                     className="gate-action-reject"
                     size="small"
                     danger
-                    disabled={busy}
+                    disabled={actionPending}
                     icon={<CloseOutlined />}
-                    onClick={() => onDecide(request, "reject")}
+                    onClick={() => void submitDecision(request, "reject")}
                   >
                     {presentation.rejectLabel}
                   </Button>
                   <Button
                     size="small"
-                    disabled={busy}
+                    disabled={actionPending}
                     icon={<StopOutlined />}
-                    onClick={() => onDecide(request, "cancel")}
+                    onClick={() => void submitDecision(request, "cancel")}
                   >
                     {presentation.cancelLabel}
                   </Button>

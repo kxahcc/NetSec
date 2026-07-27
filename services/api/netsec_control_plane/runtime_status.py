@@ -57,7 +57,7 @@ class DatabaseRuntimeStatus(BaseModel):
     location: str = ""
     pgvector_available: bool = False
     pgvector_version: str | None = None
-    vector_retrieval_backend: Literal["disabled", "python_json_cosine", "pgvector_ann"] = "disabled"
+    vector_retrieval_backend: Literal["disabled", "python_json_cosine", "pgvector_exact", "pgvector_ann"] = "disabled"
     error: str | None = None
 
 
@@ -79,6 +79,7 @@ def database_runtime_status(
     engine: Engine | None = None,
     embedding_enabled: bool = False,
     pgvector_retrieval_enabled: bool = False,
+    pgvector_retrieval_backend: str = "",
 ) -> DatabaseRuntimeStatus:
     if not database_url:
         return DatabaseRuntimeStatus(
@@ -133,9 +134,11 @@ def database_runtime_status(
             mode = "connection_failed"
             error = f"database_probe_failed: {type(exc).__name__}: {exc}"
 
-    vector_backend: Literal["disabled", "python_json_cosine", "pgvector_ann"]
+    vector_backend: Literal["disabled", "python_json_cosine", "pgvector_exact", "pgvector_ann"]
     if not embedding_enabled:
         vector_backend = "disabled"
+    elif pgvector_available and pgvector_retrieval_backend in {"pgvector_ann", "pgvector_exact"}:
+        vector_backend = pgvector_retrieval_backend
     elif pgvector_retrieval_enabled and pgvector_available:
         vector_backend = "pgvector_ann"
     else:

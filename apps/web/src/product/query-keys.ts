@@ -15,6 +15,12 @@ export const netsecQueryKeys = {
     webTools: ["netsec", "global", "tools", "web"] as const,
     knowledgeCatalog: ["netsec", "global", "knowledge", "catalog"] as const,
     knowledgeIndexRuns: ["netsec", "global", "knowledge", "index-runs"] as const,
+    knowledgeDocuments: ["netsec", "global", "knowledge", "documents"] as const,
+    knowledgeDocument: (documentId: string) => ["netsec", "global", "knowledge", "documents", documentId] as const,
+    knowledgeGraph: (sourceId = "") => ["netsec", "global", "knowledge", "graph", sourceId] as const,
+    knowledgeGraphCandidates: (sourceId = "", status = "") =>
+      ["netsec", "global", "knowledge", "graph-candidates", sourceId, status] as const,
+    knowledgeEvaluations: ["netsec", "global", "knowledge", "evaluations"] as const,
     skills: ["netsec", "global", "skills", "approved"] as const,
     skillDrafts: ["netsec", "global", "skills", "drafts"] as const,
   },

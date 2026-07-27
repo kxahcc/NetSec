@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from agent.core.tool_discovery import compact_tool_inventory, discover_known_tools
 from agent.core.tool_registry import ToolRegistry
-from agent.integrations.mcp import mcp_bootstrap_tools
+from agent.integrations.mcp import mcp_bootstrap_tools, native_knowledge_tools
 
 
 AgentToolRole = Literal["supervisor", "web_asset_intelligence", "host_pentest"]
@@ -170,7 +170,10 @@ def build_agent_tool_catalog(
     registry = _load_registry(tools_path, warnings)
     phase_filters = _phase_filters(agent_role, current_phase)
     availability = _binary_availability(registry, include_hidden=True, warnings=warnings)
-    bootstrap_tools = tuple(_bootstrap_capability(item) for item in mcp_bootstrap_tools())
+    bootstrap_tools = tuple(
+        _bootstrap_capability(item)
+        for item in (*mcp_bootstrap_tools(), *native_knowledge_tools())
+    )
     external_mcp_servers = _load_external_mcp_servers(mcp_servers_path, warnings)
     external_mcp_tool_schemas = _load_external_mcp_tool_schemas(mcp_servers_path, warnings)
     external_mcp_tools = _external_mcp_capabilities(

@@ -5,6 +5,7 @@ import { compact, runtimeTaskTone } from "../ui-format";
 import { actionRequestPresentation } from "../product/action-request-presentation";
 import {
   actorLabel,
+  agentSummaryLabel,
   arrayField,
   cleanText,
   conversationSummaryLabel,
@@ -146,7 +147,17 @@ export function buildConversationTurns({
   // that was the source of cross-session event leakage in the legacy UI.
   const scopedEvents = events.filter((event) => isOperationalConversationEvent(event.event_type));
   const operationEvents = compactOperationalEvents(scopedEvents);
-  operationEvents.slice(-5).forEach((event) => {
+  const milestoneEvents = operationEvents.filter((event) => event.event_type !== "agent_runtime.tool_loop_turn_recorded");
+  const observedToolEvents = operationEvents.filter(isModelRelevantToolTurn);
+  // Keep the task narrative useful: concrete stage transitions and actual
+  // observations should not disappear behind routine no-op worker turns.
+  // Full scheduler/heartbeat history remains available in diagnostics.
+  const narrativeEvents = [...milestoneEvents.slice(-3), ...observedToolEvents.slice(-4)].sort((left, right) => {
+    const leftTime = new Date(left.created_at).getTime();
+    const rightTime = new Date(right.created_at).getTime();
+    return (Number.isNaN(leftTime) ? 0 : leftTime) - (Number.isNaN(rightTime) ? 0 : rightTime);
+  });
+  narrativeEvents.forEach((event) => {
     turns.push(eventToConversationTurn(event, L));
   });
 
@@ -419,7 +430,7 @@ export function eventToConversationTurn(event: AgentEvent, L: (keyOrZh: string, 
       role: "agent",
       title: L("generated.hostAgentStageUpdate"),
       tone: status.includes("fail") ? "warn" : "ok",
-      body: L("generated.hostAgentCompletedTheStageWithStatus", { value1: phase, value2: status }),
+      body: L("generated.hostAgentCompletedTheStageWithStatus", { value1: phase, value2: statusLabel(status, L) }),
       time: event.created_at,
       tags: baseTags,
     };
@@ -518,7 +529,10 @@ export function eventToConversationTurn(event: AgentEvent, L: (keyOrZh: string, 
 export function toolTurnToView(turn: AgentToolLoopTurnRecord, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): ConversationTurnView {
   const primaryTool = turn.tool_calls[0] || {};
   const command = toolCommand(primaryTool);
-  const summary = cleanText(turn.summary || turn.thought_summary || turn.chosen_action || L("generated.toolObservationRecorded.5ac83d9f"));
+  const summary = agentSummaryLabel(
+    turn.summary || turn.thought_summary || turn.chosen_action || L("generated.toolObservationRecorded.5ac83d9f"),
+    L,
+  );
   const nextAction = turn.next_action ? nextActionLabel(String(turn.next_action), L) : "";
   const failureCategory = turn.failure_attribution?.category ? failureCategoryLabel(String(turn.failure_attribution.category), L) : "";
   const envelopeRefs = turn.tool_result_envelope_refs ?? [];
@@ -606,5 +620,25 @@ function isInternalPlanningDiagnostic(value: string): boolean {
     normalized.includes("invalid_llm_fallback") ||
     normalized.includes("intake router") ||
     normalized.includes("router output")
+  );
+}
+
+function isModelRelevantToolTurn(event: AgentEvent): boolean {
+  if (event.event_type !== "agent_runtime.tool_loop_turn_recorded") return false;
+  const payload = event.payload || {};
+  const toolCalls = Array.isArray(payload.tool_calls) ? payload.tool_calls : [];
+  const envelopes = arrayField(payload.tool_result_envelope_refs);
+  const evidence = arrayField(payload.evidence_ref_ids);
+  const judgements = Array.isArray(payload.evidence_judgements) ? payload.evidence_judgements : [];
+  const repairs = arrayField(payload.repair_actions);
+  const summary = String(payload.summary || payload.thought_summary || "").trim();
+  const isRoutineRunnerMessage = /^recorded provider completed the production agent worker turn/i.test(summary);
+  return Boolean(
+    toolCalls.length ||
+      envelopes.length ||
+      evidence.length ||
+      judgements.length ||
+      repairs.length ||
+      (summary && !isRoutineRunnerMessage),
   );
 }

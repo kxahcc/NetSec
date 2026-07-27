@@ -26,11 +26,6 @@ def load_skill_memory(
     include_registry_skills: bool = False,
     registry: SkillRegistry | None = None,
 ) -> list[dict[str, Any]]:
-    if include_registry_skills:
-        loaded = _load_registry_skills(state=state, registry=registry)
-        loaded.sort(key=lambda item: item.get("score", 0), reverse=True)
-        return loaded[:max_skills]
-
     root = Path(skills_root)
 
     skill_dirs = []
@@ -39,7 +34,7 @@ def load_skill_memory(
     elif root.exists():
         skill_dirs = [path for path in sorted(root.iterdir()) if path.is_dir()]
 
-    loaded = []
+    loaded: list[dict[str, Any]] = []
     for path in skill_dirs:
         manifest_path = path / "skill.json"
         markdown_path = path / "SKILL.md"
@@ -51,6 +46,9 @@ def load_skill_memory(
             continue
         summary = _summarize_skill(path, manifest, markdown_path, state)
         loaded.append(summary)
+
+    if include_registry_skills:
+        loaded.extend(_load_registry_skills(state=state, registry=registry))
 
     loaded = _dedupe_loaded_skills(loaded)
     loaded.sort(key=lambda item: item.get("score", 0), reverse=True)

@@ -3799,7 +3799,7 @@ llm:
                     {
                         "section_id": "deferred_raw_context",
                         "title": "Deferred raw artifacts and long state",
-                        "source": "resource_read/tool_detail/knowledge_load",
+                        "source": "resource_read/tool_detail/knowledge_get_chunk",
                         "priority": "deferred",
                         "estimated_tokens": 900,
                         "retained": False,

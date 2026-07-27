@@ -10,7 +10,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.engine import URL
 
-from netsec_knowledge_service import KnowledgeEmbeddingConfig
+from netsec_knowledge_service import KnowledgeEmbeddingConfig, KnowledgeRerankerConfig
 
 
 SYSTEM_CONFIG_SCHEMA_VERSION = "netsec.system_config/1"
@@ -27,6 +27,18 @@ class DatabaseConfigDocument(BaseModel):
     username: str = "netsec"
     password_env: str = "NETSEC_DATABASE_PASSWORD"
     sslmode: str = "prefer"
+
+
+class VectorIndexConfigDocument(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    algorithm: Literal["hnsw", "ivfflat", "exact"] = "hnsw"
+    distance: Literal["cosine"] = "cosine"
+    hnsw_m: int = Field(default=16, ge=4, le=64)
+    hnsw_ef_construction: int = Field(default=64, ge=16, le=512)
+    hnsw_ef_search: int = Field(default=100, ge=1, le=1000)
+    ivfflat_lists: int = Field(default=100, ge=1, le=65536)
+    ivfflat_probes: int = Field(default=10, ge=1, le=65536)
 
 
 class EmbeddingConfigDocument(BaseModel):
@@ -47,12 +59,63 @@ class EmbeddingConfigDocument(BaseModel):
         return KnowledgeEmbeddingConfig(**self.model_dump(mode="python"))
 
 
+class SearchIndexConfigDocument(BaseModel):
+    """Production lexical/vector index configuration.
+
+    OpenSearch is the recommended deployment target.  Elasticsearch remains a wire-compatible option for operators
+    who already run it, while the SQL index stays the durable local/degraded retrieval backend.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    provider: Literal["disabled", "opensearch", "elasticsearch"] = "disabled"
+    base_url: str = "http://127.0.0.1:9200"
+    index_name: str = "netsec-knowledge-v1"
+    username: str | None = None
+    password_env: str = "NETSEC_SEARCH_INDEX_PASSWORD"
+    verify_tls: bool = True
+    timeout_seconds: float = Field(default=10.0, ge=1.0, le=120.0)
+
+
+class KnowledgeGraphConfigDocument(BaseModel):
+    """Graph expansion configuration; SQL remains the portable local implementation."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    provider: Literal["sql", "neo4j"] = "sql"
+    uri: str = "bolt://127.0.0.1:7687"
+    database: str = "neo4j"
+    username: str = "neo4j"
+    password_env: str = "NETSEC_NEO4J_PASSWORD"
+    encrypted: bool = False
+    timeout_seconds: float = Field(default=10.0, ge=1.0, le=120.0)
+
+
+class KnowledgeObjectStorageConfigDocument(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    provider: Literal["local", "s3"] = "local"
+    local_path: str = "knowledge/objects"
+    endpoint_url: str | None = None
+    bucket: str = "netsec"
+    prefix: str = "knowledge/objects"
+    region_name: str | None = None
+    access_key_env: str = "NETSEC_OBJECT_STORAGE_ACCESS_KEY"
+    secret_key_env: str = "NETSEC_OBJECT_STORAGE_SECRET_KEY"
+    secure: bool = True
+
+
 class SystemConfigDocument(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     schema_version: Literal["netsec.system_config/1"] = SYSTEM_CONFIG_SCHEMA_VERSION
     database: DatabaseConfigDocument = Field(default_factory=DatabaseConfigDocument)
     embedding: EmbeddingConfigDocument = Field(default_factory=EmbeddingConfigDocument)
+    vector_index: VectorIndexConfigDocument = Field(default_factory=VectorIndexConfigDocument)
+    reranker: KnowledgeRerankerConfig = Field(default_factory=KnowledgeRerankerConfig)
+    search_index: SearchIndexConfigDocument = Field(default_factory=SearchIndexConfigDocument)
+    knowledge_graph: KnowledgeGraphConfigDocument = Field(default_factory=KnowledgeGraphConfigDocument)
+    object_storage: KnowledgeObjectStorageConfigDocument = Field(default_factory=KnowledgeObjectStorageConfigDocument)
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_by: str = "system"
 
@@ -62,10 +125,25 @@ class SystemConfigUpdate(BaseModel):
 
     database: DatabaseConfigDocument
     embedding: EmbeddingConfigDocument
+    vector_index: VectorIndexConfigDocument | None = None
+    reranker: KnowledgeRerankerConfig | None = None
+    search_index: SearchIndexConfigDocument | None = None
+    knowledge_graph: KnowledgeGraphConfigDocument | None = None
+    object_storage: KnowledgeObjectStorageConfigDocument | None = None
     database_password: str | None = Field(default=None, repr=False)
     clear_database_password: bool = False
     embedding_api_key: str | None = Field(default=None, repr=False)
     clear_embedding_api_key: bool = False
+    reranker_api_key: str | None = Field(default=None, repr=False)
+    clear_reranker_api_key: bool = False
+    search_index_password: str | None = Field(default=None, repr=False)
+    clear_search_index_password: bool = False
+    knowledge_graph_password: str | None = Field(default=None, repr=False)
+    clear_knowledge_graph_password: bool = False
+    object_storage_access_key: str | None = Field(default=None, repr=False)
+    clear_object_storage_access_key: bool = False
+    object_storage_secret_key: str | None = Field(default=None, repr=False)
+    clear_object_storage_secret_key: bool = False
     actor_id: str = Field(default="operator", min_length=1, max_length=120)
 
 
@@ -84,7 +162,7 @@ class RuntimeConfigCheckResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     schema_version: Literal["netsec.runtime_config_check/1"] = "netsec.runtime_config_check/1"
-    component: Literal["database", "embedding"]
+    component: Literal["database", "embedding", "vector_index", "reranker", "search_index", "knowledge_graph", "object_storage"]
     status: Literal["ok", "warning", "failed"]
     message: str
     details: dict[str, Any] = Field(default_factory=dict)
@@ -102,6 +180,7 @@ class DatabaseMigrationRequest(DatabaseConfigCheckRequest):
     embedding_dimension: int = Field(default=1024, ge=8, le=8192)
     create_pgvector_extension: bool = True
     create_ann_index: bool = True
+    vector_index: VectorIndexConfigDocument = Field(default_factory=VectorIndexConfigDocument)
 
 
 class EmbeddingConfigCheckRequest(BaseModel):
@@ -109,6 +188,35 @@ class EmbeddingConfigCheckRequest(BaseModel):
 
     embedding: EmbeddingConfigDocument
     embedding_api_key: str | None = Field(default=None, repr=False)
+
+
+class RerankerConfigCheckRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    reranker: KnowledgeRerankerConfig
+    reranker_api_key: str | None = Field(default=None, repr=False)
+
+
+class SearchIndexConfigCheckRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    search_index: SearchIndexConfigDocument
+    search_index_password: str | None = Field(default=None, repr=False)
+
+
+class KnowledgeGraphConfigCheckRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    knowledge_graph: KnowledgeGraphConfigDocument
+    knowledge_graph_password: str | None = Field(default=None, repr=False)
+
+
+class KnowledgeObjectStorageConfigCheckRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    object_storage: KnowledgeObjectStorageConfigDocument
+    access_key: str | None = Field(default=None, repr=False)
+    secret_key: str | None = Field(default=None, repr=False)
 
 
 class LocalSystemConfigStore:
@@ -152,6 +260,11 @@ class LocalSystemConfigStore:
         document = SystemConfigDocument(
             database=request.database,
             embedding=request.embedding,
+            vector_index=request.vector_index or previous.vector_index,
+            reranker=request.reranker or previous.reranker,
+            search_index=request.search_index or previous.search_index,
+            knowledge_graph=request.knowledge_graph or previous.knowledge_graph,
+            object_storage=request.object_storage or previous.object_storage,
             updated_by=request.actor_id,
         )
         secrets = self.secret_environment()
@@ -166,6 +279,29 @@ class LocalSystemConfigStore:
             if not embedding_auth_env:
                 raise ValueError("embedding.auth_env is required when embedding_api_key is provided")
             secrets[embedding_auth_env] = request.embedding_api_key
+        reranker_auth_env = document.reranker.auth_env
+        if request.clear_reranker_api_key and reranker_auth_env:
+            secrets.pop(reranker_auth_env, None)
+        elif request.reranker_api_key:
+            if not reranker_auth_env:
+                raise ValueError("reranker.auth_env is required when reranker_api_key is provided")
+            secrets[reranker_auth_env] = request.reranker_api_key
+        if request.clear_search_index_password:
+            secrets.pop(document.search_index.password_env, None)
+        elif request.search_index_password:
+            secrets[document.search_index.password_env] = request.search_index_password
+        if request.clear_knowledge_graph_password:
+            secrets.pop(document.knowledge_graph.password_env, None)
+        elif request.knowledge_graph_password:
+            secrets[document.knowledge_graph.password_env] = request.knowledge_graph_password
+        if request.clear_object_storage_access_key:
+            secrets.pop(document.object_storage.access_key_env, None)
+        elif request.object_storage_access_key:
+            secrets[document.object_storage.access_key_env] = request.object_storage_access_key
+        if request.clear_object_storage_secret_key:
+            secrets.pop(document.object_storage.secret_key_env, None)
+        elif request.object_storage_secret_key:
+            secrets[document.object_storage.secret_key_env] = request.object_storage_secret_key
         # Write secrets first so a successfully published document never points
         # at credentials that were not durably persisted.
         self._write_secrets(secrets)
@@ -239,6 +375,24 @@ class LocalSystemConfigStore:
             "embedding": {
                 **config.embedding.model_dump(mode="json"),
                 "api_key_configured": bool(config.embedding.auth_env and secrets.get(config.embedding.auth_env)),
+            },
+            "vector_index": config.vector_index.model_dump(mode="json"),
+            "reranker": {
+                **config.reranker.model_dump(mode="json"),
+                "api_key_configured": bool(config.reranker.auth_env and secrets.get(config.reranker.auth_env)),
+            },
+            "search_index": {
+                **config.search_index.model_dump(mode="json"),
+                "password_configured": bool(secrets.get(config.search_index.password_env)),
+            },
+            "knowledge_graph": {
+                **config.knowledge_graph.model_dump(mode="json"),
+                "password_configured": bool(secrets.get(config.knowledge_graph.password_env)),
+            },
+            "object_storage": {
+                **config.object_storage.model_dump(mode="json"),
+                "access_key_configured": bool(secrets.get(config.object_storage.access_key_env)),
+                "secret_key_configured": bool(secrets.get(config.object_storage.secret_key_env)),
             },
             "config_path": str(self.config_path),
             "secret_path": str(self.secret_path),

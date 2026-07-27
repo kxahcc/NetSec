@@ -35,7 +35,7 @@ export class ProductErrorBoundary extends Component<{ children: ReactNode }, Pro
           <Alert
             type="error"
             showIcon
-            message={this.state.error.message}
+            title={this.state.error.message}
             description={
               <pre className="product-fatal-diagnostics">
                 {this.state.componentStack || this.state.error.stack || "No component stack available."}

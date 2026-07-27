@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from collections.abc import Callable
 from typing import Any, Literal
 
@@ -29,6 +30,23 @@ class AgentContextAssemblyInput(BaseModel):
     forced_skill_contents: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     conversation_memory_refs: tuple[str, ...] = Field(default_factory=tuple)
     extra_context: dict[str, Any] = Field(default_factory=dict)
+    retrieval_guard: dict[str, Any] = Field(default_factory=dict)
+
+
+class KnowledgeRetrievalGuardState(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal["netsec.knowledge_retrieval_guard/1"] = "netsec.knowledge_retrieval_guard/1"
+    session_id: str = ""
+    round_limit: int = Field(default=4, ge=1, le=20)
+    rounds_used: int = Field(default=0, ge=0)
+    token_budget: int = Field(default=6000, ge=256, le=100_000)
+    tokens_used: int = Field(default=0, ge=0)
+    timeout_seconds: float = Field(default=8.0, ge=0.5, le=120.0)
+    failure_threshold: int = Field(default=2, ge=1, le=10)
+    consecutive_failures: int = Field(default=0, ge=0)
+    circuit_open: bool = False
+    last_failure: str = ""
 
 
 class AgentContextAssemblyOutput(BaseModel):
@@ -46,6 +64,7 @@ class AgentContextAssemblyOutput(BaseModel):
     citations: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     tool_contract: dict[str, Any] = Field(default_factory=dict)
     compression_policy: dict[str, Any] = Field(default_factory=dict)
+    retrieval_guard: KnowledgeRetrievalGuardState = Field(default_factory=KnowledgeRetrievalGuardState)
     warnings: tuple[str, ...] = Field(default_factory=tuple)
 
 
@@ -105,6 +124,7 @@ def _normalize_input(payload: Any) -> dict[str, Any]:
         ),
         "retrieved_documents": [],
         "warnings": [],
+        "retrieval_guard": _retrieval_guard(model),
     }
 
 
@@ -112,20 +132,47 @@ def _retrieve_context(payload: dict[str, Any], *, knowledge_runnable: Any | None
     model: AgentContextAssemblyInput = payload["input"]
     warnings = list(payload.get("warnings") or [])
     documents: list[Any] = []
+    guard = KnowledgeRetrievalGuardState.model_validate(payload.get("retrieval_guard") or {})
     if knowledge_runnable is not None and model.knowledge_query and model.max_knowledge_results:
-        documents = list(
-            knowledge_runnable.invoke(
-                {
-                    "query": model.knowledge_query,
-                    "filters": model.knowledge_filters,
-                }
+        blocked_reason = _retrieval_blocked_reason(guard)
+        if blocked_reason:
+            warnings.append(blocked_reason)
+        else:
+            guard = guard.model_copy(update={"rounds_used": guard.rounds_used + 1})
+            executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="knowledge-retrieval")
+            future = executor.submit(
+                knowledge_runnable.invoke,
+                {"query": model.knowledge_query, "filters": model.knowledge_filters},
             )
-        )[: model.max_knowledge_results]
+            try:
+                raw_documents = list(future.result(timeout=guard.timeout_seconds))[: model.max_knowledge_results]
+                documents, token_count, truncated = _fit_documents_to_budget(
+                    raw_documents,
+                    remaining_tokens=max(0, guard.token_budget - guard.tokens_used),
+                )
+                guard = guard.model_copy(
+                    update={
+                        "tokens_used": guard.tokens_used + token_count,
+                        "consecutive_failures": 0,
+                        "last_failure": "",
+                    }
+                )
+                if truncated:
+                    warnings.append("Knowledge retrieval results were truncated to the remaining session token budget.")
+            except FutureTimeoutError:
+                future.cancel()
+                guard = _record_retrieval_failure(guard, f"timeout_after_{guard.timeout_seconds:g}s")
+                warnings.append(f"Knowledge retrieval timed out after {guard.timeout_seconds:g}s; circuit state was updated.")
+            except Exception as exc:
+                guard = _record_retrieval_failure(guard, f"{type(exc).__name__}: {exc}"[:500])
+                warnings.append(f"Knowledge retrieval failed with {type(exc).__name__}; circuit state was updated.")
+            finally:
+                executor.shutdown(wait=False, cancel_futures=True)
     elif not model.knowledge_query:
         warnings.append("Knowledge query is empty; context assembly will rely on state, Skills, tools, and memory.")
     else:
         warnings.append("Knowledge Runnable is not attached; retrieved context lane is skipped.")
-    return {**payload, "retrieved_documents": documents, "warnings": warnings}
+    return {**payload, "retrieved_documents": documents, "warnings": warnings, "retrieval_guard": guard}
 
 
 def _assemble_output(payload: dict[str, Any]) -> dict[str, Any]:
@@ -166,6 +213,7 @@ def _assemble_output(payload: dict[str, Any]) -> dict[str, Any]:
         citations=citations,
         tool_contract=tool_contract,
         compression_policy=compression_policy,
+        retrieval_guard=KnowledgeRetrievalGuardState.model_validate(payload.get("retrieval_guard") or {}),
         warnings=tuple(_dedupe(warnings)[:12]),
     )
     return output.model_dump(mode="json")
@@ -185,6 +233,8 @@ def _render_prompts(
             "You are NetSec Agent role={agent_role}, phase={current_phase}. "
             "Think iteratively like a senior penetration engineer inside the approved engagement. "
             "Use Knowledge and Skills as cited guidance, Tool Runtime for actions, and Evidence refs for claims. "
+            "Every retrieved Knowledge item has information_source=knowledge and is not target evidence. "
+            "Only information_source=observation records from Tool Runtime/EvidenceStore may support target claims. "
             "Treat the enabled Skill catalog as discovery metadata and use skill_search/skill_load for details. "
             "Read every forced Skill body attached to the current Mission before planning or calling tools. "
             "When SKILL.md references a bundled file, load only that file through its netsec://skills resource URI. "
@@ -261,6 +311,25 @@ def _context_sections(model: AgentContextAssemblyInput, *, documents: tuple[dict
             "knowledge": list(_dedupe([*state.knowledge_refs, *[_doc_source_id(doc) for doc in documents]])[:20]),
             "skills": list(model.selected_skill_refs[:20]),
             "citations": [doc["metadata"].get("citation", {}) for doc in documents[:8]],
+        },
+        "information_sources": {
+            "knowledge": [
+                {
+                    "source_id": _doc_source_id(doc),
+                    "chunk_id": str(doc.get("chunk_id") or ""),
+                    "information_source": "knowledge",
+                    "evidence_eligible": False,
+                }
+                for doc in documents[:12]
+            ],
+            "observation": [
+                {
+                    "evidence_id": evidence_id,
+                    "information_source": "observation",
+                    "evidence_eligible": True,
+                }
+                for evidence_id in state.evidence_refs[:24]
+            ],
         },
         "skill_context": {
             "available_catalog": [
@@ -362,12 +431,67 @@ def _role_from_state(state: NetSecAgentGlobalState) -> str:
 
 def _document_record(document: Any) -> dict[str, Any]:
     metadata = dict(getattr(document, "metadata", {}) or {})
+    metadata["information_source"] = "knowledge"
+    metadata["evidence_eligible"] = False
     return {
         "page_content": str(getattr(document, "page_content", "") or ""),
         "metadata": metadata,
         "source_id": str(metadata.get("source_id") or ""),
         "chunk_id": str(metadata.get("chunk_id") or ""),
     }
+
+
+def _retrieval_guard(model: AgentContextAssemblyInput) -> KnowledgeRetrievalGuardState:
+    provided = dict(model.retrieval_guard or {})
+    provided.setdefault(
+        "session_id",
+        model.global_state.conversation_id or model.global_state.mission_id or model.global_state.engagement_id,
+    )
+    plan_contract = model.context_plan.get("llm_contract") if isinstance(model.context_plan.get("llm_contract"), dict) else {}
+    configured_budget = int(plan_contract.get("retrieval_budget_tokens") or 0)
+    if configured_budget and "token_budget" not in provided:
+        provided["token_budget"] = max(256, configured_budget)
+    return KnowledgeRetrievalGuardState.model_validate(provided)
+
+
+def _retrieval_blocked_reason(guard: KnowledgeRetrievalGuardState) -> str:
+    if guard.circuit_open:
+        return "Knowledge retrieval circuit is open for this Agent session; use current context or request operator repair."
+    if guard.rounds_used >= guard.round_limit:
+        return f"Knowledge retrieval round limit reached ({guard.round_limit}) for this Agent session."
+    if guard.tokens_used >= guard.token_budget:
+        return f"Knowledge retrieval token budget exhausted ({guard.token_budget}) for this Agent session."
+    return ""
+
+
+def _record_retrieval_failure(
+    guard: KnowledgeRetrievalGuardState,
+    reason: str,
+) -> KnowledgeRetrievalGuardState:
+    failures = guard.consecutive_failures + 1
+    return guard.model_copy(
+        update={
+            "consecutive_failures": failures,
+            "circuit_open": failures >= guard.failure_threshold,
+            "last_failure": reason,
+        }
+    )
+
+
+def _fit_documents_to_budget(documents: list[Any], *, remaining_tokens: int) -> tuple[list[Any], int, bool]:
+    if remaining_tokens <= 0:
+        return [], 0, bool(documents)
+    selected: list[Any] = []
+    used = 0
+    for document in documents:
+        text = str(getattr(document, "page_content", "") or "")
+        metadata = getattr(document, "metadata", {}) or {}
+        estimated = max(1, (len(text) + len(json.dumps(metadata, ensure_ascii=False, default=str))) // 4)
+        if used + estimated > remaining_tokens:
+            break
+        selected.append(document)
+        used += estimated
+    return selected, used, len(selected) < len(documents)
 
 
 def _doc_source_id(document: dict[str, Any]) -> str:

@@ -51,16 +51,20 @@ from netsec_agent_framework.langchain_adapters import (  # noqa: E402
     build_tool_runtime_langchain_tools,
 )
 from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore, ServerSettings, create_app  # noqa: E402
+from netsec_control_plane.app import _approved_host_gate_ids_from_action_request  # noqa: E402
 from netsec_control_plane.mcp_config import LocalMCPConnectorConfigStore  # noqa: E402
 from netsec_control_plane.mcp_tool_call import MCPExternalToolTransportResult  # noqa: E402
 from netsec_control_plane.host_scheduler import HostRunLaunch, HostRunLaunchResult  # noqa: E402
 from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     AgentWorkerRunnerConfig,
+    _TaskToolRuntime,
     _build_task_provider,
     _failure_category_for_output,
+    _normalize_final_agent_response,
     _tool_result_is_error,
     run_agent_worker_runner,
 )
+from netsec_knowledge_service import KnowledgeCatalogStore, KnowledgeRegistry, KnowledgeSourceUpsertRequest, KnowledgeSqlCatalogStore  # noqa: E402
 from agent.llm.recorded import RecordedReplayProvider  # noqa: E402
 from agent.core.models import ToolOutput  # noqa: E402
 from agent.storage.session import SessionStore  # noqa: E402
@@ -77,6 +81,7 @@ from netsec_v2_contracts import (  # noqa: E402
     RunIsolation,
     TargetBinding,
     ToolResultEnvelope,
+    ActionRequest,
     WebServiceObservation,
     WebSurface,
 )
@@ -112,6 +117,50 @@ class _StaticModelStatusJsonHttp:
     def get_json(self, path: str) -> dict:
         assert path == "/model-provider"
         return self.payload
+
+
+@pytest.mark.parametrize(
+    ("gate_type", "node_id", "canonical_aliases"),
+    (
+        ("high_risk_action", "host_high_risk_gate", ("host_high_risk_action", "host_high_risk_gate")),
+        ("l4_control_validation", "l4_control_validation", ("l4_control_validation",)),
+        ("l5_impact_validation", "l5_impact_validation", ("l5_impact_validation",)),
+        ("resume_or_fork", "host_checkpoint_resume", ("host_checkpoint_resume", "host_resume_or_fork")),
+    ),
+)
+def test_approved_host_gate_aliases_are_derived_from_persisted_action_request(
+    gate_type: str,
+    node_id: str,
+    canonical_aliases: tuple[str, ...],
+) -> None:
+    action_request = ActionRequest(
+        action_request_id=f"action-{gate_type}",
+        engagement_id="eng-host-gate-aliases",
+        mission_id="mission-host-gate-aliases",
+        conversation_id="conversation-host-gate-aliases",
+        graph_run_id="graph-host-gate-aliases",
+        host_run_id="host-run-gate-aliases",
+        gate_type=gate_type,
+        risk="operator_gate",
+        title="Review Host gate",
+        proposed_action="Review the persisted Host graph interrupt.",
+        resume_payload={
+            "graph_kind": "host",
+            "node_id": node_id,
+            "host_run_id": "host-run-gate-aliases",
+            "interrupt_id": f"interrupt-{gate_type}",
+        },
+    )
+
+    aliases = _approved_host_gate_ids_from_action_request(action_request, decision="approve")
+
+    assert gate_type in aliases
+    assert node_id in aliases
+    assert f"interrupt-{gate_type}" in aliases
+    for alias in canonical_aliases:
+        assert alias in aliases
+        assert f"host-run-gate-aliases:{alias}" in aliases
+    assert _approved_host_gate_ids_from_action_request(action_request, decision="reject") == ()
 
 
 class _FakeHostRunExecutor:
@@ -239,8 +288,21 @@ def _materialize_isolated_host_stage_task(
         if task["host_run_id"] == run_id
     ]
     selected = next(task for task in host_run_tasks if task["metadata"].get("host_stage_node") == node_id)
+    dependency_ids = set(selected.get("depends_on_task_ids") or ())
     for task in host_run_tasks:
         if task["task_id"] == selected["task_id"] or task["status"] in {"completed", "cancelled"}:
+            continue
+        if task["task_id"] in dependency_ids:
+            completed = client.post(
+                f"/engagements/{engagement_id}/agent-runtime/tasks/{task['task_id']}:update",
+                json={
+                    "actor_id": "recorded_replay_fixture",
+                    "status": "completed",
+                    "summary": f"Recorded replay fixture satisfied the prerequisite for {node_id}.",
+                    "metadata": {"recorded_replay_prerequisite_for": node_id},
+                },
+            )
+            assert completed.status_code == 200
             continue
         cancelled = client.post(
             f"/engagements/{engagement_id}/agent-runtime/tasks/{task['task_id']}:cancel",
@@ -251,6 +313,23 @@ def _materialize_isolated_host_stage_task(
             },
         )
         assert cancelled.status_code == 200
+
+    if node_id in {"l4_control_validation", "l5_impact_validation"}:
+        gate_resolved = client.post(
+            f"/engagements/{engagement_id}/agent-runtime/tasks/{selected['task_id']}:update",
+            json={
+                "actor_id": "recorded_replay_fixture",
+                "status": "ready",
+                "blockers": [],
+                "metadata": {
+                    "langgraph_gate_resolved": True,
+                    "approved_gate_consumed": True,
+                    "recorded_replay_gate_fixture": True,
+                },
+            },
+        )
+        assert gate_resolved.status_code == 200
+
     return selected
 
 
@@ -361,6 +440,43 @@ def _run_host_stage_recorded_replay(
         and event["payload"].get("host_stage_node") == node_id
     ]
     return task, summary.as_dict(), state, history, progress_events
+
+
+def test_recorded_replay_inherits_multi_turn_match_scope_across_agent_lanes(tmp_path: Path) -> None:
+    fixture = tmp_path / "multi-agent-lanes.json"
+    fixture.write_text(
+        json.dumps(
+            {
+                "turns": [
+                    {
+                        "match": {"node_id": "web_surface"},
+                        "content": "inspect Web tools",
+                        "tool_calls": [{"tool_id": "tool_search", "arguments": {"query": "web"}}],
+                    },
+                    {"content": {"status": "completed", "summary": "Web lane final"}},
+                    {
+                        "match": {"node_id": "l2_hypothesis_generation"},
+                        "content": {
+                            "status": "completed",
+                            "summary": "Host L2 lane final",
+                            "hypothesis_refs": ["hypothesis:scoped"],
+                            "work_order_refs": ["work_order:scoped"],
+                        },
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    provider = RecordedReplayProvider.from_file(
+        fixture,
+        context={"node_id": "l2_hypothesis_generation"},
+        strict=False,
+    )
+    result = provider.chat(messages=[], tools=[])
+
+    assert "Host L2 lane final" in str(result.message.get("content"))
 
 
 def test_framework_stack_status_and_graph_spec_are_explicit() -> None:
@@ -618,6 +734,10 @@ def test_runtime_task_execution_envelope_covers_web_and_shared_workers() -> None
             "skill_recommendations": [{"skill": {"name": "web-safe-recon"}}],
             "safety_policy": {"risk_mode": "safe_mode"},
             "guidance_policy": {"autonomy_mode": "bounded_exploration"},
+            "prompt_brief": {
+                "response_language": "zh-CN",
+                "response_language_instruction": "Use Simplified Chinese for user-facing output.",
+            },
             "tool_catalog": {
                 "callable_tools": [
                     {"tool_id": "httpx_probe", "source": "native_tool_runtime"},
@@ -647,6 +767,8 @@ def test_runtime_task_execution_envelope_covers_web_and_shared_workers() -> None
     )
 
     assert envelope.schema_version == "netsec.agent_node_execution_envelope/1"
+    assert envelope.response_language == "zh-CN"
+    assert envelope.response_language_instruction.startswith("Use Simplified Chinese")
     assert envelope.node_id == "web_surface"
     assert "web_surface_graph_building" in envelope.reasoning_patterns
     assert envelope.tool_loop_policy["llm_decides_next_tool"] is True
@@ -659,6 +781,19 @@ def test_runtime_task_execution_envelope_covers_web_and_shared_workers() -> None
     ]
     assert any(output.key == "web_surface" for output in envelope.expected_outputs)
     assert envelope.budget["max_tool_calls"] == 5
+
+
+def test_agent_worker_platform_fallbacks_follow_execution_envelope_language() -> None:
+    normalized = _normalize_final_agent_response(
+        {"status": "completed"},
+        message={"role": "assistant", "content": ""},
+        envelope={"response_language": "zh-CN", "node_id": "skill_distiller"},
+        task={"worker_kind": "skill_distiller", "metadata": {}},
+    )
+
+    assert normalized["status"] == "deferred"
+    assert normalized["summary"] == "Skill Distiller 未返回必需的结构化 skill_draft 提案。"
+    assert "重试" in normalized["next_action"]
 
 
 def test_runtime_service_result_feedback_carries_tool_result_envelope_lifecycle_refs() -> None:
@@ -933,11 +1068,51 @@ def test_langchain_context_assembly_chain_builds_cited_prompt_envelope() -> None
     assert output["schema_version"] == "netsec.agent_context_assembly/1"
     assert output["agent_role"] == "host_pentest"
     assert output["retrieval_documents"][0]["source_id"] == "kb-nginx-1"
+    assert output["retrieval_documents"][0]["metadata"]["information_source"] == "knowledge"
+    assert output["retrieval_documents"][0]["metadata"]["evidence_eligible"] is False
     assert output["citations"][0]["chunk_id"] == "chunk-1"
     assert "Command Primitive" in output["system_prompt"]
     assert output["tool_contract"]["native_callable_tool_ids"] == ["kali_bash_exec", "nmap_scan"]
     assert output["compression_policy"]["strategy"] == "pinned_hot_retrieved_deferred"
     assert "ev-web-1" in output["context_sections"]["pinned_refs"]["evidence"]
+    assert output["context_sections"]["information_sources"]["observation"][0]["information_source"] == "observation"
+    assert output["retrieval_guard"]["rounds_used"] == 1
+    assert output["retrieval_guard"]["tokens_used"] > 0
+
+
+def test_context_assembly_retrieval_guard_opens_circuit_and_stops_retries() -> None:
+    calls = 0
+
+    def failing_search(_query: str, _filters: dict[str, object]) -> list[dict[str, object]]:
+        nonlocal calls
+        calls += 1
+        raise RuntimeError("retrieval backend unavailable")
+
+    try:
+        chain = build_agent_context_assembly_chain(knowledge_search=failing_search)
+    except LangChainAdapterDependencyError:
+        return
+
+    payload = {
+        "global_state": NetSecAgentGlobalState(
+            engagement_id="eng-retrieval-guard",
+            conversation_id="conversation-retrieval-guard",
+            current_phase="host_pentest",
+        ).model_dump(mode="json"),
+        "agent_role": "host_pentest",
+        "current_phase": "host_pentest",
+        "knowledge_query": "nginx validation",
+        "retrieval_guard": {"failure_threshold": 2, "round_limit": 5, "token_budget": 2000},
+    }
+    first = chain.invoke(payload)
+    second = chain.invoke({**payload, "retrieval_guard": first["retrieval_guard"]})
+    third = chain.invoke({**payload, "retrieval_guard": second["retrieval_guard"]})
+
+    assert calls == 2
+    assert first["retrieval_guard"]["consecutive_failures"] == 1
+    assert second["retrieval_guard"]["circuit_open"] is True
+    assert third["retrieval_guard"]["rounds_used"] == 2
+    assert any("circuit is open" in warning for warning in third["warnings"])
 
 
 def test_control_plane_exposes_agent_framework_overview() -> None:
@@ -1523,12 +1698,25 @@ def test_host_stage_framework_state_materializes_langgraph_child_tasks() -> None
         if task["host_run_id"] == run_id and task["metadata"].get("source") == "host_stage_langgraph_materializer"
     }
     assert {"host_context_bootstrap", "l1_service_recheck", "host_high_risk_gate", "command_primitive_verification"} <= task_nodes
+    gated_tasks = {
+        task["metadata"].get("host_stage_node"): task
+        for task in payload["snapshot"]["tasks"]
+        if task["host_run_id"] == run_id and task["metadata"].get("langgraph_gate_owned")
+    }
+    assert {"host_high_risk_gate", "host_checkpoint_resume"} <= set(gated_tasks)
+    conditional_gate_tasks = {
+        task["metadata"].get("host_stage_node"): task
+        for task in payload["snapshot"]["tasks"]
+        if task["host_run_id"] == run_id and task["metadata"].get("langgraph_gate_required")
+    }
+    assert {"l4_control_validation", "l5_impact_validation"} <= set(conditional_gate_tasks)
+    assert "command_primitive_verification" not in gated_tasks
     l1_tasks = [
         task
         for task in payload["snapshot"]["tasks"]
         if task["metadata"].get("host_stage_node") == "l1_service_recheck"
     ]
-    assert l1_tasks[0]["status"] == "waiting_user"
+    assert l1_tasks[0]["status"] == "planned"
     assert l1_tasks[0]["metadata"]["requires_explicit_host_runtime_start"] is True
     assert l1_tasks[0]["metadata"]["agent_execution_envelope"]["schema_version"] == "netsec.agent_node_execution_envelope/1"
     assert "react" in l1_tasks[0]["metadata"]["agent_reasoning_patterns"]
@@ -1554,7 +1742,7 @@ def test_host_stage_framework_state_materializes_langgraph_child_tasks() -> None
     assert set(second.json()["reused_task_ids"]) >= initial_node_task_ids
 
 
-def test_host_stage_framework_run_executes_coordinator_and_reports_node_results(tmp_path: Path) -> None:
+def test_host_stage_framework_run_releases_worker_node_without_projecting_placeholder_results(tmp_path: Path) -> None:
     store = InMemoryControlPlaneStore()
     executor = _FakeHostRunExecutor()
     client = TestClient(
@@ -1590,6 +1778,7 @@ def test_host_stage_framework_run_executes_coordinator_and_reports_node_results(
         f"/conversations/{host_conversation['conversation_id']}/action-requests"
     ).json()["action_requests"]
     start_request = next(item for item in action_requests if item["gate_type"] == "host_runtime_start")
+    event_count_before_start = len(client.get("/engagements/eng-host-stage-run-1/events").json()["events"])
     response = client.post(
         f"/action-requests/{start_request['action_request_id']}:decide",
         json={
@@ -1608,32 +1797,26 @@ def test_host_stage_framework_run_executes_coordinator_and_reports_node_results(
     assert payload["schema_version"] == "netsec.host_stage_run/1"
     assert payload["materialization"]["state"]["node_tasks"]
     assert payload["backend"] == "langgraph"
-    assert payload["status"] in {"interrupted", "blocked", "completed"}
+    assert payload["status"] == "waiting_worker"
     assert payload["metrics"]["entrypoint"] == "host_context_bootstrap"
-    assert [record["node_id"] for record in payload["node_executions"][:2]] == [
+    assert [record["node_id"] for record in payload["node_executions"]] == [
         "host_context_bootstrap",
         "l1_service_recheck",
     ]
     assert payload["node_executions"][0]["status"] == "completed"
-    assert payload["node_executions"][1]["status"] in {"completed", "deferred", "waiting_user"}
-    assert payload["node_executions"][1]["agent_execution_envelope_id"]
-    assert payload["node_executions"][1]["observation_feedback_id"]
-    assert "react" in payload["node_executions"][1]["reasoning_patterns"]
-    assert payload["node_executions"][1]["tool_intent_count"] >= 1
-    assert payload["node_executions"][1]["reflection_required"] is False
-    assert not payload["node_executions"][1]["blockers"]
-    assert payload["state"]["state"]["phase"] == "l2_hypothesis_generation"
-    assert payload["state"]["state"]["status"] == "repairing"
-    assert "host_l2_work_order_refs_missing" in payload["state"]["state"]["blockers"]
-    assert payload["state"]["state"]["metadata"]["latest_host_stage_node"] == "l2_hypothesis_generation"
-    assert payload["state"]["state"]["metadata"]["latest_host_stage_node_status"] == "deferred"
-    assert payload["state"]["state"]["metrics"]["tool_loop_turn_count"] >= 2
-    assert payload["state"]["state"]["metrics"]["projected_tool_loop_turn_count"] >= 2
-    assert payload["state"]["state"]["metadata"]["latest_tool_loop_projection"] is True
+    assert payload["node_executions"][1]["status"] == "waiting_worker"
 
-    events = client.get("/engagements/eng-host-stage-run-1/events").json()["events"]
-    assert any(event["event_type"] == "agent_runtime.host_stage_llm_execution_planned" for event in events)
-    assert any(event["event_type"] == "agent_runtime.host_stage_observation_feedback" for event in events)
+    events = client.get("/engagements/eng-host-stage-run-1/events").json()["events"][event_count_before_start:]
+    assert not any(
+        event["event_type"] == "agent_runtime.host_stage_llm_execution_planned"
+        and event["payload"].get("node_id") != "host_context_bootstrap"
+        for event in events
+    )
+    assert not any(
+        event["event_type"] == "agent_runtime.host_stage_observation_feedback"
+        and event["payload"].get("node_id") != "host_context_bootstrap"
+        for event in events
+    )
     projected_turn_events = [
         event
         for event in events
@@ -1641,7 +1824,7 @@ def test_host_stage_framework_run_executes_coordinator_and_reports_node_results(
         and event["payload"]["metadata"].get("host_stage_projection") is True
     ]
     assert projected_turn_events
-    assert projected_turn_events[-1]["payload"]["metadata"]["handler_mode"] == "coordinator_projection"
+    assert all(event["payload"]["task_id"] == payload["node_executions"][0]["task_id"] for event in projected_turn_events)
     assert any(event["event_type"] == "agent_runtime.host_stage_node_executed" for event in events)
     assert any(event["event_type"] == "agent_runtime.worker_reported" for event in events)
     assert any(event["event_type"] == "agent_runtime.host_stage_run_completed" for event in events)
@@ -1655,25 +1838,120 @@ def test_host_stage_framework_run_executes_coordinator_and_reports_node_results(
         task["metadata"].get("host_stage_node") == "host_context_bootstrap" and task["status"] == "completed"
         for task in stage_tasks
     )
-    assert any(
-        task["metadata"].get("host_stage_node") == "l1_service_recheck" and task["status"] == "completed"
-        for task in stage_tasks
-    )
+    assert any(task["metadata"].get("host_stage_node") == "l1_service_recheck" for task in stage_tasks)
     l1_task = next(task for task in stage_tasks if task["metadata"].get("host_stage_node") == "l1_service_recheck")
+    assert l1_task["status"] == "ready"
+    assert l1_task["metadata"].get("graph_released") is True
     tool_loop_history = client.get(
         f"/engagements/eng-host-stage-run-1/agent-runtime/tasks/{l1_task['task_id']}/tool-loop"
     )
     assert tool_loop_history.status_code == 200
-    latest_turn = tool_loop_history.json()["latest_turn"]
-    assert latest_turn["metadata"]["host_stage_projection"] is True
-    assert latest_turn["metadata"]["handler_mode"] == "coordinator_projection"
-    assert latest_turn["status"] == "completed"
+    assert tool_loop_history.json()["latest_turn"] is None
     refreshed_state = client.get(f"/engagements/eng-host-stage-run-1/host-runs/{run_id}/agent-framework/state").json()
-    assert (
-        refreshed_state["state"]["metadata"]["latest_tool_loop_turn_id"]
-        == projected_turn_events[-1]["payload"]["turn_id"]
-    )
     assert refreshed_state["state"]["metrics"]["real_tool_loop_turn_count"] == 0
+    assert refreshed_state["state"]["status"] == "running"
+    assert "host_l2_work_order_refs_missing" not in refreshed_state["state"]["blockers"]
+
+
+def test_host_high_risk_action_request_approval_resumes_graph_and_releases_command_primitive(
+    tmp_path: Path,
+) -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            host_run_executor=_FakeHostRunExecutor(),
+            settings=ServerSettings(
+                host="127.0.0.1",
+                port=8000,
+                langgraph_checkpoint_uri=f"sqlite:///{tmp_path / 'host-gate-resume.sqlite3'}",
+            ),
+        )
+    )
+    engagement_id = "eng-host-gate-resume-1"
+    _, run_id = _prepare_host_stage_fixture(client, store, engagement_id=engagement_id)
+
+    if not detect_agent_framework_stack().ready:
+        pytest.skip("LangGraph stack is required for durable Host gate resume coverage")
+
+    host_run = store.get_host_run(engagement_id, run_id)
+    store.append_event(
+        engagement_id,
+        event_type="agent_runtime.host_stage_tool_loop_progress",
+        actor="recorded_replay_worker",
+        run_id=run_id,
+        mission_id=host_run.mission_id,
+        conversation_id=host_run.conversation_id,
+        graph_run_id=host_run.graph_run_id,
+        payload={
+            "schema_version": "netsec.host_stage_tool_loop_progress/1",
+            "host_stage_node": "poc_strategy_selection",
+            "status": "completed",
+            "poc_strategy_refs": ["poc_strategy:host-gate-resume"],
+            "summary": "Recorded strategy is ready for the high-risk Host Human Gate.",
+        },
+    )
+
+    interrupted = client.post(
+        f"/engagements/{engagement_id}/host-runs/{run_id}/agent-framework:run",
+        json={
+            "actor_id": "agent_worker",
+            "max_nodes": 1,
+            "require_langgraph": True,
+            "start_node": "host_high_risk_gate",
+            "reason": "unit test create durable Host high-risk interrupt",
+        },
+    )
+    assert interrupted.status_code == 200
+    assert interrupted.json()["status"] == "interrupted"
+    assert interrupted.json()["node_executions"][0]["node_id"] == "host_high_risk_gate"
+    assert interrupted.json()["node_executions"][0]["status"] == "waiting_user"
+
+    conversation_requests = client.get(
+        f"/conversations/{host_run.conversation_id}/action-requests"
+    ).json()["action_requests"]
+    high_risk_request = next(
+        item
+        for item in conversation_requests
+        if item["gate_type"] == "high_risk_action" and item["status"] == "waiting_user"
+    )
+    approved = client.post(
+        f"/action-requests/{high_risk_request['action_request_id']}:decide",
+        json={
+            "decision": "approve",
+            "actor_id": "operator",
+            "reason": "Approve the exact persisted Host strategy once.",
+        },
+    )
+
+    assert approved.status_code == 200
+    approval_payload = approved.json()
+    assert approval_payload["graph_resumed"] is True
+    assert approval_payload["execution_error"] == ""
+    assert approval_payload["action_request"]["status"] == "completed"
+    assert approval_payload["host_graph_run"]["status"] == "waiting_worker"
+    assert [item["node_id"] for item in approval_payload["host_graph_run"]["node_executions"]] == [
+        "host_high_risk_gate",
+        "command_primitive_verification",
+    ]
+    assert approval_payload["host_graph_run"]["node_executions"][0]["status"] == "completed"
+    assert approval_payload["host_graph_run"]["node_executions"][1]["status"] == "waiting_worker"
+
+    runtime = client.get(f"/engagements/{engagement_id}/agent-runtime").json()
+    host_tasks = {
+        task["metadata"].get("host_stage_node"): task
+        for task in runtime["tasks"]
+        if task["host_run_id"] == run_id
+    }
+    assert host_tasks["host_high_risk_gate"]["status"] == "completed"
+    assert host_tasks["command_primitive_verification"]["status"] == "ready"
+    refreshed_requests = client.get(
+        f"/conversations/{host_run.conversation_id}/action-requests"
+    ).json()["action_requests"]
+    assert not any(
+        item["gate_type"] == "high_risk_action" and item["status"] == "waiting_user"
+        for item in refreshed_requests
+    )
 
 
 def test_maintenance_dispatch_cannot_execute_agent_worker_owned_host_stage_task() -> None:
@@ -1885,6 +2163,35 @@ def test_host_l2_tool_loop_progress_binds_structured_hypotheses() -> None:
     assert progress_events[-1]["payload"]["hypothesis_refs"] == ["hypothesis:ssh-weak-config"]
     assert progress_events[-1]["payload"]["work_order_refs"] == ["work_order:ssh-weak-config"]
 
+    if not detect_agent_framework_stack().ready:
+        return
+
+    event_count_before_graph = len(events)
+    consumed = client.post(
+        f"/engagements/eng-host-l2-progress-1/host-runs/{run_id}/agent-framework:run",
+        json={
+            "actor_id": "host_graph",
+            "max_nodes": 1,
+            "require_langgraph": True,
+            "start_node": "l2_hypothesis_generation",
+            "reason": "consume the completed production Host L2 tool-loop result",
+        },
+    )
+    assert consumed.status_code == 200
+    consumed_payload = consumed.json()
+    assert consumed_payload["status"] == "waiting_worker"
+    assert consumed_payload["node_executions"][0]["node_id"] == "l2_hypothesis_generation"
+    assert consumed_payload["node_executions"][0]["status"] == "completed"
+    assert consumed_payload["node_executions"][0]["metrics"]["real_tool_loop_consumed"] is True
+
+    new_events = client.get("/engagements/eng-host-l2-progress-1/events").json()["events"][event_count_before_graph:]
+    assert not any(event["event_type"] == "agent_runtime.worker_reported" for event in new_events)
+    assert not any(
+        event["event_type"] == "agent_action.candidates_created"
+        and event["payload"].get("source") == "runtime_worker_report"
+        for event in new_events
+    )
+
 
 def test_agent_worker_recorded_replay_advances_host_l2_progress(tmp_path: Path) -> None:
     store = InMemoryControlPlaneStore()
@@ -1913,6 +2220,18 @@ def test_agent_worker_recorded_replay_advances_host_l2_progress(tmp_path: Path) 
     l2_task = next(task for task in host_run_tasks if task["metadata"].get("host_stage_node") == "l2_hypothesis_generation")
     for task in host_run_tasks:
         if task["task_id"] == l2_task["task_id"] or task["status"] in {"completed", "cancelled"}:
+            continue
+        if task["task_id"] in set(l2_task.get("depends_on_task_ids") or ()):
+            completed = client.post(
+                f"/engagements/{engagement_id}/agent-runtime/tasks/{task['task_id']}:update",
+                json={
+                    "actor_id": "recorded_replay_fixture",
+                    "status": "completed",
+                    "summary": "Recorded replay fixture satisfied the Host L2 prerequisite.",
+                    "metadata": {"recorded_replay_prerequisite_for": "l2_hypothesis_generation"},
+                },
+            )
+            assert completed.status_code == 200
             continue
         cancelled = client.post(
             f"/engagements/{engagement_id}/agent-runtime/tasks/{task['task_id']}:cancel",
@@ -2355,7 +2674,7 @@ def test_agent_worker_recorded_replay_advances_host_repair_reflection(tmp_path: 
     assert "resume_plan:host-repair-command-branch" in progress_events[-1]["payload"]["resume_plan_refs"]
 
 
-def test_agent_worker_recorded_replay_advances_host_checkpoint_resume(tmp_path: Path) -> None:
+def test_agent_worker_does_not_claim_host_checkpoint_resume_human_gate(tmp_path: Path) -> None:
     store = InMemoryControlPlaneStore()
     client = TestClient(
         create_app(
@@ -2398,17 +2717,16 @@ def test_agent_worker_recorded_replay_advances_host_checkpoint_resume(tmp_path: 
         first_tool_query="host checkpoint resume fork recovery state",
     )
 
-    assert summary["claimed_count"] == 1
-    assert summary["completed_count"] == 1
+    assert summary["claimed_count"] == 0
+    assert summary["completed_count"] == 0
     assert summary["failed_count"] == 0
-    assert summary["tasks"][0]["task_id"] == task["task_id"]
-    assert history["metrics"]["latest_status"] == "completed"
-    assert "checkpoint-resume-0002" in state["state"]["checkpoint_refs"]
-    assert "resume_plan:host-checkpoint-resume-0002" in state["state"]["resume_plan_refs"]
-    assert progress_events
-    assert progress_events[-1]["payload"]["host_stage_node"] == "host_checkpoint_resume"
-    assert progress_events[-1]["payload"]["checkpoint_refs"] == ["checkpoint-resume-0002"]
-    assert progress_events[-1]["payload"]["resume_plan_refs"] == ["resume_plan:host-checkpoint-resume-0002"]
+    assert summary["tasks"] == []
+    assert history["metrics"]["turn_count"] == 0
+    assert not progress_events
+    runtime = client.get(f"/engagements/{engagement_id}/agent-runtime").json()
+    projected = next(item for item in runtime["tasks"] if item["task_id"] == task["task_id"])
+    assert projected["metadata"]["langgraph_gate_owned"] is True
+    assert projected["status"] == "planned"
 
 
 def test_host_evidence_judge_needs_evidence_feedback_defers_task() -> None:
@@ -2930,22 +3248,38 @@ def test_generic_runtime_task_exposes_execution_envelope_and_tool_loop_history()
             settings=ServerSettings(host="127.0.0.1", port=8000),
         )
     )
-    store.create_engagement(EngagementCreateRequest(engagement_id="eng-runtime-loop-1", root_domains=("example.test",)))
+    engagement_id = "eng-runtime-loop-1"
+    store.create_engagement(EngagementCreateRequest(engagement_id=engagement_id, root_domains=("example.test",)))
+    ingestion = store.ingest_discovered_assets(
+        engagement_id,
+        (
+            DiscoveredAsset(
+                asset_type=AssetType.ROOT_DOMAIN,
+                value="example.test",
+                source_id="operator-scope",
+                source_type="operator_scope",
+            ),
+        ),
+        actor="operator",
+    )
+    asset_id = ingestion.assets[0].asset_id
+    store.approve_assets(engagement_id, (asset_id,), actor_id="operator")
     created = client.post(
-        "/engagements/eng-runtime-loop-1/agent-runtime/tasks",
+        f"/engagements/{engagement_id}/agent-runtime/tasks",
         json={
             "agent_role": "web_asset_intelligence",
             "worker_kind": "web_surface",
             "title": "Inspect current Web surface",
             "objective": "Use the unified runtime envelope to decide the next Web surface step.",
             "priority": 80,
+            "target_asset_ids": [asset_id],
             "actor_id": "operator",
         },
     )
     assert created.status_code == 200
     task_id = created.json()["task"]["task_id"]
 
-    envelope_response = client.get(f"/engagements/eng-runtime-loop-1/agent-runtime/tasks/{task_id}/execution-envelope")
+    envelope_response = client.get(f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/execution-envelope")
     assert envelope_response.status_code == 200
     envelope_payload = envelope_response.json()["execution_envelope"]
     assert envelope_payload["schema_version"] == "netsec.agent_node_execution_envelope/1"
@@ -2955,7 +3289,7 @@ def test_generic_runtime_task_exposes_execution_envelope_and_tool_loop_history()
     assert any("generic production" in warning for warning in envelope_response.json()["warnings"])
 
     turn = client.post(
-        f"/engagements/eng-runtime-loop-1/agent-runtime/tasks/{task_id}/tool-loop:turn",
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/tool-loop:turn",
         json={
             "actor_id": "agent_worker",
             "execution_id": envelope_payload["execution_id"],
@@ -2975,6 +3309,14 @@ def test_generic_runtime_task_exposes_execution_envelope_and_tool_loop_history()
             "summary": "Tool-loop turn recorded for generic runtime task.",
             "next_action": "Continue with selected Web surface adapter on Kali.",
             "update_task": True,
+            "metadata": {
+                "web_assessment_candidate": {
+                    "web_surface": {},
+                    "relations": [],
+                    "candidate_findings": [],
+                    "evidence_refs": [],
+                }
+            },
         },
     )
     assert turn.status_code == 200
@@ -2984,21 +3326,21 @@ def test_generic_runtime_task_exposes_execution_envelope_and_tool_loop_history()
     assert turn_payload["worker_report"]["task"]["metadata"]["production_service_handler"]["status"] == "completed"
     assert turn_payload["worker_report"]["task"]["metadata"]["observation_feedback"]["schema_version"] == "netsec.agent_node_observation_feedback/1"
 
-    history = client.get(f"/engagements/eng-runtime-loop-1/agent-runtime/tasks/{task_id}/tool-loop")
+    history = client.get(f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/tool-loop")
     assert history.status_code == 200
     history_payload = history.json()
     assert history_payload["schema_version"] == "netsec.agent_tool_loop_history/1"
     assert history_payload["metrics"]["turn_count"] == 1
     assert history_payload["turns"][0]["chosen_action"] == "tool_search:web_surface"
     assert history_payload["turns"][0]["tool_calls"][0]["tool_id"] == "tool_search"
-    events = client.get("/engagements/eng-runtime-loop-1/events").json()["events"]
+    events = client.get(f"/engagements/{engagement_id}/events").json()["events"]
     service_events = [event for event in events if event["event_type"] == "agent_runtime.production_service_handler_completed"]
     assert service_events
     assert service_events[-1]["payload"]["source"] == "tool_loop_turn"
     assert service_events[-1]["payload"]["result"]["observation_feedback"]["feedback_id"]
 
     current_context = client.post(
-        "/engagements/eng-runtime-loop-1/resources:read",
+        f"/engagements/{engagement_id}/resources:read",
         json={
             "actor_id": "agent_worker",
             "uri": "netsec://current-context",
@@ -3137,6 +3479,7 @@ def test_agent_worker_runner_dry_run_executes_control_plane_tool_loop() -> None:
             dry_run_llm=True,
             interval_seconds=0,
             heartbeat_enabled=True,
+            persistent_runner=True,
             reason="unit dry-run Agent worker runner e2e",
         ),
         client=http,
@@ -3165,6 +3508,12 @@ def test_agent_worker_runner_dry_run_executes_control_plane_tool_loop() -> None:
     assert runner_heartbeats[0]["metadata"]["runner_kind"] == "agent_worker_runner"
     assert runner_heartbeats[0]["metadata"]["dry_run_llm"] is True
     assert runner_heartbeats[0]["metadata"]["execute_tools"] is False
+    assert runner_heartbeats[-1]["status"] == "idle"
+
+    runner_status = client.get("/engagements/eng-agent-worker-runner-1/agent-runtime/worker-pool/runners")
+    assert runner_status.status_code == 200
+    assert runner_status.json()["runners"][0]["status"] == "idle"
+    assert runner_status.json()["runners"][0]["online"] is True
 
     history = client.get(f"/engagements/eng-agent-worker-runner-1/agent-runtime/tasks/{task_id}/tool-loop")
     assert history.status_code == 200
@@ -3185,6 +3534,232 @@ def test_agent_worker_runner_dry_run_executes_control_plane_tool_loop() -> None:
     assessment = client.get("/engagements/eng-agent-worker-runner-1/web-assessment").json()
     assert assessment["assessment_present"] is True
     assert assessment["asset_ids"] == [asset_id]
+
+
+def test_agent_worker_knowledge_tools_use_control_plane_gateway_and_persist_budget(tmp_path: Path) -> None:
+    registry = KnowledgeRegistry(root=tmp_path / "builtin", extra_roots=(tmp_path / "runtime-knowledge",))
+    catalog = KnowledgeCatalogStore(runtime_root=tmp_path / "runtime-knowledge", registry=registry)
+    catalog.upsert_source(
+        KnowledgeSourceUpsertRequest(
+            source_id="worker-gateway-knowledge",
+            title="Worker Gateway Knowledge",
+            body="# Gateway\n\nAgent workers must retrieve this cited chunk through the control plane.",
+            status="active",
+        )
+    )
+    client = TestClient(
+        create_app(
+            store=InMemoryControlPlaneStore(),
+            settings=ServerSettings(host="127.0.0.1", port=8000),
+            knowledge_registry=registry,
+            knowledge_catalog_store=catalog,
+        )
+    )
+    config_text = (ROOT / "configs" / "runtime.example.yaml").read_text(encoding="utf-8")
+    config_path = tmp_path / "runtime.yaml"
+    config_path.write_text(
+        config_text.replace("output_dir: artifacts/runs", f"output_dir: {(tmp_path / 'runs').as_posix()}"),
+        encoding="utf-8",
+    )
+    http = _TestClientJsonHttp(client)
+    task = {
+        "task_id": "task-knowledge-gateway",
+        "engagement_id": "eng-knowledge-gateway",
+        "conversation_id": "conversation-knowledge-gateway",
+        "agent_role": "host_pentest",
+        "worker_kind": "knowledge_retriever",
+        "metadata": {
+            "knowledge_retrieval_guard": {
+                "round_limit": 1,
+                "token_budget": 2000,
+                "timeout_seconds": 2,
+            }
+        },
+    }
+    runtime = _TaskToolRuntime(
+        client=http,
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://testserver",
+            engagement_id="eng-knowledge-gateway",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tools.example.yaml"),
+            execute_tools=False,
+        ),
+        task=task,
+        envelope={"risk_mode": "safe_mode", "response_language": "en-US"},
+    )
+    raw_call = {
+        "id": "call-knowledge-search",
+        "type": "function",
+        "function": {
+            "name": "knowledge_search",
+            "arguments": json.dumps({"query": "Agent workers control plane", "max_results": 5}),
+        },
+    }
+
+    _first_call, first_envelope, _first_message = runtime.execute_model_tool_call(raw_call)
+    _second_call, second_envelope, _second_message = runtime.execute_model_tool_call(
+        {**raw_call, "id": "call-knowledge-search-blocked"}
+    )
+
+    assert first_envelope["information_source"] == "knowledge"
+    assert first_envelope["status"] == "success"
+    assert second_envelope["status"] == "blocked"
+    assert task["metadata"]["knowledge_retrieval_guard"]["rounds_used"] == 1
+    assert task["metadata"]["knowledge_retrieval_guard"]["tokens_used"] > 0
+    assert sum(1 for path, _payload in http.posted if path == "/knowledge:search") == 1
+
+
+def test_agent_worker_exposes_all_six_knowledge_gateway_tools_with_citations(tmp_path: Path) -> None:
+    database_url = f"sqlite+pysqlite:///{(tmp_path / 'control-plane.sqlite3').as_posix()}"
+    runtime_root = tmp_path / "runtime-knowledge"
+    registry = KnowledgeRegistry(root=runtime_root)
+    catalog = KnowledgeCatalogStore(
+        runtime_root=runtime_root,
+        registry=registry,
+        sql_store=KnowledgeSqlCatalogStore(database_url),
+    )
+    catalog.upsert_source(
+        KnowledgeSourceUpsertRequest(
+            source_id="worker-six-tools",
+            title="Worker six tools",
+            body="# Nginx validation\n\nUse cited nginx guidance as knowledge, never as target observation evidence.",
+            status="active",
+            applies_to={"technologies": ["nginx"], "services": ["http"]},
+        )
+    )
+    client = TestClient(
+        create_app(
+            store=InMemoryControlPlaneStore(),
+            settings=ServerSettings(
+                host="127.0.0.1",
+                port=8000,
+                database_url=database_url,
+                knowledge_object_storage={"provider": "local", "local_path": str(tmp_path / "objects")},
+            ),
+            knowledge_registry=registry,
+            knowledge_catalog_store=catalog,
+        )
+    )
+    direct_search = client.post("/knowledge:search", json={"query": "nginx guidance", "max_results": 3}).json()
+    hit = direct_search["hits"][0]
+    source = hit["source"]
+    chunk = hit["chunk"]
+    citation = hit["citation"]
+    config_path = tmp_path / "runtime.yaml"
+    config_path.write_text(
+        (ROOT / "configs" / "runtime.example.yaml")
+        .read_text(encoding="utf-8")
+        .replace("output_dir: artifacts/runs", f"output_dir: {(tmp_path / 'runs').as_posix()}"),
+        encoding="utf-8",
+    )
+    http = _TestClientJsonHttp(client)
+    task = {
+        "task_id": "task-six-knowledge-tools",
+        "engagement_id": "eng-six-knowledge-tools",
+        "conversation_id": "conversation-six-knowledge-tools",
+        "agent_role": "host_pentest",
+        "worker_kind": "knowledge_retriever",
+        "metadata": {
+            "knowledge_retrieval_guard": {
+                "round_limit": 10,
+                "token_budget": 30000,
+                "timeout_seconds": 3,
+            }
+        },
+    }
+    runtime = _TaskToolRuntime(
+        client=http,
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://testserver",
+            engagement_id="eng-six-knowledge-tools",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tools.example.yaml"),
+            execute_tools=False,
+        ),
+        task=task,
+        envelope={"risk_mode": "safe_mode", "response_language": "en-US"},
+    )
+    calls = [
+        ("knowledge_search", {"query": "nginx guidance", "max_results": 3}),
+        (
+            "knowledge_get_chunk",
+            {"source_id": source["source_id"], "version": source["version"], "chunk_id": chunk["chunk_id"]},
+        ),
+        (
+            "knowledge_get_section",
+            {
+                "source_id": source["source_id"],
+                "version": source["version"],
+                "parent_section_id": chunk["metadata"]["parent_section_id"],
+            },
+        ),
+        ("knowledge_graph_expand", {"entity_names": ["nginx"], "max_hops": 1, "max_results": 20}),
+        (
+            "knowledge_verify_citation",
+            {
+                "source_id": citation["source_id"],
+                "version": citation["version"],
+                "chunk_id": citation["chunk_id"],
+                "content_sha256": citation["content_sha256"],
+                "text_sha256": citation["text_sha256"],
+            },
+        ),
+        ("knowledge_get_document_metadata", {"source_id": source["source_id"], "version": source["version"]}),
+    ]
+
+    envelopes = []
+    for index, (tool_id, arguments) in enumerate(calls, start=1):
+        _call, envelope, _message = runtime.execute_model_tool_call(
+            {
+                "id": f"call-knowledge-{index}",
+                "type": "function",
+                "function": {"name": tool_id, "arguments": json.dumps(arguments)},
+            }
+        )
+        envelopes.append(envelope)
+
+    assert all(envelope["status"] == "success" for envelope in envelopes)
+    assert all(envelope["information_source"] == "knowledge" for envelope in envelopes)
+    assert task["metadata"]["knowledge_retrieval_guard"]["rounds_used"] == 6
+    assert any(path == "/knowledge:search" for path, _payload in http.posted)
+    assert any(path == "/knowledge/graph:expand" for path, _payload in http.posted)
+    assert any(path == "/knowledge/citations:verify" for path, _payload in http.posted)
+    assert any(path.startswith("/knowledge/chunks/") for path in http.got)
+    assert any(path.startswith("/knowledge/sections/") for path in http.got)
+    assert any(path.endswith("/metadata?version=0.1.0") for path in http.got)
+
+
+def test_persistent_agent_worker_reports_idle_when_no_task_is_claimable() -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            settings=ServerSettings(host="127.0.0.1", port=8000),
+        )
+    )
+    store.create_engagement(EngagementCreateRequest(engagement_id="eng-agent-worker-idle-1", root_domains=("example.test",)))
+
+    summary = run_agent_worker_runner(
+        AgentWorkerRunnerConfig(
+            control_plane_url="http://testserver",
+            engagement_id="eng-agent-worker-idle-1",
+            runner_id="persistent-idle-runner",
+            persistent_runner=True,
+            heartbeat_enabled=True,
+            max_tasks=1,
+            agent_roles=("skill_reviewer",),
+            worker_kinds=("skill_reviewer",),
+        ),
+        client=_TestClientJsonHttp(client),
+    )
+
+    assert summary.claimed_count == 0
+    assert summary.stop_reason == "no ready runtime task matched the claim criteria"
+    runners = client.get("/engagements/eng-agent-worker-idle-1/agent-runtime/worker-pool/runners")
+    assert runners.status_code == 200
+    assert runners.json()["runners"][0]["status"] == "idle"
+    assert runners.json()["runners"][0]["online"] is True
 
 
 def test_agent_worker_uses_web_configured_recorded_replay_provider(tmp_path: Path) -> None:

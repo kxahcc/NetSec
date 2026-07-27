@@ -323,10 +323,30 @@ export function statusLabel(value: string | null | undefined, L: (keyOrZh: strin
     cancelled: L("generated.cancelled"),
     canceled: L("generated.cancelled"),
     paused: L("generated.paused.af6dad97"),
+    interrupted: L("generated.interrupted.f2acde95"),
     idle: L("generated.idle"),
     skipped: L("generated.skipped"),
   };
   return labels[value || ""] || cleanText(value || "-");
+}
+
+export function agentSummaryLabel(value: string, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const raw = cleanText(value);
+  const normalized = raw.toLowerCase();
+  if (normalized.startsWith("host context bootstrap refreshed")) {
+    return L("conversation.runtime.hostContextBootstrap");
+  }
+  const l1Match = /l1 service recheck bound\s+(\d+)\s+service finding reference/i.exec(raw);
+  if (l1Match) {
+    return L("conversation.runtime.hostL1ServiceRecheck", { count: Number(l1Match[1]) });
+  }
+  if (normalized.startsWith("l2 hypothesis generation is waiting")) {
+    const availability = /service facts available=(true|false)/i.exec(raw)?.[1]?.toLowerCase() || "false";
+    return L("conversation.runtime.hostL2Waiting", {
+      available: availability === "true" ? L("common.yes") : L("common.no"),
+    });
+  }
+  return raw;
 }
 
 export function enabledLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
@@ -415,6 +435,12 @@ export function nextActionLabel(value: string, L: (keyOrZh: string, params?: Rec
   if (normalized.includes("review the runtime report") && normalized.includes("retry")) {
     return L("generated.reviewBlockerAndRepair");
   }
+  if (normalized.includes("retry requested from agent action")) {
+    return L("agent.action.retry.sourceSuperseded");
+  }
+  if (normalized.includes("continue runtime session after agent action") && normalized.includes("retry task")) {
+    return L("agent.action.retry.sessionContinued");
+  }
   if (normalized.includes("monitor host runs")) {
     return L("generated.monitorHostRunsAuditEventsAndTargetBoundEvidence");
   }
@@ -432,6 +458,9 @@ export function nextActionLabel(value: string, L: (keyOrZh: string, params?: Rec
   }
   if (normalized.includes("continue the session") && normalized.includes("operator")) {
     return L("generated.continueTheCurrentSessionWhenReadyOrForkItToExploreAn");
+  }
+  if (normalized.includes("continue to l1 service recheck") && normalized.includes("host runtime")) {
+    return L("conversation.runtime.continueHostL1");
   }
   return cleanText(value);
 }
@@ -545,8 +574,14 @@ export function failureCategoryLabel(value: string, L: (keyOrZh: string, params?
     auth_failed: L("generated.authFailed"),
     tool_misuse: L("generated.toolMisuse"),
     evidence_insufficient: L("generated.evidenceInsufficient"),
+    knowledge_skill: L("conversation.failure.knowledgeSkill"),
+    evidence_gap: L("conversation.failure.evidenceGap"),
+    llm_provider_error: L("conversation.failure.modelProvider"),
+    operator_gate: L("conversation.failure.operatorGate"),
+    no_progress: L("conversation.failure.noProgress"),
+    structured_output_invalid: L("conversation.failure.structuredOutput"),
   };
-  const normalized = String(value || "").toLowerCase();
+  const normalized = String(value || "").toLowerCase().trim().replace(/\s+/g, "_");
   return labels[normalized] || normalized.replace(/_/g, " ");
 }
 

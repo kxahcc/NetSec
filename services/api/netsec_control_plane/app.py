@@ -11,19 +11,20 @@ import threading
 import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import sys
 from typing import Any, Literal
 from urllib.parse import parse_qs, quote, urlparse
 from uuid import uuid4
 
-from fastapi import FastAPI, Query, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, Form, Query, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.responses import PlainTextResponse
 from fastapi.responses import RedirectResponse
 from fastapi.responses import StreamingResponse
+from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import create_engine, text
@@ -34,6 +35,7 @@ from agent.core.models import LLMConfig
 from agent.llm.base import usage_from_result
 from agent.llm.factory import build_provider
 from agent.llm.fallback import llm_route_metadata
+from agent.llm.litellm_provider import litellm_api_base, litellm_custom_provider, litellm_model_name
 
 _KNOWLEDGE_SERVICE_ROOT = Path(__file__).resolve().parents[2] / "knowledge-service"
 if str(_KNOWLEDGE_SERVICE_ROOT) not in sys.path:
@@ -107,18 +109,51 @@ from netsec_knowledge_service import (
     KnowledgeCitation,
     KnowledgeCatalogResponse,
     KnowledgeCatalogStore,
+    KnowledgeChunkReadResponse,
+    KnowledgeConditionalHttpFetcher,
+    KnowledgeCitationVerificationRequest,
+    KnowledgeCitationVerificationResponse,
+    KnowledgeDocumentDetailResponse,
+    KnowledgeDocumentIngestionService,
+    KnowledgeDocumentListResponse,
+    KnowledgeDocumentMutationResponse,
+    KnowledgeDocumentPreviewResponse,
+    KnowledgeDocumentRecord,
+    KnowledgeDocumentRefreshControlRequest,
+    KnowledgeDocumentRefreshResponse,
+    KnowledgeDocumentMetadataResponse,
+    KnowledgeDocumentRollbackRequest,
+    KnowledgeDocumentSqlStore,
+    KnowledgeDocumentStatus,
+    KnowledgeDocumentStatusUpdateRequest,
+    KnowledgeDocumentUpload,
+    KnowledgeGraphCandidateListResponse,
+    KnowledgeGraphCandidateReviewRequest,
+    KnowledgeGraphCandidateReviewResponse,
+    KnowledgeGraphCandidateStatus,
+    KnowledgeGraphViewResponse,
+    KnowledgeGraphExpandRequest,
+    KnowledgeGraphExpandResponse,
     KnowledgeOnlineSearchGateway,
+    KnowledgeMaintenanceDaemon,
+    KnowledgeMaintenanceRunResponse,
+    KnowledgeRefreshService,
     KnowledgeOnlineSearchRequest,
     KnowledgeOnlineSearchResponse as KnowledgeOnlineSearchGatewayResponse,
     KnowledgeQuery,
+    KnowledgeRetrievalEvaluationListResponse,
+    KnowledgeRetrievalEvaluationRecord,
+    KnowledgeRetrievalEvaluationRequest,
     KnowledgeReindexRequest,
     KnowledgeReindexResponse,
     KnowledgeRegistry,
     KnowledgeSearchHit,
     KnowledgeSearchResponse,
+    KnowledgeSectionReadResponse,
     KnowledgeSource,
     KnowledgeSourceDiffRequest,
     KnowledgeSourceDiffResponse,
+    KnowledgeSourceDocumentResponse,
     KnowledgeSourceRollbackRequest,
     KnowledgeSourceStatusUpdateRequest,
     KnowledgeSourceType,
@@ -126,9 +161,18 @@ from netsec_knowledge_service import (
     KnowledgeSourceVersionListResponse,
     KnowledgeStatus,
     KnowledgeTrustLevel,
+    KnowledgeUrlIngestRequest,
     KnowledgeSqlCatalogStore,
     KnowledgeIndexRunRecord,
+    LocalContentAddressedObjectStore,
+    Neo4jKnowledgeGraph,
+    OpenSearchKnowledgeIndex,
+    S3KnowledgeObjectStore,
     embedding_provider_from_config,
+    evaluate_knowledge_retrieval,
+    build_langchain_graph_extractor,
+    build_langchain_query_rewriter,
+    reranker_from_config,
     migrate_pgvector_schema,
 )
 from netsec_v2_contracts import (
@@ -352,10 +396,15 @@ from .system_config import (
     DatabaseMigrationRequest,
     EmbeddingConfigCheckRequest,
     EmbeddingConfigDocument,
+    KnowledgeGraphConfigCheckRequest,
+    KnowledgeObjectStorageConfigCheckRequest,
     LocalSystemConfigStore,
     RuntimeConfigCheckResponse,
     RuntimeConfigMutationResponse,
+    RerankerConfigCheckRequest,
+    SearchIndexConfigCheckRequest,
     SystemConfigUpdate,
+    VectorIndexConfigDocument,
 )
 from .stage2_readiness import stage2_ready_assets, stage2_web_coverage_missing_assets
 from .sql_store import create_control_plane_store
@@ -1122,7 +1171,10 @@ class AgentRuntimeSessionCockpitResponse(BaseModel):
     event_cursor: str = ""
     event_count: int = 0
     metrics: dict[str, int | str | bool] = Field(default_factory=dict)
-    snapshot: AgentRuntimeSnapshot
+    # The Cockpit is already a bounded read model. Returning the full Runtime
+    # snapshot here duplicated the heaviest engagement payload on every poll
+    # and session-control refresh. Keep it as an explicit diagnostics opt-in.
+    snapshot: AgentRuntimeSnapshot | None = None
 
 
 class AgentRuntimeWorkerPoolRunnerHeartbeatRequest(BaseModel):
@@ -1130,7 +1182,10 @@ class AgentRuntimeWorkerPoolRunnerHeartbeatRequest(BaseModel):
 
     runner_id: str = Field(min_length=1, max_length=180)
     actor_id: str = Field(default="worker_pool_runner", min_length=1, max_length=120)
-    status: Literal["starting", "running", "stopping", "stopped", "error"] = "running"
+    # `idle` is a healthy persistent worker between claims.  It must remain
+    # distinct from `stopped`, otherwise the embedded daemon cannot report a
+    # completed turn and continue its LangGraph after-work safely.
+    status: Literal["starting", "running", "idle", "stopping", "stopped", "error"] = "running"
     hostname: str = Field(default="", max_length=240)
     process_id: int | None = Field(default=None, ge=1)
     started_at: datetime | None = None
@@ -1153,7 +1208,7 @@ class AgentRuntimeWorkerPoolRunnerRecord(BaseModel):
 
     runner_id: str
     actor: str
-    status: Literal["starting", "running", "stopping", "stopped", "error"]
+    status: Literal["starting", "running", "idle", "stopping", "stopped", "error"]
     online: bool
     stale_after_seconds: int
     last_seen_at: datetime
@@ -1626,6 +1681,7 @@ class AgentContextRequest(BaseModel):
     include_untrusted_knowledge: bool = True
     include_expired_knowledge: bool = False
     response_language: ResponseLanguage = "en-US"
+    retrieval_guard: dict[str, Any] = Field(default_factory=dict)
 
 
 class AgentSafetyPolicy(BaseModel):
@@ -1996,7 +2052,7 @@ class HostStageRunResponse(BaseModel):
     engagement_id: str
     run_id: str
     backend: Literal["langgraph", "dependency_missing", "failed"]
-    status: Literal["completed", "interrupted", "blocked", "failed"]
+    status: Literal["completed", "interrupted", "waiting_worker", "blocked", "failed"]
     graph_thread_id: str = ""
     checkpoint_id: str = ""
     materialization: HostStageMaterializeResponse
@@ -2376,8 +2432,16 @@ def create_app(
     active_mcp_external_tool_caller = mcp_external_tool_caller or DefaultMCPExternalToolCaller()
     active_knowledge_online_search_gateway = knowledge_online_search_gateway or KnowledgeOnlineSearchGateway()
     active_knowledge_registry = knowledge_registry or KnowledgeRegistry()
+    active_system_environment = active_system_config_store.effective_environment()
     active_knowledge_sql_store = (
-        KnowledgeSqlCatalogStore(active_settings.database_url) if active_settings.database_url else None
+        KnowledgeSqlCatalogStore(
+            active_settings.database_url,
+            ann_algorithm=active_settings.knowledge_vector_index.algorithm,
+            hnsw_ef_search=active_settings.knowledge_vector_index.hnsw_ef_search,
+            ivfflat_probes=active_settings.knowledge_vector_index.ivfflat_probes,
+        )
+        if active_settings.database_url
+        else None
     )
     active_knowledge_embedding_provider = embedding_provider_from_config(
         active_settings.knowledge_embedding,
@@ -2386,15 +2450,127 @@ def create_app(
             **active_model_config_store.effective_environment(),
         },
     )
+    active_knowledge_reranker = reranker_from_config(
+        active_settings.knowledge_reranker,
+        environ=active_system_environment,
+    )
+    active_knowledge_query_rewriter = None
+    active_knowledge_graph_extractor = None
+    active_knowledge_llm_model_name = ""
+    try:
+        knowledge_model_status = active_model_config_store.get_role_status("knowledge")
+        if knowledge_model_status.configured and knowledge_model_status.resolved_backend not in {
+            "recorded_replay",
+            "legacy_openai_compatible",
+        }:
+            knowledge_chat_model = _build_knowledge_langchain_chat_model(
+                knowledge_model_status,
+                environ=active_model_config_store.effective_environment(),
+            )
+            active_knowledge_query_rewriter = build_langchain_query_rewriter(knowledge_chat_model)
+            active_knowledge_graph_extractor = build_langchain_graph_extractor(knowledge_chat_model)
+            active_knowledge_llm_model_name = knowledge_model_status.model
+    except Exception:  # noqa: BLE001 - optional model-backed RAG planners must not prevent control-plane startup.
+        # RAG remains available through deterministic retrieval and reviewed
+        # graph assertions; readiness exposes the missing model dependency.
+        pass
+    active_knowledge_search_index = None
+    if active_settings.knowledge_search_index.provider != "disabled":
+        search_config = active_settings.knowledge_search_index
+        active_knowledge_search_index = OpenSearchKnowledgeIndex(
+            provider=search_config.provider,
+            base_url=search_config.base_url,
+            index_name=search_config.index_name,
+            username=search_config.username,
+            password=active_system_environment.get(search_config.password_env),
+            verify_tls=search_config.verify_tls,
+            timeout_seconds=search_config.timeout_seconds,
+        )
+    active_knowledge_graph_replica = None
+    if active_settings.knowledge_graph.provider == "neo4j":
+        graph_config = active_settings.knowledge_graph
+        active_knowledge_graph_replica = Neo4jKnowledgeGraph(
+            uri=graph_config.uri,
+            database=graph_config.database,
+            username=graph_config.username,
+            password=active_system_environment.get(graph_config.password_env),
+            encrypted=graph_config.encrypted,
+            timeout_seconds=graph_config.timeout_seconds,
+        )
     active_embedding_secret_fingerprint = _runtime_secret_fingerprint(
-        active_system_config_store.effective_environment().get(active_settings.knowledge_embedding.auth_env or "")
+        active_system_environment.get(active_settings.knowledge_embedding.auth_env or "")
+    )
+    active_reranker_secret_fingerprint = _runtime_secret_fingerprint(
+        active_system_environment.get(active_settings.knowledge_reranker.auth_env or "")
+    )
+    active_search_index_secret_fingerprint = _runtime_secret_fingerprint(
+        active_system_environment.get(active_settings.knowledge_search_index.password_env)
+    )
+    active_knowledge_graph_secret_fingerprint = _runtime_secret_fingerprint(
+        active_system_environment.get(active_settings.knowledge_graph.password_env)
+    )
+    active_object_storage_access_key_fingerprint = _runtime_secret_fingerprint(
+        active_system_environment.get(active_settings.knowledge_object_storage.access_key_env)
+    )
+    active_object_storage_secret_key_fingerprint = _runtime_secret_fingerprint(
+        active_system_environment.get(active_settings.knowledge_object_storage.secret_key_env)
     )
     active_knowledge_catalog_store = knowledge_catalog_store or KnowledgeCatalogStore(
         registry=active_knowledge_registry,
         sql_store=active_knowledge_sql_store,
         embedding_provider=active_knowledge_embedding_provider,
         embedding_batch_size=active_settings.knowledge_embedding.batch_size,
+        search_index=active_knowledge_search_index,
+        graph_replica=active_knowledge_graph_replica,
+        reranker=active_knowledge_reranker,
+        query_rewriter=active_knowledge_query_rewriter,
+        query_rewrite_model=active_knowledge_llm_model_name,
     )
+    document_sql_catalog = active_knowledge_sql_store or getattr(active_knowledge_catalog_store, "sql_store", None)
+    active_knowledge_document_service = None
+    active_knowledge_refresh_service = None
+    knowledge_maintenance_daemon = None
+    if document_sql_catalog is not None:
+        object_config = active_settings.knowledge_object_storage
+        if object_config.provider == "s3":
+            active_knowledge_object_store = S3KnowledgeObjectStore(
+                bucket=object_config.bucket,
+                prefix=object_config.prefix,
+                endpoint_url=object_config.endpoint_url,
+                region_name=object_config.region_name,
+                access_key_id=active_system_environment.get(object_config.access_key_env),
+                secret_access_key=active_system_environment.get(object_config.secret_key_env),
+                secure=object_config.secure,
+            )
+        else:
+            object_root = Path(object_config.local_path).expanduser()
+            if not object_root.is_absolute():
+                object_root = Path(__file__).resolve().parents[3] / object_root
+            active_knowledge_object_store = LocalContentAddressedObjectStore(object_root)
+        active_knowledge_document_service = KnowledgeDocumentIngestionService(
+            object_store=active_knowledge_object_store,
+            document_store=KnowledgeDocumentSqlStore(document_sql_catalog.engine),
+            catalog_store=active_knowledge_catalog_store,
+            graph_extraction_runnable=active_knowledge_graph_extractor,
+            graph_extraction_model=active_knowledge_llm_model_name,
+        )
+        repo_root = Path(__file__).resolve().parents[3]
+        inbox_root = Path(active_settings.knowledge_inbox_path).expanduser()
+        manifest_path = Path(active_settings.knowledge_inbox_manifest_path).expanduser()
+        if not inbox_root.is_absolute():
+            inbox_root = repo_root / inbox_root
+        if not manifest_path.is_absolute():
+            manifest_path = repo_root / manifest_path
+        active_knowledge_refresh_service = KnowledgeRefreshService(
+            active_knowledge_document_service,
+            local_root=inbox_root,
+            manifest_path=manifest_path,
+        )
+        if enable_background_services and active_settings.knowledge_maintenance_enabled:
+            knowledge_maintenance_daemon = KnowledgeMaintenanceDaemon(
+                active_knowledge_refresh_service,
+                interval_seconds=active_settings.knowledge_maintenance_interval_seconds,
+            )
     active_host_executor = host_run_executor or GraphHostRunExecutor()
     active_host_scheduler = HostRunScheduler(active_store, executor=active_host_executor)
     # Tool approvals are single-use capabilities. FastAPI sync routes execute
@@ -2459,9 +2635,13 @@ def create_app(
     async def lifespan(_: FastAPI):
         if agent_worker_daemon is not None:
             agent_worker_daemon.start()
+        if knowledge_maintenance_daemon is not None:
+            knowledge_maintenance_daemon.start()
         try:
             yield
         finally:
+            if knowledge_maintenance_daemon is not None:
+                knowledge_maintenance_daemon.stop()
             if agent_worker_daemon is not None:
                 agent_worker_daemon.stop()
 
@@ -2474,6 +2654,7 @@ def create_app(
             "http://127.0.0.1:5173",
             "http://localhost:5173",
         ),
+        allow_origin_regex=r"^http://(?:127\.0\.0\.1|localhost)(?::\d+)?$",
         allow_credentials=True,
         allow_methods=("GET", "POST", "PUT", "DELETE", "OPTIONS"),
         allow_headers=("*",),
@@ -2487,6 +2668,9 @@ def create_app(
     app.state.knowledge_registry = active_knowledge_registry
     app.state.knowledge_sql_store = active_knowledge_sql_store
     app.state.knowledge_catalog_store = active_knowledge_catalog_store
+    app.state.knowledge_document_service = active_knowledge_document_service
+    app.state.knowledge_maintenance_daemon = knowledge_maintenance_daemon
+    app.state.knowledge_refresh_service = active_knowledge_refresh_service
     app.state.model_config_store = active_model_config_store
     app.state.system_config_store = active_system_config_store
     app.state.mcp_connector_store = active_mcp_connector_store
@@ -3399,7 +3583,10 @@ def create_app(
                         run_id=selected.host_run_id,
                         request=HostStageRunRequest(
                             actor_id=request.actor_id,
-                            max_nodes=6,
+                            # Bootstrap then release exactly one Worker-owned
+                            # node; the Worker never races an inferred future
+                            # Host phase.
+                            max_nodes=2,
                             require_langgraph=True,
                             start_node=started_record.graph_entrypoint,
                             reason=request.reason or f"start Host runtime for action request {selected.action_request_id}",
@@ -3478,19 +3665,31 @@ def create_app(
                 }
                 resumed = request.decision.value == "approve"
             elif graph_kind == "host" and selected.host_run_id:
+                # The durable ActionRequest decision is the authority for a
+                # resumed Human Gate.  Feed its exact aliases back into the
+                # resumed Host graph so the interrupted node consumes the
+                # decision once instead of recreating the same gate.
+                #
+                # This is intentionally derived from ``selected`` and the
+                # validated decision request, not from arbitrary API input.
+                approved_gate_ids = _approved_host_gate_ids_from_action_request(
+                    selected,
+                    decision=request.decision.value,
+                )
                 host_graph_response = _run_host_stage_framework(
                     engagement_id=selected_engagement_id,
                     run_id=selected.host_run_id,
                     request=HostStageRunRequest(
                         actor_id=request.actor_id,
-                        max_nodes=6,
+                        # Consume the resumed node and release at most one
+                        # successor, preserving the Graph/Worker handshake.
+                        max_nodes=2,
                         require_langgraph=True,
                         start_node=str(selected.resume_payload.get("node_id") or "auto"),
-                        # A durable LangGraph interrupt must be resumed by calling
-                        # interrupt() again in the same node and consuming the
-                        # Command(resume=...) value. Pre-approving would bypass
-                        # the persisted decision.
-                        approved_gate_ids=(),
+                        # The node still resumes from its durable LangGraph
+                        # checkpoint. These aliases only let that resumed node
+                        # consume the already-audited ActionRequest decision.
+                        approved_gate_ids=approved_gate_ids,
                         resume_from_checkpoint_id=checkpoint_id,
                         resume_payload={
                             **selected.resume_payload,
@@ -3620,6 +3819,7 @@ def create_app(
         engagement_id: str,
         session_id: str,
         task_id: str | None = Query(default=None, max_length=180),
+        include_snapshot: bool = Query(default=False),
     ) -> AgentRuntimeSessionCockpitResponse:
         snapshot = current_engagement_agent_runtime(engagement_id)
         session = _runtime_session_by_id(snapshot, session_id)
@@ -3628,6 +3828,7 @@ def create_app(
             snapshot=snapshot,
             session=session,
             requested_task_id=task_id or "",
+            include_snapshot=include_snapshot,
         )
 
     @app.delete(
@@ -5628,16 +5829,55 @@ def create_app(
                 active_knowledge_sql_store
                 and active_knowledge_sql_store.schema_status().get("retrieval_backend") == "pgvector_ann"
             ),
+            pgvector_retrieval_backend=(
+                str(active_knowledge_sql_store.schema_status().get("retrieval_backend") or "")
+                if active_knowledge_sql_store is not None
+                else ""
+            ),
         )
         active_embedding = active_settings.knowledge_embedding.model_dump(mode="json")
         saved_embedding = saved_document.embedding.to_runtime_config().model_dump(mode="json")
+        active_vector_index = active_settings.knowledge_vector_index.model_dump(mode="json")
+        saved_vector_index = saved_document.vector_index.model_dump(mode="json")
+        active_reranker = active_settings.knowledge_reranker.model_dump(mode="json")
+        saved_reranker = saved_document.reranker.model_dump(mode="json")
+        active_search_index = active_settings.knowledge_search_index.model_dump(mode="json")
+        saved_search_index = saved_document.search_index.model_dump(mode="json")
+        active_knowledge_graph = active_settings.knowledge_graph.model_dump(mode="json")
+        saved_knowledge_graph = saved_document.knowledge_graph.model_dump(mode="json")
+        active_object_storage = active_settings.knowledge_object_storage.model_dump(mode="json")
+        saved_object_storage = saved_document.object_storage.model_dump(mode="json")
+        saved_environment = active_system_config_store.effective_environment()
         database_pending = saved_database_url != active_settings.database_url
         saved_embedding_secret_fingerprint = _runtime_secret_fingerprint(
-            active_system_config_store.effective_environment().get(saved_document.embedding.auth_env or "")
+            saved_environment.get(saved_document.embedding.auth_env or "")
         )
         embedding_pending = (
             saved_embedding != active_embedding
             or saved_embedding_secret_fingerprint != active_embedding_secret_fingerprint
+        )
+        vector_index_pending = saved_vector_index != active_vector_index
+        reranker_pending = (
+            saved_reranker != active_reranker
+            or _runtime_secret_fingerprint(saved_environment.get(saved_document.reranker.auth_env or ""))
+            != active_reranker_secret_fingerprint
+        )
+        search_index_pending = (
+            saved_search_index != active_search_index
+            or _runtime_secret_fingerprint(saved_environment.get(saved_document.search_index.password_env))
+            != active_search_index_secret_fingerprint
+        )
+        knowledge_graph_pending = (
+            saved_knowledge_graph != active_knowledge_graph
+            or _runtime_secret_fingerprint(saved_environment.get(saved_document.knowledge_graph.password_env))
+            != active_knowledge_graph_secret_fingerprint
+        )
+        object_storage_pending = (
+            saved_object_storage != active_object_storage
+            or _runtime_secret_fingerprint(saved_environment.get(saved_document.object_storage.access_key_env))
+            != active_object_storage_access_key_fingerprint
+            or _runtime_secret_fingerprint(saved_environment.get(saved_document.object_storage.secret_key_env))
+            != active_object_storage_secret_key_fingerprint
         )
         index_runs: tuple[KnowledgeIndexRunRecord, ...] = ()
         index_error = ""
@@ -5666,22 +5906,100 @@ def create_app(
             "index_error": index_error or None,
             "index_stale": active_index_stale,
         }
+        active_vector_index_status = {
+            **active_vector_index,
+            "schema": (
+                active_knowledge_sql_store.schema_status()
+                if active_knowledge_sql_store is not None
+                else {"ann_algorithm": "exact", "ann_index_available": False, "retrieval_backend": "disabled"}
+            ),
+        }
+        active_reranker_status = {
+            **active_reranker,
+            "enabled": active_settings.knowledge_reranker.provider != "disabled",
+            "provider_available": active_knowledge_reranker is not None,
+            "api_key_configured": bool(
+                active_system_environment.get(active_settings.knowledge_reranker.auth_env or "")
+            ),
+        }
+        active_search_index_status = {
+            **active_search_index,
+            "enabled": active_settings.knowledge_search_index.provider != "disabled",
+            "password_configured": bool(
+                active_system_config_store.effective_environment().get(
+                    active_settings.knowledge_search_index.password_env
+                )
+            ),
+        }
+        active_knowledge_graph_status = {
+            **active_knowledge_graph,
+            "enabled": True,
+            "password_configured": bool(
+                active_system_config_store.effective_environment().get(
+                    active_settings.knowledge_graph.password_env
+                )
+            ),
+            "sql_graph": (
+                active_knowledge_sql_store.schema_status().get("knowledge_graph")
+                if active_knowledge_sql_store is not None
+                else {"entity_count": 0, "mention_count": 0, "relation_count": 0}
+            ),
+        }
+        active_object_storage_status = {
+            **active_object_storage,
+            "enabled": True,
+            "initialized": active_knowledge_document_service is not None,
+            "access_key_configured": bool(
+                active_system_environment.get(active_settings.knowledge_object_storage.access_key_env)
+            ),
+            "secret_key_configured": bool(
+                active_system_environment.get(active_settings.knowledge_object_storage.secret_key_env)
+            ),
+        }
         return {
             "schema_version": "netsec.runtime_config_status/1",
             "saved": saved_status,
             "active": {
                 "database": active_database.model_dump(mode="json"),
                 "embedding": active_embedding_status,
+                "vector_index": active_vector_index_status,
+                "reranker": active_reranker_status,
+                "search_index": active_search_index_status,
+                "knowledge_graph": active_knowledge_graph_status,
+                "object_storage": active_object_storage_status,
                 "system_config_path": str(active_system_config_store.config_path),
                 "system_secret_path": str(active_system_config_store.secret_path),
             },
-            "pending_restart": database_pending or embedding_pending,
+            "pending_restart": (
+                database_pending
+                or embedding_pending
+                or vector_index_pending
+                or reranker_pending
+                or search_index_pending
+                or knowledge_graph_pending
+                or object_storage_pending
+            ),
             "pending_sections": [
                 section
-                for section, pending in (("database", database_pending), ("embedding", embedding_pending))
+                for section, pending in (
+                    ("database", database_pending),
+                    ("embedding", embedding_pending),
+                    ("vector_index", vector_index_pending),
+                    ("reranker", reranker_pending),
+                    ("search_index", search_index_pending),
+                    ("knowledge_graph", knowledge_graph_pending),
+                    ("object_storage", object_storage_pending),
+                )
                 if pending
             ],
-            "reindex_required": embedding_pending or active_index_stale,
+            "reindex_required": (
+                embedding_pending
+                or vector_index_pending
+                or reranker_pending
+                or search_index_pending
+                or knowledge_graph_pending
+                or active_index_stale
+            ),
             "migration_required": (
                 (database_pending and saved_document.database.backend == "postgresql")
                 or (active_database.mode == "postgresql" and not active_database.pgvector_available)
@@ -5708,15 +6026,36 @@ def create_app(
                         or request.clear_database_password
                         or request.embedding_api_key
                         or request.clear_embedding_api_key
+                        or request.reranker_api_key
+                        or request.clear_reranker_api_key
+                        or request.search_index_password
+                        or request.clear_search_index_password
+                        or request.knowledge_graph_password
+                        or request.clear_knowledge_graph_password
+                        or request.object_storage_access_key
+                        or request.clear_object_storage_access_key
+                        or request.object_storage_secret_key
+                        or request.clear_object_storage_secret_key
                     ),
                 ),
+                ("vector_index", request.vector_index is not None and previous.vector_index != saved.vector_index),
+                ("reranker", request.reranker is not None and previous.reranker != saved.reranker),
+                ("search_index", request.search_index is not None and previous.search_index != saved.search_index),
+                ("knowledge_graph", request.knowledge_graph is not None and previous.knowledge_graph != saved.knowledge_graph),
+                ("object_storage", request.object_storage is not None and previous.object_storage != saved.object_storage),
             )
             if changed
         )
         return RuntimeConfigMutationResponse(
             saved=active_system_config_store.safe_status(saved),
-            restart_required=bool({"database", "embedding", "secrets"}.intersection(changed_sections)),
-            reindex_required="embedding" in changed_sections,
+            restart_required=bool(
+                {"database", "embedding", "vector_index", "reranker", "search_index", "knowledge_graph", "object_storage", "secrets"}.intersection(
+                    changed_sections
+                )
+            ),
+            reindex_required=bool(
+                {"embedding", "vector_index", "reranker", "search_index", "knowledge_graph"}.intersection(changed_sections)
+            ),
             migration_required="database" in changed_sections and saved.database.backend == "postgresql",
             changed_sections=changed_sections,
         )
@@ -5795,6 +6134,12 @@ def create_app(
                 dimension=request.embedding_dimension,
                 create_extension=request.create_pgvector_extension,
                 create_ann_index=request.create_ann_index,
+                algorithm=request.vector_index.algorithm,
+                hnsw_m=request.vector_index.hnsw_m,
+                hnsw_ef_construction=request.vector_index.hnsw_ef_construction,
+                hnsw_ef_search=request.vector_index.hnsw_ef_search,
+                ivfflat_lists=request.vector_index.ivfflat_lists,
+                ivfflat_probes=request.vector_index.ivfflat_probes,
             )
             return RuntimeConfigCheckResponse(
                 component="database",
@@ -5867,6 +6212,165 @@ def create_app(
                 details={
                     "provider": config.provider,
                     "model": config.model,
+                    "error_type": type(exc).__name__,
+                    "error": str(exc),
+                },
+            )
+
+    @app.post("/runtime-config/reranker:check", response_model=RuntimeConfigCheckResponse)
+    def check_runtime_reranker(request: RerankerConfigCheckRequest) -> RuntimeConfigCheckResponse:
+        config = request.reranker
+        if config.provider == "disabled":
+            return RuntimeConfigCheckResponse(
+                component="reranker",
+                status="warning",
+                message="Cross-encoder reranking is disabled; deterministic metadata reranking remains active.",
+                details={"provider": "disabled"},
+            )
+        environment = active_system_config_store.effective_environment()
+        if request.reranker_api_key and config.auth_env:
+            environment[config.auth_env] = request.reranker_api_key
+        try:
+            reranker = reranker_from_config(config, environ=environment)
+            if reranker is None:
+                raise RuntimeError("reranker provider was not created")
+            scores = reranker.rerank(
+                "NetSec Agent reranker connectivity probe",
+                (
+                    "NetSec Agent performs security knowledge retrieval.",
+                    "Unrelated cooking recipe.",
+                ),
+            )
+            return RuntimeConfigCheckResponse(
+                component="reranker",
+                status="ok",
+                message="Cross-encoder reranker endpoint and model are available.",
+                details={
+                    "provider": config.provider,
+                    "model": config.model,
+                    "scores": list(scores),
+                },
+            )
+        except Exception as exc:
+            return RuntimeConfigCheckResponse(
+                component="reranker",
+                status="failed",
+                message="Reranker probe failed.",
+                details={
+                    "provider": config.provider,
+                    "model": config.model,
+                    "error_type": type(exc).__name__,
+                    "error": str(exc),
+                },
+            )
+
+    @app.post("/runtime-config/search-index:check", response_model=RuntimeConfigCheckResponse)
+    def check_runtime_search_index(request: SearchIndexConfigCheckRequest) -> RuntimeConfigCheckResponse:
+        config = request.search_index
+        if config.provider == "disabled":
+            return RuntimeConfigCheckResponse(
+                component="search_index",
+                status="warning",
+                message="Production search index is disabled; SQL hybrid retrieval remains active.",
+                details={"provider": "disabled"},
+            )
+        password = request.search_index_password or active_system_config_store.effective_environment().get(
+            config.password_env
+        )
+        probe = OpenSearchKnowledgeIndex(
+            provider=config.provider,
+            base_url=config.base_url,
+            index_name=config.index_name,
+            username=config.username,
+            password=password,
+            verify_tls=config.verify_tls,
+            timeout_seconds=config.timeout_seconds,
+        ).probe()
+        return RuntimeConfigCheckResponse(
+            component="search_index",
+            status=probe.status,
+            message=probe.message,
+            details=probe.details,
+        )
+
+    @app.post("/runtime-config/knowledge-graph:check", response_model=RuntimeConfigCheckResponse)
+    def check_runtime_knowledge_graph(request: KnowledgeGraphConfigCheckRequest) -> RuntimeConfigCheckResponse:
+        config = request.knowledge_graph
+        if config.provider == "sql":
+            schema = active_knowledge_sql_store.schema_status() if active_knowledge_sql_store is not None else {}
+            graph_ready = bool(schema.get("knowledge_graph_ready"))
+            return RuntimeConfigCheckResponse(
+                component="knowledge_graph",
+                status="ok" if graph_ready else "warning",
+                message=(
+                    "SQL knowledge graph is available."
+                    if graph_ready
+                    else "SQL knowledge graph is pending database initialization."
+                ),
+                details={"provider": "sql", "knowledge_graph": schema.get("knowledge_graph", {})},
+            )
+        password = request.knowledge_graph_password or active_system_config_store.effective_environment().get(
+            config.password_env
+        )
+        probe = Neo4jKnowledgeGraph(
+            uri=config.uri,
+            database=config.database,
+            username=config.username,
+            password=password,
+            encrypted=config.encrypted,
+            timeout_seconds=config.timeout_seconds,
+        ).probe()
+        return RuntimeConfigCheckResponse(
+            component="knowledge_graph",
+            status=probe.status,
+            message=probe.message,
+            details=probe.details,
+        )
+
+    @app.post("/runtime-config/object-storage:check", response_model=RuntimeConfigCheckResponse)
+    def check_runtime_object_storage(
+        request: KnowledgeObjectStorageConfigCheckRequest,
+    ) -> RuntimeConfigCheckResponse:
+        config = request.object_storage
+        try:
+            if config.provider == "s3":
+                environment = active_system_config_store.effective_environment()
+                store = S3KnowledgeObjectStore(
+                    bucket=config.bucket,
+                    prefix=config.prefix,
+                    endpoint_url=config.endpoint_url,
+                    region_name=config.region_name,
+                    access_key_id=request.access_key or environment.get(config.access_key_env),
+                    secret_access_key=request.secret_key or environment.get(config.secret_key_env),
+                    secure=config.secure,
+                )
+            else:
+                root = Path(config.local_path).expanduser()
+                if not root.is_absolute():
+                    root = Path(__file__).resolve().parents[3] / root
+                store = LocalContentAddressedObjectStore(root)
+            probe_payload = b"netsec-knowledge-object-store-probe-v1"
+            reference = store.put_bytes(probe_payload, content_type="application/octet-stream", namespace="probes")
+            if store.read_bytes(reference.uri) != probe_payload:
+                raise RuntimeError("object storage read-after-write verification failed")
+            return RuntimeConfigCheckResponse(
+                component="object_storage",
+                status="ok",
+                message="Knowledge object storage passed content-addressed read/write verification.",
+                details={
+                    "provider": config.provider,
+                    "uri": reference.uri,
+                    "sha256": reference.sha256,
+                    "byte_size": reference.byte_size,
+                },
+            )
+        except Exception as exc:
+            return RuntimeConfigCheckResponse(
+                component="object_storage",
+                status="failed",
+                message="Knowledge object storage probe failed.",
+                details={
+                    "provider": config.provider,
                     "error_type": type(exc).__name__,
                     "error": str(exc),
                 },
@@ -6420,6 +6924,7 @@ def create_app(
                 knowledge_registry=active_knowledge_registry,
                 knowledge_sql_store=active_knowledge_sql_store,
                 knowledge_embedding_provider=active_knowledge_embedding_provider,
+                knowledge_catalog_store=active_knowledge_catalog_store,
                 tools_path=active_settings.tools_path,
                 mcp_servers_path=active_mcp_connector_store.catalog_path(),
             )
@@ -7241,6 +7746,7 @@ def create_app(
             knowledge_registry=active_knowledge_registry,
             knowledge_sql_store=active_knowledge_sql_store,
             knowledge_embedding_provider=active_knowledge_embedding_provider,
+            knowledge_catalog_store=active_knowledge_catalog_store,
             tools_path=active_settings.tools_path,
             mcp_servers_path=active_mcp_connector_store.catalog_path(),
         )
@@ -8319,20 +8825,375 @@ def create_app(
             )
         )
 
+    @app.get("/knowledge/sources/{source_id}", response_model=KnowledgeSourceDocumentResponse)
+    def load_knowledge_source_document(source_id: str) -> KnowledgeSourceDocumentResponse:
+        try:
+            return active_knowledge_catalog_store.load_source(source_id)
+        except FileNotFoundError as exc:
+            raise StarletteHTTPException(status_code=404, detail=str(exc)) from exc
+
     @app.get("/knowledge/index-runs", response_model=KnowledgeIndexRunListResponse)
     def list_knowledge_index_runs() -> KnowledgeIndexRunListResponse:
         if active_knowledge_sql_store is None:
             return KnowledgeIndexRunListResponse()
         return KnowledgeIndexRunListResponse(index_runs=active_knowledge_sql_store.list_index_runs())
 
+    @app.get("/knowledge/graph", response_model=KnowledgeGraphViewResponse)
+    def get_knowledge_graph(
+        source_id: str | None = None,
+        max_nodes: int = Query(default=300, ge=1, le=1000),
+        max_edges: int = Query(default=600, ge=1, le=2000),
+    ) -> KnowledgeGraphViewResponse:
+        if active_knowledge_sql_store is None:
+            return KnowledgeGraphViewResponse(metadata={"status": "sql_storage_unavailable"})
+        return active_knowledge_sql_store.graph_view(
+            source_id=source_id,
+            max_nodes=max_nodes,
+            max_edges=max_edges,
+        )
+
+    @app.get("/knowledge/graph/candidates", response_model=KnowledgeGraphCandidateListResponse)
+    def list_knowledge_graph_candidates(
+        source_id: str | None = None,
+        version: str | None = None,
+        status: KnowledgeGraphCandidateStatus | None = None,
+    ) -> KnowledgeGraphCandidateListResponse:
+        if active_knowledge_sql_store is None:
+            return KnowledgeGraphCandidateListResponse()
+        statuses = (status,) if status is not None else tuple(KnowledgeGraphCandidateStatus)
+        candidates = active_knowledge_sql_store.graph_candidate_records(
+            source_id=source_id,
+            version=version,
+            statuses=statuses,
+        )
+        counts = {
+            candidate_status.value: sum(1 for item in candidates if item.status is candidate_status)
+            for candidate_status in KnowledgeGraphCandidateStatus
+        }
+        return KnowledgeGraphCandidateListResponse(candidates=candidates, counts=counts)
+
+    @app.post(
+        "/knowledge/graph/candidates/{candidate_id}:review",
+        response_model=KnowledgeGraphCandidateReviewResponse,
+    )
+    def review_knowledge_graph_candidate(
+        candidate_id: str,
+        request: KnowledgeGraphCandidateReviewRequest,
+    ) -> KnowledgeGraphCandidateReviewResponse:
+        if active_knowledge_sql_store is None:
+            raise StarletteHTTPException(status_code=503, detail="SQL-backed Knowledge storage is unavailable.")
+        try:
+            candidate = active_knowledge_sql_store.review_graph_candidate(
+                candidate_id,
+                status=KnowledgeGraphCandidateStatus(request.status),
+                actor_id=request.actor_id,
+                reason=request.reason,
+            )
+            reindex = active_knowledge_catalog_store.reindex()
+            return KnowledgeGraphCandidateReviewResponse(candidate=candidate, reindex=reindex)
+        except FileNotFoundError as exc:
+            raise StarletteHTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise ContractViolation(str(exc)) from exc
+
+    @app.get(
+        "/knowledge/chunks/{source_id}/{version}/{chunk_id:path}",
+        response_model=KnowledgeChunkReadResponse,
+    )
+    def get_knowledge_chunk(
+        source_id: str,
+        version: str,
+        chunk_id: str,
+        include_expired: bool = False,
+    ) -> KnowledgeChunkReadResponse:
+        if active_knowledge_sql_store is None:
+            raise StarletteHTTPException(status_code=503, detail="SQL-backed Knowledge storage is unavailable.")
+        try:
+            return active_knowledge_sql_store.get_chunk(
+                source_id,
+                version,
+                chunk_id,
+                include_expired=include_expired,
+            )
+        except FileNotFoundError as exc:
+            raise StarletteHTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise ContractViolation(str(exc)) from exc
+
+    @app.get(
+        "/knowledge/sections/{source_id}/{version}/{parent_section_id:path}",
+        response_model=KnowledgeSectionReadResponse,
+    )
+    def get_knowledge_section(
+        source_id: str,
+        version: str,
+        parent_section_id: str,
+        max_chars: int = Query(default=12000, ge=1, le=200000),
+        include_expired: bool = False,
+    ) -> KnowledgeSectionReadResponse:
+        if active_knowledge_sql_store is None:
+            raise StarletteHTTPException(status_code=503, detail="SQL-backed Knowledge storage is unavailable.")
+        try:
+            return active_knowledge_sql_store.get_section(
+                source_id,
+                version,
+                parent_section_id,
+                max_chars=max_chars,
+                include_expired=include_expired,
+            )
+        except FileNotFoundError as exc:
+            raise StarletteHTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise ContractViolation(str(exc)) from exc
+
+    @app.post("/knowledge/graph:expand", response_model=KnowledgeGraphExpandResponse)
+    def expand_knowledge_graph(request: KnowledgeGraphExpandRequest) -> KnowledgeGraphExpandResponse:
+        if active_knowledge_sql_store is None:
+            raise StarletteHTTPException(status_code=503, detail="SQL-backed Knowledge storage is unavailable.")
+        return active_knowledge_sql_store.graph_expand(request)
+
+    @app.post("/knowledge/citations:verify", response_model=KnowledgeCitationVerificationResponse)
+    def verify_knowledge_citation(
+        request: KnowledgeCitationVerificationRequest,
+    ) -> KnowledgeCitationVerificationResponse:
+        if active_knowledge_sql_store is None:
+            raise StarletteHTTPException(status_code=503, detail="SQL-backed Knowledge storage is unavailable.")
+        return active_knowledge_sql_store.verify_citation(request)
+
+    @app.get("/knowledge/sources/{source_id}/metadata", response_model=KnowledgeDocumentMetadataResponse)
+    def get_knowledge_document_metadata(
+        source_id: str,
+        version: str | None = None,
+    ) -> KnowledgeDocumentMetadataResponse:
+        if active_knowledge_sql_store is None:
+            raise StarletteHTTPException(status_code=503, detail="SQL-backed Knowledge storage is unavailable.")
+        try:
+            return active_knowledge_sql_store.get_document_metadata(source_id, version)
+        except FileNotFoundError as exc:
+            raise StarletteHTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get("/knowledge/documents", response_model=KnowledgeDocumentListResponse)
+    def list_knowledge_documents() -> KnowledgeDocumentListResponse:
+        return _require_knowledge_document_service(active_knowledge_document_service).list_documents()
+
+    @app.get("/knowledge/documents/{document_id}", response_model=KnowledgeDocumentDetailResponse)
+    def get_knowledge_document(document_id: str) -> KnowledgeDocumentDetailResponse:
+        try:
+            return _require_knowledge_document_service(active_knowledge_document_service).detail(document_id)
+        except FileNotFoundError as exc:
+            raise StarletteHTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/knowledge/documents:upload", response_model=KnowledgeDocumentMutationResponse)
+    def upload_knowledge_document(
+        file: UploadFile = File(...),
+        actor_id: str = Form("operator"),
+        document_id: str | None = Form(None),
+        source_id: str | None = Form(None),
+        title: str | None = Form(None),
+        summary: str = Form(""),
+        tags: str = Form(""),
+        trust_level: str = Form(KnowledgeTrustLevel.OPERATOR_REVIEWED.value),
+    ) -> KnowledgeDocumentMutationResponse:
+        service = _require_knowledge_document_service(active_knowledge_document_service)
+        data = file.file.read()
+        if len(data) > 100 * 1024 * 1024:
+            raise ContractViolation("knowledge document exceeds the 100 MiB upload limit")
+        try:
+            result = service.enqueue(
+                KnowledgeDocumentUpload(
+                    data=data,
+                    filename=file.filename or "knowledge-document",
+                    content_type=file.content_type or "application/octet-stream",
+                    actor_id=actor_id,
+                    document_id=document_id,
+                    source_id=source_id,
+                    title=title,
+                    summary=summary,
+                    tags=tuple(item.strip().lower() for item in tags.split(",") if item.strip()),
+                    trust_level=KnowledgeTrustLevel(trust_level),
+                    metadata={"upload_channel": "web"},
+                )
+            )
+            if knowledge_maintenance_daemon is not None:
+                knowledge_maintenance_daemon.wake()
+            return result
+        except (FileNotFoundError, ValueError) as exc:
+            raise ContractViolation(str(exc)) from exc
+
+    @app.post("/knowledge/documents:url", response_model=KnowledgeDocumentMutationResponse)
+    def ingest_knowledge_url(request: KnowledgeUrlIngestRequest) -> KnowledgeDocumentMutationResponse:
+        service = _require_knowledge_document_service(active_knowledge_document_service)
+        try:
+            fetched = KnowledgeConditionalHttpFetcher().fetch(
+                request.url,
+                timeout_seconds=request.timeout_seconds,
+            )
+            content, content_type, final_url = fetched.data, fetched.content_type, fetched.final_url
+            parsed_url = urlparse(final_url)
+            filename = Path(parsed_url.path).name or "web-knowledge.html"
+            if "." not in filename and "html" in content_type:
+                filename += ".html"
+            result = service.enqueue(
+                KnowledgeDocumentUpload(
+                    data=content,
+                    filename=filename,
+                    content_type=content_type,
+                    actor_id=request.actor_id,
+                    document_id=request.document_id,
+                    source_id=request.source_id,
+                    title=request.title or final_url,
+                    tags=request.tags,
+                    source_type=KnowledgeSourceType.WEB,
+                    trust_level=KnowledgeTrustLevel.NETWORK_UNTRUSTED,
+                    uri=final_url,
+                    retrieved_at=datetime.now(timezone.utc),
+                    ttl_seconds=request.ttl_seconds,
+                    metadata={
+                        "upload_channel": "url",
+                        "requested_url": request.url,
+                        "final_url": final_url,
+                        "etag": fetched.etag,
+                        "last_modified": fetched.last_modified,
+                        "next_refresh_at": (
+                            datetime.now(timezone.utc) + timedelta(seconds=request.ttl_seconds)
+                        ).isoformat(),
+                        "stale_while_revalidate_seconds": max(3600, min(request.ttl_seconds, 86400)),
+                    },
+                )
+            )
+            if knowledge_maintenance_daemon is not None:
+                knowledge_maintenance_daemon.wake()
+            return result
+        except (httpx.HTTPError, FileNotFoundError, ValueError) as exc:
+            raise ContractViolation(str(exc)) from exc
+
+    @app.post("/knowledge/documents/{document_id}:status", response_model=KnowledgeDocumentRecord)
+    def update_knowledge_document_status(
+        document_id: str,
+        request: KnowledgeDocumentStatusUpdateRequest,
+    ) -> KnowledgeDocumentRecord:
+        try:
+            return _require_knowledge_document_service(active_knowledge_document_service).set_status(document_id, request)
+        except (FileNotFoundError, ValueError) as exc:
+            raise ContractViolation(str(exc)) from exc
+
+    @app.post("/knowledge/documents/{document_id}:rollback", response_model=KnowledgeDocumentMutationResponse)
+    def rollback_knowledge_document(
+        document_id: str,
+        request: KnowledgeDocumentRollbackRequest,
+    ) -> KnowledgeDocumentMutationResponse:
+        try:
+            return _require_knowledge_document_service(active_knowledge_document_service).rollback(document_id, request)
+        except (FileNotFoundError, ValueError) as exc:
+            raise ContractViolation(str(exc)) from exc
+
+    @app.post("/knowledge/documents/{document_id}:retry", response_model=KnowledgeDocumentMutationResponse)
+    def retry_knowledge_document(
+        document_id: str,
+        version: int | None = None,
+        actor_id: str = "operator",
+    ) -> KnowledgeDocumentMutationResponse:
+        try:
+            return _require_knowledge_document_service(active_knowledge_document_service).retry(
+                document_id,
+                version=version,
+                actor_id=actor_id,
+            )
+        except (FileNotFoundError, ValueError) as exc:
+            raise ContractViolation(str(exc)) from exc
+
+    @app.post("/knowledge/documents/{document_id}:refresh", response_model=KnowledgeDocumentRefreshResponse)
+    def refresh_knowledge_document(document_id: str) -> KnowledgeDocumentRefreshResponse:
+        if active_knowledge_refresh_service is None:
+            raise StarletteHTTPException(status_code=503, detail="Knowledge refresh requires SQL-backed document storage.")
+        try:
+            outcome = active_knowledge_refresh_service.refresh_url_document(document_id)
+            document = _require_knowledge_document_service(active_knowledge_document_service).detail(document_id).document
+            return KnowledgeDocumentRefreshResponse(outcome=outcome, document=document)
+        except FileNotFoundError as exc:
+            raise StarletteHTTPException(status_code=404, detail=str(exc)) from exc
+        except (httpx.HTTPError, ValueError, RuntimeError) as exc:
+            raise ContractViolation(str(exc)) from exc
+
+    @app.post("/knowledge/documents/{document_id}:refresh-control", response_model=KnowledgeDocumentRecord)
+    def control_knowledge_document_refresh(
+        document_id: str,
+        request: KnowledgeDocumentRefreshControlRequest,
+    ) -> KnowledgeDocumentRecord:
+        service = _require_knowledge_document_service(active_knowledge_document_service)
+        try:
+            service.document_store.touch_document_metadata(
+                document_id,
+                actor_id=request.actor_id,
+                metadata={
+                    "refresh_paused": request.paused,
+                    "refresh_pause_reason": request.reason or "",
+                    "refresh_pause_updated_at": datetime.now(timezone.utc).isoformat(),
+                },
+                event_type=(
+                    "knowledge.document.refresh_paused"
+                    if request.paused
+                    else "knowledge.document.refresh_resumed"
+                ),
+            )
+            return service.detail(document_id).document
+        except FileNotFoundError as exc:
+            raise StarletteHTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get("/knowledge/documents/{document_id}/preview", response_model=KnowledgeDocumentPreviewResponse)
+    def preview_knowledge_document(
+        document_id: str,
+        version: int | None = None,
+    ) -> KnowledgeDocumentPreviewResponse:
+        try:
+            return _require_knowledge_document_service(active_knowledge_document_service).preview(
+                document_id,
+                version=version,
+            )
+        except (FileNotFoundError, ValueError) as exc:
+            raise StarletteHTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get("/knowledge/documents/{document_id}/content")
+    def download_knowledge_document(
+        document_id: str,
+        version: int | None = None,
+    ) -> Response:
+        try:
+            record, content = _require_knowledge_document_service(active_knowledge_document_service).raw_content(
+                document_id,
+                version=version,
+            )
+        except (FileNotFoundError, ValueError) as exc:
+            raise StarletteHTTPException(status_code=404, detail=str(exc)) from exc
+        filename = quote(Path(record.original_filename).name, safe="")
+        return Response(
+            content=content,
+            media_type=record.content_type,
+            headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"},
+        )
+
     @app.post("/knowledge:search", response_model=KnowledgeSearchResponse)
     def search_knowledge(request: KnowledgeQuery) -> KnowledgeSearchResponse:
-        if active_knowledge_sql_store is not None and active_knowledge_sql_store.has_indexed_documents():
-            return active_knowledge_sql_store.search(
-                request,
-                embedding_provider=active_knowledge_embedding_provider,
-            )
-        return active_knowledge_registry.search(request)
+        return active_knowledge_catalog_store.search(request)
+
+    @app.post("/knowledge/evaluations:run", response_model=KnowledgeRetrievalEvaluationRecord)
+    def run_knowledge_retrieval_evaluation(
+        request: KnowledgeRetrievalEvaluationRequest,
+    ) -> KnowledgeRetrievalEvaluationRecord:
+        if active_knowledge_sql_store is None:
+            raise StarletteHTTPException(status_code=503, detail="Knowledge evaluation persistence requires SQL storage.")
+        record = evaluate_knowledge_retrieval(request, search=active_knowledge_catalog_store.search)
+        return active_knowledge_sql_store.save_retrieval_evaluation(record)
+
+    @app.get("/knowledge/evaluations", response_model=KnowledgeRetrievalEvaluationListResponse)
+    def list_knowledge_retrieval_evaluations(
+        limit: int = Query(default=50, ge=1, le=500),
+    ) -> KnowledgeRetrievalEvaluationListResponse:
+        if active_knowledge_sql_store is None:
+            return KnowledgeRetrievalEvaluationListResponse()
+        return KnowledgeRetrievalEvaluationListResponse(
+            evaluations=active_knowledge_sql_store.list_retrieval_evaluations(limit=limit)
+        )
 
     @app.post(
         "/engagements/{engagement_id}/knowledge/network-context:fetch",
@@ -8351,6 +9212,7 @@ def create_app(
                     request=request,
                     search=search,
                     catalog_store=active_knowledge_catalog_store,
+                    document_service=active_knowledge_document_service,
                 )
             )
         event = active_store.append_event(
@@ -8425,6 +9287,7 @@ def create_app(
             knowledge_registry=active_knowledge_registry,
             knowledge_sql_store=active_knowledge_sql_store,
             knowledge_embedding_provider=active_knowledge_embedding_provider,
+            knowledge_catalog_store=active_knowledge_catalog_store,
             tools_path=request.tools_path or active_settings.tools_path,
             mcp_servers_path=request.mcp_servers_path or active_mcp_connector_store.catalog_path(),
         )
@@ -8441,6 +9304,7 @@ def create_app(
             knowledge_registry=active_knowledge_registry,
             knowledge_sql_store=active_knowledge_sql_store,
             knowledge_embedding_provider=active_knowledge_embedding_provider,
+            knowledge_catalog_store=active_knowledge_catalog_store,
             tools_path=active_settings.tools_path,
             mcp_servers_path=active_mcp_connector_store.catalog_path(),
         )
@@ -8470,6 +9334,7 @@ def create_app(
             knowledge_registry=active_knowledge_registry,
             knowledge_sql_store=active_knowledge_sql_store,
             knowledge_embedding_provider=active_knowledge_embedding_provider,
+            knowledge_catalog_store=active_knowledge_catalog_store,
             tools_path=active_settings.tools_path,
             mcp_servers_path=active_mcp_connector_store.catalog_path(),
         )
@@ -8522,6 +9387,7 @@ def create_app(
             knowledge_registry=active_knowledge_registry,
             knowledge_sql_store=active_knowledge_sql_store,
             knowledge_embedding_provider=active_knowledge_embedding_provider,
+            knowledge_catalog_store=active_knowledge_catalog_store,
             tools_path=active_settings.tools_path,
             mcp_servers_path=active_mcp_connector_store.catalog_path(),
         )
@@ -8579,6 +9445,23 @@ def create_app(
     def reindex_knowledge(request: KnowledgeReindexRequest) -> KnowledgeReindexResponse:
         _ = request
         return active_knowledge_catalog_store.reindex()
+
+    @app.post("/knowledge/maintenance:run", response_model=KnowledgeMaintenanceRunResponse)
+    def run_knowledge_maintenance() -> KnowledgeMaintenanceRunResponse:
+        if active_knowledge_refresh_service is None:
+            raise StarletteHTTPException(status_code=503, detail="Knowledge maintenance requires SQL-backed document storage.")
+        recovered = active_knowledge_refresh_service.ingestion.recover_pending_jobs()
+        url_summary = active_knowledge_refresh_service.refresh_due_urls()
+        directory_summary = active_knowledge_refresh_service.scan_local_directory()
+        return KnowledgeMaintenanceRunResponse(
+            checked_count=url_summary.checked_count,
+            updated_count=url_summary.updated_count,
+            not_modified_count=url_summary.not_modified_count,
+            failed_count=url_summary.failed_count + directory_summary.failed_count,
+            directory_ingested_count=directory_summary.directory_ingested_count,
+            directory_disabled_count=directory_summary.directory_disabled_count,
+            recovered_job_count=len(recovered),
+        )
 
     @app.post("/engagements/{engagement_id}/passive-discovery:run", response_model=PassiveDiscoveryResponse)
     def run_passive_discovery(engagement_id: str, request: PassiveDiscoveryRequest) -> PassiveDiscoveryResponse:
@@ -8648,6 +9531,7 @@ def create_app(
             knowledge_registry=active_knowledge_registry,
             knowledge_sql_store=active_knowledge_sql_store,
             knowledge_embedding_provider=active_knowledge_embedding_provider,
+            knowledge_catalog_store=active_knowledge_catalog_store,
             tools_path=active_settings.tools_path,
             mcp_servers_path=active_mcp_connector_store.catalog_path(),
         )
@@ -9324,6 +10208,7 @@ def create_app(
                     knowledge_registry=active_knowledge_registry,
                     knowledge_sql_store=active_knowledge_sql_store,
                     knowledge_embedding_provider=active_knowledge_embedding_provider,
+                    knowledge_catalog_store=active_knowledge_catalog_store,
                     tools_path=active_settings.tools_path,
                     mcp_servers_path=active_mcp_connector_store.catalog_path(),
                 ).model_dump(mode="json")
@@ -9548,6 +10433,7 @@ def create_app(
         snapshot: AgentRuntimeSnapshot,
         session: AgentRuntimeSession,
         requested_task_id: str = "",
+        include_snapshot: bool = False,
     ) -> AgentRuntimeSessionCockpitResponse:
         events = active_store.list_events(engagement_id)
         tasks = _runtime_session_tasks(snapshot, session, include_child_tasks=True)
@@ -9689,7 +10575,7 @@ def create_app(
                 "graph_backend": graph_run.backend if graph_run is not None else "unknown",
                 "graph_checkpoint_durable": graph_run.checkpoint_durable if graph_run is not None else False,
             },
-            snapshot=snapshot,
+            snapshot=snapshot if include_snapshot else None,
         )
 
     def _runtime_session_focus_task(
@@ -9698,15 +10584,36 @@ def create_app(
         root_task_id: str = "",
         requested_task_id: str = "",
     ) -> AgentRuntimeTask:
+        product_tasks = tuple(
+            task for task in tasks if str(task.metadata.get("source") or "") != "derived_projection"
+        )
+        focus_tasks = product_tasks or tasks
+
+        def latest_successor(task_id: str) -> AgentRuntimeTask | None:
+            successors = [item for item in focus_tasks if item.source_task_id == task_id]
+            if not successors:
+                return None
+            return sorted(
+                successors,
+                key=lambda item: (item.attempt, item.updated_at, item.task_id),
+                reverse=True,
+            )[0]
+
         requested = requested_task_id.strip()
         if requested:
-            task = next((item for item in tasks if item.task_id == requested), None)
+            task = next((item for item in focus_tasks if item.task_id == requested), None)
+            if task is None:
+                task = next((item for item in tasks if item.task_id == requested), None)
             if task is None:
                 raise ContractViolation(f"task {requested} is not part of the selected runtime session")
-            return task
-        root = next((item for item in tasks if item.task_id == root_task_id), None)
+            if product_tasks and task not in product_tasks:
+                requested = ""
+            else:
+                return latest_successor(task.task_id) or task
+        root = next((item for item in focus_tasks if item.task_id == root_task_id), None)
         if root is not None:
-            return root
+            return latest_successor(root.task_id) or root
+        superseded_task_ids = {task.source_task_id for task in focus_tasks if task.source_task_id}
         status_order = {
             "running": 0,
             "waiting_user": 1,
@@ -9719,8 +10626,9 @@ def create_app(
             "cancelled": 8,
         }
         return sorted(
-            tasks,
+            focus_tasks,
             key=lambda task: (
+                task.task_id in superseded_task_ids,
                 status_order.get(task.status, 50),
                 -task.priority,
                 -task.updated_at.timestamp(),
@@ -9843,8 +10751,27 @@ def create_app(
     ) -> tuple[AgentActionCandidate, ...]:
         task_ids = {task.task_id for task in tasks}
         task_plan_ids = {f"runtime-task:{task_id}" for task_id in task_ids}
+        conversation_id = session.conversation_id or session.session_id
         session_actions: list[AgentActionCandidate] = []
         for candidate in collect_agent_action_candidates(events):
+            # Product lineage is authoritative. A Host fork intentionally
+            # shares source_run_id with its parent, so run-only matching would
+            # leak the parent's Human Gate into the new Conversation.
+            if candidate.mission_id and session.mission_id and candidate.mission_id != session.mission_id:
+                continue
+            if candidate.conversation_id:
+                if candidate.conversation_id != conversation_id:
+                    continue
+                if candidate.graph_run_id and session.graph_run_id and candidate.graph_run_id != session.graph_run_id:
+                    continue
+                session_actions.append(candidate)
+                continue
+            if candidate.graph_run_id:
+                if candidate.graph_run_id == session.graph_run_id:
+                    session_actions.append(candidate)
+                continue
+            # Only legacy/system candidates without Conversation or Graph
+            # identity may fall back to internal task/run correlation.
             if candidate.source_plan_id in task_plan_ids:
                 session_actions.append(candidate)
                 continue
@@ -11708,6 +12635,18 @@ def create_app(
         return result
 
     def _build_runtime_task_agent_context(engagement_id: str, task: AgentRuntimeTask) -> AgentContextResponse:
+        previous_framework = (
+            task.metadata.get("framework_context_assembly_summary")
+            if isinstance(task.metadata.get("framework_context_assembly_summary"), dict)
+            else {}
+        )
+        previous_retrieval_guard = (
+            task.metadata.get("knowledge_retrieval_guard")
+            if isinstance(task.metadata.get("knowledge_retrieval_guard"), dict)
+            else previous_framework.get("retrieval_guard")
+            if isinstance(previous_framework.get("retrieval_guard"), dict)
+            else {}
+        )
         return _build_agent_context_response(
             engagement_id,
             AgentContextRequest(
@@ -11722,6 +12661,7 @@ def create_app(
                 max_skill_recommendations=6,
                 include_untrusted_knowledge=True,
                 include_expired_knowledge=False,
+                retrieval_guard=dict(previous_retrieval_guard or {}),
             ),
             store=active_store,
             model_config_store=active_model_config_store,
@@ -11729,6 +12669,7 @@ def create_app(
             knowledge_registry=active_knowledge_registry,
             knowledge_sql_store=active_knowledge_sql_store,
             knowledge_embedding_provider=active_knowledge_embedding_provider,
+            knowledge_catalog_store=active_knowledge_catalog_store,
             tools_path=active_settings.tools_path,
             mcp_servers_path=active_mcp_connector_store.catalog_path(),
         )
@@ -11837,6 +12778,7 @@ def create_app(
                 "deferred_policy": _compact_event_text(compression.get("deferred_policy"), 360),
                 "cache_keys": list(compression.get("cache_keys") or ())[:12],
             },
+            "retrieval_guard": assembly.retrieval_guard.model_dump(mode="json"),
             "warnings": list(assembly.warnings[:12]),
         }
 
@@ -12960,7 +13902,11 @@ def create_app(
                 or event.graph_run_id == task.graph_run_id
             )
         )
-        tool_result_envelopes = tuple(context.tool_result_envelopes)
+        all_tool_result_envelopes = tuple(context.tool_result_envelopes)
+        tool_result_envelopes = tuple(
+            envelope for envelope in all_tool_result_envelopes if envelope.information_source == "observation"
+        )
+        knowledge_result_envelope_count = len(all_tool_result_envelopes) - len(tool_result_envelopes)
         tool_result_envelope_refs = tuple(envelope.envelope_id for envelope in tool_result_envelopes)
         tool_result_resource_refs = _host_stage_tool_result_resource_refs(tool_result_envelopes)
         tool_result_level_counts: dict[str, int] = {}
@@ -12992,6 +13938,8 @@ def create_app(
         )
         judge_feedback = {
             "schema_version": "netsec.evidence_judge_feedback/1",
+            "accepted_information_source": "observation",
+            "knowledge_context_envelope_count": knowledge_result_envelope_count,
             "tool_result_envelope_refs": list(tool_result_envelope_refs[:24]),
             "tool_result_resource_refs": list(tool_result_resource_refs[:24]),
             "tool_result_level_counts": tool_result_level_counts,
@@ -13022,6 +13970,7 @@ def create_app(
                 "host_evidence_ref_count": host_evidence_count,
                 "host_run_count": len(host_runs),
                 "tool_result_envelope_count": len(tool_result_envelopes),
+                "knowledge_context_envelope_count": knowledge_result_envelope_count,
                 "tool_result_resource_ref_count": len(tool_result_resource_refs),
                 "judge_feedback": judge_feedback,
                 "stage1_candidate_without_evidence_count": len(stage1_candidate_without_refs),
@@ -13032,6 +13981,7 @@ def create_app(
             summary=(
                 f"Evidence Judge reviewed {web_evidence_count} Web evidence ref(s), "
                 f"{host_evidence_count} Host event evidence ref(s), {len(tool_result_envelopes)} tool observation envelope(s), "
+                f"{knowledge_result_envelope_count} Knowledge context envelope(s), "
                 f"and {len(host_runs)} Host run(s)."
             ),
             next_action=(
@@ -13055,6 +14005,7 @@ def create_app(
                 "host_evidence_ref_count": host_evidence_count,
                 "host_run_count": len(host_runs),
                 "tool_result_envelope_count": len(tool_result_envelopes),
+                "knowledge_context_envelope_count": knowledge_result_envelope_count,
                 "tool_result_resource_ref_count": len(tool_result_resource_refs),
                 "stale_or_superseded_tool_result_count": len(stale_or_superseded),
                 "stage1_candidate_without_evidence_count": len(stage1_candidate_without_refs),
@@ -13459,6 +14410,9 @@ def create_app(
             run_id=record.run_id,
             request=HostStageRunRequest(
                 actor_id=actor_id,
+                # Run bootstrap plus the first graph-released worker node.
+                # The second handler only marks that node ready and returns
+                # `waiting_worker`; it never runs target-facing work itself.
                 max_nodes=2,
                 require_langgraph=True,
                 start_node="auto" if resume_checkpoint_id else record.graph_entrypoint,
@@ -13642,6 +14596,7 @@ def create_app(
                 knowledge_registry=active_knowledge_registry,
                 knowledge_sql_store=active_knowledge_sql_store,
                 knowledge_embedding_provider=active_knowledge_embedding_provider,
+                knowledge_catalog_store=active_knowledge_catalog_store,
                 tools_path=active_settings.tools_path,
                 mcp_servers_path=active_mcp_connector_store.catalog_path(),
             )
@@ -13937,7 +14892,7 @@ def create_app(
                     }
                 )
             executed_count = 0
-            run_status: Literal["completed", "interrupted", "blocked", "failed"] = "completed"
+            run_status: Literal["completed", "interrupted", "waiting_worker", "blocked", "failed"] = "completed"
             for event in compiled_graph.stream(graph_input, config=stream_config, stream_mode="updates"):
                 if not isinstance(event, dict) or not event:
                     continue
@@ -13966,7 +14921,39 @@ def create_app(
                         graph_run_id=current_state.graph_run_id,
                         payload={"action_request": action_request.model_dump(mode="json")},
                     )
-                    execution_events.append(action_event)
+                    gate_task = _host_stage_runtime_task_for_node(
+                        engagement_id,
+                        run_id,
+                        interrupt_node_id,
+                    )
+                    gate_task_event = None
+                    if gate_task is not None:
+                        gate_task_event = active_store.append_event(
+                            engagement_id,
+                            event_type="agent_runtime.task_updated",
+                            actor="agent_runtime",
+                            run_id=run_id,
+                            mission_id=gate_task.mission_id,
+                            conversation_id=gate_task.conversation_id,
+                            graph_run_id=gate_task.graph_run_id,
+                            payload={
+                                "task_id": gate_task.task_id,
+                                "update": {
+                                    "status": "waiting_user",
+                                    "next_action": action_request.proposed_action,
+                                    "blockers": ["langgraph_human_gate_pending"],
+                                    "metadata": {
+                                        "langgraph_gate_owned": True,
+                                        "pending_action_request_id": action_request.action_request_id,
+                                        "pending_gate_type": action_request.gate_type,
+                                        "pending_interrupt_id": str(interrupt_payload.get("interrupt_id") or ""),
+                                    },
+                                },
+                            },
+                        )
+                    execution_events.extend(
+                        event for event in (action_event, gate_task_event) if event is not None
+                    )
                     execution_records.append(
                         HostStageNodeExecutionRecord(
                             node_id=interrupt_node_id,
@@ -13974,7 +14961,9 @@ def create_app(
                             status="waiting_user",
                             summary=action_request.proposed_action,
                             next_action="Review the pending action in the conversation or task center.",
-                            event_ids=(action_event.event_id,),
+                            event_ids=tuple(
+                                event.event_id for event in (action_event, gate_task_event) if event is not None
+                            ),
                         )
                     )
                     run_status = "interrupted"
@@ -13985,7 +14974,14 @@ def create_app(
                 task = _host_stage_runtime_task_for_node(engagement_id, run_id, node_id)
                 report_events: tuple[AgentEvent, ...] = ()
                 report_id = ""
-                if task is not None and execution is not None:
+                coordinator_only = bool(
+                    execution is not None
+                    and (
+                        execution.metadata.get("awaiting_agent_worker")
+                        or execution.metadata.get("real_tool_loop_consumed_by_host_graph")
+                    )
+                )
+                if task is not None and execution is not None and not coordinator_only:
                     report = report_engagement_agent_runtime_worker_result(
                         engagement_id,
                         task.task_id,
@@ -14063,6 +15059,9 @@ def create_app(
                 snapshot = compiled_graph.get_state(stream_config)
                 snapshot_config = getattr(snapshot, "config", {}) or {}
                 checkpoint_id = str((snapshot_config.get("configurable") or {}).get("checkpoint_id") or checkpoint_id)
+                if execution is not None and execution.metadata.get("awaiting_agent_worker"):
+                    run_status = "waiting_worker"
+                    break
                 if execution is not None and execution.status in {"waiting_user", "blocked", "failed", "deferred"}:
                     run_status = "interrupted" if execution.status in {"waiting_user", "deferred"} else execution.status  # type: ignore[assignment]
                     break
@@ -14070,7 +15069,11 @@ def create_app(
                     run_status = "completed"
                     break
                 if executed_count >= request.max_nodes:
-                    run_status = "blocked"
+                    # A bounded coordinator turn is normal in the durable
+                    # Worker/Graph handshake.  It is not a Host failure: the
+                    # next graph-released runtime node will be claimed by the
+                    # Agent Worker on the following tick.
+                    run_status = "waiting_worker"
                     break
         except AgentFrameworkDependencyError as exc:
             event = active_store.append_event(
@@ -14208,7 +15211,14 @@ def create_app(
             return requested_node if requested_node in node_ids else graph.entrypoint
         latest_node = str(state.metadata.get("latest_host_stage_node") or "").strip()
         latest_status = str(state.metadata.get("latest_host_stage_node_status") or "").strip()
-        if latest_node in node_ids and latest_status in {"waiting_user", "deferred", "blocked", "failed", "running"}:
+        if latest_node in node_ids and latest_status in {
+            "waiting_user",
+            "waiting_worker",
+            "deferred",
+            "blocked",
+            "failed",
+            "running",
+        }:
             return latest_node
         if latest_node in node_ids and state.status in {"running", "repairing"}:
             return latest_node
@@ -14230,6 +15240,7 @@ def create_app(
         existing = _existing_host_stage_runtime_tasks(engagement_id, run_id)
         root_task = _host_stage_root_runtime_task(snapshot, run_id)
         created_events: list[AgentEvent] = []
+        updated_events: list[AgentEvent] = []
         created_task_ids: list[str] = []
         reused_task_ids: list[str] = []
         for spec in _host_stage_runtime_task_specs(
@@ -14244,6 +15255,42 @@ def create_app(
             existing_task = existing.get(str(spec.metadata.get("host_stage_dedupe_key") or ""))
             if existing_task is not None:
                 reused_task_ids.append(existing_task.task_id)
+                # Nodes are materialized up front for visibility, but a planned
+                # node becomes claimable only after the graph state proves its
+                # prerequisites.  This is the release handshake between
+                # LangGraph and the production Agent Worker.
+                if (
+                    existing_task.lease is None
+                    and existing_task.status in {"planned", "ready"}
+                    and spec.status != "planned"
+                    and spec.status != existing_task.status
+                ):
+                    updated_events.append(
+                        active_store.append_event(
+                            engagement_id,
+                            event_type="agent_runtime.task_updated",
+                            actor=actor_id,
+                            run_id=run_id,
+                            mission_id=existing_task.mission_id,
+                            conversation_id=existing_task.conversation_id,
+                            graph_run_id=existing_task.graph_run_id,
+                            payload={
+                                "task_id": existing_task.task_id,
+                                "update": {
+                                    "status": spec.status,
+                                    "priority": spec.priority,
+                                    "next_action": spec.next_action,
+                                    "blockers": list(spec.blockers),
+                                    "context_fingerprint": spec.context_fingerprint,
+                                    "metadata": {
+                                        "host_stage_phase": state.state.phase,
+                                        "host_stage_status": state.state.status,
+                                        "graph_released": spec.status == "ready",
+                                    },
+                                },
+                            },
+                        )
+                    )
                 continue
             created_task_ids.append(spec.task_id)
             created_events.append(
@@ -14300,7 +15347,7 @@ def create_app(
             state=_build_host_stage_framework_state(engagement_id, run_id),
             created_task_ids=tuple(created_task_ids),
             reused_task_ids=tuple(reused_task_ids),
-            events=(*created_events, summary_event),
+            events=(*created_events, *updated_events, summary_event),
             agent_context_file=context_file,
             host_stage_context_file=stage_context_file,
             agent_context_fingerprint=context_fingerprint,
@@ -14308,6 +15355,7 @@ def create_app(
             metrics={
                 "created_task_count": len(created_task_ids),
                 "reused_task_count": len(reused_task_ids),
+                "updated_task_count": len(updated_events),
                 "host_stage_node_count": len(build_host_pentest_graph_spec().nodes),
                 "agent_context_file_refreshed": bool(context_file),
                 "host_stage_context_file_written": bool(stage_context_file),
@@ -14345,6 +15393,7 @@ def create_app(
             knowledge_registry=active_knowledge_registry,
             knowledge_sql_store=active_knowledge_sql_store,
             knowledge_embedding_provider=active_knowledge_embedding_provider,
+            knowledge_catalog_store=active_knowledge_catalog_store,
             tools_path=active_settings.tools_path,
             mcp_servers_path=active_mcp_connector_store.catalog_path(),
         )
@@ -14410,7 +15459,14 @@ def create_app(
             else {}
         )
         tool_loop_summary = _host_stage_tool_loop_summary(host_events)
-        if latest_node_id and latest_node_status in {"waiting_user", "deferred", "blocked", "failed", "running"}:
+        if latest_node_id and latest_node_status in {
+            "waiting_user",
+            "waiting_worker",
+            "deferred",
+            "blocked",
+            "failed",
+            "running",
+        }:
             phase = latest_node_id
         if pending_action_request is not None:
             phase = str(
@@ -14422,6 +15478,8 @@ def create_app(
         status = _host_stage_status(host_run, recovery)
         if pending_action_request is not None:
             status = "waiting_user"
+        elif latest_node_status == "waiting_worker":
+            status = "running"
         elif latest_node_status == "deferred":
             status = "repairing"
         elif latest_node_status in {"blocked", "failed"}:
@@ -14668,6 +15726,13 @@ def create_app(
                     metadata={
                         "source": "host_stage_langgraph_materializer",
                         "execution_owner": "agent_worker",
+                        # Pure Human Gate nodes are owned entirely by
+                        # LangGraph. L4/L5 are different: LangGraph owns the
+                        # approval, then the Agent Worker owns the actual tool
+                        # loop after the gate is resolved.
+                        "langgraph_gate_owned": node.kind == "human_gate",
+                        "langgraph_gate_required": node.node_id
+                        in {"l4_control_validation", "l5_impact_validation"},
                         "host_stage_node": node.node_id,
                         "host_stage_node_title": node.title,
                         "host_graph_id": graph.graph_id,
@@ -14890,7 +15955,11 @@ def create_app(
             pending_gate_ids = tuple(state.pending_gate_ids)
         return {
             "phase": node_id,
-            "status": _host_stage_status_from_worker_status(execution.status),
+            "status": (
+                "running"
+                if execution.metadata.get("awaiting_agent_worker")
+                else _host_stage_status_from_worker_status(execution.status)
+            ),
             "service_finding_refs": list(
                 _dedupe_preserve_order(
                     (*state.service_finding_refs, *_strings_from_any(execution.metadata.get("service_finding_refs")))
@@ -15006,6 +16075,86 @@ def create_app(
         if not candidates:
             return None
         return sorted(candidates, key=lambda task: (task.updated_at, task.created_at, task.task_id), reverse=True)[0]
+
+    def _host_stage_node_waits_for_agent_worker(
+        *,
+        node_id: str,
+        task: AgentRuntimeTask | None,
+        stage_state: HostPentestStageState,
+        approved_gate_ids: tuple[str, ...],
+    ) -> bool:
+        if task is None or node_id == "host_context_bootstrap":
+            return False
+        metadata = task.metadata if isinstance(task.metadata, dict) else {}
+        if str(metadata.get("execution_owner") or "agent_worker") != "agent_worker":
+            return False
+        if bool(metadata.get("langgraph_gate_owned")):
+            return False
+        if bool(metadata.get("langgraph_gate_required")):
+            approved = set(_strings_from_any(approved_gate_ids))
+            aliases = {node_id, f"{stage_state.host_run_id}:{node_id}"}
+            if stage_state.risk_mode == "manual_review" and not aliases.intersection(approved):
+                return False
+        return task.status in {"planned", "ready", "running"}
+
+    def _release_host_stage_node_to_agent_worker(
+        *,
+        engagement_id: str,
+        run_id: str,
+        node_id: str,
+        task: AgentRuntimeTask | None,
+        actor_id: str,
+        stage_state: HostPentestStageState,
+        approved_gate_ids: tuple[str, ...],
+    ) -> AgentEvent | None:
+        """Make the one node reached by LangGraph eligible for the Worker.
+
+        Materialized Host nodes are an inspectable durable board, not a queue
+        of independently runnable work.  Releasing them from their inferred
+        evidence state let the embedded Worker race ahead to later nodes.
+        Only the graph handler for the current node may change `planned` to
+        `ready`.
+        """
+
+        if task is None or node_id == "host_context_bootstrap":
+            return None
+        if task.status != "planned" or task.lease is not None:
+            return None
+        task_metadata = task.metadata if isinstance(task.metadata, dict) else {}
+        conditional_gate_resolved = bool(task_metadata.get("langgraph_gate_required")) and (
+            stage_state.risk_mode != "manual_review"
+            or bool(
+                {node_id, f"{stage_state.host_run_id}:{node_id}"}.intersection(
+                    set(_strings_from_any(approved_gate_ids))
+                )
+            )
+        )
+        return active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.task_updated",
+            actor=actor_id,
+            run_id=run_id,
+            mission_id=task.mission_id,
+            conversation_id=task.conversation_id,
+            graph_run_id=task.graph_run_id,
+            payload={
+                "task_id": task.task_id,
+                "update": {
+                    "status": "ready",
+                    "next_action": (
+                        "Run this graph-released Host node through the production Agent Worker "
+                        "and retain its structured tool-loop observation."
+                    ),
+                    "blockers": [],
+                    "metadata": {
+                        "graph_released": True,
+                        "graph_released_node": node_id,
+                        "langgraph_gate_resolved": conditional_gate_resolved,
+                        "approved_gate_consumed": conditional_gate_resolved,
+                    },
+                },
+            },
+        )
 
     def _latest_host_stage_tool_loop_progress_event(
         *,
@@ -15172,6 +16321,56 @@ def create_app(
         host_run = active_store.get_host_run(engagement_id, run_id)
         context_summary = _host_stage_context_summary(stage_state)
         node = _host_stage_graph_node(node_id)
+        node_task = _host_stage_runtime_task_for_node(engagement_id, run_id, node_id)
+        if _host_stage_node_waits_for_agent_worker(
+            node_id=node_id,
+            task=node_task,
+            stage_state=stage_state,
+            approved_gate_ids=approved_gate_ids,
+        ):
+            release_event = _release_host_stage_node_to_agent_worker(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                node_id=node_id,
+                task=node_task,
+                actor_id=actor_id,
+                stage_state=stage_state,
+                approved_gate_ids=approved_gate_ids,
+            )
+            worker_status = node_task.status if node_task is not None else "planned"
+            worker_active = bool(node_task is not None and node_task.lease is not None)
+            return _host_stage_node_execution(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                node_id=node_id,
+                actor_id=actor_id,
+                status="waiting_worker",
+                summary=(
+                    f"Host {node_id} is {'executing' if worker_active else 'queued'} for the production Agent Worker; "
+                    "LangGraph is waiting for its real Tool Loop observation."
+                ),
+                next_action=(
+                    "Wait for the current Agent Worker node to report its structured tool result, then resume the Host graph "
+                    "from this checkpoint."
+                ),
+                metrics={
+                    **context_summary,
+                    "waiting_for_agent_worker": True,
+                    "worker_task_status": worker_status,
+                    "worker_task_leased": worker_active,
+                },
+                metadata={
+                    "awaiting_agent_worker": True,
+                    "worker_task_id": node_task.task_id if node_task is not None else "",
+                    "worker_task_status": "ready" if release_event is not None else worker_status,
+                    "worker_task_leased": worker_active,
+                    "graph_released": release_event is not None,
+                    "skip_projection": True,
+                    "skip_reflection": True,
+                    "skip_agent_action_candidate": True,
+                },
+                extra_events=(release_event,) if release_event is not None else (),
+            )
         agent_execution_envelope = _host_stage_agent_execution_envelope(
             node=node,
             state=stage_state,
@@ -16200,6 +17399,10 @@ def create_app(
                 item.model_dump(mode="json") for item in (agent_context.forced_skill_contents if agent_context else ())
             ),
             task_metadata=task_metadata or {},
+            response_language=(agent_context.prompt_brief.response_language if agent_context else "en-US"),
+            response_language_instruction=(
+                agent_context.prompt_brief.response_language_instruction if agent_context else ""
+            ),
         )
 
     @app.post("/engagements/{engagement_id}/host-runs/{run_id}:start", response_model=HostRunStartResponse)
@@ -17285,6 +18488,8 @@ def _tool_result_matches_context(
 def _tool_result_envelope_summary(envelope: ToolResultEnvelope) -> dict[str, Any]:
     return {
         "schema_version": "netsec.tool_result_envelope_summary/1",
+        "information_source": envelope.information_source,
+        "evidence_eligible": envelope.information_source == "observation",
         "envelope_id": envelope.envelope_id,
         "run_id": envelope.run_id,
         "tool_id": envelope.tool_id,
@@ -17670,6 +18875,7 @@ def _build_agent_context_response(
     knowledge_registry: KnowledgeRegistry,
     knowledge_sql_store: KnowledgeSqlCatalogStore | None,
     knowledge_embedding_provider: Any | None,
+    knowledge_catalog_store: KnowledgeCatalogStore | None = None,
     tools_path: str = "configs/tools.example.yaml",
     mcp_servers_path: str = "configs/mcp_servers.example.yaml",
 ) -> AgentContextResponse:
@@ -17817,6 +19023,7 @@ def _build_agent_context_response(
         knowledge_registry=knowledge_registry,
         knowledge_sql_store=knowledge_sql_store,
         knowledge_embedding_provider=knowledge_embedding_provider,
+        knowledge_catalog_store=knowledge_catalog_store,
     )
     selected_knowledge_refs, _selection_event = _mission_knowledge_selection(
         events,
@@ -17957,6 +19164,7 @@ def _build_agent_context_response(
         "guidance_policy": guidance_policy.model_dump(mode="json"),
         "prompt_brief": prompt_brief.model_dump(mode="json"),
         "runtime_context": runtime_context.model_dump(mode="json"),
+        "retrieval_guard": effective_request.retrieval_guard,
     }
     context_fingerprint = _agent_context_fingerprint(payload_for_hash)
     runtime_context = runtime_context.model_copy(update={"context_fingerprint": context_fingerprint})
@@ -17981,6 +19189,7 @@ def _build_agent_context_response(
         conversation_memory=conversation_memory,
         tool_result_envelopes=tool_result_envelopes,
         context_cache_key=intake_history.context_cache.cache_key,
+        retrieval_guard=effective_request.retrieval_guard,
     )
     if framework_context_assembly is not None:
         runtime_context_payload["framework_context_assembly"] = framework_context_assembly.model_dump(mode="json")
@@ -18046,6 +19255,7 @@ def _build_framework_context_assembly(
     conversation_memory: ConversationMemorySnapshot,
     tool_result_envelopes: tuple[ToolResultEnvelope, ...],
     context_cache_key: str,
+    retrieval_guard: dict[str, Any],
 ) -> AgentContextAssemblyOutput | None:
     try:
         selected_asset_ids = {asset.asset_id for asset in target_assets}
@@ -18179,6 +19389,7 @@ def _build_framework_context_assembly(
                 "available_skill_catalog": [item.model_dump(mode="json") for item in available_skill_catalog],
                 "forced_skill_contents": [item.model_dump(mode="json") for item in forced_skill_contents],
                 "conversation_memory_refs": memory_refs,
+                "retrieval_guard": retrieval_guard,
             }
         )
         return AgentContextAssemblyOutput.model_validate(output)
@@ -18538,7 +19749,10 @@ def _search_agent_knowledge(
     knowledge_registry: KnowledgeRegistry,
     knowledge_sql_store: KnowledgeSqlCatalogStore | None,
     knowledge_embedding_provider: Any | None,
+    knowledge_catalog_store: KnowledgeCatalogStore | None = None,
 ) -> tuple[KnowledgeSearchHit, ...]:
+    if knowledge_catalog_store is not None:
+        return knowledge_catalog_store.search(query).hits
     if knowledge_sql_store is not None and knowledge_sql_store.has_indexed_documents():
         return knowledge_sql_store.search(query, embedding_provider=knowledge_embedding_provider).hits
     return knowledge_registry.search(query).hits
@@ -18593,9 +19807,72 @@ def _persist_network_context_results(
     request: KnowledgeOnlineSearchRequest,
     search: KnowledgeOnlineSearchGatewayResponse,
     catalog_store: KnowledgeCatalogStore,
+    document_service: KnowledgeDocumentIngestionService | None = None,
 ) -> tuple[KnowledgeCatalogEntry, ...]:
     entries: list[KnowledgeCatalogEntry] = []
     for result in search.results:
+        metadata = {
+            **result.metadata,
+            "network_context_result_id": result.result_id,
+            "network_context_provider": result.provider,
+            "network_context_rank": result.rank,
+            "network_context_query_sha256": hashlib.sha256(search.query.encode("utf-8")).hexdigest(),
+            "network_context_reason": request.reason[:300],
+            "agent_network_proposal": True,
+        }
+        tags = tuple(
+            sorted(
+                {
+                    "network-context",
+                    "direct-http",
+                    "network-untrusted",
+                    result.provider,
+                    *request.tags,
+                }
+            )
+        )
+        if document_service is not None:
+            mutation = document_service.ingest(
+                KnowledgeDocumentUpload(
+                    data=result.body_markdown.encode("utf-8"),
+                    filename=f"{result.source_id}.md",
+                    content_type="text/markdown; charset=utf-8",
+                    actor_id=request.actor_id,
+                    document_id=result.source_id,
+                    source_id=result.source_id,
+                    title=result.title,
+                    summary=result.snippet or f"Direct HTTP network context for {search.query}",
+                    tags=tags,
+                    source_type=KnowledgeSourceType.WEB,
+                    source_status=request.status,
+                    trust_level=KnowledgeTrustLevel.NETWORK_UNTRUSTED,
+                    applies_to=request.applies_to,
+                    uri=result.url,
+                    retrieved_at=result.retrieved_at,
+                    ttl_seconds=result.ttl_seconds,
+                    metadata=metadata,
+                )
+            )
+            if mutation.version.status is KnowledgeDocumentStatus.FAILED:
+                raise ValueError(
+                    mutation.version.error_message
+                    or f"network Knowledge ingestion failed for {result.source_id}"
+                )
+            entry = next(
+                (
+                    item
+                    for item in catalog_store.list_catalog(
+                        statuses=tuple(KnowledgeStatus),
+                        include_expired=True,
+                    )
+                    if item.source.source_id == result.source_id
+                ),
+                None,
+            )
+            if entry is None:
+                raise RuntimeError(f"published network Knowledge source {result.source_id!r} is missing")
+            entries.append(entry)
+            continue
         entries.append(
             catalog_store.upsert_source(
                 KnowledgeSourceUpsertRequest(
@@ -18611,26 +19888,9 @@ def _persist_network_context_results(
                     retrieved_at=result.retrieved_at,
                     ttl_seconds=result.ttl_seconds,
                     summary=result.snippet or f"Direct HTTP network context for {search.query}",
-                    tags=tuple(
-                        sorted(
-                            {
-                                "network-context",
-                                "direct-http",
-                                "network-untrusted",
-                                result.provider,
-                                *request.tags,
-                            }
-                        )
-                    ),
+                    tags=tags,
                     applies_to=request.applies_to,
-                    metadata={
-                        **result.metadata,
-                        "network_context_result_id": result.result_id,
-                        "network_context_provider": result.provider,
-                        "network_context_rank": result.rank,
-                        "network_context_query_sha256": hashlib.sha256(search.query.encode("utf-8")).hexdigest(),
-                        "network_context_reason": request.reason[:300],
-                    },
+                    metadata=metadata,
                     replace_existing=True,
                 )
             )
@@ -19730,6 +20990,8 @@ def _derive_l3_candidate_refs(
     for judgement in request.evidence_judgements:
         if not isinstance(judgement, dict):
             continue
+        if str(judgement.get("information_source") or "").lower() != "observation":
+            continue
         level = str(judgement.get("level") or judgement.get("evidence_level") or "").lower()
         status = str(judgement.get("status") or judgement.get("decision") or "").lower()
         ref = str(judgement.get("ref") or judgement.get("evidence_id") or judgement.get("finding_id") or "").strip()
@@ -20250,6 +21512,8 @@ def _derive_host_command_primitive_refs(
     for judgement in request.evidence_judgements:
         if not isinstance(judgement, dict):
             continue
+        if str(judgement.get("information_source") or "").lower() != "observation":
+            continue
         level = str(judgement.get("level") or judgement.get("evidence_level") or "").lower()
         status = str(judgement.get("status") or judgement.get("decision") or "").lower()
         ref = str(judgement.get("ref") or judgement.get("evidence_id") or judgement.get("finding_id") or "").strip()
@@ -20290,6 +21554,8 @@ def _derive_host_l4_control_refs(
                 refs.append(f"tool_result:{envelope.envelope_id}:l4_control")
     for judgement in request.evidence_judgements:
         if not isinstance(judgement, dict):
+            continue
+        if str(judgement.get("information_source") or "").lower() != "observation":
             continue
         level = str(judgement.get("level") or judgement.get("evidence_level") or "").lower()
         status = str(judgement.get("status") or judgement.get("decision") or "").lower()
@@ -20332,6 +21598,8 @@ def _derive_host_l5_impact_refs(
     for judgement in request.evidence_judgements:
         if not isinstance(judgement, dict):
             continue
+        if str(judgement.get("information_source") or "").lower() != "observation":
+            continue
         level = str(judgement.get("level") or judgement.get("evidence_level") or "").lower()
         status = str(judgement.get("status") or judgement.get("decision") or "").lower()
         ref = str(judgement.get("ref") or judgement.get("evidence_id") or judgement.get("finding_id") or "").strip()
@@ -20350,8 +21618,9 @@ def _host_stage_accepted_evidence_judgement_refs(
     for judgement in judgements:
         level = str(judgement.get("level") or judgement.get("evidence_level") or "").lower()
         status = str(judgement.get("status") or judgement.get("decision") or "").lower()
+        information_source = str(judgement.get("information_source") or "").lower()
         ref = str(judgement.get("ref") or judgement.get("evidence_id") or judgement.get("finding_id") or "").strip()
-        if level in level_set and status in accepted_statuses and ref:
+        if information_source == "observation" and level in level_set and status in accepted_statuses and ref:
             refs.append(ref)
     return _dedupe_preserve_order(refs)
 
@@ -20410,6 +21679,8 @@ def _accepted_tool_loop_evidence_refs(
         current_observations[bound.evidence_id] = bound
         candidate_by_id[bound.evidence_id] = bound
     for envelope in request.tool_result_envelopes:
+        if envelope.information_source != "observation":
+            continue
         for ref in envelope.evidence_refs:
             bound = _bind_evidence_ref_to_runtime_task(ref, task)
             if bound is None:
@@ -20418,7 +21689,10 @@ def _accepted_tool_loop_evidence_refs(
             current_observations[bound.evidence_id] = bound
             candidate_by_id[bound.evidence_id] = bound
 
-    accepted_by_judge = _accepted_evidence_ids_from_judgements(request.evidence_judgements)
+    accepted_by_judge = _accepted_evidence_ids_from_judgements(
+        request.evidence_judgements,
+        observation_candidate_ids=frozenset(candidate_by_id),
+    )
     metadata = request.metadata if isinstance(request.metadata, dict) else {}
     claimed_ids = _dedupe_preserve_order(
         (
@@ -20442,7 +21716,11 @@ def _accepted_tool_loop_evidence_refs(
     return accepted_refs, tuple(current_observations.values()), unresolved_ids
 
 
-def _accepted_evidence_ids_from_judgements(judgements: tuple[dict[str, Any], ...]) -> tuple[str, ...]:
+def _accepted_evidence_ids_from_judgements(
+    judgements: tuple[dict[str, Any], ...],
+    *,
+    observation_candidate_ids: frozenset[str] = frozenset(),
+) -> tuple[str, ...]:
     refs: list[str] = []
     for judgement in judgements:
         if not isinstance(judgement, dict):
@@ -20456,7 +21734,14 @@ def _accepted_evidence_ids_from_judgements(judgements: tuple[dict[str, Any], ...
             or judgement.get("ref")
             or ""
         ).strip()
-        if ref_id:
+        if not ref_id:
+            continue
+        information_source = str(judgement.get("information_source") or "").strip().lower()
+        if information_source == "knowledge":
+            continue
+        if information_source == "observation" or (
+            not information_source and ref_id in observation_candidate_ids
+        ):
             refs.append(ref_id)
     return _dedupe_preserve_order(refs)
 
@@ -20556,11 +21841,21 @@ def _host_stage_evidence_judge_feedback(judgements: tuple[dict[str, Any], ...]) 
     for judgement in judgements:
         level = str(judgement.get("level") or judgement.get("evidence_level") or "").lower()
         status = str(judgement.get("status") or judgement.get("decision") or "").lower()
+        information_source = str(judgement.get("information_source") or "").lower()
         ref = str(judgement.get("ref") or judgement.get("evidence_id") or judgement.get("finding_id") or "").strip()
         reason = str(judgement.get("reason") or judgement.get("summary") or "").strip()
         if not status:
             continue
-        decisions.append({"level": level, "status": status, "ref": ref, "reason": reason[:500]})
+        if information_source != "observation" and status in {"accepted", "supported", "valid", "completed", "verified", "proven"}:
+            status = "rejected"
+            reason = reason or "Only information_source=observation can be accepted as target evidence."
+        decisions.append({
+            "level": level,
+            "status": status,
+            "ref": ref,
+            "reason": reason[:500],
+            "information_source": information_source or "unknown",
+        })
         if status in {"accepted", "supported", "valid", "completed", "verified", "proven"}:
             continue
         if status in {"needs_evidence", "insufficient", "missing_evidence", "candidate_only"}:
@@ -20668,70 +21963,16 @@ def _host_stage_node_task_status(
     state: HostPentestStageState,
     node_id: str,
 ) -> Literal["planned", "ready", "waiting_user", "blocked", "completed"]:
+    """Return materialization state, never inferred execution success.
+
+    Stage 1 service and evidence references are valid Host context, but they
+    do not mean that a Host graph node has run.  Completion is owned by the
+    corresponding Worker report or LangGraph Human Gate.  The coordinator
+    explicitly promotes one planned node at a time when it reaches it.
+    """
+
     if node_id == "host_context_bootstrap":
-        return "completed" if state.metadata.get("context_fingerprint") else "ready"
-    if _host_stage_requires_explicit_runtime_start(state):
-        if node_id == "l1_service_recheck":
-            return "waiting_user"
-        if node_id in _HOST_STAGE_TARGET_RUNTIME_NODES:
-            return "planned"
-    if node_id == "l1_service_recheck":
-        return "completed" if state.service_finding_refs else "ready"
-    if node_id == "l2_hypothesis_generation":
-        return "completed" if state.hypothesis_refs else ("ready" if state.service_finding_refs else "planned")
-    if node_id == "l3_safe_validation":
-        return "completed" if state.l3_candidate_refs or state.evidence_refs else ("ready" if state.hypothesis_refs else "planned")
-    if node_id == "poc_strategy_selection":
-        return "completed" if state.poc_strategy_refs else ("ready" if state.l3_candidate_refs or state.hypothesis_refs or state.evidence_refs else "planned")
-    if node_id == "host_high_risk_gate":
-        if state.command_primitive_refs:
-            return "completed"
-        if state.poc_strategy_refs and "host_high_risk_action" in state.pending_gate_ids:
-            return "waiting_user"
-        if state.poc_strategy_refs and state.risk_mode == "open_mode":
-            return "ready"
-        return "planned"
-    if node_id == "command_primitive_verification":
-        if state.command_primitive_refs:
-            return "completed"
-        if "host_high_risk_action" in state.pending_gate_ids:
-            return "waiting_user"
-        if state.poc_strategy_refs and state.risk_mode == "open_mode":
-            return "ready"
-        return "planned"
-    if node_id == "l4_control_validation":
-        if state.l4_control_refs:
-            return "completed"
-        if "l4_control_validation" in state.pending_gate_ids:
-            return "waiting_user"
-        if state.command_primitive_refs and state.risk_mode == "open_mode":
-            return "ready"
-        return "planned"
-    if node_id == "l5_impact_validation":
-        if state.l5_impact_refs:
-            return "completed"
-        if "l5_impact_validation" in state.pending_gate_ids:
-            return "waiting_user"
-        if state.l4_control_refs and state.risk_mode == "open_mode":
-            return "ready"
-        return "planned"
-    if node_id == "host_evidence_judge":
-        return "ready" if state.l3_candidate_refs or state.evidence_refs or state.command_primitive_refs else "planned"
-    if node_id == "host_repair_reflection":
-        return "ready" if state.repair_actions or state.failure_attribution_refs or state.blockers else "planned"
-    if node_id == "host_checkpoint_resume":
-        if state.resume_plan_refs or state.checkpoint_refs:
-            return "waiting_user" if "host_checkpoint_resume" in state.pending_gate_ids or state.status == "blocked" else "ready"
-        return "planned"
-    if node_id == "host_report_recovery":
-        return (
-            "ready"
-            if state.status in {"completed", "blocked", "repairing"}
-            or state.l3_candidate_refs
-            or state.evidence_refs
-            or state.resume_plan_refs
-            else "planned"
-        )
+        return "ready"
     return "planned"
 
 
@@ -20863,6 +22104,42 @@ def _host_stage_interrupt_spec(
         "reason": reason,
         "decision_options": list(options),
     }
+
+
+def _approved_host_gate_ids_from_action_request(
+    action_request: ActionRequest,
+    *,
+    decision: str,
+) -> tuple[str, ...]:
+    """Return trusted Host-gate aliases represented by an approved request."""
+
+    if decision != "approve":
+        return ()
+
+    resume_payload = action_request.resume_payload if isinstance(action_request.resume_payload, dict) else {}
+    gate_type = str(action_request.gate_type or "").strip()
+    node_id = str(resume_payload.get("node_id") or "").strip()
+    run_id = str(action_request.host_run_id or resume_payload.get("host_run_id") or "").strip()
+    interrupt_id = str(resume_payload.get("interrupt_id") or "").strip()
+
+    canonical_aliases = {
+        "high_risk_action": ("host_high_risk_action", "host_high_risk_gate"),
+        "host_high_risk_action": ("host_high_risk_action", "host_high_risk_gate"),
+        "l4_control_validation": ("l4_control_validation",),
+        "l5_impact_validation": ("l5_impact_validation",),
+        "resume_or_fork": ("host_checkpoint_resume", "host_resume_or_fork", "checkpoint_resume"),
+        "host_checkpoint_resume": ("host_checkpoint_resume", "host_resume_or_fork", "checkpoint_resume"),
+    }
+    aliases = [gate_type, node_id, interrupt_id]
+    aliases.extend(canonical_aliases.get(gate_type, ()))
+    aliases.extend(canonical_aliases.get(node_id, ()))
+    trusted_aliases = _dedupe_preserve_order(aliases)
+    return _dedupe_preserve_order(
+        (
+            *trusted_aliases,
+            *(f"{run_id}:{alias}" for alias in trusted_aliases if run_id),
+        )
+    )
 
 
 def _first_langgraph_interrupt_payload(value: Any) -> dict[str, Any]:
@@ -21735,7 +23012,7 @@ def _worker_pool_runner_record_from_event(
 ) -> AgentRuntimeWorkerPoolRunnerRecord:
     payload = event.payload if isinstance(event.payload, dict) else {}
     status = str(payload.get("status") or "running")
-    if status not in {"starting", "running", "stopping", "stopped", "error"}:
+    if status not in {"starting", "running", "idle", "stopping", "stopped", "error"}:
         status = "error"
     now = datetime.now(timezone.utc)
     heartbeat_age_seconds = max(0.0, (now - event.created_at).total_seconds())
@@ -22317,3 +23594,32 @@ def _runtime_secret_fingerprint(value: str | None) -> str:
     if not secret:
         return ""
     return hashlib.sha256(secret.encode("utf-8", errors="replace")).hexdigest()
+
+
+def _build_knowledge_langchain_chat_model(status: Any, *, environ: Mapping[str, str]) -> Any:
+    """Create the framework-managed LiteLLM chat model used by RAG planners."""
+
+    from langchain_litellm import ChatLiteLLM
+
+    api_key = environ.get(str(status.auth_env or "")) if status.auth_env else None
+    return ChatLiteLLM(
+        model=litellm_model_name(status.provider, status.model),
+        api_key=api_key,
+        api_base=litellm_api_base(status.base_url, status.api_path),
+        custom_llm_provider=litellm_custom_provider(status.provider),
+        temperature=float(status.temperature if status.temperature is not None else 0.0),
+        max_tokens=int(status.max_output_tokens or 2048),
+        request_timeout=45.0,
+        max_retries=2,
+    )
+
+
+def _require_knowledge_document_service(
+    service: KnowledgeDocumentIngestionService | None,
+) -> KnowledgeDocumentIngestionService:
+    if service is None:
+        raise StarletteHTTPException(
+            status_code=503,
+            detail="SQL-backed Knowledge storage is required for document ingestion and version management.",
+        )
+    return service

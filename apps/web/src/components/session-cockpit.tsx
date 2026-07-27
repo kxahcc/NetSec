@@ -420,10 +420,10 @@ function recommendedViewLabel(value: string | null | undefined, L: (keyOrZh: str
 function executionStateLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
   const labels: Record<string, string> = {
     running: "generated.running.145ef09c",
+    idle: "generated.idle.0431e020",
     paused: "generated.paused.f159f702",
     stopped: "generated.stopped",
     manual: "generated.manual.5886fb97",
-    idle: "generated.idle.0431e020",
   };
   const normalized = String(value || "manual").toLowerCase();
   const label = labels[normalized];

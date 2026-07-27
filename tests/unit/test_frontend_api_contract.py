@@ -99,7 +99,10 @@ def _read_js_path_literal(source: str, offset: int) -> tuple[str, int]:
             if expression.startswith("encodeURIComponent"):
                 out.append("{id}")
             else:
-                out.append("{expr}")
+                # A non-trivial template expression still occupies one dynamic
+                # path segment. Treating it as empty hid valid catch-all routes
+                # such as Skill package resources assembled with split/map/join.
+                out.append("{id}")
             continue
         out.append(char)
         index += 1
@@ -147,7 +150,10 @@ def _read_template_expression(source: str, offset: int) -> tuple[str, int]:
 
 
 def _normalize_frontend_route(route: str) -> str:
-    route = route.replace("{expr}", "")
+    # Template expressions appended directly to a literal path are optional
+    # query-string builders (for example ``/events${query}``), not path
+    # parameters. Dynamic path segments are always preceded by ``/``.
+    route = re.sub(r"(?<!/)\{id\}", "", route)
     route = route.split("?", 1)[0]
     route = re.sub(r"/+", "/", route)
     return _normalize_route(route.rstrip("/") or "/")

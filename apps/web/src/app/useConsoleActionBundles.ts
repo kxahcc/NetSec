@@ -150,8 +150,6 @@ export function useConsoleActionBundles({
     setLastRuntimeTaskExecutionEnvelope: remoteState.setLastRuntimeTaskExecutionEnvelope,
     setLastRuntimeTaskToolLoop: remoteState.setLastRuntimeTaskToolLoop,
     refreshEngagement,
-    refreshMission,
-    refreshGlobal,
   });
 
   const knowledgeActions = useKnowledgeActions({

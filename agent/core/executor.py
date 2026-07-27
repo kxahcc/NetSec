@@ -30,7 +30,7 @@ from agent.core.credentials import (
 )
 from agent.core.redaction import redact_secrets, redact_text
 from agent.core.models import PolicyDecision, ToolCall, ToolOutput, ToolSpec
-from agent.core.knowledge import load_knowledge_source, search_knowledge
+from agent.core.knowledge import search_knowledge
 from agent.core.parsers import attach_request_context, parse_tool_output
 from agent.core.skills import load_skill_by_name, search_skills
 from agent.core.tool_arguments import normalize_tool_arguments
@@ -91,7 +91,6 @@ class ToolExecutor:
             "skill_search": _build_skill_search,
             "skill_load": _build_skill_load,
             "knowledge_search": _build_knowledge_search,
-            "knowledge_load": _build_knowledge_load,
             "tool_inventory_query": _build_tool_inventory_query,
             "tool_registration_propose": _build_tool_registration_propose,
             "tool_registration_enable": _build_tool_registration_enable,
@@ -185,7 +184,7 @@ class ToolExecutor:
         if tool.id in {"skill_search", "skill_load"}:
             return self._execute_skill_memory(tool, plan, arguments, command, started_at)
 
-        if tool.id in {"knowledge_search", "knowledge_load"}:
+        if tool.id == "knowledge_search":
             return self._execute_knowledge_memory(tool, plan, arguments, command, started_at)
 
         if tool.id in {
@@ -805,24 +804,13 @@ class ToolExecutor:
         started_at: str,
     ) -> ToolOutput:
         try:
-            if tool.id == "knowledge_search":
-                results = search_knowledge(
-                    query=str(arguments.get("query") or ""),
-                    max_results=int(arguments.get("max_results") or 5),
-                    include_untrusted=_truthy(arguments.get("include_untrusted", False)),
-                    include_expired=_truthy(arguments.get("include_expired", False)),
-                )
-                payload = {"type": "knowledge_search_result", "results": results}
-            elif tool.id == "knowledge_load":
-                payload = {
-                    "type": "knowledge_load_result",
-                    "knowledge": load_knowledge_source(
-                        source_id=_required(arguments, "source_id"),
-                        max_chars=int(arguments.get("max_chars") or 6000),
-                    ),
-                }
-            else:
-                raise ToolExecutionError(f"Unsupported knowledge memory tool: {tool.id}")
+            results = search_knowledge(
+                query=str(arguments.get("query") or ""),
+                max_results=int(arguments.get("max_results") or 5),
+                include_untrusted=_truthy(arguments.get("include_untrusted", False)),
+                include_expired=_truthy(arguments.get("include_expired", False)),
+            )
+            payload = {"type": "knowledge_search_result", "results": results}
             status = "success"
             returncode = 0
             stdout = json_dumps(payload)
@@ -1548,13 +1536,6 @@ def _build_knowledge_search(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan
         command.append("--include-untrusted")
     if _truthy(args.get("include_expired", False)):
         command.append("--include-expired")
-    return CommandPlan(argv=command)
-
-
-def _build_knowledge_load(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
-    command = ["internal-knowledge-load", _required(args, "source_id")]
-    if args.get("max_chars"):
-        command.extend(["--max-chars", str(args["max_chars"])])
     return CommandPlan(argv=command)
 
 

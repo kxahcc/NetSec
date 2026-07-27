@@ -134,6 +134,19 @@ export async function requestJson<T>(path: string, options: RequestInit = {}): P
   return payload as T;
 }
 
+export async function requestForm<T>(path: string, body: FormData, options: RequestInit = {}): Promise<T> {
+  const response = await fetch(apiUrl(path), {
+    ...options,
+    method: options.method || "POST",
+    body,
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(errorMessage(payload, `HTTP ${response.status}`));
+  }
+  return payload as T;
+}
+
 function validateControlPlaneHealth(payload: unknown): unknown {
   if (!payload || typeof payload !== "object") {
     throw new Error("Control Plane health response is not a JSON object");
@@ -173,6 +186,26 @@ export const api = {
     }),
   checkRuntimeEmbedding: (body: unknown) =>
     requestJson("/runtime-config/embedding:check", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  checkRuntimeReranker: (body: unknown) =>
+    requestJson("/runtime-config/reranker:check", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  checkRuntimeSearchIndex: (body: unknown) =>
+    requestJson("/runtime-config/search-index:check", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  checkRuntimeKnowledgeGraph: (body: unknown) =>
+    requestJson("/runtime-config/knowledge-graph:check", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  checkRuntimeObjectStorage: (body: unknown) =>
+    requestJson("/runtime-config/object-storage:check", {
       method: "POST",
       body: JSON.stringify(body),
     }),
@@ -477,11 +510,14 @@ export const api = {
         taskId,
       )}/tool-loop?limit=${encodeURIComponent(String(limit))}`,
     ),
-  agentRuntimeSessionCockpit: (engagementId: string, sessionId: string, taskId = "") =>
+  agentRuntimeSessionCockpit: (engagementId: string, sessionId: string, taskId = "", includeSnapshot = false) =>
     requestJson(
       `/engagements/${encodeURIComponent(engagementId)}/agent-runtime/sessions/${encodeURIComponent(
         sessionId,
-      )}/cockpit${taskId ? `?task_id=${encodeURIComponent(taskId)}` : ""}`,
+      )}/cockpit?${new URLSearchParams({
+        ...(taskId ? { task_id: taskId } : {}),
+        ...(includeSnapshot ? { include_snapshot: "true" } : {}),
+      }).toString()}`,
     ),
   pauseAgentRuntimeSession: (engagementId: string, sessionId: string, body: unknown) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-runtime/sessions/${encodeURIComponent(sessionId)}:pause`, {
@@ -727,6 +763,12 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  runKnowledgeEvaluation: (body: unknown) =>
+    requestJson("/knowledge/evaluations:run", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  knowledgeEvaluations: () => requestJson("/knowledge/evaluations"),
   knowledgeSources: () => requestJson("/knowledge/sources"),
   knowledgeCatalog: () => requestJson("/knowledge/catalog?include_non_production=true&include_expired=true"),
   importKnowledgeSource: (body: unknown) =>
@@ -757,6 +799,60 @@ export const api = {
       body: JSON.stringify(body),
     }),
   knowledgeIndexRuns: () => requestJson("/knowledge/index-runs"),
+  knowledgeDocuments: () => requestJson("/knowledge/documents"),
+  knowledgeGraph: (sourceId?: string) => {
+    const query = sourceId ? `?source_id=${encodeURIComponent(sourceId)}` : "";
+    return requestJson(`/knowledge/graph${query}`);
+  },
+  knowledgeGraphCandidates: (sourceId?: string, status?: string) => {
+    const query = new URLSearchParams();
+    if (sourceId) query.set("source_id", sourceId);
+    if (status) query.set("status", status);
+    const suffix = query.size ? `?${query.toString()}` : "";
+    return requestJson(`/knowledge/graph/candidates${suffix}`);
+  },
+  reviewKnowledgeGraphCandidate: (candidateId: string, body: unknown) =>
+    requestJson(`/knowledge/graph/candidates/${encodeURIComponent(candidateId)}:review`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  knowledgeDocument: (documentId: string) =>
+    requestJson(`/knowledge/documents/${encodeURIComponent(documentId)}`),
+  uploadKnowledgeDocument: (body: FormData) => requestForm("/knowledge/documents:upload", body),
+  ingestKnowledgeUrl: (body: unknown) =>
+    requestJson("/knowledge/documents:url", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateKnowledgeDocumentStatus: (documentId: string, body: unknown) =>
+    requestJson(`/knowledge/documents/${encodeURIComponent(documentId)}:status`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  rollbackKnowledgeDocument: (documentId: string, body: unknown) =>
+    requestJson(`/knowledge/documents/${encodeURIComponent(documentId)}:rollback`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  retryKnowledgeDocument: (documentId: string, version?: number) => {
+    const query = version ? `?version=${encodeURIComponent(String(version))}` : "";
+    return requestJson(`/knowledge/documents/${encodeURIComponent(documentId)}:retry${query}`, { method: "POST" });
+  },
+  refreshKnowledgeDocument: (documentId: string) =>
+    requestJson(`/knowledge/documents/${encodeURIComponent(documentId)}:refresh`, { method: "POST" }),
+  controlKnowledgeDocumentRefresh: (documentId: string, body: unknown) =>
+    requestJson(`/knowledge/documents/${encodeURIComponent(documentId)}:refresh-control`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  previewKnowledgeDocument: (documentId: string, version?: number) => {
+    const query = version ? `?version=${encodeURIComponent(String(version))}` : "";
+    return requestJson(`/knowledge/documents/${encodeURIComponent(documentId)}/preview${query}`);
+  },
+  knowledgeDocumentContentUrl: (documentId: string, version?: number) => {
+    const query = version ? `?version=${encodeURIComponent(String(version))}` : "";
+    return apiUrl(`/knowledge/documents/${encodeURIComponent(documentId)}/content${query}`);
+  },
   reindexKnowledge: (body: unknown) =>
     requestJson("/knowledge:reindex", {
       method: "POST",

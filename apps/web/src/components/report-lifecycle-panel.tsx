@@ -131,9 +131,9 @@ export function ReportLifecyclePanel({
           {L("report.lifecycle.createDraft")}
         </Button>
       </Space>
-      {error ? <Alert type="error" showIcon message={L("report.lifecycle.actionFailed")} description={error} /> : null}
+      {error ? <Alert type="error" showIcon title={L("report.lifecycle.actionFailed")} description={error} /> : null}
       {lifecycle.isError ? (
-        <Alert type="error" showIcon message={L("report.lifecycle.loadFailed")} description={(lifecycle.error as Error).message} />
+        <Alert type="error" showIcon title={L("report.lifecycle.loadFailed")} description={(lifecycle.error as Error).message} />
       ) : null}
       {lifecycle.isLoading ? <Skeleton className="report-lifecycle-loading" active title={false} paragraph={{ rows: 2 }} /> : null}
       {!lifecycle.isLoading && !revisions.length ? <Empty>{L("report.lifecycle.empty")}</Empty> : null}

@@ -54,6 +54,7 @@ export function useEngagementEventFeed({
   const [eventStreamConnected, setEventStreamConnected] = useState(false);
   const [eventFeedHydrated, setEventFeedHydrated] = useState(Boolean(eventCursor));
   const [eventStreamReconnectTick, setEventStreamReconnectTick] = useState(0);
+  const hydratedEngagementRef = useRef("");
 
   function mergeEventsIntoQueryCache(
     targetEngagementId: string,
@@ -93,6 +94,43 @@ export function useEngagementEventFeed({
     eventCursorRef.current = eventCursor || "";
     if (eventCursor) setEventFeedHydrated(true);
   }, [eventCursor]);
+
+  useEffect(() => {
+    if (!engagementId || !enabled) {
+      hydratedEngagementRef.current = "";
+      setEventFeedHydrated(false);
+      return;
+    }
+    if (hydratedEngagementRef.current === engagementId) return;
+
+    // An engagement switch must always establish a fresh durable cursor
+    // before opening SSE/WebSocket. Relying on a separate broad refresh here
+    // created a race: the lifecycle reset could clear the cursor after the
+    // initial fetch, leaving the conversation frozen while workers ran.
+    let cancelled = false;
+    hydratedEngagementRef.current = engagementId;
+    eventCursorRef.current = "";
+    setEventCursor("");
+    setEventFeedHydrated(false);
+    void pollEngagementEvents(engagementId, "")
+      .catch((error) => {
+        if (!cancelled) {
+          setEventFeedStatus((current) => ({
+            ...current,
+            lastPollAt: new Date().toISOString(),
+            error: error instanceof Error ? error.message : String(error),
+          }));
+        }
+      })
+      .finally(() => {
+        if (!cancelled && hydratedEngagementRef.current === engagementId) {
+          setEventFeedHydrated(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled, engagementId]);
 
   async function pollEngagementEvents(targetEngagementId = engagementId, cursor = eventCursor) {
     if (!targetEngagementId) {

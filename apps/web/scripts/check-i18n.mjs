@@ -3,18 +3,19 @@ import path from "node:path";
 
 const srcRoot = path.resolve(process.cwd(), "src");
 const i18nPath = path.join(srcRoot, "i18n.tsx");
-const generatedPath = path.join(srcRoot, "locales", "generated.ts");
+const localesRoot = path.join(srcRoot, "locales");
 
 const i18nSource = fs.readFileSync(i18nPath, "utf8");
-const generatedSource = fs.readFileSync(generatedPath, "utf8");
+const localeFiles = [...walk(localesRoot)].filter((file) => /\.ts$/.test(file));
+const localeSources = new Map(localeFiles.map((file) => [file, fs.readFileSync(file, "utf8")]));
 const availableKeys = new Set([
   ...dictionaryKeys(i18nSource),
-  ...dictionaryKeys(generatedSource),
+  ...[...localeSources.values()].flatMap(dictionaryKeys),
 ]);
 const failures = [];
 
 for (const file of walk(srcRoot)) {
-  if (!/\.(ts|tsx)$/.test(file) || file === generatedPath) continue;
+  if (!/\.(ts|tsx)$/.test(file) || localeSources.has(file)) continue;
   const source = fs.readFileSync(file, "utf8");
   const relative = path.relative(process.cwd(), file);
   if (/\bL\(\s*"(?:\\.|[^"\\])*"\s*,\s*"/.test(source)) {
@@ -26,19 +27,29 @@ for (const file of walk(srcRoot)) {
   }
 }
 
-for (const [label, source] of [["i18n.tsx", i18nSource], ["locales/generated.ts", generatedSource]]) {
+for (const [label, source] of [
+  ["i18n.tsx", i18nSource],
+  ...[...localeSources.entries()].map(([file, source]) => [path.relative(srcRoot, file), source]),
+]) {
   if (/\uFFFD|锟斤拷|Ã[\u0080-\u00bf]|Â[\u0080-\u00bf]/u.test(source)) {
     failures.push(`${label}: possible mojibake marker detected`);
   }
 }
 
-const generatedZh = dictionaryBlock(generatedSource, "GENERATED_ZH");
-const generatedEn = dictionaryBlock(generatedSource, "GENERATED_EN");
-for (const key of generatedZh) {
-  if (!generatedEn.has(key)) failures.push(`locales/generated.ts: English value missing for ${key}`);
-}
-for (const key of generatedEn) {
-  if (!generatedZh.has(key)) failures.push(`locales/generated.ts: Chinese value missing for ${key}`);
+for (const [file, source] of localeSources) {
+  const dictionaries = exportedDictionaries(source);
+  const prefixes = new Set([...dictionaries.keys()].map((name) => name.replace(/_(?:ZH|EN)$/, "")));
+  const label = path.relative(srcRoot, file);
+  for (const prefix of prefixes) {
+    const zh = dictionaries.get(`${prefix}_ZH`) || new Set();
+    const en = dictionaries.get(`${prefix}_EN`) || new Set();
+    for (const key of zh) {
+      if (!en.has(key)) failures.push(`${label}: English value missing for ${key}`);
+    }
+    for (const key of en) {
+      if (!zh.has(key)) failures.push(`${label}: Chinese value missing for ${key}`);
+    }
+  }
 }
 
 if (failures.length) {
@@ -56,6 +67,11 @@ function dictionaryKeys(source) {
 function dictionaryBlock(source, name) {
   const block = source.match(new RegExp(`export const ${name}[^=]*= \\{([\\s\\S]*?)\\n\\};`))?.[1] || "";
   return new Set(dictionaryKeys(block));
+}
+
+function exportedDictionaries(source) {
+  const names = [...source.matchAll(/export const ([A-Z0-9_]+_(?:ZH|EN))[^=]*= \{/g)].map((match) => match[1]);
+  return new Map(names.map((name) => [name, dictionaryBlock(source, name)]));
 }
 
 function* walk(root) {

@@ -91,7 +91,7 @@ export function ModelProviderSettings({
             <Alert
               type="warning"
               showIcon
-              message={t("settings.model.notViaLitellm")}
+              title={t("settings.model.notViaLitellm")}
               description={
                 capability.warnings?.[0]
                   ? settingsActionLabel(capability.warnings[0], t)

@@ -8,6 +8,7 @@ import type {
   AgentActionRetryPreviewResponse,
   AgentActionRetryResponse,
   AgentRuntimeMutationResponse,
+  AgentRuntimeSessionMutationResponse,
   AgentRuntimeSnapshot,
   AgentRuntimeTask,
   HostRunEvidenceSyncResponse,
@@ -194,14 +195,31 @@ export function useAgentActionQueueActions({
         source_task_id: taskId,
       },
     })) as AgentRuntimeMutationResponse;
-    setAgentRuntime(payload.snapshot);
+    const continued = (await api.continueAgentRuntimeSession(
+      currentEngagementId,
+      payload.task.session_id,
+      {
+        actor_id: "operator",
+        reason: `Continue runtime session after Agent Action ${action.action_id} created retry task ${payload.task.task_id}.`,
+        operator_message: "",
+        include_child_tasks: true,
+        worker_pool_control: "unchanged",
+        metadata: {
+          controlled_from_web: true,
+          control_action: "continue_after_agent_action_retry",
+          source_action_id: action.action_id,
+          retry_task_id: payload.task.task_id,
+        },
+      },
+    )) as AgentRuntimeSessionMutationResponse;
+    setAgentRuntime(continued.snapshot);
     setSelectedRuntimeTaskId(payload.task.task_id);
     focusRuntimeTask(payload.task);
     await api.completeAgentAction(currentEngagementId, action.action_id, {
       actor_id: "operator",
       reason: `Created runtime retry task ${payload.task.task_id} from Agent Action queue.`,
     });
-    await afterMutation(L("generated.createdRuntimeRetryTask", { value1: payload.task.task_id }));
+    await afterMutation(L("agent.action.retry.continued", { taskId: payload.task.task_id }));
   }
 
   return {

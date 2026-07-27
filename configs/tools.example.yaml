@@ -379,13 +379,16 @@ tools:
     timeout_seconds: 30
     input_schema:
       query: knowledge_query
+      query_variants: optional_string_list
+      rewrite_reason: optional_string
+      rewrite_mode: optional_enum_auto_always_never
       max_results: optional_integer
       include_untrusted: optional_boolean
       include_expired: optional_boolean
     output_parser: knowledge_search_parser
-    notes: Internal knowledge retrieval. Returns cited knowledge hits with TTL, trust level and applicability metadata.
+    notes: Internal hybrid retrieval. Returns cited Knowledge hits, channel/rerank trace, TTL and trust metadata; results are context, never target evidence.
 
-  - id: knowledge_load
+  - id: knowledge_get_chunk
     binary: internal
     category: knowledge_memory
     phases: [service_enumeration, web_enumeration, vulnerability_hypothesis, validation]
@@ -394,9 +397,71 @@ tools:
     timeout_seconds: 30
     input_schema:
       source_id: knowledge_source_id
+      version: knowledge_version
+      chunk_id: knowledge_chunk_id
+    output_parser: knowledge_chunk_parser
+    notes: Read one exact cited chunk after search. The response preserves source/version/hash provenance and remains non-evidentiary Knowledge context.
+
+  - id: knowledge_get_section
+    binary: internal
+    category: knowledge_memory
+    phases: [service_enumeration, web_enumeration, vulnerability_hypothesis, validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    input_schema:
+      source_id: knowledge_source_id
+      version: knowledge_version
+      parent_section_id: knowledge_parent_section_id
       max_chars: optional_integer
-    output_parser: knowledge_load_parser
-    notes: Internal knowledge load. Returns a specific source with chunk previews and citation-ready metadata.
+    output_parser: knowledge_section_parser
+    notes: Reconstruct a bounded parent section from cited chunks when the model needs more context than one search hit.
+
+  - id: knowledge_graph_expand
+    binary: internal
+    category: knowledge_memory
+    phases: [service_enumeration, web_enumeration, vulnerability_hypothesis, validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    input_schema:
+      entity_ids: optional_string_list
+      entity_names: optional_string_list
+      relation_types: optional_string_list
+      source_id: optional_knowledge_source_id
+      max_hops: optional_integer
+      max_results: optional_integer
+    output_parser: knowledge_graph_parser
+    notes: Expand the reviewed Knowledge graph by at most the runtime hop/result budget and return chunk-backed citations for projected relations.
+
+  - id: knowledge_verify_citation
+    binary: internal
+    category: knowledge_memory
+    phases: [service_enumeration, web_enumeration, vulnerability_hypothesis, validation, report]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    input_schema:
+      source_id: knowledge_source_id
+      version: knowledge_version
+      chunk_id: knowledge_chunk_id
+      content_sha256: sha256
+      text_sha256: sha256
+    output_parser: knowledge_citation_verification_parser
+    notes: Verify that a citation still resolves to the same published source version and chunk hashes before it is reused or reported.
+
+  - id: knowledge_get_document_metadata
+    binary: internal
+    category: knowledge_memory
+    phases: [service_enumeration, web_enumeration, vulnerability_hypothesis, validation, report]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    input_schema:
+      source_id: knowledge_source_id
+      version: optional_knowledge_version
+    output_parser: knowledge_document_metadata_parser
+    notes: Read document lifecycle, trust, freshness and version metadata without loading the full document body.
 
   - id: tool_inventory_query
     binary: internal

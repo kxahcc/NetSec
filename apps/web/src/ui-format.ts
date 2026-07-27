@@ -11,7 +11,7 @@ export function actionStatusTone(status?: string): string {
 }
 
 export function runtimeTaskTone(status?: string): string {
-  if (status === "running" || status === "completed" || status === "ready") return "ok";
+  if (status === "running" || status === "waiting_worker" || status === "completed" || status === "ready") return "ok";
   if (status === "waiting_user" || status === "planned" || status === "deferred") return "warn";
   if (status === "blocked") return "blocked";
   if (status === "failed" || status === "cancelled") return "danger";

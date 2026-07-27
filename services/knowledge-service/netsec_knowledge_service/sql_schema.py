@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from typing import Any
 
@@ -7,6 +8,7 @@ from sqlalchemy import (
     JSON,
     Column,
     DateTime,
+    Float,
     Integer,
     MetaData,
     PrimaryKeyConstraint,
@@ -15,13 +17,14 @@ from sqlalchemy import (
     Text,
     create_engine,
     inspect,
+    func,
     select,
     text,
     update,
 )
 from sqlalchemy.engine import Engine
 
-KNOWLEDGE_SQL_SCHEMA_VERSION = "netsec-knowledge/1"
+KNOWLEDGE_SQL_SCHEMA_VERSION = "netsec-knowledge/5"
 
 knowledge_sql_metadata = MetaData()
 
@@ -95,6 +98,160 @@ knowledge_index_runs = Table(
     Column("created_at", DateTime(timezone=True), nullable=False),
 )
 
+knowledge_documents = Table(
+    "netsec_knowledge_documents",
+    knowledge_sql_metadata,
+    Column("document_id", String(160), primary_key=True),
+    Column("source_id", String(160), nullable=False, unique=True),
+    Column("title", Text, nullable=False),
+    Column("status", String(64), nullable=False),
+    Column("active_version", Integer, nullable=True),
+    Column("latest_version", Integer, nullable=False),
+    Column("source_type", String(64), nullable=False),
+    Column("trust_level", String(64), nullable=False),
+    Column("tags_json", JSON, nullable=False),
+    Column("metadata_json", JSON, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+)
+
+knowledge_document_versions = Table(
+    "netsec_knowledge_document_versions",
+    knowledge_sql_metadata,
+    Column("document_id", String(160), nullable=False),
+    Column("version", Integer, nullable=False),
+    Column("status", String(64), nullable=False),
+    Column("index_status", String(64), nullable=False),
+    Column("original_filename", Text, nullable=False),
+    Column("content_type", String(256), nullable=False),
+    Column("byte_size", Integer, nullable=False),
+    Column("object_uri", Text, nullable=False),
+    Column("object_sha256", String(64), nullable=False),
+    Column("source_id", String(160), nullable=True),
+    Column("source_version", String(96), nullable=True),
+    Column("extracted_markdown_path", Text, nullable=True),
+    Column("extracted_markdown_uri", Text, nullable=True),
+    Column("extracted_text_sha256", String(64), nullable=True),
+    Column("parser", String(96), nullable=True),
+    Column("parser_version", String(96), nullable=True),
+    Column("page_count", Integer, nullable=False),
+    Column("chunk_count", Integer, nullable=False),
+    Column("warnings_json", JSON, nullable=False),
+    Column("replication_json", JSON, nullable=False),
+    Column("error_message", Text, nullable=True),
+    Column("metadata_json", JSON, nullable=False),
+    Column("published_at", DateTime(timezone=True), nullable=True),
+    Column("superseded_at", DateTime(timezone=True), nullable=True),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    PrimaryKeyConstraint("document_id", "version"),
+)
+
+knowledge_ingestion_jobs = Table(
+    "netsec_knowledge_ingestion_jobs",
+    knowledge_sql_metadata,
+    Column("job_id", String(160), primary_key=True),
+    Column("document_id", String(160), nullable=False),
+    Column("version", Integer, nullable=False),
+    Column("stage", String(64), nullable=False),
+    Column("status", String(64), nullable=False),
+    Column("attempts", Integer, nullable=False),
+    Column("error_type", String(160), nullable=True),
+    Column("error_message", Text, nullable=True),
+    Column("metadata_json", JSON, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    Column("completed_at", DateTime(timezone=True), nullable=True),
+)
+
+knowledge_outbox = Table(
+    "netsec_knowledge_outbox",
+    knowledge_sql_metadata,
+    Column("event_id", String(160), primary_key=True),
+    Column("aggregate_type", String(96), nullable=False),
+    Column("aggregate_id", String(160), nullable=False),
+    Column("event_type", String(160), nullable=False),
+    Column("payload_json", JSON, nullable=False),
+    Column("status", String(64), nullable=False),
+    Column("attempts", Integer, nullable=False),
+    Column("available_at", DateTime(timezone=True), nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("processed_at", DateTime(timezone=True), nullable=True),
+    Column("last_error", Text, nullable=True),
+)
+
+# SQL graph tables preserve portable provenance and local fallback. Neo4j is a
+# generation-matched, rebuildable production projection of the same records.
+knowledge_graph_entities = Table(
+    "netsec_knowledge_graph_entities",
+    knowledge_sql_metadata,
+    Column("entity_id", String(160), primary_key=True),
+    Column("entity_type", String(64), nullable=False),
+    Column("name", String(256), nullable=False),
+    Column("aliases_json", JSON, nullable=False),
+    Column("metadata_json", JSON, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+)
+
+knowledge_graph_mentions = Table(
+    "netsec_knowledge_graph_mentions",
+    knowledge_sql_metadata,
+    Column("source_id", String(160), nullable=False),
+    Column("version", String(96), nullable=False),
+    Column("chunk_id", String(220), nullable=False),
+    Column("entity_id", String(160), nullable=False),
+    Column("provenance", String(64), nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    PrimaryKeyConstraint("source_id", "version", "chunk_id", "entity_id"),
+)
+
+knowledge_graph_relations = Table(
+    "netsec_knowledge_graph_relations",
+    knowledge_sql_metadata,
+    Column("relation_id", String(160), primary_key=True),
+    Column("source_id", String(160), nullable=False),
+    Column("version", String(96), nullable=False),
+    Column("chunk_id", String(220), nullable=True),
+    Column("subject_entity_id", String(160), nullable=False),
+    Column("predicate", String(96), nullable=False),
+    Column("object_entity_id", String(160), nullable=False),
+    Column("confidence", Float, nullable=False),
+    Column("provenance_json", JSON, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+)
+
+# LLM extraction is stored as an auditable candidate lane. Only records with
+# status=confirmed are merged into the published graph tables above.
+knowledge_graph_candidates = Table(
+    "netsec_knowledge_graph_candidates",
+    knowledge_sql_metadata,
+    Column("candidate_id", String(160), primary_key=True),
+    Column("source_id", String(160), nullable=False),
+    Column("version", String(96), nullable=False),
+    Column("chunk_id", String(220), nullable=False),
+    Column("candidate_kind", String(32), nullable=False),
+    Column("status", String(32), nullable=False),
+    Column("confidence", Float, nullable=False),
+    Column("model", String(200), nullable=False),
+    Column("prompt_version", String(160), nullable=False),
+    Column("ontology_version", String(160), nullable=False),
+    Column("payload_json", JSON, nullable=False),
+    Column("validation_errors_json", JSON, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+)
+
+knowledge_retrieval_evaluations = Table(
+    "netsec_knowledge_retrieval_evaluations",
+    knowledge_sql_metadata,
+    Column("evaluation_id", String(160), primary_key=True),
+    Column("dataset_id", String(160), nullable=False),
+    Column("query_count", Integer, nullable=False),
+    Column("result_json", JSON, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+)
+
 
 def initialize_knowledge_schema(engine_or_url: Engine | str) -> Engine:
     engine = create_engine(engine_or_url, future=True) if isinstance(engine_or_url, str) else engine_or_url
@@ -105,6 +262,21 @@ def initialize_knowledge_schema(engine_or_url: Engine | str) -> Engine:
         ).scalar_one_or_none()
         if current_version is None:
             conn.execute(knowledge_metadata.insert().values(key="schema_version", value=KNOWLEDGE_SQL_SCHEMA_VERSION))
+        elif current_version in {
+            "netsec-knowledge/1",
+            "netsec-knowledge/2",
+            "netsec-knowledge/3",
+            "netsec-knowledge/4",
+        }:
+            # create_all above is idempotent. v2 added graph projection tables;
+            # v3 added document/version ingestion and outbox lifecycle tables;
+            # v4 adds the graph-candidate audit lane; v5 adds persisted
+            # offline retrieval evaluation records.
+            conn.execute(
+                update(knowledge_metadata)
+                .where(knowledge_metadata.c.key == "schema_version")
+                .values(value=KNOWLEDGE_SQL_SCHEMA_VERSION)
+            )
         elif current_version != KNOWLEDGE_SQL_SCHEMA_VERSION:
             raise RuntimeError(
                 f"unsupported knowledge schema version {current_version!r}; expected {KNOWLEDGE_SQL_SCHEMA_VERSION!r}"
@@ -154,7 +326,35 @@ def knowledge_schema_status(engine: Engine) -> dict[str, Any]:
         if knowledge_embeddings.name in table_names
         else set()
     )
-    ann_index_available = "ix_netsec_knowledge_embeddings_vector_hnsw" in index_names
+    hnsw_index_available = "ix_netsec_knowledge_embeddings_vector_hnsw" in index_names
+    ivfflat_index_available = "ix_netsec_knowledge_embeddings_vector_ivfflat" in index_names
+    ann_index_available = hnsw_index_available or ivfflat_index_available
+    vector_index_config: dict[str, Any] = {}
+    if "netsec_knowledge_metadata" in table_names:
+        with engine.connect() as conn:
+            raw_vector_config = conn.execute(
+                select(knowledge_metadata.c.value).where(knowledge_metadata.c.key == "vector_index_config")
+            ).scalar_one_or_none()
+        if raw_vector_config:
+            try:
+                vector_index_config = dict(json.loads(str(raw_vector_config)))
+            except (TypeError, ValueError, json.JSONDecodeError):
+                vector_index_config = {}
+    graph_tables = {
+        knowledge_graph_entities.name,
+        knowledge_graph_mentions.name,
+        knowledge_graph_relations.name,
+    }
+    graph_ready = graph_tables.issubset(set(table_names))
+    graph_stats = {"entity_count": 0, "mention_count": 0, "relation_count": 0, "candidate_count": 0}
+    if graph_ready:
+        with engine.connect() as conn:
+            graph_stats = {
+                "entity_count": int(conn.execute(select(func.count()).select_from(knowledge_graph_entities)).scalar_one()),
+                "mention_count": int(conn.execute(select(func.count()).select_from(knowledge_graph_mentions)).scalar_one()),
+                "relation_count": int(conn.execute(select(func.count()).select_from(knowledge_graph_relations)).scalar_one()),
+                "candidate_count": int(conn.execute(select(func.count()).select_from(knowledge_graph_candidates)).scalar_one()),
+            }
     return {
         "schema_version": schema_version,
         "tables": table_names,
@@ -167,7 +367,19 @@ def knowledge_schema_status(engine: Engine) -> dict[str, Any]:
         "embedding_columns": embedding_columns,
         "vector_column_available": vector_column_available,
         "ann_index_available": ann_index_available,
-        "retrieval_backend": "pgvector_ann" if vector_column_available and ann_index_available else "python_json_cosine",
+        "ann_algorithm": (
+            "hnsw" if hnsw_index_available else "ivfflat" if ivfflat_index_available else "exact"
+        ),
+        "vector_index_config": vector_index_config,
+        "retrieval_backend": (
+            "pgvector_ann"
+            if vector_column_available and ann_index_available
+            else "pgvector_exact"
+            if dialect == "postgresql" and vector_column_available
+            else "python_json_cosine"
+        ),
+        "knowledge_graph_ready": graph_ready,
+        "knowledge_graph": graph_stats,
     }
 
 
@@ -192,6 +404,12 @@ def migrate_pgvector_schema(
     dimension: int,
     create_extension: bool = True,
     create_ann_index: bool = True,
+    algorithm: str = "hnsw",
+    hnsw_m: int = 16,
+    hnsw_ef_construction: int = 64,
+    hnsw_ef_search: int = 100,
+    ivfflat_lists: int = 100,
+    ivfflat_probes: int = 10,
 ) -> dict[str, Any]:
     """Create the production pgvector storage path without affecting SQLite.
 
@@ -215,17 +433,59 @@ def migrate_pgvector_schema(
             raise RuntimeError("PostgreSQL vector extension is not installed or cannot be enabled")
         conn.execute(text(pgvector_embedding_column_sql(dimension=dimension)))
         statements.append("create_vector_column")
-        if create_ann_index:
+        normalized_algorithm = str(algorithm or "hnsw").strip().lower()
+        if normalized_algorithm not in {"hnsw", "ivfflat", "exact"}:
+            raise ValueError(f"unsupported pgvector ANN algorithm {algorithm!r}")
+        if create_ann_index and normalized_algorithm != "exact":
             if dimension > 2000:
-                raise ValueError("pgvector HNSW vector index supports at most 2000 dimensions")
-            conn.execute(
-                text(
-                    "CREATE INDEX IF NOT EXISTS ix_netsec_knowledge_embeddings_vector_hnsw "
-                    "ON netsec_knowledge_embeddings USING hnsw (embedding_vector vector_cosine_ops) "
-                    "WHERE embedding_vector IS NOT NULL"
+                raise ValueError("pgvector vector ANN indexes support at most 2000 vector dimensions")
+            if normalized_algorithm == "hnsw":
+                conn.execute(text("DROP INDEX IF EXISTS ix_netsec_knowledge_embeddings_vector_ivfflat"))
+                conn.execute(
+                    text(
+                        "CREATE INDEX IF NOT EXISTS ix_netsec_knowledge_embeddings_vector_hnsw "
+                        "ON netsec_knowledge_embeddings USING hnsw (embedding_vector vector_cosine_ops) "
+                        f"WITH (m = {int(hnsw_m)}, ef_construction = {int(hnsw_ef_construction)}) "
+                        "WHERE embedding_vector IS NOT NULL"
+                    )
                 )
+                statements.append("create_hnsw_index")
+            else:
+                conn.execute(text("DROP INDEX IF EXISTS ix_netsec_knowledge_embeddings_vector_hnsw"))
+                conn.execute(
+                    text(
+                        "CREATE INDEX IF NOT EXISTS ix_netsec_knowledge_embeddings_vector_ivfflat "
+                        "ON netsec_knowledge_embeddings USING ivfflat (embedding_vector vector_cosine_ops) "
+                        f"WITH (lists = {int(ivfflat_lists)}) WHERE embedding_vector IS NOT NULL"
+                    )
+                )
+                statements.append("create_ivfflat_index")
+        else:
+            conn.execute(text("DROP INDEX IF EXISTS ix_netsec_knowledge_embeddings_vector_hnsw"))
+            conn.execute(text("DROP INDEX IF EXISTS ix_netsec_knowledge_embeddings_vector_ivfflat"))
+            statements.append("use_exact_vector_scan")
+        vector_config = {
+            "algorithm": normalized_algorithm if create_ann_index else "exact",
+            "distance": "cosine",
+            "dimension": int(dimension),
+            "hnsw_m": int(hnsw_m),
+            "hnsw_ef_construction": int(hnsw_ef_construction),
+            "hnsw_ef_search": int(hnsw_ef_search),
+            "ivfflat_lists": int(ivfflat_lists),
+            "ivfflat_probes": int(ivfflat_probes),
+        }
+        serialized = json.dumps(vector_config, sort_keys=True)
+        existing = conn.execute(
+            select(knowledge_metadata.c.value).where(knowledge_metadata.c.key == "vector_index_config")
+        ).scalar_one_or_none()
+        if existing is None:
+            conn.execute(knowledge_metadata.insert().values(key="vector_index_config", value=serialized))
+        else:
+            conn.execute(
+                update(knowledge_metadata)
+                .where(knowledge_metadata.c.key == "vector_index_config")
+                .values(value=serialized)
             )
-            statements.append("create_hnsw_index")
     return {**knowledge_schema_status(engine), "migration_steps": statements, "dimension": dimension}
 
 

@@ -30,7 +30,9 @@ class AgentWorkerDaemonState:
     claimed_count: int = 0
     completed_count: int = 0
     failed_count: int = 0
+    engagement_error_count: int = 0
     active_engagement_id: str = ""
+    last_failed_engagement_id: str = ""
     stop_reason: str = ""
 
     def as_dict(self) -> dict[str, Any]:
@@ -41,7 +43,10 @@ class AgentWorkerDaemonState:
 class AgentWorkerDaemonConfig:
     control_plane_url: str
     poll_interval_seconds: float = 2.0
-    max_tasks_per_engagement: int = 4
+    # The LangGraph coordinator releases one Host node at a time.  Letting an
+    # embedded worker drain a batch races that state transition and can make a
+    # later node look deferred before its real tool-loop result exists.
+    max_tasks_per_engagement: int = 1
     max_turns_per_task: int = 8
     config_path: str = "configs/runtime.example.yaml"
     tools_path: str = "configs/tools.example.yaml"
@@ -139,6 +144,8 @@ class AgentWorkerDaemon:
         if not model.get("configured"):
             return
 
+        successful_engagement_count = 0
+        engagement_errors: list[str] = []
         for row in rows:
             if self._stop.is_set():
                 return
@@ -146,36 +153,64 @@ class AgentWorkerDaemon:
             if not engagement_id:
                 continue
             self._set_state(active_engagement_id=engagement_id)
-            summary = run_agent_worker_runner(
-                AgentWorkerRunnerConfig(
-                    control_plane_url=self.config.control_plane_url,
-                    engagement_id=engagement_id,
-                    actor_id="embedded_agent_worker",
-                    runner_id=self.config.runner_id,
-                    config_path=self.config.config_path,
-                    tools_path=self.config.tools_path,
-                    model_secret_path=self.config.model_secret_path,
-                    max_tasks=self.config.max_tasks_per_engagement,
-                    max_turns_per_task=self.config.max_turns_per_task,
-                    interval_seconds=0.0,
-                    execute_tools=self.config.execute_tools,
-                    dry_run_llm=False,
-                    allow_model_dry_run_fallback=False,
-                    include_planned=True,
-                    heartbeat_enabled=True,
-                    persistent_runner=True,
-                    reason="embedded product Agent worker daemon",
-                ),
-                client=client,
-                stop_requested=self._stop.is_set,
-            )
+            try:
+                summary = run_agent_worker_runner(
+                    AgentWorkerRunnerConfig(
+                        control_plane_url=self.config.control_plane_url,
+                        engagement_id=engagement_id,
+                        actor_id="embedded_agent_worker",
+                        runner_id=self.config.runner_id,
+                        config_path=self.config.config_path,
+                        tools_path=self.config.tools_path,
+                        model_secret_path=self.config.model_secret_path,
+                        max_tasks=self.config.max_tasks_per_engagement,
+                        max_turns_per_task=self.config.max_turns_per_task,
+                        interval_seconds=0.0,
+                        execute_tools=self.config.execute_tools,
+                        dry_run_llm=False,
+                        allow_model_dry_run_fallback=False,
+                        # Planned Host nodes are visible on the runtime board,
+                        # but only the graph-released `ready` node is eligible
+                        # for the production worker.
+                        include_planned=False,
+                        heartbeat_enabled=True,
+                        persistent_runner=True,
+                        reason="embedded product Agent worker daemon",
+                    ),
+                    client=client,
+                    stop_requested=self._stop.is_set,
+                )
+                self._set_state(
+                    claimed_count=self._state_value("claimed_count") + summary.claimed_count,
+                    completed_count=self._state_value("completed_count") + summary.completed_count,
+                    failed_count=self._state_value("failed_count") + summary.failed_count,
+                )
+                self._continue_authoritative_graphs(client, engagement_id=engagement_id, tasks=summary.tasks)
+                successful_engagement_count += 1
+            except Exception as exc:  # noqa: BLE001 - isolate one broken engagement from the global daemon.
+                detail = f"{engagement_id}: {type(exc).__name__}: {exc}"[:1200]
+                engagement_errors.append(detail)
+                self._set_state(
+                    engagement_error_count=self._state_value("engagement_error_count") + 1,
+                    last_failed_engagement_id=engagement_id,
+                    last_error_at=_utc_now(),
+                    last_error=detail,
+                )
+        if engagement_errors:
             self._set_state(
-                claimed_count=self._state_value("claimed_count") + summary.claimed_count,
-                completed_count=self._state_value("completed_count") + summary.completed_count,
-                failed_count=self._state_value("failed_count") + summary.failed_count,
+                status="degraded",
+                last_success_at=_utc_now() if successful_engagement_count else self.snapshot().get("last_success_at", ""),
+                last_error=" | ".join(engagement_errors)[-1200:],
+                active_engagement_id="",
             )
-            self._continue_authoritative_graphs(client, engagement_id=engagement_id, tasks=summary.tasks)
-        self._set_state(status="running", last_success_at=_utc_now(), last_error="", active_engagement_id="")
+        else:
+            self._set_state(
+                status="running",
+                last_success_at=_utc_now(),
+                last_error="",
+                last_failed_engagement_id="",
+                active_engagement_id="",
+            )
 
     def _continue_authoritative_graphs(self, client: UrlLibJsonHttpClient, *, engagement_id: str, tasks: tuple[Any, ...]) -> None:
         host_run_ids = {str(task.host_run_id) for task in tasks if str(task.host_run_id)}
@@ -184,7 +219,9 @@ class AgentWorkerDaemon:
                 f"/engagements/{quote(engagement_id, safe='')}/host-runs/{quote(run_id, safe='')}/agent-framework:run",
                 {
                     "actor_id": "embedded_agent_worker",
-                    "max_nodes": 8,
+                    # Consume the just-reported node and let LangGraph release
+                    # exactly one successor for the next worker tick.
+                    "max_nodes": 2,
                     "require_langgraph": True,
                     "start_node": "auto",
                     "include_completed": False,
