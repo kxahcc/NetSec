@@ -228,7 +228,7 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
 
                   <div className="host-proof-step-grid">
                     {proofLoopTasks.length ? (
-                      proofLoopTasks.slice(0, 8).map((task: any) => {
+                      proofLoopTasks.map((task: any) => {
                         const taskNeedsGate = task.status === "waiting_user";
                         return (
                         <div className={`host-proof-step-card ${taskNeedsGate ? "needs-gate" : ""}`} key={task.task_id}>

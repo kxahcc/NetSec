@@ -1113,6 +1113,7 @@
 
 .host-proof-step-card {
   display: grid;
+  grid-template-rows: auto minmax(3.2rem, 1fr) auto auto;
   gap: 0.46rem;
   padding: 0.72rem;
   border: 1px solid rgba(214, 224, 230, 0.86);
