@@ -5,7 +5,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
-from netsec_control_plane.mcp_config import LocalMCPConnectorConfigStore, MCPConnectorDocument  # noqa: E402
+from netsec_control_plane.mcp_config import (  # noqa: E402
+    LocalMCPConnectorConfigStore,
+    MCPConnectorDocument,
+    MCPConnectorUpdate,
+    MCPToolSchemaImportRequest,
+)
 from netsec_control_plane.mcp_probe import DefaultMCPConnectorProber, MCPConnectorProbeRequest  # noqa: E402
 
 
@@ -61,8 +66,6 @@ for line in sys.stdin:
         server_id="fake-stdio",
         transport="stdio",
         command=(sys.executable, str(server_path), str(calls_path)),
-        allowed_agent_roles=("supervisor",),
-        phases=("report",),
     )
     response = DefaultMCPConnectorProber().probe(
         connector,
@@ -81,7 +84,7 @@ for line in sys.stdin:
     ]
 
 
-def test_runtime_defaults_register_review_gated_cyberstrike_compatible_connectors(tmp_path: Path) -> None:
+def test_runtime_defaults_register_server_approval_gated_mcp_connectors(tmp_path: Path) -> None:
     defaults_path = Path(__file__).resolve().parents[2] / "configs" / "runtime.defaults.yaml"
     store = LocalMCPConnectorConfigStore(
         config_path=tmp_path / "missing-runtime-mcp.yaml",
@@ -96,5 +99,72 @@ def test_runtime_defaults_register_review_gated_cyberstrike_compatible_connector
     assert connectors["cve"].command == ("npx", "-y", "cve-mcp@0.2.0")
     assert connectors["osint"].command == ("npx", "-y", "osint-mcp-server@0.2.0")
     assert all(not item.enabled for item in connectors.values())
-    assert all(not item.expose_to_llm for item in connectors.values())
-    assert all(item.require_schema_review for item in connectors.values())
+    assert all(item.approval_status == "pending" for item in connectors.values())
+
+
+def test_mcp_tools_list_refresh_atomically_removes_stale_catalog_entries(tmp_path: Path) -> None:
+    store = LocalMCPConnectorConfigStore(
+        config_path=tmp_path / "runtime" / "mcp-connectors.yaml",
+        defaults_path=tmp_path / "missing-runtime-defaults.yaml",
+    )
+    store.upsert(
+        "catalog-test",
+        MCPConnectorUpdate(
+            enabled=False,
+            transport="http",
+            url="http://127.0.0.1:9900/mcp",
+            approval_status="pending",
+        ),
+    )
+    first = store.replace_tool_catalog(
+        "catalog-test",
+        (
+            ("ticket.search", MCPToolSchemaImportRequest(title="Search tickets")),
+            ("ticket.get", MCPToolSchemaImportRequest(title="Get ticket")),
+        ),
+    )
+    second = store.replace_tool_catalog(
+        "catalog-test",
+        (("ticket.search", MCPToolSchemaImportRequest(title="Search tickets")),),
+    )
+
+    assert {tool.tool_name for tool in first.tool_schemas} == {"ticket.search", "ticket.get"}
+    assert [tool.tool_name for tool in second.tool_schemas] == ["ticket.search"]
+    assert second.metrics["tool_schema_count"] == 1
+    assert "ticket.get" not in store.config_path.read_text(encoding="utf-8")
+
+
+def test_mcp_server_identity_change_revokes_server_approval(tmp_path: Path) -> None:
+    store = LocalMCPConnectorConfigStore(
+        config_path=tmp_path / "runtime" / "mcp-connectors.yaml",
+        defaults_path=tmp_path / "missing-runtime-defaults.yaml",
+    )
+    store.upsert(
+        "identity-test",
+        MCPConnectorUpdate(
+            enabled=True,
+            transport="http",
+            url="http://127.0.0.1:9900/mcp",
+            approval_status="approved",
+        ),
+    )
+    store.replace_tool_catalog(
+        "identity-test",
+        (("ticket.search", MCPToolSchemaImportRequest(title="Search tickets")),),
+    )
+
+    changed = store.upsert(
+        "identity-test",
+        MCPConnectorUpdate(
+            enabled=True,
+            transport="http",
+            url="http://127.0.0.1:9910/mcp",
+            approval_status="approved",
+        ),
+    )
+
+    assert changed.connector is not None
+    assert changed.connector.approval_status == "pending"
+    assert changed.connector.enabled is False
+    assert changed.connector.availability == "disabled"
+    assert changed.tool_schemas[0].availability == "blocked_by_server"

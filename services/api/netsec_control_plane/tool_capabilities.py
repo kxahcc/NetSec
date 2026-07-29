@@ -1,13 +1,20 @@
 from __future__ import annotations
 
-import shutil
+import os
+import threading
+import time
 from pathlib import Path
 from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
-from agent.core.tool_discovery import compact_tool_inventory, discover_known_tools
+from agent.core.tool_discovery import (
+    clear_tool_discovery_cache,
+    compact_tool_inventory,
+    discover_known_tools,
+    resolve_binary_path,
+)
 from agent.core.tool_registry import ToolRegistry
 from agent.integrations.mcp import mcp_bootstrap_tools, native_knowledge_tools
 
@@ -23,6 +30,14 @@ ToolRuntimeTransport = Literal[
     "none",
 ]
 ToolExecutionOwner = Literal["control_plane", "host_runtime", "external_mcp_server", "operator"]
+
+_PLATFORM_INVENTORY_CACHE_TTL_SECONDS = 5.0
+_platform_inventory_cache_lock = threading.RLock()
+_platform_inventory_cache: dict[tuple[object, ...], tuple[float, "PlatformToolInventoryResponse"]] = {}
+
+
+def _display_path(value: str | os.PathLike[str]) -> str:
+    return str(value).replace("\\", "/")
 
 
 class AgentToolCapability(BaseModel):
@@ -100,16 +115,11 @@ class AgentExternalMCPServerStatus(BaseModel):
     transport: Literal["stdio", "http"] = "stdio"
     command: tuple[str, ...] = Field(default_factory=tuple)
     url: str | None = None
-    allowed_agent_roles: tuple[AgentToolRole, ...] = Field(default_factory=tuple)
-    phases: tuple[str, ...] = Field(default_factory=tuple)
     risk_level: str = "low"
-    availability: Literal["configured", "disabled", "invalid"] = "disabled"
+    availability: Literal["configured", "pending_approval", "disabled", "invalid"] = "disabled"
     prompt_hint: str = ""
     notes: str = ""
-    expose_to_llm: bool = False
-    require_schema_review: bool = True
-    schema_review_status: str = "not_started"
-    approved_tool_names: tuple[str, ...] = Field(default_factory=tuple)
+    approval_status: str = "pending"
 
 
 class AgentExternalMCPToolSchemaStatus(BaseModel):
@@ -120,13 +130,6 @@ class AgentExternalMCPToolSchemaStatus(BaseModel):
     title: str = ""
     description: str = ""
     input_schema: dict[str, Any] = Field(default_factory=dict)
-    allowed_agent_roles: tuple[AgentToolRole, ...] = Field(default_factory=tuple)
-    phases: tuple[str, ...] = Field(default_factory=tuple)
-    risk_level: str = "low"
-    review_status: str = "pending"
-    expose_to_llm: bool = False
-    requires_human_gate: bool = False
-    requires_policy_decision: bool = False
     notes: str = ""
 
 
@@ -163,7 +166,7 @@ class PlatformToolInventoryItem(BaseModel):
     source: str
     category: str
     binary: str = "internal"
-    availability: Literal["available", "missing", "internal", "disabled", "invalid", "unregistered", "unknown"]
+    availability: Literal["available", "missing", "internal", "disabled", "invalid", "unregistered", "unknown", "pending_approval"]
     enabled: bool = True
     registered: bool = True
     callable: bool = False
@@ -174,6 +177,7 @@ class PlatformToolInventoryItem(BaseModel):
     risk_level: str = "low"
     notes: str = ""
     repair_hint: str | None = None
+    external_mcp_server_id: str | None = None
 
 
 class PlatformToolInventoryResponse(BaseModel):
@@ -214,8 +218,6 @@ def build_agent_tool_catalog(
     external_mcp_tools = _external_mcp_capabilities(
         external_mcp_servers,
         external_mcp_tool_schemas,
-        agent_role=agent_role,
-        phase_filters=phase_filters,
         allowed_tool_groups=allowed_tool_groups,
         blocked_tool_groups=blocked_tool_groups,
     )
@@ -299,6 +301,40 @@ def build_platform_tool_inventory(
     tools_path: str = "configs/tool-registry.yaml",
     mcp_servers_path: str = "runtime/config/mcp-connectors.yaml",
     mcp_runtime_store_path: str | None = None,
+    force_refresh: bool = False,
+) -> PlatformToolInventoryResponse:
+    cache_key = (
+        _file_signature(tools_path),
+        _file_signature(mcp_servers_path),
+        mcp_runtime_store_path or mcp_servers_path,
+        os.environ.get("PATH", ""),
+    )
+    now = time.monotonic()
+    if force_refresh:
+        clear_tool_discovery_cache()
+        with _platform_inventory_cache_lock:
+            _platform_inventory_cache.clear()
+    else:
+        with _platform_inventory_cache_lock:
+            cached = _platform_inventory_cache.get(cache_key)
+            if cached is not None and now - cached[0] <= _PLATFORM_INVENTORY_CACHE_TTL_SECONDS:
+                return cached[1]
+
+    inventory = _build_platform_tool_inventory(
+        tools_path=tools_path,
+        mcp_servers_path=mcp_servers_path,
+        mcp_runtime_store_path=mcp_runtime_store_path,
+    )
+    with _platform_inventory_cache_lock:
+        _platform_inventory_cache[cache_key] = (now, inventory)
+    return inventory
+
+
+def _build_platform_tool_inventory(
+    *,
+    tools_path: str,
+    mcp_servers_path: str,
+    mcp_runtime_store_path: str | None,
 ) -> PlatformToolInventoryResponse:
     """Build the operator-facing inventory without role or phase filtering."""
 
@@ -334,7 +370,7 @@ def build_platform_tool_inventory(
 
     for tool in registry.list(include_hidden=True):
         known = known_by_binary.get(tool.binary, {})
-        resolved_path = None if tool.binary == "internal" else str(known.get("path") or shutil.which(tool.binary) or "") or None
+        resolved_path = None if tool.binary == "internal" else str(known.get("path") or resolve_binary_path(tool.binary) or "") or None
         availability = "internal" if tool.binary == "internal" else ("available" if resolved_path else "missing")
         platform_service = (
             tool.id.startswith(("knowledge_", "skill_", "tool_inventory_", "tool_registration_", "credential_"))
@@ -394,6 +430,15 @@ def build_platform_tool_inventory(
     mcp_tools = _load_external_mcp_tool_schemas(mcp_servers_path, warnings)
     server_by_id = {server.server_id: server for server in mcp_servers}
     for server in mcp_servers:
+        server_availability = (
+            "invalid"
+            if server.availability == "invalid"
+            else "disabled"
+            if not server.enabled
+            else "pending_approval"
+            if server.approval_status != "approved"
+            else "available"
+        )
         items.append(
             PlatformToolInventoryItem(
                 item_id=f"mcp:{server.server_id}",
@@ -402,13 +447,19 @@ def build_platform_tool_inventory(
                 source="external_mcp_connector",
                 category="connector",
                 binary=server.transport,
-                availability=server.availability if server.availability in {"disabled", "invalid"} else "available",
+                availability=server_availability,
                 enabled=server.enabled,
                 callable=False,
-                visible_to_llm=server.expose_to_llm,
-                phases=server.phases,
+                visible_to_llm=server.enabled and server.approval_status == "approved",
+                phases=("all",),
                 risk_level=server.risk_level,
                 notes=server.notes or server.prompt_hint,
+                repair_hint=(
+                    None
+                    if server.availability == "configured"
+                    else "Approve and enable the MCP server after reviewing its discovered tool catalog."
+                ),
+                external_mcp_server_id=server.server_id,
             )
         )
     for schema in mcp_tools:
@@ -417,8 +468,16 @@ def build_platform_tool_inventory(
             server
             and server.enabled
             and server.availability == "configured"
-            and schema.review_status == "approved"
-            and schema.expose_to_llm
+            and server.approval_status == "approved"
+        )
+        tool_availability = (
+            "available"
+            if callable_now
+            else "invalid"
+            if server and server.availability == "invalid"
+            else "pending_approval"
+            if server and server.enabled and server.approval_status != "approved"
+            else "disabled"
         )
         items.append(
             PlatformToolInventoryItem(
@@ -428,15 +487,16 @@ def build_platform_tool_inventory(
                 source="external_mcp_schema",
                 category=schema.server_id,
                 binary="mcp",
-                availability="available" if callable_now else "disabled",
+                availability=tool_availability,
                 enabled=bool(server and server.enabled),
                 callable=callable_now,
-                visible_to_llm=schema.expose_to_llm,
+                visible_to_llm=callable_now,
                 tool_ids=(f"external_mcp:{schema.server_id}:{schema.tool_name}",),
-                phases=schema.phases,
-                risk_level=schema.risk_level,
+                phases=("all",),
+                risk_level=(server.risk_level if server else "low"),
                 notes=schema.description or schema.notes,
-                repair_hint=None if callable_now else "Enable the connector, review its schema, and expose the approved tool to the Agent.",
+                repair_hint=None if callable_now else "Approve and enable the parent MCP server; tools inherit that single server-level trust decision.",
+                external_mcp_server_id=schema.server_id,
             )
         )
 
@@ -446,13 +506,13 @@ def build_platform_tool_inventory(
     builtin_items = tuple(item for item in deduped if item.layer in {"agent_builtin", "platform_service"})
     external_items = tuple(item for item in deduped if item.layer == "external_mcp")
     return PlatformToolInventoryResponse(
-        registry_path=tools_path,
-        mcp_catalog_path=mcp_servers_path,
-        mcp_runtime_store_path=mcp_runtime_store_path or mcp_servers_path,
+        registry_path=_display_path(tools_path),
+        mcp_catalog_path=_display_path(mcp_servers_path),
+        mcp_runtime_store_path=_display_path(mcp_runtime_store_path or mcp_servers_path),
         discovery_strategy=(
             "Built-in Agent functions are code-owned. Native adapters come from the reviewed Tool Registry. "
-            "Kali binaries are detected from PATH and known installation paths. External MCP tools become callable "
-            "only after connector discovery and schema review."
+            "Kali binaries are detected from PATH and known installation paths. External MCP tools are cataloged by probe "
+            "and inherit the approval and enabled state of their parent MCP server."
         ),
         items=tuple(sorted(deduped, key=lambda item: (item.layer, item.category, item.title.lower()))),
         warnings=tuple(_dedupe_strings(warnings)),
@@ -465,11 +525,22 @@ def build_platform_tool_inventory(
             "kali_detected": sum(1 for item in kali_items if item.availability == "available"),
             "kali_registered": sum(1 for item in kali_items if item.registered),
             "kali_callable": sum(1 for item in kali_items if item.callable),
-            "external_mcp_total": len(external_items),
-            "external_mcp_callable": sum(1 for item in external_items if item.callable),
+            "external_mcp_server_count": sum(1 for item in external_items if item.source == "external_mcp_connector"),
+            "external_mcp_server_enabled": sum(1 for item in external_items if item.source == "external_mcp_connector" and item.enabled),
+            "external_mcp_total": sum(1 for item in external_items if item.source == "external_mcp_schema"),
+            "external_mcp_callable": sum(1 for item in external_items if item.source == "external_mcp_schema" and item.callable),
             "missing_dependency_count": sum(1 for item in adapter_items if item.availability == "missing"),
         },
     )
+
+
+def _file_signature(path: str) -> tuple[str, int, int]:
+    candidate = Path(path)
+    try:
+        stat = candidate.stat()
+    except OSError:
+        return (str(candidate), -1, -1)
+    return (str(candidate.resolve()), stat.st_mtime_ns, stat.st_size)
 
 
 def _load_registry(tools_path: str, warnings: list[str]) -> ToolRegistry:
@@ -520,7 +591,15 @@ def _load_external_mcp_servers(path: str, warnings: list[str]) -> tuple[AgentExt
         command = _string_tuple(item.get("command"))
         url = str(item.get("url") or "").strip() or None
         has_connector = (transport == "stdio" and bool(command)) or (transport == "http" and bool(url))
-        availability = "configured" if enabled and has_connector else ("disabled" if not enabled else "invalid")
+        approval_status = str(item.get("approval_status") or "pending")
+        if not enabled:
+            availability = "disabled"
+        elif not has_connector:
+            availability = "invalid"
+        elif approval_status != "approved":
+            availability = "pending_approval"
+        else:
+            availability = "configured"
         statuses.append(
             AgentExternalMCPServerStatus(
                 server_id=server_id,
@@ -528,16 +607,11 @@ def _load_external_mcp_servers(path: str, warnings: list[str]) -> tuple[AgentExt
                 transport=transport,  # type: ignore[arg-type]
                 command=command,
                 url=url,
-                allowed_agent_roles=_agent_role_tuple(item.get("allowed_agent_roles")),
-                phases=_string_tuple(item.get("phases")),
                 risk_level=str(item.get("risk_level") or "low"),
                 availability=availability,  # type: ignore[arg-type]
                 prompt_hint=str(item.get("prompt_hint") or ""),
                 notes=str(item.get("notes") or ""),
-                expose_to_llm=bool(item.get("expose_to_llm", False)),
-                require_schema_review=bool(item.get("require_schema_review", True)),
-                schema_review_status=str(item.get("schema_review_status") or "not_started"),
-                approved_tool_names=_string_tuple(item.get("approved_tool_names")),
+                approval_status=approval_status,
             )
         )
     return tuple(statuses)
@@ -576,13 +650,6 @@ def _load_external_mcp_tool_schemas(path: str, warnings: list[str]) -> tuple[Age
                     title=str(item.get("title") or tool_name),
                     description=str(item.get("description") or ""),
                     input_schema=_dict(item.get("input_schema")),
-                    allowed_agent_roles=_agent_role_tuple(item.get("allowed_agent_roles")),
-                    phases=_string_tuple(item.get("phases")),
-                    risk_level=str(item.get("risk_level") or "low"),
-                    review_status=str(item.get("review_status") or "pending"),
-                    expose_to_llm=bool(item.get("expose_to_llm", False)),
-                    requires_human_gate=bool(item.get("requires_human_gate", False)),
-                    requires_policy_decision=bool(item.get("requires_policy_decision", False)),
                     notes=str(item.get("notes") or ""),
                 )
             )
@@ -604,80 +671,29 @@ def _external_mcp_capabilities(
     servers: tuple[AgentExternalMCPServerStatus, ...],
     tool_schemas: tuple[AgentExternalMCPToolSchemaStatus, ...],
     *,
-    agent_role: AgentToolRole,
-    phase_filters: tuple[str, ...],
     allowed_tool_groups: tuple[str, ...],
     blocked_tool_groups: tuple[str, ...],
 ) -> tuple[AgentToolCapability, ...]:
     rows: list[AgentToolCapability] = []
     allowed_group, restriction = _allowed_by_groups("external_mcp", allowed_tool_groups, blocked_tool_groups)
     servers_by_id = {server.server_id: server for server in servers}
-    for server in servers:
-        role_allowed = not server.allowed_agent_roles or agent_role in server.allowed_agent_roles
-        phase_allowed = not server.phases or _phase_matches(server.phases, phase_filters)
-        configured = server.enabled and server.availability == "configured" and role_allowed and phase_allowed
-        rows.append(
-            AgentToolCapability(
-                tool_id=f"external_mcp:{server.server_id}",
-                title=f"External MCP client connector: {server.server_id}",
-                source="external_mcp",
-                tool_interface="external_mcp_client",
-                transport="mcp_stdio" if server.transport == "stdio" else "mcp_http",
-                execution_owner="external_mcp_server",
-                binary="external",
-                category="external_mcp",
-                tool_group="external_mcp",
-                phases=server.phases or ("all",),
-                risk_level=server.risk_level,
-                availability="unknown" if configured else ("missing" if server.enabled else "internal"),
-                callable=False,
-                visible_to_llm=False,
-                missing_reason=None if configured else _external_mcp_missing_reason(server, role_allowed, phase_allowed),
-                repair_hint=restriction
-                or "Enable and validate this MCP connector, then import its concrete tool schemas before exposing them to the LLM.",
-                requires_adapter=True,
-                input_keys=("server_id", "tool_name", "arguments"),
-                output_parser="external_mcp_result_parser",
-                retry_strategies=("refresh_mcp_tool_list", "disable_external_connector", "switch_native_adapter"),
-                notes=server.notes
-                or "Optional user-provided MCP server. Local Kali tools should remain native NetSec adapters unless this is a genuinely external service.",
-                usage_hint=server.prompt_hint
-                or "External MCP tools are connector extensions; prefer built-in/native NetSec tools for Kali shell, files, search, and scanners.",
-                external_mcp_server_id=server.server_id,
-            )
-        )
+    # Servers are trust/configuration objects and are already represented by
+    # external_mcp_servers. Do not manufacture one non-callable pseudo-tool per
+    # server: it makes the Agent catalog count disagree with the UI catalog and
+    # can be mistaken for a broken MCP capability.
     for schema in tool_schemas:
         server = servers_by_id.get(schema.server_id)
         if server is None:
             rows.append(_external_mcp_tool_capability_from_schema(schema, server=None, allowed=False, reason="Parent MCP connector is missing."))
             continue
-        connector_role_allowed = not server.allowed_agent_roles or agent_role in server.allowed_agent_roles
-        connector_phase_allowed = not server.phases or _phase_matches(server.phases, phase_filters)
-        schema_role_allowed = not schema.allowed_agent_roles or agent_role in schema.allowed_agent_roles
-        schema_phase_allowed = not schema.phases or _phase_matches(schema.phases, phase_filters)
-        connector_schema_allowed = not server.approved_tool_names or schema.tool_name in server.approved_tool_names
         approved = (
             server.enabled
             and server.availability == "configured"
-            and server.expose_to_llm
-            and server.schema_review_status == "approved"
-            and schema.review_status == "approved"
-            and schema.expose_to_llm
-            and connector_schema_allowed
-            and connector_role_allowed
-            and connector_phase_allowed
-            and schema_role_allowed
-            and schema_phase_allowed
+            and server.approval_status == "approved"
             and allowed_group
         )
-        reason = restriction or _external_mcp_tool_missing_reason(
+        reason = None if approved else restriction or _external_mcp_tool_missing_reason(
             server=server,
-            schema=schema,
-            connector_role_allowed=connector_role_allowed,
-            connector_phase_allowed=connector_phase_allowed,
-            schema_role_allowed=schema_role_allowed,
-            schema_phase_allowed=schema_phase_allowed,
-            connector_schema_allowed=connector_schema_allowed,
         )
         rows.append(_external_mcp_tool_capability_from_schema(schema, server=server, allowed=approved, reason=reason))
     if not allowed_group:
@@ -690,7 +706,7 @@ def _external_mcp_tool_capability_from_schema(
     *,
     server: AgentExternalMCPServerStatus | None,
     allowed: bool,
-    reason: str,
+    reason: str | None,
 ) -> AgentToolCapability:
     transport: ToolRuntimeTransport = "mcp_stdio"
     if server is not None and server.transport == "http":
@@ -707,25 +723,25 @@ def _external_mcp_tool_capability_from_schema(
         binary="external",
         category="external_mcp_tool",
         tool_group="external_mcp",
-        phases=schema.phases or (server.phases if server is not None else ()) or ("all",),
-        risk_level=schema.risk_level,
-        availability="unknown" if allowed else ("missing" if server and server.enabled else "internal"),
+        phases=("all",),
+        risk_level=server.risk_level if server is not None else "low",
+        availability="available" if allowed else ("missing" if server and server.enabled else "internal"),
         callable=allowed,
         visible_to_llm=allowed,
         missing_reason=None if allowed else reason,
-        repair_hint=reason or "Review and approve this external MCP tool schema before use.",
-        requires_human_gate=schema.requires_human_gate,
-        requires_policy_decision=schema.requires_policy_decision,
+        repair_hint=None if allowed else reason or "Approve and enable the parent MCP server before use.",
+        requires_human_gate=bool(server and server.risk_level == "high"),
+        requires_policy_decision=bool(server and server.risk_level in {"medium", "high"}),
         requires_adapter=not allowed,
-        requires_review=schema.review_status != "approved",
+        requires_review=not bool(server and server.approval_status == "approved"),
         input_keys=input_keys,
         output_parser="external_mcp_result_parser",
         retry_strategies=("refresh_mcp_tool_schema", "disable_external_connector", "switch_native_adapter"),
         notes=schema.notes or schema.description,
         usage_hint=(
-            f"Approved external MCP tool from connector {schema.server_id}; call only inside the current role/phase envelope."
+            f"Tool discovered from approved MCP server {schema.server_id}; the complete server catalog is available to the Agent."
             if allowed
-            else reason or "External MCP tool schema is present but not approved for Agent use."
+            else reason or "External MCP tool schema is present but its parent server is not approved for Agent use."
         ),
         external_mcp_server_id=schema.server_id,
     )
@@ -787,7 +803,7 @@ def _native_v2_capabilities(
         _native_spec("v2_scope_seed", "Scope Seed Candidate Loader", "internal", "passive_osint", "low", ("asset_discovery", "scope_confirmation"), "Load authorized scope roots as candidate assets."),
         _native_spec("v2_subfinder_passive", "Subfinder Passive Discovery", "subfinder", "passive_osint", "low", ("asset_discovery",), "Enumerate subdomains passively through ProjectDiscovery subfinder."),
         _native_spec("v2_amass_passive", "Amass Passive Discovery", "amass", "passive_osint", "low", ("asset_discovery",), "Enumerate subdomains and OSINT relationships through OWASP Amass passive mode."),
-        _native_spec("v2_httpx_probe", "HTTPX Web Liveness Probe", "httpx", "web_surface_safe_probe", "low", ("web_surface_assessment", "web_surface_coverage"), "Probe HTTP/HTTPS liveness, titles, headers, status, and technology signals."),
+        _native_spec("v2_httpx_probe", "HTTPX Web Liveness Probe", "pd-httpx", "web_surface_safe_probe", "low", ("web_surface_assessment", "web_surface_coverage"), "Probe HTTP/HTTPS liveness, titles, headers, status, and technology signals."),
         _native_spec("v2_tlsx_probe", "TLSX Certificate Probe", "tlsx", "web_surface_safe_probe", "low", ("web_surface_assessment", "web_surface_coverage"), "Collect TLS and certificate names for asset relationship evidence."),
         _native_spec("v2_wafw00f_probe", "WAFW00F WAF Detection", "wafw00f", "web_surface_safe_probe", "low", ("web_surface_assessment", "web_surface_coverage"), "Identify likely WAF product without exploit attempts."),
         _native_spec("v2_cdncheck_probe", "CDNCheck Boundary Probe", "cdncheck", "dns_resolution", "low", ("web_surface_assessment", "web_surface_coverage"), "Identify CDN/cloud/shared-edge indicators for scope confirmation."),
@@ -1016,7 +1032,7 @@ def _availability(binary: str, availability: dict[str, dict[str, Any]]) -> tuple
     row = availability.get(binary)
     if row is not None:
         return ("available" if row.get("available") else "missing"), str(row.get("path") or "") or None
-    resolved = shutil.which(binary)
+    resolved = resolve_binary_path(binary)
     if resolved:
         return "available", resolved
     return "missing", None
@@ -1077,7 +1093,6 @@ def _install_hint(binary: str) -> str | None:
     hints = {
         "subfinder": "Install ProjectDiscovery subfinder in Kali, then run subfinder -version.",
         "amass": "Install OWASP Amass, then run amass -version.",
-        "httpx": "Install ProjectDiscovery httpx; if it conflicts with Python httpx, configure pd-httpx in the registry.",
         "pd-httpx": "Install ProjectDiscovery httpx and expose it as pd-httpx or adjust configs/tool-registry.yaml.",
         "tlsx": "Install ProjectDiscovery tlsx, then run tlsx -version.",
         "wafw00f": "Install wafw00f with apt or pipx, then run wafw00f --version.",
@@ -1166,18 +1181,8 @@ def _string_tuple(value: Any) -> tuple[str, ...]:
     return (str(value).strip(),) if str(value).strip() else ()
 
 
-def _agent_role_tuple(value: Any) -> tuple[AgentToolRole, ...]:
-    roles: list[AgentToolRole] = []
-    for item in _string_tuple(value):
-        if item in {"supervisor", "web_asset_intelligence", "host_pentest"}:
-            roles.append(item)  # type: ignore[arg-type]
-    return tuple(roles)
-
-
 def _external_mcp_missing_reason(
     server: AgentExternalMCPServerStatus,
-    role_allowed: bool,
-    phase_allowed: bool,
 ) -> str | None:
     if not server.enabled:
         return "external MCP server is configured but disabled"
@@ -1187,43 +1192,19 @@ def _external_mcp_missing_reason(
         if server.transport == "http" and not server.url:
             return "http MCP connector requires a url"
         return "external MCP connector configuration is invalid"
-    if not role_allowed:
-        return "external MCP connector is not allowed for this Agent role"
-    if not phase_allowed:
-        return "external MCP connector is not allowed for this phase"
     return None
 
 
 def _external_mcp_tool_missing_reason(
     *,
     server: AgentExternalMCPServerStatus,
-    schema: AgentExternalMCPToolSchemaStatus,
-    connector_role_allowed: bool,
-    connector_phase_allowed: bool,
-    schema_role_allowed: bool,
-    schema_phase_allowed: bool,
-    connector_schema_allowed: bool,
 ) -> str:
     if not server.enabled:
         return "parent external MCP connector is disabled"
     if server.availability != "configured":
         return "parent external MCP connector is not valid/configured"
-    if not server.expose_to_llm or server.schema_review_status != "approved":
-        return "parent external MCP connector exposure gate is not approved"
-    if schema.review_status != "approved":
-        return "external MCP tool schema is not approved"
-    if not schema.expose_to_llm:
-        return "external MCP tool schema is not exposed to LLM"
-    if not connector_schema_allowed:
-        return "external MCP tool is not listed in the connector approved_tool_names allowlist"
-    if not connector_role_allowed:
-        return "parent external MCP connector is not allowed for this Agent role"
-    if not connector_phase_allowed:
-        return "parent external MCP connector is not allowed for this phase"
-    if not schema_role_allowed:
-        return "external MCP tool schema is not allowed for this Agent role"
-    if not schema_phase_allowed:
-        return "external MCP tool schema is not allowed for this phase"
+    if server.approval_status != "approved":
+        return "parent external MCP server is not approved"
     return "external MCP tool is outside the current safety policy"
 
 

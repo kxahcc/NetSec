@@ -21,6 +21,7 @@ from .system_config import (
 )
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 
 class ServerSettings(BaseModel):
@@ -53,6 +54,37 @@ class ServerSettings(BaseModel):
     agent_worker_execute_tools: bool = True
     system_config_path: str = "runtime/config/system.json"
     system_secret_path: str = "runtime/secrets/system.env"
+
+
+def resolve_project_path(path_value: str) -> str:
+    """Resolve product-owned paths independently from the launch directory."""
+
+    path = Path(path_value).expanduser()
+    if path.is_absolute():
+        return str(path)
+    return str((PROJECT_ROOT / path).resolve())
+
+
+def resolve_server_settings_paths(settings: ServerSettings) -> ServerSettings:
+    """Anchor repository runtime files before background workers start.
+
+    Kali services, local shells and test runners commonly launch the control
+    plane from different working directories. Product defaults and persisted
+    runtime stores must therefore never depend on ``cwd``.
+    """
+
+    return settings.model_copy(
+        update={
+            "runtime_config_path": resolve_project_path(settings.runtime_config_path),
+            "tools_path": resolve_project_path(settings.tools_path),
+            "model_config_path": resolve_project_path(settings.model_config_path),
+            "model_secret_path": resolve_project_path(settings.model_secret_path),
+            "system_config_path": resolve_project_path(settings.system_config_path),
+            "system_secret_path": resolve_project_path(settings.system_secret_path),
+            "knowledge_inbox_path": resolve_project_path(settings.knowledge_inbox_path),
+            "knowledge_inbox_manifest_path": resolve_project_path(settings.knowledge_inbox_manifest_path),
+        }
+    )
 
 
 def require_safe_bind(settings: ServerSettings) -> None:

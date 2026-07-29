@@ -1,4 +1,5 @@
 import type { Locale } from "../i18n";
+import type { WorkspaceId } from "../product/workspaces";
 import { useConsoleDerivedState } from "./useConsoleDerivedState";
 import { useConsoleLocalState } from "./useConsoleLocalState";
 import { useConsoleRemoteState } from "./useConsoleRemoteState";
@@ -6,9 +7,11 @@ import { useConsoleRemoteState } from "./useConsoleRemoteState";
 export function useConsoleStateGraph({
   locale,
   t,
+  activeWorkspace,
 }: {
   locale: Locale;
   t: (key: string, params?: Record<string, string | number | boolean>) => string;
+  activeWorkspace: WorkspaceId;
 }) {
   const localState = useConsoleLocalState({ t });
   const remoteState = useConsoleRemoteState({
@@ -16,6 +19,9 @@ export function useConsoleStateGraph({
     selectedMissionId: localState.selectedMissionId,
     selectedConversationId: localState.selectedConversationId,
     responseLanguage: locale,
+    activeWorkspace,
+    selectedRuntimeSessionId: localState.selectedRuntimeSessionId,
+    selectedRuntimeSessionTaskId: localState.selectedRuntimeTaskId,
   });
   const derivedState = useConsoleDerivedState({
     assets: remoteState.assets,

@@ -203,6 +203,15 @@ def _runtime_worker_report_action_candidate(
     status = str(report_event.payload.get("status") or task.status)
     blockers = _string_tuple(report_event.payload.get("blockers")) or task.blockers
     metadata = _dict_value(report_event.payload.get("metadata"))
+    # The explicit Host startup gate is represented by an ActionRequest.  A
+    # worker heartbeat that records "waiting_user" while that gate is pending
+    # must not create a second, failure-style repair candidate; doing so makes
+    # an expected approval look like a broken Host runtime in the right rail.
+    if status == "waiting_user" and (
+        _truthy(metadata.get("requires_explicit_host_runtime_start"))
+        or "host_runtime_start_required" in blockers
+    ):
+        return None
     if status == "completed" and not blockers and not _truthy(metadata.get("create_agent_action")):
         return None
     if status not in _RUNTIME_ACTIONABLE_REPORT_STATUSES and not blockers and not _truthy(
@@ -278,9 +287,24 @@ def _runtime_blocker_category(
     blockers: tuple[str, ...],
     metadata: dict[str, Any],
 ) -> str:
-    explicit = str(metadata.get("blocker_category") or metadata.get("failure_category") or "").strip().lower()
+    failure_attribution = _dict_value(metadata.get("failure_attribution"))
+    explicit = str(
+        metadata.get("blocker_category")
+        or metadata.get("failure_category")
+        or failure_attribution.get("category")
+        or ""
+    ).strip().lower()
     if explicit:
-        return _normalize_runtime_category(explicit)
+        normalized = _normalize_runtime_category(explicit)
+        if normalized != "runtime_error":
+            return normalized
+        error_type = str(failure_attribution.get("error_type") or "").strip().lower()
+        error_text = str(failure_attribution.get("error") or "").strip().lower()
+        if error_type in {"filenotfounderror", "modulenotfounderror", "importerror"} or any(
+            term in error_text for term in ("no such file", "not found", "cannot import", "missing")
+        ):
+            return "local_environment"
+        return "runtime_retry"
     if task.agent_role == "host_pentest" or task.worker_kind in _HOST_RUNTIME_WORKERS:
         return "host_runtime"
     text = " ".join(
@@ -293,8 +317,11 @@ def _runtime_blocker_category(
             " ".join(blockers),
         )
     ).lower()
-    if any(term in text for term in ("out of scope", "scope", "policy", "denylist", "ownership", "shared ip", "third-party", "third party", "saas", "cdn", "waf")):
-        return "scope_policy"
+    # Classify concrete runtime failures before looking at task objectives. A
+    # Web task normally mentions scope/WAF/CDN even when the actual blocker is
+    # a missing config file, dependency or executable.
+    if any(term in text for term in ("not found", "missing", "no such file", "exit 127", "dependency", "install", "binary", "path", "metasploit", "msfrpc", "kali", "docker")):
+        return "local_environment"
     if any(term in text for term in ("approval", "human", "operator", "user confirmation", "gate", "waiting user")):
         return "operator_gate"
     if any(term in text for term in ("api key", "apikey", "credential", "provider", "deepseek", "openai", "ollama", "model", "token budget", "rate limit", "llm")):
@@ -305,8 +332,8 @@ def _runtime_blocker_category(
         return "knowledge_skill"
     if any(term in text for term in ("evidence", "citation", "proof", "callback", "readback", "session", "command primitive", "attempted", "candidate", "success level")):
         return "evidence_gap"
-    if any(term in text for term in ("not found", "missing", "no such file", "exit 127", "dependency", "install", "binary", "path", "metasploit", "msfrpc", "kali", "docker")):
-        return "local_environment"
+    if any(term in text for term in ("out of scope", "scope drift", "scope policy", "denylist", "ownership", "shared ip", "third-party", "third party", "saas boundary")):
+        return "scope_policy"
     return "runtime_retry"
 
 
@@ -327,6 +354,8 @@ def _normalize_runtime_category(value: str) -> str:
         return "evidence_gap"
     if value in {"host", "host_runtime", "v1"}:
         return "host_runtime"
+    if value in {"agent_worker_runtime_error", "runtime_error", "worker_runtime_error"}:
+        return "runtime_error"
     return value.replace("-", "_")
 
 

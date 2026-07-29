@@ -17,6 +17,7 @@ const DEFAULT_EXPANDED_CONVERSATION_GROUPS = ["recent", "host", "branches"];
 
 export function ConversationSidebar({
   locale,
+  executionReady,
   conversations,
   activeConversationId,
   onCreate,
@@ -24,6 +25,7 @@ export function ConversationSidebar({
   onArchive,
 }: {
   locale: "zh-CN" | "en-US";
+  executionReady: boolean;
   conversations: AgentConversationSummary[];
   activeConversationId: string;
   onCreate: () => void;
@@ -52,13 +54,13 @@ export function ConversationSidebar({
               ) : null}
             </span>
             <small>
-              {conversationPhaseLabel(conversation, L)}
+              {conversationPhaseLabel(conversation, L, executionReady)}
               {conversation.pending_action_count ? ` · ${L("generated.needsReview")}` : ""}
             </small>
           </span>
         ),
       })),
-    [L, branchOrdinalById, conversations],
+    [L, branchOrdinalById, conversations, executionReady],
   );
 
   return (
@@ -150,7 +152,11 @@ function buildBranchOrdinals(conversations: AgentConversationSummary[]): Map<str
 function conversationPhaseLabel(
   conversation: AgentConversationSummary,
   L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+  executionReady: boolean,
 ): string {
+  if (!executionReady && !["completed", "failed", "cancelled"].includes(conversation.status)) {
+    return L("cockpit.waitingForModel");
+  }
   const normalized = String(conversation.current_phase || "").toLowerCase();
   if (normalized.includes("host")) return L("generated.host");
   if (normalized.includes("handoff")) return L("generated.handoff");

@@ -9,6 +9,7 @@ __pycache__/
 .eggs/
 
 /artifacts/
+/services/api/artifacts/
 /output/
 
 # Local research and intermediate development material

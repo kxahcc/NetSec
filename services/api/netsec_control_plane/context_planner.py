@@ -374,7 +374,7 @@ def _tool_preflight(*, agent_role: str, current_phase: str, tool_catalog: Any) -
     if missing_required:
         warnings.append("Required or strongly expected Tool Runtime capabilities are missing: " + ", ".join(missing_required[:8]))
     if external_tools:
-        warnings.append("External MCP tools are visible only as reviewed connector extensions; native Kali tools remain Tool Runtime capabilities.")
+        warnings.append("External MCP tools are visible only through approved and enabled parent servers; native Kali tools remain Tool Runtime capabilities.")
     if not callable_tools:
         warnings.append("No callable native tools are visible; Agent should use tool_search/tool_detail and create a repair action before execution.")
     return AgentContextToolPreflight(
@@ -482,7 +482,7 @@ def _llm_contract(
             "target claims must carry information_source=observation EvidenceReference ids."
         ),
         tool_call_policy=(
-            "Prefer native Tool Runtime function tools for Kali execution. Use external MCP only after connector/tool schema review and explicit call gating."
+            "Prefer native Tool Runtime function tools for Kali execution. Use external MCP only after the parent server is approved and enabled; discovered tools inherit that server-level trust decision."
         ),
         state_control_policy=(
             f"Autonomy mode {autonomy or 'unknown'} gives tactical freedom inside scope/evidence gates; state transitions require the evidence policy: "

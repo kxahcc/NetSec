@@ -207,15 +207,32 @@ def _compact_resource_read_result(finding: dict[str, Any]) -> dict[str, Any]:
         return row if isinstance(row, dict) else {"type": "resource_read_result", "uri": str(finding.get("uri") or "")}
     uri = str(resource.get("uri") or "")
     text = str(resource.get("text") or "")
+    # resource_read returns a JSON resource slice whose real evidence is nested
+    # under ``text``. Keep that bounded slice visible to the next model turn;
+    # otherwise the prompt only contains the outer JSON prefix and the model
+    # needlessly repeats the same read.
+    slice_payload = _json_object(text)
+    content = text
+    if isinstance(slice_payload, dict) and isinstance(slice_payload.get("text"), str):
+        content = str(slice_payload.get("text") or "")
     row: dict[str, Any] = {
         "type": "resource_read_result",
         "uri": uri,
         "mimeType": resource.get("mimeType"),
-        "text_chars": len(text),
-        "text_preview": _compact_text(text, limit=MAX_TEXT_PREVIEW_CHARS, preserve_lines=True),
+        "status": slice_payload.get("status") if isinstance(slice_payload, dict) else resource.get("status"),
+        "mode": slice_payload.get("mode") if isinstance(slice_payload, dict) else resource.get("mode"),
+        "artifact_hash": slice_payload.get("artifact_hash") if isinstance(slice_payload, dict) else resource.get("artifact_hash"),
+        "returned_line_start": slice_payload.get("returned_line_start") if isinstance(slice_payload, dict) else resource.get("returned_line_start"),
+        "returned_line_end": slice_payload.get("returned_line_end") if isinstance(slice_payload, dict) else resource.get("returned_line_end"),
+        "truncated": slice_payload.get("truncated") if isinstance(slice_payload, dict) else resource.get("truncated"),
+        "text_chars": len(content),
+        "content_excerpt": _compact_text(content, limit=MAX_TEXT_PREVIEW_CHARS, preserve_lines=True),
+        # Keep the old field for consumers that already render it, but point it
+        # at the actual slice rather than the wrapper JSON.
+        "text_preview": _compact_text(content, limit=MAX_TEXT_PREVIEW_CHARS, preserve_lines=True),
         "prompt_policy": "Full resource text is stored in the artifact path; prompt feedback keeps only this compact view.",
     }
-    parsed = _json_object(text)
+    parsed = slice_payload
     if isinstance(parsed, dict):
         row["resource_keys"] = sorted(str(key) for key in parsed.keys())[:20]
         if uri.endswith("current-context"):

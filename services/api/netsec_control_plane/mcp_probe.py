@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import queue
+import shutil
 import subprocess
 import threading
 import time
@@ -21,7 +22,7 @@ from .mcp_config import (
     MCPToolSchemaDocument,
 )
 
-MCP_PROBE_SCHEMA_VERSION = "netsec.mcp_connector_probe/1"
+MCP_PROBE_SCHEMA_VERSION = "netsec.mcp_connector_probe/2"
 DEFAULT_MCP_PROTOCOL_VERSION = "2025-11-25"
 
 MCPProbeStatus = Literal["ok", "blocked", "failed"]
@@ -30,8 +31,8 @@ MCPProbeImportStatus = Literal[
     "existing_same_hash",
     "existing_changed",
     "invalid",
-    "imported_pending_review",
-    "skipped_existing",
+    "catalog_updated",
+    "catalog_unchanged",
 ]
 
 
@@ -39,7 +40,7 @@ class MCPConnectorProbeRequest(BaseModel):
     """Read-only external MCP connector probe request.
 
     The probe deliberately supports only initialize + tools/list. It never calls
-    discovered tools and never changes LLM exposure gates by itself.
+    discovered tools and never changes the parent server approval decision.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -47,7 +48,7 @@ class MCPConnectorProbeRequest(BaseModel):
     actor_id: str = Field(default="operator", min_length=1, max_length=120)
     timeout_seconds: float = Field(default=10.0, ge=1.0, le=60.0)
     discover_tools: bool = True
-    import_discovered_schemas: bool = False
+    persist_discovered_tools: bool = True
     protocol_version: str = Field(default=DEFAULT_MCP_PROTOCOL_VERSION, min_length=1, max_length=80)
     reason: str = Field(default="read-only external MCP connector probe", max_length=800)
 
@@ -78,14 +79,14 @@ class MCPDiscoveredToolSchema(BaseModel):
 class MCPConnectorProbeResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    schema_version: Literal["netsec.mcp_connector_probe/1"] = MCP_PROBE_SCHEMA_VERSION
+    schema_version: Literal["netsec.mcp_connector_probe/2"] = MCP_PROBE_SCHEMA_VERSION
     server_id: str
     transport: Literal["stdio", "http"]
     status: MCPProbeStatus
     initialized: bool = False
     discover_tools: bool = True
     tool_count: int = 0
-    imported_tool_count: int = 0
+    persisted_tool_count: int = 0
     protocol_version_sent: str = DEFAULT_MCP_PROTOCOL_VERSION
     protocol_version_accepted: str = ""
     server_info: dict[str, Any] = Field(default_factory=dict)
@@ -165,7 +166,7 @@ class DefaultMCPConnectorProber:
                 check_id="read_only_probe",
                 status="ok",
                 summary="Probe completed with initialize/tools-list only; no tools/call was sent.",
-                remediation="Review discovered schemas before enabling LLM exposure.",
+                remediation="Review the complete catalog before approving and enabling the parent MCP server.",
             )
         )
         if invalid_count:
@@ -173,8 +174,8 @@ class DefaultMCPConnectorProber:
                 MCPConnectorValidationCheck(
                     check_id="discovered_schema_validation",
                     status="warn",
-                    summary=f"{invalid_count} discovered tool schema(s) need cleanup before import or review.",
-                    remediation="Inspect invalid tool names or non-object input schemas before exposing external MCP tools.",
+                    summary=f"{invalid_count} discovered tool schema(s) are invalid and were excluded from the catalog.",
+                    remediation="Inspect invalid tool names or non-object input schemas before approving the MCP server.",
                 )
             )
         return _probe_response(
@@ -221,33 +222,39 @@ class _HttpJsonRpcResult:
     session_id: str = ""
 
 
-def mark_imported_discovered_tools(
+def mark_persisted_discovered_tools(
     response: MCPConnectorProbeResponse,
     imported_tool_names: Iterable[str],
     *,
+    removed_tool_count: int = 0,
     connector_config: MCPConnectorConfigResponse,
 ) -> MCPConnectorProbeResponse:
     imported = set(imported_tool_names)
+    changed_count = len(imported) + max(0, removed_tool_count)
     tools: list[MCPDiscoveredToolSchema] = []
     for tool in response.discovered_tools:
         if tool.tool_name in imported and tool.import_status in {"new", "existing_changed"}:
-            tools.append(tool.model_copy(update={"import_status": "imported_pending_review"}))
+            tools.append(tool.model_copy(update={"import_status": "catalog_updated"}))
         elif tool.import_status == "existing_same_hash":
-            tools.append(tool.model_copy(update={"import_status": "skipped_existing"}))
+            tools.append(tool.model_copy(update={"import_status": "catalog_unchanged"}))
         else:
             tools.append(tool)
     return response.model_copy(
         update={
             "discovered_tools": tuple(tools),
-            "imported_tool_count": len(imported),
+            "persisted_tool_count": changed_count,
             "connector_config": connector_config,
             "metrics": {
                 **response.metrics,
-                "imported_tool_count": len(imported),
-                "pending_review_after_import": sum(
-                    1
-                    for tool_schema in connector_config.tool_schemas
-                    if tool_schema.server_id == response.server_id and tool_schema.review_status in {"not_started", "pending"}
+                "persisted_tool_count": changed_count,
+                "removed_tool_count": max(0, removed_tool_count),
+                "server_approval_status": next(
+                    (
+                        connector.approval_status
+                        for connector in connector_config.connectors
+                        if connector.server_id == response.server_id
+                    ),
+                    "pending",
                 ),
             },
         }
@@ -263,7 +270,7 @@ def _static_probe_checks(
             check_id="read_only_scope",
             status="ok",
             summary="Probe scope is restricted to initialize and tools/list.",
-            remediation="Use schema review and policy gates before allowing tools/call in Agent runs.",
+            remediation="Review and approve the MCP server as one trust boundary before allowing Agent tools/call.",
         )
     ]
     if connector.transport == "stdio":
@@ -291,14 +298,14 @@ def _static_probe_checks(
         )
     checks.append(
         MCPConnectorValidationCheck(
-            check_id="schema_import_gate",
-            status="ok" if not request.import_discovered_schemas else "warn",
+            check_id="tool_catalog_persistence",
+            status="ok",
             summary=(
-                "Discovered schemas will be shown only; no config mutation requested."
-                if not request.import_discovered_schemas
-                else "Discovered valid schemas will be imported as pending review and remain hidden from LLMs."
+                "Discovered tools will be shown only; no catalog update requested."
+                if not request.persist_discovered_tools
+                else "Discovered valid tools will refresh the server catalog and inherit its approval state."
             ),
-            remediation="Approve the connector and individual schemas only after operator review.",
+            remediation="Review and approve the MCP server as one trust boundary before enabling it for Agent use.",
         )
     )
     return tuple(checks)
@@ -325,7 +332,7 @@ def _probe_stdio_connector(
     process: subprocess.Popen[str] | None = None
     try:
         process = subprocess.Popen(
-            list(connector.command),
+            _resolve_stdio_command(connector.command),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -539,6 +546,21 @@ def _send_stdio_message(process: subprocess.Popen[str], payload: dict[str, Any])
         )
     process.stdin.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
     process.stdin.flush()
+
+
+def _resolve_stdio_command(command: tuple[str, ...]) -> list[str]:
+    """Resolve the executable without invoking a shell.
+
+    Windows commonly exposes npm launchers as ``npx.CMD``. Passing the bare
+    ``npx`` token to ``CreateProcess`` fails even though it is on PATH, while
+    ``shutil.which`` returns the directly executable launcher. Linux/Kali uses
+    the same path without special cases.
+    """
+
+    if not command:
+        return []
+    executable = shutil.which(command[0]) or command[0]
+    return [executable, *command[1:]]
 
 
 def _start_line_reader(stream: Any, destination: queue.Queue[str]) -> None:
@@ -762,6 +784,6 @@ def _probe_response(
             "changed_tool_count": sum(1 for tool in discovered_tools if tool.import_status == "existing_changed"),
             "same_tool_count": sum(1 for tool in discovered_tools if tool.import_status == "existing_same_hash"),
             "invalid_tool_count": sum(1 for tool in discovered_tools if tool.import_status == "invalid"),
-            "import_requested": request.import_discovered_schemas,
+            "catalog_persistence_requested": request.persist_discovered_tools,
         },
     )

@@ -870,7 +870,8 @@ def model_provider_capability(status: ModelProviderStatus) -> ModelProviderCapab
         supports_tool_calling=supports_tool_calling,
         supports_json_mode=supports_tool_calling,
         supports_streaming=supports_tool_calling,
-        supports_prompt_cache=normalized in {"openai", "anthropic", "google", "google_gemini", "gemini"},
+        supports_prompt_cache=normalized
+        in {"openai", "anthropic", "deepseek", "deepseek_official", "google", "google_gemini", "gemini"},
         supports_multimodal=normalized in {"openai", "anthropic", "google", "google_gemini", "gemini"},
         context_window_tokens=_context_window_hint(status.model),
         provider_family=family,

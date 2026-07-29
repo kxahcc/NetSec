@@ -705,6 +705,8 @@ export interface FlowStateResponse {
   engagement_id: string;
   current_phase: string;
   ready_for_handoff: boolean;
+  handoff_ready_asset_ids: string[];
+  web_coverage_missing_asset_ids: string[];
   blockers: string[];
   recommended_actions: string[];
   metrics: Record<string, string | number | boolean>;

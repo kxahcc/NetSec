@@ -360,7 +360,7 @@ export function RuntimeKnowledgeBackendsSettings({ section, L }: {
       <div className="runtime-settings-grid">
         <Card className="settings-card" bordered={false} title={L("settings.knowledgeBackends.searchTitle")} extra={<PendingTag section={section} runtimeConfig={runtimeConfig} L={L} />}>
           <p className="muted">{L("settings.knowledgeBackends.searchDescription")}</p>
-          <Form form={searchForm} layout="vertical" initialValues={searchDefaults} requiredMark="optional">
+          <Form form={searchForm} layout="vertical" initialValues={searchDefaults} requiredMark={false}>
             <Form.Item name="provider" label={L("settings.knowledgeBackends.searchProvider")} rules={[{ required: true }]}>
               <Select options={[{ value: "disabled", label: L("settings.knowledgeBackends.disabled") }, { value: "opensearch", label: "OpenSearch" }]} />
             </Form.Item>
@@ -399,7 +399,7 @@ export function RuntimeKnowledgeBackendsSettings({ section, L }: {
       <div className="runtime-settings-grid">
         <Card className="settings-card" bordered={false} title={L("settings.knowledgeBackends.graphTitle")} extra={<PendingTag section={section} runtimeConfig={runtimeConfig} L={L} />}>
           <p className="muted">{L("settings.knowledgeBackends.graphDescription")}</p>
-          <Form form={graphForm} layout="vertical" initialValues={graphDefaults} requiredMark="optional">
+          <Form form={graphForm} layout="vertical" initialValues={graphDefaults} requiredMark={false}>
             <Form.Item name="provider" label={L("settings.knowledgeBackends.graphProvider")} rules={[{ required: true }]}>
               <Select options={[{ value: "sql", label: L("settings.knowledgeBackends.sqlGraph") }, { value: "neo4j", label: L("settings.knowledgeBackends.neo4j") }]} />
             </Form.Item>
@@ -436,7 +436,7 @@ export function RuntimeKnowledgeBackendsSettings({ section, L }: {
     <div className="runtime-settings-grid">
       <Card className="settings-card" bordered={false} title={L("settings.knowledgeBackends.storageTitle")} extra={<PendingTag section={section} runtimeConfig={runtimeConfig} L={L} />}>
         <p className="muted">{L("settings.knowledgeBackends.storageDescription")}</p>
-        <Form form={objectForm} layout="vertical" initialValues={objectStorageDefaults} requiredMark="optional">
+        <Form form={objectForm} layout="vertical" initialValues={objectStorageDefaults} requiredMark={false}>
           <Form.Item name="provider" label={L("settings.knowledgeBackends.storageProvider")} rules={[{ required: true }]}>
             <Select options={[{ value: "local", label: L("settings.knowledgeBackends.localCas") }, { value: "s3", label: L("settings.knowledgeBackends.s3") }]} />
           </Form.Item>

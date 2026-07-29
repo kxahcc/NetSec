@@ -49,7 +49,55 @@ def extract_usage(raw: dict[str, Any]) -> dict[str, int]:
             result[str(key)] = int(value)
         except (TypeError, ValueError):
             continue
+
+    # Providers expose prompt-cache accounting under different compatible
+    # shapes. Preserve their top-level counters and add stable canonical fields
+    # for budgets, events and UI diagnostics.
+    prompt_details = usage.get("prompt_tokens_details")
+    if isinstance(prompt_details, dict):
+        cached_tokens = _usage_int(prompt_details.get("cached_tokens"))
+        if cached_tokens is not None:
+            result.setdefault("cached_prompt_tokens", cached_tokens)
+        cache_write_tokens = _usage_int(
+            prompt_details.get("cache_creation_tokens")
+            or prompt_details.get("cache_write_tokens")
+        )
+        if cache_write_tokens is not None:
+            result.setdefault("cache_write_prompt_tokens", cache_write_tokens)
+
+    cached_tokens = _first_usage_int(
+        usage,
+        "prompt_cache_hit_tokens",
+        "cache_read_input_tokens",
+        "cached_tokens",
+    )
+    if cached_tokens is not None:
+        result.setdefault("cached_prompt_tokens", cached_tokens)
+    uncached_tokens = _first_usage_int(
+        usage,
+        "prompt_cache_miss_tokens",
+        "cache_creation_input_tokens",
+    )
+    if uncached_tokens is not None:
+        result.setdefault("uncached_prompt_tokens", uncached_tokens)
     return result
+
+
+def _first_usage_int(usage: dict[str, Any], *keys: str) -> int | None:
+    for key in keys:
+        number = _usage_int(usage.get(key))
+        if number is not None:
+            return number
+    return None
+
+
+def _usage_int(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def usage_from_result(result: Any) -> dict[str, int]:

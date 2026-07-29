@@ -16,6 +16,7 @@ from .mcp_probe import (
     _jsonrpc_notification,
     _jsonrpc_request,
     _post_jsonrpc_exchange,
+    _resolve_stdio_command,
     _send_stdio_message,
     _start_line_reader,
     _terminate_process,
@@ -32,7 +33,7 @@ class MCPExternalToolCallRequest(BaseModel):
     """Operator/Agent request to call an approved external MCP tool.
 
     This is deliberately separate from native Kali Tool Runtime execution.
-    External MCP calls are allowed only after connector + schema review gates
+    External MCP calls are allowed only after the parent server approval gate
     and remain auditable engagement events.
     """
 
@@ -245,8 +246,8 @@ def build_external_mcp_tool_call_response(
             "warning_count": sum(1 for check in combined_checks if check.status == "warn"),
             "result_key_count": len(result),
             "duration_ms": transport_result.duration_ms if transport_result is not None else 0,
-            "requires_human_gate": tool_schema.requires_human_gate,
-            "requires_policy_decision": tool_schema.requires_policy_decision,
+            "requires_human_gate": connector.risk_level == "high",
+            "requires_policy_decision": connector.risk_level in {"medium", "high"},
         },
     )
 
@@ -268,7 +269,7 @@ def _call_stdio_tool(
     process: subprocess.Popen[str] | None = None
     try:
         process = subprocess.Popen(
-            list(connector.command),
+            _resolve_stdio_command(connector.command),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

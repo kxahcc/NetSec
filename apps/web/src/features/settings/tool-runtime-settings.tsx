@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { ReloadOutlined, SafetyCertificateOutlined } from "@ant-design/icons";
 import { Alert, Button, Empty, Space, Table, Tabs, Tag, Tooltip, Typography } from "antd";
 import type { TableColumnsType } from "antd";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../../api";
 import { netsecQueryKeys } from "../../product/query-keys";
@@ -16,11 +16,16 @@ export function ToolRuntimeSettings({
   locale,
   onOpenWorkspace,
 }: Pick<SettingsPageProps, "L" | "locale" | "onOpenWorkspace">) {
+  const queryClient = useQueryClient();
   const inventoryQuery = useQuery({
     queryKey: netsecQueryKeys.global.toolInventory,
     queryFn: () => api.toolInventory() as Promise<PlatformToolInventoryResponse>,
     refetchOnWindowFocus: true,
     staleTime: 10_000,
+  });
+  const refreshInventory = useMutation({
+    mutationFn: () => api.toolInventory(true) as Promise<PlatformToolInventoryResponse>,
+    onSuccess: (payload) => queryClient.setQueryData(netsecQueryKeys.global.toolInventory, payload),
   });
   const inventory = inventoryQuery.data;
   const items = inventory?.items || [];
@@ -30,7 +35,6 @@ export function ToolRuntimeSettings({
       builtins: items.filter((item) => item.layer === "agent_builtin" || item.layer === "platform_service"),
       adapters: items.filter((item) => item.layer === "native_adapter"),
       kali: items.filter((item) => item.layer === "kali_binary"),
-      mcp: items.filter((item) => item.layer === "external_mcp"),
     }),
     [items],
   );
@@ -122,7 +126,11 @@ export function ToolRuntimeSettings({
           <Button icon={<SafetyCertificateOutlined />} onClick={() => onOpenWorkspace("validation")}>
             {L("settings.tools.deploymentCheck")}
           </Button>
-          <Button icon={<ReloadOutlined />} loading={inventoryQuery.isFetching} onClick={() => void inventoryQuery.refetch()}>
+          <Button
+            icon={<ReloadOutlined />}
+            loading={inventoryQuery.isFetching || refreshInventory.isPending}
+            onClick={() => refreshInventory.mutate()}
+          >
             {L("settings.tools.refresh")}
           </Button>
         </Space>
@@ -132,7 +140,6 @@ export function ToolRuntimeSettings({
         <span>{metric(metrics, "builtin_callable")}/{metric(metrics, "builtin_total")} {L("settings.tools.builtins")}</span>
         <span>{metric(metrics, "adapter_callable")}/{metric(metrics, "adapter_total")} {L("settings.tools.adapters")}</span>
         <span>{metric(metrics, "kali_detected")}/{metric(metrics, "kali_known")} {L("settings.tools.kaliDetected")}</span>
-        <span>{metric(metrics, "external_mcp_callable")}/{metric(metrics, "external_mcp_total")} MCP</span>
       </div>
 
       {inventoryQuery.isError ? (
@@ -152,8 +159,16 @@ export function ToolRuntimeSettings({
         items={[
           { key: "builtins", label: `${L("settings.tools.builtins")} (${groups.builtins.length})`, children: table(groups.builtins) },
           { key: "adapters", label: `${L("settings.tools.adapters")} (${groups.adapters.length})`, children: table(groups.adapters) },
-          { key: "kali", label: `${L("settings.tools.kaliBinaries")} (${groups.kali.length})`, children: table(groups.kali) },
-          { key: "mcp", label: `${L("settings.tools.externalMcp")} (${groups.mcp.length})`, children: table(groups.mcp) },
+          {
+            key: "kali",
+            label: `${L("settings.tools.kaliBinaries")} (${groups.kali.length})`,
+            children: (
+              <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
+                <Alert type="info" showIcon title={L("settings.tools.kaliBinaryNotice")} />
+                {table(groups.kali)}
+              </Space>
+            ),
+          },
         ]}
       />
 
@@ -206,6 +221,14 @@ function toolDisplayDetails(
   locale: SettingsPageProps["locale"],
   L: SettingsPageProps["L"],
 ): string {
+  if (item.layer === "external_mcp") {
+    return locale === "en-US" && item.notes ? item.notes : L("settings.tools.details.externalMcp");
+  }
+  if (item.layer === "kali_binary") {
+    return item.registered
+      ? L("settings.tools.details.registeredBinary", { count: item.tool_ids.length })
+      : L("settings.tools.details.unregisteredBinary");
+  }
   if (locale === "en-US") {
     return item.repair_hint || item.notes || L("settings.tools.noAdditionalDetails");
   }
@@ -217,16 +240,23 @@ function toolDisplayDetails(
   const key = BUILTIN_TOOL_KEYS[item.item_id];
   if (key) return L(`settings.tools.items.${key}.description`);
   if (item.layer === "native_adapter") return L("settings.tools.details.nativeAdapter");
-  if (item.layer === "kali_binary") {
-    return item.registered
-      ? L("settings.tools.details.registeredBinary", { count: item.tool_ids.length })
-      : L("settings.tools.details.unregisteredBinary");
-  }
-  if (item.layer === "external_mcp") return L("settings.tools.details.externalMcp");
   return L("settings.tools.noAdditionalDetails");
 }
 
 function ToolStatusTag({ item, L }: { item: PlatformToolInventoryItem; L: SettingsPageProps["L"] }) {
+  if (item.layer === "external_mcp" && item.source === "external_mcp_connector") {
+    if (item.availability === "available") return <Tag color="success">{L("settings.tools.status.serverReady")}</Tag>;
+    if (item.availability === "pending_approval") return <Tag color="gold">{L("settings.tools.status.pendingApproval")}</Tag>;
+    if (item.availability === "invalid") return <Tag color="error">{L("settings.tools.status.serverInvalid")}</Tag>;
+    return <Tag>{L("settings.tools.status.serverDisabled")}</Tag>;
+  }
+  if (item.layer === "external_mcp" && item.source === "external_mcp_schema") {
+    if (item.callable) return <Tag color="success">{L("settings.tools.status.availableWithServer")}</Tag>;
+    if (item.availability === "pending_approval") return <Tag color="gold">{L("settings.tools.status.serverPending")}</Tag>;
+    if (item.availability === "invalid") return <Tag color="error">{L("settings.tools.status.serverInvalid")}</Tag>;
+    return <Tag>{L("settings.tools.status.serverDisabled")}</Tag>;
+  }
+  if (item.availability === "pending_approval") return <Tag color="gold">{L("settings.tools.status.pendingApproval")}</Tag>;
   if (item.availability === "missing") return <Tag color="error">{L("settings.tools.status.missing")}</Tag>;
   if (item.availability === "invalid") return <Tag color="error">{L("settings.tools.status.invalid")}</Tag>;
   if (item.availability === "disabled") return <Tag>{L("settings.tools.status.disabled")}</Tag>;

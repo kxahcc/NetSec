@@ -74,30 +74,32 @@ const embeddingDefaults: EmbeddingFormValues = {
 };
 
 function databasePayload(values: DatabaseFormValues): RuntimeDatabaseConfig {
+  const complete = { ...databaseDefaults, ...values };
   return {
-    backend: values.backend,
-    sqlite_path: values.sqlite_path,
-    host: values.host,
-    port: Number(values.port),
-    database: values.database,
-    username: values.username,
-    password_env: values.password_env,
-    sslmode: values.sslmode,
+    backend: complete.backend,
+    sqlite_path: complete.sqlite_path,
+    host: complete.host,
+    port: Number(complete.port),
+    database: complete.database,
+    username: complete.username,
+    password_env: complete.password_env,
+    sslmode: complete.sslmode,
   };
 }
 
 function embeddingPayload(values: EmbeddingFormValues): RuntimeEmbeddingConfig {
+  const complete = { ...embeddingDefaults, ...values };
   return {
-    provider: values.provider,
-    model: values.model,
-    base_url: values.base_url,
-    api_path: values.api_path || null,
-    auth_env: values.auth_env || null,
-    dimension: Number(values.dimension),
-    batch_size: Number(values.batch_size),
-    timeout_seconds: Number(values.timeout_seconds),
-    max_retries: Number(values.max_retries),
-    normalize: Boolean(values.normalize),
+    provider: complete.provider,
+    model: complete.model,
+    base_url: complete.base_url,
+    api_path: complete.api_path || null,
+    auth_env: complete.auth_env || null,
+    dimension: Number(complete.dimension),
+    batch_size: Number(complete.batch_size),
+    timeout_seconds: Number(complete.timeout_seconds),
+    max_retries: Number(complete.max_retries),
+    normalize: Boolean(complete.normalize),
   };
 }
 
@@ -292,7 +294,7 @@ export function RuntimeDataSettings({
             {activeDatabase?.connected ? L("generated.connected") : L("generated.notConnected")}
           </Tag>
         </div>
-        <Form form={databaseForm} layout="vertical" initialValues={databaseDefaults} requiredMark="optional">
+        <Form form={databaseForm} layout="vertical" initialValues={databaseDefaults} requiredMark={false}>
           <Form.Item name="backend" label={L("generated.databaseType")} rules={[{ required: true }]}>
             <Select
               options={[
@@ -365,7 +367,7 @@ export function RuntimeDataSettings({
           </div>
           <Tag color={activeEmbedding?.enabled ? "green" : "default"}>{embeddingProviderLabel(activeEmbedding?.provider, L)}</Tag>
         </div>
-        <Form form={embeddingForm} layout="vertical" initialValues={embeddingDefaults} requiredMark="optional">
+        <Form form={embeddingForm} layout="vertical" initialValues={embeddingDefaults} requiredMark={false}>
           <Form.Item name="provider" label={L("generated.embeddingProvider")} rules={[{ required: true }]}>
             <Select options={[
               { value: "ollama", label: L("generated.ollamaRecommendedLocalBgeM3") },
@@ -456,10 +458,10 @@ export function RuntimeDataSettings({
         />
       ) : null}
       <Tabs
-        destroyOnHidden={false}
+        destroyOnHidden
         items={[
-          { key: "database", forceRender: true, label: <span><DatabaseOutlined /> {L("generated.database")}</span>, children: databaseTab },
-          { key: "embedding", forceRender: true, label: <span><SearchOutlined /> Embedding / RAG</span>, children: embeddingTab },
+          { key: "database", label: <span><DatabaseOutlined /> {L("generated.database")}</span>, children: databaseTab },
+          { key: "embedding", label: <span><SearchOutlined /> Embedding / RAG</span>, children: embeddingTab },
           {
             key: "vector_reranker",
             label: <span>{runtimeVectorRerankerIcon} {L("settings.knowledgeBackends.vectorReranker")}</span>,

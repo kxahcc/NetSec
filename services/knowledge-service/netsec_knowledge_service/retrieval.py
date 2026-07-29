@@ -19,6 +19,7 @@ from .models import (
 )
 
 TOKEN_PATTERN = re.compile(r"[a-z0-9][a-z0-9_.:/-]{1,80}", re.IGNORECASE)
+CJK_PATTERN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+")
 _RRF_K = 60
 
 
@@ -338,9 +339,11 @@ def _tfidf_channel(
     corpus = [query_text, *[_document_text(document) for document in documents]]
     try:
         vectorizer = TfidfVectorizer(
-            lowercase=True,
+            tokenizer=_tokenize,
+            preprocessor=None,
+            token_pattern=None,
+            lowercase=False,
             ngram_range=(1, 2),
-            token_pattern=r"(?u)\b[a-zA-Z0-9][a-zA-Z0-9_.:/-]{1,80}\b",
             max_features=12000,
         )
         matrix = vectorizer.fit_transform(corpus)
@@ -714,11 +717,21 @@ def _document_text(document: KnowledgeSearchDocument) -> str:
 
 
 def _tokenize(value: str) -> list[str]:
-    return [
+    ascii_tokens = [
         match.group(0).lower().strip(".,;:!?()[]{}\"'`")
         for match in TOKEN_PATTERN.finditer(value)
         if match.group(0).strip(".,;:!?()[]{}\"'`")
     ]
+    cjk_tokens: list[str] = []
+    for match in CJK_PATTERN.finditer(value):
+        run = match.group(0)
+        if len(run) <= 32:
+            cjk_tokens.append(run)
+        if len(run) == 1:
+            cjk_tokens.append(run)
+            continue
+        cjk_tokens.extend(run[index : index + 2] for index in range(len(run) - 1))
+    return [*ascii_tokens, *cjk_tokens]
 
 
 def _token_overlap(query_tokens: Sequence[str], document_tokens: Sequence[str]) -> list[str]:

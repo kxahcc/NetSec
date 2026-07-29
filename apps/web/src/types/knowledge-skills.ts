@@ -332,6 +332,62 @@ export interface KnowledgeDocumentRefreshResponse {
   document: KnowledgeDocumentRecord;
 }
 
+export interface KnowledgeCatalogOrphanRecord {
+  source_id: string;
+  title: string;
+  status: string;
+  source_type: string;
+  trust_level: string;
+  chunk_count: number;
+  conversion_mode: "raw_object" | "markdown_snapshot";
+  original_object_available: boolean;
+}
+
+export interface KnowledgeCatalogReconciliationResponse {
+  orphan_sources: KnowledgeCatalogOrphanRecord[];
+  document_source_ids: string[];
+  generated_at: string;
+}
+
+export interface KnowledgeDocumentVersionCleanupResponse {
+  document: KnowledgeDocumentRecord;
+  removed_version: number;
+  retained_object_uris: string[];
+}
+
+export interface KnowledgeDocumentPurgeResponse {
+  document_id: string;
+  source_id: string;
+  retained_object_uris: string[];
+  reindex?: KnowledgeDocumentMutationResponse["reindex"];
+  replica_cleanup_pending: boolean;
+}
+
+export interface KnowledgeObjectGarbageCandidate {
+  uri: string;
+  namespace: string;
+  sha256: string;
+  byte_size: number;
+  last_modified: string;
+}
+
+export interface KnowledgeObjectGarbageCollectionPreview {
+  scanned_object_count: number;
+  referenced_object_count: number;
+  candidate_count: number;
+  candidate_bytes: number;
+  minimum_age_seconds: number;
+  candidates: KnowledgeObjectGarbageCandidate[];
+  generated_at: string;
+}
+
+export interface KnowledgeObjectGarbageCollectionResponse {
+  deleted_object_uris: string[];
+  deleted_bytes: number;
+  skipped_object_uris: string[];
+  preview: KnowledgeObjectGarbageCollectionPreview;
+}
+
 export interface KnowledgeGraphViewResponse {
   nodes: Array<{
     node_id: string;

@@ -148,22 +148,43 @@ def test_kali_knowledge_bootstrap_configures_the_production_rag_shape() -> None:
     script = (REPO_ROOT / "deploy" / "scripts" / "kali" / "bootstrap-knowledge-stack.sh").read_text(
         encoding="utf-8"
     )
+    compose = (REPO_ROOT / "deploy" / "compose" / "knowledge-stack.yaml").read_text(encoding="utf-8")
 
     assert "compose up -d --wait" in script
+    assert "preflight|bootstrap|up|status|down|configure|migrate" in script
+    assert "https://registry-1.docker.io/v2/" in script
+    assert "https://ghcr.io/v2/" in script
+    assert "docker pull pgvector/pgvector:pg17" in script
+    assert "ghcr.io/huggingface/text-embeddings-inference:cpu-1.8" in script
+    assert "HTTP 401" in script
+    assert "check_service_ports" in script
+    for port in ("5432", "9200", "7474", "7687", "8081", "11434"):
+        assert port in script
+    assert "Downloaded image layers and named data volumes are retained" in script
+    assert "logs --tail=200" in script
+    assert not any(line.strip().startswith("sudo systemctl disable --now") for line in script.splitlines())
     assert "ollama pull bge-m3" in script
     assert 'provider="ollama"' in script
     assert 'model="bge-m3"' in script
+    assert 'provider="tei"' in script
+    assert 'model="BAAI/bge-reranker-v2-m3"' in script
+    assert "wait_for_reranker" in script
+    assert "http://127.0.0.1:8081/health" in script
+    assert "reranker:" in compose
+    assert "netsec-tei-cache" in compose
+    assert "plugins.security.disabled" not in compose
+    assert compose.count("DISABLE_SECURITY_PLUGIN") == 1
     assert 'backend="postgresql"' in script
     assert 'provider="opensearch"' in script
     assert 'provider="neo4j"' in script
     assert "runtime/config/system.json" in script
     assert "runtime/secrets/system.env" in script
-    assert '"$0" migrate "$REPO_DIR"' in script
+    assert "migrate_schema" in script
     assert "migrate_pgvector_schema" in script
     assert "vm.max_map_count" in script
 
 
-def test_kali_mcp_bootstrap_enables_pinned_connectors_but_keeps_schema_review() -> None:
+def test_kali_mcp_bootstrap_discovers_then_approves_pinned_servers() -> None:
     script = (REPO_ROOT / "deploy" / "scripts" / "kali" / "bootstrap-mcp-connectors.sh").read_text(
         encoding="utf-8"
     )
@@ -172,11 +193,19 @@ def test_kali_mcp_bootstrap_enables_pinned_connectors_but_keeps_schema_review() 
     assert "cve-mcp@0.2.0" in script
     assert "osint-mcp-server@0.2.0" in script
     assert "enabled=True" in script
-    assert "expose_to_llm=False" in script
-    assert 'schema_review_status="not_started"' in script
-    assert '\"import_discovered_schemas\":true' in script
+    assert "enabled=False" in script
+    assert "expose_to_llm" not in script
+    assert "schema_review_status" not in script
+    assert 'approval_status="pending"' in script
+    assert 'approval_status="approved"' in script
+    assert "approve_connectors" in script
+    assert '\"persist_discovered_tools\":true' in script
     assert "runtime/config/mcp-connectors.yaml" in script
-    assert "npm install --prefix" in script
+    assert "npm install" in script
+    assert "npm ping" in script
+    assert "npm config get proxy" in script
+    assert "--fetch-timeout=60000" in script
+    assert "--loglevel=notice" in script
     assert "runtime/secrets/mcp-connectors.env" in script
     assert "run-mcp-connector.sh" in script
     assert "Managed MCP package entrypoint is missing" in script
@@ -224,6 +253,11 @@ def test_kali_tooling_checker_is_read_only_json_and_stage_aware() -> None:
     assert "safe_validation" in checker
     assert "host_stage_validation" in checker
     assert "projectdiscovery_httpx" in checker
+    assert '"name": "pd-httpx"' in checker
+    assert '["pd-httpx", "-version"]' in checker
+    assert '["pd-httpx", "-h"]' in checker
+    assert '["httpx", "-version"]' not in checker
+    assert '["httpx", "-h"]' not in checker
     assert "native Tool Runtime adapters" in checker
     assert "External MCP connectors are optional" in checker
     assert "apt install" in checker

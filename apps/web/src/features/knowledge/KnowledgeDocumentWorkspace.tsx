@@ -1,9 +1,13 @@
 import {
   CloudDownloadOutlined,
   CloudUploadOutlined,
+  ClearOutlined,
+  DeleteOutlined,
   FileSearchOutlined,
   FileAddOutlined,
   GlobalOutlined,
+  ImportOutlined,
+  MoreOutlined,
   PauseCircleOutlined,
   PlayCircleOutlined,
   ReloadOutlined,
@@ -18,6 +22,7 @@ import {
   Button,
   Descriptions,
   Drawer,
+  Dropdown,
   Empty,
   Form,
   Input,
@@ -31,7 +36,7 @@ import {
   Upload,
 } from "antd";
 import type { UploadProps } from "antd";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -42,11 +47,17 @@ import type {
   KnowledgeDocumentDetailResponse,
   KnowledgeDocumentListResponse,
   KnowledgeDocumentMutationResponse,
+  KnowledgeDocumentPurgeResponse,
   KnowledgeDocumentRefreshResponse,
   KnowledgeDocumentPreviewResponse,
   KnowledgeDocumentRecord,
   KnowledgeDocumentVersionRecord,
+  KnowledgeDocumentVersionCleanupResponse,
+  KnowledgeCatalogOrphanRecord,
+  KnowledgeCatalogReconciliationResponse,
   KnowledgeIngestionJobRecord,
+  KnowledgeObjectGarbageCollectionPreview,
+  KnowledgeObjectGarbageCollectionResponse,
 } from "../../types";
 
 type UrlForm = {
@@ -61,16 +72,30 @@ type MarkdownForm = {
   tags?: string;
 };
 
+type PurgeTarget = {
+  kind: "document" | "orphan";
+  id: string;
+  title: string;
+};
+
 export function KnowledgeDocumentWorkspace() {
   const { t } = useI18n();
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const queryClient = useQueryClient();
   const [selectedDocumentId, setSelectedDocumentId] = useState("");
   const [selectedVersion, setSelectedVersion] = useState<number | undefined>();
   const [urlModalOpen, setUrlModalOpen] = useState(false);
   const [markdownModalOpen, setMarkdownModalOpen] = useState(false);
+  const [purgeTarget, setPurgeTarget] = useState<PurgeTarget | null>(null);
+  const [purgeConfirmation, setPurgeConfirmation] = useState("");
+  const [purgeReason, setPurgeReason] = useState("");
+  const [gcDrawerOpen, setGcDrawerOpen] = useState(false);
+  const [gcSelectedUris, setGcSelectedUris] = useState<string[]>([]);
+  const [gcConfirmation, setGcConfirmation] = useState("");
+  const [gcReason, setGcReason] = useState("");
   const [urlForm] = Form.useForm<UrlForm>();
   const [markdownForm] = Form.useForm<MarkdownForm>();
+  const observedDocumentStatesRef = useRef<Map<string, KnowledgeDocumentVersionRecord["status"]>>(new Map());
 
   const documentsQuery = useQuery({
     queryKey: netsecQueryKeys.global.knowledgeDocuments,
@@ -88,6 +113,15 @@ export function KnowledgeDocumentWorkspace() {
       query.state.data?.jobs.some((job) => job.status === "queued" || job.status === "running")
         ? 2000
         : false,
+  });
+  const reconciliationQuery = useQuery({
+    queryKey: netsecQueryKeys.global.knowledgeReconciliation,
+    queryFn: () => api.knowledgeReconciliation() as Promise<KnowledgeCatalogReconciliationResponse>,
+  });
+  const objectGcPreviewQuery = useQuery({
+    queryKey: netsecQueryKeys.global.knowledgeObjectGcPreview(86400),
+    queryFn: () => api.knowledgeObjectGcPreview(86400) as Promise<KnowledgeObjectGarbageCollectionPreview>,
+    enabled: gcDrawerOpen,
   });
   const previewVersion = selectedVersion || detailQuery.data?.document.latest_version;
   const previewVersionRecord = detailQuery.data?.versions.find((version) => version.version === previewVersion);
@@ -114,18 +148,84 @@ export function KnowledgeDocumentWorkspace() {
       queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.knowledgeDocuments }),
       queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.knowledgeCatalog }),
       queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.knowledgeIndexRuns }),
+      queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.knowledgeReconciliation }),
+      queryClient.invalidateQueries({ queryKey: ["netsec", "global", "knowledge", "graph"] }),
       documentId
         ? queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.knowledgeDocument(documentId) })
         : Promise.resolve(),
     ]);
   };
 
+  const cacheDocument = (document: KnowledgeDocumentRecord) => {
+    queryClient.setQueryData<KnowledgeDocumentListResponse>(
+      netsecQueryKeys.global.knowledgeDocuments,
+      (current) => ({
+        documents: [
+          document,
+          ...(current?.documents || []).filter((item) => item.document_id !== document.document_id),
+        ].sort((left, right) => right.updated_at.localeCompare(left.updated_at)),
+      }),
+    );
+    queryClient.setQueryData<KnowledgeDocumentDetailResponse>(
+      netsecQueryKeys.global.knowledgeDocument(document.document_id),
+      (current) => current ? { ...current, document } : current,
+    );
+  };
+
+  const cacheDocumentMutation = (result: KnowledgeDocumentMutationResponse) => {
+    cacheDocument(result.document);
+    queryClient.setQueryData<KnowledgeDocumentDetailResponse>(
+      netsecQueryKeys.global.knowledgeDocument(result.document.document_id),
+      (current) => current
+        ? {
+            ...current,
+            document: result.document,
+            versions: [
+              result.version,
+              ...current.versions.filter((item) => item.version !== result.version.version),
+            ].sort((left, right) => right.version - left.version),
+          }
+        : current,
+    );
+  };
+
+  const refreshKnowledgeInBackground = (documentId?: string) => {
+    void refreshKnowledge(documentId);
+  };
+
+  useEffect(() => {
+    const documents = documentsQuery.data?.documents;
+    if (!documents) return;
+    const previousStates = observedDocumentStatesRef.current;
+    const nextStates = new Map<string, KnowledgeDocumentVersionRecord["status"]>();
+    const completedDocuments: KnowledgeDocumentRecord[] = [];
+    for (const document of documents) {
+      const status = document.latest.status;
+      nextStates.set(document.document_id, status);
+      const previousStatus = previousStates.get(document.document_id);
+      if (previousStatus && isProcessingDocumentStatus(previousStatus) && !isProcessingDocumentStatus(status)) {
+        completedDocuments.push(document);
+      }
+    }
+    observedDocumentStatesRef.current = nextStates;
+    if (!completedDocuments.length) return;
+
+    refreshKnowledgeInBackground();
+    const failed = completedDocuments.filter((document) => document.latest.status === "failed");
+    if (failed.length) {
+      void message.error(t("knowledge.documents.ingestFailed"));
+    } else {
+      void message.success(t("knowledge.documents.uploaded"));
+    }
+  }, [documentsQuery.data?.documents, message, queryClient, t]);
+
   const uploadMutation = useMutation({
     mutationFn: (formData: FormData) => api.uploadKnowledgeDocument(formData) as Promise<KnowledgeDocumentMutationResponse>,
-    onSuccess: async (result) => {
-      await refreshKnowledge(result.document.document_id);
+    onSuccess: (result) => {
+      cacheDocumentMutation(result);
       setSelectedDocumentId(result.document.document_id);
       setSelectedVersion(result.version.version);
+      refreshKnowledgeInBackground(result.document.document_id);
       void message.success(
         result.version.status === "failed"
           ? t("knowledge.documents.ingestFailed")
@@ -144,12 +244,13 @@ export function KnowledgeDocumentWorkspace() {
         title: values.title || null,
         tags: splitTags(values.tags),
       }) as Promise<KnowledgeDocumentMutationResponse>,
-    onSuccess: async (result) => {
+    onSuccess: (result) => {
       setUrlModalOpen(false);
       urlForm.resetFields();
-      await refreshKnowledge(result.document.document_id);
+      cacheDocumentMutation(result);
       setSelectedDocumentId(result.document.document_id);
       setSelectedVersion(result.version.version);
+      refreshKnowledgeInBackground(result.document.document_id);
       void message.success(
         isProcessingDocumentStatus(result.version.status)
           ? t("knowledge.documents.ingestQueued")
@@ -165,8 +266,9 @@ export function KnowledgeDocumentWorkspace() {
         status,
         reason: "Operator updated document availability from the Knowledge workspace.",
       }) as Promise<KnowledgeDocumentRecord>,
-    onSuccess: async (document) => {
-      await refreshKnowledge(document.document_id);
+    onSuccess: (document) => {
+      cacheDocument(document);
+      refreshKnowledgeInBackground(document.document_id);
       void message.success(t(statusLabelKey(document.status)));
     },
     onError: (error) => void message.error(error instanceof Error ? error.message : t("knowledge.documents.statusFailed")),
@@ -178,9 +280,10 @@ export function KnowledgeDocumentWorkspace() {
         version,
         reason: "Operator restored a reviewed Knowledge document version.",
       }) as Promise<KnowledgeDocumentMutationResponse>,
-    onSuccess: async (result) => {
-      await refreshKnowledge(result.document.document_id);
+    onSuccess: (result) => {
+      cacheDocumentMutation(result);
       setSelectedVersion(result.version.version);
+      refreshKnowledgeInBackground(result.document.document_id);
       void message.success(t("knowledge.documents.rollbackPublished"));
     },
     onError: (error) => void message.error(error instanceof Error ? error.message : t("knowledge.documents.rollbackFailed")),
@@ -188,18 +291,127 @@ export function KnowledgeDocumentWorkspace() {
   const retryMutation = useMutation({
     mutationFn: ({ documentId, version }: { documentId: string; version: number }) =>
       api.retryKnowledgeDocument(documentId, version) as Promise<KnowledgeDocumentMutationResponse>,
-    onSuccess: async (result) => {
-      await refreshKnowledge(result.document.document_id);
+    onSuccess: (result) => {
+      cacheDocumentMutation(result);
       setSelectedVersion(result.version.version);
-      void message.success(t("knowledge.documents.retryCompleted"));
+      refreshKnowledgeInBackground(result.document.document_id);
+      if (result.version.status === "failed" || result.version.status === "degraded") {
+        void message.error(
+          result.version.error_message
+          || result.job.error_message
+          || t("knowledge.documents.retryFailed"),
+        );
+      } else if (isProcessingDocumentStatus(result.version.status)) {
+        void message.info(t("knowledge.documents.ingestQueued"));
+      } else {
+        void message.success(t("knowledge.documents.retryCompleted"));
+      }
     },
     onError: (error) => void message.error(error instanceof Error ? error.message : t("knowledge.documents.retryFailed")),
+  });
+  const reprocessMutation = useMutation({
+    mutationFn: (documentId: string) =>
+      api.reprocessKnowledgeDocument(documentId, {
+        actor_id: "operator",
+        reason: "Operator requested a complete rebuild from the retained raw source.",
+      }) as Promise<KnowledgeDocumentMutationResponse>,
+    onSuccess: (result) => {
+      cacheDocumentMutation(result);
+      setSelectedVersion(result.version.version);
+      refreshKnowledgeInBackground(result.document.document_id);
+      if (result.version.status === "failed" || result.version.status === "degraded") {
+        void message.error(
+          result.version.error_message
+          || result.job.error_message
+          || t("knowledge.documents.reprocessFailed"),
+        );
+      } else if (isProcessingDocumentStatus(result.version.status)) {
+        void message.info(t("knowledge.documents.ingestQueued"));
+      } else {
+        void message.success(t(
+          result.document.status === "disabled"
+            ? "knowledge.documents.reprocessCompletedDisabled"
+            : "knowledge.documents.reprocessCompleted",
+        ));
+      }
+    },
+    onError: (error) => void message.error(error instanceof Error ? error.message : t("knowledge.documents.reprocessFailed")),
+  });
+  const cleanupFailedMutation = useMutation({
+    mutationFn: ({ documentId, version }: { documentId: string; version: number }) =>
+      api.cleanupKnowledgeDocumentVersion(documentId, version) as Promise<KnowledgeDocumentVersionCleanupResponse>,
+    onSuccess: (result) => {
+      cacheDocument(result.document);
+      queryClient.setQueryData<KnowledgeDocumentDetailResponse>(
+        netsecQueryKeys.global.knowledgeDocument(result.document.document_id),
+        (current) => current
+          ? {
+              ...current,
+              document: result.document,
+              versions: current.versions.filter((item) => item.version !== result.removed_version),
+            }
+          : current,
+      );
+      setSelectedVersion(result.document.latest_version);
+      refreshKnowledgeInBackground(result.document.document_id);
+      void message.success(t("knowledge.documents.cleanFailedCompleted"));
+    },
+    onError: (error) => void message.error(error instanceof Error ? error.message : t("knowledge.documents.cleanFailedFailed")),
+  });
+  const adoptMutation = useMutation({
+    mutationFn: (sourceId: string) =>
+      api.adoptKnowledgeCatalogSource(sourceId, {
+        actor_id: "operator",
+        reason: "Operator adopted an unmanaged runtime Knowledge source.",
+      }) as Promise<KnowledgeDocumentMutationResponse>,
+    onSuccess: (result) => {
+      cacheDocumentMutation(result);
+      setSelectedDocumentId(result.document.document_id);
+      setSelectedVersion(result.version.version);
+      refreshKnowledgeInBackground(result.document.document_id);
+      void message.success(t("knowledge.documents.adoptCompleted"));
+    },
+    onError: (error) => void message.error(error instanceof Error ? error.message : t("knowledge.documents.adoptFailed")),
+  });
+  const purgeMutation = useMutation({
+    mutationFn: (target: PurgeTarget) =>
+      (target.kind === "document"
+        ? api.purgeKnowledgeDocument(target.id, {
+            actor_id: "operator",
+            confirmation: purgeConfirmation.trim(),
+            reason: purgeReason.trim(),
+          })
+        : api.purgeKnowledgeCatalogSource(target.id, {
+            actor_id: "operator",
+            confirmation: purgeConfirmation.trim(),
+            reason: purgeReason.trim(),
+          })) as Promise<KnowledgeDocumentPurgeResponse>,
+    onSuccess: (result) => {
+      setPurgeTarget(null);
+      setPurgeConfirmation("");
+      setPurgeReason("");
+      if (selectedDocumentId === result.document_id) {
+        setSelectedDocumentId("");
+        setSelectedVersion(undefined);
+      }
+      queryClient.setQueryData<KnowledgeDocumentListResponse>(
+        netsecQueryKeys.global.knowledgeDocuments,
+        (current) => ({ documents: (current?.documents || []).filter((item) => item.document_id !== result.document_id) }),
+      );
+      queryClient.removeQueries({ queryKey: netsecQueryKeys.global.knowledgeDocument(result.document_id) });
+      refreshKnowledgeInBackground();
+      void message[result.replica_cleanup_pending ? "warning" : "success"](
+        t(result.replica_cleanup_pending ? "knowledge.documents.purgeReplicaPending" : "knowledge.documents.purgeCompleted"),
+      );
+    },
+    onError: (error) => void message.error(error instanceof Error ? error.message : t("knowledge.documents.purgeFailed")),
   });
   const refreshNowMutation = useMutation({
     mutationFn: (documentId: string) =>
       api.refreshKnowledgeDocument(documentId) as Promise<KnowledgeDocumentRefreshResponse>,
-    onSuccess: async (result) => {
-      await refreshKnowledge(result.document.document_id);
+    onSuccess: (result) => {
+      cacheDocument(result.document);
+      refreshKnowledgeInBackground(result.document.document_id);
       void message.success(
         result.outcome === "not_modified"
           ? t("knowledge.documents.refreshNotModified")
@@ -215,8 +427,9 @@ export function KnowledgeDocumentWorkspace() {
         paused,
         reason: paused ? "Operator paused automatic URL refresh." : "Operator resumed automatic URL refresh.",
       }) as Promise<KnowledgeDocumentRecord>,
-    onSuccess: async (document) => {
-      await refreshKnowledge(document.document_id);
+    onSuccess: (document) => {
+      cacheDocument(document);
+      refreshKnowledgeInBackground(document.document_id);
       void message.success(
         document.metadata.refresh_paused
           ? t("knowledge.documents.refreshPaused")
@@ -224,6 +437,26 @@ export function KnowledgeDocumentWorkspace() {
       );
     },
     onError: (error) => void message.error(error instanceof Error ? error.message : t("knowledge.documents.refreshControlFailed")),
+  });
+  const objectGcMutation = useMutation({
+    mutationFn: () => api.collectKnowledgeObjectGarbage({
+      actor_id: "operator",
+      confirmation: gcConfirmation.trim(),
+      reason: gcReason.trim(),
+      minimum_age_seconds: 86400,
+      object_uris: gcSelectedUris,
+    }) as Promise<KnowledgeObjectGarbageCollectionResponse>,
+    onSuccess: async (result) => {
+      setGcSelectedUris([]);
+      setGcConfirmation("");
+      setGcReason("");
+      await objectGcPreviewQuery.refetch();
+      void message.success(t("knowledge.documents.gcCompleted", {
+        count: result.deleted_object_uris.length,
+        bytes: formatBytes(result.deleted_bytes),
+      }));
+    },
+    onError: (error) => void message.error(error instanceof Error ? error.message : t("knowledge.documents.gcFailed")),
   });
 
   const uploadRequest: NonNullable<UploadProps["customRequest"]> = async ({ file, onError, onSuccess }) => {
@@ -291,7 +524,7 @@ export function KnowledgeDocumentWorkspace() {
       {
         title: t("knowledge.documents.actions"),
         key: "actions",
-        width: 196,
+        width: 112,
         fixed: "right" as const,
         render: (_: unknown, document: KnowledgeDocumentRecord) => (
           <Space size={4}>
@@ -305,55 +538,78 @@ export function KnowledgeDocumentWorkspace() {
                 }}
               />
             </Tooltip>
-            {document.source_type === "web" ? (
-              <>
-                <Tooltip title={t("knowledge.documents.refreshNow")}>
-                  <Button
-                    type="text"
-                    icon={<SyncOutlined />}
-                    loading={refreshNowMutation.isPending}
-                    onClick={() => refreshNowMutation.mutate(document.document_id)}
-                  />
-                </Tooltip>
-                <Tooltip
-                  title={
-                    document.metadata.refresh_paused
-                      ? t("knowledge.documents.resumeRefresh")
-                      : t("knowledge.documents.pauseRefresh")
+            <Dropdown
+              trigger={["click"]}
+              menu={{
+                items: [
+                  ...(document.source_type === "web"
+                    ? [
+                        { key: "refresh", icon: <SyncOutlined />, label: t("knowledge.documents.refreshNow") },
+                        {
+                          key: "refresh-control",
+                          icon: document.metadata.refresh_paused ? <PlayCircleOutlined /> : <PauseCircleOutlined />,
+                          label: document.metadata.refresh_paused
+                            ? t("knowledge.documents.resumeRefresh")
+                            : t("knowledge.documents.pauseRefresh"),
+                        },
+                      ]
+                    : []),
+                  {
+                    key: "status",
+                    icon: document.status === "disabled" ? <ReloadOutlined /> : <StopOutlined />,
+                    label: document.status === "disabled" ? t("knowledge.documents.enable") : t("knowledge.documents.disable"),
+                  },
+                  { key: "reprocess", icon: <ReloadOutlined />, label: t("knowledge.documents.reprocess") },
+                  { type: "divider" as const },
+                  { key: "purge", icon: <DeleteOutlined />, danger: true, label: t("knowledge.documents.purge") },
+                ],
+                onClick: ({ key }) => {
+                  if (key === "refresh") refreshNowMutation.mutate(document.document_id);
+                  if (key === "refresh-control") {
+                    refreshControlMutation.mutate({
+                      documentId: document.document_id,
+                      paused: !Boolean(document.metadata.refresh_paused),
+                    });
                   }
-                >
-                  <Button
-                    type="text"
-                    icon={document.metadata.refresh_paused ? <PlayCircleOutlined /> : <PauseCircleOutlined />}
-                    loading={refreshControlMutation.isPending}
-                    onClick={() =>
-                      refreshControlMutation.mutate({
-                        documentId: document.document_id,
-                        paused: !Boolean(document.metadata.refresh_paused),
-                      })
-                    }
-                  />
-                </Tooltip>
-              </>
-            ) : null}
-            <Tooltip title={document.status === "disabled" ? t("knowledge.documents.enable") : t("knowledge.documents.disable")}>
+                  if (key === "status") {
+                    statusMutation.mutate({
+                      documentId: document.document_id,
+                      status: document.status === "disabled" ? "active" : "disabled",
+                    });
+                  }
+                  if (key === "reprocess") {
+                    modal.confirm({
+                      title: t("knowledge.documents.reprocess"),
+                      content: t("knowledge.documents.reprocessConfirm"),
+                      okText: t("common.confirm"),
+                      cancelText: t("common.cancel"),
+                      onOk: () => reprocessMutation.mutateAsync(document.document_id),
+                    });
+                  }
+                  if (key === "purge") {
+                    setPurgeTarget({ kind: "document", id: document.document_id, title: document.title });
+                    setPurgeConfirmation("");
+                    setPurgeReason("");
+                  }
+                },
+              }}
+            >
               <Button
                 type="text"
-                icon={document.status === "disabled" ? <ReloadOutlined /> : <StopOutlined />}
-                loading={statusMutation.isPending}
-                onClick={() =>
-                  statusMutation.mutate({
-                    documentId: document.document_id,
-                    status: document.status === "disabled" ? "active" : "disabled",
-                  })
+                icon={<MoreOutlined />}
+                loading={
+                  refreshNowMutation.isPending
+                  || refreshControlMutation.isPending
+                  || statusMutation.isPending
+                  || reprocessMutation.isPending
                 }
               />
-            </Tooltip>
+            </Dropdown>
           </Space>
         ),
       },
     ],
-    [refreshControlMutation, refreshNowMutation, statusMutation, t],
+    [modal, refreshControlMutation, refreshNowMutation, reprocessMutation, statusMutation, t],
   );
 
   const detail = detailQuery.data;
@@ -383,7 +639,8 @@ export function KnowledgeDocumentWorkspace() {
               onPreview={(version) => setSelectedVersion(version)}
               onRollback={(version) => rollbackMutation.mutate({ documentId: detail.document.document_id, version })}
               onRetry={(version) => retryMutation.mutate({ documentId: detail.document.document_id, version })}
-              busy={rollbackMutation.isPending || retryMutation.isPending}
+              onCleanup={(version) => cleanupFailedMutation.mutate({ documentId: detail.document.document_id, version })}
+              busy={rollbackMutation.isPending || retryMutation.isPending || cleanupFailedMutation.isPending}
             />
           ),
         },
@@ -415,7 +672,22 @@ export function KnowledgeDocumentWorkspace() {
           <Button icon={<GlobalOutlined />} onClick={() => setUrlModalOpen(true)}>
             {t("knowledge.documents.importUrl")}
           </Button>
-          <Button icon={<ReloadOutlined />} onClick={() => void documentsQuery.refetch()} loading={documentsQuery.isFetching}>
+          <Button
+            icon={<ClearOutlined />}
+            onClick={() => {
+              setGcDrawerOpen(true);
+              setGcSelectedUris([]);
+              setGcConfirmation("");
+              setGcReason("");
+            }}
+          >
+            {t("knowledge.documents.storageCleanup")}
+          </Button>
+          <Button
+            icon={<ReloadOutlined />}
+            onClick={() => void Promise.all([documentsQuery.refetch(), reconciliationQuery.refetch()])}
+            loading={documentsQuery.isFetching || reconciliationQuery.isFetching}
+          >
             {t("common.refresh")}
           </Button>
         </Space>
@@ -434,8 +706,93 @@ export function KnowledgeDocumentWorkspace() {
         <p className="ant-upload-hint">{t("knowledge.documents.dropHint")}</p>
       </Upload.Dragger>
 
+      {reconciliationQuery.isError ? (
+        <Alert
+          type="error"
+          showIcon
+          title={t("knowledge.documents.reconciliationFailed")}
+          description={String(reconciliationQuery.error)}
+        />
+      ) : null}
+      {reconciliationQuery.data?.orphan_sources.length ? (
+        <section className="knowledge-reconciliation-panel">
+          <Alert
+            type="warning"
+            showIcon
+            title={t("knowledge.documents.orphansTitle")}
+            description={t("knowledge.documents.orphansDescription")}
+          />
+          <Table<KnowledgeCatalogOrphanRecord>
+            rowKey="source_id"
+            size="small"
+            pagination={{ pageSize: 6, hideOnSinglePage: true }}
+            dataSource={reconciliationQuery.data.orphan_sources}
+            scroll={{ x: 720 }}
+            columns={[
+              {
+                title: t("knowledge.documents.document"),
+                key: "source",
+                render: (_: unknown, source: KnowledgeCatalogOrphanRecord) => (
+                  <div className="knowledge-document-link knowledge-document-link-static">
+                    <strong>{source.title}</strong>
+                    <span>{source.source_id}</span>
+                  </div>
+                ),
+              },
+              {
+                title: t("knowledge.documents.status"),
+                dataIndex: "status",
+                width: 120,
+                render: (value: string) => <Tag>{t(`status.${value}`)}</Tag>,
+              },
+              {
+                title: t("knowledge.documents.orphanMode"),
+                dataIndex: "conversion_mode",
+                width: 190,
+                render: (value: KnowledgeCatalogOrphanRecord["conversion_mode"]) => (
+                  <Tag color={value === "raw_object" ? "green" : "gold"}>
+                    {t(`knowledge.documents.orphanMode.${value}`)}
+                  </Tag>
+                ),
+              },
+              {
+                title: t("knowledge.documents.actions"),
+                key: "actions",
+                fixed: "right",
+                width: 176,
+                render: (_: unknown, source: KnowledgeCatalogOrphanRecord) => (
+                  <Space size={4}>
+                    <Button
+                      size="small"
+                      type="primary"
+                      icon={<ImportOutlined />}
+                      loading={adoptMutation.isPending}
+                      onClick={() => adoptMutation.mutate(source.source_id)}
+                    >
+                      {t("knowledge.documents.adopt")}
+                    </Button>
+                    <Button
+                      size="small"
+                      danger
+                      icon={<DeleteOutlined />}
+                      onClick={() => {
+                        setPurgeTarget({ kind: "orphan", id: source.source_id, title: source.title });
+                        setPurgeConfirmation("");
+                        setPurgeReason("");
+                      }}
+                    >
+                      {t("common.delete")}
+                    </Button>
+                  </Space>
+                ),
+              },
+            ]}
+          />
+        </section>
+      ) : null}
+
       {documentsQuery.isError ? (
-        <Alert type="error" showIcon message={t("knowledge.documents.loadFailed")} description={String(documentsQuery.error)} />
+        <Alert type="error" showIcon title={t("knowledge.documents.loadFailed")} description={String(documentsQuery.error)} />
       ) : null}
       <Table<KnowledgeDocumentRecord>
         className="knowledge-document-table"
@@ -448,8 +805,159 @@ export function KnowledgeDocumentWorkspace() {
         locale={{ emptyText: <Empty description={t("knowledge.documents.empty")} /> }}
       />
 
+      <Modal
+        destroyOnHidden
+        open={Boolean(purgeTarget)}
+        title={t("knowledge.documents.purgeTitle")}
+        okText={t("knowledge.documents.purge")}
+        cancelText={t("common.cancel")}
+        okButtonProps={{
+          danger: true,
+          disabled: purgeConfirmation.trim() !== purgeTarget?.id || !purgeReason.trim(),
+        }}
+        confirmLoading={purgeMutation.isPending}
+        onCancel={() => {
+          setPurgeTarget(null);
+          setPurgeConfirmation("");
+          setPurgeReason("");
+        }}
+        onOk={() => {
+          if (purgeTarget) purgeMutation.mutate(purgeTarget);
+        }}
+      >
+        <Alert
+          type="error"
+          showIcon
+          title={purgeTarget?.title || purgeTarget?.id}
+          description={t("knowledge.documents.purgeDescription")}
+        />
+        <Form layout="vertical" className="knowledge-purge-form">
+          <Form.Item label={t("knowledge.documents.purgeConfirmLabel")}>
+            <Input
+              value={purgeConfirmation}
+              placeholder={purgeTarget?.id}
+              onChange={(event) => setPurgeConfirmation(event.target.value)}
+            />
+          </Form.Item>
+          <Form.Item label={t("knowledge.documents.purgeReasonLabel")} required>
+            <Input.TextArea
+              value={purgeReason}
+              rows={3}
+              maxLength={500}
+              showCount
+              onChange={(event) => setPurgeReason(event.target.value)}
+            />
+          </Form.Item>
+        </Form>
+      </Modal>
+
       <Drawer
-        width="min(880px, 92vw)"
+        destroyOnHidden
+        size="min(920px, 94vw)"
+        open={gcDrawerOpen}
+        title={t("knowledge.documents.gcTitle")}
+        onClose={() => setGcDrawerOpen(false)}
+        extra={(
+          <Button
+            icon={<ReloadOutlined />}
+            loading={objectGcPreviewQuery.isFetching}
+            onClick={() => void objectGcPreviewQuery.refetch()}
+          >
+            {t("common.refresh")}
+          </Button>
+        )}
+      >
+        <Alert
+          type="warning"
+          showIcon
+          title={t("knowledge.documents.gcSafetyTitle")}
+          description={t("knowledge.documents.gcSafetyDescription")}
+        />
+        {objectGcPreviewQuery.isError ? (
+          <Alert
+            type="error"
+            showIcon
+            title={t("knowledge.documents.gcPreviewFailed")}
+            description={String(objectGcPreviewQuery.error)}
+          />
+        ) : null}
+        <Descriptions column={{ xs: 1, sm: 2, lg: 4 }} size="small" className="knowledge-gc-summary">
+          <Descriptions.Item label={t("knowledge.documents.gcScanned")}>{objectGcPreviewQuery.data?.scanned_object_count ?? "-"}</Descriptions.Item>
+          <Descriptions.Item label={t("knowledge.documents.gcReferenced")}>{objectGcPreviewQuery.data?.referenced_object_count ?? "-"}</Descriptions.Item>
+          <Descriptions.Item label={t("knowledge.documents.gcCandidates")}>{objectGcPreviewQuery.data?.candidate_count ?? "-"}</Descriptions.Item>
+          <Descriptions.Item label={t("knowledge.documents.gcBytes")}>{formatBytes(objectGcPreviewQuery.data?.candidate_bytes || 0)}</Descriptions.Item>
+        </Descriptions>
+        <Table
+          rowKey="uri"
+          size="small"
+          loading={objectGcPreviewQuery.isLoading}
+          dataSource={objectGcPreviewQuery.data?.candidates || []}
+          pagination={{ pageSize: 8, hideOnSinglePage: true }}
+          scroll={{ x: 760 }}
+          rowSelection={{
+            selectedRowKeys: gcSelectedUris,
+            onChange: (keys) => setGcSelectedUris(keys.map(String)),
+          }}
+          columns={[
+            { title: t("knowledge.documents.gcNamespace"), dataIndex: "namespace", width: 110 },
+            {
+              title: t("knowledge.documents.gcObject"),
+              dataIndex: "uri",
+              ellipsis: true,
+              render: (uri: string) => <Tooltip title={uri}><span>{uri}</span></Tooltip>,
+            },
+            {
+              title: t("knowledge.documents.gcSize"),
+              dataIndex: "byte_size",
+              width: 110,
+              render: (value: number) => formatBytes(value),
+            },
+            {
+              title: t("knowledge.documents.gcModified"),
+              dataIndex: "last_modified",
+              width: 180,
+              render: (value: string) => new Date(value).toLocaleString(),
+            },
+          ]}
+          locale={{ emptyText: <Empty description={t("knowledge.documents.gcEmpty")} /> }}
+        />
+        <Form layout="vertical" className="knowledge-purge-form">
+          <Form.Item label={t("knowledge.documents.gcConfirmLabel")} required>
+            <Input
+              value={gcConfirmation}
+              placeholder="DELETE UNUSED OBJECTS"
+              onChange={(event) => setGcConfirmation(event.target.value)}
+            />
+          </Form.Item>
+          <Form.Item label={t("knowledge.documents.gcReasonLabel")} required>
+            <Input.TextArea
+              value={gcReason}
+              rows={3}
+              maxLength={500}
+              showCount
+              onChange={(event) => setGcReason(event.target.value)}
+            />
+          </Form.Item>
+          <Button
+            danger
+            type="primary"
+            icon={<DeleteOutlined />}
+            loading={objectGcMutation.isPending}
+            disabled={
+              !gcSelectedUris.length
+              || gcConfirmation.trim() !== "DELETE UNUSED OBJECTS"
+              || !gcReason.trim()
+            }
+            onClick={() => objectGcMutation.mutate()}
+          >
+            {t("knowledge.documents.gcDeleteSelected", { count: gcSelectedUris.length })}
+          </Button>
+        </Form>
+      </Drawer>
+
+      <Drawer
+        destroyOnHidden
+        size="min(880px, 92vw)"
         open={Boolean(selectedDocumentId)}
         onClose={() => {
           setSelectedDocumentId("");
@@ -468,13 +976,14 @@ export function KnowledgeDocumentWorkspace() {
         }
       >
         {detailQuery.isError ? (
-          <Alert type="error" showIcon message={t("knowledge.documents.detailFailed")} description={String(detailQuery.error)} />
+          <Alert type="error" showIcon title={t("knowledge.documents.detailFailed")} description={String(detailQuery.error)} />
         ) : detail ? (
           <Tabs items={drawerTabs} destroyOnHidden />
         ) : null}
       </Drawer>
 
       <Modal
+        destroyOnHidden
         title={t("knowledge.documents.importUrl")}
         open={urlModalOpen}
         onCancel={() => setUrlModalOpen(false)}
@@ -492,11 +1001,12 @@ export function KnowledgeDocumentWorkspace() {
           <Form.Item name="tags" label={t("knowledge.documents.tags")}>
             <Input placeholder="nginx, web, validation" />
           </Form.Item>
-          <Alert type="info" showIcon message={t("knowledge.documents.networkTrustNotice")} />
+          <Alert type="info" showIcon title={t("knowledge.documents.networkTrustNotice")} />
         </Form>
       </Modal>
 
       <Modal
+        destroyOnHidden
         title={t("knowledge.documents.createMarkdown")}
         open={markdownModalOpen}
         onCancel={() => setMarkdownModalOpen(false)}
@@ -540,6 +1050,7 @@ function VersionTable({
   onPreview,
   onRollback,
   onRetry,
+  onCleanup,
   busy,
 }: {
   versions: KnowledgeDocumentVersionRecord[];
@@ -548,6 +1059,7 @@ function VersionTable({
   onPreview: (version: number) => void;
   onRollback: (version: number) => void;
   onRetry: (version: number) => void;
+  onCleanup: (version: number) => void;
   busy: boolean;
 }) {
   return (
@@ -556,7 +1068,7 @@ function VersionTable({
       size="small"
       pagination={false}
       dataSource={versions}
-      scroll={{ x: 720 }}
+      scroll={{ x: 980 }}
       columns={[
         {
           title: t("knowledge.documents.version"),
@@ -578,6 +1090,19 @@ function VersionTable({
         { title: t("knowledge.documents.parser"), dataIndex: "parser", width: 130, render: (value?: string) => value || "-" },
         { title: t("knowledge.documents.chunks"), dataIndex: "chunk_count", width: 90 },
         {
+          title: t("knowledge.documents.error"),
+          dataIndex: "error_message",
+          width: 280,
+          ellipsis: { showTitle: false },
+          render: (value: string | null | undefined, version: KnowledgeDocumentVersionRecord) => {
+            if (version.status !== "failed" && version.status !== "degraded") {
+              return "-";
+            }
+            const message = value?.trim() || t("knowledge.documents.errorUnavailable");
+            return <Tooltip title={message}><span>{message}</span></Tooltip>;
+          },
+        },
+        {
           title: t("knowledge.documents.actions"),
           key: "actions",
           fixed: "right",
@@ -585,12 +1110,43 @@ function VersionTable({
           render: (_: unknown, version: KnowledgeDocumentVersionRecord) => (
             <Space size={4}>
               <Tooltip title={t("knowledge.documents.previewVersion")}>
-                <Button type="text" icon={<FileSearchOutlined />} onClick={() => onPreview(version.version)} />
+                <Button
+                  type="text"
+                  aria-label={t("knowledge.documents.previewVersion")}
+                  icon={<FileSearchOutlined />}
+                  onClick={() => onPreview(version.version)}
+                />
               </Tooltip>
               {version.status === "failed" || version.status === "degraded" ? (
-                <Tooltip title={t("knowledge.documents.retry")}>
-                  <Button type="text" icon={<ReloadOutlined />} loading={busy} onClick={() => onRetry(version.version)} />
-                </Tooltip>
+                <>
+                  <Tooltip title={t("knowledge.documents.retry")}>
+                    <Button
+                      type="text"
+                      aria-label={t("knowledge.documents.retry")}
+                      icon={<ReloadOutlined />}
+                      loading={busy}
+                      onClick={() => onRetry(version.version)}
+                    />
+                  </Tooltip>
+                  {version.status === "failed" && version.version !== activeVersion && versions.length > 1 ? (
+                    <Popconfirm
+                      title={t("knowledge.documents.cleanFailedConfirm")}
+                      okText={t("common.confirm")}
+                      cancelText={t("common.cancel")}
+                      onConfirm={() => onCleanup(version.version)}
+                    >
+                      <Tooltip title={t("knowledge.documents.cleanFailedVersion")}>
+                        <Button
+                          type="text"
+                          danger
+                          aria-label={t("knowledge.documents.cleanFailedVersion")}
+                          icon={<DeleteOutlined />}
+                          loading={busy}
+                        />
+                      </Tooltip>
+                    </Popconfirm>
+                  ) : null}
+                </>
               ) : version.version !== activeVersion ? (
                 <Popconfirm
                   title={t("knowledge.documents.confirmRollback")}
@@ -599,7 +1155,12 @@ function VersionTable({
                   onConfirm={() => onRollback(version.version)}
                 >
                   <Tooltip title={t("knowledge.documents.rollback")}>
-                    <Button type="text" icon={<UndoOutlined />} loading={busy} />
+                    <Button
+                      type="text"
+                      aria-label={t("knowledge.documents.rollback")}
+                      icon={<UndoOutlined />}
+                      loading={busy}
+                    />
                   </Tooltip>
                 </Popconfirm>
               ) : null}
@@ -636,7 +1197,7 @@ function DocumentMetadata({
         <Descriptions.Item label={t("knowledge.documents.replication")}>{replicationSummary(version)}</Descriptions.Item>
       </Descriptions>
       {version?.warnings.length ? (
-        <Alert className="knowledge-document-warning" type="warning" showIcon message={version.warnings.join("; ")} />
+        <Alert className="knowledge-document-warning" type="warning" showIcon title={version.warnings.join("; ")} />
       ) : null}
     </>
   );
@@ -720,6 +1281,14 @@ function statusColor(status: KnowledgeDocumentRecord["status"]): string {
   if (status === "failed") return "red";
   if (status === "disabled" || status === "superseded") return "default";
   return "blue";
+}
+
+function formatBytes(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return "0 B";
+  const units = ["B", "KiB", "MiB", "GiB"];
+  const exponent = Math.min(Math.floor(Math.log(value) / Math.log(1024)), units.length - 1);
+  const scaled = value / (1024 ** exponent);
+  return `${scaled >= 10 || exponent === 0 ? scaled.toFixed(0) : scaled.toFixed(1)} ${units[exponent]}`;
 }
 
 function isProcessingDocumentStatus(status: KnowledgeDocumentVersionRecord["status"]): boolean {

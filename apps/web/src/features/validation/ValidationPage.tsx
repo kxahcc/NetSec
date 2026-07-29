@@ -175,7 +175,7 @@ function localizedInstallHint(
     naabu: "validation.install.naabu",
     rustscan: "validation.install.rustscan",
     fscan: "validation.install.fscan",
-    httpx: "validation.install.httpx",
+    "pd-httpx": "validation.install.httpx",
     katana: "validation.install.katana",
     nuclei: "validation.install.nuclei",
     whatweb: "validation.install.whatweb",

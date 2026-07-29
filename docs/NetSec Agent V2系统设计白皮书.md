@@ -39,7 +39,7 @@ Browser
               -> LiteLLM / LangChain model adapter
               -> Context Assembly
               -> native Tool Runtime
-              -> approved MCP tools
+              -> tools from approved MCP servers
               -> Evidence Judge / Reflection
         -> PostgreSQL or SQLite
         -> Knowledge Service
@@ -47,6 +47,7 @@ Browser
            -> PostgreSQL + pgvector
            -> OpenSearch BM25
            -> Neo4j projection
+           -> TEI cross-encoder reranker
         -> Skill Service
            -> plugin catalog
            -> experience skill lifecycle
@@ -60,7 +61,7 @@ Browser
 | API | FastAPI、Pydantic | 控制面接口、契约校验、配置、事件和 Web 静态资源 |
 | Agent | LangGraph、LangChain、LiteLLM | 图执行、Checkpoint、模型路由、Tool calling 和上下文装配 |
 | 持久化 | SQLAlchemy、PostgreSQL/SQLite | 产品对象、运行状态、事件和引用的权威存储 |
-| Knowledge | pgvector、OpenSearch、Neo4j、MarkItDown、pdfplumber、pypdf、Tree-sitter | 文档解析、混合检索、图谱和引用 |
+| Knowledge | pgvector、OpenSearch、Neo4j、Hugging Face TEI、MarkItDown、pdfplumber、pypdf、Tree-sitter | 文档解析、混合检索、重排、图谱和引用 |
 | 运行环境 | Kali、Docker Compose、Ollama | 安全工具、数据服务和本地 Embedding |
 
 框架不拥有 NetSec 的安全语义。Scope、工具风险、证据等级、报告状态和 Skill 发布规则属于第一方产品契约，升级框架时不能改变这些边界。
@@ -202,7 +203,7 @@ Context Assembly 刻意保留四种不同来源，而不是将它们合并成一
 | --- | --- | --- | --- |
 | Knowledge | 可引用的技术事实、标准和关系 | 跨任务长期维护 | 只能辅助推理，不能证明当前目标状态 |
 | Skills | 测试方法、步骤、判断条件和失败边界 | 插件长期存在，经验经审核发布 | 按需或由用户强制加载，不携带旧 Evidence |
-| Tool/MCP Catalog | 当前可调用能力及其 schema | 随环境和审核状态变化 | 受角色、阶段、Scope 和风险策略限制 |
+| Tool/MCP Catalog | 当前可调用能力及其 schema | 随环境和服务器审核状态变化 | 原生工具按上下文路由；MCP 工具随父服务器整体启停 |
 | Observation/Evidence | 当前任务的现场结果和判定依据 | 绑定 Mission、Conversation 和 Host Run | 才能支持目标结论，旧结果可失效或被替代 |
 
 一次典型决策会先从 Observation 识别信息缺口，再检索 Knowledge 形成候选解释，搜索 Skill 获取验证方法，最后选择原生 Tool 或已审核 MCP Tool 执行。新结果回到 Evidence Judge；成功方法可以脱敏后沉淀为 Experience Skill，但不会反向把旧结论写成新任务事实。
@@ -220,7 +221,7 @@ Context Assembly 刻意保留四种不同来源，而不是将它们合并成一
 | 内置 Agent 工具 | Knowledge、Skill、资源读取、联网访问和工具发现 | 产品代码提供 |
 | 原生适配器 | 对 Kali 二进制或内部执行器的结构化包装 | `configs/tool-registry.yaml` |
 | Kali 能力环境 | nmap、nuclei、rustscan、fscan、Metasploit 等程序 | Kali 安装和预检 |
-| 外部 MCP | 独立进程或服务提供的动态 Tool | Connector probe、schema review、批准后暴露 |
+| 外部 MCP | 独立进程或服务提供的动态 Tool | Connector probe、只读目录刷新、服务器级批准与启停 |
 
 `tool-registry.yaml` 不是 Kali 命令清单，也不保存 Skills 或 MCP。它声明经过审核的 adapter contract：语义参数、目标类型、阶段、风险、超时、parser、重试和动态策略。Kali 安装了某个二进制，不代表模型可以绕过 adapter 任意执行。
 
@@ -318,7 +319,7 @@ Agent 根据当前节点生成受约束查询，可执行 Query Rewrite、术语
 - PostgreSQL 元数据和精确引用查找。
 - Neo4j 1 至 2 hop 有界扩展。
 
-结果使用 RRF 融合，可选 reranker，并支持相邻 chunk 和父 section 补全。每个结果必须带 source version、chunk hash、citation 和 ranking trace。单次会话设置总检索轮次、token 预算、超时和熔断，防止 Agent 无限检索。
+结果先使用 RRF 融合，再由 TEI `BAAI/bge-reranker-v2-m3` 对有限候选执行 cross-encoder 重排，并支持相邻 chunk 和父 section 补全；重排不可用时回退到确定性 RRF 顺序。每个结果必须带 source version、chunk hash、citation 和 ranking trace。单次会话设置总检索轮次、token 预算、超时和熔断，防止 Agent 无限检索。
 
 ### 9.4 Knowledge 不是 Evidence
 
@@ -355,22 +356,22 @@ Skill 工具语义：
 
 MCP 是外部能力边界，不是另一套 Knowledge 或 Skill 格式。它适合接入独立部署、由其他团队维护或运行时动态变化的服务；原生 Tool Runtime 则适合产品直接维护、需要稳定 parser 和执行策略的 Kali 能力。
 
-MCP 用于连接系统外部的工具服务，不替代原生 Tool Runtime。连接器配置包括 transport、启动命令、允许角色、允许阶段、密钥白名单、风险和 schema review 状态。
+MCP 用于连接系统外部的工具服务，不替代原生 Tool Runtime。服务器配置包括 transport、启动命令或地址、允许角色、允许阶段、密钥白名单、风险和服务器批准状态。
 
 ```text
 connector configured
   -> process probe
   -> tools/list
-  -> import concrete schema
-  -> operator review
-  -> approve tool names / role / phase / risk
-  -> expose to LLM catalog
+  -> atomically refresh the read-only tool catalog
+  -> operator reviews the server source / role / phase / risk
+  -> approve and enable the MCP server
+  -> all current and future discovered tools become available
   -> unified ToolResultEnvelope
 ```
 
-Kali 默认准备 GitHub Security、CVE 和 OSINT 三个 stdio connector，但具体 Tool 必须 probe 后审核。子进程只接收该 connector 允许的环境变量，模型 API Key 不会透传。MCP 公共情报按 Knowledge 处理，不能自动升级为目标观察证据。
+Kali 默认准备 GitHub Security、CVE 和 OSINT 三个 stdio connector。MCP 服务器是审批边界，工具不单独审核；服务器批准并启用后，后续目录变化自动继承服务器决定。子进程只接收该 connector 允许的环境变量，模型 API Key 不会透传。MCP 公共情报按 Knowledge 处理，不能自动升级为目标观察证据。
 
-MCP Tool 一旦获准暴露，也会进入统一 ToolResultEnvelope 和 Evidence 流程。这样外部扩展不会形成绕开 Scope、Human Gate 和审计的第二执行通道。
+MCP Tool 一旦随父服务器可用，也会进入统一 ToolResultEnvelope 和 Evidence 流程。MCP 不再设置逐工具或逐角色、逐阶段审批；服务器批准并启用后，完整目录对 Agent 可见。Scope、系统全局风险模式和必要的 Action Request 仍在每次实际调用时判断，因此服务器级批准不会形成绕开运行时策略的第二执行通道。
 
 ## 12. Evidence Judge 与报告
 

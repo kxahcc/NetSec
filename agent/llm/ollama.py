@@ -22,6 +22,8 @@ class OllamaProvider:
             "messages": messages,
             "temperature": temperature,
         }
+        if self.config.max_output_tokens:
+            payload["options"] = {"num_predict": int(self.config.max_output_tokens)}
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = tool_choice

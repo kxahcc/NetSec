@@ -930,37 +930,41 @@ def _task_specs_for_graph_node(
                 engagement_id=global_state.engagement_id,
                 host_run_id=host_run_id,
             )
-            specs.extend(
-                (
-                    _RuntimeTaskSpec(
-                        agent_role="knowledge",
-                        worker_kind="knowledge_retriever",
-                        title="Retrieve Host Pentest Knowledge context",
-                        objective=(
-                            "Retrieve cited Knowledge for the Host run handoff, services, hypotheses, tool envelopes, "
-                            "failure repair patterns and evidence-level requirements."
+            if not requires_start:
+                specs.extend(
+                    (
+                        _RuntimeTaskSpec(
+                            agent_role="knowledge",
+                            worker_kind="knowledge_retriever",
+                            title="Retrieve Host Pentest Knowledge context",
+                            objective=(
+                                "Retrieve cited Knowledge for the Host run handoff, services, hypotheses, tool envelopes, "
+                                "failure repair patterns and evidence-level requirements."
+                            ),
+                            target_asset_ids=selected_target_ids,
+                            host_run_id=host_run_id,
+                            status="ready",
+                            priority=76,
+                            next_action="Refresh RAG context before the Host Agent proof-loop advances.",
                         ),
-                        target_asset_ids=selected_target_ids,
-                        host_run_id=host_run_id,
-                        status="ready",
-                        priority=76,
-                        next_action="Refresh RAG context before the Host Agent proof-loop advances.",
-                    ),
-                    _RuntimeTaskSpec(
-                        agent_role="host_pentest",
-                        worker_kind="skill_loader",
-                        title="Load Host Pentest Skills",
-                        objective=(
-                            "Recommend approved Skills matching the Host handoff, service fingerprints, candidate CVEs/TTPs, "
-                            "PoC repair patterns and desired proof level."
+                        _RuntimeTaskSpec(
+                            agent_role="host_pentest",
+                            worker_kind="skill_loader",
+                            title="Load Host Pentest Skills",
+                            objective=(
+                                "Recommend approved Skills matching the Host handoff, service fingerprints, candidate CVEs/TTPs, "
+                                "PoC repair patterns and desired proof level."
+                            ),
+                            target_asset_ids=selected_target_ids,
+                            host_run_id=host_run_id,
+                            status="ready",
+                            priority=74,
+                            next_action="Attach approved Host Skills to the next Host Agent model turn.",
                         ),
-                        target_asset_ids=selected_target_ids,
-                        host_run_id=host_run_id,
-                        status="ready",
-                        priority=74,
-                        next_action="Attach approved Host Skills to the next Host Agent model turn.",
-                    ),
-                    _RuntimeTaskSpec(
+                    )
+                )
+            specs.append(
+                _RuntimeTaskSpec(
                         agent_role="host_pentest",
                         worker_kind="host_pentest",
                         title="Coordinate Host Pentest proof-loop",
@@ -983,11 +987,11 @@ def _task_specs_for_graph_node(
                             "requires_explicit_host_runtime_start": requires_start,
                             "tool_manifest_hashes": list(global_state.tool_manifest_hashes),
                         },
-                    ),
                 )
             )
     elif call.node_id == "evidence_judge":
-        if global_state.evidence_refs or global_state.host_run_ids or global_state.web_assessment_id:
+        eligible_evidence_refs = _evidence_judge_input_refs(store=store, global_state=global_state)
+        if eligible_evidence_refs:
             specs.append(
                 _RuntimeTaskSpec(
                     agent_role="evidence_judge",
@@ -1002,11 +1006,16 @@ def _task_specs_for_graph_node(
                     status="ready",
                     priority=82,
                     next_action="Run Evidence Judge and return blockers or promotion-ready evidence refs.",
-                    metadata={"evidence_ref_count": len(global_state.evidence_refs)},
+                    metadata={
+                        "evidence_ref_count": len(eligible_evidence_refs),
+                        "input_evidence_refs": list(eligible_evidence_refs),
+                        "information_source": "observation",
+                    },
                 )
             )
     elif call.node_id == "skill_distiller":
-        if global_state.evidence_refs:
+        accepted_evidence_refs = _skill_distillation_input_refs(store=store, global_state=global_state)
+        if accepted_evidence_refs:
             specs.append(
                 _RuntimeTaskSpec(
                     agent_role="skill_distiller",
@@ -1021,10 +1030,101 @@ def _task_specs_for_graph_node(
                     status="ready",
                     priority=70,
                     next_action="Create a Skill draft for Web UI review; publication remains a Human Gate decision.",
-                    metadata={"input_evidence_refs": list(global_state.evidence_refs[:24])},
+                    metadata={
+                        "input_evidence_refs": list(accepted_evidence_refs[:24]),
+                        "information_source": "observation",
+                        "requires_human_publication_review": True,
+                    },
                 )
             )
     return tuple(specs)
+
+
+def _evidence_judge_input_refs(
+    *,
+    store: ControlPlaneStore,
+    global_state: NetSecAgentGlobalState,
+) -> tuple[str, ...]:
+    """Return evidence that is actually eligible for the current Judge lane.
+
+    Stage 1 may be judged from its target-bound assessment evidence. Once a
+    Host run exists, however, Stage 1 citations and the mere existence of the
+    prepared run must never release the Stage 2 Judge. The Host lane is
+    released only by observation evidence emitted by that Host run's tool
+    loop.
+    """
+
+    if not global_state.host_run_ids:
+        return tuple(global_state.evidence_refs)
+    observation_refs, _, _ = _host_run_evidence_lifecycle(
+        store=store,
+        engagement_id=global_state.engagement_id,
+        host_run_ids=global_state.host_run_ids,
+    )
+    return observation_refs
+
+
+def _skill_distillation_input_refs(
+    *,
+    store: ControlPlaneStore,
+    global_state: NetSecAgentGlobalState,
+) -> tuple[str, ...]:
+    """Return accepted Host observations from a completed report/recovery path."""
+
+    if not global_state.host_run_ids:
+        return ()
+    _, accepted_refs, report_ready_run_ids = _host_run_evidence_lifecycle(
+        store=store,
+        engagement_id=global_state.engagement_id,
+        host_run_ids=global_state.host_run_ids,
+    )
+    if not report_ready_run_ids:
+        return ()
+    return accepted_refs
+
+
+def _host_run_evidence_lifecycle(
+    *,
+    store: ControlPlaneStore,
+    engagement_id: str,
+    host_run_ids: tuple[str, ...],
+) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+    run_ids = frozenset(host_run_ids)
+    observation_refs: list[str] = []
+    accepted_refs_by_run: dict[str, list[str]] = {run_id: [] for run_id in run_ids}
+    report_ready_run_ids: list[str] = []
+    for event in store.list_events(engagement_id):
+        run_id = str(event.run_id or event.payload.get("host_run_id") or "").strip()
+        if run_id not in run_ids:
+            continue
+        payload = _dict(event.payload)
+        metadata = _dict(payload.get("metadata"))
+        if event.event_type == "agent_runtime.tool_loop_turn_recorded":
+            observation_refs.extend(_strings(payload.get("observation_evidence_ref_ids")))
+            observation_refs.extend(_strings(metadata.get("observation_evidence_ref_ids")))
+            for judgement in (*_dicts(payload.get("evidence_judgements")), *_dicts(metadata.get("evidence_judgements"))):
+                if str(judgement.get("status") or "").strip().lower() != "accepted":
+                    continue
+                if str(judgement.get("information_source") or "observation").strip().lower() != "observation":
+                    continue
+                evidence_id = str(judgement.get("evidence_id") or judgement.get("evidence_ref_id") or "").strip()
+                if evidence_id:
+                    accepted_refs_by_run[run_id].append(evidence_id)
+        if event.event_type == "agent_runtime.host_stage_node_executed":
+            node_id = str(payload.get("node_id") or payload.get("host_stage_node") or "").strip()
+            status = str(payload.get("status") or "completed").strip().lower()
+            if node_id == "report_recovery" and status == "completed":
+                report_ready_run_ids.append(run_id)
+    accepted_refs = [
+        evidence_id
+        for run_id in _dedupe_tuple(report_ready_run_ids)
+        for evidence_id in accepted_refs_by_run.get(run_id, ())
+    ]
+    return (
+        _dedupe_tuple(observation_refs),
+        _dedupe_tuple(accepted_refs),
+        _dedupe_tuple(report_ready_run_ids),
+    )
 
 
 def _host_run_requires_explicit_runtime_start(
@@ -1225,11 +1325,13 @@ def _production_service_status(
             return "deferred", ("host_runs_not_prepared_for_selected_targets",)
         return "completed", ()
     if call.node_id == "host_pentest":
+        if any(spec.blockers for spec in specs):
+            return "deferred", tuple(blocker for spec in specs for blocker in spec.blockers)
         return ("completed" if global_state.host_run_ids else "deferred"), ()
     if call.node_id == "evidence_judge":
-        return ("completed" if global_state.evidence_refs else "deferred"), ()
+        return ("completed" if specs else "deferred"), ()
     if call.node_id == "skill_distiller":
-        return ("completed" if global_state.evidence_refs else "deferred"), ()
+        return ("completed" if specs else "deferred"), ()
     return "completed", ()
 
 
@@ -1302,6 +1404,22 @@ def append_graph_interrupt_action_requests(
     state = graph_run.final_state
     if not (state.mission_id and state.conversation_id and state.graph_run_id):
         return ()
+    # `interrupt()` checkpoints before the wrapped node can return its
+    # authoritative Control Plane patch. A previous Human Gate may therefore
+    # have approved assets in the store while the resumed checkpoint still
+    # carries the older empty lane. Rebuild only the mutable fact lane at the
+    # moment this new gate is persisted, while preserving graph lineage from
+    # the durable state.
+    authoritative_state = build_engagement_agent_framework_state_from_store(
+        store,
+        engagement_id,
+        branch_id=state.branch_id,
+        mission_id=state.mission_id,
+        conversation_id=state.conversation_id,
+        graph_run_id=state.graph_run_id,
+        graph_thread_id=state.graph_thread_id,
+        parent_mission_id=state.parent_mission_id,
+    ).global_state
     checkpoint_id = graph_run.checkpoints[-1].checkpoint_id if graph_run.checkpoints else ""
     existing_ids = {
         str((event.payload.get("action_request") or {}).get("action_request_id") or "")
@@ -1309,9 +1427,38 @@ def append_graph_interrupt_action_requests(
         if event.event_type == "action_request.created"
         and isinstance(event.payload.get("action_request"), dict)
     }
+    existing_interrupts = {
+        (
+            str((event.payload.get("action_request") or {}).get("graph_run_id") or ""),
+            str(
+                ((event.payload.get("action_request") or {}).get("resume_payload") or {}).get("interrupt_id")
+                or ""
+            ),
+        )
+        for event in store.list_events(engagement_id)
+        if event.event_type == "action_request.created"
+        and isinstance(event.payload.get("action_request"), dict)
+        and isinstance((event.payload.get("action_request") or {}).get("resume_payload"), dict)
+    }
     host_run_id = state.host_run_ids[0] if len(state.host_run_ids) == 1 else None
     created: list[AgentEvent] = []
     for pending in graph_run.pending_interrupts:
+        if (
+            pending.interrupt_id == "select_stage2_targets"
+            and _graph_runtime_nodes_have_unfinished_tasks(
+                store.list_events(engagement_id),
+                node_ids=frozenset({"web_asset_discovery", "web_surface_assessment"}),
+            )
+        ):
+            # LangGraph may reach the target-selection checkpoint immediately
+            # after materializing Stage 1 Runtime work.  The checkpoint is
+            # durable, but it is not yet a user decision: showing it before
+            # discovery/assessment workers finish lets the operator hand off
+            # a partial asset snapshot.  The embedded/external scheduler will
+            # re-run the authoritative graph once the whole worker generation
+            # is complete, at which point the Gate is persisted with the final
+            # eligible target set.
+            continue
         action_request_id = stable_product_id(
             "action_request",
             state.graph_run_id,
@@ -1319,6 +1466,8 @@ def append_graph_interrupt_action_requests(
             pending.interrupt_id,
         )
         if action_request_id in existing_ids:
+            continue
+        if (state.graph_run_id, pending.interrupt_id) in existing_interrupts:
             continue
         resume_payload: dict[str, Any] = {
             "interrupt_id": pending.interrupt_id,
@@ -1335,17 +1484,18 @@ def append_graph_interrupt_action_requests(
         if pending.interrupt_id == "approve_assets":
             resume_payload.update(
                 {
-                    "candidate_asset_ids": list(state.candidate_asset_ids),
-                    "approved_asset_ids": list(state.approved_asset_ids),
+                    "candidate_asset_ids": list(authoritative_state.candidate_asset_ids),
+                    "approved_asset_ids": list(authoritative_state.approved_asset_ids),
                 }
             )
         elif pending.interrupt_id == "select_stage2_targets":
-            ready_ids = state.metadata.get("stage2_ready_asset_ids", ())
+            ready_ids = authoritative_state.metadata.get("stage2_ready_asset_ids", ())
             resume_payload.update(
                 {
                     "eligible_asset_ids": [str(item) for item in ready_ids if str(item)],
-                    "approved_asset_ids": list(state.approved_asset_ids),
-                    "web_assessment_id": state.web_assessment_id,
+                    "approved_asset_ids": list(authoritative_state.approved_asset_ids),
+                    "web_assessment_id": authoritative_state.web_assessment_id,
+                    "prepare_host_runs": True,
                 }
             )
         elif pending.interrupt_id == "publish_skill":
@@ -1387,6 +1537,46 @@ def append_graph_interrupt_action_requests(
             )
         )
     return tuple(created)
+
+
+def _graph_runtime_nodes_have_unfinished_tasks(
+    events: tuple[AgentEvent, ...],
+    *,
+    node_ids: frozenset[str],
+) -> bool:
+    """Project the completion barrier for graph-materialized Runtime tasks.
+
+    This intentionally consumes the same append-only task events used by the
+    runtime read model, while keeping the Agent Framework bridge independent
+    of the Control Plane application's closure-owned snapshot builder.
+    """
+
+    statuses: dict[str, str] = {}
+    tracked_ids: set[str] = set()
+    for event in events:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if event.event_type == "agent_runtime.task_created":
+            task = payload.get("task") if isinstance(payload.get("task"), dict) else {}
+            metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+            task_id = str(task.get("task_id") or "").strip()
+            if (
+                task_id
+                and str(metadata.get("source") or "") == "agent_framework_service_handler"
+                and str(metadata.get("graph_node_id") or "") in node_ids
+            ):
+                tracked_ids.add(task_id)
+                statuses[task_id] = str(task.get("status") or "ready").strip().lower()
+            continue
+        task_id = str(payload.get("task_id") or "").strip()
+        if not task_id or task_id not in tracked_ids:
+            continue
+        if event.event_type == "agent_runtime.task_updated":
+            update = payload.get("update") if isinstance(payload.get("update"), dict) else {}
+            if update.get("status") is not None:
+                statuses[task_id] = str(update.get("status") or "").strip().lower()
+        elif event.event_type == "agent_runtime.task_released" and payload.get("status") is not None:
+            statuses[task_id] = str(payload.get("status") or "").strip().lower()
+    return any(status != "completed" for status in statuses.values())
 
 
 def _interrupt_title(gate_type: str) -> str:
@@ -1476,7 +1666,21 @@ def append_engagement_agent_graph_run_event(
                 "graph_runtime_checkpoint_count": runtime_trace.get("checkpoint_count", 0),
             },
             "final_state": graph_run.final_state.model_dump(mode="json"),
-            "checkpoints": [checkpoint.model_dump(mode="json") for checkpoint in graph_run.checkpoints],
+            # Durable state snapshots live in the LangGraph checkpointer.  An
+            # event only needs stable references for audit/history/fork UI;
+            # embedding every full state snapshot here repeated the same
+            # growing metadata once per node and made a small Stage 1 run
+            # produce megabyte-scale `/events` responses.
+            "checkpoints": [
+                {
+                    "checkpoint_id": checkpoint.checkpoint_id,
+                    "node_id": checkpoint.node_id,
+                    "branch_id": checkpoint.branch_id,
+                    "graph_thread_id": checkpoint.graph_thread_id,
+                    "state_sha256": checkpoint.state_sha256,
+                }
+                for checkpoint in graph_run.checkpoints
+            ],
         },
         run_id=graph_run.final_state.host_run_ids[0] if len(graph_run.final_state.host_run_ids) == 1 else None,
     )
@@ -1960,6 +2164,12 @@ def _model_dump(value: Any) -> dict[str, Any]:
 
 def _dict(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
+
+
+def _dicts(value: Any) -> tuple[dict[str, Any], ...]:
+    if not isinstance(value, (list, tuple)):
+        return ()
+    return tuple(item for item in value if isinstance(item, dict))
 
 
 def _sha256(value: Any) -> str:

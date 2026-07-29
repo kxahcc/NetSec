@@ -2,13 +2,14 @@ import { DeleteOutlined, ExperimentOutlined, PlusOutlined, SearchOutlined } from
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, App, Button, Collapse, Descriptions, Form, Input, InputNumber, Select, Space, Switch, Table, Tag } from "antd";
 import type { Key } from "react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { api } from "../../api";
 import { useI18n } from "../../i18n";
 import { netsecQueryKeys } from "../../product/query-keys";
 import type {
   KnowledgeGoldenQueryCase,
+  KnowledgeIndexRunListResponse,
   KnowledgeRetrievalEvaluationListResponse,
   KnowledgeRetrievalEvaluationRecord,
   KnowledgeSearchHit,
@@ -32,9 +33,13 @@ type EvaluationForm = {
 export function KnowledgeRetrievalWorkspace({
   selectedKnowledgeRefs,
   onToggleMissionKnowledge,
+  missionAvailable,
+  onResultCountChange,
 }: {
   selectedKnowledgeRefs: string[];
   onToggleMissionKnowledge: (sourceId: string) => Promise<unknown> | unknown;
+  missionAvailable: boolean;
+  onResultCountChange?: (count: number) => void;
 }) {
   const { t } = useI18n();
   const { message } = App.useApp();
@@ -42,8 +47,31 @@ export function KnowledgeRetrievalWorkspace({
   const [form] = Form.useForm<SearchForm>();
   const [evaluationForm] = Form.useForm<EvaluationForm>();
   const [result, setResult] = useState<KnowledgeSearchResponse | null>(null);
+  const [corpusChanged, setCorpusChanged] = useState(false);
   const [selectedRelevantKeys, setSelectedRelevantKeys] = useState<Key[]>([]);
   const [draftCases, setDraftCases] = useState<KnowledgeGoldenQueryCase[]>([]);
+  const indexRunsQuery = useQuery({
+    queryKey: netsecQueryKeys.global.knowledgeIndexRuns,
+    queryFn: () => api.knowledgeIndexRuns() as Promise<KnowledgeIndexRunListResponse>,
+  });
+  const latestIndexId = indexRunsQuery.data?.index_runs[0]?.index_id || "";
+  const observedIndexIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!latestIndexId) return;
+    if (observedIndexIdRef.current === null) {
+      observedIndexIdRef.current = latestIndexId;
+      return;
+    }
+    if (observedIndexIdRef.current === latestIndexId) return;
+    observedIndexIdRef.current = latestIndexId;
+    if (result) {
+      setResult(null);
+      onResultCountChange?.(0);
+      setSelectedRelevantKeys([]);
+      setCorpusChanged(true);
+    }
+  }, [latestIndexId, onResultCountChange, result]);
   const evaluationsQuery = useQuery({
     queryKey: netsecQueryKeys.global.knowledgeEvaluations,
     queryFn: () => api.knowledgeEvaluations() as Promise<KnowledgeRetrievalEvaluationListResponse>,
@@ -60,6 +88,8 @@ export function KnowledgeRetrievalWorkspace({
       }) as Promise<KnowledgeSearchResponse>,
     onSuccess: (response) => {
       setResult(response);
+      onResultCountChange?.(response.hits.length);
+      setCorpusChanged(false);
       setSelectedRelevantKeys([]);
     },
     onError: (error) => void message.error(error instanceof Error ? error.message : t("knowledge.retrieval.searchFailed")),
@@ -78,6 +108,11 @@ export function KnowledgeRetrievalWorkspace({
       message.success(t("knowledge.evaluation.completed"));
     },
     onError: (error) => void message.error(error instanceof Error ? error.message : t("knowledge.evaluation.failed")),
+  });
+  const attachMutation = useMutation({
+    mutationFn: async (sourceId: string) => onToggleMissionKnowledge(sourceId),
+    onSuccess: () => void message.success(t("knowledge.retrieval.taskContextUpdated")),
+    onError: (error) => void message.error(error instanceof Error ? error.message : t("knowledge.retrieval.taskContextFailed")),
   });
 
   const addEvaluationCase = () => {
@@ -153,7 +188,10 @@ export function KnowledgeRetrievalWorkspace({
         <Button
           size="small"
           type={selectedKnowledgeRefs.includes(hit.source.source_id) ? "primary" : "default"}
-          onClick={() => void onToggleMissionKnowledge(hit.source.source_id)}
+          disabled={!missionAvailable}
+          loading={attachMutation.isPending && attachMutation.variables === hit.source.source_id}
+          title={!missionAvailable ? t("knowledge.retrieval.selectMissionFirst") : undefined}
+          onClick={() => attachMutation.mutate(hit.source.source_id)}
         >
           {selectedKnowledgeRefs.includes(hit.source.source_id)
             ? t("knowledge.retrieval.attached")
@@ -216,6 +254,10 @@ export function KnowledgeRetrievalWorkspace({
         </Button>
       </Form>
 
+      {corpusChanged ? (
+        <Alert type="info" showIcon title={t("knowledge.retrieval.corpusChanged")} />
+      ) : null}
+
       {result ? (
         <>
           <Descriptions size="small" bordered column={{ xs: 1, sm: 2, lg: 4 }}>
@@ -226,7 +268,7 @@ export function KnowledgeRetrievalWorkspace({
             <Descriptions.Item label={t("knowledge.retrieval.rewriteVariants")} span={2}>{result.query.query_variants?.join(" | ") || "-"}</Descriptions.Item>
             <Descriptions.Item label={t("knowledge.retrieval.contextExpansion")} span={2}>{formatRecord(result.retrieval.context_expansion, t)}</Descriptions.Item>
           </Descriptions>
-          {result.retrieval.notes.length ? <Alert type="info" showIcon message={result.retrieval.notes.join("; ")} /> : null}
+          {result.retrieval.notes.length ? <Alert type="info" showIcon title={result.retrieval.notes.join("; ")} /> : null}
           <Table<KnowledgeSearchHit>
             rowKey={hitKey}
             dataSource={result.hits}
@@ -266,7 +308,7 @@ export function KnowledgeRetrievalWorkspace({
           ),
           children: (
             <div className="knowledge-evaluation-workspace">
-              <Alert type="info" showIcon message={t("knowledge.evaluation.description")} />
+              <Alert type="info" showIcon title={t("knowledge.evaluation.description")} />
               <Form<EvaluationForm>
                 form={evaluationForm}
                 layout="vertical"

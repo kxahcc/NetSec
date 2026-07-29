@@ -32,7 +32,6 @@ import {
 } from "./lazyWorkspacePages";
 import {
   KNOWLEDGE_STATUSES,
-  MCP_SCHEMA_REVIEW_STATUSES,
   QUOTA_KEYS,
   QUOTA_LABEL_KEYS,
   RISK_MODES,
@@ -175,12 +174,9 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         mcpConnectorForm={ctx.mcpConnectorForm}
         setMcpConnectorForm={ctx.setMcpConnectorForm}
         mcpProbeResult={ctx.mcpProbeResult}
-        mcpToolSchemaForm={ctx.mcpToolSchemaForm}
-        setMcpToolSchemaForm={ctx.setMcpToolSchemaForm}
-        mcpToolCallForm={ctx.mcpToolCallForm}
-        setMcpToolCallForm={ctx.setMcpToolCallForm}
-        mcpToolCallResult={ctx.mcpToolCallResult}
-        mcpSchemaReviewStatuses={MCP_SCHEMA_REVIEW_STATUSES}
+        mcpToolSchemas={ctx.mcpToolSchemas}
+        selectedMcpToolName={ctx.selectedMcpToolName}
+        setSelectedMcpToolName={ctx.setSelectedMcpToolName}
         knowledgeCatalog={ctx.knowledgeCatalog}
         knowledgeHits={ctx.knowledgeHits}
         knowledgeIndexRuns={ctx.knowledgeIndexRuns}
@@ -195,9 +191,6 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         saveMcpConnector={ctx.saveMcpConnector}
         probeMcpConnector={ctx.probeMcpConnector}
         deleteMcpConnector={ctx.deleteMcpConnector}
-        importMcpToolSchema={ctx.importMcpToolSchema}
-        reviewMcpToolSchema={ctx.reviewMcpToolSchema}
-        callExternalMcpTool={ctx.callExternalMcpTool}
         reindexKnowledge={ctx.reindexKnowledge}
         onOpenWorkspace={openWorkspace}
       />
@@ -208,15 +201,18 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         onPromptChange={(message) => ctx.setIntakeForm({ ...ctx.intakeForm, message })}
         onPlan={() => runAction(ctx.planOperatorIntake, t("error.planIntake"))}
         onCommit={() => runAction(ctx.commitOperatorIntake, t("error.commitIntake"))}
-        canCommit={Boolean(ctx.intakeForm.message.trim() && (!ctx.operatorIntakePlan || !ctx.operatorIntakePlan.blockers.length))}
+        canCommit={Boolean(
+          ctx.modelProvider?.configured &&
+          ctx.intakeForm.message.trim() &&
+          (!ctx.operatorIntakePlan || !ctx.operatorIntakePlan.blockers.length),
+        )}
         busy={ctx.busy}
         notice={ctx.operatorIntakeNotice}
+        modelConfigured={Boolean(ctx.modelProvider?.configured)}
         modelLabel={
-          ctx.hostModelProfile
-            ? `${ctx.hostModelProfile.provider}/${ctx.hostModelProfile.model}`
-            : ctx.modelProvider
-              ? `${ctx.modelProvider.provider}/${ctx.modelProvider.model}`
-              : L("generated.notConfigured")
+          ctx.modelProvider?.configured
+            ? `${ctx.modelProvider.provider}/${ctx.modelProvider.model}`
+            : L("generated.notConfigured")
         }
         accessLabel={ctx.riskModeLabel(ctx.intakeForm.riskMode)}
         currentEngagementId={ctx.currentEngagementId}
@@ -242,6 +238,12 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         )}
         events={ctx.conversationTimeline?.events || []}
         onOpenWorkspace={openWorkspace}
+        onPrepareHandoff={(assetIds) =>
+          runAction(
+            () => ctx.prepareHostRuns(assetIds),
+            L("generated.prepareHostRunsFailed"),
+          )
+        }
         onRefresh={() =>
           ctx.currentEngagementId
             ? runAction(() => ctx.refreshEngagement(ctx.currentEngagementId), L("generated.refreshEngagementFailed.a71dd421"))
@@ -255,7 +257,19 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
           runAction(() => ctx.decideActionRequest(request, decision), L("generated.humanReviewFailed"))
         }
         onRetryAgentAction={(action) =>
-          runAction(() => ctx.retryRuntimeTaskFromAction(action), L("error.retryAgentAction"))
+          runAction(
+            async () => {
+              if (action.action_type === "inspect_host_runtime") {
+                await ctx.focusHostAgentAction(action);
+                openWorkspace("host");
+                return;
+              }
+              await ctx.retryRuntimeTaskFromAction(action);
+            },
+            action.action_type === "inspect_host_runtime"
+              ? L("agent.repair.openHostEvidenceFailed")
+              : L("error.retryAgentAction"),
+          )
         }
         onRejectAgentAction={(action) =>
           runAction(() => ctx.decideAgentAction(action, "reject"), L("error.rejectAgentAction"))
@@ -354,8 +368,9 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         assetGraph={ctx.assetGraph}
         selectedAssetIds={ctx.selectedAssetIds}
         webAssessment={ctx.webAssessment}
+        flowState={ctx.flowState}
+        lastWebProbe={ctx.lastWebProbe}
         hostRuns={ctx.hostRuns}
-        handoffPreview={ctx.handoffPreview}
         notice={ctx.notice}
         assetForm={ctx.assetForm}
         setAssetForm={ctx.setAssetForm}
@@ -367,10 +382,8 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         approveSelectedAssets={ctx.approveSelectedAssets}
         rejectSelectedAssets={ctx.rejectSelectedAssets}
         runWebSurfaceProbe={ctx.runWebSurfaceProbe}
-        previewHandoff={ctx.previewHandoff}
         prepareHostRuns={ctx.prepareHostRuns}
         ingestCandidateAsset={ctx.ingestCandidateAsset}
-        shortStatusLabel={ctx.shortStatusLabel}
       />
     ),
     knowledge: (
@@ -378,9 +391,9 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         L={L}
         t={t}
         sourceCount={ctx.knowledgeCatalog.length}
-        hitCount={ctx.knowledgeHits.length}
         indexRunCount={ctx.knowledgeIndexRuns.length}
         onlineResultCount={ctx.lastOnlineSearch?.search?.results?.length || 0}
+        missionAvailable={Boolean(ctx.selectedMissionId)}
         onRefresh={() => runAction(ctx.refreshKnowledgeCatalog, L("generated.refreshKnowledgeFailed"))}
         gatewayProps={{
           knowledgeForm: ctx.knowledgeForm,
@@ -434,10 +447,7 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
           loadSkillDetail: ctx.loadSkillDetail,
           loadSkillResource: ctx.loadSkillResource,
           reviewSkillDraft: ctx.reviewSkillDraft,
-          refresh: async () => {
-            await ctx.refreshGlobal();
-            await ctx.refreshSkillDrafts();
-          },
+          refresh: ctx.refreshSkillCatalog,
           onOpenCockpit: () => openWorkspace("cockpit"),
         }}
       />
@@ -482,6 +492,11 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
           selectedHostActionGateIds: Array.from(
             new Set([...ctx.selectedHostActionGateIds, ...pendingHostActionGateIds]),
           ),
+          pendingRepairCount: ctx.agentActions.filter(
+            (action) =>
+              action.status === "awaiting_user" &&
+              action.source_run_id === ctx.selectedHostRunId,
+          ).length,
           handoffPreview: ctx.handoffPreview,
           hostRuns: activeMissionHostRuns,
           selectedHostRunId: ctx.selectedHostRunId,

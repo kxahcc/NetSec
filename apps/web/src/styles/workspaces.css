@@ -1028,18 +1028,21 @@ tr.row-selected td {
 }
 
 .task-state-metrics {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .task-state-metrics span {
   min-width: 0;
 }
 
+.task-state-metrics span:last-child {
+  grid-column: 1 / -1;
+}
+
 .task-state-metrics strong {
-  overflow: hidden;
   font-size: 0.78rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 
 .current-next-action {
@@ -1252,12 +1255,20 @@ tr.row-selected td {
 }
 
 .human-gate-card {
-  position: sticky;
-  z-index: 4;
-  top: 0;
   border-color: rgba(180, 83, 9, 0.28);
   background: linear-gradient(180deg, #fff, #fffaf3);
   box-shadow: 0 16px 34px rgba(180, 83, 9, 0.12);
+}
+
+.operator-gate-card {
+  position: sticky;
+  z-index: 4;
+  top: 0;
+}
+
+.repair-gate-card {
+  position: relative;
+  z-index: 1;
 }
 
 .gate-actions,

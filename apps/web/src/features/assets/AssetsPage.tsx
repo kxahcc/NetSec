@@ -1,9 +1,9 @@
 import type { Dispatch, SetStateAction } from "react";
-import { Button, Checkbox, Form, Input, Space } from "antd";
+import { Alert, Button, Checkbox, Form, Input, Space } from "antd";
 import { CheckOutlined } from "@ant-design/icons";
 import { AdvancedSection, WorkspaceOverview } from "../../components/product-workspace";
 import { Badge, Empty, Panel } from "../../components/ui";
-import type { Asset, AssetGraphResponse, HostRunRecord, WebAssessmentResponse } from "../../types";
+import type { Asset, AssetGraphResponse, FlowStateResponse, HostRunRecord, WebAssessmentResponse, WebSurfaceProbeResponse } from "../../types";
 import { compact } from "../../ui-format";
 import { AssetGraphViz } from "../../visuals";
 
@@ -22,8 +22,9 @@ export function AssetsPage({
   assetGraph,
   selectedAssetIds,
   webAssessment,
+  flowState,
+  lastWebProbe,
   hostRuns,
-  handoffPreview: _handoffPreview,
   notice,
   assetForm,
   setAssetForm,
@@ -35,10 +36,8 @@ export function AssetsPage({
   approveSelectedAssets,
   rejectSelectedAssets,
   runWebSurfaceProbe,
-  previewHandoff,
   prepareHostRuns,
   ingestCandidateAsset,
-  shortStatusLabel,
 }: {
   L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
   t: (key: string) => string;
@@ -46,8 +45,9 @@ export function AssetsPage({
   assetGraph: AssetGraphResponse | null;
   selectedAssetIds: string[];
   webAssessment: WebAssessmentResponse | null;
+  flowState: FlowStateResponse | null;
+  lastWebProbe: WebSurfaceProbeResponse | null;
   hostRuns: HostRunRecord[];
-  handoffPreview: string;
   notice: string;
   assetForm: AssetFormState;
   setAssetForm: Dispatch<SetStateAction<AssetFormState>>;
@@ -59,57 +59,45 @@ export function AssetsPage({
   approveSelectedAssets: () => Promise<boolean>;
   rejectSelectedAssets: () => Promise<unknown> | unknown;
   runWebSurfaceProbe: () => Promise<unknown> | unknown;
-  previewHandoff: () => Promise<unknown> | unknown;
-  prepareHostRuns: () => Promise<unknown> | unknown;
+  prepareHostRuns: (assetIds?: string[]) => Promise<unknown> | unknown;
   ingestCandidateAsset: () => Promise<unknown> | unknown;
-  shortStatusLabel: (status?: string) => string;
 }) {
   const candidateCount = assets.filter((asset) => asset.status === "candidate").length;
   const approvedCount = assets.filter((asset) => asset.status === "approved" || Boolean(asset.approved_at)).length;
   const selectedAssets = assets.filter((asset) => selectedAssetIds.includes(asset.asset_id));
   const selectedApprovedCount = selectedAssets.filter((asset) => asset.status === "approved" || Boolean(asset.approved_at)).length;
   const selectedAllApproved = Boolean(selectedAssetIds.length && selectedApprovedCount === selectedAssetIds.length);
-  const directHostSelection = Boolean(
-    selectedAssets.length && selectedAssets.every((asset) => ["ip", "service"].includes(asset.asset_type)),
-  );
   const selectedHostRuns = hostRuns.filter((run) => selectedAssetIds.includes(run.handoff.target.asset_id));
-  const activeHostAssetIds = new Set(
-    selectedHostRuns
-      .filter((run) => !["failed", "succeeded", "cancelled"].includes(run.status))
-      .map((run) => run.handoff.target.asset_id),
-  );
-  const allSelectedHaveHostRuns = Boolean(
-    selectedAssetIds.length && selectedAssetIds.every((assetId) => activeHostAssetIds.has(assetId)),
-  );
   const findingCount = webAssessment?.candidate_findings?.length || 0;
+  const latestProbeFailureCount = lastWebProbe?.run.command_failures.length || 0;
+  const latestProbeCommandCount = lastWebProbe?.run.command_results.length || 0;
+  const latestProbeFailedTools = Array.from(
+    new Set((lastWebProbe?.run.command_failures || []).map((failure) => failure.tool_name).filter(Boolean)),
+  );
+  const latestProbeAllFailed = Boolean(
+    latestProbeCommandCount && latestProbeFailureCount >= latestProbeCommandCount,
+  );
   const wafCdnSummary = [webAssessment?.web_surface?.waf, webAssessment?.web_surface?.cdn].filter(Boolean).join(" / ") || "-";
-  const hasAnyWebSurface = Boolean(
-    webAssessment?.web_surface?.technologies?.length ||
-      webAssessment?.web_surface?.urls?.length ||
-      webAssessment?.web_surface?.login_interfaces?.length ||
-      webAssessment?.web_surface?.admin_interfaces?.length ||
-      webAssessment?.web_surface?.api_endpoints?.length ||
-      findingCount,
-  );
-  const assessedAssetIds = new Set(webAssessment?.asset_ids || []);
-  const selectedWebSurfaceReady = Boolean(
-    selectedAssets.length &&
-      selectedAssets.every(
-        (asset) => ["ip", "service"].includes(asset.asset_type) || assessedAssetIds.has(asset.asset_id),
-      ),
-  );
+  const handoffReadyAssetIds = new Set(flowState?.handoff_ready_asset_ids || []);
+  const selectedHandoffReadyAssetIds = selectedAssetIds.filter((assetId) => handoffReadyAssetIds.has(assetId));
+  const hostRunAssetIds = new Set(selectedHostRuns.map((run) => run.handoff.target.asset_id));
+  const handoffTargetsWithoutRun = selectedHandoffReadyAssetIds.filter((assetId) => !hostRunAssetIds.has(assetId));
+  const flowStepsById = new Map((flowState?.steps || []).map((step) => [step.step_id, step]));
   const stageSteps = [
-    { label: L("generated.assetDiscovery"), done: assets.length > 0, active: !assets.length },
-    { label: L("generated.scopeApproval"), done: approvedCount > 0, active: assets.length > 0 && !approvedCount },
-    { label: L("generated.webSurface"), done: hasAnyWebSurface || directHostSelection, active: approvedCount > 0 && !hasAnyWebSurface },
-    { label: L("generated.hostHandoff"), done: selectedHostRuns.length > 0, active: selectedWebSurfaceReady && !selectedHostRuns.length },
-  ];
+    { id: "asset_discovery", label: L("generated.assetDiscovery") },
+    { id: "scope_confirmation", label: L("generated.scopeApproval") },
+    { id: "web_surface", label: L("generated.webSurface") },
+    { id: "stage2_handoff", label: L("generated.hostHandoff") },
+  ].map(({ id, label }) => {
+    const status = flowStepsById.get(id)?.status || "pending";
+    return { label, done: status === "done", active: ["active", "ready"].includes(status) };
+  });
   const recommendedStageAction = stageRecommendedAction({
     assets,
     selectedAssetIds,
     selectedApprovedCount,
-    hasWebSurface: selectedWebSurfaceReady,
-    hostRuns: selectedHostRuns,
+    handoffReadyAssetCount: selectedHandoffReadyAssetIds.length,
+    handoffTargetsWithoutRunCount: handoffTargetsWithoutRun.length,
   });
 
   return (
@@ -129,6 +117,24 @@ export function AssetsPage({
 
       {notice ? <div className="panel span-12 operation-feedback-banner" role="status">{notice}</div> : null}
 
+      {latestProbeFailureCount ? (
+        <Alert
+          className="span-12"
+          showIcon
+          type={latestProbeAllFailed ? "error" : "warning"}
+          title={
+            latestProbeAllFailed
+              ? L("generated.webSurfaceProbeProducedNoValidObservation")
+              : L("generated.webSurfaceProbeCompletedWithReducedCoverage")
+          }
+          description={L("generated.webSurfaceProbeFailureSummary", {
+            value1: latestProbeCommandCount - latestProbeFailureCount,
+            value2: latestProbeFailureCount,
+            value3: latestProbeFailedTools.join(", ") || "-",
+          })}
+        />
+      ) : null}
+
       <Panel title={L("generated.stage1Flow")} eyebrow="Web Asset Agent" span="span-12">
         <div className="stage-step-strip">
           {stageSteps.map((step, index) => (
@@ -146,11 +152,12 @@ export function AssetsPage({
 
       <Panel title={L("generated.stage1Operations")} eyebrow="Web Asset Agent" span="span-5">
         <div className="soft-result-card stage-action-card">
-          <strong>{stageActionTitle({ assets, selectedAssetIds, selectedApprovedCount, hasWebSurface: selectedWebSurfaceReady, hostRuns: selectedHostRuns }, L)}</strong>
+          <strong>{stageActionTitle({ assets, selectedAssetIds, selectedApprovedCount, handoffReadyAssetCount: selectedHandoffReadyAssetIds.length, hostRuns: selectedHostRuns }, L)}</strong>
           <span>
             {L("generated.selected")}: {selectedAssetIds.length} / {L("generated.approved")}: {selectedApprovedCount}
           </span>
-          <span>{stageActionHint({ assets, selectedAssetIds, selectedApprovedCount, hasWebSurface: selectedWebSurfaceReady, findingCount, hostRuns: selectedHostRuns }, L)}</span>
+          <span>{L("generated.hostReady")}: {selectedHandoffReadyAssetIds.length}</span>
+          <span>{stageActionHint({ assets, selectedAssetIds, selectedApprovedCount, handoffReadyAssetCount: selectedHandoffReadyAssetIds.length, findingCount, hostRuns: selectedHostRuns }, L)}</span>
         </div>
         <div className="stage-primary-action">
           {recommendedStageAction === "passive" ? (
@@ -164,16 +171,16 @@ export function AssetsPage({
               onClick={() =>
                 runAction(async () => {
                   const approved = await approveSelectedAssets();
-                  if (approved && !directHostSelection) await runWebSurfaceProbe();
+                  if (approved) onRefresh();
                 }, L("generated.approveAndContinueFailed"))
               }
             >
-              {directHostSelection ? L("generated.approveTargets") : L("generated.approveAndContinueWebProbe")}
+              {L("generated.approveTargets")}
             </Button>
           ) : recommendedStageAction === "probe" ? (
             <Button type="primary" block onClick={() => runAction(runWebSurfaceProbe, L("generated.webSurfaceProbeFailed"))}>{L("generated.probeWebSurface")}</Button>
           ) : recommendedStageAction === "prepare" ? (
-            <Button type="primary" block onClick={() => runAction(prepareHostRuns, L("generated.createHostPentestFailed"))}>{L("generated.createHostPentest")}</Button>
+            <Button type="primary" block onClick={() => runAction(() => prepareHostRuns(handoffTargetsWithoutRun), L("generated.createHostPentestFailed"))}>{L("generated.previewHostHandoff")}</Button>
           ) : (
             <Button type="primary" block onClick={onOpenHost}>{L("generated.openHostPentest")}</Button>
           )}
@@ -289,7 +296,7 @@ function stageActionTitle(
     assets: Asset[];
     selectedAssetIds: string[];
     selectedApprovedCount: number;
-    hasWebSurface: boolean;
+    handoffReadyAssetCount: number;
     hostRuns: HostRunRecord[];
   },
   L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
@@ -297,7 +304,7 @@ function stageActionTitle(
   if (!state.assets.length) return L("generated.discoverOrAddCandidateAssetsFirst");
   if (!state.selectedAssetIds.length) return L("generated.selectAssetsToWorkOn");
   if (state.selectedApprovedCount < state.selectedAssetIds.length) return L("generated.approveSelectedAssets");
-  if (!state.hasWebSurface) return L("generated.continueWebApiSurfaceProbing");
+  if (!state.handoffReadyAssetCount) return L("generated.continueWebApiSurfaceProbing");
   if (!state.hostRuns.length) return L("generated.prepareHostAgentHandoff");
   return L("generated.hostStageIsReady");
 }
@@ -308,14 +315,14 @@ function stageRecommendedAction(state: {
   assets: Asset[];
   selectedAssetIds: string[];
   selectedApprovedCount: number;
-  hasWebSurface: boolean;
-  hostRuns: HostRunRecord[];
+  handoffReadyAssetCount: number;
+  handoffTargetsWithoutRunCount: number;
 }): StageRecommendedAction {
   if (!state.assets.length) return "passive";
   if (!state.selectedAssetIds.length) return "select";
   if (state.selectedApprovedCount < state.selectedAssetIds.length) return "approve";
-  if (!state.hasWebSurface) return "probe";
-  if (!state.hostRuns.length) return "prepare";
+  if (!state.handoffReadyAssetCount) return "probe";
+  if (state.handoffTargetsWithoutRunCount) return "prepare";
   return "host";
 }
 
@@ -324,7 +331,7 @@ function stageActionHint(
     assets: Asset[];
     selectedAssetIds: string[];
     selectedApprovedCount: number;
-    hasWebSurface: boolean;
+    handoffReadyAssetCount: number;
     findingCount: number;
     hostRuns: HostRunRecord[];
   },
@@ -339,7 +346,7 @@ function stageActionHint(
   if (state.selectedApprovedCount < state.selectedAssetIds.length) {
     return L("generated.unapprovedAssetsWillNotEnterActiveProbingOrHostTestingApproveOr");
   }
-  if (!state.hasWebSurface) {
+  if (!state.handoffReadyAssetCount) {
     return L("generated.afterApprovalRunNonDestructiveWebProbingToCollectTechStackEntry");
   }
   if (!state.findingCount) {

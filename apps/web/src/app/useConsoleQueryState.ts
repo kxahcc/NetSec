@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { api } from "../api";
 import { netsecQueryKeys } from "../product/query-keys";
+import type { WorkspaceId } from "../product/workspaces";
 import type {
   AgentActionCandidateListResponse,
   ActionRequest,
@@ -9,6 +10,7 @@ import type {
   AgentFrameworkOverviewResponse,
   AgentRuntimeDispatchJobListResponse,
   AgentRuntimeSnapshot,
+  AgentRuntimeSessionCockpitResponse,
   AgentRuntimeWorkerPoolRunnerListResponse,
   AgentRuntimeWorkerPoolStatusResponse,
   Asset,
@@ -53,57 +55,120 @@ export function useConsoleQueryState({
   selectedMissionId,
   selectedConversationId,
   responseLanguage,
+  activeWorkspace,
+  selectedRuntimeSessionId,
+  selectedRuntimeSessionTaskId,
 }: {
   currentEngagementId: string;
   selectedMissionId: string;
   selectedConversationId: string;
   responseLanguage: string;
+  activeWorkspace: WorkspaceId;
+  selectedRuntimeSessionId: string;
+  selectedRuntimeSessionTaskId: string;
 }) {
   const global = netsecQueryKeys.global;
   const engagement = netsecQueryKeys.engagement;
   const mission = netsecQueryKeys.mission;
   const conversation = netsecQueryKeys.conversation;
-  const hasEngagement = Boolean(currentEngagementId);
-  const hasMission = Boolean(selectedMissionId);
-  const hasConversation = Boolean(selectedConversationId);
+  const isSettings = activeWorkspace === "settings";
+  const isKnowledge = activeWorkspace === "knowledge";
+  const isSkills = activeWorkspace === "skills";
+  const isAssets = activeWorkspace === "assets";
+  const isCockpit = activeWorkspace === "cockpit";
+  const isRuntime = activeWorkspace === "runtime";
+  const isHost = activeWorkspace === "host";
+  const isReports = activeWorkspace === "reports";
+  const isScope = activeWorkspace === "scope";
+  const isValidation = activeWorkspace === "validation";
+  const needsToolAvailability = isSettings || isAssets;
+  const needsKnowledgeCatalog = isSettings || isKnowledge;
+  const needsMissionDetail = isCockpit || isRuntime || isHost || isReports;
+  const needsConversationState = isCockpit || isAssets || isHost || isReports;
+  const needsTaskCatalog = isCockpit || isRuntime || isAssets || isHost || isReports;
 
   const health = useSafeQuery(global.health, () => api.health() as Promise<HealthStatus>);
-  const systemStatus = useSafeQuery(global.systemStatus, () => api.systemStatus() as Promise<SystemStatus>);
+  const systemStatus = useSafeQuery(
+    global.systemStatus,
+    () => api.systemStatus() as Promise<SystemStatus>,
+    isSettings,
+  );
   const modelProvider = useSafeQuery(global.modelProvider, () => api.modelProvider() as Promise<ModelProviderStatusResponse>);
-  const modelCapabilities = useSafeQuery(global.modelCapabilities, () => api.modelProviderCapabilities() as Promise<ModelProviderCapabilityCatalog>);
-  const mcpConnectors = useSafeQuery(global.mcpConnectors, () => api.mcpConnectors() as Promise<MCPConnectorConfigResponse>);
-  const agentFramework = useSafeQuery(global.agentFramework, () => api.agentFramework() as Promise<AgentFrameworkOverviewResponse>);
+  const modelCapabilities = useSafeQuery(
+    global.modelCapabilities,
+    () => api.modelProviderCapabilities() as Promise<ModelProviderCapabilityCatalog>,
+    isSettings,
+  );
+  const mcpConnectors = useSafeQuery(
+    global.mcpConnectors,
+    () => api.mcpConnectors() as Promise<MCPConnectorConfigResponse>,
+    isSettings,
+  );
+  const agentFramework = useSafeQuery(
+    global.agentFramework,
+    () => api.agentFramework() as Promise<AgentFrameworkOverviewResponse>,
+    activeWorkspace === "validation",
+  );
   const engagements = useSafeQuery(global.engagements, () => api.listEngagements() as Promise<{ engagements: EngagementSummary[] }>);
+  const engagementCatalogLoaded = engagements.data !== undefined;
+  const hasEngagement = Boolean(
+    currentEngagementId &&
+      engagementCatalogLoaded &&
+      engagements.data?.engagements.some((item) => item.engagement_id === currentEngagementId),
+  );
+  const hasMission = hasEngagement && Boolean(selectedMissionId);
+  const hasConversation = hasEngagement && Boolean(selectedConversationId);
   const missions = useSafeQuery(global.missions, () => api.missions() as Promise<MissionListResponse>);
   const conversations = useSafeQuery(global.conversations, () => api.agentConversations() as Promise<AgentConversationListResponse>);
-  const passiveTools = useSafeQuery(global.passiveTools, () => api.passiveDiscoveryTools() as Promise<{ tools: ToolAvailability[] }>);
-  const webTools = useSafeQuery(global.webTools, () => api.webSurfaceTools() as Promise<{ tools: ToolAvailability[] }>);
-  const knowledgeCatalog = useSafeQuery(global.knowledgeCatalog, () => api.knowledgeCatalog() as Promise<{ entries: KnowledgeCatalogEntry[] }>);
-  const knowledgeIndexRuns = useSafeQuery(global.knowledgeIndexRuns, () => api.knowledgeIndexRuns() as Promise<KnowledgeIndexRunListResponse>);
-  // Packages can be copied into skills/<name>/ while the console stays open.
-  // The control plane scans the catalog per request; this focused React Query
-  // poll makes that discovery visible without a restart or manual refresh.
+  const passiveTools = useSafeQuery(
+    global.passiveTools,
+    () => api.passiveDiscoveryTools() as Promise<{ tools: ToolAvailability[] }>,
+    needsToolAvailability,
+  );
+  const webTools = useSafeQuery(
+    global.webTools,
+    () => api.webSurfaceTools() as Promise<{ tools: ToolAvailability[] }>,
+    needsToolAvailability,
+  );
+  const knowledgeCatalog = useSafeQuery(
+    global.knowledgeCatalog,
+    () => api.knowledgeCatalog() as Promise<{ entries: KnowledgeCatalogEntry[] }>,
+    needsKnowledgeCatalog,
+  );
+  const knowledgeIndexRuns = useSafeQuery(
+    global.knowledgeIndexRuns,
+    () => api.knowledgeIndexRuns() as Promise<KnowledgeIndexRunListResponse>,
+    needsKnowledgeCatalog,
+  );
   const approvedSkills = useSafeQuery(
     global.skills,
     () => api.skills() as Promise<{ skills: SkillSummary[] }>,
-    true,
-    { refetchInterval: 5_000, refetchOnWindowFocus: true },
+    isSkills,
+    // A Skill catalog may contain thousands of packages. Scanning it from
+    // every workspace every five seconds made unrelated pages contend with a
+    // filesystem walk. Mutations invalidate this key precisely and the
+    // Skills workspace exposes an explicit catalog refresh for copied files.
+    { staleTime: 60_000, refetchOnWindowFocus: false },
   );
-  const skillDrafts = useSafeQuery(global.skillDrafts, () => api.skillDrafts() as Promise<{ drafts: SkillDraftSummary[] }>);
+  const skillDrafts = useSafeQuery(
+    global.skillDrafts,
+    () => api.skillDrafts() as Promise<{ drafts: SkillDraftSummary[] }>,
+    isSkills,
+  );
   const missionDetail = useSafeQuery(
     mission.detail(selectedMissionId),
     () => api.missionDetail(selectedMissionId) as Promise<MissionDetailResponse>,
-    hasMission,
+    hasMission && needsMissionDetail,
   );
   const conversationTimeline = useSafeQuery(
     conversation.timeline(selectedConversationId),
     () => api.conversationTimeline(selectedConversationId) as Promise<ConversationTimelineResponse>,
-    hasConversation,
+    hasConversation && needsConversationState,
   );
   const actionRequests = useSafeQuery(
     conversation.actionRequests(selectedConversationId),
     () => api.conversationActionRequests(selectedConversationId) as Promise<ActionRequestListResponse>,
-    hasConversation,
+    hasConversation && needsConversationState,
   );
   const missionReport = useSafeQuery(
     mission.report(selectedMissionId, selectedConversationId, responseLanguage),
@@ -112,7 +177,7 @@ export function useConsoleQueryState({
         language: responseLanguage,
         conversationId: selectedConversationId,
       }) as Promise<ReportResponse>,
-    hasMission && hasConversation,
+    hasMission && hasConversation && isReports,
   );
   const missionSkillSelection = useSafeQuery(
     mission.skillSelection(selectedMissionId, selectedConversationId),
@@ -120,7 +185,7 @@ export function useConsoleQueryState({
       api.missionSkillSelection(selectedMissionId, {
         conversationId: selectedConversationId,
       }) as Promise<EngagementSkillSelectionResponse>,
-    hasMission,
+    hasMission && (isCockpit || isAssets || isHost || isSkills),
   );
   const missionKnowledgeSelection = useSafeQuery(
     mission.knowledgeSelection(selectedMissionId, selectedConversationId),
@@ -128,128 +193,145 @@ export function useConsoleQueryState({
       api.missionKnowledgeSelection(selectedMissionId, {
         conversationId: selectedConversationId,
       }) as Promise<MissionKnowledgeSelectionResponse>,
-    hasMission,
+    hasMission && (isCockpit || isKnowledge),
   );
 
   const assets = useSafeQuery(
     engagement.assets(currentEngagementId),
     () => api.listAssets(currentEngagementId) as Promise<{ assets: Asset[] }>,
-    hasEngagement,
+    hasEngagement && isAssets,
   );
   const flow = useSafeQuery(
     engagement.flow(currentEngagementId),
     () => api.flowState(currentEngagementId) as Promise<FlowStateResponse>,
-    hasEngagement,
+    hasEngagement && (isCockpit || isAssets || isHost || isReports),
   );
   const webAssessment = useSafeQuery(
     engagement.webAssessment(currentEngagementId),
     () => api.webAssessment(currentEngagementId) as Promise<WebAssessmentResponse>,
-    hasEngagement,
+    hasEngagement && (isAssets || isReports || isSkills),
   );
   const assetGraph = useSafeQuery(
     engagement.assetGraph(currentEngagementId),
     () => api.assetGraph(currentEngagementId) as Promise<AssetGraphResponse>,
-    hasEngagement,
+    hasEngagement && (isAssets || isReports),
   );
   const evidence = useSafeQuery(
     engagement.evidence(currentEngagementId),
     () => api.evidence(currentEngagementId) as Promise<{ evidence_refs: EvidenceReference[] }>,
-    hasEngagement,
+    hasEngagement && (isCockpit || isHost || isReports),
   );
   const frameworkState = useSafeQuery(
     engagement.frameworkState(currentEngagementId),
     () => api.engagementAgentFrameworkState(currentEngagementId) as Promise<EngagementAgentFrameworkStateResponse>,
-    hasEngagement,
+    hasEngagement && (isCockpit || isRuntime || isValidation),
   );
   const frameworkRuns = useSafeQuery(
     engagement.frameworkRuns(currentEngagementId),
     () => api.engagementAgentFrameworkRuns(currentEngagementId) as Promise<EngagementAgentGraphRunHistoryResponse>,
-    hasEngagement,
+    hasEngagement && (isCockpit || isRuntime || isValidation),
   );
   const readiness = useSafeQuery(
     engagement.readiness(currentEngagementId),
     () => api.readiness(currentEngagementId) as Promise<ReadinessResponse>,
-    hasEngagement,
+    // Settings is engagement-free and already uses /system/status. Fetching a
+    // full engagement readiness report here duplicated tool, Skill and schema
+    // discovery even though no Settings component consumes it.
+    hasEngagement && isValidation,
   );
   const runtime = useSafeQuery(
     engagement.runtime(currentEngagementId),
     () => api.agentRuntime(currentEngagementId) as Promise<AgentRuntimeSnapshot>,
-    hasEngagement,
+    hasEngagement && (isCockpit || isRuntime),
+  );
+  const runtimeSessionCockpit = useSafeQuery(
+    engagement.runtimeSessionCockpit(
+      currentEngagementId,
+      selectedRuntimeSessionId,
+      selectedRuntimeSessionTaskId,
+    ),
+    () =>
+      api.agentRuntimeSessionCockpit(
+        currentEngagementId,
+        selectedRuntimeSessionId,
+        selectedRuntimeSessionTaskId,
+      ) as Promise<AgentRuntimeSessionCockpitResponse>,
+    hasEngagement && Boolean(selectedRuntimeSessionId) && (isCockpit || isRuntime),
   );
   const runtimeDispatchJobs = useSafeQuery(
     engagement.runtimeDispatchJobs(currentEngagementId),
     () => api.agentRuntimeDispatchJobs(currentEngagementId) as Promise<AgentRuntimeDispatchJobListResponse>,
-    hasEngagement,
+    hasEngagement && isRuntime,
   );
   const workerPool = useSafeQuery(
     engagement.runtimeWorkerPool(currentEngagementId),
     () => api.agentRuntimeWorkerPool(currentEngagementId) as Promise<AgentRuntimeWorkerPoolStatusResponse>,
-    hasEngagement,
+    hasEngagement && isRuntime,
   );
   const workerPoolRunners = useSafeQuery(
     engagement.runtimeWorkerPoolRunners(currentEngagementId),
     () => api.agentRuntimeWorkerPoolRunners(currentEngagementId) as Promise<AgentRuntimeWorkerPoolRunnerListResponse>,
-    hasEngagement,
+    hasEngagement && isRuntime,
   );
   const memory = useSafeQuery(
     engagement.conversationMemory(currentEngagementId),
     () => api.conversationMemory(currentEngagementId) as Promise<ConversationMemorySnapshot>,
-    hasEngagement,
+    hasEngagement && isCockpit,
   );
   const conformance = useSafeQuery(
     engagement.conformance(currentEngagementId),
     () => api.conformance(currentEngagementId) as Promise<ConformanceReportResponse>,
-    hasEngagement,
+    hasEngagement && isValidation,
   );
   const hostEvidenceSyncs = useSafeQuery(
     engagement.hostEvidenceSyncs(currentEngagementId),
     () => api.hostEvidenceSyncs(currentEngagementId) as Promise<HostRunEvidenceSyncListResponse>,
-    hasEngagement,
+    hasEngagement && isHost,
   );
   const hostRuns = useSafeQuery(
     engagement.hostRuns(currentEngagementId),
     () => api.hostRuns(currentEngagementId) as Promise<{ host_runs: HostRunRecord[] }>,
-    hasEngagement,
+    hasEngagement && (isCockpit || isAssets || isHost || isReports),
   );
   const events = useSafeQuery(
     engagement.events(currentEngagementId),
     () => api.events(currentEngagementId) as Promise<EventListResponse>,
-    hasEngagement,
+    hasEngagement && (isCockpit || isReports),
   );
   const agentActions = useSafeQuery(
     engagement.agentActions(currentEngagementId),
     () => api.agentActions(currentEngagementId) as Promise<AgentActionCandidateListResponse>,
-    hasEngagement,
+    hasEngagement && (isCockpit || isHost),
   );
   const report = useSafeQuery(
     engagement.report(currentEngagementId, responseLanguage),
     () => api.report(currentEngagementId, { language: responseLanguage }) as Promise<ReportResponse>,
-    hasEngagement,
+    hasEngagement && isReports,
   );
   const operatorIntake = useSafeQuery(
     engagement.operatorIntake(currentEngagementId),
     () => api.operatorIntakeHistory(currentEngagementId) as Promise<OperatorIntakeHistoryResponse>,
-    hasEngagement,
+    hasEngagement && isCockpit,
   );
   const quotas = useSafeQuery(
     engagement.quotas(currentEngagementId),
     () => api.quotas(currentEngagementId) as Promise<QuotaStateResponse>,
-    hasEngagement,
+    hasEngagement && isScope,
   );
   const engagementConversations = useSafeQuery(
     engagement.conversations(currentEngagementId),
     () => api.engagementAgentConversations(currentEngagementId) as Promise<AgentConversationListResponse>,
-    hasEngagement,
+    hasEngagement && needsTaskCatalog,
   );
   const engagementMissions = useSafeQuery(
     engagement.missions(currentEngagementId),
     () => api.engagementMissions(currentEngagementId) as Promise<MissionListResponse>,
-    hasEngagement,
+    hasEngagement && needsTaskCatalog,
   );
   const engagementSkillSelection = useSafeQuery(
     engagement.skillSelection(currentEngagementId),
     () => api.engagementSkillSelection(currentEngagementId) as Promise<EngagementSkillSelectionResponse>,
-    hasEngagement,
+    hasEngagement && (isCockpit || isAssets || isHost || isSkills),
   );
   const mergedConversations = mergeEngagementRows(
     pickList(engagementConversations.data, [], (value) => value?.conversations || []),
@@ -285,6 +367,12 @@ export function useConsoleQueryState({
     mcpConnectorConfig: pickNullable(mcpConnectors.data, null),
     agentFramework: pickNullable(agentFramework.data, null),
     engagements: pickList(engagements.data, [], (value) => value?.engagements || []),
+    engagementCatalogLoaded,
+    // Navigation must not treat a freshly created conversation as missing
+    // while its engagement-scoped catalog is still in flight. Consumers use
+    // this signal to distinguish an authoritative empty response from the
+    // global list's stale cache.
+    engagementConversationsLoaded: engagementConversations.data !== undefined,
     missions: mergedMissions,
     agentConversations: mergedConversations,
     passiveTools: pickList(passiveTools.data, [], (value) => value?.tools || []),
@@ -315,6 +403,7 @@ export function useConsoleQueryState({
     agentFrameworkRuns: pickList(frameworkRuns.data, [], (value) => value?.runs || []),
     readiness: pickNullable(readiness.data, null),
     agentRuntime: pickNullable(runtime.data, null),
+    runtimeSessionCockpit: pickNullable(runtimeSessionCockpit.data, null),
     runtimeDispatchJobs: pickList(runtimeDispatchJobs.data, [], (value) => value?.jobs || []),
     runtimeWorkerPool: pickNullable(workerPool.data, null),
     runtimeWorkerPoolRunners: pickList(workerPoolRunners.data, [], (value) => value?.runners || []),
@@ -336,7 +425,11 @@ function useSafeQuery<T>(
   queryKey: readonly unknown[],
   queryFn: () => Promise<T>,
   enabled = true,
-  options: { refetchInterval?: number; refetchOnWindowFocus?: boolean } = {},
+  options: {
+    staleTime?: number;
+    refetchInterval?: number | false;
+    refetchOnWindowFocus?: boolean;
+  } = {},
 ) {
   return useQuery<T | null>({
     queryKey,
@@ -373,8 +466,12 @@ function mergeEngagementRows<T extends { engagement_id: string }>(
     next.set(String(row[idKey]), row);
   }
   for (const row of globalRows) {
-    if (row.engagement_id === engagementId) continue;
-    next.set(String(row[idKey]), row);
+    // Global navigation data is a fallback for this engagement only. Keeping
+    // rows from another (or a pre-restart) control-plane store here lets a
+    // stale persisted conversation pull the UI back to a deleted engagement.
+    if (row.engagement_id !== engagementId) continue;
+    const rowId = String(row[idKey]);
+    if (!next.has(rowId)) next.set(rowId, row);
   }
   return [...next.values()].sort(
     (left, right) => new Date(String(right[sortKey] || "")).getTime() - new Date(String(left[sortKey] || "")).getTime(),

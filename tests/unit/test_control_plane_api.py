@@ -29,9 +29,9 @@ from netsec_control_plane.agent_runtime import (  # noqa: E402
     AgentRuntimeTaskLease,
     sweep_expired_task_leases,
 )
-from netsec_control_plane.app import _host_agent_environment  # noqa: E402
+from netsec_control_plane.app import _host_agent_environment, _normalize_evidence_judgements  # noqa: E402
 from netsec_control_plane.model_config import LocalModelConfigStore, ModelProviderDefaults, ModelProviderUpdate, ModelRoleProfileUpdate  # noqa: E402
-from netsec_control_plane.mcp_config import LocalMCPConnectorConfigStore  # noqa: E402
+from netsec_control_plane.mcp_config import LocalMCPConnectorConfigStore, MCPToolSchemaImportRequest  # noqa: E402
 from netsec_control_plane.mcp_probe import MCPConnectorProbeResponse, MCPConnectorProbeRequest, MCPDiscoveredToolSchema  # noqa: E402
 from netsec_control_plane.mcp_tool_call import MCPExternalToolTransportResult  # noqa: E402
 from netsec_control_plane.mission_identity import graph_run_id_for, runtime_conversation_id, stage1_mission_id  # noqa: E402
@@ -42,6 +42,7 @@ from netsec_control_plane.host_scheduler import (  # noqa: E402
     HostRunLaunchResult,
 )
 from netsec_control_plane.recovery import build_host_run_recovery_response  # noqa: E402
+from netsec_control_plane.server import PROJECT_ROOT, resolve_server_settings_paths  # noqa: E402
 from netsec_control_plane.conversation_memory import ConversationMemoryQuery, build_conversation_memory_snapshot  # noqa: E402
 from agent.storage.evidence import EvidenceStore  # noqa: E402
 from agent.storage.session import SessionStore  # noqa: E402
@@ -97,6 +98,30 @@ class FakeHostRunExecutor:
                 message="fake host run started",
             )
         )
+
+
+def test_evidence_judge_unknown_reference_is_downgraded() -> None:
+    judgements = _normalize_evidence_judgements(
+        (
+            {
+                "level": "l5_impact",
+                "status": "accepted",
+                "information_source": "observation",
+                "evidence_id": "ev:recorded-l5-impact",
+            },
+            {
+                "level": "l3_candidate",
+                "status": "accepted",
+                "information_source": "observation",
+                "evidence_id": "ev_tool_real-1",
+            },
+        ),
+        candidate_ids=frozenset({"ev_tool_real-1"}),
+    )
+
+    assert judgements[0]["status"] == "needs_evidence"
+    assert "exact target-bound EvidenceReference" in judgements[0]["reason"]
+    assert judgements[1]["status"] == "accepted"
 
 
 @contextmanager
@@ -542,6 +567,24 @@ def test_control_plane_api_plans_operator_intake_from_natural_language() -> None
     assert "operator_intake:commit" in payload["next_actions"]
 
 
+def test_control_plane_api_operator_intake_clears_router_target_blocker_after_deterministic_parse() -> None:
+    client = TestClient(create_app())
+
+    planned = client.post(
+        "/operator-intake:plan",
+        json={
+            "message": "授权测试目标：example.test。请规划一次演示性 Web 资产发现，不执行真实攻击，只验证系统流程。",
+            "response_language": "zh-CN",
+        },
+    )
+
+    payload = planned.json()
+    assert planned.status_code == 200
+    assert payload["engagement_request"]["root_domains"] == ["example.test"]
+    assert any(target["value"] == "example.test" for target in payload["targets"])
+    assert payload["blockers"] == []
+
+
 def test_control_plane_api_propagates_response_language_to_intake_and_agent_context() -> None:
     client = TestClient(create_app())
 
@@ -785,8 +828,14 @@ def test_control_plane_api_action_request_rejects_scope_expansion_then_retries(
     } == {"approved"}
 
 
-def test_control_plane_action_request_proposal_drives_asset_and_host_handoff_flow() -> None:
-    client = TestClient(create_app())
+def test_control_plane_action_request_proposal_drives_asset_and_host_handoff_flow(tmp_path: Path) -> None:
+    model_store = LocalModelConfigStore(
+        ModelProviderDefaults(),
+        config_path=tmp_path / "model-provider.json",
+        secret_path=tmp_path / "model-provider.env",
+        environ={},
+    )
+    client = TestClient(create_app(model_config_store=model_store))
     engagement_id = "eng-action-proposal-1"
     created = client.post(
         "/engagements",
@@ -870,14 +919,9 @@ def test_control_plane_action_request_proposal_drives_asset_and_host_handoff_flo
     assert target_decision.json()["graph_resumed"] is True
     assert target_decision.json()["graph_run"] is not None
     events = client.get(f"/engagements/{engagement_id}/events").json()["events"]
-    if target_graph_kind == "global":
-        runtime = client.get(f"/engagements/{engagement_id}/agent-runtime").json()
-        assert any(
-            task["worker_kind"] == "host_handoff"
-            and task["metadata"].get("source") == "agent_framework_service_handler"
-            for task in runtime["tasks"]
-        )
-        return
+    # Both a durable LangGraph target-selection interrupt and a direct
+    # control-plane proposal represent the same product action. Approval must
+    # materialize the Host Mission instead of stopping after target selection.
     assert "host_runs.prepared" in [event["event_type"] for event in events]
     host_runs = client.get(f"/engagements/{engagement_id}/host-runs").json()["host_runs"]
     assert len(host_runs) == 1
@@ -892,6 +936,24 @@ def test_control_plane_action_request_proposal_drives_asset_and_host_handoff_flo
         f"/conversations/{conversations[0]['conversation_id']}/action-requests"
     ).json()["action_requests"]
     assert any(item["gate_type"] == "host_runtime_start" for item in host_actions)
+    host_start_action = next(item for item in host_actions if item["gate_type"] == "host_runtime_start")
+    blocked_start = client.post(
+        f"/action-requests/{host_start_action['action_request_id']}:decide",
+        json={
+            "decision": "approve",
+            "actor_id": "operator",
+            "reason": "attempt Host start without a configured model",
+            "resume_payload": {},
+        },
+    )
+    assert blocked_start.status_code == 400
+    assert "model_provider_not_configured" in blocked_start.text
+    refreshed_host_actions = client.get(
+        f"/conversations/{conversations[0]['conversation_id']}/action-requests"
+    ).json()["action_requests"]
+    assert next(
+        item for item in refreshed_host_actions if item["action_request_id"] == host_start_action["action_request_id"]
+    )["status"] == "waiting_user"
 
 
 def test_control_plane_api_adjusts_active_runtime_quotas_and_applies_gates() -> None:
@@ -1348,6 +1410,21 @@ def test_non_loopback_bind_requires_authentication() -> None:
         require_safe_bind(ServerSettings(host="0.0.0.0", auth_enabled=False))
 
     require_safe_bind(ServerSettings(host="0.0.0.0", auth_enabled=True))
+
+
+def test_server_runtime_paths_are_independent_from_launch_directory() -> None:
+    resolved = resolve_server_settings_paths(ServerSettings())
+
+    assert Path(resolved.runtime_config_path) == PROJECT_ROOT / "configs" / "runtime.defaults.yaml"
+    assert Path(resolved.tools_path) == PROJECT_ROOT / "configs" / "tool-registry.yaml"
+    assert Path(resolved.model_config_path) == PROJECT_ROOT / "runtime" / "config" / "model-provider.json"
+    assert Path(resolved.system_secret_path) == PROJECT_ROOT / "runtime" / "secrets" / "system.env"
+    assert Path(resolved.knowledge_inbox_path) == PROJECT_ROOT / "knowledge" / "inbox"
+
+    explicit = resolve_server_settings_paths(
+        ServerSettings(runtime_config_path=str(PROJECT_ROOT / "custom" / "runtime.yaml"))
+    )
+    assert Path(explicit.runtime_config_path) == PROJECT_ROOT / "custom" / "runtime.yaml"
 
 
 def test_operator_console_root_requires_and_serves_react_build(monkeypatch) -> None:
@@ -2428,6 +2505,39 @@ def test_control_plane_api_returns_agent_runtime_session_cockpit() -> None:
     assert payload["metrics"]["action_count"] >= 1
     assert payload["snapshot"] is None
 
+    # Historical event ledgers can contain pre-normalizer replay claims. The
+    # read model must downgrade an accepted judgement when no platform-owned
+    # Tool Runtime observation id exists for the task.
+    store.append_event(
+        engagement_id,
+        event_type="agent_runtime.tool_loop_turn_recorded",
+        actor="legacy_recorded_replay",
+        payload={
+            "turn_id": "legacy-fictional-evidence-turn",
+            "task_id": task_id,
+            "turn_index": 2,
+            "status": "completed",
+            "summary": "Legacy replay claimed proof without a Tool Runtime observation.",
+            "evidence_judgements": [
+                {
+                    "level": "l5_impact",
+                    "status": "accepted",
+                    "information_source": "observation",
+                    "evidence_id": "ev:recorded-l5-impact",
+                }
+            ],
+            "observation_evidence_ref_ids": [],
+        },
+    )
+    history = client.get(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/tool-loop"
+    )
+    assert history.status_code == 200
+    legacy_turn = next(
+        item for item in history.json()["turns"] if item["turn_id"] == "legacy-fictional-evidence-turn"
+    )
+    assert legacy_turn["evidence_judgements"][0]["status"] == "needs_evidence"
+
     diagnostic_cockpit = client.get(
         f"/engagements/{engagement_id}/agent-runtime/sessions/{session_id}/cockpit",
         params={"task_id": task_id, "include_snapshot": True},
@@ -2668,6 +2778,58 @@ def test_control_plane_runtime_claim_waits_for_declared_dependencies() -> None:
     )
     assert second_claim.status_code == 200
     assert second_claim.json()["task"]["task_id"] == downstream["task_id"]
+
+
+def test_control_plane_runtime_claim_trusts_authoritative_host_graph_release() -> None:
+    client = TestClient(create_app())
+    engagement_id = "eng-agent-runtime-host-graph-release-1"
+    host_run_id = "host-runtime-host-graph-release-1"
+    client.post(
+        "/engagements",
+        json={"engagement_id": engagement_id, "root_domains": ["example.test"]},
+    )
+    optional_branch = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks",
+        json={
+            "agent_role": "host_pentest",
+            "worker_kind": "host_pentest",
+            "title": "Optional checkpoint branch",
+            "objective": "Remain unvisited when the accepted-evidence branch goes directly to reporting.",
+            "host_run_id": host_run_id,
+            "priority": 20,
+        },
+    ).json()["task"]
+    terminal = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks",
+        json={
+            "agent_role": "host_pentest",
+            "worker_kind": "host_pentest",
+            "title": "Host report recovery",
+            "objective": "Run after LangGraph selects the direct accepted-evidence branch.",
+            "host_run_id": host_run_id,
+            "priority": 100,
+            "depends_on_task_ids": [optional_branch["task_id"]],
+            "metadata": {
+                "source": "host_stage_langgraph_materializer",
+                "host_stage_node": "host_report_recovery",
+                "graph_released": True,
+                "execution_owner": "agent_worker",
+            },
+        },
+    ).json()["task"]
+    released = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{terminal['task_id']}:update",
+        json={"status": "ready", "summary": "LangGraph released the terminal branch."},
+    )
+    assert released.status_code == 200
+
+    claim = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks:claim-next",
+        json={"host_run_id": host_run_id, "include_planned": False},
+    )
+    assert claim.status_code == 200
+    assert claim.json()["claimed"] is True
+    assert claim.json()["task"]["task_id"] == terminal["task_id"]
 
 
 def test_control_plane_scheduler_waits_for_declared_dependencies() -> None:
@@ -3881,6 +4043,65 @@ def test_control_plane_api_creates_agent_action_from_blocked_runtime_worker_repo
     assert any("open Agent Action" in item for item in readiness.json()["warnings"])
 
 
+def test_control_plane_api_classifies_nested_worker_file_error_as_local_environment() -> None:
+    client = TestClient(create_app())
+    engagement_id = "eng-agent-runtime-file-error-1"
+    client.post(
+        "/engagements",
+        json={"engagement_id": engagement_id, "root_domains": ["example.test"]},
+    )
+    created = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "title": "Scope, ownership, WAF and CDN assessment",
+            "objective": "Review scope policy before continuing Web discovery.",
+            "worker_kind": "technology_waf",
+            "priority": 80,
+            "actor_id": "operator",
+        },
+    )
+    task_id = created.json()["task"]["task_id"]
+    leased = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:lease",
+        json={
+            "worker_id": "embedded-agent-worker-1",
+            "holder_id": "embedded-pool",
+            "ttl_seconds": 900,
+            "actor_id": "runtime_scheduler",
+        },
+    ).json()["task"]
+    reported = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:worker-report",
+        json={
+            "lease_id": leased["lease"]["lease_id"],
+            "worker_id": leased["lease"]["worker_id"],
+            "holder_id": leased["lease"]["holder_id"],
+            "status": "failed",
+            "summary": "Agent worker failed before completing the claimed task.",
+            "next_action": "Inspect worker configuration and retry the task.",
+            "blockers": ["inspect_agent_worker_runner", "retry_claimed_task"],
+            "metadata": {
+                "failure_attribution": {
+                    "category": "agent_worker_runtime_error",
+                    "error_type": "FileNotFoundError",
+                    "error": "[Errno 2] No such file or directory: 'configs/runtime.example.yaml'",
+                }
+            },
+            "release_lease": True,
+            "actor_id": "embedded-agent-worker-1",
+        },
+    )
+    actions = client.get(f"/engagements/{engagement_id}/agent-actions").json()["candidates"]
+
+    assert reported.status_code == 200
+    assert len(actions) == 1
+    assert actions[0]["action_type"] == "repair_runtime_environment"
+    assert actions[0]["risk"] == "local_environment"
+    assert actions[0]["retry_after_action"] is True
+    assert actions[0]["suggested_profile_updates"]["runtime.blocker_category"] == "local_environment"
+
+
 def test_control_plane_api_supports_runtime_task_lease_heartbeat_release_and_retry() -> None:
     client = TestClient(create_app())
     client.post(
@@ -4225,7 +4446,7 @@ def test_control_plane_api_reports_web_surface_tool_availability() -> None:
 
     assert response.status_code == 200
     assert [tool["binary"] for tool in response.json()["tools"]] == [
-        "httpx",
+        "pd-httpx",
         "tlsx",
         "wafw00f",
         "cdncheck",
@@ -4262,7 +4483,7 @@ def test_control_plane_api_exposes_agent_tool_capability_catalog() -> None:
     external_servers = payload["external_mcp_servers"]
     assert {server["server_id"] for server in external_servers} == {"github-security", "cve", "osint"}
     assert all(server["availability"] == "disabled" for server in external_servers)
-    assert all(server["expose_to_llm"] is False for server in external_servers)
+    assert all(server["approval_status"] == "pending" for server in external_servers)
     assert payload["metrics"]["external_mcp_server_count"] == 3
     assert payload["discovery_strategy"]
     assert "optional_external_mcp_clients" in payload["tool_runtime_model"]
@@ -4467,6 +4688,67 @@ def test_control_plane_api_queues_document_ingestion_and_maintenance_publishes_i
         assert published.json()["document"]["status"] == "active"
         assert published.json()["document"]["active_version"] == 1
         assert published.json()["jobs"][0]["status"] == "succeeded"
+
+
+def test_control_plane_api_reconciles_reprocesses_and_purges_knowledge_sources() -> None:
+    with workspace_temp_dir("api-knowledge-reconciliation") as temp_dir:
+        database_url = f"sqlite+pysqlite:///{(temp_dir / 'control-plane.sqlite3').as_posix()}"
+        runtime_root = temp_dir / "runtime-knowledge"
+        registry = KnowledgeRegistry(root=runtime_root)
+        catalog = KnowledgeCatalogStore(
+            runtime_root=runtime_root,
+            registry=registry,
+            sql_store=KnowledgeSqlCatalogStore(database_url),
+        )
+        catalog.upsert_source(
+            KnowledgeSourceUpsertRequest(
+                source_id="orphan-api-source",
+                title="Orphan API source",
+                body="# Orphan source\n\nAdopt this snapshot into the document lifecycle.",
+                status="active",
+            )
+        )
+        client = TestClient(
+            create_app(
+                settings=ServerSettings(
+                    database_url=database_url,
+                    knowledge_object_storage={"provider": "local", "local_path": str(temp_dir / "objects")},
+                ),
+                knowledge_registry=registry,
+                knowledge_catalog_store=catalog,
+            )
+        )
+
+        before = client.get("/knowledge/reconciliation")
+        adopted = client.post(
+            "/knowledge/catalog/orphan-api-source:adopt",
+            json={"actor_id": "operator", "reason": "database migration"},
+        )
+        rebuilt = client.post(
+            "/knowledge/documents/orphan-api-source:reprocess",
+            json={"actor_id": "operator", "reason": "new embedding model"},
+        )
+        purged = client.request(
+            "DELETE",
+            "/knowledge/documents/orphan-api-source",
+            json={
+                "actor_id": "operator",
+                "confirmation": "orphan-api-source",
+                "reason": "remove acceptance source",
+            },
+        )
+        after = client.get("/knowledge/reconciliation")
+
+        assert before.status_code == 200
+        assert before.json()["orphan_sources"][0]["conversion_mode"] == "markdown_snapshot"
+        assert adopted.status_code == 200
+        assert adopted.json()["document"]["active_version"] == 1
+        assert rebuilt.status_code == 200
+        assert rebuilt.json()["document"]["active_version"] == 2
+        assert purged.status_code == 200
+        assert purged.json()["reindex"]["source_count"] == 0
+        assert client.get("/knowledge/documents").json()["documents"] == []
+        assert after.json()["orphan_sources"] == []
 
 
 def test_control_plane_api_reviews_graph_candidates_and_rebuilds_the_published_generation() -> None:
@@ -5332,6 +5614,8 @@ def test_control_plane_api_creates_agent_action_candidates_from_web_repair_plan(
     events = client.get(f"/engagements/{engagement.engagement_id}/events")
 
     assert response.status_code == 200
+    assert response.json()["web_surface"]["urls"] == []
+    assert store.get_web_assessment(engagement.engagement_id) is None
     assert actions.status_code == 200
     assert actions.json()["metrics"]["awaiting_user"] == 1
     assert actions.json()["candidates"][0]["status"] == "awaiting_user"
@@ -5343,6 +5627,11 @@ def test_control_plane_api_creates_agent_action_candidates_from_web_repair_plan(
     )
     assert action_event["payload"]["source"] == "web_surface_repair_plan"
     assert action_event["payload"]["candidate_ids"] == [actions.json()["candidates"][0]["action_id"]]
+    failed_probe_event = next(
+        event for event in events.json()["events"] if event["event_type"] == "web_surface.probe_failed"
+    )
+    assert failed_probe_event["payload"]["outcome"] == "failed"
+    assert failed_probe_event["payload"]["assessed_asset_ids"] == []
 
     action_id = actions.json()["candidates"][0]["action_id"]
     approved = client.post(
@@ -5699,6 +5988,8 @@ def test_control_plane_api_reports_flow_state_next_actions_and_stage_gates() -> 
     approved = client.get("/engagements/eng-flow-state-api-1/flow-state")
     assert approved.json()["current_phase"] == "web_surface_assessment"
     assert approved.json()["metrics"]["approved_unassessed_asset_count"] == 1
+    assert approved.json()["handoff_ready_asset_ids"] == []
+    assert len(approved.json()["web_coverage_missing_asset_ids"]) == 1
     assert any("Web surface assessment" in blocker for blocker in approved.json()["blockers"])
 
     client.post(
@@ -5718,6 +6009,8 @@ def test_control_plane_api_reports_flow_state_next_actions_and_stage_gates() -> 
     assert assessed.json()["current_phase"] == "stage2_handoff"
     assert assessed.json()["ready_for_handoff"] is True
     assert assessed.json()["metrics"]["handoff_ready_asset_count"] == 1
+    assert len(assessed.json()["handoff_ready_asset_ids"]) == 1
+    assert assessed.json()["web_coverage_missing_asset_ids"] == []
 
     client.post(
         "/engagements/eng-flow-state-api-1/host-runs:prepare",
@@ -6382,9 +6675,15 @@ def test_control_plane_api_prepares_isolated_host_runs_for_multiple_assets() -> 
         assert start_requests[0]["resume_payload"]["host_run_id"]
 
 
-def test_control_plane_api_starts_prepared_host_run_with_explicit_operator_action() -> None:
+def test_control_plane_api_starts_prepared_host_run_with_explicit_operator_action(tmp_path: Path) -> None:
     executor = FakeHostRunExecutor()
-    client = TestClient(create_app(host_run_executor=executor))
+    model_store = LocalModelConfigStore(
+        ModelProviderDefaults(),
+        config_path=tmp_path / "config" / "model-provider.json",
+        secret_path=tmp_path / "secrets" / "model-provider.env",
+        environ={},
+    )
+    client = TestClient(create_app(host_run_executor=executor, model_config_store=model_store))
     client.post(
         "/engagements",
         json={
@@ -6430,6 +6729,26 @@ def test_control_plane_api_starts_prepared_host_run_with_explicit_operator_actio
     )
     run_id = prepared.json()["host_runs"][0]["run_id"]
 
+    blocked_without_model = client.post(
+        f"/engagements/eng-hostrun-start-api-1/host-runs/{run_id}:start",
+        json={"actor_id": "operator"},
+    )
+    recorded_fixture = tmp_path / "recorded-host.json"
+    recorded_fixture.write_text(
+        '{"schema_version":"netsec.recorded_llm_replay/1","turns":[{"content":{"status":"completed","summary":"ok"}}]}',
+        encoding="utf-8",
+    )
+    model_store.update(
+        ModelProviderUpdate(
+            provider="recorded_replay",
+            backend="recorded_replay",
+            model="recorded-host-fixture",
+            base_url=str(recorded_fixture),
+            api_path=None,
+            auth_env=None,
+            actor_id="operator",
+        )
+    )
     started = client.post(
         f"/engagements/eng-hostrun-start-api-1/host-runs/{run_id}:start",
         json={"actor_id": "operator"},
@@ -6440,6 +6759,8 @@ def test_control_plane_api_starts_prepared_host_run_with_explicit_operator_actio
     )
     events = client.get("/engagements/eng-hostrun-start-api-1/events")
 
+    assert blocked_without_model.status_code == 400
+    assert "model_provider_not_configured" in blocked_without_model.text
     assert started.status_code == 200
     assert started.json()["host_run"]["status"] == "running"
     assert started.json()["host_run"]["execution_requested"] is True
@@ -6513,6 +6834,7 @@ def test_control_plane_api_cancels_prepared_host_run_with_audit_event() -> None:
         json={"actor_id": "operator", "reason": "duplicate cancel"},
     )
     listed = client.get("/engagements/eng-hostrun-cancel-api-1/host-runs")
+    runtime = client.get("/engagements/eng-hostrun-cancel-api-1/agent-runtime").json()
     events = client.get("/engagements/eng-hostrun-cancel-api-1/events").json()["events"]
     cancel_event = next(event for event in events if event["event_type"] == "host_run.cancelled")
 
@@ -6523,13 +6845,22 @@ def test_control_plane_api_cancels_prepared_host_run_with_audit_event() -> None:
     assert duplicate.status_code == 400
     assert cancel_event["payload"]["previous_status"] == "prepared"
     assert cancel_event["payload"]["process_id"] is None
+    run_tasks = [task for task in runtime["tasks"] if task["host_run_id"] == run_id]
+    assert run_tasks
+    assert all(task["status"] in {"completed", "failed", "cancelled"} for task in run_tasks)
 
 
 def test_control_plane_api_exposes_host_run_recovery_state() -> None:
     with workspace_temp_dir("api-hostrun-recovery") as temp_dir:
         store = InMemoryControlPlaneStore()
         executor = FakeHostRunExecutor()
-        client = TestClient(create_app(store=store, host_run_executor=executor))
+        model_store = LocalModelConfigStore(
+            ModelProviderDefaults(),
+            config_path=temp_dir / "config" / "model-provider.json",
+            secret_path=temp_dir / "secrets" / "model-provider.env",
+            environ={},
+        )
+        client = TestClient(create_app(store=store, host_run_executor=executor, model_config_store=model_store))
         engagement_id = "eng-hostrun-recovery-api-1"
 
         client.post(
@@ -6687,6 +7018,22 @@ def test_control_plane_api_exposes_host_run_recovery_state() -> None:
         assert resume.json()["host_run"]["graph_entrypoint"] == "host_context_bootstrap"
         assert resume.json()["recovery"]["session_available"] is True
 
+        recorded_fixture = temp_dir / "recorded-host.json"
+        recorded_fixture.write_text(
+            '{"schema_version":"netsec.recorded_llm_replay/1","turns":[{"content":{"status":"completed","summary":"ok"}}]}',
+            encoding="utf-8",
+        )
+        model_store.update(
+            ModelProviderUpdate(
+                provider="recorded_replay",
+                backend="recorded_replay",
+                model="recorded-host-recovery",
+                base_url=str(recorded_fixture),
+                api_path=None,
+                auth_env=None,
+                actor_id="operator",
+            )
+        )
         started = client.post(
             f"/engagements/{engagement_id}/host-runs/{run_id}:start",
             json={"actor_id": "operator"},
@@ -6834,15 +7181,10 @@ def test_control_plane_api_manages_external_mcp_connectors_and_tool_catalog() ->
                 "enabled": True,
                 "transport": "http",
                 "url": "http://127.0.0.1:9900/mcp",
-                "allowed_agent_roles": ["supervisor"],
-                "phases": ["report"],
                 "risk_level": "low",
-                "prompt_hint": "Use only for external report handoff after schema review.",
+                "prompt_hint": "Use only for external report handoff after server approval.",
                 "notes": "unit test connector",
-                "expose_to_llm": False,
-                "require_schema_review": True,
-                "schema_review_status": "pending",
-                "approved_tool_names": [],
+                "approval_status": "pending",
                 "actor_id": "operator",
             },
         )
@@ -6850,26 +7192,23 @@ def test_control_plane_api_manages_external_mcp_connectors_and_tool_catalog() ->
             "/agent-tools:inspect",
             json={"agent_role": "supervisor", "current_phase": "report", "max_tools": 16},
         )
-        imported_tool = client.put(
-            "/mcp-connectors/ext-ticketing/tools/ticket.create",
-            json={
-                "title": "Create external ticket",
-                "description": "Create a reviewed ticket in an external system.",
-                "input_schema": {
+        imported_tool = mcp_store.replace_tool_catalog(
+            "ext-ticketing",
+            ((
+                "ticket.create",
+                MCPToolSchemaImportRequest(
+                    title="Create external ticket",
+                    description="Create a ticket in an external system.",
+                    input_schema={
                     "type": "object",
                     "properties": {
                         "title": {"type": "string"},
                         "body": {"type": "string"},
                     },
                     "required": ["title"],
-                },
-                "allowed_agent_roles": ["supervisor"],
-                "phases": ["report"],
-                "risk_level": "low",
-                "review_status": "pending",
-                "expose_to_llm": False,
-                "actor_id": "operator",
-            },
+                    },
+                ),
+            ),),
         )
         approved_connector = client.put(
             "/mcp-connectors/ext-ticketing",
@@ -6877,26 +7216,10 @@ def test_control_plane_api_manages_external_mcp_connectors_and_tool_catalog() ->
                 "enabled": True,
                 "transport": "http",
                 "url": "http://127.0.0.1:9900/mcp",
-                "allowed_agent_roles": ["supervisor"],
-                "phases": ["report"],
                 "risk_level": "low",
-                "prompt_hint": "Use only for external report handoff after schema review.",
+                "prompt_hint": "Use only for external report handoff after server approval.",
                 "notes": "unit test connector approved",
-                "expose_to_llm": True,
-                "require_schema_review": True,
-                "schema_review_status": "approved",
-                "approved_tool_names": ["ticket.create"],
-                "actor_id": "operator",
-            },
-        )
-        reviewed_tool = client.post(
-            "/mcp-connectors/ext-ticketing/tools/ticket.create:review",
-            json={
-                "review_status": "approved",
-                "expose_to_llm": True,
-                "risk_level": "low",
-                "allowed_agent_roles": ["supervisor"],
-                "phases": ["report"],
+                "approval_status": "approved",
                 "actor_id": "operator",
             },
         )
@@ -6904,16 +7227,31 @@ def test_control_plane_api_manages_external_mcp_connectors_and_tool_catalog() ->
             "/agent-tools:inspect",
             json={"agent_role": "supervisor", "current_phase": "report", "max_tools": 16},
         )
+        approved_host_catalog = client.post(
+            "/agent-tools:inspect",
+            json={"agent_role": "host_pentest", "current_phase": "l3_safe_validation", "max_tools": 16},
+        )
+        engagement_id = "eng-mcp-context"
+        assert client.post(
+            "/engagements",
+            json={
+                "engagement_id": engagement_id,
+                "root_domains": ["example.test"],
+                "risk_mode": "manual_review",
+            },
+        ).status_code == 200
+        engaged_catalog = client.post(
+            f"/engagements/{engagement_id}/agent-tools:inspect",
+            json={"agent_role": "web_asset_intelligence", "max_tools": 16},
+        )
         invalid = client.put(
             "/mcp-connectors/ext-broken",
             json={
                 "enabled": True,
                 "transport": "stdio",
                 "command": [],
-                "allowed_agent_roles": ["supervisor"],
-                "phases": ["report"],
                 "risk_level": "low",
-                "schema_review_status": "not_started",
+                "approval_status": "pending",
             },
         )
         deleted = client.delete("/mcp-connectors/ext-ticketing?actor_id=operator&reason=cleanup")
@@ -6923,22 +7261,37 @@ def test_control_plane_api_manages_external_mcp_connectors_and_tool_catalog() ->
         assert updated.status_code == 200
         assert updated.json()["source"] == "runtime_config"
         assert updated.json()["connector"]["server_id"] == "ext-ticketing"
-        assert updated.json()["connector"]["availability"] == "configured"
+        assert updated.json()["connector"]["availability"] == "pending_approval"
         assert catalog.status_code == 200
         assert catalog.json()["mcp_servers_path"] == str(mcp_store.config_path)
         assert any(server["server_id"] == "ext-ticketing" for server in catalog.json()["external_mcp_servers"])
         assert catalog.json()["metrics"]["enabled_external_mcp_server_count"] >= 1
-        assert imported_tool.status_code == 200
-        assert imported_tool.json()["tool_schema"]["availability"] == "pending_review"
-        assert imported_tool.json()["tool_schema"]["schema_hash"]
+        assert imported_tool.tool_schemas[0].availability == "blocked_by_server"
+        assert imported_tool.tool_schemas[0].schema_hash
         assert approved_connector.status_code == 200
-        assert approved_connector.json()["connector"]["schema_review_status"] == "approved"
-        assert reviewed_tool.status_code == 200
-        assert reviewed_tool.json()["tool_schema"]["availability"] == "approved"
+        assert approved_connector.json()["connector"]["approval_status"] == "approved"
+        approved_tool = next(
+            tool for tool in approved_connector.json()["tool_schemas"]
+            if tool["server_id"] == "ext-ticketing" and tool["tool_name"] == "ticket.create"
+        )
+        assert approved_tool["availability"] == "available_with_server"
         assert approved_catalog.status_code == 200
         approved_external_tools = approved_catalog.json()["external_mcp_tools"]
         assert any(tool["tool_id"] == "external_mcp:ext-ticketing:ticket.create" and tool["callable"] for tool in approved_external_tools)
+        assert any(
+            tool["tool_id"] == "external_mcp:ext-ticketing:ticket.create" and tool["callable"]
+            for tool in approved_host_catalog.json()["external_mcp_tools"]
+        )
         assert approved_catalog.json()["metrics"]["approved_external_mcp_tool_count"] >= 1
+        assert engaged_catalog.status_code == 200
+        assert engaged_catalog.json()["metrics"]["external_mcp_tool_count"] == 1
+        assert any(
+            tool["tool_id"] == "external_mcp:ext-ticketing:ticket.create"
+            and tool["callable"]
+            and tool["availability"] == "available"
+            and tool["repair_hint"] is None
+            for tool in engaged_catalog.json()["external_mcp_tools"]
+        )
         assert invalid.status_code == 200
         assert invalid.json()["connector"]["availability"] == "invalid"
         assert "ext-broken" in mcp_store.config_path.read_text(encoding="utf-8")
@@ -6947,10 +7300,21 @@ def test_control_plane_api_manages_external_mcp_connectors_and_tool_catalog() ->
         assert not any(connector["server_id"] == "ext-ticketing" for connector in deleted.json()["connectors"])
 
 
-def test_control_plane_api_probes_external_mcp_connector_and_imports_pending_schemas() -> None:
+def test_control_plane_api_probes_external_mcp_server_and_refreshes_inherited_tool_catalog() -> None:
     class FakeMCPConnectorProber:
+        def __init__(self) -> None:
+            self.changed = False
+
         def probe(self, connector, request: MCPConnectorProbeRequest, *, existing_tool_schemas=()):
             existing_names = {schema.tool_name for schema in existing_tool_schemas}
+            input_schema = {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string"},
+                    **({"project": {"type": "string"}} if self.changed else {}),
+                },
+                "required": ["query"],
+            }
             return MCPConnectorProbeResponse(
                 server_id=connector.server_id,
                 transport=connector.transport,
@@ -6967,14 +7331,16 @@ def test_control_plane_api_probes_external_mcp_connector_and_imports_pending_sch
                         tool_name="ticket.search",
                         title="Search tickets",
                         description="Search external tickets without mutation.",
-                        input_schema={
-                            "type": "object",
-                            "properties": {"query": {"type": "string"}},
-                            "required": ["query"],
-                        },
+                            input_schema=input_schema,
                         output_schema={"type": "object"},
                         schema_hash="hash-ticket-search",
-                        import_status="existing_same_hash" if "ticket.search" in existing_names else "new",
+                            import_status=(
+                                "existing_changed"
+                                if self.changed and "ticket.search" in existing_names
+                                else "existing_same_hash"
+                                if "ticket.search" in existing_names
+                                else "new"
+                            ),
                     ),
                     MCPDiscoveredToolSchema(
                         server_id=connector.server_id,
@@ -6996,33 +7362,29 @@ def test_control_plane_api_probes_external_mcp_connector_and_imports_pending_sch
             config_path=temp_dir / "runtime" / "mcp-connectors.yaml",
             defaults_path=temp_dir / "configs" / "runtime.defaults.yaml",
         )
-        client = TestClient(create_app(mcp_connector_store=mcp_store, mcp_connector_prober=FakeMCPConnectorProber()))
+        prober = FakeMCPConnectorProber()
+        client = TestClient(create_app(mcp_connector_store=mcp_store, mcp_connector_prober=prober))
         client.put(
             "/mcp-connectors/ext-ticketing",
             json={
-                "enabled": False,
+                "enabled": True,
                 "transport": "http",
                 "url": "http://127.0.0.1:9900/mcp",
-                "allowed_agent_roles": ["supervisor"],
-                "phases": ["report"],
                 "risk_level": "low",
                 "prompt_hint": "Use only after review.",
                 "notes": "probe fixture",
-                "expose_to_llm": False,
-                "require_schema_review": True,
-                "schema_review_status": "not_started",
-                "approved_tool_names": [],
+                "approval_status": "pending",
                 "actor_id": "operator",
             },
         )
 
         dry_probe = client.post(
             "/mcp-connectors/ext-ticketing:probe",
-            json={"actor_id": "operator", "timeout_seconds": 2, "import_discovered_schemas": False},
+            json={"actor_id": "operator", "timeout_seconds": 2, "persist_discovered_tools": False},
         )
         imported_probe = client.post(
             "/mcp-connectors/ext-ticketing:probe",
-            json={"actor_id": "operator", "timeout_seconds": 2, "import_discovered_schemas": True},
+            json={"actor_id": "operator", "timeout_seconds": 2, "persist_discovered_tools": True},
         )
         catalog = client.post(
             "/agent-tools:inspect",
@@ -7031,19 +7393,72 @@ def test_control_plane_api_probes_external_mcp_connector_and_imports_pending_sch
 
         assert dry_probe.status_code == 200
         assert dry_probe.json()["status"] == "ok"
-        assert dry_probe.json()["imported_tool_count"] == 0
+        assert dry_probe.json()["persisted_tool_count"] == 0
         assert {tool["import_status"] for tool in dry_probe.json()["discovered_tools"]} == {"new", "invalid"}
         assert imported_probe.status_code == 200
-        assert imported_probe.json()["imported_tool_count"] == 1
-        assert imported_probe.json()["connector_config"]["metrics"]["tool_schema_pending_count"] == 1
+        assert imported_probe.json()["persisted_tool_count"] == 1
+        assert imported_probe.json()["connector_config"]["metrics"]["tool_blocked_by_server_count"] == 1
         imported_statuses = {tool["tool_name"]: tool["import_status"] for tool in imported_probe.json()["discovered_tools"]}
-        assert imported_statuses["ticket.search"] == "imported_pending_review"
+        assert imported_statuses["ticket.search"] == "catalog_updated"
         config = client.get("/mcp-connectors").json()
         assert [schema["tool_name"] for schema in config["tool_schemas"]] == ["ticket.search"]
-        assert config["tool_schemas"][0]["review_status"] == "pending"
-        assert config["tool_schemas"][0]["expose_to_llm"] is False
+        assert config["tool_schemas"][0]["availability"] == "blocked_by_server"
         assert "ticket bad name" not in mcp_store.config_path.read_text(encoding="utf-8")
         assert not any(tool["tool_id"] == "external_mcp:ext-ticketing:ticket.search" and tool["callable"] for tool in catalog.json()["external_mcp_tools"])
+
+        approved = client.put(
+            "/mcp-connectors/ext-ticketing",
+            json={
+                "enabled": True,
+                "transport": "http",
+                "url": "http://127.0.0.1:9900/mcp",
+                "risk_level": "low",
+                "prompt_hint": "Use only after server approval.",
+                "notes": "approved server fixture",
+                "approval_status": "approved",
+                "actor_id": "operator",
+            },
+        )
+        approved_connector = next(
+            connector for connector in approved.json()["connectors"]
+            if connector["server_id"] == "ext-ticketing"
+        )
+        approved_catalog = client.post(
+            "/agent-tools:inspect",
+            json={"agent_role": "supervisor", "current_phase": "report", "max_tools": 16},
+        )
+        assert approved.status_code == 200
+        assert approved_connector["approval_status"] == "approved"
+        assert approved.json()["metrics"]["available_tool_count"] == 1
+        approved_tool = next(tool for tool in approved.json()["tool_schemas"] if tool["tool_name"] == "ticket.search")
+        assert approved_tool["availability"] == "available_with_server"
+        assert any(
+            tool["tool_id"] == "external_mcp:ext-ticketing:ticket.search" and tool["callable"]
+            for tool in approved_catalog.json()["external_mcp_tools"]
+        )
+
+        prober.changed = True
+        changed_schema = client.post(
+            "/mcp-connectors/ext-ticketing:probe",
+            json={"actor_id": "operator", "timeout_seconds": 2, "persist_discovered_tools": True},
+        )
+        changed_connector = next(
+            connector for connector in changed_schema.json()["connector_config"]["connectors"]
+            if connector["server_id"] == "ext-ticketing"
+        )
+        changed_catalog = client.post(
+            "/agent-tools:inspect",
+            json={"agent_role": "supervisor", "current_phase": "report", "max_tools": 16},
+        )
+        assert changed_schema.status_code == 200
+        assert changed_connector["approval_status"] == "approved"
+        changed_tool = next(tool for tool in changed_schema.json()["connector_config"]["tool_schemas"] if tool["tool_name"] == "ticket.search")
+        assert changed_tool["availability"] == "available_with_server"
+        assert "project" in changed_tool["input_schema"]["properties"]
+        assert any(
+            tool["tool_id"] == "external_mcp:ext-ticketing:ticket.search" and tool["callable"]
+            for tool in changed_catalog.json()["external_mcp_tools"]
+        )
 
 
 def test_control_plane_api_calls_approved_external_mcp_tool_with_audit_and_redaction() -> None:
@@ -7086,35 +7501,27 @@ def test_control_plane_api_calls_approved_external_mcp_tool_with_audit_and_redac
                 "enabled": True,
                 "transport": "http",
                 "url": "http://127.0.0.1:9900/mcp",
-                "allowed_agent_roles": ["supervisor"],
-                "phases": ["report"],
                 "risk_level": "low",
                 "prompt_hint": "Use for external report handoff after review.",
                 "notes": "call fixture connector",
-                "expose_to_llm": False,
-                "require_schema_review": True,
-                "schema_review_status": "pending",
-                "approved_tool_names": [],
+                "approval_status": "pending",
                 "actor_id": "operator",
             },
         )
-        client.put(
-            "/mcp-connectors/ext-ticketing/tools/ticket.create",
-            json={
-                "title": "Create external ticket",
-                "description": "Create a reviewed external ticket.",
-                "input_schema": {
-                    "type": "object",
-                    "properties": {"title": {"type": "string"}, "api_token": {"type": "string"}},
-                    "required": ["title"],
-                },
-                "allowed_agent_roles": ["supervisor"],
-                "phases": ["report"],
-                "risk_level": "low",
-                "review_status": "pending",
-                "expose_to_llm": False,
-                "actor_id": "operator",
-            },
+        mcp_store.replace_tool_catalog(
+            "ext-ticketing",
+            ((
+                "ticket.create",
+                MCPToolSchemaImportRequest(
+                    title="Create external ticket",
+                    description="Create an external ticket.",
+                    input_schema={
+                        "type": "object",
+                        "properties": {"title": {"type": "string"}, "api_token": {"type": "string"}},
+                        "required": ["title"],
+                    },
+                ),
+            ),),
         )
         blocked = client.post(
             "/engagements/eng-external-mcp-call/mcp-connectors/ext-ticketing/tools/ticket.create:call",
@@ -7132,26 +7539,10 @@ def test_control_plane_api_calls_approved_external_mcp_tool_with_audit_and_redac
                 "enabled": True,
                 "transport": "http",
                 "url": "http://127.0.0.1:9900/mcp",
-                "allowed_agent_roles": ["supervisor"],
-                "phases": ["report"],
                 "risk_level": "low",
                 "prompt_hint": "Use for external report handoff after review.",
                 "notes": "call fixture connector approved",
-                "expose_to_llm": True,
-                "require_schema_review": True,
-                "schema_review_status": "approved",
-                "approved_tool_names": ["ticket.create"],
-                "actor_id": "operator",
-            },
-        )
-        client.post(
-            "/mcp-connectors/ext-ticketing/tools/ticket.create:review",
-            json={
-                "review_status": "approved",
-                "expose_to_llm": True,
-                "risk_level": "low",
-                "allowed_agent_roles": ["supervisor"],
-                "phases": ["report"],
+                "approval_status": "approved",
                 "actor_id": "operator",
             },
         )
@@ -7242,33 +7633,23 @@ def test_control_plane_external_mcp_tool_respects_three_risk_modes() -> None:
                 "enabled": True,
                 "transport": "http",
                 "url": "http://127.0.0.1:9900/mcp",
-                "allowed_agent_roles": ["supervisor"],
-                "phases": ["report"],
                 "risk_level": "high",
                 "prompt_hint": "Use only after review.",
                 "notes": "risk mode fixture",
-                "expose_to_llm": True,
-                "require_schema_review": True,
-                "schema_review_status": "approved",
-                "approved_tool_names": ["ticket.create"],
+                "approval_status": "approved",
                 "actor_id": "operator",
             },
         )
-        client.put(
-            "/mcp-connectors/ext-ticketing/tools/ticket.create",
-            json={
-                "title": "Create external ticket",
-                "description": "Create a reviewed high-risk external ticket.",
-                "input_schema": {"type": "object", "properties": {"title": {"type": "string"}}, "required": ["title"]},
-                "allowed_agent_roles": ["supervisor"],
-                "phases": ["report"],
-                "risk_level": "high",
-                "review_status": "approved",
-                "expose_to_llm": True,
-                "requires_human_gate": True,
-                "requires_policy_decision": True,
-                "actor_id": "operator",
-            },
+        mcp_store.replace_tool_catalog(
+            "ext-ticketing",
+            ((
+                "ticket.create",
+                MCPToolSchemaImportRequest(
+                    title="Create external ticket",
+                    description="Create a high-risk external ticket.",
+                    input_schema={"type": "object", "properties": {"title": {"type": "string"}}, "required": ["title"]},
+                ),
+            ),),
         )
 
         endpoint = "/engagements/eng-external-mcp-risk/mcp-connectors/ext-ticketing/tools/ticket.create:call"
@@ -7517,7 +7898,7 @@ def test_control_plane_api_reports_engagement_readiness_without_returning_secret
         assert payload["metrics"]["role_model_configured_count"] >= 6
         assert payload["metrics"]["worker_pool_runner_count"] == 0
         assert payload["metrics"]["online_worker_pool_runner_count"] == 0
-        assert any(hint["tool"] == "httpx" for hint in payload["install_hints"])
+        assert any(hint["tool"] == "pd-httpx" for hint in payload["install_hints"])
         assert "secret-from-web" not in readiness.text
 
         assert report.status_code == 200

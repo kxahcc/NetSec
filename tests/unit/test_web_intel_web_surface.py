@@ -76,7 +76,7 @@ def test_web_surface_probe_dry_run_plans_safe_commands_without_execution() -> No
     assert result.dry_run is True
     assert {command.tool_name for command in result.planned_commands} == {"httpx", "tlsx", "wafw00f", "cdncheck"}
     assert all(command.safe_only for command in result.planned_commands)
-    assert all(command.argv[0] in {"httpx", "tlsx", "wafw00f", "cdncheck"} for command in result.planned_commands)
+    assert all(command.argv[0] in {"pd-httpx", "tlsx", "wafw00f", "cdncheck"} for command in result.planned_commands)
     assert result.command_results == ()
 
 
@@ -170,6 +170,8 @@ def test_web_surface_command_failures_are_classified_for_repair() -> None:
     assert result.repair_plan.requires_user_confirmation is True
     assert result.repair_plan.actions[0].action_type == "install_or_configure_kali_tool"
     assert result.asset_results[0].repair_actions[0].failure_category == "missing_tool"
+    assert result.web_surface.urls == ()
+    assert result.relations == ()
 
     timeout_failure = classify_web_surface_command_failure(
         WebSurfaceProbeCommandResult(

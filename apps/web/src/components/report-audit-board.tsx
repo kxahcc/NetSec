@@ -69,7 +69,7 @@ function readableReportMarkdown(report: ReportResponse, L: (keyOrZh: string, par
     "",
     `## ${L("generated.executiveSummary")}`,
     "",
-    report.executive_summary || L("generated.noEngagementResultIsAvailableYet"),
+    localizedNarrative(report.executive_summary, L) || L("generated.noEngagementResultIsAvailableYet"),
     "",
   ];
 
@@ -104,7 +104,7 @@ function readableReportMarkdown(report: ReportResponse, L: (keyOrZh: string, par
     "",
     `- URL: ${urlListValue(surface.urls)}`,
     `- ${L("generated.technologies")}: ${listValue(surface.technologies)}`,
-    `- WAF / CDN: ${listValue([surface.waf, surface.cdn].filter(Boolean))}`,
+    `- WAF / CDN: ${localizedListValue([surface.waf, surface.cdn].filter(Boolean), L)}`,
     `- ${L("generated.adminAndLoginEntryPoints")}: ${listValue([...(arrayValue(surface.admin_interfaces)), ...(arrayValue(surface.login_interfaces))])}`,
     `- API: ${listValue(surface.api_endpoints)}`,
     "",
@@ -178,6 +178,14 @@ function listValue(value: unknown): string {
   return items.length ? items.join("、") : "—";
 }
 
+function localizedListValue(
+  value: unknown,
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+): string {
+  const items = [...new Set(arrayValue(value).map((item) => localizedValue(item, L)).filter(Boolean))];
+  return items.length ? items.join("、") : "—";
+}
+
 function mdCell(value: unknown): string {
   return String(value ?? "—").replace(/\|/g, "\\|").replace(/\r?\n/g, " ").slice(0, 180);
 }
@@ -190,13 +198,27 @@ function localizedValue(value: unknown, L: (keyOrZh: string, params?: Record<str
     safe_mode: "generated.safeMode", manual_review: "generated.manualReview", open_mode: "generated.openMode",
     likely_owned: "generated.likelyOwned", confirmed: "generated.confirmed", shared: "generated.shared", third_party: "generated.thirdParty", unknown: "generated.unknown.6c20186d",
     root_domain: "generated.rootDomain", subdomain: "generated.subdomain", service: "generated.service.fe2e55f3", url: "generated.url", ip: "generated.ip", cidr: "generated.cidr", asn: "generated.asn",
-    high: "generated.high.757273e6", medium: "generated.medium.7bdc925e", low: "generated.low.4690849d", critical: "generated.critical",
+    high: "generated.high.757273e6", medium: "generated.medium.7bdc925e", low: "generated.low.4690849d", critical: "generated.critical", info: "report.value.info",
+    "none observed": "report.value.noneObserved", none_observed: "report.value.noneObserved",
+    "service validation": "report.value.serviceValidation", service_validation: "report.value.serviceValidation",
+    "stage2 handoff": "report.value.stage2Handoff", stage2_handoff: "report.value.stage2Handoff",
   };
   return labels[normalized] ? L(labels[normalized]) : String(value ?? "—").replace(/_/g, " ");
 }
 
+function localizedNarrative(
+  value: unknown,
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+): string {
+  return String(value ?? "")
+    .replace(/stage2 handoff/gi, L("report.value.stage2Handoff"))
+    .replace(/none observed/gi, L("report.value.noneObserved"))
+    .replace(/service validation/gi, L("report.value.serviceValidation"));
+}
+
 function remediationText(item: Record<string, unknown>, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
   const driver = String(item.driver || "").toLowerCase();
+  const recommendation = String(item.recommendation || "").trim();
   const labels: Record<string, string> = {
     stage1_missing: "generated.completeWebSurfaceAssessmentForApprovedAssetsBeforeRemediationOrHostHandoff",
     exposure_signals: "generated.removePublicDebugConfigurationOrBackupEndpointsVerifyThatNoSecretsLeaked",
@@ -206,7 +228,11 @@ function remediationText(item: Record<string, unknown>, L: (keyOrZh: string, par
     cdn_waf_origin: "generated.confirmOriginOwnershipAndAvoidDirectSharedCdnWafIpHandoffUntil",
   };
   const label = labels[driver];
-  return label ? L(label) : String(item.recommendation || L("generated.collectAdditionalEvidenceAndReviewTheNextStep"));
+  if (label) return L(label);
+  if (recommendation === "Triage the candidate with its evidence refs, assign an owner, and require higher-grade proof before treating it as compromise.") {
+    return L("generated.collectAdditionalEvidenceAndReviewTheNextStep");
+  }
+  return recommendation || L("generated.collectAdditionalEvidenceAndReviewTheNextStep");
 }
 
 export function AuditEventsPanel({

@@ -56,9 +56,18 @@ class RecordedReplayProvider:
     ) -> LLMResult:
         turn = self._next_matching_turn()
         available_tools = _available_tool_names(tools or [])
+        # Replay fixtures can follow the same tool-loop contract as a live
+        # model: resolve the latest ToolResultEnvelope evidence id instead of
+        # hard-coding a fictional ``ev:recorded-*`` reference.  This keeps
+        # offline/browser acceptance deterministic while exercising the real
+        # EvidenceReference validation path.
+        render_context = {
+            **self.config.context,
+            **_dynamic_tool_context(messages),
+        }
         message, tool_calls = _message_and_calls_from_turn(
             turn,
-            context=self.config.context,
+            context=render_context,
             turn_index=self.turn_index,
             available_tools=available_tools,
             strict=self.config.strict,
@@ -121,6 +130,24 @@ def _load_fixture(path: Path) -> dict[str, Any]:
         return {"schema_version": "netsec.recorded_llm_replay/1", "turns": raw}
     if not isinstance(raw, dict):
         raise ValueError("recorded replay fixture must be a JSON object or list of turns")
+    include_values = raw.get("include_fixtures") or raw.get("includes")
+    if isinstance(include_values, list):
+        merged_turns: list[dict[str, Any]] = []
+        for include_value in include_values:
+            include_path = Path(str(include_value))
+            if not include_path.is_absolute():
+                include_path = resolved.parent / include_path
+            merged_turns.extend(_turns_from_fixture(_load_fixture(include_path)))
+        local_turns = _turns_from_fixture(
+            {
+                "schema_version": raw.get("schema_version"),
+                "turns": raw.get("turns") or raw.get("responses") or [],
+            }
+        )
+        return {
+            **raw,
+            "turns": [*merged_turns, *local_turns],
+        }
     return raw
 
 
@@ -278,6 +305,36 @@ def _available_tool_names(tools: list[dict[str, Any]]) -> set[str]:
         if name:
             names.add(name)
     return names
+
+
+def _dynamic_tool_context(messages: list[dict[str, Any]]) -> dict[str, Any]:
+    """Extract bounded values a replay may reference from prior tool output."""
+
+    refs: list[str] = []
+    envelope_ids: list[str] = []
+    for message in reversed(messages):
+        if not isinstance(message, dict) or str(message.get("role") or "") != "tool":
+            continue
+        raw = message.get("content")
+        try:
+            payload = json.loads(raw) if isinstance(raw, str) else raw
+        except (TypeError, ValueError):
+            payload = None
+        if not isinstance(payload, dict):
+            continue
+        for value in payload.get("observation_evidence_refs") or ():
+            if str(value).strip() and str(value) not in refs:
+                refs.append(str(value))
+        envelope_id = str(payload.get("envelope_id") or "").strip()
+        if envelope_id and envelope_id not in envelope_ids:
+            envelope_ids.append(envelope_id)
+        if refs:
+            break
+    return {
+        "last_observation_evidence_id": refs[0] if refs else "",
+        "observation_evidence_ids": refs[:8],
+        "last_tool_result_envelope_id": envelope_ids[0] if envelope_ids else "",
+    }
 
 
 def _tool_call_name(call: dict[str, Any]) -> str:

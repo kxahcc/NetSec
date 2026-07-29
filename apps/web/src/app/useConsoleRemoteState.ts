@@ -1,6 +1,7 @@
 import { useConsoleEphemeralState } from "./useConsoleEphemeralState";
 import { useConsoleQueryActions } from "./useConsoleQueryActions";
 import { useConsoleQueryState } from "./useConsoleQueryState";
+import type { WorkspaceId } from "../product/workspaces";
 
 /**
  * Console state facade.
@@ -15,17 +16,26 @@ export function useConsoleRemoteState({
   selectedMissionId,
   selectedConversationId,
   responseLanguage,
+  activeWorkspace,
+  selectedRuntimeSessionId,
+  selectedRuntimeSessionTaskId,
 }: {
   currentEngagementId: string;
   selectedMissionId: string;
   selectedConversationId: string;
   responseLanguage: string;
+  activeWorkspace: WorkspaceId;
+  selectedRuntimeSessionId: string;
+  selectedRuntimeSessionTaskId: string;
 }) {
   const queryState = useConsoleQueryState({
     currentEngagementId,
     selectedMissionId,
     selectedConversationId,
     responseLanguage,
+    activeWorkspace,
+    selectedRuntimeSessionId,
+    selectedRuntimeSessionTaskId,
   });
   const queryActions = useConsoleQueryActions({
     currentEngagementId,

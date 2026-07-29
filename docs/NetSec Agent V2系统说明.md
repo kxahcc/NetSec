@@ -51,7 +51,7 @@ V2 相对于普通扫描控制台或一次性对话式工具，主要增加了�
 当前任务状态与现场 Observation
   -> 检索 Knowledge 补充背景和候选解释
   -> 搜索或加载 Skill 获得验证方法
-  -> 从原生 Tool 或已审核 MCP Tool 中选择执行能力
+  -> 从原生 Tool 或已批准 MCP 服务器的工具目录中选择执行能力
   -> 产生新的 Observation 和 artifact
   -> Evidence Judge 校准结论
   -> 成功路径可沉淀为 Experience Skill
@@ -181,7 +181,7 @@ Host Mission 按单个批准目标隔离，使服务观察、漏洞假设、工�
 1. Agent 内置工具：Knowledge、Skill、在线访问、资源读取和工具发现。
 2. 原生适配器：`configs/tool-registry.yaml` 中的结构化 Tool contract。
 3. Kali 二进制：nmap、nuclei、rustscan、fscan、Metasploit 等实际程序。
-4. 外部 MCP：独立服务发现的工具，审核 schema 后向指定 Agent 暴露。
+4. 外部 MCP：独立服务器发现的工具；审核整个服务器后，其只读目录整体向指定 Agent 可用。
 
 当前 Tool Registry 包含 65 个工具契约，覆盖资产发现、Web 枚举、主机枚举、漏洞验证、本地脚本、目标命令、Windows 协议、Metasploit、Knowledge 和 Skills。
 
@@ -200,8 +200,9 @@ Host Mission 按单个批准目标隔离，使服务观察、漏洞假设、工�
 | OpenSearch | BM25 文本检索，不重复存储向量 |
 | Neo4j | 审核通过的实体和关系图投影 |
 | 对象存储 | 原始 PDF、Word、Markdown、HTML 和文本文件 |
+| Hugging Face TEI | 使用 `BAAI/bge-reranker-v2-m3` 重排有限融合候选，不保存检索向量 |
 
-Knowledge 支持文件上传、URL 抓取、自动刷新、停用、回滚、重新索引和引用验证。检索组合 BM25、pgvector、元数据和图谱通道，并使用 RRF 融合。Knowledge 被标记为 `source=knowledge`，只能辅助推理；工具现场结果标记为 `source=observation`，才能作为目标证据。
+Knowledge 支持文件上传、URL 抓取、自动刷新、停用、回滚、重新索引和引用验证。检索组合 BM25、pgvector、元数据和图谱通道，先使用 RRF 融合，再由 TEI 对有限候选重排。Knowledge 被标记为 `source=knowledge`，只能辅助推理；工具现场结果标记为 `source=observation`，才能作为目标证据。
 
 Knowledge 解决的是跨任务长期事实不能只依赖模型参数和聊天上下文的问题。文档版本、chunk、citation 和图谱关系都可以更新和失效，使 Agent 能引用具体来源，也能在资料变化后重建检索结果。
 
@@ -222,11 +223,11 @@ Skill 解决的是“方法如何复用”，而不是“事实如何存储”�
 
 MCP 用于接入系统外部的工具服务。默认 Kali 配置准备 GitHub Security、CVE 和 OSINT 三个 stdio 连接器。
 
-连接器启用后不会立即暴露给模型。系统先执行 probe，导入真实 tool schema，再由用户审核参数、风险、角色和阶段。只有批准的工具才会进入 LLM 工具目录。
+服务器配置保存后不会立即暴露给模型。系统先执行只读 probe，保存 `tools/list` 目录；用户审核服务器来源、启动方式和完整能力目录后，批准并启用整个服务器。其当前及以后发现的全部工具继承这一决定，不再逐工具审核或限定 Agent 角色与阶段。
 
 每个 MCP 子进程只接收该连接器允许的密钥，模型 API Key 不会被透传。
 
-MCP 解决的是外部能力变化速度快、部署边界不同的问题。它允许系统在不修改原生 Tool Registry 的情况下接入外部服务，但通过 schema review、角色/阶段限制和统一结果封装，仍保持与内置工具相同的审计边界。
+MCP 解决的是外部能力变化速度快、部署边界不同的问题。它允许系统在不修改原生 Tool Registry 的情况下接入外部服务，同时以服务器批准、角色/阶段限制、风险模式和统一结果封装保持与内置工具一致的审计边界。
 
 ## 13. 证据与报告
 

@@ -39,6 +39,7 @@ export function AgentConversationConsole({
   canCommit,
   busy,
   notice,
+  modelConfigured,
   modelLabel,
   accessLabel,
   currentEngagementId,
@@ -62,6 +63,7 @@ export function AgentConversationConsole({
   advancedSlot,
   debugSlot,
   onOpenWorkspace,
+  onPrepareHandoff,
   onRefresh,
   onLoadCockpit,
   onLoadEnvelope,
@@ -80,6 +82,7 @@ export function AgentConversationConsole({
   canCommit: boolean;
   busy: boolean;
   notice: string;
+  modelConfigured: boolean;
   modelLabel: string;
   accessLabel: string;
   currentEngagementId: string;
@@ -103,6 +106,7 @@ export function AgentConversationConsole({
   advancedSlot?: ReactNode;
   debugSlot?: ReactNode;
   onOpenWorkspace: (workspace: string) => void;
+  onPrepareHandoff?: (assetIds: string[]) => void;
   onRefresh: () => void;
   onLoadCockpit: () => void;
   onLoadEnvelope: (taskId?: string) => void;
@@ -152,14 +156,19 @@ export function AgentConversationConsole({
   const visibleAgentActions = planningNewTask
     ? []
     : agentActions.filter((action) => {
-        if (action.status !== "awaiting_user") return false;
-        if (conversation?.conversation_id && action.conversation_id) {
-          return action.conversation_id === conversation.conversation_id;
-        }
+        if (action.status !== "awaiting_user" || action.engagement_id !== currentEngagementId) return false;
+        // A Mission owns the user-visible task while Supervisor, Knowledge and
+        // specialist Workers each have their own Conversation. Repair actions
+        // raised by a child Conversation must therefore remain visible from the
+        // Mission's primary Cockpit. Conversation identity is only authoritative
+        // for legacy/unbound actions that do not carry Mission lineage.
         if (mission?.mission_id && action.mission_id) {
           return action.mission_id === mission.mission_id;
         }
-        return action.engagement_id === currentEngagementId;
+        if (conversation?.conversation_id && action.conversation_id) {
+          return action.conversation_id === conversation.conversation_id;
+        }
+        return true;
       });
   const visibleRuntimeTask = planningNewTask ? null : selectedRuntimeTask;
   const visibleRuntimeSession = planningNewTask ? null : selectedRuntimeSession;
@@ -179,7 +188,10 @@ export function AgentConversationConsole({
         Boolean(visibleHistory?.conversation_tail?.length)),
   );
   const taskCreated = hasCommittedRuntimeWork;
-  const planGateCount = !taskCreated && plan ? 1 : 0;
+  // A blocked intake is an editable draft, not an operator approval gate.
+  // Keep the composer available so the user can correct the target and plan
+  // again without leaving the conversation.
+  const planGateCount = !taskCreated && plan && plan.blockers.length === 0 ? 1 : 0;
   const operatorQueueCount = visibleActions.length + visibleAgentActions.length + planGateCount;
   const hasLiveConversation =
     Boolean(plan) ||
@@ -208,7 +220,6 @@ export function AgentConversationConsole({
           focusTask?.title || focusTask?.objective || (focusSession ? roleLabel(focusSession.agent_role, L) : ""),
           L,
         );
-  const modelConfigured = !/(未配置|not configured|missing)/i.test(modelLabel);
   const chatTitle = currentSessionTitle
     ? compact(cleanText(currentSessionTitle), 52)
     : taskCreated
@@ -298,6 +309,7 @@ export function AgentConversationConsole({
           currentEngagementId={planningNewTask ? "" : currentEngagementId}
           debugSlot={debugSlot}
           onOpenWorkspace={onOpenWorkspace}
+          onPrepareHandoff={onPrepareHandoff}
           onPlan={onPlan}
           onCommit={onCommit}
           onContinue={() => onContinue()}

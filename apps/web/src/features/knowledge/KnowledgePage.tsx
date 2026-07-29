@@ -1,4 +1,4 @@
-import type { ComponentProps } from "react";
+import { useState, type ComponentProps } from "react";
 import { Button, Tabs } from "antd";
 
 import { KnowledgeCatalogPanel, KnowledgeGatewayPanel } from "../../components/knowledge-board";
@@ -15,9 +15,9 @@ export function KnowledgePage({
   L,
   t,
   sourceCount,
-  hitCount,
   indexRunCount,
   onlineResultCount,
+  missionAvailable,
   onRefresh,
   gatewayProps,
   catalogProps,
@@ -25,13 +25,15 @@ export function KnowledgePage({
   L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
   t: (key: string) => string;
   sourceCount: number;
-  hitCount: number;
   indexRunCount: number;
   onlineResultCount: number;
+  missionAvailable: boolean;
   onRefresh: () => void;
   gatewayProps: KnowledgeGatewayPanelProps;
   catalogProps: KnowledgeCatalogPanelProps;
 }) {
+  const [retrievalHitCount, setRetrievalHitCount] = useState(0);
+
   return (
     <>
       <WorkspaceOverview
@@ -40,7 +42,7 @@ export function KnowledgePage({
         description={L("generated.knowledgeIsConnectedToAgentContextByDefaultUseThisPageFor")}
         metrics={[
           { label: L("generated.sources"), value: String(sourceCount) },
-          { label: L("generated.hits"), value: String(hitCount) },
+          { label: L("generated.hits"), value: String(retrievalHitCount) },
           { label: L("generated.indexRuns.274e3ded"), value: String(indexRunCount) },
           { label: L("generated.networkResults"), value: String(onlineResultCount) },
         ]}
@@ -49,7 +51,10 @@ export function KnowledgePage({
       <Tabs
         className="knowledge-main-tabs"
         defaultActiveKey="documents"
-        destroyOnHidden
+        // Keep visited workspaces mounted so query text, selected citations,
+        // graph focus and in-flight review state survive tab switches. Tabs
+        // still mount lazily on first visit, avoiding extra initial requests.
+        destroyOnHidden={false}
         items={[
           {
             key: "documents",
@@ -63,6 +68,8 @@ export function KnowledgePage({
               <KnowledgeRetrievalWorkspace
                 selectedKnowledgeRefs={gatewayProps.selectedKnowledgeRefs}
                 onToggleMissionKnowledge={gatewayProps.toggleKnowledgeForMission}
+                missionAvailable={missionAvailable}
+                onResultCountChange={setRetrievalHitCount}
               />
             ),
           },

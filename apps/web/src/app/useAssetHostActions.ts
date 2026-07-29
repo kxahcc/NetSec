@@ -210,49 +210,58 @@ export function useAssetHostActions({
       },
     })) as WebSurfaceProbeResponse;
     setLastWebProbe(payload);
+    const commandCount = payload.run.command_results.length;
+    const failureCount = payload.run.command_failures.length;
+    const failedTools = Array.from(
+      new Set(payload.run.command_failures.map((failure) => failure.tool_name).filter(Boolean)),
+    );
+    if (commandCount > 0 && failureCount >= commandCount) {
+      await refreshEngagement(currentEngagementId, { silent: true });
+      throw new Error(
+        L("generated.webSurfaceProbeAllCommandsFailed", {
+          value1: failureCount,
+          value2: commandCount,
+          value3: failedTools.join(", ") || "-",
+        }),
+      );
+    }
     await afterMutation(
-      L("generated.webSurfaceProbeCompletedAndTheSurfaceSummaryWasRefreshed"),
+      failureCount
+        ? L("generated.webSurfaceProbeDegraded", {
+            value1: commandCount - failureCount,
+            value2: failureCount,
+            value3: failedTools.join(", ") || "-",
+          })
+        : L("generated.webSurfaceProbeCompletedAndTheSurfaceSummaryWasRefreshed"),
     );
   }
 
-  async function previewHandoff() {
-    if (!currentEngagementId || !selectedAssetIds.length) throw new Error("Select handoff-ready assets first.");
+  async function previewHandoff(assetIds: string[] = selectedAssetIds) {
+    if (!currentEngagementId || !assetIds.length) throw new Error("Select handoff-ready assets first.");
     const payload = (await api.previewHandoff(currentEngagementId, {
-      asset_ids: selectedAssetIds,
+      asset_ids: assetIds,
       actor_id: "operator",
       reason: "Operator requested Host handoff preview from Web UI.",
       skill_refs: selectedSkillRefs,
       max_steps: null,
     })) as HandoffPreviewResponse;
     setHandoffPreview(summarizeHandoffPackage(payload, L));
-    await refreshEngagement(currentEngagementId);
+    await afterMutation(L("generated.handoffPreviewPrepared"));
     notifySuccess(L("generated.handoffPreviewPrepared"));
   }
 
-  async function prepareHostRuns() {
-    if (!currentEngagementId || !selectedAssetIds.length) throw new Error("Select handoff-ready assets first.");
+  async function prepareHostRuns(assetIds: string[] = selectedAssetIds) {
+    if (!currentEngagementId || !assetIds.length) throw new Error("Select handoff-ready assets first.");
     const actionRequest = pendingActionRequest("target_selection");
     if (actionRequest) {
-      const decision = await decideActionRequest(
-        actionRequest,
-        "approve",
-        "Operator selected the approved assets for isolated Host missions from the Stage 1 workspace.",
-        { asset_ids: selectedAssetIds },
-      );
-      if (decision.execution_error) {
-        throw new Error(decision.execution_error);
-      }
-      // Target approval creates an isolated Host Mission/Conversation. The
-      // Cockpit is its product home; the decision action switches there as
-      // soon as the durable response is accepted, while query/event sync
-      // catches up in the background.
+      setHandoffPreview(L("generated.openedTheExistingHostTargetReviewCardApprovalWillCreateIsolatedHost"));
       setActiveWorkspace("cockpit");
-      void refreshEngagement(currentEngagementId, { silent: true });
+      await afterMutation(L("generated.useTheCockpitHumanReviewPanelToConfirmHostTargets"));
       return;
     }
     const proposal = (await api.proposeActionRequest(currentEngagementId, {
       gate_type: "target_selection",
-      asset_ids: selectedAssetIds,
+      asset_ids: assetIds,
       actor_id: "operator",
       reason: "Operator requested Host handoff from Web UI.",
       skill_refs: selectedSkillRefs,

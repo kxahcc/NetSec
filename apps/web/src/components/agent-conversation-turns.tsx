@@ -48,7 +48,31 @@ export type ConversationTurnView = {
   command?: string | null;
   refs?: string[];
   details?: ReactNode;
+  rawBody?: string;
 };
+
+function parseStructuredAgentSummary(value: string): string {
+  const trimmed = String(value || "").trim();
+  if (!trimmed) return "";
+  const fencedMatch = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed);
+  const candidate = fencedMatch?.[1]?.trim() || trimmed;
+  if (!candidate.startsWith("{") || !candidate.endsWith("}")) return "";
+  try {
+    const payload = JSON.parse(candidate) as Record<string, unknown>;
+    for (const key of ["summary", "thought_summary", "chosen_action", "next_action"]) {
+      const field = payload[key];
+      if (typeof field === "string" && field.trim()) return field.trim();
+    }
+  } catch {
+    return "";
+  }
+  return "";
+}
+
+function isRawAgentPayload(value: string): boolean {
+  const trimmed = String(value || "").trim();
+  return trimmed.length > 720 || trimmed.startsWith("```") || trimmed.startsWith("{") || trimmed.startsWith("[");
+}
 
 export function buildConversationTurns({
   L,
@@ -132,7 +156,15 @@ export function buildConversationTurns({
           {plan.targets.slice(0, 4).map((target) => (
             <div className="mini-target-card" key={`${target.target_type}-${target.value}-${target.port || ""}`}>
               <strong>{targetTypeLabel(target.target_type, L)}</strong>
-              <span>{target.value}{target.port ? `:${target.port}` : ""}</span>
+              <span>
+                {target.value}
+                {target.port &&
+                target.target_type !== "url" &&
+                !/^https?:\/\//i.test(target.value) &&
+                !target.value.endsWith(`:${target.port}`)
+                  ? `:${target.port}`
+                  : ""}
+              </span>
               <small>{cleanText(target.reason)}</small>
             </div>
           ))}
@@ -239,6 +271,15 @@ export function compactOperationalEvents(events: AgentEvent[]): AgentEvent[] {
     "report.generated",
   ]);
   events.forEach((event) => {
+    if (
+      event.event_type === "agent_runtime.host_stage_materialized" &&
+      arrayField(event.payload?.created_task_ids).length === 0
+    ) {
+      // Older control planes emitted an audit event for every idempotent Host
+      // graph synchronization.  Those no-op events are advanced/debug detail,
+      // not separate user-visible proof-loop creation milestones.
+      return;
+    }
     const semanticType = event.event_type === "host_run.prepared"
       ? "host_runs.prepared"
       : event.event_type === "agent_runtime.host_graph_forked"
@@ -297,6 +338,8 @@ export function eventToConversationTurn(event: AgentEvent, L: (keyOrZh: string, 
         tool_calls: toolCalls,
         tool_result_envelope_refs: arrayField(payload.tool_result_envelope_refs),
         evidence_ref_ids: arrayField(payload.evidence_ref_ids),
+        observation_evidence_ref_ids: arrayField(payload.observation_evidence_ref_ids),
+        unresolved_evidence_ref_ids: arrayField(payload.unresolved_evidence_ref_ids),
         evidence_judgements: evidenceJudgements,
         failure_attribution: payload.failure_attribution && typeof payload.failure_attribution === "object"
           ? payload.failure_attribution as Record<string, unknown>
@@ -535,10 +578,12 @@ export function eventToConversationTurn(event: AgentEvent, L: (keyOrZh: string, 
 export function toolTurnToView(turn: AgentToolLoopTurnRecord, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): ConversationTurnView {
   const primaryTool = turn.tool_calls[0] || {};
   const command = toolCommand(primaryTool);
-  const summary = agentSummaryLabel(
-    turn.summary || turn.thought_summary || turn.chosen_action || L("generated.toolObservationRecorded.5ac83d9f"),
-    L,
-  );
+  const rawSummary = turn.summary || turn.thought_summary || turn.chosen_action || "";
+  const structuredSummary = parseStructuredAgentSummary(rawSummary);
+  const rawPayload = isRawAgentPayload(rawSummary);
+  const summary = rawPayload && !structuredSummary
+    ? L("generated.agentExecutionSummary")
+    : agentSummaryLabel(structuredSummary || rawSummary || L("generated.toolObservationRecorded.5ac83d9f"), L);
   const nextAction = turn.next_action ? nextActionLabel(String(turn.next_action), L) : "";
   const failureCategory = turn.failure_attribution?.category ? failureCategoryLabel(String(turn.failure_attribution.category), L) : "";
   const envelopeRefs = turn.tool_result_envelope_refs ?? [];
@@ -561,13 +606,14 @@ export function toolTurnToView(turn: AgentToolLoopTurnRecord, L: (keyOrZh: strin
     time: turn.created_at,
     tags: [
       `${turn.tool_calls.length} ${L("generated.tools")}`,
-      `${turn.evidence_ref_ids.length} Evidence`,
-      envelopeRefs.length ? `${envelopeRefs.length} ToolResult` : "",
-      evidenceJudgements.length ? `${evidenceJudgements.length} Judge` : "",
+      `${turn.evidence_ref_ids.length} ${L("generated.evidence")}`,
+      envelopeRefs.length ? `${envelopeRefs.length} ${L("generated.toolResults")}` : "",
+      evidenceJudgements.length ? `${evidenceJudgements.length} ${L("generated.judge")}` : "",
       repairActions.length ? `${repairActions.length} ${L("generated.repair")}` : "",
       failureCategory,
     ].filter(Boolean),
     refs: turn.evidence_ref_ids.slice(0, 4),
+    rawBody: rawPayload ? rawSummary : undefined,
     details: turn.tool_calls.length || envelopeRefs.length || evidenceJudgements.length || repairActions.length ? (
       <div className="tool-turn-details">
         {turn.tool_calls.length ? (

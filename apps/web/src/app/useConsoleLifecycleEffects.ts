@@ -1,15 +1,13 @@
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 
-import { api } from "../api";
 import { type Locale } from "../i18n";
+import type { WorkspaceId } from "../product/workspaces";
 import {
   CONVERSATION_STORAGE_KEY,
   STORAGE_KEY,
-  exampleArgumentsFromJsonSchema,
   preferredRuntimeSession,
   preferredRuntimeTaskId,
 } from "../app-support";
-import type { AgentRuntimeSessionCockpitResponse } from "../types";
 import type { useConsoleDerivedState } from "./useConsoleDerivedState";
 import type { useConsoleLocalState } from "./useConsoleLocalState";
 import type { useConsoleRemoteState } from "./useConsoleRemoteState";
@@ -21,26 +19,26 @@ type ConsoleDerivedState = ReturnType<typeof useConsoleDerivedState>;
 
 export function useConsoleLifecycleEffects({
   locale,
+  activeWorkspace,
   t,
   L,
   localState,
   remoteState,
   derivedState,
   refreshGlobal,
-  refreshEngagement,
   refreshLocalizedDefaults,
   loadHostRunRecovery,
   loadHostEvidenceSyncDetail,
   resetEventFeedCursor,
 }: {
   locale: Locale;
+  activeWorkspace: WorkspaceId;
   t: (key: string, params?: Record<string, string | number | boolean>) => string;
   L: Localizer;
   localState: ConsoleLocalState;
   remoteState: ConsoleRemoteState;
   derivedState: ConsoleDerivedState;
   refreshGlobal: (options?: { attemptApiFallback?: boolean }) => Promise<void>;
-  refreshEngagement: (engagementId?: string, options?: { silent?: boolean; includeEvents?: boolean }) => Promise<void>;
   refreshLocalizedDefaults: () => void;
   loadHostRunRecovery: (engagementId?: string, runId?: string) => Promise<void>;
   loadHostEvidenceSyncDetail: (engagementId?: string, syncId?: string) => Promise<void>;
@@ -52,6 +50,7 @@ export function useConsoleLifecycleEffects({
     selectedMissionId,
     setSelectedMissionId,
     selectedConversationId,
+    setSelectedConversationId,
     setSelectedHostRunId,
     selectedHostEvidenceSyncId,
     setSelectedHostEvidenceSyncId,
@@ -66,7 +65,6 @@ export function useConsoleLifecycleEffects({
     setRuntimeSessionForm,
     setSelectedRuntimeTaskId,
     setRuntimeWorkerPoolForm,
-    setRuntimeNotice,
     setAgentContextNotice,
     setMemoryNotice,
     setModelForm,
@@ -75,8 +73,6 @@ export function useConsoleLifecycleEffects({
     selectedMcpConnectorId,
     setMcpConnectorForm,
     setSelectedMcpToolName,
-    setMcpToolSchemaForm,
-    setMcpToolCallForm,
   } = localState;
   const {
     assets,
@@ -89,37 +85,29 @@ export function useConsoleLifecycleEffects({
     setAgentActionRetryPreview,
     setAgentContext,
     setAgentToolCatalog,
-    setAgentFrameworkState,
-    setAgentFrameworkRuns,
     setLastAgentFrameworkRun,
-    setAgentRuntime,
     agentRuntime,
     setLastRuntimeDispatch,
     setLastRuntimeDispatchLoop,
-    setRuntimeDispatchJobs,
-    setRuntimeWorkerPool,
     runtimeWorkerPool,
     setLastRuntimeWorkerPoolTick,
     setWorkerPoolServicePreflight,
-    setConversationMemory,
     conversationMemory,
-    setQuotaState,
-    setEvents,
-    setRuntimeSessionCockpit,
     setProposalEvaluation,
     modelProvider,
     agentConversations,
+    missions,
+    engagements,
+    engagementCatalogLoaded,
+    engagementConversationsLoaded,
   } = remoteState;
   const {
     hostEvidenceSyncsForSelectedRun,
-    selectedRuntimeSessionTaskId,
     selectedMcpConnector,
     selectedRoleProfile,
     mcpConnectors,
     mcpToolSchemas,
-    selectedMcpToolSchema,
   } = derivedState;
-  const localeHydrated = useRef(false);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -137,11 +125,52 @@ export function useConsoleLifecycleEffects({
   }, [selectedConversationId]);
 
   useEffect(() => {
+    if (!engagementCatalogLoaded || !currentEngagementId) return;
+    if (engagements.some((engagement) => engagement.engagement_id === currentEngagementId)) return;
+
+    // A local selection can outlive an in-memory control plane restart. Reset
+    // the dependent navigation together so cached conversation data cannot
+    // masquerade as a live task from the newly started service.
+    setSelectedConversationId("");
+    setSelectedMissionId("");
+    setSelectedHostRunId("");
+    setSelectedRuntimeSessionId("");
+    setSelectedRuntimeTaskId("");
+    setCurrentEngagementId(engagements[0]?.engagement_id || "");
+  }, [
+    currentEngagementId,
+    engagementCatalogLoaded,
+    engagements,
+    setCurrentEngagementId,
+    setSelectedConversationId,
+    setSelectedHostRunId,
+    setSelectedMissionId,
+    setSelectedRuntimeSessionId,
+    setSelectedRuntimeTaskId,
+  ]);
+
+  useEffect(() => {
     if (!selectedConversationId) return;
     const persistedConversation = agentConversations.find(
       (conversation) => conversation.conversation_id === selectedConversationId,
     );
-    if (!persistedConversation) return;
+    if (!persistedConversation) {
+      // The global conversation catalog is intentionally cached across
+      // projects. A just-created task has an authoritative conversation ID
+      // before its engagement-scoped catalog finishes its first request, so
+      // clearing here would bind the Cockpit back to an unrelated old task.
+      if (engagementCatalogLoaded && engagementConversationsLoaded) {
+        setSelectedConversationId("");
+      }
+      return;
+    }
+    if (
+      engagementCatalogLoaded &&
+      !engagements.some((engagement) => engagement.engagement_id === persistedConversation.engagement_id)
+    ) {
+      setSelectedConversationId("");
+      return;
+    }
     if (persistedConversation.engagement_id !== currentEngagementId) {
       setCurrentEngagementId(persistedConversation.engagement_id);
     }
@@ -151,6 +180,9 @@ export function useConsoleLifecycleEffects({
   }, [
     agentConversations,
     currentEngagementId,
+    engagementCatalogLoaded,
+    engagementConversationsLoaded,
+    engagements,
     selectedConversationId,
     selectedMissionId,
     setCurrentEngagementId,
@@ -169,6 +201,10 @@ export function useConsoleLifecycleEffects({
       return;
     }
     const activeSession = agentRuntime?.sessions?.find((session) => session.session_id === selectedRuntimeSessionId);
+    const activeMission = missions.find((mission) => mission.mission_id === selectedMissionId) || null;
+    const missionHostRuns = activeMission?.mission_type === "host_pentest"
+      ? hostRuns.filter((run) => activeMission.host_run_ids.includes(run.run_id))
+      : [];
     setSelectedHostRunId((current) => {
       if (activeSession) {
         const sessionHostRunId = String(activeSession.host_run_id || "");
@@ -176,15 +212,18 @@ export function useConsoleLifecycleEffects({
           return sessionHostRunId;
         }
         if (activeSession.agent_role !== "host_pentest") {
-          return "";
+          if (activeWorkspace !== "host") return "";
         }
       }
       if (current && hostRuns.some((run) => run.run_id === current)) {
         return current;
       }
+      if (activeWorkspace === "host") {
+        return missionHostRuns[0]?.run_id || hostRuns[0]?.run_id || "";
+      }
       return "";
     });
-  }, [agentRuntime?.sessions, hostRuns, selectedRuntimeSessionId]);
+  }, [activeWorkspace, agentRuntime?.sessions, hostRuns, missions, selectedMissionId, selectedRuntimeSessionId]);
 
   useEffect(() => {
     if (!hostEvidenceSyncsForSelectedRun.length) {
@@ -212,13 +251,6 @@ export function useConsoleLifecycleEffects({
 
   useEffect(() => {
     refreshLocalizedDefaults();
-    if (!localeHydrated.current) {
-      localeHydrated.current = true;
-      return;
-    }
-    if (currentEngagementId) {
-      void refreshEngagement(currentEngagementId, { silent: true, includeEvents: false });
-    }
   }, [locale]);
 
   useEffect(() => {
@@ -227,19 +259,11 @@ export function useConsoleLifecycleEffects({
       setAgentActionRetryPreview(null);
       setAgentContext(null);
       setAgentToolCatalog(null);
-      setAgentFrameworkState(null);
-      setAgentFrameworkRuns([]);
       setLastAgentFrameworkRun(null);
-      setAgentRuntime(null);
       setLastRuntimeDispatch(null);
       setLastRuntimeDispatchLoop(null);
-      setRuntimeDispatchJobs([]);
-      setRuntimeWorkerPool(null);
       setLastRuntimeWorkerPoolTick(null);
       setWorkerPoolServicePreflight(null);
-      setConversationMemory(null);
-      setQuotaState(null);
-      setEvents([]);
       resetEventFeedCursor();
       setEventFeedStatus({
         lastPollAt: "",
@@ -251,14 +275,10 @@ export function useConsoleLifecycleEffects({
       });
       setSelectedMemoryId("");
       setSelectedRuntimeSessionId(preferredConversationSessionId || selectedConversationId || "");
-      setRuntimeSessionCockpit(null);
       setRuntimeSessionForm({ reason: "", includeChildTasks: true, workerPoolControl: "unchanged" });
       setProposalEvaluation(null);
       setAgentContextNotice(t("notice.guidance"));
       setMemoryNotice(t("notice.memory"));
-      // Conversation restoration is background hydration. It must not lock
-      // Human Gates or the composer through the shared action busy state.
-      void refreshEngagement(currentEngagementId, { silent: true });
     }
   }, [currentEngagementId]);
 
@@ -275,7 +295,6 @@ export function useConsoleLifecycleEffects({
   useEffect(() => {
     if (!agentRuntime?.sessions?.length) {
       setSelectedRuntimeSessionId("");
-      setRuntimeSessionCockpit(null);
       return;
     }
     const selectedConversationSessionId = agentConversations.find(
@@ -310,34 +329,6 @@ export function useConsoleLifecycleEffects({
       return preferredRuntimeSession(agentRuntime)?.session_id || agentRuntime.sessions[0]?.session_id || "";
     });
   }, [agentRuntime, agentConversations, preferredConversationSessionId, selectedConversationId, selectedRuntimeTaskId]);
-
-  useEffect(() => {
-    if (!currentEngagementId || !selectedRuntimeSessionId) {
-      setRuntimeSessionCockpit(null);
-      return;
-    }
-    let cancelled = false;
-    const taskId = selectedRuntimeSessionTaskId;
-    void api
-      .agentRuntimeSessionCockpit(currentEngagementId, selectedRuntimeSessionId, taskId)
-      .then((payload) => {
-        if (cancelled) {
-          return;
-        }
-        const cockpit = payload as AgentRuntimeSessionCockpitResponse;
-        setRuntimeSessionCockpit(cockpit);
-        setSelectedRuntimeTaskId(cockpit.focus_task.task.task_id);
-      })
-      .catch((error) => {
-        if (!cancelled) {
-          const message = error instanceof Error ? error.message : String(error);
-          setRuntimeNotice(L("generated.sessionCockpitUnavailable", { value1: message }));
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [currentEngagementId, selectedRuntimeSessionId, selectedRuntimeSessionTaskId]);
 
   useEffect(() => {
     if (!conversationMemory?.items?.length && !conversationMemory?.retained_items?.length) {
@@ -431,18 +422,13 @@ export function useConsoleLifecycleEffects({
     setMcpConnectorForm({
       serverId: selectedMcpConnector.server_id,
       enabled: selectedMcpConnector.enabled,
-      transport: selectedMcpConnector.transport,
-      commandJson: JSON.stringify(selectedMcpConnector.command || [], null, 2),
-      url: selectedMcpConnector.url || "",
-      allowedAgentRoles: selectedMcpConnector.allowed_agent_roles.join(", "),
-      phases: selectedMcpConnector.phases.join(", "),
-      riskLevel: selectedMcpConnector.risk_level,
+        transport: selectedMcpConnector.transport,
+        commandJson: JSON.stringify(selectedMcpConnector.command || [], null, 2),
+        url: selectedMcpConnector.url || "",
+        riskLevel: selectedMcpConnector.risk_level,
       promptHint: selectedMcpConnector.prompt_hint || "",
       notes: selectedMcpConnector.notes || "",
-      exposeToLlm: selectedMcpConnector.expose_to_llm,
-      requireSchemaReview: selectedMcpConnector.require_schema_review,
-      schemaReviewStatus: selectedMcpConnector.schema_review_status,
-      approvedToolNames: selectedMcpConnector.approved_tool_names.join(", "),
+      approvalStatus: selectedMcpConnector.approval_status,
     });
   }, [selectedMcpConnector]);
 
@@ -458,31 +444,6 @@ export function useConsoleLifecycleEffects({
         : connectorSchemas[0]?.tool_name || "",
     );
   }, [mcpToolSchemas, selectedMcpConnectorId]);
-
-  useEffect(() => {
-    if (!selectedMcpToolSchema) {
-      return;
-    }
-    setMcpToolSchemaForm({
-      toolName: selectedMcpToolSchema.tool_name,
-      title: selectedMcpToolSchema.title || selectedMcpToolSchema.tool_name,
-      description: selectedMcpToolSchema.description || "",
-      inputSchemaJson: JSON.stringify(selectedMcpToolSchema.input_schema || {}, null, 2),
-      outputSchemaJson: JSON.stringify(selectedMcpToolSchema.output_schema || {}, null, 2),
-      allowedAgentRoles: selectedMcpToolSchema.allowed_agent_roles.join(", "),
-      phases: selectedMcpToolSchema.phases.join(", "),
-      riskLevel: selectedMcpToolSchema.risk_level,
-      reviewStatus: selectedMcpToolSchema.review_status,
-      exposeToLlm: selectedMcpToolSchema.expose_to_llm,
-      requiresHumanGate: selectedMcpToolSchema.requires_human_gate,
-      requiresPolicyDecision: selectedMcpToolSchema.requires_policy_decision,
-      notes: selectedMcpToolSchema.notes || "",
-    });
-    setMcpToolCallForm((current) => ({
-      ...current,
-      argumentsJson: exampleArgumentsFromJsonSchema(selectedMcpToolSchema.input_schema || {}),
-    }));
-  }, [selectedMcpToolSchema]);
 
   // Keep the sync list visible in dependency-aware builds; hostEvidenceSyncs
   // invalidates derived hostEvidenceSyncsForSelectedRun.

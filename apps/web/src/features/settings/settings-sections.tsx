@@ -5,7 +5,7 @@ import {
   ModelProviderCheckSummary,
   McpConnectorFormPanel,
   McpConnectorList,
-  McpSchemaReviewPanel,
+  McpToolCatalogPanel,
   RoleAdvancedFields,
   RoleProfileSummary,
   getBackendOptions,
@@ -38,8 +38,6 @@ import {
 import type {
   L10n,
   McpConnectorForm,
-  McpToolCallForm,
-  McpToolSchemaForm,
   ModelForm,
   RoleModelForm,
   RunAction,
@@ -360,7 +358,6 @@ export function RiskModeSettings({
 export function McpConnectorSettings({
   L,
   t,
-  locale,
   mcpConnectorConfig,
   mcpConnectors,
   selectedMcpConnectorId,
@@ -368,26 +365,15 @@ export function McpConnectorSettings({
   mcpConnectorForm,
   setMcpConnectorForm,
   mcpProbeResult,
-  mcpToolSchemaForm,
-  setMcpToolSchemaForm,
-  mcpToolCallForm,
-  setMcpToolCallForm,
-  mcpToolCallResult,
-  riskModes,
-  riskModeLabel,
-  mcpSchemaReviewStatuses,
+  mcpToolSchemas,
   runAction,
   saveMcpConnector,
   probeMcpConnector,
   deleteMcpConnector,
-  importMcpToolSchema,
-  reviewMcpToolSchema,
-  callExternalMcpTool,
 }: Pick<
   SettingsPageProps,
   | "L"
   | "t"
-  | "locale"
   | "mcpConnectorConfig"
   | "mcpConnectors"
   | "selectedMcpConnectorId"
@@ -395,23 +381,15 @@ export function McpConnectorSettings({
   | "mcpConnectorForm"
   | "setMcpConnectorForm"
   | "mcpProbeResult"
-  | "mcpToolSchemaForm"
-  | "setMcpToolSchemaForm"
-  | "mcpToolCallForm"
-  | "setMcpToolCallForm"
-  | "mcpToolCallResult"
-  | "riskModes"
-  | "riskModeLabel"
-  | "mcpSchemaReviewStatuses"
+  | "mcpToolSchemas"
   | "runAction"
   | "saveMcpConnector"
   | "probeMcpConnector"
   | "deleteMcpConnector"
-  | "importMcpToolSchema"
-  | "reviewMcpToolSchema"
-  | "callExternalMcpTool"
 >) {
   const mcpMetrics = mcpConnectorConfig?.metrics || {};
+  const selectedConnector = mcpConnectors.find((connector) => connector.server_id === selectedMcpConnectorId) || null;
+  const selectedConnectorToolCount = mcpToolSchemas.filter((tool) => tool.server_id === selectedMcpConnectorId).length;
   return (
     <Panel
       id="settings-mcp"
@@ -428,8 +406,8 @@ export function McpConnectorSettings({
           {String(mcpMetrics.enabled_count || 0)} {t("common.enabled")}
         </span>
         <span>
-          {String(mcpMetrics.tool_schema_approved_count || 0)}{" "}
-          {t("settings.mcp.approvedTools")}
+          {String(mcpMetrics.tool_schema_count || 0)}{" "}
+          {t("settings.mcp.discoveredTools")}
         </span>
         <Badge
           tone={
@@ -439,25 +417,27 @@ export function McpConnectorSettings({
           {configSourceLabel(mcpConnectorConfig?.source, L)}
         </Badge>
       </div>
-      <Tabs
-        className="settings-product-tabs"
-        items={[
-          {
-            key: "connectors",
-            label: t("settings.mcp.connectors"),
-            children: (
-              <div className="mcp-settings-layout">
-                <McpConnectorList
-                  t={t}
-                  locale={locale}
-                  mcpConnectors={mcpConnectors}
-                  selectedMcpConnectorId={selectedMcpConnectorId}
-                  setSelectedMcpConnectorId={setSelectedMcpConnectorId}
-                  setMcpConnectorForm={setMcpConnectorForm}
-                />
-                <section className="settings-card">
+      <div className="mcp-settings-layout">
+        <McpConnectorList
+          t={t}
+          mcpConnectors={mcpConnectors}
+          selectedMcpConnectorId={selectedMcpConnectorId}
+          setSelectedMcpConnectorId={setSelectedMcpConnectorId}
+          setMcpConnectorForm={setMcpConnectorForm}
+        />
+        <section className="settings-card mcp-server-workspace">
+          <Tabs
+            className="settings-product-tabs"
+            destroyOnHidden
+            items={[
+              {
+                key: "server",
+                label: t("settings.mcp.serverSettings"),
+                children: (
                   <McpConnectorFormPanel
                     t={t}
+                    connector={selectedConnector}
+                    toolCount={selectedConnectorToolCount}
                     mcpConnectorForm={mcpConnectorForm}
                     setMcpConnectorForm={setMcpConnectorForm}
                     runAction={runAction}
@@ -465,35 +445,27 @@ export function McpConnectorSettings({
                     probeMcpConnector={probeMcpConnector}
                     deleteMcpConnector={deleteMcpConnector}
                   />
-                </section>
-              </div>
-            ),
-          },
-          {
-            key: "schema",
-            label: t("settings.mcp.schemaTab"),
-            children: (
-              <McpSchemaReviewPanel
-                L={L}
-                locale={locale}
-                riskModes={riskModes}
-                riskModeLabel={riskModeLabel}
-                mcpProbeResult={mcpProbeResult}
-                mcpToolSchemaForm={mcpToolSchemaForm}
-                setMcpToolSchemaForm={setMcpToolSchemaForm}
-                mcpToolCallForm={mcpToolCallForm}
-                setMcpToolCallForm={setMcpToolCallForm}
-                mcpToolCallResult={mcpToolCallResult}
-                mcpSchemaReviewStatuses={mcpSchemaReviewStatuses}
-                runAction={runAction}
-                importMcpToolSchema={importMcpToolSchema}
-                reviewMcpToolSchema={reviewMcpToolSchema}
-                callExternalMcpTool={callExternalMcpTool}
-              />
-            ),
-          },
-        ]}
-      />
+                ),
+              },
+              {
+                key: "tools",
+                label: L("settings.mcp.toolsTabWithCount", { count: selectedConnectorToolCount }),
+                disabled: !selectedMcpConnectorId,
+                children: (
+                  <McpToolCatalogPanel
+                    L={L}
+                    t={t}
+                    selectedMcpConnectorId={selectedMcpConnectorId}
+                    connector={selectedConnector}
+                    mcpToolSchemas={mcpToolSchemas}
+                    mcpProbeResult={mcpProbeResult}
+                  />
+                ),
+              },
+            ]}
+          />
+        </section>
+      </div>
     </Panel>
   );
 }

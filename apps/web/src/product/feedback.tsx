@@ -23,9 +23,11 @@ export function useActionFeedback(): ActionFeedback {
     },
     error(text) {
       notification.error({
+        key: "netsec-action-error",
         title: L("generated.actionFailed"),
         description: text,
         placement: "topRight",
+        duration: 0,
       });
     },
     info(text) {

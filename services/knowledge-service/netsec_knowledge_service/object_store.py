@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import os
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Protocol
 from uuid import uuid4
@@ -16,6 +17,15 @@ class KnowledgeObjectRef:
     content_type: str
 
 
+@dataclass(frozen=True, slots=True)
+class KnowledgeStoredObject:
+    uri: str
+    namespace: str
+    sha256: str
+    byte_size: int
+    last_modified: datetime
+
+
 class KnowledgeObjectStore(Protocol):
     """Immutable content-addressed storage for uploaded and derived documents."""
 
@@ -24,6 +34,10 @@ class KnowledgeObjectStore(Protocol):
     def read_bytes(self, uri: str) -> bytes: ...
 
     def exists(self, uri: str) -> bool: ...
+
+    def list_objects(self) -> tuple[KnowledgeStoredObject, ...]: ...
+
+    def delete(self, uri: str) -> None: ...
 
 
 class LocalContentAddressedObjectStore:
@@ -57,6 +71,40 @@ class LocalContentAddressedObjectStore:
             return self._path_for_uri(uri).is_file()
         except ValueError:
             return False
+
+    def list_objects(self) -> tuple[KnowledgeStoredObject, ...]:
+        if not self.root.exists():
+            return ()
+        objects: list[KnowledgeStoredObject] = []
+        for path in self.root.glob("*/sha256/*/*"):
+            if not path.is_file() or len(path.name) != 64:
+                continue
+            digest = path.name.lower()
+            if any(char not in "0123456789abcdef" for char in digest):
+                continue
+            namespace = _safe_namespace(path.parents[2].name)
+            stat = path.stat()
+            objects.append(
+                KnowledgeStoredObject(
+                    uri=f"cas://{namespace}/sha256/{digest}",
+                    namespace=namespace,
+                    sha256=digest,
+                    byte_size=int(stat.st_size),
+                    last_modified=datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc),
+                )
+            )
+        return tuple(sorted(objects, key=lambda item: item.uri))
+
+    def delete(self, uri: str) -> None:
+        path = self._path_for_uri(uri)
+        path.unlink(missing_ok=True)
+        for parent in (path.parent, path.parent.parent, path.parent.parent.parent):
+            if parent == self.root:
+                break
+            try:
+                parent.rmdir()
+            except OSError:
+                break
 
     def _path_for_uri(self, uri: str) -> Path:
         prefix = "cas://"
@@ -142,6 +190,49 @@ class S3KnowledgeObjectStore:
             return True
         except Exception:
             return False
+
+    def list_objects(self) -> tuple[KnowledgeStoredObject, ...]:
+        base_prefix = f"{self.prefix}/" if self.prefix else ""
+        token: str | None = None
+        objects: list[KnowledgeStoredObject] = []
+        while True:
+            request: dict[str, object] = {"Bucket": self.bucket, "Prefix": base_prefix}
+            if token:
+                request["ContinuationToken"] = token
+            response = self.client.list_objects_v2(**request)
+            for item in response.get("Contents", ()):
+                key = str(item.get("Key") or "")
+                relative = key[len(base_prefix) :] if key.startswith(base_prefix) else ""
+                parts = relative.split("/")
+                if len(parts) != 4 or parts[1] != "sha256" or len(parts[3]) != 64:
+                    continue
+                digest = parts[3].lower()
+                if any(char not in "0123456789abcdef" for char in digest):
+                    continue
+                modified = item.get("LastModified")
+                if not isinstance(modified, datetime):
+                    modified = datetime.now(timezone.utc)
+                elif modified.tzinfo is None:
+                    modified = modified.replace(tzinfo=timezone.utc)
+                objects.append(
+                    KnowledgeStoredObject(
+                        uri=f"s3://{self.bucket}/{key}",
+                        namespace=_safe_namespace(parts[0]),
+                        sha256=digest,
+                        byte_size=int(item.get("Size") or 0),
+                        last_modified=modified,
+                    )
+                )
+            if not response.get("IsTruncated"):
+                break
+            token = str(response.get("NextContinuationToken") or "") or None
+            if token is None:
+                break
+        return tuple(sorted(objects, key=lambda item: item.uri))
+
+    def delete(self, uri: str) -> None:
+        bucket, key = self._parse_uri(uri)
+        self.client.delete_object(Bucket=bucket, Key=key)
 
     def _key(self, namespace: str, digest: str) -> str:
         return "/".join(

@@ -173,7 +173,13 @@ class AgentWorkerDaemon:
                         # but only the graph-released `ready` node is eligible
                         # for the production worker.
                         include_planned=False,
-                        heartbeat_enabled=True,
+                        # The embedded daemon already exposes its live state
+                        # through /system/status.  Emitting runner lifecycle
+                        # events for every bounded empty poll produced two
+                        # durable heartbeats per poll and drowned the product
+                        # event stream. External long-lived workers keep their
+                        # own heartbeats; the in-process scheduler does not.
+                        heartbeat_enabled=False,
                         persistent_runner=True,
                         reason="embedded product Agent worker daemon",
                     ),
@@ -213,9 +219,36 @@ class AgentWorkerDaemon:
             )
 
     def _continue_authoritative_graphs(self, client: UrlLibJsonHttpClient, *, engagement_id: str, tasks: tuple[Any, ...]) -> None:
-        host_run_ids = {str(task.host_run_id) for task in tasks if str(task.host_run_id)}
+        if not tasks:
+            return
+
+        # ``host_run_id`` is a target binding, not a graph-owner marker.  The
+        # global Evidence Judge and Skill Distiller are deliberately bound to
+        # a Host run too, while only tasks carrying ``host_stage_node`` belong
+        # to the Host subgraph.  Classifying by the run id made those global
+        # tasks advance the Host graph and left the main graph stale.
+        runtime = client.get_json(
+            f"/engagements/{quote(engagement_id, safe='')}/agent-runtime"
+        )
+        runtime_tasks = runtime.get("tasks") if isinstance(runtime, dict) else []
+        task_rows = {
+            str(item.get("task_id") or ""): item
+            for item in runtime_tasks
+            if isinstance(item, dict) and str(item.get("task_id") or "")
+        } if isinstance(runtime_tasks, list) else {}
+
+        completed_rows = tuple(
+            task_rows.get(str(getattr(task, "task_id", "") or ""), {})
+            for task in tasks
+        )
+        host_run_ids = {
+            str(row.get("host_run_id") or "")
+            for row in completed_rows
+            if _is_host_graph_runtime_task(row) and str(row.get("host_run_id") or "")
+        }
+        completed_host_graph = False
         for run_id in sorted(host_run_ids):
-            client.post_json(
+            host_graph = client.post_json(
                 f"/engagements/{quote(engagement_id, safe='')}/host-runs/{quote(run_id, safe='')}/agent-framework:run",
                 {
                     "actor_id": "embedded_agent_worker",
@@ -230,22 +263,27 @@ class AgentWorkerDaemon:
                     "reason": "continue Host LangGraph after production LLM tool-loop result",
                 },
             )
+            completed_host_graph = completed_host_graph or str(host_graph.get("status") or "") == "completed"
 
-        global_lineages = {
-            (str(task.mission_id), str(task.conversation_id), str(task.graph_run_id))
-            for task in tasks
-            if not str(task.host_run_id) and str(task.mission_id)
-        }
-        for mission_id, conversation_id, graph_run_id in sorted(global_lineages):
+        completed_global_task = any(_is_global_graph_runtime_task(row) for row in completed_rows)
+        # One graph continuation represents a completed worker generation,
+        # not an individual worker report.  Wait until every global task in
+        # the current generation is terminal before asking LangGraph to
+        # refresh facts and materialize the next generation.  Previously each
+        # single Stage 1 result replayed the whole graph, recreated work for a
+        # partially updated asset set, and flooded the event stream.
+        global_generation_pending = any(
+            _is_global_graph_runtime_task(row)
+            and str(row.get("status") or "").strip().lower() != "completed"
+            for row in task_rows.values()
+        )
+        if (completed_global_task and not global_generation_pending) or completed_host_graph:
             client.post_json(
                 f"/engagements/{quote(engagement_id, safe='')}/agent-framework/graph:run",
                 {
                     "actor_id": "embedded_agent_worker",
                     "max_nodes": 24,
                     "require_langgraph": True,
-                    "mission_id": mission_id,
-                    "conversation_id": conversation_id,
-                    "graph_run_id": graph_run_id,
                     "handler_mode": "production_plan",
                     "reason": "continue authoritative LangGraph after production LLM tool-loop result",
                 },
@@ -260,3 +298,22 @@ class AgentWorkerDaemon:
     def _state_value(self, key: str) -> int:
         with self._lock:
             return int(getattr(self._state, key, 0) or 0)
+
+
+def _runtime_task_metadata(task: dict[str, Any]) -> dict[str, Any]:
+    value = task.get("metadata")
+    return value if isinstance(value, dict) else {}
+
+
+def _is_host_graph_runtime_task(task: dict[str, Any]) -> bool:
+    metadata = _runtime_task_metadata(task)
+    return bool(str(metadata.get("host_stage_node") or "").strip())
+
+
+def _is_global_graph_runtime_task(task: dict[str, Any]) -> bool:
+    metadata = _runtime_task_metadata(task)
+    return (
+        str(metadata.get("source") or "").strip() == "agent_framework_service_handler"
+        and bool(str(metadata.get("graph_node_id") or "").strip())
+        and not _is_host_graph_runtime_task(task)
+    )

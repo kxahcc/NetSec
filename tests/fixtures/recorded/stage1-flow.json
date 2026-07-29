@@ -1,0 +1,108 @@
+{
+  "schema_version": "netsec.recorded_llm_replay/1",
+  "name": "stage1-product-flow",
+  "turns": [
+    {
+      "match": {"worker_kind": "passive_recon"},
+      "content": {
+        "status": "completed",
+        "summary": "已基于授权目标完成被动资产发现，并保留来源引用。",
+        "next_action": "继续进行 DNS、归属和 Web 攻击面分析。",
+        "asset_discoveries": [
+          {"asset_type": "root_domain", "value": "localhost", "source_id": "recorded-operator-scope", "source_type": "operator_scope", "source_uri": "http://127.0.0.1:8000/health", "risk_flags": []},
+          {"asset_type": "url", "value": "http://127.0.0.1:8000/health", "source_id": "recorded-local-health", "source_type": "passive_osint", "source_uri": "http://127.0.0.1:8000/health", "risk_flags": []}
+        ],
+        "evidence_judgements": [],
+        "failure_attribution": {},
+        "repair_actions": []
+      }
+    },
+    {
+      "match": {"worker_kind": "dns_ownership"},
+      "content": {
+        "status": "completed",
+        "summary": "已完成 DNS、归属边界和本地验收目标核对。",
+        "next_action": "进入 Web Surface 评估。",
+        "evidence_judgements": [],
+        "failure_attribution": {},
+        "repair_actions": []
+      }
+    },
+    {
+      "match": {"worker_kind": "web_surface"},
+      "content": {
+        "status": "completed",
+        "summary": "已形成授权目标的 Web/API Surface 结构化评估。",
+        "next_action": "识别技术栈并进行安全验证。",
+        "web_assessment": {
+          "web_surface": {
+            "urls": ["http://127.0.0.1:8000/health"],
+            "observed_paths": ["/health", "/docs"],
+            "api_endpoints": ["/health"],
+            "admin_interfaces": [],
+            "login_interfaces": [],
+            "exposure_signals": ["NetSec control-plane health endpoint"],
+            "technologies": ["FastAPI"],
+            "waf": "none observed",
+            "cdn": "none observed",
+            "services": ["http:8000"],
+            "service_observations": [],
+            "screenshots": []
+          },
+          "relations": [],
+          "candidate_findings": [{"finding_id": "candidate:local-health-surface", "title": "本地健康检查服务可进行有界 Host 验证", "category": "service_validation", "severity_signal": "info", "stage_cap": "l3_candidate", "evidence_refs": []}],
+          "evidence_refs": []
+        },
+        "evidence_judgements": [],
+        "failure_attribution": {},
+        "repair_actions": []
+      }
+    },
+    {
+      "match": {"worker_kind": "technology_waf"},
+      "content": {
+        "status": "completed",
+        "summary": "已识别 FastAPI 服务，未观察到 CDN 或 WAF。",
+        "next_action": "完成 Stage 1 安全验证并等待用户选择资产。",
+        "web_assessment": {
+          "web_surface": {"urls": ["http://127.0.0.1:8000/health"], "observed_paths": ["/health"], "api_endpoints": ["/health"], "admin_interfaces": [], "login_interfaces": [], "exposure_signals": ["JSON health response"], "technologies": ["FastAPI"], "waf": "none observed", "cdn": "none observed", "services": ["http:8000"], "service_observations": [], "screenshots": []},
+          "relations": [],
+          "candidate_findings": [],
+          "evidence_refs": []
+        },
+        "evidence_judgements": [],
+        "failure_attribution": {},
+        "repair_actions": []
+      }
+    },
+    {
+      "match": {"worker_kind": "safe_validation"},
+      "content": {
+        "status": "completed",
+        "summary": "已完成非破坏性 Stage 1 验证，结论保持为候选项。",
+        "next_action": "由用户批准资产并创建独立 Host Mission。",
+        "web_assessment": {
+          "web_surface": {"urls": ["http://127.0.0.1:8000/health"], "observed_paths": ["/health"], "api_endpoints": ["/health"], "admin_interfaces": [], "login_interfaces": [], "exposure_signals": ["health endpoint reachable"], "technologies": ["FastAPI"], "waf": "none observed", "cdn": "none observed", "services": ["http:8000"], "service_observations": [], "screenshots": []},
+          "relations": [],
+          "candidate_findings": [{"finding_id": "candidate:bounded-host-validation", "title": "目标已准备进行有界 Host 验证", "category": "bounded_host_validation", "severity_signal": "info", "stage_cap": "l3_candidate", "evidence_refs": []}],
+          "evidence_refs": []
+        },
+        "evidence_judgements": [],
+        "failure_attribution": {},
+        "repair_actions": []
+      }
+    },
+    {
+      "match": {"worker_kind": "knowledge_retriever"},
+      "content": {"status": "completed", "summary": "已检索相关 Knowledge；其来源标记为 knowledge，不作为现场证据。", "next_action": "由当前 Agent 结合现场观察决策。", "evidence_judgements": [], "failure_attribution": {}, "repair_actions": []}
+    },
+    {
+      "match": {"worker_kind": "skill_loader"},
+      "content": {"status": "completed", "summary": "已按 description 检索启用的 Skills，并按需加载相关内容。", "next_action": "继续当前任务，Skills 仅作为流程上下文。", "evidence_judgements": [], "failure_attribution": {}, "repair_actions": []}
+    },
+    {
+      "match": {"worker_kind": "host_handoff"},
+      "content": {"status": "completed", "summary": "已为用户选择的目标创建隔离的 Host Handoff。", "next_action": "等待用户批准 Host Mission 启动。", "evidence_judgements": [], "failure_attribution": {}, "repair_actions": []}
+    }
+  ]
+}

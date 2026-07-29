@@ -13,6 +13,7 @@ export function SessionControlCard({
   selectedRuntimeSession,
   focusTask,
   waitingForUser,
+  executionReady,
   operations,
   onPause,
   onContinue,
@@ -22,6 +23,7 @@ export function SessionControlCard({
   selectedRuntimeSession: AgentRuntimeSession | null;
   focusTask: AgentRuntimeTask | null;
   waitingForUser: boolean;
+  executionReady: boolean;
   operations: Set<string>;
   currentEngagementId: string;
   onPause: () => void;
@@ -35,8 +37,8 @@ export function SessionControlCard({
     waitingForUser,
   });
   const capabilities = getSessionControlCapabilities(selectedRuntimeSession, operations);
-  const canPause = !waitingForUser && capabilities.canPause;
-  const canContinue = !waitingForUser && capabilities.canContinue;
+  const canPause = executionReady && !waitingForUser && capabilities.canPause;
+  const canContinue = executionReady && !waitingForUser && capabilities.canContinue;
   const canFork = capabilities.canFork;
 
   return (
@@ -45,17 +47,21 @@ export function SessionControlCard({
         <div>
           <p className="eyebrow">{L("generated.taskControls")}</p>
           <h3>
-            {waitingForUser
-              ? L("generated.reviewDecisionOrFork")
-              : L("generated.pauseContinueOrFork")}
+            {!executionReady
+              ? L("generated.configureTheModel")
+              : waitingForUser
+                ? L("generated.reviewDecisionOrFork")
+                : L("generated.pauseContinueOrFork")}
           </h3>
         </div>
-        <Badge tone={sessionStatus ? runtimeTaskTone(sessionStatus) : "neutral"}>
-          {sessionStatus ? statusLabel(sessionStatus, L) : L("generated.notStarted.0537d507")}
+        <Badge tone={!executionReady ? "warn" : sessionStatus ? runtimeTaskTone(sessionStatus) : "neutral"}>
+          {!executionReady ? L("generated.required") : sessionStatus ? statusLabel(sessionStatus, L) : L("generated.notStarted.0537d507")}
         </Badge>
       </div>
       <div className="inspector-actions">
-        {waitingForUser ? (
+        {!executionReady ? (
+          <Button disabled>{L("generated.configureTheModel")}</Button>
+        ) : waitingForUser ? (
           <Button disabled>{L("generated.reviewTheDecisionAbove")}</Button>
         ) : canContinue ? (
           <Button type="primary" icon={<PlayCircleOutlined />} onClick={onContinue}>{L("generated.continue.3dc93754")}</Button>

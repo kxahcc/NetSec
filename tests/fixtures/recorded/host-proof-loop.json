@@ -1,0 +1,252 @@
+{
+  "schema_version": "netsec.recorded_llm_replay/1",
+  "name": "host-proof-loop-with-target-observations",
+  "turns": [
+    {
+      "match": {"node_id": "host_context_bootstrap"},
+      "content": {
+        "status": "completed",
+        "summary": "Host 上下文已按授权范围、Knowledge、Skills 与现有证据完成装配。",
+        "next_action": "进入 L1 服务复核。",
+        "evidence_judgements": [],
+        "failure_attribution": {},
+        "repair_actions": []
+      }
+    },
+    {
+      "match": {"node_id": "l1_service_recheck"},
+      "content": {
+        "status": "completed",
+        "summary": "已建立当前 Host 的服务复核基线。",
+        "next_action": "生成可验证的漏洞假设。",
+        "evidence_judgements": [],
+        "failure_attribution": {},
+        "repair_actions": []
+      }
+    },
+    {
+      "match": {"node_id": "l2_hypothesis_generation"},
+      "content": {
+        "status": "completed",
+        "summary": "已形成边界明确的 HTTP 服务验证假设与工作单。",
+        "next_action": "执行 L3 安全验证。",
+        "hypothesis_refs": ["hypothesis:recorded-http-service"],
+        "work_order_refs": ["work_order:recorded-http-validation"],
+        "hypotheses": [{"id": "hypothesis:recorded-http-service", "title": "HTTP 服务可达性验证", "rationale": "Stage 1 已批准该服务。"}],
+        "work_orders": [{"id": "work_order:recorded-http-validation", "objective": "采集目标绑定的 HTTP 响应。", "validation_strategy": "使用低风险 GET 请求。"}],
+        "evidence_judgements": [],
+        "failure_attribution": {},
+        "repair_actions": []
+      }
+    },
+    {
+      "match": {"node_id": "l3_safe_validation"},
+      "content": "通过真实 Tool Runtime 对本地验收目标执行低风险 HTTP 探测。",
+      "tool_calls": [{
+        "id": "l3-recorded-http-probe",
+        "tool_id": "tool_call",
+        "arguments": {
+          "tool_id": "curl_http_probe",
+          "arguments": {"url": "{control_plane_url}/health", "method": "GET", "service": "http"},
+          "reason": "采集 L3 目标绑定 HTTP 观察。"
+        }
+      }]
+    },
+    {
+      "match": {"node_id": "l3_safe_validation"},
+      "content": {
+        "status": "completed",
+        "summary": "L3 已取得目标绑定的 HTTP 响应观察。",
+        "next_action": "比较最小风险 PoC 策略。",
+        "l3_candidate_refs": ["candidate:recorded-http-service"],
+        "evidence_ref_ids": ["{last_observation_evidence_id}"],
+        "evidence_judgements": [{"level": "l3_candidate", "status": "accepted", "information_source": "observation", "evidence_id": "{last_observation_evidence_id}"}],
+        "failure_attribution": {},
+        "repair_actions": []
+      }
+    },
+    {
+      "match": {"node_id": "poc_strategy_selection"},
+      "content": {
+        "status": "completed",
+        "summary": "已选择可回退且需人工确认的验证策略。",
+        "next_action": "进入高风险人工确认。",
+        "poc_strategy_refs": ["poc_strategy:recorded-bounded-http"],
+        "poc_strategies": [{"id": "poc_strategy:recorded-bounded-http", "tool": "curl_http_probe", "safety_gate": "manual_review"}],
+        "evidence_judgements": [],
+        "failure_attribution": {},
+        "repair_actions": []
+      }
+    },
+    {
+      "match": {"node_id": "command_primitive_verification"},
+      "content": "在批准后重新采集目标侧回读，避免复用过期观察。",
+      "tool_calls": [{
+        "id": "command-recorded-http-probe",
+        "tool_id": "tool_call",
+        "arguments": {
+          "tool_id": "curl_http_probe",
+          "arguments": {"url": "{control_plane_url}/health", "method": "GET", "service": "http"},
+          "reason": "采集 Command Primitive 回读观察。"
+        }
+      }]
+    },
+    {
+      "match": {"node_id": "command_primitive_verification"},
+      "content": {
+        "status": "completed",
+        "summary": "Command Primitive 已绑定目标侧回读。",
+        "next_action": "进入 L4 控制验证。",
+        "command_primitive_refs": ["command_primitive:recorded-readback"],
+        "command_primitives": [{"id": "command_primitive:recorded-readback", "proof_type": "readback", "evidence_ref": "{last_observation_evidence_id}"}],
+        "evidence_ref_ids": ["{last_observation_evidence_id}"],
+        "evidence_judgements": [{"level": "command_primitive", "status": "accepted", "information_source": "observation", "evidence_id": "{last_observation_evidence_id}"}],
+        "failure_attribution": {},
+        "repair_actions": []
+      }
+    },
+    {
+      "match": {"node_id": "l4_control_validation"},
+      "content": "重新采集目标响应，形成 L4 前后对照。",
+      "tool_calls": [{
+        "id": "l4-recorded-http-probe",
+        "tool_id": "tool_call",
+        "arguments": {
+          "tool_id": "curl_http_probe",
+          "arguments": {"url": "{control_plane_url}/health", "method": "GET", "service": "http"},
+          "reason": "采集 L4 控制验证观察。"
+        }
+      }]
+    },
+    {
+      "match": {"node_id": "l4_control_validation"},
+      "content": {
+        "status": "completed",
+        "summary": "L4 控制验证已绑定目标观察。",
+        "next_action": "进入有界 L5 影响验证。",
+        "l4_control_refs": ["l4_control:recorded-http-channel"],
+        "control_validations": [{"id": "l4_control:recorded-http-channel", "control_channel": "bounded HTTP readback", "evidence_ref": "{last_observation_evidence_id}"}],
+        "evidence_ref_ids": ["{last_observation_evidence_id}"],
+        "evidence_judgements": [{"level": "l4_control", "status": "accepted", "information_source": "observation", "evidence_id": "{last_observation_evidence_id}"}],
+        "failure_attribution": {},
+        "repair_actions": []
+      }
+    },
+    {
+      "match": {"node_id": "l5_impact_validation"},
+      "content": "执行无状态改变的边界验收请求，采集 L5 停止条件所需观察。",
+      "tool_calls": [{
+        "id": "l5-recorded-http-probe",
+        "tool_id": "tool_call",
+        "arguments": {
+          "tool_id": "curl_http_probe",
+          "arguments": {"url": "{control_plane_url}/health", "method": "GET", "service": "http"},
+          "reason": "采集 L5 有界影响观察。"
+        }
+      }]
+    },
+    {
+      "match": {"node_id": "l5_impact_validation"},
+      "content": {
+        "status": "completed",
+        "summary": "L5 已在无状态改变条件下完成边界验证并停止主动测试。",
+        "next_action": "进入 Evidence Judge。",
+        "l5_impact_refs": ["l5_impact:recorded-bounded-http"],
+        "impact_validations": [{"id": "l5_impact:recorded-bounded-http", "impact_type": "bounded_http_readback", "before_after_evidence_ref": "{last_observation_evidence_id}"}],
+        "evidence_ref_ids": ["{last_observation_evidence_id}"],
+        "evidence_judgements": [{"level": "l5_impact", "status": "accepted", "information_source": "observation", "evidence_id": "{last_observation_evidence_id}"}],
+        "failure_attribution": {},
+        "repair_actions": []
+      }
+    },
+    {
+      "match": {"node_id": "host_evidence_judge"},
+      "content": {
+        "status": "completed",
+        "summary": "Evidence Judge 已核对目标绑定、信息来源和结论等级。",
+        "next_action": "进入报告恢复。",
+        "evidence_ref_ids": ["{first_input_evidence_id}"],
+        "evidence_judgements": [{"level": "l5_impact", "status": "accepted", "information_source": "observation", "evidence_id": "{first_input_evidence_id}"}],
+        "failure_attribution": {},
+        "repair_actions": []
+      }
+    },
+    {
+      "match": {"node_id": "host_repair_reflection"},
+      "content": {
+        "status": "completed",
+        "summary": "Reflection 未发现需要自动重试的证据缺口。",
+        "next_action": "生成报告恢复状态。",
+        "failure_attribution": {},
+        "failure_attribution_refs": [],
+        "repair_actions": [],
+        "checkpoint_refs": []
+      }
+    },
+    {
+      "match": {"node_id": "host_report_recovery"},
+      "content": {
+        "status": "completed",
+        "summary": "已汇总 Host 证据、检查点和报告输入。",
+        "next_action": "审核报告草稿与经验 Skill 草稿。",
+        "evidence_ref_ids": ["{first_input_evidence_id}"],
+        "evidence_judgements": [],
+        "failure_attribution": {},
+        "repair_actions": ["review_report_draft", "review_skill_draft"]
+      }
+    },
+    {
+      "match": {"worker_kind": "evidence_judge"},
+      "content": {
+        "status": "completed",
+        "summary": "统一 Evidence Judge 已完成证据分级和引用核对。",
+        "next_action": "生成报告与经验 Skill 草稿。",
+        "evidence_ref_ids": ["{first_input_evidence_id}"],
+        "evidence_judgements": [{"level": "l5_impact", "status": "accepted", "information_source": "observation", "evidence_id": "{first_input_evidence_id}"}],
+        "failure_attribution": {},
+        "repair_actions": []
+      }
+    },
+    {
+      "match": {"worker_kind": "skill_distiller"},
+      "content": {
+        "status": "completed",
+        "summary": "已从成功路径和证据标准生成脱敏的测试经验 Skill 草稿。",
+        "next_action": "交由 Reviewer 与用户审核。",
+        "skill_draft": {
+          "name": "bounded-http-host-validation",
+          "title": "有界 HTTP Host 验证流程",
+          "summary": "复用目标绑定观察、人工确认与 Evidence Judge 分级的 Host 验证流程。",
+          "technologies": ["HTTP"],
+          "services": ["http"],
+          "vulnerability_families": ["service-validation"],
+          "reasoning_steps": ["确认授权边界", "建立假设", "采集目标观察", "人工确认", "证据分级"],
+          "tool_sequence": ["curl_http_probe"],
+          "failure_repairs": ["证据不足时回到最近检查点重新采集目标观察"],
+          "negative_lessons": ["工具调用成功不等于漏洞验证成功"],
+          "evidence_requirements": ["结论必须绑定目标侧原始观察"],
+          "scope_constraints": ["仅用于已批准 Scope"],
+          "tags": ["http", "host", "evidence"],
+          "source_observation_refs": ["{first_input_evidence_id}"]
+        },
+        "distillation_basis": {"successful_path_refs": ["{first_input_evidence_id}"], "failed_path_refs": [], "generalization_rationale": "流程不依赖具体目标、密钥或固定命令。"},
+        "evidence_judgements": [],
+        "failure_attribution": {},
+        "repair_actions": []
+      }
+    },
+    {
+      "match": {"worker_kind": "skill_reviewer"},
+      "content": {
+        "status": "completed",
+        "summary": "Reviewer 已完成证据链、泛化、脱敏与 Scope 检查。",
+        "next_action": "等待用户在 Skills 页面决定是否发布。",
+        "skill_name": "bounded-http-host-validation",
+        "review_verdict": {"decision": "approve", "confidence": 0.96, "generalizable": true, "evidence_trace_complete": true, "target_redacted": true, "secret_free": true, "scope_safe": true, "issues": [], "suggested_changes": [], "failure_lessons_preserved": true, "rationale": "草稿保留了证据要求与失败教训，且不含目标特定数据。"},
+        "evidence_judgements": [],
+        "failure_attribution": {},
+        "repair_actions": []
+      }
+    }
+  ]
+}

@@ -25,6 +25,7 @@ import type {
   Mission,
   MissionDetailResponse,
   EngagementResponse,
+  EngagementSummary,
   OperatorIntakeCommitResponse,
   OperatorIntakePlan,
   QuotaAdjustmentResponse,
@@ -103,6 +104,32 @@ export function useEngagementWorkflowActions({
     resetEngagementWorkspace,
     setAgentRuntime,
   } = remoteState;
+
+  function cacheNewEngagement(
+    engagement: EngagementResponse,
+    phase: string,
+    readyForHandoff: boolean,
+    metrics: Record<string, string | number | boolean> = {},
+  ) {
+    const summary: EngagementSummary = {
+      ...engagement,
+      current_phase: phase,
+      ready_for_handoff: readyForHandoff,
+      metrics,
+    };
+    queryClient.setQueryData<{ engagements: EngagementSummary[] }>(
+      netsecQueryKeys.global.engagements,
+      (current) => {
+        const existing = current?.engagements || [];
+        return {
+          engagements: [
+            ...existing.filter((item) => item.engagement_id !== summary.engagement_id),
+            summary,
+          ],
+        };
+      },
+    );
+  }
 
   function startNewConversation() {
     resetEngagementWorkspace();
@@ -233,8 +260,18 @@ export function useEngagementWorkflowActions({
       "operator",
       "archive conversation from Web UI",
     )) as ConversationArchiveResponse;
-    await queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.conversations });
-    await refreshGlobal();
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.conversations, exact: true }),
+      queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.missions, exact: true }),
+      queryClient.invalidateQueries({
+        queryKey: netsecQueryKeys.engagement.conversations(conversation.engagement_id),
+        exact: true,
+      }),
+      queryClient.invalidateQueries({
+        queryKey: netsecQueryKeys.engagement.missions(conversation.engagement_id),
+        exact: true,
+      }),
+    ]);
     if (payload.conversation_id === localState.selectedConversationId) {
       startNewConversation();
     }
@@ -254,15 +291,23 @@ export function useEngagementWorkflowActions({
 
   async function afterMutation(message: string) {
     setNotice(message);
-    await queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.root });
-    await refreshGlobal();
     if (currentEngagementId) {
-      await queryClient.invalidateQueries({ queryKey: netsecQueryKeys.engagement.root(currentEngagementId) });
-      await refreshEngagement(currentEngagementId);
-      if (selectedHostRunId) {
-        await loadHostRunRecovery(currentEngagementId, selectedHostRunId);
-      }
+      // The mutation response is already durable. Keep the button responsive
+      // and reconcile the wider task projection without holding the action in
+      // a loading state behind unrelated telemetry requests.
+      void (async () => {
+        await refreshEngagement(currentEngagementId, { silent: true });
+        if (selectedHostRunId) {
+          await loadHostRunRecovery(currentEngagementId, selectedHostRunId);
+        }
+      })().catch((error) => {
+        setNotice(
+          `${L("generated.refreshEngagementFailed")}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      });
+      return;
     }
+    await refreshGlobal();
   }
 
   function applyIntakePlanToManualForm(plan: OperatorIntakePlan) {
@@ -348,6 +393,12 @@ export function useEngagementWorkflowActions({
       return;
     }
     setOperatorIntakePlan(payload.plan);
+    cacheNewEngagement(
+      payload.engagement,
+      payload.flow_state.current_phase,
+      payload.flow_state.ready_for_handoff,
+      payload.flow_state.metrics,
+    );
     setCurrentEngagementId(payload.engagement.engagement_id);
     setSelectedMissionId(payload.mission_id);
     setSelectedConversationId(payload.conversation_id);
@@ -418,6 +469,7 @@ export function useEngagementWorkflowActions({
       asns: csv(engagementForm.asns),
       risk_mode: engagementForm.riskMode,
     })) as EngagementResponse;
+    cacheNewEngagement(payload, "scope_confirmation", false);
     setCurrentEngagementId(payload.engagement_id);
     setNotice(L("generated.createdEngagement", { value1: payload.engagement_id }));
     await refreshGlobal();

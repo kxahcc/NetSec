@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import urlsplit
 
 from netsec_v2_contracts import Asset, AssetType
 
@@ -22,11 +23,12 @@ def stage2_ready_assets(
     assessment: Any | None,
 ) -> tuple[Asset, ...]:
     assessed_ids = _assessed_asset_ids(assessment)
-    return tuple(
+    ready = tuple(
         asset
         for asset in approved_assets
         if asset.asset_id in assessed_ids or is_direct_host_stage2_asset(asset)
     )
+    return _canonical_host_execution_assets(ready)
 
 
 def stage2_web_coverage_missing_assets(
@@ -45,3 +47,54 @@ def _assessed_asset_ids(assessment: Any | None) -> set[str]:
     if assessment is None:
         return set()
     return set(str(asset_id) for asset_id in getattr(assessment, "asset_ids", ()) or ())
+
+
+def _canonical_host_execution_assets(assets: tuple[Asset, ...]) -> tuple[Asset, ...]:
+    """Collapse multiple asset views of one concrete Host endpoint.
+
+    Asset discovery deliberately keeps URL and service records separate: a
+    URL carries path/Web context while a service is the executable host:port
+    boundary.  Stage 2 must not turn both records into duplicate Host Missions.
+    Prefer the service record for an identical endpoint and otherwise keep one
+    URL per endpoint; the discarded URL remains in the assessment/evidence
+    graph and is still injected into the handoff context.
+    """
+
+    winners: dict[tuple[str, int], Asset] = {}
+    for asset in assets:
+        endpoint = _host_endpoint(asset)
+        if endpoint is None:
+            continue
+        current = winners.get(endpoint)
+        if current is None or _host_asset_priority(asset) < _host_asset_priority(current):
+            winners[endpoint] = asset
+    winner_ids = {asset.asset_id for asset in winners.values()}
+    return tuple(
+        asset
+        for asset in assets
+        if _host_endpoint(asset) is None or asset.asset_id in winner_ids
+    )
+
+
+def _host_endpoint(asset: Asset) -> tuple[str, int] | None:
+    try:
+        if asset.asset_type is AssetType.URL:
+            parsed = urlsplit(asset.value)
+            host = (parsed.hostname or "").rstrip(".").lower()
+            if not host:
+                return None
+            port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+            return host, port
+        if asset.asset_type is AssetType.SERVICE:
+            parsed = urlsplit(asset.value if "://" in asset.value else f"//{asset.value}")
+            host = (parsed.hostname or "").rstrip(".").lower()
+            if not host or parsed.port is None:
+                return None
+            return host, parsed.port
+    except ValueError:
+        return None
+    return None
+
+
+def _host_asset_priority(asset: Asset) -> int:
+    return 0 if asset.asset_type is AssetType.SERVICE else 1

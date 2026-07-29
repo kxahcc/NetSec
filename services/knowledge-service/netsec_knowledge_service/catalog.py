@@ -4,9 +4,11 @@ import hashlib
 import difflib
 import json
 import re
+import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import yaml
 
@@ -175,6 +177,38 @@ class KnowledgeCatalogStore:
         if source.ttl_state() == "expired":
             raise FileNotFoundError(f"active knowledge source {source_id!r} is expired")
         return KnowledgeSourceDocumentResponse(source=source, chunks=chunks)
+
+    def managed_source_snapshot(self, source_id: str) -> tuple[KnowledgeSource, str]:
+        """Read a runtime-managed source regardless of lifecycle status."""
+
+        source, _chunks = self.registry.find_source(source_id, statuses=tuple(KnowledgeStatus))
+        path = self._managed_source_path(source)
+        return source, _read_body(path)
+
+    def remove_managed_source(self, source_id: str) -> tuple[KnowledgeSource, KnowledgeReindexResponse]:
+        """Remove a managed projection and rebuild every derived retrieval lane.
+
+        The source directory is first moved to a quarantine path. If the
+        authoritative SQL generation cannot be committed, it is restored so a
+        failed delete never silently drops the only readable projection.
+        """
+
+        source, _chunks = self.registry.find_source(source_id, statuses=tuple(KnowledgeStatus))
+        source_path = self._managed_source_path(source)
+        source_dir = source_path.parent
+        runtime_root = self.runtime_root.resolve()
+        trash_root = runtime_root.parent / f".{runtime_root.name}-trash"
+        trash_root.mkdir(parents=True, exist_ok=True)
+        quarantine = trash_root / f"{_safe_path_part(source.source_id)}-{uuid4().hex}"
+        source_dir.replace(quarantine)
+        try:
+            reindex = self.reindex()
+        except Exception:
+            source_dir.parent.mkdir(parents=True, exist_ok=True)
+            quarantine.replace(source_dir)
+            raise
+        shutil.rmtree(quarantine, ignore_errors=True)
+        return source, reindex
 
     def touch_source_freshness(
         self,
@@ -586,6 +620,17 @@ class KnowledgeCatalogStore:
 
     def _runtime_markdown_path(self, source_id: str) -> Path:
         return self.runtime_root / _safe_path_part(source_id) / "KNOWLEDGE.md"
+
+    def _managed_source_path(self, source: KnowledgeSource) -> Path:
+        if not source.path:
+            raise ValueError(f"knowledge source {source.source_id!r} has no editable path")
+        path = Path(source.path).resolve()
+        runtime_root = self.runtime_root.resolve()
+        if runtime_root != path.parent and runtime_root not in path.parents:
+            raise ValueError(f"knowledge source {source.source_id!r} is built-in and cannot be removed")
+        if path.name.upper() != "KNOWLEDGE.MD" or path.parent == runtime_root:
+            raise ValueError(f"knowledge source {source.source_id!r} is not a managed source package")
+        return path
 
     def _write_source(self, path: Path, source: KnowledgeSource, body: str) -> None:
         if path.exists():

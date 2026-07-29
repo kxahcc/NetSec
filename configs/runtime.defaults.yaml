@@ -60,7 +60,7 @@ system_defaults:
     ivfflat_probes: 10
   reranker:
     provider: disabled
-    model: bge-reranker-v2-m3
+    model: BAAI/bge-reranker-v2-m3
     base_url: http://127.0.0.1:8081
     api_path: /rerank
     auth_env:
@@ -164,50 +164,37 @@ tools:
 
 connectors:
   mcp:
+    schema_version: netsec.mcp_connectors/3
+    version: 3.0
+    description: External MCP servers with server-level approval and read-only discovered tool catalogs.
     enabled: true
     config_store: runtime/config/mcp-connectors.yaml
-    expose_to_llm_by_default: false
-    require_schema_review: true
+    require_server_approval: true
     servers:
       - id: github-security
         enabled: false
         transport: stdio
         command: [npx, -y, github-security-mcp@0.1.0]
-        allowed_agent_roles: [supervisor, web_asset_intelligence, host_pentest]
-        phases: [asset_discovery, web_surface_assessment, vulnerability_hypothesis, validation, report]
         risk_level: low
-        prompt_hint: Search public GitHub security context only after the operator reviews imported tool schemas.
-        notes: Optional CyberStrike-compatible connector. Probe, import and review concrete schemas in Web Settings before enabling or exposing it to an Agent.
-        expose_to_llm: false
-        require_schema_review: true
-        schema_review_status: not_started
-        approved_tool_names: []
+        prompt_hint: Search public GitHub security context only after the operator approves this MCP server.
+        notes: Optional connector. Probe its read-only tools/list catalog, then approve and enable the server as one trust boundary.
+        approval_status: pending
       - id: cve
         enabled: false
         transport: stdio
         command: [npx, -y, cve-mcp@0.2.0]
-        allowed_agent_roles: [supervisor, web_asset_intelligence, host_pentest]
-        phases: [web_surface_assessment, vulnerability_hypothesis, validation, report]
         risk_level: low
         prompt_hint: Retrieve public CVE context as Knowledge, never as target observation evidence.
-        notes: Optional CyberStrike-compatible connector. Probe, import and review concrete schemas in Web Settings before enabling or exposing it to an Agent.
-        expose_to_llm: false
-        require_schema_review: true
-        schema_review_status: not_started
-        approved_tool_names: []
+        notes: Optional connector. Probe its read-only tools/list catalog, then approve and enable the server as one trust boundary.
+        approval_status: pending
       - id: osint
         enabled: false
         transport: stdio
         command: [npx, -y, osint-mcp-server@0.2.0]
-        allowed_agent_roles: [supervisor, web_asset_intelligence]
-        phases: [asset_discovery, scope_confirmation, web_surface_assessment]
         risk_level: low
         prompt_hint: Use public OSINT only inside approved scope and retain source citations.
-        notes: Optional CyberStrike-compatible connector. Probe, import and review concrete schemas in Web Settings before enabling or exposing it to an Agent.
-        expose_to_llm: false
-        require_schema_review: true
-        schema_review_status: not_started
-        approved_tool_names: []
+        notes: Optional connector. Probe its read-only tools/list catalog, then approve and enable the server as one trust boundary.
+        approval_status: pending
     tools: []
 
 integrations:

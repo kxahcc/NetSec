@@ -18,7 +18,7 @@ Actual operator configuration is persisted outside Git:
 | --- | --- |
 | `runtime/config/system.json` | Database, Embedding, vector index, reranker, search index, graph database, and object storage |
 | `runtime/config/model-provider.json` | Default model route and per-role model routes |
-| `runtime/config/mcp-connectors.yaml` | External MCP connectors and reviewed tool schemas |
+| `runtime/config/mcp-connectors.yaml` | External MCP servers, server approval state, and read-only discovered tool catalogs |
 | `runtime/secrets/system.env` | Database/RAG/backend credentials |
 | `runtime/secrets/model-provider.env` | Model provider credentials |
 
@@ -29,7 +29,7 @@ Tool layers are intentionally separate:
 1. Agent built-ins such as `tool_search`, `tool_detail`, `resource_read`, `online_search`, and `tool_call` are implemented in code.
 2. Native adapters are declared in `tool-registry.yaml` and executed through ScopeGuard, PolicyEngine, Human Gate, parsers, and evidence envelopes.
 3. Kali binaries are discovered from `PATH` and known installation locations; an installed binary is not automatically treated as a reviewed callable adapter.
-4. External MCP connectors are user-managed runtime integrations. Their discovered schemas must be reviewed before they are exposed to the LLM.
+4. External MCP servers are user-managed runtime integrations. `tools/list` is a read-only catalog; approval applies to the complete server, so all current and newly discovered tools inherit the same trust decision.
 5. Skills are context packages, not Kali binaries or MCP tools. Knowledge retrieval is a platform service and its output remains distinct from target observations.
 
 ## Maintenance rules
@@ -44,4 +44,4 @@ Adding a native tool requires all of the following:
 4. A structured observation parser and artifact/evidence behavior.
 5. Registry schema, dry-run command construction, redaction, and policy tests.
 
-External MCP tools follow the connector discovery and schema-review flow instead. They must not be copied into `tool-registry.yaml`.
+External MCP tools follow server configuration, probe, catalog refresh, and server approval instead. They must not be copied into `tool-registry.yaml` or managed as individual approval records.

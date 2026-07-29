@@ -343,7 +343,7 @@ class WebSurfaceToolExecutionPolicy(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     allowed_binaries: tuple[str, ...] = (
-        "httpx",
+        "pd-httpx",
         "tlsx",
         "wafw00f",
         "cdncheck",
@@ -599,7 +599,12 @@ class WebSurfaceProbeWorker:
         failures: list[WebSurfaceCommandFailure] = []
         evidence_refs: list[EvidenceReference] = []
         tool_result_envelopes: list[ToolResultEnvelope] = []
-        surface_fragments: list[WebSurface] = [_surface_from_target(target)]
+        # A planned target is not an observed Web surface.  Only promote the
+        # target-derived URL/service shell after at least one command has
+        # actually succeeded; otherwise a missing local binary would make a
+        # completely failed run look handoff-ready.
+        surface_fragments: list[WebSurface] = []
+        has_successful_observation = False
         relation_hints: list[WebSurfaceRelationHint] = []
         findings: list[CandidateFinding] = []
         for command in commands:
@@ -653,9 +658,13 @@ class WebSurfaceProbeWorker:
                     agent_context=agent_context,
                 )
             )
-            surface_fragments.append(parsed.web_surface)
-            relation_hints.extend(parsed.relation_hints)
-            findings.extend(parsed.candidate_findings)
+            if result.exit_code == 0:
+                if not has_successful_observation:
+                    surface_fragments.append(_surface_from_target(target))
+                    has_successful_observation = True
+                surface_fragments.append(parsed.web_surface)
+                relation_hints.extend(parsed.relation_hints)
+                findings.extend(parsed.candidate_findings)
             warnings.extend(parsed.warnings)
         web_surface = _merge_web_surfaces(surface_fragments)
         relations = tuple(
@@ -1559,7 +1568,7 @@ def _commands_for_asset(
             yield WebSurfaceProbeCommand(
                 tool_name="httpx",
                 asset_id=asset.asset_id,
-                argv=("httpx", "-u", url, "-json", "-silent", "-title", "-tech-detect", "-status-code", "-location"),
+                argv=("pd-httpx", "-u", url, "-json", "-silent", "-title", "-tech-detect", "-status-code", "-location"),
                 evidence_hint=f"web-surface://{asset.asset_id}/httpx/{url}",
             )
     if profile.include_tlsx and host and _tool_enabled("tlsx", selected):

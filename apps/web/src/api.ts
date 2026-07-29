@@ -168,7 +168,7 @@ function validateControlPlaneHealth(payload: unknown): unknown {
 export const api = {
   health: () => requestJson("/health").then(validateControlPlaneHealth),
   systemStatus: () => requestJson("/system/status"),
-  toolInventory: () => requestJson("/tool-inventory"),
+  toolInventory: (refresh = false) => requestJson(`/tool-inventory${refresh ? "?refresh=true" : ""}`),
   runtimeConfig: () => requestJson("/runtime-config"),
   updateRuntimeConfig: (body: unknown) =>
     requestJson("/runtime-config", {
@@ -271,22 +271,6 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  importMcpToolSchema: (serverId: string, toolName: string, body: unknown) =>
-    requestJson(`/mcp-connectors/${encodeURIComponent(serverId)}/tools/${encodeURIComponent(toolName)}`, {
-      method: "PUT",
-      body: JSON.stringify(body),
-    }),
-  reviewMcpToolSchema: (serverId: string, toolName: string, body: unknown) =>
-    requestJson(`/mcp-connectors/${encodeURIComponent(serverId)}/tools/${encodeURIComponent(toolName)}:review`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  deleteMcpToolSchema: (serverId: string, toolName: string, actorId = "operator", reason = "delete external MCP tool schema") => {
-    const params = new URLSearchParams({ actor_id: actorId, reason });
-    return requestJson(`/mcp-connectors/${encodeURIComponent(serverId)}/tools/${encodeURIComponent(toolName)}?${params.toString()}`, {
-      method: "DELETE",
-    });
-  },
   deleteMcpConnector: (serverId: string, actorId = "operator", reason = "delete external MCP connector") => {
     const params = new URLSearchParams({ actor_id: actorId, reason });
     return requestJson(`/mcp-connectors/${encodeURIComponent(serverId)}?${params.toString()}`, {
@@ -801,6 +785,14 @@ export const api = {
     }),
   knowledgeIndexRuns: () => requestJson("/knowledge/index-runs"),
   knowledgeDocuments: () => requestJson("/knowledge/documents"),
+  knowledgeReconciliation: () => requestJson("/knowledge/reconciliation"),
+  knowledgeObjectGcPreview: (minimumAgeSeconds = 86400) =>
+    requestJson(`/knowledge/objects/gc-preview?minimum_age_seconds=${encodeURIComponent(String(minimumAgeSeconds))}`),
+  collectKnowledgeObjectGarbage: (body: unknown) =>
+    requestJson("/knowledge/objects:gc", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   knowledgeGraph: (sourceId?: string) => {
     const query = sourceId ? `?source_id=${encodeURIComponent(sourceId)}` : "";
     return requestJson(`/knowledge/graph${query}`);
@@ -839,6 +831,30 @@ export const api = {
     const query = version ? `?version=${encodeURIComponent(String(version))}` : "";
     return requestJson(`/knowledge/documents/${encodeURIComponent(documentId)}:retry${query}`, { method: "POST" });
   },
+  reprocessKnowledgeDocument: (documentId: string, body: unknown) =>
+    requestJson(`/knowledge/documents/${encodeURIComponent(documentId)}:reprocess`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  cleanupKnowledgeDocumentVersion: (documentId: string, version: number) =>
+    requestJson(`/knowledge/documents/${encodeURIComponent(documentId)}/versions/${encodeURIComponent(String(version))}`, {
+      method: "DELETE",
+    }),
+  purgeKnowledgeDocument: (documentId: string, body: unknown) =>
+    requestJson(`/knowledge/documents/${encodeURIComponent(documentId)}`, {
+      method: "DELETE",
+      body: JSON.stringify(body),
+    }),
+  adoptKnowledgeCatalogSource: (sourceId: string, body: unknown) =>
+    requestJson(`/knowledge/catalog/${encodeURIComponent(sourceId)}:adopt`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  purgeKnowledgeCatalogSource: (sourceId: string, body: unknown) =>
+    requestJson(`/knowledge/catalog/${encodeURIComponent(sourceId)}`, {
+      method: "DELETE",
+      body: JSON.stringify(body),
+    }),
   refreshKnowledgeDocument: (documentId: string) =>
     requestJson(`/knowledge/documents/${encodeURIComponent(documentId)}:refresh`, { method: "POST" }),
   controlKnowledgeDocumentRefresh: (documentId: string, body: unknown) =>

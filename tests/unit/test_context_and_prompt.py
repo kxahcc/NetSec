@@ -14,6 +14,9 @@ from agent.core.render import render_run_overview
 from agent.core.run_state import AttackPathRecord, ControlProofAttempt, HumanGateRecord, RunIntent, RunState, ServiceFinding, ToolObservation, VulnerabilityHypothesis
 from agent.core.models import Scope
 from agent.core.tool_registry import ToolRegistry
+from agent.core.tool_result_envelope import build_tool_result_envelope
+from agent.core.prompt_slimming import compact_finding_for_prompt
+from netsec_v2_contracts import EvidenceReference, EvidenceStage, EvidenceType, TargetBinding
 
 
 def test_build_decision_context_contains_model_ready_fields(tmp_path: Path) -> None:
@@ -1123,6 +1126,38 @@ def test_resource_read_feedback_is_prompt_slimmed() -> None:
     assert state.observations[0].parsed_findings[0]["text_chars"] > 200_000
 
 
+def test_resource_read_feedback_exposes_nested_slice_content() -> None:
+    finding = {
+        "type": "resource_read_result",
+        "resource": {
+            "uri": "artifacts/runs/demo/evidence/http.stdout.json",
+            "mimeType": "application/json",
+            "text": json.dumps(
+                {
+                    "status": "ok",
+                    "mode": "grep",
+                    "artifact_hash": "sha256:abc123",
+                    "returned_line_start": 4,
+                    "returned_line_end": 5,
+                    "truncated": False,
+                    "text": "HTTP/1.1 200 OK\nServer: nginx",
+                },
+                ensure_ascii=False,
+            ),
+        },
+    }
+
+    compact = compact_finding_for_prompt(finding)
+
+    assert compact["status"] == "ok"
+    assert compact["mode"] == "grep"
+    assert compact["artifact_hash"] == "sha256:abc123"
+    assert compact["returned_line_start"] == 4
+    assert "HTTP/1.1 200 OK" in compact["content_excerpt"]
+    assert "Server: nginx" in compact["text_preview"]
+    assert "\"status\": \"ok\"" not in compact["content_excerpt"]
+
+
 def test_httpx_missing_requested_url_adds_observation_packet_fallback() -> None:
     state = RunState(
         run_id="test",
@@ -1160,6 +1195,117 @@ def test_httpx_missing_requested_url_adds_observation_packet_fallback() -> None:
     assert gap["port"] == 8080
     assert packet["next_exact_tool_calls"][0]["tool_id"] == "curl_http_probe"
     assert packet["next_exact_tool_calls"][0]["arguments"]["url"] == "http://192.168.78.130:8080/"
+
+
+def test_tool_result_envelope_creates_stable_target_bound_raw_observation(tmp_path: Path) -> None:
+    artifact = tmp_path / "nmap.stdout.txt"
+    artifact.write_text("443/tcp open https nginx", encoding="utf-8")
+    output = ToolOutput(
+        tool_id="nmap_service_scan",
+        command=("nmap", "-sV", "192.0.2.10"),
+        status="success",
+        returncode=0,
+        stdout="443/tcp open https nginx",
+        stderr="",
+        started_at="2026-07-28T01:00:00+00:00",
+        ended_at="2026-07-28T01:00:01+00:00",
+        artifact_paths=(str(artifact),),
+        parsed_findings=({"type": "service", "host": "192.0.2.10", "port": 443, "service": "https"},),
+        summary="Observed HTTPS on the approved host.",
+        request_arguments={"asset_id": "asset-host-1", "target": "192.0.2.10", "ports": "443"},
+    )
+    observation = ToolObservation(
+        tool_id=output.tool_id,
+        status=output.status,
+        artifact_paths=[str(artifact)],
+        request_arguments=dict(output.request_arguments),
+    )
+
+    first = build_tool_result_envelope(output, observation, run_id="host-run-1")
+    second = build_tool_result_envelope(output, observation, run_id="host-run-1")
+
+    assert len(first.evidence_refs) == 1
+    ref = first.evidence_refs[0]
+    assert ref.evidence_id == second.evidence_refs[0].evidence_id
+    assert ref.evidence_id.startswith("ev_tool_")
+    assert ref.stage is EvidenceStage.HOST_PENTEST
+    assert ref.evidence_type is EvidenceType.RAW_OUTPUT
+    assert ref.target_binding.asset_id == "asset-host-1"
+    assert ref.target_binding.ip == "192.0.2.10"
+    assert ref.target_binding.run_id == "host-run-1"
+    assert ref.artifact_uri == str(artifact)
+    assert ref.artifact_hash and ref.artifact_hash.startswith("sha256:")
+
+
+def test_tool_result_envelope_does_not_turn_run_identity_or_knowledge_into_observation(tmp_path: Path) -> None:
+    artifact = tmp_path / "result.json"
+    artifact.write_text('{"ok":true}', encoding="utf-8")
+    observation = ToolObservation(tool_id="tool_search", status="success", artifact_paths=[str(artifact)])
+    run_only = ToolOutput(
+        tool_id="tool_search",
+        command=("tool-runtime", "tool_search"),
+        status="success",
+        returncode=0,
+        stdout="{}",
+        stderr="",
+        started_at="2026-07-28T01:00:00+00:00",
+        ended_at="2026-07-28T01:00:01+00:00",
+        artifact_paths=(str(artifact),),
+        summary="Listed tools.",
+    )
+    knowledge = ToolOutput(
+        **{
+            **run_only.__dict__,
+            "tool_id": "knowledge_search",
+            "request_arguments": {"target": "example.test", "query": "nginx"},
+        }
+    )
+
+    assert not build_tool_result_envelope(run_only, observation, run_id="host-run-1").evidence_refs
+    assert not build_tool_result_envelope(knowledge, observation, run_id="host-run-1").evidence_refs
+
+
+def test_tool_result_envelope_preserves_parser_declared_evidence(tmp_path: Path) -> None:
+    artifact = tmp_path / "validated.txt"
+    artifact.write_text("target response matched", encoding="utf-8")
+    declared = EvidenceReference(
+        evidence_id="ev-parser-declared-1",
+        stage=EvidenceStage.HOST_PENTEST,
+        target_binding=TargetBinding(asset_id="asset-host-1", ip="192.0.2.10", run_id="host-run-1"),
+        artifact_uri=str(artifact),
+        evidence_type=EvidenceType.RAW_OUTPUT,
+    )
+    output = ToolOutput(
+        tool_id="nuclei_safe_templates",
+        command=("nuclei", "-u", "https://192.0.2.10"),
+        status="success",
+        returncode=0,
+        stdout="target response matched",
+        stderr="",
+        started_at="2026-07-28T01:00:00+00:00",
+        ended_at="2026-07-28T01:00:01+00:00",
+        artifact_paths=(str(artifact),),
+        parsed_findings=(
+            {
+                "type": "validated_finding",
+                "host": "192.0.2.10",
+                "evidence_refs": [declared.model_dump(mode="json")],
+            },
+        ),
+        summary="Safe validation completed.",
+        request_arguments={"asset_id": "asset-host-1", "target": "192.0.2.10"},
+    )
+    observation = ToolObservation(
+        tool_id=output.tool_id,
+        status=output.status,
+        artifact_paths=[str(artifact)],
+        request_arguments=dict(output.request_arguments),
+    )
+
+    envelope = build_tool_result_envelope(output, observation, run_id="host-run-1")
+
+    assert "ev-parser-declared-1" in {ref.evidence_id for ref in envelope.evidence_refs}
+    assert any(ref.evidence_id.startswith("ev_tool_") for ref in envelope.evidence_refs)
 
 
 def test_tool_result_envelope_is_model_facing_and_marks_refreshable_scan_superseded() -> None:

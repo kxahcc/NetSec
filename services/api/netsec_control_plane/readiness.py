@@ -106,7 +106,7 @@ def build_readiness_summary(
     )
     install_hints = (*tool_hints, *host_tool_hints)
     missing_tools = tuple(hint.tool for hint in install_hints if not hint.present)
-    missing_core_tools = tuple(tool for tool in ("httpx", "nmap") if tool in missing_tools)
+    missing_core_tools = tuple(tool for tool in ("pd-httpx", "nmap") if tool in missing_tools)
     syncs = collect_host_run_evidence_sync_records(events)
     synced_run_ids = {sync.run_id for sync in syncs}
     completed_runs = tuple(run for run in host_runs if run.status.value in {"succeeded", "failed", "cancelled"})
@@ -247,7 +247,7 @@ def build_readiness_summary(
                     "web_surface_tools",
                     "Web surface tools",
                     "ok" if not missing_core_tools else "warn",
-                    _tool_summary(tool_hints, ("httpx", "tlsx", "wafw00f", "cdncheck", "katana", "nuclei", "naabu", "nmap")),
+                    _tool_summary(tool_hints, ("pd-httpx", "tlsx", "wafw00f", "cdncheck", "katana", "nuclei", "naabu", "nmap")),
                     remediation="Install ProjectDiscovery/Kali Web tools before disabling dry-run for Web surface probing.",
                     metadata={"missing_core_tools": list(missing_core_tools)},
                 ),
@@ -950,7 +950,7 @@ def _build_install_hints(*, passive_tools: tuple[Any, ...], web_surface_tools: t
         for tool in (
             "subfinder",
             "amass",
-            "httpx",
+            "pd-httpx",
             "tlsx",
             "wafw00f",
             "cdncheck",
@@ -1061,7 +1061,7 @@ _PYTHON_VERIFY = f"{sys.executable} --version" if sys.executable else "python --
 _TOOL_HINTS: dict[str, tuple[str, str, str]] = {
     "subfinder": ("passive_discovery", "Install ProjectDiscovery subfinder from a pinned release or go install.", "subfinder -version"),
     "amass": ("passive_discovery", "Install OWASP Amass through Kali apt or an upstream pinned release.", "amass -version"),
-    "httpx": ("web_surface", "Install ProjectDiscovery httpx; avoid confusing it with the Python httpx package.", "httpx -version"),
+    "pd-httpx": ("web_surface", "Install ProjectDiscovery httpx as pd-httpx; keep the Python HTTPX CLI separate.", "pd-httpx -version"),
     "tlsx": ("web_surface", "Install ProjectDiscovery tlsx from a pinned release or go install.", "tlsx -version"),
     "wafw00f": ("boundary_detection", "Install wafw00f with Kali apt or pipx.", "wafw00f --version"),
     "cdncheck": ("boundary_detection", "Install ProjectDiscovery cdncheck from a pinned release or go install.", "cdncheck -version"),

@@ -76,7 +76,9 @@ export function NextStepCard({
           </div>
           <Badge tone="warn">{L("generated.required")}</Badge>
         </div>
-        <p className="muted">{L("generated.theDefaultModelIsInheritedByTheSupervisorAndBusinessAgentsConfigure")}</p>
+        <p className="muted">
+          {L(taskCreated ? "cockpit.taskWaitingForModel" : "generated.theDefaultModelIsInheritedByTheSupervisorAndBusinessAgentsConfigure")}
+        </p>
         <Button type="primary" onClick={() => onOpenWorkspace("settings")}>
           {L("generated.openModelSettings")}
         </Button>
@@ -366,7 +368,13 @@ export function ObservationFeedbackCard({
   const envelopeRefs = feedback.tool_result_envelope_refs ?? [];
   const staleRefs = feedback.stale_or_superseded_refs ?? [];
   const hasBlockers = blockers.length > 0;
-  const needsRepair = hasBlockers || repairActions.length > 0 || feedback.reflection_required;
+  // Waiting for an operator gate is a normal control-flow state, not a
+  // failed worker.  Host startup and high-risk tool approvals may carry a
+  // blocker/recovery hint so the runtime can resume deterministically, but
+  // showing those hints as "needs repair" makes an expected approval look
+  // like an execution failure.
+  const waitingForOperator = feedback.status === "waiting_user";
+  const needsRepair = !waitingForOperator && (hasBlockers || repairActions.length > 0 || feedback.reflection_required);
   return (
     <div className={`observation-feedback-card ${needsRepair ? "blocked" : ""}`}>
       <div>
@@ -555,6 +563,11 @@ export function ConversationBubble({ turn, L }: { turn: ConversationTurnView; L:
         </div>
       ) : null}
       {turn.details}
+      {turn.rawBody ? (
+        <AdvancedSection title={L("generated.technicalDetail")} className="conversation-raw-detail compact-advanced">
+          <MarkdownLite text={turn.rawBody} />
+        </AdvancedSection>
+      ) : null}
     </div>
   );
 

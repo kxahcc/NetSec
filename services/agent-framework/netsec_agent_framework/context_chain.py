@@ -451,7 +451,85 @@ def _retrieval_guard(model: AgentContextAssemblyInput) -> KnowledgeRetrievalGuar
     configured_budget = int(plan_contract.get("retrieval_budget_tokens") or 0)
     if configured_budget and "token_budget" not in provided:
         provided["token_budget"] = max(256, configured_budget)
+    return normalize_knowledge_retrieval_guard(provided)
+
+
+def normalize_knowledge_retrieval_guard(value: Any) -> KnowledgeRetrievalGuardState:
+    """Normalize persisted/task-supplied guard state at the framework boundary.
+
+    Runtime task metadata is durable and can come from older clients or an
+    interrupted retry. Invalid numeric values must not turn context assembly
+    into an HTTP 500. ``circuit_open`` is the supported way to disable further
+    retrieval while retaining a valid, inspectable budget contract.
+    """
+
+    provided = dict(value or {}) if isinstance(value, dict) else {}
+    provided["schema_version"] = "netsec.knowledge_retrieval_guard/1"
+    provided["round_limit"] = _bounded_int(provided.get("round_limit"), default=4, minimum=1, maximum=20)
+    provided["rounds_used"] = max(0, _bounded_int(provided.get("rounds_used"), default=0))
+    provided["token_budget"] = _bounded_int(
+        provided.get("token_budget"),
+        default=6000,
+        minimum=256,
+        maximum=100_000,
+    )
+    provided["tokens_used"] = max(0, _bounded_int(provided.get("tokens_used"), default=0))
+    provided["timeout_seconds"] = _bounded_float(
+        provided.get("timeout_seconds"),
+        default=8.0,
+        minimum=0.5,
+        maximum=120.0,
+    )
+    provided["failure_threshold"] = _bounded_int(
+        provided.get("failure_threshold"),
+        default=2,
+        minimum=1,
+        maximum=10,
+    )
+    provided["consecutive_failures"] = max(
+        0,
+        _bounded_int(provided.get("consecutive_failures"), default=0),
+    )
+    provided["session_id"] = str(provided.get("session_id") or "")
+    provided["circuit_open"] = bool(provided.get("circuit_open"))
+    provided["last_failure"] = str(provided.get("last_failure") or "")
     return KnowledgeRetrievalGuardState.model_validate(provided)
+
+
+def _bounded_int(
+    value: Any,
+    *,
+    default: int,
+    minimum: int | None = None,
+    maximum: int | None = None,
+) -> int:
+    try:
+        result = int(value)
+    except (TypeError, ValueError):
+        result = default
+    if minimum is not None:
+        result = max(minimum, result)
+    if maximum is not None:
+        result = min(maximum, result)
+    return result
+
+
+def _bounded_float(
+    value: Any,
+    *,
+    default: float,
+    minimum: float | None = None,
+    maximum: float | None = None,
+) -> float:
+    try:
+        result = float(value)
+    except (TypeError, ValueError):
+        result = default
+    if minimum is not None:
+        result = max(minimum, result)
+    if maximum is not None:
+        result = min(maximum, result)
+    return result
 
 
 def _retrieval_blocked_reason(guard: KnowledgeRetrievalGuardState) -> str:

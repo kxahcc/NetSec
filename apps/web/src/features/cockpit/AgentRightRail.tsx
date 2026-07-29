@@ -43,6 +43,7 @@ export function AgentRightRail({
   currentEngagementId,
   debugSlot,
   onOpenWorkspace,
+  onPrepareHandoff,
   onPlan,
   onCommit,
   onContinue,
@@ -80,6 +81,7 @@ export function AgentRightRail({
   currentEngagementId: string;
   debugSlot?: ReactNode;
   onOpenWorkspace: (workspace: string) => void;
+  onPrepareHandoff?: (assetIds: string[]) => void;
   onPlan: () => void;
   onCommit: () => void;
   onContinue: () => void;
@@ -97,7 +99,6 @@ export function AgentRightRail({
 }) {
   const pendingActions = actionRequests.filter((action) => ["proposed", "waiting_user", "failed"].includes(action.status));
   const pendingRepairs = agentActions.filter((action) => action.status === "awaiting_user");
-  const focusedTask = focusTask || selectedRuntimeTask;
   const attentionSummary = pendingActions[0]
     ? actionRequestPresentation(pendingActions[0], L).description
     : pendingRepairs[0]?.operator_action || "";
@@ -108,6 +109,7 @@ export function AgentRightRail({
     cockpit.session.status === selectedRuntimeSession.status
       ? cockpit
       : null;
+  const focusedTask = activeCockpit?.focus_task?.task || focusTask || selectedRuntimeTask;
   const operations = new Set(
     activeCockpit?.available_operations?.filter((item) => item.enabled).map((item) => item.operation_id) || [],
   );
@@ -120,6 +122,7 @@ export function AgentRightRail({
           {pendingActions.length ? (
             <HumanGatePanel
               L={L}
+              modelConfigured={modelConfigured}
               actionRequests={pendingActions}
               onDecide={onDecideActionRequest}
             />
@@ -150,24 +153,51 @@ export function AgentRightRail({
           busy={busy}
         />
       ) : (
-        <CurrentTaskCard
-          L={L}
-          currentSessionTitle={currentSessionTitle}
-          runtime={runtime}
-          flowState={flowState}
-          cockpit={activeCockpit}
-          selectedRuntimeSession={selectedRuntimeSession}
-          focusTask={focusedTask}
-          waitingCount={operatorQueueCount}
-          attentionSummary={attentionSummary}
-          onOpenWorkspace={onOpenWorkspace}
-          onRefresh={onRefresh}
-          onLoadCockpit={onLoadCockpit}
-          onLoadEnvelope={onLoadEnvelope}
-        />
+        <>
+          {!modelConfigured ? (
+            <NextStepCard
+              L={L}
+              modelConfigured={false}
+              hasPrompt={false}
+              hasPlan={false}
+              taskCreated
+              pendingCount={operatorQueueCount}
+              selectedRuntimeSession={selectedRuntimeSession}
+              onOpenWorkspace={onOpenWorkspace}
+              onPlan={onPlan}
+              onCommit={onCommit}
+              onContinue={onContinue}
+              canCommit={false}
+              busy={busy}
+            />
+          ) : null}
+          <CurrentTaskCard
+            L={L}
+            modelConfigured={modelConfigured}
+            currentSessionTitle={currentSessionTitle}
+            runtime={runtime}
+            flowState={flowState}
+            cockpit={activeCockpit}
+            selectedRuntimeSession={selectedRuntimeSession}
+            focusTask={focusedTask}
+            waitingCount={operatorQueueCount}
+            attentionSummary={attentionSummary}
+            onOpenWorkspace={onOpenWorkspace}
+            onPrepareHandoff={onPrepareHandoff}
+            onRefresh={onRefresh}
+            onLoadCockpit={onLoadCockpit}
+            onLoadEnvelope={onLoadEnvelope}
+          />
+        </>
       )}
 
-      {taskCreated ? <ContextConnectorsCard cockpit={activeCockpit} onOpenWorkspace={onOpenWorkspace} /> : null}
+      {taskCreated ? (
+        <ContextConnectorsCard
+          cockpit={activeCockpit}
+          modelConfigured={modelConfigured}
+          onOpenWorkspace={onOpenWorkspace}
+        />
+      ) : null}
 
       {taskCreated ? (
         <SessionControlCard
@@ -175,6 +205,7 @@ export function AgentRightRail({
           selectedRuntimeSession={selectedRuntimeSession}
           focusTask={focusedTask}
           waitingForUser={hasOperatorGate}
+          executionReady={modelConfigured}
           operations={operations}
           currentEngagementId={currentEngagementId}
           onPause={onPause}

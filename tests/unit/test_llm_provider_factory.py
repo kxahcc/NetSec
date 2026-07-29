@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import sys
+from types import SimpleNamespace
+
 from agent.core.models import LLMConfig
 from agent.llm.deepseek import DeepSeekProvider
 from agent.llm.factory import build_provider
@@ -7,7 +10,7 @@ from agent.llm.fallback import FallbackLLMProvider, LLMFallbackExhaustedError, L
 from agent.llm.litellm_provider import LiteLLMProvider, litellm_api_base, litellm_model_name
 from agent.llm.ollama import OllamaProvider
 from agent.llm.recorded import RecordedReplayProvider
-from agent.llm.base import LLMResult
+from agent.llm.base import LLMResult, extract_usage
 
 
 def test_provider_factory_switches_by_name() -> None:
@@ -52,6 +55,63 @@ def test_provider_factory_can_use_litellm_backend_without_vendor_specific_client
     assert litellm_model_name("deepseek_official", "deepseek-chat") == "deepseek/deepseek-chat"
     assert litellm_model_name("openrouter", "anthropic/claude-sonnet-4") == "anthropic/claude-sonnet-4"
     assert litellm_api_base("https://models.example.test", "/v1/chat/completions") == "https://models.example.test/v1"
+
+
+def test_usage_normalizes_deepseek_and_nested_prompt_cache_tokens() -> None:
+    deepseek_usage = extract_usage(
+        {
+            "usage": {
+                "prompt_tokens": 120,
+                "completion_tokens": 8,
+                "total_tokens": 128,
+                "prompt_cache_hit_tokens": 96,
+                "prompt_cache_miss_tokens": 24,
+            }
+        }
+    )
+    nested_usage = extract_usage(
+        {
+            "usage": {
+                "prompt_tokens": 120,
+                "prompt_tokens_details": {"cached_tokens": 96},
+            }
+        }
+    )
+
+    assert deepseek_usage["cached_prompt_tokens"] == 96
+    assert deepseek_usage["uncached_prompt_tokens"] == 24
+    assert deepseek_usage["prompt_cache_hit_tokens"] == 96
+    assert nested_usage["cached_prompt_tokens"] == 96
+
+
+def test_litellm_provider_sends_role_output_budget(monkeypatch) -> None:
+    captured: dict[str, object] = {}
+
+    def completion(**payload):
+        captured.update(payload)
+        return {
+            "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+            "usage": {"prompt_tokens": 4, "completion_tokens": 1, "total_tokens": 5},
+        }
+
+    monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace(completion=completion))
+    provider = LiteLLMProvider(
+        LLMConfig(
+            provider="deepseek_official",
+            backend="litellm",
+            base_url="https://api.deepseek.com",
+            api_path="/chat/completions",
+            model="deepseek-v4-flash",
+            auth_env="",
+            max_output_tokens=384,
+        )
+    )
+
+    result = provider.chat([{"role": "user", "content": "ping"}], temperature=0)
+
+    assert captured["model"] == "deepseek/deepseek-v4-flash"
+    assert captured["max_tokens"] == 384
+    assert result.usage["total_tokens"] == 5
 
 
 def test_provider_factory_routes_modern_providers_through_litellm() -> None:

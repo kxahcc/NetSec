@@ -67,6 +67,11 @@ export function ToolObservationCard({
               {L("generated.evidenceRefs.33a4ce15")}: {latestTurn.evidence_ref_ids.slice(0, 3).map((ref) => compact(ref, 24)).join(", ")}
             </p>
           ) : null}
+          {latestTurn.observation_evidence_ref_ids?.length ? (
+            <p className="muted">
+              {L("generated.raw")} / {L("generated.pending")}: {latestTurn.observation_evidence_ref_ids.slice(0, 3).map((ref) => compact(ref, 24)).join(", ")}
+            </p>
+          ) : null}
           {latestTurn.tool_result_envelope_refs.length ? (
             <div className="tool-ref-strip" aria-label={L("generated.toolResultRefs")}>
               {latestTurn.tool_result_envelope_refs.slice(0, 4).map((ref) => (

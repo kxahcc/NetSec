@@ -4,8 +4,9 @@ import { Badge } from "../../components/ui";
 import { useI18n } from "../../i18n";
 import type { AgentRuntimeSessionCockpitResponse } from "../../types";
 
-export function ContextConnectorsCard({ cockpit, onOpenWorkspace }: {
+export function ContextConnectorsCard({ cockpit, modelConfigured, onOpenWorkspace }: {
   cockpit: AgentRuntimeSessionCockpitResponse | null;
+  modelConfigured: boolean;
   onOpenWorkspace: (workspace: string) => void;
 }) {
   const { t } = useI18n();
@@ -14,7 +15,9 @@ export function ContextConnectorsCard({ cockpit, onOpenWorkspace }: {
   const referenceCount = cockpit?.context_connectors?.retrieved_knowledge_ref_count || 0;
   const loadedSkillCount = cockpit?.context_connectors?.loaded_skill_ref_count || 0;
   const sections = new Set(cockpit?.context_connectors?.context_sections || []);
-  const modelRoute = cockpit?.context_connectors?.model_route || "-";
+  const modelRoute = modelConfigured
+    ? cockpit?.context_connectors?.model_route || "-"
+    : t("generated.notConfigured");
   const sectionItems = [
     { key: "current_task", label: t("cockpit.context.currentTask") },
     { key: "tool_observations", label: t("cockpit.context.toolObservation") },

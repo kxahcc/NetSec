@@ -845,6 +845,18 @@
   gap: 0.5rem;
 }
 
+.conversation-raw-detail {
+  margin-top: 0.55rem;
+}
+
+.conversation-raw-detail .advanced-product-body {
+  padding-bottom: 0.72rem;
+}
+
+.conversation-raw-detail .markdown-lite {
+  margin-top: 0;
+}
+
 .tool-ref-strip code,
 .feedback-ref-list code {
   max-width: 100%;

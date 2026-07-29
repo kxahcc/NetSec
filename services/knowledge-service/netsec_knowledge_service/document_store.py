@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import insert, select, update
+from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.engine import Engine
 
 from .models import (
@@ -24,6 +24,7 @@ from .sql_schema import (
     initialize_knowledge_schema,
     knowledge_document_versions,
     knowledge_documents,
+    knowledge_graph_candidates,
     knowledge_ingestion_jobs,
     knowledge_outbox,
 )
@@ -34,6 +35,25 @@ class KnowledgeDocumentSqlStore:
 
     def __init__(self, engine: Engine) -> None:
         self.engine = initialize_knowledge_schema(engine)
+
+    def referenced_object_uris(self) -> tuple[str, ...]:
+        """Return every immutable object still referenced by document lifecycle state."""
+
+        with self.engine.begin() as conn:
+            rows = conn.execute(
+                select(
+                    knowledge_document_versions.c.object_uri,
+                    knowledge_document_versions.c.extracted_markdown_uri,
+                )
+            ).mappings()
+            return tuple(
+                dict.fromkeys(
+                    str(uri)
+                    for row in rows
+                    for uri in (row["object_uri"], row["extracted_markdown_uri"])
+                    if uri
+                )
+            )
 
     def create_version(
         self,
@@ -217,6 +237,31 @@ class KnowledgeDocumentSqlStore:
             )
         return self.get_job(job_id)
 
+    def create_retry_job(self, document_id: str, version: int, *, actor_id: str) -> KnowledgeIngestionJobRecord:
+        """Create a separate retry attempt so failed job history stays auditable."""
+
+        self.get_version(document_id, version)
+        now = _utc_now()
+        job_id = f"knowledge-ingest-{uuid4().hex}"
+        with self.engine.begin() as conn:
+            conn.execute(
+                insert(knowledge_ingestion_jobs).values(
+                    job_id=job_id,
+                    document_id=document_id,
+                    version=version,
+                    stage=KnowledgeIngestionStage.STORED.value,
+                    status=KnowledgeIngestionJobStatus.QUEUED.value,
+                    attempts=0,
+                    error_type=None,
+                    error_message=None,
+                    metadata_json={"actor_id": actor_id, "retry": True},
+                    created_at=now,
+                    updated_at=now,
+                    completed_at=None,
+                )
+            )
+        return self.get_job(job_id)
+
     def publish_version(
         self,
         document_id: str,
@@ -226,11 +271,13 @@ class KnowledgeDocumentSqlStore:
         replication: dict[str, dict[str, Any]],
         actor_id: str,
         published_status: KnowledgeDocumentStatus | None = None,
+        document_status_override: KnowledgeDocumentStatus | None = None,
     ) -> KnowledgeDocumentRecord:
         now = _utc_now()
-        document_status = published_status or (
+        version_status = published_status or (
             KnowledgeDocumentStatus.DEGRADED if degraded else KnowledgeDocumentStatus.ACTIVE
         )
+        document_status = document_status_override or version_status
         with self.engine.begin() as conn:
             document = conn.execute(
                 select(knowledge_documents)
@@ -256,7 +303,7 @@ class KnowledgeDocumentSqlStore:
                     knowledge_document_versions.c.version == version,
                 )
                 .values(
-                    status=document_status.value,
+                    status=version_status.value,
                     index_status="degraded" if degraded else "ready",
                     replication_json=replication,
                     error_message=None,
@@ -279,7 +326,13 @@ class KnowledgeDocumentSqlStore:
                 conn,
                 aggregate_id=document_id,
                 event_type="knowledge.document.version_published",
-                payload={"document_id": document_id, "version": version, "degraded": degraded},
+                payload={
+                    "document_id": document_id,
+                    "version": version,
+                    "degraded": degraded,
+                    "version_status": version_status.value,
+                    "document_status": document_status.value,
+                },
                 now=now,
             )
         return self.get_document(document_id)
@@ -512,6 +565,123 @@ class KnowledgeDocumentSqlStore:
             ).mappings()
             jobs = tuple(_job_record(row) for row in job_rows)
         return KnowledgeDocumentDetailResponse(document=document, versions=versions, jobs=jobs)
+
+    def cleanup_failed_version(self, document_id: str, version: int) -> tuple[KnowledgeDocumentRecord, tuple[str, ...]]:
+        """Remove one unpublished failed attempt without touching its immutable CAS objects."""
+
+        now = _utc_now()
+        with self.engine.begin() as conn:
+            document = conn.execute(
+                select(knowledge_documents)
+                .where(knowledge_documents.c.document_id == document_id)
+                .with_for_update()
+            ).mappings().one_or_none()
+            if document is None:
+                raise FileNotFoundError(f"unknown knowledge document {document_id}")
+            record = conn.execute(
+                select(knowledge_document_versions).where(
+                    knowledge_document_versions.c.document_id == document_id,
+                    knowledge_document_versions.c.version == version,
+                )
+            ).mappings().one_or_none()
+            if record is None:
+                raise FileNotFoundError(f"unknown knowledge document version {document_id}@{version}")
+            if str(record["status"]) != KnowledgeDocumentStatus.FAILED.value:
+                raise ValueError("only failed document versions can be cleaned")
+            if document["active_version"] is not None and int(document["active_version"]) == version:
+                raise ValueError("the active document version cannot be cleaned")
+            remaining_version = conn.execute(
+                select(func.max(knowledge_document_versions.c.version)).where(
+                    knowledge_document_versions.c.document_id == document_id,
+                    knowledge_document_versions.c.version != version,
+                )
+            ).scalar_one_or_none()
+            if remaining_version is None:
+                raise ValueError("use document purge when the failed version is the only version")
+            conn.execute(
+                delete(knowledge_ingestion_jobs).where(
+                    knowledge_ingestion_jobs.c.document_id == document_id,
+                    knowledge_ingestion_jobs.c.version == version,
+                )
+            )
+            conn.execute(
+                delete(knowledge_graph_candidates).where(
+                    knowledge_graph_candidates.c.source_id == str(document["source_id"]),
+                    knowledge_graph_candidates.c.version == str(version),
+                )
+            )
+            conn.execute(
+                delete(knowledge_document_versions).where(
+                    knowledge_document_versions.c.document_id == document_id,
+                    knowledge_document_versions.c.version == version,
+                )
+            )
+            active_status = None
+            if document["active_version"] is not None:
+                active_status = conn.execute(
+                    select(knowledge_document_versions.c.status).where(
+                        knowledge_document_versions.c.document_id == document_id,
+                        knowledge_document_versions.c.version == int(document["active_version"]),
+                    )
+                ).scalar_one_or_none()
+            next_status = (
+                str(document["status"])
+                if str(document["status"]) == KnowledgeDocumentStatus.DISABLED.value
+                else str(active_status or document["status"])
+            )
+            conn.execute(
+                update(knowledge_documents)
+                .where(knowledge_documents.c.document_id == document_id)
+                .values(latest_version=int(remaining_version), status=next_status, updated_at=now)
+            )
+            self._append_outbox(
+                conn,
+                aggregate_id=document_id,
+                event_type="knowledge.document.failed_version_cleaned",
+                payload={"document_id": document_id, "version": version},
+                now=now,
+            )
+        retained = tuple(
+            dict.fromkeys(
+                str(uri)
+                for uri in (record["object_uri"], record["extracted_markdown_uri"])
+                if uri
+            )
+        )
+        return self.get_document(document_id), retained
+
+    def purge_document(self, document_id: str) -> tuple[str, tuple[str, ...]]:
+        """Delete lifecycle metadata after its published projection was removed."""
+
+        with self.engine.begin() as conn:
+            document = conn.execute(
+                select(knowledge_documents).where(knowledge_documents.c.document_id == document_id)
+            ).mappings().one_or_none()
+            if document is None:
+                raise FileNotFoundError(f"unknown knowledge document {document_id}")
+            versions = list(
+                conn.execute(
+                    select(
+                        knowledge_document_versions.c.object_uri,
+                        knowledge_document_versions.c.extracted_markdown_uri,
+                    ).where(knowledge_document_versions.c.document_id == document_id)
+                ).mappings()
+            )
+            source_id = str(document["source_id"])
+            conn.execute(delete(knowledge_graph_candidates).where(knowledge_graph_candidates.c.source_id == source_id))
+            conn.execute(delete(knowledge_ingestion_jobs).where(knowledge_ingestion_jobs.c.document_id == document_id))
+            conn.execute(delete(knowledge_document_versions).where(knowledge_document_versions.c.document_id == document_id))
+            conn.execute(delete(knowledge_outbox).where(knowledge_outbox.c.aggregate_id == document_id))
+            conn.execute(delete(knowledge_documents).where(knowledge_documents.c.document_id == document_id))
+        retained = tuple(
+            dict.fromkeys(
+                str(uri)
+                for row in versions
+                for uri in (row["object_uri"], row["extracted_markdown_uri"])
+                if uri
+            )
+        )
+        return source_id, retained
 
     def _append_outbox(self, conn: Any, *, aggregate_id: str, event_type: str, payload: dict[str, Any], now: datetime) -> None:
         conn.execute(

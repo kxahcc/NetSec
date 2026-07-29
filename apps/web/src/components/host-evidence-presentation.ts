@@ -16,7 +16,7 @@ export function hostNextActionTitle(
   if (!state.proofLoopTasks.length) return L("generated.materializeProofLoopTasks");
   const status = String(state.hostStageState.state?.status || "").toLowerCase();
   if (status === "completed" || status === "succeeded") return L("generated.reviewEvidenceAndReport");
-  if (status === "blocked") return L("generated.reviewBlockerAndRepair");
+  if (["blocked", "deferred", "interrupted"].includes(status)) return L("generated.reviewBlockerAndRepair");
   return L("generated.runTheHostAgent");
 }
 
@@ -83,6 +83,7 @@ export function hostStatusLabel(value: string | null | undefined, L: (keyOrZh: s
     waiting_worker: "generated.running.145ef09c",
     waiting_user: "generated.waitingUser",
     blocked: "generated.blocked.7beb71d1",
+    deferred: "generated.deferred",
     completed: "generated.completed.522d802f",
     succeeded: "generated.succeeded.66a8d090",
     failed: "generated.failed.a15f8ba3",

@@ -12,10 +12,12 @@ const { Text } = Typography;
 
 export function HumanGatePanel({
   L,
+  modelConfigured,
   actionRequests,
   onDecide,
 }: {
   L: Localizer;
+  modelConfigured: boolean;
   actionRequests: ActionRequest[];
   onDecide: (request: ActionRequest, decision: ActionRequestDecision) => Promise<void> | void;
 }) {
@@ -34,7 +36,7 @@ export function HumanGatePanel({
   );
 
   return (
-    <section className="inspector-card human-gate-card" id="operator-gate-panel">
+    <section className="inspector-card human-gate-card operator-gate-card" id="operator-gate-panel">
       <div className="inspector-head">
         <div>
           <p className="eyebrow">{L("generated.humanReview")}</p>
@@ -51,6 +53,7 @@ export function HumanGatePanel({
         {pending.slice(0, 5).map((request) => {
           const actionPending = pendingActionId === request.action_request_id;
           const presentation = actionRequestPresentation(request, L);
+          const modelRequired = request.gate_type === "host_runtime_start";
           const toolId = String(request.resume_payload?.tool_id || "");
           const argumentsPreview = request.resume_payload?.arguments_preview;
           return (
@@ -82,11 +85,15 @@ export function HumanGatePanel({
                     {L("generated.lastResumeFailed")}{compact(request.execution_error, 220)}
                   </Text>
                 ) : null}
+                {modelRequired && !modelConfigured ? (
+                  <Text type="danger">{L("action.gate.modelRequired")}</Text>
+                ) : null}
                 <Space className="gate-actions" size={8} wrap>
                   <Button
                     className="gate-action-approve"
                     size="small"
                     type="primary"
+                    disabled={modelRequired && !modelConfigured}
                     loading={actionPending}
                     icon={<CheckOutlined />}
                     onClick={() => void submitDecision(request, "approve")}

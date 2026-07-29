@@ -30,6 +30,7 @@ export interface HostEvidencePanelProps {
   currentEngagementId: string;
   loadHostRunRecovery: (engagementId: string, runId: string) => Promise<unknown>;
   selectedHostActionGateIds: string[];
+  pendingRepairCount: number;
   handoffPreview: string;
   hostRuns: HostRunRecord[];
   selectedHostRunId: string;

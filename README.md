@@ -13,7 +13,7 @@ NetSec Agent V2 是一个面向授权安全测试的 Web Agent 平台。系统�
 - 任务与会话：Mission、主 Conversation、Fork、Pause、Continue、Checkpoint 和跨重启恢复。
 - 模型路由：LiteLLM 统一 Provider，支持默认模型和角色模型覆盖。
 - 工具系统：65 个原生工具契约、Kali 工具探测、Metasploit RPC、内部工具和外部 MCP。
-- Knowledge：原始文档版本、PostgreSQL/pgvector、OpenSearch BM25、Neo4j 图谱和引用。
+- Knowledge：原始文档版本、PostgreSQL/pgvector、OpenSearch BM25、Neo4j 图谱、TEI 重排和引用。
 - Skills：普通插件自动发现、大型集合索引懒加载、成功任务经验审核发布。
 - Evidence 与报告：Knowledge/Observation 分离，报告从实时摘要进入草稿、审核和最终版本。
 - 中英文界面：产品文案通过 key-based i18n 切换。
@@ -27,15 +27,15 @@ React Web
         -> embedded AgentWorkerDaemon
            -> LiteLLM / LangChain
            -> native Tool Runtime
-           -> approved MCP tools
+           -> tools from approved MCP servers
         -> Host L1-L5 subgraph
         -> Evidence Judge / Skill Distiller / Report
      -> PostgreSQL or SQLite
-     -> pgvector + OpenSearch + Neo4j
+     -> pgvector + OpenSearch + Neo4j + TEI reranker
      -> local/S3-compatible Knowledge objects
 ```
 
-主要技术栈：Python 3.13、FastAPI、Pydantic、SQLAlchemy、LangGraph、LangChain、LiteLLM、React 19、Ant Design 6、Ant Design X、TanStack Query、PostgreSQL/pgvector、OpenSearch、Neo4j 和 Ollama。
+主要技术栈：Python 3.13、FastAPI、Pydantic、SQLAlchemy、LangGraph、LangChain、LiteLLM、React 19、Ant Design 6、Ant Design X、TanStack Query、PostgreSQL/pgvector、OpenSearch、Neo4j、Ollama 和 Hugging Face TEI。
 
 ## 快速开始
 
@@ -61,9 +61,9 @@ ssh -L 8000:127.0.0.1:8000 kali@<KALI_IP>
 1. 配置 LiteLLM Provider、模型 ID 和 API Key，并执行 live probe。
 2. 检查默认模型和各 Agent 角色模型路由。
 3. 选择 `safe_mode`、`manual_review` 或 `open_mode`。
-4. 检查 PostgreSQL/pgvector、Embedding、OpenSearch、Neo4j 和对象存储。
+4. 检查 PostgreSQL/pgvector、Embedding、TEI 重排、OpenSearch、Neo4j 和对象存储。
 5. 探测 Kali 工具和 Metasploit RPC。
-6. Probe MCP Connector，审核具体 tool schema 后再暴露给 LLM。
+6. Probe MCP 服务器并查看只读工具目录；审核并批准整个服务器后，其全部工具一起供 Agent 使用。
 7. 导入或上传 Knowledge，完成 reindex 和图谱候选审核。
 8. 检查技能插件与 Experience Skills。
 9. 新建 Agent Conversation，确认 Scope 后开始任务。

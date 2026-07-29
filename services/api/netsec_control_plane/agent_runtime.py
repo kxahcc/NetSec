@@ -898,6 +898,13 @@ def claimable_task_from_snapshot(
         if task.status not in allowed_statuses:
             skipped.append(task.task_id)
             continue
+        if task.blockers:
+            # ``ready`` means the graph has released the task; it does not
+            # override an unresolved policy, runtime-start or evidence
+            # blocker.  Keeping this invariant at the lease boundary prevents
+            # a stale/materialization race from bypassing a Human Gate.
+            skipped.append(task.task_id)
+            continue
         if _task_has_unresolved_langgraph_gate(task):
             skipped.append(task.task_id)
             continue
@@ -958,6 +965,9 @@ def claimable_task_for_scheduler_tick(
         if task.status not in allowed_statuses:
             skipped.append(task.task_id)
             continue
+        if task.blockers:
+            skipped.append(task.task_id)
+            continue
         if _task_has_unresolved_langgraph_gate(task):
             skipped.append(task.task_id)
             continue
@@ -1003,6 +1013,17 @@ def _task_dependencies_satisfied(
     retry successor as completion of that same logical prerequisite, while a
     fork remains an independent lineage and must not unblock the source path.
     """
+
+    # Host proof-loop tasks form a branching LangGraph. Their static
+    # dependencies describe possible lineage for the UI, not a conjunction of
+    # every branch that must execute. Once the authoritative graph explicitly
+    # releases one node, blockers and Human Gates remain enforced by the lease
+    # boundary, while optional unvisited branches must not keep it unclaimable.
+    if (
+        str(task.metadata.get("source") or "").strip() == "host_stage_langgraph_materializer"
+        and bool(task.metadata.get("graph_released"))
+    ):
+        return True
 
     for dependency_id in task.depends_on_task_ids:
         if not _task_or_retry_successor_completed(dependency_id, task_by_id, visited=set()):
@@ -1739,8 +1760,20 @@ def _apply_task_runtime_events(
                 update={
                     "status": update.get("status") or current.status,
                     "next_action": update.get("next_action") or current.next_action,
-                    "blockers": tuple(update.get("blockers") or current.blockers),
-                    "evidence_refs": tuple(update.get("evidence_refs") or current.evidence_refs),
+                    # An explicit empty collection is a meaningful state
+                    # transition: approvals clear blockers and a fresh
+                    # evidence projection may clear superseded refs.  Using
+                    # truthiness here kept stale Human Gates visible forever.
+                    "blockers": (
+                        tuple(update.get("blockers") or ())
+                        if "blockers" in update
+                        else current.blockers
+                    ),
+                    "evidence_refs": (
+                        tuple(update.get("evidence_refs") or ())
+                        if "evidence_refs" in update
+                        else current.evidence_refs
+                    ),
                     "context_fingerprint": update.get("context_fingerprint") or current.context_fingerprint,
                     "lease": _lease_from_payload(lease_value) if lease_value is not _MISSING else current.lease,
                     "updated_at": event.created_at,

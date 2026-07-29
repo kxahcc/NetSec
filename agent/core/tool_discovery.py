@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, asdict
 import glob
+import os
 import shutil
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -29,7 +32,6 @@ KNOWN_KALI_TOOLS: tuple[KnownTool, ...] = (
     KnownTool("curl", "web_enumeration", ("service_enumeration", "web_enumeration", "validation"), "low"),
     KnownTool("whatweb", "web_enumeration", ("service_enumeration", "web_enumeration"), "low"),
     KnownTool("pd-httpx", "web_enumeration", ("service_enumeration", "web_enumeration"), "low"),
-    KnownTool("httpx", "web_enumeration", ("service_enumeration", "web_enumeration"), "low", "May conflict with Python httpx CLI; prefer pd-httpx when installed."),
     KnownTool("nikto", "web_enumeration", ("web_enumeration", "vulnerability_hypothesis"), "medium"),
     KnownTool("ffuf", "web_enumeration", ("web_enumeration",), "medium"),
     KnownTool("gobuster", "web_enumeration", ("web_enumeration",), "medium"),
@@ -96,6 +98,11 @@ KNOWN_KALI_TOOLS: tuple[KnownTool, ...] = (
         ),
     ),
 )
+
+
+_TOOL_PATH_CACHE_TTL_SECONDS = 5.0
+_tool_path_cache_lock = threading.RLock()
+_tool_path_cache: dict[tuple[object, str], tuple[float, str]] = {}
 
 
 REGISTRATION_TEMPLATES: dict[str, dict[str, Any]] = {
@@ -334,14 +341,54 @@ def discover_known_tools(registry: ToolRegistry | None = None, *, include_hidden
 
 
 def _known_tool_path(known: KnownTool) -> str:
-    binary_path = shutil.which(known.binary)
+    cache_key = (known, os.environ.get("PATH", ""))
+    now = time.monotonic()
+    with _tool_path_cache_lock:
+        cached = _tool_path_cache.get(cache_key)
+        if cached is not None and now - cached[0] <= _TOOL_PATH_CACHE_TTL_SECONDS:
+            return cached[1]
+
+    binary_path = resolve_binary_path(known.binary)
     if binary_path:
-        return binary_path
-    for pattern in known.path_globs:
-        matches = sorted(_glob_existing_paths(pattern))
-        if matches:
-            return str(matches[0])
-    return ""
+        resolved = binary_path
+    else:
+        resolved = ""
+        for pattern in known.path_globs:
+            matches = sorted(_glob_existing_paths(pattern))
+            if matches:
+                resolved = str(matches[0])
+                break
+    with _tool_path_cache_lock:
+        _tool_path_cache[cache_key] = (now, resolved)
+    return resolved
+
+
+def resolve_binary_path(binary: str) -> str:
+    """Resolve a binary once per short inventory window.
+
+    Windows PATH lookup is comparatively expensive, and one product status
+    request may inspect the same binary through the known-tool, registry and
+    stage-specific views. A short cache keeps those views consistent while
+    still allowing hot-installed Kali tools to appear quickly.
+    """
+
+    cache_key = (("binary", binary), os.environ.get("PATH", ""))
+    now = time.monotonic()
+    with _tool_path_cache_lock:
+        cached = _tool_path_cache.get(cache_key)
+        if cached is not None and now - cached[0] <= _TOOL_PATH_CACHE_TTL_SECONDS:
+            return cached[1]
+    resolved = shutil.which(binary) or ""
+    with _tool_path_cache_lock:
+        _tool_path_cache[cache_key] = (now, resolved)
+    return resolved
+
+
+def clear_tool_discovery_cache() -> None:
+    """Force the next inventory request to re-check PATH and helper globs."""
+
+    with _tool_path_cache_lock:
+        _tool_path_cache.clear()
 
 
 def _glob_existing_paths(pattern: str, *, max_matches: int = 8) -> list[Path]:

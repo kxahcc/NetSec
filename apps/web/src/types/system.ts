@@ -84,7 +84,8 @@ export interface SystemStatus {
   mcp: {
     connector_count: number;
     enabled_count: number;
-    approved_tool_count: number;
+    approved_server_count: number;
+    available_tool_count: number;
     source: string;
   };
   tools: {
@@ -524,7 +525,7 @@ export interface RuntimeVectorIndexConfig {
 }
 
 export interface RuntimeRerankerConfig {
-  provider: "disabled" | "http_cross_encoder";
+  provider: "disabled" | "tei" | "http_cross_encoder";
   model: string;
   base_url: string;
   api_path: string;

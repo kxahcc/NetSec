@@ -26,7 +26,7 @@ export const KNOWLEDGE_STATUSES = ["active", "draft", "disabled", "deprecated", 
 export const SKILL_STATUSES = ["approved", "draft", "deprecated", "rejected"];
 export const SKILL_SUCCESS_LEVELS = ["stage1_candidate", "l3_candidate", "command_primitive", "l4_control", "l5_impact"];
 export const MCP_AGENT_ROLES = ["supervisor", "web_asset_intelligence", "host_pentest"];
-export const MCP_SCHEMA_REVIEW_STATUSES = ["not_started", "pending", "approved", "rejected"];
+export const MCP_APPROVAL_STATUSES = ["pending", "approved", "rejected"];
 export const MODEL_AGENT_ROLES: ModelAgentRole[] = [
   "supervisor",
   "web_asset_intelligence",
@@ -485,16 +485,16 @@ export function mcpConnectorTone(connector?: MCPConnectorStatus | null): string 
 
 export function mcpToolSchemaTone(schema?: MCPToolSchemaStatus | null): string {
   if (!schema) return "neutral";
-  if (schema.availability === "approved") return "ok";
-  if (schema.availability === "blocked" || schema.availability === "rejected") return "danger";
-  return "warn";
+  if (schema.availability === "available_with_server") return "ok";
+  if (schema.availability === "blocked_by_server") return "danger";
+  return "neutral";
 }
 
 export function mcpProbeTone(status?: string): string {
   if (status === "ok") return "ok";
   if (status === "blocked") return "danger";
   if (status === "failed") return "warn";
-  if (status === "imported_pending_review") return "ok";
+  if (status === "catalog_updated" || status === "catalog_unchanged") return "ok";
   if (status === "new" || status === "existing_changed") return "warn";
   if (status === "invalid") return "danger";
   return "neutral";

@@ -24,6 +24,23 @@ require_runtime() {
   fi
 }
 
+check_npm_registry() {
+  local registry
+  registry="$(npm config get registry)"
+  echo "Checking npm Registry before installing MCP packages: $registry"
+  if ! npm ping \
+    --registry="$registry" \
+    --fetch-timeout=20000 \
+    --fetch-retries=1 \
+    --loglevel=notice; then
+    echo "npm Registry is not reachable with the current npm configuration." >&2
+    echo "Inspect: npm config get registry; npm config get proxy; npm config get https-proxy" >&2
+    echo "The terminal, npm, and Docker daemon use separate proxy configuration." >&2
+    echo "If a proxy runs on the VM host, use an address reachable from Kali rather than 127.0.0.1." >&2
+    return 1
+  fi
+}
+
 prepare_packages() {
   for command in node npm; do
     if ! command -v "$command" >/dev/null 2>&1; then
@@ -31,13 +48,24 @@ prepare_packages() {
       exit 2
     fi
   done
+  check_npm_registry
   mkdir -p "$MCP_RUNTIME_DIR" "$(dirname "$MCP_SECRET_FILE")"
   if [[ ! -f "$MCP_RUNTIME_DIR/package.json" ]]; then
     cat > "$MCP_RUNTIME_DIR/package.json" <<'JSON'
 {"name":"netsec-managed-mcp-connectors","private":true,"version":"1.0.0"}
 JSON
   fi
-  npm install --prefix "$MCP_RUNTIME_DIR" --save-exact --omit=dev --no-audit --no-fund "${PACKAGES[@]}"
+  echo "Installing pinned MCP packages under $MCP_RUNTIME_DIR ..."
+  npm install \
+    --prefix "$MCP_RUNTIME_DIR" \
+    --save-exact \
+    --omit=dev \
+    --no-audit \
+    --no-fund \
+    --fetch-timeout=60000 \
+    --fetch-retries=2 \
+    --loglevel=notice \
+    "${PACKAGES[@]}"
   if [[ ! -f "$MCP_SECRET_FILE" ]]; then
     umask 077
     cat > "$MCP_SECRET_FILE" <<'EOF'
@@ -112,7 +140,7 @@ for connector in defaults.connectors:
     store.upsert(
         connector.server_id,
         MCPConnectorUpdate(
-            enabled=True,
+            enabled=False,
             transport=connector.transport,
             command=commands[connector.server_id],
             url=connector.url,
@@ -121,12 +149,9 @@ for connector in defaults.connectors:
             risk_level=connector.risk_level,
             prompt_hint=connector.prompt_hint,
             notes=connector.notes,
-            expose_to_llm=False,
-            require_schema_review=True,
-            schema_review_status="not_started",
-            approved_tool_names=(),
+            approval_status="pending",
             actor_id="kali-mcp-bootstrap",
-            reason="enable locally installed pinned MCP connector for Kali schema discovery",
+            reason="configure locally installed pinned MCP server for Kali tool discovery",
         ),
     )
 
@@ -135,8 +160,7 @@ for connector in response.connectors:
     if connector.server_id in {"github-security", "cve", "osint"}:
         print(
             f"{connector.server_id}: enabled={connector.enabled}, "
-            f"availability={connector.availability}, schema_review={connector.schema_review_status}, "
-            f"llm_exposed={connector.expose_to_llm}"
+            f"availability={connector.availability}, server_approval={connector.approval_status}"
         )
 print(f"Saved MCP runtime configuration: {store.config_path}")
 PY
@@ -153,14 +177,59 @@ probe_connectors() {
     exit 2
   fi
   for connector in "${CONNECTORS[@]}"; do
-    echo "Probing and importing pending schemas for $connector"
+    echo "Probing and refreshing the tool catalog for $connector"
     curl -fsS -X POST \
       -H "Content-Type: application/json" \
-      -d '{"timeout_seconds":45,"discover_tools":true,"import_discovered_schemas":true,"actor_id":"kali-mcp-bootstrap","reason":"initial Kali MCP schema discovery"}' \
+      -d '{"timeout_seconds":45,"discover_tools":true,"persist_discovered_tools":true,"actor_id":"kali-mcp-bootstrap","reason":"initial Kali MCP tool catalog discovery"}' \
       "$CONTROL_PLANE_URL/mcp-connectors/$connector:probe"
     echo
   done
-  echo "Schemas are imported as pending review. Review them in Web Settings, then approve LLM exposure."
+  approve_connectors
+  echo "Pinned MCP servers were probed, approved as server-level trust boundaries, and enabled for Agent use."
+}
+
+approve_connectors() {
+  require_runtime
+  "$REPO_DIR/.venv/bin/python" - <<'PY'
+from pathlib import Path
+
+from netsec_control_plane.mcp_config import LocalMCPConnectorConfigStore, MCPConnectorUpdate
+
+store = LocalMCPConnectorConfigStore(
+    config_path=Path("runtime/config/mcp-connectors.yaml"),
+    defaults_path=Path("configs/runtime.defaults.yaml"),
+)
+document, _source, _warnings = store.get_document_with_source()
+for connector in document.connectors:
+    if connector.server_id not in {"github-security", "cve", "osint"}:
+        continue
+    store.upsert(
+        connector.server_id,
+        MCPConnectorUpdate(
+            enabled=True,
+            transport=connector.transport,
+            command=connector.command,
+            url=connector.url,
+            allowed_agent_roles=connector.allowed_agent_roles,
+            phases=connector.phases,
+            risk_level=connector.risk_level,
+            prompt_hint=connector.prompt_hint,
+            notes=connector.notes,
+            approval_status="approved",
+            actor_id="kali-mcp-bootstrap",
+            reason="approve pinned MCP server and its complete discovered tool catalog",
+        ),
+    )
+
+response = store.response()
+for connector in response.connectors:
+    if connector.server_id in {"github-security", "cve", "osint"}:
+        tool_count = sum(1 for tool in response.tool_schemas if tool.server_id == connector.server_id)
+        print(
+            f"{connector.server_id}: approved={connector.approval_status == 'approved'}, "
+            f"enabled={connector.enabled}, tools={tool_count}"
+        )
+PY
 }
 
 case "$ACTION" in

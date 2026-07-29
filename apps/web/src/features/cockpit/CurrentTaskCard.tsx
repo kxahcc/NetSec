@@ -1,4 +1,4 @@
-import { ReloadOutlined } from "@ant-design/icons";
+import { DeploymentUnitOutlined, ReloadOutlined } from "@ant-design/icons";
 import { Button } from "antd";
 
 import { Badge, Empty } from "../../components/ui";
@@ -16,6 +16,7 @@ import { getSessionDisplayStatus } from "./session-control-capabilities";
 
 export function CurrentTaskCard({
   L,
+  modelConfigured,
   currentSessionTitle,
   runtime,
   flowState,
@@ -25,9 +26,11 @@ export function CurrentTaskCard({
   waitingCount,
   attentionSummary,
   onOpenWorkspace,
+  onPrepareHandoff,
   onRefresh,
 }: {
   L: Localizer;
+  modelConfigured: boolean;
   currentSessionTitle: string;
   runtime: AgentRuntimeSnapshot | null;
   flowState: FlowStateResponse | null;
@@ -37,6 +40,7 @@ export function CurrentTaskCard({
   waitingCount: number;
   attentionSummary?: string;
   onOpenWorkspace: (workspace: string) => void;
+  onPrepareHandoff?: (assetIds: string[]) => void;
   onRefresh: () => void;
   onLoadCockpit: () => void;
   onLoadEnvelope: (taskId?: string) => void;
@@ -55,7 +59,12 @@ export function CurrentTaskCard({
     flowState?.current_phase === "stage2_handoff" && flowState.ready_for_handoff
       ? "handoffs:preview"
       : "";
-  const nextAction = attentionSummary || flowNextAction || (cockpit?.focus_task?.task?.phase === phase ? cockpit?.next_action : "") || focusTask?.next_action || flowState?.recommended_actions[0] || "";
+  const handoffAssetIds = flowState?.current_phase === "stage2_handoff" && flowState.ready_for_handoff
+    ? flowState.handoff_ready_asset_ids || []
+    : [];
+  const nextAction = modelConfigured
+    ? attentionSummary || flowNextAction || (cockpit?.focus_task?.task?.phase === phase ? cockpit?.next_action : "") || focusTask?.next_action || flowState?.recommended_actions[0] || ""
+    : L("settings.action.providerRouteMissing");
   const evidenceCount = cockpit?.evidence_count || focusTask?.evidence_refs?.length || 0;
   const activeStageIndex = journeyStageIndex(phase, true, true);
   const stages = [
@@ -73,7 +82,9 @@ export function CurrentTaskCard({
           <p className="eyebrow">{L("generated.currentTest")}</p>
           <h3>{currentSessionTitle ? compact(cleanText(currentSessionTitle), 46) : L("generated.noTestCreated")}</h3>
         </div>
-        <Badge tone={status ? runtimeTaskTone(status) : "neutral"}>{status ? statusLabel(status, L) : L("generated.new")}</Badge>
+        <Badge tone={!modelConfigured ? "warn" : status ? runtimeTaskTone(status) : "neutral"}>
+          {!modelConfigured ? L("generated.configureTheModel") : status ? statusLabel(status, L) : L("generated.new")}
+        </Badge>
       </div>
       {runtime || selectedRuntimeSession || focusTask ? (
         <>
@@ -85,14 +96,23 @@ export function CurrentTaskCard({
           <div className="current-next-action">
             <small>{L("generated.next")}</small>
             <p>{compact(nextAction ? nextActionLabel(nextAction, L) : L("generated.waitingForTheAgentToProposeTheNextStep"), 120)}</p>
+            {handoffAssetIds.length && !waitingCount && onPrepareHandoff ? (
+              <Button
+                type="primary"
+                icon={<DeploymentUnitOutlined />}
+                onClick={() => onPrepareHandoff(handoffAssetIds)}
+              >
+                {L("generated.previewHostHandoff")}
+              </Button>
+            ) : null}
           </div>
           <ol className="task-stage-track" aria-label={L("generated.globalTaskProgress")}>
             {stages.map((stage, index) => (
-              <li key={stage.label} className={`${index < activeStageIndex ? "done" : ""} ${index === activeStageIndex ? "active" : ""} ${stage.workspace === "cockpit" && index === 2 && waitingCount ? "waiting" : ""}`}>
+              <li key={stage.label} className={`${index < activeStageIndex ? "done" : ""} ${index === activeStageIndex ? "active" : ""} ${index === activeStageIndex && waitingCount ? "waiting" : ""}`}>
                 <Button type="text" onClick={() => onOpenWorkspace(stage.workspace)}>
                   <span>{index < activeStageIndex ? "✓" : index + 1}</span>
                   <strong>{stage.label}</strong>
-                  {index === 2 && waitingCount ? <Badge tone="warn">{waitingCount}</Badge> : null}
+                  {index === activeStageIndex && waitingCount ? <Badge tone="warn">{waitingCount}</Badge> : null}
                 </Button>
               </li>
             ))}

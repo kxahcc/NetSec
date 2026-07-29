@@ -40,13 +40,13 @@ export function useRunAction({
       const closeLoading = feedback.loading(normalized.loading);
       try {
         await action();
-        // Async operations often transition to running and may fail later.
-        // Only callers that know the final outcome should provide a success
-        // message; runtime state remains the source of truth otherwise.
+        // Mutations update their authoritative query cache and normally expose
+        // domain-specific feedback themselves. A generic "submitted" toast is
+        // actively misleading for immediate operations (for example revoking
+        // an MCP server), so the coordinator only emits success copy when the
+        // caller explicitly supplies it.
         if (normalized.success) {
           feedback.success(normalized.success);
-        } else {
-          feedback.info(t("notice.requestProcessed"));
         }
       } catch (error) {
         const message = `${normalized.failure}: ${(error as Error).message}`;

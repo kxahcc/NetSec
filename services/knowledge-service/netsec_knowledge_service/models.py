@@ -795,6 +795,117 @@ class KnowledgeDocumentRetryRequest(BaseModel):
     reason: str | None = Field(default=None, max_length=500)
 
 
+class KnowledgeDocumentReprocessRequest(BaseModel):
+    """Rebuild one document from an immutable raw version.
+
+    Reprocessing creates a new version instead of mutating previously
+    published chunks, embeddings, lexical documents, or graph records.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="operator", min_length=1)
+    version: int | None = Field(default=None, ge=1)
+    reason: str | None = Field(default=None, max_length=500)
+
+
+class KnowledgeDocumentPurgeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="operator", min_length=1)
+    confirmation: str = Field(min_length=1, max_length=160)
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class KnowledgeDocumentVersionCleanupResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    document: KnowledgeDocumentRecord
+    removed_version: int = Field(ge=1)
+    retained_object_uris: tuple[str, ...] = Field(default_factory=tuple)
+
+
+class KnowledgeDocumentPurgeResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    document_id: str = Field(min_length=1, max_length=160)
+    source_id: str = Field(min_length=1, max_length=160)
+    retained_object_uris: tuple[str, ...] = Field(default_factory=tuple)
+    reindex: KnowledgeReindexResponse | None = None
+    replica_cleanup_pending: bool = False
+
+
+class KnowledgeObjectGarbageCandidate(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    uri: str = Field(min_length=1, max_length=2048)
+    namespace: str = Field(min_length=1, max_length=64)
+    sha256: str = Field(min_length=64, max_length=64)
+    byte_size: int = Field(ge=0)
+    last_modified: datetime
+
+
+class KnowledgeObjectGarbageCollectionPreview(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    scanned_object_count: int = Field(ge=0)
+    referenced_object_count: int = Field(ge=0)
+    candidate_count: int = Field(ge=0)
+    candidate_bytes: int = Field(ge=0)
+    minimum_age_seconds: int = Field(ge=0)
+    candidates: tuple[KnowledgeObjectGarbageCandidate, ...] = Field(default_factory=tuple)
+    generated_at: datetime = Field(default_factory=utc_now)
+
+
+class KnowledgeObjectGarbageCollectionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="operator", min_length=1)
+    confirmation: str = Field(min_length=1, max_length=64)
+    reason: str = Field(min_length=1, max_length=500)
+    minimum_age_seconds: int = Field(default=86400, ge=0, le=31_536_000)
+    object_uris: tuple[str, ...] = Field(default_factory=tuple, max_length=5000)
+
+
+class KnowledgeObjectGarbageCollectionResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    deleted_object_uris: tuple[str, ...] = Field(default_factory=tuple)
+    deleted_bytes: int = Field(ge=0)
+    skipped_object_uris: tuple[str, ...] = Field(default_factory=tuple)
+    preview: KnowledgeObjectGarbageCollectionPreview
+
+
+class KnowledgeCatalogOrphanRecord(BaseModel):
+    """A managed retrieval source that is not owned by document lifecycle SQL."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    source_id: str = Field(min_length=1, max_length=160)
+    title: str = Field(min_length=1, max_length=512)
+    status: KnowledgeStatus
+    source_type: KnowledgeSourceType
+    trust_level: KnowledgeTrustLevel
+    chunk_count: int = Field(ge=0)
+    conversion_mode: Literal["raw_object", "markdown_snapshot"]
+    original_object_available: bool = False
+
+
+class KnowledgeCatalogReconciliationResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    orphan_sources: tuple[KnowledgeCatalogOrphanRecord, ...] = Field(default_factory=tuple)
+    document_source_ids: tuple[str, ...] = Field(default_factory=tuple)
+    generated_at: datetime = Field(default_factory=utc_now)
+
+
+class KnowledgeCatalogAdoptRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="operator", min_length=1)
+    reason: str | None = Field(default=None, max_length=500)
+
+
 class KnowledgeDocumentRefreshControlRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

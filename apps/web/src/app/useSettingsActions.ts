@@ -8,8 +8,6 @@ import type {
   MCPConnectorConfigResponse,
   MCPConnectorMutationResponse,
   MCPConnectorProbeResponse,
-  MCPExternalToolCallResponse,
-  MCPToolSchemaMutationResponse,
   ModelAgentRole,
   ModelProviderCapabilityCatalog,
   ModelProviderCheckResponse,
@@ -20,24 +18,18 @@ import type {
   RoleModelProviderStatus,
 } from "../types";
 import {
-  MCP_AGENT_ROLES,
   ROLE_LABELS,
   blankToNull,
   optionalFloat,
   optionalInt,
   parseFallbackRoutes,
-  parseJsonObject,
 } from "../app-support";
 import {
   buildMcpConnectorUpdateRequest,
-  buildMcpToolSchemaImportRequest,
-  buildMcpToolSchemaReviewRequest,
 } from "./requestBuilders";
 import type {
   L10n,
   McpConnectorForm,
-  McpToolCallForm,
-  McpToolSchemaForm,
   ModelForm,
   RoleModelForm,
 } from "../features/settings/settings-types";
@@ -56,26 +48,17 @@ type SettingsActionsDeps = {
   setModelProviderCheck: Dispatch<SetStateAction<ModelProviderCheckResponse | null>>;
   selectedMcpConnectorId: string;
   setSelectedMcpConnectorId: Dispatch<SetStateAction<string>>;
-  selectedMcpToolName: string;
-  setSelectedMcpToolName: Dispatch<SetStateAction<string>>;
   mcpConnectorForm: McpConnectorForm;
   mcpProbeForm: {
     timeoutSeconds: string;
-    discoverTools: boolean;
-    importDiscoveredSchemas: boolean;
     protocolVersion: string;
   };
-  mcpToolSchemaForm: McpToolSchemaForm;
-  mcpToolCallForm: McpToolCallForm;
   setMcpConnectorConfig: Dispatch<SetStateAction<MCPConnectorConfigResponse | null>>;
   setMcpProbeResult: Dispatch<SetStateAction<MCPConnectorProbeResponse | null>>;
-  setMcpToolCallResult: Dispatch<SetStateAction<MCPExternalToolCallResponse | null>>;
   currentEngagementId: string;
-  selectedAssetIds: string[];
   setNotice: Dispatch<SetStateAction<string>>;
   shortStatusLabel: (value?: string | null) => string;
   inspectAgentToolCatalog: () => Promise<unknown>;
-  refreshEngagement: (engagementId?: string, options?: { silent?: boolean; includeEvents?: boolean }) => Promise<unknown>;
   onOpenWorkspace?: (workspace: WorkspaceId) => void;
 };
 
@@ -93,22 +76,26 @@ export function useSettingsActions({
   setModelProviderCheck,
   selectedMcpConnectorId,
   setSelectedMcpConnectorId,
-  selectedMcpToolName,
-  setSelectedMcpToolName,
   mcpConnectorForm,
   mcpProbeForm,
-  mcpToolSchemaForm,
-  mcpToolCallForm,
   setMcpConnectorConfig,
   setMcpProbeResult,
-  setMcpToolCallResult,
   currentEngagementId,
-  selectedAssetIds,
   setNotice,
   shortStatusLabel,
   inspectAgentToolCatalog,
-  refreshEngagement,
 }: SettingsActionsDeps) {
+  function refreshAgentToolCatalogInBackground() {
+    if (!currentEngagementId) return;
+    void inspectAgentToolCatalog().catch((error) => {
+      setNotice(
+        L("settings.mcp.agentCatalogRefreshFailed", {
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    });
+  }
+
   async function refreshModelProviderCapabilities() {
     const payload = (await api.modelProviderCapabilities()) as ModelProviderCapabilityCatalog;
     setModelProviderCapabilities(payload);
@@ -130,7 +117,9 @@ export function useSettingsActions({
     setRoleProfiles(payload.role_profiles || []);
     queryClient.setQueryData(netsecQueryKeys.global.modelProvider, payload);
     setModelForm((current) => ({ ...current, apiKey: "" }));
-    await refreshModelProviderCapabilities();
+    void refreshModelProviderCapabilities().catch(() => {
+      void queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.modelCapabilities });
+    });
     setNotice(L("generated.savedModelProviderMetadataAndRuntimeSecret"));
   }
 
@@ -147,7 +136,9 @@ export function useSettingsActions({
         ? L("generated.modelLiveProbeFor", { value1: payload.probe_status, value2: payload.capability.provider, value3: payload.capability.model })
         : L("generated.checkedModelCapabilityFor", { value1: payload.capability.provider, value2: payload.capability.model }),
     );
-    await refreshModelProviderCapabilities();
+    void refreshModelProviderCapabilities().catch(() => {
+      void queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.modelCapabilities });
+    });
   }
 
   async function saveRoleModelProfile() {
@@ -179,27 +170,28 @@ export function useSettingsActions({
       role_profiles: payload.role_profiles || [],
     } satisfies ModelProviderStatusResponse);
     setRoleModelForm((current) => ({ ...current, apiKey: "", clearApiKey: false }));
-    await refreshModelProviderCapabilities();
+    void refreshModelProviderCapabilities().catch(() => {
+      void queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.modelCapabilities });
+    });
     setNotice(
       L("generated.savedModelProfileWithoutExposingSecrets", { value1: ROLE_LABELS[selectedModelRole] }),
     );
   }
 
-  async function saveMcpConnector() {
-    const serverId = mcpConnectorForm.serverId.trim();
+  async function saveMcpConnector(formPatch: Partial<McpConnectorForm> = {}) {
+    const nextForm = { ...mcpConnectorForm, ...formPatch };
+    const serverId = nextForm.serverId.trim();
     if (!serverId) {
       throw new Error("MCP connector id is required.");
     }
-    const payload = (await api.updateMcpConnector(serverId, buildMcpConnectorUpdateRequest(mcpConnectorForm))) as MCPConnectorMutationResponse;
+    const payload = (await api.updateMcpConnector(serverId, buildMcpConnectorUpdateRequest(nextForm))) as MCPConnectorMutationResponse;
     setMcpConnectorConfig(payload);
     queryClient.setQueryData(netsecQueryKeys.global.mcpConnectors, payload);
     setSelectedMcpConnectorId(payload.connector?.server_id || serverId);
     setNotice(
       L("generated.savedExternalMcpConnectorAvailability", { value1: serverId, value2: shortStatusLabel(payload.connector?.availability), value3: payload.connector?.availability || "unknown" }),
     );
-    if (currentEngagementId) {
-      await inspectAgentToolCatalog();
-    }
+    refreshAgentToolCatalogInBackground();
   }
 
   async function deleteMcpConnector() {
@@ -212,9 +204,7 @@ export function useSettingsActions({
     queryClient.setQueryData(netsecQueryKeys.global.mcpConnectors, payload);
     setSelectedMcpConnectorId(payload.connectors[0]?.server_id || "");
     setNotice(L("generated.deletedExternalMcpConnector", { value1: serverId }));
-    if (currentEngagementId) {
-      await inspectAgentToolCatalog();
-    }
+    refreshAgentToolCatalogInBackground();
   }
 
   async function probeMcpConnector() {
@@ -226,12 +216,10 @@ export function useSettingsActions({
     const payload = (await api.probeMcpConnector(serverId, {
       actor_id: "operator",
       timeout_seconds: Number.isFinite(timeoutSeconds) ? Math.max(1, Math.min(60, timeoutSeconds)) : 10,
-      discover_tools: mcpProbeForm.discoverTools,
-      import_discovered_schemas: mcpProbeForm.importDiscoveredSchemas,
+      discover_tools: true,
+      persist_discovered_tools: true,
       protocol_version: mcpProbeForm.protocolVersion.trim() || "2025-11-25",
-      reason: mcpProbeForm.importDiscoveredSchemas
-        ? "operator probed external MCP connector and imported pending schemas"
-        : "operator probed external MCP connector tools/list",
+      reason: "operator probed external MCP server and refreshed its tool catalog",
     })) as MCPConnectorProbeResponse;
     setMcpProbeResult(payload);
     if (payload.connector_config) {
@@ -239,105 +227,9 @@ export function useSettingsActions({
       queryClient.setQueryData(netsecQueryKeys.global.mcpConnectors, payload.connector_config);
     }
     setNotice(
-      L("generated.mcpProbeDiscoveredImportedPending", { value1: serverId, value2: shortStatusLabel(payload.status), value3: payload.tool_count, value4: payload.imported_tool_count, value5: payload.status }),
+      L("settings.mcp.probeSummary", { value1: serverId, value2: shortStatusLabel(payload.status), value3: payload.tool_count, value4: payload.persisted_tool_count }),
     );
-    if (currentEngagementId && payload.imported_tool_count) {
-      await inspectAgentToolCatalog();
-    }
-  }
-
-  async function importMcpToolSchema() {
-    const serverId = mcpConnectorForm.serverId.trim() || selectedMcpConnectorId;
-    const toolName = mcpToolSchemaForm.toolName.trim();
-    if (!serverId || !toolName) {
-      throw new Error("Select an MCP connector and tool name first.");
-    }
-    const payload = (await api.importMcpToolSchema(
-      serverId,
-      toolName,
-      buildMcpToolSchemaImportRequest(mcpToolSchemaForm),
-    )) as MCPToolSchemaMutationResponse;
-    setMcpConnectorConfig(payload);
-    queryClient.setQueryData(netsecQueryKeys.global.mcpConnectors, payload);
-    setSelectedMcpConnectorId(serverId);
-    setSelectedMcpToolName(payload.tool_schema?.tool_name || toolName);
-    setNotice(
-      L("generated.importedMcpToolSchemaReview", { value1: serverId, value2: toolName, value3: shortStatusLabel(payload.tool_schema?.review_status), value4: payload.tool_schema?.review_status || "pending" }),
-    );
-    if (currentEngagementId) {
-      await inspectAgentToolCatalog();
-    }
-  }
-
-  async function reviewMcpToolSchema() {
-    const serverId = mcpConnectorForm.serverId.trim() || selectedMcpConnectorId;
-    const toolName = mcpToolSchemaForm.toolName.trim() || selectedMcpToolName;
-    if (!serverId || !toolName) {
-      throw new Error("Select an MCP tool schema first.");
-    }
-    const payload = (await api.reviewMcpToolSchema(
-      serverId,
-      toolName,
-      buildMcpToolSchemaReviewRequest(mcpToolSchemaForm),
-    )) as MCPToolSchemaMutationResponse;
-    setMcpConnectorConfig(payload);
-    queryClient.setQueryData(netsecQueryKeys.global.mcpConnectors, payload);
-    setSelectedMcpConnectorId(serverId);
-    setSelectedMcpToolName(payload.tool_schema?.tool_name || toolName);
-    setNotice(
-      L("generated.reviewedMcpToolSchemaAvailability", { value1: serverId, value2: toolName, value3: shortStatusLabel(payload.tool_schema?.availability), value4: payload.tool_schema?.availability || "unknown" }),
-    );
-    if (currentEngagementId) {
-      await inspectAgentToolCatalog();
-    }
-  }
-
-  async function deleteMcpToolSchema() {
-    const serverId = mcpConnectorForm.serverId.trim() || selectedMcpConnectorId;
-    const toolName = mcpToolSchemaForm.toolName.trim() || selectedMcpToolName;
-    if (!serverId || !toolName) {
-      throw new Error("Select an MCP tool schema first.");
-    }
-    const payload = (await api.deleteMcpToolSchema(serverId, toolName)) as MCPToolSchemaMutationResponse;
-    setMcpConnectorConfig(payload);
-    queryClient.setQueryData(netsecQueryKeys.global.mcpConnectors, payload);
-    setSelectedMcpToolName(payload.tool_schemas.find((schema) => schema.server_id === serverId)?.tool_name || "");
-    setNotice(L("generated.deletedMcpToolSchema", { value1: serverId, value2: toolName }));
-    if (currentEngagementId) {
-      await inspectAgentToolCatalog();
-    }
-  }
-
-  async function callExternalMcpTool() {
-    if (!currentEngagementId) {
-      throw new Error("Create or select an engagement before calling an external MCP tool.");
-    }
-    const serverId = mcpConnectorForm.serverId.trim() || selectedMcpConnectorId;
-    const toolName = mcpToolSchemaForm.toolName.trim() || selectedMcpToolName;
-    if (!serverId || !toolName) {
-      throw new Error("Select an MCP connector and reviewed tool schema first.");
-    }
-    const timeoutSeconds = Number(mcpToolCallForm.timeoutSeconds || "30");
-    const payload = (await api.callExternalMcpTool(currentEngagementId, serverId, toolName, {
-      agent_role: MCP_AGENT_ROLES.includes(mcpToolCallForm.agentRole) ? mcpToolCallForm.agentRole : "supervisor",
-      current_phase: mcpToolCallForm.currentPhase.trim() || null,
-      target_asset_ids: selectedAssetIds,
-      arguments: parseJsonObject(mcpToolCallForm.argumentsJson, "External MCP call arguments"),
-      dry_run: mcpToolCallForm.dryRun,
-      confirmed: mcpToolCallForm.confirmed,
-      risk_mode: ["safe_mode", "manual_review", "open_mode"].includes(mcpToolCallForm.riskMode)
-        ? mcpToolCallForm.riskMode
-        : "manual_review",
-      actor_id: "operator",
-      reason: mcpToolCallForm.reason.trim() || "Operator-reviewed external MCP tool call.",
-      timeout_seconds: Number.isFinite(timeoutSeconds) ? Math.max(1, Math.min(120, timeoutSeconds)) : 30,
-      redact_response: true,
-    })) as MCPExternalToolCallResponse;
-    setMcpToolCallResult(payload);
-    setNotice(
-      L("generated.externalMcp.7b150c07", { value1: serverId, value2: toolName, value3: shortStatusLabel(payload.status), value4: shortStatusLabel(payload.decision), value5: payload.status, value6: payload.decision }),
-    );
-    await refreshEngagement(currentEngagementId);
+    if (payload.persisted_tool_count) refreshAgentToolCatalogInBackground();
   }
 
   return {
@@ -347,10 +239,6 @@ export function useSettingsActions({
     saveMcpConnector,
     deleteMcpConnector,
     probeMcpConnector,
-    importMcpToolSchema,
-    reviewMcpToolSchema,
-    deleteMcpToolSchema,
-    callExternalMcpTool,
     refreshModelProviderCapabilities,
   };
 }

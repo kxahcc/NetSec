@@ -35,7 +35,6 @@ export function useHostRecoveryActions({
   setEvidenceRefs,
   setRecoveryCheckpointInput,
   setHostRuns,
-  refreshGlobal,
   refreshEngagement,
 }: {
   L: Localized;
@@ -55,7 +54,6 @@ export function useHostRecoveryActions({
   setEvidenceRefs: Dispatch<SetStateAction<EvidenceReference[]>>;
   setRecoveryCheckpointInput: Dispatch<SetStateAction<string>>;
   setHostRuns: Dispatch<SetStateAction<HostRunRecord[]>>;
-  refreshGlobal: () => Promise<void>;
   refreshEngagement: (engagementId?: string, options?: { silent?: boolean; includeEvents?: boolean }) => Promise<void>;
 }) {
   async function loadHostRunRecovery(engagementId = currentEngagementId, runId = selectedHostRunId) {
@@ -146,7 +144,6 @@ export function useHostRecoveryActions({
         ? L("generated.syncedHostEvidenceFor", { value1: payload.host_run.run_id })
         : L("generated.noSyncableEvidenceDiscoveredFor", { value1: payload.host_run.run_id }),
     );
-    await refreshGlobal();
     await refreshEngagement(currentEngagementId);
     await loadHostRunRecovery(currentEngagementId, selectedHostRunId);
   }
@@ -169,7 +166,6 @@ export function useHostRecoveryActions({
         : L("generated.resumedFromTheLatestCheckpoint", { value1: payload.host_run.run_id }),
     );
     setNotice(L("generated.resumed", { value1: payload.host_run.run_id }));
-    await refreshGlobal();
     await refreshEngagement(currentEngagementId);
   }
 

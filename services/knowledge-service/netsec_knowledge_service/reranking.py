@@ -11,8 +11,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 class KnowledgeRerankerConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    provider: Literal["disabled", "http_cross_encoder"] = "disabled"
-    model: str = "bge-reranker-v2-m3"
+    provider: Literal["disabled", "tei", "http_cross_encoder"] = "disabled"
+    model: str = "BAAI/bge-reranker-v2-m3"
     base_url: str = "http://127.0.0.1:8081"
     api_path: str = "/rerank"
     auth_env: str | None = None
@@ -80,6 +80,41 @@ class HttpCrossEncoderReranker:
         return _parse_rerank_response(payload, expected_count=len(documents))
 
 
+class TeiReranker(HttpCrossEncoderReranker):
+    """Hugging Face Text Embeddings Inference reranker client.
+
+    TEI has a strict ``/rerank`` request contract.  Keeping it as an explicit
+    provider prevents generic cross-encoder fields such as ``model``,
+    ``documents`` and ``top_n`` from being rejected by the managed local
+    service.
+    """
+
+    name = "tei"
+
+    def rerank(self, query: str, documents: Sequence[str]) -> tuple[float | None, ...]:
+        if not documents:
+            return ()
+        headers = {"Content-Type": "application/json"}
+        if self.auth_env:
+            token = self.environ.get(self.auth_env)
+            if not token:
+                raise RuntimeError(f"reranker auth env {self.auth_env} is not configured")
+            headers["Authorization"] = f"Bearer {token}"
+        with httpx.Client(timeout=self.timeout_seconds) as client:
+            response = client.post(
+                f"{self.base_url}{self.api_path}",
+                json={
+                    "query": query,
+                    "texts": list(documents),
+                    "truncate": True,
+                },
+                headers=headers,
+            )
+            response.raise_for_status()
+            payload = response.json()
+        return _parse_rerank_response(payload, expected_count=len(documents))
+
+
 def reranker_from_config(
     config: KnowledgeRerankerConfig,
     *,
@@ -87,7 +122,8 @@ def reranker_from_config(
 ) -> KnowledgeReranker | None:
     if config.provider == "disabled":
         return None
-    return HttpCrossEncoderReranker(
+    reranker_class = TeiReranker if config.provider == "tei" else HttpCrossEncoderReranker
+    return reranker_class(
         model=config.model,
         base_url=config.base_url,
         api_path=config.api_path,

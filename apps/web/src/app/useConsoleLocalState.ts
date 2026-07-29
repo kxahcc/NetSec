@@ -67,13 +67,15 @@ export function useConsoleLocalState({
     riskFlag: "",
   });
   const [passiveForm, setPassiveForm] = useState({
-    connectorNames: "scope_seed",
-    dryRun: true,
+    // Product actions execute the approved Stage 1 workflow. Dry-run remains
+    // an API/test capability, not a hidden default behind a primary button.
+    connectorNames: "",
+    dryRun: false,
     includeScopeSeeds: true,
     ingestCandidates: true,
   });
   const [probeForm, setProbeForm] = useState({
-    dryRun: true,
+    dryRun: false,
     maxAssets: "",
     includeTlsx: true,
     includeWafw00f: true,
@@ -111,52 +113,19 @@ export function useConsoleLocalState({
     notes: "",
   });
   const [mcpConnectorForm, setMcpConnectorForm] = useState({
-    serverId: "external-reference",
+    serverId: "",
     enabled: false,
-    transport: "stdio",
-    commandJson: "[\"npx\", \"-y\", \"@modelcontextprotocol/server-filesystem\", \"/tmp/netsec-mcp-readonly\"]",
-    url: "http://127.0.0.1:9900/mcp",
-    allowedAgentRoles: "supervisor",
-    phases: "report",
-    riskLevel: "low",
-    promptHint: "Use only after operator review of external MCP tool schemas.",
-    notes: "External MCP connector metadata; local Kali tools stay native NetSec adapters.",
-    exposeToLlm: false,
-    requireSchemaReview: true,
-    schemaReviewStatus: "not_started",
-    approvedToolNames: "",
-  });
-  const [mcpToolSchemaForm, setMcpToolSchemaForm] = useState({
-    toolName: "external.lookup",
-    title: "External lookup",
-    description: "Operator-reviewed external MCP tool schema.",
-    inputSchemaJson:
-      "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"query\": {\"type\": \"string\"}\n  },\n  \"required\": [\"query\"]\n}",
-    outputSchemaJson: "{}",
-    allowedAgentRoles: "supervisor",
-    phases: "report",
-    riskLevel: "low",
-    reviewStatus: "pending",
-    exposeToLlm: false,
-    requiresHumanGate: false,
-    requiresPolicyDecision: false,
-    notes: "Imported schema is inert until reviewed and exposed.",
+      transport: "stdio",
+      commandJson: "[]",
+      url: "",
+      riskLevel: "low",
+    promptHint: "",
+    notes: "",
+    approvalStatus: "pending",
   });
   const [mcpProbeForm, setMcpProbeForm] = useState({
     timeoutSeconds: "10",
     protocolVersion: "2025-11-25",
-    discoverTools: true,
-    importDiscoveredSchemas: false,
-  });
-  const [mcpToolCallForm, setMcpToolCallForm] = useState({
-    agentRole: "supervisor",
-    currentPhase: "report",
-    argumentsJson: "{\n  \"query\": \"example\"\n}",
-    dryRun: true,
-    confirmed: false,
-    riskMode: "manual_review",
-    timeoutSeconds: "30",
-    reason: "Operator-reviewed external MCP tool call.",
   });
   const [knowledgeForm, setKnowledgeForm] = useState({
     query: "web asset intelligence",
@@ -206,9 +175,7 @@ export function useConsoleLocalState({
     scopeExpansionRequested: false,
   });
 
-  const [agentFrameworkNotice, setAgentFrameworkNotice] = useState(
-    "Agent 主干由 LangGraph、Agent Worker、Knowledge、Skills、Evidence 与人工确认共同驱动。",
-  );
+  const [agentFrameworkNotice, setAgentFrameworkNotice] = useState(() => t("notice.guidance"));
   const [agentFrameworkRunForm, setAgentFrameworkRunForm] = useState({
     explicitGoal: "",
     maxNodes: "12",
@@ -433,12 +400,8 @@ export function useConsoleLocalState({
     setRoleModelForm,
     mcpConnectorForm,
     setMcpConnectorForm,
-    mcpToolSchemaForm,
-    setMcpToolSchemaForm,
     mcpProbeForm,
     setMcpProbeForm,
-    mcpToolCallForm,
-    setMcpToolCallForm,
     knowledgeForm,
     setKnowledgeForm,
     knowledgeOnlineForm,

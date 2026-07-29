@@ -133,6 +133,7 @@ export function ProductAppShell({
 
       <ConversationSidebar
         locale={locale}
+        executionReady={modelReady}
         conversations={conversations}
         activeConversationId={activeConversationId}
         onCreate={() => {

@@ -23,7 +23,6 @@ services:
     restart: unless-stopped
     environment:
       discovery.type: single-node
-      plugins.security.disabled: "true"
       DISABLE_SECURITY_PLUGIN: "true"
       bootstrap.memory_lock: "true"
       OPENSEARCH_JAVA_OPTS: "-Xms1g -Xmx1g"
@@ -65,8 +64,22 @@ services:
       timeout: 8s
       retries: 20
 
+  reranker:
+    image: ${NETSEC_RERANKER_IMAGE:-ghcr.io/huggingface/text-embeddings-inference:cpu-1.8}
+    restart: unless-stopped
+    command:
+      - --model-id
+      - ${NETSEC_RERANKER_MODEL:-BAAI/bge-reranker-v2-m3}
+      - --port
+      - "80"
+    ports:
+      - "127.0.0.1:8081:80"
+    volumes:
+      - netsec-tei-cache:/data
+
 volumes:
   netsec-postgres:
   netsec-opensearch:
   netsec-neo4j-data:
   netsec-neo4j-logs:
+  netsec-tei-cache:

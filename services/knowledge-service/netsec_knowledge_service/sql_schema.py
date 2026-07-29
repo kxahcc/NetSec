@@ -308,24 +308,30 @@ def knowledge_schema_status(engine: Engine) -> dict[str, Any]:
                 ).scalar_one_or_none()
                 or ""
             )
-    embedding_columns = (
-        {str(column["name"]): str(column["type"]) for column in inspector.get_columns(knowledge_embeddings.name)}
-        if knowledge_embeddings.name in table_names
-        else {}
-    )
+    embedding_table_exists = knowledge_embeddings.name in table_names
+    embedding_columns: dict[str, str] = {}
+    index_names: set[str] = set()
+    if embedding_table_exists and dialect == "postgresql":
+        # Do not reflect this table through SQLAlchemy.  A stock SQLAlchemy
+        # installation does not know pgvector's ``vector`` type and emits a
+        # misleading SAWarning even though the migration succeeded.
+        embedding_columns, index_names = _postgresql_embedding_schema_state(engine)
+    elif embedding_table_exists:
+        embedding_columns = {
+            str(column["name"]): str(column["type"])
+            for column in inspector.get_columns(knowledge_embeddings.name)
+        }
+        index_names = {str(item.get("name") or "") for item in inspector.get_indexes(knowledge_embeddings.name)}
     pgvector_available = False
     pgvector_version: str | None = None
     if dialect == "postgresql":
         with engine.connect() as conn:
-            extension_version = conn.execute(text("SELECT extversion FROM pg_extension WHERE extname = 'vector'" )).scalar_one_or_none()
+            extension_version = conn.execute(
+                text("SELECT extversion FROM pg_extension WHERE extname = 'vector'")
+            ).scalar_one_or_none()
             pgvector_available = bool(extension_version)
             pgvector_version = str(extension_version) if extension_version else None
     vector_column_available = "embedding_vector" in embedding_columns
-    index_names = (
-        {str(item.get("name") or "") for item in inspector.get_indexes(knowledge_embeddings.name)}
-        if knowledge_embeddings.name in table_names
-        else set()
-    )
     hnsw_index_available = "ix_netsec_knowledge_embeddings_vector_hnsw" in index_names
     ivfflat_index_available = "ix_netsec_knowledge_embeddings_vector_ivfflat" in index_names
     ann_index_available = hnsw_index_available or ivfflat_index_available
@@ -381,6 +387,35 @@ def knowledge_schema_status(engine: Engine) -> dict[str, Any]:
         "knowledge_graph_ready": graph_ready,
         "knowledge_graph": graph_stats,
     }
+
+
+def _postgresql_embedding_schema_state(engine: Engine) -> tuple[dict[str, str], set[str]]:
+    """Read pgvector column/index state from PostgreSQL catalogs without type reflection."""
+
+    with engine.connect() as conn:
+        column_rows = conn.execute(
+            text(
+                "SELECT column_name, "
+                "CASE WHEN data_type = 'USER-DEFINED' THEN udt_name ELSE data_type END AS column_type "
+                "FROM information_schema.columns "
+                "WHERE table_schema = current_schema() AND table_name = :table_name "
+                "ORDER BY ordinal_position"
+            ),
+            {"table_name": knowledge_embeddings.name},
+        ).mappings()
+        index_rows = conn.execute(
+            text(
+                "SELECT indexname FROM pg_indexes "
+                "WHERE schemaname = current_schema() AND tablename = :table_name"
+            ),
+            {"table_name": knowledge_embeddings.name},
+        ).mappings()
+        columns = {
+            str(row["column_name"]): str(row["column_type"])
+            for row in column_rows
+        }
+        indexes = {str(row["indexname"]) for row in index_rows}
+    return columns, indexes
 
 
 PGVECTOR_EXTENSION_SQL = "CREATE EXTENSION IF NOT EXISTS vector;"

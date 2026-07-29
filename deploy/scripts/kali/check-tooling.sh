@@ -141,12 +141,12 @@ TOOLS: list[dict[str, Any]] = [
         "install_hint": "Install OWASP Amass through Kali apt or upstream release.",
     },
     {
-        "name": "httpx",
+        "name": "pd-httpx",
         "level": "recommended",
         "stage": "web_surface",
-        "verify": ["httpx", "-version"],
+        "verify": ["pd-httpx", "-version"],
         "identity": "projectdiscovery_httpx",
-        "install_hint": "Install ProjectDiscovery httpx; verify it is not a same-name Python utility.",
+        "install_hint": "Install ProjectDiscovery httpx as pd-httpx; do not replace the same-name Python HTTPX CLI.",
     },
     {
         "name": "tlsx",
@@ -325,14 +325,14 @@ def identity_check(tool: dict[str, Any], version: str) -> tuple[str, str]:
     identity = str(tool.get("identity") or "")
     if identity != "projectdiscovery_httpx":
         return "ok", ""
-    help_text, help_error = run_version(["httpx", "-h"], timeout=5.0)
+    help_text, help_error = run_version(["pd-httpx", "-h"], timeout=5.0)
     combined = f"{version}\n{help_text}".lower()
     markers = ("projectdiscovery", "status-code", "tech-detect", "follow-redirects", "json")
     if any(marker in combined for marker in markers) and not help_error:
         return "ok", ""
     return (
         "warn",
-        "httpx exists but does not look like ProjectDiscovery httpx; install/pin the correct binary before exposing it to the Agent.",
+        "pd-httpx exists but does not look like ProjectDiscovery httpx; install/pin the correct binary before exposing it to the Agent.",
     )
 
 

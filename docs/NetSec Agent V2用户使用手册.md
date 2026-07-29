@@ -16,9 +16,9 @@ NetSec Agent V2 只用于明确授权的域名、IP、CIDR、服务、靶场或�
 2. 配置默认模型和 API Key。
 3. 检查角色模型路由。
 4. 选择风险模式。
-5. 检查数据库、Embedding、OpenSearch、Neo4j 和对象存储。
+5. 检查数据库、Embedding、TEI 重排、OpenSearch、Neo4j 和对象存储。
 6. 检查 Kali 工具环境。
-7. 探测并审核 MCP 工具。
+7. 探测 MCP 工具目录并审核整个 MCP 服务器。
 8. 导入或上传 Knowledge，完成索引。
 9. 检查 Skills 目录。
 10. 新建会话并创建首个任务。
@@ -91,15 +91,28 @@ Dimension: 1024
 
 执行 Ollama 探测和样例 embedding。保存并重启后，对已有文档执行重新索引；只保存模型配置不会自动为旧文档补齐向量。
 
-### 5.3 OpenSearch
+### 5.3 Cross-encoder 重排
+
+Kali Knowledge Stack 默认运行 Hugging Face TEI，并加载 `BAAI/bge-reranker-v2-m3`：
+
+```text
+Provider: TEI
+Model: BAAI/bge-reranker-v2-m3
+Base URL: http://127.0.0.1:8081
+API Path: /rerank
+```
+
+重排只处理 BM25、pgvector 和图谱通道融合后的有限候选集，不重复保存向量。服务不可用时检索会回退到确定性融合排序；页面的“测试连接”应实际向 `/rerank` 发送 query/texts 请求，而不只是检查端口。
+
+### 5.4 OpenSearch
 
 OpenSearch 只负责 BM25 文本检索，不存向量。检查连接、索引名和 cluster health。索引是 PostgreSQL 权威 chunk 的投影，异常时通过 reindex 修复，不手工修改单条索引文档。
 
-### 5.4 Neo4j
+### 5.5 Neo4j
 
 配置 Bolt URI、数据库、用户名和密码，执行连接测试。Neo4j 保存审核通过的知识图谱投影；实体关系候选仍需在 Knowledge 页面确认。
 
-### 5.5 对象存储
+### 5.6 对象存储
 
 单机默认使用 `knowledge/objects`。原始文件保留为内容源，PostgreSQL 保存 URI、hash、版本和生命周期。需要远端对象存储时再配置 S3-compatible endpoint 和 bucket。
 
@@ -119,16 +132,15 @@ OpenSearch 只负责 BM25 文本检索，不存向量。检查连接、索引名
 
 进入“设置 > MCP”。Kali 默认准备 GitHub Security、CVE 和 OSINT 三个 Connector。
 
-每个 Connector 的正确流程是：
+每个 MCP 服务器的正确流程是：
 
-1. 启用 Connector。
-2. 执行 probe。
-3. 查看服务返回的真实 tool schema。
-4. 审核参数、风险、允许角色和允许阶段。
-5. 批准需要暴露的 Tool。
-6. 开启 LLM exposure。
+1. 新建并保存服务器的 stdio 命令或 HTTP 地址。
+2. 执行 probe；系统只调用 `initialize` 和 `tools/list`，不会在探测阶段执行工具。
+3. 查看服务器发布的完整只读工具目录和输入/输出 Schema。
+4. 审核服务器来源、启动命令或地址以及其发布的完整工具目录。
+5. 批准并启用整个服务器。
 
-仅启用 Connector 不代表模型已经能看到工具。未审核 schema、未批准 tool name 或角色/阶段不匹配时，Agent 不会获得该工具。
+MCP 服务器是唯一审批边界，不逐个审核工具，也不为 MCP 工具设置单独的角色或阶段白名单。服务器批准并启用后，其当前工具和后续 probe 新发现的工具一起进入 Agent 工具目录；停用或撤销服务器批准会整体移除。Scope 和三种全局风险模式仍在实际调用时生效。
 
 MCP 返回的公开漏洞或 OSINT 信息属于 Knowledge，不是目标现场 Evidence。
 
@@ -369,7 +381,7 @@ Fork 用于比较不同路径。要在全新目标复用方法，应使用 Skill
 | LiteLLM 显示 fallback | 当前 Python 环境是否安装完整 requirements，服务是否用正确 venv 启动 |
 | Knowledge 只有关键词结果 | Ollama/bge-m3 是否启用、维度是否为 1024、是否完成 reindex |
 | OpenSearch 或 Neo4j 无数据 | 文档版本和 projection 状态、维护任务、连接测试和审核状态 |
-| MCP 已启用但模型看不到 | probe、schema review、approved tool、角色/阶段和 exposure |
+| MCP 已启用但模型看不到 | 服务器是否已批准、probe 是否成功、工具目录是否非空、角色/阶段是否匹配 |
 | 工具数量很少 | 区分 Kali 二进制、原生 adapter、内置工具和 MCP；重新运行工具探测 |
 | Human Gate 不出现 | 当前是否为 manual_review、动作动态风险是否命中、是否查看正确 Conversation |
 | Fork 没有新会话 | 是否从持久 Checkpoint fork，检查 parent/source checkpoint 和 conversation id |

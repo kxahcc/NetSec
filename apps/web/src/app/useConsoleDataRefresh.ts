@@ -71,10 +71,24 @@ export function useConsoleDataRefresh({
   const refreshGlobal = useCallback(
     async (options: { attemptApiFallback?: boolean } = {}) => {
       const globalKeys = netsecQueryKeys.global;
-      await refetchDomain(queryClient, globalKeys.root);
+      // Keep the shell refresh bounded to resources used by the shell and
+      // task navigation. Knowledge and Skills own potentially expensive
+      // indexes and are refreshed by their workspaces/mutations instead.
+      await refetchQueries(queryClient, [
+        globalKeys.health,
+        globalKeys.systemStatus,
+        globalKeys.modelProvider,
+        globalKeys.modelCapabilities,
+        globalKeys.mcpConnectors,
+        globalKeys.agentFramework,
+        globalKeys.engagements,
+        globalKeys.missions,
+        globalKeys.conversations,
+      ]);
       const healthPayload = cached<HealthStatus>(queryClient, globalKeys.health);
       const modelPayload = cached<ModelProviderStatusResponse>(queryClient, globalKeys.modelProvider);
       const mcpConnectorPayload = cached<MCPConnectorConfigResponse>(queryClient, globalKeys.mcpConnectors);
+      const engagementCatalog = cached<{ engagements: EngagementSummary[] }>(queryClient, globalKeys.engagements);
 
       if (!healthPayload && options.attemptApiFallback) {
         const previousBase = getApiBase();
@@ -96,9 +110,28 @@ export function useConsoleDataRefresh({
       if (!healthPayload && currentEngagementId) {
         queryClient.removeQueries({ queryKey: netsecQueryKeys.engagement.root(currentEngagementId) });
       }
+      if (
+        healthPayload &&
+        currentEngagementId &&
+        engagementCatalog &&
+        !engagementCatalog.engagements.some((item) => item.engagement_id === currentEngagementId)
+      ) {
+        // Validate persisted identity only after a fresh catalog fetch. Doing
+        // this from render/effects races newly-created tasks whose mutation
+        // has not refreshed the catalog yet.
+        remoteState.resetEngagementWorkspace();
+        localState.setCurrentEngagementId("");
+        localState.setSelectedMissionId("");
+        localState.setSelectedConversationId("");
+        localState.setSelectedRuntimeSessionId("");
+        localState.setSelectedRuntimeTaskId("");
+        localState.setSelectedHostRunId("");
+        localState.setNotice(L("generated.previousMissionMissing"));
+        queryClient.removeQueries({ queryKey: netsecQueryKeys.engagement.root(currentEngagementId) });
+      }
       if (!modelPayload || !mcpConnectorPayload) remoteState.resetEphemeralWorkspace();
     },
-    [L, eventFeedTransport, localState, queryClient, remoteState],
+    [L, currentEngagementId, eventFeedTransport, localState, queryClient, remoteState],
   );
 
   const refreshMission = useCallback(
@@ -231,6 +264,12 @@ export function useConsoleDataRefresh({
 
 async function refetchDomain(queryClient: QueryClient, queryKey: QueryKey): Promise<void> {
   await queryClient.refetchQueries({ queryKey, type: "active" });
+}
+
+async function refetchQueries(queryClient: QueryClient, queryKeys: QueryKey[]): Promise<void> {
+  await Promise.all(
+    queryKeys.map((queryKey) => queryClient.refetchQueries({ queryKey, exact: true, type: "active" })),
+  );
 }
 
 async function refetchEngagementDomain(

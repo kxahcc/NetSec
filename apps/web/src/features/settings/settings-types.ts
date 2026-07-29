@@ -8,7 +8,7 @@ import type {
   MCPConnectorConfigResponse,
   MCPConnectorProbeResponse,
   MCPConnectorStatus,
-  MCPExternalToolCallResponse,
+  MCPToolSchemaStatus,
   ModelAgentRole,
   ModelProviderCapabilityCatalog,
   ModelProviderCheckResponse,
@@ -58,42 +58,10 @@ export type McpConnectorForm = {
   transport: string;
   commandJson: string;
   url: string;
-  allowedAgentRoles: string;
-  phases: string;
   riskLevel: string;
   promptHint: string;
   notes: string;
-  exposeToLlm: boolean;
-  requireSchemaReview: boolean;
-  schemaReviewStatus: string;
-  approvedToolNames: string;
-};
-
-export type McpToolSchemaForm = {
-  toolName: string;
-  title: string;
-  description: string;
-  inputSchemaJson: string;
-  outputSchemaJson: string;
-  allowedAgentRoles: string;
-  phases: string;
-  riskLevel: string;
-  reviewStatus: string;
-  exposeToLlm: boolean;
-  requiresHumanGate: boolean;
-  requiresPolicyDecision: boolean;
-  notes: string;
-};
-
-export type McpToolCallForm = {
-  agentRole: string;
-  currentPhase: string;
-  argumentsJson: string;
-  dryRun: boolean;
-  confirmed: boolean;
-  riskMode: string;
-  timeoutSeconds: string;
-  reason: string;
+  approvalStatus: string;
 };
 
 export type RuntimeFormWithRisk = {
@@ -147,12 +115,9 @@ export type SettingsPageProps = {
   mcpConnectorForm: McpConnectorForm;
   setMcpConnectorForm: Dispatch<SetStateAction<McpConnectorForm>>;
   mcpProbeResult: MCPConnectorProbeResponse | null;
-  mcpToolSchemaForm: McpToolSchemaForm;
-  setMcpToolSchemaForm: Dispatch<SetStateAction<McpToolSchemaForm>>;
-  mcpToolCallForm: McpToolCallForm;
-  setMcpToolCallForm: Dispatch<SetStateAction<McpToolCallForm>>;
-  mcpToolCallResult: MCPExternalToolCallResponse | null;
-  mcpSchemaReviewStatuses: string[];
+  mcpToolSchemas: MCPToolSchemaStatus[];
+  selectedMcpToolName: string;
+  setSelectedMcpToolName: Dispatch<SetStateAction<string>>;
   knowledgeCatalog: KnowledgeCatalogEntry[];
   knowledgeHits: KnowledgeSearchHit[];
   knowledgeIndexRuns: KnowledgeIndexRunRecord[];
@@ -164,12 +129,9 @@ export type SettingsPageProps = {
   saveModelProvider: () => Promise<unknown> | unknown;
   checkModelProvider: (live: boolean) => Promise<unknown> | unknown;
   saveRoleModelProfile: () => Promise<unknown> | unknown;
-  saveMcpConnector: () => Promise<unknown> | unknown;
+  saveMcpConnector: (patch?: Partial<McpConnectorForm>) => Promise<unknown> | unknown;
   probeMcpConnector: () => Promise<unknown> | unknown;
   deleteMcpConnector: () => Promise<unknown> | unknown;
-  importMcpToolSchema: () => Promise<unknown> | unknown;
-  reviewMcpToolSchema: () => Promise<unknown> | unknown;
-  callExternalMcpTool: () => Promise<MCPExternalToolCallResponse | unknown> | unknown;
   reindexKnowledge: () => Promise<unknown> | unknown;
   onOpenWorkspace: (workspace: WorkspaceId) => void;
 };

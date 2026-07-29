@@ -45,7 +45,7 @@ const vectorDefaults: RuntimeVectorIndexConfig = {
 
 const rerankerDefaults: RerankerFormValues = {
   provider: "disabled",
-  model: "bge-reranker-v2-m3",
+  model: "BAAI/bge-reranker-v2-m3",
   base_url: "http://127.0.0.1:8081",
   api_path: "/rerank",
   auth_env: null,
@@ -85,12 +85,17 @@ function vectorPayload(values: RuntimeVectorIndexConfig): RuntimeVectorIndexConf
   return {
     algorithm: values.algorithm,
     distance: "cosine",
-    hnsw_m: Number(values.hnsw_m),
-    hnsw_ef_construction: Number(values.hnsw_ef_construction),
-    hnsw_ef_search: Number(values.hnsw_ef_search),
-    ivfflat_lists: Number(values.ivfflat_lists),
-    ivfflat_probes: Number(values.ivfflat_probes),
+    hnsw_m: finiteInteger(values.hnsw_m, vectorDefaults.hnsw_m),
+    hnsw_ef_construction: finiteInteger(values.hnsw_ef_construction, vectorDefaults.hnsw_ef_construction),
+    hnsw_ef_search: finiteInteger(values.hnsw_ef_search, vectorDefaults.hnsw_ef_search),
+    ivfflat_lists: finiteInteger(values.ivfflat_lists, vectorDefaults.ivfflat_lists),
+    ivfflat_probes: finiteInteger(values.ivfflat_probes, vectorDefaults.ivfflat_probes),
   };
+}
+
+function finiteInteger(value: unknown, fallback: number): number {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && Number.isInteger(parsed) ? parsed : fallback;
 }
 
 function rerankerPayload(values: RuntimeRerankerConfig): RuntimeRerankerConfig {
@@ -241,7 +246,7 @@ export function RuntimeVectorRerankerSettings({ L }: { L: Localizer }) {
         extra={runtimeConfig.pending_sections.includes("vector_index") ? <Tag color="gold">{L("settings.knowledgeBackends.pendingRestart")}</Tag> : null}
       >
         <p className="muted">{L("settings.knowledgeBackends.vectorDescription")}</p>
-        <Form form={vectorForm} layout="vertical" initialValues={vectorDefaults} requiredMark="optional">
+        <Form form={vectorForm} layout="vertical" initialValues={vectorDefaults} requiredMark={false}>
           <Form.Item name="algorithm" label={L("settings.knowledgeBackends.algorithm")} rules={[{ required: true }]}>
             <Select options={[
               { value: "hnsw", label: L("settings.knowledgeBackends.hnsw") },
@@ -269,8 +274,8 @@ export function RuntimeVectorRerankerSettings({ L }: { L: Localizer }) {
         </Space>
         <ResultAlert check={vectorCheck} L={L} />
         <Descriptions column={1} size="small">
-          <Descriptions.Item label={L("settings.knowledgeBackends.active")}>{String(vectorSchema.ann_algorithm || "exact")}</Descriptions.Item>
-          <Descriptions.Item label="Backend">{String(vectorSchema.retrieval_backend || "-")}</Descriptions.Item>
+          <Descriptions.Item label={L("settings.knowledgeBackends.active")}>{runtimeBackendLabel(String(vectorSchema.ann_algorithm || "exact"), L)}</Descriptions.Item>
+          <Descriptions.Item label={L("settings.knowledgeBackends.retrievalImplementation")}>{runtimeBackendLabel(String(vectorSchema.retrieval_backend || "-"), L)}</Descriptions.Item>
         </Descriptions>
       </Card>
 
@@ -281,24 +286,43 @@ export function RuntimeVectorRerankerSettings({ L }: { L: Localizer }) {
         extra={runtimeConfig.pending_sections.includes("reranker") ? <Tag color="gold">{L("settings.knowledgeBackends.pendingRestart")}</Tag> : null}
       >
         <p className="muted">{L("settings.knowledgeBackends.rerankerDescription")}</p>
-        <Form form={rerankerForm} layout="vertical" initialValues={rerankerDefaults} requiredMark="optional">
+        <Form form={rerankerForm} layout="vertical" initialValues={rerankerDefaults} requiredMark={false}>
           <Form.Item name="provider" label={L("settings.knowledgeBackends.rerankerProvider")} rules={[{ required: true }]}>
-            <Select options={[
-              { value: "disabled", label: L("settings.knowledgeBackends.rerankerDisabled") },
-              { value: "http_cross_encoder", label: L("settings.knowledgeBackends.rerankerHttp") },
-            ]} />
+            <Select
+              onChange={(provider) => {
+                if (provider === "tei") {
+                  rerankerForm.setFieldsValue({
+                    model: "BAAI/bge-reranker-v2-m3",
+                    base_url: "http://127.0.0.1:8081",
+                    api_path: "/rerank",
+                    auth_env: null,
+                  });
+                }
+              }}
+              options={[
+                { value: "disabled", label: L("settings.knowledgeBackends.rerankerDisabled") },
+                { value: "tei", label: L("settings.knowledgeBackends.rerankerTei") },
+                { value: "http_cross_encoder", label: L("settings.knowledgeBackends.rerankerHttp") },
+              ]}
+            />
           </Form.Item>
-          {rerankerProvider === "http_cross_encoder" ? <>
+          {rerankerProvider !== "disabled" ? <>
             <div className="settings-form-two-column">
-              <Form.Item name="model" label={L("settings.knowledgeBackends.model")} rules={[{ required: true }]}><Input /></Form.Item>
+              <Form.Item name="model" label={L("settings.knowledgeBackends.model")} rules={[{ required: true }]}>
+                {rerankerProvider === "tei" ? (
+                  <Select options={[{ value: "BAAI/bge-reranker-v2-m3", label: "BAAI/bge-reranker-v2-m3" }]} />
+                ) : <Input />}
+              </Form.Item>
               <Form.Item name="base_url" label={L("settings.knowledgeBackends.baseUrl")} rules={[{ required: true }]}><Input /></Form.Item>
               <Form.Item name="api_path" label={L("settings.knowledgeBackends.apiPath")} rules={[{ required: true }]}><Input /></Form.Item>
-              <Form.Item name="auth_env" label={L("settings.knowledgeBackends.apiKeySecret")}><Input /></Form.Item>
+              {rerankerProvider === "http_cross_encoder" ? <Form.Item name="auth_env" label={L("settings.knowledgeBackends.apiKeySecret")}><Input /></Form.Item> : null}
               <Form.Item name="top_n" label={L("settings.knowledgeBackends.topN")}><InputNumber min={1} max={100} style={{ width: "100%" }} /></Form.Item>
               <Form.Item name="timeout_seconds" label={L("settings.knowledgeBackends.timeout")}><InputNumber min={1} max={120} style={{ width: "100%" }} /></Form.Item>
             </div>
-            <Form.Item name="reranker_api_key" label={runtimeConfig.saved.reranker.api_key_configured ? L("settings.knowledgeBackends.replaceApiKey") : L("settings.knowledgeBackends.apiKey")}><Input.Password autoComplete="new-password" /></Form.Item>
-            <Form.Item name="clear_reranker_api_key" valuePropName="checked"><Switch /> <span className="settings-inline-label">{L("settings.knowledgeBackends.clearApiKey")}</span></Form.Item>
+            {rerankerProvider === "tei" ? <Alert showIcon type="info" title={L("settings.knowledgeBackends.rerankerTeiManaged")} /> : <>
+              <Form.Item name="reranker_api_key" label={runtimeConfig.saved.reranker.api_key_configured ? L("settings.knowledgeBackends.replaceApiKey") : L("settings.knowledgeBackends.apiKey")}><Input.Password autoComplete="new-password" /></Form.Item>
+              <Form.Item name="clear_reranker_api_key" valuePropName="checked"><Switch /> <span className="settings-inline-label">{L("settings.knowledgeBackends.clearApiKey")}</span></Form.Item>
+            </>}
           </> : null}
         </Form>
         <Space wrap className="settings-form-actions">
@@ -307,12 +331,17 @@ export function RuntimeVectorRerankerSettings({ L }: { L: Localizer }) {
         </Space>
         <ResultAlert check={rerankerCheck} L={L} />
         <Descriptions column={1} size="small">
-          <Descriptions.Item label={L("settings.knowledgeBackends.rerankerProvider")}>{runtimeConfig.active.reranker.provider}</Descriptions.Item>
+          <Descriptions.Item label={L("settings.knowledgeBackends.rerankerProvider")}>{runtimeBackendLabel(runtimeConfig.active.reranker.provider, L)}</Descriptions.Item>
           <Descriptions.Item label={L("settings.knowledgeBackends.model")}>{runtimeConfig.active.reranker.model}</Descriptions.Item>
         </Descriptions>
       </Card>
     </div>
   );
+}
+
+function runtimeBackendLabel(value: string, L: Localizer): string {
+  const known = new Set(["disabled", "tei", "http_cross_encoder", "exact", "hnsw", "ivfflat", "pgvector_exact", "pgvector_ann", "python_json_cosine", "unavailable"]);
+  return known.has(value) ? L(`knowledge.value.${value}`) : value;
 }
 
 export const runtimeVectorRerankerIcon = <DeploymentUnitOutlined />;

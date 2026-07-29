@@ -39,6 +39,8 @@ class LiteLLMProvider:
             "messages": messages,
             "temperature": temperature,
         }
+        if self.config.max_output_tokens:
+            payload["max_tokens"] = int(self.config.max_output_tokens)
         api_key = os.environ.get(self.config.auth_env) if self.config.auth_env else None
         if api_key:
             payload["api_key"] = api_key

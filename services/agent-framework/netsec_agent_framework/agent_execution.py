@@ -345,7 +345,24 @@ def build_runtime_task_execution_envelope(
     target = _target_from_context(context_payload, target_asset_ids=target_asset_ids)
     tool_envelopes = _tool_envelopes(tool_result_envelopes or context_payload.get("tool_result_envelopes"))
     stale_refs = _stale_or_superseded_tool_refs_from_envelopes(tool_envelopes)
-    resource_refs = _tool_result_resource_refs(tool_envelopes)
+    extra_context = extra_context_refs or {}
+    input_evidence_records = tuple(
+        dict(item)
+        for item in _list(extra_context.get("input_evidence_records"))[:24]
+        if isinstance(item, dict) and item.get("evidence_id")
+    )
+    resource_refs = list(
+        _dedupe(
+            (
+                *_tool_result_resource_refs(tool_envelopes),
+                *(
+                    str(item.get("artifact_uri") or "")
+                    for item in input_evidence_records
+                    if str(item.get("artifact_uri") or "").strip()
+                ),
+            )
+        )
+    )
     selected_skill_refs = _strings_from_context(context_payload, "skill_recommendations", "skill", "name", limit=20)
     forced_skill_contents = tuple(
         dict(item)
@@ -415,7 +432,7 @@ def build_runtime_task_execution_envelope(
             forced_skill_contents=forced_skill_contents,
             tool_envelopes=tool_envelopes,
             stale_refs=stale_refs,
-            extra_context_refs=extra_context_refs or {},
+            extra_context_refs=extra_context,
         ),
         resource_read_plan=_runtime_resource_read_plan(
             worker_kind=worker_kind,
@@ -585,6 +602,24 @@ def _runtime_context_refs(
     extra_context_refs: dict[str, Any],
 ) -> dict[str, Any]:
     runtime_context = _dict(context_payload.get("runtime_context"))
+    task_metadata = _dict(task_payload.get("metadata"))
+    evidence_refs = list(
+        _dedupe(
+            (
+                *_strings_from_context(context_payload, "evidence_refs", "", "evidence_id", limit=24),
+                *_strings(task_metadata.get("input_evidence_refs"), limit=24),
+                *_strings(extra_context_refs.get("input_evidence_refs"), limit=24),
+            )
+        )
+    )[:24]
+    compact_extra_context = _compact_mapping(extra_context_refs, limit=12)
+    input_evidence_records = [
+        _compact_mapping(item, limit=12)
+        for item in _list(extra_context_refs.get("input_evidence_records"))[:8]
+        if isinstance(item, dict)
+    ]
+    if input_evidence_records:
+        compact_extra_context["input_evidence_records"] = input_evidence_records
     return {
         "task": {
             "task_id": task_payload.get("task_id") or "",
@@ -612,7 +647,7 @@ def _runtime_context_refs(
         "state_refs": {
             "knowledge_refs": knowledge_refs[:20],
             "skill_refs": skill_refs[:20],
-            "evidence_refs": _strings_from_context(context_payload, "evidence_refs", "", "evidence_id", limit=24),
+            "evidence_refs": evidence_refs,
             "tool_result_envelope_refs": [
                 str(item.get("envelope_id") or "") for item in tool_envelopes[:24] if item.get("envelope_id")
             ],
@@ -654,7 +689,7 @@ def _runtime_context_refs(
             "compression_policy": framework_summary.get("compression_policy") or framework_summary.get("compression") or {},
         },
         "tool_result_summaries": [_compact_tool_envelope_summary(item) for item in tool_envelopes[:10]],
-        "extra_context": _compact_mapping(extra_context_refs, limit=12),
+        "extra_context": compact_extra_context,
     }
 
 
@@ -939,9 +974,12 @@ def _runtime_task_prompt(
 
 def _runtime_read_mode(worker_kind: str) -> tuple[ToolReadMode, str]:
     if worker_kind in {"evidence_judge", "host_pentest", "skill_distiller"}:
-        return "grep", "success|session|callback|readback|proof|evidence|error|failed|timeout|denied"
+        return (
+            "grep",
+            "regex:HTTP/|status|ok|success|session|callback|readback|proof|evidence|error|failed|timeout|denied",
+        )
     if worker_kind in {"safe_validation", "web_surface", "technology_waf"}:
-        return "grep", "vulnerable|exposed|admin|login|api|waf|cdn|redirect|error|timeout|denied"
+        return "grep", "regex:vulnerable|exposed|admin|login|api|waf|cdn|redirect|error|timeout|denied"
     if worker_kind in {"knowledge_retriever", "skill_loader"}:
         return "jsonpath", "$"
     return "head", ""
@@ -1383,11 +1421,11 @@ def _resource_uri(ref: str) -> str:
 
 def _read_mode_for_node(node_id: str) -> tuple[ToolReadMode, str]:
     if node_id in {"command_primitive_verification", "l4_control_validation", "l5_impact_validation", "host_evidence_judge"}:
-        return "grep", "success|session|callback|readback|proof|error|failed|timeout|denied"
+        return "grep", "regex:success|session|callback|readback|proof|error|failed|timeout|denied"
     if node_id in {"host_repair_reflection", "host_checkpoint_resume"}:
-        return "grep", "checkpoint|resume|fork|repair|failure|error|failed|blocked|evidence|stale|superseded"
+        return "grep", "regex:checkpoint|resume|fork|repair|failure|error|failed|blocked|evidence|stale|superseded"
     if node_id in {"l3_safe_validation", "poc_strategy_selection"}:
-        return "grep", "vulnerable|not vulnerable|candidate|error|failed|timeout|missing|denied"
+        return "grep", "regex:vulnerable|not vulnerable|candidate|error|failed|timeout|missing|denied"
     if node_id == "l1_service_recheck":
         return "tail", ""
     return "head", ""

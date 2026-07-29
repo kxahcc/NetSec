@@ -25,6 +25,17 @@ export function KnowledgeGraphWorkspace() {
     queryFn: () => api.knowledgeDocuments() as Promise<KnowledgeDocumentListResponse>,
   });
   const selectedNode = graphQuery.data?.nodes.find((node) => node.node_id === selectedNodeId);
+  const nodeOptions = useMemo(
+    () =>
+      (graphQuery.data?.nodes || [])
+        .map((node) => ({
+          value: node.node_id,
+          label: node.name,
+          searchText: `${node.name} ${node.node_type} ${node.aliases.join(" ")}`,
+        }))
+        .sort((left, right) => left.label.localeCompare(right.label)),
+    [graphQuery.data?.nodes],
+  );
   const elements = useMemo(
     () => [
       ...(graphQuery.data?.nodes || []).map((node) => ({
@@ -56,7 +67,6 @@ export function KnowledgeGraphWorkspace() {
       elements,
       minZoom: 0.25,
       maxZoom: 2.2,
-      wheelSensitivity: 0.18,
       style: [
         {
           selector: "node",
@@ -157,13 +167,32 @@ export function KnowledgeGraphWorkspace() {
             children: (
               <>
                 {graphQuery.isError ? (
-                  <Alert type="error" showIcon message={t("knowledge.graph.loadFailed")} description={String(graphQuery.error)} />
+                  <Alert type="error" showIcon title={t("knowledge.graph.loadFailed")} description={String(graphQuery.error)} />
                 ) : null}
                 <div className="knowledge-graph-layout">
                   <div className="knowledge-graph-canvas" ref={containerRef}>
                     {!graphQuery.isLoading && !elements.length ? <Empty description={t("knowledge.graph.empty")} /> : null}
                   </div>
                   <aside className="knowledge-graph-inspector">
+                    <Select
+                      allowClear
+                      showSearch
+                      value={selectedNodeId || undefined}
+                      placeholder={t("knowledge.graph.selectNode")}
+                      optionFilterProp="searchText"
+                      options={nodeOptions}
+                      style={{ width: "100%", marginBottom: 16 }}
+                      onChange={(nodeId) => {
+                        setSelectedNodeId(nodeId || "");
+                        const graph = graphRef.current;
+                        if (!graph) return;
+                        graph.elements().unselect();
+                        if (!nodeId) return;
+                        const node = graph.$id(nodeId);
+                        node.select();
+                        graph.animate({ center: { eles: node }, duration: 180 });
+                      }}
+                    />
                     {selectedNode ? (
                       <>
                         <Space wrap>
@@ -183,7 +212,7 @@ export function KnowledgeGraphWorkspace() {
                     )}
                   </aside>
                 </div>
-                {graphQuery.data?.truncated ? <Alert type="info" showIcon message={t("knowledge.graph.truncated")} /> : null}
+                {graphQuery.data?.truncated ? <Alert type="info" showIcon title={t("knowledge.graph.truncated")} /> : null}
               </>
             ),
           },

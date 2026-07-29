@@ -14,6 +14,7 @@ from urllib.parse import quote, urlencode, urlparse
 
 from agent.core.config import apply_runtime_environment, load_app_config
 from agent.core.models import Decision, LLMConfig, Scope, ToolOutput
+from agent.core.prompt_slimming import compact_finding_for_prompt
 from agent.core.redaction import redact_secrets
 from agent.core.run_state import ToolObservation
 from agent.core.tool_call import tool_call_arguments, tool_call_function_name
@@ -215,8 +216,24 @@ def run_agent_worker_runner(
             try:
                 result = _run_claimed_task(http, config, runner_id=runner_id, task=task)
             except Exception as exc:  # noqa: BLE001 - external worker must report and continue/stop cleanly.
-                failed_count += 1
-                result = _report_task_failure(http, config, task=task, runner_id=runner_id, exc=exc)
+                result = _recover_committed_task_result(
+                    http,
+                    config,
+                    task=task,
+                    exc=exc,
+                )
+                if result is None:
+                    failed_count += 1
+                    result = _report_task_failure(http, config, task=task, runner_id=runner_id, exc=exc)
+                else:
+                    if result.status in {"completed", "deferred", "waiting_user"}:
+                        completed_count += 1
+                    else:
+                        failed_count += 1
+                    warnings.append(
+                        f"Recovered committed terminal turn for {result.task_id} after "
+                        f"{type(exc).__name__}; the persisted task was not overwritten as failed."
+                    )
             else:
                 if result.status in {"completed", "deferred", "waiting_user"}:
                     completed_count += 1
@@ -317,6 +334,7 @@ def _run_claimed_task(
     tools = native_tool_runtime_model_tools(include_knowledge=True) if config.dynamic_bootstrap_tools else []
     total_tool_calls = 0
     total_envelopes = 0
+    total_llm_tokens = 0
     final_status = "deferred"
     final_summary = ""
     final_next_action = ""
@@ -376,8 +394,63 @@ def _run_claimed_task(
             )
 
     for turn_index in range(first_llm_turn, config.max_turns_per_task + 1):
-        last_turn_index = turn_index
         runtime.turn_index = turn_index
+        token_budget = _safe_int(provider_meta.get("per_run_token_budget"), default=0)
+        max_output_tokens = _safe_int(provider_meta.get("max_output_tokens"), default=0)
+        estimated_request_tokens = _estimate_llm_request_tokens(
+            messages,
+            tools,
+            max_output_tokens=max_output_tokens,
+        )
+        if not _token_budget_allows(
+            used_tokens=total_llm_tokens,
+            budget_tokens=token_budget,
+            estimated_request_tokens=estimated_request_tokens,
+        ):
+            final_status = "deferred"
+            final_summary = _localized(
+                envelope,
+                "Agent worker 在发起下一次模型请求前停止，因为剩余 token 预算不足。",
+                "Agent worker stopped before the next model request because the remaining token budget was insufficient.",
+            )
+            final_next_action = _localized(
+                envelope,
+                "缩小任务上下文，或明确提高该角色的单任务 token 预算后重试。",
+                "Narrow the task context or explicitly raise the role's per-task token budget before retrying.",
+            )
+            final_blocker = "llm_token_budget_exhausted"
+            _post_tool_loop_turn(
+                client,
+                config,
+                task_path=task_path,
+                task=task,
+                lease_id=lease_id,
+                worker_id=worker_id,
+                holder_id=holder_id,
+                execution_id=execution_id,
+                turn_index=max(1, turn_index),
+                llm_message={"role": "assistant", "content": final_summary},
+                status=final_status,
+                summary=final_summary,
+                next_action=final_next_action,
+                failure_attribution={
+                    "category": "token_budget_exhausted",
+                    "blockers": (final_blocker,),
+                },
+                repair_actions=("narrow_context_or_raise_token_budget",),
+                update_task=True,
+                release_lease=True,
+                metadata={
+                    "provider": provider_meta,
+                    "runner_id": runner_id,
+                    "token_budget": token_budget,
+                    "used_tokens": total_llm_tokens,
+                    "estimated_request_tokens": estimated_request_tokens,
+                    "request_skipped": True,
+                },
+            )
+            break
+        last_turn_index = turn_index
         _heartbeat_task(client, config, task_path, lease_id=lease_id, holder_id=holder_id, turn_index=turn_index)
         try:
             result = provider.chat(
@@ -452,6 +525,69 @@ def _run_claimed_task(
         message = dict(getattr(result, "message", {}) or {})
         route_meta = llm_route_metadata(result)
         usage = usage_from_result(result)
+        total_llm_tokens += _usage_total_tokens(usage)
+        # Provider accounting is authoritative. The preflight estimate protects
+        # against an obviously oversized request, while this postflight guard
+        # prevents a provider response from silently taking the run over its
+        # durable budget (including cache-miss and completion tokens).
+        if token_budget > 0 and total_llm_tokens > token_budget:
+            overrun_summary = _localized(
+                envelope,
+                "本轮模型实际用量已超过该任务的 token 预算，Agent 已暂停。",
+                "The provider's actual usage exceeded this task's token budget; the Agent is paused.",
+            )
+            overrun_next_action = _localized(
+                envelope,
+                "请缩小上下文或提高单任务预算后重试。",
+                "Narrow the task context or raise the per-task budget before retrying.",
+            )
+            skipped_tool_records = tuple(
+                _skipped_tool_call_record(
+                    raw_call,
+                    reason="Skipped because provider usage exceeded the remaining token budget.",
+                )
+                for raw_call in tool_calls
+            )
+            _post_tool_loop_turn(
+                client,
+                config,
+                task_path=task_path,
+                task=task,
+                lease_id=lease_id,
+                worker_id=worker_id,
+                holder_id=holder_id,
+                execution_id=execution_id,
+                turn_index=turn_index,
+                llm_message=message,
+                tool_calls=skipped_tool_records,
+                status="deferred",
+                summary=overrun_summary,
+                next_action=overrun_next_action,
+                failure_attribution={
+                    "category": "token_budget_exhausted",
+                    "blockers": ("llm_token_budget_exhausted",),
+                },
+                repair_actions=("narrow_context_or_raise_token_budget",),
+                update_task=True,
+                release_lease=True,
+                metadata={
+                    "provider": provider_meta,
+                    "route": route_meta,
+                    "usage": usage,
+                    "runner_id": runner_id,
+                    "token_budget": token_budget,
+                    "used_tokens": total_llm_tokens,
+                    "actual_usage_over_budget": True,
+                    "requested_tool_calls": len(tool_calls),
+                    "skipped_tool_call_count": len(skipped_tool_records),
+                    "tool_batch_executed": False,
+                },
+            )
+            final_status = "deferred"
+            final_summary = overrun_summary
+            final_next_action = overrun_next_action
+            final_blocker = "llm_token_budget_exhausted"
+            break
         if not tool_calls:
             parsed = _parse_final_model_content(message)
             normalized = _normalize_final_agent_response(
@@ -490,6 +626,67 @@ def _run_claimed_task(
                     "usage": usage,
                     "runner_id": runner_id,
                     "final_content_json": bool(parsed.get("_parsed_json")),
+                },
+            )
+            break
+
+        max_tool_calls = _safe_int(provider_meta.get("max_tool_calls"), default=0)
+        remaining_tool_calls = _remaining_tool_call_budget(
+            used_calls=total_tool_calls,
+            max_calls=max_tool_calls,
+        )
+        if max_tool_calls > 0 and len(tool_calls) > remaining_tool_calls:
+            skipped_tool_records = tuple(
+                _skipped_tool_call_record(
+                    raw_call,
+                    reason="Skipped because the model tool batch exceeded the remaining per-task tool-call budget.",
+                )
+                for raw_call in tool_calls
+            )
+            final_status = "deferred"
+            final_summary = _localized(
+                envelope,
+                "模型返回的工具批次超过了该角色的单任务工具调用预算。",
+                "The model returned a tool batch that exceeded the role's remaining per-task tool-call budget.",
+            )
+            final_next_action = _localized(
+                envelope,
+                "将下一步缩小为预算内的最少工具调用，或明确提高工具预算。",
+                "Retry with a narrower next action or explicitly raise the role's tool-call budget.",
+            )
+            final_blocker = "tool_call_budget_exceeded"
+            _post_tool_loop_turn(
+                client,
+                config,
+                task_path=task_path,
+                task=task,
+                lease_id=lease_id,
+                worker_id=worker_id,
+                holder_id=holder_id,
+                execution_id=execution_id,
+                turn_index=turn_index,
+                llm_message=message,
+                tool_calls=skipped_tool_records,
+                status=final_status,
+                summary=final_summary,
+                next_action=final_next_action,
+                failure_attribution={
+                    "category": "tool_budget_exhausted",
+                    "blockers": (final_blocker,),
+                },
+                repair_actions=("narrow_tool_batch_or_raise_tool_budget",),
+                update_task=True,
+                release_lease=True,
+                metadata={
+                    "provider": provider_meta,
+                    "route": route_meta,
+                    "usage": usage,
+                    "runner_id": runner_id,
+                    "max_tool_calls": max_tool_calls,
+                    "used_tool_calls": total_tool_calls,
+                    "requested_tool_calls": len(tool_calls),
+                    "remaining_tool_calls": remaining_tool_calls,
+                    "tool_batch_executed": False,
                 },
             )
             break
@@ -896,6 +1093,17 @@ class _TaskToolRuntime:
             artifact_paths=list(output.artifact_paths),
             request_arguments=dict(output.request_arguments or arguments),
         )
+        # Host stage tasks are already bound to an approved asset by the
+        # control plane. Persist that identity with the raw observation so a
+        # local helper URL or callback endpoint cannot sever the evidence from
+        # its owning Host task during later judge/report projection.
+        if self.task.get("host_run_id") and self.task.get("target_asset_ids"):
+            target_asset_id = str((self.task.get("target_asset_ids") or [""])[0] or "").strip()
+            if target_asset_id:
+                observation.request_arguments = {
+                    **observation.request_arguments,
+                    "asset_id": target_asset_id,
+                }
         envelope = _build_envelope_for_result(output, observation, task=self.task)
         envelope_payload = envelope.model_dump(mode="json")
         observation.tool_result_envelope = envelope_payload
@@ -938,9 +1146,20 @@ class _TaskToolRuntime:
                     "summary": output.summary,
                     "envelope_id": envelope.envelope_id,
                     "information_source": envelope.information_source,
+                    "observation_evidence_refs": [
+                        ref.evidence_id for ref in envelope.evidence_refs[:8]
+                    ],
                     "resource_hints": [
                         hint.model_dump(mode="json") if hasattr(hint, "model_dump") else hint
                         for hint in envelope.resource_hints[:4]
+                    ],
+                    "key_facts": [
+                        fact.model_dump(mode="json") if hasattr(fact, "model_dump") else fact
+                        for fact in envelope.key_facts[:8]
+                    ],
+                    "parsed_findings_preview": [
+                        finding.model_dump(mode="json") if hasattr(finding, "model_dump") else finding
+                        for finding in envelope.parsed_findings_preview[:6]
                     ],
                     "failure_class": envelope.failure_class,
                     "warnings": list(envelope.warnings),
@@ -1915,6 +2134,9 @@ def _build_task_provider(
         "auth_env": selected.get("auth_env"),
         "configured": bool(selected.get("configured", False)),
         "temperature": selected.get("temperature"),
+        "max_output_tokens": selected.get("max_output_tokens"),
+        "per_run_token_budget": selected.get("per_run_token_budget"),
+        "max_tool_calls": selected.get("max_tool_calls"),
         "selected_route": selected.get("selected_route") or "primary",
         "fallback_count": selected.get("fallback_count") or 0,
     }
@@ -1948,7 +2170,12 @@ def _build_task_provider(
         return (
             RecordedReplayProvider.from_file(
                 replay_path,
-                context=_recorded_replay_context(envelope=envelope, task=task, role=role),
+                context=_recorded_replay_context(
+                    envelope=envelope,
+                    task=task,
+                    role=role,
+                    control_plane_url=config.control_plane_url,
+                ),
                 strict=recorded_replay_strict,
             ),
             provider_meta,
@@ -1981,6 +2208,7 @@ def _build_task_provider(
                         base_url=str(route.get("base_url") or ""),
                         api_path=str(route.get("api_path") or "/chat/completions"),
                         auth_env=str(route.get("auth_env") or ""),
+                        max_output_tokens=_safe_int(route.get("max_output_tokens"), default=0) or None,
                     )
                 ),
                 configured=not route.get("auth_env") or bool(os.environ.get(str(route.get("auth_env") or ""))),
@@ -2015,6 +2243,7 @@ def _provider_from_status(status: dict[str, Any]) -> LLMProvider:
         api_path=str(status.get("api_path") or "/chat/completions"),
         model=str(status.get("model") or ""),
         auth_env=str(status.get("auth_env") or ""),
+        max_output_tokens=_safe_int(status.get("max_output_tokens"), default=0) or None,
     )
     return build_provider(config)
 
@@ -2024,7 +2253,8 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
     worker_kind = str(task.get("worker_kind") or "")
     base = {
         "principle": (
-            "Return compact JSON. Observations, hypotheses, candidates, verified evidence and repair actions "
+            "Return one compact JSON object only, without Markdown fences, narrative before/after the object, "
+            "or copies of prior tool calls. Observations, hypotheses, candidates, verified evidence and repair actions "
             "must remain separate so the platform can route state without treating attempted actions as success."
         ),
         "common_keys": (
@@ -2086,6 +2316,30 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 },
             },
             "review_boundary": "Review independently from the Distiller output. Never publish; return a verdict for Human Gate review.",
+        }
+    if worker_kind == "evidence_judge":
+        metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+        input_evidence_refs = list(_strings(metadata.get("input_evidence_refs") or task.get("evidence_refs")))
+        return {
+            **base,
+            "node_required_refs": ("evidence_judgements",),
+            "input_evidence_refs": input_evidence_refs,
+            "accepted_shapes": {
+                "evidence_judgements": [
+                    {
+                        "evidence_id": "one exact id from input_evidence_refs",
+                        "level": "observation|l3_candidate|command_primitive|l4_control|l5_impact",
+                        "status": "accepted|rejected|needs_evidence|downgraded",
+                        "information_source": "observation",
+                        "reason": "short conclusion grounded in the returned resource excerpt",
+                    }
+                ]
+            },
+            "cardinality": "Return exactly one compact judgement for every input_evidence_ref.",
+            "final_response_boundary": (
+                "Do not repeat resource_read calls, tool_calls, artifact contents or analysis. "
+                "After the reads complete, emit only the required JSON object."
+            ),
         }
     if worker_kind == "passive_recon":
         return {
@@ -2275,6 +2529,10 @@ def _initial_messages(*, envelope: dict[str, Any], task: dict[str, Any]) -> list
             "type": "json_object",
             "required_keys": contract_keys,
             "status_values": ["running", "waiting_user", "blocked", "deferred", "completed", "failed"],
+            "json_only": True,
+            "markdown_fences": False,
+            "narrative_outside_json": False,
+            "repeat_prior_tool_calls": False,
         },
     }
     task_prompt = str(envelope.get("task_prompt") or "").strip()
@@ -2317,7 +2575,7 @@ def _post_tool_loop_turn(
             "execution_id": execution_id,
             "turn_index": turn_index,
             "llm_message": redact_secrets(llm_message),
-            "thought_summary": _thought_summary(llm_message),
+            "thought_summary": _bounded_text(_thought_summary(llm_message), 2000),
             "chosen_action": _chosen_action(tool_calls, status=status),
             "tool_calls": [redact_secrets(item) for item in tool_calls],
             "tool_result_envelopes": [redact_secrets(item) for item in tool_result_envelopes],
@@ -2326,8 +2584,8 @@ def _post_tool_loop_turn(
             "failure_attribution": failure_attribution or {},
             "repair_actions": list(repair_actions),
             "status": status,
-            "summary": summary,
-            "next_action": next_action,
+            "summary": _bounded_text(summary, 2000),
+            "next_action": _bounded_text(next_action, 1200),
             "update_task": update_task,
             "release_lease": release_lease,
             "lease_id": lease_id,
@@ -2338,6 +2596,7 @@ def _post_tool_loop_turn(
                 "task_worker_kind": task.get("worker_kind"),
                 "host_run_id": task.get("host_run_id"),
                 "worker_runner": "agent_worker_runner",
+                "worker_lease_id": lease_id,
                 "knowledge_retrieval_guard": (
                     dict((task.get("metadata") or {}).get("knowledge_retrieval_guard") or {})
                     if isinstance(task.get("metadata"), dict)
@@ -2347,6 +2606,93 @@ def _post_tool_loop_turn(
             },
         },
     )
+
+
+def _recover_committed_task_result(
+    client: JsonHttpClient,
+    config: AgentWorkerRunnerConfig,
+    *,
+    task: dict[str, Any],
+    exc: Exception,
+) -> AgentWorkerTaskSummary | None:
+    """Recover a terminal turn committed before an HTTP response failed.
+
+    Only a terminal turn carrying the exact claimed lease id is eligible, so
+    an older successful attempt cannot mask a failure in the current claim.
+    """
+
+    task_id = str(task.get("task_id") or "")
+    lease = task.get("lease") if isinstance(task.get("lease"), dict) else {}
+    lease_id = str(lease.get("lease_id") or task.get("lease_id") or "")
+    if not task_id or not lease_id:
+        return None
+    task_path = (
+        f"/engagements/{quote(config.engagement_id, safe='')}/agent-runtime/tasks/"
+        f"{quote(task_id, safe='')}"
+    )
+    try:
+        history = client.get_json(f"{task_path}/tool-loop?limit=50")
+    except Exception:
+        return None
+    turns = history.get("turns") if isinstance(history.get("turns"), list) else []
+    terminal_statuses = {"completed", "deferred", "waiting_user", "blocked", "failed"}
+    matching = [
+        turn
+        for turn in turns
+        if isinstance(turn, dict)
+        and str(turn.get("status") or "") in terminal_statuses
+        and isinstance(turn.get("metadata"), dict)
+        and str(turn["metadata"].get("worker_lease_id") or "") == lease_id
+    ]
+    if not matching:
+        return None
+    turn = max(
+        matching,
+        key=lambda item: (
+            _safe_int(item.get("turn_index"), default=0),
+            str(item.get("created_at") or ""),
+        ),
+    )
+    metadata = turn.get("metadata") if isinstance(turn.get("metadata"), dict) else {}
+    provider = metadata.get("provider") if isinstance(metadata.get("provider"), dict) else {}
+    status = str(turn.get("status") or "failed")
+    failure = turn.get("failure_attribution") if isinstance(turn.get("failure_attribution"), dict) else {}
+    blockers = failure.get("blockers") if isinstance(failure.get("blockers"), (list, tuple)) else ()
+    return AgentWorkerTaskSummary(
+        task_id=task_id,
+        agent_role=str(task.get("agent_role") or ""),
+        worker_kind=str(task.get("worker_kind") or ""),
+        host_run_id=str(task.get("host_run_id") or ""),
+        lease_id=lease_id,
+        status=status,
+        turn_count=_safe_int(turn.get("turn_index"), default=0),
+        tool_call_count=len(turn.get("tool_calls") or ()),
+        envelope_count=len(turn.get("tool_result_envelope_refs") or ()),
+        summary=str(turn.get("summary") or f"Recovered committed turn after {type(exc).__name__}."),
+        next_action=str(turn.get("next_action") or "Continue from the committed runtime state."),
+        blocker=str(next(iter(blockers), "")),
+        execution_id=str(turn.get("execution_id") or ""),
+        llm_provider=str(provider.get("provider") or ""),
+        llm_model=str(provider.get("model") or ""),
+        dry_run_llm=_effective_dry_run_llm(config),
+        execute_tools=config.execute_tools,
+        mission_id=str(task.get("mission_id") or ""),
+        conversation_id=str(task.get("conversation_id") or ""),
+        graph_run_id=str(task.get("graph_run_id") or ""),
+    )
+
+
+def _next_tool_loop_turn_index(client: JsonHttpClient, task_path: str) -> int:
+    try:
+        history = client.get_json(f"{task_path}/tool-loop?limit=50")
+    except Exception:
+        return 1
+    turns = history.get("turns") if isinstance(history.get("turns"), list) else []
+    highest = max(
+        (_safe_int(turn.get("turn_index"), default=0) for turn in turns if isinstance(turn, dict)),
+        default=0,
+    )
+    return min(10_000, max(1, highest + 1))
 
 
 def _report_task_failure(
@@ -2363,6 +2709,7 @@ def _report_task_failure(
     worker_id = str(lease.get("worker_id") or task.get("worker_kind") or runner_id)
     holder_id = str(lease.get("holder_id") or runner_id)
     task_path = f"/engagements/{quote(config.engagement_id, safe='')}/agent-runtime/tasks/{quote(task_id, safe='')}"
+    failure_turn_index = _next_tool_loop_turn_index(client, task_path)
     try:
         _post_tool_loop_turn(
             client,
@@ -2373,7 +2720,7 @@ def _report_task_failure(
             worker_id=worker_id,
             holder_id=holder_id,
             execution_id="",
-            turn_index=1,
+            turn_index=failure_turn_index,
             llm_message={"role": "assistant", "content": f"Agent worker failed: {type(exc).__name__}: {exc}"},
             status="failed",
             summary="Agent worker failed before completing the claimed task.",
@@ -2384,8 +2731,26 @@ def _report_task_failure(
             release_lease=True,
             metadata={"runner_id": runner_id},
         )
-    except Exception:
-        pass
+    except Exception as report_exc:
+        if lease_id:
+            try:
+                client.post_json(
+                    f"{task_path}:release",
+                    {
+                        "lease_id": lease_id,
+                        "status": "failed",
+                        "actor_id": config.actor_id,
+                        "reason": f"Agent worker failure report could not be recorded: {type(report_exc).__name__}",
+                        "metadata": {
+                            "failure_category": "agent_worker_runtime_error",
+                            "worker_report_fallback_release": True,
+                            "original_error_type": type(exc).__name__,
+                            "report_error_type": type(report_exc).__name__,
+                        },
+                    },
+                )
+            except Exception:
+                pass
     return AgentWorkerTaskSummary(
         task_id=task_id,
         agent_role=str(task.get("agent_role") or ""),
@@ -2692,6 +3057,45 @@ def _normalize_final_agent_response(
                 "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), blocker)),
             }
             repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_web_assessment")))
+    elif worker_kind == "evidence_judge":
+        task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+        expected_refs = _dedupe_strings(
+            task_metadata.get("input_evidence_refs") or task.get("evidence_refs") or ()
+        )
+        returned_refs = _dedupe_strings(
+            tuple(
+                judgement.get("evidence_id")
+                for judgement in evidence_judgements
+                if isinstance(judgement, dict)
+            )
+        )
+        missing_refs = tuple(ref for ref in expected_refs if ref not in returned_refs)
+        unexpected_refs = tuple(ref for ref in returned_refs if ref not in expected_refs)
+        if status == "completed" and (not evidence_judgements or missing_refs or unexpected_refs):
+            status = "deferred"
+            summary = _localized(
+                envelope,
+                "Evidence Judge 未返回与输入证据逐项对应的完整结构化结论。",
+                "Evidence Judge did not return one complete structured judgement for every input evidence reference.",
+            )
+            next_action = _localized(
+                envelope,
+                "请只返回紧凑 JSON，并为每个输入 evidence_id 输出一条结论，不要重复工具调用。",
+                "Return compact JSON only with one judgement per input evidence_id and do not repeat tool calls.",
+            )
+            blocker = blocker or "evidence_judge_output_contract_incomplete"
+            failure_attribution = {
+                **failure_attribution,
+                "category": failure_attribution.get("category") or "structured_output_invalid",
+                "blockers": _dedupe_strings(
+                    (*_strings(failure_attribution.get("blockers")), blocker)
+                ),
+                "missing_evidence_refs": missing_refs,
+                "unexpected_evidence_refs": unexpected_refs,
+            }
+            repair_actions = list(
+                _dedupe_strings((*repair_actions, "emit_one_judgement_per_input_evidence_ref"))
+            )
     for key, values in structured_refs.items():
         if values:
             metadata[key] = list(values)
@@ -2858,8 +3262,8 @@ def _normalize_final_agent_response(
         blocker = failure_blockers[0]
     return {
         "status": status,
-        "summary": summary,
-        "next_action": next_action,
+        "summary": _bounded_text(summary, 2000),
+        "next_action": _bounded_text(next_action, 1200),
         "blocker": blocker,
         "evidence_judgements": evidence_judgements,
         "failure_attribution": failure_attribution,
@@ -3208,6 +3612,14 @@ def _parse_final_model_content(message: dict[str, Any]) -> dict[str, Any]:
     return {"summary": content, "_parsed_json": False}
 
 
+def _bounded_text(value: Any, limit: int) -> str:
+    text = str(value or "").strip()
+    if len(text) <= limit:
+        return text
+    suffix = " ...[truncated]"
+    return text[: max(0, limit - len(suffix))].rstrip() + suffix
+
+
 def _message_content(message: dict[str, Any]) -> str:
     content = message.get("content")
     if isinstance(content, str):
@@ -3247,6 +3659,25 @@ def _chosen_action(tool_calls: tuple[dict[str, Any], ...], *, status: str) -> st
     return f"finalize_node:{status}"
 
 
+def _skipped_tool_call_record(raw_call: dict[str, Any], *, reason: str) -> dict[str, Any]:
+    tool_id = tool_call_function_name(raw_call).strip() or str(raw_call.get("tool_id") or "unknown_tool")
+    try:
+        arguments = tool_call_arguments(raw_call)
+    except ValueError:
+        function = raw_call.get("function") if isinstance(raw_call.get("function"), dict) else {}
+        arguments = {
+            "_raw_arguments_preview": str(function.get("arguments") or raw_call.get("arguments") or "")[:1200],
+            "_parse_status": "invalid_or_truncated_json",
+        }
+    return {
+        "call_id": str(raw_call.get("id") or raw_call.get("call_id") or "")[:160],
+        "tool_id": tool_id[:180],
+        "arguments": redact_secrets(arguments),
+        "reason": reason[:800],
+        "status": "skipped",
+    }
+
+
 def _default_next_action(status: str, *, envelope: dict[str, Any] | None = None) -> str:
     envelope = envelope or {}
     if status == "completed":
@@ -3282,7 +3713,14 @@ def _key_facts_for_output(output: ToolOutput, *, tool_id: str) -> list[dict[str,
     ]
     for finding in list(output.parsed_findings or ())[:4]:
         if isinstance(finding, dict):
-            facts.append({"type": "parsed_finding_preview", **{key: finding[key] for key in list(finding.keys())[:8]}})
+            compact = compact_finding_for_prompt(finding)
+            facts.append(
+                {
+                    "type": "parsed_finding_preview",
+                    "finding_type": compact.get("type"),
+                    **{key: value for key, value in compact.items() if key != "type"},
+                }
+            )
     return facts
 
 
@@ -3494,11 +3932,26 @@ def _budget_from_context(context: dict[str, Any]) -> dict[str, int | str | bool]
     }
 
 
-def _recorded_replay_context(*, envelope: dict[str, Any], task: dict[str, Any], role: str) -> dict[str, Any]:
+def _recorded_replay_context(
+    *,
+    envelope: dict[str, Any],
+    task: dict[str, Any],
+    role: str,
+    control_plane_url: str = "",
+) -> dict[str, Any]:
     metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
     approved_tool_gates = tuple(item for item in metadata.get("approved_tool_gates", ()) if isinstance(item, dict))
     consumed_tool_gates = tuple(item for item in metadata.get("consumed_tool_gates", ()) if isinstance(item, dict))
     target = envelope.get("target")
+    context_refs = envelope.get("context_refs") if isinstance(envelope.get("context_refs"), dict) else {}
+    state_refs = context_refs.get("state_refs") if isinstance(context_refs.get("state_refs"), dict) else {}
+    input_evidence_refs = tuple(
+        dict.fromkeys(
+            str(item).strip()
+            for item in (*state_refs.get("evidence_refs", ()), *metadata.get("input_evidence_refs", ()))
+            if str(item).strip()
+        )
+    )[:24]
     return {
         "engagement_id": str(envelope.get("engagement_id") or task.get("engagement_id") or ""),
         "run_id": str(envelope.get("run_id") or task.get("host_run_id") or ""),
@@ -3510,11 +3963,14 @@ def _recorded_replay_context(*, envelope: dict[str, Any], task: dict[str, Any], 
         "node_title": str(envelope.get("node_title") or task.get("title") or ""),
         "target_asset_id": str(envelope.get("target_asset_id") or ",".join(str(item) for item in task.get("target_asset_ids") or ())),
         "target": json.dumps(target, ensure_ascii=False, default=str) if isinstance(target, (dict, list, tuple)) else str(target or ""),
+        "input_evidence_ref_ids": input_evidence_refs,
+        "first_input_evidence_id": input_evidence_refs[0] if input_evidence_refs else "",
         "risk_mode": str(envelope.get("risk_mode") or ""),
         "autonomy_mode": str(envelope.get("autonomy_mode") or ""),
         "pending_tool_gate_id": str(metadata.get("pending_tool_gate_id") or ""),
         "approved_tool_gate_count": len(approved_tool_gates),
         "consumed_tool_gate_count": len(consumed_tool_gates),
+        "control_plane_url": control_plane_url.rstrip("/"),
     }
 
 
@@ -3533,6 +3989,15 @@ def _stable_execution_id(engagement_id: str, task_id: str, fingerprint: str) -> 
 
 
 def _synthetic_finding(*, tool_id: str, status: str, summary: str, payload: Any) -> dict[str, Any]:
+    if tool_id == "resource_read" and isinstance(payload, dict):
+        return {
+            "type": "resource_read_result",
+            "resource": {
+                "uri": str(payload.get("uri") or ""),
+                "mimeType": str(payload.get("mimeType") or payload.get("mime_type") or "application/json"),
+                "text": json.dumps(payload, ensure_ascii=False, indent=2, default=str),
+            },
+        }
     return {
         "type": "agent_worker_synthetic_tool_result",
         "tool_id": tool_id,
@@ -3575,6 +4040,47 @@ def _default_runner_id() -> str:
 def _estimate_tokens(messages: list[dict[str, Any]]) -> int:
     text = json.dumps(messages, ensure_ascii=False, default=str)
     return max(1, len(text) // 4)
+
+
+def _estimate_llm_request_tokens(
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    *,
+    max_output_tokens: int,
+) -> int:
+    tool_text = json.dumps(tools, ensure_ascii=False, default=str)
+    tool_tokens = max(0, len(tool_text) // 4)
+    output_reserve = max(0, int(max_output_tokens or 0))
+    # JSON/tokenizer differences and provider-side tool serialization can add a
+    # small amount not represented by the local character heuristic. Reserve a
+    # fixed margin so the preflight check errs on the side of pausing early.
+    return _estimate_tokens(messages) + tool_tokens + output_reserve + 256
+
+
+def _token_budget_allows(
+    *,
+    used_tokens: int,
+    budget_tokens: int,
+    estimated_request_tokens: int,
+) -> bool:
+    if budget_tokens <= 0:
+        return True
+    return max(0, used_tokens) + max(0, estimated_request_tokens) <= budget_tokens
+
+
+def _remaining_tool_call_budget(*, used_calls: int, max_calls: int) -> int:
+    if max_calls <= 0:
+        return 2**31 - 1
+    return max(0, max_calls - max(0, used_calls))
+
+
+def _usage_total_tokens(usage: dict[str, int]) -> int:
+    if "total_tokens" in usage:
+        return max(0, int(usage.get("total_tokens") or 0))
+    return max(0, int(usage.get("prompt_tokens") or 0)) + max(
+        0,
+        int(usage.get("completion_tokens") or 0),
+    )
 
 
 def _looks_like_local_artifact(uri: str) -> bool:

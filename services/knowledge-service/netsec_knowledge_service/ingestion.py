@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import re
+import mimetypes
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from .catalog import KnowledgeCatalogStore
 from .chunking import chunk_knowledge_markdown
@@ -13,15 +14,26 @@ from .document_store import KnowledgeDocumentSqlStore
 from .graph import GraphExtractionRunnable, graph_candidate_records_for_chunks
 from .models import (
     KnowledgeApplicability,
+    KnowledgeCatalogAdoptRequest,
+    KnowledgeCatalogOrphanRecord,
+    KnowledgeCatalogReconciliationResponse,
     KnowledgeDocumentDetailResponse,
     KnowledgeDocumentListResponse,
     KnowledgeDocumentMutationResponse,
+    KnowledgeDocumentPurgeRequest,
+    KnowledgeDocumentPurgeResponse,
     KnowledgeDocumentPreviewResponse,
     KnowledgeDocumentRecord,
     KnowledgeDocumentRollbackRequest,
+    KnowledgeDocumentReprocessRequest,
     KnowledgeDocumentStatus,
     KnowledgeDocumentStatusUpdateRequest,
     KnowledgeDocumentVersionRecord,
+    KnowledgeDocumentVersionCleanupResponse,
+    KnowledgeObjectGarbageCandidate,
+    KnowledgeObjectGarbageCollectionPreview,
+    KnowledgeObjectGarbageCollectionRequest,
+    KnowledgeObjectGarbageCollectionResponse,
     KnowledgeGraphSpec,
     KnowledgeIngestionJobStatus,
     KnowledgeIngestionStage,
@@ -173,10 +185,267 @@ class KnowledgeDocumentIngestionService:
         document = self.document_store.get_document(document_id)
         target_version = version or document.latest_version
         record = self.document_store.get_version(document_id, target_version)
-        job = self.document_store.latest_job(document_id, target_version)
         if record.status not in {KnowledgeDocumentStatus.FAILED, KnowledgeDocumentStatus.DEGRADED}:
             raise ValueError("only failed or degraded document versions can be retried")
+        job = self.document_store.create_retry_job(document_id, target_version, actor_id=actor_id)
         return self._process(document=document, version=record, job_id=job.job_id, actor_id=actor_id, retry=True)
+
+    def reprocess(
+        self,
+        document_id: str,
+        request: KnowledgeDocumentReprocessRequest,
+    ) -> KnowledgeDocumentMutationResponse:
+        """Create a new immutable version and rebuild it from retained raw data."""
+
+        document = self.document_store.get_document(document_id)
+        source_version = request.version or document.active_version or document.latest_version
+        previous = self.document_store.get_version(document_id, source_version)
+        object_ref = KnowledgeObjectRef(
+            uri=previous.object_uri,
+            sha256=previous.object_sha256,
+            byte_size=previous.byte_size,
+            content_type=previous.content_type,
+        )
+        version, job = self.document_store.create_version(
+            document_id=document.document_id,
+            source_id=document.source_id,
+            title=document.title,
+            original_filename=previous.original_filename,
+            content_type=previous.content_type,
+            object_ref=object_ref,
+            source_type=document.source_type,
+            trust_level=document.trust_level,
+            tags=document.tags,
+            actor_id=request.actor_id,
+            metadata={
+                **document.metadata,
+                "reprocessed_from_version": source_version,
+                "reprocess_reason": request.reason or "",
+            },
+        )
+        return self._process(
+            document=self.document_store.get_document(document_id),
+            version=version,
+            job_id=job.job_id,
+            actor_id=request.actor_id,
+        )
+
+    def reconcile_catalog(self) -> KnowledgeCatalogReconciliationResponse:
+        document_source_ids = tuple(sorted(document.source_id for document in self.list_documents().documents))
+        owned = set(document_source_ids)
+        orphans: list[KnowledgeCatalogOrphanRecord] = []
+        for entry in self.catalog_store.list_catalog(statuses=tuple(KnowledgeStatus), include_expired=True):
+            if not entry.managed or entry.source.source_id in owned:
+                continue
+            raw_uri = self._catalog_raw_object_uri(entry.source)
+            raw_available = bool(raw_uri and self.object_store.exists(raw_uri))
+            orphans.append(
+                KnowledgeCatalogOrphanRecord(
+                    source_id=entry.source.source_id,
+                    title=entry.source.title,
+                    status=entry.source.status,
+                    source_type=entry.source.source_type,
+                    trust_level=entry.source.trust_level,
+                    chunk_count=entry.chunk_count,
+                    conversion_mode="raw_object" if raw_available else "markdown_snapshot",
+                    original_object_available=raw_available,
+                )
+            )
+        return KnowledgeCatalogReconciliationResponse(
+            orphan_sources=tuple(sorted(orphans, key=lambda item: item.source_id)),
+            document_source_ids=document_source_ids,
+        )
+
+    def adopt_catalog_source(
+        self,
+        source_id: str,
+        request: KnowledgeCatalogAdoptRequest,
+    ) -> KnowledgeDocumentMutationResponse:
+        if any(item.source_id == source_id for item in self.list_documents().documents):
+            raise ValueError(f"knowledge source {source_id!r} is already managed by a document")
+        source, body = self.catalog_store.managed_source_snapshot(source_id)
+        raw_uri = self._catalog_raw_object_uri(source)
+        use_raw = bool(raw_uri and self.object_store.exists(raw_uri))
+        original_filename = str(source.metadata.get("original_filename") or f"{source.source_id}.md")
+        data = self.object_store.read_bytes(raw_uri) if use_raw and raw_uri else body.encode("utf-8")
+        filename = original_filename if use_raw else f"{source.source_id}.md"
+        content_type = (
+            mimetypes.guess_type(filename)[0] or "application/octet-stream"
+            if use_raw
+            else "text/markdown; charset=utf-8"
+        )
+        return self.ingest(
+            KnowledgeDocumentUpload(
+                data=data,
+                filename=filename,
+                content_type=content_type,
+                actor_id=request.actor_id,
+                document_id=source.source_id,
+                source_id=source.source_id,
+                title=source.title,
+                summary=source.summary,
+                tags=source.tags,
+                source_type=source.source_type,
+                source_status=source.status,
+                trust_level=source.trust_level,
+                applies_to=source.applies_to,
+                knowledge_graph=source.knowledge_graph,
+                uri=source.uri,
+                retrieved_at=source.retrieved_at,
+                ttl_seconds=source.ttl_seconds,
+                metadata={
+                    **source.metadata,
+                    "catalog_adopted": True,
+                    "catalog_adoption_mode": "raw_object" if use_raw else "markdown_snapshot",
+                    "catalog_adoption_reason": request.reason or "",
+                    "catalog_source_version": source.version,
+                },
+            )
+        )
+
+    def cleanup_failed_version(self, document_id: str, version: int) -> KnowledgeDocumentVersionCleanupResponse:
+        document, retained = self.document_store.cleanup_failed_version(document_id, version)
+        return KnowledgeDocumentVersionCleanupResponse(
+            document=document,
+            removed_version=version,
+            retained_object_uris=retained,
+        )
+
+    def purge(self, document_id: str, request: KnowledgeDocumentPurgeRequest) -> KnowledgeDocumentPurgeResponse:
+        document = self.document_store.get_document(document_id)
+        if request.confirmation not in {document.document_id, document.source_id}:
+            raise ValueError("purge confirmation must match the document or source id")
+        source_exists = any(
+            entry.source.source_id == document.source_id
+            for entry in self.catalog_store.list_catalog(statuses=tuple(KnowledgeStatus), include_expired=True)
+        )
+        if source_exists:
+            _source, reindex = self.catalog_store.remove_managed_source(document.source_id)
+        else:
+            reindex = self.catalog_store.reindex()
+        source_id, retained = self.document_store.purge_document(document_id)
+        cleanup_pending = any(
+            str(details.get("status") or "") == "failed"
+            for details in reindex.replication.values()
+            if isinstance(details, dict)
+        )
+        return KnowledgeDocumentPurgeResponse(
+            document_id=document_id,
+            source_id=source_id,
+            retained_object_uris=retained,
+            reindex=reindex,
+            replica_cleanup_pending=cleanup_pending,
+        )
+
+    def preview_object_garbage_collection(
+        self,
+        *,
+        minimum_age_seconds: int = 86400,
+    ) -> KnowledgeObjectGarbageCollectionPreview:
+        """Find unreferenced immutable objects without mutating storage.
+
+        The grace period protects objects written by an in-flight ingestion before
+        its lifecycle rows have committed. SQL document versions and runtime
+        catalog metadata are both treated as authoritative references.
+        """
+
+        stored_objects = self.object_store.list_objects()
+        referenced = set(self.document_store.referenced_object_uris())
+        referenced_raw_hashes: set[str] = set()
+        for entry in self.catalog_store.list_catalog(statuses=tuple(KnowledgeStatus), include_expired=True):
+            source = entry.source
+            if source.uri and source.uri.startswith(("cas://", "s3://")):
+                referenced.add(source.uri)
+            for key in ("original_object_uri", "extracted_markdown_uri"):
+                uri = str(source.metadata.get(key) or "")
+                if uri.startswith(("cas://", "s3://")):
+                    referenced.add(uri)
+            digest = str(source.metadata.get("original_object_sha256") or "").lower()
+            if len(digest) == 64 and all(char in "0123456789abcdef" for char in digest):
+                referenced_raw_hashes.add(digest)
+        for item in stored_objects:
+            if item.namespace == "raw" and item.sha256 in referenced_raw_hashes:
+                referenced.add(item.uri)
+
+        cutoff = utc_now() - timedelta(seconds=max(0, minimum_age_seconds))
+        candidates = tuple(
+            KnowledgeObjectGarbageCandidate(
+                uri=item.uri,
+                namespace=item.namespace,
+                sha256=item.sha256,
+                byte_size=item.byte_size,
+                last_modified=item.last_modified,
+            )
+            for item in stored_objects
+            if item.uri not in referenced and item.last_modified <= cutoff
+        )
+        return KnowledgeObjectGarbageCollectionPreview(
+            scanned_object_count=len(stored_objects),
+            referenced_object_count=sum(1 for item in stored_objects if item.uri in referenced),
+            candidate_count=len(candidates),
+            candidate_bytes=sum(item.byte_size for item in candidates),
+            minimum_age_seconds=max(0, minimum_age_seconds),
+            candidates=candidates,
+        )
+
+    def collect_object_garbage(
+        self,
+        request: KnowledgeObjectGarbageCollectionRequest,
+    ) -> KnowledgeObjectGarbageCollectionResponse:
+        if request.confirmation != "DELETE UNUSED OBJECTS":
+            raise ValueError("object cleanup confirmation must be DELETE UNUSED OBJECTS")
+        preview = self.preview_object_garbage_collection(minimum_age_seconds=request.minimum_age_seconds)
+        eligible = {item.uri: item for item in preview.candidates}
+        requested = tuple(dict.fromkeys(request.object_uris))
+        deleted: list[str] = []
+        deleted_bytes = 0
+        skipped: list[str] = []
+        for uri in requested:
+            candidate = eligible.get(uri)
+            if candidate is None:
+                skipped.append(uri)
+                continue
+            self.object_store.delete(uri)
+            deleted.append(uri)
+            deleted_bytes += candidate.byte_size
+        return KnowledgeObjectGarbageCollectionResponse(
+            deleted_object_uris=tuple(deleted),
+            deleted_bytes=deleted_bytes,
+            skipped_object_uris=tuple(skipped),
+            preview=preview,
+        )
+
+    def remove_orphan_catalog_source(
+        self,
+        source_id: str,
+        request: KnowledgeDocumentPurgeRequest,
+    ) -> KnowledgeDocumentPurgeResponse:
+        if request.confirmation != source_id:
+            raise ValueError("purge confirmation must match the source id")
+        if any(document.source_id == source_id for document in self.list_documents().documents):
+            raise ValueError("managed document sources must be purged through the document endpoint")
+        source, reindex = self.catalog_store.remove_managed_source(source_id)
+        cleanup_pending = any(
+            str(details.get("status") or "") == "failed"
+            for details in reindex.replication.values()
+            if isinstance(details, dict)
+        )
+        return KnowledgeDocumentPurgeResponse(
+            document_id=source.source_id,
+            source_id=source.source_id,
+            reindex=reindex,
+            replica_cleanup_pending=cleanup_pending,
+        )
+
+    def _catalog_raw_object_uri(self, source: KnowledgeSource) -> str | None:
+        if source.uri and source.uri.startswith(("cas://", "s3://")):
+            return source.uri
+        digest = str(source.metadata.get("original_object_sha256") or "")
+        if len(digest) == 64:
+            candidate = f"cas://raw/sha256/{digest}"
+            if self.object_store.exists(candidate):
+                return candidate
+        return None
 
     def rollback(self, document_id: str, request: KnowledgeDocumentRollbackRequest) -> KnowledgeDocumentMutationResponse:
         document = self.document_store.get_document(document_id)
@@ -311,11 +580,17 @@ class KnowledgeDocumentIngestionService:
                 content_type="text/markdown; charset=utf-8",
                 namespace="derived",
             )
+            configured_source_status = KnowledgeStatus(
+                str(document.metadata.get("source_status") or KnowledgeStatus.ACTIVE.value)
+            )
+            preserve_disabled = document.status is KnowledgeDocumentStatus.DISABLED
             source = KnowledgeSource(
                 source_id=document.source_id,
                 title=document.title,
                 source_type=document.source_type,
-                status=KnowledgeStatus(str(document.metadata.get("source_status") or KnowledgeStatus.ACTIVE.value)),
+                # Reprocessing and rollback rebuild derived replicas but must
+                # not silently undo the operator's document-level disable.
+                status=KnowledgeStatus.DISABLED if preserve_disabled else configured_source_status,
                 trust_level=document.trust_level,
                 uri=str(document.metadata.get("source_uri") or version.object_uri),
                 version=str(version.version),
@@ -330,7 +605,9 @@ class KnowledgeDocumentIngestionService:
                     "document_id": document.document_id,
                     "document_version": version.version,
                     "original_filename": version.original_filename,
+                    "original_object_uri": version.object_uri,
                     "original_object_sha256": version.object_sha256,
+                    "extracted_markdown_uri": markdown_ref.uri,
                     "parser": parsed.parser,
                     "parser_version": parsed.parser_version or "",
                     "page_count": parsed.page_count,
@@ -435,7 +712,10 @@ class KnowledgeDocumentIngestionService:
                 degraded=degraded,
                 replication=replication,
                 actor_id=actor_id,
-                published_status=_document_status_for_source(source.status, degraded=degraded),
+                published_status=_document_status_for_source(configured_source_status, degraded=degraded),
+                document_status_override=(
+                    KnowledgeDocumentStatus.DISABLED if preserve_disabled else None
+                ),
             )
             job = self.document_store.update_job(
                 job_id,

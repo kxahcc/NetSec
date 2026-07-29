@@ -38,6 +38,7 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
     currentEngagementId,
     loadHostRunRecovery,
     selectedHostActionGateIds,
+    pendingRepairCount,
     handoffPreview,
     hostRuns,
     selectedHostRunId,
@@ -96,27 +97,31 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
   const materializeForSelected = Boolean(selectedHostRun && lastHostStageMaterialize?.run_id === selectedHostRun.run_id);
   const envelopeForSelected = Boolean(selectedHostRun && lastRuntimeTaskExecutionEnvelope?.host_run_id === selectedHostRun.run_id);
   const stageRunForSelected = Boolean(selectedHostRun && lastHostStageRun?.run_id === selectedHostRun.run_id);
-  const hostActionTitle = hostNextActionTitle(
-    {
-      selectedHostRun,
-      hostStageState,
-      hostModelReady,
-      hasPendingGate,
-      proofLoopTasks,
-    },
-    L,
-  );
-  const hostActionHint = hostNextActionHint(
-    {
-      selectedHostRun,
-      hostStageState,
-      hostModelReady,
-      hasPendingGate,
-      currentNextAction,
-      proofLoopTasks,
-    },
-    L,
-  );
+  const hostActionTitle = pendingRepairCount > 0
+    ? L("generated.reviewBlockerAndRepair")
+    : hostNextActionTitle(
+        {
+          selectedHostRun,
+          hostStageState,
+          hostModelReady,
+          hasPendingGate,
+          proofLoopTasks,
+        },
+        L,
+      );
+  const hostActionHint = pendingRepairCount > 0
+    ? L("agent.repair.collectTargetEvidence")
+    : hostNextActionHint(
+        {
+          selectedHostRun,
+          hostStageState,
+          hostModelReady,
+          hasPendingGate,
+          currentNextAction,
+          proofLoopTasks,
+        },
+        L,
+      );
 
   return (
         <Panel title={L("generated.hostPentestConsole")} eyebrow={L("generated.stage2")} span="span-12">
@@ -176,7 +181,17 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
                   </Space>
                 </div>
               ) : null}
-              {hasPendingGate ? (
+              {pendingRepairCount > 0 ? (
+                <div className="host-gate-callout">
+                  <div>
+                    <strong>{L("agent.repair.hostEvidenceReview")}</strong>
+                    <p>{L("agent.repair.collectTargetEvidence")}</p>
+                  </div>
+                  <Button type="primary" onClick={() => onOpenCockpit?.()}>
+                    {L("generated.reviewInAgentChat")}
+                  </Button>
+                </div>
+              ) : hasPendingGate ? (
                 <div className="host-gate-callout">
                   <div>
                     <strong>{L("generated.hostAgentIsWaitingForYourApproval")}</strong>

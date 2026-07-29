@@ -242,7 +242,12 @@ def build_operator_intake_plan(
     if request.skill_mode != "disabled" and not approved_skill_names:
         warnings.append(_localized_text(request, "Skill 加载已启用，但 registry 快照中还没有 approved Skill。", "Skill loading is enabled, but no approved Skill was reported by the registry snapshot."))
     warnings.extend(intake_route.warnings)
-    blockers.extend(intake_route.blockers)
+    route_blockers = tuple(intake_route.blockers)
+    if roots and targets:
+        route_blockers = tuple(
+            blocker for blocker in route_blockers if not _is_target_extraction_blocker(blocker)
+        )
+    blockers.extend(route_blockers)
     return OperatorIntakePlan(
         plan_id=f"intake_plan_{uuid4().hex}",
         message_hash=_sha256(request.message),
@@ -262,6 +267,22 @@ def build_operator_intake_plan(
         next_actions=next_actions,
         warnings=tuple(_dedupe(warnings)),
         blockers=tuple(blockers),
+    )
+
+
+def _is_target_extraction_blocker(value: str) -> bool:
+    normalized = value.strip().lower()
+    if not normalized:
+        return False
+    return any(
+        marker in normalized
+        for marker in (
+            "no root domain",
+            "could be extracted",
+            "未能从请求中识别",
+            "未识别到域名",
+            "未识别到",
+        )
     )
 
 
@@ -824,15 +845,22 @@ def _extract_ips(message: str) -> tuple[str, ...]:
 def _extract_domains(message: str) -> tuple[str, ...]:
     domains: list[str] = []
     scrubbed = re.sub(r"https?://[^\s]+", " ", message, flags=re.IGNORECASE)
-    for token in _candidate_tokens(scrubbed):
-        cleaned = token.strip(".。,:：;；()（）[]【】<>\"'")
-        if "." not in cleaned or "/" in cleaned or "@" in cleaned:
-            continue
+    # Extract from the full sentence instead of relying on whitespace tokens.
+    # Operators commonly enter Chinese text such as "授权测试目标：example.test。";
+    # the adjacent punctuation should not block task creation.
+    domain_pattern = re.compile(
+        r"(?<![A-Za-z0-9@._-])"
+        r"(\*\.)?"
+        r"((?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+"
+        r"[A-Za-z][A-Za-z0-9-]{1,62})"
+        r"(?![A-Za-z0-9._-])",
+        flags=re.IGNORECASE,
+    )
+    for match in domain_pattern.finditer(scrubbed):
+        cleaned = match.group(2).rstrip(".").lower()
         if _is_ipv4(cleaned) or _looks_like_cidr(cleaned):
             continue
-        if not re.fullmatch(r"[A-Za-z0-9_*.-]+\.[A-Za-z][A-Za-z0-9.-]{1,62}", cleaned):
-            continue
-        domains.append(cleaned.lstrip("*.").rstrip(".").lower())
+        domains.append(cleaned)
     return tuple(_dedupe(domains))
 
 

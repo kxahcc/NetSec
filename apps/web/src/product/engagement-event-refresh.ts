@@ -42,7 +42,13 @@ export function refreshTargetsForAgentEvent(
     add(netsecQueryKeys.global.missions);
     add(netsecQueryKeys.global.conversations);
   };
-  const addRuntime = () => add(netsecQueryKeys.engagement.runtime(engagementId));
+  const addRuntime = () => {
+    add(netsecQueryKeys.engagement.runtime(engagementId));
+    // Cockpit detail is a server projection of the same Runtime tasks. An
+    // exact snapshot invalidation alone leaves the right rail stale until the
+    // selected task id changes.
+    add(["netsec", "engagement", engagementId, "runtime", "sessions"], false);
+  };
 
   if (type.startsWith("action_request.")) {
     if (conversationId) add(netsecQueryKeys.conversation.actionRequests(conversationId));

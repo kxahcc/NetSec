@@ -333,6 +333,9 @@ export function statusLabel(value: string | null | undefined, L: (keyOrZh: strin
 export function agentSummaryLabel(value: string, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
   const raw = cleanText(value);
   const normalized = raw.toLowerCase();
+  if (normalized.startsWith("agent worker failed before completing")) {
+    return L("conversation.runtime.agentWorkerFailed");
+  }
   if (normalized.startsWith("host context bootstrap refreshed")) {
     return L("conversation.runtime.hostContextBootstrap");
   }
@@ -429,11 +432,17 @@ export function nextActionLabel(value: string, L: (keyOrZh: string, params?: Rec
   if (normalized.includes("keep prepared host missions scheduled")) {
     return L("generated.theHostMissionIsScheduledAndWillBeActivatedAutomaticallyByThe");
   }
+  if (normalized.includes("inspect worker logs/configuration")) {
+    return L("generated.inspectHostAgentRecoveryState");
+  }
   if (normalized.includes("host l2 agent") && normalized.includes("work_order_refs")) {
     return L("generated.generateVulnerabilityHypotheses");
   }
   if (normalized.includes("review the runtime report") && normalized.includes("retry")) {
     return L("generated.reviewBlockerAndRepair");
+  }
+  if (normalized.includes("open evidence explorer") && normalized.includes("target-bound proof")) {
+    return L("agent.repair.collectTargetEvidence");
   }
   if (normalized.includes("retry requested from agent action")) {
     return L("agent.action.retry.sourceSuperseded");
@@ -461,6 +470,25 @@ export function nextActionLabel(value: string, L: (keyOrZh: string, params?: Rec
   }
   if (normalized.includes("continue to l1 service recheck") && normalized.includes("host runtime")) {
     return L("conversation.runtime.continueHostL1");
+  }
+  if (
+    normalized.includes("host runtime is active") ||
+    normalized.includes("follow the materialized langgraph node tasks") ||
+    normalized.includes("approve the host runtime start request")
+  ) {
+    return L("conversation.runtime.hostActiveFollowGraph");
+  }
+  if (
+    normalized.includes("continue host stage node") ||
+    normalized.includes("run this graph-released host node")
+  ) {
+    return L("conversation.runtime.continueHostNode");
+  }
+  if (normalized.includes("keep this node planned until prerequisite host stage facts")) {
+    return L("conversation.runtime.hostWaitingPrerequisite");
+  }
+  if (normalized.includes("re-read the worker report") && normalized.includes("same task/asset/host-run")) {
+    return L("agent.repair.recheckSameHostTask");
   }
   return cleanText(value);
 }
@@ -580,6 +608,10 @@ export function failureCategoryLabel(value: string, L: (keyOrZh: string, params?
     operator_gate: L("conversation.failure.operatorGate"),
     no_progress: L("conversation.failure.noProgress"),
     structured_output_invalid: L("conversation.failure.structuredOutput"),
+    agent_worker_runtime_error: L("conversation.failure.agentWorker"),
+    tool_budget_exhausted: L("generated.budgetExhausted"),
+    token_budget_exhausted: L("generated.budgetExhausted"),
+    output_budget_exhausted: L("generated.budgetExhausted"),
   };
   const normalized = String(value || "").toLowerCase().trim().replace(/\s+/g, "_");
   return labels[normalized] || normalized.replace(/_/g, " ");
@@ -620,6 +652,16 @@ export function formatTime(value: string): string {
 }
 
 export function toolName(call: Record<string, unknown>): string {
+  const nested = call.arguments;
+  if (
+    String(call.tool_id || "") === "tool_call" &&
+    nested &&
+    typeof nested === "object" &&
+    !Array.isArray(nested) &&
+    typeof (nested as Record<string, unknown>).tool_id === "string"
+  ) {
+    return String((nested as Record<string, unknown>).tool_id);
+  }
   return String(call.tool_id || call.name || call.tool_name || call.call_id || "tool");
 }
 

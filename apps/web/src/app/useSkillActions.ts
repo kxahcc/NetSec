@@ -46,7 +46,6 @@ export function useSkillActions({
   setSkillRecommendations,
   setSkillDrafts,
   setSkillNotice,
-  refreshGlobal,
 }: {
   L: Localized;
   queryClient: QueryClient;
@@ -59,7 +58,6 @@ export function useSkillActions({
   setSkillRecommendations: Dispatch<SetStateAction<SkillRecommendation[]>>;
   setSkillDrafts: Dispatch<SetStateAction<SkillDraftSummary[]>>;
   setSkillNotice: Dispatch<SetStateAction<string>>;
-  refreshGlobal: () => Promise<void>;
 }) {
   async function recommendSkills() {
     const payload = (await api.recommendSkills({
@@ -80,6 +78,13 @@ export function useSkillActions({
     queryClient.setQueryData(netsecQueryKeys.global.skillDrafts, payload);
   }
 
+  async function refreshSkillCatalog() {
+    await Promise.all([
+      queryClient.refetchQueries({ queryKey: netsecQueryKeys.global.skills, exact: true, type: "active" }),
+      queryClient.refetchQueries({ queryKey: netsecQueryKeys.global.skillDrafts, exact: true, type: "active" }),
+    ]);
+  }
+
   async function createSkillPlugin(input: {
     name: string;
     description: string;
@@ -98,7 +103,7 @@ export function useSkillActions({
 
   async function setSkillEnabled(skillName: string, enabled: boolean) {
     await api.updateSkillAvailability(skillName, { enabled, actor_id: "operator" });
-    await queryClient.invalidateQueries({ queryKey: ["netsec"] });
+    await queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.skills, exact: true });
     setSkillNotice(L(enabled ? "skills.notice.enabled" : "skills.notice.disabled", { name: skillName }));
   }
 
@@ -119,7 +124,10 @@ export function useSkillActions({
           ? "Operator approved the experience Skill from Skill management."
           : "Operator rejected the experience Skill from Skill management.",
     });
-    await queryClient.invalidateQueries({ queryKey: ["netsec"] });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.skills, exact: true }),
+      queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.skillDrafts, exact: true }),
+    ]);
     setSkillNotice(L(decision === "approve" ? "skills.notice.approved" : "skills.notice.rejected", { name: skillName }));
   }
 
@@ -133,8 +141,10 @@ export function useSkillActions({
       success_level: skillForm.successLevel,
       include_host_runs: true,
     })) as { result?: { ready_for_review?: boolean; checks?: Array<{ passed?: boolean; detail?: string }> } };
-    await refreshGlobal();
-    await refreshSkillDrafts();
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.skills, exact: true }),
+      refreshSkillDrafts(),
+    ]);
     if (!payload.result?.ready_for_review) {
       const reason = payload.result?.checks?.find((check) => check.passed === false)?.detail;
       setSkillNotice(L("skills.notice.draftBlocked", { reason: reason || L("skills.value.draftChecksFailed") }));
@@ -151,6 +161,7 @@ export function useSkillActions({
     reviewSkillDraft,
     recommendSkills,
     refreshSkillDrafts,
+    refreshSkillCatalog,
     generateSkillDraft,
   };
 }

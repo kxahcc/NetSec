@@ -20,9 +20,15 @@ from netsec_knowledge_service import (  # noqa: E402
     HybridKnowledgeRetrievalBackend,
     KNOWLEDGE_SQL_SCHEMA_VERSION,
     KnowledgeEmbeddingConfig,
+    KnowledgeRerankerConfig,
     KnowledgeDocumentIngestionService,
+    KnowledgeDocumentPurgeRequest,
+    KnowledgeObjectGarbageCollectionRequest,
+    KnowledgeDocumentReprocessRequest,
+    KnowledgeDocumentStatusUpdateRequest,
     KnowledgeDocumentSqlStore,
     KnowledgeDocumentUpload,
+    KnowledgeCatalogAdoptRequest,
     KnowledgeCitationVerificationRequest,
     KnowledgeGraphExpandRequest,
     KnowledgeGraphCandidateStatus,
@@ -41,6 +47,7 @@ from netsec_knowledge_service import (  # noqa: E402
     KnowledgeRefreshService,
     LocalContentAddressedObjectStore,
     LexicalKnowledgeRetrievalBackend,
+    TeiReranker,
     batched_embeddings,
     cosine_similarity,
     embedding_provider_from_config,
@@ -50,11 +57,13 @@ from netsec_knowledge_service import (  # noqa: E402
     pgvector_embedding_column_sql,
     graph_candidate_records_for_chunks,
     rewrite_knowledge_query,
+    reranker_from_config,
 )
 from netsec_knowledge_service.chunking import KnowledgeChunkingConfig, chunk_knowledge_markdown  # noqa: E402
 from netsec_knowledge_service.graph import graph_records_from_confirmed_candidates  # noqa: E402
 from netsec_knowledge_service import KnowledgeCatalogStore, KnowledgeSourceStatusUpdateRequest, KnowledgeSourceUpsertRequest, KnowledgeTrustLevel  # noqa: E402
 from netsec_knowledge_service import KnowledgeSqlCatalogStore  # noqa: E402
+from netsec_knowledge_service import sql_schema as knowledge_sql_schema  # noqa: E402
 from sqlalchemy import create_engine, inspect  # noqa: E402
 
 
@@ -193,6 +202,25 @@ def test_knowledge_registry_accepts_hybrid_retrieval_backend(tmp_path: Path) -> 
     assert response.hits
     assert response.hits[0].source.source_id == "web-intel-test"
     assert response.hits[0].score > 0
+
+
+def test_hybrid_retrieval_recalls_chinese_knowledge_without_vector_backend(tmp_path: Path) -> None:
+    write_knowledge_file(
+        tmp_path / "chinese-playbook.md",
+        source_id="chinese-playbook",
+        source_type="builtin",
+        trust_level="builtin_reviewed",
+        title="索引代次状态验收",
+        summary="知识库更新后必须清除旧检索结果。",
+        body="# 索引代次状态验收\n\n文档停用、回滚或删除后重新执行混合检索。\n",
+    )
+    registry = KnowledgeRegistry(tmp_path, retrieval_backend=HybridKnowledgeRetrievalBackend())
+
+    response = registry.search(KnowledgeQuery(query="索引状态验收", max_results=3))
+
+    assert response.hits
+    assert response.hits[0].source.source_id == "chinese-playbook"
+    assert "bm25" in response.retrieval.channels
 
 
 def test_runtime_knowledge_source_overrides_builtin_duplicate(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -334,6 +362,56 @@ def test_knowledge_sql_schema_initializes_vector_ready_tables() -> None:
     assert pgvector_embedding_column_sql(dimension=1024).endswith("vector(1024);")
 
 
+def test_postgresql_schema_status_uses_catalog_queries_instead_of_vector_type_reflection() -> None:
+    class _MappingResult:
+        def __init__(self, rows: list[dict[str, str]]) -> None:
+            self._rows = rows
+
+        def mappings(self) -> list[dict[str, str]]:
+            return self._rows
+
+    class _Connection:
+        statements: list[str]
+
+        def __init__(self) -> None:
+            self.statements = []
+
+        def __enter__(self) -> "_Connection":
+            return self
+
+        def __exit__(self, *_: Any) -> None:
+            return None
+
+        def execute(self, statement: Any, parameters: dict[str, str]) -> _MappingResult:
+            rendered = str(statement)
+            self.statements.append(rendered)
+            assert parameters == {"table_name": "netsec_knowledge_embeddings"}
+            if "information_schema.columns" in rendered:
+                return _MappingResult(
+                    [
+                        {"column_name": "chunk_id", "column_type": "character varying"},
+                        {"column_name": "embedding_vector", "column_type": "vector"},
+                    ]
+                )
+            assert "pg_indexes" in rendered
+            return _MappingResult([{"indexname": "ix_netsec_knowledge_embeddings_vector_hnsw"}])
+
+    class _Engine:
+        def __init__(self) -> None:
+            self.connection = _Connection()
+
+        def connect(self) -> _Connection:
+            return self.connection
+
+    engine = _Engine()
+    columns, indexes = knowledge_sql_schema._postgresql_embedding_schema_state(engine)  # type: ignore[arg-type]
+
+    assert columns["embedding_vector"] == "vector"
+    assert "ix_netsec_knowledge_embeddings_vector_hnsw" in indexes
+    assert any("information_schema.columns" in statement for statement in engine.connection.statements)
+    assert all("get_columns" not in statement for statement in engine.connection.statements)
+
+
 def test_knowledge_sql_schema_upgrades_v4_to_v5_and_adds_evaluation_storage() -> None:
     engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
     with engine.begin() as conn:
@@ -408,6 +486,60 @@ def test_hash_embedding_provider_is_deterministic_and_batched() -> None:
     assert cosine_similarity(vectors[0], vectors[1]) > 0.99
     assert cosine_similarity(vectors[0], vectors[2]) < 0.8
     assert embedding_provider_from_config(KnowledgeEmbeddingConfig(provider="disabled")) is None
+
+
+def test_tei_reranker_uses_strict_tei_request_contract(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, Any] = {}
+
+    class FakeResponse:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> list[dict[str, float | int]]:
+            return [
+                {"index": 1, "score": 0.2},
+                {"index": 0, "score": 0.9},
+            ]
+
+    class FakeClient:
+        def __init__(self, *, timeout: float) -> None:
+            captured["timeout"] = timeout
+
+        def __enter__(self) -> "FakeClient":
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+        def post(self, url: str, *, json: dict[str, Any], headers: dict[str, str]) -> FakeResponse:
+            captured["url"] = url
+            captured["json"] = json
+            captured["headers"] = headers
+            return FakeResponse()
+
+    monkeypatch.setattr("netsec_knowledge_service.reranking.httpx.Client", FakeClient)
+    reranker = reranker_from_config(
+        KnowledgeRerankerConfig(
+            provider="tei",
+            model="BAAI/bge-reranker-v2-m3",
+            base_url="http://127.0.0.1:8081",
+            api_path="/rerank",
+            timeout_seconds=30,
+        )
+    )
+
+    assert isinstance(reranker, TeiReranker)
+    assert reranker.rerank("security query", ("first", "second")) == (0.9, 0.2)
+    assert captured == {
+        "timeout": 30.0,
+        "url": "http://127.0.0.1:8081/rerank",
+        "json": {
+            "query": "security query",
+            "texts": ["first", "second"],
+            "truncate": True,
+        },
+        "headers": {"Content-Type": "application/json"},
+    }
 
 
 def test_knowledge_sql_catalog_store_can_write_chunk_embeddings(tmp_path: Path) -> None:
@@ -850,6 +982,158 @@ def test_document_ingestion_failure_preserves_previous_active_version(tmp_path: 
     assert detail.document.latest_version == 2
     assert search.hits
     assert search.hits[0].source.version == "1"
+
+
+def test_document_reprocess_cleanup_and_purge_rebuild_authoritative_generation(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime-knowledge"
+    engine = create_engine(f"sqlite+pysqlite:///{(tmp_path / 'knowledge.sqlite3').as_posix()}", future=True)
+    catalog = KnowledgeCatalogStore(
+        runtime_root=runtime_root,
+        registry=KnowledgeRegistry(root=runtime_root),
+        sql_store=KnowledgeSqlCatalogStore(engine),
+    )
+    object_store = LocalContentAddressedObjectStore(tmp_path / "objects")
+    service = KnowledgeDocumentIngestionService(
+        object_store=object_store,
+        document_store=KnowledgeDocumentSqlStore(engine),
+        catalog_store=catalog,
+    )
+    service.ingest(
+        KnowledgeDocumentUpload(
+            data=b"# Stable source\n\nRetained raw content can rebuild every derived index.",
+            filename="stable.md",
+            content_type="text/markdown",
+            source_id="managed-lifecycle",
+        )
+    )
+    failed = service.ingest(
+        KnowledgeDocumentUpload(
+            data=b"\x00\x01\x02",
+            filename="broken.bin",
+            content_type="application/octet-stream",
+            document_id="managed-lifecycle",
+            source_id="managed-lifecycle",
+        )
+    )
+
+    cleaned = service.cleanup_failed_version("managed-lifecycle", failed.version.version)
+    rebuilt = service.reprocess(
+        "managed-lifecycle",
+        KnowledgeDocumentReprocessRequest(reason="embedding and graph configuration changed"),
+    )
+    purged = service.purge(
+        "managed-lifecycle",
+        KnowledgeDocumentPurgeRequest(
+            confirmation="managed-lifecycle",
+            reason="remove acceptance source",
+        ),
+    )
+
+    assert cleaned.removed_version == 2
+    assert cleaned.retained_object_uris
+    assert rebuilt.document.active_version == 2
+    assert rebuilt.version.metadata["reprocessed_from_version"] == 1
+    assert purged.reindex is not None
+    assert purged.reindex.source_count == 0
+    assert purged.retained_object_uris
+    assert not service.list_documents().documents
+    assert not catalog.search(KnowledgeQuery(query="retained raw content", max_results=5)).hits
+
+    gc_preview = service.preview_object_garbage_collection(minimum_age_seconds=0)
+    collected = service.collect_object_garbage(
+        KnowledgeObjectGarbageCollectionRequest(
+            confirmation="DELETE UNUSED OBJECTS",
+            reason="Remove immutable objects after lifecycle purge acceptance test.",
+            minimum_age_seconds=0,
+            object_uris=tuple(item.uri for item in gc_preview.candidates),
+        )
+    )
+
+    assert gc_preview.candidate_count >= 2
+    assert set(purged.retained_object_uris).issubset({item.uri for item in gc_preview.candidates})
+    assert collected.deleted_object_uris
+    assert not object_store.list_objects()
+
+
+def test_reprocess_preserves_operator_disabled_document_availability(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime-knowledge"
+    engine = create_engine(f"sqlite+pysqlite:///{(tmp_path / 'knowledge.sqlite3').as_posix()}", future=True)
+    catalog = KnowledgeCatalogStore(
+        runtime_root=runtime_root,
+        registry=KnowledgeRegistry(root=runtime_root),
+        sql_store=KnowledgeSqlCatalogStore(engine),
+    )
+    service = KnowledgeDocumentIngestionService(
+        object_store=LocalContentAddressedObjectStore(tmp_path / "objects"),
+        document_store=KnowledgeDocumentSqlStore(engine),
+        catalog_store=catalog,
+    )
+    service.ingest(
+        KnowledgeDocumentUpload(
+            data=b"# Disabled rebuild\n\nThis content must stay unavailable until the operator enables it.",
+            filename="disabled.md",
+            content_type="text/markdown",
+            source_id="disabled-rebuild",
+        )
+    )
+    service.set_status(
+        "disabled-rebuild",
+        KnowledgeDocumentStatusUpdateRequest(status="disabled", reason="operator paused this source"),
+    )
+
+    rebuilt = service.reprocess(
+        "disabled-rebuild",
+        KnowledgeDocumentReprocessRequest(reason="rebuild derived replicas after backend change"),
+    )
+
+    assert rebuilt.document.status.value == "disabled"
+    assert rebuilt.document.active_version == 2
+    assert rebuilt.version.status.value == "active"
+    assert not catalog.search(KnowledgeQuery(query="stay unavailable", max_results=5)).hits
+
+    enabled = service.set_status(
+        "disabled-rebuild",
+        KnowledgeDocumentStatusUpdateRequest(status="active", reason="operator reviewed rebuilt version"),
+    )
+    assert enabled.status.value == "active"
+    assert catalog.search(KnowledgeQuery(query="stay unavailable", max_results=5)).hits
+
+
+def test_catalog_reconciliation_adopts_runtime_source_into_document_lifecycle(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime-knowledge"
+    engine = create_engine(f"sqlite+pysqlite:///{(tmp_path / 'knowledge.sqlite3').as_posix()}", future=True)
+    catalog = KnowledgeCatalogStore(
+        runtime_root=runtime_root,
+        registry=KnowledgeRegistry(root=runtime_root),
+        sql_store=KnowledgeSqlCatalogStore(engine),
+    )
+    catalog.upsert_source(
+        KnowledgeSourceUpsertRequest(
+            source_id="orphan-runtime-source",
+            title="Runtime source",
+            body="# Runtime snapshot\n\nThis source predates the current lifecycle database.",
+            status="active",
+        )
+    )
+    service = KnowledgeDocumentIngestionService(
+        object_store=LocalContentAddressedObjectStore(tmp_path / "objects"),
+        document_store=KnowledgeDocumentSqlStore(engine),
+        catalog_store=catalog,
+    )
+
+    before = service.reconcile_catalog()
+    adopted = service.adopt_catalog_source(
+        "orphan-runtime-source",
+        KnowledgeCatalogAdoptRequest(reason="adopt after database migration"),
+    )
+    after = service.reconcile_catalog()
+
+    assert len(before.orphan_sources) == 1
+    assert before.orphan_sources[0].conversion_mode == "markdown_snapshot"
+    assert adopted.document.source_id == "orphan-runtime-source"
+    assert adopted.version.metadata["catalog_adoption_mode"] == "markdown_snapshot"
+    assert not after.orphan_sources
+    assert after.document_source_ids == ("orphan-runtime-source",)
 
 
 class _GraphExtractionRunnable:

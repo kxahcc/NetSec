@@ -23,7 +23,7 @@ export default function App() {
   const initialFetchingCount = useIsFetching({ predicate: (query) => query.state.data === undefined });
   const { activeWorkspace, activeWorkspaceItem, setActiveWorkspace } = useWorkspaceNavigation();
   const labels = useConsoleLabels(t);
-  const { localState, remoteState, derivedState } = useConsoleStateGraph({ locale, t });
+  const { localState, remoteState, derivedState } = useConsoleStateGraph({ locale, t, activeWorkspace });
   const {
     currentEngagementId,
     busy,
@@ -36,7 +36,7 @@ export default function App() {
     setNotice,
   } = localState;
   const { agentRuntime, health, modelProvider, operatorIntakeHistory, operatorIntakePlan, setEvents } = remoteState;
-  const { hostModelProfile, hostModelReady } = derivedState;
+  const { hostModelReady } = derivedState;
 
   const { refreshGlobal, refreshMission, refreshEngagement } = useConsoleDataRefresh({
     currentEngagementId,
@@ -93,8 +93,13 @@ export default function App() {
     archiveConversation,
   } = engagementWorkflowActions;
 
+  const eventFeedEngagementId = remoteState.engagements.some(
+    (engagement) => engagement.engagement_id === currentEngagementId,
+  )
+    ? currentEngagementId
+    : "";
   const engagementEventFeed = useEngagementEventFeed({
-    engagementId: currentEngagementId,
+    engagementId: eventFeedEngagementId,
     enabled: liveEventsEnabled,
     transport: eventFeedTransport,
     eventCursor,
@@ -106,13 +111,13 @@ export default function App() {
   });
   useConsoleLifecycleEffects({
     locale,
+    activeWorkspace,
     t,
     L,
     localState,
     remoteState,
     derivedState,
     refreshGlobal,
-    refreshEngagement,
     refreshLocalizedDefaults,
     loadHostRunRecovery,
     loadHostEvidenceSyncDetail,
@@ -150,11 +155,12 @@ export default function App() {
     prepareResumeHostRun,
   });
 
-  const shellModelLabel = hostModelProfile
-    ? `${hostModelProfile.provider}/${hostModelProfile.model}`
-    : modelProvider
-      ? `${modelProvider.provider}/${modelProvider.model}`
-      : "";
+  // The shell describes the product default route. Role-specific routes are
+  // shown in the active task/context rail; preferring the Host profile here
+  // made every Stage 1 conversation look as if it used the Host model.
+  const shellModelLabel = modelProvider
+    ? `${modelProvider.provider}/${modelProvider.model}`
+    : "";
   const shellEngagementLabel =
     currentEngagementId &&
     ((agentRuntime?.tasks?.length || 0) > 0 ||

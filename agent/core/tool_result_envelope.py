@@ -13,6 +13,8 @@ from agent.core.models import ToolOutput
 from agent.core.run_state import ToolObservation
 from netsec_v2_contracts import (
     EvidenceReference,
+    EvidenceStage,
+    EvidenceType,
     TargetBinding,
     ToolArtifactKind,
     ToolArtifactReference,
@@ -78,7 +80,6 @@ def build_tool_result_envelope(
         _resource_hint(artifact)
         for artifact in artifact_refs[:MAX_ENVELOPE_HINTS]
     )
-    evidence_refs = _evidence_references_from_findings(output.parsed_findings)
     output_hash = _stable_hash(
         {
             "tool_id": output.tool_id,
@@ -97,6 +98,21 @@ def build_tool_result_envelope(
             "request_arguments": output.request_arguments,
         }
     )
+    declared_evidence_refs = _evidence_references_from_findings(output.parsed_findings)
+    observation_evidence_ref = _observation_evidence_reference(
+        output=output,
+        output_hash=output_hash,
+        target_binding=target_binding,
+        artifact_refs=artifact_refs,
+        observed_at=observed_at,
+        agent_role=agent_role,
+        worker_kind=worker_kind,
+        run_id=run_id,
+    )
+    evidence_by_id = {ref.evidence_id: ref for ref in declared_evidence_refs}
+    if observation_evidence_ref is not None:
+        evidence_by_id.setdefault(observation_evidence_ref.evidence_id, observation_evidence_ref)
+    evidence_refs = tuple(evidence_by_id.values())[:12]
     return ToolResultEnvelope(
         envelope_id=f"toolenv_{output_hash[:20]}",
         information_source=("knowledge" if output.tool_id.startswith("knowledge_") else "observation"),
@@ -453,6 +469,69 @@ def _evidence_references_from_findings(findings: Any) -> tuple[EvidenceReference
     for ref in refs:
         deduped[ref.evidence_id] = ref
     return tuple(deduped.values())[:12]
+
+
+def _observation_evidence_reference(
+    *,
+    output: ToolOutput,
+    output_hash: str,
+    target_binding: TargetBinding | None,
+    artifact_refs: tuple[ToolArtifactReference, ...],
+    observed_at: datetime,
+    agent_role: str,
+    worker_kind: str,
+    run_id: str | None,
+) -> EvidenceReference | None:
+    """Create an addressable raw observation without promoting its claim.
+
+    Native Kali adapters always preserve stdout/stderr artifacts, but most
+    parsers emit findings rather than complete EvidenceReference contracts.
+    The Tool Runtime owns this conversion: a target-bound artifact becomes an
+    observation candidate, while Evidence Judge remains the only authority
+    that can accept it as proof for an L3/L4/L5 claim.
+    """
+
+    normalized_tool_id = str(output.tool_id or "").strip().lower()
+    if normalized_tool_id.startswith("knowledge_"):
+        return None
+    if target_binding is None or not artifact_refs:
+        return None
+    if not any(
+        (
+            target_binding.asset_id,
+            target_binding.domain,
+            target_binding.ip,
+            target_binding.url,
+            target_binding.service,
+        )
+    ):
+        return None
+    artifact = next(
+        (item for item in artifact_refs if item.artifact_kind is not ToolArtifactKind.RAW_STDERR),
+        artifact_refs[0],
+    )
+    normalized_role = str(agent_role or "").strip().lower()
+    normalized_worker = str(worker_kind or "").strip().lower()
+    stage = (
+        EvidenceStage.HOST_PENTEST
+        if run_id or normalized_role in {"host_pentest", "evidence_judge"} or "host" in normalized_worker
+        else EvidenceStage.WEB_ASSET
+    )
+    evidence_type = (
+        EvidenceType.SCREENSHOT
+        if artifact.artifact_kind is ToolArtifactKind.SCREENSHOT
+        else EvidenceType.RAW_OUTPUT
+    )
+    return EvidenceReference(
+        evidence_id=f"ev_tool_{output_hash[:24]}",
+        stage=stage,
+        target_binding=target_binding,
+        artifact_uri=artifact.artifact_uri,
+        artifact_hash=artifact.artifact_hash,
+        evidence_type=evidence_type,
+        observed_at=observed_at,
+        confidence=1.0,
+    )
 
 
 def _evidence_level(findings: Any) -> str:

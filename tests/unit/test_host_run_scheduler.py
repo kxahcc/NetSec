@@ -209,6 +209,31 @@ def test_scheduler_does_not_own_subprocess_completion_callbacks() -> None:
     assert store.get_host_run(engagement_id, run_id).status is HostRunStatus.CANCELLED
 
 
+def test_scheduler_commits_graph_completion_and_is_idempotent() -> None:
+    store, engagement_id, run_id = prepared_store()
+    scheduler = HostRunScheduler(
+        store,
+        executor=FakeExecutor(HostRunLaunchResult(status=HostRunStatus.RUNNING)),
+    )
+    scheduler.start_host_run(engagement_id, run_id, actor="operator")
+
+    completed = scheduler.complete_host_run(
+        engagement_id,
+        run_id,
+        actor="agent_runtime",
+        metadata={"terminal_node": "host_report_recovery"},
+    )
+    duplicate = scheduler.complete_host_run(engagement_id, run_id, actor="agent_runtime")
+
+    assert completed.status is HostRunStatus.SUCCEEDED
+    assert completed.completed_at is not None
+    assert completed.exit_code == 0
+    assert duplicate == completed
+    completion_events = [event for event in store.list_events(engagement_id) if event.event_type == "host_run.completed"]
+    assert len(completion_events) == 1
+    assert completion_events[0].payload["terminal_node"] == "host_report_recovery"
+
+
 def test_scheduler_terminal_launch_does_not_run_legacy_evidence_sync() -> None:
     with workspace_temp_dir("host-scheduler-sync-failed") as temp_dir:
         run_dir = temp_dir / "runtime" / "host-runs" / "host-scheduler-sync-failed-1"

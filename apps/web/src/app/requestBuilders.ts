@@ -1,10 +1,8 @@
 import {
   blankToNull,
   csv,
-  MCP_AGENT_ROLES,
-  MCP_SCHEMA_REVIEW_STATUSES,
+  MCP_APPROVAL_STATUSES,
   optionalInt,
-  parseJsonObject,
   parseNumberRecord,
   parseScalarRecord,
   parseStringArrayJson,
@@ -27,8 +25,6 @@ import type {
   Asset,
   ConversationMemoryQuery,
   MCPConnectorUpdateRequest,
-  MCPToolSchemaImportRequest,
-  MCPToolSchemaReviewRequest,
   WebAssessmentResponse,
   WorkerPoolServicePreflightRequest,
 } from "../types";
@@ -200,30 +196,10 @@ export interface MCPConnectorForm {
   transport: string;
   commandJson: string;
   url: string;
-  allowedAgentRoles: string;
-  phases: string;
   riskLevel: string;
   promptHint: string;
   notes: string;
-  exposeToLlm: boolean;
-  requireSchemaReview: boolean;
-  schemaReviewStatus: string;
-  approvedToolNames: string;
-}
-
-export interface MCPToolSchemaForm {
-  title: string;
-  description: string;
-  inputSchemaJson: string;
-  outputSchemaJson: string;
-  allowedAgentRoles: string;
-  phases: string;
-  riskLevel: string;
-  reviewStatus: string;
-  exposeToLlm: boolean;
-  requiresHumanGate: boolean;
-  requiresPolicyDecision: boolean;
-  notes: string;
+  approvalStatus: string;
 }
 
 export interface KnowledgeForm {
@@ -597,71 +573,20 @@ export function buildOperatorIntakeRequest({
 }
 
 export function buildMcpConnectorUpdateRequest(form: MCPConnectorForm): MCPConnectorUpdateRequest {
-  const allowedRoles = splitListText(form.allowedAgentRoles);
-  const invalidRoles = allowedRoles.filter((role) => !MCP_AGENT_ROLES.includes(role));
-  if (invalidRoles.length) {
-    throw new Error(`Unsupported MCP connector Agent role(s): ${invalidRoles.join(", ")}.`);
-  }
+  const approvalStatus = MCP_APPROVAL_STATUSES.includes(form.approvalStatus)
+    ? (form.approvalStatus as MCPConnectorUpdateRequest["approval_status"])
+    : "pending";
   return {
     enabled: form.enabled,
     transport: form.transport === "http" ? "http" : "stdio",
     command: form.transport === "stdio" ? parseStringArrayJson(form.commandJson, "MCP command") : [],
     url: form.transport === "http" ? blankToNull(form.url) : null,
-    allowed_agent_roles: allowedRoles,
-    phases: splitListText(form.phases),
     risk_level: form.riskLevel === "high" || form.riskLevel === "medium" ? form.riskLevel : "low",
     prompt_hint: form.promptHint,
     notes: form.notes,
-    expose_to_llm: form.exposeToLlm,
-    require_schema_review: form.requireSchemaReview,
-    schema_review_status: MCP_SCHEMA_REVIEW_STATUSES.includes(form.schemaReviewStatus)
-      ? (form.schemaReviewStatus as MCPConnectorUpdateRequest["schema_review_status"])
-      : "not_started",
-    approved_tool_names: splitListText(form.approvedToolNames),
+    approval_status: approvalStatus,
     actor_id: "operator",
     reason: "operator updated external MCP connector from Web console",
-  };
-}
-
-export function buildMcpToolSchemaImportRequest(form: MCPToolSchemaForm): MCPToolSchemaImportRequest {
-  const allowedRoles = splitListText(form.allowedAgentRoles);
-  const invalidRoles = allowedRoles.filter((role) => !MCP_AGENT_ROLES.includes(role));
-  if (invalidRoles.length) {
-    throw new Error(`Unsupported MCP tool schema Agent role(s): ${invalidRoles.join(", ")}.`);
-  }
-  return {
-    title: form.title,
-    description: form.description,
-    input_schema: parseJsonObject(form.inputSchemaJson, "MCP input schema"),
-    output_schema: parseJsonObject(form.outputSchemaJson, "MCP output schema"),
-    allowed_agent_roles: allowedRoles,
-    phases: splitListText(form.phases),
-    risk_level: form.riskLevel === "high" || form.riskLevel === "medium" ? form.riskLevel : "low",
-    review_status: MCP_SCHEMA_REVIEW_STATUSES.includes(form.reviewStatus)
-      ? (form.reviewStatus as MCPToolSchemaImportRequest["review_status"])
-      : "pending",
-    expose_to_llm: form.exposeToLlm,
-    requires_human_gate: form.requiresHumanGate,
-    requires_policy_decision: form.requiresPolicyDecision,
-    notes: form.notes,
-    actor_id: "operator",
-    reason: "operator imported external MCP tool schema from Web console",
-  };
-}
-
-export function buildMcpToolSchemaReviewRequest(form: MCPToolSchemaForm): MCPToolSchemaReviewRequest {
-  const importRequest = buildMcpToolSchemaImportRequest(form);
-  return {
-    review_status: importRequest.review_status || "pending",
-    expose_to_llm: importRequest.expose_to_llm,
-    risk_level: importRequest.risk_level,
-    allowed_agent_roles: importRequest.allowed_agent_roles,
-    phases: importRequest.phases,
-    requires_human_gate: importRequest.requires_human_gate,
-    requires_policy_decision: importRequest.requires_policy_decision,
-    notes: importRequest.notes,
-    actor_id: "operator",
-    reason: "operator reviewed external MCP tool schema from Web console",
   };
 }
 

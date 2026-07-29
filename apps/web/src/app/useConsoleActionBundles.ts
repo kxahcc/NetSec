@@ -59,6 +59,18 @@ export function useConsoleActionBundles({
   refreshEngagement: (engagementId?: string, options?: { silent?: boolean; includeEvents?: boolean }) => Promise<void>;
   setActiveWorkspace: (workspace: "cockpit" | "assets" | "host" | "reports" | "knowledge" | "skills" | "settings" | "scope" | "validation" | "runtime") => void;
 }) {
+  const refreshEngagementInBackground = (
+    engagementId?: string,
+    options: { silent?: boolean; includeEvents?: boolean } = {},
+  ) => {
+    void refreshEngagement(engagementId, { ...options, silent: true }).catch((error) => {
+      localState.setNotice(
+        `${L("generated.refreshEngagementFailed")}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    });
+    return Promise.resolve();
+  };
+
   const hostRecoveryActions = useHostRecoveryActions({
     L,
     currentEngagementId: localState.currentEngagementId,
@@ -77,8 +89,7 @@ export function useConsoleActionBundles({
     setEvidenceRefs: remoteState.setEvidenceRefs,
     setRecoveryCheckpointInput: localState.setRecoveryCheckpointInput,
     setHostRuns: remoteState.setHostRuns,
-    refreshGlobal,
-    refreshEngagement,
+    refreshEngagement: refreshEngagementInBackground,
   });
 
   const engagementWorkflowActions = useEngagementWorkflowActions({
@@ -146,10 +157,9 @@ export function useConsoleActionBundles({
     setLastRuntimeDispatchLoop: remoteState.setLastRuntimeDispatchLoop,
     setLastRuntimeWorkerPoolTick: remoteState.setLastRuntimeWorkerPoolTick,
     setWorkerPoolServicePreflight: remoteState.setWorkerPoolServicePreflight,
-    setRuntimeSessionCockpit: remoteState.setRuntimeSessionCockpit,
     setLastRuntimeTaskExecutionEnvelope: remoteState.setLastRuntimeTaskExecutionEnvelope,
     setLastRuntimeTaskToolLoop: remoteState.setLastRuntimeTaskToolLoop,
-    refreshEngagement,
+    refreshEngagement: refreshEngagementInBackground,
   });
 
   const knowledgeActions = useKnowledgeActions({
@@ -185,7 +195,6 @@ export function useConsoleActionBundles({
     setSkillRecommendations: remoteState.setSkillRecommendations,
     setSkillDrafts: remoteState.setSkillDrafts,
     setSkillNotice: localState.setSkillNotice,
-    refreshGlobal,
   });
 
   const agentActionQueueActions = useAgentActionQueueActions({
@@ -283,21 +292,14 @@ export function useConsoleActionBundles({
     setModelProviderCheck: remoteState.setModelProviderCheck,
     selectedMcpConnectorId: localState.selectedMcpConnectorId,
     setSelectedMcpConnectorId: localState.setSelectedMcpConnectorId,
-    selectedMcpToolName: localState.selectedMcpToolName,
-    setSelectedMcpToolName: localState.setSelectedMcpToolName,
     mcpConnectorForm: localState.mcpConnectorForm,
     mcpProbeForm: localState.mcpProbeForm,
-    mcpToolSchemaForm: localState.mcpToolSchemaForm,
-    mcpToolCallForm: localState.mcpToolCallForm,
     setMcpConnectorConfig: remoteState.setMcpConnectorConfig,
     setMcpProbeResult: remoteState.setMcpProbeResult,
-    setMcpToolCallResult: remoteState.setMcpToolCallResult,
     currentEngagementId: localState.currentEngagementId,
-    selectedAssetIds: remoteState.selectedAssetIds,
     setNotice: localState.setNotice,
     shortStatusLabel: labels.shortStatusLabel,
     inspectAgentToolCatalog: agentSupportActions.inspectAgentToolCatalog,
-    refreshEngagement,
   });
 
   const workspaceActions = {

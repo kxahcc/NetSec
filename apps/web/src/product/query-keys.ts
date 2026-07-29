@@ -17,6 +17,9 @@ export const netsecQueryKeys = {
     knowledgeCatalog: ["netsec", "global", "knowledge", "catalog"] as const,
     knowledgeIndexRuns: ["netsec", "global", "knowledge", "index-runs"] as const,
     knowledgeDocuments: ["netsec", "global", "knowledge", "documents"] as const,
+    knowledgeReconciliation: ["netsec", "global", "knowledge", "reconciliation"] as const,
+    knowledgeObjectGcPreview: (minimumAgeSeconds = 86400) =>
+      ["netsec", "global", "knowledge", "object-gc-preview", minimumAgeSeconds] as const,
     knowledgeDocument: (documentId: string) => ["netsec", "global", "knowledge", "documents", documentId] as const,
     knowledgeGraph: (sourceId = "") => ["netsec", "global", "knowledge", "graph", sourceId] as const,
     knowledgeGraphCandidates: (sourceId = "", status = "") =>
@@ -38,6 +41,8 @@ export const netsecQueryKeys = {
     frameworkRuns: (engagementId: string) => ["netsec", "engagement", engagementId, "agent-framework-runs"] as const,
     readiness: (engagementId: string) => ["netsec", "engagement", engagementId, "readiness"] as const,
     runtime: (engagementId: string) => ["netsec", "engagement", engagementId, "runtime"] as const,
+    runtimeSessionCockpit: (engagementId: string, sessionId: string, taskId = "") =>
+      ["netsec", "engagement", engagementId, "runtime", "sessions", sessionId, "cockpit", taskId] as const,
     runtimeDispatchJobs: (engagementId: string) => ["netsec", "engagement", engagementId, "runtime-dispatch-jobs"] as const,
     runtimeWorkerPool: (engagementId: string) => ["netsec", "engagement", engagementId, "runtime-worker-pool"] as const,
     runtimeWorkerPoolRunners: (engagementId: string) => ["netsec", "engagement", engagementId, "runtime-worker-pool-runners"] as const,

@@ -131,3 +131,18 @@ def test_model_provider_capability_catalog_exposes_backend_and_presets() -> None
         "ollama",
         "vllm",
     }
+
+
+def test_deepseek_capability_declares_prompt_cache_support() -> None:
+    status = resolve_model_provider_status(
+        ModelProviderDefaults(
+            provider="deepseek_official",
+            backend="litellm",
+            model="deepseek-v4-flash",
+            base_url="https://api.deepseek.com",
+            auth_env="DEEPSEEK_API_KEY",
+        ),
+        environ={"DEEPSEEK_API_KEY": "secret"},
+    )
+
+    assert model_provider_capability(status).supports_prompt_cache is True

@@ -63,6 +63,7 @@ class LLMConfig:
     model: str
     auth_env: str
     backend: str = "auto"
+    max_output_tokens: int | None = None
     local_fallback: dict[str, Any] = field(default_factory=dict)
 
 

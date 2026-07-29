@@ -193,6 +193,54 @@ class HostRunScheduler:
             },
         )
 
+    def complete_host_run(
+        self,
+        engagement_id: str,
+        run_id: str,
+        *,
+        actor: str = "agent_runtime",
+        message: str = "Host Mission completed its LangGraph proof loop",
+        metadata: dict[str, Any] | None = None,
+    ) -> HostRunRecord:
+        """Commit the terminal Host graph result to the product lifecycle.
+
+        LangGraph owns node execution; the scheduler owns the durable Host run.
+        Keeping this transition here prevents graph completion, Missions and the
+        global engagement graph from disagreeing about whether Stage 2 ended.
+        """
+
+        record = self.store.get_host_run(engagement_id, run_id)
+        if record.status is HostRunStatus.SUCCEEDED:
+            return record
+        if _is_terminal(record.status):
+            raise ContractViolation(f"host run {run_id} is already terminal: {record.status.value}")
+        if not record.execution_requested or record.status not in {HostRunStatus.RUNNING, HostRunStatus.QUEUED}:
+            raise ContractViolation(
+                f"host run {run_id} cannot complete before execution starts: {record.status.value}"
+            )
+        now = utc_now()
+        updated = record.model_copy(
+            update={
+                "status": HostRunStatus.SUCCEEDED,
+                "last_message": message,
+                "exit_code": 0,
+                "completed_at": now,
+                "updated_at": now,
+            }
+        )
+        return self.store.update_host_run(
+            updated,
+            actor=actor,
+            event_type="host_run.completed",
+            payload={
+                "previous_status": record.status.value,
+                "execution_backend": record.execution_backend,
+                "graph_entrypoint": record.graph_entrypoint,
+                "message": message,
+                **dict(metadata or {}),
+            },
+        )
+
     @property
     def runtime_root(self) -> Path:
         if isinstance(self.executor, GraphHostRunExecutor):

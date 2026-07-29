@@ -277,8 +277,6 @@ export interface AgentExternalMCPServerStatus {
   transport: string;
   command: string[];
   url?: string | null;
-  allowed_agent_roles: string[];
-  phases: string[];
   risk_level: string;
   availability: string;
   prompt_hint: string;
@@ -293,10 +291,7 @@ export interface MCPConnectorValidationCheck {
 }
 
 export interface MCPConnectorStatus extends AgentExternalMCPServerStatus {
-  expose_to_llm: boolean;
-  require_schema_review: boolean;
-  schema_review_status: "not_started" | "pending" | "approved" | "rejected";
-  approved_tool_names: string[];
+  approval_status: "pending" | "approved" | "rejected";
   updated_at: string;
   updated_by: string;
   source: "runtime_config" | "runtime_defaults" | "generated_default";
@@ -310,21 +305,12 @@ export interface MCPToolSchemaStatus {
   description: string;
   input_schema: Record<string, unknown>;
   output_schema: Record<string, unknown>;
-  allowed_agent_roles: string[];
-  phases: string[];
-  risk_level: "low" | "medium" | "high";
-  review_status: "not_started" | "pending" | "approved" | "rejected";
-  expose_to_llm: boolean;
-  requires_human_gate: boolean;
-  requires_policy_decision: boolean;
   notes: string;
   imported_at: string;
   imported_by: string;
-  reviewed_at?: string | null;
-  reviewed_by: string;
   schema_hash: string;
   source: "runtime_config" | "runtime_defaults" | "generated_default";
-  availability: "pending_review" | "approved" | "rejected" | "blocked";
+  availability: "cataloged" | "available_with_server" | "blocked_by_server";
   checks: MCPConnectorValidationCheck[];
 }
 
@@ -345,15 +331,10 @@ export interface MCPConnectorUpdateRequest {
   transport: "stdio" | "http";
   command: string[];
   url?: string | null;
-  allowed_agent_roles: string[];
-  phases: string[];
   risk_level: "low" | "medium" | "high";
   prompt_hint: string;
   notes: string;
-  expose_to_llm: boolean;
-  require_schema_review: boolean;
-  schema_review_status: "not_started" | "pending" | "approved" | "rejected";
-  approved_tool_names: string[];
+  approval_status: "pending" | "approved" | "rejected";
   actor_id?: string;
   reason?: string;
 }
@@ -363,46 +344,11 @@ export interface MCPConnectorMutationResponse extends MCPConnectorConfigResponse
   reason: string;
 }
 
-export interface MCPToolSchemaImportRequest {
-  title: string;
-  description: string;
-  input_schema: Record<string, unknown>;
-  output_schema?: Record<string, unknown>;
-  allowed_agent_roles: string[];
-  phases: string[];
-  risk_level: "low" | "medium" | "high";
-  review_status?: "not_started" | "pending" | "approved" | "rejected";
-  expose_to_llm: boolean;
-  requires_human_gate: boolean;
-  requires_policy_decision: boolean;
-  notes: string;
-  actor_id?: string;
-  reason?: string;
-}
-
-export interface MCPToolSchemaReviewRequest {
-  review_status: "not_started" | "pending" | "approved" | "rejected";
-  expose_to_llm: boolean;
-  risk_level?: "low" | "medium" | "high" | null;
-  allowed_agent_roles?: string[] | null;
-  phases?: string[] | null;
-  requires_human_gate?: boolean | null;
-  requires_policy_decision?: boolean | null;
-  notes?: string | null;
-  actor_id?: string;
-  reason?: string;
-}
-
-export interface MCPToolSchemaMutationResponse extends MCPConnectorConfigResponse {
-  tool_schema?: MCPToolSchemaStatus | null;
-  reason: string;
-}
-
 export interface MCPConnectorProbeRequest {
   actor_id?: string;
   timeout_seconds?: number;
   discover_tools?: boolean;
-  import_discovered_schemas?: boolean;
+  persist_discovered_tools?: boolean;
   protocol_version?: string;
   reason?: string;
 }
@@ -420,20 +366,20 @@ export interface MCPDiscoveredToolSchema {
     | "existing_same_hash"
     | "existing_changed"
     | "invalid"
-    | "imported_pending_review"
-    | "skipped_existing";
+    | "catalog_updated"
+    | "catalog_unchanged";
   checks: MCPConnectorValidationCheck[];
 }
 
 export interface MCPConnectorProbeResponse {
-  schema_version: "netsec.mcp_connector_probe/1";
+  schema_version: "netsec.mcp_connector_probe/2";
   server_id: string;
   transport: "stdio" | "http";
   status: "ok" | "blocked" | "failed";
   initialized: boolean;
   discover_tools: boolean;
   tool_count: number;
-  imported_tool_count: number;
+  persisted_tool_count: number;
   protocol_version_sent: string;
   protocol_version_accepted: string;
   server_info: Record<string, unknown>;
@@ -567,7 +513,7 @@ export interface PlatformToolInventoryItem {
   source: string;
   category: string;
   binary: string;
-  availability: "available" | "missing" | "internal" | "disabled" | "invalid" | "unregistered" | "unknown";
+  availability: "available" | "missing" | "internal" | "disabled" | "invalid" | "unregistered" | "unknown" | "pending_approval";
   enabled: boolean;
   registered: boolean;
   callable: boolean;
@@ -578,6 +524,7 @@ export interface PlatformToolInventoryItem {
   risk_level: string;
   notes: string;
   repair_hint?: string | null;
+  external_mcp_server_id?: string | null;
 }
 
 export interface PlatformToolInventoryResponse {

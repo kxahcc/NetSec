@@ -108,7 +108,6 @@ export interface UseRuntimeActionsInput {
   setLastRuntimeDispatchLoop: (payload: AgentRuntimeDispatchLoopResponse | null) => void;
   setLastRuntimeWorkerPoolTick: (payload: AgentRuntimeWorkerPoolTickResponse | null) => void;
   setWorkerPoolServicePreflight: (payload: WorkerPoolServicePreflightSummary | null) => void;
-  setRuntimeSessionCockpit: (payload: AgentRuntimeSessionCockpitResponse | null) => void;
   setLastRuntimeTaskExecutionEnvelope: (payload: AgentRuntimeTaskExecutionEnvelopeResponse | null) => void;
   setLastRuntimeTaskToolLoop: (payload: AgentToolLoopHistoryResponse | null) => void;
   refreshEngagement: (
@@ -156,7 +155,6 @@ export function useRuntimeActions({
   setLastRuntimeDispatchLoop,
   setLastRuntimeWorkerPoolTick,
   setWorkerPoolServicePreflight,
-  setRuntimeSessionCockpit,
   setLastRuntimeTaskExecutionEnvelope,
   setLastRuntimeTaskToolLoop,
   refreshEngagement,
@@ -604,12 +602,26 @@ export function useRuntimeActions({
         ) as Promise<AgentRuntimeSessionCockpitResponse>,
         ...projectionKeys.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
       ]);
-      setRuntimeSessionCockpit(refreshedCockpit);
+      queryClient.setQueryData(
+        netsecQueryKeys.engagement.runtimeSessionCockpit(
+          engagementId,
+          payload.session.session_id,
+          payload.session.root_task_id,
+        ),
+        refreshedCockpit,
+      );
     } catch {
       // Session control has already succeeded. Discard the stale cockpit so
       // product controls fall back to the returned session state until the
       // next background refresh instead of reporting a false action failure.
-      setRuntimeSessionCockpit(null);
+      queryClient.removeQueries({
+        queryKey: netsecQueryKeys.engagement.runtimeSessionCockpit(
+          engagementId,
+          payload.session.session_id,
+          payload.session.root_task_id,
+        ),
+        exact: true,
+      });
     }
     setSelectedRuntimeSessionId(payload.session.session_id);
     setSelectedConversationId(payload.session.conversation_id || payload.session.session_id);
@@ -654,7 +666,14 @@ export function useRuntimeActions({
       throw new Error("Select a runtime session first.");
     }
     const payload = (await api.agentRuntimeSessionCockpit(engagementId, sessionId, taskId)) as AgentRuntimeSessionCockpitResponse;
-    setRuntimeSessionCockpit(payload);
+    queryClient.setQueryData(
+      netsecQueryKeys.engagement.runtimeSessionCockpit(
+        engagementId,
+        payload.session.session_id,
+        payload.focus_task.task.task_id,
+      ),
+      payload,
+    );
     setSelectedRuntimeSessionId(payload.session.session_id);
     setSelectedRuntimeTaskId(payload.focus_task.task.task_id);
     setRuntimeNotice(

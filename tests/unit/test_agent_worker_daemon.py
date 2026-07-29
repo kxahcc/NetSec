@@ -29,6 +29,19 @@ def test_embedded_worker_defaults_to_single_released_task_and_consumes_then_rele
     calls: list[tuple[str, dict[str, object]]] = []
 
     class _GraphClient:
+        def get_json(self, path: str) -> dict[str, object]:
+            assert path.endswith("/agent-runtime")
+            return {
+                "tasks": [
+                    {
+                        "task_id": "host-task",
+                        "host_run_id": "host-run",
+                        "status": "completed",
+                        "metadata": {"host_stage_node": "host_context_bootstrap"},
+                    }
+                ]
+            }
+
         def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
             calls.append((path, payload))
             return {}
@@ -36,19 +49,198 @@ def test_embedded_worker_defaults_to_single_released_task_and_consumes_then_rele
     daemon._continue_authoritative_graphs(
         _GraphClient(),
         engagement_id="eng-host",
-        tasks=(SimpleNamespace(host_run_id="host-run", mission_id="", conversation_id="", graph_run_id=""),),
+        tasks=(SimpleNamespace(task_id="host-task", host_run_id="host-run", mission_id="", conversation_id="", graph_run_id=""),),
     )
 
     assert len(calls) == 1
     assert calls[0][1]["max_nodes"] == 2
 
 
+def test_embedded_worker_continues_global_graph_after_host_graph_completes() -> None:
+    daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://control-plane.test"))
+    calls: list[tuple[str, dict[str, object]]] = []
+
+    class _GraphClient:
+        def get_json(self, path: str) -> dict[str, object]:
+            assert path.endswith("/agent-runtime")
+            return {
+                "tasks": [
+                    {
+                        "task_id": "host-terminal-task",
+                        "host_run_id": "host-run",
+                        "status": "completed",
+                        "metadata": {"host_stage_node": "host_report_recovery"},
+                    }
+                ]
+            }
+
+        def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+            calls.append((path, payload))
+            if path.endswith("/agent-framework:run"):
+                return {"status": "completed"}
+            return {}
+
+    daemon._continue_authoritative_graphs(
+        _GraphClient(),
+        engagement_id="eng-host",
+        tasks=(SimpleNamespace(task_id="host-terminal-task", host_run_id="host-run"),),
+    )
+
+    assert len(calls) == 2
+    assert calls[0][0].endswith("/host-runs/host-run/agent-framework:run")
+    assert calls[1][0].endswith("/agent-framework/graph:run")
+
+
+def test_embedded_worker_continues_one_canonical_global_graph_without_child_lineage() -> None:
+    daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://control-plane.test"))
+    calls: list[tuple[str, dict[str, object]]] = []
+
+    class _GraphClient:
+        def get_json(self, path: str) -> dict[str, object]:
+            assert path.endswith("/agent-runtime")
+            return {
+                "tasks": [
+                    {
+                        "task_id": "stage1-web",
+                        "host_run_id": "",
+                        "status": "completed",
+                        "metadata": {
+                            "source": "agent_framework_service_handler",
+                            "graph_node_id": "web_surface_assessment",
+                        },
+                    },
+                    {
+                        "task_id": "stage1-knowledge",
+                        "host_run_id": "",
+                        "status": "completed",
+                        "metadata": {
+                            "source": "agent_framework_service_handler",
+                            "graph_node_id": "web_surface_assessment",
+                        },
+                    },
+                ]
+            }
+
+        def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+            calls.append((path, payload))
+            return {}
+
+    daemon._continue_authoritative_graphs(
+        _GraphClient(),
+        engagement_id="eng-stage1",
+        tasks=(
+            SimpleNamespace(
+                task_id="stage1-web",
+                host_run_id="",
+                mission_id="mission-stage1",
+                conversation_id="conversation-web-worker",
+                graph_run_id="graph-web-worker",
+            ),
+            SimpleNamespace(
+                task_id="stage1-knowledge",
+                host_run_id="",
+                mission_id="mission-stage1",
+                conversation_id="conversation-knowledge-worker",
+                graph_run_id="graph-knowledge-worker",
+            ),
+        ),
+    )
+
+    assert len(calls) == 1
+    path, payload = calls[0]
+    assert path.endswith("/agent-framework/graph:run")
+    assert payload["handler_mode"] == "production_plan"
+    assert "mission_id" not in payload
+    assert "conversation_id" not in payload
+    assert "graph_run_id" not in payload
+
+
+def test_embedded_worker_waits_for_the_whole_global_generation_before_continuing_graph() -> None:
+    daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://control-plane.test"))
+    calls: list[tuple[str, dict[str, object]]] = []
+
+    class _GraphClient:
+        def get_json(self, path: str) -> dict[str, object]:
+            assert path.endswith("/agent-runtime")
+            return {
+                "tasks": [
+                    {
+                        "task_id": "completed-task",
+                        "host_run_id": "",
+                        "status": "completed",
+                        "metadata": {
+                            "source": "agent_framework_service_handler",
+                            "graph_node_id": "web_asset_discovery",
+                        },
+                    },
+                    {
+                        "task_id": "pending-task",
+                        "host_run_id": "",
+                        "status": "ready",
+                        "metadata": {
+                            "source": "agent_framework_service_handler",
+                            "graph_node_id": "web_surface_assessment",
+                        },
+                    },
+                ]
+            }
+
+        def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+            calls.append((path, payload))
+            return {}
+
+    daemon._continue_authoritative_graphs(
+        _GraphClient(),
+        engagement_id="eng-stage1",
+        tasks=(SimpleNamespace(task_id="completed-task", host_run_id=""),),
+    )
+
+    assert calls == []
+
+
+def test_global_graph_task_bound_to_host_run_does_not_advance_host_subgraph() -> None:
+    daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://control-plane.test"))
+    calls: list[tuple[str, dict[str, object]]] = []
+
+    class _GraphClient:
+        def get_json(self, path: str) -> dict[str, object]:
+            assert path.endswith("/agent-runtime")
+            return {
+                "tasks": [
+                    {
+                        "task_id": "judge-task",
+                        "host_run_id": "host-run",
+                        "status": "completed",
+                        "metadata": {
+                            "source": "agent_framework_service_handler",
+                            "graph_node_id": "evidence_judge",
+                        },
+                    }
+                ]
+            }
+
+        def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+            calls.append((path, payload))
+            return {}
+
+    daemon._continue_authoritative_graphs(
+        _GraphClient(),
+        engagement_id="eng-stage2",
+        tasks=(SimpleNamespace(task_id="judge-task", host_run_id="host-run"),),
+    )
+
+    assert len(calls) == 1
+    assert calls[0][0].endswith("/agent-framework/graph:run")
+
+
 def test_embedded_agent_worker_isolates_engagement_failures(monkeypatch) -> None:
     attempted: list[str] = []
+    heartbeat_modes: list[bool] = []
 
     def fake_runner(config, *, client, stop_requested):
         del client, stop_requested
         attempted.append(config.engagement_id)
+        heartbeat_modes.append(config.heartbeat_enabled)
         if config.engagement_id == "eng-broken":
             raise ValueError("malformed stale task")
         return SimpleNamespace(claimed_count=0, completed_count=0, failed_count=0, tasks=())
@@ -65,6 +257,7 @@ def test_embedded_agent_worker_isolates_engagement_failures(monkeypatch) -> None
 
     state = daemon.snapshot()
     assert attempted == ["eng-broken", "eng-healthy"]
+    assert heartbeat_modes == [False, False]
     assert state["status"] == "degraded"
     assert state["engagement_error_count"] == 1
     assert state["last_failed_engagement_id"] == "eng-broken"

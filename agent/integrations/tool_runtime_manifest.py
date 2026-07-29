@@ -294,7 +294,7 @@ def _boundary_policy() -> dict[str, Any]:
         ),
         "external_mcp": (
             "MCP is an operator-provided external connector channel. A server and its tool schemas must be configured, "
-            "probed, reviewed, role/phase scoped, and exposed before the LLM may call them."
+            "probed and cataloged; the parent MCP server must then be approved, enabled, and role/phase scoped before the LLM may call them."
         ),
         "execution_policy": (
             "The manifest is descriptive context. Actual execution still goes through ScopeGuard, PolicyEngine, "

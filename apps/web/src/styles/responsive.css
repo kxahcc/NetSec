@@ -188,6 +188,20 @@
     margin-top: auto;
   }
 
+  .settings-product-layout {
+    grid-template-columns: minmax(190px, 210px) minmax(0, 1fr);
+  }
+
+  .settings-product-sidebar {
+    position: sticky;
+    top: 0.75rem;
+  }
+
+  .mcp-settings-layout {
+    grid-template-columns: minmax(180px, 0.3fr) minmax(0, 1fr);
+    gap: 0.75rem;
+  }
+
   .agent-console-panel,
   .agent-product-console {
     height: calc(100dvh - var(--topbar-height) - 2rem);
@@ -244,6 +258,15 @@
 }
 
 @media (max-width: 760px) {
+  .framework-header.app-header,
+  .framework-body.operator-shell,
+  .framework-content.workspace-main,
+  .product-workspace-grid {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+
   .framework-header.app-header {
     position: static;
     display: flex;
@@ -264,6 +287,12 @@
     max-width: none;
     overflow-x: auto;
     padding-bottom: 0.15rem;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  .product-status-grid::-webkit-scrollbar {
+    display: none;
   }
 
   .dashboard-grid,
@@ -315,6 +344,31 @@
 
   .quick-start-prompts .ant-prompts-list {
     grid-template-columns: 1fr;
+  }
+
+  /* Keep the mobile conversation usable: the previous equal-height implicit
+     grid rows let the large inspector consume the row budget and collapsed
+     the timeline to a few pixels. The chat gets a real viewport; the status
+     rail follows it in normal document flow. */
+  .agent-console-panel {
+    height: auto;
+    min-height: calc(100dvh - var(--topbar-height) - 2rem);
+    overflow: visible;
+  }
+
+  .agent-product-console {
+    height: auto;
+    grid-template-rows: minmax(520px, 76dvh) auto;
+  }
+
+  .agent-chat-pane {
+    height: 100%;
+  }
+
+  .agent-inspector-pane {
+    height: auto;
+    max-height: none;
+    overflow: visible;
   }
 
   .agent-chat-toolbar,
