@@ -542,6 +542,46 @@ find runtime/secrets -maxdepth 1 -type f -printf '%m %p\n'
 
 密钥文件应仅当前用户可读写，通常为 `600`。
 
+### 14.1 已有 Kali 部署的升级
+
+如果 Kali 已经执行过上一轮部署，不需要删除项目目录、Docker 数据卷或重新初始化数据库。推荐按下面的方式更新：
+
+1. 先停止控制面和 Web 开发进程；不要执行 `docker compose down -v`。
+2. 备份当前运行时配置和密钥：
+
+```bash
+cd ~/netsec
+cp -a runtime "../netsec-runtime-backup-$(date +%Y%m%d-%H%M%S)"
+```
+
+3. 只替换仓库代码、配置默认值、Compose、部署脚本、Knowledge 导入源和 Skills。保留 Kali 上现有的 `runtime/`、`knowledge/objects/`、`.venv/`、`apps/web/node_modules/` 和运行产物。
+4. 如果希望保留现有 Web 保存的模型、数据库或自定义 MCP 配置，先只执行代码依赖更新：
+
+```bash
+bash deploy/scripts/kali/bootstrap-v2-control-plane.sh "$PWD"
+bash deploy/scripts/kali/bootstrap-knowledge-stack.sh preflight "$PWD"
+bash deploy/scripts/kali/bootstrap-knowledge-stack.sh up "$PWD"
+bash deploy/scripts/kali/bootstrap-knowledge-stack.sh migrate "$PWD"
+bash deploy/scripts/kali/bootstrap-mcp-connectors.sh prepare "$PWD"
+bash deploy/scripts/kali/bootstrap-mcp-connectors.sh configure "$PWD"
+```
+
+重启控制面后，再执行 MCP `probe`，检查服务器级批准和工具目录。`configure` 会刷新三个内置 Connector 的命令路径并把它们置为待审核，不会删除 MCP 密钥文件。
+
+5. 如果现有部署没有需要保留的自定义后端配置，或者本轮明确要切换到当前标准 Knowledge Stack，可以直接重复执行：
+
+```bash
+bash deploy/scripts/kali/bootstrap-kali-product.sh "$PWD"
+```
+
+这个命令会复用已有镜像层、命名卷和密钥文件，并重新执行 pgvector migration；它会把 `runtime/config/system.json` 写成当前标准后端配置，因此不要在未备份的情况下使用它覆盖自定义配置。已有 `NETSEC_DATABASE_PASSWORD` 或 `NETSEC_NEO4J_PASSWORD` 不会自动改写，必须保留与已有数据卷匹配的 `runtime/secrets/knowledge-stack.env`。
+
+6. OpenSearch Compose 已由仓库版本统一维护。若 Kali 上曾手工改过 `deploy/compose/knowledge-stack.yaml`，应以仓库当前文件替换；`docker compose up -d --wait` 只重建配置发生变化的服务，不会清空数据卷。
+
+7. 代码或模型后端更新后，按第 22、23 节重新检查 CyberStrike Knowledge 的 ingestion、replication 和 reindex。已有成功导入不需要重复上传；只有导入失败或来源版本需要更新时，才按第 22.1 节清理后重导。
+
+重复执行 `ollama pull bge-m3`、TEI Compose 启动、Python 依赖安装、Web `npm ci` 和 pgvector migration 都是幂等操作。重复执行不会因为已有环境而删除数据；真正具有破坏性的操作是 `docker compose down -v`、删除 `runtime/secrets` 或直接清空 PostgreSQL/OpenSearch/Neo4j 数据卷。
+
 ## 15. Knowledge 服务健康检查
 
 ```bash
