@@ -1,9 +1,13 @@
 import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Button, Card, Menu, Space } from "antd";
 import type { MenuProps } from "antd";
 
+import { api } from "../../api";
 import { WorkspaceOverview } from "../../components/product-workspace";
 import { Badge } from "../../components/ui";
+import { netsecQueryKeys } from "../../product/query-keys";
+import type { PlatformToolInventoryResponse } from "../../types";
 import {
   ControlPlaneSettings,
   KaliToolRuntimeSettings,
@@ -37,6 +41,12 @@ export function SettingsPage(props: SettingsPageProps) {
     onOpenWorkspace,
   } = props;
 
+  const toolInventoryQuery = useQuery({
+    queryKey: netsecQueryKeys.global.toolInventory,
+    queryFn: () => api.toolInventory() as Promise<PlatformToolInventoryResponse>,
+    refetchOnWindowFocus: true,
+    staleTime: 10_000,
+  });
   const latestKnowledgeIndex = knowledgeIndexRuns[0] || null;
   const configuredRoleCount = roleProfiles.filter((profile) => profile.configured).length;
   const roleCount = MODEL_AGENT_ROLES.length;
@@ -70,6 +80,26 @@ export function SettingsPage(props: SettingsPageProps) {
     : systemStatus?.model?.fallback_active
       ? L("generated.litellmUnavailableCompatibleBackendActive")
       : L("generated.litellmUnavailable");
+  const toolMetrics = toolInventoryQuery.data?.metrics || systemStatus?.tools;
+  const builtinTotal = numericMetric(toolMetrics, "builtin_total");
+  const builtinCallable = numericMetric(toolMetrics, "builtin_callable");
+  const adapterTotal = numericMetric(toolMetrics, "adapter_total");
+  const adapterCallable = numericMetric(toolMetrics, "adapter_callable");
+  const kaliKnown = numericMetric(toolMetrics, "kali_known");
+  const kaliDetected = numericMetric(toolMetrics, "kali_detected");
+  const toolMetricsAvailable = builtinTotal > 0 || adapterTotal > 0 || kaliKnown > 0;
+  const toolStatus = toolMetricsAvailable
+    ? `${kaliDetected}/${kaliKnown}`
+    : toolInventoryQuery.isPending
+      ? t("common.loading")
+      : L("settings.tools.awaitingProbe");
+  const toolDetail = toolMetricsAvailable
+    ? L("settings.tools.navDetail", {
+        detected: kaliDetected,
+        known: kaliKnown,
+        callable: adapterCallable,
+      })
+    : L("settings.tools.awaitingProbeDetail");
   const [activeSection, setActiveSection] = useState("settings-model");
   const selectedSectionKeys = useMemo(() => [activeSection], [activeSection]);
   const setupSections = [
@@ -111,13 +141,9 @@ export function SettingsPage(props: SettingsPageProps) {
     {
       id: "settings-tools",
       title: L("settings.tools.navTitle"),
-      ready: Boolean(systemStatus?.tools?.builtin_callable) && Boolean(systemStatus?.tools?.adapter_callable),
-      status: `${systemStatus?.tools?.kali_detected ?? 0}/${systemStatus?.tools?.kali_known ?? 0}`,
-      detail: L("settings.tools.navDetail", {
-        detected: systemStatus?.tools?.kali_detected ?? 0,
-        known: systemStatus?.tools?.kali_known ?? 0,
-        callable: systemStatus?.tools?.adapter_callable ?? 0,
-      }),
+      ready: builtinCallable > 0 && adapterCallable > 0,
+      status: toolStatus,
+      detail: toolDetail,
     },
     {
       id: "settings-connection",
@@ -216,4 +242,9 @@ export function SettingsPage(props: SettingsPageProps) {
       </Card>
     </>
   );
+}
+
+function numericMetric(metrics: object | null | undefined, name: string): number {
+  const value = Number((metrics as Record<string, unknown> | null | undefined)?.[name] ?? 0);
+  return Number.isFinite(value) ? value : 0;
 }
