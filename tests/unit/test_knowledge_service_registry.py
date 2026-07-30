@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib
+import json
 import shutil
 import sys
 from pathlib import Path
@@ -33,7 +34,6 @@ from netsec_knowledge_service import (  # noqa: E402
     KnowledgeGraphExpandRequest,
     KnowledgeGraphCandidateStatus,
     GraphCandidateRecord,
-    KnowledgeGraphExtractionProposal,
     KnowledgeQuery,
     KnowledgeQueryRewriteProposal,
     KnowledgeRetrievalEvaluationRequest,
@@ -60,7 +60,14 @@ from netsec_knowledge_service import (  # noqa: E402
     reranker_from_config,
 )
 from netsec_knowledge_service.chunking import KnowledgeChunkingConfig, chunk_knowledge_markdown  # noqa: E402
-from netsec_knowledge_service.graph import graph_records_from_confirmed_candidates  # noqa: E402
+from netsec_knowledge_service.external_backends import Neo4jKnowledgeGraph  # noqa: E402
+from netsec_knowledge_service.graph import (  # noqa: E402
+    GraphEntityRecord,
+    GraphIndexRecords,
+    GraphMentionRecord,
+    GraphRelationRecord,
+    graph_records_from_confirmed_candidates,
+)
 from netsec_knowledge_service import KnowledgeCatalogStore, KnowledgeSourceStatusUpdateRequest, KnowledgeSourceUpsertRequest, KnowledgeTrustLevel  # noqa: E402
 from netsec_knowledge_service import KnowledgeSqlCatalogStore  # noqa: E402
 from netsec_knowledge_service import sql_schema as knowledge_sql_schema  # noqa: E402
@@ -431,6 +438,40 @@ def test_knowledge_sql_schema_upgrades_v4_to_v5_and_adds_evaluation_storage() ->
     assert "netsec_knowledge_retrieval_evaluations" in tables
 
 
+def test_knowledge_sql_schema_upgrades_existing_v5_embedding_table_in_place() -> None:
+    engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "CREATE TABLE netsec_knowledge_metadata ("
+            "key VARCHAR(128) NOT NULL PRIMARY KEY, value VARCHAR(512) NOT NULL)"
+        )
+        conn.exec_driver_sql(
+            "INSERT INTO netsec_knowledge_metadata (key, value) VALUES ('schema_version', 'netsec-knowledge/5')"
+        )
+        conn.exec_driver_sql(
+            "CREATE TABLE netsec_knowledge_embeddings ("
+            "source_id VARCHAR(160) NOT NULL, version VARCHAR(96) NOT NULL, chunk_id VARCHAR(220) NOT NULL, "
+            "provider VARCHAR(96) NOT NULL, model VARCHAR(160) NOT NULL, dimension INTEGER NOT NULL, "
+            "content_sha256 VARCHAR(64) NOT NULL, text_sha256 VARCHAR(64) NOT NULL, embedding_json JSON, "
+            "created_at DATETIME NOT NULL, "
+            "PRIMARY KEY (source_id, version, chunk_id, provider, model))"
+        )
+        conn.exec_driver_sql(
+            "INSERT INTO netsec_knowledge_embeddings "
+            "(source_id,version,chunk_id,provider,model,dimension,content_sha256,text_sha256,embedding_json,created_at) "
+            "VALUES ('source','v1','chunk','hash','hash-v1',2,'content','text','[1.0,0.0]','2026-01-01')"
+        )
+
+    initialize_knowledge_schema(engine)
+
+    columns = {str(column["name"]) for column in inspect(engine).get_columns("netsec_knowledge_embeddings")}
+    with engine.connect() as conn:
+        preserved = conn.exec_driver_sql("SELECT COUNT(*) FROM netsec_knowledge_embeddings").scalar_one()
+    assert "embedding_input_sha256" in columns
+    assert preserved == 1
+    assert knowledge_schema_status(engine)["schema_version"] == KNOWLEDGE_SQL_SCHEMA_VERSION
+
+
 def test_knowledge_sql_catalog_store_syncs_registry_and_index_runs(tmp_path: Path) -> None:
     runtime_root = tmp_path / "runtime-knowledge"
     registry = KnowledgeRegistry(root=tmp_path / "builtin", extra_roots=(runtime_root,))
@@ -486,6 +527,78 @@ def test_hash_embedding_provider_is_deterministic_and_batched() -> None:
     assert cosine_similarity(vectors[0], vectors[1]) > 0.99
     assert cosine_similarity(vectors[0], vectors[2]) < 0.8
     assert embedding_provider_from_config(KnowledgeEmbeddingConfig(provider="disabled")) is None
+
+
+def test_embedding_batches_adaptively_split_after_provider_failure() -> None:
+    class _BatchLimitedProvider:
+        provider_name = "batch-limited"
+        model = "batch-limited-v1"
+        dimension = 2
+
+        def __init__(self) -> None:
+            self.attempt_sizes: list[int] = []
+
+        def embed_texts(self, texts: Any) -> tuple[tuple[float, ...], ...]:
+            rows = tuple(str(item) for item in texts)
+            self.attempt_sizes.append(len(rows))
+            if len(rows) > 2:
+                raise TimeoutError("batch is too large")
+            return tuple((float(len(item)), 1.0) for item in rows)
+
+    provider = _BatchLimitedProvider()
+    vectors = batched_embeddings(provider, ("one", "two", "three", "four", "five"), batch_size=5)
+
+    assert len(vectors) == 5
+    assert provider.attempt_sizes[0] == 5
+    assert any(size <= 2 for size in provider.attempt_sizes[1:])
+
+
+def test_embedding_reindex_persists_partial_batches_and_resumes(tmp_path: Path) -> None:
+    class _SelectiveFailureProvider(_CountingEmbeddingProvider):
+        def embed_texts(self, texts: Any) -> tuple[tuple[float, ...], ...]:
+            rows = tuple(str(item) for item in texts)
+            if any("PERMANENT-EMBEDDING-FAILURE" in item for item in rows):
+                raise TimeoutError("selected input cannot be embedded")
+            return super().embed_texts(rows)
+
+    root = tmp_path / "knowledge"
+    root.mkdir()
+    for ordinal, marker in enumerate(("first reusable input", "PERMANENT-EMBEDDING-FAILURE", "last input"), 1):
+        write_knowledge_file(
+            root / f"source-{ordinal}.md",
+            source_id=f"resume-source-{ordinal}",
+            source_type="builtin",
+            trust_level="builtin_reviewed",
+            title=f"Resume source {ordinal}",
+            summary="Embedding resume test.",
+            body=f"# Resume source {ordinal}\n\n{marker}",
+        )
+    sql_store = KnowledgeSqlCatalogStore(create_engine("sqlite+pysqlite:///:memory:", future=True))
+    failing = _SelectiveFailureProvider()
+    catalog = KnowledgeCatalogStore(
+        runtime_root=tmp_path / "runtime",
+        registry=KnowledgeRegistry(root=root),
+        sql_store=sql_store,
+        embedding_provider=failing,  # type: ignore[arg-type]
+        embedding_batch_size=3,
+    )
+
+    failed = catalog.reindex()
+    failed_state = failed.replication["vector_index"]
+    assert failed_state["status"] == "failed"
+    assert failed_state["resumable"] is True
+    assert 0 < failed_state["chunk_count"] < failed_state["expected_chunk_count"]
+
+    succeeding = _CountingEmbeddingProvider()
+    catalog.embedding_provider = succeeding  # type: ignore[assignment]
+    resumed = catalog.reindex()
+    resumed_state = resumed.replication["vector_index"]
+    latest = sql_store.list_index_runs()[0]
+
+    assert resumed_state["status"] == "synced"
+    assert resumed_state["reused_chunk_count"] == failed_state["chunk_count"]
+    assert succeeding.text_count == resumed_state["embedded_chunk_count"]
+    assert latest.embedding_count == latest.chunk_count
 
 
 def test_tei_reranker_uses_strict_tei_request_contract(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -793,6 +906,88 @@ class _RecordingGraphReplica:
             "mention_count": len(records.mentions),
             "generation_id": generation_id,
         }
+
+
+def test_neo4j_projection_serializes_nested_properties(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    class _Transaction:
+        def run(self, statement: str, **parameters: Any) -> None:
+            calls.append((statement, parameters))
+
+    class _Session:
+        def __enter__(self) -> "_Session":
+            return self
+
+        def __exit__(self, *_: Any) -> None:
+            return None
+
+        def run(self, statement: str, **parameters: Any) -> None:
+            calls.append((statement, parameters))
+
+        def execute_write(self, callback: Any) -> None:
+            callback(_Transaction())
+
+    class _Driver:
+        def session(self, **_: Any) -> _Session:
+            return _Session()
+
+        def close(self) -> None:
+            return None
+
+    graph = Neo4jKnowledgeGraph(
+        uri="bolt://127.0.0.1:7687",
+        database="neo4j",
+        username="neo4j",
+        password="test",
+    )
+    monkeypatch.setattr(graph, "_driver", lambda: _Driver())
+    records = GraphIndexRecords(
+        entities=(
+            GraphEntityRecord(
+                entity_id="entity-1",
+                entity_type="technology",
+                name="example",
+                aliases=("example alias",),
+                metadata={"nested": {"provenance": "source"}},
+            ),
+        ),
+        mentions=(
+            GraphMentionRecord(
+                source_id="source-1",
+                version="v1",
+                chunk_id="chunk-1",
+                entity_id="entity-1",
+                provenance="source",
+            ),
+        ),
+        relations=(
+            GraphRelationRecord(
+                relation_id="relation-1",
+                source_id="source-1",
+                version="v1",
+                chunk_id="chunk-1",
+                subject_entity_id="entity-1",
+                predicate="related_to",
+                object_entity_id="entity-1",
+                confidence=0.9,
+                provenance={"nested": {"provenance": "source"}},
+            ),
+        ),
+    )
+
+    graph.replace_graph(records, generation_id="generation-1")
+
+    entity_rows = next(parameters["rows"] for statement, parameters in calls if "row.metadata_json" in statement)
+    relation_rows = next(parameters["rows"] for statement, parameters in calls if "row.provenance_json" in statement)
+    assert json.loads(entity_rows[0]["metadata_json"])["nested"]["provenance"] == "source"
+    assert json.loads(relation_rows[0]["provenance_json"])["nested"]["provenance"] == "source"
+    assert all(
+        not isinstance(value, dict)
+        for rows in (entity_rows, relation_rows)
+        for row in rows
+        for value in row.values()
+    )
 
 
 def test_catalog_replicates_only_active_chunks_with_text_and_graph_provenance(tmp_path: Path) -> None:

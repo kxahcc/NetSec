@@ -46,8 +46,8 @@ system_defaults:
     api_path:
     auth_env:
     dimension: 1024
-    batch_size: 32
-    timeout_seconds: 30
+    batch_size: 8
+    timeout_seconds: 180
     max_retries: 2
     normalize: true
   vector_index:

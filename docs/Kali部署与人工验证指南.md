@@ -582,6 +582,290 @@ bash deploy/scripts/kali/bootstrap-kali-product.sh "$PWD"
 
 重复执行 `ollama pull bge-m3`、TEI Compose 启动、Python 依赖安装、Web `npm ci` 和 pgvector migration 都是幂等操作。重复执行不会因为已有环境而删除数据；真正具有破坏性的操作是 `docker compose down -v`、删除 `runtime/secrets` 或直接清空 PostgreSQL/OpenSearch/Neo4j 数据卷。
 
+### 14.2 TEI Reranker 部署与恢复
+
+`bge-m3` 和 `bge-reranker-v2-m3` 是两个独立组件：
+
+- Ollama `bge-m3` 生成 1024 维 embedding，结果写入 pgvector。
+- TEI `BAAI/bge-reranker-v2-m3` 对混合检索候选做 Cross-Encoder 重排序。
+- TEI 不参与文档切分或向量生成，TEI 故障不需要重新导入文档。
+
+TEI 镜像来自 GHCR，模型来自 Hugging Face。Kali 宿主机能访问 Hugging Face，并不代表 Docker bridge 中的容器也能访问。需要代理时，在 `runtime/secrets/knowledge-stack.env` 设置容器可访问的代理地址：
+
+```dotenv
+NETSEC_TEI_HTTP_PROXY=http://host.docker.internal:<PORT>
+NETSEC_TEI_HTTPS_PROXY=http://host.docker.internal:<PORT>
+NETSEC_TEI_NO_PROXY=127.0.0.1,localhost,postgres,opensearch,neo4j
+NETSEC_TEI_HF_ENDPOINT=https://huggingface.co
+NETSEC_TEI_HF_TOKEN=
+NETSEC_TEI_HF_HUB_OFFLINE=0
+```
+
+Compose 已把 `host.docker.internal` 映射到宿主网关。代理位于虚拟机外部宿主机时，应改成 Kali 可达的宿主机地址；不能填写容器自身或 Kali 自身的 `127.0.0.1`。修改后只重建 reranker 容器：
+
+```bash
+docker compose \
+  --env-file runtime/secrets/knowledge-stack.env \
+  -f deploy/compose/knowledge-stack.yaml \
+  up -d --force-recreate reranker
+```
+
+首次预热时若 Kali 只有约 8 GB 内存，同时运行 PostgreSQL、OpenSearch、Neo4j，TEI 可能被 OOM Killer 终止：
+
+```
+Out of memory: Killed process ... text-embeddings
+anon-rss: 4175392kB
+```
+
+建议：
+
+- Kali 内存最低 12 GB。
+- 推荐 16 GB。
+- 保留至少 8 GB swap。
+
+不要把 `--max-batch-tokens` 降到模型最大输入长度以下。以下配置会因为模型最大输入长度为 8192 且未启用 `--auto-truncate` 而启动失败：
+
+```
+--max-batch-tokens 4096
+```
+
+Compose 使用适合首轮 CPU 验证的受控并发参数。TEI 原始高并发默认值会使预热变慢并增加内存和 swap 压力：
+
+```
+max_concurrent_requests=512
+max_batch_tokens=16384
+max_client_batch_size=32
+```
+
+这会导致 CPU 环境预热很慢、内存和 swap 压力过高。
+
+最终稳定参数为：
+
+```
+command:
+  - --model-id
+  - ${NETSEC_RERANKER_MODEL:-BAAI/bge-reranker-v2-m3}
+  - --port
+  - "80"
+  - --tokenization-workers
+  - "2"
+  - --max-concurrent-requests
+  - "16"
+  - --max-batch-tokens
+  - "8192"
+  - --max-batch-requests
+  - "4"
+  - --max-client-batch-size
+  - "8"
+```
+
+以下日志本身不代表最终启动失败：
+
+```
+Model ONNX files not found
+Could not start ORT backend
+```
+
+`bge-reranker-v2-m3` 仓库没有 TEI 所寻找的 ONNX 文件。TEI 会自动回退：
+
+```
+model.safetensors
+Starting Bert model on Cpu
+Warming up model
+```
+
+最终出现以下日志才表示成功：
+
+```
+Starting HTTP server: 0.0.0.0:80
+Ready
+```
+
+`/health` 正常响应正文为空，不能通过“有没有输出”判断。应检查 HTTP 状态码：
+
+```
+curl -sS -o /dev/null \
+  -w 'TEI health: HTTP %{http_code}\n' \
+  http://127.0.0.1:8081/health
+```
+
+预期为 `HTTP 200`。
+
+**模型存储位置**
+
+模型不是存放在项目目录，而是存放在 Docker Named Volume：
+
+```
+netsec-knowledge_netsec-tei-cache
+```
+
+容器内挂载位置：
+
+```
+/data
+```
+
+Hugging Face 缓存目录：
+
+```
+/data/models--BAAI--bge-reranker-v2-m3/
+```
+
+当前模型快照类似：
+
+```
+/data/models--BAAI--bge-reranker-v2-m3/snapshots/953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e/
+```
+
+Docker 宿主机物理位置通常是：
+
+```
+/var/lib/docker/volumes/netsec-knowledge_netsec-tei-cache/_data
+```
+
+不建议直接操作 `/var/lib/docker`，应通过临时容器导出和恢复。
+
+注意：快照目录中的文件可能是指向 `blobs/` 的符号链接。不能只复制 `snapshots/<revision>`，否则迁移后可能出现断链。应导出整个 Volume。
+
+**导出模型缓存**
+
+在已成功运行 TEI 的机器上：
+
+```
+cd ~/netsec
+mkdir -p ~/netsec-transfer
+
+docker compose \
+  --env-file runtime/secrets/knowledge-stack.env \
+  -f deploy/compose/knowledge-stack.yaml \
+  stop reranker
+
+docker run --rm \
+  --entrypoint sh \
+  -v netsec-knowledge_netsec-tei-cache:/source:ro \
+  -v "$HOME/netsec-transfer:/backup" \
+  pgvector/pgvector:pg17 \
+  -c 'tar -C /source -czf /backup/bge-reranker-v2-m3-tei-cache.tar.gz .'
+
+sha256sum ~/netsec-transfer/bge-reranker-v2-m3-tei-cache.tar.gz
+ls -lh ~/netsec-transfer/bge-reranker-v2-m3-tei-cache.tar.gz
+```
+
+导出后可重新启动源机器服务：
+
+```
+docker compose \
+  --env-file runtime/secrets/knowledge-stack.env \
+  -f deploy/compose/knowledge-stack.yaml \
+  up -d reranker
+```
+
+如果目标服务器也无法访问 GHCR，还应导出 TEI 镜像：
+
+```
+docker save \
+  ghcr.io/huggingface/text-embeddings-inference:cpu-1.8 |
+  gzip -1 > ~/netsec-transfer/tei-cpu-1.8-image.tar.gz
+
+sha256sum ~/netsec-transfer/tei-cpu-1.8-image.tar.gz
+```
+
+**传输到服务器**
+
+```
+scp ~/netsec-transfer/*.tar.gz user@server:/path/to/netsec-transfer/
+```
+
+传输后在服务器验证 SHA256 与源机器一致。
+
+**服务器恢复**
+
+如果同时传输了镜像：
+
+```
+gzip -dc /path/to/netsec-transfer/tei-cpu-1.8-image.tar.gz |
+  docker load
+```
+
+创建并恢复模型卷：
+
+```
+docker volume create netsec-knowledge_netsec-tei-cache
+
+docker run --rm \
+  --entrypoint sh \
+  -v netsec-knowledge_netsec-tei-cache:/target \
+  -v /path/to/netsec-transfer:/backup:ro \
+  pgvector/pgvector:pg17 \
+  -c 'tar -C /target -xzf /backup/bge-reranker-v2-m3-tei-cache.tar.gz'
+```
+
+验证模型：
+
+```
+docker run --rm \
+  --entrypoint sh \
+  -v netsec-knowledge_netsec-tei-cache:/data \
+  pgvector/pgvector:pg17 \
+  -c '
+    find /data/models--BAAI--bge-reranker-v2-m3/snapshots \
+      -mindepth 1 -maxdepth 1 -type d
+    test -e /data/models--BAAI--bge-reranker-v2-m3/snapshots/*/model.safetensors
+  '
+```
+
+随后使用已经调整好的 Compose 参数启动：
+
+```
+docker compose \
+  --env-file runtime/secrets/knowledge-stack.env \
+  -f deploy/compose/knowledge-stack.yaml \
+  up -d reranker
+```
+
+**完全离线启动建议**
+
+如果服务器完全不能访问 Hugging Face，最好让 TEI 直接使用本地快照路径，避免每次启动探测远程 ONNX 文件：
+
+```
+NETSEC_RERANKER_MODEL=/data/models--BAAI--bge-reranker-v2-m3/snapshots/953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e
+```
+
+将这行写入服务器的：
+
+```
+runtime/secrets/knowledge-stack.env
+```
+
+然后强制重建：
+
+```
+docker compose \
+  --env-file runtime/secrets/knowledge-stack.env \
+  -f deploy/compose/knowledge-stack.yaml \
+  up -d --force-recreate reranker
+```
+
+这样 TEI 直接读取迁移过来的本地 `safetensors` 权重，不依赖 Hugging Face。
+
+最终验证：
+
+```
+curl -sS -o /dev/null \
+  -w 'TEI health: HTTP %{http_code}\n' \
+  http://127.0.0.1:8081/health
+
+curl -fsS -X POST http://127.0.0.1:8081/rerank \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "query":"security knowledge",
+    "texts":["security testing guidance","cooking recipe"],
+    "truncate":true
+  }' | jq
+```
+
+迁移过程中不要执行 `docker compose down -v`。该命令会删除 TEI 缓存以及 Knowledge Stack 的其他命名卷。
+
 ## 15. Knowledge 服务健康检查
 
 ```bash
@@ -919,6 +1203,46 @@ curl -fsS -X POST http://127.0.0.1:8000/knowledge/maintenance:run | jq
 ### 22.1 之前导入失败时如何恢复
 
 不要把所有异常都当成“清空重导”。先在 Web Knowledge 文档库查看 document、version、ingestion job 和 replication 状态，再按下面三种情况处理。
+
+**文档和 chunk 已完成，OpenSearch 成功，但 pgvector 或 Neo4j 降级**
+
+这是投影恢复，不是重新导入。保留原始对象、28 个 document/version、现有 chunk、OpenSearch 索引和所有数据卷。更新代码后执行：
+
+```bash
+cd ~/netsec
+source .venv/bin/activate
+python -m pip install -e .
+
+bash deploy/scripts/kali/bootstrap-knowledge-stack.sh configure "$PWD"
+bash deploy/scripts/kali/bootstrap-knowledge-stack.sh migrate "$PWD"
+
+# 按本机采用的启动方式重启控制面，然后确认新进程已加载配置
+curl -fsS http://127.0.0.1:8000/health | jq
+```
+
+`configure` 会把 Ollama 调整为 8 条初始批次、180 秒超时；运行时仍会在批次超时时自动二分。`migrate` 会保留现有表和 pgvector 数据，并增加 embedding 输入指纹字段。重启后执行一次新 generation 的 reindex：
+
+```bash
+curl -fsS -X POST http://127.0.0.1:8000/knowledge:reindex \
+  -H 'Content-Type: application/json' \
+  -d '{"actor_id":"operator","reason":"resume vector and graph projections after backend repair"}' | jq
+```
+
+向量按成功批次立即提交。中途再次超时或进程中断时，已经写入的向量不会清空；下一次 reindex 会按 provider、model 和完整 embedding 输入指纹复用，只补剩余 chunk。另开终端可查看最近运行的进度：
+
+```bash
+watch -n 5 'curl -fsS http://127.0.0.1:8000/knowledge/index-runs | jq ".index_runs[0] | {index_id,chunk_count,embedding_count,vector:.metadata.vector_index,graph:.metadata.replication.knowledge_graph}"'
+```
+
+最终必须同时满足：
+
+- `embedding_count == chunk_count`。
+- `metadata.vector_index.status == "synced"`。
+- `metadata.vector_index.resumable == false`。
+- `metadata.replication.search_index.status == "synced"`。
+- `metadata.replication.knowledge_graph.status == "synced"`。
+
+旧的 failed index run 保留为审计记录，不需要删除。Neo4j 修复后的 reindex 会从权威 SQL 图记录替换投影；不要手工复制 SQL 图表到 Neo4j。
 
 **只有个别文档解析、Embedding 或投影失败**
 

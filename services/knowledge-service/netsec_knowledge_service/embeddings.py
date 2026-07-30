@@ -4,7 +4,7 @@ import hashlib
 import math
 import os
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
@@ -27,8 +27,8 @@ class KnowledgeEmbeddingConfig(BaseModel):
     api_path: str | None = None
     auth_env: str | None = None
     dimension: int = Field(default=1024, ge=8, le=8192)
-    batch_size: int = Field(default=32, ge=1, le=256)
-    timeout_seconds: float = Field(default=30.0, ge=1.0, le=300.0)
+    batch_size: int = Field(default=8, ge=1, le=256)
+    timeout_seconds: float = Field(default=180.0, ge=1.0, le=300.0)
     max_retries: int = Field(default=2, ge=0, le=5)
     normalize: bool = True
 
@@ -47,6 +47,22 @@ class KnowledgeEmbeddingProvider(Protocol):
     dimension: int
 
     def embed_texts(self, texts: Sequence[str]) -> tuple[tuple[float, ...], ...]: ...
+
+
+@dataclass(frozen=True)
+class EmbeddingBatch:
+    offset: int
+    vectors: tuple[tuple[float, ...], ...]
+
+
+class EmbeddingBatchError(RuntimeError):
+    """Identify the smallest embedding batch that could not be processed."""
+
+    def __init__(self, *, offset: int, batch_size: int, cause: Exception) -> None:
+        self.offset = offset
+        self.batch_size = batch_size
+        self.cause = cause
+        super().__init__(f"embedding batch failed at offset {offset} (size={batch_size}): {cause}")
 
 
 @dataclass(frozen=True)
@@ -186,16 +202,67 @@ def batched_embeddings(
 ) -> tuple[tuple[float, ...], ...]:
     if batch_size <= 0:
         raise ValueError("batch_size must be positive")
-    vectors: list[tuple[float, ...]] = []
-    for offset in range(0, len(texts), batch_size):
-        batch = tuple(texts[offset : offset + batch_size])
-        vectors.extend(provider.embed_texts(batch))
+    vectors = [
+        vector
+        for batch in iter_batched_embeddings(provider, texts, batch_size=batch_size)
+        for vector in batch.vectors
+    ]
     if len(vectors) != len(texts):
         raise RuntimeError(f"embedding provider returned {len(vectors)} vector(s) for {len(texts)} text(s)")
     dimensions = {len(vector) for vector in vectors}
     if len(dimensions) > 1:
         raise RuntimeError(f"embedding provider returned inconsistent dimensions: {sorted(dimensions)}")
     return tuple(vectors)
+
+
+def iter_batched_embeddings(
+    provider: KnowledgeEmbeddingProvider,
+    texts: Sequence[str],
+    *,
+    batch_size: int = 32,
+) -> Iterator[EmbeddingBatch]:
+    """Yield validated vectors while adaptively reducing batches that time out.
+
+    Successful sub-batches are yielded before later work begins, allowing the
+    caller to persist progress. A failed single item is reported with its exact
+    offset so the next index run can resume from committed vectors.
+    """
+
+    if batch_size <= 0:
+        raise ValueError("batch_size must be positive")
+    expected_dimension: int | None = None
+    for offset in range(0, len(texts), batch_size):
+        batch = tuple(texts[offset : offset + batch_size])
+        for embedded in _embed_adaptive(provider, batch, offset=offset):
+            dimensions = {len(vector) for vector in embedded.vectors}
+            if len(dimensions) > 1:
+                raise RuntimeError(f"embedding provider returned inconsistent dimensions: {sorted(dimensions)}")
+            dimension = next(iter(dimensions), 0)
+            if expected_dimension is None:
+                expected_dimension = dimension
+            elif dimension != expected_dimension:
+                raise RuntimeError(f"embedding provider dimension changed from {expected_dimension} to {dimension}")
+            yield embedded
+
+
+def _embed_adaptive(
+    provider: KnowledgeEmbeddingProvider,
+    texts: tuple[str, ...],
+    *,
+    offset: int,
+) -> Iterator[EmbeddingBatch]:
+    try:
+        vectors = provider.embed_texts(texts)
+        if len(vectors) != len(texts):
+            raise RuntimeError(f"embedding provider returned {len(vectors)} vector(s) for {len(texts)} text(s)")
+        yield EmbeddingBatch(offset=offset, vectors=vectors)
+        return
+    except Exception as exc:
+        if len(texts) <= 1:
+            raise EmbeddingBatchError(offset=offset, batch_size=len(texts), cause=exc) from exc
+    midpoint = len(texts) // 2
+    yield from _embed_adaptive(provider, texts[:midpoint], offset=offset)
+    yield from _embed_adaptive(provider, texts[midpoint:], offset=offset + midpoint)
 
 
 def cosine_similarity(left: Sequence[float], right: Sequence[float]) -> float:

@@ -439,40 +439,14 @@ class KnowledgeCatalogStore:
         if self.embedding_provider is None:
             embedding_replication = {"status": "disabled", "chunk_count": 0}
         else:
-            try:
-                reusable_embeddings = (
-                    self.sql_store.reusable_embeddings(
-                        documents,
-                        provider=self.embedding_provider.provider_name,
-                        model=self.embedding_provider.model,
-                    )
-                    if self.sql_store is not None
-                    else {}
-                )
-                embeddings = _build_embedding_map(
-                    documents,
-                    self.embedding_provider,
-                    batch_size=self.embedding_batch_size,
-                    existing=reusable_embeddings,
-                )
-                embedding_replication = {
-                    "status": "synced",
-                    "chunk_count": len(embeddings),
-                    "reused_chunk_count": len(reusable_embeddings),
-                    "embedded_chunk_count": max(0, len(embeddings) - len(reusable_embeddings)),
-                    "provider": self.embedding_provider.provider_name,
-                    "model": self.embedding_provider.model,
-                    "dimension": len(next(iter(embeddings.values()), [])),
-                }
-            except Exception as exc:
-                embedding_replication = {
-                    "status": "failed",
-                    "chunk_count": 0,
-                    "provider": self.embedding_provider.provider_name,
-                    "model": self.embedding_provider.model,
-                    "error_type": type(exc).__name__,
-                    "message": str(exc)[:500],
-                }
+            embedding_replication = {
+                "status": "building",
+                "chunk_count": 0,
+                "expected_chunk_count": chunk_count,
+                "provider": self.embedding_provider.provider_name,
+                "model": self.embedding_provider.model,
+                "resumable": True,
+            }
         payload: dict[str, Any] = {
             "schema_version": "v2.knowledge_index/1",
             "generated_at": generated_at.isoformat(),
@@ -498,7 +472,7 @@ class KnowledgeCatalogStore:
                 backend="file_registry",
                 embedding_provider_name=self.embedding_provider.provider_name if self.embedding_provider else None,
                 embedding_model=self.embedding_provider.model if self.embedding_provider else None,
-                embeddings=embeddings,
+                embeddings=None,
                 embedding_batch_size=self.embedding_batch_size,
                 index_snapshot_path=self.index_snapshot_path,
                 extra_metadata={
@@ -512,6 +486,43 @@ class KnowledgeCatalogStore:
                     "vector_index": embedding_replication,
                 },
             )
+        if self.embedding_provider is not None:
+            if self.sql_store is not None and sql_response is not None and sql_response.index_id:
+                embedding_replication = self.sql_store.sync_embeddings(
+                    documents,
+                    provider=self.embedding_provider,
+                    batch_size=self.embedding_batch_size,
+                    index_id=sql_response.index_id,
+                )
+            else:
+                try:
+                    embeddings = _build_embedding_map(
+                        documents,
+                        self.embedding_provider,
+                        batch_size=self.embedding_batch_size,
+                    )
+                    embedding_replication = {
+                        "status": "synced",
+                        "chunk_count": len(embeddings),
+                        "expected_chunk_count": chunk_count,
+                        "reused_chunk_count": 0,
+                        "embedded_chunk_count": len(embeddings),
+                        "provider": self.embedding_provider.provider_name,
+                        "model": self.embedding_provider.model,
+                        "dimension": len(next(iter(embeddings.values()), [])),
+                        "resumable": False,
+                    }
+                except Exception as exc:
+                    embedding_replication = {
+                        "status": "failed",
+                        "chunk_count": 0,
+                        "expected_chunk_count": chunk_count,
+                        "provider": self.embedding_provider.provider_name,
+                        "model": self.embedding_provider.model,
+                        "resumable": False,
+                        "error_type": type(exc).__name__,
+                        "message": str(exc)[:500],
+                    }
         generation_id = (
             sql_response.index_id
             if sql_response is not None and sql_response.index_id

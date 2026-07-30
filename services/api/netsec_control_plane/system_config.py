@@ -51,8 +51,8 @@ class EmbeddingConfigDocument(BaseModel):
     api_path: str | None = None
     auth_env: str | None = None
     dimension: int = Field(default=1024, ge=8, le=8192)
-    batch_size: int = Field(default=32, ge=1, le=256)
-    timeout_seconds: float = Field(default=30.0, ge=1.0, le=300.0)
+    batch_size: int = Field(default=8, ge=1, le=256)
+    timeout_seconds: float = Field(default=180.0, ge=1.0, le=300.0)
     max_retries: int = Field(default=2, ge=0, le=5)
     normalize: bool = True
 

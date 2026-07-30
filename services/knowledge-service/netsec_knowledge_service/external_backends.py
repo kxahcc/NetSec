@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 import re
 from typing import Any, Literal, Sequence
 
@@ -290,14 +291,19 @@ class Neo4jKnowledgeGraph:
                         "UNWIND $rows AS row "
                         "MERGE (entity:KnowledgeEntity {entity_id: row.entity_id}) "
                         "SET entity.entity_type=row.entity_type, entity.name=row.name, entity.aliases=row.aliases, "
-                        "entity.metadata=row.metadata, entity.index_generation=$generation_id",
+                        "entity.metadata_json=row.metadata_json, entity.index_generation=$generation_id",
                         rows=[
                             {
                                 "entity_id": entity.entity_id,
                                 "entity_type": entity.entity_type,
                                 "name": entity.name,
                                 "aliases": list(entity.aliases),
-                                "metadata": entity.metadata,
+                                "metadata_json": json.dumps(
+                                    entity.metadata,
+                                    ensure_ascii=False,
+                                    sort_keys=True,
+                                    separators=(",", ":"),
+                                ),
                             }
                             for entity in records.entities
                         ],
@@ -337,7 +343,7 @@ class Neo4jKnowledgeGraph:
                         "MERGE (subject)-[relation:KNOWLEDGE_RELATION {relation_id: row.relation_id}]->(object) "
                         "SET relation.predicate=row.predicate, relation.confidence=row.confidence, "
                         "relation.source_id=row.source_id, relation.version=row.version, relation.chunk_id=row.chunk_id, "
-                        "relation.provenance=row.provenance, relation.index_generation=$generation_id",
+                        "relation.provenance_json=row.provenance_json, relation.index_generation=$generation_id",
                         rows=[
                             {
                                 "relation_id": relation.relation_id,
@@ -348,7 +354,12 @@ class Neo4jKnowledgeGraph:
                                 "source_id": relation.source_id,
                                 "version": relation.version,
                                 "chunk_id": relation.chunk_id,
-                                "provenance": relation.provenance,
+                                "provenance_json": json.dumps(
+                                    relation.provenance,
+                                    ensure_ascii=False,
+                                    sort_keys=True,
+                                    separators=(",", ":"),
+                                ),
                             }
                             for relation in records.relations
                         ],

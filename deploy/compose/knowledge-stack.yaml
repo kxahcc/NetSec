@@ -72,8 +72,27 @@ services:
       - ${NETSEC_RERANKER_MODEL:-BAAI/bge-reranker-v2-m3}
       - --port
       - "80"
+      - --tokenization-workers
+      - "2"
+      - --max-concurrent-requests
+      - "16"
+      - --max-batch-tokens
+      - "8192"
+      - --max-batch-requests
+      - "4"
+      - --max-client-batch-size
+      - "8"
     ports:
       - "127.0.0.1:8081:80"
+    environment:
+      HTTP_PROXY: ${NETSEC_TEI_HTTP_PROXY:-}
+      HTTPS_PROXY: ${NETSEC_TEI_HTTPS_PROXY:-}
+      NO_PROXY: ${NETSEC_TEI_NO_PROXY:-127.0.0.1,localhost,postgres,opensearch,neo4j}
+      HF_ENDPOINT: ${NETSEC_TEI_HF_ENDPOINT:-https://huggingface.co}
+      HF_TOKEN: ${NETSEC_TEI_HF_TOKEN:-}
+      HF_HUB_OFFLINE: ${NETSEC_TEI_HF_HUB_OFFLINE:-0}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - netsec-tei-cache:/data
 

@@ -1,19 +1,22 @@
 from __future__ import annotations
 
+import hashlib
 from collections import Counter
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 from sqlalchemy import create_engine, delete, insert, select, text, update
+from sqlalchemy.dialects.postgresql import insert as postgresql_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import Engine
 
-from .embeddings import KnowledgeEmbeddingProvider, batched_embeddings
+from .embeddings import EmbeddingBatchError, KnowledgeEmbeddingProvider, batched_embeddings, iter_batched_embeddings
 from .graph import (
     GraphCandidateRecord,
     GraphEntityRecord,
-    GraphIndexRecords,
     GraphMentionRecord,
     GraphRelationRecord,
     expand_graph_records,
@@ -167,6 +170,7 @@ class KnowledgeSqlCatalogStore:
             for records in graph_records
             for relation in records.relations
         }
+        current_source_ids = {source.source_id for source, _chunks in documents}
         if embedding_backend is not None:
             embeddings = _build_embedding_map(
                 documents,
@@ -185,7 +189,14 @@ class KnowledgeSqlCatalogStore:
             conn.execute(delete(knowledge_graph_relations))
             conn.execute(delete(knowledge_graph_mentions))
             conn.execute(delete(knowledge_graph_entities))
-            conn.execute(delete(knowledge_embeddings))
+            if current_source_ids:
+                conn.execute(
+                    delete(knowledge_embeddings).where(
+                        knowledge_embeddings.c.source_id.not_in(current_source_ids)
+                    )
+                )
+            else:
+                conn.execute(delete(knowledge_embeddings))
             conn.execute(delete(knowledge_chunks))
             conn.execute(delete(knowledge_sources))
             if graph_entities:
@@ -278,16 +289,28 @@ class KnowledgeSqlCatalogStore:
                     if embeddings is not None:
                         embedding = embeddings.get((source.source_id, source.version, chunk.chunk_id))
                     if embedding is not None:
+                        provider_name = embedding_provider_name or "unknown"
+                        model_name = embedding_model or "unknown"
+                        conn.execute(
+                            delete(knowledge_embeddings).where(
+                                knowledge_embeddings.c.source_id == source.source_id,
+                                knowledge_embeddings.c.version == source.version,
+                                knowledge_embeddings.c.chunk_id == chunk.chunk_id,
+                                knowledge_embeddings.c.provider == provider_name,
+                                knowledge_embeddings.c.model == model_name,
+                            )
+                        )
                         conn.execute(
                             insert(knowledge_embeddings).values(
                                 source_id=source.source_id,
                                 version=source.version,
                                 chunk_id=chunk.chunk_id,
-                                provider=embedding_provider_name or "unknown",
-                                model=embedding_model or "unknown",
+                                provider=provider_name,
+                                model=model_name,
                                 dimension=len(embedding),
                                 content_sha256=source.content_sha256,
                                 text_sha256=chunk.text_sha256,
+                                embedding_input_sha256=_embedding_input_sha256(source, chunk),
                                 embedding_json=list(embedding),
                                 created_at=generated_at,
                             )
@@ -304,8 +327,8 @@ class KnowledgeSqlCatalogStore:
                                     "source_id": source.source_id,
                                     "version": source.version,
                                     "chunk_id": chunk.chunk_id,
-                                    "provider": embedding_provider_name or "unknown",
-                                    "model": embedding_model or "unknown",
+                                    "provider": provider_name,
+                                    "model": model_name,
                                 },
                             )
                         embedding_count += 1
@@ -374,6 +397,319 @@ class KnowledgeSqlCatalogStore:
                 knowledge_index_runs.update()
                 .where(knowledge_index_runs.c.index_id == index_id)
                 .values(metadata_json=metadata)
+            )
+
+    def sync_embeddings(
+        self,
+        documents: tuple[tuple[KnowledgeSource, tuple[KnowledgeChunk, ...]], ...],
+        *,
+        provider: KnowledgeEmbeddingProvider,
+        batch_size: int,
+        index_id: str,
+    ) -> dict[str, Any]:
+        """Resume a vector projection and commit every successful provider batch."""
+
+        descriptors = [
+            (source, chunk, _embedding_input_sha256(source, chunk), _embedding_text(source, chunk))
+            for source, chunks in documents
+            for chunk in chunks
+        ]
+        provider_name = provider.provider_name
+        model_name = provider.model
+        pgvector_storage = bool(self.schema_status().get("vector_column_available"))
+        populated_vector_keys = (
+            self._pgvector_populated_keys(provider=provider_name, model=model_name)
+            if pgvector_storage
+            else set()
+        )
+        with self.engine.connect() as conn:
+            rows = list(
+                conn.execute(
+                    select(
+                        knowledge_embeddings.c.source_id,
+                        knowledge_embeddings.c.version,
+                        knowledge_embeddings.c.chunk_id,
+                        knowledge_embeddings.c.provider,
+                        knowledge_embeddings.c.model,
+                        knowledge_embeddings.c.dimension,
+                        knowledge_embeddings.c.content_sha256,
+                        knowledge_embeddings.c.text_sha256,
+                        knowledge_embeddings.c.embedding_input_sha256,
+                    ).where(
+                        knowledge_embeddings.c.provider == provider_name,
+                        knowledge_embeddings.c.model == model_name,
+                    )
+                ).mappings()
+            )
+        exact_rows = {
+            (str(row["source_id"]), str(row["version"]), str(row["chunk_id"])): row
+            for row in rows
+        }
+        reusable_by_input: dict[tuple[str, str], Any] = {}
+        for row in rows:
+            fingerprint = str(row["embedding_input_sha256"] or "")
+            if fingerprint:
+                reusable_by_input.setdefault((str(row["source_id"]), fingerprint), row)
+
+        pending: list[tuple[KnowledgeSource, KnowledgeChunk, str, str]] = []
+        copied: list[tuple[KnowledgeSource, KnowledgeChunk, str, Sequence[float]]] = []
+        exact_reused_count = 0
+        dimension = 0
+        for source, chunk, fingerprint, embedding_text in descriptors:
+            exact = exact_rows.get((source.source_id, source.version, chunk.chunk_id))
+            if exact is not None and _embedding_row_matches(exact, source, chunk, fingerprint):
+                exact_key = (source.source_id, source.version, chunk.chunk_id)
+                if not pgvector_storage or exact_key in populated_vector_keys:
+                    exact_reused_count += 1
+                    dimension = dimension or int(exact["dimension"] or 0)
+                    continue
+                vector = self._embedding_vector_for_row(exact)
+                if vector:
+                    copied.append((source, chunk, fingerprint, vector))
+                    dimension = dimension or len(vector)
+                    continue
+            reusable = reusable_by_input.get((source.source_id, fingerprint))
+            if reusable is not None:
+                vector = self._embedding_vector_for_row(reusable)
+                if vector:
+                    copied.append((source, chunk, fingerprint, vector))
+                    dimension = dimension or len(vector)
+                    continue
+            pending.append((source, chunk, fingerprint, embedding_text))
+
+        embedded_count = 0
+        copied_persisted_count = 0
+        report_interval = max(128, batch_size * 8)
+        last_reported_count = 0
+        try:
+            if copied:
+                self._persist_embedding_records(
+                    copied,
+                    provider=provider_name,
+                    model=model_name,
+                    pgvector_storage=pgvector_storage,
+                )
+                copied_persisted_count = len(copied)
+            texts = [item[3] for item in pending]
+            for batch in iter_batched_embeddings(provider, texts, batch_size=batch_size):
+                batch_descriptors = pending[batch.offset : batch.offset + len(batch.vectors)]
+                records = [
+                    (source, chunk, fingerprint, vector)
+                    for (source, chunk, fingerprint, _text), vector in zip(
+                        batch_descriptors,
+                        batch.vectors,
+                        strict=True,
+                    )
+                ]
+                self._persist_embedding_records(
+                    records,
+                    provider=provider_name,
+                    model=model_name,
+                    pgvector_storage=pgvector_storage,
+                )
+                embedded_count += len(records)
+                if batch.vectors:
+                    dimension = dimension or len(batch.vectors[0])
+                if embedded_count - last_reported_count >= report_interval:
+                    self._update_index_run_embedding_state(
+                        index_id,
+                        {
+                            "status": "building",
+                            "chunk_count": exact_reused_count + copied_persisted_count + embedded_count,
+                            "expected_chunk_count": len(descriptors),
+                            "reused_chunk_count": exact_reused_count + copied_persisted_count,
+                            "embedded_chunk_count": embedded_count,
+                            "provider": provider_name,
+                            "model": model_name,
+                            "dimension": dimension,
+                            "resumable": True,
+                        },
+                    )
+                    last_reported_count = embedded_count
+        except Exception as exc:
+            completed = exact_reused_count + copied_persisted_count + embedded_count
+            state: dict[str, Any] = {
+                "status": "failed",
+                "chunk_count": completed,
+                "expected_chunk_count": len(descriptors),
+                "reused_chunk_count": exact_reused_count + copied_persisted_count,
+                "embedded_chunk_count": embedded_count,
+                "provider": provider_name,
+                "model": model_name,
+                "dimension": dimension,
+                "resumable": True,
+                "error_type": type(exc).__name__,
+                "message": str(exc)[:500],
+            }
+            if isinstance(exc, EmbeddingBatchError):
+                state.update(
+                    {
+                        "failed_batch_offset": exc.offset,
+                        "failed_batch_size": exc.batch_size,
+                    }
+                )
+            self._update_index_run_embedding_state(index_id, state)
+            return state
+
+        completed = exact_reused_count + copied_persisted_count + embedded_count
+        state = {
+            "status": "synced" if completed == len(descriptors) else "failed",
+            "chunk_count": completed,
+            "expected_chunk_count": len(descriptors),
+            "reused_chunk_count": exact_reused_count + copied_persisted_count,
+            "embedded_chunk_count": embedded_count,
+            "provider": provider_name,
+            "model": model_name,
+            "dimension": dimension,
+            "resumable": completed != len(descriptors),
+        }
+        self._update_index_run_embedding_state(index_id, state)
+        return state
+
+    def _embedding_vector_for_row(self, row: Any) -> list[float]:
+        with self.engine.connect() as conn:
+            vector = conn.execute(
+                select(knowledge_embeddings.c.embedding_json).where(
+                    knowledge_embeddings.c.source_id == row["source_id"],
+                    knowledge_embeddings.c.version == row["version"],
+                    knowledge_embeddings.c.chunk_id == row["chunk_id"],
+                    knowledge_embeddings.c.provider == row["provider"],
+                    knowledge_embeddings.c.model == row["model"],
+                )
+            ).scalar_one_or_none()
+        return [float(item) for item in vector] if isinstance(vector, list) else []
+
+    def _pgvector_populated_keys(self, *, provider: str, model: str) -> set[tuple[str, str, str]]:
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                text(
+                    "SELECT source_id, version, chunk_id FROM netsec_knowledge_embeddings "
+                    "WHERE provider = :provider AND model = :model AND embedding_vector IS NOT NULL"
+                ),
+                {"provider": provider, "model": model},
+            ).mappings()
+            return {
+                (str(row["source_id"]), str(row["version"]), str(row["chunk_id"]))
+                for row in rows
+            }
+
+    def _persist_embedding_records(
+        self,
+        records: Sequence[tuple[KnowledgeSource, KnowledgeChunk, str, Sequence[float]]],
+        *,
+        provider: str,
+        model: str,
+        pgvector_storage: bool,
+    ) -> None:
+        generated_at = _utc_now()
+        payloads = [
+            {
+                "source_id": source.source_id,
+                "version": source.version,
+                "chunk_id": chunk.chunk_id,
+                "provider": provider,
+                "model": model,
+                "dimension": len(vector),
+                "content_sha256": source.content_sha256,
+                "text_sha256": chunk.text_sha256,
+                "embedding_input_sha256": fingerprint,
+                "embedding_json": [float(item) for item in vector],
+                "created_at": generated_at,
+            }
+            for source, chunk, fingerprint, vector in records
+        ]
+        if not payloads:
+            return
+        with self.engine.begin() as conn:
+            dialect = self.engine.dialect.name.lower()
+            if dialect == "postgresql":
+                statement = postgresql_insert(knowledge_embeddings).values(payloads)
+                statement = statement.on_conflict_do_update(
+                    index_elements=["source_id", "version", "chunk_id", "provider", "model"],
+                    set_={
+                        column: getattr(statement.excluded, column)
+                        for column in (
+                            "dimension",
+                            "content_sha256",
+                            "text_sha256",
+                            "embedding_input_sha256",
+                            "embedding_json",
+                            "created_at",
+                        )
+                    },
+                )
+                conn.execute(statement)
+            elif dialect == "sqlite":
+                statement = sqlite_insert(knowledge_embeddings).values(payloads)
+                statement = statement.on_conflict_do_update(
+                    index_elements=["source_id", "version", "chunk_id", "provider", "model"],
+                    set_={
+                        column: getattr(statement.excluded, column)
+                        for column in (
+                            "dimension",
+                            "content_sha256",
+                            "text_sha256",
+                            "embedding_input_sha256",
+                            "embedding_json",
+                            "created_at",
+                        )
+                    },
+                )
+                conn.execute(statement)
+            else:
+                for payload in payloads:
+                    conn.execute(
+                        delete(knowledge_embeddings).where(
+                            knowledge_embeddings.c.source_id == payload["source_id"],
+                            knowledge_embeddings.c.version == payload["version"],
+                            knowledge_embeddings.c.chunk_id == payload["chunk_id"],
+                            knowledge_embeddings.c.provider == provider,
+                            knowledge_embeddings.c.model == model,
+                        )
+                    )
+                    conn.execute(insert(knowledge_embeddings).values(**payload))
+            if pgvector_storage:
+                conn.execute(
+                    text(
+                        "UPDATE netsec_knowledge_embeddings SET embedding_vector = CAST(:vector AS vector) "
+                        "WHERE source_id = :source_id AND version = :version AND chunk_id = :chunk_id "
+                        "AND provider = :provider AND model = :model"
+                    ),
+                    [
+                        {
+                            "vector": _pgvector_literal(vector),
+                            "source_id": source.source_id,
+                            "version": source.version,
+                            "chunk_id": chunk.chunk_id,
+                            "provider": provider,
+                            "model": model,
+                        }
+                        for source, chunk, _fingerprint, vector in records
+                    ],
+                )
+
+    def _update_index_run_embedding_state(self, index_id: str, state: dict[str, Any]) -> None:
+        with self.engine.begin() as conn:
+            row = conn.execute(
+                select(knowledge_index_runs.c.metadata_json).where(knowledge_index_runs.c.index_id == index_id)
+            ).mappings().one_or_none()
+            if row is None:
+                raise KeyError(f"unknown knowledge index run {index_id}")
+            metadata = dict(row["metadata_json"] or {})
+            metadata.update(
+                {
+                    "embedding_status": "built" if state["status"] == "synced" else state["status"],
+                    "embedding_dimension": int(state.get("dimension") or 0),
+                    "vector_index": state,
+                }
+            )
+            conn.execute(
+                update(knowledge_index_runs)
+                .where(knowledge_index_runs.c.index_id == index_id)
+                .values(
+                    embedding_count=int(state.get("chunk_count") or 0),
+                    metadata_json=metadata,
+                )
             )
 
     def save_retrieval_evaluation(
@@ -1445,6 +1781,27 @@ def _embedding_text(source: KnowledgeSource, chunk: KnowledgeChunk) -> str:
             chunk.text,
         )
         if part
+    )
+
+
+def _embedding_input_sha256(source: KnowledgeSource, chunk: KnowledgeChunk) -> str:
+    return hashlib.sha256(_embedding_text(source, chunk).encode("utf-8")).hexdigest()
+
+
+def _embedding_row_matches(
+    row: Any,
+    source: KnowledgeSource,
+    chunk: KnowledgeChunk,
+    fingerprint: str,
+) -> bool:
+    stored_fingerprint = str(row["embedding_input_sha256"] or "")
+    if stored_fingerprint:
+        return stored_fingerprint == fingerprint
+    # Pre-v6 rows have no input fingerprint. Only reuse an exact document and
+    # chunk hash; cross-version reuse requires the new full-input fingerprint.
+    return (
+        str(row["content_sha256"]) == source.content_sha256
+        and str(row["text_sha256"]) == chunk.text_sha256
     )
 
 

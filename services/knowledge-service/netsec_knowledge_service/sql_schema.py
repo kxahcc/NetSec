@@ -24,7 +24,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.engine import Engine
 
-KNOWLEDGE_SQL_SCHEMA_VERSION = "netsec-knowledge/5"
+KNOWLEDGE_SQL_SCHEMA_VERSION = "netsec-knowledge/6"
 
 knowledge_sql_metadata = MetaData()
 
@@ -79,6 +79,7 @@ knowledge_embeddings = Table(
     Column("dimension", Integer, nullable=False),
     Column("content_sha256", String(64), nullable=False),
     Column("text_sha256", String(64), nullable=False),
+    Column("embedding_input_sha256", String(64), nullable=True),
     Column("embedding_json", JSON, nullable=True),
     Column("created_at", DateTime(timezone=True), nullable=False),
     PrimaryKeyConstraint("source_id", "version", "chunk_id", "provider", "model"),
@@ -256,6 +257,7 @@ knowledge_retrieval_evaluations = Table(
 def initialize_knowledge_schema(engine_or_url: Engine | str) -> Engine:
     engine = create_engine(engine_or_url, future=True) if isinstance(engine_or_url, str) else engine_or_url
     knowledge_sql_metadata.create_all(engine)
+    _ensure_embedding_input_hash_column(engine)
     with engine.begin() as conn:
         current_version = conn.execute(
             select(knowledge_metadata.c.value).where(knowledge_metadata.c.key == "schema_version")
@@ -267,11 +269,13 @@ def initialize_knowledge_schema(engine_or_url: Engine | str) -> Engine:
             "netsec-knowledge/2",
             "netsec-knowledge/3",
             "netsec-knowledge/4",
+            "netsec-knowledge/5",
         }:
             # create_all above is idempotent. v2 added graph projection tables;
             # v3 added document/version ingestion and outbox lifecycle tables;
             # v4 adds the graph-candidate audit lane; v5 adds persisted
-            # offline retrieval evaluation records.
+            # offline retrieval evaluation records; v6 adds an exact
+            # embedding-input fingerprint for safe resumable reuse.
             conn.execute(
                 update(knowledge_metadata)
                 .where(knowledge_metadata.c.key == "schema_version")
@@ -293,6 +297,29 @@ def initialize_knowledge_schema(engine_or_url: Engine | str) -> Engine:
                 knowledge_metadata.insert().values(key="last_initialized_at", value=_utc_now().isoformat())
             )
     return engine
+
+
+def _ensure_embedding_input_hash_column(engine: Engine) -> None:
+    """Add the resumable embedding fingerprint to databases created before v6."""
+
+    dialect = engine.dialect.name.lower()
+    if dialect == "postgresql":
+        columns, _indexes = _postgresql_embedding_schema_state(engine)
+        present = "embedding_input_sha256" in columns
+    else:
+        present = "embedding_input_sha256" in {
+            str(column["name"])
+            for column in inspect(engine).get_columns(knowledge_embeddings.name)
+        }
+    if present:
+        return
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                f"ALTER TABLE {knowledge_embeddings.name} "
+                "ADD COLUMN embedding_input_sha256 VARCHAR(64)"
+            )
+        )
 
 
 def knowledge_schema_status(engine: Engine) -> dict[str, Any]:
