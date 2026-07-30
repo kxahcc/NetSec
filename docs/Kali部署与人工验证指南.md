@@ -951,6 +951,169 @@ curl -fsS http://127.0.0.1:8000/system/status | jq
 curl -fsS http://127.0.0.1:8000/tool-inventory | jq '.metrics, .warnings'
 ```
 
+### 16.1 Kali 关机重启后的恢复
+
+首次 bootstrap 完成后，日常开机不需要重新执行环境安装、Knowledge bootstrap、MCP bootstrap、migration、CyberStrike 导入或完整 reindex。各部分的重启行为如下：
+
+| 组件 | 默认重启行为 | 日常操作 |
+| --- | --- | --- |
+| Docker daemon | 安装阶段已执行 `systemctl enable --now docker`，随 Kali 启动 | 通常无需操作 |
+| PostgreSQL/pgvector | Compose 使用 `restart: unless-stopped` | Docker 启动后自动恢复已有数据卷 |
+| OpenSearch | Compose 使用 `restart: unless-stopped` | 自动恢复已有索引和 alias |
+| Neo4j | Compose 使用 `restart: unless-stopped` | 自动恢复已有图投影 |
+| TEI Reranker | Compose 使用 `restart: unless-stopped` | 自动加载 `netsec-tei-cache` 中的模型，CPU 预热需要时间 |
+| Ollama/bge-m3 | 安装阶段已启用 `ollama.service` | 自动启动并复用已下载模型 |
+| 控制面/API/Web | 首轮指南使用前台进程，不是 systemd 服务 | 每次 Kali 重启后手动执行一次启动命令 |
+| embedded Agent Worker | 属于控制面进程 | 随控制面启动，不单独启动 |
+| Knowledge maintenance daemon | 属于控制面进程 | 随控制面启动，不单独启动 |
+| MCP stdio 服务器 | 由 MCP runtime 按需拉起 | 不单独常驻，也不需要重新 bootstrap |
+| Windows SSH tunnel | 连接会随关机断开 | Kali 启动后重新建立 tunnel |
+
+正常开机后先检查自动服务：
+
+```bash
+cd ~/netsec
+
+systemctl is-active docker ollama
+
+docker compose \
+  --env-file runtime/secrets/knowledge-stack.env \
+  -f deploy/compose/knowledge-stack.yaml ps
+```
+
+如果四个 Compose 服务均为 `running`/`healthy`，只需启动控制面：
+
+```bash
+cd ~/netsec
+source .venv/bin/activate
+python -m netsec_control_plane --host 127.0.0.1 --port 8000
+```
+
+该命令同时提供 API、`/app/` Web、SSE/WebSocket、embedded Agent Worker 和 Knowledge maintenance daemon，不需要再单独启动 Web dev server 或 Agent Worker。建议首轮实机验证继续在前台或 tmux 中运行，以便直接看到异常：
+
+```bash
+tmux new -s netsec
+cd ~/netsec
+source .venv/bin/activate
+python -m netsec_control_plane --host 127.0.0.1 --port 8000
+```
+
+tmux 中使用 `Ctrl+B`、再按 `D` 可退出但保持进程运行；重新进入使用：
+
+```bash
+tmux attach -t netsec
+```
+
+Kali 关机后 tmux 会话不会保留，因此下次开机仍需重新执行控制面启动命令。控制面启动后会从 PostgreSQL 和 runtime 配置恢复会话、任务、Gate、checkpoint、报告、Knowledge 与 Skill 状态；不会重新执行已经完成的 Agent 节点。
+
+最后从 Windows 重新建立 SSH tunnel：
+
+```powershell
+ssh -L 8000:127.0.0.1:8000 kali@<KALI_IP>
+```
+
+访问 `http://127.0.0.1:8000/app/`。
+
+### 16.2 自动服务没有恢复时
+
+如果 Docker 已启动，但 Compose 服务没有运行，先检查它们是否曾被手工 `stop`：
+
+```bash
+docker compose \
+  --env-file runtime/secrets/knowledge-stack.env \
+  -f deploy/compose/knowledge-stack.yaml ps -a
+```
+
+`restart: unless-stopped` 不会自动恢复曾被操作员明确停止的容器。此时使用下面的幂等启动命令，不需要重跑 bootstrap：
+
+```bash
+docker compose \
+  --env-file runtime/secrets/knowledge-stack.env \
+  -f deploy/compose/knowledge-stack.yaml up -d
+```
+
+如果 Ollama 没有启动：
+
+```bash
+sudo systemctl start ollama
+sudo systemctl status ollama --no-pager
+```
+
+如果 Docker 没有启动：
+
+```bash
+sudo systemctl start docker
+sudo systemctl status docker --no-pager
+```
+
+服务恢复后只做健康检查，不要因此重新导入 Knowledge：
+
+```bash
+curl -fsS http://127.0.0.1:11434/api/version | jq
+curl -fsS 'http://127.0.0.1:9200/_cluster/health?pretty'
+curl -fsS -o /dev/null -w 'TEI HTTP %{http_code}\n' http://127.0.0.1:8081/health
+curl -fsS http://127.0.0.1:8000/health | jq
+```
+
+TEI 开机后需要重新把模型加载到内存，短时间内处于 `starting` 不代表模型丢失。查看启动日志：
+
+```bash
+docker compose \
+  --env-file runtime/secrets/knowledge-stack.env \
+  -f deploy/compose/knowledge-stack.yaml logs -f --tail=100 reranker
+```
+
+### 16.3 哪些操作不是日常启动步骤
+
+下面的操作只在对应条件出现时执行：
+
+| 操作 | 需要执行的条件 |
+| --- | --- |
+| `bootstrap-v2-control-plane.sh` | 首次部署，或 Python/Node 依赖、Web 构建产物需要完整重建 |
+| `bootstrap-knowledge-stack.sh bootstrap` | 首次部署，或 Knowledge 服务配置需要重新生成和完整预检 |
+| `bootstrap-knowledge-stack.sh migrate` | Schema、pgvector 维度或 ANN 配置发生变化 |
+| `bootstrap-mcp-connectors.sh bootstrap` | 首次安装，或 MCP 包版本/默认服务器配置发生变化 |
+| `import-cyberstrike-knowledge.sh` | 首次导入，或明确需要导入新的上游版本 |
+| `/knowledge:reindex` | 文档、chunk 策略、embedding 模型、OpenSearch 或 Neo4j 投影发生变化/降级 |
+| `ollama pull bge-m3` | 首次安装、模型不存在或明确升级模型 |
+| `npm ci` / Web build | Web 依赖或前端源码发生变化 |
+
+普通关机重启不会改变 schema、模型、文档版本或索引 generation，因此不需要执行这些操作。
+
+### 16.4 日常停止、日志与状态维护
+
+正常停止控制面时在其终端按 `Ctrl+C`。控制面会在下次启动时从持久状态恢复。关机前不要求停止 Compose 容器，可以直接正常关闭 Kali；不要删除命名数据卷。
+
+常用日志命令：
+
+```bash
+# Knowledge Stack
+docker compose \
+  --env-file runtime/secrets/knowledge-stack.env \
+  -f deploy/compose/knowledge-stack.yaml logs --tail=200 postgres opensearch neo4j reranker
+
+# Docker 与 Ollama
+journalctl -u docker -n 100 --no-pager
+journalctl -u ollama -n 100 --no-pager
+```
+
+常用只读状态检查：
+
+```bash
+bash deploy/scripts/kali/bootstrap-knowledge-stack.sh status "$PWD"
+bash deploy/scripts/kali/check-tooling.sh --json | jq
+curl -fsS http://127.0.0.1:8000/system/status | jq
+curl -fsS http://127.0.0.1:8000/knowledge/index-runs | jq '.index_runs[0]'
+```
+
+如果 MCP 连接在重启后异常，先执行只读 probe，不要先重装 npm 包：
+
+```bash
+bash deploy/scripts/kali/bootstrap-mcp-connectors.sh probe "$PWD"
+```
+
+只有 probe 明确显示包缺失或配置迁移失败时，才重新运行 MCP bootstrap。
+
 ## 17. 从 Windows 浏览器访问 Web
 
 推荐从 Windows 建立 SSH tunnel：
