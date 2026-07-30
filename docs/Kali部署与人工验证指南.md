@@ -1,10 +1,72 @@
 # NetSec Agent V2 Kali 部署与人工验证指南
 
-> 适用对象：从当前 Windows 工作区直接迁移到单用户 Kali 主机或 Kali VM 进行首次完整验证
+> 适用对象：全新 Kali 部署、已有 Kali 开发环境增量升级与回归验证、验收后的日常运行维护
 >
 > 产品入口：Web UI
 >
 > CLI/脚本用途：首次安装、服务维护、诊断和自动化验证
+
+## 使用路径
+
+这份指南覆盖三个不同阶段。先确定当前场景，再按对应路径执行；不要把首次部署、版本升级和日常启动的命令混在一起运行。
+
+| 当前场景 | 应执行的路径 | 不应执行的操作 |
+| --- | --- | --- |
+| 全新 Kali，没有项目运行状态 | 路径 A：第 4～15 节完成迁移、环境和 bootstrap，跳过“已有 Kali 环境的增量升级”；第 16～25 节完成配置与数据初始化；第 26～34 节验收 | 不复制 Windows 的 `.venv`、`runtime`、密钥和数据库 |
+| Kali 已部署过，需要替换新代码并确认改动 | 路径 B：先执行“已有 Kali 环境的增量升级”，再按改动影响范围复测第 19～34 节 | 不删除 `runtime`、`knowledge/objects` 或 Docker 数据卷；不要无条件重导 Knowledge |
+| 环境已经验收，只是关机重启或日常使用 | 路径 C：只执行第 16 节运行维护和必要健康检查 | 不重跑 bootstrap、migration、MCP 安装、Knowledge 导入或 reindex |
+
+### 路径 A：全新 Kali 部署
+
+执行顺序：
+
+```text
+迁移项目文件
+  -> 安装 Kali/Python/Node/Docker/Ollama/安全工具
+  -> 完整 product bootstrap
+  -> 启动控制面和 Web
+  -> 设置模型/API Key
+  -> 验证 Knowledge/MCP/Skills
+  -> 导入 Knowledge 并建立投影
+  -> 跑完整 Agent 用户路径
+  -> 完成最终验收矩阵
+```
+
+这是唯一默认需要运行 `bootstrap-kali-product.sh` 的路径。
+
+### 路径 B：开发更新、增量升级与回归确认
+
+执行顺序：
+
+```text
+记录当前提交和运行状态
+  -> 停止控制面
+  -> 备份 runtime 配置/密钥
+  -> 只替换仓库代码和受版本控制文件
+  -> 按变更矩阵更新依赖、Compose、schema 或 MCP
+  -> 重启控制面
+  -> 做连接检查和受影响功能回归
+  -> 必要时恢复 Knowledge 投影
+  -> 更新最终验收矩阵
+```
+
+已成功导入的原始文档、document/version、chunk 和数据卷是应保留的运行状态。代码更新不等于重新部署数据库。
+
+### 路径 C：验收后的运行维护
+
+正常开机时 Docker、PostgreSQL、OpenSearch、Neo4j、TEI 和 Ollama 会自动恢复。默认只需重新启动控制面并建立 SSH tunnel。具体命令、异常恢复和日志维护统一放在第 16 节。
+
+### 命令分类
+
+| 类别 | 典型命令 | 使用频率 |
+| --- | --- | --- |
+| 首次安装 | `bootstrap-kali-product.sh`、`import-cyberstrike-knowledge.sh` | 新环境一次 |
+| 增量更新 | `pip install -e .`、Web build、Compose `up -d`、schema migration | 仅对应代码或配置发生变化时 |
+| 日常启动 | `python -m netsec_control_plane ...` | 每次 Kali 重启后一次 |
+| 日常检查 | `/health`、`system/status`、Compose `ps`、MCP `probe` | 按需 |
+| 投影恢复 | `/knowledge:reindex` | 文档、模型、chunk 策略或投影降级时 |
+
+所有路径都遵守两个原则：不要把未认证的控制面暴露到外网；不要执行 `docker compose down -v`，除非明确要永久删除 Knowledge Stack 数据。
 
 ## 1. 部署目标与边界
 
@@ -470,7 +532,7 @@ bash deploy/scripts/kali/check-tooling.sh --strict
 
 首轮可以接受少量 optional 缺失，但 required 工具、`pd-httpx` identity、Docker 和产品实际要调用的 adapter 必须正常。
 
-## 14. 一次性完整 bootstrap
+## 14. 路径 A：全新 Kali 一次性 bootstrap
 
 前置条件全部满足后：
 
@@ -542,47 +604,7 @@ find runtime/secrets -maxdepth 1 -type f -printf '%m %p\n'
 
 密钥文件应仅当前用户可读写，通常为 `600`。
 
-### 14.1 已有 Kali 部署的升级
-
-如果 Kali 已经执行过上一轮部署，不需要删除项目目录、Docker 数据卷或重新初始化数据库。推荐按下面的方式更新：
-
-1. 先停止控制面和 Web 开发进程；不要执行 `docker compose down -v`。
-2. 备份当前运行时配置和密钥：
-
-```bash
-cd ~/netsec
-cp -a runtime "../netsec-runtime-backup-$(date +%Y%m%d-%H%M%S)"
-```
-
-3. 只替换仓库代码、配置默认值、Compose、部署脚本、Knowledge 导入源和 Skills。保留 Kali 上现有的 `runtime/`、`knowledge/objects/`、`.venv/`、`apps/web/node_modules/` 和运行产物。
-4. 如果希望保留现有 Web 保存的模型、数据库或自定义 MCP 配置，先只执行代码依赖更新：
-
-```bash
-bash deploy/scripts/kali/bootstrap-v2-control-plane.sh "$PWD"
-bash deploy/scripts/kali/bootstrap-knowledge-stack.sh preflight "$PWD"
-bash deploy/scripts/kali/bootstrap-knowledge-stack.sh up "$PWD"
-bash deploy/scripts/kali/bootstrap-knowledge-stack.sh migrate "$PWD"
-bash deploy/scripts/kali/bootstrap-mcp-connectors.sh prepare "$PWD"
-bash deploy/scripts/kali/bootstrap-mcp-connectors.sh configure "$PWD"
-```
-
-重启控制面后，再执行 MCP `probe`，检查服务器级批准和工具目录。`configure` 会刷新三个内置 Connector 的命令路径并把它们置为待审核，不会删除 MCP 密钥文件。
-
-5. 如果现有部署没有需要保留的自定义后端配置，或者本轮明确要切换到当前标准 Knowledge Stack，可以直接重复执行：
-
-```bash
-bash deploy/scripts/kali/bootstrap-kali-product.sh "$PWD"
-```
-
-这个命令会复用已有镜像层、命名卷和密钥文件，并重新执行 pgvector migration；它会把 `runtime/config/system.json` 写成当前标准后端配置，因此不要在未备份的情况下使用它覆盖自定义配置。已有 `NETSEC_DATABASE_PASSWORD` 或 `NETSEC_NEO4J_PASSWORD` 不会自动改写，必须保留与已有数据卷匹配的 `runtime/secrets/knowledge-stack.env`。
-
-6. OpenSearch Compose 已由仓库版本统一维护。若 Kali 上曾手工改过 `deploy/compose/knowledge-stack.yaml`，应以仓库当前文件替换；`docker compose up -d --wait` 只重建配置发生变化的服务，不会清空数据卷。
-
-7. 代码或模型后端更新后，按第 22、23 节重新检查 CyberStrike Knowledge 的 ingestion、replication 和 reindex。已有成功导入不需要重复上传；只有导入失败或来源版本需要更新时，才按第 22.1 节清理后重导。
-
-重复执行 `ollama pull bge-m3`、TEI Compose 启动、Python 依赖安装、Web `npm ci` 和 pgvector migration 都是幂等操作。重复执行不会因为已有环境而删除数据；真正具有破坏性的操作是 `docker compose down -v`、删除 `runtime/secrets` 或直接清空 PostgreSQL/OpenSearch/Neo4j 数据卷。
-
-### 14.2 TEI Reranker 部署与恢复
+### 14.1 TEI Reranker 部署与恢复
 
 `bge-m3` 和 `bge-reranker-v2-m3` 是两个独立组件：
 
@@ -866,6 +888,171 @@ curl -fsS -X POST http://127.0.0.1:8081/rerank \
 
 迁移过程中不要执行 `docker compose down -v`。该命令会删除 TEI 缓存以及 Knowledge Stack 的其他命名卷。
 
+## 路径 B：已有 Kali 环境的增量升级
+
+这一节用于开发过程中反复替换代码、部署脚本或前端构建后确认系统仍可用。它不重新初始化已部署环境。
+
+### 升级前记录与备份
+
+先停止前台控制面，用下面的命令记录当前基线：
+
+```bash
+cd ~/netsec
+git status --short
+git log -1 --oneline
+
+docker compose \
+  --env-file runtime/secrets/knowledge-stack.env \
+  -f deploy/compose/knowledge-stack.yaml ps
+
+curl -fsS http://127.0.0.1:8000/knowledge/index-runs 2>/dev/null | jq '.index_runs[0] // {}'
+```
+
+备份 Web 管理配置和密钥：
+
+```bash
+cd ~/netsec
+cp -a runtime "../netsec-runtime-backup-$(date +%Y%m%d-%H%M%S)"
+```
+
+数据库已包含真实任务或 Knowledge 后，还应按第 33 节执行数据库与对象存储备份。`runtime` 备份不能替代 PostgreSQL 备份。
+
+### 替换范围
+
+更新仓库代码、默认配置、Compose、部署脚本、Knowledge 导入源和 Skills。保留下列 Kali 运行状态：
+
+```text
+runtime/config/
+runtime/secrets/
+runtime/state/
+knowledge/objects/
+Docker named volumes
+已发布 Experience Skills
+Evidence、报告和任务 artifacts
+```
+
+不要用 Windows 的 `runtime`、`.venv`、`node_modules` 或密钥覆盖 Kali。若采用 Git 更新，先确认本地运行配置均已被 `.gitignore` 排除；若采用 SFTP，只覆盖本轮提交涉及的受版本控制文件。
+
+### 按变更范围执行维护
+
+| 本轮变化 | 必要操作 | 通常不需要 |
+| --- | --- | --- |
+| 仅 Python 业务代码 | 保留 `.venv`，执行 `pip install -e .`，重启控制面 | 重建 Knowledge Stack、reindex |
+| `requirements.txt` 或 Python 包元数据 | 在现有 `.venv` 更新依赖并执行 `pip install -e .` | 删除并重建数据库 |
+| React/TypeScript/CSS | `npm ci`（仅 lockfile 变化时）、typecheck、production build | Knowledge migration |
+| Compose 或镜像参数 | `docker compose config` 后 `up -d` | `down -v` |
+| SQL schema、pgvector 维度或 ANN 参数 | 执行 Knowledge migration，再重启控制面 | 重新上传原始文档 |
+| Embedding 模型或 chunk 策略 | migration 后执行新的 reindex generation | 删除 document/version |
+| OpenSearch/Neo4j 投影代码 | 修复连接后执行 reindex | 清空 PostgreSQL 权威数据 |
+| MCP 包版本或默认连接器 | `prepare`、`configure`、重启控制面、`probe` | 重新安装 Knowledge Stack |
+| 普通 Skill 文件 | 刷新 Skills 目录并验证索引/懒加载 | 重启数据库 |
+| Knowledge 导入源新版本 | 通过正式 ingestion 更新，再 reindex | 清理其他来源 |
+
+常见的 Python 代码更新只需要：
+
+```bash
+cd ~/netsec
+source .venv/bin/activate
+python -m pip install -e .
+```
+
+前端源码变化时执行：
+
+```bash
+npm --prefix apps/web ci
+npm --prefix apps/web run typecheck
+npm --prefix apps/web run build
+```
+
+如果 `package-lock.json` 没有变化，可以跳过 `npm ci`，直接 typecheck 和 build。
+
+Compose 变化时先解析配置，再幂等更新容器：
+
+```bash
+docker compose \
+  --env-file runtime/secrets/knowledge-stack.env \
+  -f deploy/compose/knowledge-stack.yaml config --quiet
+
+docker compose \
+  --env-file runtime/secrets/knowledge-stack.env \
+  -f deploy/compose/knowledge-stack.yaml up -d
+```
+
+只有 schema 或向量索引配置变化时才执行：
+
+```bash
+bash deploy/scripts/kali/bootstrap-knowledge-stack.sh migrate "$PWD"
+```
+
+只有 MCP 依赖或连接器基线变化时才执行：
+
+```bash
+bash deploy/scripts/kali/bootstrap-mcp-connectors.sh prepare "$PWD"
+bash deploy/scripts/kali/bootstrap-mcp-connectors.sh configure "$PWD"
+```
+
+`configure` 会刷新默认 Connector 的可执行路径和服务器配置，但保留独立 secrets 文件。重启控制面后再执行 `probe`。
+
+不要把 `bootstrap-kali-product.sh` 当作每次更新命令。它会重新跑依赖安装、Web build、聚焦测试和标准后端配置，只适合全新环境，或操作者已经备份并明确接受当前默认配置覆盖的情况。
+
+### 重启与分层回归
+
+按第 16 节启动控制面后，先做基础健康检查：
+
+```bash
+curl -fsS http://127.0.0.1:8000/health | jq
+curl -fsS http://127.0.0.1:8000/system/status | jq
+bash deploy/scripts/kali/bootstrap-knowledge-stack.sh status "$PWD"
+```
+
+然后按影响范围验证：
+
+1. 基础层：控制面、Web、模型 live probe、工具 inventory。
+2. 组件层：只验证本轮涉及的 Knowledge、MCP、Skills、任务、Host 或报告流程。
+3. 闭环层：进入准备迁移/发布的节点时，按第 26～29 节跑完整用户路径和跨重启恢复。
+4. 验收层：更新第 34 节矩阵，记录提交、配置差异、失败项和恢复结果。
+
+组件测试按改动范围选择，不要求每次小改都在 Kali 跑全量测试：
+
+| 改动范围 | 最小自动验证 | 必要人工验证 |
+| --- | --- | --- |
+| Knowledge/RAG/图谱 | `test_knowledge_service_registry.py`、`test_deploy_assets.py` | 连接测试、reindex 状态、混合检索、citation、Neo4j 计数 |
+| MCP | `test_mcp_and_skills.py`、`test_mcp_probe.py` | server probe、工具目录可见、低风险真实调用 |
+| Skills | `test_skill_service_registry.py`、`test_mcp_and_skills.py` | 普通/索引插件发现、懒加载、强制任务加载 |
+| Agent Runtime | `test_agent_framework.py`、`test_agent_worker_daemon.py` | 会话规划、Gate、工具调用、报告闭环 |
+| Host/Handoff | `test_host_run_scheduler.py`、`test_stage_handoff_builder.py` | Stage 1 到 Host、L1～L5、Evidence Judge |
+| 控制面/API | 受影响的 `test_control_plane_*.py` | 刷新恢复、按钮反馈、状态一致性 |
+| Web | typecheck、production build、相关 Playwright 流程 | 桌面/移动视口、交互反馈、溢出和滚动 |
+| 部署脚本/Compose | `test_deploy_assets.py`、Compose `config --quiet` | 幂等升级、端口、日志和重启恢复 |
+
+示例：只改 Knowledge/RAG 时执行：
+
+```bash
+cd ~/netsec
+source .venv/bin/activate
+python -m pytest \
+  tests/unit/test_knowledge_service_registry.py \
+  tests/unit/test_deploy_assets.py \
+  -q --tb=short
+```
+
+准备进入新的迁移或发布节点时，再执行 bootstrap 脚本列出的聚焦测试集合和第 26～29 节端到端人工验收。耗时全量回归不应替代真实组件连接和用户路径验证。
+
+每次升级至少记录：
+
+```text
+升级前提交 / 升级后提交
+替换的文件或目录
+runtime/config 差异（不记录密钥值）
+执行过的 migration/reindex/MCP 操作
+自动测试命令与结果
+人工验证路径与结果
+最新 Knowledge index_id 及 vector/search/graph 状态
+未解决问题和恢复方式
+```
+
+已有 Knowledge 内容正确、仅 pgvector/OpenSearch/Neo4j 投影降级时，按第 22.1 节原地恢复。不要重新上传 28 个 CyberStrike 文档。旧 failed index run 作为审计记录保留，新 generation 达到 `vector/search/graph = synced` 后才视为恢复完成。
+
 ## 15. Knowledge 服务健康检查
 
 ```bash
@@ -922,7 +1109,9 @@ docker compose --env-file runtime/secrets/knowledge-stack.env \
 
 这些 `source` 只用于当前维护终端读取本地服务密码，产品控制面本身仍从 `runtime/secrets/system.env` 加载，不要求日常 export。
 
-## 16. 启动控制面和 Web
+## 16. 路径 C：运行、关机重启与日常维护
+
+### 16.1 启动控制面和 Web
 
 首轮在前台或 tmux 中启动，便于观察错误：
 
@@ -951,7 +1140,7 @@ curl -fsS http://127.0.0.1:8000/system/status | jq
 curl -fsS http://127.0.0.1:8000/tool-inventory | jq '.metrics, .warnings'
 ```
 
-### 16.1 Kali 关机重启后的恢复
+### 16.2 Kali 关机重启后的恢复
 
 首次 bootstrap 完成后，日常开机不需要重新执行环境安装、Knowledge bootstrap、MCP bootstrap、migration、CyberStrike 导入或完整 reindex。各部分的重启行为如下：
 
@@ -1014,7 +1203,7 @@ ssh -L 8000:127.0.0.1:8000 kali@<KALI_IP>
 
 访问 `http://127.0.0.1:8000/app/`。
 
-### 16.2 自动服务没有恢复时
+### 16.3 自动服务没有恢复时
 
 如果 Docker 已启动，但 Compose 服务没有运行，先检查它们是否曾被手工 `stop`：
 
@@ -1063,7 +1252,7 @@ docker compose \
   -f deploy/compose/knowledge-stack.yaml logs -f --tail=100 reranker
 ```
 
-### 16.3 哪些操作不是日常启动步骤
+### 16.4 哪些操作不是日常启动步骤
 
 下面的操作只在对应条件出现时执行：
 
@@ -1080,7 +1269,7 @@ docker compose \
 
 普通关机重启不会改变 schema、模型、文档版本或索引 generation，因此不需要执行这些操作。
 
-### 16.4 日常停止、日志与状态维护
+### 16.5 日常停止、日志与状态维护
 
 正常停止控制面时在其终端按 `Ctrl+C`。控制面会在下次启动时从持久状态恢复。关机前不要求停止 Compose 容器，可以直接正常关闭 Kali；不要删除命名数据卷。
 
@@ -1964,60 +2153,79 @@ PostgreSQL 数据
 | Recovery | pause/continue/fork/checkpoint/restart 正常 | 待填 |
 | Evidence | Knowledge 与 observation 严格区分 | 待填 |
 
-## 35. 建议执行顺序总览
+## 35. 三条路径检查清单
+
+### 35.1 全新 Kali
+
+```text
+[ ] 项目文件按第 5 节迁移，没有 Windows runtime/venv/node_modules 污染
+[ ] Kali 规格、系统包、Docker、Python、Node、Ollama 和安全工具满足要求
+[ ] Registry、端口和 vm.max_map_count 预检通过
+[ ] bootstrap-kali-product.sh 完成
+[ ] PostgreSQL/pgvector、OpenSearch、Neo4j、TEI、Ollama 健康
+[ ] 控制面和 /app/ Web 启动
+[ ] 模型/API Key 与角色路由 live probe 通过
+[ ] 三个 MCP 服务器完成 probe、服务器级批准和启用
+[ ] CyberStrike Knowledge 通过正式 API 导入
+[ ] pgvector、BM25 和 Neo4j generation 全部 synced
+[ ] Skills 发现、懒加载和强制任务加载通过
+[ ] 第 26～29 节完整 Agent 路径和跨重启恢复通过
+[ ] 第 34 节验收矩阵已填写
+```
+
+首次部署核心命令：
 
 ```bash
 cd ~/netsec
-
-# 1. 基础环境、Docker、Node、Python、Ollama 和 Kali 工具准备完成后
 sudo sysctl -w vm.max_map_count=262144
 ollama pull bge-m3
-
-# 2. 完整产品 bootstrap
 bash deploy/scripts/kali/bootstrap-kali-product.sh "$PWD"
 
-# 3. 启动产品
 source .venv/bin/activate
 python -m netsec_control_plane --host 127.0.0.1 --port 8000
 ```
 
-另一个终端：
+控制面启动后，在另一个终端执行 MCP probe；完成 Web 模型配置并重启控制面后，再导入 Knowledge：
 
 ```bash
 cd ~/netsec
-
-# 4. MCP 服务器探测、目录刷新和服务器级批准
 bash deploy/scripts/kali/bootstrap-mcp-connectors.sh probe "$PWD"
-
-# 5. Web 配置模型和角色，重启控制面后导入 Knowledge
 bash deploy/scripts/kali/import-cyberstrike-knowledge.sh "$PWD"
-
-# 6. 必要时立即跑维护和索引
 curl -fsS -X POST http://127.0.0.1:8000/knowledge/maintenance:run | jq
 curl -fsS -X POST http://127.0.0.1:8000/knowledge:reindex \
   -H 'Content-Type: application/json' \
   -d '{"actor_id":"operator","reason":"initial Kali hybrid index build"}' | jq
 ```
 
-最后在 Web 按以下顺序人工验收：
+### 35.2 已有 Kali 增量升级
 
 ```text
-设置模型/API Key
-  -> 检查数据库/Embedding/TEI/OpenSearch/Neo4j
-  -> 检查并批准 MCP 服务器
-  -> 导入和检索 Knowledge
-  -> 新建 Agent 会话
-  -> 规划和 Scope 确认
-  -> Stage 1 资产/Web surface
-  -> Host Handoff 和 Host Start Gate
-  -> Host L1-L5/Evidence Judge
-  -> 报告草稿/审核/最终版
-  -> Experience Skill 审核发布
-  -> 新任务强制复用 Skill
-  -> pause/continue/fork/checkpoint/restart
+[ ] 已记录升级前 Git 提交、服务状态和最新 index generation
+[ ] 已停止控制面并备份 runtime；必要时完成 PostgreSQL/对象备份
+[ ] 只替换受版本控制文件，保留 Kali runtime、对象和数据卷
+[ ] 已根据变更矩阵执行必要的 pip/npm/Compose/migrate/MCP 操作
+[ ] 未无条件重跑完整 bootstrap
+[ ] 控制面使用原有 runtime 配置重新启动
+[ ] 基础健康检查和受影响组件回归通过
+[ ] 如投影降级，已原地 reindex；未重复上传正确文档
+[ ] 发布/迁移节点已跑完整用户路径与跨重启验证
+[ ] 第 34 节矩阵和失败记录已更新
 ```
 
-全部通过后，系统才能从“Windows 理论产品级收口”更新为“Kali 完整环境验证完成”。
+### 35.3 已验收环境日常开机
+
+```text
+[ ] Docker 和 Ollama 为 active
+[ ] PostgreSQL、OpenSearch、Neo4j、TEI 已自动恢复
+[ ] TEI 完成模型预热
+[ ] 控制面已手动启动
+[ ] /health 和 /system/status 正常
+[ ] Windows SSH tunnel 已重连
+```
+
+日常开机不执行 bootstrap、migration、Knowledge 导入或 reindex。自动服务异常时按第 16.3 节恢复；功能或数据异常时才进入对应组件的诊断章节。
+
+完成第 34 节全部适用项后，才能把当前环境视为“Kali 完整环境验证完成”。
 
 ## 36. 相关文档
 
