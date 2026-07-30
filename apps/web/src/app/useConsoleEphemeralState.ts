@@ -12,7 +12,6 @@ import type {
   AgentToolLoopHistoryResponse,
   EngagementAgentGraphRunResponse,
   EngagementKnowledgeOnlineSearchResponse,
-  FlowEvalResponse,
   HostRunEvidenceSyncResponse,
   HostRunRecoveryResponse,
   HostStageFrameworkStateResponse,
@@ -41,7 +40,6 @@ export function useConsoleEphemeralState() {
   const [operatorIntakePlan, setOperatorIntakePlan] = useState<OperatorIntakePlan | null>(null);
   const [selectedAssetIds, setSelectedAssetIds] = useState<string[]>([]);
   const [lastWebProbe, setLastWebProbe] = useState<WebSurfaceProbeResponse | null>(null);
-  const [flowEval, setFlowEval] = useState<FlowEvalResponse | null>(null);
   const [lastAgentFrameworkRun, setLastAgentFrameworkRun] = useState<EngagementAgentGraphRunResponse | null>(null);
   const [agentContext, setAgentContext] = useState<AgentContextResponse | null>(null);
   const [agentToolCatalog, setAgentToolCatalog] = useState<AgentToolCapabilityCatalog | null>(null);
@@ -67,7 +65,6 @@ export function useConsoleEphemeralState() {
     setSelectedAssetIds([]);
     setOperatorIntakePlan(null);
     setLastWebProbe(null);
-    setFlowEval(null);
     setLastAgentFrameworkRun(null);
     setAgentContext(null);
     setAgentToolCatalog(null);
@@ -101,8 +98,6 @@ export function useConsoleEphemeralState() {
     setSelectedAssetIds,
     lastWebProbe,
     setLastWebProbe,
-    flowEval,
-    setFlowEval,
     lastAgentFrameworkRun,
     setLastAgentFrameworkRun,
     agentContext,

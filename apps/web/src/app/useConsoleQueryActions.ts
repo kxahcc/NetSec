@@ -35,7 +35,6 @@ export function useConsoleQueryActions({
     null,
   );
   const setMcpConnectorConfig = directSetter<QueryState["mcpConnectorConfig"]>(queryClient, global.mcpConnectors, null);
-  const setAgentFramework = directSetter<QueryState["agentFramework"]>(queryClient, global.agentFramework, null);
   const setEngagements = fieldSetter<QueryState["engagements"]>(queryClient, global.engagements, "engagements", []);
   const setMissions = fieldSetter<QueryState["missions"]>(queryClient, global.missions, "missions", []);
   const setAgentConversations = fieldSetter<QueryState["agentConversations"]>(
@@ -147,7 +146,6 @@ export function useConsoleQueryActions({
     "runs",
     [],
   );
-  const setReadiness = engagementSetter("readiness", engagement.readiness(currentEngagementId), null);
   const setAgentRuntime = engagementSetter("agentRuntime", engagement.runtime(currentEngagementId), null);
   const setRuntimeDispatchJobs = engagementFieldSetter(
     "runtimeDispatchJobs",
@@ -171,7 +169,6 @@ export function useConsoleQueryActions({
     engagement.conversationMemory(currentEngagementId),
     null,
   );
-  const setConformance = engagementSetter("conformance", engagement.conformance(currentEngagementId), null);
   const setHostEvidenceSyncs = engagementFieldSetter(
     "hostEvidenceSyncs",
     engagement.hostEvidenceSyncs(currentEngagementId),
@@ -223,7 +220,6 @@ export function useConsoleQueryActions({
     setRoleProfiles,
     setModelProviderCapabilities,
     setMcpConnectorConfig,
-    setAgentFramework,
     setEngagements,
     setMissions,
     setAgentConversations,
@@ -246,13 +242,11 @@ export function useConsoleQueryActions({
     setEvidenceRefs,
     setAgentFrameworkState,
     setAgentFrameworkRuns,
-    setReadiness,
     setAgentRuntime,
     setRuntimeDispatchJobs,
     setRuntimeWorkerPool,
     setRuntimeWorkerPoolRunners,
     setConversationMemory,
-    setConformance,
     setHostEvidenceSyncs,
     setHostRuns,
     setEvents,

@@ -28,7 +28,6 @@ import {
   SettingsPage,
   SkillsPage,
   TaskCenterPage,
-  ValidationPage,
 } from "./lazyWorkspacePages";
 import {
   KNOWLEDGE_STATUSES,
@@ -42,7 +41,6 @@ import {
   llmRouteLabel,
   memoryNames,
   objectArrayValue,
-  readinessTone,
   stringArrayValue,
   targetLabel,
   tokenText,
@@ -182,7 +180,6 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         knowledgeIndexRuns={ctx.knowledgeIndexRuns}
         passiveTools={ctx.passiveTools}
         webTools={ctx.webTools}
-        readiness={ctx.readiness}
         runAction={runAction}
         refreshGlobal={ctx.refreshGlobal}
         saveModelProvider={ctx.saveModelProvider}
@@ -597,21 +594,6 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
           runAction,
           pollEngagementEvents: ctx.pollEngagementEvents,
         }}
-      />
-    ),
-    validation: (
-      <ValidationPage
-        L={L}
-        t={t}
-        healthStatus={ctx.health?.status || "-"}
-        readiness={ctx.readiness}
-        conformance={ctx.conformance}
-        flowEval={ctx.flowEval}
-        onRefresh={() => ctx.currentEngagementId && runAction(() => ctx.refreshEngagement(ctx.currentEngagementId), L("generated.refreshValidationFailed"))}
-        runAction={runAction}
-        runOfflineFlowEval={ctx.runOfflineFlowEval}
-        readinessTone={readinessTone}
-        shortStatusLabel={ctx.shortStatusLabel}
       />
     ),
   };

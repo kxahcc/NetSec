@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 
 import { api, setApiBase as persistApiBase } from "../api";
 import { netsecQueryKeys } from "../product/query-keys";
+import type { WorkspaceId } from "../product/workspaces";
 import {
   DEFAULT_QUOTA_REASON_EN,
   DEFAULT_QUOTA_REASON_ZH,
@@ -60,7 +61,7 @@ export function useEngagementWorkflowActions({
   refreshMission: (missionId?: string, conversationId?: string) => Promise<void>;
   refreshEngagement: (engagementId?: string, options?: { silent?: boolean; includeEvents?: boolean }) => Promise<void>;
   loadHostRunRecovery: (engagementId?: string, runId?: string) => Promise<void>;
-  setActiveWorkspace: (workspace: "cockpit" | "assets" | "host" | "reports" | "knowledge" | "skills" | "settings" | "scope" | "validation" | "runtime") => void;
+  setActiveWorkspace: (workspace: WorkspaceId) => void;
 }) {
   const {
     apiBaseDraft,

@@ -88,11 +88,11 @@ export function readStoredWorkspace(): WorkspaceId {
   const pathAliases: Record<string, WorkspaceId> = {
     "/runtime": "runtime",
     "/task-center": "runtime",
-    "/validation": "validation",
+    "/validation": "settings",
     "/scope": "scope",
     "/report": "reports",
     "/settings/model": "settings",
-    "/settings/validation": "validation",
+    "/settings/validation": "settings",
   };
   const pathWorkspace = WORKSPACE_ID_BY_PATH.get(normalizedPath) || pathAliases[normalizedPath];
   if (pathWorkspace && isWorkspaceId(pathWorkspace)) {

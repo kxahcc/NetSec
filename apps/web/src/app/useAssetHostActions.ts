@@ -2,6 +2,7 @@ import type { Dispatch, SetStateAction } from "react";
 
 import { api } from "../api";
 import { csv, summarizeHandoffPackage } from "../app-support";
+import type { WorkspaceId } from "../product/workspaces";
 import type {
   ActionRequest,
   ActionRequestDecision,
@@ -17,7 +18,7 @@ import type {
 } from "../types";
 
 type Localized = (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
-type WorkspaceSetter = (workspace: "cockpit" | "assets" | "host" | "reports" | "knowledge" | "skills" | "settings" | "scope" | "validation" | "runtime") => void;
+type WorkspaceSetter = (workspace: WorkspaceId) => void;
 
 type AssetForm = {
   assetType: string;

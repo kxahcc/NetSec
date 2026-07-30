@@ -26,9 +26,9 @@ export function workspaceFromLocation(pathname: string, search: string): Workspa
     "/skills": "skills",
     "/settings": "settings",
     "/scope": "scope",
-    "/validation": "validation",
+    "/validation": "settings",
     "/settings/model": "settings",
-    "/settings/validation": "validation",
+    "/settings/validation": "settings",
   };
   const direct = Object.values(WORKSPACE_META).find((workspace) => workspace.path === normalized);
   return direct?.id || pathAliases[normalized] || "cockpit";

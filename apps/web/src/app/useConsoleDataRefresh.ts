@@ -80,7 +80,6 @@ export function useConsoleDataRefresh({
         globalKeys.modelProvider,
         globalKeys.modelCapabilities,
         globalKeys.mcpConnectors,
-        globalKeys.agentFramework,
         globalKeys.engagements,
         globalKeys.missions,
         globalKeys.conversations,

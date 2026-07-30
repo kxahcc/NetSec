@@ -11,7 +11,6 @@ export type WorkspaceRouteElements = {
   skills: ReactNode;
   settings: ReactNode;
   scope: ReactNode;
-  validation: ReactNode;
 };
 
 export function WorkspaceRouter({ elements }: { elements: WorkspaceRouteElements }) {
@@ -32,9 +31,9 @@ export function WorkspaceRouter({ elements }: { elements: WorkspaceRouteElements
       <Route path="/skills" element={elements.skills} />
       <Route path="/settings" element={elements.settings} />
       <Route path="/scope" element={elements.scope} />
-      <Route path="/validation" element={elements.validation} />
       <Route path="/settings/model" element={<Navigate to="/settings" replace />} />
-      <Route path="/settings/validation" element={<Navigate to="/validation" replace />} />
+      <Route path="/validation" element={<Navigate to="/settings" replace />} />
+      <Route path="/settings/validation" element={<Navigate to="/settings" replace />} />
       <Route path="*" element={<Navigate to="/agent" replace />} />
     </Routes>
   );

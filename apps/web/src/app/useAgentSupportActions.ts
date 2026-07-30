@@ -12,7 +12,6 @@ import type {
   ConversationMemoryMutationResponse,
   ConversationMemoryQuery,
   ConversationMemorySnapshot,
-  FlowEvalResponse,
   FlowStateResponse,
   ToolResourceReadResponse,
 } from "../types";
@@ -45,23 +44,6 @@ type MemoryForm = {
   pin: boolean;
 };
 
-type EngagementForm = {
-  rootDomains: string;
-  riskMode: string;
-};
-
-type AssetForm = {
-  assetType: string;
-  value: string;
-};
-
-type ProbeForm = {
-  includeKatana: boolean;
-  includeNucleiSafe: boolean;
-  includeNaabu: boolean;
-  includeNmap: boolean;
-};
-
 export function useAgentSupportActions({
   L,
   currentEngagementId,
@@ -75,9 +57,6 @@ export function useAgentSupportActions({
   responseLanguage,
   proposalForm,
   memoryForm,
-  engagementForm,
-  assetForm,
-  probeForm,
   flowState,
   setAgentContext,
   setAgentToolCatalog,
@@ -89,7 +68,6 @@ export function useAgentSupportActions({
   setMemoryForm,
   setConversationMemory,
   setMemoryNotice,
-  setFlowEval,
   setNotice,
   refreshEngagement,
 }: {
@@ -105,9 +83,6 @@ export function useAgentSupportActions({
   responseLanguage: string;
   proposalForm: ProposalForm;
   memoryForm: MemoryForm;
-  engagementForm: EngagementForm;
-  assetForm: AssetForm;
-  probeForm: ProbeForm;
   flowState: FlowStateResponse | null;
   setAgentContext: Dispatch<SetStateAction<AgentContextResponse | null>>;
   setAgentToolCatalog: Dispatch<SetStateAction<AgentToolCapabilityCatalog | null>>;
@@ -119,7 +94,6 @@ export function useAgentSupportActions({
   setMemoryForm: Dispatch<SetStateAction<MemoryForm>>;
   setConversationMemory: Dispatch<SetStateAction<ConversationMemorySnapshot | null>>;
   setMemoryNotice: Dispatch<SetStateAction<string>>;
-  setFlowEval: Dispatch<SetStateAction<FlowEvalResponse | null>>;
   setNotice: Dispatch<SetStateAction<string>>;
   refreshEngagement: (engagementId?: string, options?: { silent?: boolean }) => Promise<void>;
 }) {
@@ -307,25 +281,6 @@ export function useAgentSupportActions({
     );
   }
 
-  async function runOfflineFlowEval() {
-    const rootDomain = csv(engagementForm.rootDomains)[0] || "example.test";
-    const subdomains = assetForm.assetType === "subdomain" && assetForm.value.trim() ? [assetForm.value.trim()] : [];
-    const payload = (await api.runFlowEval({
-      scenario: "domain_to_host_handoff_dry_run",
-      root_domain: rootDomain,
-      discovered_subdomains: subdomains,
-      risk_mode: engagementForm.riskMode,
-      include_katana: probeForm.includeKatana,
-      include_nuclei_safe: probeForm.includeNucleiSafe,
-      include_naabu: probeForm.includeNaabu,
-      include_nmap: probeForm.includeNmap,
-    })) as FlowEvalResponse;
-    setFlowEval(payload);
-    setNotice(
-      L("generated.offlineFlowEvalStepSAssertionS", { value1: payload.status, value2: payload.metrics.step_count || 0, value3: payload.metrics.assertion_count || 0 }),
-    );
-  }
-
   return {
     loadAgentGuidanceContext,
     readAgentResource,
@@ -335,6 +290,5 @@ export function useAgentSupportActions({
     queryConversationMemory,
     annotateConversationMemory,
     refreshConversationMemory,
-    runOfflineFlowEval,
   };
 }

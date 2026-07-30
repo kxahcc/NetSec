@@ -155,9 +155,6 @@ export function SettingsPage(props: SettingsPageProps) {
             <Button type="default" onClick={() => runAction(refreshGlobal, L("generated.refreshSettingsFailed"))}>
               {t("common.refresh")}
             </Button>
-            <Button type="default" onClick={() => onOpenWorkspace("validation")}>
-              {L("generated.deploymentValidation")}
-            </Button>
           </Space>
         }
       >

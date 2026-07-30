@@ -1,6 +1,7 @@
 import { BranchesOutlined, MessageOutlined, PauseOutlined, PlayCircleOutlined } from "@ant-design/icons";
 import { Button, Space } from "antd";
 
+import type { WorkspaceId } from "../../product/workspaces";
 import type { AgentRuntimeSnapshot, AgentRuntimeTask } from "../../types";
 import { compact } from "../../ui-format";
 import {
@@ -10,7 +11,7 @@ import {
 
 type RuntimeSession = NonNullable<AgentRuntimeSnapshot["sessions"]>[number];
 export type RunAction = (action: () => Promise<unknown> | unknown, label?: string) => void;
-export type WorkspaceTarget = "cockpit" | "assets" | "host" | "reports" | "knowledge" | "skills" | "settings" | "scope" | "validation" | "runtime";
+export type WorkspaceTarget = WorkspaceId;
 
 export function TaskCenterNextStepCard({
   L,

@@ -13,20 +13,26 @@ type ProviderPresetMap = Map<string, ApiProviderPreset>;
 
 export function ModelProviderCheckSummary({
   t,
-  locale,
   modelProviderCheck,
 }: {
   t: SettingsPageProps["t"];
-  locale: Locale;
   modelProviderCheck: ModelProviderCheckResponse;
 }) {
+  const checkStatus = modelProviderCheck.live_probe
+    ? shortStatusLabel(modelProviderCheck.probe_status, t)
+    : t("settings.model.connectionNotTested");
   return (
     <div className="soft-result-card">
       <strong>{t("settings.model.lastCheck")}</strong>
-      <span>
-        {modelProviderCheck.capability.provider}/{modelProviderCheck.capability.model} · {modelProviderCheck.live_probe ? t("settings.model.live") : t("settings.model.static")} ·{" "}
-        {shortStatusLabel(modelProviderCheck.probe_status, t)}
-      </span>
+      <Space wrap size={[8, 4]}>
+        <Typography.Text code>{modelProviderCheck.capability.provider}/{modelProviderCheck.capability.model}</Typography.Text>
+        <Tag color={modelProviderCheck.live_probe ? "processing" : "default"}>
+          {modelProviderCheck.live_probe ? t("settings.model.live") : t("settings.model.static")}
+        </Tag>
+        <Tag color={modelProviderCheck.live_probe && modelProviderCheck.probe_status === "ok" ? "success" : "default"}>
+          {checkStatus}
+        </Tag>
+      </Space>
       {modelProviderCheck.probe_error ? (
         <p>
           {modelProviderCheck.probe_error_type || "error"}: {modelProviderCheck.probe_error}

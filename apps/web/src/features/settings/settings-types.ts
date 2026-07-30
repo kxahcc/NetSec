@@ -1,5 +1,7 @@
 import type { Dispatch, SetStateAction } from "react";
 
+import type { WorkspaceId } from "../../product/workspaces";
+export type { WorkspaceId } from "../../product/workspaces";
 import type {
   HealthStatus,
   KnowledgeCatalogEntry,
@@ -13,7 +15,6 @@ import type {
   ModelProviderCapabilityCatalog,
   ModelProviderCheckResponse,
   ModelProviderStatus,
-  ReadinessResponse,
   RoleModelProviderStatus,
   SystemStatus,
   ToolAvailability,
@@ -69,18 +70,6 @@ export type RuntimeFormWithRisk = {
   [key: string]: unknown;
 };
 
-export type WorkspaceId =
-  | "cockpit"
-  | "runtime"
-  | "assets"
-  | "host"
-  | "reports"
-  | "knowledge"
-  | "skills"
-  | "settings"
-  | "scope"
-  | "validation";
-
 export type SettingsPageProps = {
   L: L10n;
   t: Translator;
@@ -123,7 +112,6 @@ export type SettingsPageProps = {
   knowledgeIndexRuns: KnowledgeIndexRunRecord[];
   passiveTools: ToolAvailability[];
   webTools: ToolAvailability[];
-  readiness: ReadinessResponse | null;
   runAction: RunAction;
   refreshGlobal: () => Promise<unknown> | unknown;
   saveModelProvider: () => Promise<unknown> | unknown;

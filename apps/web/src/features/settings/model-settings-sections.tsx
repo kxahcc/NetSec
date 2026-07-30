@@ -1,4 +1,5 @@
 import { Alert, Button, Form, Select, Space } from "antd";
+import { ApiOutlined, FileSearchOutlined } from "@ant-design/icons";
 
 import { Badge, Panel } from "../../components/ui";
 import { ModelRouteFields, applyModelProviderPreset, productProviderOptions } from "./model-route-fields";
@@ -126,16 +127,17 @@ export function ModelProviderSettings({
             />
             <Space className="settings-form-actions" wrap>
               <Button type="primary" htmlType="submit">{t("settings.model.saveDefault")}</Button>
-              <Button onClick={() => runAction(() => checkModelProvider(false), t("settings.model.checkFailed"))}>
+              <Button icon={<FileSearchOutlined />} onClick={() => runAction(() => checkModelProvider(false), t("settings.model.checkFailed"))}>
                 {t("settings.model.checkCapability")}
               </Button>
-              <Button onClick={() => runAction(() => checkModelProvider(true), t("settings.model.liveProbeFailed"))}>
+              <Button icon={<ApiOutlined />} onClick={() => runAction(() => checkModelProvider(true), t("settings.model.liveProbeFailed"))}>
                 {t("settings.model.liveProbe")}
               </Button>
             </Space>
           </Form>
           {capability ? (
             <div className="capability-strip">
+              <span>{t("settings.model.capabilityHints")}</span>
               <span>
                 {t("settings.model.selectedBackend")}: {providerFamilyLabel(modelProvider?.backend || modelForm.backend, t)}
               </span>
@@ -161,7 +163,7 @@ export function ModelProviderSettings({
               {capability.warnings.map((warning) => <p key={warning}>{settingsActionLabel(warning, t)}</p>)}
             </div>
           ) : null}
-          {modelProviderCheck ? <ModelProviderCheckSummary t={t} locale={locale} modelProviderCheck={modelProviderCheck} /> : null}
+          {modelProviderCheck ? <ModelProviderCheckSummary t={t} modelProviderCheck={modelProviderCheck} /> : null}
         </section>
       </div>
     </Panel>

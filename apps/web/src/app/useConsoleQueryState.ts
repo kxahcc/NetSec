@@ -7,7 +7,6 @@ import type {
   AgentActionCandidateListResponse,
   ActionRequest,
   AgentConversationListResponse,
-  AgentFrameworkOverviewResponse,
   AgentRuntimeDispatchJobListResponse,
   AgentRuntimeSnapshot,
   AgentRuntimeSessionCockpitResponse,
@@ -15,7 +14,6 @@ import type {
   AgentRuntimeWorkerPoolStatusResponse,
   Asset,
   AssetGraphResponse,
-  ConformanceReportResponse,
   ConversationMemorySnapshot,
   EngagementAgentFrameworkStateResponse,
   EngagementAgentGraphRunHistoryResponse,
@@ -39,7 +37,6 @@ import type {
   ModelProviderStatusResponse,
   OperatorIntakeHistoryResponse,
   QuotaStateResponse,
-  ReadinessResponse,
   ReportResponse,
   SkillDraftSummary,
   SkillSummary,
@@ -80,7 +77,6 @@ export function useConsoleQueryState({
   const isHost = activeWorkspace === "host";
   const isReports = activeWorkspace === "reports";
   const isScope = activeWorkspace === "scope";
-  const isValidation = activeWorkspace === "validation";
   const needsToolAvailability = isSettings || isAssets;
   const needsKnowledgeCatalog = isSettings || isKnowledge;
   const needsMissionDetail = isCockpit || isRuntime || isHost || isReports;
@@ -103,11 +99,6 @@ export function useConsoleQueryState({
     global.mcpConnectors,
     () => api.mcpConnectors() as Promise<MCPConnectorConfigResponse>,
     isSettings,
-  );
-  const agentFramework = useSafeQuery(
-    global.agentFramework,
-    () => api.agentFramework() as Promise<AgentFrameworkOverviewResponse>,
-    activeWorkspace === "validation",
   );
   const engagements = useSafeQuery(global.engagements, () => api.listEngagements() as Promise<{ engagements: EngagementSummary[] }>);
   const engagementCatalogLoaded = engagements.data !== undefined;
@@ -224,20 +215,12 @@ export function useConsoleQueryState({
   const frameworkState = useSafeQuery(
     engagement.frameworkState(currentEngagementId),
     () => api.engagementAgentFrameworkState(currentEngagementId) as Promise<EngagementAgentFrameworkStateResponse>,
-    hasEngagement && (isCockpit || isRuntime || isValidation),
+    hasEngagement && (isCockpit || isRuntime),
   );
   const frameworkRuns = useSafeQuery(
     engagement.frameworkRuns(currentEngagementId),
     () => api.engagementAgentFrameworkRuns(currentEngagementId) as Promise<EngagementAgentGraphRunHistoryResponse>,
-    hasEngagement && (isCockpit || isRuntime || isValidation),
-  );
-  const readiness = useSafeQuery(
-    engagement.readiness(currentEngagementId),
-    () => api.readiness(currentEngagementId) as Promise<ReadinessResponse>,
-    // Settings is engagement-free and already uses /system/status. Fetching a
-    // full engagement readiness report here duplicated tool, Skill and schema
-    // discovery even though no Settings component consumes it.
-    hasEngagement && isValidation,
+    hasEngagement && (isCockpit || isRuntime),
   );
   const runtime = useSafeQuery(
     engagement.runtime(currentEngagementId),
@@ -277,11 +260,6 @@ export function useConsoleQueryState({
     engagement.conversationMemory(currentEngagementId),
     () => api.conversationMemory(currentEngagementId) as Promise<ConversationMemorySnapshot>,
     hasEngagement && isCockpit,
-  );
-  const conformance = useSafeQuery(
-    engagement.conformance(currentEngagementId),
-    () => api.conformance(currentEngagementId) as Promise<ConformanceReportResponse>,
-    hasEngagement && isValidation,
   );
   const hostEvidenceSyncs = useSafeQuery(
     engagement.hostEvidenceSyncs(currentEngagementId),
@@ -365,7 +343,6 @@ export function useConsoleQueryState({
     roleProfiles: pickList(modelProvider.data, [], (value) => value?.role_profiles || []),
     modelProviderCapabilities: pickNullable(modelCapabilities.data, null),
     mcpConnectorConfig: pickNullable(mcpConnectors.data, null),
-    agentFramework: pickNullable(agentFramework.data, null),
     engagements: pickList(engagements.data, [], (value) => value?.engagements || []),
     engagementCatalogLoaded,
     // Navigation must not treat a freshly created conversation as missing
@@ -401,14 +378,12 @@ export function useConsoleQueryState({
     evidenceRefs: pickList(evidence.data, [], (value) => value?.evidence_refs || []),
     agentFrameworkState: pickNullable(frameworkState.data, null),
     agentFrameworkRuns: pickList(frameworkRuns.data, [], (value) => value?.runs || []),
-    readiness: pickNullable(readiness.data, null),
     agentRuntime: pickNullable(runtime.data, null),
     runtimeSessionCockpit: pickNullable(runtimeSessionCockpit.data, null),
     runtimeDispatchJobs: pickList(runtimeDispatchJobs.data, [], (value) => value?.jobs || []),
     runtimeWorkerPool: pickNullable(workerPool.data, null),
     runtimeWorkerPoolRunners: pickList(workerPoolRunners.data, [], (value) => value?.runners || []),
     conversationMemory: pickNullable(memory.data, null),
-    conformance: pickNullable(conformance.data, null),
     hostEvidenceSyncs: pickList(hostEvidenceSyncs.data, [], (value) => value?.syncs || []),
     hostRuns: pickList(hostRuns.data, [], (value) => value?.host_runs || []),
     events: pickList(events.data, [], (value) => value?.events || []),

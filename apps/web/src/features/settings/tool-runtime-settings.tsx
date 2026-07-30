@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { ReloadOutlined, SafetyCertificateOutlined } from "@ant-design/icons";
+import { ReloadOutlined } from "@ant-design/icons";
 import { Alert, Button, Empty, Space, Table, Tabs, Tag, Tooltip, Typography } from "antd";
 import type { TableColumnsType } from "antd";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -9,13 +9,12 @@ import { netsecQueryKeys } from "../../product/query-keys";
 import type { PlatformToolInventoryItem, PlatformToolInventoryResponse } from "../../types";
 import type { SettingsPageProps } from "./settings-types";
 
-const { Text } = Typography;
+const { Paragraph, Text } = Typography;
 
 export function ToolRuntimeSettings({
   L,
   locale,
-  onOpenWorkspace,
-}: Pick<SettingsPageProps, "L" | "locale" | "onOpenWorkspace">) {
+}: Pick<SettingsPageProps, "L" | "locale">) {
   const queryClient = useQueryClient();
   const inventoryQuery = useQuery({
     queryKey: netsecQueryKeys.global.toolInventory,
@@ -92,13 +91,18 @@ export function ToolRuntimeSettings({
       title: L("settings.tools.columns.details"),
       key: "details",
       width: 320,
-      render: (_, item) => (
-        <Tooltip title={toolDisplayDetails(item, locale, L)}>
-          <Text type={item.repair_hint ? "warning" : "secondary"} ellipsis>
-            {toolDisplayDetails(item, locale, L)}
-          </Text>
-        </Tooltip>
-      ),
+      render: (_, item) => {
+        const details = toolDisplayDetails(item, locale, L);
+        return (
+          <Paragraph
+            type={item.repair_hint ? "warning" : "secondary"}
+            ellipsis={{ rows: 2, tooltip: details }}
+            style={{ marginBottom: 0 }}
+          >
+            {details}
+          </Paragraph>
+        );
+      },
     },
   ];
 
@@ -123,9 +127,6 @@ export function ToolRuntimeSettings({
           <p className="muted">{L("settings.tools.description")}</p>
         </div>
         <Space wrap>
-          <Button icon={<SafetyCertificateOutlined />} onClick={() => onOpenWorkspace("validation")}>
-            {L("settings.tools.deploymentCheck")}
-          </Button>
           <Button
             icon={<ReloadOutlined />}
             loading={inventoryQuery.isFetching || refreshInventory.isPending}
@@ -225,6 +226,11 @@ function toolDisplayDetails(
     return locale === "en-US" && item.notes ? item.notes : L("settings.tools.details.externalMcp");
   }
   if (item.layer === "kali_binary") {
+    if (item.availability === "missing") {
+      return item.registered
+        ? L("settings.tools.details.missingDependency", { binary: item.binary })
+        : L("settings.tools.details.optionalDependencyMissing", { binary: item.binary });
+    }
     return item.registered
       ? L("settings.tools.details.registeredBinary", { count: item.tool_ids.length })
       : L("settings.tools.details.unregisteredBinary");
@@ -257,9 +263,13 @@ function ToolStatusTag({ item, L }: { item: PlatformToolInventoryItem; L: Settin
     return <Tag>{L("settings.tools.status.serverDisabled")}</Tag>;
   }
   if (item.availability === "pending_approval") return <Tag color="gold">{L("settings.tools.status.pendingApproval")}</Tag>;
+  if (item.layer === "kali_binary" && item.availability === "missing" && !item.registered) {
+    return <Tag>{L("settings.tools.status.optionalMissing")}</Tag>;
+  }
   if (item.availability === "missing") return <Tag color="error">{L("settings.tools.status.missing")}</Tag>;
   if (item.availability === "invalid") return <Tag color="error">{L("settings.tools.status.invalid")}</Tag>;
   if (item.availability === "disabled") return <Tag>{L("settings.tools.status.disabled")}</Tag>;
+  if (item.layer === "kali_binary" && !item.registered) return <Tag>{L("settings.tools.status.environmentOnly")}</Tag>;
   if (!item.registered) return <Tag color="warning">{L("settings.tools.status.unregistered")}</Tag>;
   if (item.callable) return <Tag color="success">{L("settings.tools.status.callable")}</Tag>;
   if (item.availability === "internal") return <Tag color="processing">{L("settings.tools.status.internal")}</Tag>;

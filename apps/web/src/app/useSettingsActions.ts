@@ -133,8 +133,8 @@ export function useSettingsActions({
     setModelProviderCheck(payload);
     setNotice(
       liveProbe
-        ? L("generated.modelLiveProbeFor", { value1: payload.probe_status, value2: payload.capability.provider, value3: payload.capability.model })
-        : L("generated.checkedModelCapabilityFor", { value1: payload.capability.provider, value2: payload.capability.model }),
+        ? L("settings.model.connectionTestedNotice", { status: payload.probe_status, provider: payload.capability.provider, model: payload.capability.model })
+        : L("settings.model.configurationCheckedNotice", { provider: payload.capability.provider, model: payload.capability.model }),
     );
     void refreshModelProviderCapabilities().catch(() => {
       void queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.modelCapabilities });

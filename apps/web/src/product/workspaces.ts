@@ -7,8 +7,7 @@ export type WorkspaceId =
   | "knowledge"
   | "skills"
   | "settings"
-  | "scope"
-  | "validation";
+  | "scope";
 
 export type ProductWorkspace = {
   id: WorkspaceId;
@@ -90,14 +89,6 @@ export const PRODUCT_WORKSPACES: ProductWorkspace[] = [
     descriptionKey: "nav.settings.model.desc",
     icon: "ApartmentOutlined",
     path: "/scope",
-    productRole: "advanced",
-  },
-  {
-    id: "validation",
-    labelKey: "nav.settings.validation",
-    descriptionKey: "nav.settings.validation.desc",
-    icon: "ThunderboltOutlined",
-    path: "/validation",
     productRole: "advanced",
   },
 ];

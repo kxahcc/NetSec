@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 
 import { useActionFeedback } from "../product/feedback";
+import type { WorkspaceId } from "../product/workspaces";
 import type { Locale } from "../i18n";
 import { useAgentActionQueueActions } from "./useAgentActionQueueActions";
 import { useAgentFrameworkActions } from "./useAgentFrameworkActions";
@@ -57,7 +58,7 @@ export function useConsoleActionBundles({
   refreshGlobal: (options?: { attemptApiFallback?: boolean }) => Promise<void>;
   refreshMission: (missionId?: string, conversationId?: string) => Promise<void>;
   refreshEngagement: (engagementId?: string, options?: { silent?: boolean; includeEvents?: boolean }) => Promise<void>;
-  setActiveWorkspace: (workspace: "cockpit" | "assets" | "host" | "reports" | "knowledge" | "skills" | "settings" | "scope" | "validation" | "runtime") => void;
+  setActiveWorkspace: (workspace: WorkspaceId) => void;
 }) {
   const refreshEngagementInBackground = (
     engagementId?: string,
@@ -259,9 +260,6 @@ export function useConsoleActionBundles({
     responseLanguage,
     proposalForm: localState.proposalForm,
     memoryForm: localState.memoryForm,
-    engagementForm: localState.engagementForm,
-    assetForm: localState.assetForm,
-    probeForm: localState.probeForm,
     flowState: remoteState.flowState,
     setAgentContext: remoteState.setAgentContext,
     setAgentToolCatalog: remoteState.setAgentToolCatalog,
@@ -273,7 +271,6 @@ export function useConsoleActionBundles({
     setMemoryForm: localState.setMemoryForm,
     setConversationMemory: remoteState.setConversationMemory,
     setMemoryNotice: localState.setMemoryNotice,
-    setFlowEval: remoteState.setFlowEval,
     setNotice: localState.setNotice,
     refreshEngagement,
   });

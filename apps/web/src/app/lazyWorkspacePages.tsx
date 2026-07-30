@@ -35,7 +35,3 @@ export const SkillsPage = lazy(() =>
 export const TaskCenterPage = lazy(() =>
   import("../features/tasks/TaskCenterPage").then((module) => ({ default: module.TaskCenterPage })),
 );
-
-export const ValidationPage = lazy(() =>
-  import("../features/validation/ValidationPage").then((module) => ({ default: module.ValidationPage })),
-);
