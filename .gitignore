@@ -19,6 +19,7 @@ __pycache__/
 # documentation lives directly under docs/.
 /docs/v1/
 /docs/v2/
+/docs/v3/
 
 # NetSec Agent V2 runtime/generated state
 /data/
