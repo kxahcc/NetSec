@@ -343,6 +343,14 @@ export function useEngagementWorkflowActions({
       }),
     )) as OperatorIntakePlan;
     setOperatorIntakePlan(payload);
+    setIntakeForm((current) => ({
+      ...current,
+      // The planner is the canonicalizer for target forms (URL trailing
+      // slashes, redundant root domains, host:port normalization, etc.).
+      // Reconcile the editable tags with its response so a successful
+      // revalidation cannot remain permanently "dirty" and block commit.
+      explicitTargets: payload.targets.map((target) => target.value),
+    }));
     applyIntakePlanToManualForm(payload);
     setOperatorIntakeNotice(
       t("cockpit.planned", {

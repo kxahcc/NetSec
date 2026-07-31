@@ -42,6 +42,13 @@ export function refreshTargetsForAgentEvent(
     add(netsecQueryKeys.global.missions);
     add(netsecQueryKeys.global.conversations);
   };
+  const addCurrentConversationCatalog = () => {
+    add(netsecQueryKeys.engagement.conversations(engagementId));
+  };
+  const addCurrentMissionCatalogs = () => {
+    add(netsecQueryKeys.engagement.missions(engagementId));
+    addCurrentConversationCatalog();
+  };
   const addRuntime = () => {
     add(netsecQueryKeys.engagement.runtime(engagementId));
     // Cockpit detail is a server projection of the same Runtime tasks. An
@@ -154,26 +161,50 @@ export function refreshTargetsForAgentEvent(
     return uniqueTargets(targets);
   }
 
+  if (type.startsWith("agent_runtime.model_call_") || type.startsWith("agent_runtime.tool_call_")) {
+    // Model telemetry changes only the conversation activity feed. Refetching
+    // the full Runtime/Cockpit projection four times per model turn made the
+    // UI feel stalled without changing any task state.
+    addTimeline();
+    return uniqueTargets(targets);
+  }
+
+  if (
+    type === "agent_runtime.worker_context_planned" ||
+    type === "agent_runtime.task_execution_envelope_loaded" ||
+    type === "agent_runtime.production_service_handler_started" ||
+    type === "agent_runtime.production_service_handler_completed" ||
+    type === "agent_runtime.tool_loop_turn_recorded" ||
+    type === "agent_runtime.observation_feedback_recorded" ||
+    type === "agent_runtime.worker_reported" ||
+    type === "agent_runtime.host_stage_llm_execution_planned" ||
+    type === "agent_runtime.host_stage_observation_feedback" ||
+    type === "agent_runtime.host_stage_node_executed" ||
+    type === "agent_runtime.host_stage_run_completed"
+  ) {
+    // These are conversation/activity records. The same control-plane
+    // transaction emits a task_updated/task_released event for durable task
+    // state. Invalidating Runtime plus four mission catalogs for every
+    // lifecycle record multiplied one Worker turn into dozens of GETs.
+    addTimeline();
+    return uniqueTargets(targets);
+  }
+
   if (type.startsWith("agent_runtime.")) {
     addRuntime();
-    if (
-      type === "agent_runtime.task_created" ||
-      type === "agent_runtime.task_updated" ||
-      type === "agent_runtime.task_released" ||
-      type === "agent_runtime.worker_reported" ||
-      type.startsWith("agent_runtime.session_") ||
-      type.startsWith("agent_runtime.host_")
-    ) {
+    if (type === "agent_runtime.task_updated" || type === "agent_runtime.task_released") {
+      // The current-engagement conversation row owns the live status badge.
+      // Global mission catalogs do not change when an existing task advances.
+      addCurrentConversationCatalog();
+    } else if (type === "agent_runtime.task_created") {
+      addCurrentMissionCatalogs();
+    } else if (type.startsWith("agent_runtime.session_")) {
       addMissionCatalogs();
       addMissionDetail();
-    }
-    if (
-      type === "agent_runtime.tool_loop_turn_recorded" ||
-      type === "agent_runtime.observation_feedback_recorded" ||
-      type === "agent_runtime.production_service_handler_completed" ||
-      type.startsWith("agent_runtime.host_") ||
-      type.startsWith("agent_runtime.session_")
-    ) {
+      addTimeline();
+    } else if (type.startsWith("agent_runtime.host_")) {
+      addCurrentMissionCatalogs();
+      addMissionDetail();
       addTimeline();
     }
     if (type.includes("evidence") || type.includes("judge")) {

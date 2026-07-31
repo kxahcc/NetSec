@@ -167,6 +167,7 @@ export interface ConversationMemoryForm {
 
 export interface OperatorIntakeForm {
   message: string;
+  explicitTargets: string[];
   engagementId: string;
   preferredStartPhase: string;
   riskMode: string;
@@ -178,6 +179,7 @@ export interface OperatorIntakeForm {
 
 export interface OperatorIntakeRequest {
   message: string;
+  explicit_targets: string[];
   actor_id: string;
   engagement_id: string | null;
   preferred_start_phase: string;
@@ -558,6 +560,7 @@ export function buildOperatorIntakeRequest({
 }): OperatorIntakeRequest {
   return {
     message: form.message,
+    explicit_targets: form.explicitTargets,
     actor_id: "operator",
     engagement_id: blankToNull(form.engagementId),
     preferred_start_phase: form.preferredStartPhase,

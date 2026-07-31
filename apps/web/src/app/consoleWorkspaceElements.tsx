@@ -195,7 +195,13 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
     cockpit: (
       <AgentCockpitPage
         promptValue={ctx.intakeForm.message}
-        onPromptChange={(message) => ctx.setIntakeForm({ ...ctx.intakeForm, message })}
+        onPromptChange={(message) => ctx.setIntakeForm({
+          ...ctx.intakeForm,
+          message,
+          explicitTargets: activeMission ? ctx.intakeForm.explicitTargets : [],
+        })}
+        targetOverrides={ctx.intakeForm.explicitTargets}
+        onTargetOverridesChange={(explicitTargets) => ctx.setIntakeForm({ ...ctx.intakeForm, explicitTargets })}
         onPlan={() => runAction(ctx.planOperatorIntake, {
           loading: L("cockpit.action.planning"),
           failure: t("error.planIntake"),

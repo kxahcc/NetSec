@@ -31,6 +31,14 @@ const VISIBLE_ACTIVITY_EVENTS = new Set([
   "agent_runtime.worker_context_planned",
   "agent_runtime.production_service_handler_started",
   "agent_runtime.production_service_handler_completed",
+  "agent_runtime.model_call_queued",
+  "agent_runtime.model_call_started",
+  "agent_runtime.model_call_completed",
+  "agent_runtime.model_call_failed",
+  "agent_runtime.tool_call_started",
+  "agent_runtime.tool_call_completed",
+  "agent_runtime.tool_call_failed",
+  "agent_runtime.tool_call_waiting_user",
   "agent_runtime.worker_reported",
   "agent_runtime.tool_loop_turn_recorded",
   "agent_runtime.observation_feedback_recorded",
@@ -80,7 +88,13 @@ export function AgentExecutionActivity({
   const latestToolCall = latestTurn?.tool_calls?.at(-1) || null;
   const recentEvents = events
     .filter((event) => VISIBLE_ACTIVITY_EVENTS.has(event.event_type))
-    .slice(-5);
+    .slice(-8);
+  const latestModelEvent = [...events]
+    .reverse()
+    .find((event) => event.event_type.startsWith("agent_runtime.model_call_"));
+  const latestToolEvent = [...events]
+    .reverse()
+    .find((event) => event.event_type.startsWith("agent_runtime.tool_call_"));
 
   const headline = waitingForUser
     ? L("cockpit.activity.waitingUser")
@@ -118,11 +132,20 @@ export function AgentExecutionActivity({
       children: roleLabel(task?.agent_role || session?.agent_role || "supervisor", L),
     },
     {
+      key: "model",
+      label: L("cockpit.activity.currentModelCall"),
+      children: latestModelEvent
+        ? modelCallSummary(latestModelEvent, L)
+        : L("cockpit.activity.noModelCall"),
+    },
+    {
       key: "tool",
       label: L("cockpit.activity.currentTool"),
-      children: latestToolCall
-        ? `${toolName(latestToolCall)} · ${statusLabel(toolStatus(latestToolCall), L)}`
-        : L("cockpit.activity.noTool"),
+      children: latestToolEvent
+        ? toolCallSummary(latestToolEvent, L)
+        : latestToolCall
+          ? `${toolName(latestToolCall)} · ${statusLabel(toolStatus(latestToolCall), L)}`
+          : L("cockpit.activity.noTool"),
     },
     {
       key: "heartbeat",
@@ -134,8 +157,12 @@ export function AgentExecutionActivity({
     {
       key: "next",
       label: L("cockpit.activity.nextAction"),
-      children: compact(cleanText(cockpit?.next_action || task?.next_action) || L("generated.waitingForTheAgentToProposeTheNextStep"), 120),
-      span: 2,
+      children: compact(
+        waitingForUser
+          ? L("cockpit.activity.waitingUserDetail")
+          : cleanText(cockpit?.next_action || task?.next_action) || L("generated.waitingForTheAgentToProposeTheNextStep"),
+        120,
+      ),
     },
   ];
 
@@ -143,7 +170,7 @@ export function AgentExecutionActivity({
     ? recentEvents.map((event) => ({
         key: event.event_id,
         color: activityColor(event),
-        children: (
+        content: (
           <div>
             <Space size={8} wrap>
               <Typography.Text strong>{eventTypeLabel(event.event_type, L)}</Typography.Text>
@@ -161,7 +188,7 @@ export function AgentExecutionActivity({
         {
           key: "waiting-for-activity",
           color: "gray",
-          children: <Typography.Text type="secondary">{L("cockpit.activity.noEvents")}</Typography.Text>,
+          content: <Typography.Text type="secondary">{L("cockpit.activity.noEvents")}</Typography.Text>,
         },
       ];
 
@@ -170,9 +197,9 @@ export function AgentExecutionActivity({
       <Alert
         showIcon
         type={alertType}
-        message={headline}
+        title={headline}
         description={
-          <Space direction="vertical" size={12} style={{ width: "100%" }}>
+          <Space orientation="vertical" size={12} style={{ width: "100%" }}>
             <Typography.Text type="secondary">{description}</Typography.Text>
             <Descriptions size="small" column={{ xs: 1, sm: 2 }} items={detailItems} />
             {latestToolCall && toolOutputSummary(latestToolCall) ? (
@@ -201,6 +228,12 @@ function activityColor(event: AgentEvent): string {
 
 function activitySummary(event: AgentEvent, L: Localizer): string {
   const payload = event.payload || {};
+  if (event.event_type.startsWith("agent_runtime.model_call_")) {
+    return modelCallSummary(event, L);
+  }
+  if (event.event_type.startsWith("agent_runtime.tool_call_")) {
+    return toolCallSummary(event, L);
+  }
   if (event.event_type === "agent_runtime.tool_loop_turn_recorded") {
     const calls = Array.isArray(payload.tool_calls)
       ? payload.tool_calls.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
@@ -220,4 +253,34 @@ function activitySummary(event: AgentEvent, L: Localizer): string {
     "",
   ));
   return summary || eventTypeLabel(event.event_type, L);
+}
+
+function modelCallSummary(event: AgentEvent, L: Localizer): string {
+  const payload = event.payload || {};
+  const provider = cleanText(String(payload.provider || ""));
+  const model = cleanText(String(payload.model || ""));
+  const duration = Number(payload.duration_ms || 0);
+  const cache = cleanText(String(payload.cache_status || "unknown"));
+  const error = cleanText(String(payload.error_message || ""));
+  const summary = cleanText(String(payload.summary || ""));
+  const route = [provider, model].filter(Boolean).join(" / ");
+  const metrics = [
+    duration > 0 ? `${duration} ms` : "",
+    cache && cache !== "unknown" ? `${L("cockpit.activity.cache")} ${cache}` : "",
+  ].filter(Boolean).join(" · ");
+  return [route, summary || error, metrics].filter(Boolean).join(" · ") || eventTypeLabel(event.event_type, L);
+}
+
+function toolCallSummary(event: AgentEvent, L: Localizer): string {
+  const payload = event.payload || {};
+  const tool = cleanText(String(payload.tool_id || L("generated.tool")));
+  const summary = cleanText(String(payload.summary || payload.error_message || ""));
+  const duration = Number(payload.duration_ms || 0);
+  const lifecycleStatus = event.event_type.replace("agent_runtime.tool_call_", "");
+  return [
+    tool,
+    statusLabel(lifecycleStatus, L),
+    summary,
+    duration > 0 ? `${duration} ms` : "",
+  ].filter(Boolean).join(" · ");
 }

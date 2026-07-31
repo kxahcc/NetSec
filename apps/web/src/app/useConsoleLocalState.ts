@@ -39,6 +39,7 @@ export function useConsoleLocalState({
 
   const [intakeForm, setIntakeForm] = useState({
     message: "",
+    explicitTargets: [] as string[],
     engagementId: "",
     preferredStartPhase: "auto",
     riskMode: "manual_review",

@@ -816,6 +816,51 @@ class AgentToolLoopTurnResponse(BaseModel):
     evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
 
 
+class AgentModelCallEventRequest(BaseModel):
+    """Safe lifecycle telemetry for one model call.
+
+    The Worker deliberately sends no prompts, credentials or raw provider
+    responses through this contract.  It exists so the product conversation
+    can distinguish waiting for a Worker, waiting for a model and processing a
+    model response without exposing chain-of-thought.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="agent_worker", min_length=1, max_length=120)
+    execution_id: str = Field(default="", max_length=180)
+    turn_index: int = Field(default=1, ge=1, le=10_000)
+    status: Literal["queued", "started", "completed", "failed"]
+    provider: str = Field(default="", max_length=120)
+    model: str = Field(default="", max_length=240)
+    route: str = Field(default="", max_length=120)
+    duration_ms: int = Field(default=0, ge=0, le=86_400_000)
+    cache_status: Literal["unknown", "hit", "miss", "bypass"] = "unknown"
+    usage: dict[str, Any] = Field(default_factory=dict)
+    failure_stage: str = Field(default="", max_length=120)
+    error_type: str = Field(default="", max_length=160)
+    error_message: str = Field(default="", max_length=1200)
+    retryable: bool = False
+    summary: str = Field(default="", max_length=1200)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class AgentToolCallEventRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="agent_worker", min_length=1, max_length=120)
+    execution_id: str = Field(default="", max_length=180)
+    turn_index: int = Field(default=1, ge=1, le=10_000)
+    status: Literal["started", "completed", "failed", "waiting_user"]
+    tool_id: str = Field(min_length=1, max_length=240)
+    tool_call_id: str = Field(default="", max_length=240)
+    duration_ms: int = Field(default=0, ge=0, le=86_400_000)
+    summary: str = Field(default="", max_length=1200)
+    error_type: str = Field(default="", max_length=160)
+    error_message: str = Field(default="", max_length=1200)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
 class AgentToolLoopTurnRecord(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -4077,6 +4122,56 @@ def create_app(
                     },
                 )
             )
+            # A conversation must remain actionable after a recoverable Worker
+            # failure.  Continuing a terminal session with an operator message
+            # creates a normal retry task in the same conversation, so the
+            # message is part of the next framework-assembled context instead
+            # of being accepted by the UI and then doing nothing.
+            retry_source = next(
+                (
+                    task
+                    for task in sorted(tasks, key=lambda item: item.updated_at, reverse=True)
+                    if task.status in {"failed", "deferred", "blocked"}
+                ),
+                None,
+            )
+            active_retry_exists = (
+                retry_source is not None
+                and any(
+                    task.source_task_id == retry_source.task_id
+                    and task.status not in {"completed", "cancelled", "failed"}
+                    for task in tasks
+                )
+            )
+            if retry_source is not None and not active_retry_exists:
+                retry_task = task_from_retry_request(
+                    retry_source,
+                    AgentRuntimeTaskRetryRequest(
+                        branch_mode="retry",
+                        status="ready",
+                        reason=f"Operator steering message: {_compact_event_text(operator_message, 500)}",
+                        actor_id=request.actor_id,
+                        metadata={
+                            "source": "conversation_continue",
+                            "operator_message_event_id": events[-1].event_id,
+                            "automatic_conversation_retry": True,
+                        },
+                    ),
+                    engagement_id=engagement_id,
+                )
+                events.append(
+                    active_store.append_event(
+                        engagement_id,
+                        event_type="agent_runtime.task_created",
+                        actor=request.actor_id,
+                        run_id=retry_task.host_run_id,
+                        mission_id=retry_task.mission_id,
+                        conversation_id=retry_task.conversation_id,
+                        graph_run_id=retry_task.graph_run_id,
+                        payload={"task": retry_task.model_dump(mode="json")},
+                    )
+                )
+                affected.append(retry_task.task_id)
         events.append(
             active_store.append_event(
                 engagement_id,
@@ -10741,6 +10836,7 @@ def create_app(
         operations = _runtime_session_cockpit_operations(
             engagement_id,
             session=session,
+            tasks=tasks,
             focus_task=focus_task,
             worker_pool_status=worker_pool_status,
             action_candidates=action_candidates,
@@ -10850,6 +10946,16 @@ def create_app(
                 key=lambda item: (item.attempt, item.updated_at, item.task_id),
                 reverse=True,
             )[0]
+
+        active = [
+            task
+            for task in focus_tasks
+            if task.lease is not None
+            and task.lease.status == "active"
+            and task.status in {"leased", "running"}
+        ]
+        if active:
+            return sorted(active, key=lambda task: (task.updated_at, task.priority, task.task_id), reverse=True)[0]
 
         requested = requested_task_id.strip()
         if requested:
@@ -11196,6 +11302,7 @@ def create_app(
         engagement_id: str,
         *,
         session: AgentRuntimeSession,
+        tasks: tuple[AgentRuntimeTask, ...],
         focus_task: AgentRuntimeTask,
         worker_pool_status: AgentRuntimeWorkerPoolStatusResponse,
         action_candidates: tuple[AgentActionCandidate, ...],
@@ -11206,6 +11313,12 @@ def create_app(
         terminal = focus_task.status in {"completed", "cancelled"}
         actionable = focus_task.status in {"waiting_user", "blocked", "deferred", "failed", "cancelled"}
         session_complete = session.status in {"completed", "failed"}
+        has_live_execution = any(
+            task.lease is not None
+            and task.lease.status == "active"
+            and task.status in {"leased", "running"}
+            for task in tasks
+        )
         return (
             AgentRuntimeSessionCockpitOperation(
                 operation_id="refresh_cockpit",
@@ -11251,7 +11364,11 @@ def create_app(
                 operation_id="continue_session",
                 label="Continue session",
                 endpoint=f"{session_path}:continue",
-                enabled=not session_complete and (session.status == "paused" or focus_task.status in {"waiting_user", "blocked", "deferred", "planned"}),
+                enabled=(
+                    not session_complete
+                    and not has_live_execution
+                    and (session.status == "paused" or focus_task.status in {"waiting_user", "blocked", "deferred"})
+                ),
                 tone="primary",
                 reason="Return paused or waiting tasks to the runnable queue.",
                 request_template={
@@ -11757,6 +11874,84 @@ def create_app(
             consumed=True,
             action_request_id=str(matched.get("action_request_id") or ""),
             event=event,
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/model-call:record",
+        response_model=AgentEvent,
+    )
+    def record_agent_runtime_model_call(
+        engagement_id: str,
+        task_id: str,
+        request: AgentModelCallEventRequest,
+    ) -> AgentEvent:
+        task = _runtime_task_by_id(engagement_id, task_id)
+        event_type = f"agent_runtime.model_call_{request.status}"
+        return active_store.append_event(
+            engagement_id,
+            event_type=event_type,
+            actor=request.actor_id,
+            run_id=task.host_run_id,
+            mission_id=task.mission_id,
+            conversation_id=task.conversation_id,
+            graph_run_id=task.graph_run_id,
+            payload={
+                "schema_version": "netsec.agent_model_call_event/1",
+                "task_id": task_id,
+                "execution_id": request.execution_id,
+                "turn_index": request.turn_index,
+                "status": request.status,
+                "provider": request.provider,
+                "model": request.model,
+                "route": request.route,
+                "duration_ms": request.duration_ms,
+                "cache_status": request.cache_status,
+                "usage": _compact_mapping_for_event(request.usage, limit=12, chars=500),
+                "failure_stage": request.failure_stage,
+                "error_type": request.error_type,
+                "error_message": _compact_event_text(request.error_message, 1200),
+                "retryable": request.retryable,
+                "summary": _compact_event_text(request.summary, 1200),
+                "agent_role": task.agent_role,
+                "worker_kind": task.worker_kind,
+                "metadata": _compact_mapping_for_event(request.metadata, limit=16, chars=800),
+            },
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/tool-call:record",
+        response_model=AgentEvent,
+    )
+    def record_agent_runtime_tool_call(
+        engagement_id: str,
+        task_id: str,
+        request: AgentToolCallEventRequest,
+    ) -> AgentEvent:
+        task = _runtime_task_by_id(engagement_id, task_id)
+        return active_store.append_event(
+            engagement_id,
+            event_type=f"agent_runtime.tool_call_{request.status}",
+            actor=request.actor_id,
+            run_id=task.host_run_id,
+            mission_id=task.mission_id,
+            conversation_id=task.conversation_id,
+            graph_run_id=task.graph_run_id,
+            payload={
+                "schema_version": "netsec.agent_tool_call_event/1",
+                "task_id": task_id,
+                "execution_id": request.execution_id,
+                "turn_index": request.turn_index,
+                "status": request.status,
+                "tool_id": request.tool_id,
+                "tool_call_id": request.tool_call_id,
+                "duration_ms": request.duration_ms,
+                "summary": _compact_event_text(request.summary, 1200),
+                "error_type": request.error_type,
+                "error_message": _compact_event_text(request.error_message, 1200),
+                "agent_role": task.agent_role,
+                "worker_kind": task.worker_kind,
+                "metadata": _compact_mapping_for_event(request.metadata, limit=16, chars=800),
+            },
         )
 
     @app.post(

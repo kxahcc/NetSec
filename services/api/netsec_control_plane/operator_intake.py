@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
+import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Literal
@@ -59,6 +60,7 @@ class OperatorIntakeRequest(BaseModel):
     max_context_tokens: int | None = Field(default=None, ge=4096)
     deep_test_target_budget: int | None = Field(default=None, ge=0, le=100)
     response_language: ResponseLanguage = "en-US"
+    explicit_targets: tuple[str, ...] = Field(default_factory=tuple, max_length=100)
 
     @field_validator("message")
     @classmethod
@@ -67,6 +69,17 @@ class OperatorIntakeRequest(BaseModel):
         if not stripped:
             raise ValueError("message must not be empty")
         return stripped
+
+    @field_validator("explicit_targets", mode="before")
+    @classmethod
+    def normalize_explicit_targets(cls, value: object) -> tuple[str, ...]:
+        if value is None:
+            return ()
+        if isinstance(value, str):
+            value = re.split(r"[,\n]", value)
+        if not isinstance(value, (list, tuple)):
+            raise TypeError("explicit_targets must be a list of target values")
+        return tuple(dict.fromkeys(str(item).strip() for item in value if str(item).strip()))
 
 
 class OperatorIntakeCommitRequest(OperatorIntakeRequest):
@@ -178,7 +191,10 @@ def build_operator_intake_plan(
         llm_router=llm_router,
         response_language=request.response_language,
     )
-    targets = _targets_from_intake_route(intake_route) or _extract_targets(request.message)
+    if request.explicit_targets:
+        targets = _extract_targets("\n".join(request.explicit_targets))
+    else:
+        targets = _targets_from_intake_route(intake_route) or _extract_targets(request.message)
     roots = _allowed_roots_from_targets(targets)
     if not roots:
         roots = _fallback_roots_from_message(request.message)
@@ -250,7 +266,11 @@ def build_operator_intake_plan(
     blockers.extend(route_blockers)
     return OperatorIntakePlan(
         plan_id=f"intake_plan_{uuid4().hex}",
-        message_hash=_sha256(request.message),
+        message_hash=_sha256(
+            request.message
+            if not request.explicit_targets
+            else f"{request.message}\nexplicit_targets={json.dumps(request.explicit_targets, ensure_ascii=False)}"
+        ),
         normalized_goal=_normalized_goal(request.message),
         start_phase=start_phase,
         inferred_intent=inferred_intent,

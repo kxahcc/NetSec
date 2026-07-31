@@ -74,7 +74,10 @@ export function AgentComposer({
   // not turn the composer into a fake stop button while the Agent is idle;
   // only a live runtime session owns the send/stop state.
   const senderRunning = agentRunning;
-  const senderDisabled = (busy && !agentRunning) || waitingForUser;
+  // Waiting for an operator is exactly when the composer must stay usable.
+  // Gates still use their explicit approve/reject actions, while ordinary
+  // clarification and recovery messages continue through this same surface.
+  const senderDisabled = busy && !agentRunning;
 
   return (
     <div className="agent-composer-card">

@@ -18,7 +18,7 @@ import type {
 import { compact, runtimeTaskTone } from "../../ui-format";
 import { formatTime, phaseLabel } from "./task-center-support";
 import type { RunAction, WorkspaceTarget } from "./task-center-support";
-import { getSessionControlCapabilities } from "../cockpit/session-control-capabilities";
+import { getSessionControlCapabilities, hasLiveTaskExecution } from "../cockpit/session-control-capabilities";
 import {
   conversationRecordProductTitle,
   missionProductObjective,
@@ -97,7 +97,22 @@ export function TaskCenterPage({
   const currentOperations = new Set(
     sessionCockpitProps.cockpit?.available_operations.filter((item) => item.enabled).map((item) => item.operation_id) || [],
   );
-  const controls = getSessionControlCapabilities(selectedRuntimeSession, [...currentOperations]);
+  const cockpitTasks = sessionCockpitProps.cockpit
+    ? [sessionCockpitProps.cockpit.focus_task.task, ...sessionCockpitProps.cockpit.child_tasks]
+    : [];
+  const hasLiveExecution = cockpitTasks.some((task) =>
+    hasLiveTaskExecution(
+      task,
+      task.task_id === sessionCockpitProps.cockpit?.focus_task.task.task_id
+        ? sessionCockpitProps.cockpit.focus_task.has_active_lease
+        : false,
+    ),
+  );
+  const baseControls = getSessionControlCapabilities(selectedRuntimeSession, [...currentOperations]);
+  const controls = {
+    ...baseControls,
+    canContinue: baseControls.canContinue && !hasLiveExecution,
+  };
 
   return (
     <>

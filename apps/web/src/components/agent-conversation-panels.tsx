@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Bubble } from "@ant-design/x";
-import { Button, Space } from "antd";
+import { Button, Form, Select, Space } from "antd";
 
 import { Badge, Empty } from "./ui";
 import { AdvancedSection } from "./product-workspace";
@@ -437,6 +437,9 @@ export function OperatorDecisionPanel({
   canCommit,
   busy,
   L,
+  targetOverrides,
+  onTargetOverridesChange,
+  onReplan,
   onCommit,
   onOpenWorkspace,
 }: {
@@ -445,11 +448,18 @@ export function OperatorDecisionPanel({
   canCommit: boolean;
   busy: boolean;
   L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
+  targetOverrides: string[];
+  onTargetOverridesChange: (values: string[]) => void;
+  onReplan: () => void;
   onCommit: () => void;
   onOpenWorkspace: (workspace: string) => void;
 }) {
   const firstTarget = plan.targets[0];
   const hasBlockers = !created && plan.blockers.length > 0;
+  const plannedTargets = plan.targets.map((target) => target.value);
+  const normalizedOverrides = targetOverrides.map((value) => value.trim()).filter(Boolean);
+  const targetsDirty = normalizedOverrides.length !== plannedTargets.length ||
+    normalizedOverrides.some((value, index) => value !== plannedTargets[index]);
   return (
     <section id="operator-decision-card" className={`operator-decision-panel ${hasBlockers ? "blocked" : ""} ${created ? "created" : ""}`}>
       <div className="decision-primary">
@@ -478,6 +488,30 @@ export function OperatorDecisionPanel({
           </p>
         </div>
       </div>
+      {!created ? (
+        <Form layout="vertical" requiredMark={false}>
+          <Form.Item
+            label={L("cockpit.plan.targetsLabel")}
+            validateStatus={targetsDirty ? "warning" : "success"}
+            help={targetsDirty ? L("cockpit.plan.targetsChangedHelp") : L("cockpit.plan.targetsHelp")}
+          >
+            <Space.Compact block>
+              <Select
+                mode="tags"
+                style={{ width: "100%" }}
+                value={normalizedOverrides}
+                tokenSeparators={[",", "\n"]}
+                options={plannedTargets.map((value) => ({ label: value, value }))}
+                placeholder={L("cockpit.plan.targetsPlaceholder")}
+                onChange={onTargetOverridesChange}
+              />
+              <Button disabled={!targetsDirty || busy} onClick={onReplan}>
+                {L("cockpit.plan.revalidate")}
+              </Button>
+            </Space.Compact>
+          </Form.Item>
+        </Form>
+      ) : null}
       <Space className="decision-actions" wrap>
         {created ? (
           <>
@@ -492,7 +526,7 @@ export function OperatorDecisionPanel({
             </Button>
           </>
         ) : (
-          <Button type="primary" disabled={!canCommit || busy} onClick={onCommit}>
+          <Button type="primary" disabled={!canCommit || busy || targetsDirty} onClick={onCommit}>
             {busy ? L("generated.working") : L("generated.confirmAndCreate")}
           </Button>
         )}

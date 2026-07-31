@@ -17,7 +17,11 @@ from agent.core.models import Decision, LLMConfig, Scope, ToolOutput
 from agent.core.prompt_slimming import compact_finding_for_prompt
 from agent.core.redaction import redact_secrets
 from agent.core.run_state import ToolObservation
-from agent.core.tool_call import tool_call_arguments, tool_call_function_name
+from agent.core.tool_call import (
+    normalize_dynamic_tool_call_arguments,
+    tool_call_arguments,
+    tool_call_function_name,
+)
 from agent.core.tool_registry import ToolRegistry
 from agent.llm.base import LLMProvider, LLMResult, usage_from_result
 from agent.llm.factory import build_provider
@@ -42,6 +46,32 @@ class JsonHttpClient(Protocol):
 
     def get_json(self, path: str) -> dict[str, Any]:
         ...
+
+
+@dataclass
+class _TaskExecutionTrace:
+    stage: str = "task_claimed"
+    execution_id: str = ""
+    turn_index: int = 0
+    provider: str = ""
+    model: str = ""
+    route: str = ""
+
+
+class AgentWorkerExecutionError(RuntimeError):
+    """Sanitized stage-aware error propagated to the durable failure report."""
+
+    def __init__(self, *, stage: str, cause: Exception, trace: _TaskExecutionTrace) -> None:
+        self.stage = stage or trace.stage or "unknown"
+        self.error_type = type(cause).__name__
+        self.safe_message = _safe_worker_error_message(cause)
+        self.execution_id = trace.execution_id
+        self.turn_index = trace.turn_index
+        self.provider = trace.provider
+        self.model = trace.model
+        self.route = trace.route
+        self.retryable = _worker_error_is_retryable(cause, stage=self.stage)
+        super().__init__(f"{self.stage}: {self.error_type}: {self.safe_message}")
 
 
 @dataclass(frozen=True)
@@ -316,6 +346,29 @@ def _run_claimed_task(
     runner_id: str,
     task: dict[str, Any],
 ) -> AgentWorkerTaskSummary:
+    trace = _TaskExecutionTrace()
+    try:
+        return _run_claimed_task_impl(
+            client,
+            config,
+            runner_id=runner_id,
+            task=task,
+            trace=trace,
+        )
+    except AgentWorkerExecutionError:
+        raise
+    except Exception as exc:
+        raise AgentWorkerExecutionError(stage=trace.stage, cause=exc, trace=trace) from exc
+
+
+def _run_claimed_task_impl(
+    client: JsonHttpClient,
+    config: AgentWorkerRunnerConfig,
+    *,
+    runner_id: str,
+    task: dict[str, Any],
+    trace: _TaskExecutionTrace,
+) -> AgentWorkerTaskSummary:
     task_id = str(task.get("task_id") or "")
     if not task_id:
         raise ValueError("claimed task payload did not contain task_id")
@@ -326,10 +379,17 @@ def _run_claimed_task(
     engagement = quote(config.engagement_id, safe="")
     task_path = f"/engagements/{engagement}/agent-runtime/tasks/{quote(task_id, safe='')}"
 
+    trace.stage = "context_assembly"
     envelope = _load_task_execution_envelope(client, config, task=task, task_path=task_path)
     execution_id = str(envelope.get("execution_id") or "")
+    trace.execution_id = execution_id
+    trace.stage = "model_provider_resolution"
     runtime = _TaskToolRuntime(client=client, config=config, task=task, envelope=envelope)
     provider, provider_meta = _build_task_provider(client, config, task=task, envelope=envelope)
+    trace.provider = str(provider_meta.get("provider") or "")
+    trace.model = str(provider_meta.get("model") or "")
+    trace.route = str(provider_meta.get("selected_route") or "")
+    trace.stage = "prompt_assembly"
     messages = _initial_messages(envelope=envelope, task=task)
     tools = native_tool_runtime_model_tools(include_knowledge=True) if config.dynamic_bootstrap_tools else []
     total_tool_calls = 0
@@ -342,6 +402,7 @@ def _run_claimed_task(
     last_turn_index = 0
     first_llm_turn = 1
 
+    trace.stage = "approved_tool_replay"
     approved_replay = _replay_approved_tool_actions(
         client,
         config,
@@ -395,6 +456,8 @@ def _run_claimed_task(
 
     for turn_index in range(first_llm_turn, config.max_turns_per_task + 1):
         runtime.turn_index = turn_index
+        trace.turn_index = turn_index
+        trace.stage = "model_call_preflight"
         token_budget = _safe_int(provider_meta.get("per_run_token_budget"), default=0)
         max_output_tokens = _safe_int(provider_meta.get("max_output_tokens"), default=0)
         estimated_request_tokens = _estimate_llm_request_tokens(
@@ -452,6 +515,36 @@ def _run_claimed_task(
             break
         last_turn_index = turn_index
         _heartbeat_task(client, config, task_path, lease_id=lease_id, holder_id=holder_id, turn_index=turn_index)
+        _post_model_call_event(
+            client,
+            config,
+            task_path=task_path,
+            execution_id=execution_id,
+            turn_index=turn_index,
+            status="queued",
+            provider_meta=provider_meta,
+            summary=_localized(
+                envelope,
+                f"第 {turn_index} 轮模型请求已进入队列。",
+                f"Model request for turn {turn_index} is queued.",
+            ),
+        )
+        trace.stage = "model_call"
+        model_call_started = time.perf_counter()
+        _post_model_call_event(
+            client,
+            config,
+            task_path=task_path,
+            execution_id=execution_id,
+            turn_index=turn_index,
+            status="started",
+            provider_meta=provider_meta,
+            summary=_localized(
+                envelope,
+                f"正在调用 {trace.provider or 'LLM'} / {trace.model or 'default model'}。",
+                f"Calling {trace.provider or 'LLM'} / {trace.model or 'default model'}.",
+            ),
+        )
         try:
             result = provider.chat(
                 messages=messages,
@@ -460,6 +553,27 @@ def _run_claimed_task(
                 tool_choice="auto",
             )
         except Exception as exc:  # noqa: BLE001 - converted into a task-visible failure report.
+            duration_ms = max(0, round((time.perf_counter() - model_call_started) * 1000))
+            safe_error = _safe_worker_error_message(exc)
+            _post_model_call_event(
+                client,
+                config,
+                task_path=task_path,
+                execution_id=execution_id,
+                turn_index=turn_index,
+                status="failed",
+                provider_meta=provider_meta,
+                duration_ms=duration_ms,
+                failure_stage="model_call",
+                error_type=type(exc).__name__,
+                error_message=safe_error,
+                retryable=_worker_error_is_retryable(exc, stage="model_call"),
+                summary=_localized(
+                    envelope,
+                    f"模型调用失败：{type(exc).__name__}: {safe_error}",
+                    f"Model call failed: {type(exc).__name__}: {safe_error}",
+                ),
+            )
             provider_failure = _localized(
                 envelope,
                 "LLM provider 在 Agent 完成当前节点前发生故障。",
@@ -482,7 +596,7 @@ def _run_claimed_task(
                 turn_index=turn_index,
                 llm_message={
                     "role": "assistant",
-                    "content": f"{provider_failure} {type(exc).__name__}: {exc}",
+                    "content": f"{provider_failure} {type(exc).__name__}: {safe_error}",
                 },
                 status="failed",
                 summary=provider_failure,
@@ -490,7 +604,9 @@ def _run_claimed_task(
                 failure_attribution={
                     "category": "llm_provider_error",
                     "error_type": type(exc).__name__,
-                    "error": str(exc)[:800],
+                    "error": safe_error[:800],
+                    "failure_stage": "model_call",
+                    "retryable": _worker_error_is_retryable(exc, stage="model_call"),
                     "blockers": ("llm_provider_unavailable",),
                 },
                 repair_actions=("repair_model_provider_configuration", "retry_agent_worker_task"),
@@ -521,10 +637,29 @@ def _run_claimed_task(
                 graph_run_id=str(task.get("graph_run_id") or ""),
             )
 
+        trace.stage = "model_response_processing"
         tool_calls = tuple(getattr(result, "tool_calls", ()) or ())
         message = dict(getattr(result, "message", {}) or {})
         route_meta = llm_route_metadata(result)
         usage = usage_from_result(result)
+        _post_model_call_event(
+            client,
+            config,
+            task_path=task_path,
+            execution_id=execution_id,
+            turn_index=turn_index,
+            status="completed",
+            provider_meta=provider_meta,
+            route_meta=route_meta,
+            duration_ms=max(0, round((time.perf_counter() - model_call_started) * 1000)),
+            usage=usage,
+            cache_status=_model_cache_status(usage),
+            summary=_localized(
+                envelope,
+                f"第 {turn_index} 轮模型调用完成，返回 {len(tool_calls)} 个工具请求。",
+                f"Model call for turn {turn_index} completed with {len(tool_calls)} tool request(s).",
+            ),
+        )
         total_llm_tokens += _usage_total_tokens(usage)
         # Provider accounting is authoritative. The preflight estimate protects
         # against an obviously oversized request, while this postflight guard
@@ -548,6 +683,7 @@ def _run_claimed_task(
                 )
                 for raw_call in tool_calls
             )
+            trace.stage = "runtime_state_commit"
             _post_tool_loop_turn(
                 client,
                 config,
@@ -694,8 +830,63 @@ def _run_claimed_task(
         tool_records: list[dict[str, Any]] = []
         envelopes: list[dict[str, Any]] = []
         tool_messages: list[dict[str, Any]] = []
+        trace.stage = "tool_execution"
         for raw_call in tool_calls:
-            call_record, envelope_payload, tool_message = runtime.execute_model_tool_call(raw_call)
+            call_id = str(raw_call.get("id") or raw_call.get("call_id") or "")
+            try:
+                wrapper_tool_id = tool_call_function_name(raw_call).strip() or "invalid_tool_call"
+                wrapper_arguments = tool_call_arguments(raw_call)
+                requested_tool_id, _ = _effective_tool_call(wrapper_tool_id, wrapper_arguments)
+            except Exception:
+                requested_tool_id = str((raw_call.get("function") or {}).get("name") or "invalid_tool_call")
+            tool_started = time.perf_counter()
+            _post_tool_call_event(
+                client,
+                config,
+                task_path=task_path,
+                execution_id=execution_id,
+                turn_index=turn_index,
+                status="started",
+                tool_id=requested_tool_id,
+                tool_call_id=call_id,
+                summary=f"Starting tool {requested_tool_id}.",
+            )
+            try:
+                call_record, envelope_payload, tool_message = runtime.execute_model_tool_call(raw_call)
+            except Exception as exc:
+                _post_tool_call_event(
+                    client,
+                    config,
+                    task_path=task_path,
+                    execution_id=execution_id,
+                    turn_index=turn_index,
+                    status="failed",
+                    tool_id=requested_tool_id,
+                    tool_call_id=call_id,
+                    duration_ms=max(0, round((time.perf_counter() - tool_started) * 1000)),
+                    summary=f"Tool {requested_tool_id} failed before producing an observation.",
+                    error_type=type(exc).__name__,
+                    error_message=_safe_worker_error_message(exc),
+                )
+                raise
+            tool_status = str(call_record.get("status") or "completed")
+            _post_tool_call_event(
+                client,
+                config,
+                task_path=task_path,
+                execution_id=execution_id,
+                turn_index=turn_index,
+                status=tool_status if tool_status in {"failed", "waiting_user"} else "completed",
+                tool_id=requested_tool_id,
+                tool_call_id=str(call_record.get("call_id") or call_id),
+                duration_ms=max(0, round((time.perf_counter() - tool_started) * 1000)),
+                summary=str(envelope_payload.get("summary") or f"Tool {requested_tool_id} {tool_status}."),
+                error_message=(
+                    str(envelope_payload.get("failure_class") or "")
+                    if tool_status == "failed"
+                    else ""
+                ),
+            )
             tool_records.append(call_record)
             if envelope_payload:
                 envelopes.append(envelope_payload)
@@ -720,6 +911,7 @@ def _run_claimed_task(
                 "Approve or reject the pending tool action in the Agent conversation.",
             )
             final_blocker = f"tool_gate:{pending_gate_ids[0]}"
+            trace.stage = "runtime_state_commit"
             _post_tool_loop_turn(
                 client,
                 config,
@@ -754,6 +946,7 @@ def _run_claimed_task(
             f"Agent 已执行 {len(tool_records)} 次工具调用，并保留了压缩后的 Observation envelope。",
             f"Agent executed {len(tool_records)} tool call(s) and retained compact observation envelopes.",
         )
+        trace.stage = "runtime_state_commit"
         _post_tool_loop_turn(
             client,
             config,
@@ -785,6 +978,7 @@ def _run_claimed_task(
                 "execute_tools": config.execute_tools,
             },
         )
+        trace.stage = "model_response_processing"
         messages.append(message)
         messages.extend(tool_messages)
     else:
@@ -2544,6 +2738,150 @@ def _initial_messages(*, envelope: dict[str, Any], task: dict[str, Any]) -> list
     ]
 
 
+def _post_tool_call_event(
+    client: JsonHttpClient,
+    config: AgentWorkerRunnerConfig,
+    *,
+    task_path: str,
+    execution_id: str,
+    turn_index: int,
+    status: str,
+    tool_id: str,
+    tool_call_id: str = "",
+    duration_ms: int = 0,
+    summary: str = "",
+    error_type: str = "",
+    error_message: str = "",
+) -> bool:
+    try:
+        client.post_json(
+            f"{task_path}/tool-call:record",
+            {
+                "actor_id": config.actor_id,
+                "execution_id": execution_id,
+                "turn_index": turn_index,
+                "status": status,
+                "tool_id": _bounded_text(tool_id, 240) or "unknown_tool",
+                "tool_call_id": _bounded_text(tool_call_id, 240),
+                "duration_ms": max(0, int(duration_ms or 0)),
+                "summary": _bounded_text(summary, 1200),
+                "error_type": _bounded_text(error_type, 160),
+                "error_message": _bounded_text(error_message, 1200),
+                "metadata": {},
+            },
+        )
+    except Exception:
+        return False
+    return True
+
+
+def _post_model_call_event(
+    client: JsonHttpClient,
+    config: AgentWorkerRunnerConfig,
+    *,
+    task_path: str,
+    execution_id: str,
+    turn_index: int,
+    status: str,
+    provider_meta: dict[str, Any],
+    route_meta: dict[str, Any] | None = None,
+    duration_ms: int = 0,
+    usage: dict[str, int] | None = None,
+    cache_status: str = "unknown",
+    failure_stage: str = "",
+    error_type: str = "",
+    error_message: str = "",
+    retryable: bool = False,
+    summary: str = "",
+) -> bool:
+    """Emit progress without making observability a Worker failure boundary."""
+
+    route = route_meta or {}
+    try:
+        client.post_json(
+            f"{task_path}/model-call:record",
+            {
+                "actor_id": config.actor_id,
+                "execution_id": execution_id,
+                "turn_index": turn_index,
+                "status": status,
+                "provider": str(provider_meta.get("provider") or ""),
+                "model": str(provider_meta.get("model") or ""),
+                "route": str(
+                    route.get("selected_route")
+                    or route.get("route")
+                    or route.get("label")
+                    or provider_meta.get("selected_route")
+                    or ""
+                ),
+                "duration_ms": max(0, int(duration_ms or 0)),
+                "cache_status": cache_status,
+                "usage": {str(key): int(value) for key, value in (usage or {}).items() if isinstance(value, int)},
+                "failure_stage": failure_stage,
+                "error_type": error_type,
+                "error_message": _bounded_text(error_message, 1200),
+                "retryable": retryable,
+                "summary": _bounded_text(summary, 1200),
+                "metadata": {
+                    "role": str(provider_meta.get("role") or ""),
+                    "backend": str(provider_meta.get("resolved_backend") or provider_meta.get("backend") or ""),
+                    "fallback_count": _safe_int(provider_meta.get("fallback_count"), default=0),
+                },
+            },
+        )
+    except Exception:
+        return False
+    return True
+
+
+def _model_cache_status(usage: dict[str, int]) -> str:
+    cached = _safe_int(
+        usage.get("cached_prompt_tokens", usage.get("prompt_cache_hit_tokens")),
+        default=0,
+    )
+    missed = _safe_int(
+        usage.get("uncached_prompt_tokens", usage.get("prompt_cache_miss_tokens")),
+        default=0,
+    )
+    if cached > 0:
+        return "hit"
+    if missed > 0:
+        return "miss"
+    return "bypass" if usage else "unknown"
+
+
+def _safe_worker_error_message(exc: Exception) -> str:
+    raw = str(exc).strip() or type(exc).__name__
+    redacted = redact_secrets({"message": raw})
+    if isinstance(redacted, dict):
+        raw = str(redacted.get("message") or type(exc).__name__)
+    return _bounded_text(raw, 1200)
+
+
+def _worker_error_is_retryable(exc: Exception, *, stage: str) -> bool:
+    if isinstance(exc, (FileNotFoundError, PermissionError, ValueError, TypeError)):
+        return False
+    if isinstance(exc, (TimeoutError, FutureTimeoutError, ConnectionError)):
+        return True
+    lowered = str(exc).lower()
+    transient_markers = (
+        "timed out",
+        "timeout",
+        "temporarily unavailable",
+        "connection reset",
+        "connection refused",
+        "remote end closed",
+        "service unavailable",
+        "http 429",
+        "http 502",
+        "http 503",
+        "http 504",
+    )
+    if any(marker in lowered for marker in transient_markers):
+        return True
+    return stage in {"context_assembly", "model_call", "runtime_state_commit"} and isinstance(exc, OSError)
+
+
 def _post_tool_loop_turn(
     client: JsonHttpClient,
     config: AgentWorkerRunnerConfig,
@@ -2709,6 +3047,28 @@ def _report_task_failure(
     worker_id = str(lease.get("worker_id") or task.get("worker_kind") or runner_id)
     holder_id = str(lease.get("holder_id") or runner_id)
     task_path = f"/engagements/{quote(config.engagement_id, safe='')}/agent-runtime/tasks/{quote(task_id, safe='')}"
+    if isinstance(exc, AgentWorkerExecutionError):
+        failure_stage = exc.stage
+        error_type = exc.error_type
+        error_message = exc.safe_message
+        execution_id = exc.execution_id
+        turn_index = exc.turn_index
+        provider = exc.provider
+        model = exc.model
+        route = exc.route
+        retryable = exc.retryable
+    else:
+        failure_stage = "worker_runtime"
+        error_type = type(exc).__name__
+        error_message = _safe_worker_error_message(exc)
+        execution_id = ""
+        turn_index = 0
+        provider = ""
+        model = ""
+        route = ""
+        retryable = _worker_error_is_retryable(exc, stage=failure_stage)
+    summary = f"Agent worker failed during {failure_stage}: {error_type}: {error_message}"
+    next_action, repair_actions = _worker_failure_recovery(failure_stage, retryable=retryable)
     failure_turn_index = _next_tool_loop_turn_index(client, task_path)
     try:
         _post_tool_loop_turn(
@@ -2719,17 +3079,34 @@ def _report_task_failure(
             lease_id=lease_id,
             worker_id=worker_id,
             holder_id=holder_id,
-            execution_id="",
+            execution_id=execution_id,
             turn_index=failure_turn_index,
-            llm_message={"role": "assistant", "content": f"Agent worker failed: {type(exc).__name__}: {exc}"},
+            llm_message={"role": "assistant", "content": summary},
             status="failed",
-            summary="Agent worker failed before completing the claimed task.",
-            next_action="Inspect worker logs/configuration, then retry or fork the task.",
-            failure_attribution={"category": "agent_worker_runtime_error", "error_type": type(exc).__name__, "error": str(exc)[:1000]},
-            repair_actions=("inspect_agent_worker_runner", "retry_claimed_task"),
+            summary=summary,
+            next_action=next_action,
+            failure_attribution={
+                "category": "agent_worker_runtime_error",
+                "failure_stage": failure_stage,
+                "error_type": error_type,
+                "error": error_message,
+                "retryable": retryable,
+                "provider": provider,
+                "model": model,
+                "route": route,
+                "execution_id": execution_id,
+                "turn_index": turn_index,
+                "blockers": (f"worker_stage:{failure_stage}",),
+            },
+            repair_actions=repair_actions,
             update_task=True,
             release_lease=True,
-            metadata={"runner_id": runner_id},
+            metadata={
+                "runner_id": runner_id,
+                "failure_stage": failure_stage,
+                "retryable": retryable,
+                "provider": {"provider": provider, "model": model, "selected_route": route},
+            },
         )
     except Exception as report_exc:
         if lease_id:
@@ -2744,7 +3121,9 @@ def _report_task_failure(
                         "metadata": {
                             "failure_category": "agent_worker_runtime_error",
                             "worker_report_fallback_release": True,
-                            "original_error_type": type(exc).__name__,
+                            "original_error_type": error_type,
+                            "failure_stage": failure_stage,
+                            "retryable": retryable,
                             "report_error_type": type(report_exc).__name__,
                         },
                     },
@@ -2758,17 +3137,64 @@ def _report_task_failure(
         host_run_id=str(task.get("host_run_id") or ""),
         lease_id=lease_id,
         status="failed",
-        turn_count=0,
+        turn_count=turn_index,
         tool_call_count=0,
         envelope_count=0,
-        summary=f"Agent worker failed: {type(exc).__name__}: {exc}",
-        next_action="Inspect worker logs/configuration, then retry or fork.",
-        blocker="agent_worker_runtime_error",
+        summary=summary,
+        next_action=next_action,
+        blocker=f"worker_stage:{failure_stage}",
+        execution_id=execution_id,
+        llm_provider=provider,
+        llm_model=model,
         dry_run_llm=_effective_dry_run_llm(config),
         execute_tools=config.execute_tools,
         mission_id=str(task.get("mission_id") or ""),
         conversation_id=str(task.get("conversation_id") or ""),
         graph_run_id=str(task.get("graph_run_id") or ""),
+    )
+
+
+def _worker_failure_recovery(stage: str, *, retryable: bool) -> tuple[str, tuple[str, ...]]:
+    recoveries: dict[str, tuple[str, tuple[str, ...]]] = {
+        "context_assembly": (
+            "Check the control-plane context/envelope endpoint and task configuration, then retry this task.",
+            ("inspect_task_execution_envelope", "retry_claimed_task"),
+        ),
+        "model_provider_resolution": (
+            "Check the selected role model route and provider configuration, then retry this task.",
+            ("repair_role_model_route", "retry_claimed_task"),
+        ),
+        "prompt_assembly": (
+            "Inspect the compact execution envelope and prompt budget before retrying this task.",
+            ("inspect_compact_execution_envelope", "retry_claimed_task"),
+        ),
+        "approved_tool_replay": (
+            "Inspect the approved tool Gate and its persisted call fingerprint, then retry this task.",
+            ("inspect_approved_tool_gate", "retry_claimed_task"),
+        ),
+        "model_response_processing": (
+            "Inspect the provider response contract and role output schema, then retry this task.",
+            ("inspect_model_response_contract", "retry_claimed_task"),
+        ),
+        "tool_execution": (
+            "Inspect the failed tool call and Tool Runtime configuration, then retry from the retained task state.",
+            ("inspect_failed_tool_call", "retry_claimed_task"),
+        ),
+        "runtime_state_commit": (
+            "Check control-plane health and the task lease, then retry; the committed-turn guard prevents overwriting a saved result.",
+            ("inspect_control_plane_write", "retry_claimed_task"),
+        ),
+    }
+    if stage in recoveries:
+        return recoveries[stage]
+    if retryable:
+        return (
+            "Retry the retained task; if it fails again, inspect the reported stage and error type.",
+            ("retry_claimed_task",),
+        )
+    return (
+        "Repair the reported Worker configuration or contract error, then retry the retained task.",
+        ("repair_worker_configuration", "retry_claimed_task"),
     )
 
 
@@ -3775,11 +4201,8 @@ def _tool_requires_confirmation(result: Any) -> bool:
 def _effective_tool_call(tool_id: str, arguments: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     if tool_id != "tool_call":
         return tool_id, arguments
-    nested_tool_id = str(
-        arguments.get("tool_id") or arguments.get("tool") or arguments.get("name") or arguments.get("id") or ""
-    ).strip()
-    nested_arguments = arguments.get("arguments") if isinstance(arguments.get("arguments"), dict) else {}
-    return nested_tool_id or tool_id, dict(nested_arguments)
+    nested_tool_id, nested_arguments, _ = normalize_dynamic_tool_call_arguments(arguments)
+    return nested_tool_id or tool_id, nested_arguments
 
 
 def _tool_call_fingerprint(tool_id: str, arguments: dict[str, Any]) -> str:

@@ -6,7 +6,7 @@ import { statusLabel } from "../../components/agent-conversation-utils";
 import { runtimeTaskTone } from "../../ui-format";
 import type { AgentRuntimeSession, AgentRuntimeTask } from "../../types";
 import type { Localizer } from "./cockpitTypes";
-import { getSessionControlCapabilities, getSessionDisplayStatus } from "./session-control-capabilities";
+import { getSessionControlCapabilities, getSessionDisplayStatus, hasLiveTaskExecution } from "./session-control-capabilities";
 
 export function SessionControlCard({
   L,
@@ -37,8 +37,9 @@ export function SessionControlCard({
     waitingForUser,
   });
   const capabilities = getSessionControlCapabilities(selectedRuntimeSession, operations);
+  const hasLiveExecution = hasLiveTaskExecution(focusTask);
   const canPause = executionReady && !waitingForUser && capabilities.canPause;
-  const canContinue = executionReady && !waitingForUser && capabilities.canContinue;
+  const canContinue = executionReady && !waitingForUser && !hasLiveExecution && capabilities.canContinue;
   const canFork = capabilities.canFork;
 
   return (

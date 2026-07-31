@@ -24,6 +24,8 @@ export function AgentConversation({
   L,
   promptValue,
   onPromptChange,
+  targetOverrides,
+  onTargetOverridesChange,
   onPlan,
   onCommit,
   canCommit,
@@ -53,6 +55,8 @@ export function AgentConversation({
   L: Localizer;
   promptValue: string;
   onPromptChange: (value: string) => void;
+  targetOverrides: string[];
+  onTargetOverridesChange: (values: string[]) => void;
   onPlan: () => void;
   onCommit: () => void;
   canCommit: boolean;
@@ -164,6 +168,9 @@ export function AgentConversation({
             canCommit={canCommit}
             busy={busy}
             L={L}
+            targetOverrides={targetOverrides}
+            onTargetOverridesChange={onTargetOverridesChange}
+            onReplan={onPlan}
             onCommit={onCommit}
             onOpenWorkspace={onOpenWorkspace}
           />

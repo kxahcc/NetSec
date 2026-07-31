@@ -34,6 +34,8 @@ import type {
 export function AgentConversationConsole({
   promptValue,
   onPromptChange,
+  targetOverrides,
+  onTargetOverridesChange,
   onPlan,
   onCommit,
   canCommit,
@@ -77,6 +79,8 @@ export function AgentConversationConsole({
 }: {
   promptValue: string;
   onPromptChange: (value: string) => void;
+  targetOverrides: string[];
+  onTargetOverridesChange: (values: string[]) => void;
   onPlan: () => void;
   onCommit: () => void;
   canCommit: boolean;
@@ -264,6 +268,8 @@ export function AgentConversationConsole({
           L={L}
           promptValue={promptValue}
           onPromptChange={onPromptChange}
+          targetOverrides={targetOverrides}
+          onTargetOverridesChange={onTargetOverridesChange}
           onPlan={onPlan}
           onCommit={onCommit}
           canCommit={canCommit}

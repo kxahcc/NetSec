@@ -4719,6 +4719,21 @@ def test_agent_worker_runner_dry_run_executes_control_plane_tool_loop() -> None:
     assert history_payload["turns"][0]["tool_result_envelope_refs"]
     assert history_payload["turns"][1]["status"] == "completed"
 
+    events = client.get("/engagements/eng-agent-worker-runner-1/events").json()["events"]
+    model_lifecycle = [
+        event["payload"]["status"]
+        for event in events
+        if event["event_type"].startswith("agent_runtime.model_call_")
+    ]
+    tool_lifecycle = [
+        event["payload"]["status"]
+        for event in events
+        if event["event_type"].startswith("agent_runtime.tool_call_")
+    ]
+    assert model_lifecycle == ["queued", "started", "completed", "queued", "started", "completed"]
+    assert tool_lifecycle == ["started", "completed"]
+    assert all("llm_message" not in event["payload"] for event in events if event["event_type"].startswith("agent_runtime.model_call_"))
+
     runtime = client.get("/engagements/eng-agent-worker-runner-1/agent-runtime").json()
     final_task = next(task for task in runtime["tasks"] if task["task_id"] == task_id)
     assert final_task["status"] == "completed"
@@ -5394,6 +5409,13 @@ def test_agent_worker_runner_recorded_replay_executes_multi_turn_tool_loop(tmp_p
 
     events = client.get("/engagements/eng-agent-worker-replay-1/events").json()["events"]
     assert any(event["event_type"] == "agent_runtime.resource_read" for event in events)
+    native_tool_lifecycle = [
+        event["payload"]["tool_id"]
+        for event in events
+        if event["event_type"].startswith("agent_runtime.tool_call_")
+        and event["payload"].get("tool_call_id") == "replay-call-native-file-read"
+    ]
+    assert native_tool_lifecycle == ["local_file_read", "local_file_read"]
     runtime = client.get("/engagements/eng-agent-worker-replay-1/agent-runtime").json()
     final_task = next(task for task in runtime["tasks"] if task["task_id"] == task_id)
     assert final_task["status"] == "completed"

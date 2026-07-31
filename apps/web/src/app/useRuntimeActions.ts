@@ -571,7 +571,10 @@ export function useRuntimeActions({
     setAgentRuntime(payload.snapshot);
     setSelectedRuntimeSessionId(payload.session.session_id);
     setSelectedConversationId(payload.session.conversation_id || payload.session.session_id);
-    setSelectedRuntimeTaskId(payload.session.root_task_id);
+    const continuedTaskId = action === "continue"
+      ? payload.affected_task_ids.at(-1) || payload.session.root_task_id
+      : payload.session.root_task_id;
+    setSelectedRuntimeTaskId(continuedTaskId);
     if (payload.worker_pool_status) {
       setRuntimeWorkerPool(payload.worker_pool_status);
     }
@@ -614,7 +617,7 @@ export function useRuntimeActions({
     });
     setSelectedRuntimeSessionId(payload.session.session_id);
     setSelectedConversationId(payload.session.conversation_id || payload.session.session_id);
-    setSelectedRuntimeTaskId(payload.session.root_task_id);
+    setSelectedRuntimeTaskId(continuedTaskId);
     if (action === "fork") {
       setRuntimeNotice(
         L("generated.createdANewBranchTheOriginalRemainsInTheSidebarAndThe"),

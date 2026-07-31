@@ -933,6 +933,21 @@ Evidence、报告和任务 artifacts
 
 不要用 Windows 的 `runtime`、`.venv`、`node_modules` 或密钥覆盖 Kali。若采用 Git 更新，先确认本地运行配置均已被 `.gitignore` 排除；若采用 SFTP，只覆盖本轮提交涉及的受版本控制文件。
 
+本轮会话可观测性与状态同步修复至少替换以下受版本控制内容：
+
+```text
+services/api/netsec_control_plane/agent_worker_runner.py
+services/api/netsec_control_plane/app.py
+apps/web/src/features/cockpit/AgentExecutionActivity.tsx
+apps/web/src/features/cockpit/SessionControlCard.tsx
+apps/web/src/features/cockpit/session-control-capabilities.ts
+apps/web/src/features/tasks/TaskCenterPage.tsx
+apps/web/src/product/engagement-event-refresh.ts
+apps/web/src/components/agent-conversation-*.tsx
+```
+
+如果使用 Git，直接切换到已验收的 `dev/v2-development` 后按下面的增量命令执行；如果使用 SFTP，只覆盖这些源码/测试/文档文件，不覆盖 Kali 的 `runtime/`、`.venv/`、`node_modules/` 或密钥。控制面必须重启，Knowledge Stack 和已完成索引不需要重建。
+
 ### 按变更范围执行维护
 
 | 本轮变化 | 必要操作 | 通常不需要 |
@@ -1765,8 +1780,13 @@ curl -fsS -X POST http://127.0.0.1:8000/knowledge:search \
 
 - 发送按钮在运行时变为中断按钮。
 - 中间时间线显示 Agent 消息、Tool call、Observation、Evidence Judge 和 Gate。
+- “执行动态”必须显示当前聚焦的实际 Worker，而不是只显示 Supervisor 根任务：状态应明确区分排队、调用模型、调用工具、等待人工、失败和完成。
+- 模型调用事件至少显示 provider/model、调用轮次、耗时和缓存状态；工具事件显示真实工具 ID、状态、耗时和安全失败原因。不会展示 API Key、完整 prompt、原始模型响应或隐藏推理内容。
+- 如果任务中心显示运行中，而会话显示“就绪/等待 Worker”，先看执行动态里的 Worker 心跳和有效租约；只有存在活跃租约时才算执行中。任务中心不应在活跃租约期间提供“继续”，应提供“暂停”或等待当前轮完成。
 - 右侧只显示当前任务的阶段、Agent、工具、待确认项、Knowledge/Skill 和下一步。
 - 任务中心出现用户 Mission，不把每个内部节点平铺为用户任务。
+
+页面顶部的短暂“正在处理请求”只覆盖一次状态提交或会话切换；长连接事件流本身不会被当成页面 loading。若超过 10 秒仍未消失，检查浏览器 Network 中是否有失败的控制面请求，并按第 32 节的 Worker/控制面排障处理。
 
 ### 26.2 Stage 1 资产与 Web Surface
 
@@ -1860,7 +1880,8 @@ Stage 1 只建立候选和安全验证，不应把 banner、CVE Knowledge 或工
 1. 在任务执行时点击暂停。
 2. 确认 embedded worker 不再领取该任务的新节点。
 3. 刷新页面，暂停状态仍存在。
-4. 点击继续，任务从当前图位置恢复，不重复已完成工具调用。
+4. 只在执行动态显示“已暂停、等待人工或可恢复失败”时点击继续；如果存在活跃租约，继续按钮应不可用，避免重复提交同一任务。
+5. 点击继续后，观察 `model_call_queued -> model_call_started -> model_call_completed` 以及后续 `tool_call_*` 事件，任务从当前图位置恢复，不重复已完成工具调用。
 
 ### 28.2 Fork
 
@@ -1875,6 +1896,21 @@ Stage 1 只建立候选和安全验证，不应把 banner、CVE Knowledge 或工
 2. 查看恢复预览和将恢复的节点。
 3. 通过明确 Resume Gate 执行恢复。
 4. 验证恢复后不会再次消费已完成 Gate 或伪造旧 observation。
+
+### 28.4 执行动态与人工干预
+
+执行动态是会话中观察 Agent 的唯一产品入口。它记录持久化事件而不是前端本地日志：
+
+| 事件 | 含义 | 用户可做的事 |
+| --- | --- | --- |
+| `model_call_queued/started/completed` | 当前 Worker 正在排队或调用所选模型 | 核对模型路由、耗时和 cache 状态；不要重复点击继续 |
+| `model_call_failed` | 模型调用在明确阶段失败 | 查看失败阶段/类型，修复模型配置后在原会话重试 |
+| `tool_call_started/completed` | Worker 正在执行或已完成真实工具调用 | 查看工具 ID、耗时与结果摘要 |
+| `tool_call_failed` | 工具被 Scope、策略、参数或运行环境阻止/失败 | 根据安全失败原因调整目标或参数，再重试；不要把失败当成证据 |
+| `tool_call_waiting_user` | 工具动作已进入人工确认 | 在当前会话批准或拒绝，不能在其它任务页重复批准 |
+| Worker 心跳/有效租约 | 说明哪个任务确实被 Worker 接管 | 无租约时显示“等待 Worker”，先检查 Worker 状态或调度，不要反复继续 |
+
+失败任务仍保留在原会话。发送一条简短的调整指令会创建同一会话下的 `ready` 重试任务；成功后旧失败任务保留审计记录，不会被覆盖。
 
 ## 29. 跨重启恢复
 
@@ -1957,6 +1993,10 @@ journalctl --user -u netsec-v2-agent-worker@<ENGAGEMENT_ID>.service -f
 | LiteLLM 显示 fallback | venv 依赖未正确安装 | 激活 `.venv`，检查 `python -c 'import litellm'`，重新 bootstrap |
 | 模型 configured 但不工作 | model ID/Base URL/API Key 不匹配 | 先配置检查，再 live probe；使用 provider 真实模型 ID |
 | Agent 一直 waiting_for_model | 没有可用默认/角色路由 | 在 Web 保存模型并 live probe |
+| 任务中心显示运行中但会话没有模型/工具事件 | Cockpit 聚焦了没有租约的 Supervisor 根任务，或 Worker 尚未接管 | 刷新当前会话，查看执行动态的实际 Worker、心跳和租约；更新后的版本会优先聚焦活跃子 Worker，活跃租约期间不会显示“继续” |
+| 会话一直显示正在处理请求 | 一次提交/切换请求失败或前端状态未收口；事件流长连接本身不是 loading | 等待 10 秒后看 Network/控制面日志；确认 `/system/status`、会话 timeline、runtime 和 events 请求均为 200，再重试一次 |
+| 模型/工具事件只有通用 tool_call | 旧 Worker 只记录动态包装器名称 | 更新 `services/api/netsec_control_plane/agent_worker_runner.py` 后重启控制面；新事件会显示嵌套的真实工具 ID |
+| 工具失败但页面无原因 | 旧事件或未加载当前会话事件流 | 打开同一会话的执行动态并刷新；更新版本会显示 Scope、参数、超时或运行环境的脱敏失败原因 |
 | 工具页显示 2/8 等低数量 | Kali 二进制或 adapter 缺失 | 运行 `check-tooling.sh --json`，按 layer 查看，不把所有二进制等同 adapter |
 | `pd-httpx` identity warning | `pd-httpx` 缺失或不是 ProjectDiscovery 版本 | 将 ProjectDiscovery 二进制安装为 `pd-httpx`；不要改动 Python `httpx` |
 | MCP enabled 但 LLM 看不到 | 父服务器未批准、目录为空或角色/阶段不允许 | probe 服务器目录，在 Web 批准并启用整个服务器，检查角色/阶段 |

@@ -583,6 +583,28 @@ def test_control_plane_api_plans_operator_intake_from_natural_language() -> None
     assert "operator_intake:commit" in payload["next_actions"]
 
 
+def test_control_plane_api_replans_with_explicit_operator_targets() -> None:
+    client = TestClient(create_app())
+
+    planned = client.post(
+        "/operator-intake:plan",
+        json={
+            "message": "Plan an authorized Web review for old.example.test.",
+            "explicit_targets": ["https://new.example.test/app", "10.20.30.0/24"],
+        },
+    )
+
+    payload = planned.json()
+    assert planned.status_code == 200
+    assert {target["value"] for target in payload["targets"]} == {
+        "https://new.example.test/app",
+        "10.20.30.0/24",
+    }
+    assert "old.example.test" not in payload["engagement_request"]["root_domains"]
+    assert "new.example.test" in payload["engagement_request"]["root_domains"]
+    assert "10.20.30.0/24" in payload["engagement_request"]["cidrs"]
+
+
 def test_control_plane_api_operator_intake_clears_router_target_blocker_after_deterministic_parse() -> None:
     client = TestClient(create_app())
 
@@ -2170,6 +2192,58 @@ def test_control_plane_api_controls_runtime_session_and_rejects_internal_worker_
     assert any(".supervisor.main" in item["session_id"] and not item["is_branch"] for item in conversation_rows)
 
 
+def test_control_plane_api_conversation_message_retries_terminal_worker_task() -> None:
+    client = TestClient(create_app())
+    engagement_id = "eng-conversation-retry-1"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    created = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "worker_kind": "web_surface",
+            "title": "Recoverable conversation task",
+            "objective": "Exercise conversation recovery.",
+            "actor_id": "operator",
+        },
+    ).json()["task"]
+    leased = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{created['task_id']}:lease",
+        json={"worker_id": "worker-1", "holder_id": "runner-1", "actor_id": "worker-1"},
+    ).json()["task"]
+    failed = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{created['task_id']}:worker-report",
+        json={
+            "lease_id": leased["lease"]["lease_id"],
+            "worker_id": leased["lease"]["worker_id"],
+            "holder_id": leased["lease"]["holder_id"],
+            "status": "failed",
+            "summary": "Recorded recoverable failure.",
+            "next_action": "Adjust and retry.",
+            "release_lease": True,
+            "actor_id": "worker-1",
+        },
+    )
+    assert failed.status_code == 200
+
+    continued = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/sessions/{created['session_id']}:continue",
+        json={
+            "actor_id": "operator",
+            "operator_message": "Retry with the narrower approved target only.",
+            "worker_pool_control": "resume",
+        },
+    )
+
+    payload = continued.json()
+    assert continued.status_code == 200
+    retry_task_id = payload["affected_task_ids"][-1]
+    assert retry_task_id != created["task_id"]
+    retry_task = next(task for task in payload["snapshot"]["tasks"] if task["task_id"] == retry_task_id)
+    assert retry_task["status"] == "ready"
+    assert retry_task["session_id"] == created["session_id"]
+    assert retry_task["metadata"]["automatic_conversation_retry"] is True
+
+
 def test_control_plane_api_forks_product_conversation_with_isolated_graph_and_context_selection() -> None:
     store = InMemoryControlPlaneStore()
     client = TestClient(create_app(store=store))
@@ -2598,6 +2672,51 @@ def test_control_plane_api_returns_agent_runtime_session_cockpit() -> None:
     explicit_child_payload = explicit_child_cockpit.json()
     assert explicit_child_payload["focus_task"]["task"]["task_id"] == internal_child_task_id
     assert explicit_child_payload["focus_task"]["is_root"] is False
+
+    active_child_task_id = f"{task_id}:active-web-worker"
+    now = datetime.now(timezone.utc)
+    active_child = AgentRuntimeTask(
+        task_id=active_child_task_id,
+        engagement_id=engagement_id,
+        agent_role="web_asset_intelligence",
+        title="Active Web worker",
+        objective="Expose the task that is actually calling the model and tools.",
+        status="running",
+        phase=task["phase"],
+        worker_kind="web_surface",
+        parent_task_id=task_id,
+        session_id=session_id,
+        priority=95,
+        context_fingerprint=task.get("context_fingerprint") or "",
+        next_action="Continue the current model/tool loop.",
+        lease=AgentRuntimeTaskLease(
+            lease_id=f"lease:{active_child_task_id}",
+            task_id=active_child_task_id,
+            worker_id="web-surface-worker",
+            holder_id="agent-worker-runner",
+            acquired_at=now,
+            heartbeat_at=now,
+            expires_at=now + timedelta(minutes=5),
+        ),
+    )
+    store.append_event(
+        engagement_id,
+        event_type="agent_runtime.task_created",
+        actor="agent_worker_runner",
+        payload={"task": active_child.model_dump(mode="json")},
+    )
+    active_cockpit = client.get(
+        f"/engagements/{engagement_id}/agent-runtime/sessions/{session_id}/cockpit?task_id={task_id}"
+    )
+    assert active_cockpit.status_code == 200
+    active_payload = active_cockpit.json()
+    assert active_payload["focus_task"]["task"]["task_id"] == active_child_task_id
+    assert active_payload["focus_task"]["has_active_lease"] is True
+    active_operations = {
+        operation["operation_id"]: operation for operation in active_payload["available_operations"]
+    }
+    assert active_operations["pause_session"]["enabled"] is True
+    assert active_operations["continue_session"]["enabled"] is False
 
 
 def test_control_plane_api_does_not_materialize_or_claim_projection_only_runtime_plan() -> None:

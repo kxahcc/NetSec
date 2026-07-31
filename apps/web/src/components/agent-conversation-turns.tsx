@@ -244,6 +244,14 @@ export function isOperationalConversationEvent(eventType: string | null | undefi
     "agent_runtime.host_stage_run_completed",
     "agent_runtime.host_stage_materialized",
     "agent_runtime.tool_loop_turn_recorded",
+    "agent_runtime.model_call_queued",
+    "agent_runtime.model_call_started",
+    "agent_runtime.model_call_completed",
+    "agent_runtime.model_call_failed",
+    "agent_runtime.tool_call_started",
+    "agent_runtime.tool_call_completed",
+    "agent_runtime.tool_call_failed",
+    "agent_runtime.tool_call_waiting_user",
     "agent_runtime.host_graph_forked",
     "agent_runtime.session_paused",
     "agent_runtime.session_continued",
@@ -356,6 +364,49 @@ export function eventToConversationTurn(event: AgentEvent, L: (keyOrZh: string, 
       },
       L,
     );
+  }
+
+  if (eventType.startsWith("agent_runtime.model_call_")) {
+    const status = cleanText(String(payload.status || eventType.replace("agent_runtime.model_call_", "")));
+    const provider = cleanText(String(payload.provider || ""));
+    const model = cleanText(String(payload.model || ""));
+    const summary = cleanText(String(payload.summary || payload.error_message || ""));
+    const duration = Number(payload.duration_ms || 0);
+    const cacheStatus = cleanText(String(payload.cache_status || "unknown"));
+    const errorType = cleanText(String(payload.error_type || ""));
+    const failed = status === "failed";
+    return {
+      id: event.event_id,
+      role: "agent",
+      title: eventTypeLabel(eventType, L),
+      tone: failed ? "warn" : status === "completed" ? "ok" : "ready",
+      body: [
+        summary || L("cockpit.activity.modelCallProgress"),
+        failed && errorType ? `${L("cockpit.activity.errorType")}: ${errorType}` : "",
+      ].filter(Boolean).join("\n"),
+      time: event.created_at,
+      tags: [
+        [provider, model].filter(Boolean).join(" / "),
+        duration > 0 ? `${duration} ms` : "",
+        cacheStatus && cacheStatus !== "unknown" ? `${L("cockpit.activity.cache")} ${cacheStatus}` : "",
+      ].filter(Boolean),
+    };
+  }
+
+  if (eventType.startsWith("agent_runtime.tool_call_")) {
+    const status = cleanText(String(payload.status || eventType.replace("agent_runtime.tool_call_", "")));
+    const tool = cleanText(String(payload.tool_id || L("generated.tool")));
+    const summary = cleanText(String(payload.summary || payload.error_message || ""));
+    const duration = Number(payload.duration_ms || 0);
+    return {
+      id: event.event_id,
+      role: "tool",
+      title: eventTypeLabel(eventType, L),
+      tone: status === "failed" ? "warn" : status === "completed" ? "ok" : "ready",
+      body: summary || L("cockpit.activity.toolCallProgress"),
+      time: event.created_at,
+      tags: [tool, duration > 0 ? `${duration} ms` : "", statusLabel(status, L)].filter(Boolean),
+    };
   }
 
   if (eventType === "web_surface.assessed") {
