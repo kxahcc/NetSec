@@ -274,7 +274,8 @@ class AgentWorkerDaemon:
         # partially updated asset set, and flooded the event stream.
         global_generation_pending = any(
             _is_global_graph_runtime_task(row)
-            and str(row.get("status") or "").strip().lower() != "completed"
+            and str(row.get("status") or "").strip().lower()
+            not in {"completed", "failed", "cancelled", "blocked"}
             for row in task_rows.values()
         )
         if (completed_global_task and not global_generation_pending) or completed_host_graph:

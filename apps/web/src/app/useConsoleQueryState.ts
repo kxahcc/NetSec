@@ -79,6 +79,11 @@ export function useConsoleQueryState({
   const isScope = activeWorkspace === "scope";
   const needsToolAvailability = isSettings || isAssets;
   const needsKnowledgeCatalog = isSettings || isKnowledge;
+  // The global Mission projection scans every historical Engagement.  The
+  // Cockpit already has an engagement-scoped Mission detail, so fetching this
+  // catalog there only adds latency and duplicate requests. Task Center is
+  // the one workspace that actually needs the cross-engagement list.
+  const needsGlobalMissionCatalog = isRuntime;
   const needsMissionDetail = isCockpit || isRuntime || isHost || isReports;
   const needsConversationState = isCockpit || isAssets || isHost || isReports;
   const needsTaskCatalog = isCockpit || isRuntime || isAssets || isHost || isReports;
@@ -109,7 +114,11 @@ export function useConsoleQueryState({
   );
   const hasMission = hasEngagement && Boolean(selectedMissionId);
   const hasConversation = hasEngagement && Boolean(selectedConversationId);
-  const missions = useSafeQuery(global.missions, () => api.missions() as Promise<MissionListResponse>);
+  const missions = useSafeQuery(
+    global.missions,
+    () => api.missions() as Promise<MissionListResponse>,
+    needsGlobalMissionCatalog,
+  );
   const conversations = useSafeQuery(global.conversations, () => api.agentConversations() as Promise<AgentConversationListResponse>);
   const passiveTools = useSafeQuery(
     global.passiveTools,
@@ -148,17 +157,19 @@ export function useConsoleQueryState({
   );
   const missionDetail = useSafeQuery(
     mission.detail(selectedMissionId),
-    () => api.missionDetail(selectedMissionId) as Promise<MissionDetailResponse>,
+    () => api.engagementMissionDetail(currentEngagementId, selectedMissionId) as Promise<MissionDetailResponse>,
     hasMission && needsMissionDetail,
   );
   const conversationTimeline = useSafeQuery(
     conversation.timeline(selectedConversationId),
-    () => api.conversationTimeline(selectedConversationId) as Promise<ConversationTimelineResponse>,
+    () =>
+      api.engagementConversationTimeline(currentEngagementId, selectedConversationId) as Promise<ConversationTimelineResponse>,
     hasConversation && needsConversationState,
   );
   const actionRequests = useSafeQuery(
     conversation.actionRequests(selectedConversationId),
-    () => api.conversationActionRequests(selectedConversationId) as Promise<ActionRequestListResponse>,
+    () =>
+      api.engagementConversationActionRequests(currentEngagementId, selectedConversationId) as Promise<ActionRequestListResponse>,
     hasConversation && needsConversationState,
   );
   const missionReport = useSafeQuery(

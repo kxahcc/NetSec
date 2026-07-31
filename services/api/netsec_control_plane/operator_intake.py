@@ -87,6 +87,11 @@ class OperatorIntakeCommitRequest(OperatorIntakeRequest):
 
     seed_candidate_assets: bool = True
     run_initial_discovery: bool = False
+    # Existing API clients may depend on the historical synchronous response.
+    # The Web product opts out so task creation returns immediately and the
+    # graph lifecycle is visible through the event feed while it runs.
+    wait_for_graph: bool = True
+    plan_id: str | None = Field(default=None, min_length=1, max_length=160)
     skill_refs: tuple[str, ...] = Field(default_factory=tuple, max_length=32)
 
     @field_validator("skill_refs", mode="before")

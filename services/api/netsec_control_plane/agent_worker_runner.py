@@ -401,6 +401,9 @@ def _run_claimed_task_impl(
     final_blocker = ""
     last_turn_index = 0
     first_llm_turn = 1
+    failed_call_attempts: dict[str, int] = {}
+    pending_reflection: dict[str, Any] | None = None
+    steering_cursor = _latest_engagement_event_cursor(client, config.engagement_id)
 
     trace.stage = "approved_tool_replay"
     approved_replay = _replay_approved_tool_actions(
@@ -458,6 +461,52 @@ def _run_claimed_task_impl(
         runtime.turn_index = turn_index
         trace.turn_index = turn_index
         trace.stage = "model_call_preflight"
+        steering_messages, steering_cursor, pause_requested = _poll_operator_steering_messages(
+            client,
+            engagement_id=config.engagement_id,
+            conversation_id=str(task.get("conversation_id") or ""),
+            after_event_id=steering_cursor,
+        )
+        if steering_messages:
+            messages.extend(steering_messages)
+        if pause_requested:
+            final_status = "deferred"
+            final_summary = _localized(
+                envelope,
+                "Agent 已在当前工具轮结束后的安全边界暂停。",
+                "The Agent paused at the safe boundary after the current tool turn.",
+            )
+            final_next_action = _localized(
+                envelope,
+                "请在会话中输入调整指令并继续；该指令会进入下一轮 Worker 上下文。",
+                "Enter steering guidance in the conversation and continue; it will be included in the next Worker context.",
+            )
+            final_blocker = "operator_pause"
+            _post_tool_loop_turn(
+                client,
+                config,
+                task_path=task_path,
+                task=task,
+                lease_id=lease_id,
+                worker_id=worker_id,
+                holder_id=holder_id,
+                execution_id=execution_id,
+                turn_index=turn_index,
+                llm_message={"role": "assistant", "content": final_summary},
+                status=final_status,
+                summary=final_summary,
+                next_action=final_next_action,
+                failure_attribution={"category": "operator_pause", "blockers": ("operator_pause",)},
+                update_task=True,
+                release_lease=True,
+                metadata={
+                    "provider": provider_meta,
+                    "runner_id": runner_id,
+                    "cooperative_pause": True,
+                    "steering_message_count": len(steering_messages),
+                },
+            )
+            break
         token_budget = _safe_int(provider_meta.get("per_run_token_budget"), default=0)
         max_output_tokens = _safe_int(provider_meta.get("max_output_tokens"), default=0)
         estimated_request_tokens = _estimate_llm_request_tokens(
@@ -640,6 +689,12 @@ def _run_claimed_task_impl(
         trace.stage = "model_response_processing"
         tool_calls = tuple(getattr(result, "tool_calls", ()) or ())
         message = dict(getattr(result, "message", {}) or {})
+        reflection_outcome = _reflection_outcome_for_model_action(
+            pending_reflection,
+            tool_calls=tool_calls,
+            message=message,
+        )
+        pending_reflection = None
         route_meta = llm_route_metadata(result)
         usage = usage_from_result(result)
         _post_model_call_event(
@@ -762,6 +817,7 @@ def _run_claimed_task_impl(
                     "usage": usage,
                     "runner_id": runner_id,
                     "final_content_json": bool(parsed.get("_parsed_json")),
+                    **({"reflection_outcome": reflection_outcome} if reflection_outcome else {}),
                 },
             )
             break
@@ -830,15 +886,20 @@ def _run_claimed_task_impl(
         tool_records: list[dict[str, Any]] = []
         envelopes: list[dict[str, Any]] = []
         tool_messages: list[dict[str, Any]] = []
+        failed_batch_calls: list[dict[str, Any]] = []
         trace.stage = "tool_execution"
         for raw_call in tool_calls:
             call_id = str(raw_call.get("id") or raw_call.get("call_id") or "")
             try:
                 wrapper_tool_id = tool_call_function_name(raw_call).strip() or "invalid_tool_call"
                 wrapper_arguments = tool_call_arguments(raw_call)
-                requested_tool_id, _ = _effective_tool_call(wrapper_tool_id, wrapper_arguments)
+                requested_tool_id, effective_arguments = _effective_tool_call(wrapper_tool_id, wrapper_arguments)
             except Exception:
                 requested_tool_id = str((raw_call.get("function") or {}).get("name") or "invalid_tool_call")
+                effective_arguments = {}
+            tool_fingerprint = _tool_call_fingerprint(requested_tool_id, effective_arguments)
+            prior_failures = failed_call_attempts.get(tool_fingerprint, 0)
+            suppress_repeated_failure = prior_failures >= 2
             tool_started = time.perf_counter()
             _post_tool_call_event(
                 client,
@@ -850,9 +911,22 @@ def _run_claimed_task_impl(
                 tool_id=requested_tool_id,
                 tool_call_id=call_id,
                 summary=f"Starting tool {requested_tool_id}.",
+                metadata={
+                    "arguments_preview": redact_secrets(effective_arguments),
+                    "requested_command": _requested_command_preview(requested_tool_id, effective_arguments),
+                    "repeat_failure_count": prior_failures,
+                },
             )
             try:
-                call_record, envelope_payload, tool_message = runtime.execute_model_tool_call(raw_call)
+                call_record, envelope_payload, tool_message = runtime.execute_model_tool_call(
+                    raw_call,
+                    suppress_reason=(
+                        "The identical tool call already failed twice in this task. The runtime suppressed another "
+                        "execution so the Agent must change tool, parameters, or hypothesis."
+                        if suppress_repeated_failure
+                        else ""
+                    ),
+                )
             except Exception as exc:
                 _post_tool_call_event(
                     client,
@@ -886,7 +960,34 @@ def _run_claimed_task_impl(
                     if tool_status == "failed"
                     else ""
                 ),
+                metadata={
+                    "arguments_preview": redact_secrets(effective_arguments),
+                    "command": redact_secrets(envelope_payload.get("command") or ()),
+                    "returncode": envelope_payload.get("returncode"),
+                    "result_envelope_id": envelope_payload.get("envelope_id") or "",
+                    "artifact_refs": [
+                        ref.get("artifact_uri")
+                        for ref in (envelope_payload.get("artifact_refs") or [])
+                        if isinstance(ref, dict) and ref.get("artifact_uri")
+                    ],
+                    "failure_category": envelope_payload.get("failure_category") or "",
+                    "repeat_failure_suppressed": suppress_repeated_failure,
+                },
             )
+            if tool_status == "failed":
+                failed_call_attempts[tool_fingerprint] = prior_failures + 1
+                failed_batch_calls.append(
+                    {
+                        "tool_id": requested_tool_id,
+                        "fingerprint": tool_fingerprint,
+                        "attempt_count": prior_failures + 1,
+                        "failure_category": envelope_payload.get("failure_category") or envelope_payload.get("failure_class") or "execution_error",
+                        "summary": envelope_payload.get("summary") or "",
+                        "suppressed": suppress_repeated_failure,
+                    }
+                )
+            else:
+                failed_call_attempts.pop(tool_fingerprint, None)
             tool_records.append(call_record)
             if envelope_payload:
                 envelopes.append(envelope_payload)
@@ -976,11 +1077,18 @@ def _run_claimed_task_impl(
                 "runner_id": runner_id,
                 "dry_run_llm": _effective_dry_run_llm(config),
                 "execute_tools": config.execute_tools,
+                **({"reflection_outcome": reflection_outcome} if reflection_outcome else {}),
             },
         )
         trace.stage = "model_response_processing"
         messages.append(message)
         messages.extend(tool_messages)
+        if failed_batch_calls:
+            pending_reflection = {
+                "trigger_turn_index": turn_index,
+                "failed_calls": failed_batch_calls,
+            }
+            messages.append(_reflection_directive_message(envelope, failed_batch_calls))
     else:
         final_status = "deferred"
         final_summary = _localized(
@@ -1244,7 +1352,12 @@ class _TaskToolRuntime:
         self.knowledge_retrieval_guard = self._initial_knowledge_retrieval_guard()
         self._persist_knowledge_retrieval_guard()
 
-    def execute_model_tool_call(self, raw_call: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    def execute_model_tool_call(
+        self,
+        raw_call: dict[str, Any],
+        *,
+        suppress_reason: str = "",
+    ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
         call_id = str(raw_call.get("id") or raw_call.get("call_id") or "")
         try:
             tool_id = tool_call_function_name(raw_call)
@@ -1265,7 +1378,22 @@ class _TaskToolRuntime:
                 command=("tool-runtime", "invalid_tool_call", tool_id),
             )
         else:
-            result = self._call_tool_runtime(tool_id, arguments)
+            if suppress_reason:
+                result = self._synthetic_result(
+                    tool_id=tool_id,
+                    status="repeated_failure_suppressed",
+                    summary=suppress_reason,
+                    stdout={
+                        "tool_id": tool_id,
+                        "arguments": redact_secrets(arguments),
+                        "suppression": "identical_failed_call_limit",
+                    },
+                    stderr=suppress_reason,
+                    command=("tool-runtime", "suppress-repeated-failure", tool_id),
+                    request_arguments=arguments,
+                )
+            else:
+                result = self._call_tool_runtime(tool_id, arguments)
         output = result.output
         observation = ToolObservation(
             tool_id=output.tool_id,
@@ -1327,6 +1455,11 @@ class _TaskToolRuntime:
             "reason": str(arguments.get("reason") or ""),
             "status": "waiting_user" if action_request is not None else ("failed" if _tool_result_is_error(result) else "completed"),
             "result_envelope_id": envelope.envelope_id,
+            "command": redact_secrets(list(output.command)),
+            "returncode": output.returncode,
+            "output_summary": _bounded_text(output.summary, 1600),
+            "artifact_refs": [str(item) for item in output.artifact_paths[:12]],
+            "failure_category": str(observation.failure_category or ""),
             **({"action_request_id": str(action_request.get("action_request_id") or "")} if action_request else {}),
         }
         tool_message = {
@@ -2752,6 +2885,7 @@ def _post_tool_call_event(
     summary: str = "",
     error_type: str = "",
     error_message: str = "",
+    metadata: dict[str, Any] | None = None,
 ) -> bool:
     try:
         client.post_json(
@@ -2767,7 +2901,7 @@ def _post_tool_call_event(
                 "summary": _bounded_text(summary, 1200),
                 "error_type": _bounded_text(error_type, 160),
                 "error_message": _bounded_text(error_message, 1200),
-                "metadata": {},
+                "metadata": redact_secrets(metadata or {}),
             },
         )
     except Exception:
@@ -4154,6 +4288,8 @@ def _failure_category_for_output(output: ToolOutput) -> str | None:
     status = str(output.status or "").lower()
     if status in {"success", "ok", "dry_run"}:
         return None
+    if status == "repeated_failure_suppressed":
+        return "repeated_failure_suppressed"
     if status == "not_implemented":
         return "capability_not_implemented"
     text = f"{output.stderr}\n{output.stdout}\n{output.summary}".lower()
@@ -4219,6 +4355,165 @@ def _tool_call_fingerprint(tool_id: str, arguments: dict[str, Any]) -> str:
         default=str,
     )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _requested_command_preview(tool_id: str, arguments: dict[str, Any]) -> list[str]:
+    """Return a redacted invocation preview without pretending it already ran."""
+
+    command = arguments.get("command") or arguments.get("cmd") or arguments.get("shell_command")
+    if isinstance(command, str) and command.strip():
+        return [str(redact_secrets(command.strip()))]
+    argv = arguments.get("argv")
+    if isinstance(argv, (list, tuple)):
+        return [str(item) for item in redact_secrets(argv)[:40]]
+    preview: list[str] = [tool_id]
+    for key, value in list(redact_secrets(arguments).items())[:6]:
+        if key in {"reason", "comment", "operator_note"}:
+            continue
+        rendered = json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
+        preview.append(f"{key}={_bounded_text(rendered, 180)}")
+    return preview
+
+
+def _reflection_directive_message(envelope: dict[str, Any], failed_calls: list[dict[str, Any]]) -> dict[str, Any]:
+    failures = [
+        {
+            "tool_id": item.get("tool_id"),
+            "attempt_count": item.get("attempt_count"),
+            "failure_category": item.get("failure_category"),
+            "summary": _bounded_text(item.get("summary"), 500),
+            "identical_retry_was_suppressed": bool(item.get("suppressed")),
+        }
+        for item in failed_calls[:8]
+    ]
+    return {
+        "role": "user",
+        "content": json.dumps(
+            {
+                "control": "reflection_required_after_tool_failure",
+                "failed_calls": failures,
+                "instruction": _localized(
+                    envelope,
+                    "请根据失败 Observation 调整策略。不要无变化地重复同一工具和参数；应修改参数、换用其他工具、缩小目标，或明确返回阻塞原因。下一步回复中只需给出可审计的调整摘要，不要输出隐藏推理过程。",
+                    "Reflect on the failed observations and change strategy. Do not repeat an identical tool call without a material reason; change parameters, choose another tool, narrow the target, or return a concrete blocker. Report only an auditable adjustment summary, never hidden chain-of-thought.",
+                ),
+            },
+            ensure_ascii=False,
+            default=str,
+        ),
+    }
+
+
+def _reflection_outcome_for_model_action(
+    pending: dict[str, Any] | None,
+    *,
+    tool_calls: tuple[dict[str, Any], ...],
+    message: dict[str, Any],
+) -> dict[str, Any]:
+    if not pending:
+        return {}
+    previous = {
+        str(item.get("fingerprint") or "")
+        for item in (pending.get("failed_calls") or [])
+        if isinstance(item, dict) and item.get("fingerprint")
+    }
+    requested: list[dict[str, str]] = []
+    repeated: list[str] = []
+    for raw_call in tool_calls:
+        try:
+            wrapper_tool_id = tool_call_function_name(raw_call).strip() or "invalid_tool_call"
+            wrapper_arguments = tool_call_arguments(raw_call)
+            tool_id, arguments = _effective_tool_call(wrapper_tool_id, wrapper_arguments)
+        except Exception:
+            tool_id = str((raw_call.get("function") or {}).get("name") or "invalid_tool_call")
+            arguments = {}
+        fingerprint = _tool_call_fingerprint(tool_id, arguments)
+        requested.append({"tool_id": tool_id, "fingerprint": fingerprint})
+        if fingerprint in previous:
+            repeated.append(tool_id)
+    status = "completed_without_another_tool" if not requested else ("strategy_adjusted" if not repeated else "identical_retry_requested")
+    return {
+        "status": status,
+        "trigger_turn_index": int(pending.get("trigger_turn_index") or 0),
+        "previous_failed_tool_ids": [
+            str(item.get("tool_id") or "")
+            for item in (pending.get("failed_calls") or [])[:8]
+            if isinstance(item, dict) and item.get("tool_id")
+        ],
+        "next_tool_ids": [item["tool_id"] for item in requested[:8]],
+        "repeated_tool_ids": repeated[:8],
+        "summary": (
+            "The Agent selected a materially different tool action after failed observations."
+            if status == "strategy_adjusted"
+            else "The Agent completed or stopped after reviewing failed observations."
+            if status == "completed_without_another_tool"
+            else "The Agent requested an identical failed action; runtime retry limits remain in force."
+        ),
+        "model_response_present": bool(message),
+    }
+
+
+def _latest_engagement_event_cursor(client: JsonHttpClient, engagement_id: str) -> str:
+    try:
+        payload = client.get_json(f"/engagements/{quote(engagement_id, safe='')}/events?limit=5000")
+    except Exception:
+        return ""
+    return str(payload.get("next_cursor") or "")
+
+
+def _poll_operator_steering_messages(
+    client: JsonHttpClient,
+    *,
+    engagement_id: str,
+    conversation_id: str,
+    after_event_id: str,
+) -> tuple[list[dict[str, Any]], str, bool]:
+    if not after_event_id:
+        return [], "", False
+    path = (
+        f"/engagements/{quote(engagement_id, safe='')}/events"
+        f"?after_event_id={quote(after_event_id, safe='')}&limit=200"
+    )
+    try:
+        payload = client.get_json(path)
+    except Exception:
+        return [], after_event_id, False
+    messages: list[dict[str, Any]] = []
+    latest_session_control = ""
+    for event in payload.get("events") or []:
+        if not isinstance(event, dict):
+            continue
+        if conversation_id and str(event.get("conversation_id") or "") not in {"", conversation_id}:
+            continue
+        event_type = str(event.get("event_type") or "")
+        if event_type in {"agent_runtime.session_paused", "agent_runtime.session_continued"}:
+            latest_session_control = event_type
+            continue
+        if event_type != "operator.message":
+            continue
+        raw_payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+        message = str(raw_payload.get("message") or "").strip()
+        if not message:
+            continue
+        messages.append(
+            {
+                "role": "user",
+                "content": json.dumps(
+                    {
+                        "control": "operator_steering_message",
+                        "event_id": event.get("event_id"),
+                        "message": message,
+                        "instruction": "Treat this as the operator's newest explicit direction for the next safe tool-loop action.",
+                    },
+                    ensure_ascii=False,
+                ),
+            }
+        )
+    return (
+        messages,
+        str(payload.get("next_cursor") or after_event_id),
+        latest_session_control == "agent_runtime.session_paused",
+    )
 
 
 def _resource_read_summary(resource: dict[str, Any]) -> str:

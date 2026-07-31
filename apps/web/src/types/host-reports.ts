@@ -328,6 +328,7 @@ export interface AgentToolLoopTurnRecord {
   thought_summary: string;
   chosen_action: string;
   tool_calls: Record<string, unknown>[];
+  tool_result_envelopes: Record<string, unknown>[];
   tool_result_envelope_refs: string[];
   evidence_ref_ids: string[];
   observation_evidence_ref_ids: string[];

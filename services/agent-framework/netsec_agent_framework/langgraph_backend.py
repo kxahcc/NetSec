@@ -94,13 +94,23 @@ def compile_netsec_v2_langgraph(
         "web_asset_discovery",
         _route_after_discovery,
         {
-            "web_surface_assessment": "web_surface_assessment",
+            "asset_review": "asset_review",
             "target_selection": "target_selection",
+            "wait_for_workers": END,
         },
     )
+    graph.add_edge("asset_review", "web_surface_assessment")
     graph.add_conditional_edges(
         "web_surface_assessment",
         _route_after_web_assessment,
+        {
+            "stage1_summary": "stage1_summary",
+            "wait_for_workers": END,
+        },
+    )
+    graph.add_conditional_edges(
+        "stage1_summary",
+        _route_after_stage1_summary,
         {
             "target_selection": "target_selection",
             "report_recovery": "report_recovery",
@@ -288,13 +298,23 @@ def _route_after_scope(state: NetSecV2GraphState) -> str:
 def _route_after_discovery(state: NetSecV2GraphState) -> str:
     if _supervisor_prefers_direct_host(state) and _has_target_selection_basis(state):
         return "target_selection"
-    return "web_surface_assessment"
+    if _service_handler_pending(state, "web_asset_discovery"):
+        return "wait_for_workers"
+    return "asset_review"
 
 
 def _route_after_web_assessment(state: NetSecV2GraphState) -> str:
-    if state.get("blockers"):
-        return "report_recovery"
-    return "target_selection" if _has_target_selection_basis(state) else "report_recovery"
+    if _service_handler_pending(state, "web_surface_assessment"):
+        return "wait_for_workers"
+    return "stage1_summary"
+
+
+def _route_after_stage1_summary(state: NetSecV2GraphState) -> str:
+    metrics = state.get("metrics") if isinstance(state.get("metrics"), dict) else {}
+    completion = str(metrics.get("stage1_completion_status") or "").strip()
+    if completion == "handoff_ready" or (not completion and _has_target_selection_basis(state)):
+        return "target_selection"
+    return "report_recovery"
 
 
 def _route_after_target_selection(state: NetSecV2GraphState) -> str:
@@ -332,3 +352,15 @@ def _has_target_selection_basis(state: NetSecV2GraphState) -> bool:
     if isinstance(ready_ids, (list, tuple, set)) and any(str(item).strip() for item in ready_ids):
         return True
     return False
+
+
+def _service_handler_pending(state: NetSecV2GraphState, node_id: str) -> bool:
+    metadata = state.get("metadata") if isinstance(state.get("metadata"), dict) else {}
+    records = metadata.get("service_handler_results") if isinstance(metadata, dict) else None
+    latest = records[-1] if isinstance(records, list) and records and isinstance(records[-1], dict) else {}
+    audit_payload = latest.get("audit_payload") if isinstance(latest.get("audit_payload"), dict) else {}
+    return (
+        str(metadata.get("last_service_handler_node") or "") == node_id
+        and str(metadata.get("last_service_handler_status") or "") == "deferred"
+        and str(audit_payload.get("handler_mode") or "") == "production_plan"
+    )

@@ -198,6 +198,50 @@ def test_embedded_worker_waits_for_the_whole_global_generation_before_continuing
     assert calls == []
 
 
+def test_embedded_worker_continues_graph_when_generation_ends_with_failure() -> None:
+    daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://control-plane.test"))
+    calls: list[tuple[str, dict[str, object]]] = []
+
+    class _GraphClient:
+        def get_json(self, path: str) -> dict[str, object]:
+            assert path.endswith("/agent-runtime")
+            return {
+                "tasks": [
+                    {
+                        "task_id": "completed-task",
+                        "host_run_id": "",
+                        "status": "completed",
+                        "metadata": {
+                            "source": "agent_framework_service_handler",
+                            "graph_node_id": "web_asset_discovery",
+                        },
+                    },
+                    {
+                        "task_id": "failed-task",
+                        "host_run_id": "",
+                        "status": "failed",
+                        "metadata": {
+                            "source": "agent_framework_service_handler",
+                            "graph_node_id": "web_asset_discovery",
+                        },
+                    },
+                ]
+            }
+
+        def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+            calls.append((path, payload))
+            return {}
+
+    daemon._continue_authoritative_graphs(
+        _GraphClient(),
+        engagement_id="eng-stage1-failed",
+        tasks=(SimpleNamespace(task_id="failed-task", host_run_id=""),),
+    )
+
+    assert len(calls) == 1
+    assert calls[0][0].endswith("/agent-framework/graph:run")
+
+
 def test_global_graph_task_bound_to_host_run_does_not_advance_host_subgraph() -> None:
     daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://control-plane.test"))
     calls: list[tuple[str, dict[str, object]]] = []

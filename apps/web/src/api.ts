@@ -297,10 +297,18 @@ export const api = {
   engagementMissions: (engagementId: string) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/missions`),
   missionDetail: (missionId: string) => requestJson(`/missions/${encodeURIComponent(missionId)}`),
+  engagementMissionDetail: (engagementId: string, missionId: string) =>
+    requestJson(
+      `/engagements/${encodeURIComponent(engagementId)}/missions/${encodeURIComponent(missionId)}`,
+    ),
   missionConversations: (missionId: string) =>
     requestJson(`/missions/${encodeURIComponent(missionId)}/conversations`),
   conversationTimeline: (conversationId: string) =>
     requestJson(`/conversations/${encodeURIComponent(conversationId)}/timeline`),
+  engagementConversationTimeline: (engagementId: string, conversationId: string) =>
+    requestJson(
+      `/engagements/${encodeURIComponent(engagementId)}/conversations/${encodeURIComponent(conversationId)}/timeline`,
+    ),
   archiveConversation: (conversationId: string, actorId = "operator", reason = "archive conversation from Web UI") => {
     const params = new URLSearchParams({ actor_id: actorId, reason });
     return requestJson(`/conversations/${encodeURIComponent(conversationId)}?${params.toString()}`, {
@@ -309,6 +317,10 @@ export const api = {
   },
   conversationActionRequests: (conversationId: string) =>
     requestJson(`/conversations/${encodeURIComponent(conversationId)}/action-requests`),
+  engagementConversationActionRequests: (engagementId: string, conversationId: string) =>
+    requestJson(
+      `/engagements/${encodeURIComponent(engagementId)}/conversations/${encodeURIComponent(conversationId)}/action-requests`,
+    ),
   proposeActionRequest: (engagementId: string, body: unknown) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/action-requests:propose`, {
       method: "POST",

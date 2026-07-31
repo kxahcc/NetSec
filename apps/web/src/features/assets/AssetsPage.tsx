@@ -2,6 +2,7 @@ import type { Dispatch, SetStateAction } from "react";
 import { Alert, Button, Checkbox, Form, Input, Space } from "antd";
 import { CheckOutlined } from "@ant-design/icons";
 import { AdvancedSection, WorkspaceOverview } from "../../components/product-workspace";
+import { Stage1ResultDetails } from "../../components/agent-execution-details";
 import { Badge, Empty, Panel } from "../../components/ui";
 import type { Asset, AssetGraphResponse, FlowStateResponse, HostRunRecord, WebAssessmentResponse, WebSurfaceProbeResponse } from "../../types";
 import { compact } from "../../ui-format";
@@ -30,6 +31,7 @@ export function AssetsPage({
   setAssetForm,
   onRefresh,
   onOpenHost,
+  onOpenReports,
   runAction,
   toggleAsset,
   runPassiveDiscovery,
@@ -53,6 +55,7 @@ export function AssetsPage({
   setAssetForm: Dispatch<SetStateAction<AssetFormState>>;
   onRefresh: () => void;
   onOpenHost: () => void;
+  onOpenReports: () => void;
   runAction: RunAction;
   toggleAsset: (assetId: string) => void;
   runPassiveDiscovery: () => Promise<unknown> | unknown;
@@ -84,21 +87,36 @@ export function AssetsPage({
   const handoffTargetsWithoutRun = selectedHandoffReadyAssetIds.filter((assetId) => !hostRunAssetIds.has(assetId));
   const flowStepsById = new Map((flowState?.steps || []).map((step) => [step.step_id, step]));
   const stageSteps = [
+    { id: "engagement_scope", label: L("phase.scope_confirmation") },
     { id: "asset_discovery", label: L("generated.assetDiscovery") },
-    { id: "scope_confirmation", label: L("generated.scopeApproval") },
+    { id: "asset_review", label: L("generated.assetReview") },
     { id: "web_surface", label: L("generated.webSurface") },
+    { id: "stage1_summary", label: L("generated.evidenceSummary") },
     { id: "stage2_handoff", label: L("generated.hostHandoff") },
   ].map(({ id, label }) => {
     const status = flowStepsById.get(id)?.status || "pending";
     return { label, done: status === "done", active: ["active", "ready"].includes(status) };
   });
-  const recommendedStageAction = stageRecommendedAction({
-    assets,
-    selectedAssetIds,
-    selectedApprovedCount,
-    handoffReadyAssetCount: selectedHandoffReadyAssetIds.length,
-    handoffTargetsWithoutRunCount: handoffTargetsWithoutRun.length,
-  });
+  const assessedAssetIds = webAssessment?.asset_ids || [];
+  const unassessedAssetIds = assets
+    .filter((asset) => asset.status === "approved" || Boolean(asset.approved_at))
+    .map((asset) => asset.asset_id)
+    .filter((assetId) => !assessedAssetIds.includes(assetId));
+  const stage1Coverage: Record<string, unknown> = {
+    approved_asset_count: approvedCount,
+    assessed_asset_count: assessedAssetIds.length,
+    assessed_asset_ids: assessedAssetIds,
+    unassessed_asset_ids: unassessedAssetIds,
+    coverage_status: !assessedAssetIds.length ? "empty" : unassessedAssetIds.length ? "partial" : "complete",
+    url_count: webAssessment?.web_surface?.urls?.length || 0,
+    observed_path_count: webAssessment?.web_surface?.observed_paths?.length || 0,
+    api_endpoint_count: webAssessment?.web_surface?.api_endpoints?.length || 0,
+    service_observation_count: webAssessment?.web_surface?.service_observations?.length || 0,
+    candidate_finding_count: findingCount,
+  };
+  const workerFailures = (lastWebProbe?.run.worker_reports || [])
+    .filter((worker) => ["failed", "blocked", "deferred"].includes(worker.status))
+    .map((worker) => ({ ...worker }));
 
   return (
     <>
@@ -160,14 +178,13 @@ export function AssetsPage({
           <span>{stageActionHint({ assets, selectedAssetIds, selectedApprovedCount, handoffReadyAssetCount: selectedHandoffReadyAssetIds.length, findingCount, hostRuns: selectedHostRuns }, L)}</span>
         </div>
         <div className="stage-primary-action">
-          {recommendedStageAction === "passive" ? (
-            <Button type="primary" block onClick={() => runAction(runPassiveDiscovery, L("generated.passiveDiscoveryFailed"))}>{L("generated.startPassiveDiscovery")}</Button>
-          ) : recommendedStageAction === "select" ? (
-            <span className="muted">{L("generated.selectTargetsInTheGraphOrAssetListFirst")}</span>
-          ) : recommendedStageAction === "approve" ? (
+          <span className="muted">{L("generated.letTheSupervisorContinueFromStateEvidenceKnowledgeSkillsAndToolObservations")}</span>
+        </div>
+        <AdvancedSection title={L("generated.otherStage1Actions")} className="compact-advanced">
+          <Space wrap>
+            <Button onClick={() => runAction(runPassiveDiscovery, L("generated.passiveDiscoveryFailed"))}>{L("generated.runDiscoveryAgain")}</Button>
             <Button
-              type="primary"
-              block
+              disabled={!selectedAssetIds.length || selectedAllApproved}
               onClick={() =>
                 runAction(async () => {
                   const approved = await approveSelectedAssets();
@@ -177,19 +194,10 @@ export function AssetsPage({
             >
               {L("generated.approveTargets")}
             </Button>
-          ) : recommendedStageAction === "probe" ? (
-            <Button type="primary" block onClick={() => runAction(runWebSurfaceProbe, L("generated.webSurfaceProbeFailed"))}>{L("generated.probeWebSurface")}</Button>
-          ) : recommendedStageAction === "prepare" ? (
-            <Button type="primary" block onClick={() => runAction(() => prepareHostRuns(handoffTargetsWithoutRun), L("generated.createHostPentestFailed"))}>{L("generated.previewHostHandoff")}</Button>
-          ) : (
-            <Button type="primary" block onClick={onOpenHost}>{L("generated.openHostPentest")}</Button>
-          )}
-        </div>
-        <AdvancedSection title={L("generated.otherStage1Actions")} className="compact-advanced">
-          <Space wrap>
-            <Button onClick={() => runAction(runPassiveDiscovery, L("generated.passiveDiscoveryFailed"))}>{L("generated.runDiscoveryAgain")}</Button>
             <Button disabled={!selectedAssetIds.length} onClick={() => runAction(rejectSelectedAssets, L("generated.rejectAssetsFailed"))}>{L("generated.rejectSelected")}</Button>
             <Button disabled={!selectedAllApproved} onClick={() => runAction(runWebSurfaceProbe, L("generated.webSurfaceProbeFailed"))}>{L("generated.runWebProbeAgain")}</Button>
+            <Button disabled={!handoffTargetsWithoutRun.length} onClick={() => runAction(() => prepareHostRuns(handoffTargetsWithoutRun), L("generated.createHostPentestFailed"))}>{L("generated.previewHostHandoff")}</Button>
+            {selectedHostRuns.length ? <Button onClick={onOpenHost}>{L("generated.openHostPentest")}</Button> : null}
           </Space>
         </AdvancedSection>
         <AdvancedSection title={L("generated.addCandidateManually")} className="">
@@ -257,35 +265,29 @@ export function AssetsPage({
       </Panel>
 
       <Panel title={L("generated.webAssessmentResults")} eyebrow="Surface" span="span-12">
-        <div className="product-card-grid three">
-          <section className="product-feature-card">
-            <strong>{L("generated.technologies")}</strong>
-            <p>{webAssessment?.web_surface?.technologies?.join(" / ") || "-"}</p>
-          </section>
-          <section className="product-feature-card">
-            <strong>WAF/CDN</strong>
-            <p>{wafCdnSummary}</p>
-          </section>
-          <section className="product-feature-card">
-            <strong>{L("generated.candidateFindings")}</strong>
-            <p>{findingCount}</p>
-          </section>
-        </div>
-        {webAssessment?.candidate_findings?.length ? (
-          <div className="card-list">
-            {webAssessment.candidate_findings.slice(0, 6).map((finding) => (
-              <div className="decision-card" key={finding.finding_id}>
-                <strong>{finding.title}</strong>
-                <p>{compact(`${findingCategoryLabel(finding.category, L)} · ${riskFlagLabel(finding.severity_signal, L)} · ${finding.stage_cap}`, 160)}</p>
-                <small>
-                  {L("generated.evidenceRefs.33a4ce15")} {finding.evidence_refs?.length || 0}
-                </small>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <Empty>{L("generated.noWebAssessmentCandidatesYet")}</Empty>
-        )}
+        {webAssessment?.assessment_present || lastWebProbe ? (
+          <Stage1ResultDetails
+            status={flowState?.ready_for_handoff ? "handoff_ready" : "running"}
+            coverage={stage1Coverage}
+            webSurface={webAssessment?.web_surface ? { ...webAssessment.web_surface } : {}}
+            candidateFindings={(webAssessment?.candidate_findings || []).map((finding) => ({ ...finding }))}
+            toolFailures={(lastWebProbe?.run.command_failures || []).map((failure) => ({
+              tool_id: failure.tool_name,
+              summary: failure.failure_reason,
+              error_type: failure.failure_category,
+              repair_hint: failure.repair_hint,
+            }))}
+            workerFailures={workerFailures}
+            blockers={lastWebProbe?.run.repair_plan?.actions?.map((action) => action.operator_action).filter(Boolean) || []}
+            L={L}
+            onOpenReports={onOpenReports}
+          />
+        ) : <Empty>{L("generated.noWebAssessmentCandidatesYet")}</Empty>}
+        <Space wrap style={{ marginTop: 12 }}>
+          <Badge tone="neutral">{L("generated.technologies")}: {webAssessment?.web_surface?.technologies?.join(" / ") || "-"}</Badge>
+          <Badge tone="neutral">WAF/CDN: {wafCdnSummary}</Badge>
+          {findingCount ? <Button onClick={onOpenReports}>{L("conversation.stage1.openReports")}</Button> : null}
+        </Space>
       </Panel>
     </>
   );
@@ -307,23 +309,6 @@ function stageActionTitle(
   if (!state.handoffReadyAssetCount) return L("generated.continueWebApiSurfaceProbing");
   if (!state.hostRuns.length) return L("generated.prepareHostAgentHandoff");
   return L("generated.hostStageIsReady");
-}
-
-type StageRecommendedAction = "passive" | "select" | "approve" | "probe" | "prepare" | "host";
-
-function stageRecommendedAction(state: {
-  assets: Asset[];
-  selectedAssetIds: string[];
-  selectedApprovedCount: number;
-  handoffReadyAssetCount: number;
-  handoffTargetsWithoutRunCount: number;
-}): StageRecommendedAction {
-  if (!state.assets.length) return "passive";
-  if (!state.selectedAssetIds.length) return "select";
-  if (state.selectedApprovedCount < state.selectedAssetIds.length) return "approve";
-  if (!state.handoffReadyAssetCount) return "probe";
-  if (state.handoffTargetsWithoutRunCount) return "prepare";
-  return "host";
 }
 
 function stageActionHint(
@@ -398,7 +383,6 @@ function sourceTypeLabel(value: string | undefined, L: (keyOrZh: string, params?
   const label = labels[normalized];
   return label ? L(label) : value || "-";
 }
-
 function assetStatusLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
   const normalized = String(value || "").toLowerCase();
   const labels: Record<string, string> = {
@@ -425,7 +409,7 @@ function ownershipLabel(value: string | null | undefined, L: (keyOrZh: string, p
   const label = labels[normalized];
   return label ? L(label) : value || "-";
 }
-
+// Keep presentation-specific label normalization local to the Assets workspace.
 function riskFlagLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
   const normalized = String(value || "").toLowerCase();
   const labels: Record<string, string> = {
@@ -443,17 +427,4 @@ function riskFlagLabel(value: string | null | undefined, L: (keyOrZh: string, pa
   const label = labels[normalized];
   return label ? L(label) : value || "-";
 }
-
-function findingCategoryLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
-  const normalized = String(value || "").toLowerCase();
-  const labels: Record<string, string> = {
-    exposure: "generated.exposure",
-    misconfiguration: "generated.misconfiguration",
-    auth: "generated.authentication",
-    api: "generated.apiRisk",
-    cve_signal: "generated.cveSignal",
-    sensitive_file: "generated.sensitiveFile",
-  };
-  const label = labels[normalized];
-  return label ? L(label) : value || "-";
-}
+// Asset-specific presentation helpers end here.

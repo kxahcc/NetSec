@@ -36,6 +36,12 @@ import type {
   OperatorIntakeHistoryResponse,
   OperatorIntakePlan,
 } from "../types";
+import {
+  ReflectionDetails,
+  Stage1ResultDetails,
+  ToolLifecycleDetails,
+  ToolTurnDetails,
+} from "./agent-execution-details";
 
 export type ConversationTurnView = {
   id: string;
@@ -179,7 +185,14 @@ export function buildConversationTurns({
   // that was the source of cross-session event leakage in the legacy UI.
   const scopedEvents = events.filter((event) => isOperationalConversationEvent(event.event_type));
   const operationEvents = compactOperationalEvents(scopedEvents);
-  const milestoneEvents = operationEvents.filter((event) => event.event_type !== "agent_runtime.tool_loop_turn_recorded");
+  const modelLifecycleEvents = latestLifecycleEvents(operationEvents, "agent_runtime.model_call_");
+  const toolLifecycleEvents = latestLifecycleEvents(operationEvents, "agent_runtime.tool_call_");
+  const milestoneEvents = operationEvents.filter(
+    (event) =>
+      event.event_type !== "agent_runtime.tool_loop_turn_recorded" &&
+      !event.event_type.startsWith("agent_runtime.model_call_") &&
+      !event.event_type.startsWith("agent_runtime.tool_call_"),
+  );
   const observedToolEvents = operationEvents.filter(isModelRelevantToolTurn);
   const concreteToolEvents = observedToolEvents.filter(hasConcreteToolObservation);
   const summaryToolEvents = observedToolEvents.filter((event) => !hasConcreteToolObservation(event));
@@ -187,9 +200,11 @@ export function buildConversationTurns({
   // observations should not disappear behind routine no-op worker turns.
   // Full scheduler/heartbeat history remains available in diagnostics.
   const narrativeEvents = dedupeEvents([
-    ...milestoneEvents.slice(-4),
-    ...summaryToolEvents.slice(-5),
-    ...concreteToolEvents.slice(-8),
+    ...modelLifecycleEvents.slice(-20),
+    ...toolLifecycleEvents.slice(-24),
+    ...milestoneEvents.slice(-12),
+    ...summaryToolEvents.slice(-12),
+    ...concreteToolEvents.slice(-16),
   ]).sort((left, right) => {
     const leftTime = new Date(left.created_at).getTime();
     const rightTime = new Date(right.created_at).getTime();
@@ -234,6 +249,13 @@ export function isUserFacingConversationEvent(eventType: string | null | undefin
 export function isOperationalConversationEvent(eventType: string | null | undefined): boolean {
   return new Set([
     "operator.message",
+    "agent_runtime.task_leased",
+    "agent_runtime.task_released",
+    "agent_runtime.worker_context_planned",
+    "agent_runtime.production_service_handler_started",
+    "agent_runtime.production_service_handler_completed",
+    "agent_runtime.worker_reported",
+    "agent_runtime.observation_feedback_recorded",
     "assets.ingested",
     "web_surface.assessed",
     "targets.selected",
@@ -252,6 +274,10 @@ export function isOperationalConversationEvent(eventType: string | null | undefi
     "agent_runtime.tool_call_completed",
     "agent_runtime.tool_call_failed",
     "agent_runtime.tool_call_waiting_user",
+    "agent_framework.graph_start_queued",
+    "agent_framework.graph_start_failed",
+    "agent_framework.graph_run",
+    "stage1.summary",
     "agent_runtime.host_graph_forked",
     "agent_runtime.session_paused",
     "agent_runtime.session_continued",
@@ -331,6 +357,9 @@ export function eventToConversationTurn(event: AgentEvent, L: (keyOrZh: string, 
     const evidenceJudgements = Array.isArray(payload.evidence_judgements)
       ? payload.evidence_judgements.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
       : [];
+    const toolResultEnvelopes = Array.isArray(payload.tool_result_envelopes)
+      ? payload.tool_result_envelopes.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
+      : [];
     return toolTurnToView(
       {
         turn_id: String(payload.turn_id || event.event_id),
@@ -344,6 +373,7 @@ export function eventToConversationTurn(event: AgentEvent, L: (keyOrZh: string, 
         thought_summary: String(payload.thought_summary || ""),
         chosen_action: String(payload.chosen_action || ""),
         tool_calls: toolCalls,
+        tool_result_envelopes: toolResultEnvelopes,
         tool_result_envelope_refs: arrayField(payload.tool_result_envelope_refs),
         evidence_ref_ids: arrayField(payload.evidence_ref_ids),
         observation_evidence_ref_ids: arrayField(payload.observation_evidence_ref_ids),
@@ -398,6 +428,9 @@ export function eventToConversationTurn(event: AgentEvent, L: (keyOrZh: string, 
     const tool = cleanText(String(payload.tool_id || L("generated.tool")));
     const summary = cleanText(String(payload.summary || payload.error_message || ""));
     const duration = Number(payload.duration_ms || 0);
+    const metadata = payload.metadata && typeof payload.metadata === "object"
+      ? payload.metadata as Record<string, unknown>
+      : {};
     return {
       id: event.event_id,
       role: "tool",
@@ -406,6 +439,96 @@ export function eventToConversationTurn(event: AgentEvent, L: (keyOrZh: string, 
       body: summary || L("cockpit.activity.toolCallProgress"),
       time: event.created_at,
       tags: [tool, duration > 0 ? `${duration} ms` : "", statusLabel(status, L)].filter(Boolean),
+      details: <ToolLifecycleDetails metadata={metadata} L={L} />,
+    };
+  }
+
+  if (eventType === "agent_framework.graph_start_queued") {
+    return {
+      id: event.event_id,
+      role: "agent",
+      title: L("generated.agentGraphCreated"),
+      tone: "ready",
+      body: L("cockpit.activity.waitingWorkerDetail"),
+      time: event.created_at,
+      tags: baseTags,
+    };
+  }
+
+  if (eventType === "agent_framework.graph_start_failed") {
+    const error = cleanText(String(payload.error || payload.message || ""));
+    return {
+      id: event.event_id,
+      role: "agent",
+      title: L("generated.agentResumeFailed"),
+      tone: "warn",
+      body: error || L("cockpit.activity.failedDetail"),
+      time: event.created_at,
+      tags: baseTags,
+    };
+  }
+
+  if (eventType === "agent_framework.graph_run") {
+    const status = cleanText(String(payload.status || "completed"));
+    return {
+      id: event.event_id,
+      role: "agent",
+      title: L("generated.agentGraphAdvanced"),
+      tone: status.toLowerCase().includes("fail") ? "warn" : "ok",
+      body: payload.next_action
+        ? nextActionLabel(String(payload.next_action), L)
+        : cleanText(String(payload.current_node || payload.summary || "")) || L("generated.eventRecordedFullFieldsAreAvailableInReportsAndAdvancedAuditDetails"),
+      time: event.created_at,
+      tags: [...baseTags, status].filter(Boolean),
+    };
+  }
+
+  if (eventType === "stage1.summary") {
+    const status = cleanText(String(payload.status || "completed"));
+    const candidateCount = arrayField(payload.candidate_asset_ids).length;
+    const approvedCount = arrayField(payload.approved_asset_ids).length;
+    const readyCount = arrayField(payload.stage2_ready_asset_ids).length;
+    const evidenceCount = arrayField(payload.evidence_refs).length;
+    const nextAction = payload.next_action ? nextActionLabel(String(payload.next_action), L) : "";
+    const coverage = payload.coverage && typeof payload.coverage === "object"
+      ? payload.coverage as Record<string, unknown>
+      : {};
+    const webSurface = payload.web_surface && typeof payload.web_surface === "object"
+      ? payload.web_surface as Record<string, unknown>
+      : {};
+    const candidateFindings = Array.isArray(payload.candidate_findings)
+      ? payload.candidate_findings.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
+      : [];
+    const toolFailures = Array.isArray(payload.tool_failures)
+      ? payload.tool_failures.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
+      : [];
+    const workerFailures = Array.isArray(payload.worker_failures)
+      ? payload.worker_failures.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
+      : [];
+    return {
+      id: event.event_id,
+      role: "agent",
+      title: L("generated.evidenceSummary"),
+      tone: status === "handoff_ready" ? "ok" : status === "blocked" ? "warn" : "ready",
+      body: [
+        `${L("generated.candidates")}: ${candidateCount} / ${L("generated.approved")}: ${approvedCount}`,
+        `${L("generated.hostReady")}: ${readyCount} / ${L("generated.evidence")}: ${evidenceCount}`,
+        nextAction ? `${L("generated.next")}: ${nextAction}` : "",
+      ].filter(Boolean).join("\n"),
+      time: event.created_at,
+      tags: [...baseTags, statusLabel(status, L)].filter(Boolean),
+      details: (
+        <Stage1ResultDetails
+          status={status}
+          coverage={coverage}
+          webSurface={webSurface}
+          candidateFindings={candidateFindings}
+          toolFailures={toolFailures}
+          workerFailures={workerFailures}
+          blockers={arrayField(payload.blockers)}
+          L={L}
+        />
+      ),
     };
   }
 
@@ -576,6 +699,7 @@ export function eventToConversationTurn(event: AgentEvent, L: (keyOrZh: string, 
         : L("generated.theAgentCompletedFailureAttributionAndProducedARepairPath")),
       time: event.created_at,
       tags: baseTags,
+      details: isJudge ? null : <ReflectionDetails payload={payload} L={L} />,
     };
   }
 
@@ -638,6 +762,7 @@ export function toolTurnToView(turn: AgentToolLoopTurnRecord, L: (keyOrZh: strin
   const nextAction = turn.next_action ? nextActionLabel(String(turn.next_action), L) : "";
   const failureCategory = turn.failure_attribution?.category ? failureCategoryLabel(String(turn.failure_attribution.category), L) : "";
   const envelopeRefs = turn.tool_result_envelope_refs ?? [];
+  const envelopes = turn.tool_result_envelopes ?? [];
   const repairActions = turn.repair_actions ?? [];
   const evidenceJudgements = turn.evidence_judgements ?? [];
   return {
@@ -665,23 +790,9 @@ export function toolTurnToView(turn: AgentToolLoopTurnRecord, L: (keyOrZh: strin
     ].filter(Boolean),
     refs: turn.evidence_ref_ids.slice(0, 4),
     rawBody: rawPayload ? rawSummary : undefined,
-    details: turn.tool_calls.length || envelopeRefs.length || evidenceJudgements.length || repairActions.length ? (
+    details: turn.tool_calls.length || envelopes.length || envelopeRefs.length || evidenceJudgements.length || repairActions.length ? (
       <div className="tool-turn-details">
-        {turn.tool_calls.length ? (
-          <div className="tool-call-list">
-            {turn.tool_calls.slice(0, 5).map((call, index) => (
-              <div className="tool-call-card" key={`${turn.turn_id}-tool-${index}`}>
-                <div className="tool-call-head">
-                  <strong>{compact(toolName(call), 42)}</strong>
-                  <Badge tone={runtimeTaskTone(toolStatus(call))}>{statusLabel(toolStatus(call), L)}</Badge>
-                </div>
-                {toolCommand(call) ? <code>{compact(toolCommand(call), 150)}</code> : null}
-                {toolInputSummary(call) ? <span>{compact(toolInputSummary(call), 140)}</span> : null}
-                {toolOutputSummary(call) ? <small>{compact(toolOutputSummary(call), 160)}</small> : null}
-              </div>
-            ))}
-          </div>
-        ) : null}
+        <ToolTurnDetails turn={turn} L={L} />
         {evidenceJudgements.length ? (
           <div className="tool-judge-strip">
             {evidenceJudgements.slice(0, 4).map((judgement, index) => {
@@ -760,4 +871,23 @@ function hasConcreteToolObservation(event: AgentEvent): boolean {
 
 function dedupeEvents(events: AgentEvent[]): AgentEvent[] {
   return Array.from(new Map(events.map((event) => [event.event_id, event])).values());
+}
+
+function latestLifecycleEvents(events: AgentEvent[], prefix: string): AgentEvent[] {
+  const latest = new Map<string, AgentEvent>();
+  events
+    .filter((event) => event.event_type.startsWith(prefix))
+    .forEach((event) => {
+      const payload = event.payload || {};
+      const operationId = prefix.includes("model_call")
+        ? `${String(payload.execution_id || "")}:${String(payload.turn_index || "")}`
+        : `${String(payload.execution_id || "")}:${String(payload.turn_index || "")}:${String(payload.tool_call_id || payload.tool_id || "")}`;
+      const key = operationId === "::" || operationId.endsWith("::") ? event.event_id : operationId;
+      latest.set(key, event);
+    });
+  return [...latest.values()].sort((left, right) => {
+    const leftTime = new Date(left.created_at).getTime();
+    const rightTime = new Date(right.created_at).getTime();
+    return (Number.isNaN(leftTime) ? 0 : leftTime) - (Number.isNaN(rightTime) ? 0 : rightTime);
+  });
 }

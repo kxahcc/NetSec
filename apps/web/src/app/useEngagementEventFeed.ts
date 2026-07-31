@@ -7,6 +7,7 @@ import {
   type EventRefreshTarget,
 } from "../product/engagement-event-refresh";
 import { netsecQueryKeys } from "../product/query-keys";
+import { mergeConversationTimelineEvents } from "../product/conversation-timeline-cache";
 import type { AgentEvent, EventListResponse } from "../types";
 import { mergeEvents, numberValue, objectValue, parseStreamJson } from "../app-support";
 
@@ -28,6 +29,8 @@ type UseEngagementEventFeedDeps = {
   eventCursor: string;
   selectedMissionId: string;
   selectedConversationId: string;
+  aggregateMissionEvents: boolean;
+  productConversationIds: string[];
   setEventCursor: (value: string) => void;
   setEvents: (value: SetStateAction<AgentEvent[]>) => void;
   setEventFeedStatus: (value: SetStateAction<EventFeedStatus>) => void;
@@ -40,6 +43,8 @@ export function useEngagementEventFeed({
   eventCursor,
   selectedMissionId,
   selectedConversationId,
+  aggregateMissionEvents,
+  productConversationIds,
   setEventCursor,
   setEvents,
   setEventFeedStatus,
@@ -49,8 +54,18 @@ export function useEngagementEventFeed({
   const refreshTimerRef = useRef<number | null>(null);
   const refreshInFlightRef = useRef(false);
   const pendingRefreshTargetsRef = useRef(new Map<string, EventRefreshTarget>());
-  const selectionRef = useRef({ missionId: selectedMissionId, conversationId: selectedConversationId });
-  selectionRef.current = { missionId: selectedMissionId, conversationId: selectedConversationId };
+  const selectionRef = useRef({
+    missionId: selectedMissionId,
+    conversationId: selectedConversationId,
+    aggregateMissionEvents,
+    productConversationIds,
+  });
+  selectionRef.current = {
+    missionId: selectedMissionId,
+    conversationId: selectedConversationId,
+    aggregateMissionEvents,
+    productConversationIds,
+  };
   const [eventStreamConnected, setEventStreamConnected] = useState(false);
   const [eventFeedHydrated, setEventFeedHydrated] = useState(Boolean(eventCursor));
   const [eventStreamReconnectTick, setEventStreamReconnectTick] = useState(0);
@@ -159,11 +174,30 @@ export function useEngagementEventFeed({
 
   function scheduleEventRefresh(incomingEvents: AgentEvent[]) {
     if (typeof window === "undefined") return;
+    const selected = selectionRef.current;
+    const mergedTimelineEventIds = mergeConversationTimelineEvents(queryClient, {
+      engagementId,
+      missionId: selected.missionId,
+      conversationId: selected.conversationId,
+      aggregateMissionEvents: selected.aggregateMissionEvents,
+      productConversationIds: selected.productConversationIds,
+      events: incomingEvents,
+    });
+    const selectedTimelineKey = JSON.stringify(
+      netsecQueryKeys.conversation.timeline(selected.conversationId),
+    );
     for (const event of incomingEvents) {
       for (const target of refreshTargetsForAgentEvent(event, {
-        missionId: selectionRef.current.missionId,
-        conversationId: selectionRef.current.conversationId,
+        missionId: selected.missionId,
+        conversationId: selected.conversationId,
       })) {
+        if (
+          mergedTimelineEventIds.has(event.event_id) &&
+          target.exact !== false &&
+          JSON.stringify(target.queryKey) === selectedTimelineKey
+        ) {
+          continue;
+        }
         const identity = `${target.exact === false ? "prefix" : "exact"}:${JSON.stringify(target.queryKey)}`;
         pendingRefreshTargetsRef.current.set(identity, target);
       }

@@ -5,6 +5,7 @@ import {
   cleanText,
   eventTypeLabel,
   formatTime,
+  nextActionLabel,
   phaseLabel,
   roleLabel,
   statusLabel,
@@ -42,9 +43,14 @@ const VISIBLE_ACTIVITY_EVENTS = new Set([
   "agent_runtime.worker_reported",
   "agent_runtime.tool_loop_turn_recorded",
   "agent_runtime.observation_feedback_recorded",
+  "agent_runtime.reflection.completed",
   "agent_runtime.session_paused",
   "agent_runtime.session_continued",
   "agent_runtime.session_forked",
+  "agent_framework.graph_start_queued",
+  "agent_framework.graph_start_failed",
+  "agent_framework.graph_run",
+  "stage1.summary",
   "knowledge.search.completed",
   "skill.recommendation.completed",
   "assets.ingested",
@@ -88,7 +94,7 @@ export function AgentExecutionActivity({
   const latestToolCall = latestTurn?.tool_calls?.at(-1) || null;
   const recentEvents = events
     .filter((event) => VISIBLE_ACTIVITY_EVENTS.has(event.event_type))
-    .slice(-8);
+    .slice(-16);
   const latestModelEvent = [...events]
     .reverse()
     .find((event) => event.event_type.startsWith("agent_runtime.model_call_"));
@@ -160,7 +166,9 @@ export function AgentExecutionActivity({
       children: compact(
         waitingForUser
           ? L("cockpit.activity.waitingUserDetail")
-          : cleanText(cockpit?.next_action || task?.next_action) || L("generated.waitingForTheAgentToProposeTheNextStep"),
+          : cockpit?.next_action || task?.next_action
+            ? nextActionLabel(String(cockpit?.next_action || task?.next_action), L)
+            : L("generated.waitingForTheAgentToProposeTheNextStep"),
         120,
       ),
     },
@@ -242,6 +250,9 @@ function activitySummary(event: AgentEvent, L: Localizer): string {
     const summary = cleanText(String(payload.summary || payload.chosen_action || ""));
     return [tools.length ? `${L("generated.tool")}: ${tools.join(", ")}` : "", summary].filter(Boolean).join(" · ");
   }
+  if (payload.next_action) {
+    return nextActionLabel(String(payload.next_action), L);
+  }
   const summary = cleanText(String(
     payload.summary ||
     payload.message ||
@@ -273,14 +284,28 @@ function modelCallSummary(event: AgentEvent, L: Localizer): string {
 
 function toolCallSummary(event: AgentEvent, L: Localizer): string {
   const payload = event.payload || {};
+  const metadata = payload.metadata && typeof payload.metadata === "object"
+    ? payload.metadata as Record<string, unknown>
+    : {};
   const tool = cleanText(String(payload.tool_id || L("generated.tool")));
   const summary = cleanText(String(payload.summary || payload.error_message || ""));
   const duration = Number(payload.duration_ms || 0);
   const lifecycleStatus = event.event_type.replace("agent_runtime.tool_call_", "");
+  const command = commandText(metadata.command) || commandText(metadata.requested_command);
+  const returncode = metadata.returncode === undefined || metadata.returncode === null
+    ? ""
+    : `exit ${String(metadata.returncode)}`;
   return [
     tool,
     statusLabel(lifecycleStatus, L),
+    command,
+    returncode,
     summary,
     duration > 0 ? `${duration} ms` : "",
   ].filter(Boolean).join(" · ");
+}
+
+function commandText(value: unknown): string {
+  if (Array.isArray(value)) return value.map(String).join(" ");
+  return typeof value === "string" ? value : "";
 }

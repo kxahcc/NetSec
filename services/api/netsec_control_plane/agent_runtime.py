@@ -1538,7 +1538,11 @@ def _default_workers(
             worker_id=_task_id("worker", "web", "passive", engagement_id),
             worker_kind="passive_recon",
             agent_role="web_asset_intelligence",
-            status="ready" if not assets else "completed",
+            status=(
+                "ready"
+                if current_phase in {"asset_discovery", "passive_discovery"} or not assets
+                else "completed"
+            ),
             owns_tools=True,
             owns_attack_tools=False,
             target_asset_ids=candidate_ids,
@@ -1550,7 +1554,15 @@ def _default_workers(
             worker_id=_task_id("worker", "web", "dns_ownership", engagement_id),
             worker_kind="dns_ownership",
             agent_role="web_asset_intelligence",
-            status="waiting_user" if candidate_ids else ("completed" if approved_ids else "planned"),
+            status=(
+                "waiting_user"
+                if candidate_ids and current_phase == "asset_review"
+                else (
+                    "ready"
+                    if candidate_ids and current_phase in {"asset_discovery", "passive_discovery"}
+                    else ("completed" if approved_ids else "planned")
+                )
+            ),
             owns_tools=True,
             owns_attack_tools=False,
             target_asset_ids=(*candidate_ids, *approved_ids),

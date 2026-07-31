@@ -3,6 +3,7 @@ import { useQueryClient, type QueryKey } from "@tanstack/react-query";
 
 import { api } from "../api";
 import { optionalInt, runtimeTaskSummary } from "../app-support";
+import { mergeConversationTimelineEvents } from "../product/conversation-timeline-cache";
 import { netsecQueryKeys } from "../product/query-keys";
 import type {
   AgentRuntimeDispatchLoopResponse,
@@ -582,6 +583,12 @@ export function useRuntimeActions({
     setRuntimeNotice(L("generated.sessionAffectedTaskS", { value1: actionLabel, value2: payload.affected_task_ids.length }));
     setNotice(L("generated.runtimeSessionCompleted", { value1: actionLabel, value2: action }));
     const conversationId = payload.session.conversation_id || payload.session.session_id;
+    mergeConversationTimelineEvents(queryClient, {
+      engagementId,
+      missionId: payload.session.mission_id,
+      conversationId,
+      events: payload.events,
+    });
     const projectionKeys: QueryKey[] = [
       netsecQueryKeys.global.engagements,
       netsecQueryKeys.global.missions,

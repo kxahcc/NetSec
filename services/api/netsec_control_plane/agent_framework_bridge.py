@@ -191,6 +191,7 @@ def build_engagement_agent_framework_state(
         assessment=assessment,
         host_runs=host_runs,
         evidence_refs=evidence_refs,
+        events=events,
     )
     blockers = _derive_blockers(
         assets=assets,
@@ -234,7 +235,7 @@ def build_engagement_agent_framework_state(
         scope_snapshot_id=engagement.scope_snapshot.snapshot_id,
         candidate_asset_ids=candidate_asset_ids,
         approved_asset_ids=approved_asset_ids,
-        web_assessment_id=_web_assessment_id(assessment),
+        web_assessment_id=web_assessment_id(assessment),
         selected_target_ids=selected_target_ids,
         host_run_ids=tuple(run.run_id for run in host_runs),
         evidence_refs=tuple(ref.evidence_id for ref in evidence_refs),
@@ -716,7 +717,24 @@ def _engagement_graph_production_service_caller(
                 }
             )
 
-        service_status, blockers = _production_service_status(call, global_state, specs=tuple(specs))
+        service_status, blockers = _production_service_status(
+            call,
+            global_state,
+            specs=tuple(specs),
+            task_records=tuple(task_records),
+        )
+        stage1_completion_status = ""
+        stage1_next_action = ""
+        if call.node_id == "stage1_summary":
+            stage1_completion_status, stage1_next_action = _stage1_completion(global_state)
+            _append_stage1_summary_event(
+                store,
+                engagement_id,
+                global_state=global_state,
+                status=stage1_completion_status,
+                next_action=stage1_next_action,
+                actor=actor,
+            )
         service_event = store.append_event(
             engagement_id,
             event_type="agent_framework.service_handler_executed",
@@ -755,6 +773,8 @@ def _engagement_graph_production_service_caller(
             "service_handler_reused_task_count": len(reused_task_ids),
             "service_handler_materialized_task_count": len(task_records),
         }
+        if stage1_completion_status:
+            metrics["stage1_completion_status"] = stage1_completion_status
         return AgentGraphServiceResult(
             node_id=call.node_id,
             status=service_status,
@@ -762,7 +782,8 @@ def _engagement_graph_production_service_caller(
             knowledge_refs=global_state.knowledge_refs,
             skill_refs=global_state.skill_refs,
             active_worker_ids=tuple(record["task_id"] for record in task_records),
-            blockers=blockers if service_status == "blocked" else (),
+            blockers=blockers if service_status in {"blocked", "failed"} else (),
+            state_patch={"next_action": stage1_next_action} if stage1_next_action else {},
             metrics=metrics,
             notes=_production_service_notes(call, created_task_ids=tuple(created_task_ids), reused_task_ids=tuple(reused_task_ids)),
             audit_payload={
@@ -1225,7 +1246,10 @@ def _ensure_graph_runtime_task(
 
 
 def _existing_graph_runtime_task(events: tuple[AgentEvent, ...], dedupe_key: str) -> AgentRuntimeTask | None:
-    for event in reversed(events):
+    created_task: AgentRuntimeTask | None = None
+    created_index = -1
+    for index in range(len(events) - 1, -1, -1):
+        event = events[index]
         if event.event_type != "agent_runtime.task_created":
             continue
         task_payload = _dict(event.payload.get("task"))
@@ -1233,10 +1257,31 @@ def _existing_graph_runtime_task(events: tuple[AgentEvent, ...], dedupe_key: str
         if str(metadata.get("graph_service_dedupe_key") or "") != dedupe_key:
             continue
         try:
-            return AgentRuntimeTask.model_validate(task_payload)
+            created_task = AgentRuntimeTask.model_validate(task_payload)
+            created_index = index
+            break
         except Exception:
             continue
-    return None
+    if created_task is None:
+        return None
+
+    # Runtime tasks are event-sourced. Reusing only the task_created payload
+    # makes a completed Worker look permanently ready to the Supervisor and
+    # prevents the graph from advancing to the next Stage 1 generation.
+    status = str(created_task.status)
+    for event in events[created_index + 1 :]:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if str(payload.get("task_id") or "") != created_task.task_id:
+            continue
+        if event.event_type == "agent_runtime.task_leased":
+            status = "running"
+        elif event.event_type == "agent_runtime.task_updated":
+            update = _dict(payload.get("update"))
+            if update.get("status") is not None:
+                status = str(update.get("status") or status)
+        elif event.event_type == "agent_runtime.task_released" and payload.get("status") is not None:
+            status = str(payload.get("status") or status)
+    return created_task.model_copy(update={"status": status})
 
 
 def _graph_runtime_task_dedupe_key(
@@ -1277,6 +1322,8 @@ def _graph_runtime_task_generation_inputs(
         inputs["evidence_refs"] = list(global_state.evidence_refs)
     if spec.worker_kind == "skill_loader":
         inputs["skill_refs"] = list(global_state.skill_refs)
+    if spec.worker_kind == "safe_validation":
+        inputs["web_assessment_id"] = global_state.web_assessment_id
     return inputs
 
 
@@ -1306,20 +1353,208 @@ def _web_surface_target_asset_ids(global_state: NetSecAgentGlobalState) -> tuple
     return tuple(global_state.approved_asset_ids)
 
 
+def _runtime_generation_status(
+    task_records: tuple[dict[str, Any], ...],
+) -> tuple[Literal["completed", "deferred", "blocked", "failed"], tuple[str, ...]]:
+    if not task_records:
+        return "completed", ()
+    statuses = {
+        str(record.get("task_id") or ""): str(record.get("status") or "ready").strip().lower()
+        for record in task_records
+    }
+    failed = tuple(
+        task_id for task_id, status in statuses.items() if status in {"failed", "cancelled", "blocked"}
+    )
+    if failed:
+        return "failed", tuple(f"stage1_worker_failed:{task_id}" for task_id in failed)
+    if any(status != "completed" for status in statuses.values()):
+        return "deferred", ()
+    return "completed", ()
+
+
+def _stage1_completion(global_state: NetSecAgentGlobalState) -> tuple[str, str]:
+    metadata = global_state.metadata if isinstance(global_state.metadata, dict) else {}
+    stage2_ready = tuple(_strings(metadata.get("stage2_ready_asset_ids")))
+    if global_state.candidate_asset_ids:
+        return "waiting_user", "Review and resolve every discovered candidate asset before Web/API assessment."
+    if global_state.blockers:
+        return "blocked", "Review the Stage 1 failure summary, then retry, narrow scope, change tools, or pause the Mission."
+    if stage2_ready or global_state.selected_target_ids or global_state.host_run_ids:
+        return "handoff_ready", "Review the Stage 1 summary and choose which eligible targets should enter isolated Host Missions."
+    if global_state.web_assessment_id or global_state.approved_asset_ids:
+        return "completed_without_handoff", "Stage 1 is complete; no current target satisfies the Host handoff criteria."
+    return "blocked", "No usable Stage 1 observation was produced; inspect Worker failures and retry discovery."
+
+
+def _append_stage1_summary_event(
+    store: ControlPlaneStore,
+    engagement_id: str,
+    *,
+    global_state: NetSecAgentGlobalState,
+    status: str,
+    next_action: str,
+    actor: str,
+) -> AgentEvent | None:
+    metadata = global_state.metadata if isinstance(global_state.metadata, dict) else {}
+    stage2_ready = tuple(_strings(metadata.get("stage2_ready_asset_ids")))
+    assessment = store.get_web_assessment(engagement_id)
+    surface = assessment.web_surface if assessment is not None else None
+    assessed_asset_ids = tuple(assessment.asset_ids) if assessment is not None else ()
+    unassessed_asset_ids = tuple(
+        asset_id for asset_id in global_state.approved_asset_ids if asset_id not in set(assessed_asset_ids)
+    )
+    stage1_events = store.list_events(engagement_id)
+    tool_failures: list[dict[str, Any]] = []
+    worker_failures: list[dict[str, Any]] = []
+    for event in stage1_events:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if event.event_type == "agent_runtime.tool_call_failed" and not event.run_id:
+            tool_failures.append(
+                {
+                    "tool_id": str(payload.get("tool_id") or "unknown_tool"),
+                    "summary": str(payload.get("summary") or payload.get("error_message") or "")[:500],
+                    "error_type": str(payload.get("error_type") or ""),
+                    "turn_index": int(payload.get("turn_index") or 0),
+                }
+            )
+        if event.event_type == "agent_runtime.worker_reported" and not event.run_id:
+            worker_status = str(payload.get("status") or "").lower()
+            worker_kind = str(payload.get("worker_kind") or "")
+            if worker_status in {"failed", "blocked", "deferred"} and worker_kind in {
+                "passive_recon",
+                "dns_ownership",
+                "web_surface",
+                "technology_waf",
+                "safe_validation",
+            }:
+                worker_failures.append(
+                    {
+                        "worker_kind": worker_kind,
+                        "status": worker_status,
+                        "summary": str(payload.get("summary") or "")[:500],
+                        "next_action": str(payload.get("next_action") or "")[:500],
+                    }
+                )
+    coverage = {
+        "approved_asset_count": len(global_state.approved_asset_ids),
+        "assessed_asset_count": len(assessed_asset_ids),
+        "assessed_asset_ids": list(assessed_asset_ids),
+        "unassessed_asset_ids": list(unassessed_asset_ids),
+        "coverage_status": "empty" if not assessed_asset_ids else ("partial" if unassessed_asset_ids else "complete"),
+        "url_count": len(surface.urls) if surface is not None else 0,
+        "observed_path_count": len(surface.observed_paths) if surface is not None else 0,
+        "api_endpoint_count": len(surface.api_endpoints) if surface is not None else 0,
+        "admin_interface_count": len(surface.admin_interfaces) if surface is not None else 0,
+        "login_interface_count": len(surface.login_interfaces) if surface is not None else 0,
+        "service_count": len(surface.services) if surface is not None else 0,
+        "service_observation_count": len(surface.service_observations) if surface is not None else 0,
+        "candidate_finding_count": len(assessment.candidate_findings) if assessment is not None else 0,
+    }
+    summary = (
+        f"Stage 1 {status.replace('_', ' ')}: assessed {coverage['assessed_asset_count']}/"
+        f"{coverage['approved_asset_count']} approved assets; observed {coverage['url_count']} URL(s), "
+        f"{coverage['api_endpoint_count']} API endpoint(s), {coverage['service_observation_count']} service observation(s), "
+        f"and {coverage['candidate_finding_count']} candidate finding(s)."
+    )
+    if tool_failures or worker_failures or unassessed_asset_ids:
+        summary += (
+            f" Coverage is reduced by {len(unassessed_asset_ids)} unassessed asset(s), "
+            f"{len(tool_failures)} failed tool call(s), and {len(worker_failures)} incomplete worker result(s)."
+        )
+    fingerprint = _sha256(
+        {
+            "status": status,
+            "candidate_asset_ids": list(global_state.candidate_asset_ids),
+            "approved_asset_ids": list(global_state.approved_asset_ids),
+            "web_assessment_id": global_state.web_assessment_id,
+            "stage2_ready_asset_ids": list(stage2_ready),
+            "evidence_refs": list(global_state.evidence_refs),
+            "knowledge_refs": list(global_state.knowledge_refs),
+            "skill_refs": list(global_state.skill_refs),
+            "blockers": list(global_state.blockers),
+            "coverage": coverage,
+            "tool_failures": tool_failures[-12:],
+            "worker_failures": worker_failures[-12:],
+        }
+    )
+    if any(
+        event.event_type == "stage1.summary"
+        and str(event.payload.get("source_fingerprint") or "") == fingerprint
+        for event in store.list_events(engagement_id)
+    ):
+        return None
+    return store.append_event(
+        engagement_id,
+        event_type="stage1.summary",
+        actor=actor,
+        mission_id=global_state.mission_id or None,
+        conversation_id=global_state.conversation_id or None,
+        graph_run_id=global_state.graph_run_id or None,
+        payload={
+            "schema_version": "netsec.stage1_summary/1",
+            "status": status,
+            "summary": summary,
+            "candidate_asset_ids": list(global_state.candidate_asset_ids),
+            "approved_asset_ids": list(global_state.approved_asset_ids),
+            "web_assessment_id": global_state.web_assessment_id,
+            "stage2_ready_asset_ids": list(stage2_ready),
+            "evidence_refs": list(global_state.evidence_refs),
+            "knowledge_refs": list(global_state.knowledge_refs),
+            "skill_refs": list(global_state.skill_refs),
+            "blockers": list(global_state.blockers),
+            "coverage": coverage,
+            "web_surface": (
+                {
+                    "urls": list(surface.urls[:80]),
+                    "observed_paths": list(surface.observed_paths[:80]),
+                    "api_endpoints": list(surface.api_endpoints[:80]),
+                    "admin_interfaces": list(surface.admin_interfaces[:40]),
+                    "login_interfaces": list(surface.login_interfaces[:40]),
+                    "exposure_signals": list(surface.exposure_signals[:40]),
+                    "technologies": list(surface.technologies[:40]),
+                    "waf": surface.waf,
+                    "cdn": surface.cdn,
+                    "services": list(surface.services[:80]),
+                    "service_observations": [
+                        item.model_dump(mode="json") for item in surface.service_observations[:80]
+                    ],
+                }
+                if surface is not None
+                else {}
+            ),
+            "candidate_findings": (
+                [item.model_dump(mode="json") for item in assessment.candidate_findings[:40]]
+                if assessment is not None
+                else []
+            ),
+            "tool_failures": tool_failures[-12:],
+            "worker_failures": worker_failures[-12:],
+            "next_action": next_action,
+            "source_fingerprint": fingerprint,
+        },
+    )
+
+
 def _production_service_status(
     call: AgentGraphServiceCall,
     global_state: NetSecAgentGlobalState,
     *,
     specs: tuple[_RuntimeTaskSpec, ...],
+    task_records: tuple[dict[str, Any], ...],
 ) -> tuple[Literal["completed", "deferred", "blocked", "failed"], tuple[str, ...]]:
     if call.node_id == "scope_confirmation" and not global_state.scope_snapshot_id:
         return "blocked", ("scope_snapshot_missing",)
     if call.node_id == "web_asset_discovery":
-        return ("completed" if specs else "deferred"), ()
+        return _runtime_generation_status(task_records)
+    if call.node_id == "asset_review":
+        return ("completed" if not global_state.candidate_asset_ids else "deferred"), ()
     if call.node_id == "web_surface_assessment":
         if global_state.web_assessment_id:
-            return "completed", ()
-        return ("deferred" if specs else "deferred"), ()
+            status, failures = _runtime_generation_status(task_records)
+            return ("completed", ()) if status == "completed" else (status, failures)
+        return _runtime_generation_status(task_records)
+    if call.node_id == "stage1_summary":
+        return "completed", ()
     if call.node_id == "target_selection":
         if global_state.selected_target_ids and not global_state.host_run_ids:
             return "deferred", ("host_runs_not_prepared_for_selected_targets",)
@@ -1576,7 +1811,8 @@ def _graph_runtime_nodes_have_unfinished_tasks(
                 statuses[task_id] = str(update.get("status") or "").strip().lower()
         elif event.event_type == "agent_runtime.task_released" and payload.get("status") is not None:
             statuses[task_id] = str(payload.get("status") or "").strip().lower()
-    return any(status != "completed" for status in statuses.values())
+    terminal_statuses = {"completed", "failed", "cancelled", "blocked"}
+    return any(status not in terminal_statuses for status in statuses.values())
 
 
 def _interrupt_title(gate_type: str) -> str:
@@ -1912,6 +2148,7 @@ def _derive_current_node_and_phase(
     assessment: WebAssessmentRecord | None,
     host_runs: tuple[HostRunRecord, ...],
     evidence_refs: tuple[EvidenceReference, ...],
+    events: tuple[AgentEvent, ...],
 ) -> tuple[str, str]:
     if host_runs:
         if evidence_refs and all(run.status.value in {"succeeded", "failed", "cancelled"} for run in host_runs):
@@ -1919,15 +2156,88 @@ def _derive_current_node_and_phase(
         return "host_pentest", "host_pentest"
     if selected_target_ids:
         return "target_selection", "target_selection"
+    if candidate_asset_ids:
+        ownership_status = graph_worker_generation_status(
+            events,
+            worker_kind="dns_ownership",
+            target_asset_ids=_dedupe_tuple((*candidate_asset_ids, *approved_asset_ids)),
+        )
+        if ownership_status != "completed":
+            return "web_asset_discovery", "asset_discovery"
+        return "asset_review", "asset_review"
+    if assessment is not None:
+        validation_status = graph_worker_generation_status(
+            events,
+            worker_kind="safe_validation",
+            target_asset_ids=approved_asset_ids,
+            metadata_match={"web_assessment_id": web_assessment_id(assessment)},
+        )
+        if approved_asset_ids and validation_status != "completed":
+            return "web_surface_assessment", "web_surface_assessment"
+        return "stage1_summary", "stage1_summary"
+    if approved_asset_ids:
+        if stage2_ready_asset_ids:
+            return "target_selection", "target_selection"
+        return "web_surface_assessment", "web_surface_assessment"
     if stage2_ready_asset_ids:
         return "target_selection", "target_selection"
-    if assessment is not None:
-        return "target_selection", "target_selection"
-    if approved_asset_ids:
-        return "web_asset_discovery", "asset_discovery"
-    if candidate_asset_ids:
-        return "scope_confirmation", "scope_confirmation"
     return "operator_intake", "intake"
+
+
+def graph_worker_generation_status(
+    events: tuple[AgentEvent, ...],
+    *,
+    worker_kind: str,
+    target_asset_ids: tuple[str, ...],
+    metadata_match: dict[str, str] | None = None,
+) -> str:
+    """Project one graph Worker generation from the authoritative task log.
+
+    Domain facts alone are not enough to choose the next Supervisor node: a
+    discovery Worker may already have written candidates while its ownership
+    sibling has not run, and a Web Worker may have written an assessment before
+    safe validation exists.  This projection prevents those partial facts from
+    skipping required Stage 1 generations.
+    """
+
+    expected_targets = frozenset(target_asset_ids)
+    statuses: dict[str, str] = {}
+    for event in events:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if event.event_type == "agent_runtime.task_created":
+            task = _dict(payload.get("task"))
+            metadata = _dict(task.get("metadata"))
+            task_id = str(task.get("task_id") or "").strip()
+            if not task_id:
+                continue
+            if str(metadata.get("source") or "") != "agent_framework_service_handler":
+                continue
+            if str(task.get("worker_kind") or "") != worker_kind:
+                continue
+            if frozenset(_strings(task.get("target_asset_ids"))) != expected_targets:
+                continue
+            if metadata_match and any(str(metadata.get(key) or "") != value for key, value in metadata_match.items()):
+                continue
+            statuses[task_id] = str(task.get("status") or "ready").strip().lower()
+            continue
+        task_id = str(payload.get("task_id") or "").strip()
+        if task_id not in statuses:
+            continue
+        if event.event_type == "agent_runtime.task_leased":
+            statuses[task_id] = "running"
+        elif event.event_type == "agent_runtime.task_updated":
+            update = _dict(payload.get("update"))
+            if update.get("status") is not None:
+                statuses[task_id] = str(update.get("status") or statuses[task_id]).strip().lower()
+        elif event.event_type == "agent_runtime.task_released" and payload.get("status") is not None:
+            statuses[task_id] = str(payload.get("status") or statuses[task_id]).strip().lower()
+    if not statuses:
+        return "missing"
+    if any(status in {"failed", "cancelled", "blocked"} for status in statuses.values()):
+        return "failed"
+    if all(status == "completed" for status in statuses.values()):
+        return "completed"
+    return "active"
 
 
 def _derive_blockers(
@@ -1971,9 +2281,15 @@ def _next_action(
     if current_node == "operator_intake":
         return "Plan or commit an operator intake request, then discover candidate assets."
     if current_node == "scope_confirmation":
-        return "Review candidate ownership and approve or reject assets."
+        return "Confirm the immutable root scope, risk mode and quotas."
+    if current_node == "asset_review":
+        return "Review candidate ownership and approve or reject every discovered asset."
     if current_node == "web_asset_discovery":
-        return "Run passive discovery and Web surface assessment workers for approved scope."
+        return "Run passive discovery and ownership analysis, then present discovered assets for review."
+    if current_node == "web_surface_assessment":
+        return "Assess approved Web/API targets and calibrate coverage, evidence, Knowledge and Skill use."
+    if current_node == "stage1_summary":
+        return "Review the Stage 1 coverage summary and decide whether a Host handoff is justified."
     if current_node == "target_selection":
         finding_count = len(assessment.candidate_findings) if assessment else 0
         return f"Select Stage 2 targets after reviewing Web surface and {finding_count} candidate finding(s)."
@@ -2048,7 +2364,7 @@ def _warnings(
     return tuple(warnings)
 
 
-def _web_assessment_id(assessment: WebAssessmentRecord | None) -> str:
+def web_assessment_id(assessment: WebAssessmentRecord | None) -> str:
     if assessment is None:
         return ""
     payload = {

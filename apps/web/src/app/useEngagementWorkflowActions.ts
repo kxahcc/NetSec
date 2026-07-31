@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 
 import { api, setApiBase as persistApiBase } from "../api";
 import { netsecQueryKeys } from "../product/query-keys";
+import { mergeConversationTimelineEvents } from "../product/conversation-timeline-cache";
 import type { WorkspaceId } from "../product/workspaces";
 import {
   DEFAULT_QUOTA_REASON_EN,
@@ -165,17 +166,28 @@ export function useEngagementWorkflowActions({
     setSelectedMissionId(conversation.mission_id);
     setSelectedConversationId(conversation.conversation_id);
     setPreferredConversationSessionId(conversation.session_id);
-    await selectExistingEngagement(conversation.engagement_id);
+    setCurrentEngagementId(conversation.engagement_id);
     setSelectedRuntimeSessionId(conversation.session_id);
     setSelectedRuntimeTaskId(conversation.root_task_id);
     setSelectedHostRunId(conversation.host_run_id || "");
-    await refreshMission(conversation.mission_id, conversation.conversation_id);
     setActiveWorkspace("cockpit");
     setNotice(
       conversation.is_branch
         ? L("generated.switchedToBranchConversation", { value1: conversation.title })
         : L("generated.switchedToConversation", { value1: conversation.title }),
     );
+    void Promise.all([
+      queryClient.invalidateQueries({
+        queryKey: netsecQueryKeys.mission.detail(conversation.mission_id),
+        exact: true,
+        refetchType: "active",
+      }),
+      queryClient.invalidateQueries({
+        queryKey: netsecQueryKeys.conversation.timeline(conversation.conversation_id),
+        exact: true,
+        refetchType: "active",
+      }),
+    ]).catch(() => undefined);
   }
 
   async function selectMission(mission: Mission, conversationId = mission.primary_conversation_id) {
@@ -183,10 +195,10 @@ export function useEngagementWorkflowActions({
     setSelectedMissionId(mission.mission_id);
     setSelectedConversationId(conversationId);
     setPreferredConversationSessionId(conversationId);
-    await selectExistingEngagement(mission.engagement_id);
-    await refreshMission(mission.mission_id, conversationId);
+    setCurrentEngagementId(mission.engagement_id);
     setActiveWorkspace("cockpit");
     setNotice(L("generated.openedMission", { value1: mission.title }));
+    void refreshMission(mission.mission_id, conversationId).catch(() => undefined);
   }
 
   async function decideActionRequest(
@@ -208,6 +220,14 @@ export function useEngagementWorkflowActions({
     // context queries. Update the affected product projections immediately,
     // then let the normal query/event refresh path reconcile the complete run.
     applyActionRequestDecisionToCache(queryClient, payload.action_request);
+    mergeConversationTimelineEvents(queryClient, {
+      engagementId: actionRequest.engagement_id,
+      missionId: actionRequest.mission_id,
+      conversationId: actionRequest.conversation_id,
+      events: [payload.decision_event, payload.execution_started_event].filter(
+        (event): event is NonNullable<typeof event> => Boolean(event?.event_id),
+      ),
+    });
     scheduleActionRequestRevalidation(queryClient, actionRequest);
 
     setNotice(
@@ -390,6 +410,10 @@ export function useEngagementWorkflowActions({
         // The backend persists the Mission/Conversation root and starts the
         // authoritative graph; the embedded/external Agent Worker owns execution.
         run_initial_discovery: true,
+        // Do not hold the composer open while the graph makes model/tool
+        // calls. The queued lifecycle is shown in the conversation timeline.
+        wait_for_graph: false,
+        plan_id: operatorIntakePlan?.plan_id || null,
         skill_refs: pendingSkillRefs,
       })) as OperatorIntakeCommitResponse;
     } catch (error) {

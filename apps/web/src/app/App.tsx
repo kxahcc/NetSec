@@ -97,6 +97,9 @@ export default function App() {
   )
     ? currentEngagementId
     : "";
+  const selectedProductConversation = remoteState.missionDetail?.conversations.find(
+    (conversation) => conversation.conversation_id === localState.selectedConversationId,
+  );
   const engagementEventFeed = useEngagementEventFeed({
     engagementId: eventFeedEngagementId,
     enabled: liveEventsEnabled,
@@ -104,6 +107,10 @@ export default function App() {
     eventCursor,
     selectedMissionId: localState.selectedMissionId,
     selectedConversationId: localState.selectedConversationId,
+    aggregateMissionEvents: selectedProductConversation?.conversation_type === "primary",
+    productConversationIds: (remoteState.missionDetail?.conversations || []).map(
+      (conversation) => conversation.conversation_id,
+    ),
     setEventCursor,
     setEvents,
     setEventFeedStatus,

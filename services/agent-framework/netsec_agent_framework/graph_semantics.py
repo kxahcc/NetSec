@@ -41,6 +41,12 @@ def build_node_patch(node: AgentGraphNode, state: NetSecAgentGlobalState) -> dic
                 "Web surface assessment, or direct Host target selection is the next useful step."
             ),
         }
+    if node.node_id == "asset_review":
+        return {
+            "current_node": node.node_id,
+            "current_phase": "asset_review",
+            "next_action": "Review discovered ownership and boundary signals, then approve or reject every candidate asset.",
+        }
     if node.node_id == "web_surface_assessment":
         return {
             "current_node": node.node_id,
@@ -51,6 +57,12 @@ def build_node_patch(node: AgentGraphNode, state: NetSecAgentGlobalState) -> dic
                 "Use Supervisor judgement to either run Web/API surface assessment for Web/domain assets "
                 "or move explicit IP/service targets toward direct Host selection."
             ),
+        }
+    if node.node_id == "stage1_summary":
+        return {
+            "current_node": node.node_id,
+            "current_phase": "stage1_summary",
+            "next_action": "Summarize Stage 1 coverage and either request Host target selection or finish without handoff.",
         }
     if node.node_id == "target_selection":
         return {
@@ -93,9 +105,13 @@ def next_node(node_id: str, state: NetSecAgentGlobalState) -> str:
     if node_id == "web_asset_discovery":
         if _supervisor_prefers_direct_host(state) and _has_target_selection_basis(state):
             return "target_selection"
+        return "asset_review"
+    if node_id == "asset_review":
         return "web_surface_assessment"
     if node_id == "web_surface_assessment":
-        return "target_selection" if (state.web_assessment_id or state.approved_asset_ids or state.selected_target_ids) and not state.blockers else "report_recovery"
+        return "stage1_summary"
+    if node_id == "stage1_summary":
+        return "target_selection" if _stage1_completion_status(state) == "handoff_ready" else "report_recovery"
     if node_id == "target_selection":
         return "host_pentest" if state.host_run_ids else "report_recovery"
     if node_id == "host_pentest":
@@ -117,7 +133,8 @@ def interrupts_for_node(node_id: str, state: NetSecAgentGlobalState) -> tuple[Ag
     if node_id == "scope_confirmation":
         if not state.scope_snapshot_id:
             needed.append("confirm_scope")
-        if state.candidate_asset_ids and not state.approved_asset_ids:
+    elif node_id == "asset_review":
+        if state.candidate_asset_ids:
             needed.append("approve_assets")
     elif node_id == "target_selection" and _has_target_selection_basis(state) and not state.selected_target_ids:
         needed.append("select_stage2_targets")
@@ -162,3 +179,12 @@ def _has_target_selection_basis(state: NetSecAgentGlobalState) -> bool:
     if isinstance(ready_ids, (list, tuple, set)) and any(str(item).strip() for item in ready_ids):
         return True
     return False
+
+
+def _stage1_completion_status(state: NetSecAgentGlobalState) -> str:
+    value = str(state.metrics.get("stage1_completion_status") or "").strip()
+    if value:
+        return value
+    if state.blockers:
+        return "blocked"
+    return "handoff_ready" if _has_target_selection_basis(state) else "completed_without_handoff"

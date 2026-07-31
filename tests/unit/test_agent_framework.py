@@ -71,16 +71,20 @@ from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     _node_output_contract,
     _normalize_final_agent_response,
     _recover_committed_task_result,
+    _reflection_outcome_for_model_action,
     _remaining_tool_call_budget,
+    _poll_operator_steering_messages,
     _recorded_replay_context,
     _report_task_failure,
     _token_budget_allows,
     _tool_result_is_error,
+    _tool_call_fingerprint,
     run_agent_worker_runner,
 )
 from netsec_knowledge_service import KnowledgeCatalogStore, KnowledgeRegistry, KnowledgeSourceUpsertRequest, KnowledgeSqlCatalogStore  # noqa: E402
 from agent.llm.recorded import RecordedReplayProvider  # noqa: E402
 from agent.core.models import ToolOutput  # noqa: E402
+from agent.storage.evidence import EvidenceStore  # noqa: E402
 from agent.storage.session import SessionStore  # noqa: E402
 from netsec_v2_contracts import (  # noqa: E402
     Asset,
@@ -116,6 +120,111 @@ def test_agent_worker_budget_guards_include_tools_output_and_hard_call_limit() -
     assert _remaining_tool_call_budget(used_calls=2, max_calls=2) == 0
     assert _remaining_tool_call_budget(used_calls=1, max_calls=3) == 2
     assert _remaining_tool_call_budget(used_calls=100, max_calls=0) > 100
+
+
+def test_agent_worker_reflection_detects_strategy_change_after_failed_observation() -> None:
+    failed_fingerprint = _tool_call_fingerprint("first_probe", {"target": "example.test"})
+    outcome = _reflection_outcome_for_model_action(
+        {
+            "trigger_turn_index": 1,
+            "failed_calls": [
+                {
+                    "tool_id": "first_probe",
+                    "fingerprint": failed_fingerprint,
+                    "failure_category": "connection_failed",
+                }
+            ],
+        },
+        tool_calls=(
+            {
+                "id": "call-adjusted-1",
+                "type": "function",
+                "function": {
+                    "name": "alternate_probe",
+                    "arguments": json.dumps({"target": "example.test", "timeout": 5}),
+                },
+            },
+        ),
+        message={"role": "assistant", "content": "Use a narrower alternate probe."},
+    )
+
+    assert outcome["status"] == "strategy_adjusted"
+    assert outcome["previous_failed_tool_ids"] == ["first_probe"]
+    assert outcome["next_tool_ids"] == ["alternate_probe"]
+    assert outcome["repeated_tool_ids"] == []
+
+
+def test_agent_worker_polls_steering_and_honours_latest_session_control() -> None:
+    class _EventHttp:
+        def get_json(self, path: str) -> dict:
+            assert "after_event_id=event-before" in path
+            return {
+                "events": [
+                    {
+                        "event_id": "event-pause",
+                        "event_type": "agent_runtime.session_paused",
+                        "conversation_id": "conversation-1",
+                        "payload": {},
+                    },
+                    {
+                        "event_id": "event-steering",
+                        "event_type": "operator.message",
+                        "conversation_id": "conversation-1",
+                        "payload": {"message": "Use the approved alternate endpoint next."},
+                    },
+                    {
+                        "event_id": "event-continue",
+                        "event_type": "agent_runtime.session_continued",
+                        "conversation_id": "conversation-1",
+                        "payload": {},
+                    },
+                ],
+                "next_cursor": "event-continue",
+            }
+
+    messages, cursor, pause_requested = _poll_operator_steering_messages(
+        _EventHttp(),
+        engagement_id="eng-steering-1",
+        conversation_id="conversation-1",
+        after_event_id="event-before",
+    )
+
+    assert cursor == "event-continue"
+    assert pause_requested is False
+    assert len(messages) == 1
+    assert "approved alternate endpoint" in messages[0]["content"]
+
+
+def test_agent_worker_suppresses_identical_failed_call_without_invoking_tool_runtime(tmp_path: Path) -> None:
+    runtime = _TaskToolRuntime.__new__(_TaskToolRuntime)
+    runtime.task = {
+        "task_id": "task-repeat-suppression-1",
+        "engagement_id": "eng-repeat-suppression-1",
+        "agent_role": "web_asset_intelligence",
+        "worker_kind": "web_surface",
+    }
+    runtime.envelope = {"risk_mode": "safe_mode", "response_language": "en-US"}
+    runtime.store = EvidenceStore(tmp_path, run_id="repeat-suppression")
+    runtime.session = SimpleNamespace(record_event=lambda *_args, **_kwargs: None)
+    runtime._call_tool_runtime = lambda *_args, **_kwargs: pytest.fail("suppressed call reached Tool Runtime")
+
+    call, envelope, observation = runtime.execute_model_tool_call(
+        {
+            "id": "call-repeat-suppression-1",
+            "type": "function",
+            "function": {
+                "name": "http_probe",
+                "arguments": json.dumps({"url": "https://example.test"}),
+            },
+        },
+        suppress_reason="The identical tool call already failed twice.",
+    )
+
+    assert call["status"] == "failed"
+    assert call["failure_category"] == "repeated_failure_suppressed"
+    assert envelope["status"] == "repeated_failure_suppressed"
+    assert envelope["command"] == ["tool-runtime", "suppress-repeated-failure", "http_probe"]
+    assert "identical tool call" in observation["content"]
 
 
 def test_agent_worker_failure_report_falls_back_to_lease_release() -> None:
@@ -1389,7 +1498,7 @@ def test_graph_runtime_interrupts_and_checkpoints_long_task_state() -> None:
     assert response.status == "interrupted"
     assert response.final_state.current_node == "scope_confirmation"
     assert response.pending_interrupts
-    assert {item.gate_type for item in response.pending_interrupts} >= {"scope_confirmation", "asset_approval"}
+    assert {item.gate_type for item in response.pending_interrupts} == {"scope_confirmation"}
     assert response.checkpoints
     assert response.final_state.graph_thread_id
 
@@ -1420,7 +1529,9 @@ def test_graph_runtime_can_reach_host_stage_and_report_when_state_is_confirmed()
         "operator_intake",
         "scope_confirmation",
         "web_asset_discovery",
+        "asset_review",
         "web_surface_assessment",
+        "stage1_summary",
         "target_selection",
         "host_pentest",
         "evidence_judge",
@@ -1688,7 +1799,7 @@ def test_control_plane_builds_agent_framework_state_from_engagement_events() -> 
 
     assert state_response.status_code == 200
     state_payload = state_response.json()
-    assert state_payload["global_state"]["current_node"] == "scope_confirmation"
+    assert state_payload["global_state"]["current_node"] == "web_asset_discovery"
     assert state_payload["global_state"]["candidate_asset_ids"] == [ingestion.assets[0].asset_id]
     assert state_payload["global_state"]["context_cache_key"]
     assert context_response.status_code == 200
@@ -1703,7 +1814,7 @@ def test_control_plane_builds_agent_framework_state_from_engagement_events() -> 
     assert history.status_code == 200
     assert history.json()["latest_run"]["status"] == "interrupted"
     assert history.json()["latest_run"]["checkpoint_count"] >= 1
-    assert history.json()["latest_run"]["final_state"]["current_node"] == "scope_confirmation"
+    assert history.json()["latest_run"]["final_state"]["current_node"] == "asset_review"
     assert any(event["event_type"] == "agent_framework.graph_dry_run" for event in events)
     assert events[-1]["event_type"] == "action_request.created"
     graph_event = next(event for event in events if event["event_type"] == "agent_framework.graph_dry_run")
@@ -1874,7 +1985,11 @@ def test_engagement_graph_production_handlers_materialize_web_runtime_tasks() ->
         for event in task_events
         if event["payload"].get("source") == "agent_framework_service_handler"
     }
-    assert {"passive_recon", "dns_ownership", "web_surface", "technology_waf", "knowledge_retriever", "skill_loader"} <= worker_kinds
+    # The authoritative state already contains an approved asset, so this run
+    # resumes at Web assessment. Discovery generations must not be recreated
+    # merely because the graph is invoked again.
+    assert {"web_surface", "technology_waf", "knowledge_retriever", "skill_loader"} <= worker_kinds
+    assert not {"passive_recon", "dns_ownership"} & worker_kinds
     assert all(
         event["payload"]["task"]["metadata"]["handler_mode"] == "production_plan"
         for event in task_events
@@ -1895,6 +2010,173 @@ def test_engagement_graph_production_handlers_materialize_web_runtime_tasks() ->
         if event["event_type"] == "agent_framework.service_handler_executed"
     ]
     assert any(event["payload"]["reused_task_ids"] for event in second_handler_events)
+
+
+def test_stage1_graph_waits_for_each_worker_generation_before_user_handoff() -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            settings=ServerSettings(host="127.0.0.1", port=8000),
+        )
+    )
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-stage1-generation-barrier-1", root_domains=("example.test",))
+    )
+    ingestion = store.ingest_discovered_assets(
+        engagement.engagement_id,
+        (
+            DiscoveredAsset(
+                asset_type=AssetType.SUBDOMAIN,
+                value="app.example.test",
+                source_id="recorded-stage1-generation",
+                source_type="operator_manual",
+            ),
+        ),
+    )
+    asset_id = ingestion.assets[0].asset_id
+
+    discovery = client.post(
+        f"/engagements/{engagement.engagement_id}/agent-framework/graph:run",
+        json={"max_nodes": 12, "actor_id": "operator", "reason": "start recorded Stage 1"},
+    )
+    assert discovery.status_code == 200
+    if not detect_agent_framework_stack().ready:
+        return
+    discovery_tasks = [
+        event.payload["task"]
+        for event in store.list_events(engagement.engagement_id)
+        if event.event_type == "agent_runtime.task_created"
+        and event.payload.get("source") == "agent_framework_service_handler"
+    ]
+    assert {task["worker_kind"] for task in discovery_tasks} == {"passive_recon", "dns_ownership"}
+    discovery_flow = client.get(f"/engagements/{engagement.engagement_id}/flow-state").json()
+    assert discovery_flow["current_phase"] == "asset_discovery"
+    assert "Wait for passive discovery" in discovery_flow["recommended_actions"][0]
+    assert not any(
+        event.event_type == "action_request.created"
+        and event.payload["action_request"]["gate_type"] == "asset_approval"
+        for event in store.list_events(engagement.engagement_id)
+    )
+
+    for task in discovery_tasks:
+        store.append_event(
+            engagement.engagement_id,
+            event_type="agent_runtime.task_released",
+            actor="recorded_worker",
+            payload={"task_id": task["task_id"], "status": "completed", "reason": "recorded completion"},
+        )
+
+    asset_review = client.post(
+        f"/engagements/{engagement.engagement_id}/agent-framework/graph:run",
+        json={"max_nodes": 12, "actor_id": "recorded_worker", "reason": "continue after discovery"},
+    )
+    assert asset_review.status_code == 200
+    assert asset_review.json()["graph_run"]["status"] == "interrupted"
+    assert asset_review.json()["graph_run"]["pending_interrupts"][0]["interrupt_id"] == "approve_assets"
+    assert client.get(f"/engagements/{engagement.engagement_id}/flow-state").json()["current_phase"] == "asset_review"
+
+    store.approve_assets(engagement.engagement_id, (asset_id,), actor_id="operator")
+    web_generation = client.post(
+        f"/engagements/{engagement.engagement_id}/agent-framework/graph:run",
+        json={"max_nodes": 12, "actor_id": "operator", "reason": "continue after asset approval"},
+    )
+    assert web_generation.status_code == 200
+    web_tasks = [
+        event.payload["task"]
+        for event in store.list_events(engagement.engagement_id)
+        if event.event_type == "agent_runtime.task_created"
+        and event.payload.get("source") == "agent_framework_service_handler"
+        and event.payload["task"]["worker_kind"]
+        in {"web_surface", "technology_waf", "knowledge_retriever", "skill_loader"}
+    ]
+    assert {task["worker_kind"] for task in web_tasks} == {
+        "web_surface",
+        "technology_waf",
+        "knowledge_retriever",
+        "skill_loader",
+    }
+    for task in web_tasks:
+        store.append_event(
+            engagement.engagement_id,
+            event_type="agent_runtime.task_released",
+            actor="recorded_worker",
+            payload={"task_id": task["task_id"], "status": "completed", "reason": "recorded completion"},
+        )
+
+    evidence = EvidenceReference(
+        evidence_id="ev-stage1-generation-1",
+        stage=EvidenceStage.WEB_ASSET,
+        target_binding=TargetBinding(asset_id=asset_id, domain="app.example.test"),
+        artifact_uri="recorded://stage1/app.example.test/web.json",
+        evidence_type=EvidenceType.RAW_OUTPUT,
+    )
+    store.record_web_assessment(
+        engagement.engagement_id,
+        asset_ids=(asset_id,),
+        web_surface=WebSurface(
+            urls=("https://app.example.test",),
+            services=("https",),
+            service_observations=(
+                WebServiceObservation(
+                    service_id="websvc-stage1-generation-1",
+                    host="app.example.test",
+                    port=443,
+                    service="https",
+                    scheme="https",
+                    url="https://app.example.test",
+                    evidence_refs=(evidence,),
+                ),
+            ),
+        ),
+        evidence_refs=(evidence,),
+    )
+
+    validation_generation = client.post(
+        f"/engagements/{engagement.engagement_id}/agent-framework/graph:run",
+        json={"max_nodes": 12, "actor_id": "recorded_worker", "reason": "continue after Web assessment"},
+    )
+    assert validation_generation.status_code == 200
+    safe_tasks = [
+        event.payload["task"]
+        for event in store.list_events(engagement.engagement_id)
+        if event.event_type == "agent_runtime.task_created"
+        and event.payload.get("source") == "agent_framework_service_handler"
+        and event.payload["task"]["worker_kind"] == "safe_validation"
+    ]
+    assert len(safe_tasks) == 1
+    assert not any(event.event_type == "stage1.summary" for event in store.list_events(engagement.engagement_id))
+    validation_flow = client.get(f"/engagements/{engagement.engagement_id}/flow-state").json()
+    assert validation_flow["current_phase"] == "web_surface_assessment"
+    assert validation_flow["ready_for_handoff"] is False
+
+    store.append_event(
+        engagement.engagement_id,
+        event_type="agent_runtime.task_released",
+        actor="recorded_worker",
+        payload={"task_id": safe_tasks[0]["task_id"], "status": "completed", "reason": "recorded completion"},
+    )
+    summarized = client.post(
+        f"/engagements/{engagement.engagement_id}/agent-framework/graph:run",
+        json={"max_nodes": 12, "actor_id": "recorded_worker", "reason": "finish Stage 1"},
+    )
+    assert summarized.status_code == 200
+    summary_events = [
+        event for event in store.list_events(engagement.engagement_id) if event.event_type == "stage1.summary"
+    ]
+    assert len(summary_events) == 1
+    assert summary_events[0].payload["status"] == "handoff_ready"
+    completed_flow = client.get(f"/engagements/{engagement.engagement_id}/flow-state").json()
+    assert completed_flow["current_phase"] == "stage2_handoff"
+    assert completed_flow["ready_for_handoff"] is True
+    target_requests = [
+        event.payload["action_request"]
+        for event in store.list_events(engagement.engagement_id)
+        if event.event_type == "action_request.created"
+        and event.payload["action_request"]["gate_type"] == "target_selection"
+    ]
+    assert len(target_requests) == 1
+    assert target_requests[0]["resume_payload"]["eligible_asset_ids"] == [asset_id]
 
 
 def test_engagement_graph_does_not_rematerialize_stage1_tasks_when_context_refs_grow() -> None:

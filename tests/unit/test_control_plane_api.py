@@ -5,6 +5,8 @@ import importlib
 import json
 import shutil
 import sys
+import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -658,6 +660,50 @@ def test_control_plane_api_propagates_response_language_to_intake_and_agent_cont
     assert "Simplified Chinese" in context_payload["prompt_brief"]["response_language_instruction"]
 
 
+def test_control_plane_api_web_commit_queues_graph_without_blocking(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_module = importlib.import_module("netsec_control_plane.app")
+    graph_started = threading.Event()
+    release_graph = threading.Event()
+
+    def blocked_graph(*_args: object, **_kwargs: object) -> object:
+        graph_started.set()
+        release_graph.wait(timeout=2)
+        raise RuntimeError("recorded background graph failure")
+
+    monkeypatch.setattr(app_module, "run_engagement_agent_graph", blocked_graph)
+    client = TestClient(
+        create_app(model_config_store=LocalModelConfigStore(ModelProviderDefaults(), environ={}))
+    )
+    engagement_id = "eng-intake-async-web"
+
+    committed = client.post(
+        "/operator-intake:commit",
+        json={
+            "message": "Plan an authorized review for example.test without executing target-facing tools.",
+            "engagement_id": engagement_id,
+            "seed_candidate_assets": True,
+            "run_initial_discovery": True,
+            "wait_for_graph": False,
+        },
+    )
+
+    assert committed.status_code == 200
+    assert committed.json()["graph_execution"] is None
+    assert graph_started.wait(timeout=1)
+    events = client.get(f"/engagements/{engagement_id}/events").json()["events"]
+    assert "agent_framework.graph_start_queued" in {event["event_type"] for event in events}
+
+    release_graph.set()
+    for _ in range(20):
+        events = client.get(f"/engagements/{engagement_id}/events").json()["events"]
+        if any(event["event_type"] == "agent_framework.graph_start_failed" for event in events):
+            break
+        time.sleep(0.01)
+    assert any(event["event_type"] == "agent_framework.graph_start_failed" for event in events)
+
+
 def test_control_plane_api_confirms_direct_ip_intake_as_exact_stage2_targets() -> None:
     model_store = LocalModelConfigStore(ModelProviderDefaults(), environ={})
     client = TestClient(create_app(model_config_store=model_store))
@@ -784,8 +830,10 @@ def test_control_plane_api_confirmed_direct_host_product_flow_creates_one_host_m
 def test_control_plane_api_action_request_rejects_scope_expansion_then_retries(
     tmp_path: Path,
 ) -> None:
+    store = InMemoryControlPlaneStore()
     client = TestClient(
         create_app(
+            store=store,
             settings=ServerSettings(
                 langgraph_checkpoint_uri=f"sqlite:///{tmp_path / 'action-request-retry.sqlite3'}",
             )
@@ -811,6 +859,27 @@ def test_control_plane_api_action_request_rejects_scope_expansion_then_retries(
         for item in client.get("/agent-conversations").json()["conversations"]
         if item["engagement_id"] == engagement_id and item["mission_type"] == "web_asset"
     )
+    discovery_tasks = [
+        event.payload["task"]
+        for event in store.list_events(engagement_id)
+        if event.event_type == "agent_runtime.task_created"
+        and event.payload.get("source") == "agent_framework_service_handler"
+        and event.payload["task"]["worker_kind"] in {"passive_recon", "dns_ownership"}
+    ]
+    assert {task["worker_kind"] for task in discovery_tasks} == {"passive_recon", "dns_ownership"}
+    for task in discovery_tasks:
+        store.append_event(
+            engagement_id,
+            event_type="agent_runtime.task_released",
+            actor="recorded_worker",
+            payload={"task_id": task["task_id"], "status": "completed", "reason": "recorded completion"},
+        )
+    continued = client.post(
+        f"/engagements/{engagement_id}/agent-framework/graph:run",
+        json={"max_nodes": 12, "actor_id": "recorded_worker", "reason": "continue after discovery"},
+    )
+    assert continued.status_code == 200
+    assert continued.json()["graph_run"]["status"] == "interrupted"
     action_request = next(
         item
         for item in client.get(
@@ -1330,6 +1399,12 @@ def test_control_plane_api_network_context_uses_versioned_document_ingestion_whe
                 knowledge_registry=registry,
                 knowledge_catalog_store=catalog,
                 knowledge_online_search_gateway=KnowledgeOnlineSearchGateway(fetch=fake_fetch),
+                model_config_store=LocalModelConfigStore(
+                    ModelProviderDefaults(),
+                    config_path=temp_dir / "model-provider.json",
+                    secret_path=temp_dir / "model-provider.env",
+                    environ={},
+                ),
             )
         )
         client.post("/engagements", json={"engagement_id": "eng-network-document", "root_domains": ["example.test"]})
@@ -1441,6 +1516,30 @@ def test_conversation_memory_prioritizes_role_specific_channels() -> None:
     assert web_snapshot.retained_items[0].channel == "web_surface"
     assert host_snapshot.retained_items[0].channel == "host_run"
     assert host_snapshot.cache.token_policy["agent_role"] == "host_pentest"
+
+
+def test_conversation_memory_pins_operator_steering_for_next_worker_context() -> None:
+    snapshot = build_conversation_memory_snapshot(
+        engagement_id="eng-memory-steering-1",
+        events=(
+            AgentEvent(
+                event_id="event-steering-1",
+                engagement_id="eng-memory-steering-1",
+                event_type="operator.message",
+                actor="operator",
+                conversation_id="conversation-steering-1",
+                payload={"message": "Retry only the approved endpoint with the alternate probe."},
+                created_at=datetime(2026, 7, 31, 10, 0, tzinfo=timezone.utc),
+            ),
+        ),
+        query=ConversationMemoryQuery(conversation_id="conversation-steering-1"),
+    )
+
+    assert len(snapshot.retained_items) == 1
+    steering = snapshot.retained_items[0]
+    assert steering.priority == "pinned"
+    assert steering.channel == "operator_steering"
+    assert "alternate probe" in steering.summary
 
 
 def test_non_loopback_bind_requires_authentication() -> None:
@@ -2506,6 +2605,8 @@ def test_control_plane_api_returns_agent_runtime_session_cockpit() -> None:
         worker_kind="web_surface",
         tool_id="curl_http_probe",
         tool_family="web_surface_probe",
+        command=("curl", "--fail", "https://example.test/health"),
+        request_arguments={"url": "https://example.test/health", "timeout_seconds": 5},
         status="failed",
         returncode=7,
         summary="HTTP probe could not produce target-bound proof yet.",
@@ -2518,6 +2619,27 @@ def test_control_plane_api_returns_agent_runtime_session_cockpit() -> None:
             ),
         ),
     )
+    lifecycle = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/tool-call:record",
+        json={
+            "actor_id": "agent_worker",
+            "execution_id": "exec-cockpit-1",
+            "turn_index": 1,
+            "status": "failed",
+            "tool_id": "curl_http_probe",
+            "tool_call_id": "call-cockpit-1",
+            "duration_ms": 120,
+            "summary": "HTTP probe failed with exit code 7.",
+            "metadata": {
+                "arguments_preview": {"url": "https://example.test/health"},
+                "command": ["curl", "--fail", "https://example.test/health"],
+                "returncode": 7,
+                "artifact_refs": ["runtime/evidence/cockpit/toolenv-cockpit-1/stdout.txt"],
+                "failure_category": "connection_failed",
+            },
+        },
+    )
+    assert lifecycle.status_code == 200
     turn = client.post(
         f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/tool-loop:turn",
         json={
@@ -2543,6 +2665,14 @@ def test_control_plane_api_returns_agent_runtime_session_cockpit() -> None:
                 "failure_category": "operator_review_required",
                 "blocker_category": "operator_review_required",
                 "stale_or_superseded_refs": ["toolenv-cockpit-old"],
+                "reflection_outcome": {
+                    "status": "strategy_adjusted",
+                    "summary": "The Agent selected an alternate probe after the failed observation.",
+                    "previous_failed_tool_ids": ["curl_http_probe"],
+                    "next_tool_ids": ["alternate_http_probe"],
+                    "repeated_tool_ids": [],
+                    "trigger_turn_index": 1,
+                },
             },
         },
     )
@@ -2557,6 +2687,11 @@ def test_control_plane_api_returns_agent_runtime_session_cockpit() -> None:
     assert payload["focus_task"]["recommended_view"] == "review"
     assert payload["latest_tool_loop"]["status"] == "blocked"
     assert payload["latest_tool_loop"]["tool_result_envelope_refs"] == ["toolenv-cockpit-1"]
+    projected_envelope = payload["latest_tool_loop"]["tool_result_envelopes"][0]
+    assert projected_envelope["command"] == ["curl", "--fail", "https://example.test/health"]
+    assert projected_envelope["request_arguments"]["timeout_seconds"] == 5
+    assert projected_envelope["returncode"] == 7
+    assert projected_envelope["artifact_refs"][0]["artifact_uri"].endswith("stdout.txt")
     assert payload["latest_tool_loop"]["evidence_judgements"][0]["status"] == "needs_evidence"
     assert payload["latest_tool_loop"]["repair_actions"] == ["review_cockpit_action", "retry_after_operator_decision"]
     assert payload["latest_observation_feedback"]["tool_result_envelope_refs"] == ["toolenv-cockpit-1"]
@@ -2594,6 +2729,17 @@ def test_control_plane_api_returns_agent_runtime_session_cockpit() -> None:
     assert payload["event_count"] >= 1
     assert payload["metrics"]["action_count"] >= 1
     assert payload["snapshot"] is None
+    events = client.get(f"/engagements/{engagement_id}/events").json()["events"]
+    tool_lifecycle = next(event for event in events if event["event_type"] == "agent_runtime.tool_call_failed")
+    assert tool_lifecycle["payload"]["metadata"]["command"] == [
+        "curl",
+        "--fail",
+        "https://example.test/health",
+    ]
+    reflection = next(event for event in events if event["event_type"] == "agent_runtime.reflection.completed")
+    assert reflection["payload"]["status"] == "strategy_adjusted"
+    assert reflection["payload"]["previous_failed_tool_ids"] == ["curl_http_probe"]
+    assert reflection["payload"]["next_tool_ids"] == ["alternate_http_probe"]
 
     # Historical event ledgers can contain pre-normalizer replay claims. The
     # read model must downgrade an accepted judgement when no platform-owned
@@ -4785,6 +4931,12 @@ def test_control_plane_api_queues_document_ingestion_and_maintenance_publishes_i
                 ),
                 knowledge_registry=registry,
                 knowledge_catalog_store=catalog,
+                model_config_store=LocalModelConfigStore(
+                    ModelProviderDefaults(),
+                    config_path=temp_dir / "model-provider.json",
+                    secret_path=temp_dir / "model-provider.env",
+                    environ={},
+                ),
             )
         )
 
@@ -6113,7 +6265,7 @@ def test_control_plane_api_reports_flow_state_next_actions_and_stage_gates() -> 
     )
     asset_id = ingested.json()["assets"][0]["asset_id"]
     candidate = client.get("/engagements/eng-flow-state-api-1/flow-state")
-    assert candidate.json()["current_phase"] == "scope_confirmation"
+    assert candidate.json()["current_phase"] == "asset_review"
     assert candidate.json()["metrics"]["candidate_asset_count"] == 1
 
     client.post(
@@ -6141,10 +6293,13 @@ def test_control_plane_api_reports_flow_state_next_actions_and_stage_gates() -> 
         },
     )
     assessed = client.get("/engagements/eng-flow-state-api-1/flow-state")
-    assert assessed.json()["current_phase"] == "stage2_handoff"
-    assert assessed.json()["ready_for_handoff"] is True
-    assert assessed.json()["metrics"]["handoff_ready_asset_count"] == 1
-    assert len(assessed.json()["handoff_ready_asset_ids"]) == 1
+    # A Web probe is an observation, not the Stage 1 completion signal. Safe
+    # validation and the Supervisor summary must finish before Host targets
+    # are exposed to the operator.
+    assert assessed.json()["current_phase"] == "web_surface_assessment"
+    assert assessed.json()["ready_for_handoff"] is False
+    assert assessed.json()["metrics"]["handoff_ready_asset_count"] == 0
+    assert assessed.json()["handoff_ready_asset_ids"] == []
     assert assessed.json()["web_coverage_missing_asset_ids"] == []
 
     client.post(
@@ -6155,6 +6310,66 @@ def test_control_plane_api_reports_flow_state_next_actions_and_stage_gates() -> 
     assert prepared.json()["current_phase"] == "host_run_start"
     assert prepared.json()["metrics"]["prepared_host_run_count"] == 1
     assert any(step["step_id"] == "host_runs" and step["status"] == "ready" for step in prepared.json()["steps"])
+
+
+def test_control_plane_api_keeps_catalog_and_mission_in_discovery_until_ownership_worker_finishes() -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store))
+    engagement_id = "eng-flow-catalog-discovery"
+    client.post(
+        "/engagements",
+        json={"engagement_id": engagement_id, "root_domains": ["example.test"]},
+    )
+    ingested = client.post(
+        f"/engagements/{engagement_id}/assets:ingest",
+        json={
+            "discoveries": [
+                {
+                    "asset_type": "subdomain",
+                    "value": "www.example.test",
+                    "source_id": "agent-discovery",
+                    "source_type": "certificate_transparency",
+                }
+            ]
+        },
+    )
+    asset_id = ingested.json()["assets"][0]["asset_id"]
+    store.append_event(
+        engagement_id,
+        event_type="agent_runtime.task_created",
+        actor="agent_framework",
+        payload={
+            "task": {
+                "task_id": "task.discovery.ownership.pending",
+                "worker_kind": "dns_ownership",
+                "status": "ready",
+                "target_asset_ids": [asset_id],
+                "metadata": {"source": "agent_framework_service_handler"},
+            }
+        },
+    )
+
+    engagement = next(
+        item
+        for item in client.get("/engagements").json()["engagements"]
+        if item["engagement_id"] == engagement_id
+    )
+    assert engagement["current_phase"] == "asset_discovery"
+
+    runtime = client.get(f"/engagements/{engagement_id}/agent-runtime").json()
+    projected_ownership = next(
+        task
+        for task in runtime["tasks"]
+        if task["task_id"] == f"task.web.dns_ownership.{engagement_id}"
+    )
+    assert projected_ownership["status"] == "ready"
+
+    mission = next(
+        item
+        for item in client.get("/missions").json()["missions"]
+        if item["engagement_id"] == engagement_id and item["mission_type"] == "web_asset"
+    )
+    assert mission["status"] == "running"
 
 
 def test_control_plane_api_returns_asset_graph_for_stage1_assessment() -> None:

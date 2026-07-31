@@ -181,78 +181,75 @@ export function useConsoleDataRefresh({
       options: { silent?: boolean; includeEvents?: boolean } = {},
     ) => {
       if (!engagementId) return;
-      if (!options.silent) localState.setBusy(true);
-      try {
-        await queryClient.refetchQueries({ queryKey: netsecQueryKeys.global.engagements, type: "active" });
-        const engagementCatalog = cached<{ engagements: EngagementSummary[] }>(
-          queryClient,
-          netsecQueryKeys.global.engagements,
-        );
-        if (engagementCatalog && !engagementCatalog.engagements.some((item) => item.engagement_id === engagementId)) {
-          remoteState.resetEngagementWorkspace();
-          localState.setCurrentEngagementId("");
-          localState.setSelectedMissionId("");
-          localState.setSelectedConversationId("");
-          localState.setSelectedRuntimeSessionId("");
-          localState.setSelectedRuntimeTaskId("");
-          localState.setSelectedHostRunId("");
-          localState.setNotice(L("generated.previousMissionMissing"));
-          return;
-        }
+      // Explicit actions already own their loading state through runAction.
+      // Background reconciliation must never lock the entire Agent composer.
+      await queryClient.refetchQueries({ queryKey: netsecQueryKeys.global.engagements, type: "active" });
+      const engagementCatalog = cached<{ engagements: EngagementSummary[] }>(
+        queryClient,
+        netsecQueryKeys.global.engagements,
+      );
+      if (engagementCatalog && !engagementCatalog.engagements.some((item) => item.engagement_id === engagementId)) {
+        remoteState.resetEngagementWorkspace();
+        localState.setCurrentEngagementId("");
+        localState.setSelectedMissionId("");
+        localState.setSelectedConversationId("");
+        localState.setSelectedRuntimeSessionId("");
+        localState.setSelectedRuntimeTaskId("");
+        localState.setSelectedHostRunId("");
+        localState.setNotice(L("generated.previousMissionMissing"));
+        return;
+      }
 
-        await refetchEngagementDomain(queryClient, engagementId, options.includeEvents !== false);
-        const engagementKeys = netsecQueryKeys.engagement;
-        const eventPayload = options.includeEvents === false
-          ? null
-          : cached<EventListResponse>(queryClient, engagementKeys.events(engagementId));
-        const operatorIntakePayload = cached<OperatorIntakeHistoryResponse>(
-          queryClient,
-          engagementKeys.operatorIntake(engagementId),
-        );
-        const quotaPayload = cached<QuotaStateResponse>(queryClient, engagementKeys.quotas(engagementId));
-        const conversationPayload = cached<AgentConversationListResponse>(
-          queryClient,
-          engagementKeys.conversations(engagementId),
-        );
-        const missionPayload = cached<MissionListResponse>(queryClient, engagementKeys.missions(engagementId));
+      await refetchEngagementDomain(queryClient, engagementId, options.includeEvents !== false);
+      const engagementKeys = netsecQueryKeys.engagement;
+      const eventPayload = options.includeEvents === false
+        ? null
+        : cached<EventListResponse>(queryClient, engagementKeys.events(engagementId));
+      const operatorIntakePayload = cached<OperatorIntakeHistoryResponse>(
+        queryClient,
+        engagementKeys.operatorIntake(engagementId),
+      );
+      const quotaPayload = cached<QuotaStateResponse>(queryClient, engagementKeys.quotas(engagementId));
+      const conversationPayload = cached<AgentConversationListResponse>(
+        queryClient,
+        engagementKeys.conversations(engagementId),
+      );
+      const missionPayload = cached<MissionListResponse>(queryClient, engagementKeys.missions(engagementId));
 
-        if (eventPayload) {
-          const nextCursor = eventPayload.next_cursor || eventPayload.events[eventPayload.events.length - 1]?.event_id || "";
-          localState.setEventCursor(nextCursor);
-          localState.setEventFeedStatus((current) => ({
-            ...current,
-            lastPollAt: new Date().toISOString(),
-            lastNewEventCount: eventPayload.event_count,
-            totalEventCount: eventPayload.total_event_count,
-            hasMore: eventPayload.has_more,
-            cursorFound: eventPayload.cursor_found,
-            error: "",
-          }));
-        }
-        if (operatorIntakePayload?.latest_plan) {
-          localState.setOperatorIntakeNotice(
-            t("cockpit.restored", { planId: compact(operatorIntakePayload.latest_plan.plan_id, 18) }),
-          );
-        }
-        if (quotaPayload) {
-          localState.setQuotaForm((current) => ({ ...current, quotas: quotaFormFrom(quotaPayload.active_quotas) }));
-        }
-        if (missionPayload) {
-          const engagementMissions = missionPayload.missions || [];
-          const currentSelection = selectionRef.current;
-          const selectedConversationMissionId = conversationPayload?.conversations?.find(
-            (conversation) => conversation.conversation_id === currentSelection.conversationId,
-          )?.mission_id;
-          const preferredMission =
-            engagementMissions.find((mission) => mission.mission_id === selectedConversationMissionId) ||
-            engagementMissions.find((mission) => mission.primary_conversation_id === currentSelection.conversationId) ||
-            engagementMissions.find((mission) => mission.mission_id === currentSelection.missionId) ||
-            engagementMissions.find((mission) => mission.primary_conversation_id === currentSelection.runtimeSessionId) ||
-            engagementMissions[0];
-          if (preferredMission) await refreshMission(preferredMission.mission_id, currentSelection.conversationId);
-        }
-      } finally {
-        if (!options.silent) localState.setBusy(false);
+      if (eventPayload) {
+        const nextCursor = eventPayload.next_cursor || eventPayload.events[eventPayload.events.length - 1]?.event_id || "";
+        localState.setEventCursor(nextCursor);
+        localState.setEventFeedStatus((current) => ({
+          ...current,
+          lastPollAt: new Date().toISOString(),
+          lastNewEventCount: eventPayload.event_count,
+          totalEventCount: eventPayload.total_event_count,
+          hasMore: eventPayload.has_more,
+          cursorFound: eventPayload.cursor_found,
+          error: "",
+        }));
+      }
+      if (operatorIntakePayload?.latest_plan) {
+        localState.setOperatorIntakeNotice(
+          t("cockpit.restored", { planId: compact(operatorIntakePayload.latest_plan.plan_id, 18) }),
+        );
+      }
+      if (quotaPayload) {
+        localState.setQuotaForm((current) => ({ ...current, quotas: quotaFormFrom(quotaPayload.active_quotas) }));
+      }
+      if (missionPayload) {
+        const engagementMissions = missionPayload.missions || [];
+        const currentSelection = selectionRef.current;
+        const selectedConversationMissionId = conversationPayload?.conversations?.find(
+          (conversation) => conversation.conversation_id === currentSelection.conversationId,
+        )?.mission_id;
+        const preferredMission =
+          engagementMissions.find((mission) => mission.mission_id === selectedConversationMissionId) ||
+          engagementMissions.find((mission) => mission.primary_conversation_id === currentSelection.conversationId) ||
+          engagementMissions.find((mission) => mission.mission_id === currentSelection.missionId) ||
+          engagementMissions.find((mission) => mission.primary_conversation_id === currentSelection.runtimeSessionId) ||
+          engagementMissions[0];
+        if (preferredMission) await refreshMission(preferredMission.mission_id, currentSelection.conversationId);
       }
     },
     [L, currentEngagementId, localState, queryClient, refreshMission, remoteState, t],

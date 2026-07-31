@@ -491,6 +491,8 @@ def _recommended_actions(
 
 def _event_summary(event: AgentEvent, payload: dict[str, Any]) -> str:
     event_type = event.event_type
+    if event_type == "operator.message":
+        return f"Operator steering message: {_clip(payload.get('message'), 500)}"
     if event_type == "operator_intake.committed":
         goal = _clip(payload.get("operator_message") or payload.get("normalized_goal"), 240)
         return f"Operator committed goal: {goal}; start={_payload_str(payload, 'start_phase') or 'unknown'}; intent={_payload_str(payload, 'inferred_intent') or 'unknown'}."
@@ -602,7 +604,7 @@ def _role_for_event(event: AgentEvent) -> MemoryRole:
 def _priority_for_event(event: AgentEvent, payload: dict[str, Any]) -> MemoryPriority:
     _ = payload
     event_type = event.event_type
-    if event_type in {"engagement.created", "operator_intake.committed", "assets.approved", "assets.rejected", "targets.selected", "quotas.adjusted"}:
+    if event_type in {"engagement.created", "operator_intake.committed", "operator.message", "assets.approved", "assets.rejected", "targets.selected", "quotas.adjusted"}:
         return "pinned"
     if event_type in {"web_surface.assessed", "handoffs.previewed", "host_run.prepared", "host_run.resume_prepared", "host_run.started", "host_run.completed"}:
         return "hot"
@@ -626,6 +628,8 @@ def _retention_reason(priority: MemoryPriority, event_type: str) -> str:
 
 
 def _channel_for_event(event_type: str) -> str:
+    if event_type == "operator.message":
+        return "operator_steering"
     if event_type in {"engagement.created", "assets.approved", "assets.rejected", "targets.selected", "quotas.adjusted"}:
         return "scope_decision"
     if event_type == "operator_intake.committed":

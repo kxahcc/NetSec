@@ -82,6 +82,9 @@ export function eventTypeLabel(value: string | null | undefined, L: (keyOrZh: st
     "action_request.execution_failed": L("generated.agentResumeFailed"),
     "action_request.completed": L("generated.reviewedActionCompleted"),
     "agent_framework.graph_run": L("generated.agentGraphAdvanced"),
+    "agent_framework.graph_start_queued": L("generated.agentGraphCreated"),
+    "agent_framework.graph_start_failed": L("generated.agentResumeFailed"),
+    "stage1.summary": L("generated.evidenceSummary"),
     "agent_runtime.host_stage_run_completed": L("generated.hostAgentAdvanced"),
     "agent_runtime.host_graph_forked": L("generated.hostConversationForked"),
     "agent_runtime.session_paused": L("generated.conversationPaused"),
@@ -437,6 +440,39 @@ export function nextActionLabel(value: string, L: (keyOrZh: string, params?: Rec
   };
   if (labels[value]) return labels[value];
   const normalized = cleanText(value).toLowerCase();
+  if (normalized.includes("wait for passive discovery") && normalized.includes("ownership analysis")) {
+    return L("conversation.stage1.waitDiscovery");
+  }
+  if (normalized.includes("run passive discovery") && normalized.includes("ownership analysis")) {
+    return L("conversation.stage1.runDiscovery");
+  }
+  if (normalized.includes("normalize discovered assets")) {
+    return L("conversation.stage1.normalizeDiscovery");
+  }
+  if (normalized.includes("review candidate ownership") && normalized.includes("discovered asset")) {
+    return L("conversation.stage1.reviewAssets");
+  }
+  if (normalized.includes("assess approved web/api targets") && normalized.includes("calibrate coverage")) {
+    return L("conversation.stage1.assessWeb");
+  }
+  if (normalized.includes("review the stage 1 coverage summary")) {
+    return L("conversation.stage1.reviewSummary");
+  }
+  if (normalized.includes("review the stage 1 summary") && normalized.includes("eligible targets")) {
+    return L("conversation.stage1.selectHandoffTargets");
+  }
+  if (normalized.includes("stage 1 is complete") && normalized.includes("no current target")) {
+    return L("conversation.stage1.completedWithoutHandoff");
+  }
+  if (normalized.includes("resolve every discovered candidate asset")) {
+    return L("conversation.stage1.resolveCandidates");
+  }
+  if (
+    normalized.includes("stage 1 failure summary") ||
+    normalized.includes("no usable stage 1 observation")
+  ) {
+    return L("conversation.stage1.resolveBlocker");
+  }
   if (normalized.includes("ownership/risk") || normalized.includes("approve in-scope assets")) {
     return L("generated.reviewOwnershipAndRiskFlagsThenApproveInScopeAssets");
   }

@@ -391,6 +391,7 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         setAssetForm={ctx.setAssetForm}
         onRefresh={() => ctx.currentEngagementId && runAction(() => ctx.refreshEngagement(ctx.currentEngagementId), L("generated.refreshAssetsFailed"))}
         onOpenHost={() => openWorkspace("runtime")}
+        onOpenReports={() => openWorkspace("reports")}
         runAction={runAction}
         toggleAsset={ctx.toggleAsset}
         runPassiveDiscovery={ctx.runPassiveDiscovery}

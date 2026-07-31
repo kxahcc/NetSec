@@ -1,5 +1,5 @@
 import { Sender } from "@ant-design/x";
-import { Button } from "antd";
+import { Button, Typography } from "antd";
 import type { ReactNode } from "react";
 
 import { Badge } from "../../components/ui";
@@ -95,7 +95,7 @@ export function AgentComposer({
         autoSize={{ minRows: 2, maxRows: 8 }}
         onChange={(value) => onPromptChange(value)}
         onSubmit={() => {
-          if (!busy && promptValue.trim()) {
+          if ((!busy || agentRunning) && promptValue.trim()) {
             if (taskCreated && selectedRuntimeSession) {
               onContinue(promptValue.trim());
               onPromptChange("");
@@ -124,6 +124,7 @@ export function AgentComposer({
                 Skills · {modeLabel(plan?.runtime_config?.skill_loading_default, L)}
               </Button>
               <span>{compact(cleanText(notice) || L("generated.planFirstThenConfirmTaskCreation"), 72)}</span>
+              {agentRunning ? <Typography.Text type="secondary">{L("cockpit.composer.safePauseHint")}</Typography.Text> : null}
             </div>
           </div>
         }

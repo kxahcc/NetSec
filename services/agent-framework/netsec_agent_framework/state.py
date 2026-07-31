@@ -173,7 +173,7 @@ def default_human_interrupts() -> tuple[AgentFrameworkHumanInterrupt, ...]:
         ),
         AgentFrameworkHumanInterrupt(
             interrupt_id="approve_assets",
-            node_id="scope_confirmation",
+            node_id="asset_review",
             gate_type="asset_approval",
             decision_options=("approve_assets", "reject_assets", "adjust_quota", "pause"),
             state_refs=("candidate_asset_ids", "approved_asset_ids"),

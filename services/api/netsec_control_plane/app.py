@@ -249,8 +249,10 @@ from .agent_framework_bridge import (
     EngagementAgentGraphRunResponse,
     build_engagement_agent_framework_state_from_store,
     build_engagement_agent_graph_run_history_from_store,
+    graph_worker_generation_status,
     run_engagement_agent_graph,
     run_engagement_agent_graph_dry_run,
+    web_assessment_id,
 )
 from .agent_runtime import (
     AgentRuntimeContext,
@@ -741,6 +743,11 @@ class AgentToolLoopToolCallRecord(BaseModel):
     status: Literal["proposed", "called", "completed", "failed", "blocked", "waiting_user", "skipped"] = "proposed"
     result_envelope_id: str = Field(default="", max_length=180)
     action_request_id: str = Field(default="", max_length=180)
+    command: tuple[str, ...] = Field(default_factory=tuple)
+    returncode: int | None = None
+    output_summary: str = Field(default="", max_length=1600)
+    artifact_refs: tuple[str, ...] = Field(default_factory=tuple)
+    failure_category: str = Field(default="", max_length=160)
 
 
 class AgentToolGateRequest(BaseModel):
@@ -875,6 +882,7 @@ class AgentToolLoopTurnRecord(BaseModel):
     thought_summary: str = ""
     chosen_action: str = ""
     tool_calls: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
+    tool_result_envelopes: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     tool_result_envelope_refs: tuple[str, ...] = Field(default_factory=tuple)
     evidence_ref_ids: tuple[str, ...] = Field(default_factory=tuple)
     observation_evidence_ref_ids: tuple[str, ...] = Field(default_factory=tuple)
@@ -2726,6 +2734,43 @@ def create_app(
                 agent_worker_daemon.stop()
 
     app = FastAPI(title="NetSec Control Plane", version="2.0.0", lifespan=lifespan)
+    # Planning may involve an LLM call. Keep the exact plan shown in the Web
+    # confirmation card briefly so commit does not spend a second model call
+    # for the same request. The cache is intentionally process-local and
+    # bounded; a restart simply falls back to a fresh, deterministic replan.
+    operator_intake_plan_cache: dict[str, tuple[float, OperatorIntakePlan]] = {}
+    operator_intake_plan_cache_lock = threading.RLock()
+
+    def cache_operator_intake_plan(plan: OperatorIntakePlan) -> None:
+        now = time.monotonic()
+        with operator_intake_plan_cache_lock:
+            operator_intake_plan_cache[plan.plan_id] = (now, plan)
+            expired = [key for key, (created, _) in operator_intake_plan_cache.items() if now - created > 900]
+            for key in expired:
+                operator_intake_plan_cache.pop(key, None)
+            while len(operator_intake_plan_cache) > 128:
+                oldest = min(operator_intake_plan_cache, key=lambda key: operator_intake_plan_cache[key][0])
+                operator_intake_plan_cache.pop(oldest, None)
+
+    def cached_operator_intake_plan(plan_id: str | None, message_hash: str) -> OperatorIntakePlan | None:
+        if not plan_id:
+            return None
+        with operator_intake_plan_cache_lock:
+            cached = operator_intake_plan_cache.get(plan_id)
+            if cached is None:
+                return None
+            created, plan = cached
+            if time.monotonic() - created > 900 or plan.message_hash != message_hash:
+                operator_intake_plan_cache.pop(plan_id, None)
+                return None
+            return plan
+
+    def operator_intake_message_hash(request: OperatorIntakeRequest) -> str:
+        material = request.message
+        if request.explicit_targets:
+            material += "\nexplicit_targets=" + json.dumps(request.explicit_targets, ensure_ascii=False)
+        return hashlib.sha256(material.encode("utf-8", errors="replace")).hexdigest()
+
     app.add_middleware(
         CORSMiddleware,
         allow_origins=(
@@ -2780,6 +2825,7 @@ def create_app(
             assessment=assessment,
             host_runs=host_runs,
             model_provider=model_provider,
+            events=events,
         )
         knowledge_entries = active_knowledge_catalog_store.list_catalog(
             statuses=tuple(KnowledgeStatus),
@@ -2860,6 +2906,7 @@ def create_app(
             assessment=assessment,
             host_runs=host_runs,
             model_provider=model_provider,
+            events=events,
         )
         readiness = current_engagement_readiness(engagement_id)
         conformance = build_conformance_report(
@@ -2937,6 +2984,7 @@ def create_app(
             assessment=assessment,
             host_runs=host_runs,
             model_provider=None,
+            events=events,
         )
         return build_engagement_report(
             engagement=engagement,
@@ -3095,12 +3143,31 @@ def create_app(
         assessment = active_store.get_web_assessment(engagement_id)
         host_runs = active_store.list_host_runs(engagement_id)
         events = active_store.list_events(engagement_id)
+        return build_current_engagement_agent_runtime(
+            engagement_id=engagement_id,
+            engagement=engagement,
+            assets=assets,
+            assessment=assessment,
+            host_runs=host_runs,
+            events=events,
+        )
+
+    def build_current_engagement_agent_runtime(
+        *,
+        engagement_id: str,
+        engagement: Any,
+        assets: Any,
+        assessment: Any,
+        host_runs: Any,
+        events: Any,
+    ) -> AgentRuntimeSnapshot:
         flow_state = _build_flow_state(
             engagement_id,
             assets=assets,
             assessment=assessment,
             host_runs=host_runs,
             model_provider=None,
+            events=events,
         )
         try:
             role_profiles = active_model_config_store.list_role_statuses()
@@ -3117,13 +3184,29 @@ def create_app(
         )
 
     def current_mission_projection(engagement_id: str):
+        projection, _events = current_mission_projection_with_events(engagement_id)
+        return projection
+
+    def current_mission_projection_with_events(engagement_id: str):
         engagement = active_store.get_engagement(engagement_id)
-        return build_mission_control_projection(
+        assets = active_store.list_assets(engagement_id)
+        assessment = active_store.get_web_assessment(engagement_id)
+        host_runs = active_store.list_host_runs(engagement_id)
+        events = active_store.list_events(engagement_id)
+        projection = build_mission_control_projection(
             engagement=engagement,
-            snapshot=current_engagement_agent_runtime(engagement_id),
-            host_runs=active_store.list_host_runs(engagement_id),
-            events=active_store.list_events(engagement_id),
+            snapshot=build_current_engagement_agent_runtime(
+                engagement_id=engagement_id,
+                engagement=engagement,
+                assets=assets,
+                assessment=assessment,
+                host_runs=host_runs,
+                events=events,
+            ),
+            host_runs=host_runs,
+            events=events,
         )
+        return projection, events
 
     def locate_mission(mission_id: str):
         for engagement in active_store.list_engagements():
@@ -3181,6 +3264,28 @@ def create_app(
     def list_engagement_missions(engagement_id: str) -> MissionListResponse:
         return MissionListResponse(missions=current_mission_projection(engagement_id).missions)
 
+    @app.get(
+        "/engagements/{engagement_id}/missions/{mission_id}",
+        response_model=MissionDetailResponse,
+    )
+    def get_engagement_mission(engagement_id: str, mission_id: str) -> MissionDetailResponse:
+        """Read a Mission from its known Engagement without a global scan.
+
+        The Web client already carries both identifiers. Keeping this scoped
+        route avoids rebuilding every historical Engagement projection merely
+        to resolve a Mission id.
+        """
+        projection = current_mission_projection(engagement_id)
+        mission = next((item for item in projection.missions if item.mission_id == mission_id), None)
+        if mission is None:
+            raise ValueError(f"unknown mission {mission_id} in engagement {engagement_id}")
+        return MissionDetailResponse(
+            mission=mission,
+            conversations=tuple(item for item in projection.conversations if item.mission_id == mission_id),
+            graph_runs=tuple(item for item in projection.graph_runs if item.mission_id == mission_id),
+            action_requests=tuple(item for item in projection.action_requests if item.mission_id == mission_id),
+        )
+
     @app.get("/missions/{mission_id}", response_model=MissionDetailResponse)
     def get_mission(mission_id: str) -> MissionDetailResponse:
         _engagement_id, mission, projection = locate_mission(mission_id)
@@ -3208,6 +3313,45 @@ def create_app(
             projection=projection,
             conversation_id=conversation_id,
             events=active_store.list_events(engagement_id),
+        )
+
+    @app.get(
+        "/engagements/{engagement_id}/conversations/{conversation_id}/timeline",
+        response_model=ConversationTimelineResponse,
+    )
+    def get_engagement_conversation_timeline(
+        engagement_id: str,
+        conversation_id: str,
+    ) -> ConversationTimelineResponse:
+        """Read a Conversation timeline from an already-known Engagement."""
+        projection, events = current_mission_projection_with_events(engagement_id)
+        conversation = next(
+            (item for item in projection.conversations if item.conversation_id == conversation_id),
+            None,
+        )
+        if conversation is None:
+            raise ValueError(f"unknown conversation {conversation_id} in engagement {engagement_id}")
+        return conversation_timeline(
+            projection=projection,
+            conversation_id=conversation_id,
+            events=events,
+        )
+
+    @app.get(
+        "/engagements/{engagement_id}/conversations/{conversation_id}/action-requests",
+        response_model=ActionRequestListResponse,
+    )
+    def list_engagement_conversation_action_requests(
+        engagement_id: str,
+        conversation_id: str,
+    ) -> ActionRequestListResponse:
+        projection = current_mission_projection(engagement_id)
+        if not any(item.conversation_id == conversation_id for item in projection.conversations):
+            raise ValueError(f"unknown conversation {conversation_id} in engagement {engagement_id}")
+        requests = tuple(item for item in projection.action_requests if item.conversation_id == conversation_id)
+        return ActionRequestListResponse(
+            action_requests=requests,
+            pending_count=sum(1 for item in requests if item.status.value in {"proposed", "waiting_user", "failed"}),
         )
 
     @app.delete("/conversations/{conversation_id}")
@@ -4104,6 +4248,7 @@ def create_app(
             if task.status not in {"completed", "cancelled", "failed"}
         ]
         operator_message = request.operator_message.strip()
+        operator_message_event_id = ""
         if operator_message:
             events.append(
                 active_store.append_event(
@@ -4122,56 +4267,61 @@ def create_app(
                     },
                 )
             )
-            # A conversation must remain actionable after a recoverable Worker
-            # failure.  Continuing a terminal session with an operator message
-            # creates a normal retry task in the same conversation, so the
-            # message is part of the next framework-assembled context instead
-            # of being accepted by the UI and then doing nothing.
-            retry_source = next(
-                (
-                    task
-                    for task in sorted(tasks, key=lambda item: item.updated_at, reverse=True)
-                    if task.status in {"failed", "deferred", "blocked"}
+            operator_message_event_id = events[-1].event_id
+        # Continuing a cooperatively paused or recoverable failed task must
+        # make work runnable again even when the operator does not add text.
+        # When text is present, the operator.message event above is pinned by
+        # Conversation Memory and becomes part of the retry Worker context.
+        retry_source = next(
+            (
+                task
+                for task in sorted(tasks, key=lambda item: item.updated_at, reverse=True)
+                if task.status in {"failed", "deferred", "blocked"}
+            ),
+            None,
+        )
+        active_retry_exists = (
+            retry_source is not None
+            and any(
+                task.source_task_id == retry_source.task_id
+                and task.status not in {"completed", "cancelled", "failed"}
+                for task in tasks
+            )
+        )
+        if retry_source is not None and not active_retry_exists:
+            retry_reason = (
+                f"Operator steering message: {_compact_event_text(operator_message, 500)}"
+                if operator_message
+                else request.reason or "Operator continued the paused runtime session."
+            )
+            retry_task = task_from_retry_request(
+                retry_source,
+                AgentRuntimeTaskRetryRequest(
+                    branch_mode="retry",
+                    status="ready",
+                    reason=retry_reason,
+                    actor_id=request.actor_id,
+                    metadata={
+                        "source": "conversation_continue",
+                        "operator_message_event_id": operator_message_event_id,
+                        "automatic_conversation_retry": True,
+                    },
                 ),
-                None,
+                engagement_id=engagement_id,
             )
-            active_retry_exists = (
-                retry_source is not None
-                and any(
-                    task.source_task_id == retry_source.task_id
-                    and task.status not in {"completed", "cancelled", "failed"}
-                    for task in tasks
+            events.append(
+                active_store.append_event(
+                    engagement_id,
+                    event_type="agent_runtime.task_created",
+                    actor=request.actor_id,
+                    run_id=retry_task.host_run_id,
+                    mission_id=retry_task.mission_id,
+                    conversation_id=retry_task.conversation_id,
+                    graph_run_id=retry_task.graph_run_id,
+                    payload={"task": retry_task.model_dump(mode="json")},
                 )
             )
-            if retry_source is not None and not active_retry_exists:
-                retry_task = task_from_retry_request(
-                    retry_source,
-                    AgentRuntimeTaskRetryRequest(
-                        branch_mode="retry",
-                        status="ready",
-                        reason=f"Operator steering message: {_compact_event_text(operator_message, 500)}",
-                        actor_id=request.actor_id,
-                        metadata={
-                            "source": "conversation_continue",
-                            "operator_message_event_id": events[-1].event_id,
-                            "automatic_conversation_retry": True,
-                        },
-                    ),
-                    engagement_id=engagement_id,
-                )
-                events.append(
-                    active_store.append_event(
-                        engagement_id,
-                        event_type="agent_runtime.task_created",
-                        actor=request.actor_id,
-                        run_id=retry_task.host_run_id,
-                        mission_id=retry_task.mission_id,
-                        conversation_id=retry_task.conversation_id,
-                        graph_run_id=retry_task.graph_run_id,
-                        payload={"task": retry_task.model_dump(mode="json")},
-                    )
-                )
-                affected.append(retry_task.task_id)
+            affected.append(retry_task.task_id)
         events.append(
             active_store.append_event(
                 engagement_id,
@@ -4961,6 +5111,7 @@ def create_app(
             assessment=active_store.get_web_assessment(engagement_id),
             host_runs=active_store.list_host_runs(engagement_id),
             model_provider=None,
+            events=active_store.list_events(engagement_id),
         )
         task = task_from_create_request(
             engagement_id=engagement_id,
@@ -7280,21 +7431,25 @@ def create_app(
 
     @app.post("/operator-intake:plan", response_model=OperatorIntakePlan)
     def plan_operator_intake(request: OperatorIntakeRequest) -> OperatorIntakePlan:
-        return _build_operator_intake_plan_for_control_plane(
-            request,
-            model_config_store=active_model_config_store,
-            skill_registry=active_skill_registry,
-            knowledge_catalog_store=active_knowledge_catalog_store,
-        )
-
-    @app.post("/operator-intake:commit", response_model=OperatorIntakeCommitResponse)
-    def commit_operator_intake(request: OperatorIntakeCommitRequest) -> OperatorIntakeCommitResponse:
         plan = _build_operator_intake_plan_for_control_plane(
             request,
             model_config_store=active_model_config_store,
             skill_registry=active_skill_registry,
             knowledge_catalog_store=active_knowledge_catalog_store,
         )
+        cache_operator_intake_plan(plan)
+        return plan
+
+    @app.post("/operator-intake:commit", response_model=OperatorIntakeCommitResponse)
+    def commit_operator_intake(request: OperatorIntakeCommitRequest) -> OperatorIntakeCommitResponse:
+        plan = cached_operator_intake_plan(request.plan_id, operator_intake_message_hash(request))
+        if plan is None:
+            plan = _build_operator_intake_plan_for_control_plane(
+                request,
+                model_config_store=active_model_config_store,
+                skill_registry=active_skill_registry,
+                knowledge_catalog_store=active_knowledge_catalog_store,
+            )
         if plan.blockers:
             raise ContractViolation("operator intake cannot be committed: " + "; ".join(plan.blockers))
         enabled_skill_names = {skill.name for skill in active_skill_registry.list_skills(statuses=(SkillStatus.APPROVED,))}
@@ -7419,52 +7574,97 @@ def create_app(
         agent_worker: dict[str, Any] | None = None
         graph_start_error = ""
         if request.run_initial_discovery:
-            try:
-                graph_execution = _execute_engagement_agent_graph(
-                    record.engagement_id,
-                    EngagementAgentGraphRunRequest(
-                        actor_id=request.actor_id,
-                        explicit_goal=plan.normalized_goal,
-                        max_nodes=24,
-                        require_langgraph=True,
+            graph_request = EngagementAgentGraphRunRequest(
+                actor_id=request.actor_id,
+                explicit_goal=plan.normalized_goal,
+                max_nodes=24,
+                require_langgraph=True,
+                mission_id=stage1_mission_id(record.engagement_id),
+                conversation_id=conversation_id,
+                graph_run_id=graph_run_id_for(conversation_id),
+                graph_thread_id=graph_thread_id_for(conversation_id),
+                handler_mode="production_plan",
+                reason=f"operator confirmed intake plan {plan.plan_id}; start authoritative Agent graph",
+            )
+            if request.wait_for_graph:
+                try:
+                    graph_execution = _execute_engagement_agent_graph(record.engagement_id, graph_request)
+                    if (
+                        graph_execution.graph_run.backend == "langgraph"
+                        and graph_execution.graph_run.status in {"completed", "interrupted"}
+                    ):
+                        agent_worker = _agent_worker_status_snapshot()
+                    elif graph_execution.graph_run.backend != "langgraph":
+                        graph_start_error = next(
+                            (
+                                note
+                                for note in graph_execution.graph_run.notes
+                                if "unavailable" in note.lower() or "install" in note.lower()
+                            ),
+                            f"Agent graph backend is {graph_execution.graph_run.backend}.",
+                        )
+                except Exception as exc:
+                    graph_start_error = str(exc) or exc.__class__.__name__
+                    active_store.append_event(
+                        record.engagement_id,
+                        event_type="agent_framework.graph_start_failed",
+                        actor="agent_runtime",
                         mission_id=stage1_mission_id(record.engagement_id),
                         conversation_id=conversation_id,
                         graph_run_id=graph_run_id_for(conversation_id),
-                        graph_thread_id=graph_thread_id_for(conversation_id),
-                        handler_mode="production_plan",
-                        reason=f"operator confirmed intake plan {plan.plan_id}; start authoritative Agent graph",
-                    ),
-                )
-                if (
-                    graph_execution.graph_run.backend == "langgraph"
-                    and graph_execution.graph_run.status in {"completed", "interrupted"}
-                ):
-                    agent_worker = _agent_worker_status_snapshot()
-                elif graph_execution.graph_run.backend != "langgraph":
-                    graph_start_error = next(
-                        (
-                            note
-                            for note in graph_execution.graph_run.notes
-                            if "unavailable" in note.lower() or "install" in note.lower()
-                        ),
-                        f"Agent graph backend is {graph_execution.graph_run.backend}.",
+                        payload={
+                            "plan_id": plan.plan_id,
+                            "error": graph_start_error,
+                            "error_type": exc.__class__.__name__,
+                            "retryable": True,
+                        },
                     )
-            except Exception as exc:
-                graph_start_error = str(exc) or exc.__class__.__name__
+            else:
+                # The graph may include model calls and tool-loop work. Running
+                # it in this request kept the UI in a global loading state and
+                # prevented the event feed from showing work already happening.
+                # Persist the queue marker before returning, then let a daemon
+                # thread perform the same authoritative graph path.
                 active_store.append_event(
                     record.engagement_id,
-                    event_type="agent_framework.graph_start_failed",
+                    event_type="agent_framework.graph_start_queued",
                     actor="agent_runtime",
                     mission_id=stage1_mission_id(record.engagement_id),
                     conversation_id=conversation_id,
                     graph_run_id=graph_run_id_for(conversation_id),
                     payload={
                         "plan_id": plan.plan_id,
-                        "error": graph_start_error,
-                        "error_type": exc.__class__.__name__,
-                        "retryable": True,
+                        "handler_mode": graph_request.handler_mode,
+                        "reason": graph_request.reason,
+                        "status": "queued",
                     },
                 )
+
+                def run_initial_graph() -> None:
+                    try:
+                        _execute_engagement_agent_graph(record.engagement_id, graph_request)
+                    except Exception as exc:  # noqa: BLE001 - durable event is the user-visible failure path.
+                        error = str(exc) or exc.__class__.__name__
+                        active_store.append_event(
+                            record.engagement_id,
+                            event_type="agent_framework.graph_start_failed",
+                            actor="agent_runtime",
+                            mission_id=stage1_mission_id(record.engagement_id),
+                            conversation_id=conversation_id,
+                            graph_run_id=graph_run_id_for(conversation_id),
+                            payload={
+                                "plan_id": plan.plan_id,
+                                "error": error,
+                                "error_type": exc.__class__.__name__,
+                                "retryable": True,
+                            },
+                        )
+
+                threading.Thread(
+                    target=run_initial_graph,
+                    name=f"agent-graph:{record.engagement_id}",
+                    daemon=True,
+                ).start()
         try:
             model_provider = active_model_config_store.get_role_status("host_pentest")
         except ValueError:
@@ -7475,6 +7675,7 @@ def create_app(
             assessment=active_store.get_web_assessment(record.engagement_id),
             host_runs=active_store.list_host_runs(record.engagement_id),
             model_provider=model_provider,
+            events=active_store.list_events(record.engagement_id),
         )
         return OperatorIntakeCommitResponse(
             plan=plan,
@@ -7514,6 +7715,7 @@ def create_app(
                 assessment=active_store.get_web_assessment(record.engagement_id),
                 host_runs=active_store.list_host_runs(record.engagement_id),
                 model_provider=model_provider,
+                events=active_store.list_events(record.engagement_id),
             )
             for record in active_store.list_engagements()
         )
@@ -8112,6 +8314,7 @@ def create_app(
             assessment=active_store.get_web_assessment(engagement_id),
             host_runs=active_store.list_host_runs(engagement_id),
             model_provider=model_provider,
+            events=active_store.list_events(engagement_id),
         )
 
     @app.get("/engagements/{engagement_id}/readiness", response_model=ReadinessResponse)
@@ -8138,6 +8341,7 @@ def create_app(
             assessment=assessment,
             host_runs=host_runs,
             model_provider=model_provider,
+            events=events,
         )
         offline_eval = (
             _offline_eval_for_engagement(engagement)
@@ -12060,6 +12264,29 @@ def create_app(
             payload=payload,
             evidence_refs=combined_evidence_refs,
         )
+        reflection_outcome = request.metadata.get("reflection_outcome") if isinstance(request.metadata, dict) else None
+        if isinstance(reflection_outcome, dict) and reflection_outcome:
+            active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.reflection.completed",
+                actor=request.actor_id,
+                run_id=task.host_run_id,
+                mission_id=task.mission_id,
+                conversation_id=task.conversation_id,
+                graph_run_id=task.graph_run_id,
+                payload={
+                    "schema_version": "netsec.agent_runtime_reflection/1",
+                    "task_id": task_id,
+                    "turn_id": turn_id,
+                    "execution_id": request.execution_id,
+                    "status": str(reflection_outcome.get("status") or "completed"),
+                    "summary": _compact_event_text(reflection_outcome.get("summary"), 1200),
+                    "previous_failed_tool_ids": list(_strings_from_any(reflection_outcome.get("previous_failed_tool_ids")))[:8],
+                    "next_tool_ids": list(_strings_from_any(reflection_outcome.get("next_tool_ids")))[:8],
+                    "repeated_tool_ids": list(_strings_from_any(reflection_outcome.get("repeated_tool_ids")))[:8],
+                    "trigger_turn_index": int(reflection_outcome.get("trigger_turn_index") or 0),
+                },
+            )
         host_stage_progress_event = _append_host_stage_tool_loop_progress_event(
             engagement_id=engagement_id,
             task=task,
@@ -12443,6 +12670,27 @@ def create_app(
                     tool_calls=tuple(
                         _compact_mapping_for_event(item, limit=10, chars=600)
                         for item in (payload.get("tool_calls") if isinstance(payload.get("tool_calls"), list) else [])
+                        if isinstance(item, dict)
+                    ),
+                    tool_result_envelopes=tuple(
+                        {
+                            key: item.get(key)
+                            for key in (
+                                "envelope_id",
+                                "tool_id",
+                                "command",
+                                "request_arguments",
+                                "status",
+                                "returncode",
+                                "summary",
+                                "failure_category",
+                                "failure_class",
+                                "artifact_refs",
+                                "evidence_refs",
+                            )
+                            if item.get(key) not in (None, "", [], {})
+                        }
+                        for item in (payload.get("tool_result_envelopes") if isinstance(payload.get("tool_result_envelopes"), list) else [])
                         if isinstance(item, dict)
                     ),
                     tool_result_envelope_refs=tuple(tool_result_envelope_refs),
@@ -19866,6 +20114,7 @@ def _build_agent_context_response(
         assessment=assessment,
         host_runs=host_runs,
         model_provider=flow_model_provider,
+        events=events,
     )
     target_assets = _select_agent_context_assets(
         engagement_id,
@@ -20382,12 +20631,16 @@ def _build_framework_context_assembly(
 
 
 def _agent_framework_node_for_phase(current_phase: str) -> str:
-    if current_phase in {"scope_confirmation", "asset_review"}:
+    if current_phase == "scope_confirmation":
         return "scope_confirmation"
+    if current_phase == "asset_review":
+        return "asset_review"
     if current_phase in {"asset_discovery", "passive_discovery"}:
         return "web_asset_discovery"
     if current_phase in {"web_surface_assessment", "web_surface_coverage", "safe_validation"}:
         return "web_surface_assessment"
+    if current_phase == "stage1_summary":
+        return "stage1_summary"
     if current_phase in {"stage2_handoff", "host_run_start"}:
         return "target_selection"
     if current_phase in {"host_pentest_running", "host_run_review", "host_pentest"}:
@@ -20398,16 +20651,7 @@ def _agent_framework_node_for_phase(current_phase: str) -> str:
 
 
 def _framework_web_assessment_id(assessment: WebAssessmentRecord | None) -> str:
-    if assessment is None:
-        return ""
-    seed = {
-        "engagement_id": assessment.engagement_id,
-        "asset_ids": list(assessment.asset_ids),
-        "updated_at": assessment.updated_at.isoformat(),
-        "evidence_ids": [ref.evidence_id for ref in assessment.evidence_refs],
-    }
-    encoded = json.dumps(seed, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")
-    return f"web-assessment-{hashlib.sha256(encoded).hexdigest()[:16]}"
+    return web_assessment_id(assessment)
 
 
 def _knowledge_hit_source_id(hit: KnowledgeSearchHit) -> str:
@@ -20444,6 +20688,7 @@ def _engagement_summary(
     assessment: WebAssessmentRecord | None,
     host_runs: tuple[HostRunRecord, ...],
     model_provider: ModelProviderStatus | None,
+    events: tuple[AgentEvent, ...] = (),
 ) -> EngagementSummary:
     flow_state = _build_flow_state(
         record.engagement_id,
@@ -20451,6 +20696,7 @@ def _engagement_summary(
         assessment=assessment,
         host_runs=host_runs,
         model_provider=model_provider,
+        events=events,
     )
     return EngagementSummary(
         engagement_id=record.engagement_id,
@@ -24189,6 +24435,7 @@ def _build_flow_state(
     assessment: WebAssessmentRecord | None,
     host_runs: tuple[HostRunRecord, ...],
     model_provider: ModelProviderStatus | None,
+    events: tuple[AgentEvent, ...] = (),
 ) -> FlowStateResponse:
     candidate_assets = tuple(asset for asset in assets if asset.status.value == "candidate")
     approved_assets = tuple(asset for asset in assets if asset.status.value == "approved")
@@ -24208,6 +24455,17 @@ def _build_flow_state(
         blockers.append(
             f"{len(approved_unassessed)} approved Web/domain asset(s) still need Web surface assessment coverage before Stage 2"
         )
+    current_phase = _current_flow_phase(
+        assets=assets,
+        candidate_assets=candidate_assets,
+        approved_assets=approved_assets,
+        approved_assessed=approved_assessed,
+        assessment=assessment,
+        host_runs=host_runs,
+        prepared_runs=prepared_runs,
+        running_runs=running_runs,
+        events=events,
+    )
     recommended_actions = _flow_recommendations(
         assets=assets,
         candidate_assets=candidate_assets,
@@ -24219,22 +24477,21 @@ def _build_flow_state(
         prepared_runs=prepared_runs,
         running_runs=running_runs,
         model_configured=model_configured,
+        current_phase=current_phase,
     )
-    current_phase = _current_flow_phase(
-        assets=assets,
-        candidate_assets=candidate_assets,
-        approved_assets=approved_assets,
-        approved_assessed=approved_assessed,
-        assessment=assessment,
-        host_runs=host_runs,
-        prepared_runs=prepared_runs,
-        running_runs=running_runs,
-    )
+    handoff_released = current_phase in {
+        "stage2_handoff",
+        "host_run_start",
+        "host_pentest_running",
+        "host_run_review",
+    }
     return FlowStateResponse(
         engagement_id=engagement_id,
         current_phase=current_phase,
-        ready_for_handoff=bool(approved_assessed),
-        handoff_ready_asset_ids=tuple(asset.asset_id for asset in approved_assessed),
+        ready_for_handoff=bool(approved_assessed) and handoff_released,
+        handoff_ready_asset_ids=(
+            tuple(asset.asset_id for asset in approved_assessed) if handoff_released else ()
+        ),
         web_coverage_missing_asset_ids=tuple(asset.asset_id for asset in approved_unassessed),
         blockers=tuple(blockers),
         recommended_actions=tuple(recommended_actions),
@@ -24244,7 +24501,7 @@ def _build_flow_state(
             "approved_asset_count": len(approved_assets),
             "rejected_asset_count": len(rejected_assets),
             "assessed_asset_count": len(assessed_ids),
-            "handoff_ready_asset_count": len(approved_assessed),
+            "handoff_ready_asset_count": len(approved_assessed) if handoff_released else 0,
             "approved_unassessed_asset_count": len(approved_unassessed),
             "candidate_finding_count": len(candidate_findings),
             "evidence_ref_count": len(evidence_refs),
@@ -24269,6 +24526,7 @@ def _build_flow_state(
                 prepared_runs=prepared_runs,
                 running_runs=running_runs,
                 completed_runs=completed_runs,
+                current_phase=current_phase,
             )
         ),
     )
@@ -24284,6 +24542,7 @@ def _current_flow_phase(
     host_runs: tuple[HostRunRecord, ...],
     prepared_runs: tuple[HostRunRecord, ...],
     running_runs: tuple[HostRunRecord, ...],
+    events: tuple[AgentEvent, ...] = (),
 ) -> str:
     if running_runs:
         return "host_pentest_running"
@@ -24291,17 +24550,50 @@ def _current_flow_phase(
         return "host_run_start"
     if host_runs:
         return "host_run_review"
+    if candidate_assets:
+        if events:
+            ownership_status = graph_worker_generation_status(
+                events,
+                worker_kind="dns_ownership",
+                target_asset_ids=tuple(
+                    dict.fromkeys(asset.asset_id for asset in (*candidate_assets, *approved_assets))
+                ),
+            )
+            if ownership_status in {"active", "failed"} and not _flow_has_gate(events, "asset_approval"):
+                return "asset_discovery"
+        return "asset_review"
+    if assessment is not None and approved_assets and events:
+        validation_status = graph_worker_generation_status(
+            events,
+            worker_kind="safe_validation",
+            target_asset_ids=tuple(asset.asset_id for asset in approved_assets),
+            metadata_match={"web_assessment_id": _framework_web_assessment_id(assessment)},
+        )
+        if validation_status != "completed":
+            return "web_surface_assessment"
+        if not _flow_has_stage1_summary(events):
+            return "stage1_summary"
     if approved_assessed:
         return "stage2_handoff"
     if approved_assets and assessment is None:
         return "web_surface_assessment"
     if approved_assets and assessment is not None:
         return "web_surface_coverage"
-    if candidate_assets:
-        return "scope_confirmation"
     if assets:
         return "asset_review"
     return "asset_discovery"
+
+
+def _flow_has_gate(events: tuple[AgentEvent, ...], gate_type: str) -> bool:
+    return any(
+        event.event_type == "action_request.created"
+        and str(_dict(event.payload.get("action_request")).get("gate_type") or "") == gate_type
+        for event in events
+    )
+
+
+def _flow_has_stage1_summary(events: tuple[AgentEvent, ...]) -> bool:
+    return any(event.event_type == "stage1.summary" for event in events)
 
 
 def _flow_recommendations(
@@ -24316,17 +24608,20 @@ def _flow_recommendations(
     prepared_runs: tuple[HostRunRecord, ...],
     running_runs: tuple[HostRunRecord, ...],
     model_configured: bool,
+    current_phase: str = "",
 ) -> list[str]:
     recommendations: list[str] = []
     if not assets:
         recommendations.append("Run passive discovery or ingest candidate assets from the authorized root scope.")
-    if candidate_assets:
+    if candidate_assets and current_phase == "asset_discovery":
+        recommendations.append("Wait for passive discovery and ownership analysis to finish before reviewing candidate assets.")
+    elif candidate_assets:
         recommendations.append("Review ownership/risk flags, then approve in-scope assets or reject out-of-scope assets.")
     if approved_unassessed:
         recommendations.append("Run Web surface probe for approved Web/domain assets that are not covered by the latest assessment.")
     if assessment and assessment.candidate_findings:
         recommendations.append("Review Web Security Candidates and select Skills that match the observed technologies and finding families.")
-    if approved_assessed and not host_runs:
+    if approved_assessed and not host_runs and current_phase == "stage2_handoff":
         recommendations.append("Preview handoff, verify scope/model/commands, then prepare isolated Host Agent runs.")
     if prepared_runs:
         recommendations.append("Keep prepared Host Missions scheduled while the shared Agent runtime activates them automatically.")
@@ -24350,6 +24645,7 @@ def _flow_steps(
     prepared_runs: tuple[HostRunRecord, ...],
     running_runs: tuple[HostRunRecord, ...],
     completed_runs: tuple[HostRunRecord, ...],
+    current_phase: str = "",
 ) -> list[FlowStateStep]:
     return [
         FlowStateStep(
@@ -24361,14 +24657,18 @@ def _flow_steps(
         FlowStateStep(
             step_id="asset_discovery",
             title="Asset discovery",
-            status="done" if assets else "active",
+            status="active" if current_phase == "asset_discovery" else ("done" if assets else "active"),
             detail=f"{len(assets)} normalized asset(s) are currently known.",
             action_label=None if assets else "Run passive discovery",
         ),
         FlowStateStep(
-            step_id="scope_confirmation",
-            title="Scope confirmation",
-            status="done" if approved_assets else ("active" if candidate_assets else "pending"),
+            step_id="asset_review",
+            title="Discovered asset review",
+            status=(
+                "active"
+                if current_phase == "asset_review"
+                else ("done" if approved_assets and not candidate_assets else "pending")
+            ),
             detail=f"{len(approved_assets)} approved, {len(candidate_assets)} candidate, {len(approved_unassessed)} approved Web/domain asset(s) awaiting Web coverage.",
             action_label="Approve/reject selected assets" if candidate_assets else None,
         ),
@@ -24390,9 +24690,28 @@ def _flow_steps(
             action_label="Review Web Security Candidates" if assessment else None,
         ),
         FlowStateStep(
+            step_id="stage1_summary",
+            title="Stage 1 coverage and evidence summary",
+            status=(
+                "done"
+                if current_phase in {"stage2_handoff", "host_run_start", "host_pentest_running", "host_run_review"}
+                else ("active" if current_phase == "stage1_summary" else ("ready" if assessment else "pending"))
+            ),
+            detail=(
+                f"{len(candidate_findings)} candidate finding(s), "
+                f"{len(approved_assessed)} handoff-ready target(s), and "
+                f"{len(approved_unassessed)} Web coverage gap(s)."
+            ),
+            action_label="Review Stage 1 summary" if assessment else None,
+        ),
+        FlowStateStep(
             step_id="stage2_handoff",
             title="Stage 2 handoff",
-            status="done" if host_runs else ("ready" if approved_assessed else ("blocked" if approved_assets else "pending")),
+            status=(
+                "done"
+                if host_runs
+                else ("ready" if current_phase == "stage2_handoff" else ("blocked" if approved_assets else "pending"))
+            ),
             detail=f"{len(approved_assessed)} Stage2-ready approved asset(s) can enter Host Pentest handoff.",
             action_label="Preview handoff / Prepare Host run" if approved_assessed and not host_runs else None,
         ),

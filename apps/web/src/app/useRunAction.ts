@@ -25,16 +25,10 @@ export function useRunAction({
   setBusy: (busy: boolean) => void;
   setNotice: (notice: string) => void;
 }): RunAction {
-  const actionInFlightRef = useRef(false);
+  const busyCountRef = useRef(0);
 
   return useCallback(
     async (action, messages = "Action failed", successMessage) => {
-      // Product commands are intentionally exclusive. Session controls,
-      // navigation hydration and mutations all update the same selected
-      // Mission/Conversation projection; allowing rapid clicks to overlap
-      // produced stacked indefinite loaders and stale state winning races.
-      if (actionInFlightRef.current) return;
-      actionInFlightRef.current = true;
       const normalized: RunActionMessages =
         typeof messages === "string"
           ? {
@@ -44,7 +38,11 @@ export function useRunAction({
             }
           : messages;
 
-      setBusy(true);
+      // A slow read projection must not silently discard an unrelated user
+      // command. Back-end mutation contracts own idempotency; this coordinator
+      // only tracks how many visible requests remain in flight.
+      busyCountRef.current += 1;
+      if (busyCountRef.current === 1) setBusy(true);
       const closeLoading = feedback.loading(normalized.loading);
       try {
         await action();
@@ -62,8 +60,8 @@ export function useRunAction({
         feedback.error(message);
       } finally {
         closeLoading();
-        setBusy(false);
-        actionInFlightRef.current = false;
+        busyCountRef.current = Math.max(0, busyCountRef.current - 1);
+        if (busyCountRef.current === 0) setBusy(false);
       }
     },
     [feedback, setBusy, setNotice, t],
