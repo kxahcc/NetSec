@@ -37,6 +37,8 @@ from .models import (
     KnowledgeGraphSpec,
     KnowledgeIngestionJobStatus,
     KnowledgeIngestionStage,
+    KnowledgeIndexRunRecord,
+    KnowledgeProjectionReconciliationResponse,
     KnowledgeSource,
     KnowledgeSourceStatusUpdateRequest,
     KnowledgeSourceType,
@@ -254,6 +256,47 @@ class KnowledgeDocumentIngestionService:
         return KnowledgeCatalogReconciliationResponse(
             orphan_sources=tuple(sorted(orphans, key=lambda item: item.source_id)),
             document_source_ids=document_source_ids,
+        )
+
+    def reconcile_projection_status(
+        self,
+        index_run: KnowledgeIndexRunRecord,
+        *,
+        actor_id: str,
+        reason: str | None = None,
+    ) -> KnowledgeProjectionReconciliationResponse:
+        replication = index_run.metadata.get("replication")
+        if not isinstance(replication, dict):
+            raise ValueError(f"knowledge index run {index_run.index_id!r} has no replication result")
+        required = ("vector_index", "search_index", "knowledge_graph")
+        projection_statuses = {
+            name: str((replication.get(name) or {}).get("status") or "missing")
+            for name in required
+        }
+        if any(status != "synced" for status in projection_statuses.values()):
+            raise ValueError(
+                f"knowledge index run {index_run.index_id!r} is not fully synced: {projection_statuses}"
+            )
+        raw_source_ids = index_run.metadata.get("source_ids")
+        source_ids = tuple(
+            dict.fromkeys(str(source_id) for source_id in raw_source_ids or () if str(source_id).strip())
+        )
+        if not source_ids:
+            raise ValueError(f"knowledge index run {index_run.index_id!r} has no source manifest")
+        reconciled_count = self.document_store.reconcile_successful_projection(
+            index_id=index_run.index_id,
+            source_ids=source_ids,
+            replication={str(name): dict(details) for name, details in replication.items() if isinstance(details, dict)},
+            projection_statuses=projection_statuses,
+            actor_id=actor_id,
+            reason=reason,
+        )
+        return KnowledgeProjectionReconciliationResponse(
+            index_id=index_run.index_id,
+            source_count=len(source_ids),
+            reconciled_document_count=reconciled_count,
+            unchanged_source_count=len(source_ids) - reconciled_count,
+            projection_statuses=projection_statuses,
         )
 
     def adopt_catalog_source(

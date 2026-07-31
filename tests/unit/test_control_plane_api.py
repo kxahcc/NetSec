@@ -42,11 +42,13 @@ from netsec_control_plane.host_scheduler import (  # noqa: E402
     HostRunLaunchResult,
 )
 from netsec_control_plane.recovery import build_host_run_recovery_response  # noqa: E402
+from netsec_control_plane.readiness import _knowledge_schema_status  # noqa: E402
 from netsec_control_plane.server import PROJECT_ROOT, resolve_server_settings_paths  # noqa: E402
 from netsec_control_plane.conversation_memory import ConversationMemoryQuery, build_conversation_memory_snapshot  # noqa: E402
 from agent.storage.evidence import EvidenceStore  # noqa: E402
 from agent.storage.session import SessionStore  # noqa: E402
 from netsec_knowledge_service import (  # noqa: E402
+    KNOWLEDGE_SQL_SCHEMA_VERSION,
     GraphCandidateRecord,
     HashEmbeddingProvider,
     KnowledgeCatalogStore,
@@ -98,6 +100,20 @@ class FakeHostRunExecutor:
                 message="fake host run started",
             )
         )
+
+
+def test_readiness_accepts_current_knowledge_schema_version() -> None:
+    result = _knowledge_schema_status(
+        {
+            "schema_version": KNOWLEDGE_SQL_SCHEMA_VERSION,
+            "tables": ("netsec_knowledge_documents",),
+            "index_run_count": 1,
+            "latest_index_run": {"index_id": "knowledge-index-current", "embedding_count": 1},
+        }
+    )
+
+    assert result["status"] == "ok"
+    assert result["metadata"]["schema_version"] == KNOWLEDGE_SQL_SCHEMA_VERSION
 
 
 def test_evidence_judge_unknown_reference_is_downgraded() -> None:

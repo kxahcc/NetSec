@@ -8,6 +8,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from netsec_knowledge_service import KNOWLEDGE_SQL_SCHEMA_VERSION
 from netsec_v2_contracts import AgentEvent, Asset, HostRunRecord
 
 from .agent_actions import collect_agent_action_candidates
@@ -1024,7 +1025,7 @@ def _knowledge_schema_status(knowledge_schema_status: dict[str, Any] | None) -> 
     latest_index = latest_index_run if isinstance(latest_index_run, dict) else {}
     index_run_count = int(knowledge_schema_status.get("index_run_count") or 0)
     configured = bool(tables)
-    status = "ok" if schema_version == "netsec-knowledge/1" and configured else "warn"
+    status = "ok" if schema_version == KNOWLEDGE_SQL_SCHEMA_VERSION and configured else "warn"
     summary = (
         (
             f"SQL-backed Knowledge schema {schema_version or 'unknown'} is available with {len(tables)} table(s); "

@@ -150,6 +150,7 @@ from netsec_knowledge_service import (
     KnowledgeOnlineSearchRequest,
     KnowledgeOnlineSearchResponse as KnowledgeOnlineSearchGatewayResponse,
     KnowledgeQuery,
+    KnowledgeProjectionReconciliationResponse,
     KnowledgeRetrievalEvaluationListResponse,
     KnowledgeRetrievalEvaluationRecord,
     KnowledgeRetrievalEvaluationRequest,
@@ -9081,6 +9082,29 @@ def create_app(
     def reconcile_knowledge_catalog() -> KnowledgeCatalogReconciliationResponse:
         return _require_knowledge_document_service(active_knowledge_document_service).reconcile_catalog()
 
+    @app.post(
+        "/knowledge/documents:reconcile-projections",
+        response_model=KnowledgeProjectionReconciliationResponse,
+    )
+    def reconcile_knowledge_document_projections(
+        request: KnowledgeReindexRequest,
+    ) -> KnowledgeProjectionReconciliationResponse:
+        if active_knowledge_sql_store is None:
+            raise StarletteHTTPException(status_code=503, detail="SQL-backed Knowledge storage is unavailable.")
+        runs = active_knowledge_sql_store.list_index_runs()
+        if not runs:
+            raise StarletteHTTPException(status_code=409, detail="No Knowledge index run is available to reconcile.")
+        try:
+            return _require_knowledge_document_service(
+                active_knowledge_document_service
+            ).reconcile_projection_status(
+                runs[0],
+                actor_id=request.actor_id,
+                reason=request.reason,
+            )
+        except ValueError as exc:
+            raise ContractViolation(str(exc)) from exc
+
     @app.get("/knowledge/objects/gc-preview", response_model=KnowledgeObjectGarbageCollectionPreview)
     def preview_knowledge_object_garbage_collection(
         minimum_age_seconds: int = 86400,
@@ -9656,8 +9680,23 @@ def create_app(
 
     @app.post("/knowledge:reindex", response_model=KnowledgeReindexResponse)
     def reindex_knowledge(request: KnowledgeReindexRequest) -> KnowledgeReindexResponse:
-        _ = request
-        return active_knowledge_catalog_store.reindex()
+        response = active_knowledge_catalog_store.reindex()
+        if active_knowledge_sql_store is not None and active_knowledge_document_service is not None:
+            run = next(
+                (item for item in active_knowledge_sql_store.list_index_runs() if item.index_id == response.index_id),
+                None,
+            )
+            if run is not None:
+                try:
+                    active_knowledge_document_service.reconcile_projection_status(
+                        run,
+                        actor_id=request.actor_id,
+                        reason=request.reason,
+                    )
+                except ValueError:
+                    # Partial replica failures remain visible in the reindex response.
+                    pass
+        return response
 
     @app.post("/knowledge/maintenance:run", response_model=KnowledgeMaintenanceRunResponse)
     def run_knowledge_maintenance() -> KnowledgeMaintenanceRunResponse:

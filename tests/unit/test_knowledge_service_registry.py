@@ -1140,6 +1140,60 @@ def test_document_ingestion_versions_raw_objects_and_publishes_searchable_chunks
     assert search.hits[0].information_source == "knowledge"
 
 
+def test_projection_reconciliation_promotes_degraded_document_after_repair(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime-knowledge"
+    engine = create_engine(f"sqlite+pysqlite:///{(tmp_path / 'knowledge.sqlite3').as_posix()}", future=True)
+    sql_store = KnowledgeSqlCatalogStore(engine)
+    search = _RecordingSearchReplica(fail=True)
+    catalog = KnowledgeCatalogStore(
+        runtime_root=runtime_root,
+        registry=KnowledgeRegistry(root=runtime_root),
+        sql_store=sql_store,
+        embedding_provider=HashEmbeddingProvider(dimension=16),
+        search_index=search,  # type: ignore[arg-type]
+        graph_replica=_RecordingGraphReplica(),  # type: ignore[arg-type]
+    )
+    service = KnowledgeDocumentIngestionService(
+        object_store=LocalContentAddressedObjectStore(tmp_path / "objects"),
+        document_store=KnowledgeDocumentSqlStore(engine),
+        catalog_store=catalog,
+    )
+
+    degraded = service.ingest(
+        KnowledgeDocumentUpload(
+            data=b"# Projection repair\n\nKeep the durable chunk while a replica is unavailable.",
+            filename="projection-repair.md",
+            content_type="text/markdown",
+            document_id="projection-repair",
+            source_id="projection-repair",
+        )
+    )
+    assert degraded.document.status.value == "degraded"
+    assert degraded.version.status.value == "degraded"
+    assert degraded.job.status.value == "degraded"
+
+    search.fail = False
+    catalog.reindex()
+    latest_run = sql_store.list_index_runs()[0]
+    reconciled = service.reconcile_projection_status(
+        latest_run,
+        actor_id="operator",
+        reason="replicas recovered",
+    )
+    detail = service.detail("projection-repair")
+
+    assert reconciled.reconciled_document_count == 1
+    assert detail.document.status.value == "active"
+    assert detail.versions[0].status.value == "active"
+    assert detail.versions[0].index_status == "ready"
+    assert all(
+        detail.versions[0].replication[name]["status"] == "synced"
+        for name in ("vector_index", "search_index", "knowledge_graph")
+    )
+    assert detail.jobs[0].status.value == "degraded"
+    assert service.reconcile_projection_status(latest_run, actor_id="operator").reconciled_document_count == 0
+
+
 def test_document_ingestion_failure_preserves_previous_active_version(tmp_path: Path) -> None:
     runtime_root = tmp_path / "runtime-knowledge"
     registry = KnowledgeRegistry(root=runtime_root)

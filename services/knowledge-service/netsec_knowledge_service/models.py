@@ -636,6 +636,19 @@ class KnowledgeReindexResponse(BaseModel):
     replication: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
 
+class KnowledgeProjectionReconciliationResponse(BaseModel):
+    """Lifecycle records repaired from one fully synced index generation."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    index_id: str = Field(min_length=1, max_length=160)
+    source_count: int = Field(ge=0)
+    reconciled_document_count: int = Field(ge=0)
+    unchanged_source_count: int = Field(ge=0)
+    projection_statuses: dict[str, str] = Field(default_factory=dict)
+    reconciled_at: datetime = Field(default_factory=utc_now)
+
+
 class KnowledgeGraphCandidateRecord(BaseModel):
     """Auditable LLM graph proposal before or after operator review."""
 

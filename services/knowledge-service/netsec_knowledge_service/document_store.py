@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import delete, func, insert, select, update
+from sqlalchemy import and_, delete, func, insert, select, update
 from sqlalchemy.engine import Engine
 
 from .models import (
@@ -404,6 +404,100 @@ class KnowledgeDocumentSqlStore:
                 )
             )
         return self.get_document(document_id)
+
+    def reconcile_successful_projection(
+        self,
+        *,
+        index_id: str,
+        source_ids: tuple[str, ...],
+        replication: dict[str, dict[str, Any]],
+        projection_statuses: dict[str, str],
+        actor_id: str,
+        reason: str | None,
+    ) -> int:
+        """Promote repaired active versions without rewriting ingestion-job history."""
+
+        if not source_ids:
+            return 0
+        now = _utc_now()
+        version_join = knowledge_documents.join(
+            knowledge_document_versions,
+            and_(
+                knowledge_document_versions.c.document_id == knowledge_documents.c.document_id,
+                knowledge_document_versions.c.version == knowledge_documents.c.active_version,
+            ),
+        )
+        with self.engine.begin() as conn:
+            rows = tuple(
+                conn.execute(
+                    select(
+                        knowledge_documents.c.document_id,
+                        knowledge_documents.c.source_id,
+                        knowledge_documents.c.active_version,
+                        knowledge_documents.c.metadata_json.label("document_metadata"),
+                        knowledge_document_versions.c.metadata_json.label("version_metadata"),
+                        knowledge_document_versions.c.replication_json.label("version_replication"),
+                    )
+                    .select_from(version_join)
+                    .where(
+                        knowledge_documents.c.source_id.in_(source_ids),
+                        knowledge_documents.c.status == KnowledgeDocumentStatus.DEGRADED.value,
+                        knowledge_document_versions.c.status == KnowledgeDocumentStatus.DEGRADED.value,
+                    )
+                    .with_for_update()
+                ).mappings()
+            )
+            for row in rows:
+                reconciliation = {
+                    "index_id": index_id,
+                    "actor_id": actor_id,
+                    "reason": reason or "",
+                    "projection_statuses": projection_statuses,
+                    "reconciled_at": now.isoformat(),
+                }
+                conn.execute(
+                    update(knowledge_document_versions)
+                    .where(
+                        knowledge_document_versions.c.document_id == row["document_id"],
+                        knowledge_document_versions.c.version == int(row["active_version"]),
+                    )
+                    .values(
+                        status=KnowledgeDocumentStatus.ACTIVE.value,
+                        index_status="ready",
+                        replication_json={**dict(row["version_replication"] or {}), **replication},
+                        error_message=None,
+                        metadata_json={
+                            **dict(row["version_metadata"] or {}),
+                            "last_projection_reconciliation": reconciliation,
+                        },
+                        updated_at=now,
+                    )
+                )
+                conn.execute(
+                    update(knowledge_documents)
+                    .where(knowledge_documents.c.document_id == row["document_id"])
+                    .values(
+                        status=KnowledgeDocumentStatus.ACTIVE.value,
+                        metadata_json={
+                            **dict(row["document_metadata"] or {}),
+                            "last_projection_reconciliation": reconciliation,
+                        },
+                        updated_at=now,
+                    )
+                )
+                self._append_outbox(
+                    conn,
+                    aggregate_id=str(row["document_id"]),
+                    event_type="knowledge.document.projection_reconciled",
+                    payload={
+                        "document_id": str(row["document_id"]),
+                        "source_id": str(row["source_id"]),
+                        "version": int(row["active_version"]),
+                        **reconciliation,
+                    },
+                    now=now,
+                )
+        return len(rows)
 
     def get_document(self, document_id: str) -> KnowledgeDocumentRecord:
         with self.engine.begin() as conn:

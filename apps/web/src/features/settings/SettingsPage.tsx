@@ -7,7 +7,7 @@ import { api } from "../../api";
 import { WorkspaceOverview } from "../../components/product-workspace";
 import { Badge } from "../../components/ui";
 import { netsecQueryKeys } from "../../product/query-keys";
-import type { PlatformToolInventoryResponse } from "../../types";
+import type { PlatformToolInventoryResponse, RuntimeConfigurationStatus } from "../../types";
 import {
   ControlPlaneSettings,
   KaliToolRuntimeSettings,
@@ -47,6 +47,14 @@ export function SettingsPage(props: SettingsPageProps) {
     refetchOnWindowFocus: true,
     staleTime: 10_000,
   });
+  const runtimeConfigQuery = useQuery({
+    queryKey: netsecQueryKeys.global.runtimeConfig,
+    queryFn: () => api.runtimeConfig() as Promise<RuntimeConfigurationStatus>,
+    refetchOnWindowFocus: true,
+    staleTime: 10_000,
+  });
+  const runtimeDatabase = runtimeConfigQuery.data?.active.database;
+  const databaseMode = runtimeDatabase?.mode || systemStatus?.runtime?.database_mode;
   const latestKnowledgeIndex = knowledgeIndexRuns[0] || null;
   const configuredRoleCount = roleProfiles.filter((profile) => profile.configured).length;
   const roleCount = MODEL_AGENT_ROLES.length;
@@ -59,7 +67,7 @@ export function SettingsPage(props: SettingsPageProps) {
   const mcpMetrics = mcpConnectorConfig?.metrics || {};
   const vectorIndexReady = Boolean(latestKnowledgeIndex?.embedding_count);
   const knowledgeSourceReady = knowledgeCatalog.length > 0;
-  const databaseReady = Boolean(systemStatus?.runtime?.database_connected);
+  const databaseReady = runtimeDatabase?.connected ?? Boolean(systemStatus?.runtime?.database_connected);
   const dataReady = databaseReady && (knowledgeSourceReady || vectorIndexReady);
   const dataDetail = vectorIndexReady
     ? L("generated.vectorIndex", { value1: latestKnowledgeIndex?.embedding_provider || "-" })
@@ -135,7 +143,7 @@ export function SettingsPage(props: SettingsPageProps) {
       id: "settings-data",
       title: L("generated.dataRag"),
       ready: dataReady,
-      status: storageBackendLabel(systemStatus?.runtime?.database_mode, L),
+      status: storageBackendLabel(databaseMode, L),
       detail: dataDetail,
     },
     {
@@ -173,7 +181,7 @@ export function SettingsPage(props: SettingsPageProps) {
         metrics={[
           { label: L("generated.defaultModel"), value: modelStatus },
           { label: L("generated.roleRoutes.acffd052"), value: roleRouteStatus },
-          { label: L("generated.dataBackend"), value: storageBackendLabel(systemStatus?.runtime?.database_mode, L) },
+          { label: L("generated.dataBackend"), value: storageBackendLabel(databaseMode, L) },
           { label: "MCP", value: `${mcpMetrics.enabled_count || 0}/${mcpMetrics.connector_count || 0}` },
         ]}
         actions={
@@ -190,8 +198,8 @@ export function SettingsPage(props: SettingsPageProps) {
         <Badge tone={modelProviderCapabilities?.litellm_available ? "ok" : systemStatus?.model?.fallback_active ? "warn" : "neutral"}>
           {litellmStatusText}
         </Badge>
-        <Badge tone={systemStatus?.runtime?.database_configured ? "ok" : "neutral"}>
-          {storageBackendLabel(systemStatus?.runtime?.database_mode, L)}
+        <Badge tone={(runtimeDatabase?.configured ?? systemStatus?.runtime?.database_configured) ? "ok" : "neutral"}>
+          {storageBackendLabel(databaseMode, L)}
         </Badge>
         <Badge tone={latestKnowledgeIndex?.embedding_count ? "ok" : "neutral"}>
           {latestKnowledgeIndex?.embedding_provider
