@@ -593,36 +593,25 @@ export function useRuntimeActions({
     if (payload.session.mission_id) {
       projectionKeys.push(netsecQueryKeys.mission.root(payload.session.mission_id));
     }
-    try {
-      const [refreshedCockpit] = await Promise.all([
-        api.agentRuntimeSessionCockpit(
-          engagementId,
-          payload.session.session_id,
-          payload.session.root_task_id,
-        ) as Promise<AgentRuntimeSessionCockpitResponse>,
-        ...projectionKeys.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
-      ]);
-      queryClient.setQueryData(
-        netsecQueryKeys.engagement.runtimeSessionCockpit(
-          engagementId,
-          payload.session.session_id,
-          payload.session.root_task_id,
-        ),
-        refreshedCockpit,
-      );
-    } catch {
-      // Session control has already succeeded. Discard the stale cockpit so
-      // product controls fall back to the returned session state until the
-      // next background refresh instead of reporting a false action failure.
-      queryClient.removeQueries({
-        queryKey: netsecQueryKeys.engagement.runtimeSessionCockpit(
-          engagementId,
-          payload.session.session_id,
-          payload.session.root_task_id,
-        ),
-        exact: true,
-      });
-    }
+    const cockpitKey = netsecQueryKeys.engagement.runtimeSessionCockpit(
+      engagementId,
+      payload.session.session_id,
+      payload.session.root_task_id,
+    );
+    // The session mutation above is authoritative and already returned the
+    // updated snapshot. Projection hydration must not keep the composer
+    // blocked after the Agent accepted the operator message; SSE and Query
+    // invalidation converge these read models in the background.
+    void (api.agentRuntimeSessionCockpit(
+      engagementId,
+      payload.session.session_id,
+      payload.session.root_task_id,
+    ) as Promise<AgentRuntimeSessionCockpitResponse>)
+      .then((refreshedCockpit) => queryClient.setQueryData(cockpitKey, refreshedCockpit))
+      .catch(() => queryClient.removeQueries({ queryKey: cockpitKey, exact: true }));
+    projectionKeys.forEach((queryKey) => {
+      void queryClient.invalidateQueries({ queryKey, refetchType: "active" });
+    });
     setSelectedRuntimeSessionId(payload.session.session_id);
     setSelectedConversationId(payload.session.conversation_id || payload.session.session_id);
     setSelectedRuntimeTaskId(payload.session.root_task_id);

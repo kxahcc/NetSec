@@ -8,8 +8,16 @@ import {
   OperatorDecisionPanel,
 } from "../../components/agent-conversation-panels";
 import type { ConversationTurnView } from "../../components/agent-conversation-utils";
-import type { AgentRuntimeSession, OperatorIntakePlan } from "../../types";
+import type {
+  AgentEvent,
+  AgentRuntimeSession,
+  AgentRuntimeSessionCockpitResponse,
+  AgentRuntimeTask,
+  AgentToolLoopHistoryResponse,
+  OperatorIntakePlan,
+} from "../../types";
 import { AgentComposer } from "./AgentComposer";
+import { AgentExecutionActivity } from "./AgentExecutionActivity";
 import type { Localizer, QuickStartPrompt } from "./cockpitTypes";
 
 export function AgentConversation({
@@ -33,6 +41,10 @@ export function AgentConversation({
   quickStarts,
   restoringConversation,
   selectedRuntimeSession,
+  focusTask,
+  cockpit,
+  toolLoop,
+  events,
   advancedSlot,
   onOpenWorkspace,
   onPause,
@@ -58,6 +70,10 @@ export function AgentConversation({
   quickStarts: QuickStartPrompt[];
   restoringConversation: boolean;
   selectedRuntimeSession: AgentRuntimeSession | null;
+  focusTask: AgentRuntimeTask | null;
+  cockpit: AgentRuntimeSessionCockpitResponse | null;
+  toolLoop: AgentToolLoopHistoryResponse | null;
+  events: AgentEvent[];
   advancedSlot?: ReactNode;
   onOpenWorkspace: (workspace: string) => void;
   onPause: () => void;
@@ -130,6 +146,17 @@ export function AgentConversation({
         {!restoringConversation && turns.map((turn) => (
           <ConversationBubble key={turn.id} turn={turn} L={L} />
         ))}
+        {!restoringConversation && taskCreated ? (
+          <AgentExecutionActivity
+            L={L}
+            task={focusTask}
+            session={selectedRuntimeSession}
+            cockpit={cockpit}
+            toolLoop={toolLoop}
+            events={events}
+            waitingForUser={waitingForUser}
+          />
+        ) : null}
         {!restoringConversation && plan && !taskCreated ? (
           <OperatorDecisionPanel
             plan={plan}

@@ -281,6 +281,10 @@ export function AgentConversationConsole({
           quickStarts={quickStarts}
           restoringConversation={restoringConversation}
           selectedRuntimeSession={focusSession}
+          focusTask={focusTask}
+          cockpit={visibleCockpit}
+          toolLoop={visibleToolLoop}
+          events={visibleEvents}
           advancedSlot={advancedSlot}
           onOpenWorkspace={onOpenWorkspace}
           onPause={onPause}

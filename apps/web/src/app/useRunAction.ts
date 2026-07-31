@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 
 import type { ActionFeedback } from "../product/feedback";
 
@@ -25,8 +25,16 @@ export function useRunAction({
   setBusy: (busy: boolean) => void;
   setNotice: (notice: string) => void;
 }): RunAction {
+  const actionInFlightRef = useRef(false);
+
   return useCallback(
     async (action, messages = "Action failed", successMessage) => {
+      // Product commands are intentionally exclusive. Session controls,
+      // navigation hydration and mutations all update the same selected
+      // Mission/Conversation projection; allowing rapid clicks to overlap
+      // produced stacked indefinite loaders and stale state winning races.
+      if (actionInFlightRef.current) return;
+      actionInFlightRef.current = true;
       const normalized: RunActionMessages =
         typeof messages === "string"
           ? {
@@ -55,6 +63,7 @@ export function useRunAction({
       } finally {
         closeLoading();
         setBusy(false);
+        actionInFlightRef.current = false;
       }
     },
     [feedback, setBusy, setNotice, t],

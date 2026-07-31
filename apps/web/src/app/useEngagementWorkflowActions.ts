@@ -456,9 +456,18 @@ export function useEngagementWorkflowActions({
         ? t("cockpit.taskSavedStartError", { engagementId: payload.engagement.engagement_id })
         : t("cockpit.taskCreatedHandedOff", { engagementId: payload.engagement.engagement_id }),
     );
-    await refreshGlobal();
-    await refreshEngagement(payload.engagement.engagement_id);
-    await refreshMission(payload.mission_id, payload.conversation_id);
+    // Creation is complete once the control plane returns the authoritative
+    // Engagement/Mission/Conversation identities above. Do not keep the
+    // confirmation UI blocked while every read projection hydrates; the
+    // event stream and bounded refresh coordinator converge them in order.
+    void (async () => {
+      await refreshGlobal();
+      await refreshEngagement(payload.engagement.engagement_id, { silent: true });
+      await refreshMission(payload.mission_id, payload.conversation_id);
+    })().catch(() => {
+      // The durable task was created successfully. A later SSE event or the
+      // explicit refresh action will retry projection hydration.
+    });
     return payload;
   }
 

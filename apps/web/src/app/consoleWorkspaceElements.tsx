@@ -196,8 +196,14 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
       <AgentCockpitPage
         promptValue={ctx.intakeForm.message}
         onPromptChange={(message) => ctx.setIntakeForm({ ...ctx.intakeForm, message })}
-        onPlan={() => runAction(ctx.planOperatorIntake, t("error.planIntake"))}
-        onCommit={() => runAction(ctx.commitOperatorIntake, t("error.commitIntake"))}
+        onPlan={() => runAction(ctx.planOperatorIntake, {
+          loading: L("cockpit.action.planning"),
+          failure: t("error.planIntake"),
+        })}
+        onCommit={() => runAction(ctx.commitOperatorIntake, {
+          loading: L("cockpit.action.creating"),
+          failure: t("error.commitIntake"),
+        })}
         canCommit={Boolean(
           ctx.modelProvider?.configured &&
           ctx.intakeForm.message.trim() &&
@@ -243,7 +249,10 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         }
         onRefresh={() =>
           ctx.currentEngagementId
-            ? runAction(() => ctx.refreshEngagement(ctx.currentEngagementId), L("generated.refreshEngagementFailed.a71dd421"))
+            ? runAction(() => ctx.refreshEngagement(ctx.currentEngagementId), {
+                loading: L("cockpit.action.refreshing"),
+                failure: L("generated.refreshEngagementFailed.a71dd421"),
+              })
             : ctx.setNotice(t("notice.intake"))
         }
         onLoadCockpit={() => runAction(() => ctx.loadSelectedRuntimeSessionCockpit(), L("generated.loadSessionFailed"))}
@@ -275,7 +284,10 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         onContinue={(message) =>
           runAction(
             () => ctx.controlSelectedRuntimeSession("continue", "", message || ""),
-            L("generated.continueTaskFailed"),
+            {
+              loading: L("cockpit.action.continuing"),
+              failure: L("generated.continueTaskFailed"),
+            },
           )
         }
         onFork={(taskId) => runAction(() => ctx.controlSelectedRuntimeSession("fork", taskId), L("generated.forkSessionFailed"))}

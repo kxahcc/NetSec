@@ -1,4 +1,4 @@
-import { useIsFetching, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { Suspense } from "react";
 
 import { useI18n } from "../i18n";
@@ -20,7 +20,6 @@ export default function App() {
   const { locale, responseLanguage, t, L } = useI18n();
   const feedback = useActionFeedback();
   const queryClient = useQueryClient();
-  const initialFetchingCount = useIsFetching({ predicate: (query) => query.state.data === undefined });
   const { activeWorkspace, activeWorkspaceItem, setActiveWorkspace } = useWorkspaceNavigation();
   const labels = useConsoleLabels(t);
   const { localState, remoteState, derivedState } = useConsoleStateGraph({ locale, t, activeWorkspace });
@@ -178,7 +177,7 @@ export default function App() {
       modelLabel={shellModelLabel}
       modelReady={hostModelReady}
       currentEngagementId={shellEngagementLabel}
-      loading={busy || initialFetchingCount > 0}
+      loading={busy}
       activeWorkspace={activeWorkspace}
       activeWorkspaceItem={activeWorkspaceItem}
       workspaces={WORKSPACE_ITEMS}
