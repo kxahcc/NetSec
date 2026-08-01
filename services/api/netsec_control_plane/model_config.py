@@ -256,6 +256,66 @@ class ModelRoleProfileUpdate(BaseModel):
     actor_id: str = Field(default="operator", min_length=1)
 
 
+# Model-window-driven budget policy.  Mature agent runtimes derive context,
+# output, per-run token and tool-call budgets from the active model's context
+# window instead of applying fixed role constants, so the same role profile
+# scales up automatically when a larger-window model is selected.  Explicit
+# role values remain respected as intentional lower caps where the role is
+# narrower than the model window; context/output are never allowed to exceed
+# the model window.
+MODEL_WINDOW_CONTEXT_FRACTION = 0.9
+MODEL_WINDOW_OUTPUT_FRACTION = 0.25
+MODEL_WINDOW_OUTPUT_CAP = 16384
+MODEL_WINDOW_BUDGET_MULTIPLIER = 10
+MODEL_WINDOW_TOOL_CALL_FLOOR = 64
+MODEL_WINDOW_TOOL_CALL_DIVISOR = 512
+MODEL_WINDOW_TOOL_CALL_CAP = 2048
+
+
+def _model_window_bounded_role_budget(
+    *,
+    max_context_tokens: int | None,
+    max_output_tokens: int | None,
+    per_run_token_budget: int | None,
+    max_tool_calls: int | None,
+    window_tokens: int | None,
+) -> tuple[int | None, int | None, int | None, int | None]:
+    """Bound a role profile budget by the active model context window.
+
+    Returns ``(max_context_tokens, max_output_tokens, per_run_token_budget,
+    max_tool_calls)`` with model-driven defaults:
+
+    - context uses at most 90% of the window (never above the model limit);
+    - output uses at most 25% of the window, capped at 16k tokens;
+    - per-run token budget is at least 10x the window (a full task can span
+      many turns without pausing on budget);
+    - tool-call budget scales with the window and never drops below 64.
+
+    When the window is unknown, the role profile values are returned untouched
+    so nothing becomes more restrictive than the operator configured.
+    """
+
+    if not window_tokens or window_tokens <= 0:
+        return (max_context_tokens, max_output_tokens, per_run_token_budget, max_tool_calls)
+    window = int(window_tokens)
+
+    derived_context = max(1024, int(window * MODEL_WINDOW_CONTEXT_FRACTION))
+    bounded_context = min(max_context_tokens or derived_context, derived_context)
+
+    derived_output = max(1024, min(MODEL_WINDOW_OUTPUT_CAP, int(window * MODEL_WINDOW_OUTPUT_FRACTION)))
+    bounded_output = min(max_output_tokens or derived_output, derived_output)
+
+    budget_floor = max(1024, int(window * MODEL_WINDOW_BUDGET_MULTIPLIER))
+    bounded_budget = max(per_run_token_budget or 0, budget_floor)
+
+    derived_calls = min(
+        MODEL_WINDOW_TOOL_CALL_CAP,
+        max(MODEL_WINDOW_TOOL_CALL_FLOOR, int(window // MODEL_WINDOW_TOOL_CALL_DIVISOR)),
+    )
+    bounded_calls = max(max_tool_calls or derived_calls, derived_calls)
+    return bounded_context, bounded_output, bounded_budget, bounded_calls
+
+
 class RoleModelProviderStatus(ModelProviderStatus):
     """Safe resolved runtime model policy for one Agent role."""
 
@@ -279,6 +339,7 @@ class RoleModelProviderStatus(ModelProviderStatus):
     max_output_tokens: int | None = None
     per_run_token_budget: int | None = None
     max_tool_calls: int | None = None
+    context_window_tokens: int | None = None
     notes: str = ""
 
 
@@ -628,6 +689,14 @@ def resolve_role_model_provider_status(
                 selected_route = f"fallback_{index}"
                 selected = fallback_status
                 break
+    window_tokens = _context_window_hint(selected.model)
+    effective_context, effective_output, effective_budget, effective_calls = _model_window_bounded_role_budget(
+        max_context_tokens=profile.max_context_tokens,
+        max_output_tokens=profile.max_output_tokens,
+        per_run_token_budget=profile.per_run_token_budget,
+        max_tool_calls=profile.max_tool_calls,
+        window_tokens=window_tokens,
+    )
     return RoleModelProviderStatus(
         **selected.model_dump(mode="python"),
         role=profile.role,
@@ -646,10 +715,11 @@ def resolve_role_model_provider_status(
         fallback_routes=profile.fallback_chain,
         fallback_chain=fallback_statuses,
         temperature=profile.temperature,
-        max_context_tokens=profile.max_context_tokens,
-        max_output_tokens=profile.max_output_tokens,
-        per_run_token_budget=profile.per_run_token_budget,
-        max_tool_calls=profile.max_tool_calls,
+        max_context_tokens=effective_context,
+        max_output_tokens=effective_output,
+        per_run_token_budget=effective_budget,
+        max_tool_calls=effective_calls,
+        context_window_tokens=window_tokens,
         notes=profile.notes,
     )
 
@@ -1024,6 +1094,25 @@ def _local_no_key_provider(normalized_provider: str) -> bool:
 
 def _context_window_hint(model: str) -> int | None:
     normalized = str(model or "").lower()
+    # Family-aware hints first: modern cloud models have large windows and the
+    # model id itself usually does not encode the size (deepseek-v4-flash,
+    # claude-4-sonnet, gpt-4o, gemini-2.5-flash, qwen-plus, kimi-k2, glm-4.6).
+    if "deepseek" in normalized:
+        return 131_072
+    if "claude" in normalized:
+        return 200_000
+    if "gpt-5" in normalized or "gpt-4.1" in normalized or "gpt-4o" in normalized:
+        return 400_000 if "gpt-4.1" in normalized else 131_072
+    if "gemini" in normalized:
+        return 1_000_000
+    if "qwen" in normalized:
+        return 131_072
+    if "kimi" in normalized or "moonshot" in normalized:
+        return 131_072
+    if "glm" in normalized:
+        return 131_072
+    if "doubao" in normalized or "ark" in normalized:
+        return 256_000
     if "1m" in normalized or "1000000" in normalized:
         return 1_000_000
     if "256k" in normalized or "250k" in normalized:

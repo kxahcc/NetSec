@@ -47,8 +47,8 @@ class AgentWorkerDaemonConfig:
     # embedded worker drain a batch races that state transition and can make a
     # later node look deferred before its real tool-loop result exists.
     max_tasks_per_engagement: int = 1
-    max_turns_per_task: int = 12
-    max_total_turns_per_task: int = 48
+    max_turns_per_task: int = 16
+    max_total_turns_per_task: int = 120
     config_path: str = "configs/runtime.defaults.yaml"
     tools_path: str = "configs/tool-registry.yaml"
     model_secret_path: str = "runtime/secrets/model-provider.env"

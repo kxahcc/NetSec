@@ -64,9 +64,11 @@ from netsec_control_plane.host_scheduler import HostRunLaunch, HostRunLaunchResu
 from netsec_control_plane.model_config import LocalModelConfigStore, ModelProviderDefaults, ModelProviderUpdate  # noqa: E402
 from netsec_control_plane.stage2_readiness import stage2_ready_assets  # noqa: E402
 from netsec_control_plane.agent_worker_runner import (  # noqa: E402
+    MAX_CONTRACT_AUTO_RETRIES,
     AgentWorkerRunnerConfig,
     _TaskToolRuntime,
     _build_task_provider,
+    _contract_retry_plan,
     _estimate_llm_request_tokens,
     _failure_category_for_output,
     _initial_messages,
@@ -1567,6 +1569,103 @@ def test_evidence_judge_prompt_contract_is_compact_json_only() -> None:
     assert user_payload["response_format"]["markdown_fences"] is False
     assert user_payload["response_format"]["narrative_outside_json"] is False
     assert user_payload["response_format"]["repeat_prior_tool_calls"] is False
+
+
+def test_contract_retry_plan_requeues_structured_output_invalid() -> None:
+    config = AgentWorkerRunnerConfig(
+        control_plane_url="http://127.0.0.1",
+        engagement_id="eng-contract-retry",
+    )
+    normalized = {
+        "status": "deferred",
+        "failure_attribution": {
+            "category": "structured_output_invalid",
+            "blockers": ("asset_discoveries_contract_missing",),
+        },
+        "repair_actions": ("emit_structured_asset_discoveries",),
+    }
+
+    plan = _contract_retry_plan(
+        normalized,
+        {},
+        envelope={"response_language": "en-US"},
+        turn_index=2,
+        config=config,
+    )
+
+    assert plan is not None
+    assert plan["attempt"] == 1
+    assert plan["total_turns_consumed"] == 2
+    assert "asset_discoveries_contract_missing" in plan["missing_contract_hint"]
+    assert "automatically" in plan["summary"]
+
+
+def test_contract_retry_plan_escalates_after_max_attempts_or_turn_budget() -> None:
+    config = AgentWorkerRunnerConfig(
+        control_plane_url="http://127.0.0.1",
+        engagement_id="eng-contract-retry",
+    )
+    normalized = {
+        "status": "deferred",
+        "failure_attribution": {
+            "category": "structured_output_invalid",
+            "blockers": ("asset_discoveries_contract_missing",),
+        },
+    }
+
+    exhausted_attempts = _contract_retry_plan(
+        normalized,
+        {"contract_failure_count": MAX_CONTRACT_AUTO_RETRIES},
+        envelope={"response_language": "en-US"},
+        turn_index=1,
+        config=config,
+    )
+    exhausted_budget = _contract_retry_plan(
+        normalized,
+        {"total_turns_consumed": config.max_total_turns_per_task - 1},
+        envelope={"response_language": "en-US"},
+        turn_index=2,
+        config=config,
+    )
+    not_contract = _contract_retry_plan(
+        {"status": "deferred", "failure_attribution": {"category": "dependency_missing"}},
+        {},
+        envelope={"response_language": "en-US"},
+        turn_index=1,
+        config=config,
+    )
+
+    assert exhausted_attempts is None
+    assert exhausted_budget is None
+    assert not_contract is None
+
+
+def test_initial_messages_injects_contract_correction_on_retry_claim() -> None:
+    envelope = {
+        "node_id": "passive_recon",
+        "node_phase": "asset_discovery",
+        "response_language": "en-US",
+        "response_contract": {"required_top_level_keys": ("status", "summary", "asset_discoveries")},
+    }
+    retry_task = {
+        "task_id": "task-contract-retry",
+        "worker_kind": "passive_recon",
+        "metadata": {
+            "contract_failure_count": 2,
+            "contract_retry_summary": "asset_discoveries_contract_missing",
+        },
+    }
+    plain_task = {"task_id": "task-contract-plain", "worker_kind": "passive_recon"}
+
+    retry_messages = _initial_messages(envelope=envelope, task=retry_task)
+    plain_messages = _initial_messages(envelope=envelope, task=plain_task)
+
+    assert len(retry_messages) == 3
+    correction = retry_messages[2]["content"]
+    assert "contract correction (attempt 2/3)" in correction.lower()
+    assert "asset_discoveries_contract_missing" in correction
+    assert "compact json" in correction.lower()
+    assert len(plain_messages) == 2
 
 
 def test_runtime_service_result_feedback_carries_tool_result_envelope_lifecycle_refs() -> None:

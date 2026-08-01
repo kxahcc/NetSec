@@ -58,7 +58,7 @@ export function RoleProfileSummary({
       </span>
       <small>
         {t("settings.roles.summaryBudget")} {selectedRoleProfile.per_run_token_budget || "-"} tokens · {t("settings.roles.toolCalls")} {selectedRoleProfile.max_tool_calls ?? "-"} ·{" "}
-        {t("settings.roles.fallback")} {selectedRoleProfile.fallback_configured_count}/{selectedRoleProfile.fallback_count}
+        {t("settings.roles.contextWindow")} {selectedRoleProfile.context_window_tokens ?? "-"} · {t("settings.roles.fallback")} {selectedRoleProfile.fallback_configured_count}/{selectedRoleProfile.fallback_count}
       </small>
     </div>
   );

@@ -146,3 +146,65 @@ def test_deepseek_capability_declares_prompt_cache_support() -> None:
     )
 
     assert model_provider_capability(status).supports_prompt_cache is True
+
+
+def test_model_window_bounded_role_budget_scales_with_model_window() -> None:
+    from netsec_control_plane.model_config import _model_window_bounded_role_budget
+
+    context, output, budget, calls = _model_window_bounded_role_budget(
+        max_context_tokens=131072,
+        max_output_tokens=4096,
+        per_run_token_budget=700000,
+        max_tool_calls=160,
+        window_tokens=131072,
+    )
+    assert context == 117964  # 90% of a 128k window
+    assert output == 4096  # explicit role cap respected, never above the model cap
+    assert budget == 1_310_720  # at least window x10
+    assert calls == 256  # scaled from the window
+
+    untouched = _model_window_bounded_role_budget(
+        max_context_tokens=131072,
+        max_output_tokens=4096,
+        per_run_token_budget=700000,
+        max_tool_calls=160,
+        window_tokens=None,
+    )
+    assert untouched == (131072, 4096, 700000, 160)
+
+    small_context, small_output, small_budget, small_calls = _model_window_bounded_role_budget(
+        max_context_tokens=None,
+        max_output_tokens=None,
+        per_run_token_budget=None,
+        max_tool_calls=None,
+        window_tokens=32768,
+    )
+    assert small_context == 29491
+    assert small_output == 8192
+    assert small_budget == 327680
+    assert small_calls == 64
+
+
+def test_role_provider_status_budget_follows_model_window() -> None:
+    from netsec_control_plane.model_config import (
+        default_role_profile,
+        resolve_role_model_provider_status,
+    )
+
+    status = resolve_role_model_provider_status(
+        ModelProviderDefaults(
+            provider="deepseek_official",
+            backend="litellm",
+            model="deepseek-v4-flash",
+            base_url="https://api.deepseek.com",
+            auth_env="DEEPSEEK_API_KEY",
+        ),
+        default_role_profile("web_asset_intelligence"),
+        environ={"DEEPSEEK_API_KEY": "secret"},
+    )
+
+    assert status.context_window_tokens == 131072
+    assert 0 < status.max_context_tokens <= 131072
+    assert status.max_output_tokens == 4096
+    assert status.per_run_token_budget >= 1_310_720
+    assert status.max_tool_calls >= 160

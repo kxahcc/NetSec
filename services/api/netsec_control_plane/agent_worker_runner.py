@@ -96,12 +96,12 @@ class AgentWorkerRunnerConfig:
     tools_path: str = "configs/tool-registry.yaml"
     model_secret_path: str = "runtime/secrets/model-provider.env"
     max_tasks: int = 1
-    max_turns_per_task: int = 4
+    max_turns_per_task: int = 16
     # Total turns a single task may consume across automatic continuation
     # leases.  Reaching the per-claim cap re-queues the task (status "ready")
     # so the Worker keeps executing with accumulated observations; this budget
     # is the real anti-runaway guard and replaces any fixed continuation count.
-    max_total_turns_per_task: int = 48
+    max_total_turns_per_task: int = 120
     ttl_seconds: int = 1800
     interval_seconds: float = 0.0
     execute_tools: bool = False
@@ -121,6 +121,9 @@ class AgentWorkerRunnerConfig:
     http_timeout_seconds: float = 180.0
     max_context_assembly_retries: int = 0
     reason: str = "external agent worker run"
+
+
+MAX_CONTRACT_AUTO_RETRIES = 3
 
 
 @dataclass(frozen=True)
@@ -1029,6 +1032,59 @@ def _run_claimed_task_impl(
                 envelope=envelope,
                 task=task,
             )
+            task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+            contract_retry = _contract_retry_plan(
+                normalized,
+                task_metadata,
+                envelope=envelope,
+                turn_index=turn_index,
+                config=config,
+            )
+            if contract_retry is not None:
+                final_status = "ready"
+                final_summary = contract_retry["summary"]
+                final_next_action = contract_retry["next_action"]
+                final_blocker = "structured_output_invalid_auto_retry"
+                _post_tool_loop_turn(
+                    client,
+                    config,
+                    task_path=task_path,
+                    task=task,
+                    lease_id=lease_id,
+                    worker_id=worker_id,
+                    holder_id=holder_id,
+                    execution_id=execution_id,
+                    turn_index=turn_index,
+                    llm_message=message,
+                    status=final_status,
+                    summary=final_summary,
+                    next_action=final_next_action,
+                    evidence_judgements=normalized["evidence_judgements"],
+                    failure_attribution={
+                        **normalized["failure_attribution"],
+                        "auto_retry": True,
+                        "contract_failure_count": contract_retry["attempt"],
+                        "contract_missing": contract_retry["missing_contract_hint"],
+                    },
+                    repair_actions=normalized["repair_actions"],
+                    update_task=True,
+                    release_lease=True,
+                    metadata={
+                        **normalized["metadata"],
+                        "provider": provider_meta,
+                        "route": route_meta,
+                        "usage": usage,
+                        "runner_id": runner_id,
+                        "final_content_json": bool(parsed.get("_parsed_json")),
+                        "auto_continue_reason": "structured_output_contract_retry",
+                        "auto_continue_count": contract_retry["attempt"],
+                        "contract_failure_count": contract_retry["attempt"],
+                        "contract_retry_summary": contract_retry["missing_contract_hint"],
+                        "total_turns_consumed": contract_retry["total_turns_consumed"],
+                        **({"reflection_outcome": reflection_outcome} if reflection_outcome else {}),
+                    },
+                )
+                break
             final_status = normalized["status"]
             final_summary = normalized["summary"]
             final_next_action = normalized["next_action"]
@@ -1059,6 +1115,10 @@ def _run_claimed_task_impl(
                     "usage": usage,
                     "runner_id": runner_id,
                     "final_content_json": bool(parsed.get("_parsed_json")),
+                    "contract_retries_exhausted": _safe_int(
+                        task_metadata.get("contract_failure_count"), default=0
+                    )
+                    >= MAX_CONTRACT_AUTO_RETRIES,
                     **({"reflection_outcome": reflection_outcome} if reflection_outcome else {}),
                 },
             )
@@ -2781,6 +2841,7 @@ def _build_task_provider(
         "max_output_tokens": selected.get("max_output_tokens"),
         "per_run_token_budget": selected.get("per_run_token_budget"),
         "max_tool_calls": selected.get("max_tool_calls"),
+        "context_window_tokens": selected.get("context_window_tokens"),
         "selected_route": selected.get("selected_route") or "primary",
         "fallback_count": selected.get("fallback_count") or 0,
     }
@@ -3182,10 +3243,28 @@ def _initial_messages(*, envelope: dict[str, Any], task: dict[str, Any]) -> list
     task_prompt = str(envelope.get("task_prompt") or "").strip()
     if task_prompt:
         user["task_prompt"] = task_prompt
-    return [
+    messages = [
         {"role": "system", "content": system},
         {"role": "user", "content": json.dumps(redact_secrets(user), ensure_ascii=False, default=str)},
     ]
+    task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    contract_failure_count = _safe_int(task_metadata.get("contract_failure_count"), default=0)
+    contract_retry_summary = str(task_metadata.get("contract_retry_summary") or "").strip()
+    if contract_failure_count > 0 and contract_retry_summary:
+        messages.append(
+            {
+                "role": "user",
+                "content": (
+                    f"Automatic contract correction (attempt {contract_failure_count}/"
+                    f"{MAX_CONTRACT_AUTO_RETRIES}): the previous final response was rejected because it "
+                    f"did not emit: {contract_retry_summary}. Retry now and return the complete required "
+                    "output contract as one compact JSON object without Markdown fences. Do not re-run "
+                    "tools whose observations are already recorded unless a new tool call is genuinely "
+                    "needed to produce the missing contract fields."
+                ),
+            }
+        )
+    return messages
 
 
 def _post_tool_call_event(
@@ -3857,6 +3936,70 @@ def _localized(envelope: dict[str, Any], zh: str, en: str) -> str:
     """Localize platform-authored feedback without changing technical identifiers."""
 
     return zh if str(envelope.get("response_language") or "en-US") == "zh-CN" else en
+
+
+def _contract_retry_plan(
+    normalized: dict[str, Any],
+    task_metadata: dict[str, Any],
+    *,
+    envelope: dict[str, Any],
+    turn_index: int,
+    config: AgentWorkerRunnerConfig,
+) -> dict[str, Any] | None:
+    """Plan an automatic retry when a final response missed its output contract.
+
+    Strict worker kinds (passive_recon, web_surface, evidence_judge, skill
+    distiller/reviewer) mark a final response ``deferred`` with category
+    ``structured_output_invalid`` when a required field such as
+    ``asset_discoveries`` is absent. That condition is model-recoverable: the
+    missing field is known, so instead of dropping into the human repair queue
+    the Worker re-queues the task as ``ready`` and the next claim receives a
+    corrective instruction. Only repeated failures (MAX_CONTRACT_AUTO_RETRIES)
+    or the total turn budget escalate to a human gate.
+    """
+
+    failure_attribution = normalized.get("failure_attribution") or {}
+    if str(failure_attribution.get("category") or "") != "structured_output_invalid":
+        return None
+    previous_attempts = _safe_int(task_metadata.get("contract_failure_count"), default=0)
+    total_turns_consumed = _safe_int(task_metadata.get("total_turns_consumed"), default=0) + max(1, turn_index)
+    if previous_attempts >= MAX_CONTRACT_AUTO_RETRIES or total_turns_consumed >= config.max_total_turns_per_task:
+        return None
+    attempt = previous_attempts + 1
+    blockers = tuple(_strings(failure_attribution.get("blockers")))
+    missing_hint = ", ".join(blockers) if blockers else str(
+        failure_attribution.get("category") or "the required output contract"
+    )
+    return {
+        "retry": True,
+        "attempt": attempt,
+        "total_turns_consumed": total_turns_consumed,
+        "missing_contract_hint": missing_hint,
+        "summary": _localized(
+            envelope,
+            (
+                f"输出契约校验未通过（缺少 {missing_hint}），Agent 将自动重试"
+                f"（第 {attempt}/{MAX_CONTRACT_AUTO_RETRIES} 次），任务保持可认领，无需人工介入。"
+            ),
+            (
+                f"Structured output contract check failed (missing {missing_hint}); the Agent retries "
+                f"automatically (attempt {attempt}/{MAX_CONTRACT_AUTO_RETRIES}) and the task stays "
+                "claimable without operator intervention."
+            ),
+        ),
+        "next_action": _localized(
+            envelope,
+            (
+                f"下一段执行将携带契约纠正指令自动重试；连续 {MAX_CONTRACT_AUTO_RETRIES} 次仍失败"
+                "或达到总轮次预算后才转人工。"
+            ),
+            (
+                f"The next claim retries with a contract-correction instruction; only "
+                f"{MAX_CONTRACT_AUTO_RETRIES} consecutive failures or the total turn budget escalate "
+                "to a human gate."
+            ),
+        ),
+    }
 
 
 def _normalize_final_agent_response(

@@ -169,6 +169,7 @@ export interface RoleModelProviderStatus extends ModelProviderStatus {
   max_output_tokens: number | null;
   per_run_token_budget: number | null;
   max_tool_calls: number | null;
+  context_window_tokens: number | null;
   notes: string;
 }
 
