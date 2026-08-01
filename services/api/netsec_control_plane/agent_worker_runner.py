@@ -125,6 +125,7 @@ class AgentWorkerRunnerConfig:
 
 MAX_CONTRACT_AUTO_RETRIES = 3
 MAX_ARTIFACT_READS = 3
+MAX_RESOURCE_READS_PER_TASK = 15
 
 
 @dataclass(frozen=True)
@@ -1717,6 +1718,7 @@ class _TaskToolRuntime:
         self.turn_index = 1
         self._consumed_tool_gate_fingerprints: set[str] = set()
         self._artifact_read_counts: dict[str, int] = {}
+        self._resource_reads_used = 0
         self.knowledge_retrieval_guard = self._initial_knowledge_retrieval_guard()
         self._persist_knowledge_retrieval_guard()
 
@@ -1796,10 +1798,32 @@ class _TaskToolRuntime:
                         command=("tool-runtime", "resource_read", read_uri),
                         request_arguments=arguments,
                     )
+                elif read_uri and self._resource_reads_used >= MAX_RESOURCE_READS_PER_TASK:
+                    result = self._synthetic_result(
+                        tool_id="resource_read",
+                        status="read_budget_suppressed",
+                        summary=_localized(
+                            self.envelope,
+                            (
+                                f"本任务已读取 {MAX_RESOURCE_READS_PER_TASK} 次 artifact，读取预算已用尽。"
+                                "现有 Observation 已包含所需内容，请直接执行已注册工具并产出结论，不要再读取新 artifact。"
+                            ),
+                            (
+                                f"This task has used its {MAX_RESOURCE_READS_PER_TASK}-read artifact budget. "
+                                "The existing observations contain what is needed; execute a registered tool now "
+                                "and produce the result instead of reading another artifact."
+                            ),
+                        ),
+                        stdout={"suppression": "resource_read_budget_exhausted"},
+                        stderr="resource read budget exhausted",
+                        command=("tool-runtime", "resource_read", read_uri),
+                        request_arguments=arguments,
+                    )
                 else:
                     result = self._call_tool_runtime(tool_id, arguments)
                     if read_uri:
                         self._artifact_read_counts[read_uri] = self._artifact_read_counts.get(read_uri, 0) + 1
+                        self._resource_reads_used += 1
         output = result.output
         observation = ToolObservation(
             tool_id=output.tool_id,
@@ -3305,6 +3329,7 @@ def _initial_messages(*, envelope: dict[str, Any], task: dict[str, Any]) -> list
                 "blocking the loop with a huge timeout."
             ),
             "artifact_read_limit": MAX_ARTIFACT_READS,
+            "artifact_read_budget_per_task": MAX_RESOURCE_READS_PER_TASK,
         },
     }
     task_prompt = str(envelope.get("task_prompt") or "").strip()
@@ -4888,6 +4913,8 @@ def _failure_category_for_output(output: ToolOutput) -> str | None:
         return "repeated_failure_suppressed"
     if status == "repeated_read_suppressed":
         return "repeated_read_suppressed"
+    if status == "read_budget_suppressed":
+        return "read_budget_suppressed"
     if status == "not_implemented":
         return "capability_not_implemented"
     text = f"{output.stderr}\n{output.stdout}\n{output.summary}".lower()
@@ -5086,6 +5113,12 @@ def _recovery_hints_for_failed_calls(failed_calls: list[dict[str, Any]]) -> list
             "The runtime rejected another read of the same artifact because its content is already in the "
             "observations. Execute the registered tool now with tool_call (for example nmap_scan/subfinder_passive/"
             "amass_passive/httpx_probe) instead of re-reading metadata."
+        )
+    if "read_budget_suppressed" in categories:
+        hints.append(
+            "The task-wide artifact read budget is exhausted; further resource_read calls are rejected. "
+            "Execute a registered tool with tool_call and produce the final result from the observations you "
+            "already have."
         )
     return hints[:5]
 

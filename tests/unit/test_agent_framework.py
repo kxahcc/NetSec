@@ -7313,3 +7313,60 @@ def test_agent_worker_suppresses_repeated_artifact_reads(tmp_path: Path) -> None
 
     assert statuses[-1] == "repeated_read_suppressed"
     assert runtime._artifact_read_counts["netsec://artifacts/runs/aw-x/evidence/schema.json"] == MAX_ARTIFACT_READS
+
+
+def test_agent_worker_enforces_task_wide_artifact_read_budget(tmp_path: Path) -> None:
+    from netsec_control_plane.agent_worker_runner import MAX_RESOURCE_READS_PER_TASK
+
+    client = TestClient(
+        create_app(
+            store=InMemoryControlPlaneStore(),
+            settings=ServerSettings(host="127.0.0.1", port=8000),
+        )
+    )
+    config_text = (ROOT / "configs" / "runtime.defaults.yaml").read_text(encoding="utf-8")
+    config_path = tmp_path / "runtime.yaml"
+    config_path.write_text(
+        config_text.replace("output_dir: artifacts/runs", f"output_dir: {(tmp_path / 'runs').as_posix()}"),
+        encoding="utf-8",
+    )
+    runtime = _TaskToolRuntime(
+        client=_TestClientJsonHttp(client),
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://testserver",
+            engagement_id="eng-artifact-budget",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+            execute_tools=False,
+        ),
+        task={
+            "task_id": "task-artifact-budget",
+            "engagement_id": "eng-artifact-budget",
+            "agent_role": "supervisor",
+            "worker_kind": "supervisor",
+            "metadata": {},
+        },
+        envelope={"risk_mode": "safe_mode", "response_language": "en-US"},
+    )
+
+    statuses = []
+    for index in range(MAX_RESOURCE_READS_PER_TASK + 2):
+        raw_call = {
+            "id": f"call-read-{index}",
+            "type": "function",
+            "function": {
+                "name": "resource_read",
+                "arguments": json.dumps(
+                    {
+                        "uri": f"netsec://artifacts/runs/aw-x/evidence/artifact-{index}.json",
+                        "mode": "head",
+                        "reason": "inspect",
+                    }
+                ),
+            },
+        }
+        _record, envelope_payload, _message = runtime.execute_model_tool_call(raw_call)
+        statuses.append(envelope_payload.get("status"))
+
+    assert runtime._resource_reads_used == MAX_RESOURCE_READS_PER_TASK
+    assert statuses[-1] == "read_budget_suppressed"

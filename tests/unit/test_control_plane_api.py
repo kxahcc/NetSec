@@ -87,6 +87,32 @@ from netsec_v2_contracts import (  # noqa: E402
 )
 
 
+@pytest.fixture(autouse=True)
+def _close_test_clients_after_each_test(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Close every TestClient a test creates.
+
+    TestClient without the ``with`` context manager leaks its anyio portal and
+    worker threads. With 100+ tests in this file the accumulated threads make
+    later tests hang (SQLite file locks, threadpool exhaustion). Tracking
+    instances and closing them after each test keeps the file stable.
+    """
+
+    clients: list[TestClient] = []
+    original_init = TestClient.__init__
+
+    def tracking_init(self: TestClient, *args: object, **kwargs: object) -> None:
+        original_init(self, *args, **kwargs)
+        clients.append(self)
+
+    monkeypatch.setattr(TestClient, "__init__", tracking_init)
+    yield
+    for client in clients:
+        try:
+            client.close()
+        except Exception:  # noqa: BLE001 - best-effort cleanup.
+            pass
+
+
 class FakeHostRunExecutor:
     def __init__(self) -> None:
         self.started: list[HostRunRecord] = []

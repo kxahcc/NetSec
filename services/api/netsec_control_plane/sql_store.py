@@ -22,6 +22,7 @@ from sqlalchemy import (
     text,
     update,
 )
+from sqlalchemy.pool import NullPool
 from sqlalchemy.engine import Connection, Engine
 
 from netsec_v2_contracts import (
@@ -156,13 +157,23 @@ class SqlControlPlaneStore:
             raise ValueError("database_url must not be empty")
         self.database_url = database_url
         connect_args: dict[str, Any] = {}
+        poolclass: Any = None
         if database_url.startswith("sqlite"):
             # WAL lets readers and the single writer proceed concurrently, and a
             # busy timeout prevents "database is locked" storms when the agent
             # worker polls while turns are being recorded. check_same_thread is
             # disabled because FastAPI sync handlers run in a thread pool.
+            # NullPool closes each connection after its transaction so Windows
+            # never keeps a locked SQLite file handle behind a pooled
+            # connection (tests, restarts and file cleanup all rely on this).
             connect_args = {"timeout": 15, "check_same_thread": False}
-        self.engine = create_engine(database_url, future=True, connect_args=connect_args)
+            poolclass = NullPool
+        self.engine = create_engine(
+            database_url,
+            future=True,
+            connect_args=connect_args or None,
+            poolclass=poolclass,
+        )
         if create_schema:
             self.initialize_schema(self.engine)
             self._enable_sqlite_wal()
@@ -177,6 +188,15 @@ class SqlControlPlaneStore:
                 conn.commit()
         except Exception:  # pragma: no cover - WAL is an optimization, never fatal.
             return
+
+    def __del__(self) -> None:
+        engine = getattr(self, "engine", None)
+        if engine is None:
+            return
+        try:
+            engine.dispose()
+        except Exception:  # pragma: no cover - best-effort cleanup during GC/shutdown.
+            pass
 
     @staticmethod
     def initialize_schema(engine: Engine) -> None:
