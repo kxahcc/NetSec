@@ -166,6 +166,20 @@ class ControlPlaneStore(Protocol):
 
     def list_events(self, engagement_id: str) -> tuple[AgentEvent, ...]: ...
 
+    def list_recent_events(self, engagement_id: str, *, limit: int) -> tuple[AgentEvent, ...]: ...
+
+    def list_events_after(
+        self,
+        engagement_id: str,
+        *,
+        after_event_id: str | None,
+        limit: int,
+    ) -> tuple[AgentEvent, ...]: ...
+
+    def event_exists(self, engagement_id: str, event_id: str) -> bool: ...
+
+    def count_events(self, engagement_id: str) -> int: ...
+
     def list_approvals(self, engagement_id: str) -> tuple[ApprovalDecision, ...]: ...
 
     def record_web_assessment(
@@ -474,6 +488,34 @@ class InMemoryControlPlaneStore:
     def list_events(self, engagement_id: str) -> tuple[AgentEvent, ...]:
         self.get_engagement(engagement_id)
         return tuple(self._events[engagement_id])
+
+    def list_recent_events(self, engagement_id: str, *, limit: int) -> tuple[AgentEvent, ...]:
+        events = self.list_events(engagement_id)
+        return events[-max(1, min(int(limit), 20000)) :]
+
+    def list_events_after(
+        self,
+        engagement_id: str,
+        *,
+        after_event_id: str | None,
+        limit: int,
+    ) -> tuple[AgentEvent, ...]:
+        events = self.list_events(engagement_id)
+        start = 0
+        if after_event_id:
+            for index, event in enumerate(events):
+                if event.event_id == after_event_id:
+                    start = index + 1
+                    break
+            else:
+                return ()
+        return events[start : start + max(1, min(int(limit), 5000))]
+
+    def event_exists(self, engagement_id: str, event_id: str) -> bool:
+        return any(event.event_id == event_id for event in self.list_events(engagement_id))
+
+    def count_events(self, engagement_id: str) -> int:
+        return len(self.list_events(engagement_id))
 
     def list_approvals(self, engagement_id: str) -> tuple[ApprovalDecision, ...]:
         self.get_engagement(engagement_id)

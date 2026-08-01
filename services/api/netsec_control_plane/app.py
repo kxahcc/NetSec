@@ -3329,7 +3329,7 @@ def create_app(
         assets = active_store.list_assets(engagement_id)
         assessment = active_store.get_web_assessment(engagement_id)
         host_runs = active_store.list_host_runs(engagement_id)
-        events = active_store.list_events(engagement_id)
+        events = active_store.list_recent_events(engagement_id, limit=3000)
         return build_current_engagement_agent_runtime(
             engagement_id=engagement_id,
             engagement=engagement,
@@ -3379,7 +3379,7 @@ def create_app(
         assets = active_store.list_assets(engagement_id)
         assessment = active_store.get_web_assessment(engagement_id)
         host_runs = active_store.list_host_runs(engagement_id)
-        events = active_store.list_events(engagement_id)
+        events = active_store.list_recent_events(engagement_id, limit=3000)
         projection = build_mission_control_projection(
             engagement=engagement,
             snapshot=build_current_engagement_agent_runtime(
@@ -8168,17 +8168,37 @@ def create_app(
         limit: int = Query(default=1000, ge=1, le=5000),
     ) -> EventListResponse:
         active_store.get_engagement(engagement_id)
-        all_events = active_store.list_events(engagement_id)
-        selected_events, cursor_found, has_more, truncated = _select_events_after_cursor(
-            all_events,
+        total_event_count = active_store.count_events(engagement_id)
+        cursor_found = True
+        if after_event_id:
+            cursor_found = active_store.event_exists(engagement_id, after_event_id)
+            if not cursor_found:
+                selected_events = active_store.list_recent_events(engagement_id, limit=limit)
+                has_more = total_event_count > len(selected_events)
+                truncated = has_more
+                return EventListResponse(
+                    engagement_id=engagement_id,
+                    events=selected_events,
+                    event_count=len(selected_events),
+                    total_event_count=total_event_count,
+                    after_event_id=after_event_id,
+                    next_cursor=(selected_events[-1].event_id if selected_events else after_event_id),
+                    cursor_found=False,
+                    has_more=has_more,
+                    truncated=truncated,
+                )
+        selected_events = active_store.list_events_after(
+            engagement_id,
             after_event_id=after_event_id,
             limit=limit,
         )
+        has_more = len(selected_events) == limit
+        truncated = has_more
         return EventListResponse(
             engagement_id=engagement_id,
             events=selected_events,
             event_count=len(selected_events),
-            total_event_count=len(all_events),
+            total_event_count=total_event_count,
             after_event_id=after_event_id,
             next_cursor=(selected_events[-1].event_id if selected_events else after_event_id),
             cursor_found=cursor_found,
@@ -8202,13 +8222,21 @@ def create_app(
             idle_deadline = time.monotonic() + idle_timeout_seconds
             cursor_reset_reported = False
             while sent_count < max_events:
-                all_events = active_store.list_events(engagement_id)
-                selected_events, cursor_found, has_more, truncated = _select_events_after_cursor(
-                    all_events,
-                    after_event_id=cursor,
-                    limit=max_events - sent_count,
-                )
-                if cursor and not cursor_found and not cursor_reset_reported:
+                cursor_missing = bool(cursor) and not active_store.event_exists(engagement_id, cursor)
+                if cursor_missing:
+                    selected_events = active_store.list_recent_events(
+                        engagement_id,
+                        limit=max_events - sent_count,
+                    )
+                else:
+                    selected_events = active_store.list_events_after(
+                        engagement_id,
+                        after_event_id=cursor,
+                        limit=max_events - sent_count,
+                    )
+                has_more = len(selected_events) == max(1, max_events - sent_count)
+                truncated = has_more
+                if cursor_missing and not cursor_reset_reported:
                     cursor_reset_reported = True
                     yield _sse_frame(
                         "cursor_reset",
@@ -8216,7 +8244,7 @@ def create_app(
                             "engagement_id": engagement_id,
                             "requested_cursor": cursor,
                             "recovered_event_count": len(selected_events),
-                            "total_event_count": len(all_events),
+                            "total_event_count": active_store.count_events(engagement_id),
                             "truncated": truncated,
                         },
                     )
@@ -8246,7 +8274,7 @@ def create_app(
                     {
                         "engagement_id": engagement_id,
                         "cursor": cursor,
-                        "total_event_count": len(all_events),
+                        "total_event_count": active_store.count_events(engagement_id),
                         "sent_count": sent_count,
                     },
                 )
@@ -12729,7 +12757,7 @@ def create_app(
         turn_id = _stable_task_id("tool_loop_turn", engagement_id, task_id, request.execution_id, request.turn_index)
         tool_result_refs = tuple(envelope.envelope_id for envelope in request.tool_result_envelopes)
         request_metadata = request.metadata if isinstance(request.metadata, dict) else {}
-        prior_events = active_store.list_events(engagement_id)
+        prior_events = active_store.list_recent_events(engagement_id, limit=500)
         combined_evidence_refs, observation_evidence_refs, unresolved_evidence_refs = _accepted_tool_loop_evidence_refs(
             task=task,
             events=prior_events,
@@ -13094,7 +13122,11 @@ def create_app(
         limit: int = Query(default=50, ge=1, le=500),
     ) -> AgentToolLoopHistoryResponse:
         task = _runtime_task_by_id(engagement_id, task_id)
-        turns = _agent_tool_loop_turn_records(active_store.list_events(engagement_id), task_id=task_id, limit=limit)
+        turns = _agent_tool_loop_turn_records(
+            active_store.list_recent_events(engagement_id, limit=2000),
+            task_id=task_id,
+            limit=limit,
+        )
         latest = turns[-1] if turns else None
         return AgentToolLoopHistoryResponse(
             engagement_id=engagement_id,
@@ -13293,7 +13325,11 @@ def create_app(
         return tuple(sorted(records, key=lambda item: (item.turn_index, item.created_at, item.turn_id))[-limit:])
 
     def _next_agent_tool_loop_turn_index(engagement_id: str, task_id: str) -> int:
-        turns = _agent_tool_loop_turn_records(active_store.list_events(engagement_id), task_id=task_id, limit=10_000)
+        turns = _agent_tool_loop_turn_records(
+            active_store.list_recent_events(engagement_id, limit=2000),
+            task_id=task_id,
+            limit=10_000,
+        )
         if not turns:
             return 1
         return max(turn.turn_index for turn in turns) + 1

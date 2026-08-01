@@ -3298,6 +3298,12 @@ def _initial_messages(*, envelope: dict[str, Any], task: dict[str, Any]) -> list
                 "scope, run it instead of reading more metadata. Re-reading the same artifact beyond a small budget "
                 "is rejected by the runtime with a hint to proceed."
             ),
+            "per_call_timeout": (
+                "Every tool call may set timeout_seconds (tool_detail shows the default and cap). Choose it by task: "
+                "quick probes short (5-30s), full scans longer (up to the cap). For work expected to take minutes, "
+                "run it in the background (kali_bash_exec background:true) and poll with kali_bash_status instead of "
+                "blocking the loop with a huge timeout."
+            ),
             "artifact_read_limit": MAX_ARTIFACT_READS,
         },
     }
@@ -5135,7 +5141,7 @@ def _reflection_outcome_for_model_action(
 
 def _latest_engagement_event_cursor(client: JsonHttpClient, engagement_id: str) -> str:
     try:
-        payload = client.get_json(f"/engagements/{quote(engagement_id, safe='')}/events?limit=5000")
+        payload = client.get_json(f"/engagements/{quote(engagement_id, safe='')}/events?limit=300")
     except Exception:
         return ""
     return str(payload.get("next_cursor") or "")

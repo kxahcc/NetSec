@@ -71,12 +71,14 @@ tools:
     min_mode: safe_mode
     risk_level: medium
     timeout_seconds: 600
+    max_timeout_seconds: 3600
     notes: Capability-level Nmap adapter. The model chooses a scan_profile and parameters; policy still constrains scope, scripts, rate, and risk mode.
     input_schema:
       scan_profile: enum_host_discovery_top_ports_full_tcp_udp_light_service_version_safe_scripts_targeted_scripts
       target: ip_or_cidr
       ports: optional_port_list
       timing: optional_enum_T0_T1_T2_T3_T4
+      timeout_seconds: optional_integer
       max_retries: optional_integer
       host_timeout: optional_duration
       top_ports: optional_integer
@@ -200,9 +202,11 @@ tools:
     min_mode: safe_mode
     risk_level: low
     timeout_seconds: 60
+    max_timeout_seconds: 300
     input_schema:
       url: url
       method: enum_get_head_options
+      timeout_seconds: optional_integer
       headers: optional_string_map
       service: optional_enum_http_https_web
       auth_mode: optional_anonymous_or_configured_credential
@@ -222,9 +226,11 @@ tools:
     min_mode: safe_mode
     risk_level: low
     timeout_seconds: 120
+    max_timeout_seconds: 600
     input_schema:
       url: url
       aggression: optional_integer
+      timeout_seconds: optional_integer
     output_parser: web_fingerprint_parser
     policy:
       defaults:
@@ -237,11 +243,13 @@ tools:
     min_mode: safe_mode
     risk_level: low
     timeout_seconds: 120
+    max_timeout_seconds: 600
     optional: true
     notes: Uses ProjectDiscovery httpx installed as pd-httpx to avoid conflict with Python HTTPX CLI at /usr/bin/httpx.
     input_schema:
       urls_or_hosts: allowlisted_targets_only
       probes: optional_probe_flags
+      timeout_seconds: optional_integer
     output_parser: httpx_jsonl_parser
 
   - id: subfinder_passive
@@ -251,8 +259,10 @@ tools:
     min_mode: safe_mode
     risk_level: low
     timeout_seconds: 300
+    max_timeout_seconds: 1800
     input_schema:
       domain: allowlisted_host_only
+      timeout_seconds: optional_integer
     output_parser: subfinder_jsonl_parser
     notes: Passive subdomain enumeration for an approved root domain; queries only the approved in-scope domain.
 
@@ -263,8 +273,10 @@ tools:
     min_mode: safe_mode
     risk_level: low
     timeout_seconds: 300
+    max_timeout_seconds: 1800
     input_schema:
       domain: allowlisted_host_only
+      timeout_seconds: optional_integer
     output_parser: amass_jsonl_parser
     notes: Passive OWASP Amass enumeration for an approved root domain; queries only the approved in-scope domain.
 
@@ -275,9 +287,11 @@ tools:
     min_mode: manual_review
     risk_level: medium
     timeout_seconds: 600
+    max_timeout_seconds: 3600
     input_schema:
       url: url
       tuning: optional_safe_tuning
+      timeout_seconds: optional_integer
     output_parser: nikto_summary_parser
     retry_strategies: [restrict_plugins, reduce_timeout]
 
@@ -288,10 +302,12 @@ tools:
     min_mode: safe_mode
     risk_level: medium
     timeout_seconds: 600
+    max_timeout_seconds: 1800
     input_schema:
       url_template: url_with_fuzz_marker
       wordlist: approved_wordlist
       rate_limit: optional_integer
+      timeout_seconds: optional_integer
     output_parser: ffuf_json_parser
     policy:
       defaults:
@@ -306,11 +322,13 @@ tools:
     min_mode: safe_mode
     risk_level: medium
     timeout_seconds: 600
+    max_timeout_seconds: 1800
     input_schema:
       url: url
       wordlist: approved_wordlist
       mode: enum_dir_dns_vhost
       threads: integer
+      timeout_seconds: optional_integer
     output_parser: gobuster_summary_parser
     policy:
       defaults:
@@ -326,12 +344,14 @@ tools:
     min_mode: safe_mode
     risk_level: medium
     timeout_seconds: 600
+    max_timeout_seconds: 1800
     optional: true
     input_schema:
       url: url
       wordlist: approved_wordlist
       rate_limit: optional_integer
       depth: optional_integer
+      timeout_seconds: optional_integer
     output_parser: generic_command_summary
     notes: Content discovery using feroxbuster. Policy constrains target URL and approved wordlist path.
     policy:
@@ -351,10 +371,12 @@ tools:
     min_mode: safe_mode
     risk_level: low
     timeout_seconds: 600
+    max_timeout_seconds: 1800
     input_schema:
       target: url_or_host
       severity_allowlist: severity_list
       tags: optional_tag_list
+      timeout_seconds: optional_integer
     output_parser: nuclei_jsonl_parser
     notes: Low-impact nuclei use for fingerprint/info/low templates only. The model should use this in safe_mode instead of high-risk validation templates.
     policy:
@@ -612,6 +634,7 @@ tools:
     min_mode: safe_mode
     risk_level: medium
     timeout_seconds: 300
+    max_timeout_seconds: 3600
     requires_policy_decision: true
     notes: Controlled Kali-local shell capability for environment checks, package installation, helper scripts, pipelines, and target-facing commands launched from Kali. Remote execution and impact semantics are still dynamically gated by mode/policy; evidence is logged and redacted.
     input_schema:
@@ -636,6 +659,7 @@ tools:
     min_mode: safe_mode
     risk_level: medium
     timeout_seconds: 900
+    max_timeout_seconds: 3600
     requires_policy_decision: true
     notes: Persistent Kali operator shell modeled after mature Agent bash tools. It preserves session cwd/env, supports stdin and background jobs, can write/run helper scripts or payload wrappers under artifacts, and is intended for LLM-driven setup, listeners, dependency installs, PoC iteration, and target-facing proof commands. Scope, mode, gates, audit, timeout, and redaction still apply.
     input_schema:
@@ -733,6 +757,7 @@ tools:
     direct_execution_from_mode: manual_review
     risk_level: high
     timeout_seconds: 180
+    max_timeout_seconds: 3600
     requires_policy_decision: true
     notes: General Kali-origin command runner for in-scope target evidence checks. The model may use installed tools, Python helpers, or shell-style command strings when a dedicated adapter is too narrow. Scope, mode, human gates, auditing, timeout, and redaction still apply; confirmation governs high-risk execution instead of hiding capabilities from the model.
     input_schema:

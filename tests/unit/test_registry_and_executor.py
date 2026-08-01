@@ -71,6 +71,26 @@ def test_passive_discovery_adapters_registered_and_parsed() -> None:
     assert amass_findings[0]["domain"] == "mail.example.test"
 
 
+def test_tool_timeout_is_model_tunable_and_capped() -> None:
+    from agent.core.executor import _effective_tool_timeout, _tool_max_timeout
+
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    nmap = registry.get("nmap_scan")
+
+    assert nmap.timeout_seconds == 600
+    assert nmap.max_timeout_seconds == 3600
+    assert _tool_max_timeout(nmap) == 3600
+    assert _effective_tool_timeout(nmap, {}) == 600
+    assert _effective_tool_timeout(nmap, {"timeout_seconds": 1200}) == 1200
+    assert _effective_tool_timeout(nmap, {"timeout_seconds": 9999}) == 3600
+    assert _effective_tool_timeout(nmap, {"timeout_seconds": 1}) == 1
+    assert _effective_tool_timeout(nmap, {"timeout": 1500}) == 1500
+    assert "timeout_seconds" in nmap.input_schema
+
+    subfinder = registry.get("subfinder_passive")
+    assert _tool_max_timeout(subfinder) == 1800
+
+
 def test_tool_registry_requires_v2_document_schema(tmp_path: Path) -> None:
     registry_path = tmp_path / "tool-registry.yaml"
     registry_path.write_text(

@@ -265,6 +265,7 @@ class ToolExecutor:
         argv = [resolved_binary, *plan.argv[1:]]
 
         try:
+            effective_timeout = _effective_tool_timeout(tool, arguments)
             completed = subprocess.run(
                 argv,
                 check=False,
@@ -272,7 +273,7 @@ class ToolExecutor:
                 text=True,
                 cwd=plan.cwd,
                 start_new_session=True,
-                timeout=tool.timeout_seconds,
+                timeout=effective_timeout,
                 encoding="utf-8",
                 errors="replace",
                 **_subprocess_stdin_kwargs(plan.stdin),
@@ -289,7 +290,7 @@ class ToolExecutor:
         except subprocess.TimeoutExpired as exc:
             status = "timeout"
             stdout = redact_text(_timeout_stream_to_text(exc.stdout))
-            stderr = redact_text(_timeout_stream_to_text(exc.stderr) or f"Timed out after {tool.timeout_seconds}s")
+            stderr = redact_text(_timeout_stream_to_text(exc.stderr) or f"Timed out after {effective_timeout}s")
             returncode = None
         except (OSError, UnicodeError, ValueError, subprocess.SubprocessError) as exc:
             status = "failed"
@@ -530,7 +531,7 @@ class ToolExecutor:
     ) -> ToolOutput:
         try:
             if tool.id in {"local_shell_command", "target_shell_command"}:
-                timeout = _bounded_timeout(arguments.get("timeout_seconds"), default=tool.timeout_seconds, maximum=tool.timeout_seconds)
+                timeout = _effective_tool_timeout(tool, arguments)
                 completed = subprocess.run(
                     plan.argv,
                     check=False,
@@ -548,7 +549,7 @@ class ToolExecutor:
                 stderr = completed.stderr
                 returncode = completed.returncode
             elif tool.id == "kali_bash_exec":
-                timeout = _bounded_timeout(arguments.get("timeout_seconds"), default=tool.timeout_seconds, maximum=max(tool.timeout_seconds, 1))
+                timeout = _effective_tool_timeout(tool, arguments)
                 session_id = _safe_session_id(str(arguments.get("session_id") or "default"))
                 cwd = str(_resolve_local_cwd(arguments.get("cwd"))) if arguments.get("cwd") else None
                 env = arguments.get("env") if isinstance(arguments.get("env"), dict) else None
@@ -2379,6 +2380,24 @@ def _bounded_int(value: Any, *, default: int, minimum: int, maximum: int) -> int
 
 def _bounded_timeout(value: Any, *, default: int, maximum: int) -> int:
     return _bounded_int(value, default=default, minimum=1, maximum=maximum)
+
+
+MAX_TOOL_TIMEOUT_SECONDS = 7200
+
+
+def _tool_max_timeout(tool: ToolSpec) -> int:
+    """Return the operator-controlled hard cap for one tool call."""
+
+    if tool.max_timeout_seconds and tool.max_timeout_seconds > 0:
+        return min(MAX_TOOL_TIMEOUT_SECONDS, tool.max_timeout_seconds)
+    return min(MAX_TOOL_TIMEOUT_SECONDS, max(tool.timeout_seconds * 3, 900))
+
+
+def _effective_tool_timeout(tool: ToolSpec, arguments: dict[str, Any]) -> int:
+    """Resolve the per-call timeout the model requested, bounded by the tool cap."""
+
+    requested = arguments.get("timeout_seconds") or arguments.get("timeout")
+    return _bounded_timeout(requested, default=tool.timeout_seconds, maximum=_tool_max_timeout(tool))
 
 
 def _safe_session_id(value: str) -> str:

@@ -121,6 +121,7 @@ class ToolSpec:
     phases: tuple[str, ...]
     risk_level: str
     timeout_seconds: int
+    max_timeout_seconds: int | None = None
     input_schema: dict[str, Any] = field(default_factory=dict)
     output_parser: str | None = None
     min_mode: str | None = None

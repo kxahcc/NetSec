@@ -93,6 +93,11 @@ ARGUMENT_DESCRIPTIONS: dict[str, str] = {
     "credential_id": "Credential candidate reference produced by the credential planning service.",
     "evidence_goal": "Concrete observation or state change that this call is expected to prove.",
     "query": "Search query derived from the current Agent task state.",
+    "timeout_seconds": (
+        "Optional seconds to wait for this call. Choose by task: quick probes short, "
+        "full scans longer. The runtime clamps to the tool cap; very long work should "
+        "use background execution plus status polling instead of blocking."
+    ),
 }
 
 
@@ -115,6 +120,7 @@ BUILTIN_TOOL_FALLBACKS: tuple[dict[str, Any], ...] = (
         "min_mode": "safe_mode",
         "risk_level": "medium",
         "timeout_seconds": 900,
+        "max_timeout_seconds": 3600,
         "requires_policy_decision": True,
         "notes": "Persistent Kali operator shell for setup, helper scripts, listeners, PoC iteration, and target proof.",
         "input_schema": {
@@ -372,6 +378,7 @@ def _tool_from_mapping(item: dict[str, Any]) -> ToolSpec:
         phases=tuple(str(v) for v in item.get("phases", [])),
         risk_level=str(item.get("risk_level", "medium")),
         timeout_seconds=int(item.get("timeout_seconds", 120)),
+        max_timeout_seconds=int(item.get("max_timeout_seconds") or 0) or None,
         input_schema=dict(item.get("input_schema", {})),
         output_parser=item.get("output_parser"),
         min_mode=item.get("min_mode"),

@@ -22,6 +22,8 @@ def normalize_tool_arguments(tool: ToolSpec, arguments: dict[str, Any]) -> dict[
 
     args = deepcopy(arguments)
     args = _apply_policy_defaults(tool, args)
+    if "timeout" in args and "timeout_seconds" not in args:
+        args["timeout_seconds"] = args["timeout"]
     _normalize_common_lists(args)
     _normalize_common_url_fields(tool, args)
     _normalize_common_target_fields(tool, args)

@@ -68,7 +68,6 @@ from netsec_v2_contracts import (  # noqa: E402
     AgentActionCandidateStatus,
     AgentActionRisk,
     AssetRelation,
-    AssetStatus,
     AssetType,
     CandidateFinding,
     EvidenceReference,

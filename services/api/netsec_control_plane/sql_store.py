@@ -16,6 +16,7 @@ from sqlalchemy import (
     UniqueConstraint,
     create_engine,
     delete,
+    func,
     inspect,
     select,
     text,
@@ -41,7 +42,6 @@ from netsec_v2_contracts import (
     require_quota_available,
 )
 from netsec_web_intel_agent import (
-    BoundaryAssessment,
     DiscoveredAsset,
     assess_asset_boundary,
     candidate_asset_from_discovery,
@@ -155,9 +155,28 @@ class SqlControlPlaneStore:
         if not database_url.strip():
             raise ValueError("database_url must not be empty")
         self.database_url = database_url
-        self.engine = create_engine(database_url, future=True)
+        connect_args: dict[str, Any] = {}
+        if database_url.startswith("sqlite"):
+            # WAL lets readers and the single writer proceed concurrently, and a
+            # busy timeout prevents "database is locked" storms when the agent
+            # worker polls while turns are being recorded. check_same_thread is
+            # disabled because FastAPI sync handlers run in a thread pool.
+            connect_args = {"timeout": 15, "check_same_thread": False}
+        self.engine = create_engine(database_url, future=True, connect_args=connect_args)
         if create_schema:
             self.initialize_schema(self.engine)
+            self._enable_sqlite_wal()
+
+    def _enable_sqlite_wal(self) -> None:
+        if not self.database_url.startswith("sqlite"):
+            return
+        try:
+            with self.engine.connect() as conn:
+                conn.execute(text("PRAGMA journal_mode=WAL"))
+                conn.execute(text("PRAGMA busy_timeout=15000"))
+                conn.commit()
+        except Exception:  # pragma: no cover - WAL is an optimization, never fatal.
+            return
 
     @staticmethod
     def initialize_schema(engine: Engine) -> None:
@@ -471,6 +490,68 @@ class SqlControlPlaneStore:
                 select(events.c.event).where(events.c.engagement_id == engagement_id).order_by(events.c.sequence_id)
             ).scalars()
             return tuple(AgentEvent.model_validate(row) for row in rows)
+
+    def list_recent_events(self, engagement_id: str, *, limit: int) -> tuple[AgentEvent, ...]:
+        """Return the most recent events without materializing the full history.
+
+        The hottest read paths (snapshots, tool-loop history, event feeds) only
+        need the latest window.  Bounding the SQL query keeps page loads and
+        worker polling cheap even after thousands of events.
+        """
+
+        with self.engine.begin() as conn:
+            self._get_engagement(conn, engagement_id)
+            rows = conn.execute(
+                select(events.c.event)
+                .where(events.c.engagement_id == engagement_id)
+                .order_by(events.c.sequence_id.desc())
+                .limit(max(1, min(int(limit), 20000)))
+            ).scalars()
+            return tuple(reversed([AgentEvent.model_validate(row) for row in rows]))
+
+    def list_events_after(
+        self,
+        engagement_id: str,
+        *,
+        after_event_id: str | None,
+        limit: int,
+    ) -> tuple[AgentEvent, ...]:
+        """Return events strictly after a cursor event id using a SQL cursor."""
+
+        with self.engine.begin() as conn:
+            self._get_engagement(conn, engagement_id)
+            query = select(events.c.event).where(events.c.engagement_id == engagement_id)
+            if after_event_id:
+                anchor = conn.execute(
+                    select(events.c.sequence_id).where(events.c.event_id == after_event_id)
+                ).scalar_one_or_none()
+                if anchor is None:
+                    return ()
+                query = query.where(events.c.sequence_id > int(anchor))
+            rows = conn.execute(
+                query.order_by(events.c.sequence_id.asc()).limit(max(1, min(int(limit), 5000)))
+            ).scalars()
+            return tuple(AgentEvent.model_validate(row) for row in rows)
+
+    def event_exists(self, engagement_id: str, event_id: str) -> bool:
+        with self.engine.begin() as conn:
+            self._get_engagement(conn, engagement_id)
+            value = conn.execute(
+                select(events.c.sequence_id).where(
+                    events.c.engagement_id == engagement_id,
+                    events.c.event_id == event_id,
+                )
+            ).scalar_one_or_none()
+            return value is not None
+
+    def count_events(self, engagement_id: str) -> int:
+        with self.engine.begin() as conn:
+            self._get_engagement(conn, engagement_id)
+            return int(
+                conn.execute(
+                    select(func.count()).select_from(events).where(events.c.engagement_id == engagement_id)
+                ).scalar_one()
+            )
 
     def list_approvals(self, engagement_id: str) -> tuple[ApprovalDecision, ...]:
         with self.engine.begin() as conn:
