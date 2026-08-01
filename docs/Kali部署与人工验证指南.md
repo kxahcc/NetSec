@@ -963,8 +963,13 @@ apps/web/src/features/cockpit/AgentExecutionActivity.tsx
 apps/web/src/product/engagement-event-refresh.ts
 apps/web/src/api.ts
 apps/web/src/components/agent-execution-details.tsx
+apps/web/src/components/agent-conversation-turns.tsx
+apps/web/src/features/cockpit/AgentConversation.tsx
+apps/web/src/features/cockpit/AgentExecutionActivity.tsx
 apps/web/src/styles/cockpit.css
 apps/web/src/types/tools.ts
+apps/web/src/types/host-reports.ts
+apps/web/src/locales/generated.ts
 apps/web/src/app/requestBuilders.ts
 apps/web/src/app/useEngagementWorkflowActions.ts
 apps/web/src/features/settings/ArchivedConversationsCard.tsx
@@ -987,6 +992,7 @@ apps/web/src/locales/generated.ts
 - 模型可见的工具目录不再包含无执行器的 `v2_*` 能力（如 `v2_amass_passive`）；Agent 只会看到 Tool Runtime 注册表中可执行的真实工具 id（`httpx_probe`、`curl_http_probe`、`whatweb_fingerprint`、`subfinder_passive`、`amass_passive` 等）。如果模型仍按旧记忆调用 `v2_*`/`legacy_*` 名称，Tool Runtime 现在会自动映射到当前注册工具（`v2_amass_passive → amass_passive`），`tool_detail` 与 `tool_call` 均支持，不再出现 “Unknown registered tool_id” 卡死。
 - 工具失败后的反思指令现在附带具体恢复提示：被 scope 策略拦截的 OSINT/HTTP 请求会直接提示改用本地授权工具（`subfinder_passive`/`amass_passive` 做被动发现、`httpx_probe` 做 HTTP 指纹），并明确第三方 OSINT 网页接口（crt.sh、dnsdumpster、hackertarget、securitytrails 等）会被拦截；依赖缺失、超时、参数错误也会给出对应纠正路径，减少模型反复试错。
 - 执行过程可观测性补齐：每个工具结果 envelope 现在带 `result_preview`（真实 stdout/JSON 的脱敏截断预览，上限 1400 字符），`key_facts`/`parsed_findings_preview`（结构化发现）会随事件与工具循环历史下发；对话里每个“工具执行与观察”会展示模型意图（reason）、结果预览、解析发现、实际命令、退出码与产出文件，不再只有“完成/exit 0”的空壳。紧凑提示投影同样携带 600 字符的结果预览，减少模型为确认结果而反复重读同一 artifact 的无效轮次。
+- 会话体验接近成熟 Agent 对话：Worker 提示模型在每轮工具调用前先输出 1-2 句可见分析（显示在对话流中），历史记录携带 `llm_message`（模型原文 + 工具调用）；对话时间线把“模型分析文字 + 工具执行详情 + 结果预览”作为同一卡片呈现（角色为 agent），模型调用进行中还会出现“模型实时分析”气泡，逐字流式刷新。
 - 达到 `max_turns_per_task` 时，Worker 会自动进入下一段持续执行（status=ready）而不是要求人工重试；默认单段 16 轮、任务级总预算 120 轮（可用 `--agent-worker-max-total-turns` 调整）。只有真正耗尽总轮次预算、token 预算或遇到需要人工的 Gate 才会暂停，摘要里会说明已完成多少次工具调用、保留了多少观测。
 - 预算现在按模型驱动：控制面会依据所选模型上下文窗口推导各角色生效的 `max_context_tokens`（窗口 90%）、`max_output_tokens`（窗口 25%，上限 16k）、`per_run_token_budget`（至少窗口 ×10）与 `max_tool_calls`（随窗口缩放，下限 64）。角色配置中的显式数值仍作为下限/上限参与合并：上下文和输出永远不会超过模型窗口；任务轮次不再成为常见瓶颈，真正停止条件是 token 预算、窗口容量或需要人工的 Gate。
 - 模型调用现在实时流式输出：Agent 的推理文本会逐段写入控制面内存流，工具调用只显示“正在构造工具调用: <tool>”的简洁行（不再刷原始 JSON 参数），Cockpit 的“模型实时输出”面板每 350ms 刷新显示（不落库，完成事件仍以 model_call/tool-loop 事件为准）。

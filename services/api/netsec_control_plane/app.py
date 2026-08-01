@@ -930,6 +930,7 @@ class AgentToolLoopTurnRecord(BaseModel):
     summary: str = ""
     thought_summary: str = ""
     chosen_action: str = ""
+    llm_message: dict[str, Any] = Field(default_factory=dict)
     tool_calls: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     tool_result_envelopes: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     tool_result_envelope_refs: tuple[str, ...] = Field(default_factory=tuple)
@@ -13224,6 +13225,9 @@ def create_app(
                     summary=_compact_event_text(payload.get("summary") or "", 2000),
                     thought_summary=_compact_event_text(payload.get("thought_summary") or "", 2000),
                     chosen_action=_compact_event_text(payload.get("chosen_action") or "", 1200),
+                    llm_message=_compact_tool_loop_message(
+                        payload.get("llm_message") if isinstance(payload.get("llm_message"), dict) else {}
+                    ),
                     tool_calls=tuple(
                         _compact_mapping_for_event(item, limit=10, chars=600)
                         for item in (payload.get("tool_calls") if isinstance(payload.get("tool_calls"), list) else [])

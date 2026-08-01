@@ -254,7 +254,7 @@ export function AgentExecutionActivity({
   );
 }
 
-function useLiveModelStream(
+export function useLiveModelStream(
   task: AgentRuntimeTask | null,
   events: AgentEvent[],
 ): { active: boolean; text: string } {

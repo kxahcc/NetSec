@@ -433,6 +433,9 @@ export function eventToConversationTurn(event: AgentEvent, L: (keyOrZh: string, 
         summary: String(payload.summary || ""),
         thought_summary: String(payload.thought_summary || ""),
         chosen_action: String(payload.chosen_action || ""),
+        llm_message: payload.llm_message && typeof payload.llm_message === "object"
+          ? payload.llm_message as Record<string, unknown>
+          : {},
         tool_calls: toolCalls,
         tool_result_envelopes: toolResultEnvelopes,
         tool_result_envelope_refs: arrayField(payload.tool_result_envelope_refs),
@@ -842,6 +845,10 @@ export function toolTurnToView(turn: AgentToolLoopTurnRecord, L: (keyOrZh: strin
   const summary = rawPayload && !structuredSummary
     ? L("generated.agentExecutionSummary")
     : agentSummaryLabel(structuredSummary || rawSummary || L("generated.toolObservationRecorded.5ac83d9f"), L);
+  const llmMessage = turn.llm_message && typeof turn.llm_message === "object" ? turn.llm_message : {};
+  const rawModelText = cleanText(String(llmMessage.content || ""));
+  const isContractPayload = rawModelText.startsWith("{") && /\b(status|summary|next_action|evidence_judgements)\b/.test(rawModelText);
+  const visibleModelText = rawModelText && !isContractPayload ? rawModelText : "";
   const nextAction = turn.next_action ? nextActionLabel(String(turn.next_action), L) : "";
   const failureCategory = turn.failure_attribution?.category ? failureCategoryLabel(String(turn.failure_attribution.category), L) : "";
   const failureStage = String(turn.failure_attribution?.failure_stage || "");
@@ -858,26 +865,28 @@ export function toolTurnToView(turn: AgentToolLoopTurnRecord, L: (keyOrZh: strin
   const evidenceJudgements = turn.evidence_judgements ?? [];
   return {
     id: turn.turn_id,
-    role: "tool",
-    title: L("generated.toolExecutionTurn", { value1: turn.turn_index }),
+    role: visibleModelText ? "agent" : "tool",
+    title: visibleModelText ? L("generated.agentModelAnalysis") : L("generated.toolExecutionTurn", { value1: turn.turn_index }),
     tone: runtimeTaskTone(turn.status),
-    body:
-      `${L("generated.agentIntent")}: ${summary}\n\n` +
-      (nextAction ? `${L("generated.next")}: ${nextAction}\n` : "") +
-      (failureCategory ? `${L("generated.failureAttribution")}: ${failureCategory}\n` : "") +
-      (evidenceJudgements.length ? `${L("generated.evidenceJudge.2a3356fd")}: ${evidenceJudgements.length}\n` : "") +
-      (repairActions.length ? `${L("generated.repairActions")}: ${repairActions.slice(0, 2).map((item) => compact(cleanText(item), 42)).join(" / ")}\n` : "") +
-      timeoutHint +
-      (turn.reflection_required
-        ? `${L(
+    body: [
+      visibleModelText,
+      !visibleModelText ? `${L("generated.agentIntent")}: ${summary}` : "",
+      nextAction ? `${L("generated.next")}: ${nextAction}` : "",
+      failureCategory ? `${L("generated.failureAttribution")}: ${failureCategory}` : "",
+      evidenceJudgements.length ? `${L("generated.evidenceJudge.2a3356fd")}: ${evidenceJudgements.length}` : "",
+      repairActions.length ? `${L("generated.repairActions")}: ${repairActions.slice(0, 2).map((item) => compact(cleanText(item), 42)).join(" / ")}` : "",
+      timeoutHint,
+      turn.reflection_required
+        ? L(
             contextTimeout
               ? contextRetryCount > 0
                 ? "generated.systemRetryExhausted"
                 : "generated.retryAvailable"
               : "generated.repairRequired",
-          )}\n`
-        : "") +
-      (turn.judge_required ? `${L("generated.evidenceJudgeRequired")}\n` : ""),
+          )
+        : "",
+      turn.judge_required ? L("generated.evidenceJudgeRequired") : "",
+    ].filter(Boolean).join("\n\n"),
     command,
     time: turn.created_at,
     tags: [

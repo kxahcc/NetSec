@@ -3239,6 +3239,15 @@ def _initial_messages(*, envelope: dict[str, Any], task: dict[str, Any]) -> list
             "narrative_outside_json": False,
             "repeat_prior_tool_calls": False,
         },
+        "interaction_style": {
+            "visible_analysis_before_tools": (
+                "On turns that call tools, first write 1-2 short visible sentences in the operator's language: "
+                "what the latest result means and what you will do next. That text is shown to the operator like a "
+                "chat message. Keep it factual and auditable, never hidden chain-of-thought. The final response "
+                "still returns the compact JSON contract only."
+            ),
+            "tool_intent_explicit": True,
+        },
     }
     task_prompt = str(envelope.get("task_prompt") or "").strip()
     if task_prompt:

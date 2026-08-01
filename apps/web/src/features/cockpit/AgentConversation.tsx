@@ -17,7 +17,7 @@ import type {
   OperatorIntakePlan,
 } from "../../types";
 import { AgentComposer } from "./AgentComposer";
-import { AgentExecutionActivity } from "./AgentExecutionActivity";
+import { AgentExecutionActivity, useLiveModelStream } from "./AgentExecutionActivity";
 import type { Localizer, QuickStartPrompt } from "./cockpitTypes";
 
 export function AgentConversation({
@@ -88,6 +88,7 @@ export function AgentConversation({
   const threadRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
   const scrolledSessionRef = useRef("");
+  const liveModelStream = useLiveModelStream(focusTask, events);
   const latestTurnId = turns.at(-1)?.id || "empty";
   const conversationKey = `${chatTitle}:${taskCreated ? "task" : "draft"}`;
 
@@ -160,6 +161,21 @@ export function AgentConversation({
               role: "agent",
               title: L("generated.livePlanningTitle"),
               body: planningStream.text || L("generated.livePlanningWaiting"),
+              time: undefined,
+              tone: "ready",
+              tags: [],
+            }}
+            L={L}
+          />
+        ) : null}
+        {!restoringConversation && liveModelStream.active ? (
+          <ConversationBubble
+            key="live-model-analysis"
+            turn={{
+              id: "live-model-analysis",
+              role: "agent",
+              title: L("cockpit.activity.liveModelAnalysisTitle"),
+              body: liveModelStream.text || L("cockpit.activity.waitingModelStream"),
               time: undefined,
               tone: "ready",
               tags: [],
