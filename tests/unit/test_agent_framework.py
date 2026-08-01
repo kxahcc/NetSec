@@ -79,8 +79,10 @@ from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     _recorded_replay_context,
     _report_task_failure,
     _token_budget_allows,
-    _tool_result_is_error,
     _tool_call_fingerprint,
+    _tool_id_lookup_candidates,
+    _tool_result_is_error,
+    _reflection_directive_message,
     run_agent_worker_runner,
 )
 from netsec_knowledge_service import KnowledgeCatalogStore, KnowledgeRegistry, KnowledgeSourceUpsertRequest, KnowledgeSqlCatalogStore  # noqa: E402
@@ -259,6 +261,53 @@ def test_agent_worker_reflection_detects_strategy_change_after_failed_observatio
     assert outcome["previous_failed_tool_ids"] == ["first_probe"]
     assert outcome["next_tool_ids"] == ["alternate_probe"]
     assert outcome["repeated_tool_ids"] == []
+
+
+def test_agent_worker_tool_id_lookup_candidates_maps_legacy_names() -> None:
+    assert _tool_id_lookup_candidates("v2_amass_passive") == ("v2_amass_passive", "amass_passive")
+    assert _tool_id_lookup_candidates("amass_passive") == ("amass_passive",)
+    assert _tool_id_lookup_candidates("v2_totally_unknown") == ("v2_totally_unknown", "totally_unknown")
+    assert _tool_id_lookup_candidates("") == ()
+
+
+def test_agent_worker_reflection_directive_includes_recovery_hints() -> None:
+    directive = _reflection_directive_message(
+        {"response_language": "en-US"},
+        [
+            {
+                "tool_id": "curl_http_probe",
+                "attempt_count": 2,
+                "failure_category": "policy_blocked",
+                "summary": "Target crt.sh is outside allowed scope ('example.com').",
+                "suppressed": False,
+            }
+        ],
+    )
+    payload = json.loads(directive["content"])
+
+    assert payload["control"] == "reflection_required_after_tool_failure"
+    assert payload["failed_calls"][0]["tool_id"] == "curl_http_probe"
+    assert any("subfinder_passive" in hint and "amass_passive" in hint for hint in payload["recovery_hints"])
+    assert any("httpx_probe" in hint for hint in payload["recovery_hints"])
+
+
+def test_agent_worker_reflection_directive_hints_legacy_and_timeout_categories() -> None:
+    directive = _reflection_directive_message(
+        {"response_language": "en-US"},
+        [
+            {
+                "tool_id": "v2_amass_passive",
+                "attempt_count": 1,
+                "failure_category": "timeout",
+                "summary": "embedding provider request failed: timed out",
+                "suppressed": False,
+            }
+        ],
+    )
+    payload = json.loads(directive["content"])
+
+    assert any("v2_amass_passive -> amass_passive" in hint for hint in payload["recovery_hints"])
+    assert any("timed out" in hint.lower() for hint in payload["recovery_hints"])
 
 
 def test_agent_worker_polls_steering_and_honours_latest_session_control() -> None:

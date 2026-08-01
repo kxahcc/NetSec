@@ -116,11 +116,11 @@ def mcp_bootstrap_tools() -> list[dict[str, Any]]:
         {
             "name": "resource_read",
             "title": "Read Tool Runtime Resource",
-            "description": "Read a NetSec Tool Runtime resource such as inventory, context, session, runs, skills, or an artifact file. Artifact files may use a plain relative path like artifacts/runs/<run_id>/evidence/<file> or the equivalent netsec://artifacts/<relative-path> URI.",
+            "description": "Read a Tool Runtime resource (inventory, context, session, skills, or artifact file) via a plain path or netsec:// URI.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "uri": {"type": "string", "description": "Resource URI, for example netsec://tool-inventory."},
+                    "uri": {"type": "string", "description": "Resource URI: netsec://tool-inventory, artifacts/runs/<run_id>/evidence/<file>, or netsec://artifacts/<relative-path>."},
                     "mode": {
                         "type": "string",
                         "enum": ["head", "tail", "range", "grep", "jsonpath", "full"],
@@ -355,6 +355,9 @@ def call_registered_tool(
     config = load_app_config(config_path)
     apply_runtime_environment(config)
     registry = registry or ToolRegistry.from_file(tools_path)
+    tool_id = registry.resolve(tool_id)
+    if tool_id.startswith("v2_") and tool_id[3:] in BOOTSTRAP_TOOL_IDS:
+        tool_id = tool_id[3:]
     if tool_id in BOOTSTRAP_TOOL_IDS:
         return call_bootstrap_tool(
             config_path=config_path,
@@ -850,6 +853,9 @@ def search_registered_tools(
 
 
 def tool_detail(registry: ToolRegistry, tool_id: str) -> dict[str, Any] | None:
+    resolved_tool_id = registry.resolve(tool_id)
+    if resolved_tool_id != tool_id:
+        tool_id = resolved_tool_id
     if not registry.has(tool_id):
         return None
     tool = registry.get(tool_id)

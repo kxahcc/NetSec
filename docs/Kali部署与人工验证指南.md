@@ -941,6 +941,7 @@ agent/llm/openai_compatible.py
 agent/llm/litellm_provider.py
 agent/llm/recorded.py
 agent/llm/fallback.py
+agent/core/tool_registry.py
 agent/integrations/mcp.py
 services/api/netsec_control_plane/agent_worker_daemon.py
 services/api/netsec_control_plane/agent_worker_runner.py
@@ -978,7 +979,8 @@ apps/web/src/locales/generated.ts
 
 本轮额外修复了三个会直接卡住真实任务的问题：
 
-- 模型可见的工具目录不再包含无执行器的 `v2_*` 能力（如 `v2_amass_passive`）；Agent 只会看到 Tool Runtime 注册表中可执行的真实工具 id（`httpx_probe`、`curl_http_probe`、`whatweb_fingerprint` 等）。此前模型会调用幽灵工具并在 `tool_detail` 上反复失败。
+- 模型可见的工具目录不再包含无执行器的 `v2_*` 能力（如 `v2_amass_passive`）；Agent 只会看到 Tool Runtime 注册表中可执行的真实工具 id（`httpx_probe`、`curl_http_probe`、`whatweb_fingerprint`、`subfinder_passive`、`amass_passive` 等）。如果模型仍按旧记忆调用 `v2_*`/`legacy_*` 名称，Tool Runtime 现在会自动映射到当前注册工具（`v2_amass_passive → amass_passive`），`tool_detail` 与 `tool_call` 均支持，不再出现 “Unknown registered tool_id” 卡死。
+- 工具失败后的反思指令现在附带具体恢复提示：被 scope 策略拦截的 OSINT/HTTP 请求会直接提示改用本地授权工具（`subfinder_passive`/`amass_passive` 做被动发现、`httpx_probe` 做 HTTP 指纹），并明确第三方 OSINT 网页接口（crt.sh、dnsdumpster、hackertarget、securitytrails 等）会被拦截；依赖缺失、超时、参数错误也会给出对应纠正路径，减少模型反复试错。
 - 达到 `max_turns_per_task` 时，Worker 会自动进入下一段持续执行（status=ready）而不是要求人工重试；默认单段 12 轮、任务级总预算 48 轮（可用 `--agent-worker-max-total-turns` 调整）。只有真正耗尽总轮次预算、token 预算或遇到需要人工的 Gate 才会暂停，摘要里会说明已完成多少次工具调用、保留了多少观测。
 - 模型调用现在实时流式输出：Agent 的推理文本会逐段写入控制面内存流，工具调用只显示“正在构造工具调用: <tool>”的简洁行（不再刷原始 JSON 参数），Cockpit 的“模型实时输出”面板每 350ms 刷新显示（不落库，完成事件仍以 model_call/tool-loop 事件为准）。
 - 模型调用中途可被安全中断：daemon 停机或会话暂停时会立即中止当前流式调用并释放租约，任务以 `deferred`（`worker_stopped`/`operator_pause`）保留待恢复，不会继续消耗 token 或把任务打成 failed。

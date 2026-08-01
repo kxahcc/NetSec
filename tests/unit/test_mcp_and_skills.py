@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 from agent.cli import main
 from agent.core.models import Scope
@@ -165,6 +166,61 @@ def test_mcp_dynamic_bootstrap_tools_and_detail() -> None:
     assert hidden_detail is not None
     assert hidden_detail["hidden"] is True
     assert "input_schema" not in hidden_detail
+
+
+def test_mcp_tool_detail_resolves_legacy_v2_tool_names() -> None:
+    from agent.integrations.mcp import tool_detail
+
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+
+    legacy_detail = tool_detail(registry, "v2_amass_passive")
+    canonical_detail = tool_detail(registry, "amass_passive")
+    stripped_detail = tool_detail(registry, "v2_subfinder_passive")
+
+    assert legacy_detail is not None
+    assert legacy_detail["id"] == "amass_passive"
+    assert legacy_detail == canonical_detail
+    assert stripped_detail is not None
+    assert stripped_detail["id"] == "subfinder_passive"
+    assert tool_detail(registry, "v2_totally_unknown_tool") is None
+
+
+def test_mcp_call_registered_tool_resolves_legacy_v2_tool_name(tmp_path: Path) -> None:
+    config = tmp_path / "lab.yaml"
+    config.write_text(
+        """
+lab:
+  name: test-lab
+run:
+  mode: safe_mode
+  output_dir: REPLACE_OUTPUT
+scope:
+  allowed_hosts: [example.com]
+  denied_hosts: []
+  allow_subnet_targets: false
+llm:
+  provider: deepseek_official
+  base_url: https://api.deepseek.com
+  api_path: /chat/completions
+  model: deepseek-v4-pro
+  auth_env: DEEPSEEK_API_KEY
+""".replace("REPLACE_OUTPUT", (tmp_path / "runs").as_posix()),
+        encoding="utf-8",
+    )
+
+    result = call_registered_tool(
+        config_path=config,
+        tools_path="configs/tool-registry.yaml",
+        tool_id="v2_amass_passive",
+        arguments={"domain": "example.com", "reason": "legacy name resolution test"},
+        execute=False,
+    )
+
+    assert result["isError"] is False
+    nested = result["structuredContent"]
+    assert nested["policy_decision"]["decision"] == "allow"
+    assert nested["output"]["tool_id"] == "amass_passive"
+    assert nested["output"]["status"] == "dry_run"
 
 
 def test_mcp_online_search_bootstrap_tool_returns_cited_direct_http_context(tmp_path: Path, monkeypatch) -> None:

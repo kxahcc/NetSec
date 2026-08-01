@@ -23,7 +23,7 @@ from agent.core.tool_call import (
     tool_call_arguments,
     tool_call_function_name,
 )
-from agent.core.tool_registry import ToolRegistry
+from agent.core.tool_registry import LEGACY_TOOL_ID_ALIASES, ToolRegistry
 from agent.llm.base import LLMProvider, LLMResult, LLMStreamChunk, llm_result_from_stream_chunks, usage_from_result
 from agent.llm.factory import build_provider
 from agent.llm.fallback import FallbackLLMProvider, LLMRoute, llm_route_metadata
@@ -875,7 +875,7 @@ def _run_claimed_task_impl(
                 "请检查角色模型的 provider 配置、API key、base URL 与 fallback chain，然后重试任务。",
                 "Check role model provider configuration, API key, base URL and fallback chain, then retry the task.",
             )
-            failure = _post_tool_loop_turn(
+            _post_tool_loop_turn(
                 client,
                 config,
                 task_path=task_path,
@@ -2174,16 +2174,20 @@ class _TaskToolRuntime:
             candidates.extend(item for item in rows if isinstance(item, dict))
         if tool_id == "tool_detail":
             requested = str(arguments.get("tool_id") or "").strip().lower()
+            requested_ids = _tool_id_lookup_candidates(requested)
             matched = next(
                 (
                     item
                     for item in candidates
-                    if requested
-                    in {
-                        str(item.get("tool_id") or "").lower(),
-                        str(item.get("binary") or "").lower(),
-                        str(item.get("mcp_name") or "").lower(),
-                    }
+                    if any(
+                        requested_form
+                        in {
+                            str(item.get("tool_id") or "").lower(),
+                            str(item.get("binary") or "").lower(),
+                            str(item.get("mcp_name") or "").lower(),
+                        }
+                        for requested_form in requested_ids
+                    )
                 ),
                 None,
             )
@@ -4743,6 +4747,31 @@ def _requested_command_preview(tool_id: str, arguments: dict[str, Any]) -> list[
     return preview
 
 
+def _tool_id_lookup_candidates(requested: str) -> tuple[str, ...]:
+    """Return the id forms to try when matching a model-requested tool.
+
+    Models sometimes remember v1-era capability names (``v2_amass_passive``)
+    even though the current catalog only exposes registry-backed ids. Normalize
+    the request so tool_detail/tool_search resolve those legacy names instead of
+    returning "not found".
+    """
+
+    lowered = str(requested or "").strip().lower()
+    candidates = [lowered]
+    if lowered.startswith("v2_") and len(lowered) > 3:
+        candidates.append(lowered[3:])
+    alias = LEGACY_TOOL_ID_ALIASES.get(lowered)
+    if alias:
+        candidates.append(alias)
+    if lowered.startswith("legacy_") and len(lowered) > 7:
+        candidates.append(lowered[7:])
+    unique: list[str] = []
+    for item in candidates:
+        if item and item not in unique:
+            unique.append(item)
+    return tuple(unique)
+
+
 def _reflection_directive_message(envelope: dict[str, Any], failed_calls: list[dict[str, Any]]) -> dict[str, Any]:
     failures = [
         {
@@ -4754,22 +4783,79 @@ def _reflection_directive_message(envelope: dict[str, Any], failed_calls: list[d
         }
         for item in failed_calls[:8]
     ]
+    recovery_hints = _recovery_hints_for_failed_calls(failures)
     return {
         "role": "user",
         "content": json.dumps(
             {
                 "control": "reflection_required_after_tool_failure",
                 "failed_calls": failures,
+                "recovery_hints": recovery_hints,
                 "instruction": _localized(
                     envelope,
-                    "请根据失败 Observation 调整策略。不要无变化地重复同一工具和参数；应修改参数、换用其他工具、缩小目标，或明确返回阻塞原因。下一步回复中只需给出可审计的调整摘要，不要输出隐藏推理过程。",
-                    "Reflect on the failed observations and change strategy. Do not repeat an identical tool call without a material reason; change parameters, choose another tool, narrow the target, or return a concrete blocker. Report only an auditable adjustment summary, never hidden chain-of-thought.",
+                    (
+                        "请根据失败 Observation 调整策略。不要无变化地重复同一工具和参数；应修改参数、换用其他工具、缩小目标，或明确返回阻塞原因。"
+                        "优先使用本地已注册且授权范围内的工具：被动资产发现用 subfinder_passive / amass_passive，HTTP 指纹用 httpx_probe；"
+                        "不要调用第三方 OSINT 网页接口（如 crt.sh、dnsdumpster、hackertarget、securitytrails 等），它们会被策略拦截。"
+                        "旧版 v2_* 工具名会自动映射到当前注册工具。下一步回复中只需给出可审计的调整摘要，不要输出隐藏推理过程。"
+                    ),
+                    (
+                        "Reflect on the failed observations and change strategy. Do not repeat an identical tool call without a material reason; "
+                        "change parameters, choose another tool, narrow the target, or return a concrete blocker. Prefer local registered tools "
+                        "inside the approved scope: subfinder_passive / amass_passive for passive asset discovery and httpx_probe for HTTP "
+                        "fingerprinting; third-party OSINT web APIs are blocked by scope policy. Legacy v2_* tool ids auto-resolve to current "
+                        "registry tools. Report only an auditable adjustment summary, never hidden chain-of-thought."
+                    ),
                 ),
             },
             ensure_ascii=False,
             default=str,
         ),
     }
+
+
+def _recovery_hints_for_failed_calls(failed_calls: list[dict[str, Any]]) -> list[str]:
+    hints: list[str] = []
+    tool_ids = {str(item.get("tool_id") or "") for item in failed_calls}
+    summaries = " ".join(str(item.get("summary") or "") for item in failed_calls).lower()
+    categories = {str(item.get("failure_category") or "") for item in failed_calls}
+
+    osint_http_tools = {"curl_http_probe", "whatweb_fingerprint", "online_search"}
+    if categories & {"policy_blocked", "scope_drift"} or "outside allowed scope" in summaries or "scope policy" in summaries:
+        hints.append(
+            "Scope policy blocked a request. Use only local registered tools on approved targets: subfinder_passive/amass_passive for "
+            "subdomain discovery, httpx_probe for HTTP fingerprinting. Third-party OSINT web APIs (crt.sh, dnsdumpster, hackertarget, "
+            "securitytrails, public URL lookups) are outside the approved scope and stay blocked."
+        )
+    elif tool_ids & osint_http_tools:
+        hints.append(
+            "The failed HTTP/OSINT tool has local registered equivalents inside scope: httpx_probe for probing, "
+            "subfinder_passive/amass_passive for passive discovery. Do not retry the same external URL set."
+        )
+
+    if any(tool_id.startswith(("v2_", "legacy_")) for tool_id in tool_ids):
+        hints.append(
+            "Legacy v2_*/legacy_* tool names now auto-resolve to current registry ids (for example v2_amass_passive -> amass_passive). "
+            "If a tool still reports unknown, run tool_search with plain keywords (e.g. 'amass passive') and use the returned id."
+        )
+
+    if "dependency_missing" in categories or "capability_not_implemented" in categories:
+        hints.append(
+            "A local dependency or adapter appears missing. Verify availability (tool_detail, kali_bash_status, tool_inventory_query) and "
+            "create a repair action instead of re-issuing the same tool call."
+        )
+
+    if "timeout" in categories or "timed out" in summaries:
+        hints.append(
+            "A tool timed out. Narrow the target set or arguments (single host/domain, fewer ports), raise the tool timeout when the schema "
+            "allows it, and avoid re-issuing the same wide request."
+        )
+
+    if "tool_misuse" in categories:
+        hints.append(
+            "A tool call was rejected for argument/schema reasons. Run tool_detail on the tool to read its exact input schema before retrying."
+        )
+    return hints[:5]
 
 
 def _reflection_outcome_for_model_action(
