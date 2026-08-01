@@ -65,6 +65,7 @@ from netsec_control_plane.model_config import LocalModelConfigStore, ModelProvid
 from netsec_control_plane.stage2_readiness import stage2_ready_assets  # noqa: E402
 from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     MAX_CONTRACT_AUTO_RETRIES,
+    MAX_ARTIFACT_READS,
     AgentWorkerRunnerConfig,
     _TaskToolRuntime,
     _build_task_provider,
@@ -7254,3 +7255,61 @@ def test_target_selection_gate_waits_for_stage1_runtime_generation() -> None:
         actor="agent_framework",
     )
     assert len(created) == 1
+
+
+def test_agent_worker_suppresses_repeated_artifact_reads(tmp_path: Path) -> None:
+    client = TestClient(
+        create_app(
+            store=InMemoryControlPlaneStore(),
+            settings=ServerSettings(host="127.0.0.1", port=8000),
+        )
+    )
+    config_text = (ROOT / "configs" / "runtime.defaults.yaml").read_text(encoding="utf-8")
+    config_path = tmp_path / "runtime.yaml"
+    config_path.write_text(
+        config_text.replace("output_dir: artifacts/runs", f"output_dir: {(tmp_path / 'runs').as_posix()}"),
+        encoding="utf-8",
+    )
+    http = _TestClientJsonHttp(client)
+    task = {
+        "task_id": "task-artifact-read-limit",
+        "engagement_id": "eng-artifact-read-limit",
+        "conversation_id": "conversation-artifact-read-limit",
+        "agent_role": "supervisor",
+        "worker_kind": "supervisor",
+        "metadata": {},
+    }
+    runtime = _TaskToolRuntime(
+        client=http,
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://testserver",
+            engagement_id="eng-artifact-read-limit",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+            execute_tools=False,
+        ),
+        task=task,
+        envelope={"risk_mode": "safe_mode", "response_language": "en-US"},
+    )
+    raw_call = {
+        "id": "call-read-artifact",
+        "type": "function",
+        "function": {
+            "name": "resource_read",
+            "arguments": json.dumps(
+                {
+                    "uri": "netsec://artifacts/runs/aw-x/evidence/schema.json",
+                    "mode": "head",
+                    "reason": "inspect",
+                }
+            ),
+        },
+    }
+
+    statuses: list[str | None] = []
+    for _ in range(MAX_ARTIFACT_READS + 1):
+        _record, envelope_payload, _message = runtime.execute_model_tool_call(raw_call)
+        statuses.append(envelope_payload.get("status"))
+
+    assert statuses[-1] == "repeated_read_suppressed"
+    assert runtime._artifact_read_counts["netsec://artifacts/runs/aw-x/evidence/schema.json"] == MAX_ARTIFACT_READS

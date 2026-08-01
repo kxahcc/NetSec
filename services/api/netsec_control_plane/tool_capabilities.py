@@ -811,8 +811,6 @@ def _registry_capabilities(
     blocked_tool_groups: tuple[str, ...],
     include_hidden: bool,
 ) -> tuple[AgentToolCapability, ...]:
-    if agent_role == "supervisor":
-        return ()
     rows: list[AgentToolCapability] = []
     for tool in registry.list(include_hidden=include_hidden):
         if not _phase_matches(tool.phases, phase_filters):
@@ -912,6 +910,12 @@ def _available_unregistered_capabilities(registry: ToolRegistry, *, max_unregist
 
 
 def _phase_filters(agent_role: AgentToolRole, current_phase: str) -> tuple[str, ...]:
+    if agent_role == "supervisor":
+        # The main agent is the generalist judgement layer: it must see the
+        # full safe Tool Runtime catalog (scope/mode/gates still apply at
+        # execution) instead of a narrow per-phase subset, so a case can run
+        # end-to-end in one loop instead of bouncing between blind workers.
+        return ("*",)
     if agent_role == "web_asset_intelligence":
         if current_phase in {"asset_discovery", "scope_confirmation", "asset_review"}:
             return ("asset_discovery", "scope_confirmation", "target_confirmation", "web_enumeration")
@@ -937,6 +941,8 @@ def _phase_filters(agent_role: AgentToolRole, current_phase: str) -> tuple[str, 
 
 def _phase_matches(tool_phases: tuple[str, ...], phase_filters: tuple[str, ...]) -> bool:
     if not tool_phases:
+        return True
+    if "*" in phase_filters:
         return True
     return bool(set(tool_phases) & set(phase_filters)) or "all" in tool_phases
 

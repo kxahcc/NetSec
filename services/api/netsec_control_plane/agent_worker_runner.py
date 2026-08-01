@@ -124,6 +124,7 @@ class AgentWorkerRunnerConfig:
 
 
 MAX_CONTRACT_AUTO_RETRIES = 3
+MAX_ARTIFACT_READS = 3
 
 
 @dataclass(frozen=True)
@@ -1715,8 +1716,23 @@ class _TaskToolRuntime:
         self.require_human_gate_for = app_config.run.require_human_gate_for
         self.turn_index = 1
         self._consumed_tool_gate_fingerprints: set[str] = set()
+        self._artifact_read_counts: dict[str, int] = {}
         self.knowledge_retrieval_guard = self._initial_knowledge_retrieval_guard()
         self._persist_knowledge_retrieval_guard()
+
+    def _resource_read_uri_for(self, tool_id: str, arguments: dict[str, Any]) -> str:
+        """Return the artifact URI a resource_read (direct or nested) would open."""
+
+        if tool_id == "resource_read":
+            return str(arguments.get("uri") or "").strip()
+        if tool_id == "tool_call":
+            try:
+                nested_tool_id, nested_arguments, _ = normalize_dynamic_tool_call_arguments(arguments)
+            except Exception:
+                return ""
+            if nested_tool_id == "resource_read":
+                return str(nested_arguments.get("uri") or "").strip()
+        return ""
 
     def execute_model_tool_call(
         self,
@@ -1759,7 +1775,31 @@ class _TaskToolRuntime:
                     request_arguments=arguments,
                 )
             else:
-                result = self._call_tool_runtime(tool_id, arguments)
+                read_uri = self._resource_read_uri_for(tool_id, arguments)
+                if read_uri and self._artifact_read_counts.get(read_uri, 0) >= MAX_ARTIFACT_READS:
+                    result = self._synthetic_result(
+                        tool_id="resource_read",
+                        status="repeated_read_suppressed",
+                        summary=_localized(
+                            self.envelope,
+                            (
+                                f"已多次读取 {read_uri}，其内容已包含在上文 Observation 中。"
+                                "请直接执行下一步工具（如 tool_call 调用已注册的工具），不要再重复读取该 artifact。"
+                            ),
+                            (
+                                f"Artifact {read_uri} was already read multiple times and its content is in the "
+                                "observations. Execute the next registered tool directly instead of re-reading it."
+                            ),
+                        ),
+                        stdout={"uri": read_uri, "suppression": "artifact_read_limit"},
+                        stderr="artifact read limit reached; content is already in observations",
+                        command=("tool-runtime", "resource_read", read_uri),
+                        request_arguments=arguments,
+                    )
+                else:
+                    result = self._call_tool_runtime(tool_id, arguments)
+                    if read_uri:
+                        self._artifact_read_counts[read_uri] = self._artifact_read_counts.get(read_uri, 0) + 1
         output = result.output
         observation = ToolObservation(
             tool_id=output.tool_id,
@@ -3248,6 +3288,18 @@ def _initial_messages(*, envelope: dict[str, Any], task: dict[str, Any]) -> list
             ),
             "tool_intent_explicit": True,
         },
+        "execution_policy": {
+            "read_tool_detail_once": (
+                "tool_detail returns the complete schema. After one read, execute the tool directly with tool_call; "
+                "do not re-read the same schema or artifact."
+            ),
+            "prefer_action": (
+                "A case needs real tool executions and real results. Once a tool is confirmed registered and in "
+                "scope, run it instead of reading more metadata. Re-reading the same artifact beyond a small budget "
+                "is rejected by the runtime with a hint to proceed."
+            ),
+            "artifact_read_limit": MAX_ARTIFACT_READS,
+        },
     }
     task_prompt = str(envelope.get("task_prompt") or "").strip()
     if task_prompt:
@@ -4038,6 +4090,20 @@ def _normalize_final_agent_response(
         "agent_final_response_normalized": True,
         "agent_final_node_id": node_id,
     }
+    # Persist any structured case results the model returns, regardless of the
+    # worker kind.  The main agent may produce discoveries, findings and a web
+    # assessment in one comprehensive response; those candidates feed the asset
+    # pipeline instead of being lost because only specialised kinds captured them.
+    if isinstance(parsed.get("asset_discoveries"), list):
+        metadata["asset_discoveries_candidate"] = redact_secrets(parsed["asset_discoveries"])
+    elif isinstance(parsed.get("discoveries"), list):
+        metadata["asset_discoveries_candidate"] = redact_secrets(parsed["discoveries"])
+    if isinstance(parsed.get("candidate_findings"), list):
+        metadata["candidate_findings"] = redact_secrets(parsed["candidate_findings"])
+    if isinstance(parsed.get("web_assessment"), dict):
+        metadata["web_assessment_candidate"] = redact_secrets(parsed["web_assessment"])
+    if isinstance(parsed.get("services"), list):
+        metadata["service_observations"] = redact_secrets(parsed["services"])
     worker_kind = str(task.get("worker_kind") or "")
     skill_refs = _strings(
         (envelope.get("context_refs") or {}).get("skill_refs")
@@ -4814,6 +4880,8 @@ def _failure_category_for_output(output: ToolOutput) -> str | None:
         return None
     if status == "repeated_failure_suppressed":
         return "repeated_failure_suppressed"
+    if status == "repeated_read_suppressed":
+        return "repeated_read_suppressed"
     if status == "not_implemented":
         return "capability_not_implemented"
     text = f"{output.stderr}\n{output.stdout}\n{output.summary}".lower()
@@ -5006,6 +5074,12 @@ def _recovery_hints_for_failed_calls(failed_calls: list[dict[str, Any]]) -> list
     if "tool_misuse" in categories:
         hints.append(
             "A tool call was rejected for argument/schema reasons. Run tool_detail on the tool to read its exact input schema before retrying."
+        )
+    if "repeated_read_suppressed" in categories:
+        hints.append(
+            "The runtime rejected another read of the same artifact because its content is already in the "
+            "observations. Execute the registered tool now with tool_call (for example nmap_scan/subfinder_passive/"
+            "amass_passive/httpx_probe) instead of re-reading metadata."
         )
     return hints[:5]
 

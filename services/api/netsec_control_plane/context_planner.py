@@ -523,6 +523,20 @@ def _required_tool_ids(agent_role: str, current_phase: str) -> tuple[str, ...]:
         "knowledge_verify_citation",
         "knowledge_get_document_metadata",
     )
+    if agent_role == "supervisor":
+        # The main agent executes a case end-to-end: discovery, enumeration,
+        # HTTP fingerprinting and retrieval must all be visible and required.
+        return (
+            *bootstrap,
+            *knowledge_tools,
+            *skill_tools,
+            "subfinder_passive",
+            "amass_passive",
+            "nmap_scan",
+            "httpx_probe",
+            "whatweb_fingerprint",
+            "curl_http_probe",
+        )
     if agent_role == "web_asset_intelligence":
         if current_phase in {"asset_discovery", "scope_confirmation", "asset_review"}:
             # Passive discovery connectors run through the control-plane
