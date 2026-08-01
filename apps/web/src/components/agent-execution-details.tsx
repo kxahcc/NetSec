@@ -36,7 +36,10 @@ export function ToolTurnDetails({ turn, L }: { turn: AgentToolLoopTurnRecord; L:
     const envelope = envelopeForCall(envelopes, call, index);
     const actualCommand = commandText(envelope.command) || toolCommand(call);
     const requestArguments = recordField(envelope.request_arguments) || recordField(call.arguments) || recordField(call.input);
+    const modelIntent = cleanText(String((recordField(requestArguments) || {}).reason || ""));
     const output = cleanText(String(envelope.summary || toolOutputSummary(call) || ""));
+    const resultPreview = cleanText(String(envelope.result_preview || ""));
+    const findings = [...objectArray(envelope.parsed_findings_preview), ...objectArray(envelope.key_facts)].slice(0, 8);
     const artifactUris = artifactRefs(envelope.artifact_refs);
     const evidenceIds = evidenceRefs(envelope.evidence_refs);
     const failureCategory = cleanText(String(envelope.failure_category || envelope.failure_class || ""));
@@ -48,6 +51,13 @@ export function ToolTurnDetails({ turn, L }: { turn: AgentToolLoopTurnRecord; L:
         label: L("conversation.execution.status"),
         children: <Tag color={statusColor(status)}>{statusLabel(status, L)}</Tag>,
       },
+      ...(modelIntent
+        ? [{
+            key: "intent",
+            label: L("conversation.execution.modelIntent"),
+            children: <Typography.Paragraph style={{ marginBlock: 0 }}>{modelIntent}</Typography.Paragraph>,
+          }]
+        : []),
       {
         key: "arguments",
         label: L("conversation.execution.requestArguments"),
@@ -87,6 +97,24 @@ export function ToolTurnDetails({ turn, L }: { turn: AgentToolLoopTurnRecord; L:
       children: (
         <Space orientation="vertical" size={12} style={{ width: "100%" }}>
           <Descriptions size="small" bordered column={1} items={details} />
+          {resultPreview ? (
+            <div>
+              <Typography.Text strong>{L("conversation.execution.resultPreview")}</Typography.Text>
+              <pre className="tool-result-preview">{resultPreview}</pre>
+            </div>
+          ) : null}
+          {findings.length ? (
+            <div>
+              <Typography.Text strong>{L("conversation.execution.parsedFindings")}</Typography.Text>
+              <Space wrap>
+                {findings.map((finding, findingIndex) => (
+                  <Typography.Text code key={`${turn.turn_id}-finding-${index}-${findingIndex}`}>
+                    {compact(JSON.stringify(finding), 160)}
+                  </Typography.Text>
+                ))}
+              </Space>
+            </div>
+          ) : null}
           {output ? (
             <div>
               <Typography.Text strong>{L("conversation.execution.outputSummary")}</Typography.Text>
@@ -124,10 +152,18 @@ export function ToolLifecycleDetails({ metadata, L }: { metadata: Record<string,
   const args = recordField(metadata.arguments_preview);
   const artifacts = stringArray(metadata.artifact_refs);
   const failure = cleanText(String(metadata.failure_category || ""));
+  const modelIntent = cleanText(String(args?.reason || metadata.reason || ""));
   if (!requestedCommand && !actualCommand && !args && metadata.returncode === undefined && !artifacts.length && !failure) {
     return null;
   }
   const items: Array<{ key: string; label: string; children: ReactNode }> = [];
+  if (modelIntent) {
+    items.push({
+      key: "intent",
+      label: L("conversation.execution.modelIntent"),
+      children: <Typography.Paragraph style={{ marginBlock: 0 }}>{modelIntent}</Typography.Paragraph>,
+    });
+  }
   if (args) {
     items.push({
       key: "arguments",

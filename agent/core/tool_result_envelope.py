@@ -10,6 +10,7 @@ from urllib.parse import urlparse
 from pydantic import ValidationError
 
 from agent.core.models import ToolOutput
+from agent.core.redaction import redact_secrets
 from agent.core.run_state import ToolObservation
 from netsec_v2_contracts import (
     EvidenceReference,
@@ -28,6 +29,7 @@ from netsec_v2_contracts import (
 
 MAX_ENVELOPE_FACTS = 8
 MAX_ENVELOPE_FINDINGS = 6
+MAX_RESULT_PREVIEW_CHARS = 1400
 MAX_ENVELOPE_ARTIFACTS = 8
 MAX_ENVELOPE_HINTS = 8
 MAX_PREVIEW_CHARS = 900
@@ -127,6 +129,7 @@ def build_tool_result_envelope(
         status=str(output.status or "unknown"),
         returncode=output.returncode,
         summary=_compact_text(packet.get("summary") or observation.summary or output.summary, limit=1500),
+        result_preview=_result_preview(output),
         key_facts=tuple(_compact_value(item, limit=700) for item in _list(packet.get("key_facts"))[:MAX_ENVELOPE_FACTS] if isinstance(item, dict)),
         parsed_findings_preview=tuple(
             _compact_value(item, limit=700)
@@ -155,6 +158,31 @@ def build_tool_result_envelope(
     )
 
 
+def _result_preview(output: ToolOutput) -> str:
+    """Return a bounded, redacted excerpt of what the tool actually returned.
+
+    The full body stays addressable through artifact refs; this preview exists
+    so operators and the product conversation can see real tool output without
+    opening the artifact. JSON output is compacted for readability.
+    """
+
+    raw = str(output.stdout or output.stderr or output.summary or "").strip()
+    if not raw:
+        return ""
+    try:
+        parsed = json.loads(raw)
+        compacted = json.dumps(redact_secrets(parsed), ensure_ascii=False, indent=2)
+        if len(compacted) > MAX_RESULT_PREVIEW_CHARS:
+            compacted = compacted[:MAX_RESULT_PREVIEW_CHARS].rstrip() + "\n...[preview truncated]"
+        return compacted
+    except (TypeError, ValueError):
+        pass
+    text = str(redact_secrets(raw))
+    if len(text) > MAX_RESULT_PREVIEW_CHARS:
+        text = text[:MAX_RESULT_PREVIEW_CHARS].rstrip() + "\n...[preview truncated]"
+    return text
+
+
 def compact_tool_result_envelope(value: ToolResultEnvelope | dict[str, Any] | None) -> dict[str, Any]:
     """Return the small prompt-facing projection of a tool result envelope."""
 
@@ -170,6 +198,7 @@ def compact_tool_result_envelope(value: ToolResultEnvelope | dict[str, Any] | No
         "status": envelope.get("status"),
         "returncode": envelope.get("returncode"),
         "summary": _compact_text(envelope.get("summary") or "", limit=520),
+        "result_preview": _compact_text(envelope.get("result_preview") or "", limit=600),
         "failure_category": envelope.get("failure_category") or "",
         "failure_class": envelope.get("failure_class") or "",
         "target_binding": _compact_value(envelope.get("target_binding") or {}, limit=500),

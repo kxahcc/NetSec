@@ -463,6 +463,7 @@ class ToolResultEnvelope(ContractModel):
     status: str = Field(min_length=1, max_length=80)
     returncode: int | None = None
     summary: str = Field(default="", max_length=1600)
+    result_preview: str = Field(default="", max_length=2400)
     key_facts: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     parsed_findings_preview: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     analyst_findings: tuple[dict[str, Any], ...] = Field(default_factory=tuple)

@@ -127,6 +127,7 @@ export interface ToolResultEnvelope {
   status: string;
   returncode?: number | null;
   summary: string;
+  result_preview?: string;
   key_facts: Array<Record<string, unknown>>;
   parsed_findings_preview: Array<Record<string, unknown>>;
   analyst_findings: Array<Record<string, unknown>>;
