@@ -68,6 +68,20 @@ def test_still_blocks_unrelated_domain() -> None:
     assert "outside allowed scope" in decision.reasons[0]
 
 
+def test_validate_host_in_scope_allows_subdomain_of_root() -> None:
+    from agent.core.targets import validate_host_in_scope
+
+    scope = Scope(allowed_hosts=("scu.edu.cn",))
+    validate_host_in_scope("www.scu.edu.cn", scope)
+    validate_host_in_scope("api.scu.edu.cn", scope)
+    try:
+        validate_host_in_scope("evil.example.org", scope)
+    except ValueError as exc:
+        assert "outside allowed scope" in str(exc)
+    else:
+        raise AssertionError("unrelated domain must stay out of scope")
+
+
 def test_critical_tool_requires_confirmation() -> None:
     policy = PolicyEngine(Scope(allowed_hosts=("192.168.78.130",)), mode="manual_review")
     tool = _tool("metasploit_exploit", risk="critical", min_mode="manual_review")

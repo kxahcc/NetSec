@@ -137,11 +137,19 @@ def format_candidate_table(candidates: list[TargetCandidate]) -> str:
 def validate_host_in_scope(host: str, scope: Scope) -> None:
     if host in scope.denied_hosts:
         raise ValueError(f"Selected target {host} is explicitly denied.")
+    normalized_host = str(host or "").strip().lower().rstrip(".")
     for allowed in scope.allowed_hosts:
-        if host == allowed:
+        normalized_allowed = str(allowed).strip().lower().rstrip(".")
+        if not normalized_allowed:
+            continue
+        if normalized_host == normalized_allowed:
             return
-        if scope.allow_subnet_targets and "/" in allowed:
-            if ip_address(host) in ip_network(allowed, strict=False):
+        # Root-domain scope covers its subdomains (www.example.com within
+        # example.com), matching PolicyEngine._is_allowed_host.
+        if "." in normalized_allowed and normalized_host.endswith("." + normalized_allowed):
+            return
+        if scope.allow_subnet_targets and "/" in normalized_allowed:
+            if ip_address(normalized_host) in ip_network(normalized_allowed, strict=False):
                 return
     raise ValueError(f"Selected target {host} is outside allowed scope {scope.allowed_hosts}.")
 
