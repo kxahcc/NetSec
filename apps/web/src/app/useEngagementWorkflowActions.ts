@@ -1,4 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
 
 import { api, setApiBase as persistApiBase } from "../api";
 import { netsecQueryKeys } from "../product/query-keys";
@@ -64,6 +65,54 @@ export function useEngagementWorkflowActions({
   loadHostRunRecovery: (engagementId?: string, runId?: string) => Promise<void>;
   setActiveWorkspace: (workspace: WorkspaceId) => void;
 }) {
+  const [planningStream, setPlanningStream] = useState<{ active: boolean; text: string }>({
+    active: false,
+    text: "",
+  });
+  const planningStreamRef = useRef({ active: false, text: "" });
+  const planningTimerRef = useRef<number | null>(null);
+  const planningStreamIdRef = useRef("");
+
+  function stopPlanningStream() {
+    if (planningTimerRef.current !== null) {
+      window.clearInterval(planningTimerRef.current);
+      planningTimerRef.current = null;
+    }
+    planningStreamIdRef.current = "";
+    planningStreamRef.current = { active: false, text: "" };
+    setPlanningStream({ active: false, text: "" });
+  }
+
+  async function pollIntakePlanStream(streamId: string) {
+    planningStreamIdRef.current = streamId;
+    planningStreamRef.current = { active: true, text: "" };
+    setPlanningStream({ active: true, text: "" });
+    let after = 0;
+    const tick = async () => {
+      try {
+        const tail = await api.operatorIntakePlanStream(streamId, after);
+        if (planningStreamIdRef.current !== streamId) return;
+        if (tail.seq > after) {
+          after = tail.seq;
+          if (tail.text) {
+            planningStreamRef.current = {
+              active: true,
+              text: planningStreamRef.current.text + tail.text,
+            };
+            setPlanningStream(planningStreamRef.current);
+          }
+        }
+      } catch {
+        // Transient stream fetch failures are non-fatal; keep polling.
+      }
+    };
+    await tick();
+    if (planningStreamIdRef.current !== streamId) return;
+    planningTimerRef.current = window.setInterval(() => void tick(), 350);
+  }
+
+  useEffect(() => () => stopPlanningStream(), []);
+
   const {
     apiBaseDraft,
     setApiBaseState,
@@ -330,6 +379,47 @@ export function useEngagementWorkflowActions({
     setNotice(L("generated.conversationArchivedTheEngagementMissionsAndAuditHistoryRemainAvailable"));
   }
 
+  async function deleteConversation(conversation: AgentConversationSummary) {
+    await api.deleteEngagement(conversation.engagement_id, "operator", "delete engagement from Web UI");
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.conversations, exact: true }),
+      queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.missions, exact: true }),
+      queryClient.invalidateQueries({
+        queryKey: netsecQueryKeys.engagement.conversations(conversation.engagement_id),
+        exact: true,
+      }),
+      queryClient.invalidateQueries({
+        queryKey: netsecQueryKeys.engagement.missions(conversation.engagement_id),
+        exact: true,
+      }),
+      queryClient.invalidateQueries({
+        queryKey: netsecQueryKeys.engagement.runtime(conversation.engagement_id),
+        exact: true,
+      }),
+    ]);
+    if (localState.selectedConversationId === conversation.conversation_id) {
+      await startNewConversation();
+    }
+    setNotice(L("generated.conversationDeleted"));
+  }
+
+  async function restoreConversation(conversation: AgentConversationSummary) {
+    await api.restoreConversation(conversation.conversation_id, "operator", "restore conversation from Web UI");
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.conversations, exact: true }),
+      queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.missions, exact: true }),
+      queryClient.invalidateQueries({
+        queryKey: netsecQueryKeys.engagement.conversations(conversation.engagement_id),
+        exact: true,
+      }),
+      queryClient.invalidateQueries({
+        queryKey: netsecQueryKeys.engagement.missions(conversation.engagement_id),
+        exact: true,
+      }),
+    ]);
+    setNotice(L("generated.conversationRestored"));
+  }
+
   function saveApiBase() {
     const nextBase = persistApiBase(apiBaseDraft);
     setApiBaseState(nextBase);
@@ -387,12 +477,20 @@ export function useEngagementWorkflowActions({
   }
 
   async function planOperatorIntake() {
-    const payload = (await api.planOperatorIntake(
+    const streamId =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `intake-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const payloadPromise = api.planOperatorIntake(
       buildOperatorIntakeRequest({
         form: intakeForm,
         responseLanguage,
+        streamId,
       }),
-    )) as OperatorIntakePlan;
+    ) as Promise<OperatorIntakePlan>;
+    void pollIntakePlanStream(streamId);
+    const payload = await payloadPromise;
+    stopPlanningStream();
     setOperatorIntakePlan(payload);
     setIntakeForm((current) => ({
       ...current,
@@ -669,6 +767,9 @@ export function useEngagementWorkflowActions({
     selectMission,
     decideActionRequest,
     archiveConversation,
+    deleteConversation,
+    restoreConversation,
+    planningStream,
     saveApiBase,
     afterMutation,
     planOperatorIntake,

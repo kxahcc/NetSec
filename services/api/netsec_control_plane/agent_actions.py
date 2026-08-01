@@ -203,6 +203,18 @@ def _runtime_worker_report_action_candidate(
     status = str(report_event.payload.get("status") or task.status)
     blockers = _string_tuple(report_event.payload.get("blockers")) or task.blockers
     metadata = _dict_value(report_event.payload.get("metadata"))
+    failure_attribution = _dict_value(metadata.get("failure_attribution"))
+    failure_category = str(
+        metadata.get("failure_category")
+        or metadata.get("blocker_category")
+        or failure_attribution.get("category")
+        or ""
+    ).strip().lower()
+    # Operator pause and worker stop are deliberate, non-failure boundaries.
+    # They must never turn into a "needs your confirmation" repair gate; the
+    # conversation Continue action resumes the session directly.
+    if failure_category in {"operator_pause", "worker_stop"}:
+        return None
     # The explicit Host startup gate is represented by an ActionRequest.  A
     # worker heartbeat that records "waiting_user" while that gate is pending
     # must not create a second, failure-style repair candidate; doing so makes

@@ -922,14 +922,18 @@ def _selection_refs(
 
 def _conversation_archived(events: tuple[AgentEvent, ...], conversation_id: str, runtime_session_id: str) -> bool:
     for event in reversed(events):
-        if event.event_type not in {"conversation.archived", "agent_runtime.session_archived"}:
+        if event.event_type not in {
+            "conversation.archived",
+            "conversation.restored",
+            "agent_runtime.session_archived",
+        }:
             continue
         payload_conversation_id = str(event.payload.get("conversation_id") or event.conversation_id or "")
         payload_session_id = str(event.payload.get("session_id") or "")
         if conversation_id and payload_conversation_id == conversation_id:
-            return True
+            return event.event_type != "conversation.restored"
         if runtime_session_id and payload_session_id == runtime_session_id:
-            return True
+            return event.event_type != "conversation.restored"
     return False
 
 

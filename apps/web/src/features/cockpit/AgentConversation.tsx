@@ -48,6 +48,7 @@ export function AgentConversation({
   toolLoop,
   events,
   advancedSlot,
+  planningStream,
   onOpenWorkspace,
   onPause,
   onContinue,
@@ -79,6 +80,7 @@ export function AgentConversation({
   toolLoop: AgentToolLoopHistoryResponse | null;
   events: AgentEvent[];
   advancedSlot?: ReactNode;
+  planningStream?: { active: boolean; text: string };
   onOpenWorkspace: (workspace: string) => void;
   onPause: () => void;
   onContinue: (message?: string) => void;
@@ -150,6 +152,21 @@ export function AgentConversation({
         {!restoringConversation && turns.map((turn) => (
           <ConversationBubble key={turn.id} turn={turn} L={L} />
         ))}
+        {!restoringConversation && planningStream?.active ? (
+          <ConversationBubble
+            key="live-planning"
+            turn={{
+              id: "live-planning",
+              role: "agent",
+              title: L("generated.livePlanningTitle"),
+              body: planningStream.text || L("generated.livePlanningWaiting"),
+              time: undefined,
+              tone: "ready",
+              tags: [],
+            }}
+            L={L}
+          />
+        ) : null}
         {!restoringConversation && taskCreated ? (
           <AgentExecutionActivity
             L={L}

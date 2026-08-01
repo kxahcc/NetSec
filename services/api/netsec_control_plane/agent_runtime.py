@@ -221,6 +221,7 @@ class AgentRuntimeTaskCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     agent_role: AgentRuntimeRole
+    status: AgentRuntimeTaskStatus = "ready"
     mission_id: str = Field(default="", max_length=160)
     conversation_id: str = Field(default="", max_length=180)
     graph_run_id: str = Field(default="", max_length=180)
@@ -641,7 +642,10 @@ def task_from_create_request(
         agent_role=role,
         title=request.title,
         objective=request.objective,
-        status="planned",
+        # Honor the explicit requested status.  Operator/agent-work paths pass
+        # ``ready`` so the embedded Worker can claim tasks; graph/materializer
+        # and queue paths keep the historical ``planned`` default.
+        status=request.status if "status" in request.model_fields_set else "planned",
         phase=request.phase or current_phase,
         worker_kind=worker_kind,
         parent_task_id=request.parent_task_id,

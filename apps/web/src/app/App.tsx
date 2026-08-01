@@ -90,6 +90,7 @@ export default function App() {
     selectConversation,
     selectMission,
     archiveConversation,
+    deleteConversation,
   } = engagementWorkflowActions;
 
   const eventFeedEngagementId = remoteState.engagements.some(
@@ -197,6 +198,9 @@ export default function App() {
       }
       onArchiveConversation={(conversation) =>
         void runAction(() => archiveConversation(conversation), L("generated.archiveConversationFailed"))
+      }
+      onDeleteConversation={(conversation) =>
+        void runAction(() => deleteConversation(conversation), L("generated.deleteConversationFailed"))
       }
       onRefresh={() =>
         currentEngagementId

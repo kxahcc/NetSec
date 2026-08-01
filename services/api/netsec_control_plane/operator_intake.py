@@ -61,6 +61,7 @@ class OperatorIntakeRequest(BaseModel):
     deep_test_target_budget: int | None = Field(default=None, ge=0, le=100)
     response_language: ResponseLanguage = "en-US"
     explicit_targets: tuple[str, ...] = Field(default_factory=tuple, max_length=100)
+    stream_id: str | None = Field(default=None, min_length=1, max_length=160)
 
     @field_validator("message")
     @classmethod

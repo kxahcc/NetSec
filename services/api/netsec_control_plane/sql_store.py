@@ -15,6 +15,7 @@ from sqlalchemy import (
     Table,
     UniqueConstraint,
     create_engine,
+    delete,
     inspect,
     select,
     text,
@@ -52,6 +53,7 @@ from .store import (
     AssetApprovalResult,
     AssetIngestionResult,
     ControlPlaneStore,
+    EngagementDeleteResult,
     EngagementRecord,
     InMemoryControlPlaneStore,
     QuotaAdjustmentResult,
@@ -222,6 +224,44 @@ class SqlControlPlaneStore:
     def get_engagement(self, engagement_id: str) -> EngagementRecord:
         with self.engine.begin() as conn:
             return self._get_engagement(conn, engagement_id)
+
+    def delete_engagement(
+        self,
+        engagement_id: str,
+        *,
+        actor_id: str = "operator",
+        reason: str = "",
+    ) -> EngagementDeleteResult:
+        del actor_id, reason
+        with self.engine.begin() as conn:
+            self._get_engagement(conn, engagement_id)
+            event_count = conn.execute(
+                delete(events).where(events.c.engagement_id == engagement_id)
+            ).rowcount or 0
+            asset_count = conn.execute(
+                delete(assets).where(assets.c.engagement_id == engagement_id)
+            ).rowcount or 0
+            approval_count = conn.execute(
+                delete(approval_decisions).where(approval_decisions.c.engagement_id == engagement_id)
+            ).rowcount or 0
+            host_run_count = conn.execute(
+                delete(host_runs).where(host_runs.c.engagement_id == engagement_id)
+            ).rowcount or 0
+            web_assessment_count = conn.execute(
+                delete(web_assessments).where(web_assessments.c.engagement_id == engagement_id)
+            ).rowcount or 0
+            engagement_count = conn.execute(
+                delete(engagements).where(engagements.c.engagement_id == engagement_id)
+            ).rowcount or 0
+        return EngagementDeleteResult(
+            engagement_id=engagement_id,
+            deleted=engagement_count > 0,
+            event_count=event_count,
+            asset_count=asset_count,
+            approval_count=approval_count,
+            host_run_count=host_run_count,
+            web_assessment_count=web_assessment_count,
+        )
 
     def ingest_discovered_assets(
         self,

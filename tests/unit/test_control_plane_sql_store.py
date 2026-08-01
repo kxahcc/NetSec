@@ -122,6 +122,34 @@ def test_sql_store_persists_assets_approvals_and_events() -> None:
         store.engine.dispose()
 
 
+def test_sql_store_delete_engagement_removes_all_rows() -> None:
+    with disposable_sqlite_path() as database_path:
+        database_url = sqlite_url(database_path)
+        store = SqlControlPlaneStore(database_url)
+        engagement = store.create_engagement(
+            EngagementCreateRequest(engagement_id="eng-sql-delete-1", root_domains=("example.test",))
+        )
+        store.ingest_discovered_assets(
+            engagement.engagement_id,
+            (
+                DiscoveredAsset(
+                    asset_type=AssetType.ROOT_DOMAIN,
+                    value="example.test",
+                    source_id="scope-1",
+                    source_type="operator_scope",
+                ),
+            ),
+        )
+
+        result = store.delete_engagement(engagement.engagement_id, actor_id="operator", reason="test cleanup")
+
+        assert result.deleted is True
+        assert result.asset_count == 1
+        assert result.event_count >= 1
+        assert store.list_engagements() == ()
+        store.engine.dispose()
+
+
 def test_sql_store_persists_quota_adjustments() -> None:
     with disposable_sqlite_path() as database_path:
         database_url = sqlite_url(database_path)

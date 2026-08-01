@@ -64,6 +64,7 @@ export function AgentConversationConsole({
   events,
   advancedSlot,
   debugSlot,
+  planningStream,
   onOpenWorkspace,
   onPrepareHandoff,
   onRefresh,
@@ -110,6 +111,7 @@ export function AgentConversationConsole({
   events: AgentEvent[];
   advancedSlot?: ReactNode;
   debugSlot?: ReactNode;
+  planningStream?: { active: boolean; text: string };
   onOpenWorkspace: (workspace: string) => void;
   onPrepareHandoff?: (assetIds: string[]) => void;
   onRefresh: () => void;
@@ -302,6 +304,7 @@ export function AgentConversationConsole({
           toolLoop={visibleToolLoop}
           events={visibleEvents}
           advancedSlot={advancedSlot}
+          planningStream={planningStream}
           onOpenWorkspace={onOpenWorkspace}
           onPause={onPause}
           onContinue={onContinue}

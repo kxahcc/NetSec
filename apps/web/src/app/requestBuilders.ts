@@ -554,9 +554,11 @@ export function buildConversationMemoryQuery({
 export function buildOperatorIntakeRequest({
   form,
   responseLanguage,
+  streamId,
 }: {
   form: OperatorIntakeForm;
   responseLanguage: string;
+  streamId?: string;
 }): OperatorIntakeRequest {
   return {
     message: form.message,
@@ -572,6 +574,7 @@ export function buildOperatorIntakeRequest({
     max_knowledge_hits: 6,
     max_skill_recommendations: 6,
     response_language: responseLanguage,
+    ...(streamId ? { stream_id: streamId } : {}),
   };
 }
 

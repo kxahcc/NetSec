@@ -2309,7 +2309,7 @@ def test_control_plane_api_controls_runtime_session_and_rejects_internal_worker_
     paused_queued = next(item for item in paused_payload["snapshot"]["tasks"] if item["task_id"] == queued_task_id)
     assert paused_in_flight["status"] == "running"
     assert paused_in_flight["lease"]["status"] == "active"
-    assert paused_queued["status"] == "planned"
+    assert paused_queued["status"] in {"ready", "planned"}
 
     claim_while_paused = client.post(
         f"/engagements/{engagement_id}/agent-runtime/tasks:claim-next",
@@ -2344,7 +2344,7 @@ def test_control_plane_api_controls_runtime_session_and_rejects_internal_worker_
     continued_queued = next(item for item in continued_payload["snapshot"]["tasks"] if item["task_id"] == queued_task_id)
     assert continued_in_flight["status"] == "running"
     assert continued_in_flight["lease"]["status"] == "active"
-    assert continued_queued["status"] == "planned"
+    assert continued_queued["status"] in {"ready", "planned"}
 
     claim_after_continue = client.post(
         f"/engagements/{engagement_id}/agent-runtime/tasks:claim-next",
@@ -3010,6 +3010,166 @@ def test_control_plane_api_model_stream_tail_roundtrip() -> None:
     assert tail.json()["text"] == "hello world"
     assert tail.json()["done"] is True
     assert tail.json()["seq"] == 3
+
+
+def test_control_plane_api_deletes_engagement_and_cancels_runtime_tasks() -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store, settings=ServerSettings(host="127.0.0.1", port=8000)))
+    store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-delete-api-1", root_domains=("example.test",))
+    )
+    created = client.post(
+        "/engagements/eng-delete-api-1/agent-runtime/tasks",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "worker_kind": "web_surface",
+            "title": "Delete me",
+            "objective": "Verify engagement deletion cancels runtime tasks.",
+            "actor_id": "operator",
+        },
+    )
+    assert created.status_code == 200
+    task_id = created.json()["task"]["task_id"]
+
+    response = client.delete("/engagements/eng-delete-api-1?actor_id=operator&reason=test cleanup")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["deleted"] is True
+    assert task_id in payload["cancelled_task_ids"]
+    assert any("supervisor" in item for item in payload["cancelled_task_ids"])
+    assert payload["event_count"] >= 1
+    assert client.get("/engagements").json()["engagements"] == []
+
+    missing = client.delete("/engagements/eng-delete-api-1")
+    assert missing.status_code == 400
+
+
+def test_control_plane_api_operator_task_is_claimable_without_include_planned() -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store, settings=ServerSettings(host="127.0.0.1", port=8000)))
+    store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-claimable-1", root_domains=("example.test",))
+    )
+    created = client.post(
+        "/engagements/eng-claimable-1/agent-runtime/tasks",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "worker_kind": "web_surface",
+            "title": "Claimable task",
+            "objective": "The embedded worker must be able to claim operator-created tasks.",
+            "actor_id": "operator",
+        },
+    )
+    assert created.status_code == 200
+    assert created.json()["task"]["status"] == "ready"
+
+    claim = client.post(
+        "/engagements/eng-claimable-1/agent-runtime/tasks:claim-next",
+        json={
+            "execution_owner": "agent_worker",
+            "worker_id": "worker-claim-1",
+            "holder_id": "holder-claim-1",
+            "ttl_seconds": 300,
+            "include_planned": False,
+            "actor_id": "operator",
+            "note": "embedded worker claimability check",
+        },
+    )
+    assert claim.status_code == 200
+    assert claim.json()["claimed"] is True
+
+
+def test_control_plane_api_operator_pause_does_not_create_repair_gate() -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store, settings=ServerSettings(host="127.0.0.1", port=8000)))
+    store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-pause-gate-1", root_domains=("example.test",))
+    )
+    created = client.post(
+        "/engagements/eng-pause-gate-1/agent-runtime/tasks",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "worker_kind": "web_surface",
+            "title": "Pause gate",
+            "objective": "Operator pause must not become a repair gate.",
+            "actor_id": "operator",
+        },
+    )
+    task_id = created.json()["task"]["task_id"]
+    reported = client.post(
+        f"/engagements/eng-pause-gate-1/agent-runtime/tasks/{task_id}:worker-report",
+        json={
+            "actor_id": "agent_worker",
+            "worker_id": "worker-pause-1",
+            "holder_id": "holder-pause-1",
+            "status": "deferred",
+            "summary": "Operator paused the session at a safe boundary.",
+            "next_action": "Continue when ready.",
+            "blockers": ["operator_pause"],
+            "metadata": {
+                "failure_category": "operator_pause",
+                "failure_attribution": {"category": "operator_pause"},
+            },
+            "release_lease": True,
+        },
+    )
+    assert reported.status_code == 200
+    events = client.get("/engagements/eng-pause-gate-1/events").json()["events"]
+    assert not any(event["event_type"] == "agent_action.candidates_created" for event in events)
+
+
+def test_control_plane_api_archive_restore_syncs_mission_and_conversation_lists() -> None:
+    model_store = LocalModelConfigStore(ModelProviderDefaults(), environ={})
+    client = TestClient(create_app(model_config_store=model_store))
+    committed = client.post(
+        "/operator-intake:commit",
+        json={
+            "message": "Authorized web assessment for archive.test",
+            "engagement_id": "eng-archive-restore-1",
+            "seed_candidate_assets": False,
+            "run_initial_discovery": False,
+            "wait_for_graph": False,
+        },
+    )
+    assert committed.status_code == 200
+
+    conversations = client.get("/agent-conversations").json()["conversations"]
+    assert len(conversations) == 1
+    assert len(client.get("/missions").json()["missions"]) == 1
+    conversation_id = conversations[0]["conversation_id"]
+
+    archived = client.delete(f"/conversations/{conversation_id}?actor_id=operator&reason=cleanup")
+    assert archived.status_code == 200
+    assert archived.json()["archived"] is True
+    assert client.get("/agent-conversations").json()["conversations"] == []
+    assert client.get("/missions").json()["missions"] == []
+    archived_list = client.get("/agent-conversations?include_archived=true").json()["conversations"]
+    assert [item["conversation_id"] for item in archived_list] == [conversation_id]
+
+    restored = client.post(f"/conversations/{conversation_id}:restore?actor_id=operator&reason=restore")
+    assert restored.status_code == 200
+    assert restored.json()["restored"] is True
+    assert len(client.get("/agent-conversations").json()["conversations"]) == 1
+    assert len(client.get("/missions").json()["missions"]) == 1
+
+
+def test_control_plane_api_intake_plan_stream_tail_endpoint() -> None:
+    model_store = LocalModelConfigStore(ModelProviderDefaults(), environ={})
+    client = TestClient(create_app(model_config_store=model_store))
+    planned = client.post(
+        "/operator-intake:plan",
+        json={
+            "message": "Authorized web assessment for stream.test",
+            "stream_id": "intake-plan-stream-1",
+        },
+    )
+    assert planned.status_code == 200
+    tail = client.get("/operator-intake:plan/stream?stream_id=intake-plan-stream-1&after=0")
+    assert tail.status_code == 200
+    assert tail.json()["execution_id"] == "intake-plan-stream-1"
+    assert tail.json()["done"] is False
+    assert tail.json()["text"] == ""
 
 
 def test_control_plane_api_does_not_materialize_or_claim_projection_only_runtime_plan() -> None:

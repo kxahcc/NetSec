@@ -34,7 +34,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from agent.core.config import apply_network_context_environment, apply_runtime_environment, load_app_config
 from agent.core.models import LLMConfig
-from agent.llm.base import usage_from_result
+from agent.llm.base import LLMResult, LLMStreamChunk, llm_result_from_stream_chunks, usage_from_result
 from agent.llm.factory import build_provider
 from agent.llm.fallback import llm_route_metadata
 from agent.llm.litellm_provider import litellm_api_base, litellm_custom_provider, litellm_model_name
@@ -454,6 +454,29 @@ class EngagementResponse(BaseModel):
     engagement_id: str
     scope_snapshot: ScopePolicySnapshot
     created_at: datetime
+
+
+class EngagementDeleteResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal["netsec.engagement_delete/1"] = "netsec.engagement_delete/1"
+    engagement_id: str
+    deleted: bool
+    cancelled_task_ids: tuple[str, ...] = Field(default_factory=tuple)
+    event_count: int = 0
+    asset_count: int = 0
+    approval_count: int = 0
+    host_run_count: int = 0
+    web_assessment_count: int = 0
+
+
+class ConversationRestoreResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal["netsec.conversation_restore/1"] = "netsec.conversation_restore/1"
+    conversation_id: str
+    engagement_id: str
+    restored: bool = True
 
 
 class AgentFrameworkOverviewResponse(BaseModel):
@@ -2331,6 +2354,9 @@ def _build_operator_intake_plan_for_control_plane(
     model_config_store: LocalModelConfigStore,
     skill_registry: SkillRegistry,
     knowledge_catalog_store: KnowledgeCatalogStore,
+    stream_id: str | None = None,
+    stream_store: dict[str, deque[dict[str, Any]]] | None = None,
+    stream_lock: Any | None = None,
 ) -> OperatorIntakePlan:
     try:
         role_profiles = model_config_store.list_role_statuses()
@@ -2349,11 +2375,22 @@ def _build_operator_intake_plan_for_control_plane(
         model_roles=role_profiles,
         approved_skill_names=tuple(skill.name for skill in approved_skills),
         knowledge_source_count=len(knowledge_entries),
-        llm_router=_build_llm_intake_router_from_model_config(model_config_store),
+        llm_router=_build_llm_intake_router_from_model_config(
+            model_config_store,
+            stream_id=stream_id,
+            stream_store=stream_store,
+            stream_lock=stream_lock,
+        ),
     )
 
 
-def _build_llm_intake_router_from_model_config(model_config_store: LocalModelConfigStore) -> LLMIntakeRouter | None:
+def _build_llm_intake_router_from_model_config(
+    model_config_store: LocalModelConfigStore,
+    *,
+    stream_id: str | None = None,
+    stream_store: dict[str, deque[dict[str, Any]]] | None = None,
+    stream_lock: Any | None = None,
+) -> LLMIntakeRouter | None:
     try:
         role = model_config_store.get_role_status("supervisor")
     except ValueError:
@@ -2375,30 +2412,68 @@ def _build_llm_intake_router_from_model_config(model_config_store: LocalModelCon
         )
     )
 
+    def _intake_messages(prompt: str, schema_hint: dict[str, Any]) -> list[dict[str, Any]]:
+        return [
+            {
+                "role": "system",
+                "content": (
+                    "You are a NetSec Agent V2 intake supervisor. "
+                    "Return strict JSON only; do not include markdown."
+                ),
+            },
+            {
+                "role": "user",
+                "content": prompt
+                + "\n\nSchema hint:\n"
+                + json.dumps(schema_hint, ensure_ascii=False, sort_keys=True),
+            },
+        ]
+
     def _provider_chat(prompt: str, schema_hint: dict[str, Any]) -> dict[str, Any]:
         with _temporary_model_provider_environment(environ):
             result = provider.chat(
-                messages=[
-                    {
-                        "role": "system",
-                        "content": (
-                            "You are a NetSec Agent V2 intake supervisor. "
-                            "Return strict JSON only; do not include markdown."
-                        ),
-                    },
-                    {
-                        "role": "user",
-                        "content": prompt
-                        + "\n\nSchema hint:\n"
-                        + json.dumps(schema_hint, ensure_ascii=False, sort_keys=True),
-                    },
-                ],
+                messages=_intake_messages(prompt, schema_hint),
                 temperature=role.temperature if role.temperature is not None else 0.1,
             )
         content = str(result.message.get("content") or "")
         return _load_json_object_from_model_content(content)
 
+    def _forward_intake_stream(text: str, done: bool) -> None:
+        if not stream_id or stream_store is None or stream_lock is None:
+            return
+        key = f"intake:{stream_id}"
+        with stream_lock:
+            entries = stream_store.setdefault(key, deque())
+            seq = (entries[-1]["seq"] + 1) if entries else 1
+            entries.append({"seq": seq, "turn_index": 1, "text": text, "done": done})
+            while len(entries) > 200:
+                entries.popleft()
+
     def call(prompt: str, schema_hint: dict[str, Any]) -> dict[str, Any]:
+        stream_fn = getattr(provider, "chat_stream", None)
+        if stream_id and stream_store is not None and stream_lock is not None and callable(stream_fn):
+            chunks: list[LLMStreamChunk] = []
+            result: LLMResult | None = None
+            pending: list[str] = []
+            for chunk in stream_fn(
+                messages=_intake_messages(prompt, schema_hint),
+                temperature=role.temperature if role.temperature is not None else 0.1,
+            ):
+                chunks.append(chunk)
+                if chunk.result is not None:
+                    result = chunk.result
+                if chunk.reasoning or chunk.content:
+                    pending.append(chunk.reasoning or chunk.content)
+                    if len("".join(pending)) >= 96:
+                        _forward_intake_stream("".join(pending), False)
+                        pending = []
+                if chunk.done:
+                    break
+            _forward_intake_stream("".join(pending), True)
+            if result is None:
+                result = llm_result_from_stream_chunks(chunks)
+            content = str(result.message.get("content") or "")
+            return _load_json_object_from_model_content(content)
         # Intake planning is a small structured classification call.  A hard
         # timeout keeps the Web "planning" spinner from hanging for the full
         # provider timeout when the model route is slow; route_operator_intake
@@ -2712,6 +2787,20 @@ def create_app(
     model_stream_lock = threading.RLock()
     _MODEL_STREAM_ENTRY_LIMIT = 400
     _MODEL_STREAM_KEY_LIMIT = 200
+
+    def _model_stream_tail(key: str, after: int) -> dict[str, Any]:
+        with model_stream_lock:
+            entries = list(model_stream_store.get(key, ()))
+        tail_entries = [entry for entry in entries if entry["seq"] > after]
+        seq = entries[-1]["seq"] if entries else 0
+        turn_index = entries[-1]["turn_index"] if entries else 0
+        return {
+            "seq": seq,
+            "turn_index": turn_index,
+            "text": "".join(str(entry.get("text") or "") for entry in tail_entries),
+            "done": bool(entries and entries[-1].get("done")),
+        }
+
     daemon_host = active_settings.host if active_settings.host in {"127.0.0.1", "localhost"} else "127.0.0.1"
     agent_worker_daemon = (
         AgentWorkerDaemon(
@@ -3324,6 +3413,19 @@ def create_app(
                 return engagement.engagement_id, conversation, projection
         raise ValueError(f"unknown conversation {conversation_id}")
 
+    def _visible_mission_list(engagement_id: str):
+        projection = current_mission_projection(engagement_id)
+        archived_conversation_ids = {
+            conversation.conversation_id
+            for conversation in projection.conversations
+            if conversation.archived
+        }
+        return tuple(
+            mission
+            for mission in projection.missions
+            if str(mission.primary_conversation_id or "") not in archived_conversation_ids
+        )
+
     @app.get("/agent-conversations", response_model=AgentConversationListResponse)
     def list_agent_conversations(
         include_archived: bool = Query(default=False),
@@ -3351,7 +3453,7 @@ def create_app(
         missions = tuple(
             mission
             for engagement in active_store.list_engagements()
-            for mission in current_mission_projection(engagement.engagement_id).missions
+            for mission in _visible_mission_list(engagement.engagement_id)
         )
         return MissionListResponse(
             missions=tuple(sorted(missions, key=lambda item: (item.updated_at, item.created_at), reverse=True))
@@ -3359,7 +3461,20 @@ def create_app(
 
     @app.get("/engagements/{engagement_id}/missions", response_model=MissionListResponse)
     def list_engagement_missions(engagement_id: str) -> MissionListResponse:
-        return MissionListResponse(missions=current_mission_projection(engagement_id).missions)
+        def _visible_mission_list_for_engagement():
+            projection = current_mission_projection(engagement_id)
+            archived_conversation_ids = {
+                conversation.conversation_id
+                for conversation in projection.conversations
+                if conversation.archived
+            }
+            return tuple(
+                mission
+                for mission in projection.missions
+                if str(mission.primary_conversation_id or "") not in archived_conversation_ids
+            )
+
+        return MissionListResponse(missions=_visible_mission_list_for_engagement())
 
     @app.get(
         "/engagements/{engagement_id}/missions/{mission_id}",
@@ -3491,6 +3606,43 @@ def create_app(
             "conversation": updated.model_dump(mode="json"),
             "event": event.model_dump(mode="json"),
         }
+
+    @app.post("/conversations/{conversation_id}:restore", response_model=ConversationRestoreResponse)
+    def restore_product_conversation(
+        conversation_id: str,
+        actor_id: str = Query(default="operator", min_length=1, max_length=120),
+        reason: str = Query(default="restore conversation from Web UI", max_length=800),
+    ) -> ConversationRestoreResponse:
+        engagement_id, conversation, projection = locate_conversation(conversation_id)
+        graph_run = next(
+            (
+                item
+                for item in projection.graph_runs
+                if item.conversation_id == conversation_id
+                and item.graph_run_id == (conversation.active_graph_run_id or item.graph_run_id)
+            ),
+            None,
+        )
+        active_store.append_event(
+            engagement_id,
+            event_type="conversation.restored",
+            actor=actor_id,
+            run_id=graph_run.host_run_id if graph_run is not None else None,
+            mission_id=conversation.mission_id,
+            conversation_id=conversation.conversation_id,
+            graph_run_id=conversation.active_graph_run_id,
+            payload={
+                "schema_version": "netsec.conversation_restore/1",
+                "conversation_id": conversation.conversation_id,
+                "session_id": conversation.runtime_session_id,
+                "reason": reason,
+            },
+        )
+        return ConversationRestoreResponse(
+            conversation_id=conversation_id,
+            engagement_id=engagement_id,
+            restored=True,
+        )
 
     @app.get("/conversations/{conversation_id}/action-requests", response_model=ActionRequestListResponse)
     def list_conversation_action_requests(conversation_id: str) -> ActionRequestListResponse:
@@ -5215,6 +5367,14 @@ def create_app(
             current_phase=flow_state.current_phase,
             request=request,
         )
+        snapshot = current_engagement_agent_runtime(engagement_id)
+        session_has_active_task = any(
+            item.session_id == task.session_id
+            and item.lease is not None
+            and item.lease.status == "active"
+            for item in snapshot.tasks
+        )
+        task = task.model_copy(update={"status": "planned" if session_has_active_task else "ready"})
         event = active_store.append_event(
             engagement_id,
             event_type="agent_runtime.task_created",
@@ -7533,9 +7693,29 @@ def create_app(
             model_config_store=active_model_config_store,
             skill_registry=active_skill_registry,
             knowledge_catalog_store=active_knowledge_catalog_store,
+            stream_id=request.stream_id,
+            stream_store=model_stream_store,
+            stream_lock=model_stream_lock,
         )
         cache_operator_intake_plan(request, plan)
         return plan
+
+    @app.get("/operator-intake:plan/stream", response_model=AgentModelStreamTailResponse)
+    def tail_operator_intake_plan_stream(
+        stream_id: str = Query(default="", min_length=1, max_length=160),
+        after: int = Query(default=0, ge=0),
+    ) -> AgentModelStreamTailResponse:
+        tail = _model_stream_tail(f"intake:{stream_id}", after)
+        return AgentModelStreamTailResponse(
+            engagement_id="",
+            task_id="",
+            execution_id=stream_id,
+            turn_index=tail["turn_index"],
+            after=after,
+            seq=tail["seq"],
+            text=tail["text"],
+            done=tail["done"],
+        )
 
     @app.post("/operator-intake:commit", response_model=OperatorIntakeCommitResponse)
     def commit_operator_intake(request: OperatorIntakeCommitRequest) -> OperatorIntakeCommitResponse:
@@ -7546,6 +7726,9 @@ def create_app(
                 model_config_store=active_model_config_store,
                 skill_registry=active_skill_registry,
                 knowledge_catalog_store=active_knowledge_catalog_store,
+                stream_id=request.stream_id,
+                stream_store=model_stream_store,
+                stream_lock=model_stream_lock,
             )
         if plan.blockers:
             raise ContractViolation("operator intake cannot be committed: " + "; ".join(plan.blockers))
@@ -7825,6 +8008,62 @@ def create_app(
             engagement_id=record.engagement_id,
             scope_snapshot=record.scope_snapshot,
             created_at=record.created_at,
+        )
+
+    @app.delete("/engagements/{engagement_id}", response_model=EngagementDeleteResponse)
+    def delete_engagement(
+        engagement_id: str,
+        actor_id: str = Query(default="operator", min_length=1, max_length=120),
+        reason: str = Query(default="delete engagement from Web UI", max_length=800),
+    ) -> EngagementDeleteResponse:
+        active_store.get_engagement(engagement_id)
+        cancelled_task_ids: list[str] = []
+        try:
+            snapshot = current_engagement_agent_runtime(engagement_id)
+            terminal_statuses = {"completed", "cancelled", "failed"}
+            for task in snapshot.tasks:
+                if task.status in terminal_statuses:
+                    continue
+                cancelled_task_ids.append(task.task_id)
+                released_task = task_with_release(
+                    task,
+                    AgentRuntimeTaskReleaseRequest(
+                        lease_id=task.lease.lease_id if task.lease else "",
+                        status="cancelled",
+                        actor_id=actor_id,
+                        reason=reason or "engagement deleted from Web UI",
+                        metadata={"engagement_deleted": True, "deleted_by": actor_id},
+                    ),
+                )
+                active_store.append_event(
+                    engagement_id,
+                    event_type="agent_runtime.task_released",
+                    actor=actor_id,
+                    run_id=released_task.host_run_id,
+                    mission_id=released_task.mission_id,
+                    conversation_id=released_task.conversation_id,
+                    graph_run_id=released_task.graph_run_id,
+                    payload={
+                        "task_id": task.task_id,
+                        "status": released_task.status,
+                        "lease": released_task.lease.model_dump(mode="json") if released_task.lease else None,
+                        "reason": f"engagement deleted: {reason}",
+                        "metadata": {"engagement_deleted": True, "deleted_by": actor_id},
+                    },
+                )
+        except ContractViolation:
+            # No runtime projection exists yet; deletion proceeds directly.
+            pass
+        result = active_store.delete_engagement(engagement_id, actor_id=actor_id, reason=reason)
+        return EngagementDeleteResponse(
+            engagement_id=engagement_id,
+            deleted=result.deleted,
+            cancelled_task_ids=tuple(cancelled_task_ids),
+            event_count=result.event_count,
+            asset_count=result.asset_count,
+            approval_count=result.approval_count,
+            host_run_count=result.host_run_count,
+            web_assessment_count=result.web_assessment_count,
         )
 
     @app.post("/engagements/{engagement_id}/assets:ingest", response_model=AssetIngestionResponse)
@@ -11235,7 +11474,10 @@ def create_app(
         requested_task_id: str = "",
     ) -> AgentRuntimeTask:
         product_tasks = tuple(
-            task for task in tasks if str(task.metadata.get("source") or "") != "derived_projection"
+            task
+            for task in tasks
+            if str(task.metadata.get("source") or "") != "derived_projection"
+            and not bool(task.metadata.get("internal_worker"))
         )
         focus_tasks = product_tasks or tasks
 
@@ -11266,10 +11508,25 @@ def create_app(
                 task = next((item for item in tasks if item.task_id == requested), None)
             if task is None:
                 raise ContractViolation(f"task {requested} is not part of the selected runtime session")
-            if product_tasks and task not in product_tasks:
+            if str(task.metadata.get("source") or "") == "derived_projection":
                 requested = ""
             else:
                 return latest_successor(task.task_id) or task
+        actionable = [
+            task
+            for task in focus_tasks
+            if task.status in {"ready", "running", "waiting_user", "blocked"} and not task.blockers
+        ]
+        if actionable:
+            return sorted(
+                actionable,
+                key=lambda task: (
+                    0 if task.status == "running" else 1,
+                    -task.priority,
+                    -task.updated_at.timestamp(),
+                    task.task_id,
+                ),
+            )[0]
         root = next((item for item in focus_tasks if item.task_id == root_task_id), None)
         if root is not None:
             return latest_successor(root.task_id) or root
@@ -12409,22 +12666,17 @@ def create_app(
         execution_id: str = Query(default="", max_length=180),
         after: int = Query(default=0, ge=0),
     ) -> AgentModelStreamTailResponse:
-        task = _runtime_task_by_id(engagement_id, task_id)
-        key = f"{engagement_id}:{task_id}:{execution_id}"
-        with model_stream_lock:
-            entries = list(model_stream_store.get(key, ()))
-        tail_entries = [entry for entry in entries if entry["seq"] > after]
-        seq = entries[-1]["seq"] if entries else 0
-        turn_index = entries[-1]["turn_index"] if entries else 0
+        _runtime_task_by_id(engagement_id, task_id)
+        tail = _model_stream_tail(f"{engagement_id}:{task_id}:{execution_id}", after)
         return AgentModelStreamTailResponse(
             engagement_id=engagement_id,
             task_id=task_id,
             execution_id=execution_id,
-            turn_index=turn_index,
+            turn_index=tail["turn_index"],
             after=after,
-            seq=seq,
-            text="".join(str(entry.get("text") or "") for entry in tail_entries),
-            done=bool(entries and entries[-1].get("done")),
+            seq=tail["seq"],
+            text=tail["text"],
+            done=tail["done"],
         )
 
     @app.post(

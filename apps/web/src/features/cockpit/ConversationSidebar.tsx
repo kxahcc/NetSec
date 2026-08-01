@@ -1,5 +1,6 @@
 import {
   BranchesOutlined,
+  DeleteFilled,
   DeleteOutlined,
   MessageOutlined,
   PlusOutlined,
@@ -23,6 +24,7 @@ export function ConversationSidebar({
   onCreate,
   onSelect,
   onArchive,
+  onDelete,
 }: {
   locale: "zh-CN" | "en-US";
   executionReady: boolean;
@@ -31,6 +33,7 @@ export function ConversationSidebar({
   onCreate: () => void;
   onSelect: (conversation: AgentConversationSummary) => void;
   onArchive: (conversation: AgentConversationSummary) => void;
+  onDelete: (conversation: AgentConversationSummary) => void;
 }) {
   const { modal } = AntdApp.useApp();
   const { L } = useI18n();
@@ -101,20 +104,36 @@ export function ConversationSidebar({
                 danger: true,
                 label: L("generated.archiveConversation"),
               },
+              {
+                key: "delete",
+                icon: <DeleteFilled />,
+                danger: true,
+                label: L("generated.deleteConversation"),
+              },
             ],
             onClick: ({ key, domEvent }) => {
               domEvent.stopPropagation();
-              if (key !== "archive") return;
               const conversation = byId.get(String(item.key));
               if (!conversation) return;
-              modal.confirm({
-                title: L("generated.archiveThisConversation"),
-                content: L("generated.theConversationWillBeHiddenFromTheSidebarItsTestEvidenceAnd"),
-                okText: L("generated.archive"),
-                cancelText: L("generated.cancel.68f563da"),
-                okButtonProps: { danger: true },
-                onOk: () => onArchive(conversation),
-              });
+              if (key === "archive") {
+                modal.confirm({
+                  title: L("generated.archiveThisConversation"),
+                  content: L("generated.theConversationWillBeHiddenFromTheSidebarItsTestEvidenceAnd"),
+                  okText: L("generated.archive"),
+                  cancelText: L("generated.cancel.68f563da"),
+                  okButtonProps: { danger: true },
+                  onOk: () => onArchive(conversation),
+                });
+              } else if (key === "delete") {
+                modal.confirm({
+                  title: L("generated.deleteThisConversation"),
+                  content: L("generated.deleteConversationWarning"),
+                  okText: L("generated.delete"),
+                  cancelText: L("generated.cancel.68f563da"),
+                  okButtonProps: { danger: true },
+                  onOk: () => onDelete(conversation),
+                });
+              }
             },
           })}
         />

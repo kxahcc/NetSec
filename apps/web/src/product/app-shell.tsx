@@ -59,6 +59,7 @@ export function ProductAppShell({
   onCreateConversation,
   onSelectConversation,
   onArchiveConversation,
+  onDeleteConversation,
 }: {
   locale: "zh-CN" | "en-US";
   t: (key: string) => string;
@@ -78,6 +79,7 @@ export function ProductAppShell({
   onCreateConversation: () => void;
   onSelectConversation: (conversation: AgentConversationSummary) => void;
   onArchiveConversation: (conversation: AgentConversationSummary) => void;
+  onDeleteConversation: (conversation: AgentConversationSummary) => void;
 }) {
   const { L } = useI18n();
   const screens = useBreakpoint();
@@ -145,6 +147,7 @@ export function ProductAppShell({
           onSelectConversation(conversation);
         }}
         onArchive={onArchiveConversation}
+        onDelete={onDeleteConversation}
       />
 
       <div className="sidebar-footer">

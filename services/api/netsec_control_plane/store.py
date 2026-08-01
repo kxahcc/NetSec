@@ -88,12 +88,32 @@ class WebAssessmentRecord:
     updated_at: datetime = field(default_factory=_utc_now)
 
 
+@dataclass(frozen=True)
+class EngagementDeleteResult:
+    engagement_id: str
+    deleted: bool = True
+    event_count: int = 0
+    asset_count: int = 0
+    approval_count: int = 0
+    host_run_count: int = 0
+    web_assessment_count: int = 0
+    cancelled_task_ids: tuple[str, ...] = field(default_factory=tuple)
+
+
 class ControlPlaneStore(Protocol):
     def create_engagement(self, request: EngagementCreateRequest) -> EngagementRecord: ...
 
     def list_engagements(self) -> tuple[EngagementRecord, ...]: ...
 
     def get_engagement(self, engagement_id: str) -> EngagementRecord: ...
+
+    def delete_engagement(
+        self,
+        engagement_id: str,
+        *,
+        actor_id: str = "operator",
+        reason: str = "",
+    ) -> EngagementDeleteResult: ...
 
     def ingest_discovered_assets(
         self,
@@ -235,6 +255,35 @@ class InMemoryControlPlaneStore:
         if record is None:
             raise ContractViolation(f"unknown engagement {engagement_id}")
         return record
+
+    def delete_engagement(
+        self,
+        engagement_id: str,
+        *,
+        actor_id: str = "operator",
+        reason: str = "",
+    ) -> EngagementDeleteResult:
+        del actor_id, reason
+        self.get_engagement(engagement_id)
+        event_count = len(self._events.get(engagement_id, ()))
+        asset_count = len(self._assets.get(engagement_id, {}))
+        approval_count = len(self._approvals.get(engagement_id, ()))
+        host_run_count = len(self._host_runs.get(engagement_id, {}))
+        web_assessment_count = int(engagement_id in self._web_assessments)
+        self._engagements.pop(engagement_id, None)
+        self._events.pop(engagement_id, None)
+        self._assets.pop(engagement_id, None)
+        self._approvals.pop(engagement_id, None)
+        self._host_runs.pop(engagement_id, None)
+        self._web_assessments.pop(engagement_id, None)
+        return EngagementDeleteResult(
+            engagement_id=engagement_id,
+            event_count=event_count,
+            asset_count=asset_count,
+            approval_count=approval_count,
+            host_run_count=host_run_count,
+            web_assessment_count=web_assessment_count,
+        )
 
     def ingest_discovered_assets(
         self,

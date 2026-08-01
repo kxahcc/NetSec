@@ -16,6 +16,7 @@ import {
   RiskModeSettings,
   RoleModelSettings,
 } from "./settings-sections";
+import { ArchivedConversationsCard } from "./ArchivedConversationsCard";
 import { RuntimeDataSettings } from "./runtime-data-settings";
 import { MODEL_AGENT_ROLES, storageBackendLabel } from "./settings-support";
 import type { SettingsPageProps } from "./settings-types";
@@ -154,6 +155,13 @@ export function SettingsPage(props: SettingsPageProps) {
       detail: toolDetail,
     },
     {
+      id: "settings-archived",
+      title: L("generated.archivedConversations"),
+      ready: true,
+      status: "",
+      detail: L("generated.archivedConversationsDetail"),
+    },
+    {
       id: "settings-connection",
       title: L("generated.controlPlane"),
       ready: health?.status === "ok",
@@ -245,6 +253,7 @@ export function SettingsPage(props: SettingsPageProps) {
             {activeSection === "settings-mcp" ? <McpConnectorSettings {...props} /> : null}
             {activeSection === "settings-data" ? <RuntimeDataSettings {...props} /> : null}
             {activeSection === "settings-tools" ? <KaliToolRuntimeSettings {...props} /> : null}
+            {activeSection === "settings-archived" ? <ArchivedConversationsCard /> : null}
           </main>
         </div>
       </Card>

@@ -222,6 +222,15 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  operatorIntakePlanStream: (streamId: string, after: number) =>
+    requestJson<{
+      execution_id: string;
+      turn_index: number;
+      after: number;
+      seq: number;
+      text: string;
+      done: boolean;
+    }>(`/operator-intake:plan/stream?stream_id=${encodeURIComponent(streamId)}&after=${after}`),
   commitOperatorIntake: (body: unknown) =>
     requestJson("/operator-intake:commit", {
       method: "POST",
@@ -313,6 +322,18 @@ export const api = {
     const params = new URLSearchParams({ actor_id: actorId, reason });
     return requestJson(`/conversations/${encodeURIComponent(conversationId)}?${params.toString()}`, {
       method: "DELETE",
+    });
+  },
+  deleteEngagement: (engagementId: string, actorId = "operator", reason = "delete engagement from Web UI") => {
+    const params = new URLSearchParams({ actor_id: actorId, reason });
+    return requestJson(`/engagements/${encodeURIComponent(engagementId)}?${params.toString()}`, {
+      method: "DELETE",
+    });
+  },
+  restoreConversation: (conversationId: string, actorId = "operator", reason = "restore conversation from Web UI") => {
+    const params = new URLSearchParams({ actor_id: actorId, reason });
+    return requestJson(`/conversations/${encodeURIComponent(conversationId)}:restore?${params.toString()}`, {
+      method: "POST",
     });
   },
   conversationActionRequests: (conversationId: string) =>

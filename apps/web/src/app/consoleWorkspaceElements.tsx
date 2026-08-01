@@ -240,6 +240,7 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         conversation={activeConversation}
         flowState={ctx.flowState}
         conversationDisplayTitle={activeConversationDisplayTitle}
+        planningStream={ctx.planningStream}
         restoringConversation={Boolean(
           ctx.currentEngagementId &&
           ctx.selectedConversationId &&
