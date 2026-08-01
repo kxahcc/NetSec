@@ -31,7 +31,7 @@ from netsec_control_plane.agent_runtime import (  # noqa: E402
     AgentRuntimeTaskLease,
     sweep_expired_task_leases,
 )
-from netsec_control_plane.app import _host_agent_environment, _normalize_evidence_judgements  # noqa: E402
+from netsec_control_plane.app import _flow_has_gate, _host_agent_environment, _normalize_evidence_judgements  # noqa: E402
 from netsec_control_plane.model_config import LocalModelConfigStore, ModelProviderDefaults, ModelProviderUpdate, ModelRoleProfileUpdate  # noqa: E402
 from netsec_control_plane.mcp_config import LocalMCPConnectorConfigStore, MCPToolSchemaImportRequest  # noqa: E402
 from netsec_control_plane.mcp_probe import MCPConnectorProbeResponse, MCPConnectorProbeRequest, MCPDiscoveredToolSchema  # noqa: E402
@@ -102,6 +102,30 @@ class FakeHostRunExecutor:
                 message="fake host run started",
             )
         )
+
+
+def test_flow_gate_projection_accepts_structured_action_request_events() -> None:
+    events = (
+        AgentEvent(
+            event_id="event-flow-gate-1",
+            engagement_id="eng-flow-gate-1",
+            event_type="action_request.created",
+            actor="supervisor",
+            payload={"action_request": {"gate_type": "asset_approval"}},
+            created_at=datetime(2026, 8, 1, 0, 0, tzinfo=timezone.utc),
+        ),
+        AgentEvent(
+            event_id="event-flow-gate-malformed-1",
+            engagement_id="eng-flow-gate-1",
+            event_type="action_request.created",
+            actor="supervisor",
+            payload={"action_request": "legacy-invalid-payload"},
+            created_at=datetime(2026, 8, 1, 0, 1, tzinfo=timezone.utc),
+        ),
+    )
+
+    assert _flow_has_gate(events, "asset_approval") is True
+    assert _flow_has_gate(events, "host_run_start") is False
 
 
 def test_readiness_accepts_current_knowledge_schema_version() -> None:

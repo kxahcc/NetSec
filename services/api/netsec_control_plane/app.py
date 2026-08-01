@@ -20982,7 +20982,11 @@ def _search_agent_knowledge(
     knowledge_catalog_store: KnowledgeCatalogStore | None = None,
 ) -> tuple[KnowledgeSearchHit, ...]:
     if knowledge_catalog_store is not None:
-        return knowledge_catalog_store.search(query).hits
+        # The Agent context query is machine-built from target/phase/tech terms
+        # and is already rich enough for hybrid retrieval.  Skipping the
+        # synchronous LLM rewrite keeps context assembly fast and reliable;
+        # interactive /knowledge/search still uses the rewrite pipeline.
+        return knowledge_catalog_store.search(query, skip_query_rewrite=True).hits
     if knowledge_sql_store is not None and knowledge_sql_store.has_indexed_documents():
         return knowledge_sql_store.search(query, embedding_provider=knowledge_embedding_provider).hits
     return knowledge_registry.search(query).hits
@@ -24585,11 +24589,13 @@ def _current_flow_phase(
 
 
 def _flow_has_gate(events: tuple[AgentEvent, ...], gate_type: str) -> bool:
-    return any(
-        event.event_type == "action_request.created"
-        and str(_dict(event.payload.get("action_request")).get("gate_type") or "") == gate_type
-        for event in events
-    )
+    for event in events:
+        if event.event_type != "action_request.created":
+            continue
+        action_request = event.payload.get("action_request")
+        if isinstance(action_request, dict) and str(action_request.get("gate_type") or "") == gate_type:
+            return True
+    return False
 
 
 def _flow_has_stage1_summary(events: tuple[AgentEvent, ...]) -> bool:

@@ -5,6 +5,7 @@ import difflib
 import json
 import re
 import shutil
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -111,21 +112,14 @@ class KnowledgeCatalogStore:
             )
         return tuple(sorted(entries, key=lambda item: (item.source.status.value, item.source.source_id)))
 
-    def search(self, query: KnowledgeQuery) -> KnowledgeSearchResponse:
+    def search(self, query: KnowledgeQuery, *, skip_query_rewrite: bool = False) -> KnowledgeSearchResponse:
         """Search authoritative SQL with optional generation-matched OpenSearch BM25 candidates."""
 
         rewrite_notes: list[str] = []
-        if self.query_rewriter is not None and _should_rewrite_query(query):
-            try:
-                query = rewrite_knowledge_query(
-                    query,
-                    runnable=self.query_rewriter,
-                    model_name=self.query_rewrite_model or "configured-knowledge-role",
-                    authorized_target_terms=query.authorized_target_terms,
-                )
-                rewrite_notes.append("query_rewrite_applied")
-            except Exception as exc:  # noqa: BLE001 - retrieval must degrade without losing the original query.
-                rewrite_notes.append(f"query_rewrite_failed_using_original:{type(exc).__name__}")
+        if not skip_query_rewrite and self.query_rewriter is not None and _should_rewrite_query(query):
+            rewritten, rewrite_notes = _bounded_query_rewrite(self, query)
+            if rewritten is not None:
+                query = rewritten
 
         if self.sql_store is None or not self.sql_store.has_indexed_documents():
             return self.registry.search(query)
@@ -882,6 +876,11 @@ def _should_rewrite_query(query: KnowledgeQuery) -> bool:
     if query.rewrite_mode == "always":
         return True
     normalized = query.query.strip().lower()
+    # Machine-built context queries concatenate many structured fields.  They
+    # are already rich enough for BM25/hybrid retrieval and sending hundreds of
+    # words to the LLM only adds latency without improving the result.
+    if len(normalized) > 700:
+        return False
     # Exact identifiers do not benefit from an additional model round. This is
     # an efficiency shortcut; the Agent can still force rewrite_mode=always.
     if re.fullmatch(r"cve-\d{4}-\d{4,}", normalized):
@@ -889,6 +888,36 @@ def _should_rewrite_query(query: KnowledgeQuery) -> bool:
     if re.fullmatch(r"[a-f0-9]{32,128}", normalized):
         return False
     return len(normalized.split()) >= 3
+
+
+def _bounded_query_rewrite(
+    store: KnowledgeCatalogStore,
+    query: KnowledgeQuery,
+) -> tuple[KnowledgeQuery | None, list[str]]:
+    """Rewrite a knowledge query with a hard timeout so slow LLMs degrade fast.
+
+    A hung or slow model backend must not block Agent context assembly.  On
+    timeout or failure the original query is kept and a note records the event.
+    """
+
+    def _rewrite() -> KnowledgeQuery:
+        return rewrite_knowledge_query(
+            query,
+            runnable=store.query_rewriter,
+            model_name=store.query_rewrite_model or "configured-knowledge-role",
+            authorized_target_terms=query.authorized_target_terms,
+        )
+
+    executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="knowledge-query-rewrite")
+    try:
+        rewritten = executor.submit(_rewrite).result(timeout=8.0)
+    except FutureTimeoutError:
+        return None, ["query_rewrite_timed_out_using_original"]
+    except Exception as exc:  # noqa: BLE001 - retrieval must degrade without losing the original query.
+        return None, [f"query_rewrite_failed_using_original:{type(exc).__name__}"]
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
+    return rewritten, ["query_rewrite_applied"]
 
 
 def _safe_path_part(value: str) -> str:

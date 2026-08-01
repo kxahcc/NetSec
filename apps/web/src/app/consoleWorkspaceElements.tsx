@@ -298,6 +298,11 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         }
         onFork={(taskId) => runAction(() => ctx.controlSelectedRuntimeSession("fork", taskId), L("generated.forkSessionFailed"))}
         onTick={() => runAction(ctx.tickRuntimeWorkerPool, L("generated.advancedMaintenanceTickFailed"))}
+        onAdjustTargets={() => {
+          const plan = ctx.operatorIntakePlan;
+          const targets = plan?.targets.map((target) => target.value) || ctx.intakeForm.explicitTargets;
+          ctx.startAdjustedConversation(targets, plan?.normalized_goal || ctx.intakeForm.message);
+        }}
         advancedSlot={null}
         debugSlot={null}
       />

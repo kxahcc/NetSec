@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Button, Select, Space } from "antd";
 
 import { Badge } from "./ui";
 import { compact, runtimeTaskTone } from "../ui-format";
@@ -90,6 +91,11 @@ export function buildConversationTurns({
   promptValue,
   actions,
   taskCreated,
+  targetOverrides,
+  onTargetOverridesChange,
+  onReplan,
+  busy,
+  onAdjustTargets,
 }: {
   L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
   plan: OperatorIntakePlan | null;
@@ -100,8 +106,18 @@ export function buildConversationTurns({
   promptValue: string;
   actions: ActionRequest[];
   taskCreated: boolean;
+  targetOverrides: string[];
+  onTargetOverridesChange: (values: string[]) => void;
+  onReplan: () => void;
+  busy: boolean;
+  onAdjustTargets?: (() => void) | null;
 }): ConversationTurnView[] {
   const turns: ConversationTurnView[] = [];
+  const plannedTargets = plan?.targets.map((target) => target.value) || [];
+  const normalizedOverrides = targetOverrides.map((value) => value.trim()).filter(Boolean);
+  const targetsDirty =
+    normalizedOverrides.length !== plannedTargets.length ||
+    normalizedOverrides.some((value, index) => value !== plannedTargets[index]);
 
   const focusTask = cockpit?.focus_task?.task;
   const focusRunId = String(focusTask?.host_run_id || cockpit?.session?.host_run_id || "");
@@ -118,6 +134,20 @@ export function buildConversationTurns({
         body: conversationSummaryLabel(item.summary, item.event_type, L),
         time: item.created_at,
         tags: [actorLabel(item.actor, L)].filter(Boolean),
+        details:
+          ["operator_intake.planned", "operator_intake.committed"].includes(item.event_type) &&
+          plan &&
+          taskCreated &&
+          onAdjustTargets
+            ? (
+                <div className="plan-adjust-row">
+                  <span>{L("cockpit.plan.adjustAfterCreateHint")}</span>
+                  <Button size="small" onClick={() => onAdjustTargets()}>
+                    {L("cockpit.plan.adjustTargets")}
+                  </Button>
+                </div>
+              )
+            : undefined,
       });
     });
   } else if (plan) {
@@ -174,6 +204,23 @@ export function buildConversationTurns({
               <small>{cleanText(target.reason)}</small>
             </div>
           ))}
+          <div className="plan-target-editor">
+            <Space.Compact block>
+              <Select
+                mode="tags"
+                style={{ width: "100%" }}
+                value={normalizedOverrides}
+                tokenSeparators={[",", "\n"]}
+                options={plannedTargets.map((value) => ({ label: value, value }))}
+                placeholder={L("cockpit.plan.targetsPlaceholder")}
+                onChange={onTargetOverridesChange}
+              />
+              <Button disabled={!targetsDirty || busy} onClick={onReplan}>
+                {L("cockpit.plan.revalidate")}
+              </Button>
+            </Space.Compact>
+            <small>{targetsDirty ? L("cockpit.plan.targetsChangedHelp") : L("cockpit.plan.targetsHelp")}</small>
+          </div>
         </div>
       ),
     });
@@ -761,6 +808,14 @@ export function toolTurnToView(turn: AgentToolLoopTurnRecord, L: (keyOrZh: strin
     : agentSummaryLabel(structuredSummary || rawSummary || L("generated.toolObservationRecorded.5ac83d9f"), L);
   const nextAction = turn.next_action ? nextActionLabel(String(turn.next_action), L) : "";
   const failureCategory = turn.failure_attribution?.category ? failureCategoryLabel(String(turn.failure_attribution.category), L) : "";
+  const failureStage = String(turn.failure_attribution?.failure_stage || "");
+  const failureError = String(turn.failure_attribution?.error || "");
+  const contextRetryCount = Number(turn.failure_attribution?.context_retry_count || 0);
+  const contextTimeout = failureStage === "context_assembly" || /timed out|timeout/i.test(failureError);
+  const timeoutHint =
+    contextTimeout
+      ? `${L(contextRetryCount > 0 ? "generated.transientTimeoutHint" : "generated.contextTimeoutRetryAvailable")}\n`
+      : "";
   const envelopeRefs = turn.tool_result_envelope_refs ?? [];
   const envelopes = turn.tool_result_envelopes ?? [];
   const repairActions = turn.repair_actions ?? [];
@@ -776,7 +831,16 @@ export function toolTurnToView(turn: AgentToolLoopTurnRecord, L: (keyOrZh: strin
       (failureCategory ? `${L("generated.failureAttribution")}: ${failureCategory}\n` : "") +
       (evidenceJudgements.length ? `${L("generated.evidenceJudge.2a3356fd")}: ${evidenceJudgements.length}\n` : "") +
       (repairActions.length ? `${L("generated.repairActions")}: ${repairActions.slice(0, 2).map((item) => compact(cleanText(item), 42)).join(" / ")}\n` : "") +
-      (turn.reflection_required ? `${L("generated.repairRequired")}\n` : "") +
+      timeoutHint +
+      (turn.reflection_required
+        ? `${L(
+            contextTimeout
+              ? contextRetryCount > 0
+                ? "generated.systemRetryExhausted"
+                : "generated.retryAvailable"
+              : "generated.repairRequired",
+          )}\n`
+        : "") +
       (turn.judge_required ? `${L("generated.evidenceJudgeRequired")}\n` : ""),
     command,
     time: turn.created_at,

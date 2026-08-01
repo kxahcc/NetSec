@@ -41,6 +41,7 @@ from netsec_agent_framework.host_stage_graph import (  # noqa: E402
 )
 from netsec_agent_framework.langgraph_backend import (  # noqa: E402
     AgentFrameworkDependencyError,
+    _route_after_discovery,
     build_netsec_dry_run_node_handlers,
     compile_netsec_v2_langgraph,
     global_state_to_langgraph_state,
@@ -51,6 +52,7 @@ from netsec_agent_framework.langchain_adapters import (  # noqa: E402
     build_tool_runtime_langchain_tools,
 )
 from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore, ServerSettings, create_app  # noqa: E402
+from netsec_control_plane import agent_worker_runner as agent_worker_runner_module  # noqa: E402
 from netsec_control_plane.app import _approved_host_gate_ids_from_action_request  # noqa: E402
 from netsec_control_plane.agent_framework_bridge import (  # noqa: E402
     _host_run_evidence_lifecycle,
@@ -105,6 +107,111 @@ from netsec_v2_contracts import (  # noqa: E402
     WebServiceObservation,
     WebSurface,
 )
+
+
+def test_agent_worker_retries_transient_context_assembly_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[int] = []
+    expected = object()
+
+    def fake_run(*args: object, **kwargs: object) -> object:
+        del args, kwargs
+        calls.append(len(calls) + 1)
+        if len(calls) == 1:
+            trace = agent_worker_runner_module._TaskExecutionTrace(stage="context_assembly")
+            raise agent_worker_runner_module.AgentWorkerExecutionError(
+                stage="context_assembly",
+                cause=TimeoutError("timed out"),
+                trace=trace,
+            )
+        return expected
+
+    monkeypatch.setattr(agent_worker_runner_module, "_run_claimed_task", fake_run)
+    result = agent_worker_runner_module._run_claimed_task_with_context_retry(
+        object(),
+        AgentWorkerRunnerConfig(
+            control_plane_url="http://testserver",
+            engagement_id="eng-context-retry-1",
+            max_context_assembly_retries=1,
+        ),
+        runner_id="test-runner",
+        task={"task_id": "task-context-retry-1"},
+    )
+
+    assert result is expected
+    assert calls == [1, 2]
+
+
+def test_agent_worker_records_exhausted_context_retry_count(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[int] = []
+
+    def always_timeout(*args: object, **kwargs: object) -> object:
+        del args, kwargs
+        calls.append(len(calls) + 1)
+        trace = agent_worker_runner_module._TaskExecutionTrace(stage="context_assembly")
+        raise agent_worker_runner_module.AgentWorkerExecutionError(
+            stage="context_assembly",
+            cause=TimeoutError("timed out"),
+            trace=trace,
+        )
+
+    monkeypatch.setattr(agent_worker_runner_module, "_run_claimed_task", always_timeout)
+    with pytest.raises(agent_worker_runner_module.AgentWorkerExecutionError) as raised:
+        agent_worker_runner_module._run_claimed_task_with_context_retry(
+            object(),
+            AgentWorkerRunnerConfig(
+                control_plane_url="http://testserver",
+                engagement_id="eng-context-retry-exhausted-1",
+                max_context_assembly_retries=1,
+            ),
+            runner_id="test-runner",
+            task={"task_id": "task-context-retry-exhausted-1"},
+        )
+
+    assert raised.value.context_retry_count == 1
+    assert calls == [1, 2]
+
+
+def test_execution_envelope_timeout_does_not_repeat_full_context_assembly() -> None:
+    class TimeoutClient:
+        post_count = 0
+
+        def get_json(self, path: str) -> dict[str, object]:
+            del path
+            raise TimeoutError("timed out")
+
+        def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+            del path, payload
+            self.post_count += 1
+            return {}
+
+    client = TimeoutClient()
+    with pytest.raises(TimeoutError, match="timed out"):
+        agent_worker_runner_module._load_task_execution_envelope(
+            client,
+            AgentWorkerRunnerConfig(
+                control_plane_url="http://testserver",
+                engagement_id="eng-context-timeout-1",
+            ),
+            task={"task_id": "task-context-timeout-1", "agent_role": "supervisor"},
+            task_path="/engagements/eng-context-timeout-1/agent-runtime/tasks/task-context-timeout-1",
+        )
+
+    assert client.post_count == 0
+
+
+@pytest.mark.parametrize("status", ["deferred", "failed", "blocked"])
+def test_stage1_graph_does_not_advance_past_incomplete_worker_generation(status: str) -> None:
+    state = {
+        "metadata": {
+            "last_service_handler_node": "web_asset_discovery",
+            "last_service_handler_status": status,
+            "service_handler_results": [
+                {"audit_payload": {"handler_mode": "production_plan"}},
+            ],
+        },
+    }
+
+    assert _route_after_discovery(state) == "wait_for_workers"
 
 
 def test_agent_worker_budget_guards_include_tools_output_and_hard_call_limit() -> None:

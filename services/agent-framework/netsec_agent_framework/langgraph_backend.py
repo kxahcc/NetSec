@@ -361,6 +361,11 @@ def _service_handler_pending(state: NetSecV2GraphState, node_id: str) -> bool:
     audit_payload = latest.get("audit_payload") if isinstance(latest.get("audit_payload"), dict) else {}
     return (
         str(metadata.get("last_service_handler_node") or "") == node_id
-        and str(metadata.get("last_service_handler_status") or "") == "deferred"
+        # A failed/blocked Worker generation is terminal for the individual
+        # tasks, but it is not a successful graph transition.  Keep the graph
+        # on this node so retry/repair can replace the failed generation before
+        # asset review or Stage 1 summary is allowed to advance.
+        and str(metadata.get("last_service_handler_status") or "")
+        in {"deferred", "failed", "blocked"}
         and str(audit_payload.get("handler_mode") or "") == "production_plan"
     )

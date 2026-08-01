@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
 
+from jsonpath_ng.ext import parse as parse_jsonpath
+
 from agent.core.redaction import redact_secrets, redact_text
 from netsec_v2_contracts import (
     AgentEvent,
@@ -1140,78 +1142,13 @@ def _grep_text(text: str, request: ToolResourceReadRequest) -> ToolResourceReadR
 
 def _apply_jsonpath(value: Any, query: str) -> Any:
     text = query.strip() or "$"
-    if text in {"$", "."}:
-        return value
-    if text.startswith("$"):
-        text = text[1:]
-    if text.startswith("."):
-        text = text[1:]
-    tokens = _jsonpath_tokens(text)
-    current: list[Any] = [value]
-    for token in tokens:
-        next_values: list[Any] = []
-        for item in current:
-            next_values.extend(_jsonpath_step(item, token))
-        current = next_values
-    if len(current) == 1:
-        return current[0]
-    return current
-
-
-def _jsonpath_tokens(text: str) -> list[str]:
-    tokens: list[str] = []
-    current = ""
-    bracket_depth = 0
-    for char in text:
-        if char == "." and bracket_depth == 0:
-            if current:
-                tokens.append(current)
-                current = ""
-            continue
-        if char == "[":
-            bracket_depth += 1
-        elif char == "]" and bracket_depth:
-            bracket_depth -= 1
-        current += char
-    if current:
-        tokens.append(current)
-    return tokens
-
-
-def _jsonpath_step(value: Any, token: str) -> list[Any]:
-    if token == "*":
-        if isinstance(value, dict):
-            return list(value.values())
-        if isinstance(value, list):
-            return list(value)
-        return []
-    name = token
-    selectors: list[str] = []
-    while "[" in name and name.endswith("]"):
-        prefix, selector = name.rsplit("[", 1)
-        name = prefix
-        selectors.insert(0, selector[:-1].strip("'\""))
-    current: list[Any] = [value]
-    if name:
-        current = [item[name] for item in current if isinstance(item, dict) and name in item]
-    for selector in selectors:
-        next_values: list[Any] = []
-        for item in current:
-            if selector == "*":
-                if isinstance(item, dict):
-                    next_values.extend(item.values())
-                elif isinstance(item, list):
-                    next_values.extend(item)
-                continue
-            if isinstance(item, list):
-                try:
-                    next_values.append(item[int(selector)])
-                except (ValueError, IndexError):
-                    continue
-            elif isinstance(item, dict) and selector in item:
-                next_values.append(item[selector])
-        current = next_values
-    return current
+    try:
+        matches = [match.value for match in parse_jsonpath(text).find(value)]
+    except Exception as exc:  # jsonpath-ng exposes parser-specific exceptions.
+        raise ValueError(f"invalid JSONPath {text!r}: {exc}") from exc
+    if len(matches) == 1:
+        return matches[0]
+    return matches
 
 
 def redact_json(value: Any) -> Any:

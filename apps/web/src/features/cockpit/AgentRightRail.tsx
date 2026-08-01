@@ -98,7 +98,9 @@ export function AgentRightRail({
   canCommit: boolean;
 }) {
   const pendingActions = actionRequests.filter((action) => ["proposed", "waiting_user", "failed"].includes(action.status));
-  const pendingRepairs = agentActions.filter((action) => action.status === "awaiting_user");
+  const pendingRepairs = agentActions.filter((action) =>
+    ["awaiting_user", "ready_for_retry"].includes(action.status),
+  );
   const attentionSummary = pendingActions[0]
     ? actionRequestPresentation(pendingActions[0], L).description
     : pendingRepairs[0]?.operator_action || "";

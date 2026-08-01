@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 from collections import Counter
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -1869,10 +1870,19 @@ def _query_embedding_or_none(
     query_text = _query_embedding_text(query)
     if not query_text.strip():
         return None
+
+    def _embed() -> tuple[tuple[float, ...], ...]:
+        return embedding_provider.embed_texts((query_text,))
+
+    executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="knowledge-query-embedding")
     try:
-        vectors = embedding_provider.embed_texts((query_text,))
+        vectors = executor.submit(_embed).result(timeout=12.0)
     except Exception:
+        # Degrade to lexical/BM25 retrieval instead of blocking Agent context
+        # assembly on a slow embedding backend.
         return None
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
     return vectors[0] if vectors else None
 
 

@@ -9,6 +9,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from jsonpath_ng.ext import parse as parse_jsonpath
+
 from agent.core.config import apply_runtime_environment, load_app_config
 from agent.core.executor import ToolExecutor
 from agent.core.models import Decision, PolicyDecision, Scope, ToolCall, ToolOutput
@@ -1358,21 +1360,13 @@ def _focused_file_jsonpath(path: Path, *, query: str, max_chars: int) -> dict[st
 
 def _simple_jsonpath(value: Any, query: str) -> Any:
     text = str(query or "$").strip()
-    if text in {"$", "."}:
-        return value
-    if text.startswith("$"):
-        text = text[1:]
-    if text.startswith("."):
-        text = text[1:]
-    current: Any = value
-    for token in [part for part in text.split(".") if part]:
-        if isinstance(current, dict):
-            current = current[token]
-        elif isinstance(current, list):
-            current = current[int(token)]
-        else:
-            raise ValueError(f"cannot apply jsonpath token {token!r} to {type(current).__name__}")
-    return current
+    try:
+        matches = [match.value for match in parse_jsonpath(text).find(value)]
+    except Exception as exc:  # jsonpath-ng exposes parser-specific exceptions.
+        raise ValueError(f"invalid JSONPath {text!r}: {exc}") from exc
+    if len(matches) == 1:
+        return matches[0]
+    return matches
 
 
 def _slice_chars(text: str, *, max_chars: int) -> tuple[str, bool]:

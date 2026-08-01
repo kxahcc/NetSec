@@ -448,16 +448,15 @@ function mergeEngagementRows<T extends { engagement_id: string }>(
 ): T[] {
   if (!engagementId) return globalRows;
   const next = new Map<string, T>();
-  for (const row of engagementRows) {
+  // The global catalog is the product navigation source: users must be able
+  // to return to another Engagement from the conversation sidebar.  The
+  // engagement-scoped projection is fresher for the active task, so overlay
+  // it instead of replacing the rest of the catalog with it.
+  for (const row of globalRows) {
     next.set(String(row[idKey]), row);
   }
-  for (const row of globalRows) {
-    // Global navigation data is a fallback for this engagement only. Keeping
-    // rows from another (or a pre-restart) control-plane store here lets a
-    // stale persisted conversation pull the UI back to a deleted engagement.
-    if (row.engagement_id !== engagementId) continue;
-    const rowId = String(row[idKey]);
-    if (!next.has(rowId)) next.set(rowId, row);
+  for (const row of engagementRows) {
+    next.set(String(row[idKey]), row);
   }
   return [...next.values()].sort(
     (left, right) => new Date(String(right[sortKey] || "")).getTime() - new Date(String(left[sortKey] || "")).getTime(),

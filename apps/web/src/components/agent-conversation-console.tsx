@@ -76,6 +76,7 @@ export function AgentConversationConsole({
   onContinue,
   onFork,
   onTick,
+  onAdjustTargets,
 }: {
   promptValue: string;
   onPromptChange: (value: string) => void;
@@ -121,6 +122,7 @@ export function AgentConversationConsole({
   onContinue: (message?: string) => void;
   onFork: (taskId?: string) => void;
   onTick: () => void;
+  onAdjustTargets?: (() => void) | null;
 }) {
   const { locale, L } = useI18n();
   if (restoringConversation) {
@@ -160,7 +162,10 @@ export function AgentConversationConsole({
   const visibleAgentActions = planningNewTask
     ? []
     : agentActions.filter((action) => {
-        if (action.status !== "awaiting_user" || action.engagement_id !== currentEngagementId) return false;
+        if (
+          !["awaiting_user", "ready_for_retry"].includes(action.status) ||
+          action.engagement_id !== currentEngagementId
+        ) return false;
         // A Mission owns the user-visible task while Supervisor, Knowledge and
         // specialist Workers each have their own Conversation. Repair actions
         // raised by a child Conversation must therefore remain visible from the
@@ -213,6 +218,11 @@ export function AgentConversationConsole({
     promptValue,
     actions: visibleActions,
     taskCreated,
+    targetOverrides,
+    onTargetOverridesChange,
+    onReplan: onPlan,
+    busy,
+    onAdjustTargets,
   });
   const currentSessionTitle = conversationDisplayTitle
     ? conversationDisplayTitle

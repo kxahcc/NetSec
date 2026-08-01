@@ -24,7 +24,7 @@ export function AgentRepairPanel({
   const [pendingActionId, setPendingActionId] = useState<string | null>(null);
   const pending = Array.from(
     actions
-      .filter((action) => action.status === "awaiting_user")
+      .filter((action) => ["awaiting_user", "ready_for_retry"].includes(action.status))
       .reduce((items, action) => {
         const signature = [
           action.action_type,
@@ -133,6 +133,14 @@ function repairOperatorAction(action: AgentActionCandidate, L: Localizer): strin
   }
   if (action.action_type === "inspect_host_runtime") {
     return L("agent.repair.collectTargetEvidence");
+  }
+  const rawDiagnostics = [
+    String(action.operator_action || ""),
+    String(action.agent_instruction || ""),
+    String(action.suggested_profile_updates?.["runtime.blocker_category"] || ""),
+  ].join(" ");
+  if (rawDiagnostics.includes("context_assembly") || rawDiagnostics.includes("worker_stage:context_assembly")) {
+    return L("agent.repair.contextAssemblyTimeout");
   }
   return nextActionLabel(action.operator_action, L);
 }

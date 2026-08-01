@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
+from urllib.error import HTTPError
 from urllib.parse import quote, urlencode, urlparse
 
 from agent.core.config import apply_runtime_environment, load_app_config
@@ -71,6 +72,7 @@ class AgentWorkerExecutionError(RuntimeError):
         self.model = trace.model
         self.route = trace.route
         self.retryable = _worker_error_is_retryable(cause, stage=self.stage)
+        self.context_retry_count = 0
         super().__init__(f"{self.stage}: {self.error_type}: {self.safe_message}")
 
 
@@ -103,6 +105,8 @@ class AgentWorkerRunnerConfig:
     auto_reap_expired_leases: bool = True
     heartbeat_enabled: bool = True
     persistent_runner: bool = False
+    http_timeout_seconds: float = 90.0
+    max_context_assembly_retries: int = 1
     reason: str = "external agent worker run"
 
 
@@ -211,8 +215,13 @@ def run_agent_worker_runner(
         raise ValueError("max_turns_per_task must be >= 1")
     if config.interval_seconds < 0:
         raise ValueError("interval_seconds must be >= 0")
+    if config.max_context_assembly_retries < 0:
+        raise ValueError("max_context_assembly_retries must be >= 0")
 
-    http = client or UrlLibJsonHttpClient(config.control_plane_url)
+    http = client or UrlLibJsonHttpClient(
+        config.control_plane_url,
+        timeout_seconds=config.http_timeout_seconds,
+    )
     runner_id = config.runner_id.strip() or _default_runner_id()
     env_loaded = _load_dotenv_into_environment(config.model_secret_path)
     heartbeat_count = 0
@@ -244,7 +253,12 @@ def run_agent_worker_runner(
             claimed_count += 1
             task = claim.get("task") if isinstance(claim.get("task"), dict) else {}
             try:
-                result = _run_claimed_task(http, config, runner_id=runner_id, task=task)
+                result = _run_claimed_task_with_context_retry(
+                    http,
+                    config,
+                    runner_id=runner_id,
+                    task=task,
+                )
             except Exception as exc:  # noqa: BLE001 - external worker must report and continue/stop cleanly.
                 result = _recover_committed_task_result(
                     http,
@@ -359,6 +373,35 @@ def _run_claimed_task(
         raise
     except Exception as exc:
         raise AgentWorkerExecutionError(stage=trace.stage, cause=exc, trace=trace) from exc
+
+
+def _run_claimed_task_with_context_retry(
+    client: JsonHttpClient,
+    config: AgentWorkerRunnerConfig,
+    *,
+    runner_id: str,
+    task: dict[str, Any],
+) -> AgentWorkerTaskSummary:
+    """Retry transient context assembly before creating an operator repair item.
+
+    Context assembly happens before any model turn or target-facing tool call,
+    so retrying it with the same lease is idempotent.  Other stages are never
+    retried here because they may already have external side effects.
+    """
+
+    retries = 0
+    while True:
+        try:
+            return _run_claimed_task(client, config, runner_id=runner_id, task=task)
+        except AgentWorkerExecutionError as exc:
+            if (
+                exc.stage != "context_assembly"
+                or not exc.retryable
+                or retries >= config.max_context_assembly_retries
+            ):
+                exc.context_retry_count = retries
+                raise
+            retries += 1
 
 
 def _run_claimed_task_impl(
@@ -2331,7 +2374,16 @@ def _load_task_execution_envelope(
         envelope = envelope_response.get("execution_envelope") if isinstance(envelope_response.get("execution_envelope"), dict) else {}
         if envelope:
             return envelope
-    except Exception:
+    except HTTPError as exc:
+        # The legacy /agent-context fallback exists only for older control
+        # planes that do not expose execution-envelope.  A timeout or service
+        # failure must propagate; retrying the same expensive assembly through
+        # the fallback endpoint doubles load and hides the real failure.
+        if exc.code not in {404, 405, 501}:
+            raise
+    except NotImplementedError:
+        # In-process adapters may signal a deliberately unsupported optional
+        # endpoint without constructing an HTTP response.
         pass
     engagement = quote(config.engagement_id, safe="")
     role = str(task.get("agent_role") or "auto")
@@ -3191,6 +3243,7 @@ def _report_task_failure(
         model = exc.model
         route = exc.route
         retryable = exc.retryable
+        context_retry_count = exc.context_retry_count
     else:
         failure_stage = "worker_runtime"
         error_type = type(exc).__name__
@@ -3201,8 +3254,16 @@ def _report_task_failure(
         model = ""
         route = ""
         retryable = _worker_error_is_retryable(exc, stage=failure_stage)
+        context_retry_count = 0
     summary = f"Agent worker failed during {failure_stage}: {error_type}: {error_message}"
     next_action, repair_actions = _worker_failure_recovery(failure_stage, retryable=retryable)
+    if failure_stage == "context_assembly" and retryable:
+        retry_note = (
+            f"automatic context retry was exhausted after {context_retry_count} retry attempt(s)"
+            if context_retry_count
+            else "the context attempt timed out before any model turn or target-facing tool call"
+        )
+        summary = f"Agent worker failed during context_assembly: {error_type}: {error_message} ({retry_note})"
     failure_turn_index = _next_tool_loop_turn_index(client, task_path)
     try:
         _post_tool_loop_turn(
@@ -3230,6 +3291,7 @@ def _report_task_failure(
                 "route": route,
                 "execution_id": execution_id,
                 "turn_index": turn_index,
+                "context_retry_count": context_retry_count,
                 "blockers": (f"worker_stage:{failure_stage}",),
             },
             repair_actions=repair_actions,
@@ -3239,6 +3301,7 @@ def _report_task_failure(
                 "runner_id": runner_id,
                 "failure_stage": failure_stage,
                 "retryable": retryable,
+                "context_retry_count": context_retry_count,
                 "provider": {"provider": provider, "model": model, "selected_route": route},
             },
         )
@@ -3291,7 +3354,9 @@ def _report_task_failure(
 def _worker_failure_recovery(stage: str, *, retryable: bool) -> tuple[str, tuple[str, ...]]:
     recoveries: dict[str, tuple[str, tuple[str, ...]]] = {
         "context_assembly": (
-            "Check the control-plane context/envelope endpoint and task configuration, then retry this task.",
+            "The control plane did not finish task context assembly after the automatic retry. "
+            "This is a system-level failure, not a request to edit task code. Check model latency and "
+            "Knowledge/Ollama health, then use Retry and continue.",
             ("inspect_task_execution_envelope", "retry_claimed_task"),
         ),
         "model_provider_resolution": (

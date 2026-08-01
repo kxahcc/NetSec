@@ -801,6 +801,29 @@ def test_mcp_resource_read_supports_focused_artifact_slices(tmp_path: Path) -> N
     assert "proof: Server header nginx" in finding["text_preview"]
 
 
+def test_mcp_resource_read_supports_jsonpath_array_wildcards(tmp_path: Path) -> None:
+    config = _write_config(tmp_path)
+    artifact = tmp_path / "runs" / "run-artifact" / "evidence" / "000002.tool-search.stdout.json"
+    artifact.parent.mkdir(parents=True)
+    artifact.write_text(
+        json.dumps({"results": [{"tool_id": "subfinder"}, {"tool_id": "amass"}]}),
+        encoding="utf-8",
+    )
+
+    content = mcp_resource_content(
+        str(artifact),
+        config_path=config,
+        tools_path="configs/tool-registry.yaml",
+        mode="jsonpath",
+        query="$.results[*].tool_id",
+    )
+
+    assert content is not None
+    payload = json.loads(content["text"])
+    assert payload["status"] == "ok"
+    assert payload["json_value"] == ["subfinder", "amass"]
+
+
 def test_export_run_skill_creates_reusable_package(tmp_path: Path) -> None:
     run_dir = tmp_path / "runs" / "run-1"
     run_dir.mkdir(parents=True)

@@ -902,6 +902,35 @@
   grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
 }
 
+.plan-target-editor {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 0.3rem;
+  margin-top: 0.35rem;
+}
+
+.plan-target-editor small {
+  color: #52657a;
+  line-height: 1.45;
+}
+
+.plan-adjust-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: 0.55rem;
+  padding-top: 0.55rem;
+  border-top: 1px dashed var(--line);
+}
+
+.plan-adjust-row span {
+  color: #52657a;
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
 .mini-target-card,
 .gate-card {
   display: grid;

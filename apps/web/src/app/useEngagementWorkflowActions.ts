@@ -161,6 +161,37 @@ export function useEngagementWorkflowActions({
     setActiveWorkspace("cockpit");
   }
 
+  function startAdjustedConversation(targets: string[], goal: string) {
+    resetEngagementWorkspace();
+    setCurrentEngagementId("");
+    setSelectedMissionId("");
+    setSelectedConversationId("");
+    setSelectedRuntimeSessionId("");
+    setPreferredConversationSessionId("");
+    setSelectedRuntimeTaskId("");
+    setSelectedHostRunId("");
+    setSelectedHostEvidenceSyncId("");
+    setPendingSkillRefs([]);
+    setEventCursor("");
+    setEventFeedStatus({
+      lastPollAt: "",
+      lastNewEventCount: 0,
+      totalEventCount: 0,
+      hasMore: false,
+      cursorFound: true,
+      error: "",
+    });
+    setOperatorIntakePlan(null);
+    setIntakeForm((current) => ({
+      ...current,
+      message: goal || current.message,
+      explicitTargets: targets,
+    }));
+    setOperatorIntakeNotice(L("cockpit.plan.adjustNotice"));
+    setNotice(L("cockpit.plan.adjustNotice"));
+    setActiveWorkspace("cockpit");
+  }
+
   async function selectConversation(conversation: AgentConversationSummary) {
     setPendingSkillRefs([]);
     setSelectedMissionId(conversation.mission_id);
@@ -633,6 +664,7 @@ export function useEngagementWorkflowActions({
 
   return {
     startNewConversation,
+    startAdjustedConversation,
     selectConversation,
     selectMission,
     decideActionRequest,
