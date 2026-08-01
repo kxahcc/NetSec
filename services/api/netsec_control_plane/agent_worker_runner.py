@@ -24,7 +24,7 @@ from agent.core.tool_call import (
     tool_call_function_name,
 )
 from agent.core.tool_registry import ToolRegistry
-from agent.llm.base import LLMProvider, LLMResult, usage_from_result
+from agent.llm.base import LLMProvider, LLMResult, LLMStreamChunk, llm_result_from_stream_chunks, usage_from_result
 from agent.llm.factory import build_provider
 from agent.llm.fallback import FallbackLLMProvider, LLMRoute, llm_route_metadata
 from agent.llm.recorded import RecordedReplayProvider
@@ -39,14 +39,6 @@ from agent.storage.session import SessionStore
 from netsec_v2_contracts import ToolResourceReadResponse
 
 from .worker_pool_runner import UrlLibJsonHttpClient
-
-
-# A node that reaches max_turns_per_task while still making progress is
-# automatically re-queued (status "ready") so the Worker can continue with the
-# already accumulated observations instead of forcing a manual retry.  The cap
-# bounds how many automatic continuation leases a single task may consume
-# before the operator is asked to decide.
-MAX_AUTO_CONTINUE_LEASES = 2
 
 
 class JsonHttpClient(Protocol):
@@ -97,6 +89,11 @@ class AgentWorkerRunnerConfig:
     model_secret_path: str = "runtime/secrets/model-provider.env"
     max_tasks: int = 1
     max_turns_per_task: int = 4
+    # Total turns a single task may consume across automatic continuation
+    # leases.  Reaching the per-claim cap re-queues the task (status "ready")
+    # so the Worker keeps executing with accumulated observations; this budget
+    # is the real anti-runaway guard and replaces any fixed continuation count.
+    max_total_turns_per_task: int = 48
     ttl_seconds: int = 1800
     interval_seconds: float = 0.0
     execute_tools: bool = False
@@ -646,12 +643,68 @@ def _run_claimed_task_impl(
             ),
         )
         try:
-            result = provider.chat(
-                messages=messages,
-                tools=tools,
-                temperature=float(provider_meta.get("temperature") if provider_meta.get("temperature") is not None else 0.2),
-                tool_choice="auto",
-            )
+            stream_chunks: list[LLMStreamChunk] = []
+            result: LLMResult | None = None
+            stream_call = getattr(provider, "chat_stream", None)
+            pending_text: list[str] = []
+            pending_since = time.monotonic()
+            if callable(stream_call):
+                for chunk in stream_call(
+                    messages=messages,
+                    tools=tools,
+                    temperature=float(provider_meta.get("temperature") if provider_meta.get("temperature") is not None else 0.2),
+                    tool_choice="auto",
+                ):
+                    stream_chunks.append(chunk)
+                    if chunk.result is not None:
+                        result = chunk.result
+                    chunk_text = _llm_stream_chunk_display_text(chunk)
+                    if chunk_text:
+                        pending_text.append(chunk_text)
+                        accumulated = "".join(pending_text)
+                        if len(accumulated) >= 96 or time.monotonic() - pending_since >= 0.4:
+                            _post_model_stream_delta(
+                                client,
+                                config,
+                                task_path=task_path,
+                                execution_id=execution_id,
+                                turn_index=turn_index,
+                                text=accumulated,
+                                done=False,
+                            )
+                            pending_text = []
+                            pending_since = time.monotonic()
+                    if chunk.done:
+                        break
+                if pending_text:
+                    _post_model_stream_delta(
+                        client,
+                        config,
+                        task_path=task_path,
+                        execution_id=execution_id,
+                        turn_index=turn_index,
+                        text="".join(pending_text),
+                        done=True,
+                    )
+                elif stream_chunks:
+                    _post_model_stream_delta(
+                        client,
+                        config,
+                        task_path=task_path,
+                        execution_id=execution_id,
+                        turn_index=turn_index,
+                        text="",
+                        done=True,
+                    )
+                if result is None:
+                    result = llm_result_from_stream_chunks(stream_chunks)
+            else:
+                result = provider.chat(
+                    messages=messages,
+                    tools=tools,
+                    temperature=float(provider_meta.get("temperature") if provider_meta.get("temperature") is not None else 0.2),
+                    tool_choice="auto",
+                )
         except Exception as exc:  # noqa: BLE001 - converted into a task-visible failure report.
             duration_ms = max(0, round((time.perf_counter() - model_call_started) * 1000))
             safe_error = _safe_worker_error_message(exc)
@@ -1143,23 +1196,24 @@ def _run_claimed_task_impl(
     else:
         task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
         auto_continue_count = _safe_int(task_metadata.get("auto_continue_count"), default=0)
+        total_turns_consumed = _safe_int(task_metadata.get("total_turns_consumed"), default=0) + config.max_turns_per_task
         progress_note = _localized(
             envelope,
             f"当前节点已完成 {total_tool_calls} 次工具调用并保留 {total_envelopes} 个观测。",
             f"This node completed {total_tool_calls} tool call(s) and retained {total_envelopes} observation envelope(s).",
         )
-        if auto_continue_count < MAX_AUTO_CONTINUE_LEASES:
+        if total_turns_consumed < config.max_total_turns_per_task:
             next_auto_continue = auto_continue_count + 1
             final_status = "ready"
             final_summary = _localized(
                 envelope,
-                f"达到单次轮次上限，Agent 自动续跑继续当前节点（第 {next_auto_continue}/{MAX_AUTO_CONTINUE_LEASES} 次自动续跑）。{progress_note}",
-                f"Per-claim turn cap reached; the Agent automatically continues this node (automatic continuation {next_auto_continue}/{MAX_AUTO_CONTINUE_LEASES}). {progress_note}",
+                f"达到单次轮次上限，Agent 持续执行当前节点（第 {next_auto_continue} 段；任务总轮次 {total_turns_consumed}/{config.max_total_turns_per_task}）。{progress_note}",
+                f"Per-claim turn cap reached; the Agent keeps executing this node (segment {next_auto_continue}; task turns {total_turns_consumed}/{config.max_total_turns_per_task}). {progress_note}",
             )
             final_next_action = _localized(
                 envelope,
-                "自动续跑已进入待认领队列，Agent 将携带已有观测继续当前节点。",
-                "The automatic continuation is queued; the Agent will continue this node with existing observations.",
+                "已自动进入下一段执行，Agent 将携带已有观测继续当前节点。",
+                "The Agent automatically continues this node with existing observations.",
             )
             final_blocker = "max_turns_reached_auto_continue"
             _post_tool_loop_turn(
@@ -1187,20 +1241,21 @@ def _run_claimed_task_impl(
                     "failure_category": "max_turns_reached",
                     "auto_continue_reason": "max_turns_reached_auto_continue",
                     "auto_continue_count": next_auto_continue,
-                    "max_auto_continue_leases": MAX_AUTO_CONTINUE_LEASES,
+                    "total_turns_consumed": total_turns_consumed,
+                    "max_total_turns_per_task": config.max_total_turns_per_task,
                 },
             )
         else:
             final_status = "deferred"
             final_summary = _localized(
                 envelope,
-                f"Agent 在当前节点生成最终响应前达到 max_turns_per_task，且已完成 {MAX_AUTO_CONTINUE_LEASES} 次自动续跑，暂停等待人工决策。{progress_note}",
-                "The Agent reached max_turns_per_task and exhausted automatic continuation before producing a final response; execution paused for operator review. " + progress_note,
+                f"Agent 已完成 {total_turns_consumed} 轮模型调用仍未产出最终响应，达到任务总轮次预算（{config.max_total_turns_per_task}）后暂停等待人工决策。{progress_note}",
+                "The Agent consumed the total task turn budget without producing a final response; execution paused for operator review. " + progress_note,
             )
             final_next_action = _localized(
                 envelope,
-                "请查看已有工具观测与失败原因；可以调整指令继续、提高轮次预算，或创建目标更聚焦的重试分支。",
-                "Review the recorded tool observations and failure cause; adjust steering and continue, raise the turn budget, or create a focused retry branch.",
+                "请查看已有工具观测与失败原因；可以调整指令继续、提高任务总轮次预算，或创建目标更聚焦的重试分支。",
+                "Review the recorded tool observations and failure cause; adjust steering and continue, raise the task turn budget, or create a focused retry branch.",
             )
             final_blocker = "max_turns_reached"
             _post_tool_loop_turn(
@@ -1221,7 +1276,8 @@ def _run_claimed_task_impl(
                     "category": "max_turns_reached",
                     "blockers": ("max_turns_reached",),
                     "auto_continue_count": auto_continue_count,
-                    "max_auto_continue_leases": MAX_AUTO_CONTINUE_LEASES,
+                    "total_turns_consumed": total_turns_consumed,
+                    "max_total_turns_per_task": config.max_total_turns_per_task,
                 },
                 repair_actions=("increase_turn_budget_or_retry_with_narrower_objective",),
                 update_task=True,
@@ -1230,7 +1286,8 @@ def _run_claimed_task_impl(
                     "provider": provider_meta,
                     "runner_id": runner_id,
                     "auto_continue_count": auto_continue_count,
-                    "max_auto_continue_leases": MAX_AUTO_CONTINUE_LEASES,
+                    "total_turns_consumed": total_turns_consumed,
+                    "max_total_turns_per_task": config.max_total_turns_per_task,
                 },
             )
 
@@ -3084,6 +3141,61 @@ def _post_model_call_event(
     except Exception:
         return False
     return True
+
+
+def _post_model_stream_delta(
+    client: JsonHttpClient,
+    config: AgentWorkerRunnerConfig,
+    *,
+    task_path: str,
+    execution_id: str,
+    turn_index: int,
+    text: str,
+    done: bool,
+) -> None:
+    """Forward one throttled model-output delta to the control-plane stream.
+
+    Streaming is an observability enhancement: a missing endpoint or a slow
+    POST must never break the Worker's execution path.
+    """
+
+    try:
+        client.post_json(
+            f"{task_path}/model-stream",
+            {
+                "actor_id": config.actor_id,
+                "execution_id": execution_id,
+                "turn_index": turn_index,
+                "text": text[:4096],
+                "done": done,
+            },
+        )
+    except Exception:  # noqa: BLE001 - observability must not fail the loop.
+        return
+
+
+def _llm_stream_chunk_display_text(chunk: LLMStreamChunk) -> str:
+    """Human-visible text for a streamed chunk.
+
+    Tool-loop responses often carry no assistant content and stream only
+    incremental tool-call fragments; surface those so the operator can watch
+    the Agent construct a tool call in real time.
+    """
+
+    parts: list[str] = []
+    if chunk.reasoning:
+        parts.append(chunk.reasoning)
+    if chunk.content:
+        parts.append(chunk.content)
+    for delta in chunk.tool_call_deltas:
+        function = delta.get("function") if isinstance(delta.get("function"), dict) else {}
+        name = str(function.get("name") or "")
+        arguments = str(function.get("arguments") or "")
+        if name:
+            parts.append(f"[tool:{name}]")
+        if arguments:
+            parts.append(arguments)
+    return "".join(parts)
 
 
 def _model_cache_status(usage: dict[str, int]) -> str:

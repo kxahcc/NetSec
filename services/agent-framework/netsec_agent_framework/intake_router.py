@@ -177,6 +177,10 @@ def route_operator_intake(
                 "llm_prompt_fingerprint": prompt_fingerprint,
             }
         )
+        if not route.target_hints:
+            llm_targets = _coerce_target_hints((raw or {}).get("target_hints"))
+            if llm_targets:
+                route = route.model_copy(update={"target_hints": llm_targets})
     except Exception as exc:
         route = fallback.model_copy(
             update={
@@ -193,6 +197,31 @@ def route_operator_intake(
         )
         return route.model_copy(update={"decision_envelope": _decision_envelope_for_route(route)})
     return _safety_patch_route(route, fallback=fallback, response_language=response_language)
+
+
+def _coerce_target_hints(value: Any) -> tuple[AgentIntakeTargetHint, ...] | None:
+    """Validate LLM target hints while tolerating stray/malformed entries.
+
+    Only known fields are kept so ``extra="forbid"`` cannot discard the whole
+    hint array because of one extra key.
+    """
+
+    if not isinstance(value, list):
+        return None
+    cleaned: list[AgentIntakeTargetHint] = []
+    allowed_fields = set(AgentIntakeTargetHint.model_fields)
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        try:
+            cleaned.append(
+                AgentIntakeTargetHint.model_validate(
+                    {key: item[key] for key in allowed_fields if key in item}
+                )
+            )
+        except Exception:  # noqa: BLE001 - one bad hint must not drop the rest.
+            continue
+    return tuple(cleaned) if cleaned else None
 
 
 def _deterministic_route(

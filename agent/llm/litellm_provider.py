@@ -5,7 +5,7 @@ import os
 from typing import Any
 
 from agent.core.models import LLMConfig
-from agent.llm.base import LLMResult, extract_message_and_tool_calls, extract_usage
+from agent.llm.base import LLMResult, LLMStreamChunk, extract_message_and_tool_calls, extract_usage
 
 
 class LiteLLMProvider:
@@ -69,6 +69,89 @@ class LiteLLMProvider:
         )
         message, tool_calls = extract_message_and_tool_calls(raw)
         return LLMResult(raw=raw, message=message, tool_calls=tool_calls, usage=extract_usage(raw))
+
+    def chat_stream(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        temperature: float = 0.2,
+        tool_choice: str = "auto",
+    ):
+        try:
+            import litellm  # type: ignore[import-not-found]
+        except ImportError as exc:  # pragma: no cover - exercised through factory/capability tests.
+            raise RuntimeError(
+                "LiteLLM backend is not installed. Install requirements.txt or set provider backend to auto/openai_compatible."
+            ) from exc
+
+        payload: dict[str, Any] = {
+            "model": litellm_model_name(self.config.provider, self.config.model),
+            "messages": messages,
+            "temperature": temperature,
+            "stream": True,
+        }
+        if self.config.max_output_tokens:
+            payload["max_tokens"] = int(self.config.max_output_tokens)
+        api_key = os.environ.get(self.config.auth_env) if self.config.auth_env else None
+        if api_key:
+            payload["api_key"] = api_key
+        api_base = litellm_api_base(self.config.base_url, self.config.api_path)
+        if api_base:
+            payload["api_base"] = api_base
+        custom_provider = litellm_custom_provider(self.config.provider)
+        if custom_provider:
+            payload["custom_llm_provider"] = custom_provider
+        if tools:
+            payload["tools"] = tools
+            payload["tool_choice"] = tool_choice
+        try:
+            stream = litellm.completion(**payload)
+            for event in stream:
+                choices = getattr(event, "choices", None) or []
+                if not choices:
+                    continue
+                delta = getattr(choices[0], "delta", None)
+                if delta is None:
+                    continue
+                if isinstance(delta, dict):
+                    content = str(delta.get("content") or "")
+                    reasoning = str(delta.get("reasoning_content") or "")
+                    tool_deltas = tuple(
+                        dict(item) for item in (delta.get("tool_calls") or ()) if isinstance(item, dict)
+                    )
+                else:
+                    content = str(getattr(delta, "content", None) or "")
+                    reasoning = str(getattr(delta, "reasoning_content", None) or "")
+                    tool_deltas = tuple(
+                        _litellm_tool_call_delta(item)
+                        for item in (getattr(delta, "tool_calls", None) or ())
+                    )
+                usage = getattr(event, "usage", None)
+                if isinstance(usage, dict):
+                    usage = {str(key): int(value) for key, value in usage.items() if isinstance(value, int)}
+                else:
+                    usage = {}
+                yield LLMStreamChunk(content=content, reasoning=reasoning, tool_call_deltas=tool_deltas, usage=usage)
+            yield LLMStreamChunk(done=True)
+        except Exception:
+            # Streaming is an observability enhancement; fall back to the exact
+            # non-streamed result so execution never depends on stream support.
+            yield LLMStreamChunk(done=True, result=self.chat(messages=messages, tools=tools, temperature=temperature, tool_choice=tool_choice))
+
+
+def _litellm_tool_call_delta(item: Any) -> dict[str, Any]:
+    if isinstance(item, dict):
+        return dict(item)
+    function = getattr(item, "function", None)
+    return {
+        "index": getattr(item, "index", 0) or 0,
+        "id": getattr(item, "id", None) or "",
+        "type": getattr(item, "type", "function") or "function",
+        "function": {
+            "name": (getattr(function, "name", None) or "") if function is not None else "",
+            "arguments": (getattr(function, "arguments", None) or "") if function is not None else "",
+        },
+    }
 
 
 def normalize_litellm_response(value: Any) -> dict[str, Any]:

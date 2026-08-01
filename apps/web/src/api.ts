@@ -495,6 +495,18 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  modelStreamTail: (engagementId: string, taskId: string, executionId: string, after: number) =>
+    requestJson<{
+      execution_id: string;
+      turn_index: number;
+      after: number;
+      seq: number;
+      text: string;
+      done: boolean;
+    }>(
+      `/engagements/${encodeURIComponent(engagementId)}/agent-runtime/tasks/${encodeURIComponent(taskId)}/model-stream` +
+        `?execution_id=${encodeURIComponent(executionId)}&after=${after}`,
+    ),
   agentRuntimeTaskExecutionEnvelope: (engagementId: string, taskId: string, actorId = "web_console") =>
     requestJson(
       `/engagements/${encodeURIComponent(engagementId)}/agent-runtime/tasks/${encodeURIComponent(

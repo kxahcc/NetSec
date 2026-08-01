@@ -936,6 +936,12 @@ Evidence、报告和任务 artifacts
 本轮会话可观测性、状态同步和有界 Context Assembly 修复至少替换以下受版本控制内容：
 
 ```text
+agent/llm/base.py
+agent/llm/deepseek.py
+agent/llm/openai_compatible.py
+agent/llm/litellm_provider.py
+agent/llm/recorded.py
+agent/llm/fallback.py
 agent/integrations/mcp.py
 services/api/netsec_control_plane/agent_worker_daemon.py
 services/api/netsec_control_plane/agent_worker_runner.py
@@ -949,6 +955,7 @@ services/knowledge-service/netsec_knowledge_service/catalog.py
 services/knowledge-service/netsec_knowledge_service/sql_store.py
 apps/web/src/features/cockpit/AgentExecutionActivity.tsx
 apps/web/src/product/engagement-event-refresh.ts
+apps/web/src/api.ts
 apps/web/src/components/agent-conversation-labels.ts
 apps/web/src/components/agent-conversation-turns.tsx
 apps/web/src/i18n.tsx
@@ -960,7 +967,8 @@ apps/web/src/locales/generated.ts
 本轮额外修复了三个会直接卡住真实任务的问题：
 
 - 模型可见的工具目录不再包含无执行器的 `v2_*` 能力（如 `v2_amass_passive`）；Agent 只会看到 Tool Runtime 注册表中可执行的真实工具 id（`httpx_probe`、`curl_http_probe`、`whatweb_fingerprint` 等）。此前模型会调用幽灵工具并在 `tool_detail` 上反复失败。
-- 达到 `max_turns_per_task` 时，只要任务仍在推进，Worker 会自动续跑（最多 2 次）而不是立刻要求人工重试；默认轮次从 4 提高到 12。耗尽自动续跑后才会暂停等待人工决策，并在摘要里说明已完成多少次工具调用、保留了多少观测。
+- 达到 `max_turns_per_task` 时，Worker 会自动进入下一段持续执行（status=ready）而不是要求人工重试；默认单段 12 轮、任务级总预算 48 轮（可用 `--agent-worker-max-total-turns` 调整）。只有真正耗尽总轮次预算、token 预算或遇到需要人工的 Gate 才会暂停，摘要里会说明已完成多少次工具调用、保留了多少观测。
+- 模型调用现在实时流式输出：Agent 的推理文本与工具调用构造过程会逐段写入控制面内存流，Cockpit 的“模型实时输出”面板每 350ms 刷新显示（不落库，完成事件仍以 model_call/tool-loop 事件为准）。
 - `resource_read` 现在同时支持 `netsec://artifacts/<relative-path>` 与控制面/本地工件路径；intake 规划模型调用增加 20 秒超时，模型路由慢时会快速回退到确定性解析，而不是长时间转圈。
 - 模型可见工具目录中的必需工具不再被 `max_tools` 截断挤出；intake 的 LLM 输出按“提示覆盖层”容错合并，单个多余字段或畸形 target 数组不会丢弃整轮模型判断。
 

@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from agent.llm.base import LLMResult
+from agent.llm.base import LLMResult, LLMStreamChunk
 
 
 @dataclass(frozen=True)
@@ -94,6 +94,20 @@ class RecordedReplayProvider:
             },
         }
         return LLMResult(raw=raw, message=message, tool_calls=tool_calls, usage=usage)
+
+    def chat_stream(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        temperature: float = 0.2,
+        tool_choice: str = "auto",
+    ):
+        # Replays are deterministic; yielding the exact chat() result keeps the
+        # streaming observer path honest without re-assembling structured turns.
+        yield LLMStreamChunk(
+            done=True,
+            result=self.chat(messages=messages, tools=tools, temperature=temperature, tool_choice=tool_choice),
+        )
 
     def _next_matching_turn(self) -> dict[str, Any]:
         while self.turn_index < len(self.turns):

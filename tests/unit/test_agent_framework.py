@@ -5849,7 +5849,7 @@ def test_agent_worker_runner_recorded_replay_executes_multi_turn_tool_loop(tmp_p
     assert any(event["event_type"] == "agent_runtime.web_assessment_committed" for event in events)
 
 
-def test_agent_worker_auto_continues_after_max_turns_then_defers(tmp_path: Path) -> None:
+def test_agent_worker_keeps_executing_until_total_turn_budget_then_defers(tmp_path: Path) -> None:
     store = InMemoryControlPlaneStore()
     client = TestClient(
         create_app(
@@ -5917,6 +5917,7 @@ def test_agent_worker_auto_continues_after_max_turns_then_defers(tmp_path: Path)
                 tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
                 max_tasks=1,
                 max_turns_per_task=2,
+                max_total_turns_per_task=5,
                 execute_tools=True,
                 dry_run_llm=False,
                 recorded_llm_path=str(replay_path),
@@ -5931,15 +5932,53 @@ def test_agent_worker_auto_continues_after_max_turns_then_defers(tmp_path: Path)
     first = run_once()
     assert first["status"] == "ready"
     assert first["metadata"]["auto_continue_count"] == 1
+    assert first["metadata"]["total_turns_consumed"] == 2
 
     second = run_once()
     assert second["status"] == "ready"
     assert second["metadata"]["auto_continue_count"] == 2
+    assert second["metadata"]["total_turns_consumed"] == 4
 
     third = run_once()
     assert third["status"] == "deferred"
     assert "max_turns_reached" in third["blockers"]
     assert third["metadata"]["auto_continue_count"] == 2
+    assert third["metadata"]["total_turns_consumed"] == 6
+
+
+def test_llm_stream_chunks_reassemble_without_leaking_reasoning_into_result() -> None:
+    from agent.llm.base import LLMStreamChunk, llm_result_from_stream_chunks
+
+    result = llm_result_from_stream_chunks(
+        [
+            LLMStreamChunk(reasoning="plan the probe "),
+            LLMStreamChunk(reasoning="then call httpx"),
+            LLMStreamChunk(
+                content="",
+                tool_call_deltas=(
+                    {
+                        "index": 0,
+                        "id": "call-1",
+                        "type": "function",
+                        "function": {"name": "tool_call", "arguments": '{"tool_id": "httpx_pro'},
+                    },
+                    {
+                        "index": 0,
+                        "function": {"arguments": 'be", "arguments": {"urls_or_hosts": ["https://example.test/"]}}'},
+                    },
+                ),
+            ),
+            LLMStreamChunk(done=True),
+        ]
+    )
+
+    assert result.message["content"] is None
+    assert len(result.tool_calls) == 1
+    assert result.tool_calls[0]["id"] == "call-1"
+    assert result.tool_calls[0]["function"]["arguments"] == (
+        '{"tool_id": "httpx_probe", "arguments": {"urls_or_hosts": ["https://example.test/"]}}'
+    )
+    assert "plan the probe" not in json.dumps(result.raw, ensure_ascii=False)
 
 
 def test_agent_worker_stops_before_second_provider_call_when_token_budget_is_exhausted(tmp_path: Path) -> None:

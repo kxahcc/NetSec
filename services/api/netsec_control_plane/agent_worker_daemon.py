@@ -48,6 +48,7 @@ class AgentWorkerDaemonConfig:
     # later node look deferred before its real tool-loop result exists.
     max_tasks_per_engagement: int = 1
     max_turns_per_task: int = 12
+    max_total_turns_per_task: int = 48
     config_path: str = "configs/runtime.defaults.yaml"
     tools_path: str = "configs/tool-registry.yaml"
     model_secret_path: str = "runtime/secrets/model-provider.env"
@@ -102,6 +103,7 @@ class AgentWorkerDaemon:
                 "poll_interval_seconds": self.config.poll_interval_seconds,
                 "max_tasks_per_engagement": self.config.max_tasks_per_engagement,
                 "max_turns_per_task": self.config.max_turns_per_task,
+                "max_total_turns_per_task": self.config.max_total_turns_per_task,
                 "config_path": self.config.config_path,
                 "tools_path": self.config.tools_path,
                 "model_secret_path": self.config.model_secret_path,
@@ -173,6 +175,7 @@ class AgentWorkerDaemon:
                         model_secret_path=self.config.model_secret_path,
                         max_tasks=self.config.max_tasks_per_engagement,
                         max_turns_per_task=self.config.max_turns_per_task,
+                        max_total_turns_per_task=self.config.max_total_turns_per_task,
                         interval_seconds=0.0,
                         execute_tools=self.config.execute_tools,
                         dry_run_llm=False,

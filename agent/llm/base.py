@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any, Iterator, Protocol
 import json
 import os
 import urllib.error
@@ -16,6 +16,24 @@ class LLMResult:
     usage: dict[str, int] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class LLMStreamChunk:
+    """One incremental model-output delta.
+
+    ``content`` carries assistant text, ``tool_call_deltas`` carries OpenAI
+    style incremental tool-call fragments, and ``result`` is set by providers
+    that cannot meaningfully stream (recorded replays, fallbacks) so the caller
+    can use the exact non-streamed result without re-assembly.
+    """
+
+    content: str = ""
+    reasoning: str = ""
+    tool_call_deltas: tuple[dict[str, Any], ...] = ()
+    usage: dict[str, int] = field(default_factory=dict)
+    done: bool = False
+    result: LLMResult | None = None
+
+
 class LLMProvider(Protocol):
     def chat(
         self,
@@ -24,6 +42,15 @@ class LLMProvider(Protocol):
         temperature: float = 0.2,
         tool_choice: str = "auto",
     ) -> LLMResult:
+        ...
+
+    def chat_stream(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        temperature: float = 0.2,
+        tool_choice: str = "auto",
+    ) -> Iterator[LLMStreamChunk]:
         ...
 
 
@@ -123,6 +150,100 @@ def post_json(url: str, payload: dict[str, Any], headers: dict[str, str], timeou
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8", errors="replace")
         raise RuntimeError(f"LLM API HTTP {exc.code}: {body}") from exc
+
+
+def post_json_stream(
+    url: str,
+    payload: dict[str, Any],
+    headers: dict[str, str],
+    timeout: int = 120,
+) -> Iterator[dict[str, Any]]:
+    """POST an OpenAI-compatible request with stream=true and yield SSE JSON."""
+
+    stream_payload = {**payload, "stream": True}
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(stream_payload).encode("utf-8"),
+        headers=headers,
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            for raw_line in response:
+                line = raw_line.strip()
+                if not line or line.startswith(b":"):
+                    continue
+                if line.startswith(b"data:"):
+                    data = line[5:].strip()
+                    if data == b"[DONE]":
+                        return
+                    yield json.loads(data)
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"LLM API HTTP {exc.code}: {body}") from exc
+
+
+def llm_result_from_stream_chunks(chunks: list[LLMStreamChunk]) -> LLMResult:
+    """Reassemble OpenAI-style streamed deltas into a stable LLMResult."""
+
+    content_parts: list[str] = []
+    tool_call_slots: dict[int, dict[str, Any]] = {}
+    usage: dict[str, int] = {}
+    for chunk in chunks:
+        if chunk.content:
+            content_parts.append(chunk.content)
+        for delta in chunk.tool_call_deltas:
+            try:
+                index = int(delta.get("index", 0))
+            except (TypeError, ValueError):
+                index = 0
+            slot = tool_call_slots.setdefault(
+                index,
+                {
+                    "id": "",
+                    "type": "function",
+                    "function": {"name": "", "arguments": ""},
+                },
+            )
+            call_id = delta.get("id")
+            if call_id:
+                slot["id"] = call_id
+            function = delta.get("function") if isinstance(delta.get("function"), dict) else {}
+            if function.get("name"):
+                slot["function"]["name"] = function["name"]
+            if function.get("arguments"):
+                slot["function"]["arguments"] += function["arguments"]
+        if chunk.usage:
+            usage = {**usage, **{str(key): int(value) for key, value in chunk.usage.items() if isinstance(value, int)}}
+    content = "".join(content_parts)
+    tool_calls = tuple(tool_call_slots[index] for index in sorted(tool_call_slots))
+    message: dict[str, Any] = {"role": "assistant", "content": content or None}
+    if tool_calls:
+        message["tool_calls"] = tool_calls
+    raw: dict[str, Any] = {"message": message, "tool_calls": tool_calls, "usage": usage}
+    return LLMResult(raw=raw, message=message, tool_calls=tool_calls, usage=usage)
+
+
+def streamed_openai_chunks(
+    url: str,
+    payload: dict[str, Any],
+    headers: dict[str, str],
+    timeout: int = 120,
+) -> Iterator[LLMStreamChunk]:
+    """Yield LLMStreamChunk deltas from an OpenAI-compatible SSE response."""
+
+    for raw in post_json_stream(url, payload, headers, timeout=timeout):
+        choices = raw.get("choices") or []
+        delta = dict(choices[0].get("delta") or {}) if choices else {}
+        tool_deltas = tuple(dict(item) for item in (delta.get("tool_calls") or ()) if isinstance(item, dict))
+        usage = raw.get("usage") if isinstance(raw.get("usage"), dict) else {}
+        yield LLMStreamChunk(
+            content=str(delta.get("content") or ""),
+            reasoning=str(delta.get("reasoning_content") or ""),
+            tool_call_deltas=tool_deltas,
+            usage={str(key): int(value) for key, value in usage.items() if isinstance(value, int)},
+        )
+    yield LLMStreamChunk(done=True)
 
 
 def bearer_headers(auth_env: str | None = None) -> dict[str, str]:

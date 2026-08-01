@@ -98,6 +98,64 @@ class FallbackLLMProvider:
             return _attach_route_metadata(result, metadata)
         raise LLMFallbackExhaustedError(failures, last_error=last_error)
 
+    def chat_stream(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        temperature: float = 0.2,
+        tool_choice: str = "auto",
+    ):
+        failures: list[dict[str, Any]] = []
+        last_error: Exception | None = None
+        for index, route in enumerate(self.routes):
+            if not route.configured:
+                failures.append(
+                    {
+                        "label": route.label,
+                        "provider": route.provider_name,
+                        "model": route.model,
+                        "source": route.source,
+                        "status": "skipped_unconfigured",
+                    }
+                )
+                continue
+            stream_fn = getattr(route.provider, "chat_stream", None)
+            try:
+                if callable(stream_fn):
+                    for chunk in stream_fn(
+                        messages=messages,
+                        tools=tools,
+                        temperature=temperature,
+                        tool_choice=tool_choice,
+                    ):
+                        yield chunk
+                    return
+                yield LLMStreamChunk(
+                    done=True,
+                    result=route.provider.chat(
+                        messages=messages,
+                        tools=tools,
+                        temperature=temperature,
+                        tool_choice=tool_choice,
+                    ),
+                )
+                return
+            except Exception as exc:  # noqa: BLE001 - provider fallback must capture arbitrary provider errors.
+                last_error = exc
+                failures.append(
+                    {
+                        "label": route.label,
+                        "provider": route.provider_name,
+                        "model": route.model,
+                        "source": route.source,
+                        "route_index": index,
+                        "error_type": type(exc).__name__,
+                        "error": str(exc)[:500],
+                    }
+                )
+                continue
+        raise LLMFallbackExhaustedError(failures, last_error=last_error)
+
 
 def llm_route_metadata(result: Any) -> dict[str, Any]:
     raw = getattr(result, "raw", None)

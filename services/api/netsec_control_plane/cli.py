@@ -267,6 +267,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Maximum LLM tool-loop turns per claimed task.",
     )
     parser.add_argument(
+        "--agent-worker-max-total-turns",
+        type=int,
+        default=int(os.getenv("NETSEC_V2_AGENT_WORKER_MAX_TOTAL_TURNS", "48")),
+        help="Maximum LLM tool-loop turns a task may consume across automatic continuation segments.",
+    )
+    parser.add_argument(
         "--agent-worker-interval",
         type=float,
         default=float(os.getenv("NETSEC_V2_AGENT_WORKER_INTERVAL", "0")),
@@ -407,6 +413,7 @@ def settings_from_args(args: argparse.Namespace) -> ServerSettings:
         agent_worker_poll_interval_seconds=args.agent_worker_poll_interval,
         agent_worker_max_tasks_per_engagement=args.agent_worker_max_tasks,
         agent_worker_max_turns_per_task=args.agent_worker_max_turns,
+        agent_worker_max_total_turns_per_task=args.agent_worker_max_total_turns,
         agent_worker_execute_tools=args.agent_worker_execute_tools,
         system_config_path=args.system_config_path,
         system_secret_path=args.system_secret_path,
@@ -485,6 +492,7 @@ def main(argv: list[str] | None = None) -> int:
                     model_secret_path=args.agent_worker_secret_path,
                     max_tasks=args.agent_worker_max_tasks,
                     max_turns_per_task=args.agent_worker_max_turns,
+                    max_total_turns_per_task=args.agent_worker_max_total_turns,
                     interval_seconds=args.agent_worker_interval,
                     execute_tools=args.agent_worker_execute_tools,
                     dry_run_llm=not args.agent_worker_real_llm and not bool(args.agent_worker_recorded_llm),

@@ -307,6 +307,8 @@ def _is_target_extraction_blocker(value: str) -> bool:
             "未能从请求中识别",
             "未识别到域名",
             "未识别到",
+            "没有可用的已验证目标线索",
+            "no validated target hints",
         )
     )
 

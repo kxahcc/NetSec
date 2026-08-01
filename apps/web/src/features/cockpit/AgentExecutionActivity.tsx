@@ -1,5 +1,7 @@
+import { useEffect, useRef, useState } from "react";
 import { Alert, Descriptions, Space, Timeline, Typography } from "antd";
 
+import { api } from "../../api";
 import { Badge } from "../../components/ui";
 import {
   cleanText,
@@ -104,6 +106,7 @@ export function AgentExecutionActivity({
   const latestToolEvent = [...events]
     .reverse()
     .find((event) => event.event_type.startsWith("agent_runtime.tool_call_"));
+  const liveModelStream = useLiveModelStream(task, events);
 
   const headline = waitingForUser
     ? L("cockpit.activity.waitingUser")
@@ -213,6 +216,28 @@ export function AgentExecutionActivity({
           <Space orientation="vertical" size={12} style={{ width: "100%" }}>
             <Typography.Text type="secondary">{description}</Typography.Text>
             <Descriptions size="small" column={{ xs: 1, sm: 2 }} items={detailItems} />
+            {liveModelStream.active ? (
+              <div>
+                <Typography.Text strong>{L("cockpit.activity.liveModelOutput")}</Typography.Text>
+                <pre
+                  style={{
+                    marginTop: 8,
+                    marginBottom: 0,
+                    maxHeight: 180,
+                    overflow: "auto",
+                    whiteSpace: "pre-wrap",
+                    wordBreak: "break-word",
+                    background: "#fafafa",
+                    padding: 8,
+                    borderRadius: 6,
+                    fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+                    fontSize: 12,
+                  }}
+                >
+                  {liveModelStream.text || L("cockpit.activity.waitingModelStream")}
+                </pre>
+              </div>
+            ) : null}
             {latestToolCall && toolOutputSummary(latestToolCall) ? (
               <Typography.Paragraph type="secondary" ellipsis={{ rows: 2 }}>
                 {toolOutputSummary(latestToolCall)}
@@ -227,6 +252,67 @@ export function AgentExecutionActivity({
       />
     </section>
   );
+}
+
+function useLiveModelStream(
+  task: AgentRuntimeTask | null,
+  events: AgentEvent[],
+): { active: boolean; text: string } {
+  const [text, setText] = useState("");
+  const [active, setActive] = useState(false);
+  const cursorRef = useRef(0);
+  const textRef = useRef("");
+  const executionRef = useRef("");
+
+  const modelEvents = events.filter((event) => event.event_type.startsWith("agent_runtime.model_call_"));
+  const lastModelEvent = modelEvents[modelEvents.length - 1] || null;
+  const streaming = Boolean(
+    lastModelEvent &&
+      ["agent_runtime.model_call_started", "agent_runtime.model_call_queued"].includes(lastModelEvent.event_type),
+  );
+  const executionId = String(lastModelEvent?.payload?.execution_id || "");
+
+  useEffect(() => {
+    if (!task || !streaming) {
+      cursorRef.current = 0;
+      textRef.current = "";
+      setText("");
+      setActive(false);
+      return;
+    }
+    if (executionRef.current !== executionId) {
+      executionRef.current = executionId;
+      cursorRef.current = 0;
+      textRef.current = "";
+      setText("");
+    }
+    setActive(true);
+    let cancelled = false;
+    const tick = async () => {
+      if (cancelled) return;
+      try {
+        const tail = await api.modelStreamTail(task.engagement_id, task.task_id, executionId, cursorRef.current);
+        if (cancelled) return;
+        if (tail.seq > cursorRef.current) {
+          cursorRef.current = tail.seq;
+          if (tail.text) {
+            textRef.current += tail.text;
+            setText(textRef.current);
+          }
+        }
+      } catch {
+        // Transient stream fetch failures must not disturb the cockpit.
+      }
+    };
+    const handle = window.setInterval(tick, 350);
+    void tick();
+    return () => {
+      cancelled = true;
+      window.clearInterval(handle);
+    };
+  }, [task?.task_id, streaming, executionId, lastModelEvent?.event_id]);
+
+  return { active, text };
 }
 
 function activityColor(event: AgentEvent): string {

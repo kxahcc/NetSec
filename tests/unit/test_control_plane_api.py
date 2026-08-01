@@ -2960,6 +2960,58 @@ def test_control_plane_api_returns_agent_runtime_session_cockpit() -> None:
     assert active_operations["continue_session"]["enabled"] is False
 
 
+def test_control_plane_api_model_stream_tail_roundtrip() -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store))
+    store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-model-stream-1", root_domains=("example.test",))
+    )
+    created = client.post(
+        "/engagements/eng-model-stream-1/agent-runtime/tasks",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "worker_kind": "web_surface",
+            "title": "Stream roundtrip",
+            "objective": "Exercise the transient model stream endpoints.",
+            "actor_id": "operator",
+        },
+    )
+    task_id = created.json()["task"]["task_id"]
+
+    for part in ("hello ", "world"):
+        posted = client.post(
+            f"/engagements/eng-model-stream-1/agent-runtime/tasks/{task_id}/model-stream",
+            json={
+                "actor_id": "agent_worker",
+                "execution_id": "exec-stream-1",
+                "turn_index": 1,
+                "text": part,
+                "done": False,
+            },
+        )
+        assert posted.status_code == 200
+    finished = client.post(
+        f"/engagements/eng-model-stream-1/agent-runtime/tasks/{task_id}/model-stream",
+        json={
+            "actor_id": "agent_worker",
+            "execution_id": "exec-stream-1",
+            "turn_index": 1,
+            "text": "",
+            "done": True,
+        },
+    )
+    assert finished.json()["done"] is True
+    assert finished.json()["seq"] == 3
+
+    tail = client.get(
+        f"/engagements/eng-model-stream-1/agent-runtime/tasks/{task_id}/model-stream?execution_id=exec-stream-1&after=0"
+    )
+    assert tail.status_code == 200
+    assert tail.json()["text"] == "hello world"
+    assert tail.json()["done"] is True
+    assert tail.json()["seq"] == 3
+
+
 def test_control_plane_api_does_not_materialize_or_claim_projection_only_runtime_plan() -> None:
     client = TestClient(create_app())
     client.post(

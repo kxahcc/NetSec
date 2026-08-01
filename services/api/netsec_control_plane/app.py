@@ -9,6 +9,7 @@ import json
 import os
 import threading
 import time
+from collections import deque
 from collections.abc import Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from dataclasses import dataclass
@@ -822,6 +823,30 @@ class AgentToolLoopTurnResponse(BaseModel):
     snapshot: AgentRuntimeSnapshot
     tool_result_envelope_refs: tuple[str, ...] = Field(default_factory=tuple)
     evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
+
+
+class AgentModelStreamDeltaRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="agent_worker", min_length=1, max_length=120)
+    execution_id: str = Field(default="", max_length=180)
+    turn_index: int = Field(default=1, ge=1, le=10_000)
+    text: str = Field(default="", max_length=4096)
+    done: bool = False
+
+
+class AgentModelStreamTailResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal["netsec.agent_model_stream/1"] = "netsec.agent_model_stream/1"
+    engagement_id: str
+    task_id: str
+    execution_id: str = ""
+    turn_index: int = 0
+    after: int = 0
+    seq: int = 0
+    text: str = ""
+    done: bool = False
 
 
 class AgentModelCallEventRequest(BaseModel):
@@ -2680,6 +2705,13 @@ def create_app(
     # this Control Plane process. The durable consumed record remains the
     # source of truth across restarts.
     tool_gate_consume_lock = threading.RLock()
+    # Transient model-output stream used by the live cockpit view. Tokens are
+    # observability only and never persisted; the durable model_call events and
+    # tool-loop turns remain the source of truth.
+    model_stream_store: dict[str, deque[dict[str, Any]]] = {}
+    model_stream_lock = threading.RLock()
+    _MODEL_STREAM_ENTRY_LIMIT = 400
+    _MODEL_STREAM_KEY_LIMIT = 200
     daemon_host = active_settings.host if active_settings.host in {"127.0.0.1", "localhost"} else "127.0.0.1"
     agent_worker_daemon = (
         AgentWorkerDaemon(
@@ -2688,6 +2720,7 @@ def create_app(
                 poll_interval_seconds=active_settings.agent_worker_poll_interval_seconds,
                 max_tasks_per_engagement=active_settings.agent_worker_max_tasks_per_engagement,
                 max_turns_per_task=active_settings.agent_worker_max_turns_per_task,
+                max_total_turns_per_task=active_settings.agent_worker_max_total_turns_per_task,
                 config_path=active_settings.runtime_config_path,
                 tools_path=active_settings.tools_path,
                 model_secret_path=str(active_model_config_store.secret_path),
@@ -12327,6 +12360,71 @@ def create_app(
                 "worker_kind": task.worker_kind,
                 "metadata": _compact_mapping_for_event(request.metadata, limit=16, chars=800),
             },
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/model-stream",
+        response_model=AgentModelStreamTailResponse,
+    )
+    def append_agent_runtime_model_stream(
+        engagement_id: str,
+        task_id: str,
+        request: AgentModelStreamDeltaRequest,
+    ) -> AgentModelStreamTailResponse:
+        task = _runtime_task_by_id(engagement_id, task_id)
+        key = f"{engagement_id}:{task_id}:{request.execution_id}"
+        with model_stream_lock:
+            entries = model_stream_store.setdefault(key, deque())
+            seq = (entries[-1]["seq"] + 1) if entries else 1
+            entries.append(
+                {
+                    "seq": seq,
+                    "turn_index": request.turn_index,
+                    "text": request.text,
+                    "done": request.done,
+                }
+            )
+            while len(entries) > _MODEL_STREAM_ENTRY_LIMIT:
+                entries.popleft()
+            if len(model_stream_store) > _MODEL_STREAM_KEY_LIMIT:
+                del model_stream_store[next(iter(model_stream_store))]
+        return AgentModelStreamTailResponse(
+            engagement_id=engagement_id,
+            task_id=task_id,
+            execution_id=request.execution_id,
+            turn_index=request.turn_index,
+            after=seq - 1,
+            seq=seq,
+            text=request.text,
+            done=request.done,
+        )
+
+    @app.get(
+        "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/model-stream",
+        response_model=AgentModelStreamTailResponse,
+    )
+    def tail_agent_runtime_model_stream(
+        engagement_id: str,
+        task_id: str,
+        execution_id: str = Query(default="", max_length=180),
+        after: int = Query(default=0, ge=0),
+    ) -> AgentModelStreamTailResponse:
+        task = _runtime_task_by_id(engagement_id, task_id)
+        key = f"{engagement_id}:{task_id}:{execution_id}"
+        with model_stream_lock:
+            entries = list(model_stream_store.get(key, ()))
+        tail_entries = [entry for entry in entries if entry["seq"] > after]
+        seq = entries[-1]["seq"] if entries else 0
+        turn_index = entries[-1]["turn_index"] if entries else 0
+        return AgentModelStreamTailResponse(
+            engagement_id=engagement_id,
+            task_id=task_id,
+            execution_id=execution_id,
+            turn_index=turn_index,
+            after=after,
+            seq=seq,
+            text="".join(str(entry.get("text") or "") for entry in tail_entries),
+            done=bool(entries and entries[-1].get("done")),
         )
 
     @app.post(
