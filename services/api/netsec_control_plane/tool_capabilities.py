@@ -801,6 +801,23 @@ def _bootstrap_capability(item: dict[str, Any]) -> AgentToolCapability:
     )
 
 
+_STAGE1_HOST_TOOL_DENYLIST = frozenset(
+    {
+        # Stage 1 (attack surface recon) discovers assets and assesses the
+        # Web/API surface. Port/service enumeration belongs to the Stage 2 Host
+        # phase; exposing these to web_asset_intelligence makes the model drift
+        # into host probing mid-Stage-1.
+        "nmap_scan",
+        "nmap_service_scan",
+        "nmap_ping_sweep",
+        "nmap_host_discovery",
+        "rustscan_fast_ports",
+        "masscan_fast_ports",
+        "fscan_intranet_enum",
+    }
+)
+
+
 def _registry_capabilities(
     registry: ToolRegistry,
     *,
@@ -813,6 +830,8 @@ def _registry_capabilities(
 ) -> tuple[AgentToolCapability, ...]:
     rows: list[AgentToolCapability] = []
     for tool in registry.list(include_hidden=include_hidden):
+        if agent_role == "web_asset_intelligence" and tool.id in _STAGE1_HOST_TOOL_DENYLIST:
+            continue
         if not _phase_matches(tool.phases, phase_filters):
             continue
         tool_group = _tool_group_for_registry_tool(tool.id, tool.category)

@@ -150,6 +150,12 @@ def apply_runtime_environment(app_config: AppConfig, *, overwrite: bool = True) 
     this function runs. Secret values are deliberately not returned in the snapshot.
     """
 
+    # LiteLLM fetches a remote model cost map on first import by default, which
+    # blocks startup for tens of seconds on restricted networks. The local
+    # backup map is sufficient: NetSec derives its own budgets from the model
+    # context window instead of relying on LiteLLM pricing metadata.
+    os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+
     msf = app_config.integrations.metasploit
     applied: dict[str, str] = {}
 

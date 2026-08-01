@@ -2075,6 +2075,27 @@ def test_control_plane_api_builds_stage1_agent_context_pack() -> None:
         assert payload["context_fingerprint"]
 
 
+def test_stage1_web_asset_catalog_excludes_host_enumeration_tools() -> None:
+    from netsec_control_plane.tool_capabilities import build_agent_tool_catalog
+
+    stage1 = build_agent_tool_catalog(
+        agent_role="web_asset_intelligence",
+        current_phase="web_surface_assessment",
+        max_tools=80,
+    )
+    visible = {item.tool_id for item in (*stage1.callable_tools, *stage1.unavailable_tools)}
+    assert not (visible & {"nmap_scan", "nmap_service_scan", "rustscan_fast_ports", "masscan_fast_ports", "fscan_intranet_enum"})
+    assert {"curl_http_probe", "whatweb_fingerprint", "ffuf_content_discovery"}.issubset(visible)
+
+    generalist = build_agent_tool_catalog(
+        agent_role="supervisor",
+        current_phase="service_enumeration",
+        max_tools=80,
+    )
+    generalist_ids = {item.tool_id for item in (*generalist.callable_tools, *generalist.unavailable_tools)}
+    assert "nmap_scan" in generalist_ids
+
+
 def test_control_plane_api_builds_host_agent_context_pack_for_prepared_run() -> None:
     with workspace_temp_dir("api-agent-context-host") as temp_dir:
         runtime_root = temp_dir / "runtime-knowledge"

@@ -8,6 +8,9 @@ from agent.core.models import LLMConfig
 from agent.llm.base import LLMResult, LLMStreamChunk, extract_message_and_tool_calls, extract_usage
 
 
+os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+
+
 class LiteLLMProvider:
     """Mature multi-provider chat backend for NetSec Agent roles.
 
