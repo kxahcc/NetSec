@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from agent.core.models import LLMConfig
-from agent.llm.deepseek import DeepSeekProvider
 from agent.llm.litellm_provider import LiteLLMProvider, provider_key
 from agent.llm.openai_compatible import OpenAICompatibleProvider
 from agent.llm.ollama import OllamaProvider
@@ -19,7 +18,9 @@ def build_provider(config: LLMConfig):
     if provider.startswith("deepseek"):
         if _use_litellm_backend(backend):
             return LiteLLMProvider(config)
-        return DeepSeekProvider(config)
+        # DeepSeek is an OpenAI-compatible endpoint; the non-LiteLLM fallback
+        # uses the shared compatible client instead of a vendor-specific one.
+        return OpenAICompatibleProvider(config)
     if provider in {
         "openai",
         "azure",

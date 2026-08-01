@@ -4,11 +4,11 @@ import sys
 from types import SimpleNamespace
 
 from agent.core.models import LLMConfig
-from agent.llm.deepseek import DeepSeekProvider
 from agent.llm.factory import build_provider
 from agent.llm.fallback import FallbackLLMProvider, LLMFallbackExhaustedError, LLMRoute, llm_route_metadata
 from agent.llm.litellm_provider import LiteLLMProvider, litellm_api_base, litellm_model_name
 from agent.llm.ollama import OllamaProvider
+from agent.llm.openai_compatible import OpenAICompatibleProvider
 from agent.llm.recorded import RecordedReplayProvider
 from agent.llm.base import LLMResult, extract_usage
 
@@ -35,7 +35,7 @@ def test_provider_factory_switches_by_name() -> None:
         )
     )
 
-    assert isinstance(deepseek, DeepSeekProvider)
+    assert isinstance(deepseek, OpenAICompatibleProvider)
     assert isinstance(ollama, OllamaProvider)
 
 

@@ -937,7 +937,6 @@ Evidence、报告和任务 artifacts
 
 ```text
 agent/llm/base.py
-agent/llm/deepseek.py
 agent/llm/openai_compatible.py
 agent/llm/litellm_provider.py
 agent/llm/recorded.py

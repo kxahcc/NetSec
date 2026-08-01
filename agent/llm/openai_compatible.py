@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from typing import Any
 
 from agent.core.models import LLMConfig
@@ -33,6 +34,7 @@ class OpenAICompatibleProvider:
         temperature: float = 0.2,
         tool_choice: str = "auto",
     ) -> LLMResult:
+        self._require_api_key()
         payload: dict[str, Any] = {
             "model": self.config.model,
             "messages": messages,
@@ -56,6 +58,7 @@ class OpenAICompatibleProvider:
         temperature: float = 0.2,
         tool_choice: str = "auto",
     ):
+        self._require_api_key()
         payload: dict[str, Any] = {
             "model": self.config.model,
             "messages": messages,
@@ -68,3 +71,7 @@ class OpenAICompatibleProvider:
             payload["tool_choice"] = tool_choice
         url = self.config.base_url.rstrip("/") + "/" + self.config.api_path.lstrip("/")
         yield from streamed_openai_chunks(url, payload, headers=bearer_headers(self.config.auth_env))
+
+    def _require_api_key(self) -> None:
+        if self.config.auth_env and not os.environ.get(self.config.auth_env):
+            raise RuntimeError(f"Missing API key environment variable: {self.config.auth_env}")
