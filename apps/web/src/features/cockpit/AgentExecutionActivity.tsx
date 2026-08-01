@@ -28,6 +28,9 @@ const VISIBLE_ACTIVITY_EVENTS = new Set([
   "agent_runtime.task_created",
   "agent_runtime.task_updated",
   "agent_runtime.task_leased",
+  "agent_runtime.context_assembly_started",
+  "agent_runtime.context_assembly_completed",
+  "agent_runtime.context_assembly_failed",
   "agent_runtime.task_released",
   "agent_runtime.worker_context_planned",
   "agent_runtime.production_service_handler_started",
@@ -250,6 +253,15 @@ function activitySummary(event: AgentEvent, L: Localizer): string {
     const summary = cleanText(String(payload.summary || payload.chosen_action || ""));
     return [tools.length ? `${L("generated.tool")}: ${tools.join(", ")}` : "", summary].filter(Boolean).join(" · ");
   }
+  if (event.event_type.startsWith("agent_runtime.context_assembly_")) {
+    const duration = Number(payload.duration_ms || 0);
+    const warningCount = Number(payload.warning_count || 0);
+    return [
+      contextAssemblySummary(event.event_type, cleanText(String(payload.error_message || "")), L),
+      duration > 0 ? `${duration} ms` : "",
+      warningCount > 0 ? L("cockpit.activity.contextWarnings", { count: warningCount }) : "",
+    ].filter(Boolean).join(" · ");
+  }
   if (payload.next_action) {
     return nextActionLabel(String(payload.next_action), L);
   }
@@ -264,6 +276,13 @@ function activitySummary(event: AgentEvent, L: Localizer): string {
     "",
   ));
   return summary || eventTypeLabel(event.event_type, L);
+}
+
+function contextAssemblySummary(eventType: string, error: string, L: Localizer): string {
+  if (eventType.endsWith("_started")) return L("cockpit.activity.contextStarting");
+  if (eventType.endsWith("_completed")) return L("cockpit.activity.contextReady");
+  if (error) return `${L("cockpit.activity.contextFailedDetail")} ${error}`;
+  return L("cockpit.activity.contextFailedDetail");
 }
 
 function modelCallSummary(event: AgentEvent, L: Localizer): string {

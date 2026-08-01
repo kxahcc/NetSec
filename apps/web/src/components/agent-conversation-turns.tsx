@@ -297,6 +297,9 @@ export function isOperationalConversationEvent(eventType: string | null | undefi
   return new Set([
     "operator.message",
     "agent_runtime.task_leased",
+    "agent_runtime.context_assembly_started",
+    "agent_runtime.context_assembly_completed",
+    "agent_runtime.context_assembly_failed",
     "agent_runtime.task_released",
     "agent_runtime.worker_context_planned",
     "agent_runtime.production_service_handler_started",
@@ -378,6 +381,17 @@ export function compactOperationalEvents(events: AgentEvent[]): AgentEvent[] {
     const rightTime = new Date(right.created_at).getTime();
     return (Number.isNaN(leftTime) ? 0 : leftTime) - (Number.isNaN(rightTime) ? 0 : rightTime);
   });
+}
+
+function contextAssemblySummary(
+  eventType: string,
+  error: string,
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+): string {
+  if (eventType.endsWith("_started")) return L("cockpit.activity.contextStarting");
+  if (eventType.endsWith("_completed")) return L("cockpit.activity.contextReady");
+  if (error) return `${L("cockpit.activity.contextFailedDetail")} ${error}`;
+  return L("cockpit.activity.contextFailedDetail");
 }
 
 export function eventToConversationTurn(event: AgentEvent, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): ConversationTurnView {
@@ -466,6 +480,28 @@ export function eventToConversationTurn(event: AgentEvent, L: (keyOrZh: string, 
         [provider, model].filter(Boolean).join(" / "),
         duration > 0 ? `${duration} ms` : "",
         cacheStatus && cacheStatus !== "unknown" ? `${L("cockpit.activity.cache")} ${cacheStatus}` : "",
+      ].filter(Boolean),
+    };
+  }
+
+  if (eventType.startsWith("agent_runtime.context_assembly_")) {
+    const status = cleanText(String(payload.status || eventType.replace("agent_runtime.context_assembly_", "")));
+    const failed = status === "failed";
+    const duration = Number(payload.duration_ms || 0);
+    const warningCount = Number(payload.warning_count || 0);
+    const error = cleanText(String(payload.error_message || ""));
+    return {
+      id: event.event_id,
+      role: "agent",
+      title: eventTypeLabel(eventType, L),
+      tone: failed ? "warn" : status === "completed" ? "ok" : "ready",
+      body: contextAssemblySummary(eventType, error, L),
+      time: event.created_at,
+      tags: [
+        cleanText(String(payload.worker_kind || "")),
+        duration > 0 ? `${duration} ms` : "",
+        warningCount > 0 ? L("cockpit.activity.contextWarnings", { count: warningCount }) : "",
+        payload.cache_hit ? L("cockpit.activity.contextCacheHit") : "",
       ].filter(Boolean),
     };
   }

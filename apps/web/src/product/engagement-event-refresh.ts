@@ -172,6 +172,9 @@ export function refreshTargetsForAgentEvent(
   if (
     type === "agent_runtime.worker_context_planned" ||
     type === "agent_runtime.task_execution_envelope_loaded" ||
+    type === "agent_runtime.context_assembly_started" ||
+    type === "agent_runtime.context_assembly_completed" ||
+    type === "agent_runtime.context_assembly_failed" ||
     type === "agent_runtime.production_service_handler_started" ||
     type === "agent_runtime.production_service_handler_completed" ||
     type === "agent_runtime.tool_loop_turn_recorded" ||

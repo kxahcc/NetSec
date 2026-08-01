@@ -106,7 +106,7 @@ class AgentWorkerRunnerConfig:
     heartbeat_enabled: bool = True
     persistent_runner: bool = False
     http_timeout_seconds: float = 90.0
-    max_context_assembly_retries: int = 1
+    max_context_assembly_retries: int = 0
     reason: str = "external agent worker run"
 
 

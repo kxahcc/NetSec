@@ -112,7 +112,15 @@ class KnowledgeCatalogStore:
             )
         return tuple(sorted(entries, key=lambda item: (item.source.status.value, item.source.source_id)))
 
-    def search(self, query: KnowledgeQuery, *, skip_query_rewrite: bool = False) -> KnowledgeSearchResponse:
+    def search(
+        self,
+        query: KnowledgeQuery,
+        *,
+        skip_query_rewrite: bool = False,
+        skip_reranker: bool = False,
+        query_embedding_timeout_seconds: float = 12.0,
+        bounded_candidates_only: bool = False,
+    ) -> KnowledgeSearchResponse:
         """Search authoritative SQL with optional generation-matched OpenSearch BM25 candidates."""
 
         rewrite_notes: list[str] = []
@@ -126,6 +134,12 @@ class KnowledgeCatalogStore:
         lexical_candidates: dict[tuple[str, str, str], float] | None = None
         notes: list[str] = list(rewrite_notes)
         if self.search_index is not None and str(getattr(query, "query", "") or "").strip():
+            # Agent startup must never fall back to deserializing the complete
+            # SQL corpus when a configured OpenSearch lane is temporarily
+            # unavailable. An empty candidate map explicitly means bounded
+            # degradation; interactive search keeps its broader SQL fallback.
+            if bounded_candidates_only:
+                lexical_candidates = {}
             latest_runs = self.sql_store.list_index_runs()
             latest = latest_runs[0] if latest_runs else None
             replication = (
@@ -163,7 +177,8 @@ class KnowledgeCatalogStore:
             embedding_provider=self.embedding_provider,
             lexical_candidates=lexical_candidates,
             retrieval_notes=tuple(notes),
-            reranker=self.reranker,
+            reranker=None if skip_reranker else self.reranker,
+            query_embedding_timeout_seconds=query_embedding_timeout_seconds,
         )
 
     def load_source(self, source_id: str) -> KnowledgeSourceDocumentResponse:

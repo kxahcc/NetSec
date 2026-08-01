@@ -52,6 +52,7 @@ class AgentWorkerDaemonConfig:
     tools_path: str = "configs/tool-registry.yaml"
     model_secret_path: str = "runtime/secrets/model-provider.env"
     execute_tools: bool = True
+    http_timeout_seconds: float = 90.0
     runner_id: str = field(default_factory=lambda: f"embedded-agent-worker:{socket.gethostname()}")
 
 
@@ -107,13 +108,20 @@ class AgentWorkerDaemon:
                 "model_secret_source": "runtime_secret_file",
                 "model_secret_configured": Path(self.config.model_secret_path).expanduser().exists(),
                 "execute_tools": self.config.execute_tools,
+                "http_timeout_seconds": self.config.http_timeout_seconds,
                 "runner_id": self.config.runner_id,
             }
         )
         return payload
 
     def _run(self) -> None:
-        client = UrlLibJsonHttpClient(self.config.control_plane_url)
+        # The daemon must honor the same request budget as the runner.  The
+        # previous implicit 30-second client timed out while the control plane
+        # was still completing context assembly, then retried the same work.
+        client = UrlLibJsonHttpClient(
+            self.config.control_plane_url,
+            timeout_seconds=self.config.http_timeout_seconds,
+        )
         self._set_state(status="running")
         while not self._stop.is_set():
             try:
@@ -181,6 +189,13 @@ class AgentWorkerDaemon:
                         # own heartbeats; the in-process scheduler does not.
                         heartbeat_enabled=False,
                         persistent_runner=True,
+                        http_timeout_seconds=self.config.http_timeout_seconds,
+                        # A timed-out HTTP request may still be running in the
+                        # server thread. Reissuing the same full context build
+                        # immediately creates duplicate RAG work and makes the
+                        # product slower. The execution-envelope endpoint owns
+                        # bounded degradation and single-flight reuse instead.
+                        max_context_assembly_retries=0,
                         reason="embedded product Agent worker daemon",
                     ),
                     client=client,

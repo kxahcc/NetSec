@@ -933,20 +933,33 @@ Evidence、报告和任务 artifacts
 
 不要用 Windows 的 `runtime`、`.venv`、`node_modules` 或密钥覆盖 Kali。若采用 Git 更新，先确认本地运行配置均已被 `.gitignore` 排除；若采用 SFTP，只覆盖本轮提交涉及的受版本控制文件。
 
-本轮会话可观测性与状态同步修复至少替换以下受版本控制内容：
+本轮会话可观测性、状态同步和有界 Context Assembly 修复至少替换以下受版本控制内容：
 
 ```text
+services/api/netsec_control_plane/agent_worker_daemon.py
 services/api/netsec_control_plane/agent_worker_runner.py
 services/api/netsec_control_plane/app.py
+services/knowledge-service/netsec_knowledge_service/catalog.py
+services/knowledge-service/netsec_knowledge_service/sql_store.py
 apps/web/src/features/cockpit/AgentExecutionActivity.tsx
-apps/web/src/features/cockpit/SessionControlCard.tsx
-apps/web/src/features/cockpit/session-control-capabilities.ts
-apps/web/src/features/tasks/TaskCenterPage.tsx
 apps/web/src/product/engagement-event-refresh.ts
-apps/web/src/components/agent-conversation-*.tsx
+apps/web/src/components/agent-conversation-labels.ts
+apps/web/src/components/agent-conversation-turns.tsx
+apps/web/src/i18n.tsx
+apps/web/src/locales/generated.ts
 ```
 
 如果使用 Git，直接切换到已验收的 `dev/v2-development` 后按下面的增量命令执行；如果使用 SFTP，只覆盖这些源码/测试/文档文件，不覆盖 Kali 的 `runtime/`、`.venv/`、`node_modules/` 或密钥。控制面必须重启，Knowledge Stack 和已完成索引不需要重建。
+
+这组修复不会改变 chunk、embedding、OpenSearch alias 或 Neo4j generation。此前因 `context_assembly` 超时而失败的任务不需要删除 Engagement，也不需要重新上传文档或执行 `/knowledge:reindex`；升级并重启控制面后，在原任务上使用“重试并继续”即可。新版事件顺序应当是：
+
+```text
+agent_runtime.task_leased
+→ agent_runtime.context_assembly_started
+→ agent_runtime.context_assembly_completed
+→ agent_runtime.model_call_queued / agent_runtime.model_call_started
+→ agent_runtime.tool_call_* 或阶段结果
+```
 
 ### 按变更范围执行维护
 

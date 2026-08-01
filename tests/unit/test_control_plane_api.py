@@ -631,6 +631,77 @@ def test_control_plane_api_replans_with_explicit_operator_targets() -> None:
     assert "10.20.30.0/24" in payload["engagement_request"]["cidrs"]
 
 
+def test_control_plane_api_commit_reuses_plan_after_web_canonicalizes_targets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_module = importlib.import_module("netsec_control_plane.app")
+    intake_module = importlib.import_module("netsec_control_plane.operator_intake")
+    planner_calls: list[tuple[str, ...]] = []
+
+    def counted_planner(request: object, **_kwargs: object) -> object:
+        explicit_targets = tuple(getattr(request, "explicit_targets", ()))
+        planner_calls.append(explicit_targets)
+        return intake_module.build_operator_intake_plan(request)
+
+    monkeypatch.setattr(app_module, "_build_operator_intake_plan_for_control_plane", counted_planner)
+    client = TestClient(create_app())
+    planned = client.post(
+        "/operator-intake:plan",
+        json={"message": "Plan an authorized Web review for https://example.test/app."},
+    )
+    plan = planned.json()
+
+    committed = client.post(
+        "/operator-intake:commit",
+        json={
+            "message": "Plan an authorized Web review for https://example.test/app.",
+            "engagement_id": plan["engagement_request"]["engagement_id"],
+            "explicit_targets": [target["value"] for target in plan["targets"]],
+            "plan_id": plan["plan_id"],
+            "wait_for_graph": False,
+        },
+    )
+
+    assert planned.status_code == 200
+    assert committed.status_code == 200
+    assert committed.json()["plan"]["plan_id"] == plan["plan_id"]
+    assert planner_calls == [()]
+
+
+def test_control_plane_api_commit_replans_when_confirmed_targets_changed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_module = importlib.import_module("netsec_control_plane.app")
+    intake_module = importlib.import_module("netsec_control_plane.operator_intake")
+    planner_calls: list[tuple[str, ...]] = []
+
+    def counted_planner(request: object, **_kwargs: object) -> object:
+        planner_calls.append(tuple(getattr(request, "explicit_targets", ())))
+        return intake_module.build_operator_intake_plan(request)
+
+    monkeypatch.setattr(app_module, "_build_operator_intake_plan_for_control_plane", counted_planner)
+    client = TestClient(create_app())
+    plan = client.post(
+        "/operator-intake:plan",
+        json={"message": "Plan an authorized Web review for example.test."},
+    ).json()
+
+    committed = client.post(
+        "/operator-intake:commit",
+        json={
+            "message": "Plan an authorized Web review for example.test.",
+            "engagement_id": plan["engagement_request"]["engagement_id"],
+            "explicit_targets": ["changed.example.test"],
+            "plan_id": plan["plan_id"],
+            "wait_for_graph": False,
+        },
+    )
+
+    assert committed.status_code == 200
+    assert committed.json()["plan"]["plan_id"] != plan["plan_id"]
+    assert planner_calls == [(), ("changed.example.test",)]
+
+
 def test_control_plane_api_operator_intake_clears_router_target_blocker_after_deterministic_parse() -> None:
     client = TestClient(create_app())
 

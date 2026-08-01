@@ -10,6 +10,7 @@ import os
 import threading
 import time
 from collections.abc import Iterable, Mapping
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -2738,38 +2739,86 @@ def create_app(
     # confirmation card briefly so commit does not spend a second model call
     # for the same request. The cache is intentionally process-local and
     # bounded; a restart simply falls back to a fresh, deterministic replan.
-    operator_intake_plan_cache: dict[str, tuple[float, OperatorIntakePlan]] = {}
+    operator_intake_plan_cache: dict[str, tuple[float, OperatorIntakePlan, dict[str, Any]]] = {}
     operator_intake_plan_cache_lock = threading.RLock()
+    task_execution_envelope_cache: dict[
+        tuple[str, str, str],
+        tuple[float, dict[str, Any], str, tuple[str, ...]],
+    ] = {}
+    task_execution_envelope_flights: dict[tuple[str, str, str], threading.Event] = {}
+    task_execution_envelope_cache_lock = threading.RLock()
 
-    def cache_operator_intake_plan(plan: OperatorIntakePlan) -> None:
+    def operator_intake_cache_input(
+        request: OperatorIntakeRequest,
+        *,
+        plan: OperatorIntakePlan | None = None,
+        confirmation: bool = False,
+    ) -> dict[str, Any]:
+        payload = {
+            name: getattr(request, name)
+            for name in OperatorIntakeRequest.model_fields
+        }
+        payload["message"] = " ".join(str(payload.get("message") or "").split())
+        if plan is not None:
+            # The Web planner deliberately replaces the editable target chips
+            # with the canonical targets it showed to the operator and commits
+            # the generated engagement id.  Those are confirmations of the
+            # same plan, not new planning inputs.
+            canonical_targets = tuple(target.value for target in plan.targets)
+            submitted_targets = tuple(payload.get("explicit_targets") or ())
+            payload["explicit_targets"] = (
+                submitted_targets if confirmation and submitted_targets else canonical_targets
+            )
+            submitted_engagement_id = str(payload.get("engagement_id") or "")
+            payload["engagement_id"] = (
+                submitted_engagement_id
+                if confirmation
+                and submitted_engagement_id
+                and submitted_engagement_id != plan.engagement_request.engagement_id
+                else plan.engagement_request.engagement_id
+            )
+        else:
+            payload["explicit_targets"] = tuple(payload.get("explicit_targets") or ())
+        return payload
+
+    def cache_operator_intake_plan(request: OperatorIntakeRequest, plan: OperatorIntakePlan) -> None:
         now = time.monotonic()
         with operator_intake_plan_cache_lock:
-            operator_intake_plan_cache[plan.plan_id] = (now, plan)
-            expired = [key for key, (created, _) in operator_intake_plan_cache.items() if now - created > 900]
+            operator_intake_plan_cache[plan.plan_id] = (
+                now,
+                plan,
+                operator_intake_cache_input(request, plan=plan),
+            )
+            expired = [
+                key
+                for key, (created, _plan, _cache_input) in operator_intake_plan_cache.items()
+                if now - created > 900
+            ]
             for key in expired:
                 operator_intake_plan_cache.pop(key, None)
             while len(operator_intake_plan_cache) > 128:
                 oldest = min(operator_intake_plan_cache, key=lambda key: operator_intake_plan_cache[key][0])
                 operator_intake_plan_cache.pop(oldest, None)
 
-    def cached_operator_intake_plan(plan_id: str | None, message_hash: str) -> OperatorIntakePlan | None:
+    def cached_operator_intake_plan(
+        plan_id: str | None,
+        request: OperatorIntakeRequest,
+    ) -> OperatorIntakePlan | None:
         if not plan_id:
             return None
         with operator_intake_plan_cache_lock:
             cached = operator_intake_plan_cache.get(plan_id)
             if cached is None:
                 return None
-            created, plan = cached
-            if time.monotonic() - created > 900 or plan.message_hash != message_hash:
+            created, plan, planned_input = cached
+            if time.monotonic() - created > 900:
+                operator_intake_plan_cache.pop(plan_id, None)
+                return None
+            submitted_input = operator_intake_cache_input(request, plan=plan, confirmation=True)
+            if submitted_input != planned_input:
                 operator_intake_plan_cache.pop(plan_id, None)
                 return None
             return plan
-
-    def operator_intake_message_hash(request: OperatorIntakeRequest) -> str:
-        material = request.message
-        if request.explicit_targets:
-            material += "\nexplicit_targets=" + json.dumps(request.explicit_targets, ensure_ascii=False)
-        return hashlib.sha256(material.encode("utf-8", errors="replace")).hexdigest()
 
     app.add_middleware(
         CORSMiddleware,
@@ -7437,12 +7486,12 @@ def create_app(
             skill_registry=active_skill_registry,
             knowledge_catalog_store=active_knowledge_catalog_store,
         )
-        cache_operator_intake_plan(plan)
+        cache_operator_intake_plan(request, plan)
         return plan
 
     @app.post("/operator-intake:commit", response_model=OperatorIntakeCommitResponse)
     def commit_operator_intake(request: OperatorIntakeCommitRequest) -> OperatorIntakeCommitResponse:
-        plan = cached_operator_intake_plan(request.plan_id, operator_intake_message_hash(request))
+        plan = cached_operator_intake_plan(request.plan_id, request)
         if plan is None:
             plan = _build_operator_intake_plan_for_control_plane(
                 request,
@@ -11878,6 +11927,70 @@ def create_app(
         warnings.append("Built generic production AgentNodeExecutionEnvelope for this runtime worker task.")
         return envelope.model_dump(mode="json"), context.context_fingerprint, tuple(warnings)
 
+    def _cached_runtime_task_agent_execution_envelope(
+        engagement_id: str,
+        task: AgentRuntimeTask,
+    ) -> tuple[dict[str, Any], str, tuple[str, ...], bool]:
+        cache_key = (engagement_id, task.task_id, task.updated_at.isoformat())
+        now = time.monotonic()
+        builder = False
+        with task_execution_envelope_cache_lock:
+            cached = task_execution_envelope_cache.get(cache_key)
+            if cached is not None and now - cached[0] <= 900:
+                return cached[1], cached[2], cached[3], True
+            flight = task_execution_envelope_flights.get(cache_key)
+            if flight is None:
+                flight = threading.Event()
+                task_execution_envelope_flights[cache_key] = flight
+                builder = True
+
+        if not builder:
+            # A concurrent Web preflight or Worker request is already building
+            # this immutable task-attempt context. Wait for that single flight
+            # instead of starting another pgvector/OpenSearch/graph retrieval.
+            flight.wait(timeout=90.0)
+            with task_execution_envelope_cache_lock:
+                cached = task_execution_envelope_cache.get(cache_key)
+                if cached is not None and time.monotonic() - cached[0] <= 900:
+                    return cached[1], cached[2], cached[3], True
+                if cache_key not in task_execution_envelope_flights:
+                    task_execution_envelope_flights[cache_key] = threading.Event()
+                    flight = task_execution_envelope_flights[cache_key]
+                    builder = True
+            if not builder:
+                raise TimeoutError("timed out waiting for the in-flight task execution envelope")
+
+        try:
+            envelope_payload, context_fingerprint, warnings = _runtime_task_agent_execution_envelope(
+                engagement_id,
+                task,
+            )
+            with task_execution_envelope_cache_lock:
+                task_execution_envelope_cache[cache_key] = (
+                    time.monotonic(),
+                    envelope_payload,
+                    context_fingerprint,
+                    warnings,
+                )
+                # Bounded process-local cache. Task attempts are immutable;
+                # updated tasks naturally receive a different cache key.
+                expired = [
+                    key
+                    for key, (created, _payload, _fingerprint, _warnings) in task_execution_envelope_cache.items()
+                    if time.monotonic() - created > 900
+                ]
+                for key in expired:
+                    task_execution_envelope_cache.pop(key, None)
+                while len(task_execution_envelope_cache) > 256:
+                    oldest = min(task_execution_envelope_cache, key=lambda key: task_execution_envelope_cache[key][0])
+                    task_execution_envelope_cache.pop(oldest, None)
+            return envelope_payload, context_fingerprint, warnings, False
+        finally:
+            with task_execution_envelope_cache_lock:
+                completed_flight = task_execution_envelope_flights.pop(cache_key, None)
+                if completed_flight is not None:
+                    completed_flight.set()
+
     @app.get(
         "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/execution-envelope",
         response_model=AgentRuntimeTaskExecutionEnvelopeResponse,
@@ -11888,12 +12001,61 @@ def create_app(
         actor_id: str = Query(default="worker", min_length=1, max_length=120),
     ) -> AgentRuntimeTaskExecutionEnvelopeResponse:
         task = _runtime_task_by_id(engagement_id, task_id)
-        envelope_payload, context_fingerprint, warnings = _runtime_task_agent_execution_envelope(engagement_id, task)
+        started_at = time.monotonic()
+        start_event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.context_assembly_started",
+            actor=actor_id,
+            run_id=task.host_run_id,
+            mission_id=task.mission_id or None,
+            conversation_id=task.conversation_id or None,
+            graph_run_id=task.graph_run_id or None,
+            payload={
+                "schema_version": "netsec.agent_runtime_context_assembly/1",
+                "task_id": task.task_id,
+                "worker_kind": task.worker_kind,
+                "agent_role": task.agent_role,
+                "status": "started",
+                "stage": "context_assembly",
+                "summary": "Worker claimed the task and is assembling bounded startup context.",
+            },
+        )
+        try:
+            envelope_payload, context_fingerprint, warnings, cache_hit = _cached_runtime_task_agent_execution_envelope(
+                engagement_id,
+                task,
+            )
+        except Exception as exc:
+            active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.context_assembly_failed",
+                actor=actor_id,
+                run_id=task.host_run_id,
+                mission_id=task.mission_id or None,
+                conversation_id=task.conversation_id or None,
+                graph_run_id=task.graph_run_id or None,
+                payload={
+                    "schema_version": "netsec.agent_runtime_context_assembly/1",
+                    "task_id": task.task_id,
+                    "worker_kind": task.worker_kind,
+                    "agent_role": task.agent_role,
+                    "status": "failed",
+                    "stage": "context_assembly",
+                    "duration_ms": int((time.monotonic() - started_at) * 1000),
+                    "error_type": type(exc).__name__,
+                    "error_message": _compact_event_text(exc, 1000),
+                    "summary": "Startup context assembly failed before the first model call.",
+                },
+            )
+            raise
         event = active_store.append_event(
             engagement_id,
             event_type="agent_runtime.task_execution_envelope_loaded",
             actor=actor_id,
             run_id=task.host_run_id,
+            mission_id=task.mission_id or None,
+            conversation_id=task.conversation_id or None,
+            graph_run_id=task.graph_run_id or None,
             payload={
                 "schema_version": "netsec.agent_runtime_task_execution_envelope/1",
                 "task_id": task.task_id,
@@ -11903,6 +12065,35 @@ def create_app(
                 "context_fingerprint": context_fingerprint,
                 "execution_envelope": compact_agent_execution_envelope(envelope_payload),
                 "warnings": warnings,
+                "cache_hit": cache_hit,
+            },
+        )
+        active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.context_assembly_completed",
+            actor=actor_id,
+            run_id=task.host_run_id,
+            mission_id=task.mission_id or None,
+            conversation_id=task.conversation_id or None,
+            graph_run_id=task.graph_run_id or None,
+            payload={
+                "schema_version": "netsec.agent_runtime_context_assembly/1",
+                "task_id": task.task_id,
+                "worker_kind": task.worker_kind,
+                "agent_role": task.agent_role,
+                "status": "completed",
+                "stage": "context_assembly",
+                "duration_ms": int((time.monotonic() - started_at) * 1000),
+                "context_fingerprint": context_fingerprint,
+                "cache_hit": cache_hit,
+                "warning_count": len(warnings),
+                "warnings": warnings,
+                "summary": (
+                    "Startup context reused and the Worker can proceed to the model call."
+                    if cache_hit
+                    else "Startup context is ready and the Worker can proceed to the model call."
+                ),
+                "started_event_id": start_event.event_id,
             },
         )
         return AgentRuntimeTaskExecutionEnvelopeResponse(
@@ -20251,13 +20442,33 @@ def _build_agent_context_response(
         host_run=host_run,
         flow_state=flow_state,
     )
-    knowledge_hits = _search_agent_knowledge(
+    knowledge_bootstrap_warning = ""
+    knowledge_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="agent-context-knowledge")
+    knowledge_future = knowledge_executor.submit(
+        _search_agent_knowledge,
         knowledge_query,
         knowledge_registry=knowledge_registry,
         knowledge_sql_store=knowledge_sql_store,
         knowledge_embedding_provider=knowledge_embedding_provider,
         knowledge_catalog_store=knowledge_catalog_store,
     )
+    try:
+        knowledge_hits = knowledge_future.result(timeout=8.0)
+    except FutureTimeoutError:
+        knowledge_future.cancel()
+        knowledge_hits = ()
+        knowledge_bootstrap_warning = (
+            "Knowledge bootstrap exceeded 8 seconds and was skipped; "
+            "the Agent may use knowledge_search after the first model turn."
+        )
+    except Exception as exc:
+        knowledge_hits = ()
+        knowledge_bootstrap_warning = (
+            f"Knowledge bootstrap degraded after {type(exc).__name__}; "
+            "the Agent may retry with knowledge_search after startup."
+        )
+    finally:
+        knowledge_executor.shutdown(wait=False, cancel_futures=True)
     selected_knowledge_refs, _selection_event = _mission_knowledge_selection(
         events,
         mission_id=mission_id,
@@ -20316,6 +20527,12 @@ def _build_agent_context_response(
         model_provider=model_provider,
         conversation_memory=conversation_memory,
     )
+    if knowledge_bootstrap_warning:
+        context_plan = context_plan.model_copy(
+            update={
+                "warnings": tuple(dict.fromkeys((*context_plan.warnings, knowledge_bootstrap_warning))),
+            }
+        )
     prompt_brief = _build_agent_prompt_brief(
         engagement_id=engagement_id,
         request=effective_request,
@@ -20986,7 +21203,16 @@ def _search_agent_knowledge(
         # and is already rich enough for hybrid retrieval.  Skipping the
         # synchronous LLM rewrite keeps context assembly fast and reliable;
         # interactive /knowledge/search still uses the rewrite pipeline.
-        return knowledge_catalog_store.search(query, skip_query_rewrite=True).hits
+        return knowledge_catalog_store.search(
+            query,
+            skip_query_rewrite=True,
+            # Bootstrap context should be available before the first model
+            # turn. Full cross-encoder reranking remains available through the
+            # Agent's knowledge_search tool; startup uses bounded hybrid recall.
+            skip_reranker=True,
+            query_embedding_timeout_seconds=4.0,
+            bounded_candidates_only=True,
+        ).hits
     if knowledge_sql_store is not None and knowledge_sql_store.has_indexed_documents():
         return knowledge_sql_store.search(query, embedding_provider=knowledge_embedding_provider).hits
     return knowledge_registry.search(query).hits

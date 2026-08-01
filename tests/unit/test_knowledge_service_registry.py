@@ -1092,6 +1092,52 @@ def test_catalog_uses_only_generation_matched_opensearch_bm25_candidates(tmp_pat
     assert response.hits[0].information_source == "knowledge"
 
 
+def test_catalog_hydrates_only_bounded_opensearch_candidates(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime-knowledge"
+    registry = KnowledgeRegistry(root=tmp_path / "builtin", extra_roots=(runtime_root,))
+    sql_store = KnowledgeSqlCatalogStore(create_engine("sqlite+pysqlite:///:memory:", future=True))
+    search = _RecordingSearchReplica()
+    store = KnowledgeCatalogStore(
+        runtime_root=runtime_root,
+        registry=registry,
+        sql_store=sql_store,
+        search_index=search,  # type: ignore[arg-type]
+    )
+    for source_id, body in (
+        ("selected-bm25-candidate", "# Selected\n\nBounded production recall candidate."),
+        ("sql-full-scan-decoy", "# Decoy\n\nneedle needle needle should not bypass OpenSearch recall."),
+    ):
+        store.upsert_source(
+            KnowledgeSourceUpsertRequest(
+                source_id=source_id,
+                title=source_id,
+                body=body,
+                status="active",
+            )
+        )
+    selected = next(
+        (source, chunk)
+        for source, chunk in search.calls[-1]["documents"]
+        if source.source_id == "selected-bm25-candidate"
+    )
+
+    def selected_only(**_kwargs: object) -> list[dict[str, Any]]:
+        source, chunk = selected
+        return [{
+            "score": 12.0,
+            "source_id": source.source_id,
+            "version": source.version,
+            "chunk_id": chunk.chunk_id,
+            "index_generation": search.calls[-1]["generation_id"],
+        }]
+
+    search.search_bm25 = selected_only  # type: ignore[method-assign]
+    response = store.search(KnowledgeQuery(query="needle", max_results=5))
+
+    assert response.hits
+    assert {hit.source.source_id for hit in response.hits} == {"selected-bm25-candidate"}
+
+
 def test_document_ingestion_versions_raw_objects_and_publishes_searchable_chunks(tmp_path: Path) -> None:
     runtime_root = tmp_path / "runtime-knowledge"
     registry = KnowledgeRegistry(root=runtime_root)

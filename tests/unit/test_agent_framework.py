@@ -5119,6 +5119,12 @@ def test_agent_worker_runner_dry_run_executes_control_plane_tool_loop() -> None:
         for event in events
         if event["event_type"].startswith("agent_runtime.tool_call_")
     ]
+    context_lifecycle = [
+        event["payload"]["status"]
+        for event in events
+        if event["event_type"].startswith("agent_runtime.context_assembly_")
+    ]
+    assert context_lifecycle == ["started", "completed"]
     assert model_lifecycle == ["queued", "started", "completed", "queued", "started", "completed"]
     assert tool_lifecycle == ["started", "completed"]
     assert all("llm_message" not in event["payload"] for event in events if event["event_type"].startswith("agent_runtime.model_call_"))

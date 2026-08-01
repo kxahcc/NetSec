@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import create_engine, delete, insert, select, text, update
+from sqlalchemy import and_, create_engine, delete, insert, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import Engine
@@ -1056,9 +1056,14 @@ class KnowledgeSqlCatalogStore:
         reranker: KnowledgeReranker | None = None,
         lexical_candidates: dict[tuple[str, str, str], float] | None = None,
         retrieval_notes: tuple[str, ...] = (),
+        query_embedding_timeout_seconds: float = 12.0,
     ) -> KnowledgeSearchResponse:
-        query_embedding = _query_embedding_or_none(query, embedding_provider)
-        vector_ranks: dict[tuple[str, str, str], int] = {}
+        query_embedding = _query_embedding_or_none(
+            query,
+            embedding_provider,
+            timeout_seconds=query_embedding_timeout_seconds,
+        )
+        vector_ranks: dict[tuple[str, str, str], int] | None = None
         schema = self.schema_status()
         if (
             query_embedding is not None
@@ -1588,6 +1593,19 @@ class KnowledgeSqlCatalogStore:
     ) -> tuple[KnowledgeSearchDocument, ...]:
         now = _utc_now()
         documents: list[KnowledgeSearchDocument] = []
+        # In the production PG + OpenSearch topology both retrieval systems
+        # return a bounded candidate set.  Loading every chunk JSON and every
+        # stored embedding (33k+ in the first Kali corpus) before fusing those
+        # candidates defeated ANN/BM25 and made each Agent startup take more
+        # than a minute.  Hydrate only the union required by RRF.  SQLite and
+        # SQL-only validation retain the existing bounded-corpus fallback.
+        candidate_lanes_present = vector_ranks is not None or lexical_candidates is not None
+        candidate_keys = set((vector_ranks or {}).keys()) | set((lexical_candidates or {}).keys())
+        if candidate_lanes_present and not candidate_keys:
+            return ()
+        candidate_chunks_by_source: dict[tuple[str, str], set[str]] = {}
+        for source_id, version, chunk_id in candidate_keys:
+            candidate_chunks_by_source.setdefault((source_id, version), set()).add(chunk_id)
         lexical_ranks = {
             key: rank
             for rank, (key, _score) in enumerate(
@@ -1596,8 +1614,21 @@ class KnowledgeSqlCatalogStore:
             )
         }
         with self.engine.begin() as conn:
+            source_query = select(knowledge_sources)
+            if candidate_chunks_by_source:
+                source_query = source_query.where(
+                    or_(
+                        *(
+                            and_(
+                                knowledge_sources.c.source_id == source_id,
+                                knowledge_sources.c.version == version,
+                            )
+                            for source_id, version in candidate_chunks_by_source
+                        )
+                    )
+                )
             source_rows = conn.execute(
-                select(knowledge_sources).order_by(
+                source_query.order_by(
                     knowledge_sources.c.source_type,
                     knowledge_sources.c.source_id,
                     knowledge_sources.c.version,
@@ -1615,17 +1646,29 @@ class KnowledgeSqlCatalogStore:
                 if ttl_state == "expired" and not query.include_expired:
                     continue
 
-                embedding_by_chunk = _embedding_rows_by_chunk(
-                    conn.execute(_embedding_select_for(source, embedding_provider=embedding_provider)).mappings()
+                selected_chunk_ids = candidate_chunks_by_source.get((source.source_id, source.version))
+                # pgvector ranks already carry the semantic ordering; there is
+                # no reason to deserialize the full JSON vector again.
+                embedding_by_chunk = (
+                    {}
+                    if vector_ranks is not None
+                    else _embedding_rows_by_chunk(
+                        conn.execute(
+                            _embedding_select_for(
+                                source,
+                                embedding_provider=embedding_provider,
+                                chunk_ids=selected_chunk_ids,
+                            )
+                        ).mappings()
+                    )
                 )
-                chunk_rows = conn.execute(
-                    select(knowledge_chunks)
-                    .where(
+                chunk_query = select(knowledge_chunks).where(
                         knowledge_chunks.c.source_id == source.source_id,
                         knowledge_chunks.c.version == source.version,
                     )
-                    .order_by(knowledge_chunks.c.ordinal)
-                ).mappings()
+                if selected_chunk_ids is not None:
+                    chunk_query = chunk_query.where(knowledge_chunks.c.chunk_id.in_(selected_chunk_ids))
+                chunk_rows = conn.execute(chunk_query.order_by(knowledge_chunks.c.ordinal)).mappings()
                 for chunk_row in chunk_rows:
                     chunk = KnowledgeChunk.model_validate(chunk_row["chunk_json"])
                     documents.append(
@@ -1687,10 +1730,31 @@ class KnowledgeSqlCatalogStore:
     ):
         if not documents:
             return expand_graph_records(query, entities=(), mentions=(), relations=())
+        allowed_chunk_keys = {
+            (document.source.source_id, document.source.version, document.chunk.chunk_id)
+            for document in documents
+        }
         with self.engine.connect() as conn:
+            mention_query = select(knowledge_graph_mentions).where(
+                or_(
+                    *(
+                        and_(
+                            knowledge_graph_mentions.c.source_id == source_id,
+                            knowledge_graph_mentions.c.version == version,
+                            knowledge_graph_mentions.c.chunk_id == chunk_id,
+                        )
+                        for source_id, version, chunk_id in allowed_chunk_keys
+                    )
+                )
+            )
+            mention_rows = tuple(conn.execute(mention_query).mappings())
+            # Entity and relation tables are the compact ontology (dozens of
+            # rows in the initial corpus); mentions are the fan-out table
+            # (135k+ rows). Keep the complete ontology for correct query-term
+            # and one-hop matching while restricting only the expensive
+            # mention lane to the already recalled chunk candidates.
             entity_rows = conn.execute(select(knowledge_graph_entities)).mappings()
-            mention_rows = conn.execute(select(knowledge_graph_mentions)).mappings()
-            relation_rows = conn.execute(select(knowledge_graph_relations)).mappings()
+            relation_rows = tuple(conn.execute(select(knowledge_graph_relations)).mappings())
             entities = tuple(
                 GraphEntityRecord(
                     entity_id=str(row["entity_id"]),
@@ -1730,10 +1794,7 @@ class KnowledgeSqlCatalogStore:
             entities=entities,
             mentions=mentions,
             relations=relations,
-            allowed_chunk_keys={
-                (document.source.source_id, document.source.version, document.chunk.chunk_id)
-                for document in documents
-            },
+            allowed_chunk_keys=allowed_chunk_keys,
         )
 
 
@@ -1814,7 +1875,12 @@ def _embedding_dimension(embeddings: dict[tuple[str, str, str], list[float]] | N
     return 0
 
 
-def _embedding_select_for(source: KnowledgeSource, *, embedding_provider: KnowledgeEmbeddingProvider | None):
+def _embedding_select_for(
+    source: KnowledgeSource,
+    *,
+    embedding_provider: KnowledgeEmbeddingProvider | None,
+    chunk_ids: set[str] | None = None,
+):
     statement = (
         select(knowledge_embeddings)
         .where(
@@ -1833,6 +1899,8 @@ def _embedding_select_for(source: KnowledgeSource, *, embedding_provider: Knowle
             knowledge_embeddings.c.provider == embedding_provider.provider_name,
             knowledge_embeddings.c.model == embedding_provider.model,
         )
+    if chunk_ids is not None:
+        statement = statement.where(knowledge_embeddings.c.chunk_id.in_(chunk_ids))
     return statement
 
 
@@ -1864,6 +1932,8 @@ def _pgvector_literal(values: Any) -> str:
 def _query_embedding_or_none(
     query: KnowledgeQuery,
     embedding_provider: KnowledgeEmbeddingProvider | None,
+    *,
+    timeout_seconds: float = 12.0,
 ) -> tuple[float, ...] | None:
     if embedding_provider is None:
         return None
@@ -1876,7 +1946,7 @@ def _query_embedding_or_none(
 
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="knowledge-query-embedding")
     try:
-        vectors = executor.submit(_embed).result(timeout=12.0)
+        vectors = executor.submit(_embed).result(timeout=max(0.1, float(timeout_seconds)))
     except Exception:
         # Degrade to lexical/BM25 retrieval instead of blocking Agent context
         # assembly on a slow embedding backend.
