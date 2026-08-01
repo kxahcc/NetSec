@@ -244,6 +244,30 @@ tools:
       probes: optional_probe_flags
     output_parser: httpx_jsonl_parser
 
+  - id: subfinder_passive
+    binary: subfinder
+    category: passive_osint
+    phases: [asset_discovery, scope_confirmation, target_confirmation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 300
+    input_schema:
+      domain: allowlisted_host_only
+    output_parser: subfinder_jsonl_parser
+    notes: Passive subdomain enumeration for an approved root domain; queries only the approved in-scope domain.
+
+  - id: amass_passive
+    binary: amass
+    category: passive_osint
+    phases: [asset_discovery, scope_confirmation, target_confirmation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 300
+    input_schema:
+      domain: allowlisted_host_only
+    output_parser: amass_jsonl_parser
+    notes: Passive OWASP Amass enumeration for an approved root domain; queries only the approved in-scope domain.
+
   - id: nikto_web_scan
     binary: nikto
     category: web_enumeration

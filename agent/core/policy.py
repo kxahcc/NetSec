@@ -157,16 +157,28 @@ class PolicyEngine:
         return errors
 
     def _is_allowed_host(self, host: str) -> bool:
+        normalized_host = str(host or "").strip().lower().rstrip(".")
+        if not normalized_host:
+            return False
         for allowed in self.scope.allowed_hosts:
-            if host == allowed:
+            normalized_allowed = str(allowed).strip().lower().rstrip(".")
+            if not normalized_allowed:
+                continue
+            if normalized_host == normalized_allowed:
                 return True
-            if self.scope.allow_subnet_targets and "/" in allowed:
+            # A root-domain scope covers its subdomains.  This is required for
+            # Stage 1: approved roots like example.com must make www.example.com
+            # and api.example.com in-scope, otherwise every subdomain probe is
+            # blocked as "outside allowed scope".
+            if "." in normalized_allowed and normalized_host.endswith("." + normalized_allowed):
+                return True
+            if self.scope.allow_subnet_targets and "/" in normalized_allowed:
                 try:
-                    allowed_network = ip_network(allowed, strict=False)
-                    if "/" in host:
-                        if ip_network(host, strict=False).subnet_of(allowed_network):
+                    allowed_network = ip_network(normalized_allowed, strict=False)
+                    if "/" in normalized_host:
+                        if ip_network(normalized_host, strict=False).subnet_of(allowed_network):
                             return True
-                    elif ip_address(host) in allowed_network:
+                    elif ip_address(normalized_host) in allowed_network:
                         return True
                 except ValueError:
                     pass

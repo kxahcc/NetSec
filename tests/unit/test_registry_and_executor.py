@@ -50,6 +50,27 @@ def test_tool_registry_loads_and_exports_deepseek_schema() -> None:
     assert any(item["function"]["name"] == "fscan_intranet_enum" for item in schemas)
 
 
+def test_passive_discovery_adapters_registered_and_parsed() -> None:
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    subfinder = registry.get("subfinder_passive")
+    amass = registry.get("amass_passive")
+    assert subfinder is not None and subfinder.binary == "subfinder"
+    assert amass is not None and amass.binary == "amass"
+    assert "asset_discovery" in subfinder.phases
+    assert "asset_discovery" in amass.phases
+
+    findings = parse_tool_output(
+        "subfinder_passive",
+        json.dumps({"host": "www.example.test"}) + "\n" + json.dumps({"host": "api.example.test"}),
+    )
+    assert [item.get("domain") for item in findings] == ["www.example.test", "api.example.test"]
+    amass_findings = parse_tool_output(
+        "amass_passive",
+        json.dumps({"name": "mail.example.test", "type": "FQDN"}),
+    )
+    assert amass_findings[0]["domain"] == "mail.example.test"
+
+
 def test_tool_registry_requires_v2_document_schema(tmp_path: Path) -> None:
     registry_path = tmp_path / "tool-registry.yaml"
     registry_path.write_text(
@@ -774,6 +795,7 @@ def test_tool_inventory_exposes_jndi_helper_capabilities(monkeypatch: pytest.Mon
 
     monkeypatch.setattr(tool_discovery.shutil, "which", fake_which)
     monkeypatch.setattr(tool_discovery, "_glob_existing_paths", fake_glob)
+    tool_discovery.clear_tool_discovery_cache()
 
     registry = ToolRegistry.from_file("configs/tool-registry.yaml")
     inventory = tool_discovery.discover_known_tools(registry)

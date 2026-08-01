@@ -54,6 +54,8 @@ def parse_tool_output(tool_id: str, stdout: str, stderr: str = "", parser_name: 
         return parse_whatweb(stdout)
     if tool_id == "httpx_probe":
         return parse_httpx(stdout)
+    if tool_id in {"subfinder_passive", "amass_passive"}:
+        return parse_passive_discovery_jsonl(stdout, source=tool_id)
     if tool_id == "smbclient_enum":
         return parse_smbclient(stdout, stderr)
     if tool_id == "enum4linux_ng":
@@ -892,6 +894,27 @@ def parse_httpx(text: str) -> list[dict[str, Any]]:
             findings.append(payload)
         else:
             findings.append({"type": "httpx_probe", "raw": line})
+    return findings
+
+
+def parse_passive_discovery_jsonl(text: str, *, source: str = "passive_discovery") -> list[dict[str, Any]]:
+    findings: list[dict[str, Any]] = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            payload = json.loads(line)
+        except json.JSONDecodeError:
+            payload = {"raw": line}
+        if not isinstance(payload, dict):
+            payload = {"raw": line}
+        payload.setdefault("type", source)
+        host = str(payload.get("host") or payload.get("name") or "").strip()
+        if host:
+            payload["host"] = host
+            payload["domain"] = host
+        findings.append(payload)
     return findings
 
 

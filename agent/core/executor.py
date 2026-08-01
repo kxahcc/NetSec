@@ -84,6 +84,8 @@ class ToolExecutor:
             "curl_http_probe": _build_curl_http_probe,
             "whatweb_fingerprint": _build_whatweb_fingerprint,
             "httpx_probe": _build_httpx_probe,
+            "subfinder_passive": _build_subfinder_passive,
+            "amass_passive": _build_amass_passive,
             "nikto_web_scan": _build_nikto_web_scan,
             "nuclei_fingerprint": _build_nuclei_safe_templates,
             "nuclei_safe_templates": _build_nuclei_safe_templates,
@@ -1518,6 +1520,16 @@ def _build_httpx_probe(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
         values = [values]
     stdin = "\n".join(str(value).strip() for value in values if str(value).strip()) + "\n"
     return CommandPlan(argv=command, stdin=stdin)
+
+
+def _build_subfinder_passive(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    domain = _required(args, "domain")
+    return CommandPlan(argv=[_binary(tool), "-d", str(domain), "-silent", "-json"])
+
+
+def _build_amass_passive(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    domain = _required(args, "domain")
+    return CommandPlan(argv=[_binary(tool), "enum", "-passive", "-d", str(domain), "-json", "-"])
 
 
 def _build_nikto_web_scan(tool: ToolSpec, args: dict[str, Any]) -> list[str]:

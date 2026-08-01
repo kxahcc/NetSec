@@ -530,7 +530,7 @@ def _required_tool_ids(agent_role: str, current_phase: str) -> tuple[str, ...]:
             # only see tool ids that the Tool Runtime can actually execute;
             # advertising phantom v2_* ids made the model call unknown tools
             # and burn turns on tool_detail failures.
-            return (*bootstrap, *knowledge_tools, *skill_tools)
+            return (*bootstrap, *knowledge_tools, *skill_tools, "subfinder_passive", "amass_passive")
         return (
             *bootstrap,
             "httpx_probe",
@@ -552,7 +552,7 @@ def _required_tool_ids(agent_role: str, current_phase: str) -> tuple[str, ...]:
             "msfrpcd_status_check",
         )
     if current_phase in {"asset_discovery", "scope_confirmation"}:
-        return (*bootstrap, *knowledge_tools, *skill_tools)
+        return (*bootstrap, *knowledge_tools, *skill_tools, "subfinder_passive", "amass_passive")
     return (*bootstrap, *knowledge_tools, *skill_tools)
 
 

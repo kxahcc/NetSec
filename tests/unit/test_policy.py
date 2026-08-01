@@ -35,6 +35,39 @@ def test_allows_allowed_target() -> None:
     assert decision.decision == "allow"
 
 
+def test_allows_subdomain_of_allowed_root_domain() -> None:
+    policy = PolicyEngine(Scope(allowed_hosts=("scu.edu.cn",)), mode="safe_mode")
+    decision = policy.evaluate(
+        _tool("httpx_probe", risk="low", min_mode="safe_mode"),
+        ToolCall(
+            tool_id="httpx_probe",
+            arguments={
+                "urls_or_hosts": [
+                    "https://scu.edu.cn",
+                    "https://www.scu.edu.cn",
+                    "https://api.scu.edu.cn",
+                ]
+            },
+        ),
+    )
+
+    assert decision.decision == "allow"
+
+
+def test_still_blocks_unrelated_domain() -> None:
+    policy = PolicyEngine(Scope(allowed_hosts=("scu.edu.cn",)), mode="safe_mode")
+    decision = policy.evaluate(
+        _tool("httpx_probe", risk="low", min_mode="safe_mode"),
+        ToolCall(
+            tool_id="httpx_probe",
+            arguments={"urls_or_hosts": ["https://evil.example.org"]},
+        ),
+    )
+
+    assert decision.decision == "block"
+    assert "outside allowed scope" in decision.reasons[0]
+
+
 def test_critical_tool_requires_confirmation() -> None:
     policy = PolicyEngine(Scope(allowed_hosts=("192.168.78.130",)), mode="manual_review")
     tool = _tool("metasploit_exploit", risk="critical", min_mode="manual_review")
