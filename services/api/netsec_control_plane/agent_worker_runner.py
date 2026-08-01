@@ -59,6 +59,14 @@ class _TaskExecutionTrace:
     route: str = ""
 
 
+class _AgentWorkerStreamInterrupted(Exception):
+    """Model streaming was aborted by daemon shutdown or operator pause."""
+
+    def __init__(self, *, pause: bool = False) -> None:
+        self.pause = pause
+        super().__init__("Agent worker model stream interrupted")
+
+
 class AgentWorkerExecutionError(RuntimeError):
     """Sanitized stage-aware error propagated to the durable failure report."""
 
@@ -263,6 +271,7 @@ def run_agent_worker_runner(
                     config,
                     runner_id=runner_id,
                     task=task,
+                    stop_requested=stop_requested,
                 )
             except Exception as exc:  # noqa: BLE001 - external worker must report and continue/stop cleanly.
                 result = _recover_committed_task_result(
@@ -364,6 +373,7 @@ def _run_claimed_task(
     *,
     runner_id: str,
     task: dict[str, Any],
+    stop_requested: Any = lambda: False,
 ) -> AgentWorkerTaskSummary:
     trace = _TaskExecutionTrace()
     try:
@@ -373,6 +383,7 @@ def _run_claimed_task(
             runner_id=runner_id,
             task=task,
             trace=trace,
+            stop_requested=stop_requested,
         )
     except AgentWorkerExecutionError:
         raise
@@ -386,6 +397,7 @@ def _run_claimed_task_with_context_retry(
     *,
     runner_id: str,
     task: dict[str, Any],
+    stop_requested: Any = lambda: False,
 ) -> AgentWorkerTaskSummary:
     """Retry transient context assembly before creating an operator repair item.
 
@@ -397,7 +409,13 @@ def _run_claimed_task_with_context_retry(
     retries = 0
     while True:
         try:
-            return _run_claimed_task(client, config, runner_id=runner_id, task=task)
+            return _run_claimed_task(
+                client,
+                config,
+                runner_id=runner_id,
+                task=task,
+                stop_requested=stop_requested,
+            )
         except AgentWorkerExecutionError as exc:
             if (
                 exc.stage != "context_assembly"
@@ -416,6 +434,7 @@ def _run_claimed_task_impl(
     runner_id: str,
     task: dict[str, Any],
     trace: _TaskExecutionTrace,
+    stop_requested: Any = lambda: False,
 ) -> AgentWorkerTaskSummary:
     task_id = str(task.get("task_id") or "")
     if not task_id:
@@ -648,6 +667,8 @@ def _run_claimed_task_impl(
             stream_call = getattr(provider, "chat_stream", None)
             pending_text: list[str] = []
             pending_since = time.monotonic()
+            seen_tool_names: set[str] = set()
+            last_interrupt_check = time.monotonic()
             if callable(stream_call):
                 for chunk in stream_call(
                     messages=messages,
@@ -655,10 +676,36 @@ def _run_claimed_task_impl(
                     temperature=float(provider_meta.get("temperature") if provider_meta.get("temperature") is not None else 0.2),
                     tool_choice="auto",
                 ):
+                    if stop_requested():
+                        raise _AgentWorkerStreamInterrupted()
+                    now = time.monotonic()
+                    if now - last_interrupt_check >= 2.0:
+                        last_interrupt_check = now
+                        if steering_cursor:
+                            try:
+                                _, _, paused = _poll_operator_steering_messages(
+                                    client,
+                                    engagement_id=config.engagement_id,
+                                    conversation_id=str(task.get("conversation_id") or ""),
+                                    after_event_id=steering_cursor,
+                                )
+                            except Exception:  # noqa: BLE001 - interruption polling must never fail the loop.
+                                paused = False
+                            if paused:
+                                raise _AgentWorkerStreamInterrupted(pause=True)
                     stream_chunks.append(chunk)
                     if chunk.result is not None:
                         result = chunk.result
                     chunk_text = _llm_stream_chunk_display_text(chunk)
+                    tool_lines: list[str] = []
+                    for delta in chunk.tool_call_deltas:
+                        function = delta.get("function") if isinstance(delta.get("function"), dict) else {}
+                        tool_name = str(function.get("name") or "")
+                        if tool_name and tool_name not in seen_tool_names:
+                            seen_tool_names.add(tool_name)
+                            tool_lines.append(f"\n→ 正在构造工具调用: {tool_name}")
+                    if tool_lines:
+                        chunk_text = f"{chunk_text}{''.join(tool_lines)}" if chunk_text else "".join(tool_lines)
                     if chunk_text:
                         pending_text.append(chunk_text)
                         accumulated = "".join(pending_text)
@@ -705,6 +752,97 @@ def _run_claimed_task_impl(
                     temperature=float(provider_meta.get("temperature") if provider_meta.get("temperature") is not None else 0.2),
                     tool_choice="auto",
                 )
+        except _AgentWorkerStreamInterrupted as interrupt:
+            duration_ms = max(0, round((time.perf_counter() - model_call_started) * 1000))
+            interrupted_by_pause = interrupt.pause
+            interrupt_blocker = "operator_pause" if interrupted_by_pause else "worker_stopped"
+            _post_model_call_event(
+                client,
+                config,
+                task_path=task_path,
+                execution_id=execution_id,
+                turn_index=turn_index,
+                status="failed",
+                provider_meta=provider_meta,
+                duration_ms=duration_ms,
+                failure_stage="model_call",
+                error_type="interrupted",
+                error_message=(
+                    "stream interrupted by operator pause"
+                    if interrupted_by_pause
+                    else "stream interrupted by worker stop"
+                ),
+                retryable=True,
+                summary=_localized(
+                    envelope,
+                    f"模型调用被中断（{interrupt_blocker}）。",
+                    f"Model call interrupted ({interrupt_blocker}).",
+                ),
+            )
+            final_status = "deferred"
+            final_summary = _localized(
+                envelope,
+                (
+                    "模型调用已被用户中断，Agent 已在安全边界暂停。"
+                    if interrupted_by_pause
+                    else "Agent Worker 正在停止，模型调用已安全中断，任务保留待恢复。"
+                ),
+                (
+                    "The model call was interrupted by the operator; the Agent paused at a safe boundary."
+                    if interrupted_by_pause
+                    else "The Agent Worker is stopping; the model call was interrupted safely and the task is retained for recovery."
+                ),
+            )
+            final_next_action = _localized(
+                envelope,
+                "在会话中继续或调整指令后重试。",
+                "Continue in the conversation or adjust steering and retry.",
+            )
+            _post_tool_loop_turn(
+                client,
+                config,
+                task_path=task_path,
+                task=task,
+                lease_id=lease_id,
+                worker_id=worker_id,
+                holder_id=holder_id,
+                execution_id=execution_id,
+                turn_index=turn_index,
+                llm_message={"role": "assistant", "content": final_summary},
+                status=final_status,
+                summary=final_summary,
+                next_action=final_next_action,
+                failure_attribution={
+                    "category": "operator_pause" if interrupted_by_pause else "worker_stop",
+                    "blockers": (interrupt_blocker,),
+                    "failure_stage": "model_call",
+                },
+                update_task=True,
+                release_lease=True,
+                metadata={"provider": provider_meta, "runner_id": runner_id, "interrupt_reason": interrupt_blocker},
+            )
+            return AgentWorkerTaskSummary(
+                task_id=task_id,
+                agent_role=str(task.get("agent_role") or ""),
+                worker_kind=str(task.get("worker_kind") or ""),
+                host_run_id=str(task.get("host_run_id") or ""),
+                lease_id=lease_id,
+                status=final_status,
+                turn_count=last_turn_index,
+                tool_call_count=total_tool_calls,
+                envelope_count=total_envelopes,
+                summary=final_summary,
+                next_action=final_next_action,
+                blocker=interrupt_blocker,
+                execution_id=execution_id,
+                llm_provider=str(provider_meta.get("provider") or ""),
+                llm_model=str(provider_meta.get("model") or ""),
+                dry_run_llm=_effective_dry_run_llm(config),
+                execute_tools=config.execute_tools,
+                mission_id=str(task.get("mission_id") or ""),
+                conversation_id=str(task.get("conversation_id") or ""),
+                graph_run_id=str(task.get("graph_run_id") or ""),
+            )
         except Exception as exc:  # noqa: BLE001 - converted into a task-visible failure report.
             duration_ms = max(0, round((time.perf_counter() - model_call_started) * 1000))
             safe_error = _safe_worker_error_message(exc)
@@ -3177,25 +3315,12 @@ def _post_model_stream_delta(
 def _llm_stream_chunk_display_text(chunk: LLMStreamChunk) -> str:
     """Human-visible text for a streamed chunk.
 
-    Tool-loop responses often carry no assistant content and stream only
-    incremental tool-call fragments; surface those so the operator can watch
-    the Agent construct a tool call in real time.
+    Only reasoning and final assistant text are streamed into the live panel;
+    incremental tool-call fragments are summarized as a compact tool line by
+    the caller instead of dumping raw JSON argument deltas.
     """
 
-    parts: list[str] = []
-    if chunk.reasoning:
-        parts.append(chunk.reasoning)
-    if chunk.content:
-        parts.append(chunk.content)
-    for delta in chunk.tool_call_deltas:
-        function = delta.get("function") if isinstance(delta.get("function"), dict) else {}
-        name = str(function.get("name") or "")
-        arguments = str(function.get("arguments") or "")
-        if name:
-            parts.append(f"[tool:{name}]")
-        if arguments:
-            parts.append(arguments)
-    return "".join(parts)
+    return "".join(part for part in (chunk.reasoning, chunk.content) if part)
 
 
 def _model_cache_status(usage: dict[str, int]) -> str:

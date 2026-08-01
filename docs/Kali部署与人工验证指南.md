@@ -968,7 +968,8 @@ apps/web/src/locales/generated.ts
 
 - 模型可见的工具目录不再包含无执行器的 `v2_*` 能力（如 `v2_amass_passive`）；Agent 只会看到 Tool Runtime 注册表中可执行的真实工具 id（`httpx_probe`、`curl_http_probe`、`whatweb_fingerprint` 等）。此前模型会调用幽灵工具并在 `tool_detail` 上反复失败。
 - 达到 `max_turns_per_task` 时，Worker 会自动进入下一段持续执行（status=ready）而不是要求人工重试；默认单段 12 轮、任务级总预算 48 轮（可用 `--agent-worker-max-total-turns` 调整）。只有真正耗尽总轮次预算、token 预算或遇到需要人工的 Gate 才会暂停，摘要里会说明已完成多少次工具调用、保留了多少观测。
-- 模型调用现在实时流式输出：Agent 的推理文本与工具调用构造过程会逐段写入控制面内存流，Cockpit 的“模型实时输出”面板每 350ms 刷新显示（不落库，完成事件仍以 model_call/tool-loop 事件为准）。
+- 模型调用现在实时流式输出：Agent 的推理文本会逐段写入控制面内存流，工具调用只显示“正在构造工具调用: <tool>”的简洁行（不再刷原始 JSON 参数），Cockpit 的“模型实时输出”面板每 350ms 刷新显示（不落库，完成事件仍以 model_call/tool-loop 事件为准）。
+- 模型调用中途可被安全中断：daemon 停机或会话暂停时会立即中止当前流式调用并释放租约，任务以 `deferred`（`worker_stopped`/`operator_pause`）保留待恢复，不会继续消耗 token 或把任务打成 failed。
 - `resource_read` 现在同时支持 `netsec://artifacts/<relative-path>` 与控制面/本地工件路径；intake 规划模型调用增加 20 秒超时，模型路由慢时会快速回退到确定性解析，而不是长时间转圈。
 - 模型可见工具目录中的必需工具不再被 `max_tools` 截断挤出；intake 的 LLM 输出按“提示覆盖层”容错合并，单个多余字段或畸形 target 数组不会丢弃整轮模型判断。
 

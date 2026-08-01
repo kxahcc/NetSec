@@ -5946,6 +5946,96 @@ def test_agent_worker_keeps_executing_until_total_turn_budget_then_defers(tmp_pa
     assert third["metadata"]["total_turns_consumed"] == 6
 
 
+def test_agent_worker_defers_safely_when_stream_stopped_mid_call(tmp_path: Path) -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            settings=ServerSettings(host="127.0.0.1", port=8000),
+        )
+    )
+    store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-stop-stream-1", root_domains=("example.test",))
+    )
+    created = client.post(
+        "/engagements/eng-stop-stream-1/agent-runtime/tasks",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "worker_kind": "web_surface",
+            "title": "Stop stream replay",
+            "objective": "Verify a mid-call worker stop defers the task safely.",
+            "actor_id": "operator",
+        },
+    )
+    task_id = created.json()["task"]["task_id"]
+    replay_path = tmp_path / "stop-stream-replay.json"
+    replay_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "netsec.recorded_llm_replay/1",
+                "name": "stop_stream_replay",
+                "turns": [
+                    {
+                        "match": {"worker_kind": "web_surface"},
+                        "content": "Keep working until stopped.",
+                        "tool_calls": [
+                            {
+                                "id": "stop-replay-tool-search",
+                                "tool_id": "tool_search",
+                                "arguments": {"query": "web surface", "limit": 2, "reason": "continue"},
+                            }
+                        ],
+                        "usage": {"prompt_tokens": 300, "completion_tokens": 70},
+                    }
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    config_path = _write_agent_worker_test_config(tmp_path, name="stop-stream-worker")
+    http = _TestClientJsonHttp(client)
+    flag = {"calls": 0}
+
+    def stop_after_claim() -> bool:
+        flag["calls"] += 1
+        return flag["calls"] >= 2
+
+    summary = run_agent_worker_runner(
+        AgentWorkerRunnerConfig(
+            control_plane_url="http://testserver",
+            engagement_id="eng-stop-stream-1",
+            actor_id="stop_stream_replay",
+            runner_id="stop-stream-runner",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+            max_tasks=1,
+            max_turns_per_task=2,
+            execute_tools=True,
+            dry_run_llm=False,
+            recorded_llm_path=str(replay_path),
+            interval_seconds=0,
+            heartbeat_enabled=False,
+        ),
+        client=http,
+        stop_requested=stop_after_claim,
+    )
+
+    assert summary.claimed_count == 1
+    assert summary.tasks[0].status == "deferred"
+    assert summary.tasks[0].blocker == "worker_stopped"
+    events = client.get("/engagements/eng-stop-stream-1/events").json()["events"]
+    assert any(
+        event["event_type"] == "agent_runtime.model_call_failed"
+        and event["payload"].get("error_type") == "interrupted"
+        for event in events
+    )
+    runtime = client.get("/engagements/eng-stop-stream-1/agent-runtime").json()
+    task = next(item for item in runtime["tasks"] if item["task_id"] == task_id)
+    assert task["status"] == "deferred"
+    assert "worker_stopped" in task["blockers"]
+
+
 def test_llm_stream_chunks_reassemble_without_leaking_reasoning_into_result() -> None:
     from agent.llm.base import LLMStreamChunk, llm_result_from_stream_chunks
 
