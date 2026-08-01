@@ -53,7 +53,7 @@ class AgentWorkerDaemonConfig:
     tools_path: str = "configs/tool-registry.yaml"
     model_secret_path: str = "runtime/secrets/model-provider.env"
     execute_tools: bool = True
-    http_timeout_seconds: float = 90.0
+    http_timeout_seconds: float = 180.0
     runner_id: str = field(default_factory=lambda: f"embedded-agent-worker:{socket.gethostname()}")
 
 
@@ -194,11 +194,13 @@ class AgentWorkerDaemon:
                         persistent_runner=True,
                         http_timeout_seconds=self.config.http_timeout_seconds,
                         # A timed-out HTTP request may still be running in the
-                        # server thread. Reissuing the same full context build
-                        # immediately creates duplicate RAG work and makes the
-                        # product slower. The execution-envelope endpoint owns
-                        # bounded degradation and single-flight reuse instead.
-                        max_context_assembly_retries=0,
+                        # server thread. The execution-envelope endpoint now
+                        # owns bounded degradation and single-flight reuse, so
+                        # retrying one transient client timeout is cheap and
+                        # prevents a healthy task from falling into a repair
+                        # gate merely because the HTTP response raced the
+                        # server-side work.
+                        max_context_assembly_retries=1,
                         reason="embedded product Agent worker daemon",
                     ),
                     client=client,

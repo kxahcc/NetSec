@@ -118,7 +118,7 @@ class AgentWorkerRunnerConfig:
     auto_reap_expired_leases: bool = True
     heartbeat_enabled: bool = True
     persistent_runner: bool = False
-    http_timeout_seconds: float = 90.0
+    http_timeout_seconds: float = 180.0
     max_context_assembly_retries: int = 0
     reason: str = "external agent worker run"
 
