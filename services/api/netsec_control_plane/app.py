@@ -306,7 +306,7 @@ from .conversation_memory import (
     annotation_from_request,
     build_conversation_memory_snapshot,
 )
-from .context_planner import AgentContextPackPlan, build_agent_context_plan
+from .context_planner import AgentContextPackPlan, _required_tool_ids, build_agent_context_plan
 from .engagements import EngagementCreateRequest
 from .flow_eval import FlowEvalRequest, FlowEvalResponse, run_flow_eval_scenario
 from .handoff import build_pentest_handoff
@@ -798,7 +798,7 @@ class AgentToolLoopTurnRequest(BaseModel):
     evidence_judgements: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     failure_attribution: dict[str, Any] = Field(default_factory=dict)
     repair_actions: tuple[str, ...] = Field(default_factory=tuple)
-    status: Literal["running", "waiting_user", "blocked", "deferred", "completed", "failed"] = "running"
+    status: Literal["running", "waiting_user", "blocked", "deferred", "completed", "failed", "ready"] = "running"
     summary: str = Field(default="", max_length=2000)
     next_action: str = Field(default="", max_length=1200)
     update_task: bool = False
@@ -2350,7 +2350,7 @@ def _build_llm_intake_router_from_model_config(model_config_store: LocalModelCon
         )
     )
 
-    def call(prompt: str, schema_hint: dict[str, Any]) -> dict[str, Any]:
+    def _provider_chat(prompt: str, schema_hint: dict[str, Any]) -> dict[str, Any]:
         with _temporary_model_provider_environment(environ):
             result = provider.chat(
                 messages=[
@@ -2372,6 +2372,19 @@ def _build_llm_intake_router_from_model_config(model_config_store: LocalModelCon
             )
         content = str(result.message.get("content") or "")
         return _load_json_object_from_model_content(content)
+
+    def call(prompt: str, schema_hint: dict[str, Any]) -> dict[str, Any]:
+        # Intake planning is a small structured classification call.  A hard
+        # timeout keeps the Web "planning" spinner from hanging for the full
+        # provider timeout when the model route is slow; route_operator_intake
+        # falls back to deterministic routing.
+        with ThreadPoolExecutor(max_workers=1, thread_name_prefix="intake-router") as executor:
+            future = executor.submit(_provider_chat, prompt, schema_hint)
+            try:
+                return future.result(timeout=20)
+            except FutureTimeoutError:
+                future.cancel()
+                raise TimeoutError("intake router exceeded the 20s planning budget")
 
     return call
 
@@ -2907,6 +2920,7 @@ def create_app(
                 blocked_tool_groups=web_tool_safety.blocked_tool_groups,
                 include_hidden=False,
                 include_unregistered=True,
+                required_tool_ids=_required_tool_ids("web_asset_intelligence", flow_state.current_phase),
             ),
             build_agent_tool_catalog(
                 agent_role="host_pentest",
@@ -2917,6 +2931,7 @@ def create_app(
                 blocked_tool_groups=host_tool_safety.blocked_tool_groups,
                 include_hidden=False,
                 include_unregistered=True,
+                required_tool_ids=_required_tool_ids("host_pentest", flow_state.current_phase),
             ),
         )
         return build_readiness_summary(
@@ -9835,6 +9850,7 @@ def create_app(
             max_tools=request.max_tools,
             include_hidden=request.include_hidden,
             include_unregistered=request.include_unregistered,
+            required_tool_ids=_required_tool_ids(agent_role, request.current_phase or "report"),
         )
 
     @app.get("/tool-inventory", response_model=PlatformToolInventoryResponse)
@@ -20508,6 +20524,7 @@ def _build_agent_context_response(
         blocked_tool_groups=safety_policy.blocked_tool_groups,
         include_hidden=False,
         include_unregistered=True,
+        required_tool_ids=_required_tool_ids(agent_role, flow_state.current_phase),
     )
     context_plan = build_agent_context_plan(
         engagement_id=engagement_id,
@@ -21782,8 +21799,8 @@ def _find_agent_tool_capability(
         *catalog.external_mcp_tools,
     )
     preferred_tool_id = {
-        "httpx": "v2_httpx_probe",
-        "pd-httpx": "v2_httpx_probe",
+        "httpx": "httpx_probe",
+        "pd-httpx": "httpx_probe",
     }.get(requested)
     if preferred_tool_id:
         preferred = next((item for item in candidates if item.tool_id == preferred_tool_id), None)

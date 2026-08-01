@@ -263,7 +263,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--agent-worker-max-turns",
         type=int,
-        default=int(os.getenv("NETSEC_V2_AGENT_WORKER_MAX_TURNS", "4")),
+        default=int(os.getenv("NETSEC_V2_AGENT_WORKER_MAX_TURNS", "12")),
         help="Maximum LLM tool-loop turns per claimed task.",
     )
     parser.add_argument(

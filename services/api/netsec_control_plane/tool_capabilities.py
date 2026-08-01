@@ -4,6 +4,7 @@ import os
 import threading
 import time
 from pathlib import Path
+from collections.abc import Iterable
 from typing import Any, Literal
 
 import yaml
@@ -204,6 +205,7 @@ def build_agent_tool_catalog(
     max_tools: int = 32,
     include_hidden: bool = False,
     include_unregistered: bool = True,
+    required_tool_ids: tuple[str, ...] = (),
 ) -> AgentToolCapabilityCatalog:
     warnings: list[str] = []
     registry = _load_registry(tools_path, warnings)
@@ -221,14 +223,13 @@ def build_agent_tool_catalog(
         allowed_tool_groups=allowed_tool_groups,
         blocked_tool_groups=blocked_tool_groups,
     )
-    native_tools = _native_v2_capabilities(
-        agent_role=agent_role,
-        current_phase=current_phase,
-        phase_filters=phase_filters,
-        availability=availability,
-        allowed_tool_groups=allowed_tool_groups,
-        blocked_tool_groups=blocked_tool_groups,
-    )
+    # The LLM-visible catalog must only contain tool ids that the Agent
+    # Worker's Tool Runtime registry can actually execute.  The legacy
+    # v2_* capability specs had no executor and were advertised to the model,
+    # which caused tool_call/tool_detail failures for ids such as
+    # v2_amass_passive.  Registry-backed adapters (httpx_probe, nmap_*,
+    # nuclei_safe_templates, ...) are already exposed by _registry_capabilities.
+    native_tools: tuple[AgentToolCapability, ...] = ()
     registered_tools = _registry_capabilities(
         registry,
         agent_role=agent_role,
@@ -245,16 +246,28 @@ def build_agent_tool_catalog(
     )
     all_target_tools = (*native_tools, *registered_tools)
     deduped_target_tools = _dedupe_capabilities(all_target_tools)
-    callable_tools = tuple(tool for tool in deduped_target_tools if tool.callable)[:max_tools]
-    gated_tools = tuple(
+    # Required ids must survive the per-list cap so the model always sees the
+    # tools the role actually needs (and preflight never reports them as
+    # "missing" merely because the cap truncated the catalog).
+    required = set(required_tool_ids or ())
+
+    def _prioritized(rows: Iterable[AgentToolCapability]) -> tuple[AgentToolCapability, ...]:
+        return tuple(sorted(rows, key=lambda tool: tool.tool_id not in required))
+
+    callable_tools = _prioritized(tool for tool in deduped_target_tools if tool.callable)[:max_tools]
+    gated_tools = _prioritized(
         tool
         for tool in deduped_target_tools
         if tool.availability != "missing"
         and tool.visible_to_llm
         and (tool.requires_human_gate or tool.requires_policy_decision or tool.requires_review)
     )[:max_tools]
-    unavailable_tools = tuple(tool for tool in deduped_target_tools if not tool.callable and tool.availability == "missing")[:max_tools]
-    available_unregistered = tuple(tool for tool in unregistered if tool.callable or tool.availability == "available")[:max_tools]
+    unavailable_tools = _prioritized(
+        tool for tool in deduped_target_tools if not tool.callable and tool.availability == "missing"
+    )[:max_tools]
+    available_unregistered = _prioritized(
+        tool for tool in unregistered if tool.callable or tool.availability == "available"
+    )[:max_tools]
     group_summaries = _group_summaries(
         _dedupe_capabilities((*callable_tools, *gated_tools, *unavailable_tools, *available_unregistered, *external_mcp_tools))
     )
@@ -785,104 +798,6 @@ def _bootstrap_capability(item: dict[str, Any]) -> AgentToolCapability:
         notes=str(item.get("description") or ""),
         usage_hint="Bootstrap only: discover/read/route capabilities before target-facing execution.",
         mcp_name=name,
-    )
-
-
-def _native_v2_capabilities(
-    *,
-    agent_role: AgentToolRole,
-    current_phase: str,
-    phase_filters: tuple[str, ...],
-    availability: dict[str, dict[str, Any]],
-    allowed_tool_groups: tuple[str, ...],
-    blocked_tool_groups: tuple[str, ...],
-) -> tuple[AgentToolCapability, ...]:
-    if agent_role == "host_pentest":
-        return ()
-    specs = (
-        _native_spec("v2_scope_seed", "Scope Seed Candidate Loader", "internal", "passive_osint", "low", ("asset_discovery", "scope_confirmation"), "Load authorized scope roots as candidate assets."),
-        _native_spec("v2_subfinder_passive", "Subfinder Passive Discovery", "subfinder", "passive_osint", "low", ("asset_discovery",), "Enumerate subdomains passively through ProjectDiscovery subfinder."),
-        _native_spec("v2_amass_passive", "Amass Passive Discovery", "amass", "passive_osint", "low", ("asset_discovery",), "Enumerate subdomains and OSINT relationships through OWASP Amass passive mode."),
-        _native_spec("v2_httpx_probe", "HTTPX Web Liveness Probe", "pd-httpx", "web_surface_safe_probe", "low", ("web_surface_assessment", "web_surface_coverage"), "Probe HTTP/HTTPS liveness, titles, headers, status, and technology signals."),
-        _native_spec("v2_tlsx_probe", "TLSX Certificate Probe", "tlsx", "web_surface_safe_probe", "low", ("web_surface_assessment", "web_surface_coverage"), "Collect TLS and certificate names for asset relationship evidence."),
-        _native_spec("v2_wafw00f_probe", "WAFW00F WAF Detection", "wafw00f", "web_surface_safe_probe", "low", ("web_surface_assessment", "web_surface_coverage"), "Identify likely WAF product without exploit attempts."),
-        _native_spec("v2_cdncheck_probe", "CDNCheck Boundary Probe", "cdncheck", "dns_resolution", "low", ("web_surface_assessment", "web_surface_coverage"), "Identify CDN/cloud/shared-edge indicators for scope confirmation."),
-        _native_spec("v2_katana_crawl", "Katana Safe Crawl", "katana", "web_surface_safe_probe", "medium", ("web_surface_assessment", "web_surface_coverage"), "Crawl approved Web assets to classify paths, APIs, admin, and login surfaces."),
-        _native_spec("v2_nuclei_safe_templates", "Nuclei Safe Templates", "nuclei", "safe_validation", "medium", ("web_surface_assessment", "web_surface_coverage"), "Run safe nuclei profiles for exposure/misconfiguration/technology candidates only."),
-        _native_spec("v2_naabu_port_probe", "Naabu Approved Port Probe", "naabu", "service_recheck", "medium", ("web_surface_assessment", "stage2_handoff"), "Probe approved assets for service hints when quota allows."),
-        _native_spec("v2_nmap_service_probe", "Nmap Approved Service Probe", "nmap", "service_recheck", "medium", ("web_surface_assessment", "stage2_handoff"), "Confirm approved host/service facts before Host handoff."),
-    )
-    return tuple(
-        _native_capability(
-            spec,
-            current_phase=current_phase,
-            phase_filters=phase_filters,
-            availability=availability,
-            allowed_tool_groups=allowed_tool_groups,
-            blocked_tool_groups=blocked_tool_groups,
-        )
-        for spec in specs
-        if _phase_matches(spec["phases"], phase_filters)
-    )
-
-
-def _native_spec(
-    tool_id: str,
-    title: str,
-    binary: str,
-    tool_group: str,
-    risk_level: str,
-    phases: tuple[str, ...],
-    notes: str,
-) -> dict[str, Any]:
-    return {
-        "tool_id": tool_id,
-        "title": title,
-        "binary": binary,
-        "tool_group": tool_group,
-        "risk_level": risk_level,
-        "phases": phases,
-        "notes": notes,
-    }
-
-
-def _native_capability(
-    spec: dict[str, Any],
-    *,
-    current_phase: str,
-    phase_filters: tuple[str, ...],
-    availability: dict[str, dict[str, Any]],
-    allowed_tool_groups: tuple[str, ...],
-    blocked_tool_groups: tuple[str, ...],
-) -> AgentToolCapability:
-    binary = str(spec["binary"])
-    tool_group = str(spec["tool_group"])
-    availability_state, resolved_path = _availability(binary, availability)
-    allowed, restriction = _allowed_by_groups(tool_group, allowed_tool_groups, blocked_tool_groups)
-    callable_now = allowed and availability_state in {"available", "internal"} and _phase_matches(tuple(spec["phases"]), phase_filters)
-    return AgentToolCapability(
-        tool_id=str(spec["tool_id"]),
-        title=str(spec["title"]),
-        source="stage1_runner",
-        tool_interface="native_adapter",
-        transport="local_subprocess" if binary != "internal" else "in_process",
-        execution_owner="control_plane",
-        binary=binary,
-        category="web_asset_intelligence",
-        tool_group=tool_group,
-        phases=tuple(spec["phases"]),
-        risk_level=str(spec["risk_level"]),
-        availability=availability_state,
-        callable=callable_now,
-        resolved_path=resolved_path,
-        missing_reason=None if availability_state != "missing" else f"binary {binary!r} was not found on PATH",
-        repair_hint=restriction or _install_hint(binary),
-        input_keys=("asset_ids", "profile"),
-        output_parser="v2_web_surface_parser",
-        retry_strategies=("reduce_batch_size", "disable_optional_tool", "increase_timeout", "switch_equivalent_probe"),
-        notes=str(spec["notes"]),
-        usage_hint=f"Use from current V2 phase {current_phase}; assets must be approved before active target-facing probes.",
-        mcp_name=None,
     )
 
 

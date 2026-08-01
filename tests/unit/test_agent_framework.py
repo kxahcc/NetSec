@@ -1100,6 +1100,31 @@ def test_intake_router_prefers_structured_llm_decision_when_available() -> None:
     assert route.decision_envelope.fallback_used is False
 
 
+def test_intake_router_tolerates_loose_llm_overlay_without_discarding_decision() -> None:
+    def fake_llm_router(prompt: str, schema_hint: dict) -> dict:
+        return {
+            "recommended_start_phase": "web_surface_assessment",
+            "inferred_intent": "web_surface_assessment",
+            "routing_confidence": 0.88,
+            "target_hints": [{"target_type": "url", "value": "https://portal.example.test", "extra": "stray"}],
+            "extra_top_level_key": "should-be-ignored",
+            "warnings": ["LLM warning kept as overlay"],
+        }
+
+    route = route_operator_intake(
+        "看看 portal.example.test 这个入口是否有后台/API 暴露",
+        llm_router=fake_llm_router,
+    )
+
+    assert route.router_backend == "llm_structured"
+    assert route.recommended_start_phase == "web_surface_assessment"
+    assert route.routing_confidence == 0.88
+    assert route.warnings == ("LLM warning kept as overlay",)
+    # Deterministic target extraction stays contract-clean even when the LLM
+    # returned a malformed/stray target array.
+    assert any(target.value == "portal.example.test" for target in route.target_hints)
+
+
 def test_global_state_maps_to_langgraph_state_without_losing_agent_controls() -> None:
     state = NetSecAgentGlobalState(
         engagement_id="eng-1",
@@ -5822,6 +5847,99 @@ def test_agent_worker_runner_recorded_replay_executes_multi_turn_tool_loop(tmp_p
     assert assessment["web_surface"]["technologies"] == ["nginx"]
     events = client.get("/engagements/eng-agent-worker-replay-1/events").json()["events"]
     assert any(event["event_type"] == "agent_runtime.web_assessment_committed" for event in events)
+
+
+def test_agent_worker_auto_continues_after_max_turns_then_defers(tmp_path: Path) -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            settings=ServerSettings(host="127.0.0.1", port=8000),
+        )
+    )
+    store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-auto-continue-1", root_domains=("example.test",))
+    )
+    created = client.post(
+        "/engagements/eng-auto-continue-1/agent-runtime/tasks",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "worker_kind": "web_surface",
+            "title": "Auto continue replay",
+            "objective": "Keep calling tools until the operator stops the task.",
+            "actor_id": "operator",
+        },
+    )
+    assert created.status_code == 200
+    task_id = created.json()["task"]["task_id"]
+
+    replay_path = tmp_path / "auto-continue-replay.json"
+    replay_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "netsec.recorded_llm_replay/1",
+                "name": "auto_continue_replay",
+                "turns": [
+                    {
+                        "match": {"worker_kind": "web_surface"},
+                        "content": f"Replay turn {index}: keep the tool loop alive.",
+                        "tool_calls": [
+                            {
+                                "id": f"replay-auto-continue-{index}",
+                                "tool_id": "tool_search",
+                                "arguments": {
+                                    "query": "web surface",
+                                    "limit": 2,
+                                    "reason": "continue working on this node",
+                                },
+                            }
+                        ],
+                        "usage": {"prompt_tokens": 300, "completion_tokens": 70},
+                    }
+                    for index in (1, 2)
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    config_path = _write_agent_worker_test_config(tmp_path, name="auto-continue-worker")
+    http = _TestClientJsonHttp(client)
+
+    def run_once() -> dict:
+        run_agent_worker_runner(
+            AgentWorkerRunnerConfig(
+                control_plane_url="http://testserver",
+                engagement_id="eng-auto-continue-1",
+                actor_id="auto_continue_replay",
+                runner_id="auto-continue-runner",
+                config_path=str(config_path),
+                tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+                max_tasks=1,
+                max_turns_per_task=2,
+                execute_tools=True,
+                dry_run_llm=False,
+                recorded_llm_path=str(replay_path),
+                interval_seconds=0,
+                heartbeat_enabled=False,
+            ),
+            client=http,
+        )
+        runtime = client.get("/engagements/eng-auto-continue-1/agent-runtime").json()
+        return next(task for task in runtime["tasks"] if task["task_id"] == task_id)
+
+    first = run_once()
+    assert first["status"] == "ready"
+    assert first["metadata"]["auto_continue_count"] == 1
+
+    second = run_once()
+    assert second["status"] == "ready"
+    assert second["metadata"]["auto_continue_count"] == 2
+
+    third = run_once()
+    assert third["status"] == "deferred"
+    assert "max_turns_reached" in third["blockers"]
+    assert third["metadata"]["auto_continue_count"] == 2
 
 
 def test_agent_worker_stops_before_second_provider_call_when_token_budget_is_exhausted(tmp_path: Path) -> None:

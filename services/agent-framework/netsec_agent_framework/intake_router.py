@@ -104,6 +104,30 @@ class AgentIntakeRoute(BaseModel):
 
 LLMIntakeRouter = Callable[[str, dict[str, Any]], dict[str, Any]]
 
+# The LLM output is a lenient overlay on the deterministic route.  Targets,
+# ports and the decision envelope stay contract-clean from the deterministic
+# extractor; only these decision fields are adopted from the model so a stray
+# extra key or a slightly different target array cannot discard the whole LLM
+# interpretation.
+_LLM_ROUTE_OVERLAY_FIELDS = frozenset(
+    {
+        "recommended_start_phase",
+        "recommended_agent_role",
+        "inferred_intent",
+        "extracted_ports",
+        "service_hints",
+        "routing_confidence",
+        "requires_scope_confirmation",
+        "should_seed_candidate_assets",
+        "direct_host_requires_web_assessment",
+        "reasoning_summary",
+        "route_factors",
+        "warnings",
+        "blockers",
+        "next_actions",
+    }
+)
+
 
 def route_operator_intake(
     message: str,
@@ -138,10 +162,15 @@ def route_operator_intake(
         return fallback
     try:
         raw = llm_router(prompt, _json_schema_hint())
+        overlay = {
+            key: value
+            for key, value in (raw or {}).items()
+            if key in _LLM_ROUTE_OVERLAY_FIELDS and value is not None
+        }
         route = AgentIntakeRoute.model_validate(
             {
                 **fallback.model_dump(mode="python"),
-                **(raw or {}),
+                **overlay,
                 "message_hash": _sha256(normalized),
                 "normalized_goal": normalized,
                 "router_backend": "llm_structured",

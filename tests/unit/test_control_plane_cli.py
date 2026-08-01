@@ -186,7 +186,7 @@ class _FakePreflightClient:
                 },
                 "tool_catalog": {
                     "bootstrap_tools": [{"tool_id": "tool_search"}],
-                    "callable_tools": [{"tool_id": "v2_httpx_probe"}],
+                    "callable_tools": [{"tool_id": "httpx_probe"}],
                 },
             }
         if "/agent-runtime/worker-pool/runners" in path:

@@ -8,6 +8,7 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote, urlparse
 
 from jsonpath_ng.ext import parse as parse_jsonpath
 
@@ -115,7 +116,7 @@ def mcp_bootstrap_tools() -> list[dict[str, Any]]:
         {
             "name": "resource_read",
             "title": "Read Tool Runtime Resource",
-            "description": "Read a NetSec Tool Runtime resource such as inventory, context, session, runs, or skills.",
+            "description": "Read a NetSec Tool Runtime resource such as inventory, context, session, runs, skills, or an artifact file. Artifact files may use a plain relative path like artifacts/runs/<run_id>/evidence/<file> or the equivalent netsec://artifacts/<relative-path> URI.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1208,7 +1209,17 @@ def _mcp_artifact_resource_content(
 
 def _mcp_resource_path(uri: str, *, output_root: Path) -> Path | None:
     text = str(uri or "").strip()
-    if not text or text.startswith("netsec://"):
+    if not text:
+        return None
+    if text.startswith("netsec://"):
+        parsed = urlparse(text)
+        if parsed.netloc not in {"artifacts", "artifact"} or not parsed.path.strip("/"):
+            return None
+        relative = Path(unquote(parsed.path.lstrip("/")))
+        for root in (Path.cwd() / "artifacts", output_root / "artifacts"):
+            candidate = (root / relative).resolve()
+            if candidate.exists():
+                return candidate
         return None
     path = Path(text)
     if path.is_absolute():

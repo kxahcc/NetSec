@@ -4752,7 +4752,7 @@ def test_control_plane_api_evaluates_agent_proposals_against_autonomy_envelope()
     )
     assert evidence_claim.status_code == 200
     assert evidence_claim.json()["decision"] == "needs_evidence"
-    assert evidence_claim.json()["resolved_tool"]["tool_id"] == "v2_httpx_probe"
+    assert evidence_claim.json()["resolved_tool"]["tool_id"] == "httpx_probe"
     assert any("evidence" in item.lower() for item in evidence_claim.json()["required_evidence"])
 
     drifted_target = client.post(
@@ -4854,7 +4854,15 @@ def test_control_plane_api_exposes_agent_tool_capability_catalog() -> None:
     assert any(tool["tool_id"] == "tool_call" for tool in payload["bootstrap_tools"])
     assert any(tool["tool_id"] == "online_search" for tool in payload["bootstrap_tools"])
     assert all(tool["tool_interface"] == "builtin_function" for tool in payload["bootstrap_tools"])
-    assert any(tool["tool_id"] == "v2_httpx_probe" for tool in payload["callable_tools"] + payload["unavailable_tools"])
+    assert any(tool["tool_id"] == "httpx_probe" for tool in payload["callable_tools"] + payload["unavailable_tools"])
+    assert all(
+        not str(tool.get("tool_id") or "").startswith("v2_")
+        for tool in (
+            *payload["callable_tools"],
+            *payload["gated_tools"],
+            *payload["unavailable_tools"],
+        )
+    ), "LLM-visible catalog must not advertise v2_* ids without a Tool Runtime executor"
     assert any(tool["tool_interface"] == "native_adapter" for tool in payload["callable_tools"] + payload["unavailable_tools"])
     external_servers = payload["external_mcp_servers"]
     assert {server["server_id"] for server in external_servers} == {"github-security", "cve", "osint"}
@@ -5461,6 +5469,36 @@ def test_control_plane_api_reads_virtual_tool_result_envelope_resource() -> None
     assert response.json()["status"] == "ok"
     assert response.json()["source_envelope_id"] == "toolenv-resource-1"
     assert response.json()["json_value"] == "Observed HTTPS service and nginx header."
+
+
+def test_control_plane_resource_read_supports_netsec_artifacts_uri(tmp_path: Path) -> None:
+    from netsec_control_plane.resource_reader import read_engagement_resource
+    from netsec_v2_contracts import ToolResourceReadMode, ToolResourceReadRequest
+
+    artifact = tmp_path / "artifacts" / "runs" / "run-a" / "evidence" / "000001.tool-search.stdout.json"
+    artifact.parent.mkdir(parents=True)
+    artifact.write_text(json.dumps({"status": "ok", "hits": ["example.test"]}), encoding="utf-8")
+    store = InMemoryControlPlaneStore()
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-artifacts-uri-1", root_domains=("example.test",))
+    )
+
+    response = read_engagement_resource(
+        store,
+        engagement.engagement_id,
+        ToolResourceReadRequest(
+            actor_id="operator",
+            uri="netsec://artifacts/runs/run-a/evidence/000001.tool-search.stdout.json",
+            mode=ToolResourceReadMode.HEAD,
+            line_count=20,
+            reason="verify the netsec://artifacts resource route",
+        ),
+        workspace_root=tmp_path,
+    )
+
+    assert response.status == "ok"
+    assert response.resolved_uri == str(artifact)
+    assert '"example.test"' in response.text
 
 
 def test_agent_context_marks_older_refreshable_tool_envelopes_superseded() -> None:

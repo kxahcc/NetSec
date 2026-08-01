@@ -525,15 +525,17 @@ def _required_tool_ids(agent_role: str, current_phase: str) -> tuple[str, ...]:
     )
     if agent_role == "web_asset_intelligence":
         if current_phase in {"asset_discovery", "scope_confirmation", "asset_review"}:
-            return (*bootstrap, *knowledge_tools, *skill_tools, "v2_scope_seed", "v2_subfinder_passive", "v2_amass_passive")
+            # Passive discovery connectors run through the control-plane
+            # web-intel pipeline before the LLM node starts.  The model must
+            # only see tool ids that the Tool Runtime can actually execute;
+            # advertising phantom v2_* ids made the model call unknown tools
+            # and burn turns on tool_detail failures.
+            return (*bootstrap, *knowledge_tools, *skill_tools)
         return (
             *bootstrap,
-            "v2_httpx_probe",
-            "v2_tlsx_probe",
-            "v2_wafw00f_probe",
-            "v2_cdncheck_probe",
-            "v2_katana_crawl",
-            "v2_nuclei_safe_templates",
+            "httpx_probe",
+            "whatweb_fingerprint",
+            "curl_http_probe",
             *knowledge_tools,
             *skill_tools,
         )
@@ -550,7 +552,7 @@ def _required_tool_ids(agent_role: str, current_phase: str) -> tuple[str, ...]:
             "msfrpcd_status_check",
         )
     if current_phase in {"asset_discovery", "scope_confirmation"}:
-        return (*bootstrap, *knowledge_tools, *skill_tools, "v2_scope_seed", "v2_subfinder_passive")
+        return (*bootstrap, *knowledge_tools, *skill_tools)
     return (*bootstrap, *knowledge_tools, *skill_tools)
 
 

@@ -472,6 +472,11 @@ def _read_virtual_resource(
                 warnings=(f"evidence ref {evidence_id} was not found in engagement evidence history",),
             )
         return _virtual_json_response(request, ref.model_dump(mode="json"), evidence_refs=(evidence_id,))
+    if route in {"artifacts", "artifact"}:
+        # Fall through to the governed local artifact reader so
+        # netsec://artifacts/<relative-path> resolves like a plain artifact
+        # path under the workspace artifacts root.
+        return None
     return ToolResourceReadResponse(
         uri=request.uri,
         mode=request.mode,
@@ -520,7 +525,7 @@ def _current_context_resource_payload(
             "referenced_uri_count": len(index.referenced_uris),
         },
         "read_guidance": {
-            "default": "Use jsonpath or grep against this resource for focused state reads; use netsec://event/<id>, netsec://evidence/<id>, or netsec://tool-result-envelope/<id> for exact objects.",
+            "default": "Use jsonpath or grep against this resource for focused state reads; use netsec://event/<id>, netsec://evidence/<id>, netsec://tool-result-envelope/<id>, or netsec://artifacts/<relative-path> for exact objects.",
             "raw_output_policy": "Raw stdout/stderr stays in referenced artifacts; request narrow resource_read slices only when evidence or parser repair requires exact lines.",
         },
     }
@@ -897,6 +902,8 @@ def _path_from_uri(uri: str, *, workspace_root: Path) -> Path | None:
     parsed = urlparse(text)
     if parsed.scheme == "file":
         return Path(unquote(parsed.path))
+    if parsed.scheme == "netsec" and parsed.netloc in {"artifacts", "artifact"}:
+        return workspace_root / "artifacts" / Path(unquote(parsed.path.lstrip("/")))
     if parsed.scheme and not (len(parsed.scheme) == 1 and ":" in text[:3]):
         return None
     candidate = Path(text)

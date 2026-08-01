@@ -936,9 +936,15 @@ Evidence、报告和任务 artifacts
 本轮会话可观测性、状态同步和有界 Context Assembly 修复至少替换以下受版本控制内容：
 
 ```text
+agent/integrations/mcp.py
 services/api/netsec_control_plane/agent_worker_daemon.py
 services/api/netsec_control_plane/agent_worker_runner.py
 services/api/netsec_control_plane/app.py
+services/api/netsec_control_plane/cli.py
+services/api/netsec_control_plane/context_planner.py
+services/api/netsec_control_plane/resource_reader.py
+services/api/netsec_control_plane/server.py
+services/api/netsec_control_plane/tool_capabilities.py
 services/knowledge-service/netsec_knowledge_service/catalog.py
 services/knowledge-service/netsec_knowledge_service/sql_store.py
 apps/web/src/features/cockpit/AgentExecutionActivity.tsx
@@ -950,6 +956,13 @@ apps/web/src/locales/generated.ts
 ```
 
 如果使用 Git，直接切换到已验收的 `dev/v2-development` 后按下面的增量命令执行；如果使用 SFTP，只覆盖这些源码/测试/文档文件，不覆盖 Kali 的 `runtime/`、`.venv/`、`node_modules/` 或密钥。控制面必须重启，Knowledge Stack 和已完成索引不需要重建。
+
+本轮额外修复了三个会直接卡住真实任务的问题：
+
+- 模型可见的工具目录不再包含无执行器的 `v2_*` 能力（如 `v2_amass_passive`）；Agent 只会看到 Tool Runtime 注册表中可执行的真实工具 id（`httpx_probe`、`curl_http_probe`、`whatweb_fingerprint` 等）。此前模型会调用幽灵工具并在 `tool_detail` 上反复失败。
+- 达到 `max_turns_per_task` 时，只要任务仍在推进，Worker 会自动续跑（最多 2 次）而不是立刻要求人工重试；默认轮次从 4 提高到 12。耗尽自动续跑后才会暂停等待人工决策，并在摘要里说明已完成多少次工具调用、保留了多少观测。
+- `resource_read` 现在同时支持 `netsec://artifacts/<relative-path>` 与控制面/本地工件路径；intake 规划模型调用增加 20 秒超时，模型路由慢时会快速回退到确定性解析，而不是长时间转圈。
+- 模型可见工具目录中的必需工具不再被 `max_tools` 截断挤出；intake 的 LLM 输出按“提示覆盖层”容错合并，单个多余字段或畸形 target 数组不会丢弃整轮模型判断。
 
 这组修复不会改变 chunk、embedding、OpenSearch alias 或 Neo4j generation。此前因 `context_assembly` 超时而失败的任务不需要删除 Engagement，也不需要重新上传文档或执行 `/knowledge:reindex`；升级并重启控制面后，在原任务上使用“重试并继续”即可。新版事件顺序应当是：
 
@@ -1964,7 +1977,7 @@ python -m netsec_control_plane \
   --control-plane-url http://127.0.0.1:8000 \
   --agent-worker-recorded-llm <FIXTURE_PATH> \
   --agent-worker-max-tasks 1 \
-  --agent-worker-max-turns 6 \
+  --agent-worker-max-turns 12 \
   --no-agent-worker-execute-tools
 ```
 

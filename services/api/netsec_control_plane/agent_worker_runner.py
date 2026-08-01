@@ -41,6 +41,14 @@ from netsec_v2_contracts import ToolResourceReadResponse
 from .worker_pool_runner import UrlLibJsonHttpClient
 
 
+# A node that reaches max_turns_per_task while still making progress is
+# automatically re-queued (status "ready") so the Worker can continue with the
+# already accumulated observations instead of forcing a manual retry.  The cap
+# bounds how many automatic continuation leases a single task may consume
+# before the operator is asked to decide.
+MAX_AUTO_CONTINUE_LEASES = 2
+
+
 class JsonHttpClient(Protocol):
     def post_json(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
         ...
@@ -1133,38 +1141,98 @@ def _run_claimed_task_impl(
             }
             messages.append(_reflection_directive_message(envelope, failed_batch_calls))
     else:
-        final_status = "deferred"
-        final_summary = _localized(
+        task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+        auto_continue_count = _safe_int(task_metadata.get("auto_continue_count"), default=0)
+        progress_note = _localized(
             envelope,
-            "Agent worker 在当前节点生成最终响应前已达到配置的 max_turns_per_task。",
-            "Agent worker reached the configured max_turns_per_task before the node produced a final response.",
+            f"当前节点已完成 {total_tool_calls} 次工具调用并保留 {total_envelopes} 个观测。",
+            f"This node completed {total_tool_calls} tool call(s) and retained {total_envelopes} observation envelope(s).",
         )
-        final_next_action = _localized(
-            envelope,
-            "请检查工具循环记录、提高 max_turns_per_task，或创建目标更聚焦的重试分支。",
-            "Review tool-loop turns, increase max_turns_per_task or create a focused retry branch.",
-        )
-        final_blocker = "max_turns_reached"
-        _post_tool_loop_turn(
-            client,
-            config,
-            task_path=task_path,
-            task=task,
-            lease_id=lease_id,
-            worker_id=worker_id,
-            holder_id=holder_id,
-            execution_id=execution_id,
-            turn_index=config.max_turns_per_task,
-            llm_message={"role": "assistant", "content": final_summary},
-            status=final_status,
-            summary=final_summary,
-            next_action=final_next_action,
-            failure_attribution={"category": "max_turns_reached", "blockers": ("max_turns_reached",)},
-            repair_actions=("increase_turn_budget_or_retry_with_narrower_objective",),
-            update_task=True,
-            release_lease=True,
-            metadata={"provider": provider_meta, "runner_id": runner_id},
-        )
+        if auto_continue_count < MAX_AUTO_CONTINUE_LEASES:
+            next_auto_continue = auto_continue_count + 1
+            final_status = "ready"
+            final_summary = _localized(
+                envelope,
+                f"达到单次轮次上限，Agent 自动续跑继续当前节点（第 {next_auto_continue}/{MAX_AUTO_CONTINUE_LEASES} 次自动续跑）。{progress_note}",
+                f"Per-claim turn cap reached; the Agent automatically continues this node (automatic continuation {next_auto_continue}/{MAX_AUTO_CONTINUE_LEASES}). {progress_note}",
+            )
+            final_next_action = _localized(
+                envelope,
+                "自动续跑已进入待认领队列，Agent 将携带已有观测继续当前节点。",
+                "The automatic continuation is queued; the Agent will continue this node with existing observations.",
+            )
+            final_blocker = "max_turns_reached_auto_continue"
+            _post_tool_loop_turn(
+                client,
+                config,
+                task_path=task_path,
+                task=task,
+                lease_id=lease_id,
+                worker_id=worker_id,
+                holder_id=holder_id,
+                execution_id=execution_id,
+                turn_index=config.max_turns_per_task,
+                llm_message={"role": "assistant", "content": final_summary},
+                status=final_status,
+                summary=final_summary,
+                next_action=final_next_action,
+                # Status "ready" must stay claimable: any blockers here would
+                # make the control plane skip the task on the next claim.
+                failure_attribution={},
+                update_task=True,
+                release_lease=True,
+                metadata={
+                    "provider": provider_meta,
+                    "runner_id": runner_id,
+                    "failure_category": "max_turns_reached",
+                    "auto_continue_reason": "max_turns_reached_auto_continue",
+                    "auto_continue_count": next_auto_continue,
+                    "max_auto_continue_leases": MAX_AUTO_CONTINUE_LEASES,
+                },
+            )
+        else:
+            final_status = "deferred"
+            final_summary = _localized(
+                envelope,
+                f"Agent 在当前节点生成最终响应前达到 max_turns_per_task，且已完成 {MAX_AUTO_CONTINUE_LEASES} 次自动续跑，暂停等待人工决策。{progress_note}",
+                "The Agent reached max_turns_per_task and exhausted automatic continuation before producing a final response; execution paused for operator review. " + progress_note,
+            )
+            final_next_action = _localized(
+                envelope,
+                "请查看已有工具观测与失败原因；可以调整指令继续、提高轮次预算，或创建目标更聚焦的重试分支。",
+                "Review the recorded tool observations and failure cause; adjust steering and continue, raise the turn budget, or create a focused retry branch.",
+            )
+            final_blocker = "max_turns_reached"
+            _post_tool_loop_turn(
+                client,
+                config,
+                task_path=task_path,
+                task=task,
+                lease_id=lease_id,
+                worker_id=worker_id,
+                holder_id=holder_id,
+                execution_id=execution_id,
+                turn_index=config.max_turns_per_task,
+                llm_message={"role": "assistant", "content": final_summary},
+                status=final_status,
+                summary=final_summary,
+                next_action=final_next_action,
+                failure_attribution={
+                    "category": "max_turns_reached",
+                    "blockers": ("max_turns_reached",),
+                    "auto_continue_count": auto_continue_count,
+                    "max_auto_continue_leases": MAX_AUTO_CONTINUE_LEASES,
+                },
+                repair_actions=("increase_turn_budget_or_retry_with_narrower_objective",),
+                update_task=True,
+                release_lease=True,
+                metadata={
+                    "provider": provider_meta,
+                    "runner_id": runner_id,
+                    "auto_continue_count": auto_continue_count,
+                    "max_auto_continue_leases": MAX_AUTO_CONTINUE_LEASES,
+                },
+            )
 
     return AgentWorkerTaskSummary(
         task_id=task_id,
@@ -1889,12 +1957,10 @@ class _TaskToolRuntime:
             agent_role = "supervisor"
         try:
             catalog = self.client.post_json(
-                f"/engagements/{quote(self.config.engagement_id, safe='')}/agent-tools:inspect",
+                "/agent-tools:inspect",
                 {
                     "agent_role": agent_role,
                     "current_phase": str(self.envelope.get("node_phase") or self.task.get("phase") or ""),
-                    "asset_ids": list(self.task.get("target_asset_ids") or []),
-                    "host_run_id": self.task.get("host_run_id") or None,
                     "max_tools": 80,
                     "include_hidden": False,
                     "include_unregistered": True,
