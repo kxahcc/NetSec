@@ -5,7 +5,7 @@ import json
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Literal
+from typing import Any, Callable, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -404,6 +404,7 @@ def run_engagement_agent_graph(
     request: EngagementAgentGraphRunRequest,
     *,
     checkpoint_uri: str = "",
+    passive_discovery_bootstrap: Callable[[], None] | None = None,
 ) -> EngagementAgentGraphRunResponse:
     state = build_engagement_agent_framework_state_from_store(
         store,
@@ -423,6 +424,7 @@ def run_engagement_agent_graph(
             state=state,
             actor=request.actor_id,
             reason=request.reason,
+            passive_discovery_bootstrap=passive_discovery_bootstrap,
         )
         handler_dry_run = False
     else:
@@ -671,6 +673,7 @@ def _engagement_graph_production_service_caller(
     state: EngagementAgentFrameworkStateResponse,
     actor: str,
     reason: str,
+    passive_discovery_bootstrap: Callable[[], None] | None = None,
 ):
     """Return a LangGraph production-plan caller that materializes Runtime tasks.
 
@@ -682,6 +685,7 @@ def _engagement_graph_production_service_caller(
 
     source_metrics = dict(state.metrics)
     source_warnings = tuple(state.warnings)
+    discovery_bootstrap_started: list[bool] = [False]
 
     def caller(call: AgentGraphServiceCall, global_state: NetSecAgentGlobalState) -> AgentGraphServiceResult:
         specs = _task_specs_for_graph_node(call, global_state, store=store, source_metrics=source_metrics)
@@ -716,6 +720,14 @@ def _engagement_graph_production_service_caller(
                     "dedupe_key": task.metadata.get("graph_service_dedupe_key", ""),
                 }
             )
+
+        if call.node_id == "web_asset_discovery" and passive_discovery_bootstrap is not None:
+            if not discovery_bootstrap_started[0] and global_state.scope_snapshot_id:
+                discovery_bootstrap_started[0] = True
+                try:
+                    passive_discovery_bootstrap()
+                except Exception:  # noqa: BLE001 - bootstrap is a best-effort safety net.
+                    pass
 
         service_status, blockers = _production_service_status(
             call,

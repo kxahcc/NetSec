@@ -448,6 +448,10 @@ _EXPLICIT_RUNTIME_DISPATCH_WORKERS = {
 }
 
 
+_passive_discovery_bootstrap_lock = threading.Lock()
+_passive_discovery_bootstrap_started: set[str] = set()
+
+
 class EngagementResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -4808,6 +4812,9 @@ def create_app(
                     handler_mode="production_plan",
                 ),
                 checkpoint_uri=_langgraph_checkpoint_uri(active_settings),
+                passive_discovery_bootstrap=lambda: _bootstrap_passive_discovery(
+                    engagement_id, request.actor_id
+                ),
             )
             materialized_checkpoint_id = (
                 graph_response.graph_run.checkpoints[-1].checkpoint_id
@@ -7288,6 +7295,9 @@ def create_app(
             engagement_id,
             request,
             checkpoint_uri=_langgraph_checkpoint_uri(active_settings),
+            passive_discovery_bootstrap=lambda: _bootstrap_passive_discovery(
+                engagement_id, request.actor_id
+            ),
         )
         host_stage_materializations = _materialize_host_stages_after_graph_run(
             engagement_id=engagement_id,
@@ -10428,6 +10438,42 @@ def create_app(
             ingestion=ingestion,
             event=event,
         )
+
+    def _bootstrap_passive_discovery(engagement_id: str, actor: str) -> None:
+        """Run one deterministic passive-discovery pass in the background.
+
+        This is the safety net behind the ``web_asset_discovery`` graph node:
+        scope seeds + subfinder + amass run once per engagement and their
+        candidates are ingested, so the asset graph shows discovered subdomains
+        even before (or independent of) the LLM worker emitting its discovery
+        contract. Failures are non-fatal: the LLM worker remains the primary
+        path and the operator can always trigger ``passive-discovery:run``.
+        """
+
+        with _passive_discovery_bootstrap_lock:
+            if engagement_id in _passive_discovery_bootstrap_started:
+                return
+            _passive_discovery_bootstrap_started.add(engagement_id)
+
+        def _run() -> None:
+            try:
+                active_store.get_engagement(engagement_id)
+                run_passive_discovery(
+                    engagement_id,
+                    PassiveDiscoveryRequest(
+                        profile=PassiveDiscoveryProfile(dry_run=False),
+                        ingest_candidates=True,
+                        actor_id=actor,
+                    ),
+                )
+            except Exception:  # noqa: BLE001 - best-effort safety net.
+                return
+
+        threading.Thread(
+            target=_run,
+            name=f"passive-bootstrap-{str(engagement_id)[-10:]}",
+            daemon=True,
+        ).start()
 
     @app.post("/engagements/{engagement_id}/web-surface:probe", response_model=WebSurfaceProbeResponse)
     def run_web_surface_probe(engagement_id: str, request: WebSurfaceProbeRequest) -> WebSurfaceProbeResponse:
