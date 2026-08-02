@@ -171,7 +171,7 @@ class SqlControlPlaneStore:
         self.engine = create_engine(
             database_url,
             future=True,
-            connect_args=connect_args or None,
+            connect_args=connect_args,
             poolclass=poolclass,
         )
         if create_schema:

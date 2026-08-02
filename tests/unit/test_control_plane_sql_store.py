@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from uuid import uuid4
 import sys
 from pathlib import Path
@@ -139,6 +140,30 @@ def test_sql_store_persists_assets_approvals_and_events() -> None:
         ]
         restored.engine.dispose()
         store.engine.dispose()
+
+
+def test_sql_store_constructor_passes_dict_connect_args_for_non_sqlite(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, object] = {}
+
+    def fake_create_engine(url: str, **kwargs: object) -> object:
+        captured["url"] = url
+        captured["kwargs"] = kwargs
+        return SimpleNamespace(
+            url=SimpleNamespace(get_backend_name=lambda: "postgresql"),
+            dispose=lambda: None,
+        )
+
+    monkeypatch.setattr("netsec_control_plane.sql_store.create_engine", fake_create_engine)
+    store = SqlControlPlaneStore(
+        "postgresql+psycopg://operator:secret@127.0.0.1:5432/netsec",
+        create_schema=False,
+    )
+
+    assert store.engine.url.get_backend_name() == "postgresql"
+    assert captured["kwargs"]["connect_args"] == {}
+    assert captured["kwargs"]["poolclass"] is None
 
 
 def test_sql_store_delete_engagement_removes_all_rows() -> None:
