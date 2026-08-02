@@ -5808,9 +5808,49 @@ def create_app(
         if request.status != "completed":
             return ()
         metadata = request.metadata if isinstance(request.metadata, dict) else {}
-        if task.worker_kind == "passive_recon":
-            raw_discoveries = metadata.get("asset_discoveries_candidate")
-            if not isinstance(raw_discoveries, list):
+        web_events: list[AgentEvent] = []
+        strict_discovery_kinds = {"passive_recon", "dns_ownership"}
+        raw_discoveries = metadata.get("asset_discoveries_candidate")
+        discovery_rejection: tuple[str, str] | None = None
+        if task.agent_role == "web_asset_intelligence" or task.worker_kind in strict_discovery_kinds:
+            if raw_discoveries is not None:
+                if not isinstance(raw_discoveries, list):
+                    if task.worker_kind in strict_discovery_kinds:
+                        discovery_rejection = ("asset_discoveries_contract_missing", "")
+                else:
+                    try:
+                        discoveries = tuple(DiscoveredAsset.model_validate(item) for item in raw_discoveries)
+                    except ValueError as exc:
+                        if task.worker_kind in strict_discovery_kinds:
+                            discovery_rejection = ("invalid_asset_discoveries_contract", str(exc)[:1600])
+                        discoveries = ()
+                    if not discovery_rejection and discoveries:
+                        ingestion = active_store.ingest_discovered_assets(
+                            engagement_id,
+                            discoveries,
+                            actor=request.actor_id,
+                        )
+                        committed = active_store.append_event(
+                            engagement_id,
+                            event_type="agent_runtime.asset_discoveries_committed",
+                            actor=request.actor_id,
+                            mission_id=task.mission_id or None,
+                            conversation_id=task.conversation_id or None,
+                            graph_run_id=task.graph_run_id or None,
+                            payload={
+                                "source_task_id": task.task_id,
+                                "worker_report_id": report_id,
+                                "ingestion_event_id": ingestion.event.event_id,
+                                "discovery_count": len(discoveries),
+                                "asset_ids": [asset.asset_id for asset in ingestion.assets],
+                                "candidate_only": True,
+                            },
+                        )
+                        web_events.extend((ingestion.event, committed))
+            elif task.worker_kind in strict_discovery_kinds:
+                discovery_rejection = ("asset_discoveries_contract_missing", "")
+            if discovery_rejection is not None:
+                reason, validation_error = discovery_rejection
                 return (
                     active_store.append_event(
                         engagement_id,
@@ -5823,74 +5863,34 @@ def create_app(
                             "source_task_id": task.task_id,
                             "worker_report_id": report_id,
                             "worker_kind": task.worker_kind,
-                            "reason": "asset_discoveries_contract_missing",
+                            "reason": reason,
+                            "validation_error": validation_error,
                         },
                     ),
                 )
-            try:
-                discoveries = tuple(DiscoveredAsset.model_validate(item) for item in raw_discoveries)
-            except ValueError as exc:
-                return (
-                    active_store.append_event(
-                        engagement_id,
-                        event_type="agent_runtime.web_output_rejected",
-                        actor="web_output_contract_validator",
-                        mission_id=task.mission_id or None,
-                        conversation_id=task.conversation_id or None,
-                        graph_run_id=task.graph_run_id or None,
-                        payload={
-                            "source_task_id": task.task_id,
-                            "worker_report_id": report_id,
-                            "worker_kind": task.worker_kind,
-                            "reason": "invalid_asset_discoveries_contract",
-                            "validation_error": str(exc)[:1600],
-                        },
-                    ),
-                )
-            if not discoveries:
-                return ()
-            ingestion = active_store.ingest_discovered_assets(
-                engagement_id,
-                discoveries,
-                actor=request.actor_id,
-            )
-            committed = active_store.append_event(
-                engagement_id,
-                event_type="agent_runtime.asset_discoveries_committed",
-                actor=request.actor_id,
-                mission_id=task.mission_id or None,
-                conversation_id=task.conversation_id or None,
-                graph_run_id=task.graph_run_id or None,
-                payload={
-                    "source_task_id": task.task_id,
-                    "worker_report_id": report_id,
-                    "ingestion_event_id": ingestion.event.event_id,
-                    "discovery_count": len(discoveries),
-                    "asset_ids": [asset.asset_id for asset in ingestion.assets],
-                    "candidate_only": True,
-                },
-            )
-            return ingestion.event, committed
 
         if task.worker_kind not in {"web_surface", "technology_waf", "safe_validation"}:
-            return ()
+            return tuple(web_events)
         raw_assessment = metadata.get("web_assessment_candidate")
         if not isinstance(raw_assessment, dict):
-            return (
-                active_store.append_event(
-                    engagement_id,
-                    event_type="agent_runtime.web_output_rejected",
-                    actor="web_output_contract_validator",
-                    mission_id=task.mission_id or None,
-                    conversation_id=task.conversation_id or None,
-                    graph_run_id=task.graph_run_id or None,
-                    payload={
-                        "source_task_id": task.task_id,
-                        "worker_report_id": report_id,
-                        "worker_kind": task.worker_kind,
-                        "reason": "web_assessment_contract_missing",
-                    },
-                ),
+            return tuple(
+                [
+                    *web_events,
+                    active_store.append_event(
+                        engagement_id,
+                        event_type="agent_runtime.web_output_rejected",
+                        actor="web_output_contract_validator",
+                        mission_id=task.mission_id or None,
+                        conversation_id=task.conversation_id or None,
+                        graph_run_id=task.graph_run_id or None,
+                        payload={
+                            "source_task_id": task.task_id,
+                            "worker_report_id": report_id,
+                            "worker_kind": task.worker_kind,
+                            "reason": "web_assessment_contract_missing",
+                        },
+                    ),
+                ]
             )
         try:
             incoming_surface = WebSurface.model_validate(raw_assessment.get("web_surface") or {})
@@ -5904,22 +5904,25 @@ def create_app(
                 EvidenceReference.model_validate(item) for item in (raw_assessment.get("evidence_refs") or ())
             )
         except ValueError as exc:
-            return (
-                active_store.append_event(
-                    engagement_id,
-                    event_type="agent_runtime.web_output_rejected",
-                    actor="web_output_contract_validator",
-                    mission_id=task.mission_id or None,
-                    conversation_id=task.conversation_id or None,
-                    graph_run_id=task.graph_run_id or None,
-                    payload={
-                        "source_task_id": task.task_id,
-                        "worker_report_id": report_id,
-                        "worker_kind": task.worker_kind,
-                        "reason": "invalid_web_assessment_contract",
-                        "validation_error": str(exc)[:1600],
-                    },
-                ),
+            return tuple(
+                [
+                    *web_events,
+                    active_store.append_event(
+                        engagement_id,
+                        event_type="agent_runtime.web_output_rejected",
+                        actor="web_output_contract_validator",
+                        mission_id=task.mission_id or None,
+                        conversation_id=task.conversation_id or None,
+                        graph_run_id=task.graph_run_id or None,
+                        payload={
+                            "source_task_id": task.task_id,
+                            "worker_report_id": report_id,
+                            "worker_kind": task.worker_kind,
+                            "reason": "invalid_web_assessment_contract",
+                            "validation_error": str(exc)[:1600],
+                        },
+                    ),
+                ]
             )
         def bind_evidence(ref: EvidenceReference) -> EvidenceReference:
             return ref.model_copy(
@@ -5961,22 +5964,25 @@ def create_app(
         }
         bound_asset_ids = tuple(asset_id for asset_id in task.target_asset_ids if asset_id in approved_ids)
         if not bound_asset_ids:
-            return (
-                active_store.append_event(
-                    engagement_id,
-                    event_type="agent_runtime.web_output_rejected",
-                    actor="web_output_contract_validator",
-                    mission_id=task.mission_id or None,
-                    conversation_id=task.conversation_id or None,
-                    graph_run_id=task.graph_run_id or None,
-                    payload={
-                        "source_task_id": task.task_id,
-                        "worker_report_id": report_id,
-                        "worker_kind": task.worker_kind,
-                        "reason": "no_approved_task_target_binding",
-                        "task_target_asset_ids": list(task.target_asset_ids),
-                    },
-                ),
+            return tuple(
+                [
+                    *web_events,
+                    active_store.append_event(
+                        engagement_id,
+                        event_type="agent_runtime.web_output_rejected",
+                        actor="web_output_contract_validator",
+                        mission_id=task.mission_id or None,
+                        conversation_id=task.conversation_id or None,
+                        graph_run_id=task.graph_run_id or None,
+                        payload={
+                            "source_task_id": task.task_id,
+                            "worker_report_id": report_id,
+                            "worker_kind": task.worker_kind,
+                            "reason": "no_approved_task_target_binding",
+                            "task_target_asset_ids": list(task.target_asset_ids),
+                        },
+                    ),
+                ]
             )
         previous = active_store.get_web_assessment(engagement_id)
         assessment = active_store.record_web_assessment(
@@ -6022,7 +6028,7 @@ def create_app(
                 "evidence_count": len(assessment.evidence_refs),
             },
         )
-        return assessed_event, committed
+        return tuple([*web_events, assessed_event, committed])
 
     def _process_skill_intelligence_report(
         *,

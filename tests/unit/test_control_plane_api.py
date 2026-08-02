@@ -3812,6 +3812,72 @@ def test_control_plane_api_accepts_runtime_worker_report_and_releases_lease() ->
     assert replayed_task["lease"]["status"] == "released"
 
 
+def test_control_plane_api_ingests_dns_ownership_discoveries_as_candidates() -> None:
+    client = TestClient(create_app())
+    client.post(
+        "/engagements",
+        json={"engagement_id": "eng-agent-runtime-dns-own-1", "root_domains": ["example.test"]},
+    )
+    created = client.post(
+        "/engagements/eng-agent-runtime-dns-own-1/agent-runtime/tasks",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "worker_kind": "dns_ownership",
+            "title": "DNS ownership review",
+            "objective": "Review ownership for discovered subdomains.",
+            "metadata": {"execution_owner": "agent_worker"},
+        },
+    )
+    assert created.status_code == 200
+    task_id = created.json()["task"]["task_id"]
+    lease = created.json()["task"]["lease"]
+    lease_id = lease["lease_id"] if lease else ""
+    if not lease_id:
+        claimed = client.post(
+            "/engagements/eng-agent-runtime-dns-own-1/agent-runtime/tasks:claim-next",
+            json={"worker_kind": "dns_ownership", "include_planned": True},
+        )
+        assert claimed.status_code == 200
+        lease_id = claimed.json()["task"]["lease"]["lease_id"]
+
+    reported = client.post(
+        f"/engagements/eng-agent-runtime-dns-own-1/agent-runtime/tasks/{task_id}:worker-report",
+        json={
+            "lease_id": lease_id,
+            "worker_id": "worker-dns-own",
+            "holder_id": "worker-dns-own",
+            "status": "completed",
+            "summary": "DNS ownership review completed with candidate subdomains.",
+            "metadata": {
+                "asset_discoveries_candidate": [
+                    {
+                        "asset_type": "subdomain",
+                        "value": "www.example.test",
+                        "source_id": "subfinder.e2e",
+                        "source_type": "passive_osint",
+                    },
+                    {
+                        "asset_type": "ip",
+                        "value": "203.0.113.10",
+                        "source_id": "dns.e2e",
+                        "source_type": "dns",
+                    },
+                ]
+            },
+            "release_lease": True,
+            "actor_id": "worker-dns-own",
+        },
+    )
+    assert reported.status_code == 200
+    event_types = [event["event_type"] for event in reported.json()["events"]]
+    assert "agent_runtime.asset_discoveries_committed" in event_types
+
+    assets = client.get("/engagements/eng-agent-runtime-dns-own-1/assets").json()["assets"]
+    values = {asset["value"] for asset in assets}
+    assert {"www.example.test", "203.0.113.10"}.issubset(values)
+    assert all(asset["status"] == "candidate" for asset in assets)
+
+
 def test_control_plane_api_runs_independent_llm_skill_distiller_and_reviewer() -> None:
     with workspace_temp_dir("api-llm-skill-review") as temp_dir:
         store = InMemoryControlPlaneStore()

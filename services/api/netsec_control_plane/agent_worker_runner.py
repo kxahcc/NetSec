@@ -2263,7 +2263,11 @@ class _TaskToolRuntime:
         return self._synthetic_result(
             tool_id=tool_id,
             status="failed",
-            summary=f"Knowledge Gateway failed: {error_type}.",
+            summary=(
+                f"Knowledge Gateway failed: {error_type}. {str(message or '')[:300]}"
+                if message
+                else f"Knowledge Gateway failed: {error_type}."
+            ),
             stdout={"information_source": "knowledge", "retrieval_guard": self.knowledge_retrieval_guard},
             stderr=message,
             command=("knowledge-gateway", tool_id),
@@ -3127,6 +3131,33 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 ]
             },
             "commit_boundary": "The control plane re-validates scope and stores every discovery as a candidate; the model cannot approve assets.",
+        }
+    if worker_kind == "dns_ownership":
+        return {
+            **base,
+            "node_required_refs": ("asset_discoveries", "ownership_conclusions"),
+            "accepted_shapes": {
+                "asset_discoveries": [
+                    {
+                        "asset_type": "root_domain|subdomain|url|ip|cidr|asn|service",
+                        "value": "normalized target value",
+                        "source_id": "tool or citation id",
+                        "source_type": "passive_osint|operator_scope|certificate|dns",
+                        "source_uri": "optional cited source URI",
+                        "risk_flags": ["optional boundary flags"],
+                    }
+                ],
+                "ownership_conclusions": [
+                    {
+                        "host": "host or asset value",
+                        "owner": "first-party/third-party/CDN/WAF/SaaS",
+                        "confidence": 0.0,
+                        "evidence_refs": ["ev:* or tool envelope ids"],
+                        "boundary_flags": ["optional flags"],
+                    }
+                ],
+            },
+            "commit_boundary": "The control plane re-validates scope and stores discoveries as candidates; ownership conclusions never promote assets without operator approval.",
         }
     if worker_kind in {"web_surface", "technology_waf", "safe_validation"}:
         return {
@@ -4215,6 +4246,51 @@ def _normalize_final_agent_response(
                 "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), blocker)),
             }
             repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_asset_discoveries")))
+    elif worker_kind == "dns_ownership":
+        discoveries = parsed.get("asset_discoveries") or parsed.get("discoveries")
+        ownership_conclusions = parsed.get("ownership_conclusions")
+        if isinstance(discoveries, list):
+            metadata["asset_discoveries_candidate"] = redact_secrets(discoveries)
+        if isinstance(ownership_conclusions, list):
+            metadata["ownership_conclusions_candidate"] = redact_secrets(ownership_conclusions)
+        if status == "completed" and not isinstance(discoveries, list):
+            status = "deferred"
+            summary = _localized(
+                envelope,
+                "Dns Ownership 未返回必需的 asset_discoveries 输出契约。",
+                "Dns Ownership did not return the required asset_discoveries output contract.",
+            )
+            next_action = _localized(
+                envelope,
+                "请重试 Dns Ownership，并输出受 scope 约束的子域/IP 发现与归属结论。",
+                "Retry Dns Ownership and emit scope-bound subdomain/IP discoveries plus ownership conclusions.",
+            )
+            blocker = blocker or "asset_discoveries_contract_missing"
+            failure_attribution = {
+                **failure_attribution,
+                "category": failure_attribution.get("category") or "structured_output_invalid",
+                "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), blocker)),
+            }
+            repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_asset_discoveries")))
+        elif status == "completed" and not isinstance(ownership_conclusions, list):
+            status = "deferred"
+            summary = _localized(
+                envelope,
+                "Dns Ownership 未返回必需的 ownership_conclusions 输出契约。",
+                "Dns Ownership did not return the required ownership_conclusions output contract.",
+            )
+            next_action = _localized(
+                envelope,
+                "请重试 Dns Ownership，并为发现的资产输出归属结论（first-party/third-party/CDN/WAF/SaaS）。",
+                "Retry Dns Ownership and emit ownership conclusions for discovered assets.",
+            )
+            blocker = blocker or "ownership_conclusions_contract_missing"
+            failure_attribution = {
+                **failure_attribution,
+                "category": failure_attribution.get("category") or "structured_output_invalid",
+                "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), blocker)),
+            }
+            repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_ownership_conclusions")))
     elif worker_kind in {"web_surface", "technology_waf", "safe_validation"}:
         assessment = parsed.get("web_assessment") if isinstance(parsed.get("web_assessment"), dict) else None
         if assessment:
@@ -4922,6 +4998,8 @@ def _failure_category_for_output(output: ToolOutput) -> str | None:
         return "dependency_missing"
     if "scope" in text or "policy" in text or "blocked" in text:
         return "policy_blocked"
+    if "sudo: a terminal is required" in text or "a password is required" in text or "sudo: a password is required" in text:
+        return "sudo_password_required"
     if "timeout" in text:
         return "timeout"
     if "argument" in text or "schema" in text:
@@ -5119,6 +5197,11 @@ def _recovery_hints_for_failed_calls(failed_calls: list[dict[str, Any]]) -> list
             "The task-wide artifact read budget is exhausted; further resource_read calls are rejected. "
             "Execute a registered tool with tool_call and produce the final result from the observations you "
             "already have."
+        )
+    if "sudo_password_required" in categories:
+        hints.append(
+            "A tool wrapped in sudo needs a password but has no terminal/askpass. Configure passwordless sudo for "
+            "that binary (sudo visudo NOPASSWD entry) or askpass helper, then retry; do not retry the same call."
         )
     return hints[:5]
 

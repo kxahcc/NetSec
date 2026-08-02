@@ -825,6 +825,44 @@ export function eventToConversationTurn(event: AgentEvent, L: (keyOrZh: string, 
     };
   }
 
+  if (eventType === "agent_runtime.asset_discoveries_committed") {
+    const discoveryCount = numberField(payload, "discovery_count");
+    const assetIds = arrayField(payload.asset_ids);
+    return {
+      id: event.event_id,
+      role: "system",
+      title: eventTypeLabel(eventType, L),
+      tone: "ok",
+      body: `${L("cockpit.activity.event.assetDiscoveriesCommitted")}${discoveryCount > 0 ? ` · ${discoveryCount}` : ""}`,
+      time: event.created_at,
+      tags: [...baseTags, discoveryCount > 0 ? `${discoveryCount} ${L("generated.assets")}` : ""].filter(Boolean),
+      refs: assetIds.slice(0, 8),
+      details: assetIds.length ? (
+        <Space wrap size={4}>
+          {assetIds.slice(0, 12).map((id) => <code key={id}>{compact(id, 36)}</code>)}
+        </Space>
+      ) : undefined,
+    };
+  }
+
+  if (eventType === "agent_runtime.web_assessment_committed") {
+    const urlCount = numberField(payload, "url_count", "urls");
+    const findingCount = numberField(payload, "finding_count", "candidate_findings");
+    return {
+      id: event.event_id,
+      role: "system",
+      title: eventTypeLabel(eventType, L),
+      tone: "ok",
+      body: [
+        L("cockpit.activity.event.webAssessmentCommitted"),
+        urlCount > 0 ? `${urlCount} ${L("conversation.stage1.urls")}` : "",
+        findingCount > 0 ? `${findingCount} ${L("conversation.stage1.candidateFindings")}` : "",
+      ].filter(Boolean).join(" · "),
+      time: event.created_at,
+      tags: baseTags,
+    };
+  }
+
   return {
     id: event.event_id,
     role: "system",
