@@ -138,7 +138,9 @@ TOOLS: list[dict[str, Any]] = [
         "level": "recommended",
         "stage": "passive_discovery",
         "verify": ["amass", "-version"],
-        "install_hint": "Install OWASP Amass through Kali apt or upstream release.",
+        "sudo_probe": ["amass", "enum", "-passive", "-d", "localhost", "-json", "-"],
+        "sudo_hint": "amass asks for a sudo password. Passive enum does not need root: install amass into your user PATH (e.g. go install github.com/owasp-amass/amass/v4/...@latest under ~/go/bin) and remove any sudo wrapper, or add a NOPASSWD sudoers entry for /usr/bin/amass (sudo visudo: kali ALL=(ALL) NOPASSWD: /usr/bin/amass).",
+        "install_hint": "Install OWASP Amass through Kali apt or a pinned upstream release under your user PATH.",
     },
     {
         "name": "pd-httpx",
@@ -195,6 +197,8 @@ TOOLS: list[dict[str, Any]] = [
         "level": "required",
         "stage": "web_surface_host_bridge",
         "verify": ["nmap", "--version"],
+        "capability_probe": "cap_net_raw",
+        "capability_hint": "nmap SYN scans need root or raw-socket capability. Grant it once without sudo: sudo setcap cap_net_raw,cap_net_admin,cap_net_bind_service+eip $(command -v nmap).",
         "install_hint": "Install nmap through Kali apt.",
     },
     {
@@ -344,10 +348,28 @@ def check_tool(tool: dict[str, Any]) -> dict[str, Any]:
     warning = ""
     error = ""
     identity_status = "not_checked"
+    sudo_status = "not_checked"
+    capability_status = "not_checked"
     if present:
         version, error = run_version(list(tool.get("verify") or [name, "--version"]))
         if tool.get("identity"):
             identity_status, warning = identity_check(tool, version)
+        if tool.get("sudo_probe"):
+            probe_output, probe_error = run_version(list(tool["sudo_probe"]), timeout=8.0)
+            combined = f"{probe_output} {probe_error}".lower()
+            if "sudo: a terminal is required" in combined or "sudo: a password is required" in combined or "password is required" in combined:
+                sudo_status = "password_required"
+                warning = str(tool.get("sudo_hint") or "")
+            else:
+                sudo_status = "ok"
+        if tool.get("capability_probe"):
+            cap_name = str(tool["capability_probe"])
+            cap_output, _cap_error = run_version(["getcap", path or ""], timeout=5.0)
+            if cap_name in cap_output:
+                capability_status = "present"
+            else:
+                capability_status = "missing"
+                warning = str(tool.get("capability_hint") or "")
     return {
         "name": name,
         "level": tool["level"],
@@ -357,6 +379,8 @@ def check_tool(tool: dict[str, Any]) -> dict[str, Any]:
         "version": version,
         "verify_command": " ".join(tool.get("verify") or [name, "--version"]),
         "identity_status": identity_status,
+        "sudo_status": sudo_status,
+        "capability_status": capability_status,
         "warning": warning,
         "error": error,
         "install_hint": tool["install_hint"],
@@ -367,6 +391,7 @@ rows = [check_tool(tool) for tool in TOOLS]
 missing_required = [row for row in rows if row["level"] == "required" and not row["present"]]
 missing_recommended = [row for row in rows if row["level"] == "recommended" and not row["present"]]
 identity_warnings = [row for row in rows if row["warning"]]
+sudo_warnings = [row for row in rows if row["sudo_status"] == "password_required"]
 
 docker_status = {
     "present": shutil.which("docker") is not None,
@@ -391,9 +416,9 @@ venv_status = {
 status = "ok"
 if missing_required:
     status = "blocked"
-elif strict and (missing_recommended or identity_warnings):
+elif strict and (missing_recommended or identity_warnings or sudo_warnings):
     status = "blocked"
-elif missing_recommended or identity_warnings or docker_status["warning"]:
+elif missing_recommended or identity_warnings or sudo_warnings or docker_status["warning"]:
     status = "warn"
 
 payload = {
@@ -413,6 +438,7 @@ payload = {
         "required_missing": len(missing_required),
         "recommended_missing": len(missing_recommended),
         "identity_warnings": len(identity_warnings),
+        "sudo_password_required": len(sudo_warnings),
         "tools_checked": len(rows),
     },
     "tools": rows,
@@ -455,6 +481,7 @@ else:
         f"required_missing={len(missing_required)}, "
         f"recommended_missing={len(missing_recommended)}, "
         f"identity_warnings={len(identity_warnings)}, "
+        f"sudo_password_required={len(sudo_warnings)}, "
         f"status={status}"
     )
     if missing_required:
@@ -468,6 +495,10 @@ else:
     if identity_warnings:
         print("[!] Tool identity warnings:")
         for row in identity_warnings:
+            print(f"    - {row['name']}: {row['warning']}")
+    if sudo_warnings:
+        print("[!] Tools that will block the Agent with an interactive sudo prompt:")
+        for row in sudo_warnings:
             print(f"    - {row['name']}: {row['warning']}")
 
 raise SystemExit(1 if status == "blocked" else 0)
