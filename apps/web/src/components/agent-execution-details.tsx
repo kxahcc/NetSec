@@ -45,6 +45,7 @@ export function ToolTurnDetails({ turn, L }: { turn: AgentToolLoopTurnRecord; L:
     const failureCategory = cleanText(String(envelope.failure_category || envelope.failure_class || ""));
     const status = cleanText(String(envelope.status || toolStatus(call)));
     const returncode = envelope.returncode;
+    const summaryLine = compact(output || resultPreview.split("\n")[0]?.trim() || actualCommand || toolInputSummary(call) || "", 96);
     const details: Array<{ key: string; label: string; children: ReactNode }> = [
       {
         key: "status",
@@ -91,7 +92,7 @@ export function ToolTurnDetails({ turn, L }: { turn: AgentToolLoopTurnRecord; L:
         <Space wrap>
           <Typography.Text strong>{compact(toolName(envelope.tool_id ? envelope : call), 56)}</Typography.Text>
           <Tag color={statusColor(status)}>{statusLabel(status, L)}</Tag>
-          {returncode !== null && returncode !== undefined ? <Typography.Text type="secondary">exit {String(returncode)}</Typography.Text> : null}
+          {summaryLine ? <Typography.Text type="secondary" ellipsis style={{ maxWidth: 340 }}>{summaryLine}</Typography.Text> : null}
         </Space>
       ),
       children: (
@@ -143,7 +144,7 @@ export function ToolTurnDetails({ turn, L }: { turn: AgentToolLoopTurnRecord; L:
   });
 
   if (!items.length) return null;
-  return <Collapse size="small" items={items} defaultActiveKey={[items.at(-1)?.key || ""]} />;
+  return <Collapse size="small" items={items} />;
 }
 
 export function ToolLifecycleDetails({ metadata, L }: { metadata: Record<string, unknown>; L: Localizer }) {

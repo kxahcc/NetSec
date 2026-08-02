@@ -845,6 +845,17 @@
   gap: 0.5rem;
 }
 
+.tool-finding-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.34rem;
+  align-items: center;
+}
+
+.tool-finding-chips > strong {
+  margin-right: 0.2rem;
+}
+
 .tool-result-preview {
   margin: 0.3rem 0 0;
   padding: 0.6rem 0.7rem;

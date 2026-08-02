@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Button, Select, Space } from "antd";
+import { Button, Select, Space, Typography } from "antd";
 
 import { Badge } from "./ui";
 import { compact, runtimeTaskTone } from "../ui-format";
@@ -933,6 +933,26 @@ export function toolTurnToView(turn: AgentToolLoopTurnRecord, L: (keyOrZh: strin
     findingCount > 0 ? `${findingCount} ${L("conversation.stage1.candidateFindings")}` : "",
     evidenceJudgements.length ? `${evidenceJudgements.length} ${L("generated.evidenceJudge.2a3356fd")}` : "",
   ].filter(Boolean).join(" · ");
+  const findingTitles = Array.isArray(finalPayload?.candidate_findings)
+    ? finalPayload.candidate_findings.map((item) => {
+        const record = item && typeof item === "object" ? item as Record<string, unknown> : null;
+        return cleanText(String(record?.title || record?.finding_id || ""));
+      }).filter(Boolean)
+    : [];
+  const discoveryValues = Array.isArray(finalPayload?.asset_discoveries)
+    ? finalPayload.asset_discoveries.map((item) => {
+        const record = item && typeof item === "object" ? item as Record<string, unknown> : null;
+        return cleanText(String(record?.value || ""));
+      }).filter(Boolean)
+    : [];
+  const surfaceUrls = (() => {
+    const assessment = finalPayload?.web_assessment;
+    if (!assessment || typeof assessment !== "object") return [] as string[];
+    const webSurface = (assessment as Record<string, unknown>).web_surface;
+    if (!webSurface || typeof webSurface !== "object") return [] as string[];
+    const urls = (webSurface as Record<string, unknown>).urls;
+    return Array.isArray(urls) ? urls.map((url) => cleanText(String(url))).filter(Boolean) : [] as string[];
+  })();
   return {
     id: turn.turn_id,
     role: visibleModelText ? "agent" : "tool",
@@ -975,7 +995,40 @@ export function toolTurnToView(turn: AgentToolLoopTurnRecord, L: (keyOrZh: strin
     ].filter(Boolean),
     refs: turn.evidence_ref_ids.slice(0, 4),
     rawBody: rawPayload ? rawSummary : undefined,
-    details: turn.tool_calls.length || envelopes.length || envelopeRefs.length || evidenceJudgements.length || repairActions.length ? (
+    details: isFinalContract && (findingTitles.length || discoveryValues.length || surfaceUrls.length) ? (
+      <div className="tool-turn-details">
+        {findingTitles.length ? (
+          <div className="tool-finding-chips">
+            <Typography.Text strong>{L("conversation.stage1.candidateFindings")}</Typography.Text>
+            <Space wrap>
+              {findingTitles.slice(0, 8).map((title, index) => (
+                <Badge key={`finding-${index}`} tone="warn">{compact(title, 56)}</Badge>
+              ))}
+            </Space>
+          </div>
+        ) : null}
+        {discoveryValues.length ? (
+          <div className="tool-finding-chips">
+            <Typography.Text strong>{L("generated.assets")}</Typography.Text>
+            <Space wrap>
+              {discoveryValues.slice(0, 12).map((value, index) => (
+                <Badge key={`asset-${index}`} tone="neutral">{compact(value, 44)}</Badge>
+              ))}
+            </Space>
+          </div>
+        ) : null}
+        {surfaceUrls.length ? (
+          <div className="tool-finding-chips">
+            <Typography.Text strong>{L("conversation.stage1.urls")}</Typography.Text>
+            <Space wrap>
+              {surfaceUrls.slice(0, 6).map((url, index) => (
+                <Badge key={`url-${index}`} tone="neutral">{compact(url, 48)}</Badge>
+              ))}
+            </Space>
+          </div>
+        ) : null}
+      </div>
+    ) : turn.tool_calls.length || envelopes.length || envelopeRefs.length || evidenceJudgements.length || repairActions.length ? (
       <div className="tool-turn-details">
         <ToolTurnDetails turn={turn} L={L} />
         {evidenceJudgements.length ? (
