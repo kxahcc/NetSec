@@ -21,6 +21,7 @@ from agent.integrations.metasploit import (
     redact_metasploit_script,
     should_use_rpc,
 )
+from agent.integrations.burp import BurpClient, BurpError
 from agent.integrations.kali_shell import bash_manager, check_pid_alive, terminate_pid
 from agent.core.credentials import (
     CredentialResolutionError,
@@ -97,6 +98,10 @@ class ToolExecutor:
             "skill_chain": _build_skill_chain,
             "knowledge_search": _build_knowledge_search,
             "tool_inventory_query": _build_tool_inventory_query,
+            "burp_status": _build_burp_status,
+            "burp_active_scan": _build_burp_active_scan,
+            "burp_scan_status": _build_burp_scan_status,
+            "burp_findings": _build_burp_findings,
             "tool_registration_propose": _build_tool_registration_propose,
             "tool_registration_enable": _build_tool_registration_enable,
             "credential_candidate_query": _build_credential_candidate_query,
@@ -199,6 +204,9 @@ class ToolExecutor:
             "credential_candidate_query",
         }:
             return self._execute_tool_registry_internal(tool, plan, arguments, command, started_at)
+
+        if tool.id.startswith("burp_"):
+            return self._execute_burp_internal(tool, plan, arguments, command, started_at)
 
         if self.dry_run:
             output = ToolOutput(
@@ -728,6 +736,136 @@ class ToolExecutor:
             artifact_paths=tuple(artifact_paths),
             parsed_findings=tuple(findings),
             summary=_summary_with_failure_class(tool.id, status, stdout, stderr),
+            request_arguments=_redacted_arguments(arguments, tool=tool),
+        )
+        self.evidence_store.record_tool_output(output)
+        return output
+
+    def _execute_burp_internal(
+        self,
+        tool: ToolSpec,
+        plan: CommandPlan,
+        arguments: dict[str, Any],
+        command: list[str],
+        started_at: str,
+    ) -> ToolOutput:
+        """Talk to the Burp Suite Professional REST API for analysis/debugging.
+
+        Status and findings are read-only. ``burp_active_scan`` launches a scan
+        against an approved URL and is a real action: dry-run returns a preview,
+        and a disabled/unreachable Burp degrades to a clear dependency error.
+        """
+
+        enabled = _truthy(os.environ.get("NETSEC_BURP_ENABLED"))
+        base_url = str(os.environ.get("NETSEC_BURP_BASE_URL") or "http://127.0.0.1:1337")
+        api_key = str(os.environ.get("NETSEC_BURP_API_KEY") or "")
+        timeout = _bounded_int(
+            os.environ.get("NETSEC_BURP_REQUEST_TIMEOUT"),
+            default=30,
+            minimum=5,
+            maximum=300,
+        )
+        client = BurpClient(base_url=base_url, api_key=api_key, timeout_seconds=timeout)
+        parsed_findings: tuple[dict[str, Any], ...] = ()
+        try:
+            if not enabled:
+                raise BurpError("Burp integration is disabled (integrations.burp.enabled=false)")
+            if tool.id == "burp_status":
+                payload: dict[str, Any] = {"type": "burp_status", "result": client.status()}
+            elif tool.id == "burp_active_scan":
+                url = _required(arguments, "url")
+                if self.dry_run:
+                    output = ToolOutput(
+                        tool_id=tool.id,
+                        command=tuple(command),
+                        status="dry_run",
+                        returncode=None,
+                        stdout=json_dumps(
+                            {
+                                "type": "burp_scan_preview",
+                                "url": url,
+                                "note": "Dry-run only; no scan was launched.",
+                            }
+                        ),
+                        stderr="",
+                        started_at=started_at,
+                        ended_at=_now(),
+                        summary="Dry-run only. Burp active scan was not launched.",
+                        request_arguments=_redacted_arguments(arguments, tool=tool),
+                    )
+                    self.evidence_store.record_tool_output(output)
+                    return output
+                payload = {"type": "burp_scan_launched", "url": url, "result": client.active_scan([url])}
+            elif tool.id == "burp_scan_status":
+                scan_id = _required(arguments, "scan_id")
+                payload = {"type": "burp_scan_status", "scan_id": scan_id, "result": client.scan_status(scan_id)}
+            elif tool.id == "burp_findings":
+                scan_id = _required(arguments, "scan_id")
+                result = client.issues(scan_id)
+                issues = result.get("issues") if isinstance(result, dict) else []
+                parsed_findings = tuple(
+                    {
+                        "type": "burp_issue",
+                        "issue_id": str(issue.get("issue_id") or ""),
+                        "title": str(issue.get("title") or ""),
+                        "severity": str(issue.get("severity") or ""),
+                        "confidence": str(issue.get("confidence") or ""),
+                        "url": str(issue.get("url") or ""),
+                        "evidence": str(issue.get("evidence") or "")[:600],
+                    }
+                    for issue in issues
+                    if isinstance(issue, dict)
+                )
+                payload = {
+                    "type": "burp_findings",
+                    "scan_id": scan_id,
+                    "issue_count": len(parsed_findings),
+                    "issues": parsed_findings[:50],
+                }
+            else:
+                raise BurpError(f"unknown burp tool {tool.id}")
+        except BurpError as exc:
+            payload = {"type": "burp_error", "tool_id": tool.id, "error": str(exc)}
+            parsed_findings = (
+                {
+                    "type": "tool_exec_failure_feedback",
+                    "tool_id": tool.id,
+                    "status": "failed",
+                    "failure_class": "burp_unavailable",
+                    "summary": str(exc)[:800],
+                },
+            )
+            stdout = json_dumps(payload)
+            output = ToolOutput(
+                tool_id=tool.id,
+                command=tuple(command),
+                status="failed",
+                returncode=1,
+                stdout=stdout,
+                stderr=str(exc)[:2000],
+                started_at=started_at,
+                ended_at=_now(),
+                artifact_paths=(),
+                parsed_findings=parsed_findings,
+                summary=f"Burp {tool.id} failed: {str(exc)[:200]}",
+                request_arguments=_redacted_arguments(arguments, tool=tool),
+            )
+            self.evidence_store.record_tool_output(output)
+            return output
+        stdout = json_dumps(payload)
+        artifact_path = self.evidence_store.write_tool_artifact(tool.id, "stdout", stdout)
+        output = ToolOutput(
+            tool_id=tool.id,
+            command=tuple(command),
+            status="success",
+            returncode=0,
+            stdout=stdout,
+            stderr="",
+            started_at=started_at,
+            ended_at=_now(),
+            artifact_paths=(str(artifact_path),),
+            parsed_findings=parsed_findings,
+            summary=f"Burp {tool.id} completed.",
             request_arguments=_redacted_arguments(arguments, tool=tool),
         )
         self.evidence_store.record_tool_output(output)
@@ -1606,6 +1744,26 @@ def _build_tool_inventory_query(tool: ToolSpec, args: dict[str, Any]) -> Command
     _ = tool
     scope = str(args.get("scope") or "available").strip()
     return CommandPlan(argv=["internal-tool-inventory-query", scope])
+
+
+def _build_burp_status(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    _ = tool, args
+    return CommandPlan(argv=["burp-runtime", "status"])
+
+
+def _build_burp_active_scan(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    _ = tool
+    return CommandPlan(argv=["burp-runtime", "active-scan", _required(args, "url")])
+
+
+def _build_burp_scan_status(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    _ = tool
+    return CommandPlan(argv=["burp-runtime", "scan-status", _required(args, "scan_id")])
+
+
+def _build_burp_findings(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
+    _ = tool
+    return CommandPlan(argv=["burp-runtime", "findings", _required(args, "scan_id")])
 
 
 def _build_tool_registration_propose(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:

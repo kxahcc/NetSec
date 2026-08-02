@@ -8,6 +8,7 @@ import yaml
 
 from agent.core.models import (
     AppConfig,
+    BurpRuntimeConfig,
     IntegrationsConfig,
     LabConfig,
     LLMConfig,
@@ -61,6 +62,7 @@ def load_app_config(path: str | Path) -> AppConfig:
     llm_raw = raw.get("llm", {})
     integrations_raw = raw.get("integrations", {})
     metasploit_raw = integrations_raw.get("metasploit", {}) if isinstance(integrations_raw, dict) else {}
+    burp_raw = integrations_raw.get("burp", {}) if isinstance(integrations_raw, dict) else {}
     network_context_raw = raw.get("network_context", {})
 
     return AppConfig(
@@ -131,7 +133,14 @@ def load_app_config(path: str | Path) -> AppConfig:
                 password=str(metasploit_raw.get("password", "")),
                 workspace=str(metasploit_raw.get("workspace", "netsec-agent")),
                 timeout_seconds=int(metasploit_raw.get("timeout_seconds", 120)),
-            )
+            ),
+            burp=BurpRuntimeConfig(
+                enabled=_bool(burp_raw.get("enabled"), False),
+                base_url=str(burp_raw.get("base_url", "http://127.0.0.1:1337")),
+                api_key=str(burp_raw.get("api_key") or ""),
+                api_key_env=str(burp_raw.get("api_key_env", "NETSEC_BURP_API_KEY")),
+                request_timeout_seconds=int(burp_raw.get("request_timeout_seconds", 30)),
+            ),
         ),
         network_context=NetworkContextRuntimeConfig(
             mode=str(network_context_raw.get("mode", "builtin_direct_http")) if isinstance(network_context_raw, dict) else "builtin_direct_http",
@@ -181,6 +190,12 @@ def apply_runtime_environment(app_config: AppConfig, *, overwrite: bool = True) 
             set_env("MSF_RPC_PASS", os.environ[msf.password_env], secret=True)
         elif msf.password:
             set_env("MSF_RPC_PASS", msf.password, secret=True)
+
+    burp = app_config.integrations.burp
+    set_env("NETSEC_BURP_ENABLED", "1" if burp.enabled else "0")
+    set_env("NETSEC_BURP_BASE_URL", burp.base_url)
+    set_env("NETSEC_BURP_API_KEY", burp.api_key or os.environ.get(burp.api_key_env, ""), secret=True)
+    set_env("NETSEC_BURP_REQUEST_TIMEOUT", burp.request_timeout_seconds)
 
     applied.update(apply_network_context_environment(app_config, overwrite=overwrite))
 

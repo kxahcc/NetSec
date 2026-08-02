@@ -3180,10 +3180,30 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                         "screenshots": [],
                     },
                     "relations": [],
-                    "candidate_findings": [],
+                    "candidate_findings": [
+                        {
+                            "finding_id": "candidate:<stable-id>",
+                            "title": "short title",
+                            "category": "sqli|xss|command_injection|ssrf|open_redirect|content_discovery|auth|info_disclosure|other",
+                            "severity_signal": "info|low|medium|high|critical",
+                            "stage_cap": "l3_candidate",
+                            "channel_type": "form|query_param|json_body|xml_body|upload|header|cookie|path|api",
+                            "url": "exact URL with the parameter",
+                            "param": "parameter or input name",
+                            "method": "GET|POST|PUT|PATCH|DELETE",
+                            "evidence_refs": [],
+                        }
+                    ],
                     "evidence_refs": [],
                 }
             },
+            "channel_guidance": (
+                "Stage 1 enumerates candidate injection channels at observation level: forms with parameters, "
+                "query parameters, JSON/XML inputs, upload endpoints, reflected values and error-behavior facts. "
+                "For each channel record one candidate_finding with channel_type, exact url, param and method. "
+                "Do NOT exploit in Stage 1 (no payload delivery, no sqlmap/nuclei execution in safe_mode); "
+                "these channels feed Stage 2 validation where sqlmap/nuclei run under the appropriate mode."
+            ),
             "commit_boundary": (
                 "Only approved task target_asset_ids are committed. Candidate findings stay capped below verified Host proof "
                 "unless target-bound EvidenceReference records support promotion."

@@ -510,6 +510,10 @@ class CandidateFinding(ContractModel):
     category: str = Field(min_length=1)
     severity_signal: str = Field(default="unknown", min_length=1)
     stage_cap: str = Field(default="l3_candidate", min_length=1)
+    channel_type: str = Field(default="", max_length=80)
+    url: str = Field(default="", max_length=2048)
+    param: str = Field(default="", max_length=200)
+    method: str = Field(default="", max_length=16)
     evidence_refs: tuple[EvidenceReference, ...] = Field(default_factory=tuple)
 
 

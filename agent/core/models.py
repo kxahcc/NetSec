@@ -90,8 +90,18 @@ class MetasploitRuntimeConfig:
 
 
 @dataclass(frozen=True)
+class BurpRuntimeConfig:
+    enabled: bool = False
+    base_url: str = "http://127.0.0.1:1337"
+    api_key: str = ""
+    api_key_env: str = "NETSEC_BURP_API_KEY"
+    request_timeout_seconds: int = 30
+
+
+@dataclass(frozen=True)
 class IntegrationsConfig:
     metasploit: MetasploitRuntimeConfig = field(default_factory=MetasploitRuntimeConfig)
+    burp: BurpRuntimeConfig = field(default_factory=BurpRuntimeConfig)
 
 
 @dataclass(frozen=True)

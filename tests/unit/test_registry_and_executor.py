@@ -91,6 +91,61 @@ def test_tool_timeout_is_model_tunable_and_capped() -> None:
     assert _tool_max_timeout(subfinder) == 1800
 
 
+def test_burp_status_degrades_cleanly_when_disabled(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from agent.core.executor import ToolExecutor
+    from agent.core.models import Decision, PolicyDecision, ToolCall
+
+    monkeypatch.delenv("NETSEC_BURP_ENABLED", raising=False)
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    tool = registry.get("burp_status")
+    store = EvidenceStore(tmp_path / "runs", run_id="burp-disabled")
+    executor = ToolExecutor(store, dry_run=False)
+    output = executor.execute(
+        tool,
+        PolicyDecision(
+            decision=Decision.ALLOW,
+            reasons=("test",),
+            tool_call=ToolCall(tool_id=tool.id, arguments={"reason": "test"}),
+        ),
+    )
+
+    assert output.status == "failed"
+    assert output.parsed_findings[0]["failure_class"] == "burp_unavailable"
+    assert "disabled" in output.summary
+
+
+def test_burp_status_reports_success_with_fake_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from agent.core.executor import ToolExecutor
+    from agent.core.models import Decision, PolicyDecision, ToolCall
+
+    class FakeBurpClient:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        def status(self):
+            return {"status": "ready", "version": "2024.1"}
+
+    monkeypatch.setenv("NETSEC_BURP_ENABLED", "1")
+    monkeypatch.setenv("NETSEC_BURP_BASE_URL", "http://127.0.0.1:1337")
+    monkeypatch.setattr("agent.core.executor.BurpClient", FakeBurpClient)
+
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    tool = registry.get("burp_status")
+    store = EvidenceStore(tmp_path / "runs", run_id="burp-enabled")
+    executor = ToolExecutor(store, dry_run=False)
+    output = executor.execute(
+        tool,
+        PolicyDecision(
+            decision=Decision.ALLOW,
+            reasons=("test",),
+            tool_call=ToolCall(tool_id=tool.id, arguments={"reason": "test"}),
+        ),
+    )
+
+    assert output.status == "success"
+    assert '"version": "2024.1"' in output.stdout
+
+
 def test_tool_registry_requires_v2_document_schema(tmp_path: Path) -> None:
     registry_path = tmp_path / "tool-registry.yaml"
     registry_path.write_text(

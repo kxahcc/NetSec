@@ -213,3 +213,10 @@ integrations:
     password: netsec-pass
     workspace: netsec-agent
     timeout_seconds: 120
+  burp:
+    enabled: false
+    base_url: http://127.0.0.1:1337
+    # API key is read from NETSEC_BURP_API_KEY when api_key is empty.
+    api_key: ""
+    api_key_env: NETSEC_BURP_API_KEY
+    request_timeout_seconds: 30

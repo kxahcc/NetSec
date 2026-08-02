@@ -1182,3 +1182,55 @@ tools:
         script_path: /tmp/amq46604_oob.py
         wait_seconds: 35
         impact_mode: none
+
+  - id: burp_status
+    binary: internal
+    category: analysis
+    phases: [web_enumeration, vulnerability_hypothesis, validation, report]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 60
+    input_schema:
+      reason: required_text
+    output_parser: generic_command_summary
+    notes: Query Burp Suite Professional REST API status (licensed instance at integrations.burp.base_url). Used by the Agent to confirm the analysis/debugging toolchain before launching scans.
+
+  - id: burp_active_scan
+    binary: internal
+    category: web_validation
+    phases: [validation]
+    min_mode: manual_review
+    risk_level: high
+    timeout_seconds: 900
+    requires_policy_decision: true
+    input_schema:
+      url: url
+      reason: required_text
+    output_parser: generic_command_summary
+    notes: Launch a Burp active scan against one approved URL. This is a real action; it stays gated behind manual_review/open_mode and scope validation, and dry-run previews the launch without sending traffic.
+
+  - id: burp_scan_status
+    binary: internal
+    category: analysis
+    phases: [validation, report]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 60
+    input_schema:
+      scan_id: required_text
+      reason: required_text
+    output_parser: generic_command_summary
+    notes: Poll a Burp active scan by scan_id (scan_progress/status). Prefer polling over blocking for long scans.
+
+  - id: burp_findings
+    binary: internal
+    category: analysis
+    phases: [validation, report]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 120
+    input_schema:
+      scan_id: required_text
+      reason: required_text
+    output_parser: generic_command_summary
+    notes: Pull issues for a finished Burp scan by scan_id. Issues are candidate/analyst input; evidence must still be bound to approved targets before reporting.
