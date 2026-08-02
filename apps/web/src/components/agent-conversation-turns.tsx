@@ -81,6 +81,19 @@ function isRawAgentPayload(value: string): boolean {
   return trimmed.length > 720 || trimmed.startsWith("```") || trimmed.startsWith("{") || trimmed.startsWith("[");
 }
 
+function parseAgentFinalPayload(value: string): Record<string, unknown> | null {
+  const trimmed = String(value || "").trim();
+  const fencedMatch = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed);
+  const candidate = fencedMatch?.[1]?.trim() || trimmed;
+  if (!candidate.startsWith("{") || !candidate.endsWith("}")) return null;
+  try {
+    const parsed = JSON.parse(candidate) as Record<string, unknown>;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 export function buildConversationTurns({
   L,
   plan,
@@ -885,8 +898,23 @@ export function toolTurnToView(turn: AgentToolLoopTurnRecord, L: (keyOrZh: strin
     : agentSummaryLabel(structuredSummary || rawSummary || L("generated.toolObservationRecorded.5ac83d9f"), L);
   const llmMessage = turn.llm_message && typeof turn.llm_message === "object" ? turn.llm_message : {};
   const rawModelText = cleanText(String(llmMessage.content || ""));
-  const isContractPayload = rawModelText.startsWith("{") && /\b(status|summary|next_action|evidence_judgements)\b/.test(rawModelText);
-  const visibleModelText = rawModelText && !isContractPayload ? rawModelText : "";
+  const repairActions = turn.repair_actions ?? [];
+  const evidenceJudgements = turn.evidence_judgements ?? [];
+  const finalPayload = parseAgentFinalPayload(rawModelText);
+  const isFinalContract = Boolean(
+    finalPayload &&
+      (finalPayload.status || finalPayload.summary || finalPayload.thought_summary ||
+        finalPayload.next_action || finalPayload.chosen_action || Array.isArray(finalPayload.evidence_judgements)),
+  );
+  const visibleModelText = rawModelText && !isFinalContract ? rawModelText : "";
+  const conclusionText = cleanText(String(finalPayload?.thought_summary || finalPayload?.summary || ""));
+  const discoveryCount = Array.isArray(finalPayload?.asset_discoveries) ? finalPayload.asset_discoveries.length : 0;
+  const ownershipCount = Array.isArray(finalPayload?.ownership_conclusions) ? finalPayload.ownership_conclusions.length : 0;
+  const findingCount = Array.isArray(finalPayload?.candidate_findings) ? finalPayload.candidate_findings.length : 0;
+  const finalNextAction = cleanText(String(finalPayload?.next_action || turn.next_action || ""));
+  const finalRepairs = Array.isArray(finalPayload?.repair_actions)
+    ? finalPayload.repair_actions.map((item) => cleanText(String(item))).filter(Boolean)
+    : repairActions;
   const nextAction = turn.next_action ? nextActionLabel(String(turn.next_action), L) : "";
   const failureCategory = turn.failure_attribution?.category ? failureCategoryLabel(String(turn.failure_attribution.category), L) : "";
   const failureStage = String(turn.failure_attribution?.failure_stage || "");
@@ -899,20 +927,28 @@ export function toolTurnToView(turn: AgentToolLoopTurnRecord, L: (keyOrZh: strin
       : "";
   const envelopeRefs = turn.tool_result_envelope_refs ?? [];
   const envelopes = turn.tool_result_envelopes ?? [];
-  const repairActions = turn.repair_actions ?? [];
-  const evidenceJudgements = turn.evidence_judgements ?? [];
+  const resultCounts = [
+    discoveryCount > 0 ? `${discoveryCount} ${L("generated.assets")}` : "",
+    ownershipCount > 0 ? `${ownershipCount} ${L("generated.ownership")}` : "",
+    findingCount > 0 ? `${findingCount} ${L("conversation.stage1.candidateFindings")}` : "",
+    evidenceJudgements.length ? `${evidenceJudgements.length} ${L("generated.evidenceJudge.2a3356fd")}` : "",
+  ].filter(Boolean).join(" · ");
   return {
     id: turn.turn_id,
     role: visibleModelText ? "agent" : "tool",
-    title: visibleModelText ? L("generated.agentModelAnalysis") : L("generated.toolExecutionTurn", { value1: turn.turn_index }),
+    title: isFinalContract
+      ? L("generated.agentConclusion")
+      : visibleModelText
+        ? L("generated.agentModelAnalysis")
+        : L("generated.toolExecutionTurn", { value1: turn.turn_index }),
     tone: runtimeTaskTone(turn.status),
     body: [
-      visibleModelText,
-      !visibleModelText ? `${L("generated.agentIntent")}: ${summary}` : "",
-      nextAction ? `${L("generated.next")}: ${nextAction}` : "",
+      conclusionText || visibleModelText,
+      resultCounts ? `${L("generated.agentResultSummary")}: ${resultCounts}` : "",
+      !isFinalContract && !visibleModelText ? `${L("generated.agentIntent")}: ${summary}` : "",
+      finalNextAction || nextAction ? `${L("generated.next")}: ${finalNextAction || nextAction}` : "",
       failureCategory ? `${L("generated.failureAttribution")}: ${failureCategory}` : "",
-      evidenceJudgements.length ? `${L("generated.evidenceJudge.2a3356fd")}: ${evidenceJudgements.length}` : "",
-      repairActions.length ? `${L("generated.repairActions")}: ${repairActions.slice(0, 2).map((item) => compact(cleanText(item), 42)).join(" / ")}` : "",
+      finalRepairs.length ? `${L("generated.repairActions")}: ${finalRepairs.slice(0, 2).map((item) => compact(item, 46)).join(" / ")}` : "",
       timeoutHint,
       turn.reflection_required
         ? L(
@@ -920,7 +956,9 @@ export function toolTurnToView(turn: AgentToolLoopTurnRecord, L: (keyOrZh: strin
               ? contextRetryCount > 0
                 ? "generated.systemRetryExhausted"
                 : "generated.retryAvailable"
-              : "generated.repairRequired",
+              : turn.status === "completed"
+                ? "generated.repairSuggestions"
+                : "generated.repairRequired",
           )
         : "",
       turn.judge_required ? L("generated.evidenceJudgeRequired") : "",
