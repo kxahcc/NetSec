@@ -102,11 +102,45 @@ Stage 1 接受域名、URL、CIDR、ASN、IP 或 Web/API 入口。它负责：
 2. 建立 Scope 候选和配额约束。
 3. 执行被动发现、DNS、证书、ASN 和公开信息收集。
 4. 判断 CDN、WAF、共享基础设施、第三方 SaaS 和归属边界。
-5. 对用户批准的资产执行 Web 服务、技术栈、目录、API 和登录面发现。
-6. 形成候选发现、资产关系、来源和置信度。
+5. 对用户批准的资产执行完整 Web/API 攻击面评估。
+6. 形成候选发现（含可交接的攻击通道）、资产关系、来源和置信度。
 7. 为用户选择 Host 目标准备 Handoff。
 
 发现结果默认是 candidate，不会因为被发现就自动进入主动扫描范围。主动动作必须绑定已确认的 `ScopePolicySnapshot`。
+
+#### Stage 1 的 Agent 组合
+
+Stage 1 由一组明确职责的 Agent Worker 串联，每个 Worker 输出结构化契约并由 Evidence Judge 校准：
+
+| Worker | 职责 | 关键输出 |
+| --- | --- | --- |
+| `passive_recon` | 子域与资产被动发现（subfinder/amass） | `asset_discoveries`（候选资产） |
+| `dns_ownership` | DNS/证书/ASN 归属与边界分析 | `asset_discoveries` + `ownership_conclusions` |
+| `asset_review` | 人工确认候选资产进入 Web 评估范围 | 已批准资产 |
+| `web_surface` | 对已批准资产执行 Web/API 攻击面评估 | `web_assessment` + `coverage` + `candidate_findings`（攻击通道） |
+| `technology_waf` | WAF/CDN/技术栈识别 | 边界信号 |
+| `safe_validation` | 用低影响方式（nuclei safe templates 等）验证候选条件 | 候选发现升级或反证 |
+| `evidence_judge` | 区分观测、候选与已证明证据 | 证据校准 |
+| `stage1_summary` | 覆盖、缺口与交接总结 | Handoff 输入 |
+
+#### Web 攻击面测试清单
+
+`web_surface` 的输出契约要求模型系统性地覆盖以下清单，并在 `coverage` 中逐项记录状态（observed / not_found / not_applicable / blocked），避免“探测了但没有覆盖结论”：
+
+1. 服务识别：端口到 HTTP/TLS 服务、证书、重定向、虚拟主机。
+2. 技术指纹：服务器、框架、语言、前端框架，以及 WAF/CDN 边界。
+3. 内容发现：robots.txt、sitemap、常见路径、备份/源码文件（.git/.env/.bak）、管理入口、登录入口、API 端点与 API 规范（/swagger、/openapi）。
+4. 认证与上传面：登录/管理界面、上传端点及其行为。
+5. 安全配置：安全头（HSTS/CSP/X-Frame-Options/X-Content-Type-Options）、CORS、TLS 观测。
+6. 错误行为：堆栈、框架默认页、详细错误信息等泄露信号。
+7. 注入通道假设：SQLi、XSS（反射/存储/DOM）、命令注入、SSTI、路径遍历、XXE、SSRF、开放重定向、文件上传——每个候选记录 `channel_type / url / param / method`，全部为观测级假设。
+8. 已知 CVE 候选（组件版本映射）与子域接管候选（悬空 CNAME）。
+
+攻击通道的类别不限于 SQLi 与 XSS。完整类别包括 `sqli | xss | command_injection | ssti | path_traversal | xxe | ssrf | open_redirect | file_upload | auth | access_control | security_misconfiguration | known_cve | subdomain_takeover | content_discovery | info_disclosure`。
+
+#### 观测与验证的边界
+
+Stage 1 在 safe_mode 下是观测级：不投递载荷、不执行 sqlmap/nuclei 验证、不尝试认证绕过。`candidate_findings` 是带证据引用的假设，不因“被发现”而升级为已验证漏洞。这些攻击通道通过 `PentestHandoff` 交接给 Stage 2，由 `sqlmap_safe_probe`、`nuclei_safe_templates` 或 Burp 在对应风险模式下验证。
 
 ### 4.2 Stage 2：Host proof-loop
 
@@ -227,7 +261,7 @@ Context Assembly 刻意保留四种不同来源，而不是将它们合并成一
 
 ### 7.2 当前工具矩阵
 
-当前注册表包含 65 个工具契约：低风险 34 个、中风险 15 个、高风险 11 个、关键风险 5 个。
+当前注册表包含 69 个工具契约：低风险 38 个、中风险 15 个、高风险 11 个、关键风险 5 个。
 
 | 能力组 | 工具契约 |
 | --- | --- |
@@ -240,6 +274,7 @@ Context Assembly 刻意保留四种不同来源，而不是将它们合并成一
 | Exploit Knowledge | `searchsploit_lookup` |
 | Metasploit | `metasploit_module_search`、`metasploit_module_info`、`metasploit_module_options`、`metasploit_check`、`metasploit_module_run`、`metasploit_exploit`、`metasploit_console_rpc`、`metasploit_workspace_state`、`metasploit_session_list`、`metasploit_session_action`、`msfrpcd_status_check` |
 | 自定义验证 | `python_probe_runner`、`activemq_openwire_command_probe`、`target_shell_command` |
+| Burp 分析调试 | `burp_status`、`burp_active_scan`、`burp_scan_status`、`burp_findings` |
 | Kali 本地执行与文件 | `local_shell_command`、`kali_bash_exec`、`kali_bash_status`、`kali_bash_kill`、`local_file_read`、`local_file_list`、`local_file_write_artifact` |
 | 工具发现与注册 | `tool_inventory_query`、`tool_registration_propose`、`tool_registration_enable` |
 | Knowledge | `knowledge_search`、`knowledge_get_chunk`、`knowledge_get_section`、`knowledge_graph_expand`、`knowledge_verify_citation`、`knowledge_get_document_metadata` |
@@ -260,6 +295,17 @@ Context Assembly 刻意保留四种不同来源，而不是将它们合并成一
 - retry/repair 所需诊断信息。
 
 旧的可刷新扫描结果在新结果出现后标为 `superseded`，不能静默驱动后续决策。
+
+### 7.4 Burp 分析调试工具链（可选）
+
+Burp Suite Professional 以 REST API 形式作为 Agent 的分析与调试工具链接入（依赖已授权的 Pro 实例；Community 版不提供 REST API）。设计目标不是替代 nmap/sqlmap/nuclei，而是给 Agent 一个交互式请求/响应与扫描视图：检查目标 Web 行为、发起主动扫描、轮询进度并拉取 issues，供假设生成与 Stage 2 验证使用。
+
+接入形态：
+
+- 配置：`configs/runtime.defaults.yaml` 的 `integrations.burp`（`enabled`、`base_url` 默认 `http://127.0.0.1:1337`、`api_key_env` 默认 `NETSEC_BURP_API_KEY`）。API key 写入本地秘密环境，不落配置明文。
+- 工具：`burp_status`（safe_mode 可读）、`burp_active_scan`（对单个已批准 URL 发起主动扫描；manual_review 门禁 + scope 校验，dry-run 只预览不发送流量）、`burp_scan_status`（safe_mode 可读）、`burp_findings`（safe_mode 可读，拉取 issues 作为候选输入）。
+- 数据流：Agent 在 Stage 2 验证通道上发起 `burp_active_scan` → 用 `burp_scan_status` 轮询 → 用 `burp_findings` 拉取 issues；issues 属于候选/分析输入，绑定到已批准目标并由 Evidence Judge 校准后才可作为报告证据。
+- 降级：Burp 未启用或不可达时，工具返回结构化的 `burp_unavailable` 依赖错误并附修复提示，不影响其余工具链；未安装 Pro 的部署可以直接忽略该能力组。
 
 ## 8. 风险、Scope 与人工审核
 

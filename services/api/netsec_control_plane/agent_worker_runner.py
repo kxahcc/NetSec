@@ -3169,25 +3169,38 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                         "urls": ["https://approved.example/"],
                         "observed_paths": ["/login"],
                         "api_endpoints": ["/api/v1"],
+                        "api_specs": ["/api/v1/swagger.json"],
                         "admin_interfaces": ["/admin"],
                         "login_interfaces": ["/login"],
+                        "upload_endpoints": ["/upload"],
+                        "security_headers": {"strict-transport-security": "absent|present|invalid", "content-security-policy": "absent|present", "x-frame-options": "absent|present", "x-content-type-options": "absent|present"},
+                        "cors": "optional CORS observation",
+                        "tls": "optional TLS/certificate observation",
                         "exposure_signals": ["header or behavior fact"],
                         "technologies": ["technology"],
                         "waf": "optional WAF",
                         "cdn": "optional CDN",
+                        "error_behavior": ["error page / stack trace / framework default page fact"],
                         "services": ["https:443"],
                         "service_observations": [],
                         "screenshots": [],
                     },
+                    "coverage": [
+                        {
+                            "item": "service_identification|tech_fingerprint|content_discovery|api_discovery|auth_surface|upload_surface|security_headers|cors|tls|error_behavior|sqli_channels|xss_channels|command_injection_channels|ssti_channels|path_traversal_channels|xxe_channels|ssrf_channels|open_redirect_channels|known_cve_candidates|subdomain_takeover_candidates",
+                            "status": "observed|not_found|not_applicable|blocked",
+                            "note": "short evidence-backed note",
+                        }
+                    ],
                     "relations": [],
                     "candidate_findings": [
                         {
                             "finding_id": "candidate:<stable-id>",
                             "title": "short title",
-                            "category": "sqli|xss|command_injection|ssrf|open_redirect|content_discovery|auth|info_disclosure|other",
+                            "category": "sqli|xss|command_injection|ssti|path_traversal|xxe|ssrf|open_redirect|file_upload|auth|access_control|security_misconfiguration|known_cve|subdomain_takeover|content_discovery|info_disclosure|other",
                             "severity_signal": "info|low|medium|high|critical",
                             "stage_cap": "l3_candidate",
-                            "channel_type": "form|query_param|json_body|xml_body|upload|header|cookie|path|api",
+                            "channel_type": "form|query_param|json_body|xml_body|upload|header|cookie|path|api|redirect_param|template_input|file_download",
                             "url": "exact URL with the parameter",
                             "param": "parameter or input name",
                             "method": "GET|POST|PUT|PATCH|DELETE",
@@ -3197,12 +3210,22 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                     "evidence_refs": [],
                 }
             },
-            "channel_guidance": (
-                "Stage 1 enumerates candidate injection channels at observation level: forms with parameters, "
-                "query parameters, JSON/XML inputs, upload endpoints, reflected values and error-behavior facts. "
-                "For each channel record one candidate_finding with channel_type, exact url, param and method. "
-                "Do NOT exploit in Stage 1 (no payload delivery, no sqlmap/nuclei execution in safe_mode); "
-                "these channels feed Stage 2 validation where sqlmap/nuclei run under the appropriate mode."
+            "coverage_checklist": (
+                "Cover the full Web attack surface at observation level and record each item in web_assessment.coverage: "
+                "(1) service identification (ports -> HTTP/TLS, redirects, virtual hosts); "
+                "(2) technology fingerprinting (server/framework/language/frontend, WAF/CDN); "
+                "(3) content discovery (robots.txt, sitemap, common paths, backups, .git/.env, admin/login, API endpoints and specs); "
+                "(4) auth and upload surfaces; "
+                "(5) security headers (HSTS/CSP/X-Frame-Options/X-Content-Type-Options), CORS and TLS observations; "
+                "(6) error behavior (stack traces, framework default pages, verbose messages); "
+                "(7) injection-channel hypotheses: SQLi, XSS (reflected/stored/DOM), command injection, SSTI, path "
+                "traversal, XXE, SSRF, open redirect, file upload - record each candidate with channel_type, exact "
+                "url, param and method; "
+                "(8) known-CVE candidates from component versions (verified later by safe validation) and "
+                "subdomain-takeover candidates (dangling CNAME). "
+                "Stage 1 is observation-only in safe_mode: no payload delivery, no sqlmap/nuclei execution, no "
+                "authentication bypass attempts. These channels feed Stage 2 validation where sqlmap/nuclei/Burp run "
+                "under the appropriate mode."
             ),
             "commit_boundary": (
                 "Only approved task target_asset_ids are committed. Candidate findings stay capped below verified Host proof "

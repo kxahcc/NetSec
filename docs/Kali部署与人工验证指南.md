@@ -943,8 +943,15 @@ agent/llm/recorded.py
 agent/llm/fallback.py
 agent/core/tool_registry.py
 agent/core/tool_result_envelope.py
+agent/core/config.py
+agent/core/models.py
+agent/core/executor.py
+agent/core/tool_arguments.py
+agent/integrations/burp.py
 agent/integrations/mcp.py
 packages/contracts/netsec_v2_contracts/models.py
+configs/tool-registry.yaml
+configs/runtime.defaults.yaml
 services/api/netsec_control_plane/agent_worker_daemon.py
 services/api/netsec_control_plane/agent_worker_runner.py
 services/api/netsec_control_plane/app.py
@@ -970,6 +977,8 @@ apps/web/src/styles/cockpit.css
 apps/web/src/types/tools.ts
 apps/web/src/types/host-reports.ts
 apps/web/src/locales/generated.ts
+docs/NetSec Agent V2系统设计白皮书.md
+docs/NetSec Agent V2用户使用手册.md
 apps/web/src/app/requestBuilders.ts
 apps/web/src/app/useEngagementWorkflowActions.ts
 apps/web/src/features/settings/ArchivedConversationsCard.tsx

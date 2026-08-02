@@ -6005,6 +6005,7 @@ def create_app(
                 "worker_report_id": report_id,
                 "worker_kind": task.worker_kind,
                 "target_binding_enforced": True,
+                "coverage": list(raw_assessment.get("coverage") or ()),
             },
         )
         assessed_event = active_store.list_events(engagement_id)[-1]

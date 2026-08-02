@@ -3878,6 +3878,102 @@ def test_control_plane_api_ingests_dns_ownership_discoveries_as_candidates() -> 
     assert all(asset["status"] == "candidate" for asset in assets)
 
 
+def test_control_plane_api_commits_web_assessment_with_attack_surface_fields() -> None:
+    client = TestClient(create_app())
+    client.post(
+        "/engagements",
+        json={"engagement_id": "eng-agent-runtime-web-surface-1", "root_domains": ["example.test"]},
+    )
+    ingested = client.post(
+        "/engagements/eng-agent-runtime-web-surface-1/assets:ingest",
+        json={
+            "discoveries": [
+                {
+                    "asset_type": "subdomain",
+                    "value": "app.example.test",
+                    "source_id": "manual-1",
+                    "source_type": "operator_manual",
+                }
+            ]
+        },
+    )
+    asset_id = ingested.json()["assets"][0]["asset_id"]
+    client.post(
+        "/engagements/eng-agent-runtime-web-surface-1/assets:approve",
+        json={"asset_ids": [asset_id], "actor_id": "operator"},
+    )
+    created = client.post(
+        "/engagements/eng-agent-runtime-web-surface-1/agent-runtime/tasks",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "worker_kind": "web_surface",
+            "title": "Web surface assessment",
+            "objective": "Assess the approved web surface.",
+            "target_asset_ids": [asset_id],
+            "metadata": {"execution_owner": "agent_worker"},
+        },
+    )
+    task = created.json()["task"]
+    lease_id = task["lease"]["lease_id"] if task["lease"] else ""
+    if not lease_id:
+        claimed = client.post(
+            "/engagements/eng-agent-runtime-web-surface-1/agent-runtime/tasks:claim-next",
+            json={"worker_kind": "web_surface", "include_planned": True},
+        )
+        lease_id = claimed.json()["task"]["lease"]["lease_id"]
+
+    reported = client.post(
+        f"/engagements/eng-agent-runtime-web-surface-1/agent-runtime/tasks/{task['task_id']}:worker-report",
+        json={
+            "lease_id": lease_id,
+            "worker_id": "worker-web",
+            "holder_id": "worker-web",
+            "status": "completed",
+            "summary": "Web surface assessment completed.",
+            "metadata": {
+                "web_assessment_candidate": {
+                    "web_surface": {
+                        "urls": ["https://app.example.test/login"],
+                        "api_endpoints": ["/api/v1/users"],
+                        "login_interfaces": ["/login"],
+                        "security_headers": {"strict-transport-security": "absent", "content-security-policy": "absent"},
+                        "cors": "no access-control-allow-origin on /api/v1/users",
+                    },
+                    "coverage": [
+                        {"item": "security_headers", "status": "observed", "note": "HSTS and CSP absent on /login"},
+                        {"item": "sqli_channels", "status": "not_found", "note": "no parameterized query params observed"},
+                    ],
+                    "candidate_findings": [
+                        {
+                            "finding_id": "candidate.web.1",
+                            "title": "Reflected parameter on /search",
+                            "category": "xss",
+                            "severity_signal": "low",
+                            "stage_cap": "l3_candidate",
+                            "channel_type": "query_param",
+                            "url": "https://app.example.test/search?q=test",
+                            "param": "q",
+                            "method": "GET",
+                        }
+                    ],
+                    "evidence_refs": [],
+                }
+            },
+            "release_lease": True,
+            "actor_id": "worker-web",
+        },
+    )
+    assert reported.status_code == 200
+    event_types = [event["event_type"] for event in reported.json()["events"]]
+    assert "agent_runtime.web_assessment_committed" in event_types
+
+    assessment = client.get("/engagements/eng-agent-runtime-web-surface-1/web-assessment").json()
+    assert assessment["assessment_present"] is True
+    assert assessment["web_surface"]["api_endpoints"] == ["/api/v1/users"]
+    assert assessment["candidate_findings"][0]["category"] == "xss"
+    assert assessment["candidate_findings"][0]["param"] == "q"
+
+
 def test_control_plane_api_runs_independent_llm_skill_distiller_and_reviewer() -> None:
     with workspace_temp_dir("api-llm-skill-review") as temp_dir:
         store = InMemoryControlPlaneStore()

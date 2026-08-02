@@ -543,8 +543,14 @@ class WebSurface(ContractModel):
     urls: tuple[str, ...] = Field(default_factory=tuple)
     observed_paths: tuple[str, ...] = Field(default_factory=tuple)
     api_endpoints: tuple[str, ...] = Field(default_factory=tuple)
+    api_specs: tuple[str, ...] = Field(default_factory=tuple)
     admin_interfaces: tuple[str, ...] = Field(default_factory=tuple)
     login_interfaces: tuple[str, ...] = Field(default_factory=tuple)
+    upload_endpoints: tuple[str, ...] = Field(default_factory=tuple)
+    security_headers: dict[str, str] = Field(default_factory=dict)
+    cors: str | None = None
+    tls: str | None = None
+    error_behavior: tuple[str, ...] = Field(default_factory=tuple)
     exposure_signals: tuple[str, ...] = Field(default_factory=tuple)
     technologies: tuple[str, ...] = Field(default_factory=tuple)
     waf: str | None = None

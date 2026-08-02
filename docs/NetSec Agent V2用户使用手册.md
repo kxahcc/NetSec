@@ -128,6 +128,23 @@ OpenSearch 只负责 BM25 文本检索，不存向量。检查连接、索引名
 
 “已安装二进制数量”和“可调用 adapter 数量”不是同一个指标。二进制存在但没有经过审核的 adapter 时，不会自动成为结构化 Tool。缺少计划中会用到的工具时，按 Kali 指南安装并重新探测。
 
+### 6.1 分析调试工具链（可选）：接入 Burp Pro
+
+系统内置了面向 Burp Suite Professional REST API 的工具组（`burp_status`、`burp_active_scan`、`burp_scan_status`、`burp_findings`），让 Agent 可以检查目标 Web 行为、对已授权 URL 发起主动扫描、轮询进度并拉取 issues，用于假设生成与 Stage 2 验证。该能力组可选：没有 Burp Pro 的部署完全不受影响，Agent 会把这些工具当作“未配置的依赖”处理，不阻塞主流程。
+
+接入步骤：
+
+1. 在 Burp Suite Professional 中打开 Settings → Suite → REST API，启用 REST API 并复制生成的 API key。
+2. 把 API key 写入 Kali 的 `runtime/secrets/model-provider.env`（或系统环境变量）的 `NETSEC_BURP_API_KEY`，避免明文写入配置文件。
+3. 编辑 `configs/runtime.defaults.yaml` 的 `integrations.burp`：`enabled: true`，确认 `base_url` 与 Burp 一致（默认 `http://127.0.0.1:1337`）。
+4. 重启控制面，在“设置 > 工具”中确认四个 `burp_*` 工具已进入目录。
+
+使用注意事项：
+
+- `burp_status`、`burp_scan_status`、`burp_findings` 是只读操作，safe_mode 即可使用；`burp_active_scan` 是真实动作，受 manual_review 门禁与 Scope 校验约束，且 dry-run 只预览不会发送流量。
+- Agent 对已授权 URL 发起扫描后，通过 `burp_scan_status` 轮询、用 `burp_findings` 拉取 issues。Burp 返回的 issues 属于候选/分析输入，绑定到已批准目标并经证据校准后才可作为报告证据。
+- 如果 Burp 未启用或不可达，工具会返回清晰的“Burp 不可用”依赖错误和修复提示，Agent 会把它作为修复项而不是重复重试。
+
 ## 7. 配置 MCP
 
 进入“设置 > MCP”。Kali 默认准备 GitHub Security、CVE 和 OSINT 三个 Connector。
@@ -266,14 +283,13 @@ Agent 首先返回目标理解和计划，然后生成 Scope 确认。确认前�
 
 任务确认后，Agent Worker 推进资产发现和 Web Surface：
 
-1. 查看被动发现和直接 HTTP 访问。
-2. 在资产页检查域名、IP、服务、URL 和来源。
-3. 检查 CDN、WAF、共享基础设施和第三方边界。
-4. 批准 in-scope 资产，拒绝不属于授权范围的候选。
-5. 对批准资产执行 Web Surface assessment。
-6. 查看技术栈、目录、API、登录面和候选发现。
+1. 被动发现与归属：Agent 先做子域/资产被动发现（subfinder/amass），再分析 DNS、证书、ASN 归属和 CDN/WAF/第三方边界，输出候选资产与归属结论。
+2. 审核资产：在资产页检查域名、IP、服务、URL 和来源，批准 in-scope 资产、拒绝授权范围外的候选。资产默认是 candidate，批准后才进入 Web 评估范围。
+3. Web/API 攻击面评估：对已批准资产，Agent 按完整清单评估——HTTP/TLS 服务识别、技术栈与 WAF/CDN、内容与目录发现（含备份/源码文件、管理/登录入口、API 端点与规范）、安全头与 CORS/TLS、错误行为，以及 SQLi、XSS、命令注入、SSTI、路径遍历、XXE、SSRF、开放重定向、文件上传等注入通道假设。每个候选通道记录精确 URL、参数和方法，全部是观测级假设，不会在 Stage 1 投递载荷。
+4. 覆盖记录：评估的每个清单项都会在 Web 评估中标记为已观测/未发现/不适用/被阻塞，你可以直接看到哪些面测过、哪些没测，而不是只有一段笼统结论。
+5. 查看结果：对话中的“Agent 结论”卡片直接显示本轮结果（资产发现/归属结论/候选发现/证据裁判数量）和关键标签；资产页、Web 评估面板和候选发现列表会同步更新。
 
-资产页中的候选不是漏洞结论。banner 和 Knowledge CVE 匹配只能帮助形成假设。
+资产页中的候选不是漏洞结论。banner、技术版本和 Knowledge CVE 匹配只能帮助形成假设；候选通道会交接给 Stage 2，由 sqlmap、nuclei 或 Burp 在对应风险模式下验证。
 
 ## 13. 创建 Host Handoff
 
