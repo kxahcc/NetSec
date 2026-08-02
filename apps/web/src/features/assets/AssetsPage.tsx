@@ -81,6 +81,19 @@ export function AssetsPage({
     latestProbeCommandCount && latestProbeFailureCount >= latestProbeCommandCount,
   );
   const wafCdnSummary = [webAssessment?.web_surface?.waf, webAssessment?.web_surface?.cdn].filter(Boolean).join(" / ") || "-";
+  const discoverySourceSummary = (() => {
+    const counts: Record<string, number> = {};
+    for (const asset of assets) {
+      for (const source of asset.sources || []) {
+        const key = String(source.source_type || "unknown");
+        counts[key] = (counts[key] || 0) + 1;
+      }
+    }
+    return Object.entries(counts)
+      .sort((a, b) => b[1] - a[1])
+      .map(([type, count]) => `${type}(${count})`)
+      .join(" · ");
+  })();
   const handoffReadyAssetIds = new Set(flowState?.handoff_ready_asset_ids || []);
   const selectedHandoffReadyAssetIds = selectedAssetIds.filter((assetId) => handoffReadyAssetIds.has(assetId));
   const hostRunAssetIds = new Set(selectedHostRuns.map((run) => run.handoff.target.asset_id));
@@ -113,6 +126,7 @@ export function AssetsPage({
     api_endpoint_count: webAssessment?.web_surface?.api_endpoints?.length || 0,
     service_observation_count: webAssessment?.web_surface?.service_observations?.length || 0,
     candidate_finding_count: findingCount,
+    coverage_items: webAssessment?.coverage || [],
   };
   const workerFailures = (lastWebProbe?.run.worker_reports || [])
     .filter((worker) => ["failed", "blocked", "deferred"].includes(worker.status))
@@ -129,6 +143,7 @@ export function AssetsPage({
           { label: L("generated.candidates"), value: String(candidateCount) },
           { label: L("generated.approved.21391060"), value: String(approvedCount) },
           { label: L("generated.webFindings"), value: String(findingCount) },
+          { label: L("generated.discoverySources"), value: discoverySourceSummary || "-" },
         ]}
         actions={<Button onClick={onRefresh}>{t("common.refresh")}</Button>}
       />

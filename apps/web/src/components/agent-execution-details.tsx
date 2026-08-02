@@ -219,6 +219,7 @@ export function Stage1ResultDetails({
   const retainedIssues = toolFailures.length > 0 || workerFailures.length > 0 || blockers.length > 0;
   const degraded = reducedCoverage || retainedIssues;
   const serviceObservations = objectArray(webSurface.service_observations);
+  const coverageItems = objectArray(coverage.coverage_items);
   const summaryItems = [
     metricItem("assets", L("conversation.stage1.assessedAssets"), `${numberValue(coverage.assessed_asset_count)}/${numberValue(coverage.approved_asset_count)}`),
     metricItem("urls", L("conversation.stage1.urls"), numberValue(coverage.url_count || stringArray(webSurface.urls).length)),
@@ -241,6 +242,21 @@ export function Stage1ResultDetails({
       label: `${label} (${values.length})`,
       children: <List size="small" dataSource={values.slice(0, 80)} renderItem={(value) => <List.Item><Typography.Text copyable={{ text: value }}>{value}</Typography.Text></List.Item>} />,
     })),
+    ...(coverageItems.length ? [{
+      key: "coverage-checklist",
+      label: `${L("conversation.stage1.coverageChecklist")} (${coverageItems.length})`,
+      children: <List size="small" dataSource={coverageItems.slice(0, 60)} renderItem={(item) => (
+        <List.Item>
+          <List.Item.Meta
+            title={String(item.item || "-")}
+            description={String(item.note || "")}
+          />
+          <Tag color={item.status === "observed" ? "green" : item.status === "blocked" ? "orange" : "default"}>
+            {String(item.status || "-")}
+          </Tag>
+        </List.Item>
+      )} />,
+    }] : []),
     ...(serviceObservations.length ? [{
       key: "services",
       label: `${L("conversation.stage1.serviceObservations")} (${serviceObservations.length})`,

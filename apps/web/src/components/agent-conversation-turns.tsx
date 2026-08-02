@@ -858,6 +858,24 @@ export function eventToConversationTurn(event: AgentEvent, L: (keyOrZh: string, 
     };
   }
 
+  if (eventType === "agent_runtime.web_output_rejected") {
+    const rejectReason = cleanText(String(payload.reason || ""));
+    const validationError = cleanText(String(payload.validation_error || ""));
+    return {
+      id: event.event_id,
+      role: "system",
+      title: eventTypeLabel(eventType, L),
+      tone: "warn",
+      body: [
+        L("cockpit.activity.event.webOutputRejected"),
+        rejectReason,
+        validationError ? compact(validationError, 180) : "",
+      ].filter(Boolean).join(" · "),
+      time: event.created_at,
+      tags: baseTags,
+    };
+  }
+
   if (eventType === "agent_runtime.web_assessment_committed") {
     const urlCount = numberField(payload, "url_count", "urls");
     const findingCount = numberField(payload, "finding_count", "candidate_findings");

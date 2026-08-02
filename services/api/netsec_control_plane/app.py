@@ -1437,6 +1437,7 @@ class WebAssessmentResponse(BaseModel):
     relations: tuple[AssetRelation, ...] = Field(default_factory=tuple)
     candidate_findings: tuple[CandidateFinding, ...] = Field(default_factory=tuple)
     evidence_refs: tuple[EvidenceReference, ...] = Field(default_factory=tuple)
+    coverage: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     updated_at: datetime | None = None
 
 
@@ -8681,7 +8682,11 @@ def create_app(
     @app.get("/engagements/{engagement_id}/web-assessment", response_model=WebAssessmentResponse)
     def get_web_assessment(engagement_id: str) -> WebAssessmentResponse:
         active_store.get_engagement(engagement_id)
-        return _web_assessment_response(engagement_id, active_store.get_web_assessment(engagement_id))
+        return _web_assessment_response(
+            engagement_id,
+            active_store.get_web_assessment(engagement_id),
+            events=active_store.list_recent_events(engagement_id, limit=500),
+        )
 
     @app.get("/engagements/{engagement_id}/flow-state", response_model=FlowStateResponse)
     def get_flow_state(engagement_id: str) -> FlowStateResponse:
@@ -20032,9 +20037,23 @@ def _skill_draft_summary(record: SkillDraftRecord) -> SkillDraftSummary:
     )
 
 
+def _coverage_from_web_assessment_events(events: tuple[AgentEvent, ...]) -> tuple[dict[str, Any], ...]:
+    """Return the coverage list from the latest committed web assessment."""
+
+    for event in reversed(events):
+        if event.event_type != "agent_runtime.web_assessment_committed":
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        coverage = payload.get("coverage")
+        if isinstance(coverage, list):
+            return tuple(item for item in coverage if isinstance(item, dict))
+    return ()
+
+
 def _web_assessment_response(
     engagement_id: str,
     assessment: WebAssessmentRecord | None,
+    events: tuple[AgentEvent, ...] = (),
 ) -> WebAssessmentResponse:
     if assessment is None:
         return WebAssessmentResponse(engagement_id=engagement_id)
@@ -20046,6 +20065,7 @@ def _web_assessment_response(
         relations=assessment.relations,
         candidate_findings=assessment.candidate_findings,
         evidence_refs=assessment.evidence_refs,
+        coverage=_coverage_from_web_assessment_events(events),
         updated_at=assessment.updated_at,
     )
 
@@ -20056,11 +20076,12 @@ def _agent_scoped_web_assessment_response(
     *,
     host_run: HostRunRecord | None,
     target_assets: tuple[Asset, ...],
+    events: tuple[AgentEvent, ...] = (),
 ) -> WebAssessmentResponse:
     """Return the Web evidence domain visible to the current Agent mission."""
 
     if assessment is None or host_run is None:
-        return _web_assessment_response(engagement_id, assessment)
+        return _web_assessment_response(engagement_id, assessment, events=events)
 
     target_ids = {asset.asset_id for asset in target_assets}
     target_ids.add(host_run.handoff.target.asset_id)
@@ -20155,6 +20176,7 @@ def _agent_scoped_web_assessment_response(
         relations=relations,
         candidate_findings=candidate_findings,
         evidence_refs=evidence_refs,
+        coverage=_coverage_from_web_assessment_events(events),
         updated_at=assessment.updated_at,
     )
 
@@ -20873,6 +20895,7 @@ def _build_agent_context_response(
         assessment,
         host_run=host_run,
         target_assets=target_assets,
+        events=events,
     )
     skill_context = _build_agent_skill_context(
         target_assets=target_assets,

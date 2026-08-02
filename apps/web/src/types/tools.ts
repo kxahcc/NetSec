@@ -196,6 +196,7 @@ export interface WebAssessmentResponse {
   relations: Record<string, unknown>[];
   candidate_findings: CandidateFinding[];
   evidence_refs: EvidenceReference[];
+  coverage?: Array<Record<string, unknown>>;
   updated_at?: string | null;
 }
 
