@@ -3233,6 +3233,11 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
             ),
         }
     if node_id == "l2_hypothesis_generation":
+        channels = tuple(
+            ((envelope.get("context_refs") or {}).get("attack_channels") or ())
+            if isinstance(envelope.get("context_refs"), dict)
+            else ()
+        )
         return {
             **base,
             "node_required_refs": ("hypothesis_refs", "work_order_refs"),
@@ -3240,8 +3245,26 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "hypothesis_refs": ["hypothesis:<stable-id>"],
                 "work_order_refs": ["work_order:<stable-id>"],
                 "hypotheses": [{"id": "hypothesis:<id>", "title": "...", "rationale": "...", "ttp": "..."}],
-                "work_orders": [{"id": "work_order:<id>", "objective": "...", "validation_strategy": "..."}],
+                "work_orders": [
+                    {
+                        "id": "work_order:<id>",
+                        "objective": "...",
+                        "validation_strategy": "tool/mode + exact target",
+                        "channel_finding_id": "candidate:<id> from attack_channels (omit when the work order is service-based)",
+                        "channel_url": "exact URL from attack_channels when validating a web channel",
+                    }
+                ],
             },
+            "channel_work_order_requirement": (
+                "Every attack_channel handed off from Stage 1 (channel_type/url/param/method) must be covered by at "
+                "least one work_order whose channel_finding_id or channel_url matches it and whose validation_strategy "
+                "names the concrete tool and required mode (sqlmap_safe_probe for sqli, nuclei_safe_templates for "
+                "known_cve/fingerprint, burp_active_scan for interactive analysis, curl_http_probe for header/reflection "
+                "checks, ffuf_content_discovery for content paths). A channel without a matching work order is a "
+                "contract failure and the node must retry with the missing channel explicitly addressed."
+            )
+            if channels
+            else None,
         }
     if node_id == "l3_safe_validation":
         return {
@@ -4060,6 +4083,45 @@ def _target_host(value: str) -> str:
     return text
 
 
+def _envelope_attack_channels(envelope: dict[str, Any]) -> tuple[dict[str, Any], ...]:
+    context_refs = envelope.get("context_refs") if isinstance(envelope.get("context_refs"), dict) else {}
+    channels = context_refs.get("attack_channels")
+    if not isinstance(channels, list):
+        return ()
+    return tuple(item for item in channels if isinstance(item, dict))
+
+
+def _uncovered_attack_channels(
+    channels: tuple[dict[str, Any], ...],
+    work_orders: list[dict[str, Any]],
+) -> tuple[dict[str, Any], ...]:
+    """Return handed-off channels that have no covering L2 work order."""
+
+    covered_finding_ids = {
+        str(order.get("channel_finding_id") or "").strip()
+        for order in work_orders
+        if isinstance(order, dict) and str(order.get("channel_finding_id") or "").strip()
+    }
+    covered_urls: set[str] = set()
+    for order in work_orders:
+        if not isinstance(order, dict):
+            continue
+        for key in ("channel_url", "objective", "validation_strategy"):
+            value = str(order.get(key) or "")
+            if value:
+                covered_urls.add(value.strip().lower())
+    uncovered: list[dict[str, Any]] = []
+    for channel in channels:
+        finding_id = str(channel.get("finding_id") or "").strip()
+        url = str(channel.get("url") or "").strip().lower()
+        if finding_id and finding_id in covered_finding_ids:
+            continue
+        if url and any(url in haystack or haystack in url for haystack in covered_urls):
+            continue
+        uncovered.append(channel)
+    return tuple(uncovered)
+
+
 def _local_worker_artifact_run_id(task: dict[str, Any]) -> str:
     raw = str(task.get("host_run_id") or task.get("task_id") or "agent-worker")
     worker_kind = str(task.get("worker_kind") or task.get("agent_role") or "agent-worker")
@@ -4423,6 +4485,45 @@ def _normalize_final_agent_response(
         }
         repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_hypothesis_refs", "emit_attack_work_order_refs")))
         blocker = blocker or "host_l2_hypothesis_refs_missing"
+
+    if node_id == "l2_hypothesis_generation" and status == "completed":
+        channels = _envelope_attack_channels(envelope)
+        if channels:
+            work_orders = list(parsed.get("work_orders")) if isinstance(parsed.get("work_orders"), list) else []
+            missing_channels = _uncovered_attack_channels(channels, work_orders)
+            if missing_channels:
+                status = "deferred"
+                missing_labels = ", ".join(
+                    f"{ch.get('finding_id') or ch.get('category') or ch.get('url') or '?'}"
+                    for ch in missing_channels[:6]
+                )
+                summary = _localized(
+                    envelope,
+                    f"Host L2 未为交接的攻击通道生成验证工作单（缺少：{missing_labels}）。",
+                    f"Host L2 did not emit validation work orders for handed-off attack channels (missing: {missing_labels}).",
+                )
+                next_action = _localized(
+                    envelope,
+                    "请为每个交接通道输出 work_order，并明确验证工具与所需模式（sqlmap/nuclei/burp/curl/ffuf）。",
+                    "Emit one work_order per handed-off channel naming the validation tool and required mode.",
+                )
+                failure_attribution = {
+                    **failure_attribution,
+                    "category": "structured_output_invalid",
+                    "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), "host_l2_channels_uncovered")),
+                    "missing_channels": [
+                        {
+                            key: ch.get(key)
+                            for key in ("finding_id", "category", "channel_type", "url", "param", "method")
+                            if ch.get(key)
+                        }
+                        for ch in missing_channels[:10]
+                    ],
+                }
+                repair_actions = list(
+                    _dedupe_strings((*repair_actions, "emit_one_work_order_per_handed_off_channel"))
+                )
+                blocker = blocker or "host_l2_channels_uncovered"
 
     if node_id == "l3_safe_validation" and status == "completed" and structured_refs.get("l3_candidate_refs") and not evidence_ref_ids:
         status = "deferred"

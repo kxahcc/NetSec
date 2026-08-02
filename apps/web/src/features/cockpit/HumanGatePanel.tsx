@@ -88,6 +88,11 @@ export function HumanGatePanel({
                 {modelRequired && !modelConfigured ? (
                   <Text type="danger">{L("action.gate.modelRequired")}</Text>
                 ) : null}
+                {request.gate_type === "host_runtime_start" && request.resume_payload?.risk_mode_warning ? (
+                  <Text type="warning" className="gate-risk-mode-warning">
+                    {String(request.resume_payload.risk_mode_warning)}
+                  </Text>
+                ) : null}
                 <Space className="gate-actions" size={8} wrap>
                   <Button
                     className="gate-action-approve"

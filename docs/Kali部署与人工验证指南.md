@@ -955,6 +955,8 @@ configs/runtime.defaults.yaml
 services/api/netsec_control_plane/agent_worker_daemon.py
 services/api/netsec_control_plane/agent_worker_runner.py
 services/api/netsec_control_plane/app.py
+services/agent-framework/netsec_agent_framework/agent_execution.py
+services/agent-framework/netsec_agent_framework/host_stage_graph.py
 services/api/netsec_control_plane/agent_actions.py
 services/api/netsec_control_plane/agent_runtime.py
 services/api/netsec_control_plane/cli.py
@@ -967,6 +969,7 @@ services/api/netsec_control_plane/tool_capabilities.py
 services/knowledge-service/netsec_knowledge_service/catalog.py
 services/knowledge-service/netsec_knowledge_service/sql_store.py
 apps/web/src/features/cockpit/AgentExecutionActivity.tsx
+apps/web/src/features/cockpit/HumanGatePanel.tsx
 apps/web/src/product/engagement-event-refresh.ts
 apps/web/src/api.ts
 apps/web/src/components/agent-execution-details.tsx

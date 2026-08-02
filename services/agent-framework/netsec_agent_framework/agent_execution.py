@@ -156,8 +156,6 @@ def build_host_node_execution_envelope(
     metadata = task_metadata or {}
     node_id = node.node_id
     resource_refs = _strings(getattr(state, "tool_result_resource_refs", ()), limit=16)
-    envelope_refs = _strings(getattr(state, "tool_result_envelope_refs", ()), limit=24)
-    evidence_refs = _strings(getattr(state, "evidence_refs", ()), limit=24)
     stale_refs = _stale_or_superseded_tool_refs(getattr(state, "metadata", {}) or {})
     response_contract = {
         "format": "json",
@@ -1324,6 +1322,7 @@ def _context_refs(
             "target_asset_id": getattr(state, "target_asset_id", ""),
             "target": getattr(state, "target", ""),
         },
+        "attack_channels": tuple(getattr(state, "attack_channels", ()) or ()),
         "state_refs": {
             "service_finding_refs": _strings(getattr(state, "service_finding_refs", ()), limit=12),
             "hypothesis_refs": _strings(getattr(state, "hypothesis_refs", ()), limit=12),
@@ -1652,10 +1651,22 @@ def _tool_loop_policy(node_id: str, *, owns_attack_tools: bool) -> dict[str, Any
 
 
 def _host_node_task_prompt(*, node_id: str, state: Any, base_prompt: str = "") -> str:
+    channels = tuple(getattr(state, "attack_channels", ()) or ())
     facts = [
         f"Host node: {node_id}",
         f"Target: {getattr(state, 'target', '')}",
         f"Risk mode: {getattr(state, 'risk_mode', '')}; autonomy: {getattr(state, 'autonomy_mode', '')}",
+        (
+            "Attack channels from Stage 1: "
+            + "; ".join(
+                f"{str(ch.get('finding_id') or '')}|{str(ch.get('category') or '')}|"
+                f"{str(ch.get('channel_type') or '')}|{str(ch.get('method') or '')} "
+                f"{str(ch.get('url') or '')}?{str(ch.get('param') or '')}"
+                for ch in channels[:8]
+            )
+            if channels
+            else "Attack channels from Stage 1: none"
+        ),
         f"Service refs: {', '.join(_strings(getattr(state, 'service_finding_refs', ()), limit=8)) or 'none'}",
         f"Hypothesis refs: {', '.join(_strings(getattr(state, 'hypothesis_refs', ()), limit=8)) or 'none'}",
         f"Evidence refs: {', '.join(_strings(getattr(state, 'evidence_refs', ()), limit=8)) or 'none'}",

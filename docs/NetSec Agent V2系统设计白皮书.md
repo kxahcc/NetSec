@@ -174,6 +174,12 @@ host_context_bootstrap
 
 Evidence Judge 在每轮关键决策后校准证据。证据不足且可修复时，Reflection 生成有界 repair action；不可修复时进入阻塞、报告或恢复路径，不允许无限重试。
 
+#### 交接通道的强制覆盖与模式体检
+
+Stage 1 的攻击通道（candidate_findings 中的 channel_type/url/param/method）随 `PentestHandoff` 进入 Host 节点上下文（`attack_channels`）。`l2_hypothesis_generation` 的输出契约要求：**每个交接通道必须有一个对应的验证工作单**（指定工具与所需模式，如 `sqlmap_safe_probe` 验证 SQLi、`nuclei_safe_templates` 验证已知 CVE、`burp_active_scan` 交互分析、`curl_http_probe` 反射检查）。缺少任一通道的工作单即视为契约失败，节点自动重试并在纠正信息中列出缺失通道——避免模型只做端口扫描而漏掉 Stage 1 发现的 Web 漏洞。
+
+由于 sqlmap/nuclei/Burp 主动验证被 safe_mode 门禁挡住（safe_mode 只允许观测级检查），Host Start 门禁会在“存在未验证交接通道且运行模式为 safe_mode”时显示风险模式警告，提示用户先切换为 manual_review/open_mode 再批准，或批准后在 manual_review 运行中完成验证。这样“先摸面、再切模式、后验证”成为显式流程而不是隐式假设。
+
 明确 IP、IP:port 或服务可以经过 Scope 确认后直接进入 Host 路径，不强制执行完整域名发现。
 
 ## 5. LangGraph 执行主干

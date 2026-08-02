@@ -15785,6 +15785,11 @@ def create_app(
                 "decision_options": ["approve", "reject"],
                 "source_thread_id": thread_id,
                 "host_run_id": record.run_id,
+                "risk_mode": record.handoff.risk_mode.value,
+                "attack_channel_count": sum(
+                    1 for finding in record.handoff.hypotheses if finding.channel_type or finding.url
+                ),
+                **_host_start_mode_warning(record),
             },
         )
         return (
@@ -15799,6 +15804,21 @@ def create_app(
                 payload={"action_request": action_request.model_dump(mode="json")},
             ),
         )
+
+    def _host_start_mode_warning(record: HostRunRecord) -> dict[str, str]:
+        """Return a warning when Stage 1 handed off channels that safe_mode cannot validate."""
+
+        unvalidated = tuple(finding for finding in record.handoff.hypotheses if finding.channel_type or finding.url)
+        if not unvalidated or str(record.handoff.risk_mode.value) != "safe_mode":
+            return {}
+        return {
+            "risk_mode_warning": (
+                f"{len(unvalidated)} handed-off Web attack channel(s) require manual_review (or open_mode) before "
+                "sqlmap/nuclei/Burp can validate them; safe_mode only allows observation-level checks. Switch the "
+                "engagement or Host run risk mode before approving, or approve now and validate in a later "
+                "manual_review run."
+            )
+        }
 
     def _inherit_host_mission_context(record: HostRunRecord, *, actor_id: str) -> tuple[AgentEvent, ...]:
         """Snapshot Stage 1 context attachments into an isolated Host Mission."""
@@ -17187,6 +17207,21 @@ def create_app(
             status=status,
             risk_mode=host_run.handoff.risk_mode.value,
             autonomy_mode=_host_stage_autonomy_mode(host_run),
+            attack_channels=tuple(
+                {
+                    "finding_id": finding.finding_id,
+                    "title": finding.title,
+                    "category": finding.category,
+                    "severity_signal": finding.severity_signal,
+                    "stage_cap": finding.stage_cap,
+                    "channel_type": finding.channel_type,
+                    "url": finding.url,
+                    "param": finding.param,
+                    "method": finding.method,
+                }
+                for finding in host_run.handoff.hypotheses
+                if finding.channel_type or finding.url
+            ),
             service_finding_refs=service_finding_refs,
             hypothesis_refs=hypothesis_refs,
             work_order_refs=work_order_refs,

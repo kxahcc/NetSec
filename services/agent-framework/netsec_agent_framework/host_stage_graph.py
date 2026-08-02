@@ -37,6 +37,10 @@ class HostPentestStageState(BaseModel):
     status: HostStageStatus = "running"
     risk_mode: str = "safe_mode"
     autonomy_mode: str = "bounded_exploration"
+    # Stage 1 handed-off web attack channels (candidate_findings with
+    # channel_type/url/param/method). These are mandatory inputs for L2: every
+    # channel must receive a validation work order before the node can close.
+    attack_channels: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     service_finding_refs: tuple[str, ...] = Field(default_factory=tuple)
     hypothesis_refs: tuple[str, ...] = Field(default_factory=tuple)
     work_order_refs: tuple[str, ...] = Field(default_factory=tuple)

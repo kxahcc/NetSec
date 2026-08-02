@@ -7370,3 +7370,74 @@ def test_agent_worker_enforces_task_wide_artifact_read_budget(tmp_path: Path) ->
 
     assert runtime._resource_reads_used == MAX_RESOURCE_READS_PER_TASK
     assert statuses[-1] == "read_budget_suppressed"
+
+
+def test_l2_requires_work_order_per_handed_off_attack_channel() -> None:
+    from netsec_control_plane.agent_worker_runner import (
+        _envelope_attack_channels,
+        _normalize_final_agent_response,
+        _uncovered_attack_channels,
+    )
+
+    channels = (
+        {
+            "finding_id": "candidate.web.sqli.1",
+            "category": "sqli",
+            "channel_type": "query_param",
+            "url": "https://app.example.test/search?q=test",
+            "param": "q",
+            "method": "GET",
+        },
+        {
+            "finding_id": "candidate.web.xss.1",
+            "category": "xss",
+            "channel_type": "form",
+            "url": "https://app.example.test/comment",
+            "param": "body",
+            "method": "POST",
+        },
+    )
+    envelope = {
+        "node_id": "l2_hypothesis_generation",
+        "node_phase": "l2_hypothesis_generation",
+        "response_language": "en-US",
+        "context_refs": {"attack_channels": list(channels)},
+    }
+    task = {"task_id": "task-l2", "agent_role": "host_pentest", "worker_kind": "host_pentest"}
+
+    assert _envelope_attack_channels(envelope) == channels
+    assert _uncovered_attack_channels(channels, []) == channels
+    assert _uncovered_attack_channels(channels, [{"id": "wo-1", "channel_finding_id": "candidate.web.sqli.1"}]) == (channels[1],)
+
+    incomplete = _normalize_final_agent_response(
+        {
+            "status": "completed",
+            "summary": "L2 hypotheses",
+            "hypothesis_refs": ["hypothesis:1"],
+            "work_order_refs": ["work_order:1"],
+            "work_orders": [{"id": "work_order:1", "objective": "Service SMB check", "validation_strategy": "nmap"}],
+        },
+        message={"role": "assistant", "content": "{}"},
+        envelope=envelope,
+        task=task,
+    )
+    assert incomplete["status"] == "deferred"
+    assert incomplete["blocker"] == "host_l2_channels_uncovered"
+    assert "structured_output_invalid" in incomplete["failure_attribution"]["category"]
+
+    complete = _normalize_final_agent_response(
+        {
+            "status": "completed",
+            "summary": "L2 hypotheses with channel coverage",
+            "hypothesis_refs": ["hypothesis:1", "hypothesis:2"],
+            "work_order_refs": ["work_order:1", "work_order:2"],
+            "work_orders": [
+                {"id": "work_order:1", "channel_finding_id": "candidate.web.sqli.1", "objective": "Validate SQLi on /search", "validation_strategy": "sqlmap_safe_probe in manual_review"},
+                {"id": "work_order:2", "channel_finding_id": "candidate.web.xss.1", "objective": "Validate XSS on /comment", "validation_strategy": "curl_http_probe reflection check then nuclei_safe_templates"},
+            ],
+        },
+        message={"role": "assistant", "content": "{}"},
+        envelope=envelope,
+        task=task,
+    )
+    assert complete["status"] == "completed"
