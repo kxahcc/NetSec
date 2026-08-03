@@ -12,6 +12,7 @@ from netsec_v2_contracts import (
     Asset,
     AssetRelation,
     AssetStatus,
+    AttackPath,
     CandidateFinding,
     ContractViolation,
     EvidenceReference,
@@ -85,6 +86,7 @@ class WebAssessmentRecord:
     web_surface: WebSurface = field(default_factory=WebSurface)
     relations: tuple[AssetRelation, ...] = field(default_factory=tuple)
     candidate_findings: tuple[CandidateFinding, ...] = field(default_factory=tuple)
+    attack_paths: tuple[AttackPath, ...] = field(default_factory=tuple)
     evidence_refs: tuple[EvidenceReference, ...] = field(default_factory=tuple)
     updated_at: datetime = field(default_factory=_utc_now)
 
@@ -199,6 +201,7 @@ class ControlPlaneStore(Protocol):
         asset_ids: tuple[str, ...] = (),
         relations: tuple[AssetRelation, ...] = (),
         candidate_findings: tuple[CandidateFinding, ...] = (),
+        attack_paths: tuple[AttackPath, ...] = (),
         evidence_refs: tuple[EvidenceReference, ...] = (),
         actor: str = "web_asset_agent",
         payload: dict | None = None,
@@ -567,6 +570,7 @@ class InMemoryControlPlaneStore:
         asset_ids: tuple[str, ...] = (),
         relations: tuple[AssetRelation, ...] = (),
         candidate_findings: tuple[CandidateFinding, ...] = (),
+        attack_paths: tuple[AttackPath, ...] = (),
         evidence_refs: tuple[EvidenceReference, ...] = (),
         actor: str = "web_asset_agent",
         payload: dict | None = None,
@@ -578,6 +582,7 @@ class InMemoryControlPlaneStore:
             web_surface=web_surface,
             relations=relations,
             candidate_findings=candidate_findings,
+            attack_paths=attack_paths,
             evidence_refs=evidence_refs,
         )
         self._web_assessments[engagement_id] = record
@@ -591,6 +596,7 @@ class InMemoryControlPlaneStore:
                 "technology_count": len(web_surface.technologies),
                 "relation_count": len(relations),
                 "finding_count": len(candidate_findings),
+                "attack_path_count": len(attack_paths),
                 "evidence_count": len(evidence_refs),
                 **(payload or {}),
             },

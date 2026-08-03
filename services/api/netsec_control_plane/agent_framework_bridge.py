@@ -900,7 +900,7 @@ def _engagement_graph_production_service_caller(
         )
         stage1_completion_status = ""
         stage1_next_action = ""
-        if call.node_id == "stage1_summary":
+        if call.node_id == "stage1_summary" and service_status == "completed":
             stage1_completion_status, stage1_next_action = _stage1_completion(global_state)
             _append_stage1_summary_event(
                 store,
@@ -1125,6 +1125,26 @@ def _task_specs_for_graph_node(
                         "selected_target_count": len(selected_target_ids),
                         "skill_refs": list(global_state.skill_refs),
                     },
+                )
+            )
+    elif call.node_id == "stage1_summary":
+        if global_state.web_assessment_id and global_state.approved_asset_ids:
+            specs.append(
+                _RuntimeTaskSpec(
+                    agent_role="web_asset_intelligence",
+                    worker_kind="attack_correlator",
+                    title="Attack path correlation and validation planning",
+                    objective=(
+                        "Synthesize the approved assets, Web/API surface, technologies, WAF/CDN, candidate "
+                        "findings and deterministic clusters into concrete attack-chain hypotheses. Each path "
+                        "must include the chain, rationale, priority, confidence and an exact validation "
+                        "sequence (tool + gate + command). Emit the complete attack_paths output contract."
+                    ),
+                    target_asset_ids=global_state.approved_asset_ids,
+                    status="ready",
+                    priority=90,
+                    next_action="Lease Attack Correlator worker and emit structured attack_paths.",
+                    metadata={"web_assessment_id": global_state.web_assessment_id},
                 )
             )
     elif call.node_id == "host_pentest":
@@ -1792,6 +1812,8 @@ def _production_service_status(
             return status, failures
         return status, failures
     if call.node_id == "stage1_summary":
+        if _generation_has_active_tasks(task_records):
+            return "deferred", ()
         return "completed", ()
     if call.node_id == "target_selection":
         if global_state.selected_target_ids and not global_state.host_run_ids:
@@ -1921,7 +1943,7 @@ def append_graph_interrupt_action_requests(
             and (
                 _graph_runtime_nodes_have_unfinished_tasks(
                     store.list_events(engagement_id),
-                    node_ids=frozenset({"web_asset_discovery", "web_surface_assessment"}),
+                    node_ids=frozenset({"web_asset_discovery", "web_surface_assessment", "stage1_summary"}),
                 )
                 or _engagement_has_probing_web_assets(store, engagement_id)
             )

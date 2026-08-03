@@ -10,6 +10,7 @@ from netsec_v2_contracts import (
     AssetAssessmentPackage,
     AssetStatus,
     AssetType,
+    AttackPath,
     CandidateFinding,
     ContractViolation,
     PentestHandoff,
@@ -27,6 +28,7 @@ def build_pentest_handoff(
     target_asset_id: str,
     risk_mode: RiskMode | None = None,
     extra_skill_refs: tuple[str, ...] = (),
+    attack_paths: tuple[AttackPath, ...] = (),
 ) -> PentestHandoff:
     target_asset = _approved_package_asset(package, target_asset_id)
     handoff_id = f"handoff_{uuid4().hex}"
@@ -43,6 +45,11 @@ def build_pentest_handoff(
         scope_snapshot=scope_snapshot,
         service_findings=_service_findings_for_target(package, target_asset=target_asset, target=target),
         hypotheses=hypotheses,
+        attack_paths=tuple(
+            path
+            for path in attack_paths
+            if not path.asset_ids or target_asset.asset_id in path.asset_ids
+        ),
         evidence_refs=package.evidence_refs,
         skill_refs=skill_refs,
         risk_mode=risk_mode or scope_snapshot.risk_mode,

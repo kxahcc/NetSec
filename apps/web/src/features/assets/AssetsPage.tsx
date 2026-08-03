@@ -29,6 +29,39 @@ type Stage1RecommendationItem = {
   reasons: string[];
 };
 
+type Stage1ClusterItem = {
+  cluster_type: string;
+  key: string;
+  member_count: number;
+  member_asset_ids: string[];
+  representative_value: string;
+  note: string;
+};
+
+type Stage1PathItem = {
+  path_id: string;
+  asset_id: string;
+  asset_value: string;
+  service: string;
+  channel_type: string;
+  finding_id: string;
+  finding_title: string;
+  url: string;
+  validation_tool: string;
+  gate: string;
+  attention_score: number;
+};
+
+type Stage1AttackPathView = {
+  path_id: string;
+  title: string;
+  priority: string;
+  confidence: number;
+  rationale: string;
+  chain: string[];
+  validation_sequence: string[];
+};
+
 export function AssetsPage({
   L,
   t,
@@ -236,6 +269,38 @@ export function AssetsPage({
       cancelled = true;
     };
   }, [engagementId, assets.length, webAssessment?.web_surface?.service_observations?.length]);
+  const [correlations, setCorrelations] = useState<{
+    clusters: Stage1ClusterItem[];
+    candidate_paths: Stage1PathItem[];
+    attack_paths: Stage1AttackPathView[];
+  } | null>(null);
+  useEffect(() => {
+    if (!engagementId) {
+      setCorrelations(null);
+      return;
+    }
+    let cancelled = false;
+    (api.stage1Correlations(engagementId) as Promise<{
+      clusters?: Stage1ClusterItem[];
+      candidate_paths?: Stage1PathItem[];
+      attack_paths?: Stage1AttackPathView[];
+    }>)
+      .then((payload) => {
+        if (!cancelled) {
+          setCorrelations({
+            clusters: payload.clusters || [],
+            candidate_paths: payload.candidate_paths || [],
+            attack_paths: payload.attack_paths || [],
+          });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setCorrelations(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [engagementId, assets.length, webAssessment?.web_surface?.service_observations?.length]);
   const coverageCounts = {
     live: 0,
     no_response: 0,
@@ -341,6 +406,65 @@ export function AssetsPage({
           }
         />
       ) : null}
+
+      <div className="asset-selection-bar span-12">
+        <span className="muted">
+          {L("generated.selectedAssetsCount", { value1: selectedAssetIds.length })}
+        </span>
+        {selectedAssetIds.length ? (
+          <Button size="small" onClick={() => selectAssets([])}>
+            {L("generated.clearSelection")}
+          </Button>
+        ) : null}
+        <Select
+          style={{ minWidth: 220 }}
+          placeholder={L("generated.batchAction")}
+          value={undefined}
+          onChange={(value) => {
+            if (value === "approve") {
+              runAction(async () => {
+                const approved = await approveSelectedAssets();
+                if (approved) {
+                  selectAssets([]);
+                  onRefresh();
+                }
+              }, L("generated.approveAssetsFailed"));
+            } else if (value === "reject") {
+              runAction(async () => {
+                await rejectSelectedAssets();
+                selectAssets([]);
+                onRefresh();
+              }, L("generated.rejectAssetsFailed"));
+            } else if (value === "probe") {
+              runAction(runWebSurfaceProbe, L("generated.webSurfaceProbeFailed"));
+            } else if (value === "handoff") {
+              runAction(() => prepareHostRuns(handoffTargetsWithoutRun), L("generated.createHostPentestFailed"));
+            }
+          }}
+          options={[
+            {
+              value: "approve",
+              label: L("generated.approveTargets"),
+              disabled: !selectedAssetIds.length || selectedApprovedCount >= selectedAssetIds.length,
+            },
+            {
+              value: "reject",
+              label: L("generated.rejectSelected"),
+              disabled: !selectedAssetIds.length,
+            },
+            {
+              value: "probe",
+              label: L("generated.probeWebSurface"),
+              disabled: !selectedAssetIds.length || !selectedAllApproved,
+            },
+            {
+              value: "handoff",
+              label: L("generated.previewHostHandoff"),
+              disabled: !handoffTargetsWithoutRun.length,
+            },
+          ]}
+        />
+      </div>
 
       <Panel title={L("generated.assetGraph")} eyebrow={L("generated.relationsOwnership")} span="span-7">
         <AssetGraphViz graph={assetGraph} selectedAssetIds={selectedAssetIds} onToggleAsset={toggleAsset} />
@@ -490,65 +614,90 @@ export function AssetsPage({
         )}
       </Panel>
 
+      <Panel title={L("generated.stage1Correlations")} eyebrow="ASM correlation" span="span-12">
+        {correlations &&
+        (correlations.clusters.length || correlations.candidate_paths.length || correlations.attack_paths.length) ? (
+          <>
+            <div className="correlation-layout">
+              <div className="correlation-clusters">
+                <strong>{L("generated.correlationClusters")}</strong>
+                {correlations.clusters.length ? (
+                  <div className="cluster-grid">
+                    {correlations.clusters.map((cluster, index) => (
+                      <span className="cluster-chip" key={`${cluster.cluster_type}-${cluster.key}-${index}`}>
+                        <strong>
+                          {clusterTypeLabel(cluster.cluster_type, L)}: {cluster.key}
+                        </strong>
+                        <span>{L("generated.clusterMemberCount", { value1: cluster.member_count })}</span>
+                        {cluster.note ? <span className="muted">{cluster.note}</span> : null}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="muted">{L("generated.noCorrelationClustersYet")}</p>
+                )}
+              </div>
+              <div className="correlation-paths">
+                <strong>{L("generated.candidateAttackPaths")}</strong>
+                {correlations.candidate_paths.length ? (
+                  <ul className="path-list">
+                    {correlations.candidate_paths.map((path) => (
+                      <li key={path.path_id}>
+                        <strong>{compact(path.asset_value, 36)}</strong>
+                        <Badge tone={path.attention_score >= 4 ? "danger" : path.attention_score >= 2 ? "warn" : "ok"}>
+                          {path.channel_type}
+                        </Badge>
+                        {path.validation_tool ? <Badge tone="neutral">{path.validation_tool}</Badge> : null}
+                        {path.gate ? <Badge tone="neutral">{path.gate}</Badge> : null}
+                        <span className="muted">{compact(path.url, 72)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="muted">{L("generated.noCandidateAttackPathsYet")}</p>
+                )}
+              </div>
+            </div>
+            {correlations.attack_paths.length ? (
+              <div className="attack-path-analysis">
+                <strong>{L("generated.llmAttackPaths")}</strong>
+                {correlations.attack_paths.map((path) => (
+                  <div className="attack-path-card" key={path.path_id}>
+                    <div className="attack-path-head">
+                      <strong>{path.title}</strong>
+                      <Badge tone={path.priority === "high" ? "danger" : path.priority === "medium" ? "warn" : "ok"}>
+                        {path.priority}
+                      </Badge>
+                      <span className="muted">
+                        {L("generated.confidence")}: {Math.round(path.confidence * 100)}%
+                      </span>
+                    </div>
+                    {path.rationale ? <p>{path.rationale}</p> : null}
+                    {path.chain.length ? (
+                      <div className="path-chain">
+                        {path.chain.map((step, index) => (
+                          <span key={index}>{step}</span>
+                        ))}
+                      </div>
+                    ) : null}
+                    {path.validation_sequence.length ? (
+                      <div className="path-validation">
+                        {path.validation_sequence.map((step, index) => (
+                          <span className="analysis-tag" key={index}>{step}</span>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </>
+        ) : (
+          <Empty>{L("generated.noCorrelationDataYet")}</Empty>
+        )}
+      </Panel>
+
       <Panel title={L("generated.assets.476cac07")} eyebrow="Inventory" span="span-12">
-        <div className="asset-selection-bar">
-          <span className="muted">
-            {L("generated.selectedAssetsCount", { value1: selectedAssetIds.length })}
-          </span>
-          {selectedAssetIds.length ? (
-            <Button size="small" onClick={() => selectAssets([])}>
-              {L("generated.clearSelection")}
-            </Button>
-          ) : null}
-          <Select
-            style={{ minWidth: 220 }}
-            placeholder={L("generated.batchAction")}
-            value={undefined}
-            onChange={(value) => {
-              if (value === "approve") {
-                runAction(async () => {
-                  const approved = await approveSelectedAssets();
-                  if (approved) {
-                    selectAssets([]);
-                    onRefresh();
-                  }
-                }, L("generated.approveAssetsFailed"));
-              } else if (value === "reject") {
-                runAction(async () => {
-                  await rejectSelectedAssets();
-                  selectAssets([]);
-                  onRefresh();
-                }, L("generated.rejectAssetsFailed"));
-              } else if (value === "probe") {
-                runAction(runWebSurfaceProbe, L("generated.webSurfaceProbeFailed"));
-              } else if (value === "handoff") {
-                runAction(() => prepareHostRuns(handoffTargetsWithoutRun), L("generated.createHostPentestFailed"));
-              }
-            }}
-            options={[
-              {
-                value: "approve",
-                label: L("generated.approveTargets"),
-                disabled: !selectedAssetIds.length || selectedApprovedCount >= selectedAssetIds.length,
-              },
-              {
-                value: "reject",
-                label: L("generated.rejectSelected"),
-                disabled: !selectedAssetIds.length,
-              },
-              {
-                value: "probe",
-                label: L("generated.probeWebSurface"),
-                disabled: !selectedAssetIds.length || !selectedAllApproved,
-              },
-              {
-                value: "handoff",
-                label: L("generated.previewHostHandoff"),
-                disabled: !handoffTargetsWithoutRun.length,
-              },
-            ]}
-          />
-        </div>
         <Space wrap style={{ marginBottom: 12 }}>
           <span className="muted">{L("generated.attention")}:</span>
           <Select
@@ -855,6 +1004,19 @@ function recommendationReasonLabel(
     upload_surface: L("generated.reasonUploadSurface"),
   };
   return labels[reason] || reason.replace(/_/g, " ");
+}
+
+function clusterTypeLabel(
+  clusterType: string,
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+): string {
+  const labels: Record<string, string> = {
+    shared_ip: L("generated.clusterSharedIp"),
+    shared_tech: L("generated.clusterSharedTech"),
+    waf_front: L("generated.clusterWafFront"),
+    exposure: L("generated.clusterExposure"),
+  };
+  return labels[clusterType] || clusterType.replace(/_/g, " ");
 }
 
 function stageActionTitle(

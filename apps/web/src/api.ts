@@ -389,6 +389,8 @@ export const api = {
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/asset-graph`),
   stage1Recommendations: (engagementId: string) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/stage1/recommendations`),
+  stage1Correlations: (engagementId: string) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/stage1/correlations`),
   webAssessment: (engagementId: string) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/web-assessment`),
   passiveDiscovery: (engagementId: string, body: unknown) =>

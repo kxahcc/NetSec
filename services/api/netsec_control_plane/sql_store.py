@@ -32,6 +32,7 @@ from netsec_v2_contracts import (
     Asset,
     AssetRelation,
     AssetStatus,
+    AttackPath,
     CandidateFinding,
     ContractViolation,
     EvidenceReference,
@@ -145,6 +146,7 @@ web_assessments = Table(
     Column("web_surface", JSON, nullable=False),
     Column("relations", JSON, nullable=False),
     Column("candidate_findings", JSON, nullable=False),
+    Column("attack_paths", JSON, nullable=False),
     Column("evidence_refs", JSON, nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
 )
@@ -623,6 +625,7 @@ class SqlControlPlaneStore:
         asset_ids: tuple[str, ...] = (),
         relations: tuple[AssetRelation, ...] = (),
         candidate_findings: tuple[CandidateFinding, ...] = (),
+        attack_paths: tuple[AttackPath, ...] = (),
         evidence_refs: tuple[EvidenceReference, ...] = (),
         actor: str = "web_asset_agent",
         payload: dict[str, Any] | None = None,
@@ -633,6 +636,7 @@ class SqlControlPlaneStore:
             web_surface=web_surface,
             relations=relations,
             candidate_findings=candidate_findings,
+            attack_paths=attack_paths,
             evidence_refs=evidence_refs,
         )
         with self.engine.begin() as conn:
@@ -649,6 +653,7 @@ class SqlControlPlaneStore:
                 "web_surface": web_surface.model_dump(mode="json"),
                 "relations": [relation.model_dump(mode="json") for relation in relations],
                 "candidate_findings": [finding.model_dump(mode="json") for finding in candidate_findings],
+                "attack_paths": [path.model_dump(mode="json") for path in attack_paths],
                 "evidence_refs": [ref.model_dump(mode="json") for ref in evidence_refs],
                 "updated_at": record.updated_at,
             }
@@ -671,6 +676,7 @@ class SqlControlPlaneStore:
                     "technology_count": len(web_surface.technologies),
                     "relation_count": len(relations),
                     "finding_count": len(candidate_findings),
+                    "attack_path_count": len(attack_paths),
                     "evidence_count": len(evidence_refs),
                     **(payload or {}),
                 },
@@ -695,6 +701,7 @@ class SqlControlPlaneStore:
                 candidate_findings=tuple(
                     CandidateFinding.model_validate(item) for item in row["candidate_findings"]
                 ),
+                attack_paths=tuple(AttackPath.model_validate(item) for item in (row["attack_paths"] or ())),
                 evidence_refs=tuple(EvidenceReference.model_validate(item) for item in row["evidence_refs"]),
                 updated_at=_coerce_datetime(row["updated_at"]),
             )
@@ -1003,6 +1010,7 @@ def _migrate_schema(conn: Connection, current_version: str) -> None:
     columns = {column["name"] for column in inspect(conn).get_columns("control_plane_web_assessments")}
     _add_json_column_if_missing(conn, columns, "asset_ids")
     _add_json_column_if_missing(conn, columns, "relations")
+    _add_json_column_if_missing(conn, columns, "attack_paths")
 
 
 def _add_json_column_if_missing(conn: Connection, columns: set[str], column_name: str) -> None:

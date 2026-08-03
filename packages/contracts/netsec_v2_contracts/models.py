@@ -521,6 +521,39 @@ class CandidateFinding(ContractModel):
     param: str = Field(default="", max_length=200)
     method: str = Field(default="", max_length=16)
     evidence_refs: tuple[EvidenceReference, ...] = Field(default_factory=tuple)
+    # Deterministic Stage 2 validation plan derived from the channel/category:
+    # {"tool": ..., "gate": ..., "command": ..., "phase": "l3_validation", "notes": ...}
+    validation_plan: dict[str, Any] | None = None
+
+
+class AttackPathStep(ContractModel):
+    order: int = Field(default=1, ge=1)
+    kind: Literal["asset", "service", "channel", "control", "impact"] = "asset"
+    value: str = Field(min_length=1)
+    asset_id: str = Field(default="")
+    detail: str = Field(default="")
+
+
+class ValidationStep(ContractModel):
+    tool: str = Field(min_length=1)
+    gate: str = Field(default="manual_review", min_length=1)
+    command: str = Field(default="")
+    notes: str = Field(default="")
+
+
+class AttackPath(ContractModel):
+    path_id: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    rationale: str = Field(default="")
+    confidence: float = Field(default=0.5, ge=0.0, le=1.0)
+    priority: Literal["high", "medium", "low"] = "medium"
+    asset_ids: tuple[str, ...] = Field(default_factory=tuple)
+    finding_ids: tuple[str, ...] = Field(default_factory=tuple)
+    chain: tuple[AttackPathStep, ...] = Field(default_factory=tuple)
+    validation_sequence: tuple[ValidationStep, ...] = Field(default_factory=tuple)
+    skill_refs: tuple[str, ...] = Field(default_factory=tuple)
+    knowledge_refs: tuple[str, ...] = Field(default_factory=tuple)
+    evidence_refs: tuple[EvidenceReference, ...] = Field(default_factory=tuple)
 
 
 class RecommendedPath(ContractModel):
@@ -629,6 +662,7 @@ class PentestHandoff(ContractModel):
     scope_snapshot: ScopePolicySnapshot
     service_findings: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     hypotheses: tuple[CandidateFinding, ...] = Field(default_factory=tuple)
+    attack_paths: tuple[AttackPath, ...] = Field(default_factory=tuple)
     evidence_refs: tuple[EvidenceReference, ...] = Field(default_factory=tuple)
     skill_refs: tuple[str, ...] = Field(default_factory=tuple)
     risk_mode: RiskMode = RiskMode.MANUAL_REVIEW

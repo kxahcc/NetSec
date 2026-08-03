@@ -198,6 +198,7 @@ from netsec_v2_contracts import (
     ApprovalDecisionType,
     AssetRelation,
     Asset,
+    AttackPath,
     AssetType,
     AssetAssessmentPackage,
     AssetStatus,
@@ -214,6 +215,7 @@ from netsec_v2_contracts import (
     MissionStatus,
     MissionType,
     PentestHandoff,
+    RelationType,
     RiskMode,
     ScopePolicySnapshot,
     ToolResourceReadRequest,
@@ -587,6 +589,55 @@ class Stage1RecommendationResponse(BaseModel):
 
     engagement_id: str = Field(min_length=1)
     recommendations: tuple[Stage1Recommendation, ...] = Field(default_factory=tuple)
+    generated_at: datetime
+
+
+class Stage1AssetCluster(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    cluster_type: Literal["shared_ip", "shared_tech", "waf_front", "exposure"]
+    key: str = Field(min_length=1)
+    member_count: int = Field(ge=1)
+    member_asset_ids: tuple[str, ...] = Field(default_factory=tuple)
+    representative_value: str = Field(default="")
+    note: str = Field(default="")
+
+
+class Stage1CandidatePath(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    path_id: str = Field(min_length=1)
+    asset_id: str = Field(min_length=1)
+    asset_value: str = Field(min_length=1)
+    service: str = Field(default="")
+    channel_type: str = Field(default="")
+    finding_id: str = Field(default="")
+    finding_title: str = Field(default="")
+    url: str = Field(default="")
+    validation_tool: str = Field(default="")
+    gate: str = Field(default="")
+    attention_score: int = Field(default=0, ge=0)
+
+
+class Stage1AttackPathView(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    path_id: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    priority: str = Field(default="medium")
+    confidence: float = Field(default=0.5, ge=0.0, le=1.0)
+    rationale: str = Field(default="")
+    chain: tuple[str, ...] = Field(default_factory=tuple)
+    validation_sequence: tuple[str, ...] = Field(default_factory=tuple)
+
+
+class Stage1CorrelationResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str = Field(min_length=1)
+    clusters: tuple[Stage1AssetCluster, ...] = Field(default_factory=tuple)
+    candidate_paths: tuple[Stage1CandidatePath, ...] = Field(default_factory=tuple)
+    attack_paths: tuple[Stage1AttackPathView, ...] = Field(default_factory=tuple)
     generated_at: datetime
 
 
@@ -5946,6 +5997,82 @@ def create_app(
                 )
 
         if task.worker_kind not in {"web_surface", "technology_waf", "safe_validation"}:
+            if task.worker_kind == "attack_correlator":
+                raw_paths = metadata.get("attack_paths_candidate")
+                if not isinstance(raw_paths, list):
+                    return (
+                        active_store.append_event(
+                            engagement_id,
+                            event_type="agent_runtime.web_output_rejected",
+                            actor="web_output_contract_validator",
+                            mission_id=task.mission_id or None,
+                            conversation_id=task.conversation_id or None,
+                            graph_run_id=task.graph_run_id or None,
+                            payload={
+                                "source_task_id": task.task_id,
+                                "worker_report_id": report_id,
+                                "worker_kind": task.worker_kind,
+                                "reason": "attack_paths_contract_missing",
+                            },
+                        ),
+                    )
+                try:
+                    incoming_paths = tuple(AttackPath.model_validate(item) for item in raw_paths)
+                except ValueError as exc:
+                    return (
+                        active_store.append_event(
+                            engagement_id,
+                            event_type="agent_runtime.web_output_rejected",
+                            actor="web_output_contract_validator",
+                            mission_id=task.mission_id or None,
+                            conversation_id=task.conversation_id or None,
+                            graph_run_id=task.graph_run_id or None,
+                            payload={
+                                "source_task_id": task.task_id,
+                                "worker_report_id": report_id,
+                                "worker_kind": task.worker_kind,
+                                "reason": "invalid_attack_paths_contract",
+                                "validation_error": str(exc)[:1600],
+                            },
+                        ),
+                    )
+                previous = active_store.get_web_assessment(engagement_id)
+                assessment = active_store.record_web_assessment(
+                    engagement_id,
+                    web_surface=previous.web_surface if previous else WebSurface(),
+                    asset_ids=previous.asset_ids if previous else (),
+                    relations=previous.relations if previous else (),
+                    candidate_findings=previous.candidate_findings if previous else (),
+                    attack_paths=_merge_contract_rows(
+                        previous.attack_paths if previous else (),
+                        incoming_paths,
+                        key="path_id",
+                    ),
+                    evidence_refs=previous.evidence_refs if previous else (),
+                    actor=request.actor_id,
+                    payload={
+                        "source": "agent_worker_structured_output",
+                        "source_task_id": task.task_id,
+                        "worker_report_id": report_id,
+                        "worker_kind": task.worker_kind,
+                        "path_count": len(incoming_paths),
+                    },
+                )
+                committed = active_store.append_event(
+                    engagement_id,
+                    event_type="agent_runtime.attack_paths_committed",
+                    actor=request.actor_id,
+                    mission_id=task.mission_id or None,
+                    conversation_id=task.conversation_id or None,
+                    graph_run_id=task.graph_run_id or None,
+                    payload={
+                        "source_task_id": task.task_id,
+                        "worker_report_id": report_id,
+                        "path_count": len(assessment.attack_paths),
+                        "path_ids": [path.path_id for path in assessment.attack_paths],
+                    },
+                )
+                return (committed,)
             return tuple(web_events)
         raw_assessment = metadata.get("web_assessment_candidate")
         if not isinstance(raw_assessment, dict):
@@ -5976,6 +6103,7 @@ def create_app(
             incoming_findings = tuple(
                 CandidateFinding.model_validate(item) for item in (raw_assessment.get("candidate_findings") or ())
             )
+            incoming_findings = _with_validation_plans(incoming_findings)
             incoming_evidence = tuple(
                 EvidenceReference.model_validate(item) for item in (raw_assessment.get("evidence_refs") or ())
             )
@@ -8202,6 +8330,11 @@ def create_app(
     def get_stage1_recommendations(engagement_id: str) -> Stage1RecommendationResponse:
         active_store.get_engagement(engagement_id)
         return _build_stage1_recommendations(active_store, engagement_id)
+
+    @app.get("/engagements/{engagement_id}/stage1/correlations", response_model=Stage1CorrelationResponse)
+    def get_stage1_correlations(engagement_id: str) -> Stage1CorrelationResponse:
+        active_store.get_engagement(engagement_id)
+        return _build_stage1_correlations(active_store, engagement_id)
 
     @app.post("/engagements/{engagement_id}/assets:approve", response_model=AssetApprovalResponse)
     def approve_assets(engagement_id: str, request: AssetIdsRequest) -> AssetApprovalResponse:
@@ -19954,6 +20087,303 @@ def _build_stage1_recommendations(
     )
 
 
+def _validation_plan_for_finding(finding: CandidateFinding) -> dict[str, Any] | None:
+    """Map a Stage 1 channel/category to a deterministic Stage 2 validation plan."""
+
+    channel = (finding.channel_type or "").strip().lower()
+    category = (finding.category or "").strip().lower()
+    url = finding.url or ""
+    param = finding.param or ""
+    method = finding.method or "GET"
+    base: dict[str, Any] = {
+        "channel_type": channel or category,
+        "phase": "l3_validation",
+        "gate": "manual_review",
+    }
+    if channel in {"sqli"} or category in {"sqli"}:
+        return {
+            **base,
+            "tool": "sqlmap_safe_probe",
+            "command": f"sqlmap -u {url} -p {param} --batch --level 1 --risk 1",
+            "notes": "仅授权目标；人工门禁确认后执行，先验证注入点再判断可利用性。",
+        }
+    if channel in {"xss"} or category in {"xss"}:
+        return {
+            **base,
+            "tool": "curl_http_probe/manual",
+            "command": f"curl -sS -X {method} '{url}' --data-urlencode '{param}=<script>alert(1)</script>'",
+            "notes": "反射/存储/DOM 验证，人工复核上下文与绕过。",
+        }
+    if channel in {"command_injection", "ssti", "path_traversal", "xxe"} or category in {
+        "command_injection",
+        "ssti",
+        "path_traversal",
+        "xxe",
+    }:
+        return {
+            **base,
+            "tool": "curl_http_probe/manual",
+            "command": f"curl -sS -X {method} '{url}' --data-urlencode '{param}=<payload>'",
+            "notes": "手工构造最小验证 payload，人工确认回显/时序/带外。",
+        }
+    if channel in {"ssrf", "open_redirect"} or category in {"ssrf", "open_redirect"}:
+        return {
+            **base,
+            "tool": "curl_http_probe",
+            "command": f"curl -sS -i '{url}'",
+            "notes": "用带外/本机回连地址确认 SSRF 或重定向目标，人工门禁后执行。",
+        }
+    if channel in {"file_upload"} or category in {"file_upload"}:
+        return {
+            **base,
+            "tool": "manual",
+            "command": "",
+            "notes": "上传内容/类型/大小校验、文件名与解析链验证。",
+        }
+    if category in {"known_cve"}:
+        return {
+            **base,
+            "tool": "nuclei_safe_templates",
+            "command": "nuclei -u <target> -tags cve -severity low,medium,high",
+            "notes": "按组件版本匹配已知 CVE 模板；人工门禁后执行。",
+        }
+    if category in {"subdomain_takeover"}:
+        return {
+            **base,
+            "tool": "nuclei_safe_templates",
+            "command": "nuclei -u <target> -t http/takeovers/ -tags takeover",
+            "notes": "验证悬挂 CNAME 是否可被接管。",
+        }
+    if channel in {"content_discovery"} or category in {"content_discovery"}:
+        return {
+            **base,
+            "tool": "ffuf_content_discovery",
+            "command": "ffuf -u <url>/FUZZ -w <wordlist> -mc 200,301,302,401,403",
+            "notes": "内容发现属于主动枚举，人工门禁后执行。",
+        }
+    if category in {"security_misconfiguration", "auth", "access_control", "info_disclosure"}:
+        return {
+            **base,
+            "tool": "curl_http_probe/whatweb",
+            "command": "",
+            "notes": "配置/鉴权复核，结合响应头与访问控制行为判断。",
+        }
+    return None
+
+
+def _with_validation_plans(findings: Iterable[CandidateFinding]) -> tuple[CandidateFinding, ...]:
+    out: list[CandidateFinding] = []
+    for finding in findings:
+        plan = _validation_plan_for_finding(finding)
+        out.append(finding.model_copy(update={"validation_plan": plan}) if plan else finding)
+    return tuple(out)
+
+
+def _build_stage1_correlations(
+    store: ControlPlaneStore,
+    engagement_id: str,
+) -> Stage1CorrelationResponse:
+    """Deterministic ASM correlation: shared IP/tech clusters, WAF fronts,
+    exposure groups and candidate attack paths feeding Stage 2."""
+
+    assets = tuple(
+        asset
+        for asset in store.list_assets(engagement_id)
+        if asset.status is AssetStatus.APPROVED
+    )
+    by_id = {asset.asset_id: asset for asset in assets}
+    assessment = store.get_web_assessment(engagement_id)
+    observations = assessment.web_surface.service_observations if assessment is not None else ()
+    web_asset_by_host = {
+        asset.value.lower(): asset.asset_id
+        for asset in assets
+        if asset.asset_type in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN, AssetType.URL}
+    }
+
+    def asset_id_for_host(host: str) -> str | None:
+        normalized = str(host or "").lower()
+        return web_asset_by_host.get(normalized)
+
+    resolved_ip: dict[str, str] = {}
+    for event in store.list_events(engagement_id):
+        if event.event_type != "passive_discovery.completed":
+            continue
+        raw_relations = event.payload.get("relations") if isinstance(event.payload, dict) else None
+        if not isinstance(raw_relations, (list, tuple)):
+            continue
+        for item in raw_relations:
+            if not isinstance(item, dict):
+                continue
+            try:
+                relation = AssetRelation.model_validate(item)
+            except ValueError:
+                continue
+            if relation.relation_type is not RelationType.RESOLVES_TO:
+                continue
+            source = by_id.get(relation.from_asset_id)
+            if source is None:
+                continue
+            to_asset = by_id.get(relation.to_asset_id)
+            if to_asset is not None and to_asset.asset_type is AssetType.IP:
+                ip_value = to_asset.value
+            elif relation.to_asset_id.startswith("ip:"):
+                ip_value = relation.to_asset_id[3:]
+            else:
+                continue
+            resolved_ip.setdefault(source.asset_id, ip_value)
+
+    clusters: list[Stage1AssetCluster] = []
+    ip_groups: dict[str, list[str]] = {}
+    for asset_id, ip_value in resolved_ip.items():
+        ip_groups.setdefault(ip_value, []).append(asset_id)
+    for ip_value, members in sorted(ip_groups.items(), key=lambda item: -len(item[1])):
+        if len(members) < 2:
+            continue
+        clusters.append(
+            Stage1AssetCluster(
+                cluster_type="shared_ip",
+                key=ip_value,
+                member_count=len(members),
+                member_asset_ids=tuple(members),
+                representative_value=by_id[members[0]].value,
+                note="多个资产解析到同一 IP：建议同簇代表主机深测，其余按关联标记。",
+            )
+        )
+
+    tech_groups: dict[str, list[str]] = {}
+    for observation in observations:
+        asset_id = asset_id_for_host(observation.host)
+        if asset_id is None:
+            continue
+        for technology in observation.technologies:
+            tech_groups.setdefault(technology, []).append(asset_id)
+    for technology, members in sorted(tech_groups.items(), key=lambda item: -len(item[1])):
+        unique_members = tuple(dict.fromkeys(members))
+        if len(unique_members) < 2:
+            continue
+        clusters.append(
+            Stage1AssetCluster(
+                cluster_type="shared_tech",
+                key=technology,
+                member_count=len(unique_members),
+                member_asset_ids=unique_members,
+                representative_value=by_id[unique_members[0]].value,
+                note="同一技术栈：同版本组件可复用 CVE/指纹验证计划。",
+            )
+        )
+
+    roots = tuple(asset for asset in assets if asset.asset_type is AssetType.ROOT_DOMAIN)
+
+    def root_for(value: str) -> str:
+        for root in roots:
+            if value == root.value or value.endswith(f".{root.value}"):
+                return root.value
+        return ""
+
+    waf_members: dict[str, list[str]] = {}
+    for asset in assets:
+        if asset.web_coverage != "waf_blocked":
+            continue
+        root = root_for(asset.value)
+        if not root:
+            continue
+        waf_members.setdefault(root, []).append(asset.asset_id)
+    for root, members in sorted(waf_members.items(), key=lambda item: -len(item[1])):
+        if len(members) < 2:
+            continue
+        clusters.append(
+            Stage1AssetCluster(
+                cluster_type="waf_front",
+                key=root,
+                member_count=len(members),
+                member_asset_ids=tuple(members),
+                representative_value=root,
+                note="同一根域下多个子域被 WAF/反爬前置：建议先确认绕过通道或改从源站/API 入口探测。",
+            )
+        )
+
+    exposure_groups: dict[str, list[str]] = {
+        "login": [],
+        "api": [],
+        "admin": [],
+        "upload": [],
+    }
+    for observation in observations:
+        asset_id = asset_id_for_host(observation.host)
+        if asset_id is None:
+            continue
+        lowered_url = str(observation.url or "").lower()
+        if any(token in lowered_url for token in ("login", "signin", "sso", "auth")):
+            exposure_groups["login"].append(asset_id)
+        if any(token in lowered_url for token in ("/api", "swagger", "graphql", "openapi")):
+            exposure_groups["api"].append(asset_id)
+        if any(token in lowered_url for token in ("admin", "manage", "console")):
+            exposure_groups["admin"].append(asset_id)
+        if any(token in lowered_url for token in ("upload", "attach", "file")):
+            exposure_groups["upload"].append(asset_id)
+    for kind, members in exposure_groups.items():
+        unique_members = tuple(dict.fromkeys(members))
+        if not unique_members:
+            continue
+        clusters.append(
+            Stage1AssetCluster(
+                cluster_type="exposure",
+                key=kind,
+                member_count=len(unique_members),
+                member_asset_ids=unique_members,
+                representative_value=by_id[unique_members[0]].value,
+                note=f"暴露面 {kind}：建议作为 Stage 2 验证优先级输入。",
+            )
+        )
+
+    candidate_paths: list[Stage1CandidatePath] = []
+    if assessment is not None:
+        for finding in assessment.candidate_findings:
+            if not (finding.url and finding.channel_type):
+                continue
+            host = str(finding.url.split("://")[-1].split("/")[0].split(":")[0]).lower()
+            asset_id = web_asset_by_host.get(host)
+            if asset_id is None:
+                continue
+            asset = by_id[asset_id]
+            plan = finding.validation_plan or {}
+            candidate_paths.append(
+                Stage1CandidatePath(
+                    path_id=f"path:{finding.finding_id}",
+                    asset_id=asset_id,
+                    asset_value=asset.value,
+                    service=str(plan.get("tool") or ""),
+                    channel_type=finding.channel_type,
+                    finding_id=finding.finding_id,
+                    finding_title=finding.title,
+                    url=finding.url,
+                    validation_tool=str(plan.get("tool") or ""),
+                    gate=str(plan.get("gate") or ""),
+                    attention_score=_asset_attention_score(asset),
+                )
+            )
+    return Stage1CorrelationResponse(
+        engagement_id=engagement_id,
+        clusters=tuple(clusters),
+        candidate_paths=tuple(sorted(candidate_paths, key=lambda path: -path.attention_score)[:30]),
+        attack_paths=tuple(
+            Stage1AttackPathView(
+                path_id=path.path_id,
+                title=path.title,
+                priority=path.priority,
+                confidence=path.confidence,
+                rationale=path.rationale,
+                chain=tuple(f"{step.kind}:{step.value}" for step in path.chain),
+                validation_sequence=tuple(
+                    f"{step.tool} ({step.gate})" for step in path.validation_sequence
+                ),
+            )
+            for path in (assessment.attack_paths if assessment is not None else ())
+        ),
+        generated_at=datetime.now(timezone.utc),
+    )
+
+
 def _successful_web_surface_evidence_refs(
     probe_run: WebSurfaceProbeRunResult,
 ) -> tuple[EvidenceReference, ...]:
@@ -20059,7 +20489,7 @@ def _record_web_surface_probe_assessment(
     merged_findings = tuple(
         _merge_contract_rows(
             existing.candidate_findings if existing else (),
-            probe_run.candidate_findings,
+            _with_validation_plans(probe_run.candidate_findings),
             key="finding_id",
         )
     )
@@ -22250,21 +22680,24 @@ def _build_agent_knowledge_query(
         agent_role,
         flow_state.current_phase,
         role_stage,
-        *[asset.value for asset in target_assets],
-        *(assessment.web_surface.urls if assessment else ()),
-        *(assessment.web_surface.observed_paths if assessment else ()),
-        *(assessment.web_surface.api_endpoints if assessment else ()),
-        *(assessment.web_surface.admin_interfaces if assessment else ()),
-        *(assessment.web_surface.login_interfaces if assessment else ()),
-        *(assessment.web_surface.exposure_signals if assessment else ()),
-        *technologies,
-        *services,
-        *vulnerability_families,
-        *flow_state.recommended_actions,
-        *(host_run.handoff.skill_refs if host_run else ()),
+        *[asset.value for asset in target_assets[:80]],
+        *((assessment.web_surface.urls[:40]) if assessment else ()),
+        *((assessment.web_surface.observed_paths[:40]) if assessment else ()),
+        *((assessment.web_surface.api_endpoints[:40]) if assessment else ()),
+        *((assessment.web_surface.admin_interfaces[:20]) if assessment else ()),
+        *((assessment.web_surface.login_interfaces[:20]) if assessment else ()),
+        *((assessment.web_surface.exposure_signals[:20]) if assessment else ()),
+        *technologies[:30],
+        *services[:30],
+        *vulnerability_families[:30],
+        *flow_state.recommended_actions[:10],
+        *(host_run.handoff.skill_refs[:20] if host_run else ()),
     ]
+    query_text = " ".join(part for part in query_parts if part).strip()
+    if len(query_text) > 1800:
+        query_text = query_text[:1800].rsplit(" ", 1)[0]
     return KnowledgeQuery(
-        query=" ".join(part for part in query_parts if part).strip(),
+        query=query_text,
         technologies=technologies,
         services=services,
         vulnerability_families=vulnerability_families,
@@ -26241,6 +26674,7 @@ def _build_stage2_handoffs(
             target_asset_id=asset.asset_id,
             risk_mode=request.risk_mode,
             extra_skill_refs=request.skill_refs,
+            attack_paths=assessment.attack_paths if assessment else (),
         )
         for asset in selection.selected_assets
     )

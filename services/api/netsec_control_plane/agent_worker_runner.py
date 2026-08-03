@@ -127,7 +127,14 @@ MAX_CONTRACT_AUTO_RETRIES = 3
 MAX_ARTIFACT_READS = 3
 MAX_RESOURCE_READS_PER_TASK = 15
 _STAGE1_OBSERVATION_WORKERS = frozenset(
-    {"passive_recon", "dns_ownership", "web_surface", "technology_waf", "safe_validation"}
+    {
+        "passive_recon",
+        "dns_ownership",
+        "web_surface",
+        "technology_waf",
+        "safe_validation",
+        "attack_correlator",
+    }
 )
 
 
@@ -3260,6 +3267,55 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "unless target-bound EvidenceReference records support promotion."
             ),
         }
+    if worker_kind == "attack_correlator":
+        return {
+            **base,
+            "node_required_refs": ("attack_paths",),
+            "accepted_shapes": {
+                "attack_paths": [
+                    {
+                        "path_id": "path:<stable-id>",
+                        "title": "short attack-chain title",
+                        "rationale": "why this chain is plausible given assets/tech/WAF/findings",
+                        "confidence": 0.0,
+                        "priority": "high|medium|low",
+                        "asset_ids": ["involved approved asset ids"],
+                        "finding_ids": ["candidate finding ids"],
+                        "chain": [
+                            {
+                                "order": 1,
+                                "kind": "asset|service|channel|control|impact",
+                                "value": "host/service/channel",
+                                "asset_id": "asset id when applicable",
+                                "detail": "short fact",
+                            }
+                        ],
+                        "validation_sequence": [
+                            {
+                                "tool": "sqlmap_safe_probe|curl_http_probe|nuclei_safe_templates|manual",
+                                "gate": "manual_review",
+                                "command": "exact command template",
+                                "notes": "what to confirm",
+                            }
+                        ],
+                        "skill_refs": [],
+                        "knowledge_refs": [],
+                    }
+                ]
+            },
+            "analysis_checklist": (
+                "Synthesize the approved assets, Web/API surface, technologies, WAF/CDN, candidate findings and "
+                "deterministic clusters into concrete attack-chain hypotheses. For each path state the chain "
+                "(root -> host -> service -> channel -> validation), why it is plausible, what makes it high "
+                "priority, and the exact validation sequence with tools and human gates. Do not invent assets or "
+                "findings absent from the provided context; prefer a few high-quality paths over many weak ones. "
+                "Emit the complete attack_paths list even when some paths are blocked by WAF or evidence gaps - "
+                "mark them as blocked in the rationale instead of returning an empty contract."
+            ),
+            "commit_boundary": (
+                "Paths stay hypotheses; execution remains gated by Stage 2 policy and approved scope."
+            ),
+        }
     if node_id == "l2_hypothesis_generation":
         channels = tuple(
             ((envelope.get("context_refs") or {}).get("attack_channels") or ())
@@ -4461,6 +4517,27 @@ def _normalize_final_agent_response(
                 "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), blocker)),
             }
             repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_web_assessment")))
+    elif worker_kind == "attack_correlator":
+        paths = parsed.get("attack_paths") if isinstance(parsed.get("attack_paths"), list) else None
+        if isinstance(paths, list):
+            metadata["attack_paths_candidate"] = redact_secrets(paths)
+        elif status == "completed":
+            status = "deferred"
+            summary = _localized(
+                envelope,
+                "Attack Correlator did not return the required attack_paths output contract.",
+            )
+            next_action = _localized(
+                envelope,
+                "Retry and emit structured attack-chain hypotheses with validation sequences.",
+            )
+            blocker = blocker or "attack_paths_contract_missing"
+            failure_attribution = {
+                **failure_attribution,
+                "category": failure_attribution.get("category") or "structured_output_invalid",
+                "blockers": _dedupe_strings((*_strings(failure_attribution.get("blockers")), blocker)),
+            }
+            repair_actions = list(_dedupe_strings((*repair_actions, "emit_structured_attack_paths")))
     elif worker_kind == "evidence_judge":
         task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
         expected_refs = _dedupe_strings(
