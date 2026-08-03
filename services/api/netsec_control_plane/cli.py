@@ -339,6 +339,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Public base URL (e.g. http://203.0.113.10:19090) targets can reach; defaults to http://127.0.0.1:PORT/.",
     )
     parser.add_argument(
+        "--interaction-callback-dns-domain",
+        default=os.getenv("NETSEC_V2_INTERACTION_CALLBACK_DNS_DOMAIN", ""),
+        help="Authoritative DNS domain for DNS OOB callbacks (e.g. cb.example.com); NS must point at this Kali host.",
+    )
+    parser.add_argument(
+        "--interaction-callback-dns-port",
+        type=int,
+        default=int(os.getenv("NETSEC_V2_INTERACTION_CALLBACK_DNS_PORT", "53")),
+        help="UDP port for the DNS OOB callback listener (default 53).",
+    )
+    parser.add_argument(
         "--agent-worker-no-auto-reap",
         action="store_true",
         help="Disable automatic pre-claim expired lease reaping for this Agent worker runner.",
@@ -435,6 +446,8 @@ def settings_from_args(args: argparse.Namespace) -> ServerSettings:
         agent_worker_execute_tools=args.agent_worker_execute_tools,
         interaction_callback_port=args.interaction_callback_port,
         interaction_callback_public_url=args.interaction_callback_public_url,
+        interaction_callback_dns_domain=args.interaction_callback_dns_domain,
+        interaction_callback_dns_port=args.interaction_callback_dns_port,
         system_config_path=args.system_config_path,
         system_secret_path=args.system_secret_path,
     )

@@ -382,7 +382,7 @@ Burp Suite Professional 以 REST API 形式作为 Agent 的分析与调试工具
 
 ### 7.5 出网回调验证通道（OOB Interaction）
 
-盲注、SSRF、盲 XSS、XXE 外带和命令注入出网这类“看不到响应”的漏洞，需要 Collaborator 式回调端点来取得决定性证据。控制面内置一个轻量交互监听器（默认 `127.0.0.1:19090`，可用 `--interaction-callback-port` 调整，公网可达地址通过 `--interaction-callback-public-url` 声明），每次 `interaction_start` 生成随机 token 与回调 URL，目标发起的任何请求按 method/path/query/来源 IP/请求体摘要记录；`interaction_poll` 按 token 取回记录作为 Evidence。监听器有界（token 与记录数量上限、请求体截断、不落盘敏感内容），Agent 只在授权目标内使用回调 URL，提示词与 Evidence 契约都要求回调记录必须与 token 精确匹配才算确认。
+盲注、SSRF、盲 XSS、XXE 外带和命令注入出网这类“看不到响应”的漏洞，需要 Collaborator 式回调端点来取得决定性证据。控制面内置一个轻量交互监听器（默认 `127.0.0.1:19090`，可用 `--interaction-callback-port` 调整，公网可达地址通过 `--interaction-callback-public-url` 声明），每次 `interaction_start` 生成随机 token 与回调 URL，目标发起的任何请求按 method/path/query/来源 IP/请求体摘要记录；`interaction_poll` 按 token 取回记录作为 Evidence。配置 `--interaction-callback-dns-domain cb.example.com`（并把该域的 NS 指向 Kali）后，还会启用 UDP DNS 回调监听（默认 53 端口）：`interaction_start` 同时返回 `<token>.cb.example.com`，纯 DNS 外带（盲 XXE、部分 SSRF）以 DNS 查询方式落库。监听器有界（token 与记录数量上限、请求体截断、不落盘敏感内容），Agent 只在授权目标内使用回调地址，提示词与 Evidence 契约都要求回调记录必须与 token 精确匹配才算确认。
 
 接入形态：
 

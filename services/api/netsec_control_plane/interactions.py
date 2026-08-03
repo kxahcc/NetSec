@@ -34,6 +34,7 @@ class InteractionStartResponse(BaseModel):
 
     token: str
     callback_url: str
+    dns_callback_domain: str = ""
     expires_at: str
     purpose: str = ""
 
@@ -62,6 +63,9 @@ class InteractionStatusResponse(BaseModel):
     enabled: bool
     host: str
     port: int
+    dns_enabled: bool = False
+    dns_domain: str = ""
+    dns_port: int = 0
 
 
 @dataclass(frozen=True)

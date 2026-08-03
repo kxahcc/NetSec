@@ -16,7 +16,7 @@ NetSec Agent V2 是一个面向授权安全测试的 Web Agent 平台。它把�
 - **长任务可靠**：支持暂停、继续、Checkpoint 恢复与分支对比，控制面重启后任务状态自动恢复，不会重复已完成的探测。
 - **动态多 Agent 协作与自愈**：Supervisor 可拆出专家子 Agent，子任务继承授权范围、完成后自动汇报；消息到达可中断正在进行的模型调用，同一任务也可配置并行 Worker 同时执行；模型输出契约等可自愈问题由系统有界自动重试，只有真正需要操作者决定时才出现人工确认。
 - **Plan-then-Execute 与中途纠偏**：首轮输入先产出完整执行步骤链并在界面展示当前进度（发现 → Web 评估 → 验证 → Host 交接 → 深测 → 报告），运行中追加指令会重新识别意图；新目标生成人工确认门禁，批准后才进入授权范围，澄清与纠正信息自动并入后续规划回合。专家子 Agent 还可引用系统 Profile（如 SQLi/XSS 验证、子域测绘、证据复核），获得对应的角色契约与工具提示。
-- **出网回调验证（OOB）**：内置交互监听器，Agent 可用 `interaction_start`/`interaction_poll` 证明盲注、SSRF、盲 XSS、XXE 外带与命令注入出网等盲漏洞，回调记录直接作为 Evidence。
+- **出网回调验证（OOB）**：内置 HTTP 与 DNS 双通道交互监听器，Agent 可用 `interaction_start`/`interaction_poll` 证明盲注、SSRF、盲 XSS、XXE 外带与命令注入出网等盲漏洞，回调记录直接作为 Evidence；Cockpit 同时展示全部 HTTP 工具交互历史，形成可审计的请求/响应轨迹。
 
 ## 工作方式
 

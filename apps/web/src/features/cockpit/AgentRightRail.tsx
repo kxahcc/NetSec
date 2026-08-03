@@ -20,6 +20,7 @@ import type {
 import { ContextConnectorsCard } from "./ContextConnectorsCard";
 import { CurrentTaskCard } from "./CurrentTaskCard";
 import { AgentGraphPanel } from "./AgentGraphPanel";
+import { HttpExchangePanel } from "./HttpExchangePanel";
 import { AgentRepairPanel } from "./AgentRepairPanel";
 import { HumanGatePanel } from "./HumanGatePanel";
 import { SessionControlCard } from "./SessionControlCard";
@@ -220,6 +221,10 @@ export function AgentRightRail({
 
       {taskCreated ? (
         <AgentGraphPanel engagementId={currentEngagementId} />
+      ) : null}
+
+      {taskCreated ? (
+        <HttpExchangePanel engagementId={currentEngagementId} />
       ) : null}
 
       {debugSlot ? (

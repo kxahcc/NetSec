@@ -328,6 +328,8 @@ from .interactions import (
     InteractionStatusResponse,
     InteractionStore,
 )
+from .dns_interactions import DnsInteractionServer
+from .http_exchanges import HttpExchangeStore, exchange_from_envelope
 from .subagent_profiles import SubagentProfileRegistry, apply_profile_to_spawn
 from .conformance import ConformanceReportResponse, build_conformance_report
 from .conversation_memory import (
@@ -3056,6 +3058,7 @@ def create_app(
         else None
     )
     interaction_store = InteractionStore()
+    http_exchange_store = HttpExchangeStore()
     interaction_server = (
         InteractionServer(
             interaction_store,
@@ -3063,6 +3066,16 @@ def create_app(
             port=active_settings.interaction_callback_port,
         )
         if active_settings.interaction_callback_enabled
+        else None
+    )
+    dns_interaction_server = (
+        DnsInteractionServer(
+            interaction_store,
+            host=active_settings.interaction_callback_host,
+            port=active_settings.interaction_callback_dns_port,
+        )
+        if active_settings.interaction_callback_enabled
+        and active_settings.interaction_callback_dns_domain.strip()
         else None
     )
 
@@ -3107,11 +3120,15 @@ def create_app(
             agent_worker_daemon.start()
         if interaction_server is not None:
             interaction_server.start()
+        if dns_interaction_server is not None:
+            dns_interaction_server.start()
         if knowledge_maintenance_daemon is not None:
             knowledge_maintenance_daemon.start()
         try:
             yield
         finally:
+            if dns_interaction_server is not None:
+                dns_interaction_server.stop()
             if interaction_server is not None:
                 interaction_server.stop()
             if knowledge_maintenance_daemon is not None:
@@ -6693,6 +6710,11 @@ def create_app(
         return InteractionStartResponse(
             token=token,
             callback_url=callback_url,
+            dns_callback_domain=(
+                f"{token}.{active_settings.interaction_callback_dns_domain.strip().lstrip('.')}"
+                if active_settings.interaction_callback_dns_domain.strip()
+                else ""
+            ),
             expires_at=expires_at.isoformat(),
             purpose=request.purpose,
         )
@@ -6723,7 +6745,35 @@ def create_app(
             "host": active_settings.interaction_callback_host,
             "port": active_settings.interaction_callback_port,
         }
-        return InteractionStatusResponse(**snapshot)
+        dns_snapshot = (
+            dns_interaction_server.snapshot()
+            if dns_interaction_server is not None
+            else {
+                "enabled": False,
+                "host": active_settings.interaction_callback_host,
+                "port": active_settings.interaction_callback_dns_port,
+            }
+        )
+        return InteractionStatusResponse(
+            **snapshot,
+            dns_enabled=bool(dns_snapshot.get("enabled")),
+            dns_domain=active_settings.interaction_callback_dns_domain,
+            dns_port=int(dns_snapshot.get("port") or active_settings.interaction_callback_dns_port),
+        )
+
+    @app.get("/engagements/{engagement_id}/http-exchanges")
+    def list_engagement_http_exchanges(
+        engagement_id: str,
+        limit: int = Query(default=50, ge=1, le=300),
+    ) -> dict[str, object]:
+        active_store.get_engagement(engagement_id)
+        return {
+            "engagement_id": engagement_id,
+            "exchanges": [
+                exchange.to_dict()
+                for exchange in http_exchange_store.list(engagement_id, limit=limit)
+            ],
+        }
 
     def _deliver_agent_inbox(
         *,
@@ -14465,6 +14515,15 @@ def create_app(
         request: AgentToolLoopTurnRequest,
     ) -> AgentToolLoopTurnResponse:
         task = _runtime_task_by_id(engagement_id, task_id)
+        for envelope in request.tool_result_envelopes:
+            exchange = exchange_from_envelope(
+                envelope,
+                engagement_id=engagement_id,
+                task_id=task_id,
+                worker_kind=task.worker_kind,
+            )
+            if exchange is not None:
+                http_exchange_store.record(exchange)
         turn_id = _stable_task_id("tool_loop_turn", engagement_id, task_id, request.execution_id, request.turn_index)
         tool_result_refs = tuple(envelope.envelope_id for envelope in request.tool_result_envelopes)
         request_metadata = request.metadata if isinstance(request.metadata, dict) else {}

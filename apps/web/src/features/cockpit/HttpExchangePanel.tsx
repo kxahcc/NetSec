@@ -1,0 +1,74 @@
+import { useEffect, useState } from "react";
+import { Space, Tag, Typography } from "antd";
+
+import { api } from "../../api";
+import { AdvancedSection } from "../../components/product-workspace";
+import type { HttpExchange } from "../../types";
+
+export function HttpExchangePanel({
+  engagementId,
+}: {
+  engagementId: string;
+}) {
+  const [exchanges, setExchanges] = useState<HttpExchange[]>([]);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!engagementId) return;
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const payload = await api.httpExchanges(engagementId, 30);
+        if (!cancelled) {
+          setExchanges((payload as { exchanges: HttpExchange[] }).exchanges || []);
+          setError("");
+        }
+      } catch (exc) {
+        if (!cancelled) setError(String(exc));
+      }
+    };
+    load();
+    const timer = window.setInterval(load, 5000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [engagementId]);
+
+  if (!exchanges.length && !error) return null;
+
+  return (
+    <AdvancedSection title="HTTP 交互历史" className="compact-advanced">
+      {error ? (
+        <Typography.Text type="danger" style={{ fontSize: 12 }}>
+          加载 HTTP 交互历史失败：{error}
+        </Typography.Text>
+      ) : (
+        <div style={{ maxHeight: 260, overflowY: "auto" }}>
+          {exchanges.map((exchange) => (
+            <div key={exchange.exchange_id} style={{ marginBottom: 6, paddingBottom: 6, borderBottom: "1px solid #222" }}>
+              <Space size={6} wrap>
+                <Tag style={{ fontSize: 11 }}>{exchange.tool_id}</Tag>
+                {exchange.method ? <Tag style={{ fontSize: 11 }}>{exchange.method}</Tag> : null}
+                <Typography.Text style={{ fontSize: 12 }} ellipsis>
+                  {exchange.url || exchange.target || exchange.task_id}
+                </Typography.Text>
+                <Typography.Text type={exchange.status === "success" || exchange.status === "completed" ? "success" : "warning"} style={{ fontSize: 11 }}>
+                  {exchange.status || (exchange.returncode ?? "")}
+                </Typography.Text>
+              </Space>
+              <div style={{ fontSize: 11, color: "#999", marginTop: 2 }}>
+                {new Date(exchange.observed_at).toLocaleTimeString()} · {exchange.summary || exchange.result_preview}
+              </div>
+            </div>
+          ))}
+          {exchanges.length === 0 ? (
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              暂无 HTTP 工具交互；Agent 执行 curl/httpx/nuclei 等工具后这里会显示记录。
+            </Typography.Text>
+          ) : null}
+        </div>
+      )}
+    </AdvancedSection>
+  );
+}

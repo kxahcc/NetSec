@@ -190,6 +190,23 @@ export interface AgentGraphSnapshot {
   summary: Record<string, number>;
 }
 
+export interface HttpExchange {
+  exchange_id: string;
+  engagement_id: string;
+  task_id: string;
+  worker_kind: string;
+  tool_id: string;
+  target: string;
+  method: string;
+  url: string;
+  status: string;
+  returncode?: number | null;
+  summary: string;
+  result_preview: string;
+  artifact_uris: string[];
+  observed_at: string;
+}
+
 export interface AgentRuntimeTaskCreateRequest {
   agent_role: "supervisor" | "web_asset_intelligence" | "host_pentest" | "knowledge" | "skill_distiller" | "skill_reviewer" | "evidence_judge";
   mission_id?: string;
