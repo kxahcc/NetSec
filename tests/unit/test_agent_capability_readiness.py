@@ -1,0 +1,113 @@
+"""Capability-readiness assertions for the multi-agent collaboration layer.
+
+These tests prove the system not only ships the coordination primitives but
+actually exposes them to the LLM and activates parallel execution by default.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+sys.path.insert(0, str(ROOT / "services" / "web-intel-agent"))
+sys.path.insert(0, str(ROOT / "services" / "skill-service"))
+sys.path.insert(0, str(ROOT / "services" / "knowledge-service"))
+sys.path.insert(0, str(ROOT / "services" / "api"))
+
+from netsec_agent_framework.agent_execution import _rank_native_tools_for_worker  # noqa: E402
+from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig  # noqa: E402
+from netsec_control_plane.agent_worker_runner import AGENT_GRAPH_TOOL_IDS, _initial_messages  # noqa: E402
+from netsec_control_plane.server import ServerSettings  # noqa: E402
+from netsec_control_plane.tool_capabilities import build_agent_tool_catalog  # noqa: E402
+
+
+AGENT_TOOLS = {
+    "agent_view_graph",
+    "agent_spawn",
+    "agent_send_message",
+    "agent_wait",
+    "agent_finish",
+    "agent_stop",
+}
+
+
+def test_supervisor_tool_catalog_exposes_all_coordination_tools() -> None:
+    catalog = build_agent_tool_catalog(
+        agent_role="supervisor",
+        current_phase="web_enumeration",
+        max_tools=64,
+    )
+    exposed = {tool.tool_id for tool in catalog.callable_tools}
+    assert AGENT_TOOLS <= exposed
+
+
+def test_registry_constant_matches_tool_contracts() -> None:
+    assert AGENT_TOOLS <= AGENT_GRAPH_TOOL_IDS
+
+
+def test_parallel_worker_execution_is_wired_and_enabled_by_default() -> None:
+    settings = ServerSettings()
+    assert settings.agent_worker_max_parallel_tasks_per_engagement >= 2
+    daemon = AgentWorkerDaemon(
+        AgentWorkerDaemonConfig(
+            control_plane_url="http://control-plane.test",
+            max_parallel_tasks_per_engagement=settings.agent_worker_max_parallel_tasks_per_engagement,
+        )
+    )
+    assert daemon.config.max_parallel_tasks_per_engagement >= 2
+    assert daemon.snapshot()["max_parallel_tasks_per_engagement"] >= 2
+
+
+def test_supervisor_prompt_actively_guides_parallel_decomposition() -> None:
+    messages = _initial_messages(
+        envelope={"system_prompt": "test", "node_phase": "web_enumeration"},
+        task={"task_id": "task.supervisor", "worker_kind": "supervisor", "metadata": {}},
+    )
+    user_payload = json.loads(messages[1]["content"])
+    assert "multi_agent_strategy" in user_payload
+    assert "agent_spawn" in user_payload["multi_agent_strategy"]
+    assert "agent_wait" in user_payload["multi_agent_strategy"]
+    assert "agent_coordination" in user_payload["execution_policy"]
+
+
+def test_regular_worker_keeps_coordination_tools_but_no_master_strategy() -> None:
+    messages = _initial_messages(
+        envelope={"system_prompt": "test", "node_phase": "web_enumeration"},
+        task={"task_id": "task.web", "worker_kind": "web_surface", "metadata": {}},
+    )
+    user_payload = json.loads(messages[1]["content"])
+    assert "multi_agent_strategy" not in user_payload
+    assert "agent_coordination" in user_payload["execution_policy"]
+
+
+def test_supervisor_tool_ranking_prioritizes_coordination_tools() -> None:
+    tool_ids = [
+        "tool_search",
+        "tool_detail",
+        "resource_read",
+        "tool_call",
+        "agent_view_graph",
+        "agent_spawn",
+        "agent_wait",
+        "agent_finish",
+        "agent_send_message",
+        "agent_stop",
+        "httpx_probe",
+        "knowledge_search",
+        "skill_search",
+    ]
+    ranked = _rank_native_tools_for_worker(tool_ids, worker_kind="supervisor")
+    coordination_prefix = ranked[:6]
+    assert set(coordination_prefix) == {
+        "agent_view_graph",
+        "agent_spawn",
+        "agent_wait",
+        "agent_finish",
+        "agent_send_message",
+        "agent_stop",
+    }
+    assert ranked.index("agent_spawn") < ranked.index("tool_search")

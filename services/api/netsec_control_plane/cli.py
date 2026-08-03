@@ -251,6 +251,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Maximum Agent runtime tasks to claim. Use 0 for continuous mode.",
     )
     parser.add_argument(
+        "--agent-worker-max-parallel",
+        type=int,
+        default=int(os.getenv("NETSEC_V2_AGENT_WORKER_MAX_PARALLEL", "2")),
+        help="Maximum parallel Agent worker threads per engagement (concurrent subagents).",
+    )
+    parser.add_argument(
         "--agent-worker-actor-id",
         default=os.getenv("NETSEC_V2_AGENT_WORKER_ACTOR_ID", "agent_worker_runner"),
         help="Actor id recorded in Agent worker claim/tool-loop/heartbeat events.",
@@ -412,6 +418,7 @@ def settings_from_args(args: argparse.Namespace) -> ServerSettings:
         agent_worker_mode=args.agent_worker_mode,
         agent_worker_poll_interval_seconds=args.agent_worker_poll_interval,
         agent_worker_max_tasks_per_engagement=args.agent_worker_max_tasks,
+        agent_worker_max_parallel_tasks_per_engagement=args.agent_worker_max_parallel,
         agent_worker_max_turns_per_task=args.agent_worker_max_turns,
         agent_worker_max_total_turns_per_task=args.agent_worker_max_total_turns,
         agent_worker_execute_tools=args.agent_worker_execute_tools,

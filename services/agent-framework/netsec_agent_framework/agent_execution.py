@@ -1041,6 +1041,20 @@ def _runtime_native_intent(worker_kind: str, *, tool_id: str) -> str:
 
 def _rank_native_tools_for_worker(tool_ids: list[str], *, worker_kind: str) -> list[str]:
     preferences = {
+        "supervisor": (
+            "agent_view_graph",
+            "agent_spawn",
+            "agent_wait",
+            "agent_finish",
+            "agent_send_message",
+            "agent_stop",
+            "tool_search",
+            "tool_detail",
+            "resource_read",
+            "tool_call",
+            "knowledge",
+            "skill",
+        ),
         "passive_recon": ("subfinder", "amass", "crtsh", "whois", "dnsx", "httpx"),
         "dns_ownership": ("dnsx", "cdncheck", "tlsx", "wafw00f", "httpx"),
         "web_surface": ("httpx", "katana", "whatweb", "browser", "screenshot", "nuclei"),

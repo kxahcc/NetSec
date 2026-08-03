@@ -3872,6 +3872,21 @@ def _initial_messages(*, envelope: dict[str, Any], task: dict[str, Any]) -> list
     task_prompt = str(envelope.get("task_prompt") or "").strip()
     if task_prompt:
         user["task_prompt"] = task_prompt
+    if str(task.get("worker_kind") or "") == "supervisor":
+        user["multi_agent_strategy"] = (
+            "You are the coordinating master Agent and the system has real "
+            "multi-agent parallelism. Prefer parallel decomposition over "
+            "sequential work when the objective contains independent subtasks "
+            "(subdomains, services, channels, hosts, evidence review, knowledge "
+            "deep-dives): 1) call agent_view_graph to see existing specialists; "
+            "2) agent_spawn one focused specialist per independent subtask with "
+            "1-3 relevant skills; 3) after spawning, call agent_wait so the "
+            "engagement workers run them concurrently without consuming your "
+            "turns; 4) process each agent_finish completion report and "
+            "synthesize the findings. Keep live subagents bounded (<= 4), never "
+            "spawn for trivial one-shot probes, and stay inside the authorized "
+            "scope shared by every subagent."
+        )
     messages = [
         {"role": "system", "content": system},
         {"role": "user", "content": json.dumps(redact_secrets(user), ensure_ascii=False, default=str)},

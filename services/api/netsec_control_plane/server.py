@@ -50,6 +50,7 @@ class ServerSettings(BaseModel):
     agent_worker_mode: Literal["embedded", "external", "disabled"] = "embedded"
     agent_worker_poll_interval_seconds: float = Field(default=2.0, ge=0.25, le=60.0)
     agent_worker_max_tasks_per_engagement: int = Field(default=4, ge=1, le=64)
+    agent_worker_max_parallel_tasks_per_engagement: int = Field(default=2, ge=1, le=16)
     agent_worker_max_turns_per_task: int = Field(default=12, ge=1, le=64)
     agent_worker_max_total_turns_per_task: int = Field(default=48, ge=1, le=500)
     agent_worker_execute_tools: bool = True

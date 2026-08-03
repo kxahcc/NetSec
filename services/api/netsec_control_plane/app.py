@@ -3013,6 +3013,7 @@ def create_app(
                 control_plane_url=f"http://{daemon_host}:{active_settings.port}",
                 poll_interval_seconds=active_settings.agent_worker_poll_interval_seconds,
                 max_tasks_per_engagement=active_settings.agent_worker_max_tasks_per_engagement,
+                max_parallel_tasks_per_engagement=active_settings.agent_worker_max_parallel_tasks_per_engagement,
                 max_turns_per_task=active_settings.agent_worker_max_turns_per_task,
                 max_total_turns_per_task=active_settings.agent_worker_max_total_turns_per_task,
                 config_path=active_settings.runtime_config_path,
