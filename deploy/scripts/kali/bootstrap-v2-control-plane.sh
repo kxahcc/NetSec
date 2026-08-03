@@ -39,6 +39,8 @@ source .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 python -m pip install -e .
+python -m playwright install chromium \
+  || echo "WARN: playwright chromium browser install failed; run 'python -m playwright install chromium' after bootstrap for browser_verify."
 
 npm --prefix apps/web ci
 npm --prefix apps/web run typecheck

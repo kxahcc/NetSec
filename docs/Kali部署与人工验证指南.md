@@ -523,19 +523,16 @@ cd ~/netsec
 除 ProjectDiscovery 工具外，通道验证还依赖以下工具（Kali 默认自带 `hydra`、`curl`）：
 
 ```bash
-# 浏览器侧验证（XSS/重定向/登录流）
-pip install playwright
+# playwright 已写入 requirements.txt，控制面 bootstrap 会执行浏览器二进制安装；
+# 若 bootstrap 时浏览器安装失败，可手动补齐：
 python -m playwright install chromium
-
-# 代理转发验证（SOCKS/HTTP，配合 pivot 场景）
-# curl 自带 -x 支持，无需安装
 
 # 验证
 command -v hydra curl python3
 python3 services/web-intel-agent/netsec_web_intel_agent/browser_verify.py --url https://example.com
 ```
 
-`webshell_probe`、`proxy_request`、`browser_verify`、`hydra_wordlist_brute` 均为人工门禁工具，出现在 Host 阶段工具目录；未安装 Playwright 时 `browser_verify` 会返回明确安装提示，不影响其他工具。Burp 系列工具面向 Professional REST API：社区版无 API，系统在 `integrations.burp.enabled=false` 下自动降级；激活 Pro 后按使用手册 6.1 配置即可。
+代理转发验证（SOCKS/HTTP，配合 pivot 场景）使用 curl 自带 `-x`，无需安装。`webshell_probe`、`proxy_request`、`browser_verify`、`hydra_wordlist_brute` 均为人工门禁工具，出现在 Host 阶段工具目录；未安装 Playwright 时 `browser_verify` 会返回明确安装提示，不影响其他工具。Burp 系列工具面向 Professional REST API：社区版无 API，系统在 `integrations.burp.enabled=false` 下自动降级；激活 Pro 后按使用手册 6.1 配置即可。
 
 ### 13.6 工具预检
 
