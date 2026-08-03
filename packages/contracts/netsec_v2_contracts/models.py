@@ -82,6 +82,7 @@ class RelationType(StrEnum):
     RESOLVES_TO = "resolves_to"
     CNAME_TO = "cname_to"
     BELONGS_TO_ASN = "belongs_to_asn"
+    BELONGS_TO_DOMAIN = "belongs_to_domain"
     CERTIFICATE_NAMES = "certificate_names"
     REDIRECTS_TO = "redirects_to"
     HOSTS_SERVICE = "hosts_service"

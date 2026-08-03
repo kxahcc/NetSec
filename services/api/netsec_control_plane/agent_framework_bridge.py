@@ -405,6 +405,7 @@ def run_engagement_agent_graph(
     *,
     checkpoint_uri: str = "",
     passive_discovery_bootstrap: Callable[[], None] | None = None,
+    web_surface_bootstrap: Callable[[], None] | None = None,
 ) -> EngagementAgentGraphRunResponse:
     state = build_engagement_agent_framework_state_from_store(
         store,
@@ -425,6 +426,7 @@ def run_engagement_agent_graph(
             actor=request.actor_id,
             reason=request.reason,
             passive_discovery_bootstrap=passive_discovery_bootstrap,
+            web_surface_bootstrap=web_surface_bootstrap,
         )
         handler_dry_run = False
     else:
@@ -674,6 +676,7 @@ def _engagement_graph_production_service_caller(
     actor: str,
     reason: str,
     passive_discovery_bootstrap: Callable[[], None] | None = None,
+    web_surface_bootstrap: Callable[[], None] | None = None,
 ):
     """Return a LangGraph production-plan caller that materializes Runtime tasks.
 
@@ -686,6 +689,7 @@ def _engagement_graph_production_service_caller(
     source_metrics = dict(state.metrics)
     source_warnings = tuple(state.warnings)
     discovery_bootstrap_started: list[bool] = [False]
+    web_surface_bootstrap_started: list[bool] = [False]
 
     def caller(call: AgentGraphServiceCall, global_state: NetSecAgentGlobalState) -> AgentGraphServiceResult:
         specs = _task_specs_for_graph_node(call, global_state, store=store, source_metrics=source_metrics)
@@ -726,6 +730,13 @@ def _engagement_graph_production_service_caller(
                 discovery_bootstrap_started[0] = True
                 try:
                     passive_discovery_bootstrap()
+                except Exception:  # noqa: BLE001 - bootstrap is a best-effort safety net.
+                    pass
+        if call.node_id == "web_surface_assessment" and web_surface_bootstrap is not None:
+            if not web_surface_bootstrap_started[0] and global_state.web_assessment_id is None:
+                web_surface_bootstrap_started[0] = True
+                try:
+                    web_surface_bootstrap()
                 except Exception:  # noqa: BLE001 - bootstrap is a best-effort safety net.
                     pass
 
@@ -1393,6 +1404,8 @@ def _stage1_completion(global_state: NetSecAgentGlobalState) -> tuple[str, str]:
         return "blocked", "Review the Stage 1 failure summary, then retry, narrow scope, change tools, or pause the Mission."
     if stage2_ready or global_state.selected_target_ids or global_state.host_run_ids:
         return "handoff_ready", "Review the Stage 1 summary and choose which eligible targets should enter isolated Host Missions."
+    if global_state.approved_asset_ids and not global_state.web_assessment_id:
+        return "blocked", "Web/API 攻击面评估未完成；检查失败归因并重试 web_surface 节点后再进入交接。"
     if global_state.web_assessment_id or global_state.approved_asset_ids:
         return "completed_without_handoff", "Stage 1 is complete; no current target satisfies the Host handoff criteria."
     return "blocked", "No usable Stage 1 observation was produced; inspect Worker failures and retry discovery."
@@ -1561,10 +1574,18 @@ def _production_service_status(
     if call.node_id == "asset_review":
         return ("completed" if not global_state.candidate_asset_ids else "deferred"), ()
     if call.node_id == "web_surface_assessment":
+        status, failures = _runtime_generation_status(task_records)
         if global_state.web_assessment_id:
-            status, failures = _runtime_generation_status(task_records)
-            return ("completed", ()) if status == "completed" else (status, failures)
-        return _runtime_generation_status(task_records)
+            # A deterministic probe may already have recorded a target-bound
+            # assessment (the safety net behind this node).  That is a real
+            # completion even when the LLM worker generation failed; only keep
+            # the node waiting while workers are still running.
+            if status == "completed":
+                return "completed", ()
+            if status in {"failed", "blocked"}:
+                return "completed", ()
+            return status, failures
+        return status, failures
     if call.node_id == "stage1_summary":
         return "completed", ()
     if call.node_id == "target_selection":

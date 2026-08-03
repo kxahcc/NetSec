@@ -7,6 +7,12 @@ from .normalization import (
     merge_assets,
     normalize_asset_value,
 )
+from .domains import (
+    is_subdomain,
+    normalize_domain,
+    public_suffix,
+    registrable_domain,
+)
 from .boundary import (
     BoundaryAssessment,
     assess_asset_boundary,
@@ -67,6 +73,7 @@ __all__ = [
     "AmassPassiveConnector",
     "DiscoveredAsset",
     "BoundaryAssessment",
+    "is_subdomain",
     "LocalPassiveCommandRunner",
     "LocalWebSurfaceCommandRunner",
     "NucleiSafeTemplatePolicy",
@@ -104,6 +111,9 @@ __all__ = [
     "default_passive_connectors",
     "merge_assets",
     "normalize_asset_value",
+    "normalize_domain",
+    "public_suffix",
+    "registrable_domain",
     "parse_amass_jsonl",
     "parse_subfinder_jsonl",
     "passive_seed_from_scope",

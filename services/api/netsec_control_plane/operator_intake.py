@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from netsec_v2_contracts import AssetType, LayeredQuotas, RiskMode
 from netsec_web_intel_agent import DiscoveredAsset, PassiveDiscoveryProfile, WebSurfaceProbeProfile
+from netsec_web_intel_agent.domains import is_subdomain, registrable_domain
 from netsec_agent_framework import AgentIntakeRoute, AgentIntakeTargetHint, LLMIntakeRouter, route_operator_intake
 
 from .engagements import EngagementCreateRequest
@@ -446,15 +447,33 @@ def _allowed_roots_from_targets(targets: Sequence[OperatorIntakeTarget]) -> tupl
         elif target.target_type == "ip":
             roots.append(f"{target.value}/32")
         elif target.target_type == "url" and target.host:
-            roots.append(target.host)
+            _append_domain_root(roots, target.host)
         elif target.target_type == "root_domain":
-            roots.append(target.value)
+            _append_domain_root(roots, target.value)
     return tuple(_dedupe(roots))
+
+
+def _append_domain_root(roots: list[str], domain: str) -> None:
+    """Append a domain scope root, expanding a subdomain to its parent.
+
+    The explicit host stays in scope and the registrable parent is added so
+    passive discovery (subfinder/amass) and boundary checks cover the actual
+    root domain instead of silently probing only ``www.<domain>``.
+    """
+
+    roots.append(domain)
+    if is_subdomain(domain):
+        parent = registrable_domain(domain)
+        if parent != domain:
+            roots.append(parent)
 
 
 def _fallback_roots_from_message(message: str) -> tuple[str, ...]:
     domains = _extract_domains(message)
-    return tuple(domains[:1])
+    roots: list[str] = []
+    for domain in domains[:1]:
+        _append_domain_root(roots, domain)
+    return tuple(_dedupe(roots))
 
 
 def _split_allowed_roots(roots: Sequence[str]) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
@@ -487,6 +506,15 @@ def _initial_discoveries(targets: Sequence[OperatorIntakeTarget]) -> tuple[Disco
                     risk_flags=("url_path_hint",) if target.path not in {None, "", "/"} else (),
                 )
             )
+            if target.host and is_subdomain(target.host):
+                discoveries.append(
+                    DiscoveredAsset(
+                        asset_type=AssetType.SUBDOMAIN,
+                        value=target.host,
+                        source_id=source_id,
+                        source_type="operator_natural_language",
+                    )
+                )
         elif target.target_type == "ip":
             discoveries.append(
                 DiscoveredAsset(
@@ -508,14 +536,34 @@ def _initial_discoveries(targets: Sequence[OperatorIntakeTarget]) -> tuple[Disco
                 )
             )
         elif target.target_type == "root_domain":
-            discoveries.append(
-                DiscoveredAsset(
-                    asset_type=AssetType.ROOT_DOMAIN,
-                    value=target.value,
-                    source_id=source_id,
-                    source_type="operator_natural_language",
+            if is_subdomain(target.value):
+                discoveries.append(
+                    DiscoveredAsset(
+                        asset_type=AssetType.SUBDOMAIN,
+                        value=target.value,
+                        source_id=source_id,
+                        source_type="operator_natural_language",
+                    )
                 )
-            )
+                parent = registrable_domain(target.value)
+                if parent != target.value:
+                    discoveries.append(
+                        DiscoveredAsset(
+                            asset_type=AssetType.ROOT_DOMAIN,
+                            value=parent,
+                            source_id=source_id,
+                            source_type="operator_scope_expansion",
+                        )
+                    )
+            else:
+                discoveries.append(
+                    DiscoveredAsset(
+                        asset_type=AssetType.ROOT_DOMAIN,
+                        value=target.value,
+                        source_id=source_id,
+                        source_type="operator_natural_language",
+                    )
+                )
     return tuple(_dedupe_discoveries(discoveries))
 
 

@@ -50,6 +50,7 @@ function graphRelationLabel(value: string | null | undefined, L: (keyOrZh: strin
     cname_to: "generated.cnameTo",
     redirects_to: "generated.redirectsTo",
     belongs_to_asn: "generated.belongsToAsn",
+    belongs_to_domain: "generated.belongsToDomain",
     certificate_names: "generated.certificateNames",
   };
   const label = labels[normalized];

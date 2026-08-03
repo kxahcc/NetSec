@@ -16,6 +16,7 @@ from netsec_web_intel_agent import (  # noqa: E402
     ScopeSeedConnector,
     StaticDiscoveryConnector,
     SubfinderConnector,
+    asset_id_for,
     parse_amass_jsonl,
     parse_subfinder_jsonl,
     passive_seed_from_scope,
@@ -174,6 +175,7 @@ def test_passive_discovery_worker_carries_relation_matrix_for_ingested_candidate
 
     assert [discovery.value for discovery in result.discoveries] == ["related.example.test"]
     assert {(relation.relation_type.value, relation.to_asset_id) for relation in result.relations} == {
+        ("belongs_to_domain", asset_id_for(AssetType.ROOT_DOMAIN, "example.test")),
         ("cname_to", "cname:edge.example.net"),
         ("resolves_to", "ip:198.51.100.20"),
     }

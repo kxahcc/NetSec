@@ -450,6 +450,8 @@ _EXPLICIT_RUNTIME_DISPATCH_WORKERS = {
 
 _passive_discovery_bootstrap_lock = threading.Lock()
 _passive_discovery_bootstrap_started: set[str] = set()
+_web_surface_bootstrap_lock = threading.Lock()
+_web_surface_bootstrap_started: set[str] = set()
 
 
 class EngagementResponse(BaseModel):
@@ -4816,6 +4818,9 @@ def create_app(
                 passive_discovery_bootstrap=lambda: _bootstrap_passive_discovery(
                     engagement_id, request.actor_id
                 ),
+                web_surface_bootstrap=lambda: _bootstrap_web_surface_probe(
+                    engagement_id, request.actor_id
+                ),
             )
             materialized_checkpoint_id = (
                 graph_response.graph_run.checkpoints[-1].checkpoint_id
@@ -7297,6 +7302,9 @@ def create_app(
             request,
             checkpoint_uri=_langgraph_checkpoint_uri(active_settings),
             passive_discovery_bootstrap=lambda: _bootstrap_passive_discovery(
+                engagement_id, request.actor_id
+            ),
+            web_surface_bootstrap=lambda: _bootstrap_web_surface_probe(
                 engagement_id, request.actor_id
             ),
         )
@@ -10477,6 +10485,120 @@ def create_app(
         threading.Thread(
             target=_run,
             name=f"passive-bootstrap-{str(engagement_id)[-10:]}",
+            daemon=True,
+        ).start()
+
+    def _bootstrap_web_surface_probe(engagement_id: str, actor: str) -> None:
+        """Run one deterministic Web/API surface probe pass in the background.
+
+        This is the safety net behind the ``web_surface_assessment`` graph
+        node: approved Web/domain assets are probed with the local registry
+        adapters (pd-httpx without tech-detect model download, whatweb, tlsx,
+        wafw00f, cdncheck) and the result is recorded as a target-bound
+        WebAssessmentRecord.  The LLM worker remains the primary path; when it
+        fails its structured-output contract, the recorded assessment still
+        lets Stage 1 complete with real observations instead of an empty skip.
+        """
+
+        with _web_surface_bootstrap_lock:
+            if engagement_id in _web_surface_bootstrap_started:
+                return
+            _web_surface_bootstrap_started.add(engagement_id)
+
+        def _run() -> None:
+            try:
+                active_store.get_engagement(engagement_id)
+                assets = tuple(
+                    asset
+                    for asset in active_store.list_assets(engagement_id)
+                    if asset.status is AssetStatus.APPROVED
+                    and asset.asset_type in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN, AssetType.URL}
+                )
+                if not assets:
+                    # No approved Web/domain assets yet; allow a later graph
+                    # pass to retry once the operator approves candidates.
+                    with _web_surface_bootstrap_lock:
+                        _web_surface_bootstrap_started.discard(engagement_id)
+                    return
+                active_quotas = _active_quotas_for_engagement(active_store, engagement_id)
+                try:
+                    require_quota_available(active_quotas, "http_probe", requested=len(assets))
+                except Exception as exc:  # noqa: BLE001 - record and stop.
+                    active_store.append_event(
+                        engagement_id,
+                        event_type="web_surface.bootstrap_skipped",
+                        actor=actor,
+                        payload={"reason": f"http_probe quota unavailable: {exc}"},
+                    )
+                    return
+                agent_context = _build_agent_context_response(
+                    engagement_id,
+                    AgentContextRequest(
+                        agent_role="web_asset_intelligence",
+                        asset_ids=tuple(asset.asset_id for asset in assets),
+                        explicit_goal="Run non-destructive Web surface assessment for approved assets",
+                        include_untrusted_knowledge=True,
+                        include_expired_knowledge=False,
+                    ),
+                    store=active_store,
+                    model_config_store=active_model_config_store,
+                    skill_registry=active_skill_registry,
+                    knowledge_registry=active_knowledge_registry,
+                    knowledge_sql_store=active_knowledge_sql_store,
+                    knowledge_embedding_provider=active_knowledge_embedding_provider,
+                    knowledge_catalog_store=active_knowledge_catalog_store,
+                    tools_path=active_settings.tools_path,
+                    mcp_servers_path=active_mcp_connector_store.catalog_path(),
+                )
+                runner = LocalWebSurfaceCommandRunner()
+                artifact_store = WebSurfaceArtifactStore()
+                probe_run = WebSurfaceProbeWorker(runner=runner, artifact_store=artifact_store).run(
+                    assets,
+                    profile=WebSurfaceProbeProfile(dry_run=False),
+                    agent_context=agent_context.model_dump(mode="json"),
+                )
+                assessed_asset_ids = _successful_web_surface_asset_ids(probe_run)
+                assessment, event = _record_web_surface_probe_assessment(
+                    store=active_store,
+                    engagement_id=engagement_id,
+                    requested_asset_ids=tuple(asset.asset_id for asset in assets),
+                    assessed_asset_ids=assessed_asset_ids,
+                    probe_run=probe_run,
+                    agent_context=agent_context,
+                    actor=actor,
+                )
+                _append_web_repair_action_candidates(
+                    store=active_store,
+                    engagement_id=engagement_id,
+                    actor="agent_action_planner",
+                    probe_run=probe_run,
+                )
+                active_store.append_event(
+                    engagement_id,
+                    event_type="web_surface.bootstrap_completed",
+                    actor=actor,
+                    payload={
+                        "run_id": probe_run.run_id,
+                        "assessment_event_id": event.event_id,
+                        "requested_asset_count": len(assets),
+                        "assessed_asset_count": len(assessed_asset_ids),
+                        "failed_command_count": len(probe_run.command_failures),
+                    },
+                )
+            except Exception as exc:  # noqa: BLE001 - best-effort safety net.
+                try:
+                    active_store.append_event(
+                        engagement_id,
+                        event_type="web_surface.bootstrap_failed",
+                        actor=actor,
+                        payload={"error": str(exc)[:1600]},
+                    )
+                except Exception:  # noqa: BLE001 - never raise from a bootstrap.
+                    return
+
+        threading.Thread(
+            target=_run,
+            name=f"web-surface-bootstrap-{str(engagement_id)[-10:]}",
             daemon=True,
         ).start()
 

@@ -91,6 +91,7 @@ class WebSurfaceProbeProfile(BaseModel):
     dry_run: bool = True
     max_assets: int | None = Field(default=None, ge=0)
     include_httpx: bool = True
+    httpx_tech_detect: bool = False
     include_tlsx: bool = True
     include_wafw00f: bool = True
     include_cdncheck: bool = True
@@ -1568,7 +1569,17 @@ def _commands_for_asset(
             yield WebSurfaceProbeCommand(
                 tool_name="httpx",
                 asset_id=asset.asset_id,
-                argv=("pd-httpx", "-u", url, "-json", "-silent", "-title", "-tech-detect", "-status-code", "-location"),
+                argv=(
+                    "pd-httpx",
+                    "-u",
+                    url,
+                    "-json",
+                    "-silent",
+                    "-title",
+                    "-td=true" if profile.httpx_tech_detect else "-td=false",
+                    "-status-code",
+                    "-location",
+                ),
                 evidence_hint=f"web-surface://{asset.asset_id}/httpx/{url}",
             )
     if profile.include_tlsx and host and _tool_enabled("tlsx", selected):

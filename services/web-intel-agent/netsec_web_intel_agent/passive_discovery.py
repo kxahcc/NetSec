@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from netsec_v2_contracts import AssetRelation, AssetType, RelationType, ScopePolicySnapshot
 
+from .domains import is_subdomain, registrable_domain
 from .normalization import DiscoveredAsset, asset_id_for, normalize_asset_value
 
 
@@ -18,6 +19,7 @@ class PassiveDiscoverySeed(BaseModel):
 
     scope_snapshot_id: str = Field(min_length=1)
     root_domains: tuple[str, ...] = Field(default_factory=tuple)
+    discovery_root_domains: tuple[str, ...] = Field(default_factory=tuple)
     cidrs: tuple[str, ...] = Field(default_factory=tuple)
     asns: tuple[str, ...] = Field(default_factory=tuple)
 
@@ -103,16 +105,29 @@ class ScopeSeedConnector:
         if not profile.include_scope_seeds:
             return PassiveDiscoveryConnectorResult(connector_name=self.name)
         discoveries: list[DiscoveredAsset] = []
+        relations: list[AssetRelation] = []
         source_id = f"scope:{seed.scope_snapshot_id}"
         for domain in seed.root_domains:
+            asset_type = AssetType.SUBDOMAIN if is_subdomain(domain) else AssetType.ROOT_DOMAIN
             discoveries.append(
                 DiscoveredAsset(
-                    asset_type=AssetType.ROOT_DOMAIN,
+                    asset_type=asset_type,
                     value=domain,
                     source_id=source_id,
                     source_type=self.name,
                 )
             )
+            if asset_type is AssetType.SUBDOMAIN:
+                parent = registrable_domain(domain)
+                if parent != domain:
+                    relations.append(
+                        _passive_relation(
+                            asset_id_for(AssetType.SUBDOMAIN, domain),
+                            RelationType.BELONGS_TO_DOMAIN,
+                            asset_id_for(AssetType.ROOT_DOMAIN, parent),
+                            confidence=0.95,
+                        )
+                    )
         for cidr in seed.cidrs:
             discoveries.append(
                 DiscoveredAsset(
@@ -131,7 +146,11 @@ class ScopeSeedConnector:
                     source_type=self.name,
                 )
             )
-        return PassiveDiscoveryConnectorResult(connector_name=self.name, discoveries=tuple(discoveries))
+        return PassiveDiscoveryConnectorResult(
+            connector_name=self.name,
+            discoveries=tuple(discoveries),
+            relations=tuple(_deduplicate_relations(relations)),
+        )
 
 
 class StaticDiscoveryConnector:
@@ -170,7 +189,8 @@ class SubfinderConnector:
         profile: PassiveDiscoveryProfile,
         runner: PassiveCommandRunner | None = None,
     ) -> PassiveDiscoveryConnectorResult:
-        commands = tuple(_subfinder_command(domain) for domain in seed.root_domains)
+        discovery_domains = seed.discovery_root_domains or seed.root_domains
+        commands = tuple(_subfinder_command(domain) for domain in discovery_domains)
         if profile.dry_run:
             return PassiveDiscoveryConnectorResult(connector_name=self.name, planned_commands=commands)
         if runner is None:
@@ -207,7 +227,8 @@ class AmassPassiveConnector:
         profile: PassiveDiscoveryProfile,
         runner: PassiveCommandRunner | None = None,
     ) -> PassiveDiscoveryConnectorResult:
-        commands = tuple(_amass_passive_command(domain) for domain in seed.root_domains)
+        discovery_domains = seed.discovery_root_domains or seed.root_domains
+        commands = tuple(_amass_passive_command(domain) for domain in discovery_domains)
         if profile.dry_run:
             return PassiveDiscoveryConnectorResult(connector_name=self.name, planned_commands=commands)
         if runner is None:
@@ -302,6 +323,7 @@ def default_passive_connectors() -> tuple[PassiveDiscoveryConnector, ...]:
 
 def passive_seed_from_scope(scope_snapshot: ScopePolicySnapshot) -> PassiveDiscoverySeed:
     domains: list[str] = []
+    discovery_domains: list[str] = []
     cidrs: list[str] = []
     asns: list[str] = []
     for root in scope_snapshot.allowed_roots:
@@ -311,10 +333,20 @@ def passive_seed_from_scope(scope_snapshot: ScopePolicySnapshot) -> PassiveDisco
         if _looks_like_cidr(root):
             cidrs.append(normalize_asset_value(AssetType.CIDR, root))
             continue
-        domains.append(normalize_asset_value(AssetType.ROOT_DOMAIN, root))
+        normalized = normalize_asset_value(AssetType.ROOT_DOMAIN, root)
+        domains.append(normalized)
+        # When the operator scoped a specific host (e.g. www.nwafu.edu.cn),
+        # passive enumeration still needs the registrable parent
+        # (nwafu.edu.cn) as the discovery root.  The host itself remains a
+        # scope seed so the asset graph keeps the exact operator entry point.
+        discovery_domains.append(
+            registrable_domain(normalized) if is_subdomain(normalized) else normalized
+        )
+    root_domains = tuple(sorted(set((*domains, *discovery_domains))))
     return PassiveDiscoverySeed(
         scope_snapshot_id=scope_snapshot.snapshot_id,
-        root_domains=tuple(sorted(set(domains))),
+        root_domains=root_domains,
+        discovery_root_domains=tuple(sorted(set(discovery_domains))),
         cidrs=tuple(sorted(set(cidrs))),
         asns=tuple(sorted(set(asns))),
     )
@@ -413,6 +445,16 @@ def _passive_relations_for_host(host: str, document: object) -> tuple[AssetRelat
         return ()
     from_asset_id = asset_id_for(AssetType.SUBDOMAIN, normalized_host)
     relations: list[AssetRelation] = []
+    parent = registrable_domain(normalized_host)
+    if parent != normalized_host:
+        relations.append(
+            _passive_relation(
+                from_asset_id,
+                RelationType.BELONGS_TO_DOMAIN,
+                asset_id_for(AssetType.ROOT_DOMAIN, parent),
+                confidence=0.95,
+            )
+        )
     for ip_value in _extract_ip_values(document):
         relations.append(
             _passive_relation(
