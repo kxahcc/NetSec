@@ -19,6 +19,7 @@ export interface Asset {
   status: string;
   ownership_confidence: string;
   risk_flags: string[];
+  web_coverage?: string | null;
   sources?: SourceReference[];
   scope_snapshot_id?: string | null;
   approved_at?: string | null;

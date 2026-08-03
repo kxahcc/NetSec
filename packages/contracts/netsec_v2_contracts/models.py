@@ -228,7 +228,7 @@ class ToolResourceReadMode(StrEnum):
 class LayeredQuotas(ContractModel):
     passive_candidates: int = Field(default=10_000, ge=0)
     dns_verification: int = Field(default=5_000, ge=0)
-    http_probe: int = Field(default=500, ge=0)
+    http_probe: int = Field(default=2000, ge=0)
     port_scan: int = Field(default=100, ge=0)
     deep_test_targets: int = Field(default=5, ge=0)
     auto_approve_candidates: bool = Field(default=True)
@@ -291,6 +291,10 @@ class Asset(ContractModel):
     sources: tuple[SourceReference, ...] = Field(default_factory=tuple)
     scope_snapshot_id: str | None = None
     approved_at: datetime | None = None
+    # Stage 1 web coverage state: "uncovered" | "probing" | "live" |
+    # "waf_blocked" | "no_response" | "assessed". Set by the deterministic
+    # probe/assessment pipeline; informational, not a vulnerability verdict.
+    web_coverage: str | None = None
 
     @model_validator(mode="after")
     def validate_approval_binding(self) -> Asset:

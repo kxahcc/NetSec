@@ -710,6 +710,9 @@ export interface FlowStateResponse {
   blockers: string[];
   recommended_actions: string[];
   metrics: Record<string, string | number | boolean>;
+  web_coverage: Record<string, number>;
+  web_coverage_summary: string;
+  discovery_warnings: string[];
   steps: FlowStateStep[];
 }
 

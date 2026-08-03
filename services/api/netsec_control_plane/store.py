@@ -128,6 +128,14 @@ class ControlPlaneStore(Protocol):
 
     def get_asset(self, engagement_id: str, asset_id: str) -> Asset: ...
 
+    def update_asset_web_coverage(
+        self,
+        engagement_id: str,
+        coverage: dict[str, str],
+        *,
+        actor_id: str,
+    ) -> None: ...
+
     def approve_assets(
         self,
         engagement_id: str,
@@ -342,6 +350,28 @@ class InMemoryControlPlaneStore:
         if asset is None:
             raise ContractViolation(f"unknown asset {asset_id}")
         return asset
+
+    def update_asset_web_coverage(
+        self,
+        engagement_id: str,
+        coverage: dict[str, str],
+        *,
+        actor_id: str,
+    ) -> None:
+        self.get_engagement(engagement_id)
+        if not coverage:
+            return
+        for asset_id, status in coverage.items():
+            asset = self._assets[engagement_id].get(asset_id)
+            if asset is None:
+                continue
+            self._assets[engagement_id][asset_id] = asset.model_copy(update={"web_coverage": status})
+        self.append_event(
+            engagement_id,
+            event_type="assets.web_coverage_updated",
+            actor=actor_id,
+            payload={"coverage": dict(coverage)},
+        )
 
     def approve_assets(
         self,

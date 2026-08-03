@@ -1,10 +1,11 @@
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { Alert, Button, Checkbox, Form, Input, Select, Space } from "antd";
 import { CheckOutlined } from "@ant-design/icons";
 import { AdvancedSection, WorkspaceOverview } from "../../components/product-workspace";
 import { Stage1ResultDetails } from "../../components/agent-execution-details";
 import { Badge, Empty, Panel } from "../../components/ui";
+import { api } from "../../api";
 import type { Asset, AssetGraphResponse, FlowStateResponse, HostRunRecord, WebAssessmentResponse, WebSurfaceProbeResponse } from "../../types";
 import { attentionLevel, assetAttentionScore, type AttentionLevel } from "../../asset-risk";
 import { compact } from "../../ui-format";
@@ -18,9 +19,20 @@ type AssetFormState = {
 
 type RunAction = (action: () => Promise<unknown> | unknown, label?: string) => void;
 
+type Stage1RecommendationItem = {
+  asset_id: string;
+  value: string;
+  asset_type: string;
+  attention_score: number;
+  attention_level: string;
+  live_service_count: number;
+  reasons: string[];
+};
+
 export function AssetsPage({
   L,
   t,
+  engagementId,
   assets,
   assetGraph,
   selectedAssetIds,
@@ -50,6 +62,7 @@ export function AssetsPage({
 }: {
   L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
   t: (key: string) => string;
+  engagementId: string | null;
   assets: Asset[];
   assetGraph: AssetGraphResponse | null;
   selectedAssetIds: string[];
@@ -203,6 +216,45 @@ export function AssetsPage({
     filteredAssetIds.length && filteredAssetIds.every((assetId) => selectedAssetIds.includes(assetId)),
   );
   const someFilteredSelected = filteredAssetIds.some((assetId) => selectedAssetIds.includes(assetId));
+  const [recommendations, setRecommendations] = useState<Stage1RecommendationItem[]>([]);
+  useEffect(() => {
+    if (!engagementId) {
+      setRecommendations([]);
+      return;
+    }
+    let cancelled = false;
+    (api.stage1Recommendations(engagementId) as Promise<{ recommendations?: Stage1RecommendationItem[] }>)
+      .then((payload) => {
+        if (!cancelled && payload && Array.isArray(payload.recommendations)) {
+          setRecommendations(payload.recommendations);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setRecommendations([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [engagementId, assets.length]);
+  const coverageCounts = {
+    live: 0,
+    no_response: 0,
+    waf_blocked: 0,
+    uncovered: 0,
+    assessed: 0,
+    probing: 0,
+  };
+  for (const asset of assets) {
+    const status = asset.web_coverage || "uncovered";
+    if (status in coverageCounts) {
+      coverageCounts[status as keyof typeof coverageCounts] += 1;
+    }
+  }
+  const coverageSummary = String(
+    flowState?.web_coverage_summary ||
+      `live ${coverageCounts.live} / no_response ${coverageCounts.no_response} / waf_blocked ${coverageCounts.waf_blocked} / uncovered ${coverageCounts.uncovered}`,
+  );
+  const discoveryWarnings = flowState?.discovery_warnings || [];
 
   return (
     <>
@@ -248,6 +300,19 @@ export function AssetsPage({
               <strong>{step.label}</strong>
             </div>
           ))}
+        </div>
+        <div className="pipeline-status-strip">
+          <span>
+            {L("generated.pipelinePhase")}: {flowState?.current_phase || "-"}
+          </span>
+          <span>
+            {L("generated.coverage")}: {coverageSummary}
+          </span>
+          {discoveryWarnings.length ? (
+            <span className="pipeline-warning">
+              {L("generated.discoveryWarnings")}: {discoveryWarnings.slice(0, 3).join("；")}
+            </span>
+          ) : null}
         </div>
       </Panel>
 
@@ -382,6 +447,41 @@ export function AssetsPage({
         </div>
       </Panel>
 
+      <Panel title={L("generated.stage1Recommendations")} eyebrow="Stage 2 guidance" span="span-12">
+        {recommendations.length ? (
+          <div className="recommendation-list">
+            {recommendations.map((recommendation) => (
+              <span className="recommendation-chip" key={recommendation.asset_id}>
+                <strong>{compact(recommendation.value, 44)}</strong>
+                <Badge tone={recommendation.attention_score >= 4 ? "danger" : recommendation.attention_score >= 2 ? "warn" : "ok"}>
+                  {recommendation.attention_score >= 4
+                    ? L("generated.riskHigh")
+                    : recommendation.attention_score >= 2
+                      ? L("generated.riskMedium")
+                      : L("generated.riskLow")}
+                  {" · "}
+                  {recommendation.attention_score}
+                </Badge>
+                {recommendation.live_service_count ? (
+                  <Badge tone="ok">{L("generated.alive")} × {recommendation.live_service_count}</Badge>
+                ) : null}
+                <span className="recommendation-reasons">
+                  {recommendation.reasons.slice(0, 4).map((reason) => recommendationReasonLabel(reason, L)).join(" · ")}
+                </span>
+              </span>
+            ))}
+            <Button
+              type="primary"
+              onClick={() => selectAssets(recommendations.map((recommendation) => recommendation.asset_id))}
+            >
+              {L("generated.selectRecommendedTargets", { value1: recommendations.length })}
+            </Button>
+          </div>
+        ) : (
+          <Empty>{L("generated.noStage1RecommendationsYet")}</Empty>
+        )}
+      </Panel>
+
       <Panel title={L("generated.assets.476cac07")} eyebrow="Inventory" span="span-12">
         <div className="asset-selection-bar">
           <span className="muted">
@@ -493,6 +593,7 @@ export function AssetsPage({
                 <th>{L("generated.type.169e5ba6")}</th>
                 <th>{L("generated.status")}</th>
                 <th>{L("generated.attention")}</th>
+                <th>{L("generated.webCoverage")}</th>
                 <th>{L("generated.sources")}</th>
                 <th>{L("generated.ownership.4a6ed0c0")}</th>
                 <th>{L("generated.risk")}</th>
@@ -538,6 +639,7 @@ export function AssetsPage({
                           {attentionScore}
                         </Badge>
                       </td>
+                      <td>{webCoverageLabel(asset.web_coverage || "uncovered", L)}</td>
                       <td>{assetSourceSummary(asset, L)}</td>
                       <td>{ownershipLabel(asset.ownership_confidence, L)}</td>
                       <td>{asset.risk_flags?.slice(0, 3).map((flag) => riskFlagLabel(flag, L)).join(" / ") || "-"}</td>
@@ -563,7 +665,7 @@ export function AssetsPage({
                     </tr>
                     {expanded ? (
                       <tr className="asset-mapping-detail-row">
-                        <td colSpan={9}>
+                        <td colSpan={10}>
                           <AssetMappingDetails
                             asset={asset}
                             assetGraph={assetGraph}
@@ -580,12 +682,12 @@ export function AssetsPage({
               })}
               {!assets.length ? (
                 <tr>
-                  <td colSpan={9}>{L("generated.noAssetsYetStartFromTheCockpitOrRunPassiveDiscovery")}</td>
+                  <td colSpan={10}>{L("generated.noAssetsYetStartFromTheCockpitOrRunPassiveDiscovery")}</td>
                 </tr>
               ) : null}
               {assets.length && !filteredAssets.length ? (
                 <tr>
-                  <td colSpan={9}>{L("generated.noAssetsMatchFilter")}</td>
+                  <td colSpan={10}>{L("generated.noAssetsMatchFilter")}</td>
                 </tr>
               ) : null}
             </tbody>
@@ -712,6 +814,39 @@ function AssetMappingDetails({
       </div>
     </div>
   );
+}
+
+function webCoverageLabel(
+  status: string,
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+): string {
+  const labels: Record<string, string> = {
+    live: L("generated.coverageLive"),
+    waf_blocked: L("generated.coverageWafBlocked"),
+    no_response: L("generated.coverageNoResponse"),
+    assessed: L("generated.coverageAssessed"),
+    probing: L("generated.coverageProbing"),
+    uncovered: L("generated.coverageUncovered"),
+  };
+  return labels[status] || L("generated.coverageUncovered");
+}
+
+function recommendationReasonLabel(
+  reason: string,
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+): string {
+  if (reason.startsWith("risk_flag:")) {
+    const flag = reason.slice("risk_flag:".length);
+    return riskFlagLabel(flag, L);
+  }
+  const labels: Record<string, string> = {
+    live_http: L("generated.reasonLiveHttp"),
+    login_surface: L("generated.reasonLoginSurface"),
+    api_surface: L("generated.reasonApiSurface"),
+    admin_surface: L("generated.reasonAdminSurface"),
+    upload_surface: L("generated.reasonUploadSurface"),
+  };
+  return labels[reason] || reason.replace(/_/g, " ");
 }
 
 function stageActionTitle(

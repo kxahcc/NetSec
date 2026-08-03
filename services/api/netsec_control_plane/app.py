@@ -452,7 +452,9 @@ _passive_discovery_bootstrap_lock = threading.Lock()
 _passive_discovery_bootstrap_started: set[str] = set()
 _web_surface_bootstrap_lock = threading.Lock()
 _web_surface_probe_last_attempt: dict[str, float] = {}
+_web_surface_probe_attempted: dict[str, set[str]] = {}
 _WEB_SURFACE_PROBE_COOLDOWN_SECONDS = 120.0
+_WEB_SURFACE_PROBE_CHUNK_SIZE = 200
 
 
 class EngagementResponse(BaseModel):
@@ -560,6 +562,26 @@ class AssetGraphResponse(BaseModel):
     engagement_id: str
     nodes: tuple[AssetGraphNode, ...]
     edges: tuple[AssetGraphEdge, ...]
+
+
+class Stage1Recommendation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    asset_id: str = Field(min_length=1)
+    value: str = Field(min_length=1)
+    asset_type: str = Field(min_length=1)
+    attention_score: int = Field(ge=0)
+    attention_level: Literal["low", "mid", "high"]
+    live_service_count: int = Field(default=0, ge=0)
+    reasons: tuple[str, ...] = Field(default_factory=tuple)
+
+
+class Stage1RecommendationResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str = Field(min_length=1)
+    recommendations: tuple[Stage1Recommendation, ...] = Field(default_factory=tuple)
+    generated_at: datetime
 
 
 class AssetIdsRequest(BaseModel):
@@ -1465,6 +1487,9 @@ class FlowStateResponse(BaseModel):
     blockers: tuple[str, ...] = Field(default_factory=tuple)
     recommended_actions: tuple[str, ...] = Field(default_factory=tuple)
     metrics: dict[str, int | bool | str] = Field(default_factory=dict)
+    web_coverage: dict[str, int] = Field(default_factory=dict)
+    web_coverage_summary: str = ""
+    discovery_warnings: tuple[str, ...] = Field(default_factory=tuple)
     steps: tuple[FlowStateStep, ...] = Field(default_factory=tuple)
 
 
@@ -6043,6 +6068,17 @@ def create_app(
                 "evidence_count": len(assessment.evidence_refs),
             },
         )
+        try:
+            active_store.update_asset_web_coverage(
+                engagement_id,
+                _derive_asset_web_coverage(
+                    active_store.list_assets(engagement_id),
+                    assessment,
+                ),
+                actor_id=request.actor_id,
+            )
+        except Exception:  # noqa: BLE001 - coverage is best-effort metadata.
+            pass
         return tuple([*web_events, assessed_event, committed])
 
     def _process_skill_intelligence_report(
@@ -8124,6 +8160,11 @@ def create_app(
             assessment=active_store.get_web_assessment(engagement_id),
             events=active_store.list_events(engagement_id),
         )
+
+    @app.get("/engagements/{engagement_id}/stage1/recommendations", response_model=Stage1RecommendationResponse)
+    def get_stage1_recommendations(engagement_id: str) -> Stage1RecommendationResponse:
+        active_store.get_engagement(engagement_id)
+        return _build_stage1_recommendations(active_store, engagement_id)
 
     @app.post("/engagements/{engagement_id}/assets:approve", response_model=AssetApprovalResponse)
     def approve_assets(engagement_id: str, request: AssetIdsRequest) -> AssetApprovalResponse:
@@ -10553,20 +10594,22 @@ def create_app(
                     asset
                     for asset in approved_web_assets
                     if asset.asset_id not in covered_asset_ids
+                    and asset.asset_id not in _web_surface_probe_attempted.get(engagement_id, ())
                 )
                 if not assets:
                     return
-                active_quotas = _active_quotas_for_engagement(active_store, engagement_id)
-                try:
-                    require_quota_available(active_quotas, "http_probe", requested=len(assets))
-                except Exception as exc:  # noqa: BLE001 - record and stop.
-                    active_store.append_event(
-                        engagement_id,
-                        event_type="web_surface.bootstrap_skipped",
-                        actor=actor,
-                        payload={"reason": f"http_probe quota unavailable: {exc}"},
+                with _web_surface_bootstrap_lock:
+                    _web_surface_probe_attempted.setdefault(engagement_id, set()).update(
+                        asset.asset_id for asset in assets
                     )
-                    return
+                # Priority: risk-flagged assets first, then deterministic
+                # ordering; large scopes are processed in chunks so each chunk
+                # records its assessment before the next one starts.
+                priority_assets = tuple(sorted(assets, key=lambda item: (-len(item.risk_flags), item.value)))
+                chunks = tuple(
+                    priority_assets[index : index + _WEB_SURFACE_PROBE_CHUNK_SIZE]
+                    for index in range(0, len(priority_assets), _WEB_SURFACE_PROBE_CHUNK_SIZE)
+                )
                 agent_context = _build_agent_context_response(
                     engagement_id,
                     AgentContextRequest(
@@ -10588,39 +10631,74 @@ def create_app(
                 )
                 runner = LocalWebSurfaceCommandRunner()
                 artifact_store = WebSurfaceArtifactStore()
-                probe_run = WebSurfaceProbeWorker(runner=runner, artifact_store=artifact_store).run(
-                    assets,
-                    profile=WebSurfaceProbeProfile(dry_run=False),
-                    agent_context=agent_context.model_dump(mode="json"),
-                )
-                assessed_asset_ids = _successful_web_surface_asset_ids(probe_run)
-                assessment, event = _record_web_surface_probe_assessment(
-                    store=active_store,
-                    engagement_id=engagement_id,
-                    requested_asset_ids=tuple(asset.asset_id for asset in assets),
-                    assessed_asset_ids=assessed_asset_ids,
-                    probe_run=probe_run,
-                    agent_context=agent_context,
-                    actor=actor,
-                )
-                _append_web_repair_action_candidates(
-                    store=active_store,
-                    engagement_id=engagement_id,
-                    actor="agent_action_planner",
-                    probe_run=probe_run,
-                )
+                total_requested = 0
+                total_assessed = 0
+                total_failures = 0
+                last_event_id = ""
+                for chunk in chunks:
+                    probe_run = WebSurfaceProbeWorker(runner=runner, artifact_store=artifact_store).run(
+                        chunk,
+                        # First pass is liveness/status/title only so large
+                        # scopes finish in bounded time; TLS/WAF/CDN depth stays
+                        # available through per-asset or selected probes.
+                        profile=WebSurfaceProbeProfile(
+                            dry_run=False,
+                            include_tlsx=False,
+                            include_wafw00f=False,
+                            include_cdncheck=False,
+                            include_httpx=True,
+                        ),
+                        agent_context=agent_context.model_dump(mode="json"),
+                    )
+                    assessed_asset_ids = _successful_web_surface_asset_ids(probe_run)
+                    assessment, event = _record_web_surface_probe_assessment(
+                        store=active_store,
+                        engagement_id=engagement_id,
+                        requested_asset_ids=tuple(asset.asset_id for asset in chunk),
+                        assessed_asset_ids=assessed_asset_ids,
+                        probe_run=probe_run,
+                        agent_context=agent_context,
+                        actor=actor,
+                    )
+                    _append_web_repair_action_candidates(
+                        store=active_store,
+                        engagement_id=engagement_id,
+                        actor="agent_action_planner",
+                        probe_run=probe_run,
+                    )
+                    total_requested += len(chunk)
+                    total_assessed += len(assessed_asset_ids)
+                    total_failures += len(probe_run.command_failures)
+                    last_event_id = event.event_id
                 active_store.append_event(
                     engagement_id,
                     event_type="web_surface.bootstrap_completed",
                     actor=actor,
                     payload={
-                        "run_id": probe_run.run_id,
-                        "assessment_event_id": event.event_id,
-                        "requested_asset_count": len(assets),
-                        "assessed_asset_count": len(assessed_asset_ids),
-                        "failed_command_count": len(probe_run.command_failures),
+                        "chunk_count": len(chunks),
+                        "requested_asset_count": total_requested,
+                        "assessed_asset_count": total_assessed,
+                        "failed_command_count": total_failures,
+                        "assessment_event_id": last_event_id,
                     },
                 )
+                # The deterministic pass just produced real coverage; ask the
+                # authoritative graph to re-evaluate the node so Stage 1 can
+                # continue to summary/handoff instead of waiting for another
+                # worker-triggered graph pass.
+                try:
+                    _execute_engagement_agent_graph(
+                        engagement_id,
+                        EngagementAgentGraphRunRequest(
+                            actor_id=actor,
+                            max_nodes=24,
+                            require_langgraph=True,
+                            handler_mode="production_plan",
+                            reason="continue authoritative graph after deterministic Web surface coverage",
+                        ),
+                    )
+                except Exception:  # noqa: BLE001 - best-effort continuation.
+                    pass
             except Exception as exc:  # noqa: BLE001 - best-effort safety net.
                 try:
                     active_store.append_event(
@@ -10642,6 +10720,21 @@ def create_app(
     def run_web_surface_probe(engagement_id: str, request: WebSurfaceProbeRequest) -> WebSurfaceProbeResponse:
         record = active_store.get_engagement(engagement_id)
         active_quotas = _active_quotas_for_engagement(active_store, engagement_id)
+        if active_quotas.http_probe < len(request.asset_ids):
+            # An explicit operator probe is an unambiguous intent to cover this
+            # asset set; raise the http_probe allowance instead of failing the
+            # whole pipeline on a default quota.
+            raised_quotas = active_quotas.model_copy(update={"http_probe": len(request.asset_ids)})
+            active_store.adjust_quotas(
+                engagement_id,
+                raised_quotas,
+                actor_id=request.actor_id,
+                reason=(
+                    f"operator requested Web surface probe for {len(request.asset_ids)} assets; "
+                    "auto-raised http_probe quota from {active_quotas.http_probe}"
+                ),
+            )
+            active_quotas = raised_quotas
         require_quota_available(active_quotas, "http_probe", requested=len(request.asset_ids))
         selected_tools = set(request.profile.tool_names)
         naabu_selected = request.profile.include_naabu and (not selected_tools or "naabu" in selected_tools)
@@ -19573,6 +19666,154 @@ def _successful_web_surface_asset_ids(probe_run: WebSurfaceProbeRunResult) -> tu
     )
 
 
+def _derive_asset_web_coverage(
+    assets: Iterable[Asset],
+    assessment: WebAssessmentRecord | None,
+    *,
+    probe_run: WebSurfaceProbeRunResult | None = None,
+) -> dict[str, str]:
+    """Map approved Web/domain assets to a per-asset Stage 1 coverage status.
+
+    Status values: live (observed HTTP service), waf_blocked (challenge page /
+    WAF-class failure), no_response (attempted but no live observation),
+    uncovered (approved but not yet probed).  The map is informational and
+    drives progress display and chunked re-probing, never a vulnerability
+    verdict.
+    """
+
+    observations = assessment.web_surface.service_observations if assessment is not None else ()
+    assessed_ids = set(assessment.asset_ids) if assessment is not None else set()
+    failed_by_asset: dict[str, tuple[str, ...]] = {}
+    if probe_run is not None:
+        for result in probe_run.asset_results:
+            reasons = tuple(
+                str(f.failure_category or f.failure_reason or "").lower()
+                for f in result.command_failures
+            )
+            if reasons:
+                failed_by_asset[result.asset_id] = reasons
+    coverage: dict[str, str] = {}
+    for asset in assets:
+        if asset.asset_type not in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN, AssetType.URL}:
+            continue
+        value = asset.value.lower()
+        matched = tuple(
+            obs
+            for obs in observations
+            if str(obs.host or "").lower() == value or value in str(obs.url or "").lower()
+        )
+        if matched:
+            if any(obs.status_code == 202 and not obs.technologies for obs in matched):
+                coverage[asset.asset_id] = "waf_blocked"
+            else:
+                coverage[asset.asset_id] = "live"
+            continue
+        reasons = failed_by_asset.get(asset.asset_id, ())
+        if any("waf" in reason or "challenge" in reason or "202" in reason for reason in reasons):
+            coverage[asset.asset_id] = "waf_blocked"
+        elif asset.asset_id in assessed_ids or reasons:
+            coverage[asset.asset_id] = "no_response"
+        else:
+            coverage[asset.asset_id] = "uncovered"
+    return coverage
+
+
+def _asset_attention_score(asset: Asset) -> int:
+    """Backend twin of the frontend attention heuristic (low 0-1 / mid 2-3 / high >=4)."""
+
+    flags = set(asset.risk_flags)
+    score = 0
+    if "waf" in flags:
+        score += 2
+    if "shared_ip" in flags:
+        score += 2
+    if "third_party_saas" in flags:
+        score += 2
+    if "cdn" in flags:
+        score += 1
+    if "cloud_shared_infra" in flags:
+        score += 1
+    if "wildcard_dns" in flags:
+        score += 1
+    if "direct_ip_scope" in flags:
+        score += 1
+    if "email_delegation_netease" in flags:
+        score += 1
+    if "probe_inconclusive" in flags:
+        score += 1
+    if asset.ownership_confidence.value in {"low", "unknown"}:
+        score += 1
+    return score
+
+
+def _build_stage1_recommendations(
+    store: ControlPlaneStore,
+    engagement_id: str,
+) -> Stage1RecommendationResponse:
+    assets = tuple(
+        asset
+        for asset in store.list_assets(engagement_id)
+        if asset.status is AssetStatus.APPROVED
+        and asset.asset_type in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN, AssetType.URL}
+    )
+    assessment = store.get_web_assessment(engagement_id)
+    observations = assessment.web_surface.service_observations if assessment is not None else ()
+    live_by_asset: dict[str, int] = {}
+    surface_hints_by_asset: dict[str, set[str]] = {}
+    for observation in observations:
+        host = str(observation.host or "").lower()
+        url = str(observation.url or "").lower()
+        for asset in assets:
+            value = asset.value.lower()
+            if value == host or value in url:
+                live_by_asset[asset.asset_id] = live_by_asset.get(asset.asset_id, 0) + 1
+                lowered_url = url or f"{observation.scheme or 'http'}://{host}"
+                if any(token in lowered_url for token in ("login", "signin", "sso", "auth")):
+                    surface_hints_by_asset.setdefault(asset.asset_id, set()).add("login_surface")
+                if any(token in lowered_url for token in ("/api", "swagger", "graphql", "openapi")):
+                    surface_hints_by_asset.setdefault(asset.asset_id, set()).add("api_surface")
+                if any(token in lowered_url for token in ("admin", "manage", "console")):
+                    surface_hints_by_asset.setdefault(asset.asset_id, set()).add("admin_surface")
+                if any(token in lowered_url for token in ("upload", "attach", "file")):
+                    surface_hints_by_asset.setdefault(asset.asset_id, set()).add("upload_surface")
+    rows: list[tuple[int, int, str, Asset, set[str]]] = []
+    for asset in assets:
+        score = _asset_attention_score(asset)
+        live = live_by_asset.get(asset.asset_id, 0)
+        if live == 0:
+            continue
+        rows.append((score, live, asset.value, asset, surface_hints_by_asset.get(asset.asset_id, set())))
+    rows.sort(key=lambda row: (-row[0], -row[1], row[2]))
+    recommendations = tuple(
+        Stage1Recommendation(
+            asset_id=row[3].asset_id,
+            value=row[3].value,
+            asset_type=row[3].asset_type.value,
+            attention_score=row[0],
+            attention_level="high" if row[0] >= 4 else "mid" if row[0] >= 2 else "low",
+            live_service_count=row[1],
+            reasons=tuple(
+                reason
+                for reason in (
+                    *(
+                        f"risk_flag:{flag}"
+                        for flag in sorted(row[3].risk_flags)[:3]
+                    ),
+                    "live_http" if row[1] else "",
+                    *sorted(row[4]),
+                )
+                if reason
+            ),
+        )
+        for row in rows[:10]
+    )
+    return Stage1RecommendationResponse(
+        engagement_id=engagement_id,
+        recommendations=recommendations,
+        generated_at=datetime.now(timezone.utc),
+    )
+
+
 def _successful_web_surface_evidence_refs(
     probe_run: WebSurfaceProbeRunResult,
 ) -> tuple[EvidenceReference, ...]:
@@ -19643,7 +19884,21 @@ def _record_web_surface_probe_assessment(
             run_id=probe_run.run_id,
             payload=payload,
         )
-        return existing or WebAssessmentRecord(engagement_id=engagement_id), event
+        base_assessment = existing or WebAssessmentRecord(engagement_id=engagement_id)
+        if not probe_run.dry_run:
+            try:
+                store.update_asset_web_coverage(
+                    engagement_id,
+                    _derive_asset_web_coverage(
+                        store.list_assets(engagement_id),
+                        base_assessment,
+                        probe_run=probe_run,
+                    ),
+                    actor_id=actor,
+                )
+            except Exception:  # noqa: BLE001 - coverage is best-effort metadata.
+                pass
+        return base_assessment, event
 
     successful_evidence_refs = _successful_web_surface_evidence_refs(probe_run)
     merged_asset_ids = _dedupe_preserve_order(
@@ -19692,6 +19947,19 @@ def _record_web_surface_probe_assessment(
         actor=actor,
         payload=payload,
     )
+    if not probe_run.dry_run:
+        try:
+            store.update_asset_web_coverage(
+                engagement_id,
+                _derive_asset_web_coverage(
+                    store.list_assets(engagement_id),
+                    assessment,
+                    probe_run=probe_run,
+                ),
+                actor_id=actor,
+            )
+        except Exception:  # noqa: BLE001 - coverage is best-effort metadata.
+            pass
     return assessment, store.list_events(engagement_id)[-1]
 
 
@@ -25394,6 +25662,37 @@ def _build_flow_state(
         "host_pentest_running",
         "host_run_review",
     }
+    web_assets = tuple(
+        asset
+        for asset in approved_assets
+        if asset.asset_type in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN, AssetType.URL}
+    )
+    coverage_counts = {
+        "live": 0,
+        "waf_blocked": 0,
+        "no_response": 0,
+        "uncovered": 0,
+        "assessed": 0,
+        "probing": 0,
+    }
+    for asset in web_assets:
+        status = asset.web_coverage or ("assessed" if asset.asset_id in assessed_ids else "uncovered")
+        if status not in coverage_counts:
+            status = "uncovered"
+        coverage_counts[status] += 1
+    discovery_warnings: list[str] = []
+    for event in reversed(tuple(events)[-200:]):
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if event.event_type == "passive_discovery.bootstrap_completed":
+            raw_warnings = payload.get("warnings")
+            if isinstance(raw_warnings, list):
+                discovery_warnings.extend(str(item) for item in raw_warnings[:5])
+            break
+        if event.event_type in {"passive_discovery.bootstrap_failed", "web_surface.bootstrap_failed"}:
+            error = str(payload.get("error") or "")
+            if error:
+                discovery_warnings.append(f"{event.event_type}: {error}")
+            break
     return FlowStateResponse(
         engagement_id=engagement_id,
         current_phase=current_phase,
@@ -25422,6 +25721,12 @@ def _build_flow_state(
             "model_provider": model_provider.provider if model_provider else "invalid",
             "model": model_provider.model if model_provider else "invalid",
         },
+        web_coverage=coverage_counts,
+        web_coverage_summary=(
+            f"live {coverage_counts['live']} / no_response {coverage_counts['no_response']} / "
+            f"waf_blocked {coverage_counts['waf_blocked']} / uncovered {coverage_counts['uncovered']}"
+        ),
+        discovery_warnings=tuple(discovery_warnings),
         steps=tuple(
             _flow_steps(
                 assets=assets,
@@ -25656,6 +25961,7 @@ def _build_asset_graph(
             metadata={
                 "ownership_confidence": asset.ownership_confidence.value,
                 "risk_flags": list(asset.risk_flags),
+                "web_coverage": asset.web_coverage,
                 "source_count": len(asset.sources),
                 "source_types": sorted({source.source_type for source in asset.sources}),
                 "scope_snapshot_id": asset.scope_snapshot_id,

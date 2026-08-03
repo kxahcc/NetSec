@@ -1579,6 +1579,10 @@ def _commands_for_asset(
                     "-td=true" if profile.httpx_tech_detect else "-td=false",
                     "-status-code",
                     "-location",
+                    "-timeout",
+                    "20",
+                    "-retries",
+                    "0",
                 ),
                 evidence_hint=f"web-surface://{asset.asset_id}/httpx/{url}",
             )

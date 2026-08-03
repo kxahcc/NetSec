@@ -385,6 +385,7 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
       <AssetsPage
         L={L}
         t={t}
+        engagementId={ctx.currentEngagementId}
         assets={ctx.assets}
         assetGraph={ctx.assetGraph}
         selectedAssetIds={ctx.selectedAssetIds}
