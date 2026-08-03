@@ -480,7 +480,7 @@ install -m 755 "$(go env GOPATH)/bin/nuclei" "$HOME/.local/bin/nuclei"
 
 系统 adapter 和预检脚本都使用 `pd-httpx`，避免与 Python HTTPX 同名 CLI 混淆。不要覆盖、替换或为 Python 的 `httpx` 命令创建同名链接；两者可以同时存在。
 
-`pd-httpx` 首次启用技术指纹时会从 huggingface.co 下载一个 `.dit` 模型（存于 `~/.dit/model.json`）。在无法访问 HuggingFace 的网络（或代理仅终端生效）上，探测会卡到超时。系统适配器默认显式传 `-td=false` 并透传模型设定的 `-timeout`，基础探测不再触发模型下载；若你确实需要技术指纹，有两种方式：一是在有网的机器上先运行一次 `pd-httpx -td -u https://example.com` 预下载模型并随环境迁移 `~/.dit/`；二是给 pd-httpx 配置可用的 HTTPS 代理（Docker/daemon 代理与终端代理是两套配置，httpx 走系统/终端代理）。`whatweb`、`curl_http_probe` 不依赖该模型，可作为无外网环境下的指纹替代。
+`pd-httpx` 启用技术指纹（`-td`）时，部分版本首次运行会尝试从 huggingface.co 下载 `.dit` 模型（存于 `~/.dit/model.json`）；在无法访问 HuggingFace 的网络（或代理仅终端生效）上，首次探测会卡到超时，模型下载成功后则正常。系统适配器默认显式传 `-td=false` 并透传模型设定的 `-timeout`，基础探测不依赖该模型；需要技术指纹时，先在可联网环境运行一次 `pd-httpx -td -u https://example.com` 完成模型下载（你 Kali 上 v1.10.0 已确认该方式可行），或为 pd-httpx 配置可用代理。注意 `-dashboard` 是 ProjectDiscovery Cloud 功能，需要 PDCP API key，Agent 从不使用，请忽略其 API key 提示。`whatweb`、`curl_http_probe` 不依赖该模型，可作为无外网环境下的指纹替代。
 
 更新 nuclei 模板并记录版本：
 
