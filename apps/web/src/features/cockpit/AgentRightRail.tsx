@@ -19,6 +19,7 @@ import type {
 } from "../../types";
 import { ContextConnectorsCard } from "./ContextConnectorsCard";
 import { CurrentTaskCard } from "./CurrentTaskCard";
+import { AgentGraphPanel } from "./AgentGraphPanel";
 import { AgentRepairPanel } from "./AgentRepairPanel";
 import { HumanGatePanel } from "./HumanGatePanel";
 import { SessionControlCard } from "./SessionControlCard";
@@ -215,6 +216,10 @@ export function AgentRightRail({
           onFork={onFork}
           onTick={onTick}
         />
+      ) : null}
+
+      {taskCreated ? (
+        <AgentGraphPanel engagementId={currentEngagementId} />
       ) : null}
 
       {debugSlot ? (

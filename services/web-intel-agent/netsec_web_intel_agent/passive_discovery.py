@@ -5,7 +5,7 @@ import json
 import hashlib
 import re
 from collections.abc import Iterable, Sequence
-from typing import Any, Protocol
+from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -60,6 +60,8 @@ class PassiveDiscoveryCommandResult(BaseModel):
     timed_out: bool = False
     stdout_truncated: bool = False
     stderr_truncated: bool = False
+    failure_class: str = ""
+    repair_hint: str = ""
 
 
 class PassiveDiscoveryConnectorResult(BaseModel):
@@ -212,7 +214,13 @@ class SubfinderConnector:
         for command in commands:
             result = runner.run(command)
             if result.exit_code != 0:
-                warnings.append(f"subfinder exited {result.exit_code} for {_domain_from_command(command)}: {result.stderr.strip()}")
+                warnings.append(
+                    _failure_warning(
+                        "subfinder",
+                        _domain_from_command(command),
+                        result,
+                    )
+                )
                 continue
             parsed = parse_subfinder_jsonl(result.stdout, source_uri=" ".join(command.argv))
             discoveries.extend(parsed.discoveries)
@@ -250,7 +258,13 @@ class AmassPassiveConnector:
         for command in commands:
             result = runner.run(command)
             if result.exit_code != 0:
-                warnings.append(f"amass exited {result.exit_code} for {_domain_from_command(command)}: {result.stderr.strip()}")
+                warnings.append(
+                    _failure_warning(
+                        "amass",
+                        _domain_from_command(command),
+                        result,
+                    )
+                )
                 continue
             parsed = parse_amass_jsonl(result.stdout, source_uri=" ".join(command.argv))
             discoveries.extend(parsed.discoveries)
@@ -534,9 +548,7 @@ def _dns_resolution_pass(
     for host, command in zip(unique_hosts, commands):
         result = runner.run(command)
         if result.exit_code != 0:
-            warnings.append(
-                f"dns_resolver exited {result.exit_code} for {host}: {result.stderr.strip()[:300]}"
-            )
+            warnings.append(_failure_warning("dns_resolver", host, result))
             continue
         parsed = parse_dig_answer(result.stdout, owner_host=host, scope_roots=scope_roots)
         discoveries.extend(parsed.discoveries)
@@ -850,6 +862,22 @@ def _domain_from_command(command: PassiveDiscoveryCommand) -> str:
     if domain_flag_index + 1 >= len(command.argv):
         return command.argv[-1]
     return command.argv[domain_flag_index + 1]
+
+
+def _failure_warning(
+    connector_name: str,
+    host: str,
+    result: PassiveDiscoveryCommandResult,
+) -> str:
+    base = (
+        f"{connector_name} exited {result.exit_code} for {host}: "
+        f"{result.stderr.strip()[:300]}"
+    )
+    if result.failure_class:
+        base += f" [failure_class={result.failure_class}]"
+    if result.repair_hint:
+        base += f" [repair_hint={result.repair_hint}]"
+    return base
 
 
 def _looks_like_asn(value: str) -> bool:

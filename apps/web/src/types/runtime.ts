@@ -148,6 +148,48 @@ export interface AgentRuntimeSnapshot {
   recommended_actions: string[];
 }
 
+export interface AgentGraphAgent {
+  agent_id: string;
+  engagement_id: string;
+  parent_id?: string | null;
+  name: string;
+  role: string;
+  worker_kind: string;
+  task_id: string;
+  skills: string[];
+  objective: string;
+  status: "running" | "waiting" | "completed" | "stopped" | "failed" | "crashed";
+  pending_message_count: number;
+  message_count: number;
+  scope_snapshot_id: string;
+  risk_mode: string;
+  created_at: string;
+  updated_at: string;
+  metadata: Record<string, unknown>;
+}
+
+export interface AgentGraphMessage {
+  message_id: string;
+  engagement_id: string;
+  target_agent_id: string;
+  from_agent_id: string;
+  message_type: "query" | "instruction" | "information" | "completion";
+  priority: "low" | "normal" | "high" | "urgent";
+  content: string;
+  delivered_at: string;
+  consumed_at?: string | null;
+}
+
+export interface AgentGraphSnapshot {
+  schema_version: string;
+  engagement_id: string;
+  generated_at: string;
+  agents: AgentGraphAgent[];
+  messages: AgentGraphMessage[];
+  roots: string[];
+  summary: Record<string, number>;
+}
+
 export interface AgentRuntimeTaskCreateRequest {
   agent_role: "supervisor" | "web_asset_intelligence" | "host_pentest" | "knowledge" | "skill_distiller" | "skill_reviewer" | "evidence_judge";
   mission_id?: string;

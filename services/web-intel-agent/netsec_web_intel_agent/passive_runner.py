@@ -44,12 +44,24 @@ class LocalPassiveCommandRunner:
                 command=command,
                 exit_code=126,
                 stderr="command is not marked passive_only",
+                failure_class="passive_only_required",
+                repair_hint=(
+                    "Mark the command passive_only or move it to the LLM-driven "
+                    "policy-governed shell (kali_bash_exec/target_shell_command)."
+                ),
             )
         if not self._is_allowed(command.argv[0]):
             return PassiveDiscoveryCommandResult(
                 command=command,
                 exit_code=126,
                 stderr=f"binary {command.argv[0]!r} is not allowed for passive discovery",
+                failure_class="binary_not_allowed",
+                repair_hint=(
+                    f"binary {command.argv[0]!r} is outside the deterministic passive "
+                    "allowlist; add it to the passive command policy after review, or "
+                    "let the Supervisor run the equivalent command via kali_bash_exec "
+                    "inside the authorized scope."
+                ),
             )
         try:
             completed = subprocess.run(
@@ -64,6 +76,12 @@ class LocalPassiveCommandRunner:
                 command=command,
                 exit_code=127,
                 stderr=f"binary {command.argv[0]!r} was not found",
+                failure_class="dependency_missing",
+                repair_hint=(
+                    f"binary {command.argv[0]!r} is not installed; install it or use an "
+                    "available fallback connector, or let the Supervisor run the "
+                    "equivalent via kali_bash_exec."
+                ),
             )
         except subprocess.TimeoutExpired as exc:
             stdout = _coerce_output(exc.stdout)
@@ -76,6 +94,12 @@ class LocalPassiveCommandRunner:
                 timed_out=True,
                 stdout_truncated=_is_truncated(stdout, self.policy.max_stdout_bytes),
                 stderr_truncated=_is_truncated(stderr or "command timed out", self.policy.max_stderr_bytes),
+                failure_class="command_timed_out",
+                repair_hint=(
+                    f"{command.argv[0]!r} exceeded {self.policy.timeout_seconds:.0f}s; "
+                    "raise the passive timeout or let the Supervisor run it in the "
+                    "background via kali_bash_exec and poll with kali_bash_status."
+                ),
             )
         stdout = completed.stdout or ""
         stderr = completed.stderr or ""

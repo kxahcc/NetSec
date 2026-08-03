@@ -38,6 +38,7 @@ from agent.storage.evidence import EvidenceStore
 from agent.storage.session import SessionStore
 from netsec_v2_contracts import ToolResourceReadResponse
 
+from .agent_graph import AgentGraphSnapshot, render_graph_text
 from .worker_pool_runner import UrlLibJsonHttpClient
 
 
@@ -47,6 +48,18 @@ class JsonHttpClient(Protocol):
 
     def get_json(self, path: str) -> dict[str, Any]:
         ...
+
+
+AGENT_GRAPH_TOOL_IDS = frozenset(
+    {
+        "agent_view_graph",
+        "agent_spawn",
+        "agent_send_message",
+        "agent_wait",
+        "agent_finish",
+        "agent_stop",
+    }
+)
 
 
 @dataclass
@@ -299,7 +312,7 @@ def run_agent_worker_runner(
                     failed_count += 1
                     result = _report_task_failure(http, config, task=task, runner_id=runner_id, exc=exc)
                 else:
-                    if result.status in {"completed", "deferred", "waiting_user"}:
+                    if result.status in {"completed", "deferred", "waiting_user", "waiting_agent"}:
                         completed_count += 1
                     else:
                         failed_count += 1
@@ -308,7 +321,7 @@ def run_agent_worker_runner(
                         f"{type(exc).__name__}; the persisted task was not overwritten as failed."
                     )
             else:
-                if result.status in {"completed", "deferred", "waiting_user"}:
+                if result.status in {"completed", "deferred", "waiting_user", "waiting_agent"}:
                     completed_count += 1
                 else:
                     failed_count += 1
@@ -473,6 +486,8 @@ def _run_claimed_task_impl(
     trace.route = str(provider_meta.get("selected_route") or "")
     trace.stage = "prompt_assembly"
     messages = _initial_messages(envelope=envelope, task=task)
+    if _agent_inbox_messages_from_task(task):
+        _clear_agent_inbox(client, config, task_path=task_path, task=task)
     tools = native_tool_runtime_model_tools(include_knowledge=True) if config.dynamic_bootstrap_tools else []
     total_tool_calls = 0
     total_envelopes = 0
@@ -1356,6 +1371,48 @@ def _run_claimed_task_impl(
                 },
             )
             break
+        if any(item.get("status") == "waiting_agent" for item in tool_records):
+            final_status = "waiting_agent"
+            final_summary = _localized(
+                envelope,
+                "Agent 已在等待其它 Agent 消息后挂起，释放租约且不消耗模型轮次。",
+                "Agent parked waiting for messages from other agents; the lease was released and no model turns are consumed.",
+            )
+            final_next_action = _localized(
+                envelope,
+                "消息到达后任务会自动唤醒，Agent 将处理收件箱并继续当前目标。",
+                "The task is woken automatically when a message arrives; the Agent will process its inbox and continue.",
+            )
+            final_blocker = "agent_waiting"
+            trace.stage = "runtime_state_commit"
+            _post_tool_loop_turn(
+                client,
+                config,
+                task_path=task_path,
+                task=task,
+                lease_id=lease_id,
+                worker_id=worker_id,
+                holder_id=holder_id,
+                execution_id=execution_id,
+                turn_index=turn_index,
+                llm_message=message,
+                tool_calls=tuple(tool_records),
+                tool_result_envelopes=tuple(envelopes),
+                status="waiting_agent",
+                summary=final_summary,
+                next_action=final_next_action,
+                failure_attribution={"category": "agent_wait", "blockers": ("agent_waiting",)},
+                update_task=True,
+                release_lease=True,
+                metadata={
+                    "provider": provider_meta,
+                    "route": route_meta,
+                    "usage": usage,
+                    "runner_id": runner_id,
+                    "continuation_kind": "agent_wait_resume",
+                },
+            )
+            break
         tool_loop_summary = _localized(
             envelope,
             f"Agent 已执行 {len(tool_records)} 次工具调用，并保留了压缩后的 Observation envelope。",
@@ -1893,7 +1950,15 @@ class _TaskToolRuntime:
             "tool_id": tool_id,
             "arguments": redact_secrets(arguments),
             "reason": str(arguments.get("reason") or ""),
-            "status": "waiting_user" if action_request is not None else ("failed" if _tool_result_is_error(result) else "completed"),
+            "status": (
+                "waiting_agent"
+                if str(getattr(output, "status", "") or "") == "waiting_agent"
+                else (
+                    "waiting_user"
+                    if action_request is not None
+                    else ("failed" if _tool_result_is_error(result) else "completed")
+                )
+            ),
             "result_envelope_id": envelope.envelope_id,
             "command": redact_secrets(list(output.command)),
             "returncode": output.returncode,
@@ -1938,6 +2003,8 @@ class _TaskToolRuntime:
         return call_record, envelope_payload, tool_message
 
     def _call_tool_runtime(self, tool_id: str, arguments: dict[str, Any]) -> Any:
+        if tool_id in AGENT_GRAPH_TOOL_IDS:
+            return self._call_agent_graph_tool(tool_id, arguments)
         if tool_id in {"tool_search", "tool_detail"}:
             catalog_result = self._inspect_control_plane_tools(tool_id, arguments)
             if catalog_result is not None:
@@ -2021,6 +2088,228 @@ class _TaskToolRuntime:
             registry=self.registry,
             event_type="agent_worker_tool_runtime_call",
             method_label="agent-worker/native",
+        )
+
+    def _call_agent_graph_tool(self, tool_id: str, arguments: dict[str, Any]) -> Any:
+        engagement_id = self.config.engagement_id
+        base = f"/engagements/{quote(engagement_id, safe='')}/agent-graph"
+        current_agent_id = str(self.task.get("task_id") or "")
+        try:
+            if tool_id == "agent_view_graph":
+                payload = self.client.get_json(base)
+                graph = AgentGraphSnapshot.model_validate(payload)
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="success",
+                    summary="Agent collaboration graph loaded.",
+                    stdout={
+                        "agent_graph": render_graph_text(
+                            graph,
+                            current_agent_id=current_agent_id,
+                        )
+                    },
+                    stderr="",
+                    command=("agent-graph", tool_id),
+                    request_arguments=arguments,
+                )
+            if tool_id == "agent_spawn":
+                response = self.client.post_json(
+                    f"{base}/agents",
+                    {
+                        "name": str(arguments.get("name") or "Subagent"),
+                        "task": str(arguments.get("task") or ""),
+                        "skills": [
+                            str(item)
+                            for item in (arguments.get("skills") or ())
+                            if str(item).strip()
+                        ][:5],
+                        "parent_agent_id": str(
+                            arguments.get("parent_agent_id") or current_agent_id
+                        ),
+                        "agent_role": str(arguments.get("agent_role") or "subagent"),
+                        "worker_kind": str(arguments.get("worker_kind") or "subagent"),
+                        "priority": int(arguments.get("priority") or 50),
+                        "scope_snapshot_id": str(
+                            arguments.get("scope_snapshot_id")
+                            or self.envelope.get("scope_snapshot_id")
+                            or ""
+                        ),
+                        "risk_mode": str(
+                            arguments.get("risk_mode")
+                            or self.envelope.get("risk_mode")
+                            or self.mode
+                            or ""
+                        ),
+                        "inherit_context": bool(arguments.get("inherit_context", True)),
+                        "actor_id": self.config.actor_id,
+                        "metadata": {
+                            "spawned_by": current_agent_id,
+                            "spawn_reason": str(arguments.get("reason") or ""),
+                        },
+                    },
+                )
+                spawned = response.get("result") if isinstance(response.get("result"), dict) else {}
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="success",
+                    summary=(
+                        f"Spawned subagent {spawned.get('name')} "
+                        f"({spawned.get('agent_id')}) with task {spawned.get('task_id')}."
+                    ),
+                    stdout=spawned,
+                    stderr="",
+                    command=("agent-graph", tool_id),
+                    request_arguments=arguments,
+                )
+            if tool_id == "agent_send_message":
+                target_agent_id = str(arguments.get("target_agent_id") or "").strip()
+                if not target_agent_id:
+                    return self._synthetic_result(
+                        tool_id=tool_id,
+                        status="invalid_arguments",
+                        summary="agent_send_message requires target_agent_id.",
+                        stdout={},
+                        stderr="missing target_agent_id",
+                        command=("agent-graph", tool_id),
+                        request_arguments=arguments,
+                    )
+                response = self.client.post_json(
+                    f"{base}/agents/{quote(target_agent_id, safe='')}:message",
+                    {
+                        "target_agent_id": target_agent_id,
+                        "from_agent_id": current_agent_id,
+                        "message": str(arguments.get("message") or ""),
+                        "message_type": str(arguments.get("message_type") or "information"),
+                        "priority": str(arguments.get("priority") or "normal"),
+                        "actor_id": self.config.actor_id,
+                    },
+                )
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="success",
+                    summary=f"Message delivered to agent {target_agent_id}.",
+                    stdout=response.get("result") or {},
+                    stderr="",
+                    command=("agent-graph", tool_id),
+                    request_arguments=arguments,
+                )
+            if tool_id == "agent_wait":
+                response = self.client.post_json(
+                    f"{base}/agents/{quote(current_agent_id, safe='')}:wait",
+                    {
+                        "agent_id": current_agent_id,
+                        "reason": str(arguments.get("reason") or "Waiting for messages from other agents"),
+                        "timeout_seconds": max(1, min(86400, int(arguments.get("timeout_seconds") or 600))),
+                        "actor_id": self.config.actor_id,
+                    },
+                )
+                result = response.get("result") if isinstance(response.get("result"), dict) else {}
+                wait_outcome = str(result.get("wait_outcome") or "timeout")
+                if wait_outcome == "waiting":
+                    return self._synthetic_result(
+                        tool_id=tool_id,
+                        status="waiting_agent",
+                        summary=(
+                            "Agent parked waiting for messages from other agents; "
+                            "execution will resume when a message arrives."
+                        ),
+                        stdout=result,
+                        stderr="",
+                        command=("agent-graph", tool_id),
+                        request_arguments=arguments,
+                    )
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="success",
+                    summary=(
+                        "Inbox messages arrived and are included below; "
+                        "process them and continue."
+                        if wait_outcome == "message_arrived"
+                        else "Wait completed without messages."
+                    ),
+                    stdout=result,
+                    stderr="",
+                    command=("agent-graph", tool_id),
+                    request_arguments=arguments,
+                )
+            if tool_id == "agent_finish":
+                response = self.client.post_json(
+                    f"{base}/agents/{quote(current_agent_id, safe='')}:finish",
+                    {
+                        "agent_id": current_agent_id,
+                        "result_summary": str(arguments.get("result_summary") or arguments.get("summary") or ""),
+                        "findings": [
+                            str(item)
+                            for item in (arguments.get("findings") or ())
+                            if str(item).strip()
+                        ],
+                        "success": bool(arguments.get("success", True)),
+                        "report_to_parent": bool(arguments.get("report_to_parent", True)),
+                        "final_recommendations": [
+                            str(item)
+                            for item in (arguments.get("final_recommendations") or arguments.get("recommendations") or ())
+                            if str(item).strip()
+                        ],
+                        "actor_id": self.config.actor_id,
+                    },
+                )
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="success",
+                    summary="Subagent completion reported to the parent.",
+                    stdout=response.get("result") or {},
+                    stderr="",
+                    command=("agent-graph", tool_id),
+                    request_arguments=arguments,
+                )
+            if tool_id == "agent_stop":
+                target_agent_id = str(arguments.get("target_agent_id") or "").strip()
+                if not target_agent_id:
+                    return self._synthetic_result(
+                        tool_id=tool_id,
+                        status="invalid_arguments",
+                        summary="agent_stop requires target_agent_id.",
+                        stdout={},
+                        stderr="missing target_agent_id",
+                        command=("agent-graph", tool_id),
+                        request_arguments=arguments,
+                    )
+                response = self.client.post_json(
+                    f"{base}/agents/{quote(target_agent_id, safe='')}:stop",
+                    {
+                        "agent_id": target_agent_id,
+                        "cascade": bool(arguments.get("cascade", True)),
+                        "reason": str(arguments.get("reason") or ""),
+                        "actor_id": self.config.actor_id,
+                    },
+                )
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="success",
+                    summary=f"Agent {target_agent_id} stopped.",
+                    stdout=response.get("result") or {},
+                    stderr="",
+                    command=("agent-graph", tool_id),
+                    request_arguments=arguments,
+                )
+        except Exception as exc:  # noqa: BLE001 - tool errors become observations.
+            return self._synthetic_result(
+                tool_id=tool_id,
+                status="failed",
+                summary=f"Agent graph tool failed: {type(exc).__name__}: {exc}",
+                stdout={},
+                stderr=str(exc)[:1200],
+                command=("agent-graph", tool_id),
+                request_arguments=arguments,
+            )
+        return self._synthetic_result(
+            tool_id=tool_id,
+            status="invalid_arguments",
+            summary=f"Unknown agent graph tool {tool_id}.",
+            stdout={},
+            stderr="unknown tool",
+            command=("agent-graph", tool_id),
+            request_arguments=arguments,
         )
 
     def _call_knowledge_gateway(self, tool_id: str, arguments: dict[str, Any]) -> Any:
@@ -3551,7 +3840,59 @@ def _initial_messages(*, envelope: dict[str, Any], task: dict[str, Any]) -> list
                 ),
             }
         )
+    inbox_messages = _agent_inbox_messages_from_task(task)
+    if inbox_messages:
+        messages.append(
+            {
+                "role": "user",
+                "content": (
+                    "== Agent inbox (messages from other agents) ==\n"
+                    + "\n\n".join(inbox_messages)
+                    + "\n== End of agent inbox ==\n"
+                    "Process these messages and continue the current objective. "
+                    "Acknowledge completion reports and incorporate their findings."
+                ),
+            }
+        )
     return messages
+
+
+def _agent_inbox_messages_from_task(task: dict[str, Any]) -> tuple[str, ...]:
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    raw = metadata.get("agent_inbox_messages") or ()
+    if isinstance(raw, str):
+        raw = [raw]
+    if not isinstance(raw, (list, tuple)):
+        return ()
+    return tuple(str(item).strip() for item in raw if str(item).strip())
+
+
+def _clear_agent_inbox(
+    client: JsonHttpClient,
+    config: AgentWorkerRunnerConfig,
+    *,
+    task_path: str,
+    task: dict[str, Any],
+) -> None:
+    task_id = str(task.get("task_id") or "")
+    if not task_id:
+        return
+    try:
+        client.post_json(
+            f"{task_path}:update",
+            {
+                "actor_id": config.actor_id,
+                "status": None,
+                "summary": "",
+                "metadata": {
+                    "agent_wait_state": "active",
+                    "agent_pending_messages": 0,
+                    "agent_inbox_messages": [],
+                },
+            },
+        )
+    except Exception:  # noqa: BLE001 - best-effort; a duplicate inbox is harmless.
+        return
 
 
 def _post_tool_call_event(
@@ -5248,6 +5589,8 @@ def _failure_category_for_output(output: ToolOutput) -> str | None:
     status = str(output.status or "").lower()
     if status in {"success", "ok", "dry_run"}:
         return None
+    if status == "waiting_agent":
+        return "agent_wait"
     if status == "repeated_failure_suppressed":
         return "repeated_failure_suppressed"
     if status == "repeated_read_suppressed":

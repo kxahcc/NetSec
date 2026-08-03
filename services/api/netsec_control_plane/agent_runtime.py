@@ -24,12 +24,14 @@ AgentRuntimeRole = Literal[
     "skill_distiller",
     "skill_reviewer",
     "evidence_judge",
+    "subagent",
 ]
 AgentRuntimeTaskStatus = Literal[
     "planned",
     "ready",
     "running",
     "waiting_user",
+    "waiting_agent",
     "blocked",
     "deferred",
     "completed",
@@ -51,6 +53,7 @@ AgentRuntimeWorkerKind = Literal[
     "skill_distiller",
     "skill_reviewer",
     "evidence_judge",
+    "subagent",
 ]
 
 
@@ -543,7 +546,11 @@ def build_agent_runtime_snapshot(
         context_window=context_window,
         metrics={
             "task_count": len(tasks),
-            "active_task_count": sum(1 for task in tasks if task.status in {"ready", "running", "waiting_user"}),
+            "active_task_count": sum(
+                1
+                for task in tasks
+                if task.status in {"ready", "running", "waiting_user", "waiting_agent"}
+            ),
             "session_count": len(sessions),
             "archived_session_count": len(archived_session_ids),
             "worker_count": len(workers),
@@ -900,7 +907,12 @@ def claimable_task_from_snapshot(
         if _task_is_projection_only(task):
             skipped.append(task.task_id)
             continue
-        if task.status not in allowed_statuses:
+        if task.status not in allowed_statuses and not (
+            task.status == "waiting_agent" and _task_has_pending_agent_messages(task)
+        ):
+            # A parked parent wakes automatically when a child/peer message
+            # lands in its inbox.  Without pending messages it stays parked and
+            # consumes no model turns.
             skipped.append(task.task_id)
             continue
         if task.blockers:
@@ -967,7 +979,9 @@ def claimable_task_for_scheduler_tick(
         if _task_is_projection_only(task):
             skipped.append(task.task_id)
             continue
-        if task.status not in allowed_statuses:
+        if task.status not in allowed_statuses and not (
+            task.status == "waiting_agent" and _task_has_pending_agent_messages(task)
+        ):
             skipped.append(task.task_id)
             continue
         if task.blockers:
@@ -1090,6 +1104,15 @@ def _task_execution_owner(task: AgentRuntimeTask) -> str:
 
     owner = str(task.metadata.get("execution_owner") or "agent_worker").strip().lower()
     return owner if owner in {"agent_worker", "maintenance_dispatcher", "projection_only"} else "agent_worker"
+
+
+def _task_has_pending_agent_messages(task: AgentRuntimeTask) -> bool:
+    """Return whether a parked ``waiting_agent`` task can be woken by a message."""
+
+    return (
+        str(task.metadata.get("agent_wait_state") or "").strip() == "parked"
+        and int(task.metadata.get("agent_pending_messages") or 0) > 0
+    )
 
 
 def _task_is_projection_only(task: AgentRuntimeTask) -> bool:
@@ -2031,7 +2054,7 @@ def _sessions_from_tasks(
             status: Literal["planned", "active", "paused", "completed", "failed"] = "paused"
         elif "running" in statuses or "ready" in statuses:
             status: Literal["planned", "active", "paused", "completed", "failed"] = "active"
-        elif "waiting_user" in statuses or "deferred" in statuses or "blocked" in statuses:
+        elif "waiting_user" in statuses or "waiting_agent" in statuses or "deferred" in statuses or "blocked" in statuses:
             status = "paused"
         elif statuses and statuses <= {"completed"}:
             status = "completed"
@@ -2218,7 +2241,7 @@ def _runtime_recommended_actions(
 
 
 def _current_task_id(tasks: tuple[AgentRuntimeTask, ...], current_phase: str) -> str:
-    active = [task for task in tasks if task.status in {"running", "ready", "waiting_user"}]
+    active = [task for task in tasks if task.status in {"running", "ready", "waiting_user", "waiting_agent"}]
     if active:
         return sorted(active, key=lambda task: (-task.priority, task.created_at, task.task_id))[0].task_id
     return tasks[0].task_id if tasks else _task_id("derived", "supervisor", current_phase, "none")
@@ -2617,7 +2640,7 @@ def _worker_priority(worker_kind: AgentRuntimeWorkerKind, *, status: AgentRuntim
         "skill_reviewer": 67,
         "technology_waf": 66,
     }.get(worker_kind, 50)
-    if status in {"ready", "running", "waiting_user"}:
+    if status in {"ready", "running", "waiting_user", "waiting_agent"}:
         return base
     if status in {"completed", "cancelled"}:
         return max(10, base - 45)

@@ -1,0 +1,129 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { Badge, Space, Tag, Typography } from "antd";
+
+import { api } from "../../api";
+import { AdvancedSection } from "../../components/product-workspace";
+import type { AgentGraphSnapshot } from "../../types";
+
+const STATUS_TONE: Record<string, string> = {
+  running: "blue",
+  waiting: "gold",
+  completed: "green",
+  stopped: "default",
+  failed: "red",
+  crashed: "red",
+};
+
+const STATUS_LABEL: Record<string, string> = {
+  running: "运行中",
+  waiting: "等待消息",
+  completed: "已完成",
+  stopped: "已停止",
+  failed: "失败",
+  crashed: "异常",
+};
+
+export function AgentGraphPanel({
+  engagementId,
+}: {
+  engagementId: string;
+}) {
+  const [graph, setGraph] = useState<AgentGraphSnapshot | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!engagementId) return;
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const payload = await api.agentGraph(engagementId);
+        if (!cancelled) {
+          setGraph(payload as AgentGraphSnapshot);
+          setError("");
+        }
+      } catch (exc) {
+        if (!cancelled) setError(String(exc));
+      }
+    };
+    load();
+    const timer = window.setInterval(load, 5000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [engagementId]);
+
+  if (!graph || (graph.agents.length === 0 && !error)) return null;
+
+  const renderTree = (parentId: string | null, depth: number): ReactNode[] => {
+    const children = graph.agents.filter((agent) => (agent.parent_id || null) === parentId);
+    return children.map((agent) => (
+      <div key={agent.agent_id} style={{ marginLeft: depth ? 14 : 0, marginTop: 6 }}>
+        <Space size={6} wrap>
+          <Badge color={STATUS_TONE[agent.status] ?? "default"} text={STATUS_LABEL[agent.status] ?? agent.status} />
+          <Typography.Text strong={depth === 0}>{agent.name}</Typography.Text>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {agent.agent_id}
+          </Typography.Text>
+          {agent.pending_message_count > 0 ? (
+            <Tag color="orange">{agent.pending_message_count} 待处理消息</Tag>
+          ) : null}
+        </Space>
+        {agent.skills.length > 0 ? (
+          <div style={{ marginTop: 2 }}>
+            {agent.skills.map((skill) => (
+              <Tag key={skill} style={{ fontSize: 11 }}>
+                {skill}
+              </Tag>
+            ))}
+          </div>
+        ) : null}
+        {renderTree(agent.agent_id, depth + 1)}
+      </div>
+    ));
+  };
+
+  const roots =
+    graph.roots.length > 0
+      ? graph.roots
+      : graph.agents.filter((agent) => !agent.parent_id).map((agent) => agent.agent_id);
+  const orphanIds = graph.agents
+    .filter((agent) => agent.parent_id && !graph.agents.some((item) => item.agent_id === agent.parent_id))
+    .map((agent) => agent.agent_id);
+  const renderRoot = (rootId: string) => {
+    const agent = graph.agents.find((item) => item.agent_id === rootId);
+    if (!agent) return null;
+    return renderTree(agent.agent_id, 0);
+  };
+
+  return (
+    <AdvancedSection title="Agent 协作图" className="compact-advanced">
+      {error ? (
+        <Typography.Text type="danger" style={{ fontSize: 12 }}>
+          加载 Agent 协作图失败：{error}
+        </Typography.Text>
+      ) : (
+        <>
+          <Space size={8} wrap style={{ marginBottom: 6 }}>
+            {Object.entries(graph.summary)
+              .filter(([key]) => key !== "total")
+              .map(([key, value]) => (
+                <Tag key={key} color={STATUS_TONE[key] ?? "default"}>
+                  {STATUS_LABEL[key] ?? key}: {value}
+                </Tag>
+              ))}
+          </Space>
+          <div style={{ maxHeight: 280, overflowY: "auto" }}>
+            {roots.map((rootId) => renderRoot(rootId))}
+            {orphanIds.map((agentId) => renderRoot(agentId))}
+            {graph.agents.length === 0 ? (
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                暂无动态子 Agent；Supervisor 可通过 agent_spawn 创建。
+              </Typography.Text>
+            ) : null}
+          </div>
+        </>
+      )}
+    </AdvancedSection>
+  );
+}

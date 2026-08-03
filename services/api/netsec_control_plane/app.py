@@ -302,6 +302,18 @@ from .agent_conversations import (
     AgentRuntimeSessionArchiveResponse,
     build_agent_conversation_summaries_from_projection,
 )
+from .agent_graph import (
+    AgentGraphAgentCreateRequest,
+    AgentGraphFinishRequest,
+    AgentGraphMessageRequest,
+    AgentGraphMutationResponse,
+    AgentGraphSnapshot,
+    AgentGraphStopRequest,
+    AgentGraphWaitRequest,
+    build_agent_graph_snapshot,
+    new_agent_id,
+    new_message_id,
+)
 from .conformance import ConformanceReportResponse, build_conformance_report
 from .conversation_memory import (
     ConversationMemoryAnnotateRequest,
@@ -954,7 +966,16 @@ class AgentToolLoopTurnRequest(BaseModel):
     evidence_judgements: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     failure_attribution: dict[str, Any] = Field(default_factory=dict)
     repair_actions: tuple[str, ...] = Field(default_factory=tuple)
-    status: Literal["running", "waiting_user", "blocked", "deferred", "completed", "failed", "ready"] = "running"
+    status: Literal[
+        "running",
+        "waiting_user",
+        "waiting_agent",
+        "blocked",
+        "deferred",
+        "completed",
+        "failed",
+        "ready",
+    ] = "running"
     summary: str = Field(default="", max_length=2000)
     next_action: str = Field(default="", max_length=1200)
     update_task: bool = False
@@ -2718,6 +2739,48 @@ def _install_hint_for_system_tool(binary: str) -> str:
         "nmap": "sudo apt install -y nmap",
     }
     return hints.get(binary, f"Install {binary} and ensure it is visible on PATH.")
+
+
+_SUBAGENT_AGENT_ROLES = frozenset(
+    {
+        "supervisor",
+        "web_asset_intelligence",
+        "host_pentest",
+        "knowledge",
+        "skill_distiller",
+        "skill_reviewer",
+        "evidence_judge",
+        "subagent",
+    }
+)
+_SUBAGENT_WORKER_KINDS = frozenset(
+    {
+        "supervisor",
+        "passive_recon",
+        "dns_ownership",
+        "web_surface",
+        "technology_waf",
+        "attack_correlator",
+        "safe_validation",
+        "host_handoff",
+        "host_pentest",
+        "knowledge_retriever",
+        "skill_loader",
+        "skill_distiller",
+        "skill_reviewer",
+        "evidence_judge",
+        "subagent",
+    }
+)
+
+
+def _agent_is_descendant(graph: AgentGraphSnapshot, ancestor_id: str, agent_id: str) -> bool:
+    current = next((item for item in graph.agents if item.agent_id == agent_id), None)
+    while current is not None and current.parent_id:
+        if current.parent_id == ancestor_id:
+            return True
+        current = next((item for item in graph.agents if item.agent_id == current.parent_id), None)
+    return False
 
 
 def create_app(
@@ -5970,6 +6033,603 @@ def create_app(
             events=tuple(events),
             snapshot=current_engagement_agent_runtime(engagement_id),
         )
+
+    @app.get(
+        "/engagements/{engagement_id}/agent-graph",
+        response_model=AgentGraphSnapshot,
+    )
+    def get_engagement_agent_graph(engagement_id: str) -> AgentGraphSnapshot:
+        active_store.get_engagement(engagement_id)
+        events = active_store.list_events(engagement_id)
+        return build_agent_graph_snapshot(engagement_id=engagement_id, events=events)
+
+    @app.post(
+        "/engagements/{engagement_id}/agent-graph/agents",
+        response_model=AgentGraphMutationResponse,
+    )
+    def create_engagement_agent_graph_agent(
+        engagement_id: str,
+        request: AgentGraphAgentCreateRequest,
+    ) -> AgentGraphMutationResponse:
+        active_store.get_engagement(engagement_id)
+        events = active_store.list_events(engagement_id)
+        graph = build_agent_graph_snapshot(engagement_id=engagement_id, events=events)
+        parent_id = str(request.parent_agent_id or "").strip()
+        parent_registration_events: list[AgentEvent] = []
+        if parent_id:
+            parent = next((agent for agent in graph.agents if agent.agent_id == parent_id), None)
+            if parent is None:
+                # A Supervisor may spawn before it was ever registered in the
+                # graph.  Auto-register the parent from its runtime task so the
+                # child completion report can reach it and the Web tree shows
+                # the full lineage.
+                parent_task = next(
+                    (
+                        item
+                        for item in current_engagement_agent_runtime(engagement_id).tasks
+                        if item.task_id == parent_id
+                    ),
+                    None,
+                )
+                if parent_task is None:
+                    raise ContractViolation(f"unknown parent agent {parent_id}")
+                parent_registration_events.append(
+                    active_store.append_event(
+                        engagement_id,
+                        event_type="agent_graph.registered",
+                        actor=request.actor_id,
+                        run_id=parent_task.host_run_id,
+                        mission_id=parent_task.mission_id or None,
+                        conversation_id=parent_task.conversation_id or None,
+                        graph_run_id=parent_task.graph_run_id or None,
+                        payload={
+                            "agent_id": parent_id,
+                            "parent_id": parent_task.parent_task_id or "",
+                            "name": parent_task.title or "Supervisor",
+                            "role": parent_task.agent_role,
+                            "worker_kind": parent_task.worker_kind,
+                            "task_id": parent_task.task_id,
+                            "skills": [],
+                            "objective": parent_task.objective,
+                            "status": "running",
+                            "metadata": {"source": "agent_spawn_auto_parent"},
+                        },
+                    )
+                )
+        elif graph.agents:
+            parent_id = graph.roots[0] if graph.roots else graph.agents[0].agent_id
+        agent_id = new_agent_id("subagent")
+        role = (
+            request.agent_role
+            if request.agent_role in _SUBAGENT_AGENT_ROLES
+            else "web_asset_intelligence"
+        )
+        worker_kind = (
+            request.worker_kind
+            if request.worker_kind in _SUBAGENT_WORKER_KINDS
+            else "subagent"
+        )
+        task = task_from_create_request(
+            engagement_id=engagement_id,
+            current_phase="subagent",
+            request=AgentRuntimeTaskCreateRequest(
+                agent_role=role,
+                status="ready",
+                mission_id="",
+                conversation_id="",
+                graph_run_id="",
+                parent_mission_id="",
+                title=request.name,
+                objective=request.task,
+                phase="subagent",
+                worker_kind=worker_kind,
+                parent_task_id=parent_id or None,
+                target_asset_ids=(),
+                host_run_id=None,
+                context_fingerprint="",
+                priority=request.priority,
+                actor_id=request.actor_id,
+                metadata={
+                    "source": "agent_spawn",
+                    "agent_graph_parent": parent_id or "",
+                    "agent_graph_agent_id": agent_id,
+                    "skills": list(request.skills),
+                    "scope_snapshot_id": request.scope_snapshot_id,
+                    "risk_mode": request.risk_mode,
+                    "inherit_context": request.inherit_context,
+                    "agent_spawned_by": parent_id or "operator",
+                },
+            ),
+        )
+        created_event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.task_created",
+            actor=request.actor_id,
+            run_id=task.host_run_id,
+            mission_id=task.mission_id or None,
+            conversation_id=task.conversation_id or None,
+            graph_run_id=task.graph_run_id or None,
+            payload={
+                "task": task.model_dump(mode="json"),
+                "runtime_plan_id": f"agent_graph_spawn_{agent_id}",
+                "source": "agent_spawn",
+            },
+        )
+        registered_event = active_store.append_event(
+            engagement_id,
+            event_type="agent_graph.registered",
+            actor=request.actor_id,
+            run_id=task.host_run_id,
+            mission_id=task.mission_id or None,
+            conversation_id=task.conversation_id or None,
+            graph_run_id=task.graph_run_id or None,
+            payload={
+                "agent_id": agent_id,
+                "parent_id": parent_id or "",
+                "name": request.name,
+                "role": task.agent_role,
+                "worker_kind": task.worker_kind,
+                "task_id": task.task_id,
+                "skills": list(request.skills),
+                "objective": request.task,
+                "scope_snapshot_id": request.scope_snapshot_id,
+                "risk_mode": request.risk_mode,
+                "status": "running",
+                "metadata": {
+                    "source": "agent_spawn",
+                    "inherit_context": request.inherit_context,
+                    "priority": request.priority,
+                    "actor_id": request.actor_id,
+                },
+            },
+        )
+        return AgentGraphMutationResponse(
+            engagement_id=engagement_id,
+            event_ids=(
+                *(event.event_id for event in parent_registration_events),
+                created_event.event_id,
+                registered_event.event_id,
+            ),
+            result={
+                "agent_id": agent_id,
+                "task_id": task.task_id,
+                "name": request.name,
+                "parent_id": parent_id or "",
+                "status": "running",
+            },
+            snapshot=build_agent_graph_snapshot(
+                engagement_id=engagement_id,
+                events=active_store.list_events(engagement_id),
+            ),
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/agent-graph/agents/{agent_id}:message",
+        response_model=AgentGraphMutationResponse,
+    )
+    def deliver_engagement_agent_graph_message(
+        engagement_id: str,
+        agent_id: str,
+        request: AgentGraphMessageRequest,
+    ) -> AgentGraphMutationResponse:
+        active_store.get_engagement(engagement_id)
+        graph = build_agent_graph_snapshot(
+            engagement_id=engagement_id,
+            events=active_store.list_events(engagement_id),
+        )
+        target = next((agent for agent in graph.agents if agent.agent_id == agent_id), None)
+        if target is None:
+            raise ContractViolation(f"unknown target agent {agent_id}")
+        if request.target_agent_id and request.target_agent_id != agent_id:
+            raise ContractViolation("target_agent_id must match the endpoint agent_id")
+        message_id = new_message_id()
+        delivered_event = active_store.append_event(
+            engagement_id,
+            event_type="agent_graph.message_delivered",
+            actor=request.actor_id,
+            run_id="",
+            mission_id=None,
+            conversation_id=_task_conversation_id_for_agent(engagement_id, target.task_id or target.agent_id),
+            graph_run_id=None,
+            payload={
+                "message_id": message_id,
+                "target_agent_id": target.agent_id,
+                "from_agent_id": request.from_agent_id,
+                "message_type": request.message_type,
+                "priority": request.priority,
+                "content": request.message,
+            },
+        )
+        wake_events = _wake_agent_task_if_parked(
+            engagement_id=engagement_id,
+            agent_id=target.agent_id,
+            task_id=target.task_id or target.agent_id,
+            pending_messages=target.pending_message_count + 1,
+            inbox_text=_agent_inbox_text(graph, target.agent_id, message_id, request.from_agent_id, request.message_type, request.message),
+            actor_id=request.actor_id,
+        )
+        return AgentGraphMutationResponse(
+            engagement_id=engagement_id,
+            event_ids=tuple(event.event_id for event in (delivered_event, *wake_events)),
+            result={
+                "message_id": message_id,
+                "target_agent_id": target.agent_id,
+                "from_agent_id": request.from_agent_id,
+                "delivery_status": "delivered",
+                "woke_parked_agent": bool(wake_events),
+            },
+            snapshot=build_agent_graph_snapshot(
+                engagement_id=engagement_id,
+                events=active_store.list_events(engagement_id),
+            ),
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/agent-graph/agents/{agent_id}:wait",
+        response_model=AgentGraphMutationResponse,
+    )
+    def wait_engagement_agent_graph_agent(
+        engagement_id: str,
+        agent_id: str,
+        request: AgentGraphWaitRequest,
+    ) -> AgentGraphMutationResponse:
+        active_store.get_engagement(engagement_id)
+        graph = build_agent_graph_snapshot(
+            engagement_id=engagement_id,
+            events=active_store.list_events(engagement_id),
+        )
+        agent = next((item for item in graph.agents if item.agent_id == agent_id), None)
+        if agent is None:
+            raise ContractViolation(f"unknown agent {agent_id}")
+        task = next(
+            (
+                item
+                for item in current_engagement_agent_runtime(engagement_id).tasks
+                if item.task_id == (agent.task_id or agent.agent_id)
+            ),
+            None,
+        )
+        pending_messages = tuple(
+            message
+            for message in graph.messages
+            if message.target_agent_id == agent_id and message.consumed_at is None
+        )
+        events: list[AgentEvent] = []
+        wait_outcome = "timeout"
+        if pending_messages:
+            wait_outcome = "message_arrived"
+            for message in pending_messages:
+                events.append(
+                    active_store.append_event(
+                        engagement_id,
+                        event_type="agent_graph.message_consumed",
+                        actor=request.actor_id,
+                        run_id="",
+                        payload={
+                            "message_id": message.message_id,
+                            "target_agent_id": agent_id,
+                        },
+                    )
+                )
+            events.extend(
+                _wake_agent_task_if_parked(
+                    engagement_id=engagement_id,
+                    agent_id=agent_id,
+                    task_id=agent.task_id or agent.agent_id,
+                    pending_messages=0,
+                    inbox_text="",
+                    actor_id=request.actor_id,
+                )
+            )
+        else:
+            wait_outcome = "waiting"
+            if task is not None and task.status != "waiting_agent":
+                events.append(
+                    active_store.append_event(
+                        engagement_id,
+                        event_type="agent_runtime.task_updated",
+                        actor=request.actor_id,
+                        run_id=task.host_run_id,
+                        payload={
+                            "task_id": task.task_id,
+                            "update": {
+                                "status": "waiting_agent",
+                                "next_action": "Agent is parked waiting for messages from other agents.",
+                                "blockers": [],
+                                "evidence_refs": [],
+                                "summary": str(request.reason or "Agent parked waiting for messages."),
+                                "metadata": {
+                                    "agent_wait_state": "parked",
+                                    "agent_wait_reason": str(request.reason or ""),
+                                    "agent_wait_timeout_seconds": request.timeout_seconds,
+                                    "agent_pending_messages": 0,
+                                    "agent_inbox_messages": [],
+                                },
+                            },
+                        },
+                    )
+                )
+        return AgentGraphMutationResponse(
+            engagement_id=engagement_id,
+            event_ids=tuple(event.event_id for event in events),
+            result={
+                "agent_id": agent_id,
+                "wait_outcome": wait_outcome,
+                "pending_messages": [
+                    {
+                        "message_id": message.message_id,
+                        "from_agent_id": message.from_agent_id,
+                        "message_type": message.message_type,
+                        "priority": message.priority,
+                        "content": message.content,
+                    }
+                    for message in pending_messages
+                ],
+                "reason": request.reason,
+            },
+            snapshot=build_agent_graph_snapshot(
+                engagement_id=engagement_id,
+                events=active_store.list_events(engagement_id),
+            ),
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/agent-graph/agents/{agent_id}:finish",
+        response_model=AgentGraphMutationResponse,
+    )
+    def finish_engagement_agent_graph_agent(
+        engagement_id: str,
+        agent_id: str,
+        request: AgentGraphFinishRequest,
+    ) -> AgentGraphMutationResponse:
+        active_store.get_engagement(engagement_id)
+        graph = build_agent_graph_snapshot(
+            engagement_id=engagement_id,
+            events=active_store.list_events(engagement_id),
+        )
+        agent = next((item for item in graph.agents if item.agent_id == agent_id), None)
+        if agent is None:
+            raise ContractViolation(f"unknown agent {agent_id}")
+        if agent.parent_id is None and request.report_to_parent:
+            raise ContractViolation("root agents cannot report to a parent; finish the task normally")
+        completion_event = active_store.append_event(
+            engagement_id,
+            event_type="agent_graph.completed",
+            actor=request.actor_id,
+            run_id="",
+            mission_id=None,
+            conversation_id=_task_conversation_id_for_agent(engagement_id, agent.task_id or agent.agent_id),
+            graph_run_id=None,
+            payload={
+                "agent_id": agent.agent_id,
+                "task_id": agent.task_id or agent.agent_id,
+                "success": request.success,
+                "result_summary": request.result_summary,
+                "findings": list(request.findings),
+                "final_recommendations": list(request.final_recommendations),
+                "report_to_parent": request.report_to_parent,
+            },
+        )
+        events: list[AgentEvent] = [completion_event]
+        if request.report_to_parent and agent.parent_id:
+            parent = next((item for item in graph.agents if item.agent_id == agent.parent_id), None)
+            if parent is not None:
+                message_id = new_message_id()
+                report_lines = [
+                    f"== Completion report from {agent.name} ({agent.agent_id}) ==",
+                    f"Status: {'SUCCESS' if request.success else 'FAILED'}",
+                    "",
+                    "Summary:",
+                    request.result_summary,
+                ]
+                if request.findings:
+                    report_lines.append("")
+                    report_lines.append("Findings:")
+                    report_lines.extend(f"- {item}" for item in request.findings)
+                if request.final_recommendations:
+                    report_lines.append("")
+                    report_lines.append("Recommendations:")
+                    report_lines.extend(f"- {item}" for item in request.final_recommendations)
+                events.append(
+                    active_store.append_event(
+                        engagement_id,
+                        event_type="agent_graph.message_delivered",
+                        actor=request.actor_id,
+                        run_id="",
+                        mission_id=None,
+                        conversation_id=_task_conversation_id_for_agent(engagement_id, parent.task_id or parent.agent_id),
+                        graph_run_id=None,
+                        payload={
+                            "message_id": message_id,
+                            "target_agent_id": parent.agent_id,
+                            "from_agent_id": agent.agent_id,
+                            "message_type": "completion",
+                            "priority": "high",
+                            "content": "\n".join(report_lines),
+                        },
+                    )
+                )
+                events.extend(
+                    _wake_agent_task_if_parked(
+                        engagement_id=engagement_id,
+                        agent_id=parent.agent_id,
+                        task_id=parent.task_id or parent.agent_id,
+                        pending_messages=parent.pending_message_count + 1,
+                        inbox_text=_agent_inbox_text(
+                            graph,
+                            parent.agent_id,
+                            message_id,
+                            agent.agent_id,
+                            "completion",
+                            "\n".join(report_lines),
+                        ),
+                        actor_id=request.actor_id,
+                    )
+                )
+        return AgentGraphMutationResponse(
+            engagement_id=engagement_id,
+            event_ids=tuple(event.event_id for event in events),
+            result={
+                "agent_id": agent.agent_id,
+                "completed": True,
+                "parent_notified": request.report_to_parent and bool(agent.parent_id),
+                "summary": request.result_summary,
+                "findings_count": len(request.findings),
+            },
+            snapshot=build_agent_graph_snapshot(
+                engagement_id=engagement_id,
+                events=active_store.list_events(engagement_id),
+            ),
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/agent-graph/agents/{agent_id}:stop",
+        response_model=AgentGraphMutationResponse,
+    )
+    def stop_engagement_agent_graph_agent(
+        engagement_id: str,
+        agent_id: str,
+        request: AgentGraphStopRequest,
+    ) -> AgentGraphMutationResponse:
+        active_store.get_engagement(engagement_id)
+        graph = build_agent_graph_snapshot(
+            engagement_id=engagement_id,
+            events=active_store.list_events(engagement_id),
+        )
+        agent = next((item for item in graph.agents if item.agent_id == agent_id), None)
+        if agent is None:
+            raise ContractViolation(f"unknown agent {agent_id}")
+        stop_event = active_store.append_event(
+            engagement_id,
+            event_type="agent_graph.stopped",
+            actor=request.actor_id,
+            run_id="",
+            payload={
+                "agent_id": agent_id,
+                "cascade": request.cascade,
+                "reason": request.reason,
+            },
+        )
+        events: list[AgentEvent] = [stop_event]
+        target_ids = [agent_id]
+        if request.cascade:
+            target_ids = [
+                item.agent_id
+                for item in graph.agents
+                if item.agent_id == agent_id or _agent_is_descendant(graph, agent_id, item.agent_id)
+            ]
+        for target_id in target_ids:
+            target = next((item for item in graph.agents if item.agent_id == target_id), None)
+            if target is None:
+                continue
+            task = next(
+                (
+                    item
+                    for item in current_engagement_agent_runtime(engagement_id).tasks
+                    if item.task_id == (target.task_id or target.agent_id)
+                ),
+                None,
+            )
+            if task is None or task.status in {"completed", "cancelled"}:
+                continue
+            events.append(
+                active_store.append_event(
+                    engagement_id,
+                    event_type="agent_runtime.task_updated",
+                    actor=request.actor_id,
+                    run_id=task.host_run_id,
+                    payload={
+                        "task_id": task.task_id,
+                        "update": {
+                            "status": "cancelled",
+                            "next_action": "Agent was stopped by another agent or the operator.",
+                            "blockers": ["agent_stopped"],
+                            "evidence_refs": [],
+                            "summary": str(request.reason or "Agent subtree stopped."),
+                            "metadata": {"agent_stop_reason": request.reason or "", "agent_stop_cascade": request.cascade},
+                        },
+                    },
+                )
+            )
+        return AgentGraphMutationResponse(
+            engagement_id=engagement_id,
+            event_ids=tuple(event.event_id for event in events),
+            result={
+                "agent_id": agent_id,
+                "stopped": True,
+                "cascade": request.cascade,
+                "stopped_ids": target_ids,
+            },
+            snapshot=build_agent_graph_snapshot(
+                engagement_id=engagement_id,
+                events=active_store.list_events(engagement_id),
+            ),
+        )
+
+    def _wake_agent_task_if_parked(
+        *,
+        engagement_id: str,
+        agent_id: str,
+        task_id: str,
+        pending_messages: int,
+        inbox_text: str,
+        actor_id: str,
+    ) -> tuple[AgentEvent, ...]:
+        snapshot = current_engagement_agent_runtime(engagement_id)
+        task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
+        if task is None or task.status != "waiting_agent":
+            return ()
+        return (
+            active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.task_updated",
+                actor=actor_id,
+                run_id=task.host_run_id,
+                payload={
+                    "task_id": task.task_id,
+                    "update": {
+                        "status": "ready",
+                        "next_action": "Agent inbox has new messages; continue the task and process them.",
+                        "blockers": [],
+                        "evidence_refs": [],
+                        "summary": "Agent was parked and has been woken by an agent message.",
+                        "metadata": {
+                            "agent_wait_state": "woken",
+                            "agent_pending_messages": max(0, pending_messages),
+                            "agent_inbox_messages": [inbox_text] if inbox_text else [],
+                        },
+                    },
+                },
+            ),
+        )
+
+    def _agent_inbox_text(
+        graph: AgentGraphSnapshot,
+        target_agent_id: str,
+        message_id: str,
+        from_agent_id: str,
+        message_type: str,
+        content: str,
+    ) -> str:
+        sender = next(
+            (item.name for item in graph.agents if item.agent_id == from_agent_id),
+            from_agent_id,
+        )
+        return (
+            f"[Message {message_id} | from {sender} ({from_agent_id}) | "
+            f"type={message_type}]\n{content}"
+        )
+
+    def _task_conversation_id_for_agent(engagement_id: str, task_id: str) -> str | None:
+        task = next(
+            (
+                item
+                for item in current_engagement_agent_runtime(engagement_id).tasks
+                if item.task_id == task_id
+            ),
+            None,
+        )
+        return (task.conversation_id or None) if task is not None else None
 
     def _process_web_agent_report(
         *,
@@ -21863,7 +22523,13 @@ def _operator_event_role(event: AgentEvent) -> Literal["operator", "agent", "sys
         return "system"
     if event_type.startswith("passive_discovery") or event_type.startswith("web_surface"):
         return "tool"
-    if event_type.startswith("host_run.") or event_type.startswith("agent_action.") or event_type.startswith("agent_runtime.") or event_type == "handoffs.previewed":
+    if (
+        event_type.startswith("host_run.")
+        or event_type.startswith("agent_action.")
+        or event_type.startswith("agent_runtime.")
+        or event_type.startswith("agent_graph.")
+        or event_type == "handoffs.previewed"
+    ):
         return "agent"
     if event_type == "assets.ingested":
         return "tool"
@@ -21945,6 +22611,27 @@ def _operator_event_summary(event: AgentEvent) -> str:
             f"Agent runtime scheduler tick: assigned={payload.get('assignment_count', len(_payload_list(payload, 'claimed_task_ids')))}; "
             f"max_claims={payload.get('max_claims')}; max_active={payload.get('max_active_leases')}."
         )
+    if event_type == "agent_graph.registered":
+        return (
+            f"Agent 子代理已创建: {payload.get('name')} ({payload.get('agent_id')}); "
+            f"parent={payload.get('parent_id')}; task={payload.get('task_id')}; skills={len(_payload_list(payload, 'skills'))}."
+        )
+    if event_type == "agent_graph.status_changed":
+        return f"Agent 状态变更: {payload.get('agent_id')} -> {payload.get('status')}; reason={_compact_event_text(payload.get('reason'), 120)}."
+    if event_type == "agent_graph.message_delivered":
+        return (
+            f"Agent 消息: {payload.get('from_agent_id')} -> {payload.get('target_agent_id')} "
+            f"[{payload.get('message_type')}/{payload.get('priority')}]: {_compact_event_text(payload.get('content'), 180)}."
+        )
+    if event_type == "agent_graph.message_consumed":
+        return f"Agent 消息已消费: {payload.get('target_agent_id')} consumed {payload.get('message_id')}."
+    if event_type == "agent_graph.completed":
+        return (
+            f"Agent 子代理完成: {payload.get('agent_id')} success={payload.get('success')}; "
+            f"summary={_compact_event_text(payload.get('result_summary'), 220)}; findings={len(_payload_list(payload, 'findings'))}."
+        )
+    if event_type == "agent_graph.stopped":
+        return f"Agent 已停止: {payload.get('agent_id')} cascade={payload.get('cascade')}; reason={_compact_event_text(payload.get('reason'), 140)}."
     if event_type.startswith("agent_action."):
         action_id = _payload_str(payload, "action_id") or _payload_str(payload, "candidate_id") or "unknown"
         return f"Agent action update: {event_type}; action={action_id}."

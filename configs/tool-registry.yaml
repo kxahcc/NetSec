@@ -1303,3 +1303,92 @@ tools:
       reason: required_text
     output_parser: generic_command_summary
     notes: Pull issues for a finished Burp scan by scan_id. Issues are candidate/analyst input; evidence must still be bound to approved targets before reporting.
+
+  - id: agent_view_graph
+    binary: internal
+    category: agent_coordination
+    phases: [target_confirmation, port_discovery, service_enumeration, web_enumeration, vulnerability_hypothesis, validation, rce_confirmation, impact_validation, report]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    input_schema: {}
+    output_parser: generic_command_summary
+    notes: Print the live multi-agent tree (parent/child, status, pending inbox count) so the Agent can avoid duplicate specialists and see who is still working.
+
+  - id: agent_spawn
+    binary: internal
+    category: agent_coordination
+    phases: [target_confirmation, port_discovery, service_enumeration, web_enumeration, vulnerability_hypothesis, validation, rce_confirmation, impact_validation, report]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 60
+    input_schema:
+      name: required_text
+      task: required_text
+      skills: optional_string_list
+      parent_agent_id: optional_string
+      agent_role: optional_enum_subagent_supervisor_web_asset_intelligence_host_pentest_knowledge_skill_distiller_skill_reviewer_evidence_judge
+      worker_kind: optional_string
+      priority: optional_integer
+      inherit_context: optional_boolean
+      reason: optional_text
+    output_parser: generic_command_summary
+    notes: Spawn a specialist child Agent for a focused subtask. The child inherits the parent's scope snapshot, risk mode, budget and evidence namespace; out-of-scope tool calls remain blocked by policy. Call agent_view_graph first to avoid duplicates, and use 1-3 related skills (max 5).
+
+  - id: agent_send_message
+    binary: internal
+    category: agent_coordination
+    phases: [target_confirmation, port_discovery, service_enumeration, web_enumeration, vulnerability_hypothesis, validation, rce_confirmation, impact_validation, report]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    input_schema:
+      target_agent_id: required_text
+      message: required_text
+      message_type: optional_enum_query_instruction_information
+      priority: optional_enum_low_normal_high_urgent
+    output_parser: generic_command_summary
+    notes: "Send a message to another Agent's inbox. The target wakes automatically if it is parked in agent_wait. Use sparingly for essential coordination: sharing findings, focused questions, or telling a child to wrap up."
+
+  - id: agent_wait
+    binary: internal
+    category: agent_coordination
+    phases: [target_confirmation, port_discovery, service_enumeration, web_enumeration, vulnerability_hypothesis, validation, rce_confirmation, impact_validation, report]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    input_schema:
+      reason: optional_text
+      timeout_seconds: optional_integer
+    output_parser: generic_command_summary
+    notes: Park this Agent until a message arrives (no model turns are consumed). If inbox messages already exist, return them immediately and continue. The timeout is only a cap; the Agent resumes the instant a message lands.
+
+  - id: agent_finish
+    binary: internal
+    category: agent_coordination
+    phases: [target_confirmation, port_discovery, service_enumeration, web_enumeration, vulnerability_hypothesis, validation, rce_confirmation, impact_validation, report]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    input_schema:
+      result_summary: required_text
+      findings: optional_string_list
+      success: optional_boolean
+      report_to_parent: optional_boolean
+      final_recommendations: optional_string_list
+    output_parser: generic_command_summary
+    notes: Terminate a subagent and post a structured completion report to its parent inbox. Root Agents must not call this; they finish the task normally.
+
+  - id: agent_stop
+    binary: internal
+    category: agent_coordination
+    phases: [target_confirmation, port_discovery, service_enumeration, web_enumeration, vulnerability_hypothesis, validation, rce_confirmation, impact_validation, report]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    input_schema:
+      target_agent_id: required_text
+      cascade: optional_boolean
+      reason: optional_text
+    output_parser: generic_command_summary
+    notes: Gracefully stop a running/waiting Agent (and optionally its descendants leaves-first). Prefer a soft instruction via agent_send_message before stopping.
