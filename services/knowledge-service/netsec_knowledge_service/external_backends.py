@@ -648,12 +648,12 @@ class Neo4jKnowledgeGraph:
         asset_ids: tuple[str, ...],
         max_hops: int = 2,
     ) -> dict[str, Any]:
-        """Expand from approved assets across asset/knowledge nodes."""
+        """Expand from approved assets across asset/knowledge nodes and edges."""
 
         driver = self._driver()
         try:
             with driver.session(database=self.database) as session:
-                result = session.run(
+                node_result = session.run(
                     "MATCH (start:NetsecAsset) "
                     "WHERE start.engagement_id=$engagement_id AND start.asset_id IN $asset_ids "
                     "MATCH path = (start)-[:ASSET_RELATION|ASSET_HOSTS_SERVICE|ASSET_HAS_FINDING"
@@ -665,12 +665,48 @@ class Neo4jKnowledgeGraph:
                     max_hops=max_hops,
                 )
                 nodes: list[dict[str, Any]] = []
-                for record in result:
+                for record in node_result:
                     node = record["node"]
-                    nodes.append(dict(node))
+                    nodes.append(
+                        {
+                            "labels": list(node.labels) if hasattr(node, "labels") else [],
+                            "properties": dict(node),
+                        }
+                    )
+                edge_result = session.run(
+                    "MATCH (start:NetsecAsset) "
+                    "WHERE start.engagement_id=$engagement_id AND start.asset_id IN $asset_ids "
+                    "MATCH path = (start)-[rel:ASSET_RELATION|ASSET_HOSTS_SERVICE|ASSET_HAS_FINDING"
+                    "|ASSET_IN_PATH|RELATES_TO*1..$max_hops]-(other) "
+                    "UNWIND relationships(path) AS relationship "
+                    "RETURN DISTINCT relationship",
+                    engagement_id=engagement_id,
+                    asset_ids=list(asset_ids),
+                    max_hops=max_hops,
+                )
+                edges: list[dict[str, Any]] = []
+                seen_edges: set[tuple[str, str, str]] = set()
+                for record in edge_result:
+                    relationship = record["relationship"]
+                    edge_type = str(relationship.type)
+                    start = _node_id_value(relationship.start_node)
+                    end = _node_id_value(relationship.end_node)
+                    key = (edge_type, start, end)
+                    if key in seen_edges:
+                        continue
+                    seen_edges.add(key)
+                    edges.append(
+                        {
+                            "type": edge_type,
+                            "start": start,
+                            "start_label": str(list(relationship.start_node.labels)[0] if relationship.start_node.labels else ""),
+                            "end": end,
+                            "end_label": str(list(relationship.end_node.labels)[0] if relationship.end_node.labels else ""),
+                        }
+                    )
         finally:
             driver.close()
-        return {"engagement_id": engagement_id, "nodes": nodes}
+        return {"engagement_id": engagement_id, "nodes": nodes, "edges": edges}
 
     def _driver(self):
         from neo4j import GraphDatabase
@@ -699,3 +735,18 @@ def _knowledge_link_terms(asset: dict[str, Any]) -> tuple[str, ...]:
         if isinstance(flag, str) and flag.strip():
             terms.append(flag.strip().lower())
     return tuple(dict.fromkeys(terms))[:12]
+
+
+def _node_id_value(node: Any) -> str:
+    if node is None:
+        return ""
+    try:
+        props = dict(node)
+    except Exception:  # noqa: BLE001 - defensive for driver-version differences.
+        return str(getattr(node, "element_id", node))
+    for key in ("asset_id", "service_id", "finding_id", "path_id", "entity_id", "name", "value", "chunk_key"):
+        value = props.get(key)
+        if value:
+            return str(value)
+    element_id = getattr(node, "element_id", "")
+    return str(element_id or node)

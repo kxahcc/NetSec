@@ -161,15 +161,39 @@ def test_expand_asset_graph_uses_variable_length_cypher(monkeypatch: pytest.Monk
         def __getitem__(self, key: str) -> dict:
             return {"labels": ["NetsecAsset"], "properties": {"asset_id": "a1"}}
 
+    class _FakeNode:
+        def __init__(self, label: str, asset_id: str) -> None:
+            self.labels = [label]
+            self.element_id = asset_id
+
+        def __getitem__(self, key: str) -> str:
+            return asset_id_map[key]
+
+    asset_id_map: dict[str, str] = {"asset_id": "a1"}
+
+    class _FakeRel:
+        def __init__(self) -> None:
+            self.type = "ASSET_RELATION"
+            self.start_node = _FakeNode("NetsecAsset", "a1")
+            self.end_node = _FakeNode("NetsecAsset", "a2")
+
+        def __getitem__(self, key: str) -> str:
+            if key == "relationship":
+                return self
+            return asset_id_map[key]
+
     class _ExpandingSession(_FakeSession):
         def run(self, query: str, **params: object) -> list:
             if "expandConfig" in query or "apoc" in query:
                 raise AssertionError("APOC must not be required")
             self.queries.append((query, params))
+            if "relationships(path)" in query:
+                return [_FakeRel()]
             return [_FakeRecord()]
 
     driver.session_ = _ExpandingSession()
     result = graph.expand_asset_graph(engagement_id="eng-g-1", asset_ids=("a1",), max_hops=2)
     assert result["nodes"]
+    assert result["edges"] and result["edges"][0]["type"] == "ASSET_RELATION"
     query = driver.session_.queries[-1][0] if driver.session_.queries else ""
     assert "..$max_hops" in query

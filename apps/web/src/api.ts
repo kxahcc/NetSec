@@ -391,6 +391,11 @@ export const api = {
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/stage1/recommendations`),
   stage1Correlations: (engagementId: string) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/stage1/correlations`),
+  attackGraphExpand: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/attack-graph:expand`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   webAssessment: (engagementId: string) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/web-assessment`),
   passiveDiscovery: (engagementId: string, body: unknown) =>

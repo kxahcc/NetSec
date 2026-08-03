@@ -671,6 +671,34 @@
   gap: 0.35rem;
 }
 
+.graph-explorer-result {
+  display: grid;
+  gap: 0.9rem;
+}
+
+.graph-node-groups {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.8rem;
+}
+
+.graph-node-group {
+  display: grid;
+  gap: 0.5rem;
+  align-content: start;
+}
+
+.graph-edge-list {
+  display: grid;
+  gap: 0.5rem;
+}
+
+@media (max-width: 1100px) {
+  .graph-node-groups {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 1100px) {
   .correlation-layout {
     grid-template-columns: 1fr;

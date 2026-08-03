@@ -663,6 +663,7 @@ class AttackGraphExpandResponse(BaseModel):
 
     engagement_id: str = Field(min_length=1)
     nodes: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
+    edges: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     reason: str = ""
 
 
@@ -8417,6 +8418,7 @@ def create_app(
             return AttackGraphExpandResponse(
                 engagement_id=engagement_id,
                 nodes=tuple(result.get("nodes") or ()),
+                edges=tuple(result.get("edges") or ()),
             )
         except Exception as exc:  # noqa: BLE001 - surface expand failure to operator.
             raise StarletteHTTPException(status_code=502, detail=f"{type(exc).__name__}: {exc}")

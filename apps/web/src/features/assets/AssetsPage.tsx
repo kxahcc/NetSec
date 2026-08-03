@@ -62,6 +62,19 @@ type Stage1AttackPathView = {
   validation_sequence: string[];
 };
 
+type GraphExpandNode = {
+  labels: string[];
+  properties: Record<string, string | number | null | string[]>;
+};
+
+type GraphExpandEdge = {
+  type: string;
+  start: string;
+  start_label: string;
+  end: string;
+  end_label: string;
+};
+
 export function AssetsPage({
   L,
   t,
@@ -269,6 +282,37 @@ export function AssetsPage({
       cancelled = true;
     };
   }, [engagementId, assets.length, webAssessment?.web_surface?.service_observations?.length]);
+  const [graphHops, setGraphHops] = useState(2);
+  const [graphExpanding, setGraphExpanding] = useState(false);
+  const [graphExpand, setGraphExpand] = useState<{ nodes: GraphExpandNode[]; edges: GraphExpandEdge[] } | null>(null);
+  const [graphExpandError, setGraphExpandError] = useState("");
+  const runGraphExpand = async () => {
+    if (!engagementId) {
+      return;
+    }
+    const sourceIds = selectedAssetIds.length
+      ? selectedAssetIds
+      : recommendations.slice(0, 20).map((recommendation) => recommendation.asset_id);
+    if (!sourceIds.length) {
+      setGraphExpandError(L("generated.graphExpandSelectFirst"));
+      return;
+    }
+    setGraphExpanding(true);
+    setGraphExpandError("");
+    try {
+      const payload = (await api.attackGraphExpand(engagementId, {
+        asset_ids: sourceIds,
+        max_hops: graphHops,
+        actor_id: "operator",
+      })) as { nodes?: GraphExpandNode[]; edges?: GraphExpandEdge[] };
+      setGraphExpand({ nodes: payload.nodes || [], edges: payload.edges || [] });
+    } catch (error) {
+      setGraphExpand(null);
+      setGraphExpandError(String((error as Error)?.message || error));
+    } finally {
+      setGraphExpanding(false);
+    }
+  };
   const [correlations, setCorrelations] = useState<{
     clusters: Stage1ClusterItem[];
     candidate_paths: Stage1PathItem[];
@@ -697,6 +741,68 @@ export function AssetsPage({
         )}
       </Panel>
 
+      <Panel title={L("generated.graphExplorer")} eyebrow="Neo4j" span="span-12">
+        <Space wrap style={{ marginBottom: 12 }}>
+          <span className="muted">{L("generated.graphExpandHint")}</span>
+          <span className="muted">{L("generated.graphMaxHops")}:</span>
+          <Select
+            style={{ width: 100 }}
+            value={graphHops}
+            onChange={(value) => setGraphHops(value)}
+            options={[1, 2, 3].map((hops) => ({ value: hops, label: String(hops) }))}
+          />
+          <Button type="primary" loading={graphExpanding} onClick={() => runAction(runGraphExpand, L("generated.graphExpandFailed"))}>
+            {L("generated.graphExpandAction")}
+          </Button>
+        </Space>
+        {graphExpandError ? (
+          <Alert
+            type="warning"
+            showIcon
+            message={graphExpandError.includes("not enabled") ? L("generated.graphNeo4jDisabled") : L("generated.graphExpandError")}
+            description={graphExpandError}
+          />
+        ) : null}
+        {graphExpand ? (
+          <div className="graph-explorer-result">
+            <Space wrap style={{ marginBottom: 10 }}>
+              <Badge tone="neutral">{L("generated.graphExpansionNodes", { value1: graphExpand.nodes.length })}</Badge>
+              <Badge tone="neutral">{L("generated.graphExpansionEdges", { value1: graphExpand.edges.length })}</Badge>
+            </Space>
+            <div className="graph-node-groups">
+              {Object.entries(groupGraphNodes(graphExpand.nodes)).map(([label, items]) => (
+                <div className="graph-node-group" key={label}>
+                  <strong>
+                    {graphNodeLabel(label, L)} ({items.length})
+                  </strong>
+                  <div className="cluster-grid">
+                    {items.slice(0, 12).map((item, index) => (
+                      <span className="cluster-chip" key={index}>{graphNodeValue(item)}</span>
+                    ))}
+                    {items.length > 12 ? <span className="muted">+{items.length - 12}</span> : null}
+                  </div>
+                </div>
+              ))}
+            </div>
+            {graphExpand.edges.length ? (
+              <div className="graph-edge-list">
+                <strong>{L("generated.graphEdges")}</strong>
+                <ul className="path-list">
+                  {graphExpand.edges.slice(0, 30).map((edge, index) => (
+                    <li key={index}>
+                      <span className="analysis-tag">{edge.type}</span>
+                      <span className="muted">{edge.start} → {edge.end}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+          </div>
+        ) : graphExpandError ? null : (
+          <Empty>{L("generated.graphExpandHint")}</Empty>
+        )}
+      </Panel>
+
       <Panel title={L("generated.assets.476cac07")} eyebrow="Inventory" span="span-12">
         <Space wrap style={{ marginBottom: 12 }}>
           <span className="muted">{L("generated.attention")}:</span>
@@ -1017,6 +1123,49 @@ function clusterTypeLabel(
     exposure: L("generated.clusterExposure"),
   };
   return labels[clusterType] || clusterType.replace(/_/g, " ");
+}
+
+function groupGraphNodes(nodes: GraphExpandNode[]): Record<string, GraphExpandNode[]> {
+  const groups: Record<string, GraphExpandNode[]> = {};
+  for (const node of nodes) {
+    const label = node.labels?.[0] || "Other";
+    (groups[label] ||= []).push(node);
+  }
+  return groups;
+}
+
+function graphNodeLabel(
+  label: string,
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+): string {
+  const labels: Record<string, string> = {
+    NetsecAsset: L("generated.graphNodeAsset"),
+    NetsecService: L("generated.graphNodeService"),
+    NetsecFinding: L("generated.graphNodeFinding"),
+    NetsecAttackPath: L("generated.graphNodePath"),
+    KnowledgeEntity: L("generated.graphNodeKnowledge"),
+    KnowledgeChunk: L("generated.graphNodeKnowledgeChunk"),
+  };
+  return labels[label] || label;
+}
+
+function graphNodeValue(node: GraphExpandNode): string {
+  const props = node.properties || {};
+  const raw =
+    props.name ||
+    props.value ||
+    props.title ||
+    props.url ||
+    props.asset_id ||
+    props.service_id ||
+    props.finding_id ||
+    props.path_id ||
+    props.entity_id ||
+    props.chunk_key ||
+    props.host ||
+    "";
+  const value = String(raw);
+  return value.length > 42 ? `${value.slice(0, 41)}…` : value;
 }
 
 function stageActionTitle(
