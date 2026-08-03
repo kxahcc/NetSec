@@ -114,6 +114,7 @@ def compile_netsec_v2_langgraph(
         {
             "target_selection": "target_selection",
             "report_recovery": "report_recovery",
+            "wait_for_workers": END,
         },
     )
     graph.add_conditional_edges(
@@ -310,6 +311,8 @@ def _route_after_web_assessment(state: NetSecV2GraphState) -> str:
 
 
 def _route_after_stage1_summary(state: NetSecV2GraphState) -> str:
+    if _service_handler_pending(state, "stage1_summary"):
+        return "wait_for_workers"
     metrics = state.get("metrics") if isinstance(state.get("metrics"), dict) else {}
     completion = str(metrics.get("stage1_completion_status") or "").strip()
     if completion == "handoff_ready" or (not completion and _has_target_selection_basis(state)):

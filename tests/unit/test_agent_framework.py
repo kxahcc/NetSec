@@ -1000,7 +1000,13 @@ def _prepare_host_stage_fixture(
         ),
     )
     asset_id = ingestion.assets[0].asset_id
-    store.approve_assets(engagement.engagement_id, (asset_id,), actor_id="operator")
+    candidate_ids = tuple(
+        asset.asset_id
+        for asset in store.list_assets(engagement.engagement_id)
+        if asset.status.value == "candidate"
+    )
+    assert candidate_ids
+    store.approve_assets(engagement.engagement_id, candidate_ids, actor_id="operator")
     evidence = EvidenceReference(
         evidence_id=f"ev-{engagement_id}-web-1",
         stage=EvidenceStage.WEB_ASSET,
@@ -2501,7 +2507,8 @@ def test_engagement_backed_graph_state_reaches_host_stage_with_refs(tmp_path: Pa
         assert metadata["last_service_handler_status"] in {"completed", "deferred"}
 
 
-def test_engagement_graph_production_handlers_materialize_web_runtime_tasks() -> None:
+def test_engagement_graph_production_handlers_materialize_web_runtime_tasks(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("NETSEC_TEST_DISABLE_BOOTSTRAP", "1")
     store = InMemoryControlPlaneStore()
     client = TestClient(
         create_app(
@@ -2549,16 +2556,23 @@ def test_engagement_graph_production_handlers_materialize_web_runtime_tasks() ->
         for event in task_events
         if event["payload"].get("source") == "agent_framework_service_handler"
     }
-    # The authoritative state already contains an approved asset, so this run
-    # resumes at Web assessment. Discovery generations must not be recreated
-    # merely because the graph is invoked again.
-    assert {"web_surface", "technology_waf", "knowledge_retriever", "skill_loader"} <= worker_kinds
-    assert not {"passive_recon", "dns_ownership"} & worker_kinds
+    # A fresh engagement must run the discovery generation first, even when
+    # the intake seed was already approved, before Web assessment tasks are
+    # materialized.
+    assert worker_kinds == {"passive_recon", "dns_ownership"}
+    assert not {"web_surface", "technology_waf", "knowledge_retriever", "skill_loader"} & worker_kinds
     assert all(
         event["payload"]["task"]["metadata"]["handler_mode"] == "production_plan"
         for event in task_events
         if event["payload"].get("source") == "agent_framework_service_handler"
     )
+    for task in (event["payload"]["task"] for event in task_events if event["payload"].get("source") == "agent_framework_service_handler"):
+        store.append_event(
+            engagement.engagement_id,
+            event_type="agent_runtime.task_released",
+            actor="recorded_worker",
+            payload={"task_id": task["task_id"], "status": "completed", "reason": "recorded completion"},
+        )
 
     second_response = client.post(
         "/engagements/eng-framework-prod-web-1/agent-framework/graph:run",
@@ -2566,17 +2580,46 @@ def test_engagement_graph_production_handlers_materialize_web_runtime_tasks() ->
     )
     second_events = client.get("/engagements/eng-framework-prod-web-1/events").json()["events"]
     assert second_response.status_code == 200
-    second_task_events = [event for event in second_events if event["event_type"] == "agent_runtime.task_created"]
-    assert len(second_task_events) == len(task_events)
+    second_task_events = [
+        event
+        for event in second_events
+        if event["event_type"] == "agent_runtime.task_created"
+        and event["payload"].get("source") == "agent_framework_service_handler"
+    ]
+    second_worker_kinds = {
+        event["payload"]["task"]["worker_kind"]
+        for event in second_task_events
+        if event["payload"]["task"]["worker_kind"] not in {"passive_recon", "dns_ownership"}
+    }
+    assert {"web_surface", "technology_waf", "knowledge_retriever", "skill_loader"} <= second_worker_kinds
+    assert len(second_task_events) == len(task_events) + 4
     second_handler_events = [
         event
         for event in second_events[len(events) :]
         if event["event_type"] == "agent_framework.service_handler_executed"
     ]
-    assert any(event["payload"]["reused_task_ids"] for event in second_handler_events)
+    assert any(
+        event["payload"]["created_task_ids"]
+        for event in second_handler_events
+        if event["payload"].get("node_id") == "web_surface_assessment"
+    )
+
+    third_response = client.post(
+        "/engagements/eng-framework-prod-web-1/agent-framework/graph:run",
+        json={"max_nodes": 4, "actor_id": "operator", "reason": "unit test production graph web tasks idempotency check"},
+    )
+    third_events = client.get("/engagements/eng-framework-prod-web-1/events").json()["events"]
+    assert third_response.status_code == 200
+    third_handler_events = [
+        event
+        for event in third_events[len(second_events) :]
+        if event["event_type"] == "agent_framework.service_handler_executed"
+    ]
+    assert any(event["payload"]["reused_task_ids"] for event in third_handler_events)
 
 
-def test_stage1_graph_waits_for_each_worker_generation_before_user_handoff() -> None:
+def test_stage1_graph_waits_for_each_worker_generation_before_user_handoff(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("NETSEC_TEST_DISABLE_BOOTSTRAP", "1")
     store = InMemoryControlPlaneStore()
     client = TestClient(
         create_app(

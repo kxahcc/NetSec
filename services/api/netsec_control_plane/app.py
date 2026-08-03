@@ -255,6 +255,7 @@ from .agent_framework_bridge import (
     build_engagement_agent_framework_state_from_store,
     build_engagement_agent_graph_run_history_from_store,
     graph_worker_generation_status,
+    _stage1_discovery_generation_status,
     run_engagement_agent_graph,
     run_engagement_agent_graph_dry_run,
     web_assessment_id,
@@ -10938,6 +10939,8 @@ def create_app(
         path and the operator can always trigger ``passive-discovery:run``.
         """
 
+        if _bootstrap_disabled_for_tests():
+            return
         with _passive_discovery_bootstrap_lock:
             now = time.monotonic()
             if now - _passive_discovery_bootstrap_last.get(engagement_id, 0.0) < _PASSIVE_DISCOVERY_RERUN_COOLDOWN_SECONDS:
@@ -11010,6 +11013,8 @@ def create_app(
         of silently staying at "root domain only".
         """
 
+        if _bootstrap_disabled_for_tests():
+            return
         now = time.monotonic()
         with _web_surface_bootstrap_lock:
             if now - _web_surface_probe_last_attempt.get(engagement_id, 0.0) < _WEB_SURFACE_PROBE_COOLDOWN_SECONDS:
@@ -20133,6 +20138,12 @@ def _merge_agent_web_surfaces(current: WebSurface, incoming: WebSurface) -> WebS
     )
 
 
+def _bootstrap_disabled_for_tests() -> bool:
+    """Allow deterministic unit tests to disable background scanner bootstraps."""
+
+    return os.environ.get("NETSEC_TEST_DISABLE_BOOTSTRAP", "").strip().lower() in {"1", "true", "yes"}
+
+
 def _successful_web_surface_asset_ids(probe_run: WebSurfaceProbeRunResult) -> tuple[str, ...]:
     """Return assets with planned coverage or at least one real observation.
 
@@ -26653,6 +26664,8 @@ def _current_flow_phase(
     if approved_assessed:
         return "stage2_handoff"
     if approved_assets and assessment is None:
+        if not events or _stage1_discovery_generation_status(events) != "completed":
+            return "asset_discovery"
         return "web_surface_assessment"
     if approved_assets and assessment is not None:
         return "web_surface_coverage"

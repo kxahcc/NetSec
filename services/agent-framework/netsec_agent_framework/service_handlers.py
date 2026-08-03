@@ -308,6 +308,11 @@ def _service_node_handler(
                 blockers=(f"service_handler_failed:{node_id}",),
                 repair_actions=("inspect_agent_graph_service_handler",),
                 notes=(f"{type(exc).__name__}: {exc}",),
+                audit_payload={
+                    "handler_mode": "production_plan" if not dry_run else "dry_run",
+                    "error_type": type(exc).__name__,
+                    "error": str(exc)[:800],
+                },
             )
         patch = _merge_service_result(
             state=state,

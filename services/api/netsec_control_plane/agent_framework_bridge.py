@@ -1028,7 +1028,7 @@ def _task_specs_for_graph_node(
             llm_web_target_ids = _prioritized_web_target_ids(
                 web_target_ids,
                 store,
-                engagement_id,
+                global_state.engagement_id,
             )
             specs.extend(
                 (
@@ -1812,8 +1812,10 @@ def _production_service_status(
             return status, failures
         return status, failures
     if call.node_id == "stage1_summary":
-        if _generation_has_active_tasks(task_records):
-            return "deferred", ()
+        # The attack-correlator generation is an enrichment lane, not a
+        # Stage 1 completion gate: the operator summary must be produced as
+        # soon as Web coverage and safe validation are finished.  Worker
+        # failures remain visible in the summary payload and audit trail.
         return "completed", ()
     if call.node_id == "target_selection":
         if global_state.selected_target_ids and not global_state.host_run_ids:
@@ -1953,7 +1955,7 @@ def append_graph_interrupt_action_requests(
             and (
                 _graph_runtime_nodes_have_unfinished_tasks(
                     store.list_events(engagement_id),
-                    node_ids=frozenset({"web_asset_discovery", "web_surface_assessment", "stage1_summary"}),
+                    node_ids=frozenset({"web_asset_discovery", "web_surface_assessment"}),
                 )
                 or _engagement_has_probing_web_assets(store, engagement_id)
             )
@@ -2484,10 +2486,61 @@ def _derive_current_node_and_phase(
     if approved_asset_ids:
         if stage2_ready_asset_ids:
             return "target_selection", "target_selection"
+        if _stage1_discovery_generation_status(events) != "completed":
+            # Auto-approval of the intake seed root must not skip discovery:
+            # a fresh engagement still needs the passive/ownership generation
+            # before Web surface assessment can be meaningful.
+            return "web_asset_discovery", "asset_discovery"
         return "web_surface_assessment", "web_surface_assessment"
     if stage2_ready_asset_ids:
         return "target_selection", "target_selection"
     return "operator_intake", "intake"
+
+
+def _stage1_discovery_generation_status(
+    events: tuple[AgentEvent, ...],
+) -> str:
+    """Project the Stage 1 discovery generation (passive_recon/dns_ownership).
+
+    The approved-asset lane alone cannot distinguish "discovery already ran"
+    from "the intake seed was auto-approved before any worker generation was
+    materialized".  Tracking both worker kinds together lets a fresh engagement
+    resume at discovery while still skipping it on later re-runs.
+    """
+
+    statuses: dict[str, str] = {}
+    for event in events:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if event.event_type == "agent_runtime.task_created":
+            task = _dict(payload.get("task"))
+            metadata = _dict(task.get("metadata"))
+            task_id = str(task.get("task_id") or "").strip()
+            if not task_id:
+                continue
+            if str(metadata.get("source") or "") != "agent_framework_service_handler":
+                continue
+            if str(task.get("worker_kind") or "") not in {"passive_recon", "dns_ownership"}:
+                continue
+            statuses[task_id] = str(task.get("status") or "ready").strip().lower()
+            continue
+        task_id = str(payload.get("task_id") or "").strip()
+        if task_id not in statuses:
+            continue
+        if event.event_type == "agent_runtime.task_leased":
+            statuses[task_id] = "running"
+        elif event.event_type == "agent_runtime.task_updated":
+            update = _dict(payload.get("update"))
+            if update.get("status") is not None:
+                statuses[task_id] = str(update.get("status") or statuses[task_id]).strip().lower()
+        elif event.event_type == "agent_runtime.task_released" and payload.get("status") is not None:
+            statuses[task_id] = str(payload.get("status") or statuses[task_id]).strip().lower()
+    if not statuses:
+        return "missing"
+    if any(status in {"failed", "cancelled", "blocked"} for status in statuses.values()):
+        return "failed"
+    if all(status == "completed" for status in statuses.values()):
+        return "completed"
+    return "active"
 
 
 def graph_worker_generation_status(

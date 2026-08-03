@@ -42,6 +42,7 @@ AgentRuntimeWorkerKind = Literal[
     "dns_ownership",
     "web_surface",
     "technology_waf",
+    "attack_correlator",
     "safe_validation",
     "host_handoff",
     "host_pentest",
