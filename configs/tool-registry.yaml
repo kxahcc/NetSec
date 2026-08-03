@@ -1325,6 +1325,7 @@ tools:
     input_schema:
       name: required_text
       task: required_text
+      profile: optional_string
       skills: optional_string_list
       parent_agent_id: optional_string
       agent_role: optional_enum_subagent_supervisor_web_asset_intelligence_host_pentest_knowledge_skill_distiller_skill_reviewer_evidence_judge
@@ -1333,7 +1334,7 @@ tools:
       inherit_context: optional_boolean
       reason: optional_text
     output_parser: generic_command_summary
-    notes: Spawn a specialist child Agent for a focused subtask. The child inherits the parent's scope snapshot, risk mode, budget and evidence namespace; out-of-scope tool calls remain blocked by policy. Call agent_view_graph first to avoid duplicates, and use 1-3 related skills (max 5).
+    notes: "Spawn a specialist child Agent for a focused subtask. Optionally reference a system profile (subdomain_recon, web_surface_prober, sql_injection_validator, xss_validator, evidence_reviewer, knowledge_deep_dive) to get a certified role, worker contract and tool hints; the model still supplies the concrete task. The child inherits the parent's scope snapshot, risk mode, budget and evidence namespace; out-of-scope tool calls remain blocked by policy. Call agent_view_graph first to avoid duplicates, and use 1-3 related skills (max 5)."
 
   - id: agent_send_message
     binary: internal

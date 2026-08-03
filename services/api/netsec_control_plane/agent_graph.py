@@ -90,6 +90,7 @@ class AgentGraphAgentCreateRequest(BaseModel):
 
     name: str = Field(min_length=1, max_length=120)
     task: str = Field(min_length=1, max_length=2000)
+    profile: str = Field(default="", max_length=120)
     skills: tuple[str, ...] = Field(default_factory=tuple, max_length=5)
     parent_agent_id: str = Field(default="", max_length=160)
     agent_role: str = Field(default="web_asset_intelligence", max_length=80)

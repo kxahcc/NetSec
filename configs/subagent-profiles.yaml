@@ -1,0 +1,69 @@
+schema_version: netsec.subagent_profiles/1
+description: System-level specialist profiles referenced by agent_spawn(profile=...).
+
+profiles:
+  - profile_id: subdomain_recon
+    name: Subdomain Recon Specialist
+    description: Passive subdomain and DNS asset discovery for an approved root domain.
+    skills: []
+    agent_role: web_asset_intelligence
+    worker_kind: passive_recon
+    required_tools: [subfinder, amass_passive, httpx_probe]
+    max_tool_calls: 8
+    objective_template: "Perform focused passive subdomain/DNS discovery inside the approved scope. Return normalized candidate assets with sources and boundary hints only."
+    phases: [subagent, asset_discovery]
+
+  - profile_id: web_surface_prober
+    name: Web Surface Prober
+    description: Probe one approved web/domain target for HTTP(S) liveness, technologies, WAF/CDN and attack-surface facts.
+    skills: []
+    agent_role: web_asset_intelligence
+    worker_kind: web_surface
+    required_tools: [httpx_probe, whatweb_fingerprint, curl_http_probe, wafw00f]
+    max_tool_calls: 8
+    objective_template: "Assess the assigned web target's surface: services, technologies, WAF/CDN, headers, paths and non-destructive channel hypotheses. Record evidence refs and never exceed approved scope."
+    phases: [subagent, web_enumeration]
+
+  - profile_id: sql_injection_validator
+    name: SQLi Channel Validator
+    description: Non-destructive validation of candidate SQLi channels on approved web targets.
+    skills: [sql_injection]
+    agent_role: web_asset_intelligence
+    worker_kind: safe_validation
+    required_tools: [sqlmap_safe_probe, curl_http_probe, httpx_probe]
+    max_tool_calls: 8
+    objective_template: "Validate the assigned candidate SQLi channel with low-impact probes only. Confirm or refute with exact URL/param/method and evidence refs; never execute destructive payloads."
+    phases: [subagent, validation]
+
+  - profile_id: xss_validator
+    name: XSS Channel Validator
+    description: Safe validation of reflected/stored/DOM XSS channels using browser-backed proof.
+    skills: [xss]
+    agent_role: web_asset_intelligence
+    worker_kind: safe_validation
+    required_tools: [browser_verify, curl_http_probe, httpx_probe]
+    max_tool_calls: 8
+    objective_template: "Validate the assigned XSS channel with browser-backed non-destructive proof. Record exact trigger URL/param/method and evidence refs."
+    phases: [subagent, validation]
+
+  - profile_id: evidence_reviewer
+    name: Evidence Reviewer
+    description: Re-evaluate a bounded set of evidence refs and calibrate proof levels.
+    skills: []
+    agent_role: evidence_judge
+    worker_kind: evidence_judge
+    required_tools: [resource_read, knowledge_search]
+    max_tool_calls: 6
+    objective_template: "Review the assigned evidence refs, classify attempted/candidate/validated levels, and return calibrated judgements with exact refs."
+    phases: [subagent, evidence_review]
+
+  - profile_id: knowledge_deep_dive
+    name: Knowledge Deep-Dive Specialist
+    description: Retrieve cited Knowledge and graph context for a focused technical question.
+    skills: []
+    agent_role: knowledge
+    worker_kind: knowledge_retriever
+    required_tools: [knowledge_search, knowledge_get_chunk, knowledge_graph_expand]
+    max_tool_calls: 6
+    objective_template: "Retrieve cited Knowledge for the assigned question, expand bounded graph relations, and return a compact evidence-backed answer with source/version refs."
+    phases: [subagent, knowledge]

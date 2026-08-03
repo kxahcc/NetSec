@@ -2159,6 +2159,7 @@ class _TaskToolRuntime:
                     {
                         "name": str(arguments.get("name") or "Subagent"),
                         "task": str(arguments.get("task") or ""),
+                        "profile": str(arguments.get("profile") or ""),
                         "skills": [
                             str(item)
                             for item in (arguments.get("skills") or ())

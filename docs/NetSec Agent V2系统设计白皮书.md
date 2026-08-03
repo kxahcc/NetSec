@@ -248,17 +248,26 @@ Stage 1 的攻击通道（candidate_findings 中的 channel_type/url/param/metho
 
 全局图在同一线程上以 Worker 代际为单位推进：`web_asset_discovery` 与 `web_surface_assessment` 各自物化 Runtime Task 后进入 `wait_for_workers`，同一代全部 worker 终态后由后续图运行继续。服务处理器异常会保留 `handler_mode` 审计信息，路由据此停留在失败节点而不是跳转；`stage1_summary` 只在覆盖与安全验证完成后产生摘要，攻击路径增强任务不阻塞交接。控制面重启后从 checkpoint 恢复图位置，已完成的代不会重复物化。
 
+全局图在 `production_plan` 模式下已把全部 11 个节点接到真实服务处理器（`build_service_node_handlers` + 控制面服务 caller）：`operator_intake` 生成规划产物、`scope_confirmation` 等待确认、`web_asset_discovery`/`web_surface_assessment` 物化对应 Runtime Task、`stage1_summary`/`target_selection` 产出交接输入、`report_recovery` 收敛报告。LangGraph 承担路由、状态、Checkpoint 与 Human Interrupt，服务处理器承担实际状态变更。
+
 ### 5.1 动态 Agent 协作层
 
 固定的 LangGraph 节点定义“阶段必须做什么”，但它不限制模型在节点内部如何组织工作。成熟长任务 Agent 需要能够把一个大目标拆成并行或串行的专家子任务、在子任务之间传递结果、并在等待时把执行权交还给调度器。V2 在 Runtime Task 之上增加了一层事件驱动的 Agent 协作图，与 LangGraph 状态机并行工作：
 
 - **Agent 图是事件的投影**。注册、状态、消息、完成和停止全部写入 `agent_graph.*` 事件；控制面重启后从事件流重建整棵 Agent 树，不依赖易失内存。每个动态 Agent 对应一个带 `parent_task_id` 的 Runtime Task，因此 Worker Pool 可以像认领普通节点一样认领子任务。
 - **子任务继承父级授权**。`agent_spawn` 创建子 Agent 时复制父任务的 ScopePolicySnapshot、风险模式、预算和证据命名空间。子 Agent 只能在其继承边界内调用工具；超出范围的调用仍由 PolicyEngine 直接阻止，而不是依赖提示词自律。这是 V2 相比“自由子 Agent + 沙箱兜底”的通用框架更强的一点。
+- **系统级专家 Profile**。`configs/subagent-profiles.yaml` 预置了 `subdomain_recon`、`web_surface_prober`、`sql_injection_validator`、`xss_validator`、`evidence_reviewer`、`knowledge_deep_dive` 等 Profile，每个 Profile 声明角色、worker 契约、建议技能、工具提示和轮次预算；`agent_spawn(profile=...)` 让模型引用系统实体而不是自由发挥，Profile 负责“专家怎么组装”，模型仍负责“是否拆、拆什么、具体任务”。
 - **Agent 间通信有结构化语义**。`agent_send_message` 向目标收件箱投递 query/instruction/information 消息；`agent_wait` 把当前 Agent 挂起（状态 `waiting_agent`、释放租约、不消耗模型轮次），消息到达后任务自动恢复为可认领；`agent_finish` 将完成报告（摘要、发现、建议）作为结构化消息投递给父 Agent；`agent_stop` 支持叶子优先的级联停止。
 - **模型可全局查看协作图**。`agent_view_graph` 返回缩进树和状态计数，模型在创建子 Agent 前先检查是否已有同类专家，避免重复劳动；Web Cockpit 右侧的“Agent 协作图”面板用同一份投影展示父子关系、状态和待处理消息数。
 - **并行执行与消息中断**。内嵌 Worker Daemon 默认每个 Engagement 并行领取 4 个任务（`--agent-worker-max-parallel`，环境变量 `NETSEC_V2_AGENT_WORKER_MAX_PARALLEL`，上限 16），每个并行 Worker 使用独立 HTTP client 与租约，LangGraph 权威图推进仍由 daemon 级锁串行化。是否 spawn 子 Agent 完全由模型自主决定（通过 `agent_spawn` 工具调用触发），提示词只提供决策框架，不强制拆解。消息投递给正在执行模型调用的 Agent 时，控制面会设置进程内中断信号，Worker 的流式轮询在安全边界中止当前轮次并把任务保持为可认领，下一轮直接处理收件箱——优先级/紧急消息因此是真实的中断语义，而不是只写一条待读记录。
 
 协作层不替代安全边界：动态子 Agent 仍然是 Runtime Task，仍然经过 Context Assembly、Tool Runtime、PolicyEngine、Evidence 和 Human Gate 的同一套执行路径。
+
+### 5.2 规划器（Planner）与 Plan-then-Execute
+
+首轮输入不是直接创建任务，而是先由 Planner 层（Supervisor 的规划子角色，LangGraph 的 `operator_intake` 节点）产出结构化执行计划。规划产物除起点阶段、意图、目标、确认卡外，还包含 `execution_steps`：从 Scope 确认 → 被动发现 → DNS 归属 → Web 攻击面 → 安全验证 → Stage 1 摘要 → Host 目标选择 → Host 深测 → 报告恢复的完整步骤链，每步声明 worker kinds、Gate、依赖与成功标准；直接 Host 入口会裁剪为 Host 子链。
+
+任务运行中用户追加信息或纠正指令时，`operator-intake:amend` 对增量消息重新做意图识别与目标提取，输出六类修订：`scope_add`（新目标，必须确认卡）、`phase_advance`（阶段推进建议）、`focus_shift`、`parameter_adjust`、`clarification_only`（信息追问）、`out_of_scope_proposal`。范围变更不会自动生效，始终回到用户确认；纯澄清信息写入 `operator_intake.amended` 事件供下一个规划回合消费，实现“对话中途改计划”而不破坏状态机。
 
 ## 6. LLM 与上下文装配
 

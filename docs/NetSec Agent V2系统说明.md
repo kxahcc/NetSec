@@ -154,7 +154,11 @@ Host Mission 按单个批准目标隔离，使服务观察、漏洞假设、工�
 
 角色拆分不是为了模拟组织结构，而是为了给不同决策配置不同上下文、工具和输出契约。资产边界判断、Host 验证和证据校准需要的输入不同；把它们放在一个无限上下文的通用 Agent 中，容易出现工具越权、阶段混淆和结论升级过快。
 
+Supervisor 内部还承担 Planner 子角色：首轮输入先产出含 `execution_steps` 的结构化执行计划（Scope 确认 → 发现 → Web 评估 → 验证 → 摘要 → Host 交接 → 深测 → 报告），任务中追加或纠正指令通过 `operator-intake:amend` 重新做意图识别与目标提取，新目标必须经确认卡才能进入范围，澄清类信息直接并入后续规划回合。
+
 在固定角色之上，系统还提供动态子 Agent 协作：Supervisor 或其他 Agent 可以在任务执行中发现“目标太大或需要专精”时，通过 `agent_spawn` 创建带父任务血缘的子 Agent，子 Agent 继承父级的授权范围、风险模式和预算；`agent_send_message` 负责 Agent 间消息，`agent_wait` 在等待时释放租约且不消耗模型轮次，`agent_finish` 把结构化完成报告投递给父 Agent，`agent_stop` 支持级联停止。Cockpit 右侧的 Agent 协作图会实时展示这棵任务树，控制面重启后从事件流自动恢复。
+
+`agent_spawn` 支持引用系统级专家 Profile（`configs/subagent-profiles.yaml`，如 `subdomain_recon`、`web_surface_prober`、`sql_injection_validator`、`xss_validator`、`evidence_reviewer`、`knowledge_deep_dive`），由 Profile 决定角色的 worker 契约、建议技能与工具提示，模型仍负责具体任务与是否拆解。
 
 消息投递给正在执行模型调用的 Agent 时会中断当前调用，任务保持可认领并在下一轮处理收件箱；同一 Engagement 默认启用 4 个并行 Worker（可用 `--agent-worker-max-parallel` 调整），让多个子 Agent 真正同时执行，而 LangGraph 的图推进仍保持串行。是否拆分子 Agent 由模型根据任务性质自主决定，系统只在工具与提示词层面提供能力。
 

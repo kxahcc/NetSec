@@ -319,6 +319,7 @@ from .agent_graph import (
     new_message_id,
 )
 from .agent_interrupts import signal_agent_task_interrupt
+from .subagent_profiles import SubagentProfileRegistry, apply_profile_to_spawn
 from .conformance import ConformanceReportResponse, build_conformance_report
 from .conversation_memory import (
     ConversationMemoryAnnotateRequest,
@@ -398,8 +399,15 @@ from .mcp_tool_call import (
     MCPExternalToolCaller,
     build_external_mcp_tool_call_response,
 )
-from .operator_intake import OperatorIntakeCommitRequest, OperatorIntakePlan, OperatorIntakeRequest
+from .operator_intake import (
+    OperatorIntakeAmendRequest,
+    OperatorIntakeAmendResponse,
+    OperatorIntakeCommitRequest,
+    OperatorIntakePlan,
+    OperatorIntakeRequest,
+)
 from .operator_intake import build_operator_intake_plan
+from .operator_intake import plan_operator_intake_amendment
 from .readiness import ReadinessResponse, build_readiness_summary
 from .recovery import HostRunRecoveryResponse, build_host_run_recovery_response
 from .report_lifecycle import (
@@ -2777,6 +2785,17 @@ _SUBAGENT_WORKER_KINDS = frozenset(
         "subagent",
     }
 )
+_SUBAGENT_PROFILE_REGISTRY: SubagentProfileRegistry | None = None
+
+
+def _subagent_profile_registry() -> SubagentProfileRegistry:
+    global _SUBAGENT_PROFILE_REGISTRY
+    if _SUBAGENT_PROFILE_REGISTRY is None:
+        path = Path("configs/subagent-profiles.yaml")
+        _SUBAGENT_PROFILE_REGISTRY = (
+            SubagentProfileRegistry.from_yaml(path) if path.is_file() else SubagentProfileRegistry()
+        )
+    return _SUBAGENT_PROFILE_REGISTRY
 
 
 def _agent_is_descendant(graph: AgentGraphSnapshot, ancestor_id: str, agent_id: str) -> bool:
@@ -6109,31 +6128,58 @@ def create_app(
         elif graph.agents:
             parent_id = graph.roots[0] if graph.roots else graph.agents[0].agent_id
         agent_id = new_agent_id("subagent")
-        skills = tuple(
+        requested_skills = tuple(
             str(item).strip()
             for item in request.skills
             if str(item).strip()
         )[:5]
+        profile = None
+        if request.profile.strip():
+            profile = _subagent_profile_registry().get(request.profile.strip())
+            if profile is None:
+                raise ContractViolation(
+                    f"unknown subagent profile {request.profile!r}; "
+                    "list available profiles with tool_detail agent_spawn."
+                )
+        profile_overrides: dict[str, Any] = {}
+        if profile is not None:
+            profile_overrides = apply_profile_to_spawn(
+                profile,
+                requested_name=request.name,
+                requested_task=request.task,
+                requested_skills=requested_skills,
+                requested_agent_role=request.agent_role,
+                requested_worker_kind=request.worker_kind,
+            )
+        name = str(profile_overrides.get("name") or request.name)
+        task_objective = str(profile_overrides.get("task") or request.task)
+        skills = tuple(str(item).strip() for item in profile_overrides.get("skills") or requested_skills)[:5]
+        role = str(profile_overrides.get("agent_role") or request.agent_role)
+        worker_kind = str(profile_overrides.get("worker_kind") or request.worker_kind)
+        spawn_metadata = dict(profile_overrides.get("metadata") or {})
         if skills:
             known_skills = {
                 skill.name
                 for skill in active_skill_registry.list_skills(statuses=(SkillStatus.APPROVED,))
             }
-            missing_skills = [name for name in skills if name not in known_skills]
+            missing_skills = [skill for skill in requested_skills if skill not in known_skills]
             if missing_skills:
                 raise ContractViolation(
                     "agent_spawn references unknown or unapproved skills: "
                     + ", ".join(missing_skills[:5])
                     + "; list approved skills with skill_search and retry with valid names."
                 )
+            # Profile-suggested skills that are not yet approved are dropped
+            # (with a hint) instead of failing the spawn.
+            skills = tuple(skill for skill in skills if skill in known_skills)
         role = (
-            request.agent_role
-            if request.agent_role in _SUBAGENT_AGENT_ROLES
+            role
+            if role in _SUBAGENT_AGENT_ROLES
             else "web_asset_intelligence"
         )
         worker_kind = (
-            request.worker_kind
-            if request.worker_kind in _SUBAGENT_WORKER_KINDS
+            worker_kind
+            if worker_kind in _SUBAGENT_WORKER_KINDS
             else "subagent"
         )
         task = task_from_create_request(
@@ -6146,8 +6192,8 @@ def create_app(
                 conversation_id=f"session.{engagement_id}.subagent.{agent_id}",
                 graph_run_id="",
                 parent_mission_id="",
-                title=request.name,
-                objective=request.task,
+                title=name,
+                objective=task_objective,
                 phase="subagent",
                 worker_kind=worker_kind,
                 parent_task_id=parent_id or None,
@@ -6161,6 +6207,7 @@ def create_app(
                     "agent_graph_parent": parent_id or "",
                     "agent_graph_agent_id": agent_id,
                     "skills": list(skills),
+                    **spawn_metadata,
                     "scope_snapshot_id": request.scope_snapshot_id,
                     "risk_mode": request.risk_mode,
                     "inherit_context": request.inherit_context,
@@ -6193,12 +6240,12 @@ def create_app(
             payload={
                 "agent_id": agent_id,
                 "parent_id": parent_id or "",
-                "name": request.name,
+                "name": name,
                 "role": task.agent_role,
                 "worker_kind": task.worker_kind,
                 "task_id": task.task_id,
                 "skills": list(skills),
-                "objective": request.task,
+                "objective": task_objective,
                 "scope_snapshot_id": request.scope_snapshot_id,
                 "risk_mode": request.risk_mode,
                 "status": "running",
@@ -6207,6 +6254,7 @@ def create_app(
                     "inherit_context": request.inherit_context,
                     "priority": request.priority,
                     "actor_id": request.actor_id,
+                    **spawn_metadata,
                 },
             },
         )
@@ -8719,6 +8767,36 @@ def create_app(
             text=tail["text"],
             done=tail["done"],
         )
+
+    @app.post("/operator-intake:amend", response_model=OperatorIntakeAmendResponse)
+    def amend_operator_intake(request: OperatorIntakeAmendRequest) -> OperatorIntakeAmendResponse:
+        engagement = active_store.get_engagement(request.engagement_id)
+        scope = engagement.scope_snapshot
+        existing_roots = tuple(str(root) for root in scope.allowed_roots)
+        response = plan_operator_intake_amendment(
+            request,
+            existing_roots=existing_roots,
+            existing_goal="",
+            llm_router=_build_llm_intake_router_from_model_config(active_model_config_store),
+        )
+        active_store.append_event(
+            request.engagement_id,
+            event_type="operator_intake.amended",
+            actor=request.actor_id,
+            payload={
+                "amendment_id": response.amendment_id,
+                "amendment_kind": response.amendment_kind,
+                "message": response.normalized_message,
+                "summary": response.summary,
+                "recommended_actions": list(response.recommended_actions),
+                "requires_confirmation": response.requires_confirmation,
+                "detected_targets": [
+                    target.model_dump(mode="json") for target in response.detected_targets
+                ],
+                "existing_roots": list(response.existing_roots),
+            },
+        )
+        return response
 
     @app.post("/operator-intake:commit", response_model=OperatorIntakeCommitResponse)
     def commit_operator_intake(request: OperatorIntakeCommitRequest) -> OperatorIntakeCommitResponse:
@@ -22606,6 +22684,12 @@ def _operator_event_summary(event: AgentEvent) -> str:
         intent = _payload_str(payload, "inferred_intent") or "unknown"
         target_count = payload.get("target_count")
         return f"Operator intake committed: {goal}; start={start_phase}; intent={intent}; targets={target_count}."
+    if event_type == "operator_intake.amended":
+        return (
+            f"Operator 追加指令已解析 [{payload.get('amendment_kind')}]: "
+            f"{_compact_event_text(payload.get('summary'), 240)}; "
+            f"需确认={payload.get('requires_confirmation', False)}."
+        )
     if event_type == "engagement.created":
         roots = _scope_roots_from_event(payload)
         return f"Engagement created with scope roots: {', '.join(roots[:6]) or 'not recorded'}."

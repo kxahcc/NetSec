@@ -4,7 +4,7 @@ import hashlib
 import ipaddress
 import json
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Sequence
 from typing import Any, Literal
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -156,6 +156,18 @@ class OperatorInteractionCard(BaseModel):
     options: tuple[str, ...] = Field(default_factory=tuple)
 
 
+class OperatorIntakeExecutionStep(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    step_id: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    phase: str = Field(min_length=1)
+    worker_kinds: tuple[str, ...] = Field(default_factory=tuple)
+    gate: str = ""
+    depends_on: tuple[str, ...] = Field(default_factory=tuple)
+    success_criteria: str = ""
+
+
 class OperatorIntakePlan(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -179,10 +191,45 @@ class OperatorIntakePlan(BaseModel):
     agent_context_defaults: dict[str, Any] = Field(default_factory=dict)
     runtime_config: OperatorRuntimeConfigPlan
     intake_route: AgentIntakeRoute
+    execution_steps: tuple[OperatorIntakeExecutionStep, ...] = Field(default_factory=tuple)
     confirmation_cards: tuple[OperatorInteractionCard, ...] = Field(default_factory=tuple)
     next_actions: tuple[str, ...] = Field(default_factory=tuple)
     warnings: tuple[str, ...] = Field(default_factory=tuple)
     blockers: tuple[str, ...] = Field(default_factory=tuple)
+
+
+OperatorIntakeAmendmentKind = Literal[
+    "scope_add",
+    "phase_advance",
+    "focus_shift",
+    "parameter_adjust",
+    "clarification_only",
+    "out_of_scope_proposal",
+]
+
+
+class OperatorIntakeAmendRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    engagement_id: str = Field(min_length=1, max_length=128)
+    message: str = Field(min_length=1, max_length=8000)
+    actor_id: str = Field(default="operator", min_length=1)
+    response_language: ResponseLanguage = "en-US"
+
+
+class OperatorIntakeAmendResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    amendment_id: str
+    engagement_id: str
+    amendment_kind: OperatorIntakeAmendmentKind
+    normalized_message: str
+    summary: str
+    recommended_actions: tuple[str, ...] = Field(default_factory=tuple)
+    requires_confirmation: bool
+    detected_targets: tuple[OperatorIntakeTarget, ...] = Field(default_factory=tuple)
+    existing_roots: tuple[str, ...] = Field(default_factory=tuple)
+    confirmation_card: OperatorInteractionCard | None = None
 
 
 def build_operator_intake_plan(
@@ -293,10 +340,185 @@ def build_operator_intake_plan(
         agent_context_defaults=agent_context_defaults,
         runtime_config=runtime_config,
         intake_route=intake_route,
+        execution_steps=_execution_steps_for_start_phase(start_phase),
         confirmation_cards=confirmation_cards,
         next_actions=next_actions,
         warnings=tuple(_dedupe(warnings)),
         blockers=tuple(blockers),
+    )
+
+
+def _execution_steps_for_start_phase(
+    start_phase: OperatorStartPhase,
+) -> tuple[OperatorIntakeExecutionStep, ...]:
+    """Build the canonical plan-then-execute step chain for an entry phase."""
+
+    full_chain: tuple[OperatorIntakeExecutionStep, ...] = (
+        OperatorIntakeExecutionStep(
+            step_id="scope_confirmation",
+            title="Confirm scope, risk mode and quotas",
+            phase="scope_confirmation",
+            worker_kinds=("supervisor",),
+            gate="operator_scope_confirmation",
+            success_criteria="ScopePolicySnapshot confirmed and candidate assets seeded.",
+        ),
+        OperatorIntakeExecutionStep(
+            step_id="passive_discovery",
+            title="Passive subdomain/asset discovery",
+            phase="asset_discovery",
+            worker_kinds=("passive_recon",),
+            depends_on=("scope_confirmation",),
+            success_criteria="Candidate assets discovered with source citations.",
+        ),
+        OperatorIntakeExecutionStep(
+            step_id="dns_ownership",
+            title="DNS resolution and ownership boundary analysis",
+            phase="asset_discovery",
+            worker_kinds=("dns_ownership",),
+            depends_on=("passive_discovery",),
+            success_criteria="Assets resolved and boundary/ownership evidence recorded.",
+        ),
+        OperatorIntakeExecutionStep(
+            step_id="web_surface",
+            title="Web/API attack-surface assessment",
+            phase="web_surface_assessment",
+            worker_kinds=("web_surface", "technology_waf", "knowledge_retriever", "skill_loader"),
+            gate="operator_asset_review",
+            depends_on=("dns_ownership",),
+            success_criteria="web_assessment recorded with coverage, channels and evidence refs.",
+        ),
+        OperatorIntakeExecutionStep(
+            step_id="safe_validation",
+            title="Safe validation of candidate findings",
+            phase="web_surface_assessment",
+            worker_kinds=("safe_validation",),
+            depends_on=("web_surface",),
+            success_criteria="Candidates promoted or refuted with target-bound evidence.",
+        ),
+        OperatorIntakeExecutionStep(
+            step_id="stage1_summary",
+            title="Stage 1 coverage summary and attack paths",
+            phase="stage1_summary",
+            worker_kinds=("attack_correlator", "supervisor"),
+            depends_on=("safe_validation",),
+            success_criteria="stage1.summary event emitted with coverage and handoff input.",
+        ),
+        OperatorIntakeExecutionStep(
+            step_id="target_selection",
+            title="Select Stage 2 targets and prepare handoff",
+            phase="target_selection",
+            worker_kinds=("host_handoff",),
+            gate="stage2_target_selection",
+            depends_on=("stage1_summary",),
+            success_criteria="Handoff prepared for each selected approved target.",
+        ),
+        OperatorIntakeExecutionStep(
+            step_id="host_pentest",
+            title="Host proof-loop deep testing",
+            phase="host_pentest",
+            worker_kinds=("host_pentest", "evidence_judge"),
+            depends_on=("target_selection",),
+            success_criteria="Host findings validated with L1-L5 evidence.",
+        ),
+        OperatorIntakeExecutionStep(
+            step_id="report_recovery",
+            title="Report, recovery and experience distillation",
+            phase="report",
+            worker_kinds=("supervisor", "skill_distiller"),
+            depends_on=("host_pentest",),
+            success_criteria="Report revision exists; successful methods distilled.",
+        ),
+    )
+    if start_phase == "host_pentest_direct_review":
+        return tuple(step for step in full_chain if step.step_id in {"target_selection", "host_pentest", "report_recovery"})
+    if start_phase == "web_surface_assessment":
+        return tuple(
+            step
+            for step in full_chain
+            if step.step_id in {"web_surface", "safe_validation", "stage1_summary", "target_selection", "host_pentest", "report_recovery"}
+        )
+    if start_phase == "scope_confirmation":
+        return full_chain
+    return full_chain
+
+
+def plan_operator_intake_amendment(
+    request: OperatorIntakeAmendRequest,
+    *,
+    existing_roots: Sequence[str] = (),
+    existing_goal: str = "",
+    llm_router: LLMIntakeRouter | None = None,
+) -> OperatorIntakeAmendResponse:
+    """Re-route an incremental operator message against the running mission.
+
+    The amendment is a planning-layer decision, not an execution mutation:
+    scope additions produce a confirmation card, phase jumps are recommended
+    as actions, and pure clarifications are recorded for the next planner turn.
+    """
+
+    route = route_operator_intake(
+        request.message,
+        llm_router=llm_router,
+        response_language=request.response_language,
+    )
+    targets = _targets_from_intake_route(route) or _extract_targets(request.message)
+    roots = _allowed_roots_from_targets(targets)
+    existing = tuple(existing_roots)
+    new_roots = tuple(root for root in roots if root not in existing)
+    normalized = _normalized_goal(request.message)
+    summary = normalized
+    recommended: list[str] = []
+    requires_confirmation = False
+    card: OperatorInteractionCard | None = None
+
+    if new_roots:
+        kind: OperatorIntakeAmendmentKind = "scope_add"
+        requires_confirmation = True
+        summary = (
+            f"检测到未在现有授权范围中的新目标: {', '.join(new_roots[:5])}。"
+            f"（现有范围: {', '.join(existing[:5]) or '空'}）"
+        )
+        recommended = [
+            "确认后将新目标加入 ScopePolicySnapshot 并重新规划。",
+            "拒绝则保持当前范围不变。",
+        ]
+        card = OperatorInteractionCard(
+            card_id=f"amend_scope_{uuid4().hex[:12]}",
+            title="追加授权范围确认",
+            summary=summary,
+            action_type="confirm_scope",
+            required=True,
+            options=tuple(new_roots[:8]),
+        )
+    elif route.recommended_start_phase == "host_pentest_direct_review" and existing_goal:
+        kind = "phase_advance"
+        requires_confirmation = True
+        summary = "指令建议进入 Host 深测阶段；需先完成/确认现有资产与 Web 评估结论。"
+        recommended = ["准备 Host Handoff 并选择目标。", "若资产/评估未完成，先完成 Stage 1 再交接。"]
+    elif route.inferred_intent == "mixed_or_unclear" and not targets:
+        kind = "clarification_only"
+        summary = "追加指令没有明确目标或阶段变化，已记录为澄清信息；请补充目标、范围或期望阶段。"
+        recommended = ["补充目标域名/IP/URL。", "说明希望推进到哪个阶段（资产发现/Web 评估/Host 深测）。"]
+    elif route.recommended_start_phase in {"web_surface_assessment", "asset_discovery"} and existing_goal:
+        kind = "phase_advance"
+        summary = "指令把关注点切换到现有任务的下一个阶段。"
+        recommended = [f"按 {route.recommended_start_phase} 继续当前任务。"]
+    else:
+        kind = "focus_shift"
+        summary = "追加指令已记录，用于调整当前任务的关注重点。"
+        recommended = ["继续当前任务并参考本次补充。"]
+
+    return OperatorIntakeAmendResponse(
+        amendment_id=f"intake_amend_{uuid4().hex}",
+        engagement_id=request.engagement_id,
+        amendment_kind=kind,
+        normalized_message=normalized,
+        summary=summary,
+        recommended_actions=tuple(recommended),
+        requires_confirmation=requires_confirmation,
+        detected_targets=targets,
+        existing_roots=existing,
+        confirmation_card=card,
     )
 
 
