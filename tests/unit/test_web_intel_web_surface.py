@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "web-i
 from netsec_v2_contracts import Asset, AssetStatus, AssetType, ContractViolation  # noqa: E402
 from netsec_web_intel_agent import (  # noqa: E402
     NucleiSafeTemplatePolicy,
+    WebSurfaceToolExecutionPolicy,
     WebSurfaceArtifactStore,
     WebSurfaceProbeCommand,
     WebSurfaceProbeCommandResult,
@@ -25,6 +26,7 @@ from netsec_web_intel_agent import (  # noqa: E402
     parse_tlsx_jsonl,
     web_probe_target,
 )
+from netsec_web_intel_agent.web_surface import _commands_for_asset  # noqa: E402
 
 
 class FakeWebSurfaceRunner:
@@ -58,6 +60,29 @@ def approved_asset(asset_type: AssetType = AssetType.SUBDOMAIN, value: str = "ww
         status=AssetStatus.APPROVED,
         scope_snapshot_id="scope-1",
     )
+
+
+def test_all_generated_web_commands_are_policy_allowed() -> None:
+    policy = WebSurfaceToolExecutionPolicy()
+    asset = approved_asset()
+    profile = WebSurfaceProbeProfile(
+        dry_run=True,
+        include_httpx=True,
+        include_tlsx=True,
+        include_wafw00f=True,
+        include_cdncheck=True,
+        include_katana=True,
+        include_nuclei_safe=True,
+        include_naabu=True,
+        include_nmap=True,
+    )
+    binaries = {
+        command.argv[0]
+        for command in _commands_for_asset(asset, "https://www.example.test", profile=profile)
+    }
+
+    assert binaries
+    assert binaries <= set(policy.allowed_binaries)
 
 
 def test_web_probe_target_requires_approved_asset() -> None:
