@@ -400,6 +400,7 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         onOpenReports={() => openWorkspace("reports")}
         runAction={runAction}
         toggleAsset={ctx.toggleAsset}
+        selectAssets={ctx.selectAssets}
         runPassiveDiscovery={ctx.runPassiveDiscovery}
         approveSelectedAssets={ctx.approveSelectedAssets}
         rejectSelectedAssets={ctx.rejectSelectedAssets}

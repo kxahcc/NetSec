@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { assetAttentionScore } from "./asset-risk";
 import { useI18n } from "./i18n";
 import type { AssetGraphEdge, AssetGraphLayoutNode, AssetGraphNode, AssetGraphResponse, FlowStateResponse } from "./types";
 
@@ -221,13 +222,12 @@ function GraphNodePill({
   const title = `${node.label}${node.status ? ` · ${nodeStatus}` : ""}`;
   const tone = statusTone(node.status);
   const className = ["graph-node", node.kind, selected ? "selected" : "", tone].filter(Boolean).join(" ");
-  const riskFlags = Array.isArray(node.metadata?.risk_flags) ? node.metadata.risk_flags : [];
+  const attentionScore = assetAttentionScore({
+    risk_flags: Array.isArray(node.metadata?.risk_flags) ? (node.metadata.risk_flags as string[]) : [],
+    ownership_confidence: typeof node.metadata?.ownership_confidence === "string" ? node.metadata.ownership_confidence : "",
+  });
   const riskClass =
-    riskFlags.length >= 3
-      ? "graph-risk-dot risk-high"
-      : riskFlags.length >= 1
-        ? "graph-risk-dot risk-mid"
-        : null;
+    attentionScore >= 4 ? "graph-risk-dot risk-high" : attentionScore >= 2 ? "graph-risk-dot risk-mid" : null;
 
   if (node.kind === "service") {
     return (
@@ -356,7 +356,6 @@ export function AssetGraphViz({
       moved: false,
     };
     setPanning(true);
-    event.currentTarget.setPointerCapture?.(event.pointerId);
   };
 
   const handlePointerMove = (event: React.PointerEvent<SVGSVGElement>) => {

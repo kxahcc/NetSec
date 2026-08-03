@@ -1,11 +1,12 @@
 import { Fragment, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
-import { Alert, Button, Checkbox, Form, Input, Space } from "antd";
+import { Alert, Button, Checkbox, Form, Input, Select, Space } from "antd";
 import { CheckOutlined } from "@ant-design/icons";
 import { AdvancedSection, WorkspaceOverview } from "../../components/product-workspace";
 import { Stage1ResultDetails } from "../../components/agent-execution-details";
 import { Badge, Empty, Panel } from "../../components/ui";
 import type { Asset, AssetGraphResponse, FlowStateResponse, HostRunRecord, WebAssessmentResponse, WebSurfaceProbeResponse } from "../../types";
+import { attentionLevel, assetAttentionScore, type AttentionLevel } from "../../asset-risk";
 import { compact } from "../../ui-format";
 import { AssetGraphViz, graphRelationLabel } from "../../visuals";
 
@@ -35,6 +36,7 @@ export function AssetsPage({
   onOpenReports,
   runAction,
   toggleAsset,
+  selectAssets,
   runPassiveDiscovery,
   approveSelectedAssets,
   rejectSelectedAssets,
@@ -63,6 +65,7 @@ export function AssetsPage({
   onOpenReports: () => void;
   runAction: RunAction;
   toggleAsset: (assetId: string) => void;
+  selectAssets: (assetIds: string[]) => void;
   runPassiveDiscovery: () => Promise<unknown> | unknown;
   approveSelectedAssets: () => Promise<boolean>;
   rejectSelectedAssets: () => Promise<unknown> | unknown;
@@ -140,22 +143,6 @@ export function AssetsPage({
   const workerFailures = (lastWebProbe?.run.worker_reports || [])
     .filter((worker) => ["failed", "blocked", "deferred"].includes(worker.status))
     .map((worker) => ({ ...worker }));
-  const riskScoreOf = (asset: Asset): number => {
-    const flags = asset.risk_flags || [];
-    let score = 0;
-    if (flags.includes("waf")) score += 2;
-    if (flags.includes("shared_ip")) score += 2;
-    if (flags.includes("third_party_saas")) score += 2;
-    if (flags.includes("cdn")) score += 1;
-    if (flags.includes("cloud_shared_infra")) score += 1;
-    if (flags.includes("wildcard_dns")) score += 1;
-    if (flags.includes("direct_ip_scope")) score += 1;
-    if (flags.includes("email_delegation_netease")) score += 1;
-    if (flags.includes("probe_inconclusive")) score += 1;
-    if (["low", "unknown"].includes(asset.ownership_confidence)) score += 1;
-    return score;
-  };
-  const riskBucketOf = (score: number): "low" | "mid" | "high" => (score >= 4 ? "high" : score >= 2 ? "mid" : "low");
   const riskBuckets = { low: 0, mid: 0, high: 0 };
   const riskFlagCounts: Record<string, number> = {};
   let firstPartyCount = 0;
@@ -174,7 +161,7 @@ export function AssetsPage({
   }
   const typeCounts: Record<string, number> = {};
   for (const asset of assets) {
-    riskBuckets[riskBucketOf(riskScoreOf(asset))] += 1;
+    riskBuckets[attentionLevel(assetAttentionScore(asset))] += 1;
     for (const flag of asset.risk_flags || []) {
       riskFlagCounts[flag] = (riskFlagCounts[flag] || 0) + 1;
     }
@@ -186,7 +173,7 @@ export function AssetsPage({
   const scoredAssets = assets
     .map((asset) => ({
       asset,
-      score: riskScoreOf(asset),
+      score: assetAttentionScore(asset),
       live: liveCountByAsset.get(asset.asset_id) || 0,
     }))
     .sort((a, b) => b.score - a.score || b.live - a.live || a.asset.value.localeCompare(b.asset.value));
@@ -200,6 +187,22 @@ export function AssetsPage({
     );
   const candidateIds = assets.filter((asset) => asset.status === "candidate").map((asset) => asset.asset_id);
   const assetReviewActive = Boolean(stageSteps.find((step) => step.id === "asset_review")?.active);
+  const [attentionFilter, setAttentionFilter] = useState<"all" | AttentionLevel>("all");
+  const [statusFilter, setStatusFilter] = useState<string>("all");
+  const filteredAssets = assets.filter((asset) => {
+    if (attentionFilter !== "all" && attentionLevel(assetAttentionScore(asset)) !== attentionFilter) {
+      return false;
+    }
+    if (statusFilter !== "all" && asset.status !== statusFilter) {
+      return false;
+    }
+    return true;
+  });
+  const filteredAssetIds = filteredAssets.map((asset) => asset.asset_id);
+  const allFilteredSelected = Boolean(
+    filteredAssetIds.length && filteredAssetIds.every((assetId) => selectedAssetIds.includes(assetId)),
+  );
+  const someFilteredSelected = filteredAssetIds.some((assetId) => selectedAssetIds.includes(assetId));
 
   return (
     <>
@@ -380,14 +383,58 @@ export function AssetsPage({
       </Panel>
 
       <Panel title={L("generated.assets.476cac07")} eyebrow="Inventory" span="span-12">
+        <Space wrap style={{ marginBottom: 12 }}>
+          <span className="muted">{L("generated.attention")}:</span>
+          <Select
+            style={{ width: 150 }}
+            value={attentionFilter}
+            onChange={(value) => setAttentionFilter(value)}
+            options={[
+              { value: "all", label: L("generated.filterAll") },
+              { value: "high", label: L("generated.riskHigh") },
+              { value: "mid", label: L("generated.riskMedium") },
+              { value: "low", label: L("generated.riskLow") },
+            ]}
+          />
+          <span className="muted">{L("generated.status")}:</span>
+          <Select
+            style={{ width: 150 }}
+            value={statusFilter}
+            onChange={(value) => setStatusFilter(value)}
+            options={[
+              { value: "all", label: L("generated.filterAll") },
+              { value: "candidate", label: assetStatusLabel("candidate", L) },
+              { value: "approved", label: assetStatusLabel("approved", L) },
+              { value: "rejected", label: assetStatusLabel("rejected", L) },
+            ]}
+          />
+          <span className="muted">{L("generated.filteredCount", { value1: filteredAssets.length })}</span>
+        </Space>
         <div className="table-shell product-table-shell">
           <table>
             <thead>
               <tr>
-                <th>{L("generated.select")}</th>
+                <th>
+                  <Space size={4}>
+                    <Checkbox
+                      checked={allFilteredSelected}
+                      indeterminate={!allFilteredSelected && someFilteredSelected}
+                      title={L("generated.selectAllFiltered")}
+                      onChange={(event) =>
+                        selectAssets(
+                          event.target.checked
+                            ? filteredAssetIds
+                            : selectedAssetIds.filter((assetId) => !filteredAssetIds.includes(assetId)),
+                        )
+                      }
+                    />
+                    <span>{L("generated.select")}</span>
+                  </Space>
+                </th>
                 <th>{L("generated.asset")}</th>
                 <th>{L("generated.type.169e5ba6")}</th>
                 <th>{L("generated.status")}</th>
+                <th>{L("generated.attention")}</th>
                 <th>{L("generated.sources")}</th>
                 <th>{L("generated.ownership.4a6ed0c0")}</th>
                 <th>{L("generated.risk")}</th>
@@ -395,8 +442,10 @@ export function AssetsPage({
               </tr>
             </thead>
             <tbody>
-              {assets.map((asset) => {
+              {filteredAssets.map((asset) => {
                 const expanded = expandedAssetIds.includes(asset.asset_id);
+                const attentionScore = assetAttentionScore(asset);
+                const attention = attentionLevel(attentionScore);
                 return (
                   <Fragment key={asset.asset_id}>
                     <tr>
@@ -424,6 +473,13 @@ export function AssetsPage({
                       <td>
                         <Badge tone={asset.status === "approved" ? "ok" : asset.status === "rejected" ? "danger" : "warn"}>{assetStatusLabel(asset.status, L)}</Badge>
                       </td>
+                      <td>
+                        <Badge tone={attention === "high" ? "danger" : attention === "mid" ? "warn" : "ok"}>
+                          {attention === "high" ? L("generated.riskHigh") : attention === "mid" ? L("generated.riskMedium") : L("generated.riskLow")}
+                          {" · "}
+                          {attentionScore}
+                        </Badge>
+                      </td>
                       <td>{assetSourceSummary(asset, L)}</td>
                       <td>{ownershipLabel(asset.ownership_confidence, L)}</td>
                       <td>{asset.risk_flags?.slice(0, 3).map((flag) => riskFlagLabel(flag, L)).join(" / ") || "-"}</td>
@@ -449,12 +505,12 @@ export function AssetsPage({
                     </tr>
                     {expanded ? (
                       <tr className="asset-mapping-detail-row">
-                        <td colSpan={8}>
+                        <td colSpan={9}>
                           <AssetMappingDetails
                             asset={asset}
                             assetGraph={assetGraph}
                             webAssessment={webAssessment}
-                            riskScore={riskScoreOf(asset)}
+                            riskScore={assetAttentionScore(asset)}
                             liveCount={liveCountByAsset.get(asset.asset_id) || 0}
                             L={L}
                           />
@@ -466,7 +522,12 @@ export function AssetsPage({
               })}
               {!assets.length ? (
                 <tr>
-                  <td colSpan={8}>{L("generated.noAssetsYetStartFromTheCockpitOrRunPassiveDiscovery")}</td>
+                  <td colSpan={9}>{L("generated.noAssetsYetStartFromTheCockpitOrRunPassiveDiscovery")}</td>
+                </tr>
+              ) : null}
+              {assets.length && !filteredAssets.length ? (
+                <tr>
+                  <td colSpan={9}>{L("generated.noAssetsMatchFilter")}</td>
                 </tr>
               ) : null}
             </tbody>

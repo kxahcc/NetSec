@@ -693,6 +693,10 @@ export function useEngagementWorkflowActions({
     );
   }
 
+  function selectAssets(assetIds: string[]) {
+    setSelectedAssetIds(assetIds);
+  }
+
   async function toggleSkill(skillName: string) {
     if (!currentEngagementId) {
       const nextSelection = pendingSkillRefs.includes(skillName)
@@ -778,6 +782,7 @@ export function useEngagementWorkflowActions({
     selectExistingEngagement,
     adjustEngagementQuotas,
     toggleAsset,
+    selectAssets,
     toggleSkill,
     refreshLocalizedDefaults,
   };
