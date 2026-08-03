@@ -318,6 +318,7 @@ from .agent_graph import (
     new_agent_id,
     new_message_id,
 )
+from .agent_interrupts import signal_agent_task_interrupt
 from .conformance import ConformanceReportResponse, build_conformance_report
 from .conversation_memory import (
     ConversationMemoryAnnotateRequest,
@@ -6265,7 +6266,7 @@ def create_app(
                 "content": request.message,
             },
         )
-        wake_events = _wake_agent_task_if_parked(
+        wake_events = _deliver_agent_inbox(
             engagement_id=engagement_id,
             agent_id=target.agent_id,
             task_id=target.task_id or target.agent_id,
@@ -6337,7 +6338,7 @@ def create_app(
                     )
                 )
             events.extend(
-                _wake_agent_task_if_parked(
+                _deliver_agent_inbox(
                     engagement_id=engagement_id,
                     agent_id=agent_id,
                     task_id=agent.task_id or agent.agent_id,
@@ -6475,7 +6476,7 @@ def create_app(
                     )
                 )
                 events.extend(
-                    _wake_agent_task_if_parked(
+                    _deliver_agent_inbox(
                         engagement_id=engagement_id,
                         agent_id=parent.agent_id,
                         task_id=parent.task_id or parent.agent_id,
@@ -6591,7 +6592,7 @@ def create_app(
             ),
         )
 
-    def _wake_agent_task_if_parked(
+    def _deliver_agent_inbox(
         *,
         engagement_id: str,
         agent_id: str,
@@ -6602,10 +6603,37 @@ def create_app(
     ) -> tuple[AgentEvent, ...]:
         snapshot = current_engagement_agent_runtime(engagement_id)
         task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
-        if task is None or task.status != "waiting_agent":
+        if task is None:
             return ()
-        return (
-            active_store.append_event(
+        existing_inbox = list(task.metadata.get("agent_inbox_messages") or ())
+        if inbox_text:
+            existing_inbox.append(inbox_text)
+        if task.status == "waiting_agent":
+            return (
+                active_store.append_event(
+                    engagement_id,
+                    event_type="agent_runtime.task_updated",
+                    actor=actor_id,
+                    run_id=task.host_run_id,
+                    payload={
+                        "task_id": task.task_id,
+                        "update": {
+                            "status": "ready",
+                            "next_action": "Agent inbox has new messages; continue the task and process them.",
+                            "blockers": [],
+                            "evidence_refs": [],
+                            "summary": "Agent was parked and has been woken by an agent message.",
+                            "metadata": {
+                                "agent_wait_state": "woken",
+                                "agent_pending_messages": max(0, pending_messages),
+                                "agent_inbox_messages": existing_inbox,
+                            },
+                        },
+                    },
+                ),
+            )
+        if task.status == "running" and task.lease is not None and task.lease.status == "active":
+            event = active_store.append_event(
                 engagement_id,
                 event_type="agent_runtime.task_updated",
                 actor=actor_id,
@@ -6613,20 +6641,25 @@ def create_app(
                 payload={
                     "task_id": task.task_id,
                     "update": {
-                        "status": "ready",
-                        "next_action": "Agent inbox has new messages; continue the task and process them.",
+                        "status": "running",
+                        "next_action": (
+                            "Agent message arrived during execution; the current model call "
+                            "will be interrupted and the inbox processed next."
+                        ),
                         "blockers": [],
-                        "evidence_refs": [],
-                        "summary": "Agent was parked and has been woken by an agent message.",
+                        "evidence_refs": list(task.evidence_refs),
+                        "summary": "Agent message delivered to a running task; interrupting the current model call.",
                         "metadata": {
-                            "agent_wait_state": "woken",
+                            "agent_wait_state": "active",
                             "agent_pending_messages": max(0, pending_messages),
-                            "agent_inbox_messages": [inbox_text] if inbox_text else [],
+                            "agent_inbox_messages": existing_inbox,
                         },
                     },
                 },
-            ),
-        )
+            )
+            signal_agent_task_interrupt(engagement_id, task.task_id)
+            return (event,)
+        return ()
 
     def _agent_inbox_text(
         graph: AgentGraphSnapshot,

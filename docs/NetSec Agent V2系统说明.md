@@ -156,6 +156,8 @@ Host Mission 按单个批准目标隔离，使服务观察、漏洞假设、工�
 
 在固定角色之上，系统还提供动态子 Agent 协作：Supervisor 或其他 Agent 可以在任务执行中发现“目标太大或需要专精”时，通过 `agent_spawn` 创建带父任务血缘的子 Agent，子 Agent 继承父级的授权范围、风险模式和预算；`agent_send_message` 负责 Agent 间消息，`agent_wait` 在等待时释放租约且不消耗模型轮次，`agent_finish` 把结构化完成报告投递给父 Agent，`agent_stop` 支持级联停止。Cockpit 右侧的 Agent 协作图会实时展示这棵任务树，控制面重启后从事件流自动恢复。
 
+消息投递给正在执行模型调用的 Agent 时会中断当前调用，任务保持可认领并在下一轮处理收件箱；同一 Engagement 也可以配置并行 Worker（`max_parallel_tasks_per_engagement`），让多个子 Agent 真正同时执行，而 LangGraph 的图推进仍保持串行。
+
 ## 7. 系统对象
 
 | 对象 | 说明 |

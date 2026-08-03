@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import threading
+import time
 from types import SimpleNamespace
 
 from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
@@ -25,6 +27,8 @@ class _FakeControlPlaneClient:
 def test_embedded_worker_defaults_to_single_released_task_and_consumes_then_releases_one_host_node() -> None:
     daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://control-plane.test"))
     assert daemon.config.max_tasks_per_engagement == 1
+    assert daemon.config.max_parallel_tasks_per_engagement == 1
+    assert daemon.snapshot()["max_parallel_tasks_per_engagement"] == 1
 
     calls: list[tuple[str, dict[str, object]]] = []
 
@@ -307,3 +311,27 @@ def test_embedded_agent_worker_isolates_engagement_failures(monkeypatch) -> None
     assert state["last_failed_engagement_id"] == "eng-broken"
     assert "malformed stale task" in state["last_error"]
     assert state["last_success_at"]
+
+
+def test_embedded_worker_parallel_mode_runs_workers_concurrently(monkeypatch) -> None:
+    threads: list[str] = []
+
+    def fake_runner(config, *, client, stop_requested):
+        del config, client, stop_requested
+        threads.append(threading.current_thread().name)
+        time.sleep(0.05)
+        return SimpleNamespace(claimed_count=0, completed_count=0, failed_count=0, tasks=())
+
+    monkeypatch.setattr("netsec_control_plane.agent_worker_daemon.run_agent_worker_runner", fake_runner)
+    daemon = AgentWorkerDaemon(
+        AgentWorkerDaemonConfig(
+            control_plane_url="http://control-plane.test",
+            max_parallel_tasks_per_engagement=2,
+        )
+    )
+
+    daemon._poll_once(_FakeControlPlaneClient())
+
+    # 2 worker threads x 2 engagements, executed on pool threads (not serial).
+    assert len(threads) == 4
+    assert len(set(threads)) >= 2

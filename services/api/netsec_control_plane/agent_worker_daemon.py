@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import socket
 import threading
-import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -47,6 +47,11 @@ class AgentWorkerDaemonConfig:
     # embedded worker drain a batch races that state transition and can make a
     # later node look deferred before its real tool-loop result exists.
     max_tasks_per_engagement: int = 1
+    # How many independent worker threads may claim tasks for one engagement
+    # in a single poll.  Each thread uses its own HTTP client and its own
+    # claim lease, so concurrent subagents/workers are safe; the authoritative
+    # LangGraph advance stays serialized by a daemon-level lock.
+    max_parallel_tasks_per_engagement: int = 1
     max_turns_per_task: int = 16
     max_total_turns_per_task: int = 120
     config_path: str = "configs/runtime.defaults.yaml"
@@ -71,6 +76,7 @@ class AgentWorkerDaemon:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
+        self._graph_advance_lock = threading.Lock()
         self._state = AgentWorkerDaemonState()
 
     def start(self) -> None:
@@ -102,6 +108,7 @@ class AgentWorkerDaemon:
                 "control_plane_url": self.config.control_plane_url,
                 "poll_interval_seconds": self.config.poll_interval_seconds,
                 "max_tasks_per_engagement": self.config.max_tasks_per_engagement,
+                "max_parallel_tasks_per_engagement": self.config.max_parallel_tasks_per_engagement,
                 "max_turns_per_task": self.config.max_turns_per_task,
                 "max_total_turns_per_task": self.config.max_total_turns_per_task,
                 "config_path": self.config.config_path,
@@ -164,54 +171,15 @@ class AgentWorkerDaemon:
                 continue
             self._set_state(active_engagement_id=engagement_id)
             try:
-                summary = run_agent_worker_runner(
-                    AgentWorkerRunnerConfig(
-                        control_plane_url=self.config.control_plane_url,
-                        engagement_id=engagement_id,
-                        actor_id="embedded_agent_worker",
-                        runner_id=self.config.runner_id,
-                        config_path=self.config.config_path,
-                        tools_path=self.config.tools_path,
-                        model_secret_path=self.config.model_secret_path,
-                        max_tasks=self.config.max_tasks_per_engagement,
-                        max_turns_per_task=self.config.max_turns_per_task,
-                        max_total_turns_per_task=self.config.max_total_turns_per_task,
-                        interval_seconds=0.0,
-                        execute_tools=self.config.execute_tools,
-                        dry_run_llm=False,
-                        allow_model_dry_run_fallback=False,
-                        # Planned Host nodes are visible on the runtime board,
-                        # but only the graph-released `ready` node is eligible
-                        # for the production worker.
-                        include_planned=False,
-                        # The embedded daemon already exposes its live state
-                        # through /system/status.  Emitting runner lifecycle
-                        # events for every bounded empty poll produced two
-                        # durable heartbeats per poll and drowned the product
-                        # event stream. External long-lived workers keep their
-                        # own heartbeats; the in-process scheduler does not.
-                        heartbeat_enabled=False,
-                        persistent_runner=True,
-                        http_timeout_seconds=self.config.http_timeout_seconds,
-                        # A timed-out HTTP request may still be running in the
-                        # server thread. The execution-envelope endpoint now
-                        # owns bounded degradation and single-flight reuse, so
-                        # retrying one transient client timeout is cheap and
-                        # prevents a healthy task from falling into a repair
-                        # gate merely because the HTTP response raced the
-                        # server-side work.
-                        max_context_assembly_retries=1,
-                        reason="embedded product Agent worker daemon",
-                    ),
-                    client=client,
-                    stop_requested=self._stop.is_set,
-                )
+                summaries = self._run_engagement_workers(client, engagement_id=engagement_id)
                 self._set_state(
-                    claimed_count=self._state_value("claimed_count") + summary.claimed_count,
-                    completed_count=self._state_value("completed_count") + summary.completed_count,
-                    failed_count=self._state_value("failed_count") + summary.failed_count,
+                    claimed_count=self._state_value("claimed_count") + sum(item.claimed_count for item in summaries),
+                    completed_count=self._state_value("completed_count") + sum(item.completed_count for item in summaries),
+                    failed_count=self._state_value("failed_count") + sum(item.failed_count for item in summaries),
                 )
-                self._continue_authoritative_graphs(client, engagement_id=engagement_id, tasks=summary.tasks)
+                with self._graph_advance_lock:
+                    for summary in summaries:
+                        self._continue_authoritative_graphs(client, engagement_id=engagement_id, tasks=summary.tasks)
                 successful_engagement_count += 1
             except Exception as exc:  # noqa: BLE001 - isolate one broken engagement from the global daemon.
                 detail = f"{engagement_id}: {type(exc).__name__}: {exc}"[:1200]
@@ -237,6 +205,77 @@ class AgentWorkerDaemon:
                 last_failed_engagement_id="",
                 active_engagement_id="",
             )
+
+    def _run_engagement_workers(self, client: UrlLibJsonHttpClient, *, engagement_id: str) -> list[Any]:
+        """Claim and run tasks for one engagement, optionally in parallel."""
+
+        worker_count = max(1, self.config.max_parallel_tasks_per_engagement)
+        if worker_count == 1:
+            return [self._run_single_worker(client, engagement_id=engagement_id, runner_index=0)]
+        with ThreadPoolExecutor(
+            max_workers=worker_count,
+            thread_name_prefix="netsec-agent-worker",
+        ) as pool:
+            futures = [
+                pool.submit(
+                    self._run_single_worker,
+                    UrlLibJsonHttpClient(
+                        self.config.control_plane_url,
+                        timeout_seconds=self.config.http_timeout_seconds,
+                    ),
+                    engagement_id=engagement_id,
+                    runner_index=index,
+                )
+                for index in range(worker_count)
+            ]
+            return [future.result() for future in futures]
+
+    def _run_single_worker(self, client: UrlLibJsonHttpClient, *, engagement_id: str, runner_index: int) -> Any:
+        return run_agent_worker_runner(
+            AgentWorkerRunnerConfig(
+                control_plane_url=self.config.control_plane_url,
+                engagement_id=engagement_id,
+                actor_id="embedded_agent_worker",
+                runner_id=f"{self.config.runner_id}:w{runner_index}",
+                config_path=self.config.config_path,
+                tools_path=self.config.tools_path,
+                model_secret_path=self.config.model_secret_path,
+                # In parallel mode each thread claims exactly one task per pass
+                # so no single worker drains the ready queue.  Serial mode keeps
+                # the historical batch cap.
+                max_tasks=1 if runner_index > 0 or self.config.max_parallel_tasks_per_engagement > 1 else self.config.max_tasks_per_engagement,
+                max_turns_per_task=self.config.max_turns_per_task,
+                max_total_turns_per_task=self.config.max_total_turns_per_task,
+                interval_seconds=0.0,
+                execute_tools=self.config.execute_tools,
+                dry_run_llm=False,
+                allow_model_dry_run_fallback=False,
+                # Planned Host nodes are visible on the runtime board,
+                # but only the graph-released `ready` node is eligible
+                # for the production worker.
+                include_planned=False,
+                # The embedded daemon already exposes its live state
+                # through /system/status.  Emitting runner lifecycle
+                # events for every bounded empty poll produced two
+                # durable heartbeats per poll and drowned the product
+                # event stream. External long-lived workers keep their
+                # own heartbeats; the in-process scheduler does not.
+                heartbeat_enabled=False,
+                persistent_runner=True,
+                http_timeout_seconds=self.config.http_timeout_seconds,
+                # A timed-out HTTP request may still be running in the
+                # server thread. The execution-envelope endpoint now
+                # owns bounded degradation and single-flight reuse, so
+                # retrying one transient client timeout is cheap and
+                # prevents a healthy task from falling into a repair
+                # gate merely because the HTTP response raced the
+                # server-side work.
+                max_context_assembly_retries=1,
+                reason="embedded product Agent worker daemon",
+            ),
+            client=client,
+            stop_requested=self._stop.is_set,
+        )
 
     def _continue_authoritative_graphs(self, client: UrlLibJsonHttpClient, *, engagement_id: str, tasks: tuple[Any, ...]) -> None:
         if not tasks:
