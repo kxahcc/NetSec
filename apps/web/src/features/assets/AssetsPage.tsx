@@ -383,6 +383,64 @@ export function AssetsPage({
       </Panel>
 
       <Panel title={L("generated.assets.476cac07")} eyebrow="Inventory" span="span-12">
+        <div className="asset-selection-bar">
+          <span className="muted">
+            {L("generated.selectedAssetsCount", { value1: selectedAssetIds.length })}
+          </span>
+          {selectedAssetIds.length ? (
+            <Button size="small" onClick={() => selectAssets([])}>
+              {L("generated.clearSelection")}
+            </Button>
+          ) : null}
+          <Select
+            style={{ minWidth: 220 }}
+            placeholder={L("generated.batchAction")}
+            value={undefined}
+            onChange={(value) => {
+              if (value === "approve") {
+                runAction(async () => {
+                  const approved = await approveSelectedAssets();
+                  if (approved) {
+                    selectAssets([]);
+                    onRefresh();
+                  }
+                }, L("generated.approveAssetsFailed"));
+              } else if (value === "reject") {
+                runAction(async () => {
+                  await rejectSelectedAssets();
+                  selectAssets([]);
+                  onRefresh();
+                }, L("generated.rejectAssetsFailed"));
+              } else if (value === "probe") {
+                runAction(runWebSurfaceProbe, L("generated.webSurfaceProbeFailed"));
+              } else if (value === "handoff") {
+                runAction(() => prepareHostRuns(handoffTargetsWithoutRun), L("generated.createHostPentestFailed"));
+              }
+            }}
+            options={[
+              {
+                value: "approve",
+                label: L("generated.approveTargets"),
+                disabled: !selectedAssetIds.length || selectedApprovedCount >= selectedAssetIds.length,
+              },
+              {
+                value: "reject",
+                label: L("generated.rejectSelected"),
+                disabled: !selectedAssetIds.length,
+              },
+              {
+                value: "probe",
+                label: L("generated.probeWebSurface"),
+                disabled: !selectedAssetIds.length || !selectedAllApproved,
+              },
+              {
+                value: "handoff",
+                label: L("generated.previewHostHandoff"),
+                disabled: !handoffTargetsWithoutRun.length,
+              },
+            ]}
+          />
+        </div>
         <Space wrap style={{ marginBottom: 12 }}>
           <span className="muted">{L("generated.attention")}:</span>
           <Select

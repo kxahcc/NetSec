@@ -508,6 +508,16 @@
   border-top: 1px dashed var(--line);
 }
 
+.asset-selection-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+  margin-bottom: 0.9rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px dashed var(--line);
+}
+
 .asset-mapping-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
