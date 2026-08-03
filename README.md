@@ -9,10 +9,14 @@ NetSec Agent V2 是一个面向授权安全测试的 Web Agent 平台。系统�
 ## 核心能力
 
 - Web Agent Cockpit：消息、计划、工具调用、Observation、Evidence Judge、Reflection 和 Human Gate 统一时间线。
-- 两阶段任务：Stage 1 资产/Web Surface，Stage 2 Host L1-L5 proof-loop。
+- 两阶段任务：Stage 1 资产攻击面识别（资产发现 + Web/API 攻击面 + 攻击路径），Stage 2 Host L1-L5 proof-loop。
+- Agent 状态机按 Worker 代际推进：先被动发现/归属，再 Web 评估，覆盖与安全验证完成后才产出摘要和 Host 交接；失败节点停留在原地等待重试，不会伪装成已完成。
+- 资产工作流默认按已确认 Scope 自动批准范围内候选，批量审批、批量探测、Host 交接和攻击路径关联均在资产页可用。
 - 任务与会话：Mission、主 Conversation、Fork、Pause、Continue、Checkpoint 和跨重启恢复。
 - 模型路由：LiteLLM 统一 Provider，支持默认模型和角色模型覆盖。
-- 工具系统：65 个原生工具契约、Kali 工具探测、Metasploit RPC、内部工具和外部 MCP。
+- 工具系统：75 个原生工具契约、Kali 工具探测、Metasploit RPC、Burp Pro 可选接入、内部工具和外部 MCP。
+- Web 攻击面通道：SQLi/XSS/命令注入/SSRF/开放重定向/上传等候选通道在 Stage 1 只做观测级假设，交接给 Stage 2 用 sqlmap/nuclei/Burp 等验证。
+- 跨目标攻击链：Stage 2 支持多目标按顺序门禁执行，后序步骤继承前序证据和链产物引用。
 - Knowledge：原始文档版本、PostgreSQL/pgvector、OpenSearch BM25、Neo4j 图谱、TEI 重排和引用。
 - Skills：普通插件自动发现、大型集合索引懒加载、成功任务经验审核发布。
 - Evidence 与报告：Knowledge/Observation 分离，报告从实时摘要进入草稿、审核和最终版本。
@@ -37,6 +41,8 @@ React Web
 
 主要技术栈：Python 3.13、FastAPI、Pydantic、SQLAlchemy、LangGraph、LangChain、LiteLLM、React 19、Ant Design 6、Ant Design X、TanStack Query、PostgreSQL/pgvector、OpenSearch、Neo4j、Ollama 和 Hugging Face TEI。
 
+开发主线为 `dev/v2-development`，`main` 保持与主线同步；`prev/v1-maintenance` 保留 V1 基线。日常迭代提交到 `dev/v2-development`，部署时直接切换到该分支或按部署指南替换本轮文件。
+
 ## 快速开始
 
 项目按 Kali 单机环境部署。完整 bootstrap 会准备 Python 环境、构建 Web、启动 Knowledge 数据栈并生成本地运行配置。
@@ -56,11 +62,13 @@ ssh -L 8000:127.0.0.1:8000 kali@<KALI_IP>
 
 数据库、Ollama、MCP、原生安全工具、Knowledge 导入和端到端验收步骤见 [Kali 部署与人工验证指南](docs/Kali部署与人工验证指南.md)。
 
+日常运行：Kali 重启后 Docker 数据栈与 Ollama 自动恢复，只需重新启动控制面并建立 SSH tunnel；不需要重跑 bootstrap、migration、Knowledge 导入或 reindex。详见指南“路径 C：运行维护”。
+
 ## 首次 Web 配置
 
 1. 配置 LiteLLM Provider、模型 ID 和 API Key，并执行 live probe。
 2. 检查默认模型和各 Agent 角色模型路由。
-3. 选择 `safe_mode`、`manual_review` 或 `open_mode`。
+3. 选择 `safe_mode`、`manual_review` 或 `open_mode`；资产候选默认按 Scope 自动批准，可在 intake 关闭。
 4. 检查 PostgreSQL/pgvector、Embedding、TEI 重排、OpenSearch、Neo4j 和对象存储。
 5. 探测 Kali 工具和 Metasploit RPC。
 6. Probe MCP 服务器并查看只读工具目录；审核并批准整个服务器后，其全部工具一起供 Agent 使用。
@@ -90,7 +98,7 @@ tests/                 单元、契约和部署验证
 | 路径 | 用途 |
 | --- | --- |
 | `configs/runtime.defaults.yaml` | 只读产品默认值和 bootstrap 基线 |
-| `configs/tool-registry.yaml` | 65 个原生 Tool adapter contract |
+| `configs/tool-registry.yaml` | 75 个原生 Tool adapter contract |
 | `runtime/config/` | Web 保存的当前系统、模型和 MCP 配置 |
 | `runtime/secrets/` | 本地数据库、模型、MCP 和集成密钥 |
 | `runtime/state/` | SQLite fallback 和运行状态 |

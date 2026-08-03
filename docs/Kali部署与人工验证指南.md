@@ -951,73 +951,25 @@ Evidence、报告和任务 artifacts
 
 不要用 Windows 的 `runtime`、`.venv`、`node_modules` 或密钥覆盖 Kali。若采用 Git 更新，先确认本地运行配置均已被 `.gitignore` 排除；若采用 SFTP，只覆盖本轮提交涉及的受版本控制文件。
 
-本轮会话可观测性、状态同步和有界 Context Assembly 修复至少替换以下受版本控制内容：
+本轮 Stage 1 顺序收口修复涉及以下受版本控制文件：
 
 ```text
-agent/llm/base.py
-agent/llm/openai_compatible.py
-agent/llm/litellm_provider.py
-agent/llm/recorded.py
-agent/llm/fallback.py
-agent/core/tool_registry.py
-agent/core/tool_result_envelope.py
-agent/core/config.py
-agent/core/models.py
-agent/core/executor.py
-agent/core/tool_arguments.py
-agent/integrations/burp.py
-agent/integrations/mcp.py
-packages/contracts/netsec_v2_contracts/models.py
-configs/tool-registry.yaml
-configs/runtime.defaults.yaml
-services/api/netsec_control_plane/agent_worker_daemon.py
-services/api/netsec_control_plane/agent_worker_runner.py
-services/api/netsec_control_plane/app.py
-services/agent-framework/netsec_agent_framework/agent_execution.py
-services/agent-framework/netsec_agent_framework/host_stage_graph.py
-services/api/netsec_control_plane/agent_actions.py
 services/api/netsec_control_plane/agent_runtime.py
-services/api/netsec_control_plane/cli.py
-services/api/netsec_control_plane/context_planner.py
-services/api/netsec_control_plane/missions.py
-services/api/netsec_control_plane/operator_intake.py
-services/api/netsec_control_plane/resource_reader.py
-services/api/netsec_control_plane/server.py
-services/api/netsec_control_plane/tool_capabilities.py
-services/knowledge-service/netsec_knowledge_service/catalog.py
-services/knowledge-service/netsec_knowledge_service/sql_store.py
-apps/web/src/features/cockpit/AgentExecutionActivity.tsx
-apps/web/src/features/cockpit/HumanGatePanel.tsx
-apps/web/src/product/engagement-event-refresh.ts
-apps/web/src/api.ts
-apps/web/src/components/agent-execution-details.tsx
-apps/web/src/components/agent-conversation-turns.tsx
-apps/web/src/features/cockpit/AgentConversation.tsx
-apps/web/src/features/cockpit/AgentExecutionActivity.tsx
-apps/web/src/styles/cockpit.css
-apps/web/src/types/tools.ts
-apps/web/src/types/host-reports.ts
-apps/web/src/locales/generated.ts
+services/api/netsec_control_plane/agent_framework_bridge.py
+services/api/netsec_control_plane/app.py
+services/agent-framework/netsec_agent_framework/service_handlers.py
+services/agent-framework/netsec_agent_framework/langgraph_backend.py
+tests/unit/test_agent_framework.py
+README.md
+docs/NetSec Agent V2系统说明.md
 docs/NetSec Agent V2系统设计白皮书.md
 docs/NetSec Agent V2用户使用手册.md
-apps/web/src/app/requestBuilders.ts
-apps/web/src/app/useEngagementWorkflowActions.ts
-apps/web/src/features/settings/ArchivedConversationsCard.tsx
-apps/web/src/features/settings/SettingsPage.tsx
-apps/web/src/features/cockpit/ConversationSidebar.tsx
-apps/web/src/features/cockpit/AgentConversation.tsx
-apps/web/src/components/agent-conversation-console.tsx
-apps/web/src/product/app-shell.tsx
-apps/web/src/app/App.tsx
-apps/web/src/components/agent-conversation-labels.ts
-apps/web/src/components/agent-conversation-turns.tsx
-apps/web/src/i18n.tsx
-apps/web/src/locales/generated.ts
+docs/Kali部署与人工验证指南.md
 ```
 
-如果使用 Git，直接切换到已验收的 `dev/v2-development` 后按下面的增量命令执行；如果使用 SFTP，只覆盖这些源码/测试/文档文件，不覆盖 Kali 的 `runtime/`、`.venv/`、`node_modules/` 或密钥。控制面必须重启，Knowledge Stack 和已完成索引不需要重建。
+如果使用 Git，直接切换到已验收的 `dev/v2-development`（或 `main`）后按下面的增量命令执行；如果使用 SFTP 且上一轮已同步，只覆盖以上文件即可。若从更早版本一次性升级，推荐 Git 拉取完整仓库代码，只保留 Kali 的 `runtime/`、`.venv/`、`node_modules/`、Docker 数据卷和密钥，不逐文件核对历史清单。控制面必须重启，Knowledge Stack 和已完成索引不需要重建。
 
-本轮额外修复了三个会直接卡住真实任务的问题：
+本轮迭代中直接关系到真实任务可用性的修复包括：
 
 - 模型可见的工具目录不再包含无执行器的 `v2_*` 能力（如 `v2_amass_passive`）；Agent 只会看到 Tool Runtime 注册表中可执行的真实工具 id（`httpx_probe`、`curl_http_probe`、`whatweb_fingerprint`、`subfinder_passive`、`amass_passive` 等）。如果模型仍按旧记忆调用 `v2_*`/`legacy_*` 名称，Tool Runtime 现在会自动映射到当前注册工具（`v2_amass_passive → amass_passive`），`tool_detail` 与 `tool_call` 均支持，不再出现 “Unknown registered tool_id” 卡死。
 - 工具失败后的反思指令现在附带具体恢复提示：被 scope 策略拦截的 OSINT/HTTP 请求会直接提示改用本地授权工具（`subfinder_passive`/`amass_passive` 做被动发现、`httpx_probe` 做 HTTP 指纹），并明确第三方 OSINT 网页接口（crt.sh、dnsdumpster、hackertarget、securitytrails 等）会被拦截；依赖缺失、超时、参数错误也会给出对应纠正路径，减少模型反复试错。
@@ -1043,6 +995,7 @@ apps/web/src/locales/generated.ts
 - 模型调用中途可被安全中断：daemon 停机或会话暂停时会立即中止当前流式调用并释放租约，任务以 `deferred`（`worker_stopped`/`operator_pause`）保留待恢复，不会继续消耗 token 或把任务打成 failed。
 - `resource_read` 现在同时支持 `netsec://artifacts/<relative-path>` 与控制面/本地工件路径；intake 规划模型调用增加 20 秒超时，模型路由慢时会快速回退到确定性解析，而不是长时间转圈。
 - 模型可见工具目录中的必需工具不再被 `max_tools` 截断挤出；intake 的 LLM 输出按“提示覆盖层”容错合并，单个多余字段或畸形 target 数组不会丢弃整轮模型判断。
+- Stage 1 顺序收口：新任务即使根域已被自动批准，也必须先物化 `passive_recon`/`dns_ownership` 发现代，等 worker 完成后才进入 Web 评估代，覆盖与安全验证完成后才产出 `stage1.summary` 与 Host 目标选择门禁。此前“一创建任务就出现证据摘要/直接选择 Host”是三个缺陷叠加导致：`web_surface_assessment` 处理器引用了未定义变量（恒抛 `NameError`）、失败服务节点因缺少 `handler_mode` 审计被当成已完成放行、`stage1_summary` 的 `attack_correlator` worker 不在任务契约 Literal 中。本次一并修复：失败服务节点现在停留在原节点等待重试；`attack_correlator` 成为摘要的异步增强而非交接门禁。
 
 这组修复不会改变 chunk、embedding、OpenSearch alias 或 Neo4j generation。此前因 `context_assembly` 超时而失败的任务不需要删除 Engagement，也不需要重新上传文档或执行 `/knowledge:reindex`；升级并重启控制面后，在原任务上使用“重试并继续”即可。新版事件顺序应当是：
 
@@ -1052,6 +1005,16 @@ agent_runtime.task_leased
 → agent_runtime.context_assembly_completed
 → agent_runtime.model_call_queued / agent_runtime.model_call_started
 → agent_runtime.tool_call_* 或阶段结果
+```
+
+Stage 1 的节点级事件顺序应当是：
+
+```text
+web_asset_discovery（创建 passive_recon + dns_ownership，等待代际完成）
+→ web_surface_assessment（创建 web_surface + technology_waf + knowledge_retriever + skill_loader，
+   评估记录出现后追加 safe_validation，等待代际完成）
+→ stage1.summary（攻击路径由 attack_correlator 异步增强）
+→ target_selection（选择 Host 深测目标门禁）
 ```
 
 ### 按变更范围执行维护
@@ -1929,14 +1892,18 @@ curl -fsS -X POST http://127.0.0.1:8000/knowledge:search \
 
 ### 26.2 Stage 1 资产与 Web Surface
 
-1. 观察 passive discovery 和 online/direct HTTP 工具调用。
-2. 检查候选资产、来源、DNS/ASN/证书/CDN/WAF/跳转关系。
-3. 候选资产保持 candidate，不应自动成为主动扫描目标。
-4. 人工批准 in-scope 资产，拒绝第三方/SaaS/共享基础设施。
-5. 对批准资产运行 Web surface assessment。
-6. 检查 URL、API、管理入口、登录面、技术栈和候选发现。
+1. 新建任务后先观察发现代：事件流应出现 `passive_recon`/`dns_ownership` 子任务创建并等待 worker 运行，而不是立刻出现“证据摘要”或“选择 Host 深测目标”。
+2. 检查候选资产、来源、DNS/ASN/证书/CDN/WAF/跳转关系；默认部署按 Scope 自动批准范围内候选、自动拒绝范围外候选，任务随后自动进入 Web 评估代。
+3. 若关闭了自动批准（`auto_approve_candidates=false`），在资产页人工批量批准 in-scope 资产、拒绝第三方/SaaS/共享基础设施，批准后才进入 Web 评估。
+4. 观察 Web 评估代：`web_surface`/`technology_waf`/`knowledge_retriever`/`skill_loader` 子任务创建并运行，评估记录出现后追加 `safe_validation`。
+5. 检查 URL、API、管理入口、登录面、技术栈、覆盖状态和候选攻击通道（channel_type/url/param/method）。
+6. 覆盖与安全验证代完成后，事件流出现 `stage1.summary`，随后出现“选择 Host 深测目标”门禁；攻击路径卡片由 `attack_correlator` 异步补充。
 
-Stage 1 只建立候选和安全验证，不应把 banner、CVE Knowledge 或工具 attempted 当作成功漏洞。
+通过标准：
+
+- 新任务的事件顺序严格为“发现代 → Web 评估代 → 摘要 → Host 目标选择”，任一环节失败时任务停留在对应节点等待重试，不会跳到后续节点。
+- 候选资产不自动进入主动扫描范围；banner、CVE Knowledge 或工具 attempted 不被当作成功漏洞。
+- Stage 1 只建立候选、攻击通道和安全验证，实际载荷验证由 Stage 2 在对应风险模式下执行。
 
 ### 26.3 Host Handoff
 
@@ -2386,6 +2353,7 @@ curl -fsS -X POST http://127.0.0.1:8000/knowledge:reindex \
 [ ] 未无条件重跑完整 bootstrap
 [ ] 控制面使用原有 runtime 配置重新启动
 [ ] 基础健康检查和受影响组件回归通过
+[ ] 新任务事件顺序为发现代 → Web 评估代 → Stage 1 摘要 → Host 目标选择，未直接跳级
 [ ] 如投影降级，已原地 reindex；未重复上传正确文档
 [ ] 发布/迁移节点已跑完整用户路径与跨重启验证
 [ ] 第 34 节矩阵和失败记录已更新

@@ -82,8 +82,10 @@ V2 的用户界面由八个主要工作区组成：
 授权目标
   -> Agent 理解需求并提出计划
   -> 用户确认 Scope、风险模式和任务配置
-  -> Stage 1 资产发现与 Web Surface
-  -> 用户审核资产和服务
+  -> Stage 1 资产发现与归属分析
+  -> 范围内候选默认自动批准（可关闭自动批准后逐个审核）
+  -> Web/API 攻击面评估与安全验证
+  -> Stage 1 覆盖摘要与攻击路径
   -> 选择目标并创建 Host Handoff
   -> Host Agent 执行 L1-L5 验证
   -> Evidence Judge 判定证据等级
@@ -95,9 +97,11 @@ V2 的用户界面由八个主要工作区组成：
 
 这条流程不是只能向前运行的固定管线。Evidence 不足时可以回到验证节点，工具失败时可以进入 Reflection，用户可以暂停、恢复或从 Checkpoint 创建 Fork；报告和 Skill 则从同一组持久状态和引用中产生。
 
+图执行按 Worker 代际推进，而不是一轮跑完全部节点：先物化 `passive_recon`/`dns_ownership` 发现代，等 worker 完成后才进入 Web 评估代（`web_surface`/`technology_waf`/`knowledge_retriever`/`skill_loader`，评估记录出现后追加 `safe_validation`），覆盖与安全验证完成后再产出 `stage1.summary` 和 Host 目标选择。服务节点失败时图停留在原节点等待重试，不会以“completed”的名义跳过尚未执行的工作。
+
 ## 5. 两阶段任务模型
 
-### 5.1 Stage 1：资产与 Web 攻击面
+### 5.1 Stage 1：资产攻击面识别
 
 Stage 1 处理域名、URL、CIDR、ASN 和 Web/API 入口，主要包括：
 
@@ -105,12 +109,16 @@ Stage 1 处理域名、URL、CIDR、ASN 和 Web/API 入口，主要包括：
 - 被动子域、DNS、ASN、证书和公开信息发现。
 - CDN、WAF、共享基础设施和第三方 SaaS 边界判断。
 - Web 服务、技术栈、路径、API、管理入口和登录面的识别。
-- 低风险验证和候选漏洞整理。
+- 对每个表单/查询参数/JSON·XML 输入/上传端点记录候选攻击通道（channel_type、url、param、method），类别覆盖 SQLi、XSS、命令注入、SSTI、路径遍历、XXE、SSRF、开放重定向、文件上传等。
+- 低风险安全验证、候选漏洞整理和逐通道验证计划。
+- 攻击路径关联（`attack_correlator`）把资产、服务、技术栈、WAF/CDN 和候选发现综合成结构化攻击链假设。
 - 资产关系图、来源和置信度记录。
 
-发现的资产默认是 candidate。只有用户批准后，系统才允许主动探测或创建 Host Handoff。
+发现的资产默认是 candidate。默认部署会按 intake 已确认的 Scope 自动批准范围内候选（子域、URL、由其解析出的 IP 和服务），范围外候选自动拒绝；只有显式关闭自动批准（`auto_approve_candidates=false`）时才出现逐个人工审核门禁。无论哪种方式，主动探测和 Host Handoff 都只作用于已批准资产。
 
 单独设置 Stage 1，是为了先解决“目标是谁、是否属于 Scope、哪些服务值得继续”的问题。域名发现经常会触及 CDN、共享 IP 和第三方服务，如果直接进入主机验证，容易把候选资产和授权目标混为一谈。
+
+新任务不会一创建就出现“证据摘要”或“选择 Host 目标”。正确的事件顺序是先看到发现 worker 被创建并运行，再看到 Web 评估 worker，覆盖记录完成后才出现 Stage 1 摘要与 Host 交接选择；摘要中的攻击路径由 `attack_correlator` 异步增强，不阻塞交接。
 
 ### 5.2 Stage 2：Host 验证
 
@@ -183,7 +191,7 @@ Host Mission 按单个批准目标隔离，使服务观察、漏洞假设、工�
 3. Kali 二进制：nmap、nuclei、rustscan、fscan、Metasploit 等实际程序。
 4. 外部 MCP：独立服务器发现的工具；审核整个服务器后，其只读目录整体向指定 Agent 可用。
 
-当前 Tool Registry 包含 65 个工具契约，覆盖资产发现、Web 枚举、主机枚举、漏洞验证、本地脚本、目标命令、Windows 协议、Metasploit、Knowledge 和 Skills。
+当前 Tool Registry 包含 75 个工具契约（低风险 39、中风险 17、高风险 13、关键风险 6），覆盖资产发现、Web 枚举、主机枚举、漏洞验证、通道验证（webshell/proxy/browser）、本地脚本、目标命令、Windows 协议、Metasploit、Burp Pro 可选接入、Knowledge 和 Skills。
 
 工具结果统一进入 ToolResultEnvelope。长输出保存为 artifact，模型上下文只保留摘要、关键事实、Evidence 引用和可按需读取的资源 URI。
 
@@ -269,10 +277,13 @@ Windows 用于开发和静态验证，Kali 用于真实模型、数据库、MCP 
 
 ## 16. 当前状态
 
-当前版本已经完成 Windows 理论产品级主干收口，可以进入 Kali 实机验证。前端 i18n、TypeScript typecheck、production build、Python compileall 和核心契约测试已通过。
+当前版本已完成 Kali 部署、Knowledge 数据栈（pgvector/BM25/Neo4j）同步和 Stage 1 核心流程的本地回归验证。前端 i18n、TypeScript typecheck、production build、Python compileall 和核心契约测试已通过。
+
+最近一轮修复收口了“新任务直接跳到摘要/Host 选择”的问题：修正 Web 评估节点的未定义变量、补全 `attack_correlator` worker 契约、让失败服务节点停留在原地等待重试，并让新任务严格按“发现 → Web 评估 → 摘要”顺序推进。本地复现与单测已确认新的事件顺序。
 
 以下内容仍必须在 Kali 验证后才能确认：
 
+- 本轮 Stage 1 顺序修复在 Kali 实机的真实事件流。
 - 真实 LiteLLM provider 和角色模型行为。
 - PostgreSQL/pgvector、OpenSearch、Neo4j 和 Ollama 的长期稳定性。
 - 原生 Kali 工具版本与 parser 兼容性。

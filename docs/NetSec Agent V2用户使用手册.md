@@ -284,7 +284,7 @@ Agent 首先返回目标理解和计划，然后生成 Scope 确认。确认前�
 
 选择批准、修改或拒绝。批准只生效一次。
 
-## 12. Stage 1 资产流程
+## 12. Stage 1 资产攻击面识别流程
 
 在“资产与 Web 攻击面”页面，系统按以下层次呈现测绘结果：
 
@@ -298,10 +298,12 @@ Agent 首先返回目标理解和计划，然后生成 Scope 确认。确认前�
 任务确认后，Agent Worker 推进资产发现和 Web Surface：
 
 1. 被动发现与归属：Agent 先做子域/资产被动发现（subfinder/amass），再分析 DNS、证书、ASN 归属和 CDN/WAF/第三方边界，输出候选资产与归属结论。
-2. 审核资产：在资产页检查域名、IP、服务、URL 和来源，批准 in-scope 资产、拒绝授权范围外的候选。资产默认是 candidate，批准后才进入 Web 评估范围。
+2. 资产确认：默认部署按 intake 已确认的 Scope 自动批准范围内候选、拒绝范围外候选，任务直接进入 Web 评估；只有关闭自动批准（`auto_approve_candidates=false`）时才出现逐个人工审核门禁。需要人工介入时，在资产页检查域名、IP、服务、URL 和来源，批量批准 in-scope 资产、拒绝授权范围外的候选。
 3. Web/API 攻击面评估：对已批准资产，Agent 按完整清单评估——HTTP/TLS 服务识别、技术栈与 WAF/CDN、内容与目录发现（含备份/源码文件、管理/登录入口、API 端点与规范）、安全头与 CORS/TLS、错误行为，以及 SQLi、XSS、命令注入、SSTI、路径遍历、XXE、SSRF、开放重定向、文件上传等注入通道假设。每个候选通道记录精确 URL、参数和方法，全部是观测级假设，不会在 Stage 1 投递载荷。
 4. 覆盖记录：评估的每个清单项都会在 Web 评估中标记为已观测/未发现/不适用/被阻塞，你可以直接看到哪些面测过、哪些没测，而不是只有一段笼统结论。
 5. 查看结果：对话中的“Agent 结论”卡片直接显示本轮结果（资产发现/归属结论/候选发现/证据裁判数量）和关键标签；资产页、Web 评估面板和候选发现列表会同步更新。
+
+任务事件按代推进：先看到 `passive_recon`/`dns_ownership` 子任务创建并运行，等发现代完成后才看到 Web 评估子任务；覆盖与安全验证代完成后才出现 Stage 1 证据摘要和“选择 Host 深测目标”门禁。新任务不会一创建就跳到摘要或 Host 选择，攻击路径增强（`attack_correlator`）在摘要出现后异步补充，不阻塞交接。
 
 资产页中的候选不是漏洞结论。banner、技术版本和 Knowledge CVE 匹配只能帮助形成假设；候选通道会交接给 Stage 2，由 sqlmap、nuclei 或 Burp 在对应风险模式下验证。
 
@@ -401,7 +403,7 @@ Fork 用于比较不同路径。要在全新目标复用方法，应使用 Skill
   -> 输入授权目标
   -> 确认 Scope 和 manual_review
   -> Stage 1 资产发现/Web Surface
-  -> 批准资产
+  -> 批准资产（默认自动批准；关闭自动批准时逐个审核）
   -> 创建 Host Handoff
   -> 批准 Host Start Gate
   -> Host L1-L5/Evidence Judge
@@ -422,6 +424,7 @@ Fork 用于比较不同路径。要在全新目标复用方法，应使用 Skill
 | MCP 已启用但模型看不到 | 服务器是否已批准、probe 是否成功、工具目录是否非空、角色/阶段是否匹配 |
 | 工具数量很少 | 区分 Kali 二进制、原生 adapter、内置工具和 MCP；重新运行工具探测 |
 | Human Gate 不出现 | 当前是否为 manual_review、动作动态风险是否命中、是否查看正确 Conversation |
+| 新任务直接跳到“证据摘要/选择 Host” | 升级到本轮 Stage 1 顺序修复并重启控制面；正确顺序应先出现 passive_recon/dns_ownership，再出现 Web 评估 worker，最后才是摘要 |
 | Fork 没有新会话 | 是否从持久 Checkpoint fork，检查 parent/source checkpoint 和 conversation id |
 | 报告只有摘要 | Mission 是否已创建草稿并进入审核生命周期 |
 | Knowledge 被写成漏洞证据 | 检查来源标记，Knowledge 必须是 `evidence_eligible=false` |

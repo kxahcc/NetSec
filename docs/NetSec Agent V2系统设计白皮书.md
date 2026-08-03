@@ -94,7 +94,7 @@ Browser
 
 Stage 1 与 Stage 2 因此不是简单的前后页面，而是两个证据和风险边界。二者通过版本化 PentestHandoff 交换已批准目标、服务观察、候选假设、Knowledge citation、Skill refs 和 Evidence refs。
 
-### 4.1 Stage 1：资产与 Web 攻击面
+### 4.1 Stage 1：资产攻击面识别
 
 Stage 1 接受域名、URL、CIDR、ASN、IP 或 Web/API 入口。它负责：
 
@@ -106,7 +106,7 @@ Stage 1 接受域名、URL、CIDR、ASN、IP 或 Web/API 入口。它负责：
 6. 形成候选发现（含可交接的攻击通道）、资产关系、来源和置信度。
 7. 为用户选择 Host 目标准备 Handoff。
 
-发现结果默认是 candidate，不会因为被发现就自动进入主动扫描范围。主动动作必须绑定已确认的 `ScopePolicySnapshot`。
+发现结果默认是 candidate，不会因为被发现就自动进入主动扫描范围。默认部署会在 intake 确认 Scope 后自动批准范围内候选（子域、URL、解析 IP 和服务）并拒绝范围外候选；`auto_approve_candidates=false` 时改为逐个人工审批。主动动作必须绑定已确认的 `ScopePolicySnapshot`。
 
 #### Stage 1 的 Agent 组合
 
@@ -116,12 +116,28 @@ Stage 1 由一组明确职责的 Agent Worker 串联，每个 Worker 输出结�
 | --- | --- | --- |
 | `passive_recon` | 子域与资产被动发现（subfinder/amass） | `asset_discoveries`（候选资产） |
 | `dns_ownership` | DNS/证书/ASN 归属与边界分析 | `asset_discoveries` + `ownership_conclusions` |
-| `asset_review` | 人工确认候选资产进入 Web 评估范围 | 已批准资产 |
+| `asset_review` | 按 Scope 确认候选资产进入 Web 评估范围（默认自动批准，可关闭） | 已批准资产 |
 | `web_surface` | 对已批准资产执行 Web/API 攻击面评估 | `web_assessment` + `coverage` + `candidate_findings`（攻击通道） |
 | `technology_waf` | WAF/CDN/技术栈识别 | 边界信号 |
 | `safe_validation` | 用低影响方式（nuclei safe templates 等）验证候选条件 | 候选发现升级或反证 |
 | `evidence_judge` | 区分观测、候选与已证明证据 | 证据校准 |
 | `stage1_summary` | 覆盖、缺口与交接总结 | Handoff 输入 |
+
+#### Worker 代际门禁
+
+Stage 1 按代（generation）推进，而不是一次图运行跑完所有节点。LangGraph 在一个节点把该代 Runtime Task 物化后即停在 `wait_for_workers`，直到这一代的全部 worker 进入终态；服务节点失败时状态机停留在原节点等待重试，不会把失败处理结果当作完成而继续前进。默认顺序为：
+
+```text
+web_asset_discovery（passive_recon + dns_ownership）
+  -> 代际等待
+  -> web_surface_assessment（web_surface + technology_waf + knowledge_retriever + skill_loader，
+     评估记录出现后追加 safe_validation）
+  -> 代际等待
+  -> stage1_summary（attack_correlator 异步增强，不阻塞摘要与交接）
+  -> target_selection（Host 目标选择门禁）
+```
+
+这个顺序保证新任务不会因为“根域已被自动批准”就直接跳到摘要或 Host 选择；`stage1.summary` 只有在覆盖与安全验证代完成后才产生，`attack_correlator` 的攻击路径增强不成为交接门禁。
 
 #### Web 攻击面测试清单
 
@@ -208,14 +224,16 @@ Stage 1 的攻击通道（candidate_findings 中的 channel_type/url/param/metho
 
 安全测试编排不能只表达“节点 A 完成后运行节点 B”。它还需要表达等待用户、证据不足、工具失败、旧观察失效、直接进入 Host、返回修复、从 Checkpoint 分叉等条件。LangGraph 在这里承担的是持久状态机，而不是替代 Agent 决策。
 
-全局图包含九个产品节点：
+全局图包含十一个产品节点：
 
 | 节点 | 角色 | 主要输出 |
 | --- | --- | --- |
 | `operator_intake` | Supervisor | 规范化意图、初始计划、下一步 |
 | `scope_confirmation` | Human Gate | Scope、风险模式、配额和批准资产 |
 | `web_asset_discovery` | Web Asset Intelligence | 候选资产、来源、Knowledge/Evidence 引用 |
+| `asset_review` | Human Gate / 自动批准 | 已批准资产集合（默认按 Scope 自动批准，可关闭） |
 | `web_surface_assessment` | Web Asset Intelligence | Web/API 攻击面、候选发现和阻塞项 |
+| `stage1_summary` | Web Asset Intelligence | 覆盖摘要、缺口、攻击路径与 Handoff 输入 |
 | `target_selection` | Human Gate | Stage 2 目标和 Handoff |
 | `host_pentest` | Host Pentest | Host 子图、观察和证据 |
 | `evidence_judge` | Evidence Judge | 等级校准、降级、修复或接受 |
@@ -227,6 +245,8 @@ Stage 1 的攻击通道（candidate_findings 中的 channel_type/url/param/metho
 维护 worker 只负责索引、刷新和投影等后台任务，不替代 Agent 的 LLM tool-loop，也不伪造 Stage 1 或 Host 结果。
 
 图节点定义阶段职责和状态契约，模型决定节点内部的计划、工具选择和修复方向。这样既避免把测试路径写成僵硬 playbook，也避免让一段自由对话承担任务状态机的职责。
+
+全局图在同一线程上以 Worker 代际为单位推进：`web_asset_discovery` 与 `web_surface_assessment` 各自物化 Runtime Task 后进入 `wait_for_workers`，同一代全部 worker 终态后由后续图运行继续。服务处理器异常会保留 `handler_mode` 审计信息，路由据此停留在失败节点而不是跳转；`stage1_summary` 只在覆盖与安全验证完成后产生摘要，攻击路径增强任务不阻塞交接。控制面重启后从 checkpoint 恢复图位置，已完成的代不会重复物化。
 
 ## 6. LLM 与上下文装配
 
@@ -289,7 +309,7 @@ Context Assembly 刻意保留四种不同来源，而不是将它们合并成一
 
 ### 7.2 当前工具矩阵
 
-当前注册表包含 69 个工具契约：低风险 38 个、中风险 15 个、高风险 11 个、关键风险 5 个。
+当前注册表包含 75 个工具契约：低风险 39 个、中风险 17 个、高风险 13 个、关键风险 6 个。
 
 | 能力组 | 工具契约 |
 | --- | --- |
